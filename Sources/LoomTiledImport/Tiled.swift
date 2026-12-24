@@ -68,6 +68,7 @@ struct LoomTiledParser {
     var layers: [LoomTileLayer] = []
     var explicitCollides: [Bool] = []
     var objects: [LoomMapObject] = []
+    var objectAnchors: [Int: SIMD2<Float>] = [:]
     var totalCells = 0
 
     mutating func parseMap(_ map: Object) throws -> LoomTilemap {
@@ -140,7 +141,7 @@ struct LoomTiledParser {
                 for item in try Self.array(layer, "objects") ?? [] {
                     guard let object = item as? Object else { throw LoomTilemapError("object must be an object") }
                     guard objects.count < LoomTilemap.maxObjects else { throw LoomTilemapError("map has more than \(LoomTilemap.maxObjects) objects") }
-                    var parsed = try Self.mapObject(object)
+                    var parsed = try Self.mapObject(object, anchors: objectAnchors)
                     parsed.x += layerOffset.x
                     parsed.y += layerOffset.y
                     objects.append(parsed)
@@ -172,7 +173,7 @@ struct LoomTiledParser {
         }
     }
 
-    func tileset(_ object: Object, firstGid: Int, path: String?) throws -> LoomTileset {
+    mutating func tileset(_ object: Object, firstGid: Int, path: String?) throws -> LoomTileset {
         func field(_ key: String, _ range: ClosedRange<Int>) throws -> Int? {
             try Self.int(object, key, range, strict: resources != nil)
         }
@@ -210,6 +211,7 @@ struct LoomTiledParser {
                 tiles[UInt32(id)] = info
             }
         }
+        objectAnchors[firstGid] = try Self.objectAnchor(object)
         return LoomTileset(firstGid: UInt32(firstGid), image: image, imageWidth: imageWidth, imageHeight: imageHeight, tileWidth: width, tileHeight: height, columns: columns, tileCount: tileCount, margin: margin, spacing: spacing, tiles: tiles)
     }
 
@@ -353,17 +355,34 @@ struct LoomTiledParser {
         return try string(object, "class")
     }
 
-    static func mapObject(_ object: Object) throws -> LoomMapObject {
+    static func objectAnchor(_ tileset: Object) throws -> SIMD2<Float> {
+        switch try string(tileset, "objectalignment") {
+        case "topleft": return SIMD2(0, 0)
+        case "top": return SIMD2(0.5, 0)
+        case "topright": return SIMD2(1, 0)
+        case "left": return SIMD2(0, 0.5)
+        case "center": return SIMD2(0.5, 0.5)
+        case "right": return SIMD2(1, 0.5)
+        case "bottom": return SIMD2(0.5, 1)
+        case "bottomright": return SIMD2(1, 1)
+        default: return SIMD2(0, 1)
+        }
+    }
+
+    static func mapObject(_ object: Object, anchors: [Int: SIMD2<Float>]) throws -> LoomMapObject {
         let id = try int(object, "id", 0...Int(Int32.max)) ?? 0
         let name = try string(object, "name") ?? ""
         let type = try typeName(object) ?? ""
-        let x = try float(object, "x") ?? 0
+        var x = try float(object, "x") ?? 0
         var y = try float(object, "y") ?? 0
         let width = max(0, try float(object, "width") ?? 0)
         let height = max(0, try float(object, "height") ?? 0)
-        if let gid = object["gid"] {
-            guard number(gid) != nil else { throw LoomTilemapError("object gid must be a number") }
-            y -= height
+        if let value = object["gid"] {
+            guard let gid = number(value) else { throw LoomTilemapError("object gid must be a number") }
+            let tile = Int((UInt32(exactly: gid) ?? 0) & LoomTilemap.gidMask)
+            let anchor = anchors.filter { $0.key <= tile }.max { $0.key < $1.key }?.value ?? SIMD2(0, 1)
+            x -= anchor.x * width
+            y -= anchor.y * height
         }
         var properties: [String: String] = [:]
         for (key, value) in try Self.properties(object) {
@@ -448,20 +467,27 @@ struct LoomTiledParser {
                 guard let property = entry as? Object, let name = try string(property, "name") else { throw LoomTilemapError("property must have a name") }
                 if let value = property["value"] {
                     if let text = value as? String, text.utf8.count > LoomTiled.maxString { throw LoomTilemapError("property \(name) is longer than \(LoomTiled.maxString) bytes") }
-                    result[name] = value
+                    result[name] = property["type"] as? String == "color" ? color(value) : value
                 }
             }
         } else if let dictionary = raw as? Object {
             guard dictionary.count <= LoomTiled.maxProperties else { throw LoomTilemapError("more than \(LoomTiled.maxProperties) properties") }
+            let types = object["propertytypes"] as? Object
             for (name, value) in dictionary {
                 guard name.utf8.count <= LoomTiled.maxString else { throw LoomTilemapError("property name is longer than \(LoomTiled.maxString) bytes") }
                 if let text = value as? String, text.utf8.count > LoomTiled.maxString { throw LoomTilemapError("property \(name) is longer than \(LoomTiled.maxString) bytes") }
-                result[name] = value
+                result[name] = types?[name] as? String == "color" ? color(value) : value
             }
         } else {
             throw LoomTilemapError("properties must be an array")
         }
         return result
+    }
+
+    static func color(_ value: Any) -> Any {
+        guard let text = value as? String, text.utf8.count == 9, text.hasPrefix("#") else { return value }
+        let digits = text.dropFirst()
+        return "#\(digits.dropFirst(2))\(digits.prefix(2))"
     }
 
     static func lastPathComponent(_ path: String) -> String {

@@ -35,10 +35,15 @@ struct GlideOwner {
 struct PageSwipe {
     private(set) weak var pager: Element?
     let width: CGFloat
+    let selectedAtStart: Int
     var samples: [LoomPagingState.Sample] = []
     var cancel: () -> Void = {}
 
-    init(_ pager: Element, width: CGFloat) { (self.pager, self.width) = (pager, width) }
+    init(_ pager: Element, width: CGFloat) {
+        self.pager = pager
+        self.width = width
+        selectedAtStart = pager.selectedPage
+    }
 }
 
 extension Screen {
@@ -48,6 +53,7 @@ extension Screen {
         scrollRouter.reset()
         titleWheel = TitleWheel()
         endGlide()
+        endLiveScroll()
         painter.swipes.lift(cancelled: true)
         for id in Array(pageSwipes.keys) { settlePage(id, cancelled: true) }
         for child in nested.values { child.cancelScroll() }
@@ -107,7 +113,7 @@ extension Screen {
             scrollPoint = p
             cancelScrollEnd()
             if Self.endsScrollAtRest {
-                cancelScrollEnd = clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.endScrollGesture(.ended) }
+                cancelScrollEnd = clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.endOwnScrollRoute(.ended) }
             }
         }
         let unit = precise ? 1 : Self.wheelLineHeight
@@ -115,7 +121,16 @@ extension Screen {
     }
 
     func endScrollGesture(_ phase: LoomEventPhase) {
-        for child in nested.values { child.endScrollGesture(phase) }
+        endWindowScroll(phase == .cancelled ? .cancelled : .ended)
+        endScrollRoute(phase)
+    }
+
+    func endScrollRoute(_ phase: LoomEventPhase) {
+        for child in nested.values { child.endScrollRoute(phase) }
+        endOwnScrollRoute(phase)
+    }
+
+    private func endOwnScrollRoute(_ phase: LoomEventPhase) {
         guard scrollRoute.isResolved else { return }
         cancelScrollEnd()
         _ = deliverScroll(phase, to: nil, at: scrollPoint, dx: 0, dy: 0, precise: true)
@@ -196,7 +211,10 @@ extension Screen {
         swipe.cancel()
         guard let pager = swipe.pager, pager.parent != nil || pager === runtime.root else { return }
         let selected = pager.selectedPage, velocity = LoomPagingState.velocity(at: clock.now, samples: swipe.samples)
-        let target = max(0, min(pager.pageCount - 1, LoomPagingState.target(selected: selected, offset: Double(pager.pagerOffset), width: Double(swipe.width), velocity: velocity)))
+        let target = LoomPagingState.releaseTarget(
+            startedAt: swipe.selectedAtStart, selected: selected, count: pager.pageCount, disabled: pager.style.disabled,
+            offset: Double(pager.pagerOffset), width: Double(swipe.width), velocity: velocity
+        )
         pager.revealAnimationFrom = pager.scrollOffset.x
         pager.pagerOffset = 0
         pager.scrollOffset.x = LayoutEngine.pagerRest(pager, page: selected, width: swipe.width)

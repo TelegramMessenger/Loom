@@ -1,6 +1,10 @@
 mod access;
+#[cfg(target_os = "linux")]
+mod activation;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 mod audio;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod camera;
 #[cfg(target_os = "windows")]
 mod appearance;
 #[cfg(target_os = "windows")]
@@ -28,8 +32,11 @@ mod idle;
 mod keyboard;
 #[cfg(target_os = "linux")]
 mod launcher;
+#[cfg(target_os = "windows")]
+mod layouts;
 #[cfg(feature = "capture")]
 mod lifecycle;
+mod loom_shader;
 mod media;
 #[cfg(target_os = "linux")]
 mod monitors;
@@ -40,8 +47,11 @@ mod parent;
 mod passes;
 #[cfg(target_os = "linux")]
 mod pasteboard;
+#[cfg(target_os = "windows")]
+mod pictures;
 mod pinch;
 mod pointer;
+mod pointer_lock;
 #[cfg(target_os = "linux")]
 mod notifications;
 #[cfg(target_os = "windows")]
@@ -60,6 +70,8 @@ mod previewer;
 mod processes;
 #[cfg(target_os = "windows")]
 mod protection;
+#[cfg(target_os = "windows")]
+mod resources;
 mod scroll;
 #[cfg(target_os = "linux")]
 mod search;
@@ -70,11 +82,15 @@ mod shader;
 #[cfg(target_os = "windows")]
 mod share;
 mod shield;
+#[cfg(target_os = "windows")]
+mod shortcuts;
 mod silhouette;
 #[cfg(target_os = "linux")]
 mod sound_player;
 #[cfg(target_os = "windows")]
 mod sounds;
+#[cfg(target_os = "windows")]
+mod speech;
 mod stage;
 mod surface;
 #[cfg(target_os = "windows")]
@@ -92,6 +108,8 @@ mod turn;
 #[cfg(target_os = "windows")]
 mod transport;
 mod window;
+#[cfg(target_os = "windows")]
+mod window_handle;
 #[cfg(target_os = "windows")]
 mod workspace;
 

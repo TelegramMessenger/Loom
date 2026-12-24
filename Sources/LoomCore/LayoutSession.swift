@@ -7,6 +7,7 @@ public final class LoomLayoutSession {
     let headers: LoomHeaderPins
     public private(set) var rowGeneration = 0
     public var onAnimatedUpdate: ((LoomAnimatedUpdate) -> Void)?
+    public var flushed: ((_ result: UpdateResult, _ animation: Double) -> Void)?
     public var structuralAnimation: Double
     private var asked: LoomCurve?
     private let visibleRowsOnly: Bool
@@ -31,11 +32,31 @@ public final class LoomLayoutSession {
         appearances?.update(runtime, engine: engine) ?? false
     }
 
-    public func layout(in viewport: CGSize) -> Element {
+    public func size(maxWidth: CGFloat) -> CGSize {
+        prepareLayout()
+        _ = update()
+        while visibleRowsOnly, realizeFirstRows() { _ = update() }
+        return engine.rootSize(runtime.root, in: CGSize(width: LoomChildDocumentPolicy.measurementWidth(maxWidth), height: .infinity))
+    }
+
+    private func realizeFirstRows() -> Bool {
+        var changed = false
+        for rows in runtime.lazyForEaches where rows.rowCount > 0 && rows.estimatedRowHeight == 0 && rows.realizedSpan == nil && !rows.isConcealed {
+            if engine.holdsHiddenPages, rows.hiddenPage != nil { continue }
+            if runtime.realize(rows, row: 0) != nil { changed = true }
+        }
+        return changed
+    }
+
+    private func prepareLayout() {
         if let layoutScale, layoutScale != engine.scale {
             runtime.root.invalidateSubtreeLayout()
         }
         layoutScale = engine.scale
+    }
+
+    public func layout(in viewport: CGSize) -> Element {
+        prepareLayout()
         asked = nil
         let result = update()
         let visible = visibleRowsByScroll()
@@ -109,6 +130,7 @@ public final class LoomLayoutSession {
     private func flush() -> UpdateResult {
         let result = runtime.flush()
         if result.animation > asked?.duration ?? 0 { asked = LoomUpdateChange.curve(result.animationCurve, duration: result.animation) }
+        flushed?(result, LoomUpdateChange(result, isForced: false, rowsChanged: result.changesChildren, fieldsChanged: false, holdsStill: false, requested: nil, structuralDuration: structuralAnimation).duration)
         return result
     }
 
@@ -231,10 +253,12 @@ public final class LoomLayoutSession {
         placedRows.removeAll { !isHeld($0.rows) }
         for rows in runtime.lazyForEaches where !rows.isConcealed && !rows.isHorizontalOrNested && !isHeld(rows) {
             guard let window = RowWindow(rows, in: viewport), window.length.isFinite, let scroll = window.scroll else { continue }
-            let offsets = rows.rowOffsets, heights = rows.rowHeightList, sticks = headers.mayStick(rows), isGrid = rows.isLazyGrid
+            let offsets = rows.rowOffsets, heights = rows.rowHeightList, sticks = headers.mayStick(rows)
+            let columns = rows.isLazy ? rows.gridGeometry?.columns : nil
+            var sections = GridSectionCursor(columns == nil ? [] : rows.sectionRows ?? [])
             for row in rows.children {
-                guard let index = row.locals.last?.asInt, offsets.indices.contains(index), heights.indices.contains(index),
-                      !isGrid || rows.gridColumn(index) == 0 else { continue }
+                guard let index = row.locals.last?.asInt, offsets.indices.contains(index), heights.indices.contains(index) else { continue }
+                if let columns, sections.column(index, columns: columns) != 0 { continue }
                 placedRows.append(PlacedRow(rows: rows, scroll: scroll, row: row, position: window.position(of: index),
                                             translation: window.translation, height: heights[index], isSticky: sticks && rows.isStickyRow(index)))
             }
@@ -495,6 +519,7 @@ private extension Element {
             i += 1
         }
         guard !sorted else { return }
-        storedChildren.sort { ($0.locals.last?.asInt ?? 0) < ($1.locals.last?.asInt ?? 0) }
+        revise()
+        storedChildren = storedChildren.sorted { ($0.locals.last?.asInt ?? 0) < ($1.locals.last?.asInt ?? 0) }
     }
 }

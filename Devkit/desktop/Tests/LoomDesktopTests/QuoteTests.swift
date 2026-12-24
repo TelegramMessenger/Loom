@@ -102,6 +102,47 @@ final class QuoteTests: XCTestCase {
         XCTAssertEqual([Align.start, .end].map { last.lead(1, width: 200, align: $0) }, [8, 200 - last.widths[1]])
     }
 
+    func testACutQuoteLineKeepsTheRoomOfTheOthers() throws {
+        let words = String(repeating: "ab ", count: 60)
+        for mode in ["tail", "middle", "head", "clip"] {
+            for limit in 1...3 {
+                let block = try layout(span(words, quote: "q"), ".lineLimit(\(limit)).lineBreak(.\(mode))")
+                XCTAssertEqual(block.lines, limit, mode)
+                XCTAssertTrue(block.truncated, "\(mode) \(limit)")
+                XCTAssertEqual(block.lead(limit - 1, width: 200, align: .start), 8, "\(mode) \(limit)")
+                XCTAssertGreaterThan(block.widths[limit - 1], 150, "\(mode) \(limit)")
+                XCTAssertLessThanOrEqual(block.widths[limit - 1], 172, "\(mode) \(limit)")
+                XCTAssertLessThanOrEqual(block.size.width, 200, "\(mode) \(limit)")
+            }
+            let after = try layout(span("one", quote: "q") + ", " + span("\\n" + words), ".lineLimit(2).lineBreak(.\(mode))")
+            XCTAssertEqual(after.lead(1, width: 200, align: .start), 0, mode)
+            XCTAssertGreaterThan(after.widths[1], 180, mode)
+            XCTAssertLessThanOrEqual(after.widths[1], 200, mode)
+        }
+    }
+
+    func testACutQuoteEndsLikeATextWithoutItsInset() throws {
+        prepareDesktopText()
+        let type = try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
+        let text = "a quote that is longer than the lines it may take, so its end stays hidden behind the ellipsis"
+        let face = Face(family: Palette.system, size: 13, weight: 400)
+        func made(_ width: Double, _ truncation: Typesetter.Truncation, space: Double?) -> TextBlock {
+            var quote = LoomQuote(id: "q", color: .token("accent"))
+            if let space { quote.space = space }
+            let quotes = space == nil ? [] : [Quoted(range: NSRange(location: 0, length: text.utf16.count), quote: quote, title: nil)]
+            return type.block(.init(spans: [Span(text: text, face: face)], quotes: quotes, width: width, limit: 2, truncation: truncation))
+        }
+        for truncation in [Typesetter.Truncation.end, .middle, .start] {
+            for space in [4.0, 10] {
+                let quoted = made(200, truncation, space: space), plain = made(180 - space * 2, truncation, space: nil)
+                XCTAssertNotNil(plain.cut)
+                XCTAssertEqual(quoted.cut, plain.cut, "\(truncation) \(space)")
+                XCTAssertEqual(quoted.widths, plain.widths, "\(truncation) \(space)")
+                XCTAssertEqual(quoted.layout.ellipsisAt, plain.layout.ellipsisAt, "\(truncation) \(space)")
+            }
+        }
+    }
+
     func testAPointBelongsToTheNearestLine() throws {
         let block = try layout([span("before\\n"), span("one\\ntwo", quote: "q"), span("\\nafter")].joined(separator: ", "))
         let gaps = zip(block.baselines, block.baselines.dropFirst()).map { $1 - $0 }

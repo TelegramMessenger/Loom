@@ -47,8 +47,8 @@ struct LoomLimits: Equatable {
 
     static func of(_ trust: LoomTrust) -> LoomLimits {
         trust == .untrusted
-            ? LoomLimits(particles: 300, replicas: 64, blur: 30, duration: 10, repeats: 100)
-            : LoomLimits(particles: 5000, replicas: 1000, blur: 200, duration: 600, repeats: .infinity)
+            ? LoomLimits(particles: 300, replicas: LoomReplicas.limit(trust), blur: 30, duration: 10, repeats: 100)
+            : LoomLimits(particles: 5000, replicas: LoomReplicas.limit(trust), blur: 200, duration: 600, repeats: .infinity)
     }
 }
 
@@ -188,7 +188,7 @@ extension Renderer {
 
     private func applyReplicator(_ l: LoomLayer, _ e: Element) {
         let v = e.style.replicate
-        guard v != .null else {
+        guard let copies = LoomReplicas(v, limit: limits.replicas) else {
             if let r = l.surface?.replicator {
                 r.removeFromSuperlayer()
                 l.surface?.replicator = nil
@@ -208,18 +208,14 @@ extension Renderer {
             surface.hostChanged = true
         }
         r.frame = l.bounds
-        let count = LoomSurfaceValues.number(v, "count", "value", default: v.asDouble.map { CGFloat($0) } ?? 1)
-        r.instanceCount = count.isNaN ? 1 : Int(max(1, min(count, CGFloat(limits.replicas))))
+        r.instanceCount = copies.count
         var t = CATransform3DIdentity
-        let x = LoomSurfaceValues.number(v, "x", default: 0), y = LoomSurfaceValues.number(v, "y", default: 0)
-        if x != 0 || y != 0 { t = CATransform3DTranslate(t, x, y, 0) }
-        let rotation = LoomSurfaceValues.number(v, "rotation", default: 0)
-        if rotation != 0 { t = CATransform3DRotate(t, rotation * .pi / 180, 0, 0, 1) }
-        let s = LoomSurfaceValues.number(v, "scale", default: 1)
-        if s != 1 { t = CATransform3DScale(t, s, s, 1) }
+        if copies.x != 0 || copies.y != 0 { t = CATransform3DTranslate(t, copies.x, copies.y, 0) }
+        if copies.rotation != 0 { t = CATransform3DRotate(t, copies.rotation, 0, 0, 1) }
+        if copies.scale != 1 { t = CATransform3DScale(t, copies.scale, copies.scale, 1) }
         r.instanceTransform = t
-        r.instanceDelay = CFTimeInterval(LoomSurfaceValues.number(v, "delay", default: 0))
-        r.instanceAlphaOffset = Float(LoomSurfaceValues.number(v, "opacity", "alpha", default: 0))
+        r.instanceDelay = copies.delay
+        r.instanceAlphaOffset = Float(copies.opacityStep)
     }
 
     private func applyScene(_ l: LoomLayer, _ e: Element) {

@@ -1,0 +1,74 @@
+import Foundation
+import XCTest
+@testable import LoomCore
+
+final class NumericBoundsHardeningTests: XCTestCase {
+    func testWallpaperMorphStepsRejectNonFiniteAndCapHugeDurations() {
+        XCTAssertEqual(LoomWallpaperGradient.morphSteps(duration: .nan), [])
+        XCTAssertEqual(LoomWallpaperGradient.morphSteps(duration: .infinity), [])
+        XCTAssertEqual(LoomWallpaperGradient.morphSteps(duration: -.infinity), [])
+        XCTAssertEqual(LoomWallpaperGradient.morphSteps(duration: -10), [])
+        let capped = LoomWallpaperGradient.morphSteps(duration: 1e20)
+        XCTAssertEqual(capped.count, 3600)
+        XCTAssertEqual(capped.first, 0)
+        XCTAssertEqual(capped.last, 1)
+    }
+
+    func testWallpaperLayoutPointsStayFiniteForDegenerateSizesAndRotations() {
+        let sizes = [
+            CGSize.zero,
+            CGSize(width: 100, height: 0),
+            CGSize(width: 0, height: 100),
+            CGSize(width: CGFloat.nan, height: 10),
+            CGSize(width: 10, height: CGFloat.infinity),
+        ]
+        for size in sizes {
+            for angle in [CGFloat(0), 45, 90, 180, CGFloat.nan, CGFloat.infinity] {
+                let (start, end) = LoomWallpaperLayout.points(size: size, rotation: angle)
+                XCTAssertTrue(start.x.isFinite && start.y.isFinite)
+                XCTAssertTrue(end.x.isFinite && end.y.isFinite)
+            }
+        }
+        XCTAssertNil(LoomWallpaperLayout.canvas(.list([.double(.infinity), .double(100)]), screen: CGSize(width: 100, height: 100)))
+        XCTAssertNil(LoomWallpaperLayout.canvas(.list([.double(.nan), .double(100)]), screen: CGSize(width: 100, height: 100)))
+    }
+
+    func testPieChartHoverFrameClampsExtremeAndNonFiniteTimes() {
+        var hover = PieChartHover()
+        hover.retarget(["a", "b"], selected: "a", at: 10)
+        XCTAssertGreaterThan(hover.frames, 1)
+        XCTAssertEqual(hover.frame(at: 1e20), hover.frames - 1)
+        XCTAssertEqual(hover.frame(at: -1e20), 0)
+        XCTAssertEqual(hover.frame(at: .infinity), hover.frames - 1)
+        XCTAssertEqual(hover.frame(at: -.infinity), 0)
+        XCTAssertEqual(hover.frame(at: .nan), 0)
+    }
+
+    func testStepSliderStateHandlesNonFiniteAndExtremePositions() {
+        var state = LoomStepSliderState()
+        _ = state.show(1, count: 4, changed: true, at: 0)
+        let geometry = LoomStepSliderGeometry(size: CGSize(width: 120, height: 40), count: 4, insets: Insets(), titled: false, markerWidths: [], scale: 1)
+        _ = state.press(at: CGPoint(x: 60, y: 20), in: geometry, lifts: false, reduceMotion: true, time: 0.1)
+        XCTAssertTrue(state.drag(toX: 1e20, in: geometry))
+        XCTAssertEqual(state.current, 3)
+        XCTAssertTrue(state.drag(toX: -1e20, in: geometry))
+        XCTAssertEqual(state.current, 0)
+        let released = state.release(reduceMotion: true, time: 0.2)
+        XCTAssertEqual(released?.index, 0)
+    }
+
+    func testPointerTransformColorIndexClampsExtremeValues() {
+        var motion = LoomPointerTransformState()
+        let spec = LoomPointerTransformSpec(value: .record(["raw": .bool(true)]))
+        motion.pose = SIMD3(1e25, 0, 1)
+        XCTAssertEqual(motion.colorIndex(spec: spec, count: 5), 4)
+        motion.pose = SIMD3(-1e25, 0, 1)
+        XCTAssertEqual(motion.colorIndex(spec: spec, count: 5), 0)
+    }
+
+    func testFormatFileSizeHandlesNonFiniteInputSafely() {
+        let locale = Locale(identifier: "en_US")
+        _ = LoomFormatters.formatFileSize(.infinity, locale: locale)
+        _ = LoomFormatters.formatFileSize(.nan, locale: locale)
+    }
+}

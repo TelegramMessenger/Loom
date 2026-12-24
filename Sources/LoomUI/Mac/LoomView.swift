@@ -48,6 +48,7 @@ public enum LoomLiveResizeEvent {
 
 extension LoomView: LoomHitWalkHost {}
 extension LoomView: LoomScaledDocument {}
+extension LoomView: LoomSecretFieldHost {}
 
 public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, LoomHorizontalScrollConsumer {
     private var storedRuntime: LoomRuntime
@@ -433,6 +434,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var boundFieldTexts: [ObjectIdentifier: String] = [:]
     private(set) var pressed: Element?
     public internal(set) var focused: Element?
+    var focusAnnouncer: (LoomAccessibilityElement) -> Void = { NSAccessibility.post(element: $0, notification: .focusedUIElementChanged) }
     let focusRing: CALayer = {
         let l = CALayer()
         l.borderWidth = 2
@@ -1326,11 +1328,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func syncShaderLibrary() {
-        let shaders = LoomShaderCode.shaders(in: runtime.document.meta)
-        if shaders.isEmpty || trust != .app || !LoomShaders.isAvailable {
+        var meta = runtime.document.meta
+        var shaders = LoomShaderCode.shaders(in: meta)
+        let portableOnly = trust != .app || !LoomShaders.allowsDocumentPrograms
+        if portableOnly {
+            shaders = shaders.compactMap(LoomShaderCode.portable)
+            meta["shaderLibrary"] = nil
+        }
+        renderer.portableShaders = trust == .app ? [] : Set(shaders.map(\.name))
+        if shaders.isEmpty || !LoomShaders.isAvailable {
             renderer.shaderLibrary = nil
         } else {
-            renderer.shaderLibrary = LoomShaders.library(for: runtime.document.meta, shaders: shaders) { [weak self] in
+            renderer.shaderLibrary = LoomShaders.library(for: meta, shaders: shaders, portableOnly: portableOnly) { [weak self] in
                 guard let self else { return }
                 self.renderer.detach(self.runtime.root)
                 self.update(force: true)
@@ -1757,7 +1766,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             guard e.kind == .text, e.style.counter.isEmpty else { return }
             if LoomHostText.id(e.style.spans) == nil {
                 guard let layer = e.renderObject as? TextLayer,
-                      TextRasterizer.tallBitmap(size: layer.bounds.size, scale: layer.contentsScale) != nil else { return }
+                      TextRasterizer.tallBitmap(size: layer.bounds.size, scale: layer.contentsScale, outset: layer.rasterOutset) != nil else { return }
                 e.dirty.insert(.paint)
             }
             e.invalidateLayout()

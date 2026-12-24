@@ -40,6 +40,10 @@ struct LoomAllowRule {
 
 enum LoomFieldLines {
     static func count(filling height: CGFloat, lineHeight: CGFloat, limit: Int) -> Int {
-        min(max(1, Int((height / max(1, lineHeight)).rounded())), max(1, limit))
+        let cap = max(1, limit)
+        guard height.isFinite, lineHeight.isFinite else { return height == .infinity ? cap : 1 }
+        let raw = (height / max(1, lineHeight)).rounded()
+        guard raw.isFinite else { return raw > 0 ? cap : 1 }
+        return Int(min(CGFloat(cap), max(1, raw)))
     }
 }

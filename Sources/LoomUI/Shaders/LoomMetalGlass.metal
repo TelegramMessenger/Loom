@@ -1324,6 +1324,23 @@ fragment float4 gc_vibrant_off_frag(GCOut in [[stage_in]], constant float* P [[b
     return gc_vibrant(in, backdrop.read(uint2(in.position.xy)), P, mask);
 }
 
+fragment float4 gc_soften_frag(GCOut in [[stage_in]], constant float* B [[buffer(2)]], texture2d<float> src [[texture(0)]]) {
+    float2 p = in.position.xy, step = float2(B[4], B[5]);
+    float2 low = max(float2(B[0], B[1]), 0.0), high = min(float2(B[2], B[3]), float2(src.get_width(), src.get_height()));
+    if (any(p < low) || any(p >= high)) return src.read(uint2(p));
+    int reach = int(ceil(B[6] * 3.0));
+    float4 sum = float4(0.0);
+    float total = 0.0;
+    for (int i = -reach; i <= reach; ++i) {
+        float2 q = p + step * float(i);
+        if (any(q < low) || any(q >= high)) continue;
+        float w = exp(-float(i * i) / (2.0 * B[6] * B[6]));
+        sum += src.read(uint2(q)) * w;
+        total += w;
+    }
+    return sum / total;
+}
+
 fragment half4 gc_group_frag(GCOut in [[stage_in]], half4 dst [[color(0)]], constant float* X [[buffer(2)]],
                              texture2d<half> src [[texture(0)]]) {
     half4 c = src.read(uint2(in.position.xy)) * half(X[0]);
@@ -1471,7 +1488,9 @@ fragment float4 gc_displace_native_frag(GCOut in [[stage_in]], float4 dst [[colo
     if (float(z) < 0.003921569) return dst;
     v = half2(float2(v) * shape_disp_scale(U));
     constexpr sampler sl(coord::pixel, address::clamp_to_edge, filter::linear);
-    half4 c = half4(snap.sample(sl, lg_sub_origin(px + D[5] * float2(v), in.org.xy))) * z;
+    float2 at = px + D[5] * float2(v);
+    if (D[7] > 0.0) at = clamp(at, ceil(float2(D[0], D[1]) - 0.001) + 0.5, floor(float2(D[2], D[3]) + 0.001) - 0.5);
+    half4 c = half4(snap.sample(sl, lg_sub_origin(at, in.org.xy))) * z;
     float4 c8 = rint(saturate(float4(c)) * 255.0) / 255.0;
     float k = clip.read(uint2(in.position.xy)).a;
     return dst * (1.0 - k * c8.a) + k * c8;
@@ -1528,7 +1547,9 @@ fragment float4 gc_displace_native_frag_tex(GCOut in [[stage_in]], texture2d<flo
     if (float(z) < 0.003921569) return dst;
     v = half2(float2(v) * shape_disp_scale(U));
     constexpr sampler sl(coord::pixel, address::clamp_to_edge, filter::linear);
-    half4 c = half4(snap.sample(sl, lg_sub_origin(px + D[5] * float2(v), in.org.xy))) * z;
+    float2 at = px + D[5] * float2(v);
+    if (D[7] > 0.0) at = clamp(at, ceil(float2(D[0], D[1]) - 0.001) + 0.5, floor(float2(D[2], D[3]) + 0.001) - 0.5);
+    half4 c = half4(snap.sample(sl, lg_sub_origin(at, in.org.xy))) * z;
     float4 c8 = rint(saturate(float4(c)) * 255.0) / 255.0;
     float k = clip.read(uint2(in.position.xy)).a;
     return dst * (1.0 - k * c8.a) + k * c8;
@@ -1709,8 +1730,11 @@ fragment float4 loom_glass_diff_keep_frag(GCOut in [[stage_in]], texture2d<float
     uint2 p = uint2(in.position.xy);
     float4 c = composite.read(p);
     float4 b = backdrop.read(p);
-    float2 low = float2(keep[0], keep[1]), high = float2(keep[2], keep[3]);
-    float2 q = abs(in.position.xy - (low + high) / 2) - (high - low) / 2 + keep[4];
-    bool inside = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) < keep[4] || (keep[4] == 0 && max(q.x, q.y) < 0);
+    bool inside = false;
+    for (int k = 0; k < 10; k += 5) {
+        float2 low = float2(keep[k], keep[k + 1]), high = float2(keep[k + 2], keep[k + 3]);
+        float2 q = abs(in.position.xy - (low + high) / 2) - (high - low) / 2 + keep[k + 4];
+        inside = inside || length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) < keep[k + 4] || (keep[k + 4] == 0 && max(q.x, q.y) < 0);
+    }
     return (inside || any(c != b)) ? c : float4(0.0);
 }

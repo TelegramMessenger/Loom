@@ -117,6 +117,38 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(widths, [[0, 48], [0, 48], [0, 12], [0, 24], [0, 24], [0, 48]])
     }
 
+    func testNestedViewportsClipWhatReachesOutside() throws {
+        let sheet = "<g id='sheet'><rect width='24' height='24' fill='red'/><rect x='24' width='24' height='24' fill='blue'/></g>"
+        let (cropped, warnings) = try vector("""
+        <svg viewBox="0 0 48 24"><defs>\(sheet)</defs>
+          <svg x="4" y="4" width="12" height="12" viewBox="24 0 24 24"><use href="#sheet"/></svg>
+          <rect width="48" height="2"/>
+        </svg>
+        """)
+        XCTAssertEqual(warnings, [])
+        XCTAssertNil(cropped.validate(.app))
+        XCTAssertEqual(cropped.nodes.map(\.group), [true, false, false, false])
+        XCTAssertEqual(cropped.nodes.map(\.clip), [0, -1, -1, -1])
+        XCTAssertEqual(cropped.nodes.map(\.end), [3, 2, 3, 4])
+        let clip = try XCTUnwrap(cropped.clips.first)
+        let edge = cropped.clipNodes[Int(clip.start)]
+        let corners = [0, 4].map { k in
+            CGPoint(x: CGFloat(cropped.points[Int(edge.pointStart) + k]), y: CGFloat(cropped.points[Int(edge.pointStart) + k + 1])).applying(cropped.transform(clip.transform))
+        }
+        XCTAssertEqual(corners, [CGPoint(x: 4, y: 4), CGPoint(x: 16, y: 16)])
+
+        func groups(_ symbol: String, style: String = "") throws -> [Bool] {
+            try vector("<svg viewBox='0 0 20 20'>\(style)<symbol id='s' viewBox='0 0 10 10' \(symbol)</symbol><use href='#s' width='20' height='20'/></svg>").0.nodes.map(\.group)
+        }
+        XCTAssertEqual(try groups("><circle r='10'/>"), [true, false])
+        XCTAssertEqual(try groups("><path d='M0 5h10' stroke='red' stroke-width='12'/>"), [true, false])
+        XCTAssertEqual(try groups("><path d='M1 5h8' stroke='red' stroke-width='2'/>"), [false])
+        XCTAssertEqual(try groups("><rect width='10' height='10'/>"), [false])
+        XCTAssertEqual(try groups("overflow='visible'><circle r='10'/>"), [false])
+        XCTAssertEqual(try groups("style='overflow: visible'><circle r='10'/>"), [false])
+        XCTAssertEqual(try groups("><circle r='10'/>", style: "<style>symbol { overflow: visible }</style>"), [false])
+    }
+
     func testUserSpacePercentagesFollowEachViewport() throws {
         let (c, _) = try vector("""
         <svg viewBox="0 0 48 48">
@@ -431,6 +463,23 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(content.height, 24)
         XCTAssertEqual(content.nodes.count, 1)
         XCTAssertEqual(Array(content.points), [8, 0, 40, 0, 40, 16, 8, 16])
+    }
+
+    func testUnknownKeywordsKeepTheInheritedVisibilityAndFillRules() throws {
+        for value in ["", "undefined", "even-odd"] {
+            let (c, _) = try vector("""
+            <svg viewBox="0 0 9 9">
+              <clipPath id="hole" clip-rule="evenodd"><path d="M0 0h9v9H0z M2 2h5v5H2z" clip-rule="\(value)"/></clipPath>
+              <g visibility="hidden"><rect width="9" height="9" visibility="\(value)"/></g>
+              <g fill-rule="evenodd"><path d="M0 0h9v9H0z M2 2h5v5H2z" fill-rule="\(value)" clip-path="url(#hole)"/></g>
+            </svg>
+            """)
+            XCTAssertEqual(c.nodes.count, 1, value)
+            XCTAssertEqual(c.nodes.first?.evenOdd, true, value)
+            XCTAssertEqual(c.clipNodes.first?.evenOdd, true, value)
+        }
+        let (reset, _) = try vector("<svg viewBox='0 0 9 9'><g visibility='hidden' fill-rule='evenodd'><rect width='9' height='9' visibility='initial' fill-rule='initial'/></g></svg>")
+        XCTAssertEqual(reset.nodes.map(\.evenOdd), [false])
     }
 
     func testStylesGradientsClipsAndUse() throws {
@@ -790,7 +839,7 @@ final class SVGTests: XCTestCase {
           </svg>
         </svg>
         """)
-        let node = try XCTUnwrap(content.nodes.first)
+        let node = try XCTUnwrap(content.nodes.last)
         XCTAssertEqual(content.transform(node.transform), CGAffineTransform(a: 10, b: 0, c: 0, d: 10, tx: 0, ty: -50))
     }
 
@@ -971,5 +1020,95 @@ final class SVGTests: XCTestCase {
         XCTAssertEqual(verbs(edgeContent, edgeContent.nodes[0]).filter { $0 == .cubic }.count, 4)
         XCTAssertEqual(verbs(edgeContent, edgeContent.nodes[1]).filter { $0 == .cubic }.count, 4)
         XCTAssertEqual(verbs(edgeContent, edgeContent.nodes[2]), [.move, .line, .line, .line, .close])
+    }
+
+    func testInvalidPaintOrderKeepsInheritedValue() throws {
+        let (content, _) = try vector("""
+        <svg viewBox="0 0 20 20">
+          <g paint-order="stroke fill">
+            <rect width="10" height="10" fill="red" stroke="blue" paint-order="bogus"/>
+            <rect width="10" height="10" fill="red" stroke="blue" paint-order="normal stroke"/>
+            <rect width="10" height="10" fill="red" stroke="blue" paint-order="fill fill"/>
+            <rect width="10" height="10" fill="red" stroke="blue" paint-order="normal"/>
+          </g>
+        </svg>
+        """)
+        XCTAssertEqual(content.nodes.count, 7)
+        for pair in 0..<3 {
+            let strokeNode = content.nodes[pair * 2]
+            let fillNode = content.nodes[pair * 2 + 1]
+            XCTAssertTrue(strokeNode.fill.isNone)
+            XCTAssertFalse(strokeNode.stroke.isNone)
+            XCTAssertFalse(fillNode.fill.isNone)
+            XCTAssertTrue(fillNode.stroke.isNone)
+        }
+        XCTAssertFalse(content.nodes[6].fill.isNone)
+        XCTAssertFalse(content.nodes[6].stroke.isNone)
+    }
+
+    func testTransformUnitsAreCaseInsensitive() throws {
+        let (content, _) = try vector("""
+        <svg viewBox="0 0 100 100">
+          <rect width="10" height="10" fill="red" transform="translate(10PX, 20PX)"/>
+          <rect width="10" height="10" fill="blue" transform="rotate(90DEG)"/>
+          <rect width="10" height="10" fill="green" transform="rotate(0.25TURN)"/>
+        </svg>
+        """)
+        XCTAssertEqual(content.nodes.count, 3)
+        let shifted = content.transform(content.nodes[0].transform)
+        XCTAssertEqual(shifted.tx, 10, accuracy: 0.0001)
+        XCTAssertEqual(shifted.ty, 20, accuracy: 0.0001)
+        let rotated = content.transform(content.nodes[1].transform)
+        XCTAssertEqual(rotated.a, 0, accuracy: 0.0001)
+        XCTAssertEqual(rotated.b, 1, accuracy: 0.0001)
+        XCTAssertEqual(rotated.c, -1, accuracy: 0.0001)
+        XCTAssertEqual(rotated.d, 0, accuracy: 0.0001)
+        let turned = content.transform(content.nodes[2].transform)
+        XCTAssertEqual(turned.a, 0, accuracy: 0.0001)
+        XCTAssertEqual(turned.b, 1, accuracy: 0.0001)
+    }
+
+    func testNegativeRadialGradientRadiusAndNegativeNestedSVGDimensions() throws {
+        let (content, _) = try vector("""
+        <svg viewBox="0 0 100 100">
+          <defs>
+            <radialGradient id="negR" r="-10">
+              <stop offset="0" stop-color="#ff0000"/>
+              <stop offset="1" stop-color="#0000ff"/>
+            </radialGradient>
+            <radialGradient id="negFR" r="0.5" fr="-0.2">
+              <stop offset="0" stop-color="#ff0000"/>
+              <stop offset="1" stop-color="#0000ff"/>
+            </radialGradient>
+          </defs>
+          <rect width="10" height="10" fill="url(#negR)"/>
+          <rect width="10" height="10" fill="url(#negFR)"/>
+          <svg width="-20" height="40">
+            <rect width="10" height="10" fill="green"/>
+          </svg>
+        </svg>
+        """)
+        XCTAssertEqual(content.nodes.count, 2)
+        XCTAssertEqual(content.nodes[0].fill, .color(0x0000_ffff))
+        XCTAssertEqual(content.gradients.count, 1)
+        XCTAssertEqual(content.gradients[0].coords[5], 0)
+    }
+
+    func testLongDecimalsGiveTheSamePointsAsTheirText() throws {
+        let numbers = ["0", "-0", "+7", "5.", ".5", "-.25", "53.3888407", "238.66666666666666", "0.12345678901234567890", "900719.9254740992",
+                       "900719.9254740993", "0.0000000000000000001", "12345.6789012345678901", "1e3", "-2.5E-3", "14.142135623730951"]
+        for number in numbers {
+            let expected = try XCTUnwrap(Double(number), number)
+            var scanner = NumberScanner(number + "em")
+            XCTAssertEqual(scanner.numberHere()?.bitPattern, expected.bitPattern, number)
+            XCTAssertEqual(scanner.i, number.utf8.count, number)
+        }
+        let (content, warnings) = try vector("<svg viewBox='0 0 100 100'><path d='M" + numbers.joined(separator: " ") + "'/></svg>")
+        XCTAssertEqual(warnings, [])
+        XCTAssertEqual(Array(content.points), numbers.map { Float(Double($0)!) })
+        for text in ["", "-", ".", "e5", "1e400"] {
+            var scanner = NumberScanner(text)
+            XCTAssertNil(scanner.numberHere(), text)
+        }
     }
 }

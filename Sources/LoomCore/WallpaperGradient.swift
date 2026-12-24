@@ -126,7 +126,8 @@ public enum LoomWallpaperGradient {
     }
 
     public static func morphSteps(duration: Double) -> [CGFloat] {
-        let maxFrame = Int(duration * 30)
+        guard duration.isFinite, duration > 0 else { return [] }
+        let maxFrame = Int(min(duration * 30, 3600))
         guard maxFrame > 1 else { return [] }
         return (0 ..< maxFrame).map { frameIndex in
             let t = curve(CGFloat(frameIndex) / CGFloat(maxFrame - 1))
@@ -144,10 +145,13 @@ public enum LoomWallpaperGradient {
 
 public enum LoomWallpaperLayout {
     public static func points(size: CGSize, rotation: CGFloat) -> (CGPoint, CGPoint) {
+        guard rotation.isFinite else { return (CGPoint(x: 0.5, y: 1), CGPoint(x: 0.5, y: 0)) }
         let angle = rotation * .pi / 180
-        let x = size.width * sin(angle) / size.height
+        let aspect: CGFloat = size.width.isFinite && size.height.isFinite && size.width > 0 && size.height > 0 ? size.width / size.height : 1
+        let x = aspect * sin(angle)
         let y = cos(angle)
         let length = x * x + y * y
+        guard length.isFinite, length > 0 else { return (CGPoint(x: 0.5, y: 1), CGPoint(x: 0.5, y: 0)) }
         let dx = x / length / 2, dy = y / length / 2
         return (CGPoint(x: 0.5 - dx, y: 0.5 + dy), CGPoint(x: 0.5 + dx, y: 0.5 - dy))
     }
@@ -158,7 +162,7 @@ public enum LoomWallpaperLayout {
             return screen
         case let .list(sides)? where sides.count == 2:
             let width = sides[0].asDouble ?? 0, height = sides[1].asDouble ?? 0
-            guard width > 0, height > 0 else { return nil }
+            guard width.isFinite, height.isFinite, width > 0, height > 0 else { return nil }
             return CGSize(width: min(width, 16384), height: min(height, 16384))
         default:
             return nil

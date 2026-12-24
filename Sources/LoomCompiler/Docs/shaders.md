@@ -11,12 +11,15 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 
 | Document trust | Shaders it may use | Numeric arguments | GPU budget per frame |
 |---|---|---|---|
-| `app` (screens the host ships, or a folder the host runs at app trust) | The 16 built-ins, its own `shader` blocks, and shaders the host registers from a package | Not clamped | 8 ms |
-| `user` (overrides, agent documents) and `untrusted` (third-party widgets) | The 16 built-ins only | Clamped to ±64 | 2 ms |
+| `app` (screens the host ships, or a folder the host runs at app trust) | The 17 built-ins, its own `shader` blocks in Loom shader or full Metal, and shaders the host registers from a package | Not clamped | 8 ms |
+| `user` (overrides, agent documents) and `untrusted` (third-party widgets) | The 17 built-ins and its own `shader` blocks written in Loom shader | Clamped to ±64 | 2 ms |
 
-- Custom Metal needs `app` trust at compile time and at render time. Below it, a `shader` block is a compile error, and so is a call to a name that is not a built-in.
+- A `shader` block is written in **Loom shader**, a safe subset of Metal Shading Language (below), or in full Metal. The compiler tries Loom shader first. A block outside it needs `app` trust; below it the block is a compile error at the first construct outside the subset.
+- Full Metal needs `app` trust at compile time and at render time, and so does a call to a name that is neither a built-in nor a block of the document.
 - A shader that goes over its budget three frames in a row is switched off and the plain view is shown.
 - With no Metal device, or an unknown name at run time, the view is drawn plain. The exception is `.layerEffect("identity", passes:)` with only `blur` passes: without Metal it is blurred on the CPU off the main thread, with the same `within`, `edge` and `linear` results.
+- On LoomDesktop (Linux and Windows) a `MetalView` whose block is Loom shader is drawn on the CPU from the same program: at most 384 pixels on its longer side, or 128 while it animates, scaled up to the view.
+- There, a `LOOM_MATERIAL` in Loom shader shades the CPU scene renderer once per vertex and the colours are blended across each triangle, so keep the colour detail in the geometry. Effects (`.colorEffect`, `.layerEffect`, `.distortionEffect`) of your own are not drawn on LoomDesktop yet.
 
 ## Built-in shaders
 
@@ -32,6 +35,7 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 | `pixellate` | `.layerEffect` | cell size |
 | `mosaic` | `.layerEffect`, `animated: true` | `[columns, rows]`, stage seconds, `[coarse, fine]` divisors, `[x, y]` block offset (below) |
 | `glow` | `.layerEffect` | colour, radius, strength |
+| `scatter` | `.layerEffect`, `animated: true` | blocks that leave in a sweeping front and fly by a formula (the `surface` topic) |
 | `aurora` | `MetalView`, `animated: true` | three colours, speed |
 | `gradient` | `MetalView` | two colours, angle in degrees |
 | `meshGradient` | `MetalView`, `animated: true` | four colours, phase offset, `[brightness, saturation, white]`, `[x, y, w, h]` canvas (below) |
@@ -39,7 +43,7 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 | `atlas` | `MetalView(instances:)` | optional tint colour |
 | `quad` | `MetalView(instances:)` | colour |
 
-## Writing your own (app trust only)
+## Writing your own
 
 Put a `shader` block at the top level of the file, next to components. Write the function with one macro, named like the block:
 
@@ -66,19 +70,36 @@ Text("Premium").padding(8).background("accent").cornerRadius(8).colorEffect("glo
 - Return premultiplied colours. A block may hold helper functions and several macros; only the one named like the block is callable from Loom.
 - A host can also register shaders from a `.metal` file in a Swift package (`LoomShaders.register(bundle: .module)`), written with the same macros from `LoomShaderHeader.metal`. They work in documents rendered at app trust.
 
+## Loom shader
+
+Loom shader is the part of Metal Shading Language that also compiles to WGSL (GPUI on Linux) and can be checked to be safe, so a document of any trust may carry it and it draws the same on every renderer. The examples above are all Loom shader. The compiler checks it and generates the Metal and WGSL itself; it never passes the text through.
+
+| Allowed | Notes |
+|---|---|
+| `float`, `half`, `int`, `uint`, `bool`, their 2–4 vectors, `float2x2`/`float3x3`/`float4x4` | `half` types compute as `float` |
+| Local and `constant` arrays of up to 256 values: `const float stops[3] = {0, 0.5, 1};` | Indexes are clamped to the array |
+| Helper functions declared before use, taking values and returning one | No recursion, no `void`, no `&`/`thread`/`device` parameters; a parameter of type `LoomShaderInputs`, `LoomContent`, `LoomInstance`, `LoomSurface` or `constant LoomUniforms &` passes that value through |
+| `if`/`else`, `? :`, `for (int i = A; i < B; i++)` with constant `A`, `B` and step, `break`, `continue`, `return` | A loop runs at most 1,024 times and nested loops 65,536 in all; for a bound known only at run time loop to a constant maximum and `break` |
+| Arithmetic, comparisons, `&&` `\|\|` `!`, integer `%` `&` `\|` `^` `~` `<<` `>>`, swizzles (`.xyz`, `.rgba`, assigned as `c.rg = …`) | Integer division by zero gives the dividend, shifts use the low 5 bits |
+| `abs sign floor ceil round trunc fract sqrt rsqrt exp exp2 log log2 sin cos tan asin acos atan atan2 sinh cosh tanh pow fmod mod min max clamp saturate mix step smoothstep fma length distance dot cross normalize reflect refract faceforward radians degrees transpose determinant fwidth dfdx dfdy select` | `mod` is floor-based like GLSL, `fmod` truncates like C |
+| `u.size`, `u.time`, `u.scale`, `u.targetSize`, `u.args[i]`, `loom_color(…)`, `loom_arg(u, i, fallback)`, `inputs.sample0/1(uv[, lod])`, `inputs.source(p)`, `layer.sample(p)`, `instance.…`, `surface.…`, `M_PI_F` | As in the tables above |
+
+Anything else is outside the subset: `#include` and `#define`, pointers and references, `device` and `threadgroup` memory, structs, `while`, `switch`, `discard_fragment`, `as_type`, Metal library calls not in the list, and textures other than the bound inputs. Below `app` trust the compiler names the first one and its line.
+
 ## What the compiler checks
 
-- The block defines `LOOM_…(name)` for its own name.
+- The block defines `LOOM_…(name)` for its own name. A Loom shader block holds exactly that entry, plus helpers and constants.
 - The kind matches the call: `MetalView` needs `LOOM_FILL`, `.colorEffect` needs `LOOM_COLOR_EFFECT`, and so on. `.shader` takes any effect.
 - A call passes no more arguments than the body reads (`u.args[i]`, `loom_arg(u, i, …)`). A literal number can't go where the body reads `loom_color(u.args[i])`, and a colour can't go where it reads a number.
-- The Metal source compiles: `loom_check` and `loomc` report the first Metal error at its `.loom` line.
-- Below app trust, a `shader` block or a name that is not a built-in is an error.
+- Loom shader is type-checked like Metal, with the same implicit conversions; the error names the line in the `.loom` file.
+- Full Metal source compiles: `loom_check` and `loomc` report the first Metal error at its `.loom` line.
 
 ## How it ships
 
 - `loomc` compiles the blocks ahead of time with `xcrun metal` and `metallib` and embeds the library in the `.loomb`, so a document shipped this way compiles nothing at run time.
 - A document that carries only source (an app-trust development override) compiles it at load through Metal's out-of-process compiler. The view is plain until the library is ready.
 - Each document has its own library, so two documents may use the same shader name.
+- A host prelude may declare `shader` blocks next to its components, so several screens share one shader. A document gets the blocks of the prelude core and of the families it loads (a family loads when the document mentions one of its names), checked at the document's trust; its own block of the same name replaces the prelude's.
 
 ## Pitfalls
 
@@ -207,13 +228,39 @@ MetalView("quad", "#34C759", instances: map(bars, (h, i) => ["key": i, "x": 12 +
 | `"trail"` | Motion blur: the engine draws weighted copies along the last move (below) | none |
 
 - Built-ins: `quad` fills each instance with its colour argument; `atlas` draws texture input 0 at the instance's cell, tinted by an optional colour argument. Give a texture input `"grid": [columns, rows]` to number its cells.
-- Your own (app trust): `LOOM_INSTANCE(name) { … }` with `position`, `instance` (`uv`, `cellUV`, `opacity`, `cell`, `index`, `args`, `cellRect`, `cellBox`), `u` and `inputs`. `cellRect` is the cell's texture rectangle (x, y, width, height in 0…1) and `cellBox` its box in points around the instance's origin (x, y, width, height), so a shader can place and sample a glyph exactly.
+- Your own: `LOOM_INSTANCE(name) { … }` with `position`, `instance` (`uv`, `cellUV`, `opacity`, `cell`, `index`, `args`, `cellRect`, `cellBox`), `u` and `inputs`. `cellRect` is the cell's texture rectangle (x, y, width, height in 0…1) and `cellBox` its box in points around the instance's origin (x, y, width, height), so a shader can place and sample a glyph exactly.
 - A shader the app registers with `LoomShaders.register(bundle:)` may be named here too: the compiler can't see it and doesn't check its kind.
 - Under `.animation`, instances move to their new values; with a spring an instance re-aimed in flight keeps its speed.
 - At most 512 instances (16,384 in app documents).
 - `"trail"` blurs a moving glyph without a record per copy. Fields: `"move": [dx, dy]` (points moved since the last frame), `"grow"` (scale change), `"spread": [width, change]` (a sideways smear and its change), `"soft"` (smear while still), `"limit"` (longest smear), `"frame"` (frame duration in seconds) and `"width"` (glyph width).
 - The engine draws up to 18 copies, as many as the smear needs at 90 frames per second, weighted towards the middle and sharing `"opacity"`; copies at or below 0.008 are skipped and each copy counts towards the limit.
 - Each copy moves the centre and `args[0]`, `args[1]` by its offset and adds its scale offset to `args[2]`, so a trail needs those three args as the glyph's x, y and scale; copies keep the record's size, so size it for the largest copy.
+
+## Placed instances
+
+`MetalView(name, instances: count, place: "placeName")` places `count` quads on the GPU. The `LOOM_PLACE` shader runs once per instance from `instance.index`, `u.time`, `u.size` and `u.args`, so sparks move every frame with no records and no document work:
+
+```loom
+shader spark """
+LOOM_INSTANCE(spark) {
+    float2 d = instance.uv - 0.5;
+    return half4(half3(instance.args.rgb), 1) * half(saturate(1 - length(d) * 2) * instance.opacity);
+}
+"""
+shader sparkPlace """
+LOOM_PLACE(sparkPlace) {
+    float a = instance.index * 2.39996 + u.time;
+    float2 at = u.size * 0.5 + float2(cos(a), sin(a)) * u.size.y * 0.4;
+    return float4x4(float4(at, 12, a), float4(1, 0.8, 0.3, 1), float4(0), float4(0.5 + 0.5 * sin(u.time + instance.index), 0, 0, 0));
+}
+"""
+MetalView("spark", instances: 64, place: "sparkPlace", animated: true).frame(width: 200, height: 120)
+```
+
+- The `float4x4` it returns holds, by column: centre x, y, side and rotation in radians; `instance.args` for the pixel shader; `instance.cellBox`; opacity and `instance.cell`.
+- A side or opacity of 0 or less skips the instance. Positions are in points from the top-left.
+- Both shaders read the same `args`. A place shader has no `position` and samples no textures; it is a Loom shader at every trust, and the CPU renderers run it too.
+- `count` has the limits of an instance list.
 
 ## Glyph atlases
 
@@ -239,7 +286,7 @@ MetalView("atlas", "#007AFF", instances: map(split(amount, ""), (c, i) => ["key"
 
 ## Scene3D materials
 
-In app documents a `LOOM_MATERIAL` shader shades `Mesh` and `Voxels` nodes with depth, 4× MSAA and the scene's shadows:
+A `LOOM_MATERIAL` shader shades `Mesh` and `Voxels` nodes with depth, 4× MSAA and the scene's shadows. Documents below app trust may name a material block written in Loom shader:
 
 ```loom
 shader gem """
@@ -265,12 +312,17 @@ ZStack {
 | `surface.color` | The node's colour (vertex colour × `.color`) |
 | `surface.view` | Unit vector from the surface to the camera |
 | `surface.screen` | 0…1 across the scene view, top-left origin |
+| `surface.local`, `surface.localNormal` | Position and unit normal in the mesh's own coordinates, before the node's transform |
+| `surface.localView` | Unit vector from the surface to the camera in the mesh's coordinates |
+| `surface.model` | The node's transform without translation, as a `float3x3` from mesh to world coordinates |
 | `u.camera`, `u.light` | Camera position; direction towards the directional light (`w`: intensity) |
 | `u.time`, `u.scale`, `u.viewport` | Scene clock, backing scale, drawable pixels |
 | `u.args[i]`, `loom_arg(u, i, fallback)`, `inputs.sample0/1(uv)` | As in other shaders |
 
 - `.shader(name, args: [...], textures: [...])`: up to 8 arguments and 2 texture inputs. Nodes with the same mesh, shader and arguments draw in one call.
 - `Model` nodes and `.ascii` scenes draw their built-in materials instead.
+- `Mesh(geometry: ["positions": [x, y, z, …], "normals": [...], "colors": [r, g, b, a, …], "indices": [...]])` draws your own triangles: up to 65,536 vertices and 196,608 indices, colours from 0 to 1 (the material reads them as `surface.color`, so they can carry per-vertex data), normals computed from the triangles when left out.
+- Without `indices` every three vertices are a triangle. Equal geometry values share one mesh.
 
 ## Staged mosaic reveal
 

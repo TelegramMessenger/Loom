@@ -75,8 +75,9 @@ static float3 loom_encode(float3 c) {
 "#;
 
 const MSL_LAYER_VS: &str = r#"
-vertex LoomOut loom_layer_vertex(uint id [[vertex_id]], constant float *v [[buffer(5)]]) {
-    constant float *p = v + id * 6;
+vertex LoomOut loom_layer_vertex(uint id [[vertex_id]], constant float *u [[buffer(4)]]) {
+    const uint corners[6] = {0, 1, 3, 1, 2, 3};
+    constant float *p = u + 14 + corners[id] * 6;
     LoomOut o;
     o.position = float4(p[0], p[1], 0., 1.);
     o.uv = float2(p[2], p[3]);
@@ -140,34 +141,6 @@ fragment float4 loom_gradient_fragment(LoomOut in [[stage_in]], constant float *
     float4 c = mix(float4(a[1], a[2], a[3], a[4]), float4(b[1], b[2], b[3], b[4]), f);
     float cover = loom_rrect(in.local, float4(0., 0., u[2], u[3]), float4(u[8], u[9], u[10], u[11]), u[13] > 0.5);
     return float4(c.rgb * c.a, c.a) * (u[1] * cover);
-}
-"#;
-
-const MSL_RING_FS: &str = r#"
-fragment float4 loom_ring_fragment(LoomOut in [[stage_in]], constant float *u [[buffer(4)]]) {
-    const float tau = 6.28318530717958647692;
-    float alpha = u[0], radius = u[4], half_width = u[5];
-    int count = int(u[6]);
-    float4 top = float4(u[7], u[8], u[9], u[10]);
-    float4 bottom = float4(u[11], u[12], u[13], u[14]);
-    constant float *arcs = u + 15;
-    float2 p = in.local - float2(u[2], u[3]) * 0.5;
-    float r = length(p);
-    float away = abs(r - radius);
-    if (away >= half_width + 0.5) {
-        return float4(0.);
-    }
-    float turn = atan2(p.y, p.x) / tau;
-    float gap = 1.;
-    for (int i = 0; i < count; i++) {
-        float middle = arcs[i * 2], half_length = arcs[i * 2 + 1];
-        float d = turn - middle;
-        gap = min(gap, abs(d - round(d)) - half_length);
-    }
-    float bend = sin(max(gap, 0.) * tau * 0.5);
-    float cover = saturate(0.5 + half_width - sqrt(away * away + 4. * r * radius * bend * bend));
-    float4 c = mix(top, bottom, saturate(in.uv.y));
-    return float4(c.rgb * c.a, c.a) * (alpha * cover);
 }
 "#;
 
@@ -235,9 +208,9 @@ fragment float4 loom_blend_fragment(LoomOut in [[stage_in]], constant float *u [
 const MSL_SHADOW_FS: &str = r#"
 fragment float4 loom_shadow_fragment(LoomOut in [[stage_in]], constant float *u [[buffer(4)]],
         texture2d<float> a [[texture(0)]], sampler s [[sampler(0)]]) {
-    float2 uv = in.uv - clamp(in.uv - float2(u[17], u[18]), 0., float2(u[19], u[20]));
-    float alpha = a.sample(s, uv).a * u[0] * u[16];
-    return float4(float3(u[13], u[14], u[15]) * alpha, alpha);
+    float2 uv = in.uv - clamp(in.uv - float2(u[5], u[6]), 0., float2(u[7], u[8]));
+    float alpha = a.sample(s, uv).a * u[0] * u[4];
+    return float4(float3(u[1], u[2], u[3]) * alpha, alpha);
 }
 "#;
 
@@ -282,8 +255,6 @@ static BACKDROP_SHADER: std::sync::LazyLock<&'static str> = std::sync::LazyLock:
 });
 static GRADIENT_SHADER: std::sync::LazyLock<&'static str> =
     std::sync::LazyLock::new(|| minify(&[MSL_HEADER, MSL_RRECT, MSL_GRADIENT_VS, MSL_GRADIENT_FS]));
-static RING_SHADER: std::sync::LazyLock<&'static str> =
-    std::sync::LazyLock::new(|| minify(&[MSL_HEADER, MSL_GRADIENT_VS, MSL_RING_FS]));
 
 /// The largest stop count that fits the custom pass uniform limit.
 pub(super) const MAX_GPU_STOPS: usize = (1023 - 14) / 5;
@@ -325,15 +296,14 @@ pub(super) fn layer(
     state: State,
     layer: Layer,
 ) -> Result<()> {
-    let mut vertices = [0f32; 36];
+    let mut uniforms = [0f32; 38];
     let [u0, v0, u1, v1] = layer.uv;
     let uv = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
-    for (n, corner) in [0, 1, 3, 1, 2, 3].into_iter().enumerate() {
-        let [x, y] = layer.corners[corner];
+    let vertices = uniforms[14..].as_chunks_mut::<6>().0;
+    for (([x, y], [u, v]), vertex) in layer.corners.into_iter().zip(uv).zip(vertices) {
         let [nx, ny] = ndc(layer.bounds, x, y);
-        vertices[n * 6..n * 6 + 6].copy_from_slice(&[nx, ny, uv[corner][0], uv[corner][1], x, y]);
+        *vertex = [nx, ny, u, v, x, y];
     }
-    let mut uniforms = [0f32; 21];
     uniforms[11..13].copy_from_slice(&layer.mask_offset);
     uniforms[0] = layer.opacity;
     uniforms[1] = layer.mask.is_some() as u32 as f32;
@@ -362,8 +332,8 @@ pub(super) fn layer(
             (*BLEND_SHADER, "loom_blend_fragment")
         }
         Style::Shadow(color, repeated) => {
-            uniforms[13..17].copy_from_slice(&components(color));
-            uniforms[17..21].copy_from_slice(&repeated);
+            uniforms[1..5].copy_from_slice(&components(color));
+            uniforms[5..9].copy_from_slice(&repeated);
             (*SHADOW_SHADER, "loom_shadow_fragment")
         }
     };
@@ -374,7 +344,7 @@ pub(super) fn layer(
         vertex: "loom_layer_vertex",
         fragment,
         uniforms: &uniforms,
-        vertices: &vertices,
+        vertices: &[],
         vertex_count: 6,
     };
     if let Style::Blend(_) = layer.style {
@@ -457,28 +427,21 @@ pub(super) fn backdrop(
     )
 }
 
-/// Paints opcode 4, 64 or 65 with a per-pixel shader. Returns false when the
-/// gradient has more stops than fit in the uniforms.
 pub(super) fn gradient(
     renderer: &mut MetalRenderer,
     scene: &mut Scene,
     state: State,
     item: &Record,
+    shape: Shape,
     uniforms: &mut Vec<f32>,
-) -> Result<bool> {
+) -> Result<()> {
     let p = item.p;
-    let count = word(p, 48) as usize;
-    if count > MAX_GPU_STOPS {
-        return Ok(false);
-    }
+    let stops = p[52..].as_chunks::<8>().0;
     let Shape {
         bounds,
         radii,
         curve,
-    } = state.shape(item);
-    if bounds.is_empty() || !bounds.intersects(&state.clip) || state.alpha <= 0. {
-        return Ok(true);
-    }
+    } = shape;
     uniforms.clear();
     uniforms.extend([
         item.op as f32,
@@ -492,19 +455,13 @@ pub(super) fn gradient(
         radii.top_right.0,
         radii.bottom_right.0,
         radii.bottom_left.0,
-        count as f32,
+        stops.len() as f32,
         curve as u32 as f32,
     ]);
-    for stop in p[52..].as_chunks::<8>().0 {
-        let [r, g, b, a] = word(stop, 4).to_be_bytes();
-        uniforms.extend([
-            scalar(stop, 0),
-            r as f32 / 255.,
-            g as f32 / 255.,
-            b as f32 / 255.,
-            a as f32 / 255.,
-        ]);
-    }
+    uniforms.extend(stops.iter().flat_map(|stop| {
+        let [r, g, b, a] = components(word(stop, 4));
+        [scalar(stop, 0), r, g, b, a]
+    }));
     renderer.paint_inputs(
         scene,
         CustomPass {
@@ -513,60 +470,6 @@ pub(super) fn gradient(
             source: *GRADIENT_SHADER,
             vertex: "loom_gradient_vertex",
             fragment: "loom_gradient_fragment",
-            uniforms,
-            vertices: &[],
-            vertex_count: 6,
-        },
-        [None, None],
-    )?;
-    Ok(true)
-}
-
-pub(super) fn ring(
-    renderer: &mut MetalRenderer,
-    scene: &mut Scene,
-    state: State,
-    item: &Record,
-    uniforms: &mut Vec<f32>,
-) -> Result<()> {
-    let p = item.p;
-    let m = state.matrix;
-    let [x, y, w, h, radius, width] = floats(p, 0);
-    let bounds = rect(m.sx * x + m.tx, m.sy * y + m.ty, m.sx * w, m.sy * h);
-    if radius <= 0. || width <= 0. || bounds.is_empty() || !bounds.intersects(&state.clip) {
-        return Ok(());
-    }
-    let scale = m.sx.min(m.sy);
-    uniforms.clear();
-    uniforms.extend([
-        state.alpha,
-        scale,
-        bounds.size.width.0,
-        bounds.size.height.0,
-        radius * scale,
-        width * scale / 2.,
-        0.,
-    ]);
-    uniforms.extend(components(word(p, 24)));
-    uniforms.extend(components(word(p, 28)));
-    for arc in p[36..].as_chunks::<8>().0 {
-        let half = scalar(arc, 4).min(TAU) / TAU / 2.;
-        if half > 0. {
-            uniforms.extend([scalar(arc, 0) / TAU + half, half]);
-            uniforms[6] += 1.;
-        }
-    }
-    if uniforms[6] == 0. {
-        return Ok(());
-    }
-    renderer.paint_inputs(
-        scene,
-        CustomPass {
-            bounds,
-            content_mask: state.mask(),
-            source: *RING_SHADER,
-            vertex: "loom_gradient_vertex",
-            fragment: "loom_ring_fragment",
             uniforms,
             vertices: &[],
             vertex_count: 6,
@@ -591,7 +494,6 @@ mod tests {
             MSL_LAYER_FS,
             MSL_GRADIENT_VS,
             MSL_GRADIENT_FS,
-            MSL_RING_FS,
             MSL_BACKDROP_VS,
             MSL_BACKDROP_FS,
             MSL_BLEND_FS,
@@ -603,7 +505,6 @@ mod tests {
             (*SHADOW_SHADER, "loom_layer_vertex", "loom_shadow_fragment"),
             (*BACKDROP_SHADER, "loom_backdrop_vertex", "loom_backdrop_fragment"),
             (*GRADIENT_SHADER, "loom_gradient_vertex", "loom_gradient_fragment"),
-            (*RING_SHADER, "loom_gradient_vertex", "loom_ring_fragment"),
         ];
         for (source, vertex, fragment) in passes {
             assert!(!source.is_empty());
@@ -622,7 +523,6 @@ mod tests {
             );
         }
         assert!(!SHADOW_SHADER.contains("loom_rrect"));
-        assert!(!RING_SHADER.contains("loom_rrect"));
         assert!(!BACKDROP_SHADER.contains("loom_decode"));
     }
 }

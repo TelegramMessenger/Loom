@@ -18,9 +18,10 @@ final class ShaderFillTests: XCTestCase {
 
         func reduceMotion() { painter.reducesMotion = true }
 
-        func nextFrame(at time: Double) -> Double? {
+        func nextFrame(at time: Double, media: Double = 0) -> Double? {
             let size = CGSize(width: 200, height: 200)
             painter.time = time
+            painter.media = media
             return painter.paint(session.layout(in: size), size: size, background: .clear)
         }
 
@@ -103,6 +104,48 @@ final class ShaderFillTests: XCTestCase {
         XCTAssertNotNil(stage.nextFrame(at: 20))
         XCTAssertNotNil(stage.nextFrame(at: 20.25))
         XCTAssertEqual(try stage.seconds("fill"), 0.75, accuracy: 1e-9)
+    }
+
+    func testShaderFillClockFreezesAndResumesAtItsCurrentPhase() throws {
+        let stage = try Stage("""
+        state moving = true
+        state speed = 0.0
+        MetalView("blob", "red", [7], animated: moving, clock: ["speed": speed])
+            .frame(width: 60, height: 60).id("fill")
+        """)
+
+        func frame(_ time: Double, _ phase: Double, moving: Bool, line: UInt = #line) throws {
+            XCTAssertEqual(stage.nextFrame(at: time) != nil, moving, line: line)
+            XCTAssertEqual(try stage.seconds("fill"), phase, accuracy: 1e-9, line: line)
+        }
+
+        try frame(10, 0, moving: false)
+        try frame(12, 0, moving: false)
+        stage.set("speed", .double(2))
+        try frame(20, 0, moving: true)
+        try frame(20.0625, 0.125, moving: true)
+        stage.set("speed", .double(0.5))
+        try frame(20.125, 0.25, moving: true)
+        try frame(20.1875, 0.28125, moving: true)
+        stage.set("moving", .bool(false))
+        try frame(21, 0.28125, moving: false)
+        stage.set("moving", .bool(true))
+        try frame(30, 0.28125, moving: true)
+        try frame(30.0625, 0.3125, moving: true)
+        stage.set("speed", .double(0))
+        try frame(30.125, 0.34375, moving: false)
+        try frame(40, 0.34375, moving: false)
+    }
+
+    func testShaderFillAnchorsToMediaTime() throws {
+        let stage = try Stage("""
+        MetalView("blob", animated: true, clock: ["since": 100, "from": 3, "speed": 0])
+            .frame(width: 60, height: 60).id("fill")
+        """)
+        XCTAssertNotNil(stage.nextFrame(at: 1, media: 99))
+        XCTAssertEqual(try stage.seconds("fill"), 3, accuracy: 1e-9)
+        XCTAssertNotNil(stage.nextFrame(at: 2, media: 101.5))
+        XCTAssertEqual(try stage.seconds("fill"), 4.5, accuracy: 1e-9)
     }
 
     func testAShaderWithoutADrawingStaysIdle() throws {
@@ -207,5 +250,74 @@ final class ShaderFillTests: XCTestCase {
         XCTAssertTrue(hostile.outlines(in: CGSize(width: 100, height: 100), at: .infinity).isEmpty)
         XCTAssertEqual(hostile.opacity(1, 1), 0)
         XCTAssertEqual(try blob([.null, .list([.int(0), .int(-5)])]).outlines(in: .zero, at: 0)[0].count, 48)
+    }
+
+    private func render(_ source: String, width: Int, height: Int) throws -> TestPNG.Picture {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let page = folder.appendingPathComponent("shader.loom"), picture = folder.appendingPathComponent("shader.png")
+        try Data(source.utf8).write(to: page)
+        let options = try Options([page.path, "--size", "\(width)x\(height)", "--scale", "1", "--wait", "0", "--shot", picture.path])
+        XCTAssertTrue(try Desktop.run(Screen(options), options))
+        return try XCTUnwrap(TestPNG.decode(try Data(contentsOf: picture)))
+    }
+
+    func testGradientRotatesAndMirrorsWithItsView() throws {
+        let rotated = try render("""
+        ZStack {
+            MetalView("gradient", "#ff3b30", "#007aff", 90).frame(width: 100, height: 100).rotation(45)
+        }.frame(width: 150, height: 150).background("#FFFFFF")
+        """, width: 150, height: 150)
+        let outer = rotated.rgb(20, 20), topTip = rotated.rgb(75, 15)
+        XCTAssertEqual(outer.r, 255)
+        XCTAssertEqual(outer.g, 255)
+        XCTAssertEqual(outer.b, 255)
+        XCTAssertGreaterThan(topTip.r, 180)
+        XCTAssertLessThan(topTip.g, 120)
+
+        let mirrored = try render("""
+        ZStack {
+            MetalView("gradient", "#ff3b30", "#007aff", 90).frame(width: 130, height: 90).cornerRadius(topLeading: 40).scaleX(-1)
+        }.frame(width: 150, height: 150).background("#FFFFFF")
+        """, width: 150, height: 150)
+        let left = mirrored.rgb(20, 75), right = mirrored.rgb(130, 75), topRight = mirrored.rgb(135, 35)
+        XCTAssertGreaterThan(left.b, left.r + 100)
+        XCTAssertGreaterThan(right.r, right.b + 100)
+        XCTAssertEqual(topRight.r, 255)
+        XCTAssertEqual(topRight.g, 255)
+        XCTAssertEqual(topRight.b, 255)
+    }
+
+    func testShaderFillsClipToARoundedParent() throws {
+        let reference = try render("""
+        ZStack {
+            ZStack {
+                Rect().fill("#000000").frame(width: 150, height: 90)
+            }.frame(width: 150, height: 110).background("#d8dce3").cornerRadius(40).clip()
+        }.frame(width: 200, height: 200).background("#FFFFFF")
+        """, width: 200, height: 200)
+        for fill in [
+            ##"MetalView("gradient", "#ff3b30", "#007aff", 90).frame(width: 150, height: 90).cornerRadius(10)"##,
+            ##"MetalView("aurora").frame(width: 150, height: 90).cornerRadius(10)"##,
+            ##"MetalView("meshGradient").frame(width: 150, height: 90).cornerRadius(10)"##,
+        ] {
+            let rendered = try render("""
+            ZStack {
+                ZStack {
+                    \(fill)
+                }.frame(width: 150, height: 110).background("#d8dce3").cornerRadius(40).clip()
+            }.frame(width: 200, height: 200).background("#FFFFFF")
+            """, width: 200, height: 200)
+            var leaked = 0
+            for y in 0..<200 {
+                for x in 0..<200 {
+                    let ref = reference.rgb(x, y), got = rendered.rgb(x, y)
+                    if ref == (255, 255, 255), got != (255, 255, 255) { leaked += 1 }
+                }
+            }
+            XCTAssertEqual(leaked, 0, fill)
+            XCTAssertFalse(rendered.rgb(40, 58) == (216, 220, 227), fill)
+        }
     }
 }

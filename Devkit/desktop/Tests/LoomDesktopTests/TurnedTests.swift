@@ -20,10 +20,77 @@ final class TurnedTests: XCTestCase {
         }
     }
 
+    func testAGradientTurnsWithItsView() throws {
+        let box = "Rect().gradient(colors: [\"#ff0000\", \"#ff0000\", \"#0000ff\", \"#0000ff\"], stops: [0, 0.5, 0.5, 1], angle: 0).frame(width: 80, height: 40)"
+        func halves(_ stack: String, _ colors: [String], _ size: String) throws -> Data {
+            try shot("\(stack)(spacing: 0) { \(colors.map { "Rect().fill(\"\($0)\").frame(\(size))" }.joined(separator: " ")) }")
+        }
+        let reversed = try halves("HStack", ["#0000ff", "#ff0000"], "width: 40, height: 40")
+        for half in [".rotation(180)", ".scale(x: -1, y: 1)", ".transform(matrix: [-1, 0, 0, -1, 0, 0])"] { XCTAssertEqual(try shot(box + half), reversed, half) }
+        XCTAssertEqual(try shot(box + ".rotation(90)"), try halves("VStack", ["#ff0000", "#0000ff"], "width: 40, height: 40"))
+    }
+
     func testAShadowTurnsWithItsView() throws {
         let plate = "Rect().fill(\"red\").frame(width: 80, height: 20).shadow(radius: 6, y: 8)"
         XCTAssertNotEqual(try shot(plate + ".rotation(180)"), try shot(plate))
         XCTAssertNotEqual(try shot("ZStack { \(plate) }.rotation(30)"), try shot("Rect().fill(\"red\").frame(width: 80, height: 20).rotation(30)"))
+    }
+
+    private static var draw: () -> Void = {}
+
+    private static func paint() {
+        Canvas().fill(CGRect(x: 0, y: 0, width: 100, height: 100), Ink(1, 1, 1))
+        draw()
+    }
+
+    private func capture(_ drawing: @escaping () -> Void) throws -> Data {
+        Self.draw = drawing
+        defer { Self.draw = {} }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        XCTAssertTrue(loom_host_capture(file.path, 100, 100, 1, { _, _, _, _ in TurnedTests.paint() },
+                                       { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
+        return try Data(contentsOf: file)
+    }
+
+    func testAShadowDrawnWithoutABitmapTurnsWithItsShape() throws {
+        let box = CGRect(x: 0, y: 0, width: 30, height: 20), black = Ink(0, 0, 0)
+        for turn in [Affine.scale(-1, 1).then(.translation(60, 30)), Affine.rotation(.pi / 4).then(.translation(50, 20)), Affine.rotation(.pi).then(.translation(70, 70))] {
+            var c = Canvas()
+            c.t = turn
+            let hard = try capture { c.shadow(box, Radii(4), dx: 12, dy: 6, blur: 0, black) }
+            XCTAssertEqual(hard, try capture { c.moved(12, 6, opacity: 1).fill(box, Radii(4), black) })
+            let soft = try capture { c.shadow(box, Radii(4), dx: 12, dy: 6, blur: 3, black) }
+            XCTAssertNotEqual(soft, hard)
+            XCTAssertNotEqual(soft, try capture {})
+        }
+    }
+
+    private func pixels(_ drawing: @escaping () -> Void) throws -> [UInt8] {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try capture(drawing).write(to: file)
+        let id = loom_image_open(file.path)
+        defer { loom_image_close(id) }
+        var bytes = [UInt8](repeating: 0, count: 100 * 100 * 4), read = false
+        _ = try capture { if !read { read = loom_image_copy(id, &bytes, bytes.count) } }
+        XCTAssertTrue(read)
+        return bytes
+    }
+
+    func testATurnedShadowIsAsSoftAsAnUprightOne() throws {
+        let box = CGRect(x: 0, y: 0, width: 30, height: 20)
+        func shadow(_ turn: Affine, dx: Double, dy: Double) throws -> [UInt8] {
+            var c = Canvas()
+            c.t = turn
+            return try pixels { c.shadow(box, Radii(4), dx: dx, dy: dy, blur: 3, Ink(0, 0, 0)) }
+        }
+        let pairs = [(try shadow(Affine.rotation(.pi).then(.translation(70, 70)), dx: 12, dy: 6), try shadow(.translation(40, 50), dx: -12, dy: -6)),
+                     (try shadow(Affine.scale(-2, 2).then(.translation(80, 10)), dx: 0, dy: 6), try shadow(Affine.scale(2, 2).then(.translation(20, 10)), dx: 0, dy: 6))]
+        for (turned, upright) in pairs {
+            XCTAssertTrue(upright.contains { $0 > 20 && $0 < 235 })
+            XCTAssertLessThanOrEqual(zip(turned, upright).map { abs(Int($0) - Int($1)) }.max() ?? 255, 32)
+        }
     }
 
     func testARoundedClipTurnsWithItsChildren() throws {
@@ -37,6 +104,21 @@ final class TurnedTests: XCTestCase {
     func testAViewThatCannotBeTurnedAsAWholeTurnsItsChildren() throws {
         let label = "Text(\"Turned\").font(24)", emoji = "Text(\"🙂\").opacity(0.01)"
         XCTAssertNotEqual(try shot("VStack { \(label) \(emoji) }.rotation(180)"), try shot("VStack { \(emoji) \(label) }"))
+    }
+
+    func testASqueezedViewKeepsItsDetailInFewSizes() {
+        guard loom_glass_supported() else { return }
+        func size(_ t: Affine) -> Double {
+            var canvas = Canvas(), size = 0.0
+            canvas.t = t
+            _ = canvas.turned(Area(left: 0, top: 0, right: 100, bottom: 100)) { inner, _ in size = inner.t.a }
+            return size
+        }
+        for (across, down, expected) in [(1.0, 0.3, 1.0), (1.02, 0.2, 1), (0.1, 0.5, 0.5), (0.3, 0.7, 11 / 16), (4, 1, 2), (1e-3, 2e-3, 1 / 16)] {
+            XCTAssertEqual(size(.scale(across, down)), expected)
+            XCTAssertEqual(size(Affine.scale(across, down).then(.rotation(1))), expected)
+        }
+        XCTAssertEqual(size(Affine.scale(0.3, 0.3).then(.rotation(1))), 0.3, accuracy: 1 / 4096)
     }
 
     func testAPlaceIsKeptInTheWindowThroughTurns() {

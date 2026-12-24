@@ -440,33 +440,9 @@ public final class LoomContextInk {
         }
     }
 
-    public struct Geometry {
-        public let frame: CGRect
-        public let topLeading: CGFloat
-        public let topTrailing: CGFloat
-        public let bottomLeading: CGFloat
-        public let bottomTrailing: CGFloat
-    }
+    public typealias Geometry = LoomInkGeometry
 
-    public func geometry(of id: String) -> Geometry? {
-        func find(_ element: Element, origin: CGPoint) -> Geometry? {
-            let style = element.style
-            guard !style.hidden else { return nil }
-            let frame = element.frame.offsetBy(dx: origin.x + style.offsetX, dy: origin.y + style.offsetY)
-            if style.id == id {
-                let radius = style.cornerRadius
-                let corners = LoomCornerRadii(style.corners, fallback: radius)
-                let limit = max(0, min(frame.width, frame.height) / 2)
-                return Geometry(frame: frame, topLeading: min(limit, corners?.topLeading ?? radius), topTrailing: min(limit, corners?.topTrailing ?? radius),
-                                bottomLeading: min(limit, corners?.bottomLeading ?? radius), bottomTrailing: min(limit, corners?.bottomTrailing ?? radius))
-            }
-            for child in element.children {
-                if let result = find(child, origin: element.kind.isTransparent ? origin : frame.origin) { return result }
-            }
-            return nil
-        }
-        return find(runtime.root, origin: .zero)
-    }
+    public func geometry(of id: String) -> Geometry? { Geometry(of: id, in: runtime.root) }
 
     public func renderedImage(scale: CGFloat, colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB()) -> CGImage? {
         displayList.image(in: CGRect(origin: .zero, size: size), scale: scale, space: colorSpace)

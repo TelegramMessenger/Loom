@@ -221,7 +221,7 @@ impl LoomConic {
                 } else {
                     1.
                 };
-                data.extend_from_slice(&[b, g, r, a * cover].map(|c| c.round() as u8));
+                data.extend_from_slice(&[b, g, r, a * cover].map(super::soft::round_channel));
             }
         }
         data
@@ -366,6 +366,13 @@ mod tests {
 
     fn stops() -> [Stop; 2] {
         [(0., rgba(0xff000080).into()), (1., rgba(0x0000ff80).into())]
+    }
+
+    #[test]
+    fn rounds_bgra_channels_at_half_boundaries() {
+        let rgba = [0.5_f32.next_down(), 0.5, 254.5, 127.5];
+        let bytes = centered().raster_pixels([1, 1], 0., |_| rgba);
+        assert_eq!(bytes, [255, 1, 0, 128]);
     }
 
     #[test]

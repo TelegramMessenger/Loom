@@ -4,7 +4,7 @@ import Foundation
 import PlatformServices
 import PlatformWindows
 
-final class WindowsScreens: PlatformScreens {
+final class WindowsScreens: PlatformScreens, PlatformWindowInspecting {
     typealias Listed = (monitor: WindowsMonitor, isActive: Bool)
 
     private static let listing = NSLock()
@@ -25,6 +25,10 @@ final class WindowsScreens: PlatformScreens {
         let monitors = list()
         let layout = WindowsDisplayLayout(monitors.map(\.monitor))
         return monitors.first(where: \.isActive).flatMap { layout.screen(for: $0.monitor.bounds) } ?? layout.screens.first
+    }
+
+    func inspectWindow(number: Int) -> PlatformWindowInfo? {
+        PlatformScreensStore<WindowsDisplayLayout>(source: CurrentMonitors(list().map(\.monitor)), windows: HostProcessShell()).inspectWindow(number: number)
     }
 
     func observeParameters(_ handler: @escaping () -> Void) -> PlatformObservation {
@@ -65,5 +69,14 @@ final class WindowsScreens: PlatformScreens {
             return listed
         }
     }
+}
+
+private final class CurrentMonitors: WindowsDisplaySource {
+    private let monitors: [WindowsMonitor]
+
+    init(_ monitors: [WindowsMonitor]) { self.monitors = monitors }
+
+    func currentMonitors() -> [WindowsMonitor] { monitors }
+    func observeDisplayChanges(_ handler: @escaping () -> Void) -> PlatformObservation { PlatformBlockObservation {} }
 }
 #endif

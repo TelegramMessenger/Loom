@@ -76,6 +76,35 @@ public enum MeshLibrary {
         return m
     }
 
+    static var custom: [Value: MeshEntry] = [:]
+    static var customOrder: [Value] = []
+
+    static var recentCustom: [(Value, MeshEntry)] = []
+
+    public static func custom(_ v: Value) -> MeshEntry? {
+        if let hit = recentCustom.first(where: { $0.0 == v }) { return hit.1 }
+        let m: MeshEntry
+        if let cached = custom[v] {
+            m = cached
+        } else {
+            guard let data = CustomMesh3D.data(v) else { return nil }
+            m = MeshEntry(data)
+            remember(v, m)
+        }
+        recentCustom.insert((v, m), at: 0)
+        if recentCustom.count > 4 { recentCustom.removeLast() }
+        return m
+    }
+
+    private static func remember(_ v: Value, _ m: MeshEntry) {
+        if custom.count >= maxCachedModels, let old = customOrder.first {
+            custom[old] = nil
+            customOrder.removeFirst()
+        }
+        custom[v] = m
+        customOrder.append(v)
+    }
+
     public static func voxelSource(_ v: Value) -> Value3DSource? {
         guard case let .record(r) = v, let size = r["size"]?.asList, let palette = r["palette"]?.asList, let grid = r["grid"]?.asString else { return nil }
         guard size.count == 3, (1...64).contains(palette.count) else { return nil }
@@ -103,6 +132,7 @@ public final class Node3D {
     public enum LightKind: UInt8 { case directional, ambient, point }
 
     public weak var element: Element?
+    fileprivate weak var owner: Scene3DModel?
     public internal(set) var kind: Kind = .group
     var terrain: TerrainInstance?
     var parent = -1
@@ -378,6 +408,7 @@ public final class Scene3DModel {
     }
 
     var particlesActive: Bool { particleNodes.contains { $0.shown && ($0.particles?.count ?? 0) > 0 } }
+    var hasGrass = false
     var swayingGrass = false
     var ids: [String: Int] = [:]
     var tags: [String: Int32] = [:]
@@ -386,6 +417,7 @@ public final class Scene3DModel {
     var panelNodes: [ObjectIdentifier: Node3D] = [:]
     var modelResolver: ((_ name: String, _ trust: LoomTrust) -> Model3DAsset?)?
     var trust: LoomTrust = .app
+    public var portableMaterials: [String: LoomShaderProgram] = [:]
     var allowsPhysics = true
     public internal(set) var animatingModels = false
     var modelEvents: [(name: String, id: String, clip: String)] = []
@@ -423,10 +455,12 @@ public final class Scene3DModel {
 
     func existing(_ c: Element) -> Node3D? {
         if !panelNodes.isEmpty, c.style.panel3d != .null { return panelNodes[ObjectIdentifier(c)] }
-        return c.renderObject as? Node3D
+        guard let node = c.renderObject as? Node3D, node.owner === self else { return nil }
+        return node
     }
 
     func attach(_ n: Node3D, _ c: Element) {
+        n.owner = self
         if c.style.panel3d != .null { panelNodes[ObjectIdentifier(c)] = n } else { c.renderObject = n }
     }
     public internal(set) var time: Double = 0
@@ -465,10 +499,26 @@ public final class Scene3DModel {
     }
 
     private func resolveModelAsset(_ name: String) -> Model3DAsset? {
-        if let resolver = modelResolver {
-            return resolver(name, trust)
-        }
+        guard (1...200).contains(name.utf8.count) else { return nil }
+        if let resolver = modelResolver { return resolver(name, trust) }
+        guard trust == .app else { return nil }
         return ModelLibrary.asset(named: name, trust: trust)
+    }
+
+    func dispatchModelEvents(parameters: Int?, to handle: (String, [Value]) -> Void) {
+        guard !modelEvents.isEmpty else { return }
+        guard let parameters else {
+            modelEvents.removeAll(keepingCapacity: true)
+            return
+        }
+        let queued = modelEvents
+        modelEvents.removeAll(keepingCapacity: true)
+        for event in queued {
+            var args: [Value] = [.string(event.name)]
+            if parameters >= 2 { args.append(.string(event.id)) }
+            if parameters >= 3 { args.append(.string(event.clip)) }
+            handle("animationEvent", args)
+        }
     }
 
     func refreshPendingModels() -> Bool {
@@ -600,7 +650,11 @@ public final class Scene3DModel {
             structureDirty = true
         case "mesh":
             n.kind = .mesh
-            n.mesh = MeshLibrary.primitive(r["shape"]?.asString ?? "box")
+            if let geometry = r["geometry"], geometry != .null {
+                n.mesh = MeshLibrary.custom(geometry)
+            } else {
+                n.mesh = MeshLibrary.primitive(r["shape"]?.asString ?? "box")
+            }
             n.modelAsset = nil
             n.animPlayer = nil
             n.modelName = ""
@@ -782,7 +836,7 @@ public final class Scene3DModel {
                     if n.gloss?.textures != nil { usesMaterialShaders = true }
                 }
                 if kind == "shader" {
-                    if trust == .app, case let .string(name)? = mr["_0"] ?? mr["name"], !name.isEmpty, name.utf8.count <= 200 {
+                    if case let .string(name)? = mr["_0"] ?? mr["name"], !name.isEmpty, name.utf8.count <= 200, trust == .app || portableMaterials[name] != nil {
                         n.material = SceneMaterialShader.kind
                         n.materialShader = SceneMaterialShader(name: name, args: Array((mr["args"]?.asList ?? []).prefix(8)), textures: mr["textures"])
                         usesMaterialShaders = true
@@ -971,6 +1025,7 @@ public final class Scene3DModel {
                     let n: Node3D
                     if let found = existing(c) {
                         n = found
+                        if n.bodySpec != .null { hasBodies = true }
                     } else {
                         n = Node3D(c)
                         attach(n, c)
@@ -1058,6 +1113,7 @@ public final class Scene3DModel {
         particleNodes.removeAll(keepingCapacity: true)
         shimmering = false
         grassPushers.removeAll(keepingCapacity: true)
+        hasGrass = false
         swayingGrass = false
         hasWater = false
         hasCutout = false
@@ -1088,9 +1144,12 @@ public final class Scene3DModel {
                     n.glyphMaterialSlots = asset.materials.map { m in g.glyph(forMaterial: m.glyphKey).map(slot) ?? n.glyphIndex }
                 }
             }
-            if n.kind == .grass, let g = n.grass, g.sway > 0, !g.cards.isEmpty { swayingGrass = true }
-            if n.kind == .grass, let g = n.grass, g.live.rate > 0, !g.cards.isEmpty { shimmering = true }
             if n.kind == .grass, let g = n.grass {
+                if !g.cards.isEmpty {
+                    hasGrass = true
+                    if g.sway > 0 { swayingGrass = true }
+                    if g.live.rate > 0 { shimmering = true }
+                }
                 for id in g.push where grassPushers.count < 4 && !grassPushers.contains(where: { $0.id == id }) { grassPushers.append((id, g.pushRadius)) }
             }
             if n.swaySpec != nil, swayNodes.count < Self.maxSwayNodes { swayNodes.append(n) }
@@ -1107,6 +1166,18 @@ public final class Scene3DModel {
             }
         }
         batchesDirty = false
+    }
+
+    static func wind(_ fields: Value) -> F3 {
+        var total = F3.zero
+        for item in (fields.asList ?? []).prefix(16) {
+            guard case let .record(r) = item, r["case"]?.asString == "wind" else { continue }
+            let v = Scene3DModel.vec(r["vector"], .zero)
+            let strength = Scene3DModel.float(r["strength"], 1)
+            guard v.x.isFinite, v.y.isFinite, v.z.isFinite, strength.isFinite else { continue }
+            total += v * max(-100, min(100, strength))
+        }
+        return total.clamped(lowerBound: F3(repeating: -100), upperBound: F3(repeating: 100))
     }
 
     static func tweenCurve(_ curve: LoomCurve?) -> LoomCurve? {

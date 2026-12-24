@@ -1,4 +1,3 @@
-import CLoomHost
 @testable import LoomDesktop
 import LoomCore
 import XCTest
@@ -145,15 +144,8 @@ final class ConfirmDialogTests: XCTestCase {
         }
     }
 
-    private func startTextSystem() throws {
-        let image = folder.appendingPathComponent("text.png")
-        let captured = loom_host_capture(image.path, 96, 96, 1, { _, _, _, _ in },
-                                         { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
-        guard captured else { throw Failure("Could not initialize the desktop text system") }
-    }
-
     func testALongQuestionEndsAboveTheButtons() throws {
-        try startTextSystem()
+        prepareDesktopText()
         let long = Array(repeating: "You will not receive new messages.", count: 6).joined(separator: " ")
         let screen = try open(#"ui.confirm("agreed", "Leave the group?", "\#(long)", "Leave the group", false, "Stay a while longer")"#)
         for height in [400.0, 240] {

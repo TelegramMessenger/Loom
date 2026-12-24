@@ -2,15 +2,30 @@ import Foundation
 import LoomCore
 
 final class FieldTexts {
-    private var kept: [String: String] = [:]
+    enum Key: Hashable {
+        case id(String)
+        case secret(String)
 
-    static func key(_ e: Element) -> String? {
-        let s = e.style
-        if !s.secretField.isEmpty { return s.secretField }
-        return s.binding == nil && s.onChange == nil && !s.id.isEmpty ? s.id : nil
+        var name: String {
+            switch self {
+            case let .id(name), let .secret(name): return name
+            }
+        }
     }
 
-    subscript(key: String) -> String {
+    private var kept: [Key: String] = [:]
+
+    static func key(_ e: Element) -> Key? {
+        let s = e.style
+        if !s.secretField.isEmpty { return .secret(s.secretField) }
+        return s.binding == nil && s.onChange == nil && !s.id.isEmpty ? .id(s.id) : nil
+    }
+
+    static func value(_ text: String, for e: Element) -> String {
+        e.kind == .codeField ? LoomCodeEntry.digits(in: text).prefix(Field.limit(e)).map(String.init).joined() : text
+    }
+
+    subscript(key: Key) -> String {
         get { kept[key] ?? "" }
         set { kept[key] = newValue }
     }
@@ -21,6 +36,8 @@ final class FieldTexts {
 final class Field {
     weak var element: Element?
     private let texts: FieldTexts
+    private let secretName: String
+    var ownsInput: Bool { element?.style.secretField == secretName }
     var editor: LoomFieldEditor {
         didSet {
             let old = oldValue.edit, new = editor.edit
@@ -37,21 +54,24 @@ final class Field {
 
     init(_ element: Element, texts: FieldTexts = FieldTexts(), session: UInt32, since: Double) {
         self.element = element
+        secretName = element.style.secretField
         self.texts = texts
         self.since = since
         synced = KeyEntry.holds(element) ? "" : texts.text(element)
-        editor = LoomFieldEditor(text: synced, multiline: Self.multiline(element), limit: Self.limit(element), sessionID: UInt64(session))
+        editor = LoomFieldEditor(text: synced, multiline: Self.takesLines(element), limit: Self.limit(element), sessionID: UInt64(session))
         editor.edit.allow = element.style.allow
     }
 
     static let kinds: Set<NodeKind> = [.textField, .searchField, .tokenField, .codeField, .keyEntry]
     static func takes(_ e: Element) -> Bool { kinds.contains(e.kind) }
-    static func opens(_ e: Element) -> Bool { !e.style.disabled || KeyEntry.holds(e) }
+    static func takesKeys(_ e: Element) -> Bool { KeyEntry.holds(e) || e.kind == .codeField }
+    static func opens(_ e: Element) -> Bool { !e.style.disabled || takesKeys(e) }
     static func secret(_ e: Element) -> Bool { e.style.secure || !e.style.secretField.isEmpty }
     static func limit(_ e: Element) -> Int { e.kind == .codeField ? max(1, e.style.columns) : max(0, e.style.limit) }
     static func multiline(_ e: Element) -> Bool { e.kind == .textField && e.style.lineLimit > 1 }
     static func wraps(_ e: Element, empty: Bool) -> Bool { multiline(e) || empty && wrapsPlaceholder(e) }
     static func wrapsPlaceholder(_ e: Element) -> Bool { e.kind == .textField && e.style.placeholderLines != 1 && !e.style.placeholder.isEmpty }
+    static func takesLines(_ e: Element) -> Bool { multiline(e) && !e.style.secure }
     static let margin = 5.0
     static func bare(_ e: Element) -> Bool { e.kind == .textField && [nil, .token("clear"), .rgba(0)].contains(e.style.background) }
     static func edge(_ e: Element) -> CGFloat { 10 }
@@ -101,7 +121,7 @@ final class Field {
     func sync() -> Bool {
         guard let element, !KeyEntry.holds(element) else { return false }
         edit.limit = Self.limit(element)
-        edit.multiline = Self.multiline(element)
+        edit.multiline = Self.takesLines(element)
         edit.allow = element.style.allow
         guard FieldTexts.key(element) != nil || element.style.binding != nil && edit.marked == nil else { return false }
         return sync(text: texts.text(element))
@@ -124,7 +144,7 @@ final class Field {
     }
 
     func unsaved() -> String? {
-        guard edit.marked == nil || edit.allow.isEmpty else { return nil }
+        guard edit.marked == nil || edit.allow.isEmpty && (edit.limit <= 0 || edit.text.count <= edit.limit) else { return nil }
         let text = element?.kind == .searchField ? LoomSearchFieldText.query(edit.text) : edit.text
         guard !matchesSyncedText(text) else { return nil }
         synced = text
@@ -152,7 +172,6 @@ struct FieldLayout {
     private let secure: Bool
     private let wraps: Bool
     private let mirrored: Bool
-    private(set) var cells: [CGRect] = []
 
     init(_ e: Element, _ type: Typesetter, field: Field?, texts: FieldTexts) {
         let inset = Field.inset(e), edge = Field.edge(e), multiline = Field.multiline(e)
@@ -171,9 +190,6 @@ struct FieldLayout {
         align = multiline ? e.style.textAlign : .start
         secure = e.style.secure
         wraps = wrapped
-        guard e.kind == .codeField else { return }
-        let row = LoomCodeCells(count: max(1, e.style.columns), in: e.frame.size)
-        cells = (0..<row.count).map(row.frame)
     }
 
     var sizes: [CGSize] { [area.size, CGSize(width: textWidth, height: Double(block.size.height))] }
@@ -188,7 +204,6 @@ struct FieldLayout {
     }
 
     func caret(_ offset: Int) -> CGRect {
-        if !cells.isEmpty { return cells[max(0, min(cells.count - 1, offset))] }
         let byte = edit.text.isEmpty ? 0 : byte(offset)
         let line = line(offset, byte)
         let baseline = block.baselines.indices.contains(line) ? block.baselines[line] : 0
@@ -197,13 +212,12 @@ struct FieldLayout {
     }
 
     func rects(_ range: Range<Int>) -> [CGRect] {
-        guard cells.isEmpty, !range.isEmpty, !edit.text.isEmpty else { return [] }
+        guard !range.isEmpty, !edit.text.isEmpty else { return [] }
         return block.rects(byte(range.lowerBound), byte(range.upperBound)) { CGPoint(x: lead($0), y: top) }
     }
 
     func spot(_ p: CGPoint) -> FieldSpot {
-        guard cells.isEmpty else { return FieldSpot(offset: min(edit.length, cells.lastIndex { $0.minX <= p.x } ?? 0), line: 0) }
-        return spot(max(0, min(block.lines - 1, Int((Double(p.y) - top) / max(1, block.height)))), x: Double(p.x))
+        spot(max(0, min(block.lines - 1, Int((Double(p.y) - top) / max(1, block.height)))), x: Double(p.x))
     }
 
     private func spot(_ line: Int, x: Double) -> FieldSpot {

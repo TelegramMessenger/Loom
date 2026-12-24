@@ -251,4 +251,277 @@ final class MetalTabBarTests: XCTestCase {
         spin()
         XCTAssertNil(raised()?.contents)
     }
+
+    func testAnElasticBarRecolorsTheIconsUnderTheLensAndMovesInWholePoints() throws {
+        let tabs = """
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                for i in range(4) key i {
+                    ZStack(alignment: .topLeading) {
+                        ZStack { Rect().fill("#808080").frame(width: 20, height: 20) }.margin(leading: 39, top: 10).background("#00000000").id("tabs.icon." + str(i))
+                    }.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
+                        .accessibility(str(i), role: "radioButton", value: i == 0)
+                }
+            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
+        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
+        """
+        let view = try view(tabs, state: """
+        meta tabGroup = "tabs"
+        meta tabGroupState = "group"
+        meta tabGroupElasticSelection = true
+        meta tabGroupInk = "text"
+        meta tabGroupSelectedInk = "accent"
+        state group = ["selected": 0, "reorder": false, "hidden": false]
+        """, height: 200)
+        show(view)
+        view.updateNow()
+        spin()
+        let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self)), items = try XCTUnwrap(element(view, id: "tabs.items")?.renderObject as? CALayer)
+        let overlay = try XCTUnwrap(items.superlayer?.sublayers?.drop { $0 !== items }.dropFirst().first as? LoomMetalGlassLayer)
+        XCTAssertNil(overlay.contents)
+        let metal = try XCTUnwrap(plugin.lens?.metal)
+        XCTAssertEqual(metal.ink?.icons.count, 4)
+        plugin.beginSelection(at: CGPoint(x: 53, y: 24), timestamp: 1)
+        plugin.updateSelection(at: CGPoint(x: 60, y: 24), timestamp: 100)
+        let held = plugin.selectionFrame
+        plugin.updateSelection(at: CGPoint(x: 60.4, y: 24), timestamp: 100)
+        XCTAssertEqual(plugin.selectionFrame, held)
+        plugin.updateSelection(at: CGPoint(x: 61, y: 24), timestamp: 100)
+        XCTAssertNotEqual(plugin.selectionFrame, held)
+        plugin.updateSelection(at: CGPoint(x: 53, y: 24), timestamp: 100)
+        spin()
+        let picture = try bytes(overlay.contents)
+        func pixel(_ x: CGFloat) -> [Int] {
+            let p = overlay.convert(CGPoint(x: x, y: 24), from: items), scale = overlay.contentsScale
+            let i = (Int(p.y * scale) * picture.width + Int(p.x * scale)) * 4
+            return picture.data[i..<i + 4].map(Int.init)
+        }
+        let inside = pixel(53), outside = pixel(249)
+        XCTAssertNotEqual(metal.ink?.selected, metal.ink?.neutral)
+        XCTAssertGreaterThan(inside[2] - inside[0], 120)
+        XCTAssertLessThan(outside.prefix(3).max() ?? 255, 60)
+        XCTAssertEqual(outside[3], 255)
+        plugin.endSelection(at: CGPoint(x: 53, y: 24))
+        spin()
+        XCTAssertNil(overlay.contents)
+    }
+
+    func testTheIconUnderTheLensUsesTheColorsOfTheScreen() throws {
+        LoomMetalGlass.stills = false
+        let before = LoomMetalGlass.workingSpace
+        defer { LoomMetalGlass.workingSpace = before }
+        let tabs = """
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                for i in range(4) key i {
+                    ZStack(alignment: .topLeading) {
+                        ZStack { Rect().fill("#808080").frame(width: 20, height: 20) }.margin(leading: 39, top: 10).background("#00000000").id("tabs.icon." + str(i))
+                    }.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
+                        .accessibility(str(i), role: "radioButton", value: i == 0)
+                }
+            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
+        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
+        """
+        func icon(on space: CGColorSpace) throws -> [CGFloat] {
+            LoomMetalGlass.workingSpace = space
+            let view = try view(tabs, state: """
+            meta tabGroup = "tabs"
+            meta tabGroupState = "group"
+            meta tabGroupElasticSelection = true
+            meta tabGroupInk = "text"
+            meta tabGroupSelectedInk = "accent"
+            state group = ["selected": 0, "reorder": false, "hidden": false]
+            """, height: 200)
+            show(view)
+            view.updateNow()
+            spin()
+            let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self)), items = try XCTUnwrap(element(view, id: "tabs.items")?.renderObject as? CALayer)
+            let overlay = try XCTUnwrap(items.superlayer?.sublayers?.drop { $0 !== items }.dropFirst().first as? LoomMetalGlassLayer)
+            plugin.beginSelection(at: CGPoint(x: 53, y: 24), timestamp: 1)
+            for _ in 0..<6 { spin() }
+            let picture = try bytes(overlay.contents), p = overlay.convert(CGPoint(x: 53, y: 24), from: items), scale = overlay.contentsScale
+            let i = (Int(p.y * scale) * picture.width + Int(p.x * scale)) * 4
+            plugin.cancelSelection(animated: false)
+            return picture.data[i..<i + 3].map { CGFloat($0) / 255 }
+        }
+        let wide = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let plain = try icon(on: LoomRasterSpace.sRGB), shown = try icon(on: wide)
+        let color = try XCTUnwrap(CGColor(colorSpace: LoomRasterSpace.sRGB, components: plain + [1])?.converted(to: wide, intent: .relativeColorimetric, options: nil)?.components)
+        XCTAssertGreaterThan(abs(color[0] - plain[0]), 0.05)
+        for i in 0..<3 { XCTAssertEqual(shown[i], color[i], accuracy: 0.03) }
+    }
+
+    func testTheHighlightIsNotDrawnTwiceWhenThePressStarts() throws {
+        LoomMetalGlass.stills = false
+        let tabs = """
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                for i in range(4) key i {
+                    ZStack {}.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
+                        .accessibility(str(i), role: "radioButton", value: i == 0)
+                }
+            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
+        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
+        """
+        for (from, to) in [(53.0, 53.0), (53.0, 347.0)] {
+            let view = try view(tabs, state: """
+            meta tabGroup = "tabs"
+            meta tabGroupState = "group"
+            meta tabGroupElasticSelection = true
+            state group = ["selected": 0, "reorder": false, "hidden": false]
+            """, height: 200)
+            show(view)
+            view.updateNow()
+            for _ in 0..<3 { spin() }
+            let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self)), items = try XCTUnwrap(element(view, id: "tabs.items")?.renderObject as? CALayer)
+            let overlay = try XCTUnwrap(items.superlayer?.sublayers?.drop { $0 !== items }.dropFirst().first as? LoomMetalGlassLayer)
+            let group = try XCTUnwrap((plugin.group?.renderObject as? LoomLayer)?.surface?.metalGlass?.group)
+            func red(_ layer: CALayer, _ x: Double) throws -> Int {
+                let picture = try bytes(layer.contents), p = layer.convert(CGPoint(x: x, y: 24), from: items), scale = layer.contentsScale
+                return Int(picture.data[(Int(p.y * scale) * picture.width + Int(p.x * scale)) * 4])
+            }
+            let rest = try red(group.output, from), bar = try red(group.output, 200)
+            XCTAssertGreaterThan(abs(rest - bar), 10)
+            plugin.beginSelection(at: CGPoint(x: to, y: 24), timestamp: 1)
+            for _ in 0..<400 where overlay.contents == nil { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.002)) }
+            let first = try red(overlay, from)
+            XCTAssertLessThan(abs(first - bar), abs(rest - bar) + 6)
+            plugin.cancelSelection(animated: false)
+        }
+    }
+
+    func testTheHighlightReturnsAfterATabIsMoved() throws {
+        LoomMetalGlass.stills = false
+        let tabs = """
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                for i in range(4) key i {
+                    ZStack {}.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
+                        .accessibility(str(i), role: "radioButton", value: i == 0)
+                }
+            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
+        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
+        """
+        let view = try view(tabs, state: """
+        meta tabGroup = "tabs"
+        meta tabGroupState = "group"
+        meta tabGroupElasticSelection = true
+        state group = ["selected": 0, "reorder": true, "hidden": false]
+        """, height: 200)
+        show(view)
+        view.updateNow()
+        spin()
+        let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self))
+        func glass() -> LoomMetalGlass? { (plugin.group?.renderObject as? LoomLayer)?.surface?.metalGlass }
+        let resting = try XCTUnwrap(glass()?.highlight)
+        plugin.beginSelection(at: CGPoint(x: 249, y: 24), timestamp: 1)
+        for _ in 0..<4 { spin() }
+        for x in [240.0, 210, 200] {
+            plugin.updateSelection(at: CGPoint(x: x, y: 24), timestamp: 100)
+            spin()
+        }
+        XCTAssertNotNil(plugin.gesture.flatMap { $0.reordersTabs ? $0 : nil })
+        XCTAssertNil(glass()?.highlight)
+        plugin.endSelection(at: CGPoint(x: 249, y: 24))
+        for _ in 0..<8 { spin() }
+        let returned = try XCTUnwrap(glass()?.highlight)
+        XCTAssertEqual(returned.minX, resting.minX, accuracy: 0.01)
+        XCTAssertEqual(returned.width, resting.width, accuracy: 0.01)
+        XCTAssertNotNil(glass()?.shownHighlight)
+    }
+
+    func testTheBarDrawsItsRestingIconsAndNeverLosesThem() throws {
+        LoomMetalGlass.stills = false
+        let tabs = """
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                for i in range(4) key i {
+                    ZStack(alignment: .topLeading) {
+                        ZStack { Rect().fill("#808080").frame(width: 20, height: 20) }.margin(leading: 39, top: 10).background("#00000000").id("tabs.icon." + str(i))
+                    }.frame(width: 98, height: 40).margin(leading: 4 + i * 98, top: 4).background("#00000000").id("tabs.item." + str(i))
+                        .accessibility(str(i), role: "radioButton", value: i == 0)
+                }
+            }.id("tabs.items").frame(width: 400, height: 48).background("#00000000")
+        }.id("tabs").frame(width: 400, height: 48).glass(radius: 24).margin(leading: 0, top: 100).accessibility("Tabs", role: "tabGroup")
+        """
+        for reorder in [false, true] {
+            let view = try view(tabs, state: """
+            meta tabGroup = "tabs"
+            meta tabGroupState = "group"
+            meta tabGroupElasticSelection = true
+            meta tabGroupInk = "text"
+            meta tabGroupSelectedInk = "accent"
+            state group = ["selected": 0, "reorder": \(reorder), "hidden": false]
+            """, height: 200)
+            show(view)
+            view.updateNow()
+            for _ in 0..<4 { spin() }
+            let plugin = try XCTUnwrap(view.plugin(LoomTabGroupPlugin.self)), items = try XCTUnwrap(element(view, id: "tabs.items")?.renderObject as? CALayer)
+            let overlay = try XCTUnwrap(items.superlayer?.sublayers?.drop { $0 !== items }.dropFirst().first as? LoomMetalGlassLayer)
+            let icons = try (0..<4).map { try XCTUnwrap(element(view, id: "tabs.icon.\($0)")?.renderObject as? CALayer) }
+            func bar() -> CALayer? { (plugin.group?.renderObject as? LoomLayer)?.surface?.metalGlass?.group?.output }
+            func color(_ index: Int) throws -> [Int]? {
+                let point = items.convert(CGPoint(x: icons[index].bounds.midX, y: icons[index].bounds.midY), from: icons[index])
+                for layer in [overlay as CALayer, bar()].compactMap({ $0 }) where layer.contents != nil {
+                    let picture = try bytes(layer.contents), p = layer.convert(point, from: items), scale = layer.contentsScale
+                    let x = Int(p.x * scale), y = Int(p.y * scale)
+                    guard x >= 0, y >= 0, x < picture.width, y < picture.height else { continue }
+                    let i = (y * picture.width + x) * 4
+                    if picture.data[i + 3] > 0 { return picture.data[i..<i + 3].map(Int.init) }
+                }
+                return nil
+            }
+            func checkRest(_ step: String) throws {
+                let selected = try XCTUnwrap(color(0), step), other = try XCTUnwrap(color(2), step)
+                XCTAssertTrue(icons.allSatisfy { $0.mask is LoomInkedIconMask }, step)
+                XCTAssertGreaterThan(selected[2] - selected[0], 100, step)
+                XCTAssertLessThan((other.max() ?? 255) - (other.min() ?? 0), 40, step)
+                XCTAssertLessThan(other.max() ?? 255, 110, step)
+            }
+            func checkShown(_ step: String) throws {
+                guard icons.allSatisfy({ $0.mask is LoomInkedIconMask }) else { return }
+                let layer = overlay.contents == nil ? try XCTUnwrap(bar(), step) : overlay
+                let picture = try bytes(layer.contents), row = picture.height / 2 * picture.width * 4
+                var runs = 0, length = 0
+                for x in 0..<picture.width {
+                    let i = row + x * 4, color = picture.data[i..<i + 3].map(Int.init)
+                    let marked = picture.data[i + 3] > 200 && ((color.max() ?? 255) < 150 || color[2] - color[0] > 80)
+                    length = marked ? length + 1 : 0
+                    if length == 12 { runs += 1 }
+                }
+                XCTAssertEqual(runs, 4, step)
+            }
+            try checkRest("rest")
+            plugin.beginSelection(at: CGPoint(x: 249, y: 24), timestamp: 1)
+            for step in 0..<12 {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+                try checkShown("press \(step)")
+            }
+            if reorder {
+                for x in [240.0, 210, 200] {
+                    plugin.updateSelection(at: CGPoint(x: x, y: 24), timestamp: 100)
+                    spin()
+                    try checkShown("move \(x)")
+                }
+                plugin.endSelection(at: CGPoint(x: 249, y: 24))
+            } else {
+                plugin.cancelSelection(animated: true)
+            }
+            for step in 0..<12 {
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.03))
+                try checkShown("release \(step)")
+            }
+            for _ in 0..<8 { spin() }
+            try checkRest("rest again")
+            view.removeFromSuperview()
+            (plugin.group?.renderObject as? LoomLayer)?.surface?.metalGlass?.icons?.show([])
+            XCTAssertTrue(icons.allSatisfy { $0.mask == nil })
+        }
+    }
+
+    func testTheLensBendsOnlyWholePixelsInsideItself() {
+        let tabs = GlassTabLens(rect: CGRect(x: 10, y: 4, width: 90, height: 60), size: CGSize(width: 90, height: 60), optics: 1, progress: 1)
+        XCTAssertEqual(tabs.backdrop(canvas: [400, 80], scale: 2)?.parameters(scale: 2).last, 1)
+        XCTAssertEqual(tabs.icons(canvas: [400, 80], scale: 2).first?.parameters(scale: 2).last, 0)
+    }
 }

@@ -398,10 +398,15 @@ extension Codegen {
             }
             let type = infer(base)
             if let member = recordMemberType(field, of: type) { return member }
-            if [.list(.unknown), .named("string")].contains(type) || type.element != nil {
+            if case let .dictionary(_, value) = type.unwrapped {
+                guard ["count", "isEmpty", "first", "last"].contains(field) else { return .unknown }
+                if case .optional = type, value == value.unwrapped { return .optional(value) }
+                return value
+            }
+            if type == .named("string") || type.iterated != nil {
                 if field == "count" { return .named("int") }
                 if field == "isEmpty" { return .named("bool") }
-                if field == "first" || field == "last" { return .optional(type.element ?? .unknown) }
+                if field == "first" || field == "last" { return .optional(type.iterated ?? .unknown) }
             }
             return .unknown
         case let .index(base, index):

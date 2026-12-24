@@ -36,7 +36,7 @@ The parser tracks function and handler names in separate sets while reading decl
 
 A compiled document is small (a typical settings screen is about 2 KB) and decodes in microseconds. The decoded form is compact as well: runs of consecutive child indices are stored as a range, identical property lists are shared across the document, and ASCII string tables skip re-validation. Decoding is bounded and validated; see [security.md](security.md).
 
-When at least eight property lists repeat in a document of 256 nodes or more, the decoder starts reusing recently validated property lists up to 128 bytes long. A hit compares the whole encoded list and charges its constant values to the document budget.
+Before it decodes a property list, the decoder compares its bytes with the two newest lists that begin like it. A hit compares the whole encoded list and charges its constant values to the document budget. Other lists are decoded, and equal ones still share one array. When comparisons have failed for 2 KB more than they saved, the decoder stops looking.
 
 Document JSON parsing scans a contiguous byte array within its 64 KiB input limit. Host UTF-8 decoding keeps the string view and accepts its existing caller-defined limit.
 
@@ -106,6 +106,7 @@ Every top-level `CATransaction` on the main thread is a separate commit to the r
 - Host code that changes layers from its own signals while a list scrolls should call `LoomView.performOnScrollFrame(_:)`. It runs the closure at once when no scroll clock runs, inside a frame or off the main thread; otherwise it queues it for the next frame, in order.
 - Core Animation retains every layer a transaction changes until its commit ends; freeing the last reference there forces a second commit. Engine and host code that removes layers while a list scrolls should pool them or keep them alive past the commit. Row bitmaps replaced during scroll frames are released off the main thread for the same reason.
 - A bitmap that lands mid-frame shows one frame later. Inside a frame, `presentation()` reports the previous commit for layers the frame has already changed.
+- A layer that draws into its own buffer again costs a commit half a second later, when Core Animation collects unused buffers. A progress ring that moves is therefore painted into an image.
 - A view that hosts native views groups their updates in one transaction per scroll step and per update, so they don't commit one by one. That transaction joins the run loop's commit (`LoomFrameCommit.joinRunLoopCommit`) instead of committing on its own, so AppKit's display pass for the hosted views and the idle prefetch land in the same commit. Wheel and frame-clock steps keep their own explicit commit. `ScrollFrameCommitTests` checks both paths with a probe animation that only a commit starts.
 
 ### Layers and drawing

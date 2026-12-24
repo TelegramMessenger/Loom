@@ -177,7 +177,7 @@ final class TextStream {
         return LoomTextStreamPlan.advance(line: x, caret: line.caret(at: prefix).primary, width: bounds.width)
     }
 
-    static func outgoing(_ image: CGImage, in frame: CGRect, prefix: CGFloat, scale: CGFloat) -> CALayer {
+    static func outgoing(_ image: CGImage, in frame: CGRect, prefix: CGFloat, scale: CGFloat, outset: CGSize) -> CALayer {
         let ghost = CALayer()
         ghost.frame = frame
         ghost.contents = image
@@ -187,16 +187,16 @@ final class TextStream {
         ghost.name = "loom.stream.outgoing"
         let suffix = CALayer()
         suffix.backgroundColor = opaque
-        suffix.frame = LoomTextStreamPlan.suffix(of: frame.size, from: prefix, outset: TextLayer.outset)
+        suffix.frame = LoomTextStreamPlan.suffix(of: frame.size, from: prefix, outset: outset)
         ghost.mask = suffix
         return ghost
     }
 
-    func run(on host: CALayer, in parent: CALayer, outgoing: CALayer?, start: CGFloat, interrupted: Bool, completion: @escaping () -> Void) {
+    func run(on host: CALayer, in parent: CALayer, outset: CGSize, outgoing: CALayer?, start: CGFloat, interrupted: Bool, completion: @escaping () -> Void) {
         self.host = host
         self.outgoing = outgoing
         self.start = start
-        let plan = LoomTextStreamPlan(size: host.bounds.size, outset: TextLayer.outset, start: start, interrupted: interrupted)
+        let plan = LoomTextStreamPlan(size: host.bounds.size, outset: outset, start: start, interrupted: interrupted)
         let curve = CAMediaTimingFunction(controlPoints: 0.3, 0.1, 0.4, 1)
         let edge = CAGradientLayer()
 

@@ -24,9 +24,9 @@ private func syncField(_ field: Field?, restart: Bool) {
         return
     }
     var flags: UInt32 = 0
-    if Field.multiline(element) { flags |= 1 }
+    if Field.takesLines(element) { flags |= 1 }
     if element.kind == .searchField { flags |= 2 }
-    if element.style.secure || KeyEntry.holds(element) { flags |= 4 }
+    if element.style.secure || Field.takesKeys(element) { flags |= 4 }
     if element.style.onTap != nil || element.kind == .searchField { flags |= 8 }
     if screen?.hasMultipleFields == true { flags |= 16 }
     let sel = field.editor.utf16Selection

@@ -36,12 +36,13 @@ enum RadialRaster {
 
     static func make(_ p: RadialPaint, _ draw: (CGContext) -> Void) -> CGImage? {
         let d = p.diameter
-        guard let (pw, ph) = LoomRuntimeLimits.bitmap(width: d, height: d, scale: p.scale), let ctx = LoomRasterSpace.context(width: pw, height: ph) else { return nil }
-        ctx.scaleBy(x: p.scale, y: p.scale)
-        ctx.translateBy(x: 0, y: d)
-        ctx.scaleBy(x: 1, y: -1)
-        draw(ctx)
-        return ctx.makeImage()
+        guard let (width, height) = LoomRuntimeLimits.bitmap(width: d, height: d, scale: p.scale) else { return nil }
+        return LoomBitmap.draw(width: width, height: height, space: LoomRasterSpace.sRGB, reuses: width <= 128) { ctx in
+            ctx.scaleBy(x: p.scale, y: p.scale)
+            ctx.translateBy(x: 0, y: d)
+            ctx.scaleBy(x: 1, y: -1)
+            draw(ctx)
+        }
     }
 
     static func isEmpty(_ p: RadialPaint, _ part: Part) -> Bool {
@@ -239,9 +240,9 @@ final class RadialPartLayer: CALayer {
     var part: RadialRaster.Part?
     var drawn = false
 
-    override func draw(in ctx: CGContext) {
+    override func display() {
         guard let owner = owner, let p = owner.paint, let part = part else { return }
-        RadialRaster.draw(ctx, p, part, icon: { [weak owner] in owner?.images?($0) })
+        contents = RadialRaster.image(p, part, cached: false, icon: { [weak owner] in owner?.images?($0) })
     }
 }
 

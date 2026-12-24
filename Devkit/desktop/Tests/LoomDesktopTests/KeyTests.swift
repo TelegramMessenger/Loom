@@ -258,6 +258,45 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(screen.text("draft"), "\n\n")
     }
 
+    func testEnterWithCommandNeverAddsALine() throws {
+        for (action, expected) in [(".onTap { emit(\"send\") }", ["send"]), ("", [])] {
+            let screen = try open("""
+            VStack { TextField("Draft").id("draft").lineLimit(4)\(action) }
+            """)
+            XCTAssertTrue(screen.focus(on: "draft"))
+            for modifiers in [17, 19, 22, 25] as [UInt32] {
+                XCTAssertEqual(try press("enter", modifiers: modifiers), expected, "\(modifiers)")
+                XCTAssertEqual(screen.text("draft"), "", "\(modifiers)")
+            }
+        }
+    }
+
+    func testTheDocumentIsToldThatEnterWithCommandSends() throws {
+        let screen = try openWithPass("""
+        on fieldKey(name, id, send) { emit("field", send); ui.pass() }
+        VStack { TextField("Draft").id("draft").lineLimit(4).onTap { emit("sent") } }
+        """)
+        XCTAssertTrue(screen.focus(on: "draft"))
+        for modifiers in [17, 19, 22, 25] as [UInt32] {
+            XCTAssertEqual(try press("enter", modifiers: modifiers), ["field true", "sent"], "\(modifiers)")
+        }
+        XCTAssertEqual(try press("enter", modifiers: 4), ["field false"])
+    }
+
+    func testEnterNeverAddsALineToAPassword() throws {
+        let screen = try open("""
+        state password = ""
+        VStack { TextField("Password", text: $password).id("password").secure(true).lineLimit(4).onChange { emit("changed", password) } }
+        """)
+        XCTAssertTrue(screen.focus(on: "password"))
+        for modifiers in [0, 1, 4, 19] as [UInt32] {
+            XCTAssertEqual(try press("enter", modifiers: modifiers), [], "\(modifiers)")
+        }
+        screen.type("a\nb")
+        XCTAssertEqual(events, ["changed a b"])
+        XCTAssertEqual(try press("enter"), [])
+    }
+
     func testShiftEnterAddsALineToASecretFieldUnlessItIsAPassword() throws {
         for (secure, text) in [(false, "\n"), (true, "")] {
             let screen = try open("""
@@ -376,6 +415,37 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(try press("enter", modifiers: 1), ["field return note false shift"])
         XCTAssertEqual(screen.runtime.value(of: "note")?.asString, "a\n")
         XCTAssertEqual(screen.runtime.value(of: "title")?.asString, "")
+    }
+
+    func testAPassedKeyOrPasteStaysOutOfTheFieldThatTookTheFocus() throws {
+        let actions: [(String, (Screen) throws -> Void)] = [
+            ("backspace", { _ in _ = try self.press("backspace") }),
+            ("delete", { _ in _ = try self.press("delete") }),
+            ("enter", { _ in _ = try self.press("enter") }),
+            ("paste", { $0.paste("pasted") }),
+        ]
+        for (name, act) in actions {
+            let screen = try openWithPass("""
+            state draft = "Important"
+            state tag = ""
+            on fieldKey(name) { ui.focus("draft", true); ui.pass() }
+            on paste(id, text) { ui.focus("draft", true); ui.pass() }
+            VStack(spacing: 0) {
+                TextField("Draft", text: $draft).id("draft").onTap { emit("sent") }
+                TextField("Tag", text: $tag).id("tag")
+            }
+            """)
+            var field: Field?
+            screen.onFieldSync = { current, _ in field = current }
+            XCTAssertTrue(screen.focus(on: "tag"))
+            events = []
+            try act(screen)
+            XCTAssertEqual(field?.element?.style.id, "draft", name)
+            XCTAssertEqual(field?.edit.selected, "Important", name)
+            XCTAssertEqual(screen.runtime.value(of: "draft")?.asString, "Important", name)
+            XCTAssertEqual(screen.runtime.value(of: "tag")?.asString, "", name)
+            XCTAssertEqual(events, [], name)
+        }
     }
 
     func testMarkedTextKeepsItsKeys() throws {

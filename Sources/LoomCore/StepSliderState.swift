@@ -118,7 +118,7 @@ public struct LoomStepSliderState {
         let from = position(at: time)
         committed = nil
         press = Press(position: geometry.position(atX: point.x), lifted: lifts && !reduceMotion)
-        current = Int(target.rounded())
+        current = LoomStepSliderGeometry.index(of: Double(target), count: count)
         move(from: from, reduceMotion: reduceMotion, time: time)
         return from
     }
@@ -127,7 +127,7 @@ public struct LoomStepSliderState {
         guard tracking, geometry.count > 0 else { return false }
         settle = nil
         press?.position = geometry.position(atX: x)
-        current = Int(target.rounded())
+        current = LoomStepSliderGeometry.index(of: Double(target), count: count)
         return true
     }
 
@@ -138,7 +138,7 @@ public struct LoomStepSliderState {
             return nil
         }
         let from = position(at: time)
-        current = min(max(Int(target.rounded()), 0), count - 1)
+        current = LoomStepSliderGeometry.index(of: Double(target), count: count)
         press = nil
         move(from: from, reduceMotion: reduceMotion, time: time)
         let changes = hostCurrent != current

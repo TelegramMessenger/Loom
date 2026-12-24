@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomGeometry
 
 extension ElementStyle {
     var desktopBackdrop: Value {
@@ -13,7 +14,7 @@ final class Look {
     enum Surface {
         case none
         case plain(Ink?, border: Double, Ink)
-        case custom
+        case custom(BoxLook?)
 
         var isSeen: Bool {
             if case .none = self { return false }
@@ -43,10 +44,11 @@ final class Look {
     let cuts: Bool
     let groups: Bool
     let draws: Bool
+    let isGame: Bool
     let clips: Bool
     let guarded: Bool
+    let holdsBody: Bool
     let bounded: Bool
-    let hasShadowStyle: Bool
     let hasMask: Bool
     let bendsBottom: Bool
     let blend: Blend?
@@ -54,9 +56,13 @@ final class Look {
     let opacity: Double
     let padding: Insets
     let blur: Double
+    let shadow: BoxShadow?
     let surface: Surface
     let isPlain: Bool
     let isFrameOnly: Bool
+    let hasStateColor: Bool
+    let hasMatrix: Bool
+    let repeats: Bool
     private let posed: Bool
     private let rounded: Bool
     private var corners: (size: CGSize, radii: Radii)?
@@ -65,6 +71,7 @@ final class Look {
     var changes: ShownContent?
     var children: SwappedChildren?
     var digits: CodeDigits?
+    var roll: TextRoll?
     let hasParticleOverlay: Bool
     let effect: ShaderEffect?
     let isShaded: Bool
@@ -72,6 +79,8 @@ final class Look {
     var slide: SwitchSlide?
     var linear: LinearBar?
     var reach: Area?
+    let path: LoomTextPathSpec?
+    var pathText: TextAlongPath?
 
     init(_ e: Element, _ palette: Palette, _ generation: Int) {
         let s = e.style, scrolls = e.kind.isScroll
@@ -86,23 +95,30 @@ final class Look {
         cuts = Blend.cuts(blending) && !s.hidden && !s.maskContent
         skipped = s.hidden || s.maskContent || cuts
         groups = s.glassGroup >= 0
-        draws = Self.draws(e.kind)
+        isGame = s.game != .null
+        draws = isGame || Self.draws(e.kind)
         let backdrop = s.backdrop, clipsChildren = s.clip && !GlassLook.isGlass(backdrop) && !GlassLook.isBaked(backdrop)
         clips = (clipsChildren || scrolls) && s.shadow == 0 && s.pathData.isEmpty
         bounded = s.clip || scrolls
-        hasShadowStyle = s.shadowStyle != .null
         hasMask = s.mask != .null
         bendsBottom = s.bendsBottom
         guarded = s.preventsCapture
+        holdsBody = s.body != .null
         oneSided = s.hidesBackface
         opacity = Self.opacity(e)
         padding = s.padding
         blur = Self.blur(e)
-        surface = Self.surface(e, palette)
-        posed = s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
-        isPlain = opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && !hasShadowStyle && !isShaded
-        isFrameOnly = !surface.isSeen && !draws && !groups && !clips && !scrolls
+        shadow = BoxShadow(LoomShadowPlan(s), palette)
+        surface = Self.surface(e, shadow, palette)
+        hasMatrix = LoomTransform3D(e) != nil
+        posed = holdsBody || hasMatrix || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || s.rotation3D != .null
+        path = e.kind == .text ? LoomTextPathSpec(s.alongPath) : nil
+        isPlain = path == nil && opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && shadow?.plan.usesPath != false && !isShaded
+        hasStateColor = s.pressColor != nil || s.hoverColor != nil
+        isFrameOnly = !surface.isSeen && !hasStateColor && !draws && !groups && !clips && !scrolls
         rounded = s.cornerRadius != 0 || s.corners != .null
+        repeats = path == nil && s.replicate == .null && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && !hasMask && !isShaded && !groups && !cuts && !scrolls && s.rotation3D == .null && !hasMatrix
+            && s.backdrop == .null && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport")
     }
 
     static func opacity(_ e: Element) -> Double { Double(e.style.opacity) * (e.kind == .segments && e.style.disabled ? 0.45 : 1) }
@@ -116,17 +132,17 @@ final class Look {
         }
     }
 
-    private static func surface(_ e: Element, _ palette: Palette) -> Surface {
-        let s = e.style
-        guard s.ripple == nil else { return .custom }
-        guard e.kind != .textField, e.kind != .searchField, s.shadow <= 0, s.shadowStyle == .null, s.pathData.isEmpty, s.gradient == .null, s.backdrop == .null,
-              s.borderSides == .null, s.dash == .null, s.mask == .null, s.shader == .null, s.pressColor == nil, s.hoverColor == nil else { return .custom }
+    private static func surface(_ e: Element, _ shadow: BoxShadow?, _ palette: Palette) -> Surface {
+        let s = e.style, isPlain = shadow == nil && s.gradient == .null && s.borderSides == .null && s.dash == .null
+        guard s.ripple == nil, e.kind != .textField, e.kind != .searchField, isPlain || e.kind != .segments,
+              s.pathData.isEmpty, s.backdrop == .null, s.mask == .null, s.shader == .null, s.alphaMorphology == .null else { return .custom(nil) }
         let ink: Ink?
         switch e.kind {
         case .circle, .rect: ink = palette.ink(s.background ?? s.foreground)
         case .divider, .slider, .progress, .toggle, .segments, .stepSlider, .radialProgress: ink = nil
         default: ink = palette.ink(s.background)
         }
+        guard isPlain else { return .custom(BoxLook(e, ink, shadow, palette)) }
         let border = e.kind == .segments ? 0 : Double(s.borderWidth)
         if ink == nil, border <= 0 { return .none }
         return .plain(ink, border: border, border > 0 ? palette.ink(s.borderColor, "separator") : .clear)

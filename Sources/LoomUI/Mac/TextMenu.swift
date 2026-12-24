@@ -6,8 +6,6 @@ public struct LoomMarkdownLink: Hashable {
 }
 
 public typealias LoomTextMenuPresenter = (LoomView, LoomTextMenu) -> Void
-public typealias LoomTextCopier = (String) -> Bool
-public typealias LoomAttributedTextCopier = (NSAttributedString) -> Bool
 
 extension LoomView {
     func textMenuKind(_ e: Element) -> LoomTextMenuKind? {

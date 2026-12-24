@@ -13,17 +13,22 @@ public final class WindowsPlatform: PlatformServicing {
     private static var idle: WindowsIdleTime?
     #endif
     private let base: PlatformServicing
+    private let host: WindowsHostApplication?
     public let notifications: PlatformNotifications
     public let pasteboard: PlatformPasteboard
     public let screens: PlatformScreens
+    public let captureProtection: PlatformCaptureProtection
     public let workspace: PlatformWorkspace
     public let filePanels: PlatformFilePanels
     public let sharing: PlatformSharing
     public let mediaControls: PlatformMediaControls
     public let input: PlatformInput
     public let network: PlatformNetwork
+    public let power: PlatformPower
+    public let memoryPressure: PlatformMemoryPressure
     public let application: PlatformApplication
     public let sounds: PlatformSounds
+    public let speech: PlatformSpeech
     public let processUsage: PlatformProcessUsage
     public let accessibility: PlatformAccessibility
     public let secrets: PlatformSecrets
@@ -32,6 +37,14 @@ public final class WindowsPlatform: PlatformServicing {
     public var glass: PlatformGlassFactory { base.glass }
     public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
     public let capturePermissions: PlatformCapturePermissions
+    #if os(Windows)
+    private let devices = WindowsCaptureDevices()
+    public var captureDevices: PlatformCaptureDevices { devices }
+
+    public func makeCameraSession(uniqueID: String) -> PlatformCameraSession? {
+        devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: HostCapture())
+    }
+    #endif
     public let location: PlatformLocation
     public var userVerification: PlatformUserVerification { base.userVerification }
     public var fonts: PlatformFonts { base.fonts }
@@ -42,43 +55,61 @@ public final class WindowsPlatform: PlatformServicing {
     public var passkeys: PlatformPasskeys { base.passkeys }
 
     init(_ owner: ClipboardOwner, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil,
-         secrets: PlatformSecrets? = nil) {
+         secrets: PlatformSecrets? = nil, keyboard: WindowsKeyboardLanguages? = nil, shortcuts: DesktopShortcutMonitor? = nil) {
         base = Platform.current
         self.secrets = secrets ?? base.secrets
         self.notifications = notifications ?? base.notifications
-        input = idle.map { [base] in HostInput(base: base.input, idle: $0) } ?? base.input
+        input = idle.map { [base] in
+            HostInput(base: base.input, idle: $0, languages: { keyboard.map { ($0.keyboardLanguages, $0.keyboardLanguage) } },
+                      selectionDidChange: keyboard?.keyboardSelectionDidChange, shortcuts: shortcuts)
+        } ?? base.input
         let items = tray.map { StatusItems(owner: $0, title: ProcessInfo.processInfo.processName) }
-        application = items == nil && appearance == nil && taskbar == nil ? base.application
+        host = items == nil && appearance == nil && taskbar == nil ? nil
             : WindowsHostApplication(base: base.application, makeStatusItem: items?.make, appearance: appearance, taskbar: taskbar)
+        application = host.map { WindowsApplication(host: $0) } ?? base.application
         accessibility = appearance.map { WindowsAccessibility(appearance: $0, assistive: UnwatchedAssistiveTechnology()) } ?? base.accessibility
         pasteboard = WindowsPasteboard(Clipboard(owner))
         #if os(Windows)
         workspace = WindowsWorkspace(shell: HostShell(), events: WindowsSessionEvents(bus: HostSessionEvents(), deliver: Self.onMain),
-                                     base: base.workspace, processShell: HostProcessShell(), deliver: Self.onMain)
+                                     base: base.workspace, fileIcons: HostFileIcons(), processShell: HostProcessShell(),
+                                     thumbnails: WindowsFileThumbnails(shell: HostFileThumbnails()), deliver: Self.onMain)
         screens = WindowsScreens()
+        captureProtection = WindowsCaptureProtection(build: ProcessInfo.processInfo.operatingSystemVersion.patchVersion) { loom_shield_window(UInt64($0), $1) }
         filePanels = WindowsFilePanels(driver: HostFileDialogs(), deliver: Self.onMain)
         sharing = WindowsSharing(transport: HostShare())
         mediaControls = WindowsMediaControls(host: HostMediaControls())
         network = WindowsNetwork(source: HostNetwork())
+        power = WindowsPower(source: HostPower())
+        memoryPressure = WindowsMemoryPressure(source: HostMemory(), schedule: HostMemory.repeating)
         capturePermissions = WindowsCapturePermissions(host: HostCapture(), deliver: Self.onMain)
         location = WindowsLocation(host: HostLocation(), onMain: Self.onMain)
         processUsage = WindowsProcessUsage(times: HostProcessUsage.times, privateBytes: HostProcessUsage.privateBytes)
         let feedback = WindowsFeedback(cursorHost: HostSounds(), soundHost: HostSounds())
         sounds = feedback
+        speech = WindowsSpeech(host: HostSpeech(), onMain: Self.onMain)
         cursor = HostCursor(over: feedback)
         #else
         workspace = base.workspace
         screens = base.screens
+        captureProtection = base.captureProtection
         filePanels = base.filePanels
         sharing = base.sharing
         mediaControls = base.mediaControls
         network = base.network
+        power = base.power
+        memoryPressure = base.memoryPressure
         capturePermissions = base.capturePermissions
         location = base.location
         sounds = base.sounds
+        speech = base.speech
         processUsage = base.processUsage
         cursor = HostCursor(over: base.cursor)
         #endif
+    }
+
+    public static func run(_ loop: @escaping () -> Bool) -> Bool {
+        guard let platform = Platform.current as? WindowsPlatform, let application = platform.application as? WindowsApplication else { return loop() }
+        return platform.host?.run(application, loop) ?? loop()
     }
 
     #if os(Windows)
@@ -128,7 +159,8 @@ public final class WindowsPlatform: PlatformServicing {
         let notifications = HostToastBus.connect(app: app, name: name).map { WindowsNotificationCenter(bus: $0, deliver: onMain) }
         let platform = WindowsPlatform(NativeOwner(), notifications: notifications, idle: { idle.current }, tray: NativeTray.shared,
                                        appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain),
-                                       taskbar: .host(describeUnread: { describeUnread($0) }), secrets: secrets(app: app))
+                                       taskbar: .host(describeUnread: { describeUnread($0) }), secrets: secrets(app: app),
+                                       keyboard: HostKeyboard.connect(), shortcuts: WindowsGlobalShortcuts(host: HostShortcuts(), onMain: onMain))
         Platform.install(platform)
         (platform.screens as? WindowsScreens)?.follow()
     }

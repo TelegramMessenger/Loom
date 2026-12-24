@@ -48,8 +48,8 @@ enum LoomSoftwarePasses {
     }
 
     static func kernel(sigma: Float) -> [Float] {
-        guard sigma > 0.01 else { return [1] }
-        let reach = max(1, Int((sigma * 3).rounded(.up)))
+        guard sigma.isFinite, sigma > 0.01 else { return [1] }
+        let reach = Int(min(4096, max(1, (sigma * 3).rounded(.up))))
         var weights = [Float](repeating: 0, count: reach * 2 + 1)
         var total: Float = 0
         for k in -reach...reach {
@@ -62,10 +62,15 @@ enum LoomSoftwarePasses {
 
     static func extend(_ bitmap: inout Bitmap, within: SIMD4<Float>) {
         let w = bitmap.width, h = bitmap.height
-        let minX = max(0, min(w - 1, Int((within.x * Float(w)).rounded())))
-        let minY = max(0, min(h - 1, Int((within.y * Float(h)).rounded())))
-        let maxX = max(minX, min(w - 1, Int((within.z * Float(w) - 0.5).rounded(.down))))
-        let maxY = max(minY, min(h - 1, Int((within.w * Float(h) - 0.5).rounded(.down))))
+        guard w > 0, h > 0 else { return }
+        func clampEdge(_ value: Float, limit: Int, fallback: Int) -> Int {
+            guard value.isFinite else { return value > 0 ? limit : (value < 0 ? 0 : fallback) }
+            return Int(max(0, min(Float(limit), value)))
+        }
+        let minX = clampEdge((within.x * Float(w)).rounded(), limit: w - 1, fallback: 0)
+        let minY = clampEdge((within.y * Float(h)).rounded(), limit: h - 1, fallback: 0)
+        let maxX = max(minX, clampEdge((within.z * Float(w) - 0.5).rounded(.down), limit: w - 1, fallback: w - 1))
+        let maxY = max(minY, clampEdge((within.w * Float(h) - 0.5).rounded(.down), limit: h - 1, fallback: h - 1))
         let source = bitmap.pixels
         var out = [Float](repeating: 0, count: source.count)
         for y in 0..<h {

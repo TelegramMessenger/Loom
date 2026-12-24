@@ -1,71 +1,37 @@
 import Foundation
 import LoomCore
 
-public enum LoomTextMetrics {
-    public typealias HostFonts = (_ size: CGFloat, _ weight: LoomFontWeight) -> LoomFont
+private struct LineKey: Hashable {
+    let bytes: [UInt8]
+    let font: FontSpec
+    let width: CGFloat
+    let limit: Int?
+}
 
+private enum LineFrames {
     private static let lock = NSLock()
-    private static var fonts: [FontSpec: LoomFont] = [:]
-    private static var hostFonts: HostFonts?
-    private static var hostDigitFonts: HostFonts?
     private static var revision = 0
-    private static let fontLimit = 64
-    private struct LineKey: Hashable {
-        let bytes: [UInt8]
-        let font: FontSpec
-        let width: CGFloat
-        let limit: Int?
-    }
     private static var frames = LoomTextMeasure.MeasureCache<LineKey, [CGRect]>(limit: 256)
 
-    public static func setHostFonts(_ provider: HostFonts?, digits: HostFonts? = nil) {
-        lock.lock()
-        hostFonts = provider
-        hostDigitFonts = digits
-        revision += 1
-        frames = .init(limit: 256)
-        fonts.removeAll(keepingCapacity: true)
-        lock.unlock()
-        LoomTextMeasure.setHostFont(provider, digits: digits)
-    }
-
-    static func hostFont(size: CGFloat, weight: LoomFontWeight) -> LoomFont? {
-        lock.lock()
-        let provider = hostFonts
-        lock.unlock()
-        return provider?(size, weight)
-    }
-
-    public static var fontsRevision: Int {
+    static func value(for key: LineKey, revision wanted: Int) -> [CGRect]? {
         lock.lock()
         defer { lock.unlock() }
-        return revision
+        return revision == wanted ? frames[key] : nil
     }
 
-    static func font(_ spec: FontSpec, theme: LoomTheme? = nil) -> LoomFont {
-        if let theme, theme.fontFamily != nil, spec.designName != "app" {
-            return theme.font(spec)
-        }
-        guard spec.style == nil, let size = spec.size else { return (theme ?? .light).font(spec) }
+    static func insert(_ value: [CGRect], for key: LineKey, revision current: Int) {
         lock.lock()
-        if let font = fonts[spec] {
-            lock.unlock()
-            return font
+        defer { lock.unlock() }
+        guard current >= revision else { return }
+        if current > revision {
+            frames = .init(limit: 256)
+            revision = current
         }
-        let plain = spec.monospaced != true && (spec.designName == nil || spec.designName == "app") && spec.featureSet == 0
-        let provider = plain ? (spec.digits == true ? hostDigitFonts : hostFonts) : nil
-        let resolvedRevision = revision
-        lock.unlock()
-        let font = provider.map { $0(size, LoomTheme.weight(spec.weight ?? "regular")) } ?? LoomTheme.light.font(spec)
-        lock.lock()
-        if revision == resolvedRevision {
-            if fonts.count >= fontLimit { fonts.removeAll(keepingCapacity: true) }
-            fonts[spec] = font
-        }
-        lock.unlock()
-        return font
+        frames.insert(value, for: key)
     }
+}
 
+extension LoomTextMetrics {
     public static func width(_ text: String, font spec: FontSpec, trailingWhitespace: Bool = true) -> CGFloat {
         TextSystem.backend.width(text, font: spec, trailingWhitespace: trailingWhitespace, palette: LoomTheme.light)
     }
@@ -101,15 +67,10 @@ public enum LoomTextMetrics {
         }
         guard text.utf8.count <= 256, width.isFinite else { return measure() }
         let key = LineKey(bytes: Array(text.utf8), font: spec, width: width, limit: lineLimit)
-        lock.lock()
-        let cached = frames[key]
-        let epoch = revision
-        lock.unlock()
-        if let cached { return cached }
+        let epoch = fontsRevision
+        if let cached = LineFrames.value(for: key, revision: epoch) { return cached }
         let result = measure()
-        lock.lock()
-        if revision == epoch { frames.insert(result, for: key) }
-        lock.unlock()
+        if fontsRevision == epoch { LineFrames.insert(result, for: key, revision: epoch) }
         return result
     }
 }

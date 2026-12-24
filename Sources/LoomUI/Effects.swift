@@ -870,7 +870,11 @@ extension Renderer {
     }
 
     private func applyMask(_ l: LoomLayer, _ s: ElementStyle) {
-        let bounds = l is TextLayer ? l.bounds.insetBy(dx: -TextLayer.outset.width, dy: -TextLayer.outset.height) : l.bounds
+        lazy var bounds: CGRect = {
+            guard l is TextLayer else { return l.bounds }
+            let outset = (s.element.textLayout as? TextBox)?.outset ?? TextLayer.outset
+            return l.bounds.insetBy(dx: -outset.width, dy: -outset.height)
+        }()
         if s.preventsCapture {
             if let capture = l.mask as? LoomCaptureMask {
                 let placed = LoomEffectGeometry.captureMaskBounds(bounds: bounds, presentedBounds: l.animating ? l.presentation()?.bounds : nil, animating: l.animating)

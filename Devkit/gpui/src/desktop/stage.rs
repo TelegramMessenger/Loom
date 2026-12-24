@@ -1,6 +1,8 @@
 mod conic;
+mod hidden;
 mod layer;
 mod drawing;
+mod replay;
 pub(super) mod soft;
 
 use super::{
@@ -14,7 +16,7 @@ use super::{
 };
 use gpui::{
     Background, BorderStyle, Bounds, BoxShadow, ContentMask, CornerCurve, Corners, Edges, FillOptions,
-    FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point, StrokeOptions, Window,
+    FillRule, Hsla, LineCap, LineJoin, Path, PathBuilder, PathStyle, Pixels, Point, RenderImage, StrokeOptions, Window,
     fill, linear_color_stop, linear_gradient, point, px, quad, rgba, size,
 };
 use safer_ffi::prelude::*;
@@ -24,6 +26,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     mem::take,
     rc::Rc,
+    sync::Arc,
 };
 use text::finite;
 
@@ -106,9 +109,31 @@ struct CachedPath {
     style: PathStyleKey,
     steps: Vec<Step>,
     outline: Outline,
+    cut: Option<Path>,
+    stays: bool,
+    whole: bool,
 }
 
 impl CachedPath {
+    fn new(style: PathStyleKey, steps: &[Step], outline: &Outline) -> Self {
+        Self { style, steps: steps.to_vec(), outline: outline.clone(), cut: None, stays: false, whole: false }
+    }
+
+    fn shown(&mut self, clip: Option<&Bounds<Pixels>>, make: impl FnOnce() -> Option<Path>) -> Outline {
+        let outline = &self.outline;
+        if clip.is_none_or(|clip| outline.bounds.is_contained_within(clip)) {
+            self.whole = true;
+            return outline.clone();
+        }
+        if !self.stays || !self.whole {
+            return outline.clone();
+        }
+        if self.cut.is_none() {
+            self.cut = make();
+        }
+        Outline { path: self.cut.as_ref().unwrap_or(&outline.path).clone(), ..outline.clone() }
+    }
+
     fn outlines(&self, key: u64, style: PathStyleKey, steps: &[Step]) -> bool {
         self.outline.key == key && self.style == style && self.steps == steps
     }
@@ -158,6 +183,8 @@ struct Stage {
     layering: layer::Open,
     text_scales: [Vec<f32>; 2],
     is_single: bool,
+    replay: replay::Replay,
+    lingering: Vec<Arc<RenderImage>>,
 }
 
 #[derive(Clone, Default)]
@@ -235,6 +262,7 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
         s.layering.clear();
         s.text_scales.swap(0, 1);
         s.text_scales[0].clear();
+        s.replay.begin();
     });
 }
 
@@ -284,6 +312,11 @@ pub fn end() -> Scene {
             }
         }
         let frame = (!s.frame.items.is_empty()).then(|| Rc::new(take(&mut s.frame)));
+        if let Some(mut old) = s.replay.keep(frame.clone()).and_then(|old| Rc::try_unwrap(old).ok()) {
+            old.items.clear();
+            old.stops.clear();
+            s.recycle(old);
+        }
         Scene { frame, cursor: pointer::show(s.cursor) }
     })
 }
@@ -295,9 +328,17 @@ pub fn reset() {
 
 pub fn sweep(cx: &mut gpui::App, window: &mut Window) {
     stage(|s| {
-        s.conics.sweep(|data| cx.drop_image(data, Some(window)));
-        s.drawings.sweep(|data| cx.drop_image(data, Some(window)));
-        s.layers.sweep(|data| cx.drop_image(data, Some(window)));
+        let mut retired = take(&mut s.lingering);
+        s.conics.sweep(|data| retired.push(data));
+        s.drawings.sweep(|data| retired.push(data));
+        s.layers.sweep(|data| retired.push(data));
+        for data in retired {
+            if Arc::strong_count(&data) > 1 {
+                s.lingering.push(data);
+            } else {
+                cx.drop_image(data, Some(window));
+            }
+        }
         s.sweep_long_paths();
     });
 }
@@ -345,7 +386,10 @@ impl Stage {
 
     fn push(&mut self, bounds: Option<Bounds<Pixels>>, shape: Shape) {
         let curve = take(&mut self.curve);
-        let Some(clip) = self.visible_clip(bounds) else { return };
+        let Some(clip) = self.visible_clip(bounds) else {
+            let clip = self.clips.last().filter(|_| self.frame.items.len() < MAX_ITEMS);
+            return self.replay.cull(clip);
+        };
         self.frame.items.push(Item { clip, shape, curve });
     }
 
@@ -608,7 +652,7 @@ fn clip_run_end(items: &[Item], start: usize) -> usize {
 }
 
 impl Scene {
-    pub fn paint(&self, window: &mut Window) {
+    pub fn paint(&self, window: &mut Window, cx: &mut gpui::App) {
         window.set_window_cursor_style(pointer::style(self.cursor));
         let all = self.items();
         let items = match all {
@@ -624,10 +668,14 @@ impl Scene {
             let clip = items[i].clip;
             let run = &items[i..end];
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
-                for item in run {
-                    match item.curve {
-                        CornerCurve::Circular => item.shape.paint(stops, window, &mut last_text),
-                        curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, &mut last_text)),
+                for (at, item) in (i..).zip(run) {
+                    let mut paint = |window: &mut Window| match item.curve {
+                        CornerCurve::Circular => item.shape.paint(stops, window, cx, &mut last_text),
+                        curve => window.with_corner_curve(curve, |window| item.shape.paint(stops, window, cx, &mut last_text)),
+                    };
+                    match items.get(at + 1).and_then(|next| item.hidden_by(next, window.scale_factor())) {
+                        Some(hidden) => hidden::around(clip, hidden).for_each(|bounds| window.with_content_mask(Some(ContentMask { bounds }), &mut paint)),
+                        None => paint(window),
                     }
                 }
             });
@@ -637,12 +685,12 @@ impl Scene {
 }
 
 impl Shape {
-    fn paint(&self, stops: &[Stop], window: &mut Window, last_text: &mut Option<(u32, Rc<text::Block>)>) {
+    fn paint(&self, stops: &[Stop], window: &mut Window, cx: &mut gpui::App, last_text: &mut Option<(u32, Rc<text::Block>)>) {
         match self {
             Shape::Masked(shape, bands) => {
                 let clip = window.content_mask().bounds;
                 for band in bands.iter().filter(|b| b.intersects(&clip)) {
-                    window.with_content_mask(Some(ContentMask { bounds: *band }), |window| shape.paint(stops, window, last_text));
+                    window.with_content_mask(Some(ContentMask { bounds: *band }), |window| shape.paint(stops, window, cx, last_text));
                 }
             }
             Shape::Quad(bounds, radii, fill, edges, border) => {
@@ -691,7 +739,7 @@ impl Shape {
                     *last_text = text::block(*id).map(|block| (*id, block));
                 }
                 if let Some((_, block)) = last_text.as_ref() {
-                    block.paint(*line as usize, *x, *baseline, *scale, *zooms, *opacity, *ink, window);
+                    block.paint(*line as usize, *x, *baseline, *scale, *zooms, *opacity, *ink, window, cx);
                 }
             }
             Shape::Image(draw) => draw.paint(window),
@@ -757,6 +805,9 @@ pub fn glass(glass: Glass) {
 pub fn loom_clip_push(x: f32, y: f32, w: f32, h: f32) {
     stage(|s| {
         let clip = rect(x, y, w, h);
+        if let Some(outer) = s.clips.last() {
+            s.replay.cut(&clip, outer);
+        }
         let clip = s.clips.last().map_or(clip, |c| c.intersect(&clip));
         s.clips.push(clip);
     });
@@ -964,49 +1015,10 @@ fn extent(steps: &[Step], spread: f32) -> Bounds<Pixels> {
     rect(low[0] - spread, low[1] - spread, high[0] - low[0] + 2. * spread, high[1] - low[1] + 2. * spread)
 }
 
-fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> PathBuilder) -> Option<Outline> {
-    if s.steps.is_empty() {
-        return None;
-    }
-    let mut key = DefaultHasher::new();
-    style.hash(&mut key);
-    if let PathStyleKey::Stroke { .. } = style {
-        for dash in &s.dash {
-            f32::from(*dash).to_bits().hash(&mut key);
-        }
-    }
-    for step in &s.steps {
-        let (kind, values) = match *step {
-            Step::Move(x, y) => (0u8, [x, y, 0., 0., 0., 0.]),
-            Step::Line(x, y) => (1, [x, y, 0., 0., 0., 0.]),
-            Step::Cubic(values) => (2, values),
-            Step::Close => (3, [0.; 6]),
-        };
-        (kind, values.map(f32::to_bits)).hash(&mut key);
-    }
-    let key = key.finish();
-    let slot = (s.dash.is_empty() && s.steps.len() <= PATH_CACHE_STEPS)
-        .then_some(key as usize % PATH_CACHE_ENTRIES);
-    let long = s.dash.is_empty() && s.steps.len() > PATH_CACHE_STEPS;
-    if let Some(cached) = slot.and_then(|i| s.paths.get(i)).and_then(Option::as_ref)
-        && cached.outlines(key, style, &s.steps)
-    {
-        return Some(cached.outline.clone());
-    }
-    if long {
-        if let Some(cached) = s.long_paths.get(&key).filter(|c| c.outlines(key, style, &s.steps)) {
-            return Some(cached.outline.clone());
-        }
-        if let Some(cached) = s.earlier_long_paths.remove(&key).filter(|c| c.outlines(key, style, &s.steps)) {
-            let outline = cached.outline.clone();
-            s.long_paths.insert(key, cached);
-            return Some(outline);
-        }
-    }
-    let mut path = builder(&s.dash);
+fn contours(steps: &[Step], mut path: PathBuilder) -> Option<Path> {
     let at = |x: f32, y: f32| point(px(x), px(y));
     let mut open = false;
-    for step in &s.steps {
+    for step in steps {
         match *step {
             Step::Move(x, y) => {
                 path.move_to(at(x, y));
@@ -1018,7 +1030,47 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
             Step::Close => path.close(),
         }
     }
-    let path = open.then(|| path.build().ok()).flatten()?;
+    open.then(|| path.build().ok()).flatten()
+}
+
+fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> PathBuilder) -> Option<Outline> {
+    if s.steps.is_empty() {
+        return None;
+    }
+    let mut key = DefaultHasher::new();
+    style.hash(&mut key);
+    if let PathStyleKey::Stroke { .. } = style {
+        s.dash.len().hash(&mut key);
+        for dash in &s.dash {
+            f32::from(*dash).to_bits().hash(&mut key);
+        }
+    }
+    for step in &s.steps {
+        match *step {
+            Step::Move(x, y) => (0u32, x.to_bits(), y.to_bits()).hash(&mut key),
+            Step::Line(x, y) => (1u32, x.to_bits(), y.to_bits()).hash(&mut key),
+            Step::Cubic(values) => (2u32, values.map(f32::to_bits)).hash(&mut key),
+            Step::Close => 3u32.hash(&mut key),
+        }
+    }
+    let key = key.finish();
+    let slot = (s.dash.is_empty() && s.steps.len() <= PATH_CACHE_STEPS)
+        .then_some(key as usize % PATH_CACHE_ENTRIES);
+    let long = s.dash.is_empty() && s.steps.len() > PATH_CACHE_STEPS;
+    if let Some(cached) = slot.and_then(|i| s.paths.get(i)).and_then(Option::as_ref)
+        && cached.outlines(key, style, &s.steps)
+    {
+        return Some(cached.outline.clone());
+    }
+    if long {
+        if let Some(cached) = s.earlier_long_paths.remove(&key).filter(|c| c.outlines(key, style, &s.steps)) {
+            s.long_paths.insert(key, CachedPath { stays: true, ..cached });
+        }
+        if let Some(cached) = s.long_paths.get_mut(&key).filter(|c| c.outlines(key, style, &s.steps)) {
+            return Some(cached.shown(s.clips.last(), || contours(&s.steps, builder(&s.dash))));
+        }
+    }
+    let path = contours(&s.steps, builder(&s.dash))?;
     let width = if let PathStyleKey::Stroke { width, .. } = style { f32::from_bits(width) } else { 0. };
     let bounds = extent(&s.steps, width / 2.);
     let outline = Outline { path, bounds, area: bounds.dilate(px(MITER_LIMIT * width / 2. + 1.)), key };
@@ -1026,10 +1078,10 @@ fn build(s: &mut Stage, style: PathStyleKey, builder: impl FnOnce(&[Pixels]) -> 
         if s.paths.is_empty() {
             s.paths.resize_with(PATH_CACHE_ENTRIES, || None);
         }
-        s.paths[slot] = Some(CachedPath { style, steps: s.steps.clone(), outline: outline.clone() });
+        s.paths[slot] = Some(CachedPath::new(style, &s.steps, &outline));
     }
     if long {
-        s.long_paths.insert(key, CachedPath { style, steps: s.steps.clone(), outline: outline.clone() });
+        s.long_paths.insert(key, CachedPath::new(style, &s.steps, &outline));
     }
     Some(outline)
 }
@@ -1181,6 +1233,37 @@ mod tests {
         assert!(stage.long_paths.is_empty() && stage.earlier_long_paths.is_empty());
         assert!(draw(&mut stage));
         assert_eq!(built, 2);
+    }
+
+    #[test]
+    fn a_long_path_that_stays_is_kept_apart_from_its_cut_copy() {
+        let steps = |x: f32| std::iter::once(Step::Move(x, 0.)).chain((1..64).map(|i| Step::Line(x + i as f32, (i % 7) as f32))).collect();
+        let stroke = PathStyleKey::Stroke { width: 2_f32.to_bits(), cap: 1, join: 1 };
+        let mut stage = Stage { clips: vec![rect(-10., -10., 200., 200.)], ..Stage::default() };
+        let mut frame = |x: f32, cuts: &[f32]| {
+            stage.sweep_long_paths();
+            stage.steps = steps(x);
+            let mut built = 0;
+            for &width in cuts {
+                stage.clips.push(rect(-10., -10., width, 200.));
+                let outline = build(&mut stage, stroke, |_| {
+                    built += 1;
+                    PathBuilder::stroke(px(2.))
+                });
+                assert_eq!(outline.map(|o| o.bounds), Some(rect(x - 1., -1., 65., 8.)));
+                stage.clips.pop();
+            }
+            built
+        };
+        assert_eq!(frame(0., &[200., 30.]), 1);
+        assert_eq!(frame(0., &[200., 31.]), 1);
+        assert_eq!(frame(0., &[200., 32.]), 0);
+        assert_eq!(frame(0., &[200., 200.]), 0);
+        assert_eq!(frame(1., &[200., 32.]), 1);
+        assert_eq!(frame(2., &[200., 32.]), 1);
+        assert_eq!(frame(3., &[32.]), 1);
+        assert_eq!(frame(3., &[33.]), 0);
+        assert_eq!(frame(3., &[34.]), 0);
     }
 
     #[test]
@@ -1582,7 +1665,7 @@ mod tests {
             fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
                 let scene = self.scene.clone();
                 let calls = Rc::clone(&self.calls);
-                canvas(|_, _, _| {}, move |_, _, window, _| {
+                canvas(|_, _, _| {}, move |_, _, window, cx| {
                     calls.borrow_mut().clear();
                     for item in scene.items() {
                         if let Shape::Quad(bounds, radii, fill, _, _) = &item.shape {
@@ -1591,7 +1674,7 @@ mod tests {
                             });
                         }
                     }
-                    scene.paint(window);
+                    scene.paint(window, cx);
                 })
                 .size_full()
             }
@@ -1663,7 +1746,7 @@ mod speck_tests {
     impl Render for Shown {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let scene = self.0.clone();
-            canvas(|_, _, _| {}, move |_, _, window: &mut Window, _: &mut gpui::App| scene.paint(window)).size_full()
+            canvas(|_, _, _| {}, move |_, _, window: &mut Window, cx: &mut gpui::App| scene.paint(window, cx)).size_full()
         }
     }
 
@@ -1673,13 +1756,22 @@ mod speck_tests {
         loom_quad(0., 0., 80., 60., 0., 0., 0., 0., 0x1c2733ff, 0., 0);
         record();
         loom_quad(30., 6., 20., 12., 0., 0., 0., 0., 0x3390ec80, 0., 0);
-        let scene = end();
+        shot(end)
+    }
+
+    fn shot(stage: impl FnOnce() -> Scene) -> Vec<u8> {
         let mut cx = HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
             Arc::new(()),
             gpui_platform::current_headless_renderer,
         );
-        let window = cx.open_window(size(px(80.), px(60.)), |_, cx| cx.new(|_| Shown(scene))).unwrap();
+        let window = cx
+            .open_window(size(px(80.), px(60.)), |window, cx| {
+                text::install(window.text_system().clone());
+                let scene = stage();
+                cx.new(|_| Shown(scene))
+            })
+            .unwrap();
         cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.capture_screenshot(window.into()).unwrap().into_bytes()
     }
@@ -1702,6 +1794,33 @@ mod speck_tests {
             i = end;
         }
         assert_eq!(runs, vec![(0..2, a), (2..5, b), (5..6, a)]);
+    }
+
+    #[test]
+    fn a_zoom_ends_with_a_frame_of_the_exact_size() {
+        let last = |scales: &[f32], single: bool| {
+            shot(|| {
+                text::reset();
+                reset();
+                text::loom_text_begin();
+                text::loom_text_span(c"Zoom".into(), c".SystemUIFont".into(), 20., 400., 0, 0xffffffff, 0., 0.);
+                text::loom_text_line(0, u32::MAX, false, 0, 0);
+                let id = text::loom_text_end();
+                if single {
+                    expect_single_frame();
+                }
+                let frames = scales.iter().map(|&scale| {
+                    begin(rect(0., 0., 80., 60.), 1.);
+                    loom_text_paint(id, 0, 4., 40., scale, 1., false, 0);
+                    end()
+                });
+                frames.last().unwrap()
+            })
+        };
+        let exact = last(&[0.9345], true);
+        assert!(last(&[0.9, 0.9345], false) != exact);
+        assert!(last(&[0.9, 0.9345, 0.9345], false) == exact);
+        text::reset();
     }
 
     #[test]

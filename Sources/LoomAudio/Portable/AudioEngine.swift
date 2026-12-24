@@ -101,6 +101,10 @@ public final class LoomAudioEngine {
         pendingStarts.contains { $0.player === player && $0.wanted() }
     }
 
+    func refreshPendingStarts() {
+        for start in pendingStarts { _ = start.wanted() }
+    }
+
     private func pollStarts(slowly: Bool) {
         guard startPoll == nil || pollsSlowly != slowly else { return }
         startPoll?()

@@ -64,6 +64,7 @@ public final class HostNotificationBus: DesktopNotificationBus {
                 case let .flag(on): loom_notifications_flag(name, on)
                 }
             }
+            loom_notifications_text("desktop-entry", HostLauncher.applicationID())
             return loom_notifications_send(id, replaces, call.summary, call.body)
         }
         if !sent { lock.withLock { replies.removeValue(forKey: id) }?(nil) }

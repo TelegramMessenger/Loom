@@ -1,5 +1,4 @@
 import Foundation
-@_exported import struct LoomGlassHosting.System
 import LoomCore
 @_exported import LoomCoreAnimationCA
 @_exported import LoomGeometry
@@ -65,15 +64,7 @@ public extension LoomDocumentModal.Region {
     }
 }
 
-extension LoomNativeControl {
-    func removeHostedView() { view.removeFromSuperview() }
-}
-
-public protocol LoomHostProvider: LoomNativeControl, LoomNativeHostProvider {}
-
 public protocol LoomFocusProvider: LoomNativeTextInput, LoomFocusTargetProvider {}
-
-public protocol LoomLayerProvider: LoomHostedLayer, LoomNativeContentProvider {}
 
 extension LoomSpinnerBinding {
     public static var presentToast: ((LoomHostWindow, Bool, @escaping () -> Void) -> (() -> Void)?)?
@@ -106,17 +97,6 @@ public extension LoomHost {
     func shake(beep: Bool = true) {
         hostLayer?.shakeSideways()
         if beep { LoomModalMorph.beep() }
-    }
-}
-
-public func floorToScreenPixels(_ value: CGFloat) -> CGFloat {
-    floorToScreenPixels(System.backingScale, value)
-}
-
-public extension CGSize {
-    func multipliedByScreenScale() -> CGSize {
-        let scale = System.backingScale
-        return CGSize(width: width * scale, height: height * scale)
     }
 }
 

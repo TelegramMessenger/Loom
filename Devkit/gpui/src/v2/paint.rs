@@ -102,6 +102,7 @@ impl State {
     }
 
     fn image(self, scene: &mut Scene, item: &Record) {
+        let Some(image) = item.image else { return };
         let p = item.p;
         let shape = self.shape(item);
         let [x, y, w, h] = floats(p, 48);
@@ -114,7 +115,6 @@ impl State {
         {
             return;
         }
-        let image = item.image.unwrap();
         let mut tile = image.tile;
         let crop = |a: f32, len: f32, n: i32| {
             let start = (a * n as f32).round().clamp(0., n as f32) as i32;
@@ -153,7 +153,7 @@ impl State {
         state.sprite(scene, tile, shape, opacity);
     }
 
-    fn text(self, scene: &mut Scene, item: &Record, retained: &mut Vec<Rc<[Glyph]>>) {
+    fn text(self, scene: &mut Scene, item: &Record, retained: &mut Vec<Text>) {
         let p = item.p;
         let m = self.matrix;
         let [x, y, w, h, wide, tall, opacity] = floats(p, 16);
@@ -167,18 +167,18 @@ impl State {
             return;
         }
         let content_mask = self.mask();
-        let glyphs = item.text.unwrap();
+        let text = item.text.unwrap();
         let mut opened = false;
         let mut highest_color_page = 0;
         let mut color_right = f32::NEG_INFINITY;
         let mut color_left = f32::INFINITY;
         let mut separate_colors = false;
         let limit = self.clip.bottom_right();
-        for glyph in glyphs.iter() {
+        text.for_each(|glyph, color| {
             let x = left + glyph.x * sx;
             let y = top + glyph.y * sy;
             if Px(x) >= limit.x || Px(y) >= limit.y {
-                continue;
+                return;
             }
             let tile = glyph.mask.tile;
             let bounds = rect(
@@ -188,7 +188,7 @@ impl State {
                 tile.bounds.size.height.0 as f32 * sy,
             );
             if bounds.right() <= self.clip.left() || bounds.bottom() <= self.clip.top() {
-                continue;
+                return;
             }
             if !opened {
                 scene.push_layer();
@@ -210,7 +210,7 @@ impl State {
                 if separate_colors {
                     scene.push_layer();
                 }
-                self.sprite(scene, tile, shape, glyph.color.a * opacity);
+                self.sprite(scene, tile, shape, color.a * opacity);
                 if separate_colors {
                     scene.pop_layer();
                 }
@@ -221,14 +221,14 @@ impl State {
                     tile,
                     bounds,
                     content_mask,
-                    color: glyph.color.opacity(alpha),
+                    color: color.opacity(alpha),
                     transformation: Default::default(),
                 });
             }
-        }
+        });
         if opened {
             scene.pop_layer();
-            retained.push(glyphs.clone());
+            retained.push(text.clone());
         }
     }
 
@@ -370,7 +370,6 @@ impl Painter<'_, '_> {
                         scene.insert_primitive(path);
                     }
                 }
-                76 => gpu::ring(self.renderer, scene, state, item, &mut self.cache.uniforms)?,
                 21 => state.text(scene, item, &mut self.cache.retained_texts),
                 64 | 65 => self.gradient(scene, state, item)?,
                 69 => gpu::backdrop(self.renderer, scene, state, item)?,
@@ -418,12 +417,13 @@ impl Painter<'_, '_> {
             state.sprite(scene, tile, shape, 1.);
             return Ok(());
         }
-        if !gpu::gradient(self.renderer, scene, state, item, &mut self.cache.uniforms)?
-            && item.op == 4
-        {
-            state.gradient(scene, item)?;
+        if force {
+            if item.op == 4 {
+                state.gradient(scene, item)?;
+            }
+            return Ok(());
         }
-        Ok(())
+        gpu::gradient(self.renderer, scene, state, item, shape, &mut self.cache.uniforms)
     }
 }
 

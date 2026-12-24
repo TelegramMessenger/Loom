@@ -7,13 +7,15 @@ struct LoomPixelStepTrack: Equatable {
     let times: [Double]
 
     init?(from: Double, to: Double, scale: Double, controls: @autoclosure () -> (Double, Double, Double, Double)) {
+        guard from.isFinite, to.isFinite, scale.isFinite else { return nil }
         let scale = max(1, scale)
         let start = (from * scale).rounded() / scale, end = (to * scale).rounded() / scale
-        guard start != end, to != from else { return nil }
-        let controls = controls()
+        guard start.isFinite, end.isFinite, start != end, to != from else { return nil }
         let step = (end > start ? 1 : -1) / scale
-        let count = Int(((end - start) / step).rounded())
-        guard count > 0, count <= Self.maximumSteps else { return nil }
+        let rawCount = ((end - start) / step).rounded()
+        guard rawCount.isFinite, rawCount >= 1, rawCount <= Double(Self.maximumSteps) else { return nil }
+        let count = Int(rawCount)
+        let controls = controls()
         var values = [start], times = [0.0]
         for index in 1...count {
             let middle = start + step * (Double(index) - 0.5)

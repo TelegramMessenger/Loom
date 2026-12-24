@@ -35,7 +35,7 @@ final class PictureDrawingTests: XCTestCase {
 
     func testAMaskAppliesToTheStepsAfterIt() throws {
         #if canImport(CoreGraphics)
-        let image = try XCTUnwrap(LoomPictureDrawing(size: CGSize(width: 2, height: 2)).image())
+        let image = try XCTUnwrap(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
         #else
         let image = try XCTUnwrap(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 0, 255]))
         #endif

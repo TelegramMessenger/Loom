@@ -340,7 +340,7 @@ fn resource_lifetime_and_atomic_validation() {
     first.upload(1);
     first.image(1, 0., 0.);
     s.prepare(&[&first.finish()]).unwrap();
-    let old = Rc::downgrade(&s.resources.images[&1].1);
+    let old = Rc::downgrade(s.resources.images[&1].1.as_ref().unwrap());
     let mut failed = List::new();
     failed.upload(2);
     failed.push(8, &[]);
@@ -357,7 +357,7 @@ fn resource_lifetime_and_atomic_validation() {
     assert!(s.prepare(&[&stale.finish()]).is_err());
     let mut release = List::new();
     release.push(14, &[1, 0, 2, 0]);
-    let current = Rc::downgrade(&s.resources.images[&1].1);
+    let current = Rc::downgrade(s.resources.images[&1].1.as_ref().unwrap());
     s.prepare(&[&release.finish()]).unwrap();
     assert!(s.resources.images.is_empty() && current.upgrade().is_none());
     let mut invalid = List::new();
@@ -420,7 +420,7 @@ fn only_the_visible_part_of_a_picture_is_kept() {
         upload_picture(&mut list, w as u32, h as u32, &bytes);
         let mut s = surface(8, 8);
         s.prepare(&[&list.finish()]).unwrap();
-        let image = &s.resources.images[&1].1;
+        let image = s.resources.images[&1].1.as_ref().unwrap();
         let size = image.tile.bounds.size;
         (
             image.kept.as_ref().map(|k| (k.x.clone(), k.y.clone())),
@@ -431,8 +431,59 @@ fn only_the_visible_part_of_a_picture_is_kept() {
     assert_eq!(kept(40, 30, &[(0, 0), (20, 4)]), (Some((0..22, 0..6)), (22, 6)));
     assert_eq!(kept(37, 30, &[(36, 29)]), (Some((35..37, 28..30)), (2, 2)));
     assert_eq!(kept(37, 30, &[(15, 3), (16, 20)]), (Some((14..18, 2..22)), (4, 20)));
+    let edges = [(47, 3), (7, 14), (88, 26), (48, 35)];
+    assert_eq!(kept(96, 40, &edges), (Some((6..90, 2..37)), (84, 35)));
+    assert_eq!(kept(32, 8, &[(0, 0), (31, 5)]), (Some((0..32, 0..7)), (32, 7)));
     assert_eq!(kept(40, 30, &[(0, 0), (39, 29)]), (None, (40, 30)));
-    assert_eq!(kept(40, 30, &[]), (None, (40, 30)));
+}
+
+#[test]
+fn empty_pictures_keep_their_generation_without_an_atlas_tile() -> Result<()> {
+    let mut s = surface(32, 32);
+    let mut empty = List::new();
+    empty.push(13, &[1, 0, 1, 0, 2, 2, 12, 0, 0, 0xdeadbeef, 0, 0, 0xdeadbeef]);
+    empty.quad([0., 0., 32., 32.], RED);
+    empty.image(1, 0., 0.);
+    let pixels = s.read(&empty.finish())?;
+    check(&pixels, 32, 8, 8, [255, 0, 0, 255]);
+    assert!(s.resources.images[&1].1.is_none());
+    assert_eq!(s.resources.atlas_bytes(&s.renderer), 0);
+    assert!(s.scene.polychrome_sprites.is_empty());
+
+    let mut next = List::new();
+    next.upload(2);
+    next.push(frame::KEEP, &[1, 0, 1, 1]);
+    next.image(2, 16., 16.);
+    let pixels = s.read(&next.finish())?;
+    check(&pixels, 32, 8, 8, [0; 4]);
+    check(&pixels, 32, 24, 24, [0, 255, 0, 128]);
+    let mut stale = List::new();
+    stale.image(1, 0., 0.);
+    assert!(s.prepare(&[&stale.finish()]).is_err());
+    Ok(())
+}
+
+#[test]
+fn an_empty_mask_hides_its_content_until_the_picture_is_released() -> Result<()> {
+    let mut s = surface(32, 32);
+    let mut mask = List::new();
+    upload_picture(&mut mask, 40, 30, &[0; 40 * 30 * 4]);
+    mask.quad([0., 0., 32., 32.], BLUE);
+    mask.push(66, &[]);
+    mask.image(1, 0., 0.);
+    mask.push(67, &[]);
+    mask.quad([0., 0., 16., 16.], RED);
+    mask.push(68, &[]);
+    let pixels = s.read(&mask.finish())?;
+    check(&pixels, 32, 8, 8, [0, 0, 255, 255]);
+    assert_eq!(s.resources.uploaded(), (1, 40 * 30 * 4));
+    assert_eq!(s.resources.atlas_bytes(&s.renderer), 0);
+
+    let mut release = List::new();
+    release.push(14, &[1, 0, 1, 0]);
+    s.stage(&[&release.finish()])?;
+    assert!(s.resources.images.is_empty());
+    Ok(())
 }
 
 #[test]
@@ -466,7 +517,7 @@ fn a_trimmed_picture_draws_like_the_whole_one() {
             list.push(5, &words);
             let mut s = surface(72, 64);
             let pixels = s.read(&list.finish()).unwrap();
-            (pixels, s.resources.images[&1].1.kept.is_some())
+            (pixels, s.resources.images[&1].1.as_ref().unwrap().kept.is_some())
         };
         let (trimmed, whole) = (draw(0), draw(1));
         assert!(trimmed.1 && !whole.1);
@@ -741,7 +792,7 @@ fn a_skipped_frame_releases_only_the_pictures_it_drops() -> Result<()> {
     upload_picture(&mut first, 1024, 4, &[255; 1024 * 4 * 4]);
     first.image(1, 0., 0.);
     s.read(&first.finish())?;
-    let old = Rc::downgrade(&s.resources.images[&1].1);
+    let old = Rc::downgrade(s.resources.images[&1].1.as_ref().unwrap());
 
     let mut both = List::new();
     both.upload(2);
@@ -787,6 +838,61 @@ fn a_refused_list_drops_its_unpublished_pictures() -> Result<()> {
         assert_eq!(s.resources.images[&1].0, 1);
         s.resize(32, 32, 1.)?;
         assert_eq!(s.read(&first)?, expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn text_inks_keep_their_order_and_alpha_when_a_handle_is_reused() -> Result<()> {
+    let mut s = surface(32, 4);
+    let half = 0xff000080;
+    let rows: &[&[u32]] = &[
+        &[],
+        &[BLUE],
+        &[GREEN; 8],
+        &[RED, RED, RED, half, half, RED, RED, RED],
+        &[RED, GREEN, BLUE, half, BLUE, GREEN, RED, half],
+    ];
+    for (i, &inks) in rows.iter().enumerate() {
+        let generation = i as u32 + 1;
+        let mut list = List::new();
+        list.push(17, &[1, 0, 1, 0, 4, 4, WHITE, WHITE, WHITE, WHITE]);
+        let mut text = vec![1, 0, generation, 0, inks.len() as u32];
+        for (x, &ink) in inks.iter().enumerate() {
+            text.extend([1, 0, F(x as f32 * 4.), 0, ink]);
+        }
+        list.push(19, &text);
+        list.push(21, &[1, 0, generation, 0, 0, 0, F(32.), F(4.), F(32.), F(4.), F(1.)]);
+        let pixels = s.read(&list.finish())?;
+        for x in 0..8 {
+            let ink = inks.get(x).copied().unwrap_or(0);
+            check(&pixels, 32, 4 * x + 2, 2, ink.to_be_bytes());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_bad_glyph_in_the_last_ink_run_does_not_replace_the_text() -> Result<()> {
+    let mut s = surface(8, 4);
+    let draw = [1, 0, 1, 0, 0, 0, F(8.), F(4.), F(8.), F(4.), F(1.)];
+    let mut first = List::new();
+    first.push(17, &[1, 0, 1, 0, 4, 4, WHITE, WHITE, WHITE, WHITE]);
+    first.push(19, &[1, 0, 1, 0, 1, 1, 0, 0, 0, GREEN]);
+    first.push(21, &draw);
+    let expected = s.read(&first.finish())?;
+    for (id, x) in [(2, F(4.)), (1, F(f32::NAN))] {
+        let mut next = List::new();
+        let mut text = vec![1, 0, 2, 0, 5];
+        for _ in 0..4 {
+            text.extend([1, 0, 0, 0, RED]);
+        }
+        text.extend([id, 0, x, 0, BLUE]);
+        next.push(19, &text);
+        assert!(s.stage(&[&next.finish()]).is_err());
+        let mut again = List::new();
+        again.push(21, &draw);
+        assert_eq!(s.read(&again.finish())?, expected);
     }
     Ok(())
 }
@@ -1194,56 +1300,6 @@ fn warped_source_tracks_nested_opacity_and_clip() {
 
 #[cfg(has_paths)]
 #[test]
-fn a_ring_paints_its_arcs_with_a_vertical_gradient() {
-    let ring = |arcs: &[f32]| {
-        let mut p = vec![0, 0, F(32.), F(32.), F(12.), F(4.), RED, BLUE, arcs.len() as u32 / 2];
-        p.extend(arcs.iter().map(|v| F(*v)));
-        let mut list = List::new();
-        list.push(76, &p);
-        list.finish()
-    };
-    use std::f32::consts::{PI, TAU};
-    let mut s = surface(32, 32);
-    let whole = s.read(&ring(&[0., TAU])).unwrap();
-    check(&whole, 32, 16, 16, [0; 4]);
-    check(&whole, 32, 3, 16, [124, 0, 131, 255]);
-    check(&whole, 32, 28, 16, [124, 0, 131, 255]);
-    check(&whole, 32, 16, 3, [227, 0, 28, 255]);
-    let right = s.read(&ring(&[-PI / 4., PI / 2.])).unwrap();
-    check(&right, 32, 28, 16, [124, 0, 131, 255]);
-    check(&right, 32, 3, 16, [0; 4]);
-    check(&s.read(&ring(&[0., 0.])).unwrap(), 32, 28, 16, [0; 4]);
-    let mut broken = ring(&[0., TAU]);
-    broken.truncate(broken.len() - 12);
-    assert!(s.read(&broken).is_err());
-}
-
-#[test]
-fn arcs_of_a_ring_end_in_half_circles_and_scale_with_it() {
-    use std::f32::consts::PI;
-    let ring = |factor: f32, arcs: &[f32]| {
-        let mut p = vec![0, 0, F(32. / factor), F(32. / factor), F(12. / factor), F(4. / factor), RED, RED];
-        p.push(arcs.len() as u32 / 2);
-        p.extend(arcs.iter().map(|v| F(*v)));
-        let mut list = List::new();
-        list.push(11, &[F(factor), 0, 0, F(factor), 0, 0]);
-        list.push(76, &p);
-        list.push(12, &[]);
-        list.finish()
-    };
-    let mut s = surface(32, 32);
-    let plain = s.read(&ring(1., &[0., PI / 2.])).unwrap();
-    let alpha = |x: usize, y: usize| plain[(y * 32 + x) * 4 + 3];
-    assert_eq!([alpha(27, 17), alpha(17, 27), alpha(27, 12)], [255, 255, 0]);
-    assert!(alpha(27, 14) > 200 && alpha(25, 14) < 60);
-    let turned = s.read(&ring(1., &[-4. * PI, PI / 4., 2.25 * PI, PI / 4.])).unwrap();
-    let close = |other: &[u8]| plain.iter().zip(other).all(|(a, b)| a.abs_diff(*b) <= 3);
-    assert!(close(&turned));
-    assert!(close(&s.read(&ring(2., &[0., PI / 2.])).unwrap()));
-}
-
-#[cfg(has_paths)]
-#[test]
 fn cached_paths_follow_new_generations() {
     let frame = |generation: u32, right: bool| {
         let mut list = List::new();
@@ -1374,6 +1430,8 @@ fn nested_changing_groups_share_leveled_scratch_pages() {
     }
 }
 
+const WHOLE_WINDOW: usize = 2804 * 704 * 4;
+
 fn large_group(width: f32, height: f32, step: u32) -> Vec<u8> {
     large_group_beside(width, height, step, 0.)
 }
@@ -1405,7 +1463,7 @@ fn a_group_that_grows_and_shrinks_keeps_its_textures() {
     }
     assert_eq!(warm.cache.rasters, 40);
     assert!(warm.cache.targets <= 4, "{} textures", warm.cache.targets);
-    assert!(most <= 2 * 2560 * 640 * 4, "{most} bytes");
+    assert!(most <= 2 * WHOLE_WINDOW, "{most} bytes");
     for _ in 0..4 {
         warm.painted = false;
         warm.pending = Damage::Full;
@@ -1466,6 +1524,82 @@ fn a_changing_group_as_large_as_a_scratch_page_keeps_its_textures() {
 }
 
 #[test]
+fn targets_needed_every_frame_are_kept_over_the_budget() {
+    let mut warm = surface(2040, 2040);
+    for step in 0..12 {
+        let mut list = List::new();
+        list.quad([0., 0., 2040., 2040.], WHITE);
+        for (i, color) in [RED, GREEN, BLUE, RED].into_iter().enumerate() {
+            list.push(9, &[F(0.5)]);
+            list.quad([0., 300. * i as f32, 2000., 1100.], color);
+            list.quad([step as f32, 300. * i as f32, 30., 30.], WHITE);
+            list.push(10, &[]);
+        }
+        let frame = list.finish();
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(2040, 2040).read(&frame).unwrap(), "step {step}");
+    }
+    assert_eq!(warm.cache.targets, 4);
+    let used = 4 * crate::budget::scratch_page_bytes(crate::budget::PAGE);
+    assert_eq!(warm.cache.target_bytes(), (0, used));
+    let budget = crate::budget::pool_budget(2040, 2040);
+    assert!(used > budget);
+    for _ in 0..2 {
+        warm.cache.skip_paint();
+    }
+    assert!(warm.cache.target_bytes().1 <= budget);
+}
+
+#[test]
+fn a_changing_group_keeps_its_textures_while_the_window_is_resized() {
+    let mut warm = surface(2300, 640);
+    for step in 0..40 {
+        let (w, h) = (2300 + step * 3, 640 + step);
+        warm.resize(w, h, 1.).unwrap();
+        let frame = large_group(w as f32, 600., step);
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(w, h).read(&frame).unwrap(), "step {step}");
+    }
+    assert!(warm.cache.targets <= 6, "{} textures", warm.cache.targets);
+}
+
+#[test]
+fn a_masked_group_in_a_large_window_keeps_its_textures() {
+    for (width, height, resizes) in [(3456, 2234, 0), (4600, 2700, 2), (6000, 3380, 0)] {
+        let mut warm = surface(width, height);
+        let mut settled = 0;
+        for step in 0..24 {
+            warm.resize(width + step * resizes, height, 1.).unwrap();
+            let (w, h) = (width as f32 * 0.8, height as f32 * 0.8);
+            let mut list = List::new();
+            list.push(66, &[]);
+            list.quad([0., 0., w + step as f32 * 2., h], WHITE);
+            list.push(67, &[]);
+            list.quad([0., 0., width as f32, h], BLUE);
+            list.quad([step as f32, 0., 30., 30.], GREEN);
+            list.push(68, &[]);
+            warm.read(&list.finish()).unwrap();
+            if step == 8 {
+                settled = warm.cache.targets;
+            }
+        }
+        assert_eq!(warm.cache.targets, settled, "{width} x {height}");
+    }
+}
+
+#[test]
+fn a_group_that_opens_to_the_whole_window_needs_few_textures() {
+    let mut warm = surface(1200, 2600);
+    for step in 0..40 {
+        let part = 0.8 + step as f32 / 195.;
+        let frame = large_group(1200. * part, 2600. * part, step);
+        let pixels = warm.read(&frame).unwrap();
+        assert!(pixels == surface(1200, 2600).read(&frame).unwrap(), "step {step}");
+    }
+    assert!(warm.cache.targets <= 4, "{} textures", warm.cache.targets);
+}
+
+#[test]
 fn a_steady_group_leaves_the_scratch_pages_alone() {
     let mut warm = surface(2100, 1700);
     for step in 0..20 {
@@ -1507,19 +1641,19 @@ fn a_still_group_in_a_changing_group_is_drawn_as_often_as_before() {
 #[test]
 fn a_group_that_crosses_a_rounding_step_holds_two_textures() {
     for frames in 1..=3 {
-        let mut warm = surface(2800, 700);
+        let mut warm = surface(4400, 1000);
         let mut most = 0;
         for step in 0..60 * frames {
             let frame = large_group(2480. + (step / frames) as f32 * 3., 600., step);
             let pixels = warm.read(&frame).unwrap();
-            assert!(pixels == surface(2800, 700).read(&frame).unwrap(), "step {step}");
+            assert!(pixels == surface(4400, 1000).read(&frame).unwrap(), "step {step}");
             if step >= 6 * frames {
                 let (layers, pool) = warm.cache.target_bytes();
                 most = most.max(layers + pool);
             }
         }
         assert!(warm.cache.targets <= 8, "{} textures", warm.cache.targets);
-        assert!(most <= 2 * 2816 * 640 * 4, "{most} bytes for {frames}");
+        assert!(most <= 2 * 3072 * 640 * 4, "{most} bytes for {frames}");
     }
 }
 
@@ -1579,7 +1713,7 @@ fn a_group_that_stops_changing_gets_an_exact_texture() {
     for step in 0..6 {
         warm.read(&large_group(2300. + step as f32, 600., step)).unwrap();
     }
-    assert_eq!(warm.cache.target_bytes().0, 2560 * 640 * 4);
+    assert_eq!(warm.cache.target_bytes().0, WHOLE_WINDOW);
     let rasters = warm.cache.rasters;
     for step in 1..40 {
         let frame = large_group_beside(2305., 600., 5, step as f32);
@@ -1608,7 +1742,7 @@ fn a_group_that_stops_growing_frees_its_rounded_textures() {
         let pixels = warm.read(&frame).unwrap();
         assert!(pixels == surface(2800, 700).read(&frame).unwrap(), "step {step}");
         let (layers, pool) = warm.cache.target_bytes();
-        assert!(layers + pool <= 2 * 2560 * 640 * 4, "step {step}: {layers} and {pool}");
+        assert!(layers + pool <= 2 * WHOLE_WINDOW, "step {step}: {layers} and {pool}");
     }
     assert_eq!(warm.cache.target_bytes(), (2309 * 604 * 4, 2309 * 604 * 4));
 }
@@ -1966,7 +2100,7 @@ fn short_groups_release_tall_scratch_pages_after_resize() {
         assert_eq!(warm.cache.pooled_pages(2048), 1);
         assert_eq!(
             warm.cache.target_bytes().1,
-            crate::budget::scratch_page_bytes(2048)
+            crate::budget::scratch_page_bytes(256)
         );
     }
     warm.resize(128, 200, 1.).unwrap();
@@ -2596,6 +2730,37 @@ fn delta(base: u32, last: &[u8], sequence: u32, next: &[u8]) -> Vec<u8> {
         (from, i) = (start + count, i + count);
     }
     list.finish()
+}
+
+#[test]
+fn a_small_kept_frame_releases_both_large_lists_and_keeps_its_image() -> Result<()> {
+    let mut s = surface(32, 32);
+    for color in [RED, BLUE] {
+        let mut large = List::new();
+        for _ in 0..1024 {
+            large.quad([0., 0., 1., 1.], color);
+        }
+        s.stage(&[&large.finish()])?;
+    }
+    let mut small = List::new();
+    small.upload(1);
+    small.image(1, 0., 0.);
+    let expected = s.read(&small.finish())?;
+    let mut keep = List::new();
+    keep.push(frame::KEEP, &[1, 0, 0, 1]);
+    let keep = keep.finish();
+    for _ in 2..list::SHRINK_LOW_FRAMES {
+        s.stage(&[&keep])?;
+    }
+    let mut invalid = List::new();
+    invalid.push(frame::KEEP, &[1, 0, 0, 2]);
+    assert!(s.stage(&[&invalid.finish()]).is_err());
+    assert!(s.list.items.capacity() >= 1024 && s.spare.items.capacity() >= 1024);
+    s.stage(&[&keep])?;
+    assert!(s.list.items.capacity() < 1024 && s.spare.items.capacity() < 1024);
+    s.resize(32, 32, 1.)?;
+    assert_eq!(s.read(&keep)?, expected);
+    Ok(())
 }
 
 #[test]
@@ -3465,4 +3630,46 @@ fn offscreen_primitives_and_text_are_culled_by_clip() {
     assert!(s.scene.quads.is_empty());
     assert_eq!(s.scene.shadows.len(), 1);
     assert_eq!(s.scene.monochrome_sprites.len(), 1);
+}
+
+#[test]
+fn a_square_border_inside_a_rounded_clip_stays_straight() {
+    let mut list = List::new();
+    list.push(7, &[0, 0, F(60.), F(60.), F(20.), F(20.), F(20.), F(20.)]);
+    list.push(3, &[0, 0, F(60.), F(60.), 0, 0, 0, 0, WHITE, F(6.), RED, 0, 0, 0, 0, 0]);
+    list.push(8, &[]);
+    let pixels = surface(60, 60).read(&list.finish()).unwrap();
+    check(&pixels, 60, 30, 2, [255, 0, 0, 255]);
+    check(&pixels, 60, 8, 8, [255; 4]);
+}
+
+#[test]
+fn a_glyph_registered_again_before_a_paint_keeps_its_tile() {
+    let shown = |text: u32| {
+        let mut list = List::new();
+        list.push(17, &[1, 0, 1, 0, 4, 4, WHITE, WHITE, WHITE, WHITE]);
+        list.push(19, &[text, 0, 1, 0, 1, 1, 0, F(0.), F(0.), WHITE]);
+        list.push(21, &[text, 0, 1, 0, F(8.), F(8.), F(4.), F(4.), F(4.), F(4.), F(1.)]);
+        list.finish()
+    };
+    let mut s = surface(32, 32);
+    s.read(&shown(1)).unwrap();
+    let mut gone = List::new();
+    gone.push(20, &[1, 0, 1, 0]);
+    gone.push(18, &[1, 0, 1, 0]);
+    s.stage(&[&gone.finish()]).unwrap();
+    let pixels = s.read(&shown(2)).unwrap();
+    check(&pixels, 32, 10, 10, [255; 4]);
+}
+
+#[test]
+fn a_squashed_tall_group_does_not_refuse_the_frame() {
+    let mut list = List::new();
+    list.push(11, &[F(1.), 0, 0, F(0.003), 0, 0]);
+    list.quad([0., 0., 64., 20000.], RED);
+    list.quad([0., 0., 64., 20000.], RED);
+    list.push(12, &[]);
+    let pixels = surface(64, 64).read(&list.finish()).unwrap();
+    check(&pixels, 64, 62, 57, [255, 0, 0, 255]);
+    check(&pixels, 64, 62, 62, [0; 4]);
 }

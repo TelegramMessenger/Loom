@@ -1,6 +1,6 @@
 use safer_ffi::prelude::*;
 use std::{cell::RefCell, path::Path};
-use winsafe::{DwmAttr, EnumWindows, HPROCESS, HVERSIONINFO, HWND, co};
+use winsafe::{DwmAttr, EnumWindows, HPROCESS, HVERSIONINFO, HWND, RECT, co};
 
 const STILL_ACTIVE: u32 = 259;
 const FRAME: &str = "ApplicationFrameWindow";
@@ -11,10 +11,15 @@ const FRAME: &str = "ApplicationFrameWindow";
 pub struct LoomProcessWindow {
     handle: u64,
     process: u32,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
     enabled: bool,
     visible: bool,
     cloaked: bool,
     tool: bool,
+    topmost: bool,
     top_level: bool,
     minimized: bool,
     last_active: bool,
@@ -24,26 +29,35 @@ thread_local! {
     static WINDOWS: RefCell<Vec<LoomProcessWindow>> = const { RefCell::new(Vec::new()) };
 }
 
-fn handle(window: &HWND) -> u64 {
+pub(super) fn handle(window: &HWND) -> u64 {
     window.ptr() as u64
 }
 
 fn describe(window: &HWND) -> LoomProcessWindow {
     let last = window.GetAncestor(co::GA::ROOTOWNER).and_then(|owner| owner.GetLastActivePopup());
+    let frame = match window.DwmGetWindowAttribute(co::DWMWA::EXTENDED_FRAME_BOUNDS) {
+        Ok(DwmAttr::ExtendedFrameBounds(frame)) => frame,
+        _ => RECT::default(),
+    };
     LoomProcessWindow {
         handle: handle(window),
         process: window.GetWindowThreadProcessId().1,
+        left: frame.left,
+        top: frame.top,
+        right: frame.right,
+        bottom: frame.bottom,
         enabled: window.IsWindowEnabled(),
         visible: window.IsWindowVisible(),
         cloaked: matches!(window.DwmGetWindowAttribute(co::DWMWA::CLOAKED), Ok(DwmAttr::Cloaked(state)) if state.raw() != 0),
         tool: window.style_ex().has(co::WS_EX::TOOLWINDOW),
+        topmost: window.style_ex().has(co::WS_EX::TOPMOST),
         top_level: window.GetAncestor(co::GA::ROOT).is_some_and(|root| root == *window),
         minimized: window.IsIconic(),
         last_active: last.is_some_and(|last| last == *window),
     }
 }
 
-fn find(handle: u64) -> Option<HWND> {
+pub(super) fn find(handle: u64) -> Option<HWND> {
     let mut found = None;
     let _ = EnumWindows(|window| {
         if self::handle(&window) == handle {
@@ -79,7 +93,7 @@ fn open(process: u32) -> Option<impl std::ops::Deref<Target = HPROCESS>> {
 }
 
 fn tell(text: Option<String>, found: extern "C" fn(char_p::Raw)) {
-    if let Some(text) = text.and_then(|text| char_p::Box::try_from(text).ok()) {
+    if let Some(text) = text.filter(|text| !text.is_empty()).and_then(|text| char_p::Box::try_from(text).ok()) {
         found(text.as_ref().into());
     }
 }
@@ -92,6 +106,11 @@ pub fn loom_process_start(process: u32) -> i64 {
 #[ffi_export]
 pub fn loom_process_name(process: u32, found: extern "C" fn(char_p::Raw)) {
     tell(open(process).and_then(|process| name(&process)), found);
+}
+
+#[ffi_export]
+pub fn loom_process_app(process: u32, found: extern "C" fn(char_p::Raw)) {
+    tell(open(process).and_then(|process| loom_win32_shell::process_app(process.ptr() as u64)), found);
 }
 
 #[ffi_export]
@@ -114,6 +133,11 @@ pub fn loom_process_window(index: u32) -> LoomProcessWindow {
 }
 
 #[ffi_export]
+pub fn loom_process_find_window(window: u64) -> LoomProcessWindow {
+    find(window).map(|window| describe(&window)).unwrap_or_default()
+}
+
+#[ffi_export]
 pub fn loom_process_foreground() -> LoomProcessWindow {
     HWND::GetForegroundWindow().map(|window| describe(&window)).unwrap_or_default()
 }
@@ -121,7 +145,17 @@ pub fn loom_process_foreground() -> LoomProcessWindow {
 #[ffi_export]
 pub fn loom_process_frame_title(window: u64, found: extern "C" fn(char_p::Raw)) {
     let framed = find(window).filter(|window| window.GetClassName().is_ok_and(|class| class == FRAME));
-    tell(framed.and_then(|window| window.GetWindowText().ok()).filter(|title| !title.is_empty()), found);
+    tell(framed.map(|window| loom_win32_shell::window_title(handle(&window))), found);
+}
+
+#[ffi_export]
+pub fn loom_process_window_title(window: u64, found: extern "C" fn(char_p::Raw)) {
+    tell(Some(loom_win32_shell::window_title(window)), found);
+}
+
+#[ffi_export]
+pub fn loom_process_window_app(window: u64, found: extern "C" fn(char_p::Raw)) {
+    tell(loom_win32_shell::window_app(window).ok(), found);
 }
 
 #[ffi_export]
@@ -137,7 +171,12 @@ pub fn loom_process_focus(window: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process;
+    use std::{process, sync::mpsc, thread};
+    use winsafe::{
+        HPROCESSLIST, PostQuitMessage,
+        gui::{WindowMain, WindowMainOpts},
+        prelude::*,
+    };
 
     #[test]
     fn only_a_running_process_has_a_start() {
@@ -161,6 +200,43 @@ mod tests {
         assert!(!loom_process_restore(0) && !loom_process_focus(0));
         assert!(!loom_process_restore(u64::MAX) && !loom_process_focus(u64::MAX));
         assert_eq!(loom_process_window(u32::MAX).handle, 0);
+        assert_eq!(loom_process_find_window(u64::MAX).handle, 0);
+    }
+
+    #[test]
+    fn a_window_that_hangs_is_described_at_once() {
+        let (opened, windows) = mpsc::channel();
+        let (release, released) = mpsc::channel::<()>();
+        let owner = thread::spawn(move || {
+            let window = WindowMain::new(WindowMainOpts { title: "Loom 👋", style: co::WS::POPUP, size: (300, 200), ..Default::default() });
+            let created = window.clone();
+            window.on().wm_create(move |_| {
+                opened.send(handle(created.hwnd())).unwrap();
+                _ = released.recv();
+                PostQuitMessage(0);
+                Ok(0)
+            });
+            window.run_main(Some(co::SW::HIDE)).unwrap();
+        });
+        let window = windows.recv().unwrap();
+        let found = loom_process_find_window(window);
+        let texts = (loom_win32_shell::window_title(window), loom_win32_shell::window_app(window).unwrap());
+        drop(release);
+        owner.join().unwrap();
+        assert_eq!((found.handle, found.process), (window, process::id()));
+        assert!(found.top_level && !found.visible && !found.topmost);
+        assert_eq!(texts, ("Loom 👋".into(), String::new()));
+        assert_eq!(loom_process_find_window(window).handle, 0);
+        assert_eq!(loom_win32_shell::window_title(window), "");
+    }
+
+    #[test]
+    fn only_packaged_programs_have_an_app_id() {
+        let app = |id| open(id).and_then(|process| loom_win32_shell::process_app(process.ptr() as u64));
+        let mut running = HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None).unwrap();
+        let packaged: Vec<_> = running.iter_processes().filter_map(|entry| app(entry.unwrap().th32ProcessID)).collect();
+        assert!(packaged.iter().all(|id| id.contains('!')));
+        assert_eq!(app(process::id()), None);
     }
 
     #[test]

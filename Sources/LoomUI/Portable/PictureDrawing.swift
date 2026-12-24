@@ -87,9 +87,13 @@ public struct LoomPictureDrawing {
     }
 
     public mutating func fillGradient(_ colors: [LoomColor], in rect: CGRect, degrees: CGFloat) {
+        fillGradient(colors, in: rect, angle: degrees * .pi / -180)
+    }
+
+    mutating func fillGradient(_ colors: [LoomColor], in rect: CGRect, angle: CGFloat) {
         let outer = transform
         transform = CGAffineTransform(translationX: -rect.midX, y: -rect.midY)
-            .concatenating(CGAffineTransform(rotationAngle: degrees * .pi / -180))
+            .concatenating(CGAffineTransform(rotationAngle: angle))
             .concatenating(CGAffineTransform(translationX: rect.midX, y: rect.midY)).concatenating(outer)
         fillGradient(colors, from: CGPoint(x: 0, y: rect.minY), to: CGPoint(x: 0, y: rect.maxY))
         transform = outer

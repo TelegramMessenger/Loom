@@ -78,6 +78,30 @@ final class BoxModelTests: XCTestCase {
         XCTAssertEqual(find(root, "footer").frame.minY, 50)
     }
 
+    func testGridCellsWithAFrameKeepTheirSize() throws {
+        let root = try layout("""
+        Grid(columns: 2, spacing: 10) {
+            Circle().frame(width: 28, height: 28).id("dot")
+            Text("Short").frame(height: 20).id("short")
+            Rect().frame(width: "50%", height: 40).id("half")
+            Rect().frame(height: 60).margin(h: 5).id("tall")
+            Text("Free").id("free")
+            Rect().frame(width: 150, height: 30).id("wide")
+            Rect().frame(width: "100%", height: "infinity").id("filling")
+            Rect().frame(width: 20, height: 24).id("small")
+        }.frame(width: 210)
+        """, CGSize(width: 210, height: CGFloat.infinity))
+        XCTAssertEqual(find(root, "dot").frame, CGRect(x: 0, y: 0, width: 28, height: 28))
+        XCTAssertEqual(find(root, "short").frame, CGRect(x: 110, y: 0, width: 100, height: 20))
+        XCTAssertEqual(find(root, "half").frame, CGRect(x: 0, y: 38, width: 50, height: 40))
+        XCTAssertEqual(find(root, "tall").frame, CGRect(x: 115, y: 38, width: 90, height: 60))
+        XCTAssertEqual(find(root, "free").frame, CGRect(x: 0, y: 108, width: 100, height: 30))
+        XCTAssertEqual(find(root, "wide").frame, CGRect(x: 110, y: 108, width: 100, height: 30))
+        XCTAssertEqual(find(root, "filling").frame, CGRect(x: 0, y: 148, width: 100, height: 24))
+        XCTAssertEqual(find(root, "small").frame, CGRect(x: 110, y: 148, width: 20, height: 24))
+        XCTAssertEqual(root.frame.height, 172)
+    }
+
     func testWrapRemeasuresFillChildWhenMarginsForceANewRow() throws {
         let root = try layout("""
         Wrap(spacing: 4) {
@@ -256,6 +280,29 @@ final class BoxModelTests: XCTestCase {
         """, CGSize(width: 300, height: CGFloat.infinity))
         XCTAssertEqual(find(root, "a").frame.width, 150)
         XCTAssertEqual(find(root, "b").frame.width, 75)
+    }
+
+    func testPercentInNestedContainersIsTakenOnce() throws {
+        let root = try layout("""
+        VStack(spacing: 0, alignment: .leading) {
+            VStack(spacing: 0, alignment: .leading) {
+                VStack(spacing: 0, alignment: .leading) { Rect().frame(width: "50%", height: 10).id("column") }
+            }
+            ZStack(alignment: .topLeading) { Rect().frame(width: "25%", height: 10).id("layer") }
+            Wrap(spacing: 10) {
+                Rect().frame(width: "40%", height: 10).id("first")
+                Rect().frame(width: "40%", height: 10).id("second")
+            }
+            ZStack(alignment: .topLeading) {
+                HStack(spacing: 0, alignment: .top) { Rect().frame(width: 10, height: "50%").id("row") }
+            }.frame(height: 80)
+        }
+        """, CGSize(width: 400, height: CGFloat.infinity))
+        XCTAssertEqual(find(root, "column").frame.width, 200)
+        XCTAssertEqual(find(root, "layer").frame.width, 100)
+        XCTAssertEqual(find(root, "first").frame.width, 160)
+        XCTAssertEqual(find(root, "second").frame.origin, CGPoint(x: 170, y: 0))
+        XCTAssertEqual(find(root, "row").frame.height, 40)
     }
 
     func testPercentFromAnExpression() throws {
@@ -629,5 +676,41 @@ final class BoxModelTests: XCTestCase {
         let root = try layout(source, CGSize(width: 200, height: CGFloat.infinity))
         XCTAssertEqual(root.frame.height, 48)
         XCTAssertNil(root.style.layoutBox)
+    }
+
+
+    func testAspectRatioWithFillHeightComputesWidthFromHeight() throws {
+        let root = try layout("""
+        HStack(spacing: 0) {
+            Rect().fillHeight().aspect(2).id("wide")
+        }.frame(width: 200, height: 60)
+        """, CGSize(width: 200, height: 60))
+        XCTAssertEqual(find(root, "wide").frame, CGRect(x: 40, y: 0, width: 120, height: 60))
+    }
+
+    func testEagerGridHonorsRowSpacingCellHeightAndMinCellWidth() throws {
+        let spaced = try layout("""
+        Grid(columns: 2, spacing: 10, rowSpacing: 24, cellHeight: 30) {
+            Rect().id("a")
+            Rect().id("b")
+            Rect().id("c")
+        }.id("grid")
+        """, CGSize(width: 110, height: CGFloat.infinity))
+        XCTAssertEqual(find(spaced, "a").frame, CGRect(x: 0, y: 0, width: 50, height: 30))
+        XCTAssertEqual(find(spaced, "b").frame, CGRect(x: 60, y: 0, width: 50, height: 30))
+        XCTAssertEqual(find(spaced, "c").frame, CGRect(x: 0, y: 54, width: 50, height: 30))
+        XCTAssertEqual(find(spaced, "grid").frame.height, 84)
+
+        let adaptive = try layout("""
+        Grid(minCellWidth: 80, spacing: 10) {
+            Rect().frame(height: 20).id("first")
+            Rect().frame(height: 20).id("second")
+            Rect().frame(height: 20).id("third")
+        }
+        """, CGSize(width: 260, height: CGFloat.infinity))
+        XCTAssertEqual(find(adaptive, "first").frame.minY, 0)
+        XCTAssertEqual(find(adaptive, "second").frame.minY, 0)
+        XCTAssertEqual(find(adaptive, "third").frame.minY, 0)
+        XCTAssertEqual(find(adaptive, "third").frame.width, 80, accuracy: 0.01)
     }
 }

@@ -1,3 +1,5 @@
+mod lens;
+
 use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, corners, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
     blur::{self, blur},
@@ -5,11 +7,12 @@ use crate::desktop::{
     shader,
     text::{self, Mark, finite},
     turn::{MAX_CLIPS, Turned},
+    window::loom_host_redraw,
 };
-use gpui::{BgraImage, Bounds, Corners, EffectContents, EffectFormat, EffectImage, EffectTexture, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
+use gpui::{BgraImage, Bounds, Corners, DevicePixels, EffectContents, EffectFormat, EffectImage, EffectTexture, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, point, px, rgba};
 use safer_ffi::prelude::*;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, hash_map::Entry},
     hash::{DefaultHasher, Hash, Hasher},
     rc::Rc,
     sync::Arc,
@@ -21,6 +24,8 @@ use tiny_skia::{
 };
 
 const CELLS_PER_SIGMA: f32 = 4.;
+const MOVING_CELLS_PER_SIGMA: f32 = 3.;
+const BLURRED: usize = 2;
 const MAX_SIDE: f32 = 1024.;
 const MIN_SIGMA: f32 = 0.25;
 const MAX_PARTS: usize = 4096;
@@ -51,7 +56,7 @@ enum Part {
     Path(usize, Bounds<Pixels>, Ink),
     Glyph { origin: [f32; 2], params: RenderGlyphParams, color: Hsla },
     Shadow(Bounds<Pixels>, Corners<Pixels>, f32, Hsla),
-    Picture(Bounds<Pixels>, Bounds<Pixels>, Corners<Pixels>, Arc<RenderImage>),
+    Picture(Bounds<Pixels>, Bounds<Pixels>, Corners<Pixels>, f32, Arc<RenderImage>),
     Turned(Rc<Turned>),
     Layer(Layer, Bounds<Pixels>),
 }
@@ -81,8 +86,18 @@ struct Source {
 
 type Sources = HashMap<(usize, u32), Source>;
 
+struct Glyph {
+    place: Bounds<DevicePixels>,
+    coverage: Vec<u8>,
+    used: bool,
+}
+
+type Glyphs = HashMap<(RenderGlyphParams, u32), Glyph>;
+
 struct Canvas {
     map: Pixmap,
+    resolution: f32,
+    sigma: f32,
     pictures: Pictures,
     used: bool,
 }
@@ -90,11 +105,14 @@ struct Canvas {
 #[derive(Default)]
 pub(super) struct Layers {
     open: Vec<Capture>,
+    lenses: lens::Lenses,
     drawn: Vec<Drawn>,
     held: HashMap<Vec<u32>, Held<Arc<RenderImage>>>,
     turned: HashMap<Vec<u32>, Held<Rc<EffectImage>>>,
     canvases: HashMap<Vec<u32>, Canvas>,
+    is_moving: bool,
     sources: Sources,
+    glyphs: Glyphs,
     clips: Vec<(Bounds<Pixels>, [f32; 4])>,
     passes: Vec<f32>,
     scratch_key: Vec<u32>,
@@ -109,6 +127,14 @@ impl Layers {
         }
         self.scratch_key = key;
     }
+    pub(super) fn start(&self) -> Option<usize> {
+        self.open.last().map(|capture| capture.start)
+    }
+
+    pub(super) fn is_open(&self) -> bool {
+        !self.open.is_empty()
+    }
+
     pub(super) fn shift(&mut self, start: usize) {
         let first = self.drawn.partition_point(|drawn| drawn.item < start);
         for drawn in &mut self.drawn[first..] {
@@ -121,8 +147,14 @@ impl Layers {
         self.drawn.truncate(keep);
     }
 
+    fn moves(&self, key: &[u32], sigma: f32) -> bool {
+        let known = self.canvases.get(&key[BLURRED..]);
+        known.is_some_and(|known| (known.sigma == sigma) == known.used) && !self.held.contains_key(key)
+    }
+
     pub(super) fn begin(&mut self) {
         self.open.clear();
+        self.lenses.begin();
         self.drawn.clear();
         self.clips.clear();
     }
@@ -137,9 +169,11 @@ impl Layers {
         for (_, held) in self.held.extract_if(|_, held| !std::mem::take(&mut held.painted)) {
             retire(held.image);
         }
+        self.lenses.sweep();
         self.turned.retain(|_, held| std::mem::take(&mut held.painted));
         self.canvases.retain(|_, canvas| std::mem::take(&mut canvas.used));
         self.sources.retain(|_, source| std::mem::take(&mut source.used));
+        self.glyphs.retain(|_, glyph| std::mem::take(&mut glyph.used));
     }
 }
 
@@ -309,7 +343,7 @@ impl Group {
                     group.add(item.clip, shape.dilate(px(blur::REACH * sigma)), Part::Shadow(shape, *radii, sigma, shadow.color));
                 }
                 Shape::Image(draw) => {
-                    group.add(item.clip, draw.bounds.intersect(&draw.image), Part::Picture(draw.bounds, draw.image, draw.radii, draw.data.clone()));
+                    group.add(item.clip, draw.bounds.intersect(&draw.image), Part::Picture(draw.bounds, draw.image, draw.radii, draw.opacity, draw.data.clone()));
                 }
                 Shape::Turned(turned) => group.add(item.clip, turned.bounds(), Part::Turned(Rc::clone(turned))),
                 Shape::Masked(..) | Shape::Shadow(..) | Shape::Glass(_) | Shape::Blend(..) | Shape::Pattern(_) | Shape::Backdrop(_) => return None,
@@ -344,11 +378,14 @@ impl Group {
         pictures
     }
 
-    fn is_plain(&self, conics: &super::conic::Cache) -> bool {
+    fn draws_exactly(&self, t: Transform, conics: &super::conic::Cache, drawn: &[Drawn]) -> bool {
+        let (across, down) = (t.sx.hypot(t.ky), t.kx.hypot(t.sy));
+        let even = (across - down).abs() <= across * 1e-4 && (t.sx * t.kx + t.ky * t.sy).abs() <= across * down * 1e-4;
         self.parts.iter().all(|(clip, part)| {
             *clip == boundless()
                 && match part {
-                    Part::Quad(..) | Part::Path(..) => true,
+                    Part::Quad(_, radii, Ink::Solid(_), border, _) => even || *border == 0. && sides(radii) == [0.; 4],
+                    Part::Path(index, _, Ink::Solid(_)) => even || matches!(drawn[*index].style, PathStyleKey::Fill(_)),
                     Part::Picture(.., data) => conics.holds(data),
                     _ => false,
                 }
@@ -402,9 +439,9 @@ impl Group {
                     key.extend(sides(radii).map(f32::to_bits));
                     key.extend([sigma.to_bits(), u32::from(Rgba::from(*color))]);
                 }
-                Part::Picture(bounds, image, radii, data) => {
+                Part::Picture(bounds, image, radii, opacity, data) => {
                     let address = Arc::as_ptr(data) as usize as u64;
-                    key.extend([6, address as u32, (address >> 32) as u32]);
+                    key.extend([6, address as u32, (address >> 32) as u32, opacity.to_bits()]);
                     place(bounds, key);
                     place(image, key);
                     key.extend(sides(radii).map(f32::to_bits));
@@ -441,9 +478,14 @@ impl Group {
         }
     }
 
-    fn draw(&self, resolution: f32, drawn: &[Drawn], sources: &mut Sources, detailed: bool) -> Option<Pixmap> {
+    fn draw(&self, resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
         let [left, top, right, bottom] = edges(&self.bounds);
         let size = [right - left, bottom - top].map(|side| (side * resolution).ceil().max(1.) as u32);
+        self.draw_sized(size, resolution, drawn, sources, glyphs, detailed)
+    }
+
+    fn draw_sized(&self, size: [u32; 2], resolution: f32, drawn: &[Drawn], sources: &mut Sources, glyphs: &mut Glyphs, detailed: bool) -> Option<Pixmap> {
+        let [left, top, ..] = edges(&self.bounds);
         let mut map = Pixmap::new(size[0], size[1])?;
         let view = Transform::from_row(resolution, 0., 0., resolution, -left * resolution, -top * resolution);
         let mut mask: Option<(Bounds<Pixels>, Mask)> = None;
@@ -498,14 +540,14 @@ impl Group {
                         }
                         continue;
                     };
-                    stamp(&mut map, &map_of_shadow, place, place, [0.; 4], view, mask);
+                    stamp(&mut map, &map_of_shadow, place, place, [0.; 4], 1., view, mask);
                 }
-                Part::Picture(bounds, image, radii, data) => {
+                Part::Picture(bounds, image, radii, opacity, data) => {
                     let side = f32::from(image.size.width.max(image.size.height)) * resolution;
                     let most = if detailed { (side as u32).clamp(blur::SOURCE_SIDE, MAX_TURNED_SIDE as u32).next_power_of_two() } else { blur::SOURCE_SIDE };
                     let source = source(sources, data, most)?;
                     let area = edges(&bounds.intersect(image));
-                    stamp(&mut map, source, edges(image), area, sides(radii), view, mask);
+                    stamp(&mut map, source, edges(image), area, sides(radii), *opacity, view, mask);
                 }
                 Part::Layer(Layer::Keep { clears }, _) => {
                     kept.push(map.clone());
@@ -540,10 +582,10 @@ impl Group {
                 }
                 Part::Glyph { origin, params, color } => {
                     let params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
-                    let (bounds, coverage) = text::system()?.glyph_coverage(&params, *color).ok()?;
-                    let x = ((origin[0] - left) * resolution).round() as i32 + bounds.origin.x.0;
-                    let y = ((origin[1] - top) * resolution).round() as i32 + bounds.origin.y.0;
-                    cover(&mut map, [x, y], bounds.size.width.0, &coverage, channels(*color), mask);
+                    let Glyph { place, coverage, .. } = glyph(glyphs, params, *color)?;
+                    let x = ((origin[0] - left) * resolution).round() as i32 + place.origin.x.0;
+                    let y = ((origin[1] - top) * resolution).round() as i32 + place.origin.y.0;
+                    cover(&mut map, [x, y], place.size.width.0, coverage, channels(*color), mask);
                 }
             }
         }
@@ -593,13 +635,25 @@ fn source<'a>(sources: &'a mut Sources, data: &Arc<RenderImage>, most: u32) -> O
     Some(&source.map)
 }
 
-fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32; 4], radii: [f32; 4], view: Transform, mask: Option<&Mask>) {
+fn glyph(glyphs: &mut Glyphs, params: RenderGlyphParams, color: Hsla) -> Option<&Glyph> {
+    let glyph = match glyphs.entry((params, u32::from(Rgba::from(color)))) {
+        Entry::Occupied(known) => known.into_mut(),
+        Entry::Vacant(new) => {
+            let (place, coverage) = text::system()?.glyph_coverage(&new.key().0, color).ok()?;
+            new.insert(Glyph { place, coverage, used: true })
+        }
+    };
+    glyph.used = true;
+    Some(glyph)
+}
+
+fn stamp(map: &mut Pixmap, picture: &Pixmap, [l, t, r, b]: [f32; 4], area: [f32; 4], radii: [f32; 4], opacity: f32, view: Transform, mask: Option<&Mask>) {
     let (across, down) = ((r - l) / picture.width() as f32, (b - t) / picture.height() as f32);
     let mut path = PathBuilder::new();
     rounded(&mut path, area, radii);
     let Some(path) = path.finish() else { return };
     let place = Transform::from_row(across, 0., 0., down, l, t);
-    let shader = Pattern::new(picture.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., place);
+    let shader = Pattern::new(picture.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, opacity, place);
     map.fill_path(&path, &Paint { shader, anti_alias: true, ..Paint::default() }, FillRule::Winding, view, mask);
 }
 
@@ -657,8 +711,8 @@ pub(super) fn bitmap(width: u32, height: u32, mut pixels: Vec<u8>) -> Option<Arc
     Some(Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])))
 }
 
-fn soften(map: &Pixmap, size: [f32; 2], sigma: f32) -> Option<Arc<RenderImage>> {
-    let shape = blur::Shape::new(size, [0., 0., size[0], size[1]], sigma)?;
+fn soften(map: &Pixmap, size: [f32; 2], sigma: f32, cells: f32) -> Option<Arc<RenderImage>> {
+    let shape = blur::Shape { cells, ..blur::Shape::new(size, [0., 0., size[0], size[1]], sigma)? };
     let soft = blur(map.data().as_chunks::<4>().0, (map.width(), map.height()), true, shape)?;
     bitmap(soft.width, soft.height, soft.pixels)
 }
@@ -896,6 +950,10 @@ fn begin_layer(bend: bool) {
     });
 }
 
+fn stepped(resolution: f32) -> f32 {
+    ((resolution.log2() * 2.).ceil() / 2.).exp2()
+}
+
 fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bool {
     if start >= s.frame.items.len() {
         return false;
@@ -905,14 +963,14 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
         return false;
     }
     let size = [group.bounds.size.width, group.bounds.size.height].map(f32::from);
-    let (resolution, sigma, place) = match &mut effect {
+    let most = s.scale.max(1.).min(MAX_SIDE / size[0].max(size[1]));
+    let (mut resolution, sigma, place) = match &mut effect {
         Effect::Blur(sigma) => {
             let sigma = *sigma;
             if blur::Shape::new(size, [0., 0., size[0], size[1]], sigma).is_none() {
                 return false;
             }
-            let resolution = (CELLS_PER_SIGMA / sigma).min(s.scale.max(1.)).min(MAX_SIDE / size[0].max(size[1]));
-            (resolution, sigma, group.bounds.dilate(px(blur::REACH * sigma)))
+            ((CELLS_PER_SIGMA / sigma).min(most), sigma, group.bounds.dilate(px(blur::REACH * sigma)))
         }
         Effect::Reveal(reveal) => {
             let [w, h] = size.map(|v| (v * s.scale).ceil());
@@ -946,9 +1004,18 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
     };
     let mut key = std::mem::take(&mut s.layers.scratch_key);
     group.write_key(&mut key, resolution, sigma, &s.layers.drawn);
-    let mut content_len = None;
+    let (mut content, mut cells) = (None, CELLS_PER_SIGMA);
     match &effect {
-        Effect::Blur(_) => {}
+        Effect::Blur(_) => {
+            content = Some(BLURRED..key.len());
+            if !s.is_single && s.layers.moves(&key, sigma) {
+                cells = MOVING_CELLS_PER_SIGMA;
+                resolution = stepped(cells / sigma).min(most);
+                key[0] = (-resolution).to_bits();
+                s.layers.is_moving = true;
+                s.replay.lose();
+            }
+        }
         Effect::Bend(bend) => bend.sign(&mut key),
         Effect::Reveal(reveal) => {
             key.extend([u32::MAX, reveal.inverted as u32, reveal.radius.to_bits()]);
@@ -956,30 +1023,36 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
             key.extend(reveal.matrix.map(f32::to_bits));
         }
         Effect::Shade(shade, view, region) => {
-            content_len = Some(key.len());
+            content = Some(0..key.len());
             key.extend(edges(view).into_iter().zip(edges(region)).map(|(a, b)| (a - b).to_bits()));
             shade.sign(&mut key);
         }
     }
     let data = match s.layers.held.get_mut(key.as_slice()) {
         Some(held) => {
+            if let (Effect::Shade(shade, ..), Some(content)) = (&effect, content.clone())
+                && shade.moves_in_steps()
+                && let Some(canvas) = s.layers.canvases.get_mut(&key[content])
+            {
+                canvas.used = true;
+            }
             held.painted = true;
             held.image.clone()
         }
         None => {
-            let known = content_len.and_then(|len| s.layers.canvases.remove(&key[..len])).map(|canvas| canvas.map);
-            let Some(map) = known.or_else(|| group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, content_len.is_some())) else {
+            let known = content.clone().and_then(|content| s.layers.canvases.remove(&key[content])).filter(|canvas| canvas.resolution == resolution).map(|canvas| canvas.map);
+            let Some(map) = known.or_else(|| group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, matches!(effect, Effect::Shade(..)))) else {
                 s.layers.put_scratch_key(key);
                 return false;
             };
             let (image, map) = match &effect {
-                Effect::Blur(sigma) => (soften(&map, size, *sigma), Some(map)),
+                Effect::Blur(sigma) => (soften(&map, size, *sigma, cells), Some(map)),
                 Effect::Bend(bend) => (bend.draw(&map, resolution), Some(map)),
                 Effect::Reveal(reveal) => (reveal.draw(map, resolution), None),
                 Effect::Shade(shade, view, region) => (paint_shade(shade, view, region, &map), Some(map)),
             };
-            if let (Some(len), Some(map)) = (content_len, map) {
-                s.layers.canvases.insert(key[..len].to_vec(), Canvas { map, pictures: group.pictures(), used: true });
+            if let (Some(content), Some(map)) = (content, map) {
+                s.layers.canvases.insert(key[content].to_vec(), Canvas { map, resolution, sigma, pictures: group.pictures(), used: true });
             }
             let Some(image) = image else {
                 s.layers.put_scratch_key(key);
@@ -1021,7 +1094,7 @@ fn shade(s: &mut super::Stage, start: usize, offset: [f32; 2], sigma: f32, color
             s.layers.put_scratch_key(key);
             return None;
         };
-        let Some(map) = group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, false) else {
+        let Some(map) = group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, false) else {
             s.layers.put_scratch_key(key);
             return None;
         };
@@ -1092,7 +1165,7 @@ pub fn loom_shade_end(dx: f32, dy: f32, sigma: f32, color: u32) -> bool {
 
 fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<(Bounds<Pixels>, [f32; 4])>, opacity: f32) -> bool {
     let Some(mut group) = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn) else { return false };
-    if group.is_plain(&s.conics) {
+    if group.draws_exactly(t, &s.conics, &s.layers.drawn) {
         return false;
     }
     let scale = s.scale;
@@ -1119,7 +1192,7 @@ fn turn_layer(s: &mut super::Stage, start: usize, t: Transform, clips: Vec<(Boun
             Rc::clone(&held.image)
         }
         None => {
-            let Some(map) = group.draw(scale, &s.layers.drawn, &mut s.layers.sources, true) else {
+            let Some(map) = group.draw(scale, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, true) else {
                 s.layers.put_scratch_key(key);
                 return false;
             };
@@ -1176,12 +1249,17 @@ pub fn loom_blur_begin() {
 
 #[ffi_export]
 pub fn loom_blur_end(sigma: f32) -> bool {
-    stage(|s| {
-        let Some(Capture { start, outer: None }) = s.layers.open.last() else { return false };
+    let (painted, moves) = stage(|s| {
+        let Some(Capture { start, outer: None }) = s.layers.open.last() else { return (false, false) };
         let start = *start;
         s.layers.open.pop();
-        sigma > 0. && sigma.is_finite() && paint_layer(s, start, Effect::Blur(sigma))
-    })
+        let painted = sigma > 0. && sigma.is_finite() && paint_layer(s, start, Effect::Blur(sigma));
+        (painted, std::mem::take(&mut s.layers.is_moving))
+    });
+    if moves {
+        loom_host_redraw();
+    }
+    painted
 }
 
 #[ffi_export]
@@ -1289,8 +1367,8 @@ pub fn loom_effect_end(kind: u32, time: f32, x: f32, y: f32, w: f32, h: f32, acr
 #[cfg(test)]
 mod tests {
     use super::super::{
-        STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad,
-        loom_shadow, reset,
+        STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move,
+        loom_path_stroke, loom_quad, loom_shadow, replay::{loom_record_begin, loom_record_end}, reset,
     };
     use super::*;
     use crate::desktop::media::tests::exclusive;
@@ -1473,6 +1551,80 @@ mod tests {
         assert_eq!((sweep(), held()), (0, 1));
         start();
         assert_eq!((sweep(), held()), (1, 0));
+        reset();
+    }
+
+    fn softened(sigma: f32) -> Arc<RenderImage> {
+        start();
+        loom_blur_begin();
+        square(50., 50.);
+        assert!(loom_blur_end(sigma));
+        images().pop().unwrap().1
+    }
+
+    #[test]
+    fn a_changing_blur_draws_its_content_once_and_ends_exact() {
+        let _guard = exclusive();
+        reset();
+        let known = || STAGE.with_borrow(|s| s.layers.canvases.values().map(|canvas| canvas.map.data().as_ptr()).collect::<Vec<_>>());
+        let exact = softened(4.6);
+        reset();
+        let first = softened(4.);
+        sweep();
+        let moving = softened(4.4);
+        let drawn = known();
+        assert_eq!(drawn.len(), 1);
+        assert!(moving.size(0).width < first.size(0).width);
+        sweep();
+        assert!(!Arc::ptr_eq(&moving, &softened(4.6)));
+        assert_eq!(known(), drawn);
+        sweep();
+        let last = softened(4.6);
+        assert_eq!((last.size(0), last.as_bytes(0)), (exact.size(0), exact.as_bytes(0)));
+        sweep();
+        assert!(Arc::ptr_eq(&last, &softened(4.6)));
+        sweep();
+        assert_eq!((held(), known().len()), (1, 0));
+        reset();
+    }
+
+    #[test]
+    fn equal_groups_with_a_changing_blur_share_an_image() {
+        let _guard = exclusive();
+        reset();
+        let frame = |sigma: f32| {
+            start();
+            for x in [20., 180.] {
+                loom_blur_begin();
+                square(x, 50.);
+                assert!(loom_blur_end(sigma));
+            }
+            let shown = images();
+            assert!(Arc::ptr_eq(&shown[0].1, &shown[1].1));
+            sweep();
+            assert_eq!(held(), 1);
+        };
+        for sigma in [4., 4.2, 4.4, 4.4, 4.4] {
+            frame(sigma);
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_row_with_a_changing_blur_is_painted_again() {
+        let _guard = exclusive();
+        reset();
+        let whole = |sigma: f32| {
+            start();
+            loom_record_begin();
+            loom_blur_begin();
+            square(50., 50.);
+            assert!(loom_blur_end(sigma));
+            let row = loom_record_end();
+            sweep();
+            row.whole
+        };
+        assert_eq!([4., 4.2, 4.4, 4.4, 4.4].map(whole), [true, false, false, true, true]);
         reset();
     }
 
@@ -1707,7 +1859,7 @@ mod tests {
 
     fn picture(data: &Arc<RenderImage>) {
         let (bounds, image) = (rect(100., 100., 40., 40.), rect(80., 100., 80., 40.));
-        super::super::image(media::Draw { bounds, image, radii: Corners::default(), data: data.clone() });
+        super::super::image(media::Draw { bounds, image, radii: Corners::default(), opacity: 1., data: data.clone() });
     }
 
     #[test]
@@ -1738,6 +1890,26 @@ mod tests {
         start();
         assert_eq!((sweep(), sweep(), sources(), held()), (2, 0, 0, 0));
         assert_eq!((Arc::strong_count(&green), Arc::strong_count(&half)), (1, 1));
+        reset();
+    }
+
+    #[test]
+    fn a_captured_picture_keeps_its_opacity() {
+        let _guard = exclusive();
+        reset();
+        let green = painted(10, 5, [0, 128, 0, 255]);
+        let frame = |opacity: f32| {
+            start();
+            loom_blur_begin();
+            let whole = rect(100., 100., 80., 40.);
+            super::super::image(media::Draw { bounds: whole, image: whole, radii: Corners::default(), opacity, data: green.clone() });
+            assert!(loom_blur_end(2.));
+            at(&images().pop().unwrap().1, 0.5, 0.5)
+        };
+        assert_eq!(frame(1.), [0, 128, 0, 255]);
+        let [b, g, r, a] = frame(0.5);
+        assert!(b == 0 && g.abs_diff(128) < 3 && r == 0 && a.abs_diff(128) < 2, "{b} {g} {r} {a}");
+        assert_eq!(sweep(), 0);
         reset();
     }
 
@@ -1824,6 +1996,54 @@ mod tests {
         loom_clip_pop();
         assert!(quarter(300., 0.));
         assert_eq!(turned().pop().unwrap().picture.texture.size, [22, 22]);
+        reset();
+    }
+
+    #[test]
+    fn only_shapes_that_stay_exact_are_given_back() {
+        let _guard = exclusive();
+        reset();
+        let triangle = || {
+            loom_path_begin();
+            loom_path_move(0., 0.);
+            loom_path_line(40., 0.);
+            loom_path_line(20., 40.);
+            loom_path_close();
+        };
+        let given = |[a, b, c, d]: [f32; 4], shape: &dyn Fn()| {
+            start();
+            assert!(loom_turn_begin());
+            shape();
+            !loom_turn_end(a, b, c, d, 100., 100., 1.)
+        };
+        let filled = || {
+            triangle();
+            loom_path_fill(0x00ff00ff, false);
+        };
+        let stroked = || {
+            triangle();
+            loom_path_stroke(0x00ff00ff, 4., 0, 0);
+        };
+        let rounded = || loom_quad(0., 0., 40., 40., 8., 8., 8., 8., 0xff0000ff, 0., 0);
+        let bordered = || loom_quad(0., 0., 40., 40., 0., 0., 0., 0., 0xff0000ff, 4., 0x00ff00ff);
+        let shade = || {
+            loom_gradient(90.);
+            loom_gradient_stop(0., 0xff0000ff);
+            loom_gradient_stop(1., 0x0000ffff);
+        };
+        let shaded = || {
+            shade();
+            square(0., 0.);
+        };
+        let shaded_path = || {
+            shade();
+            filled();
+        };
+        for (turn, exact) in [([0.6, 0.8, -0.8, 0.6], true), ([-2., 0., 0., 2.], true), ([1., 0., 0.5, 1.], false), ([1., 0.5, 0.5, 1.], false), ([2., 0., 0., 1.], false), ([0.6, 0.8, -0.4, 0.3], false)] {
+            assert!(given(turn, &|| square(0., 0.)) && given(turn, &filled), "{turn:?}");
+            assert!([&stroked as &dyn Fn(), &rounded, &bordered].iter().all(|shape| given(turn, shape) == exact), "{turn:?}");
+            assert!(!given(turn, &shaded) && !given(turn, &shaded_path), "{turn:?}");
+        }
         reset();
     }
 
@@ -2030,6 +2250,40 @@ mod tests {
     }
 
     #[test]
+    fn noise_is_drawn_once_for_each_step_of_its_grain() {
+        let _guard = exclusive();
+        let frame = |index: usize| {
+            start();
+            loom_effect_begin(100., 100., 40., 40., 0.);
+            square(100., 100.);
+            loom_quad(110., 110., 20., 20., 5., 5., 5., 5., 0x20c04080, 0., 0);
+            assert!(effect(3, index as f32 / 60., [100., 100., 40., 40.], &[[0.5, 0., 0., 0.]]));
+            sweep();
+            let content = STAGE.with_borrow(|s| s.layers.canvases.values().map(|canvas| canvas.map.data().as_ptr()).collect::<Vec<_>>());
+            (content, images().pop().unwrap().1)
+        };
+        let expected: Vec<_> = (1..60).map(|index| {
+            reset();
+            frame(index).1.as_bytes(0).unwrap().to_vec()
+        }).collect();
+        reset();
+        let content = frame(1).0;
+        assert_eq!(content.len(), 1);
+        let mut shown: Vec<Arc<RenderImage>> = Vec::new();
+        for (index, expected) in (1..60).zip(&expected) {
+            let (known, image) = frame(index);
+            assert_eq!(known, content);
+            assert!(image.as_bytes(0) == Some(expected.as_slice()), "frame {index}");
+            if shown.last().is_none_or(|last| !Arc::ptr_eq(last, &image)) {
+                shown.push(image);
+            }
+        }
+        assert_eq!(shown.len(), 24);
+        assert!(shown.windows(2).all(|pair| pair[0].as_bytes(0) != pair[1].as_bytes(0)));
+        reset();
+    }
+
+    #[test]
     fn a_content_shadow_takes_the_shape_of_the_effect() {
         let _guard = exclusive();
         reset();
@@ -2074,7 +2328,7 @@ mod tests {
         loom_blend(0, false);
         loom_effect_begin(100., 100., 40., 40., 0.);
         square(100., 100.);
-        assert!(!effect(11, 0., [100., 100., 40., 40.], &[]));
+        assert!(!effect(u32::MAX, 0., [100., 100., 40., 40.], &[]));
         loom_effect_begin(300., 300., 40., 40., 0.);
         square(300., 300.);
         assert!(!effect(1, 0., [300., 300., 40., 40.], &[]));
@@ -2093,7 +2347,7 @@ mod tests {
         begin(rect(0., 0., 512., 512.), 2.);
         loom_effect_begin(0., 0., 512., 512., 0.);
         let whole = rect(0., 0., 512., 512.);
-        super::super::image(media::Draw { bounds: whole, image: whole, radii: Corners::default(), data });
+        super::super::image(media::Draw { bounds: whole, image: whole, radii: Corners::default(), opacity: 1., data });
         assert!(effect(1, 0., [0., 0., 512., 512.], &[[0., 0., 0., 1.], [0.0001, 0., 0., 0.]]));
         let shown = images().pop().unwrap().1;
         assert_eq!(shown.size(0).width.0, 1024);
@@ -2203,6 +2457,73 @@ mod tests {
             assert!(s.layers.drawn.is_empty());
         });
         reset();
+    }
+
+    fn written(rows: &[(&std::ffi::CStr, u32)], sizes: &[f32]) -> Vec<u32> {
+        rows.iter().flat_map(|(text, color)| sizes.iter().map(move |size| (*text, *color, *size))).map(|(text, color, size)| {
+            text::loom_text_begin();
+            text::loom_text_span(text.into(), c"IBM Plex Sans".into(), size, 400., 0, color, 0., 0.);
+            text::loom_text_line(0, u32::MAX, false, 0, 0);
+            text::loom_text_end()
+        }).collect()
+    }
+
+    fn write(ids: &[u32], scale: f32) {
+        for (row, id) in ids.iter().enumerate() {
+            super::super::loom_text_paint(*id, 0, 10.3, 20.6 + row as f32 * 14.2, scale, 1., false, 0);
+        }
+    }
+
+    #[test]
+    fn a_letter_drawn_again_looks_like_a_new_one() {
+        let _guard = exclusive();
+        reset();
+        text::reset();
+        text::install(text::tests::bundled());
+        let system = text::system().unwrap();
+        let ids = written(&[(c"banana bandana", 0x204060ff), (c"nab a banana", 0xff000080), (c"banana bandana", 0x204060ff)], &[12., 15.5]);
+        start();
+        write(&ids, 1.07);
+        let mut glyphs = Glyphs::new();
+        STAGE.with_borrow(|s| for resolution in [0.4, 1., 1.75] {
+            let group = Group::gather(&s.frame.items, 0, &s.frame.stops, &[]).unwrap();
+            let [left, top, right, bottom] = edges(&group.bounds);
+            let [width, height] = [right - left, bottom - top].map(|side| (side * resolution).ceil() as u32);
+            let mut plain = Pixmap::new(width, height).unwrap();
+            for (_, part) in &group.parts {
+                let Part::Glyph { origin, params, color } = part else { panic!() };
+                let params = RenderGlyphParams { scale_factor: resolution, ..params.clone() };
+                let (place, coverage) = system.glyph_coverage(&params, *color).unwrap();
+                let at = [(origin[0] - left, place.origin.x), (origin[1] - top, place.origin.y)].map(|(v, by)| (v * resolution).round() as i32 + by.0);
+                cover(&mut plain, at, place.size.width.0, &coverage, channels(*color), None);
+            }
+            let known = glyphs.len();
+            let drawn = group.draw(resolution, &[], &mut Sources::new(), &mut glyphs, false).unwrap();
+            assert!(drawn == plain, "{resolution}");
+            assert!((glyphs.len() - known) * 3 < group.parts.len(), "{} {known} {}", glyphs.len(), group.parts.len());
+        });
+        reset();
+        text::reset();
+    }
+
+    #[test]
+    fn letters_are_kept_until_a_frame_draws_none_of_them() {
+        let _guard = exclusive();
+        reset();
+        text::reset();
+        text::install(text::tests::bundled());
+        let ids = written(&[(c"abc", 0xff)], &[12.]);
+        let known = |sigma: f32| {
+            start();
+            loom_blur_begin();
+            write(&ids, 1.);
+            assert!(loom_blur_end(sigma));
+            STAGE.with_borrow_mut(|s| s.layers.sweep(drop));
+            STAGE.with_borrow(|s| s.layers.glyphs.len())
+        };
+        assert_eq!([5., 4., 4.].map(known), [3, 3, 0]);
+        reset();
+        text::reset();
     }
 
     #[test]

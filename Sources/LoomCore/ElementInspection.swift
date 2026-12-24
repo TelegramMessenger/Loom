@@ -1,31 +1,39 @@
 import Foundation
 import LoomGeometry
 
-@MainActor
-public protocol ElementInspectionHost: AnyObject {
-    var runtime: LoomRuntime { get }
-    var bounds: CGRect { get }
-    var activeElement: Element? { get }
-    var pressed: Element? { get }
-    var hovered: Element? { get }
-    func drawnFrameInRoot(_ element: Element) -> CGRect
-    func isInteractive(_ element: Element) -> Bool
-    func inspectionColor(_ ref: ColorRef) -> [CGFloat]?
-    func inspectionText(_ style: Style, fitting width: CGFloat?) -> (font: String, fullWidth: CGFloat?, lines: Int)
-}
+public struct LoomElementInspector {
+    public let runtime: LoomRuntime
+    public let bounds: CGRect
+    public let activeElement: Element?
+    public let pressed: Element?
+    public let hovered: Element?
+    public let drawnFrameInRoot: (Element) -> CGRect
+    public let isInteractive: (Element) -> Bool
+    public let inspectionColor: (ColorRef) -> [CGFloat]?
+    public let inspectionText: (Style, CGFloat?) -> (font: String, fullWidth: CGFloat?, lines: Int)
 
-public func inspectionValues(_ rows: [[String: Any]]) -> [Value] {
-    rows.compactMap { row in
-        var fields = row
-        if let frame = row["frame"] as? [Int] {
-            for (key, number) in zip(["x", "y", "width", "height"], frame) { fields[key] = number }
-        }
-        guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
-        return LoomJSON.decodeUTF8(data, maxBytes: 192000, maxNodes: 4096, maxDepth: 12)
+    public init(
+        runtime: LoomRuntime,
+        bounds: CGRect,
+        activeElement: Element? = nil,
+        pressed: Element? = nil,
+        hovered: Element? = nil,
+        drawnFrameInRoot: @escaping (Element) -> CGRect,
+        isInteractive: @escaping (Element) -> Bool,
+        inspectionColor: @escaping (ColorRef) -> [CGFloat]?,
+        inspectionText: @escaping (Style, CGFloat?) -> (font: String, fullWidth: CGFloat?, lines: Int)
+    ) {
+        self.runtime = runtime
+        self.bounds = bounds
+        self.activeElement = activeElement
+        self.pressed = pressed
+        self.hovered = hovered
+        self.drawnFrameInRoot = drawnFrameInRoot
+        self.isInteractive = isInteractive
+        self.inspectionColor = inspectionColor
+        self.inspectionText = inspectionText
     }
-}
 
-extension ElementInspectionHost {
     public func inspect(_ e: Element, frame: CGRect, path: String, question: String?, item: inout [String: Any]) {
         let s = e.style.snapshot
         let q = question?.lowercased() ?? ""
@@ -116,7 +124,7 @@ extension ElementInspectionHost {
         }
         if !color, e.kind == .text, item["secure"] == nil, !s.text.isEmpty {
             let available = max(0, e.frame.width - s.padding.horizontal)
-            let metrics = inspectionText(s, fitting: s.lineLimit > 0 ? max(1, available) : nil)
+            let metrics = inspectionText(s, s.lineLimit > 0 ? max(1, available) : nil)
             style["font"] = metrics.font
             style["fontFrom"] = s.font.style ?? (s.fontSet ? ".font" : "default")
             if let full = metrics.fullWidth {
@@ -138,5 +146,61 @@ extension ElementInspectionHost {
             }
         }
         if !style.isEmpty { item["style"] = style }
+    }
+
+    public static func describeTree(_ elements: [[String: Any]]) -> String {
+        elements.map { item in
+            let depth = item["depth"] as? Int ?? 0
+            var line = String(repeating: "  ", count: depth) + (item["kind"] as? String ?? "?")
+            if let id = item["id"] as? String { line += " #" + id }
+            if let f = item["frame"] as? [Int], f.count == 4 { line += " (\(f[0]), \(f[1]), \(f[2])×\(f[3]))" }
+            if let text = item["text"] as? String { line += " \"" + text + "\"" }
+            if item["tappable"] as? Bool == true { line += " tappable" }
+            return line
+        }.joined(separator: "\n")
+    }
+}
+
+@MainActor
+public protocol ElementInspectionHost: AnyObject {
+    var runtime: LoomRuntime { get }
+    var bounds: CGRect { get }
+    var activeElement: Element? { get }
+    var pressed: Element? { get }
+    var hovered: Element? { get }
+    func drawnFrameInRoot(_ element: Element) -> CGRect
+    func isInteractive(_ element: Element) -> Bool
+    func inspectionColor(_ ref: ColorRef) -> [CGFloat]?
+    func inspectionText(_ style: Style, fitting width: CGFloat?) -> (font: String, fullWidth: CGFloat?, lines: Int)
+}
+
+public func inspectionValues(_ rows: [[String: Any]]) -> [Value] {
+    rows.compactMap { row in
+        var fields = row
+        if let frame = row["frame"] as? [Int] {
+            for (key, number) in zip(["x", "y", "width", "height"], frame) { fields[key] = number }
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: fields) else { return nil }
+        return LoomJSON.decodeUTF8(data, maxBytes: 192000, maxNodes: 4096, maxDepth: 12)
+    }
+}
+
+extension ElementInspectionHost {
+    var elementInspector: LoomElementInspector {
+        LoomElementInspector(
+            runtime: runtime,
+            bounds: bounds,
+            activeElement: activeElement,
+            pressed: pressed,
+            hovered: hovered,
+            drawnFrameInRoot: { self.drawnFrameInRoot($0) },
+            isInteractive: { self.isInteractive($0) },
+            inspectionColor: { self.inspectionColor($0) },
+            inspectionText: { self.inspectionText($0, fitting: $1) }
+        )
+    }
+
+    public func inspect(_ e: Element, frame: CGRect, path: String, question: String?, item: inout [String: Any]) {
+        elementInspector.inspect(e, frame: frame, path: path, question: question, item: &item)
     }
 }

@@ -12,7 +12,7 @@ final class HostInputTests: XCTestCase {
         let currentEvent: PlatformInputEvent? = nil
         let mouseLocation = CGPoint(x: 3, y: 4)
         let pressedMouseButtons = 1
-        let hasMonitoringPermission = true
+        var hasMonitoringPermission = true
         var calls: [String] = []
 
         func requestMonitoringPermission() { calls.append("permission") }
@@ -38,6 +38,27 @@ final class HostInputTests: XCTestCase {
         languages = (["de", "uk"], nil)
         XCTAssertEqual(input.keyboardLanguages, ["de", "uk"])
         XCTAssertNil(input.keyboardLanguage)
+    }
+
+    func testTheHostNamesItsOwnSelectionNotification() {
+        let input = HostInput(base: Base(), idle: { 0 }, selectionDidChange: Notification.Name("HostInputTests.host"))
+        XCTAssertEqual(input.keyboardSelectionDidChange.rawValue, "HostInputTests.host")
+    }
+
+    func testShortcutsOfTheHostGoBeforeThoseOfTheBase() {
+        final class Shortcuts: DesktopShortcutMonitor {
+            var works = true
+            func monitorShortcuts(_ handler: @escaping (PlatformShortcutEvent) -> Void) -> PlatformObservation? { works ? PlatformBlockObservation {} : nil }
+        }
+        let base = Base(), shortcuts = Shortcuts()
+        base.hasMonitoringPermission = false
+        let input = HostInput(base: base, idle: { 0 }, shortcuts: shortcuts)
+        XCTAssertTrue(input.hasMonitoringPermission)
+        XCTAssertNotNil(input.monitorGlobalShortcuts { _ in })
+        XCTAssertEqual(base.calls, [])
+        shortcuts.works = false
+        XCTAssertNotNil(input.monitorGlobalShortcuts { _ in })
+        XCTAssertEqual(base.calls, ["global shortcuts"])
     }
 
     func testBothIdleTimesAreReadEachTime() {

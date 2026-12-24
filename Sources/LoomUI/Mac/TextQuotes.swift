@@ -1,24 +1,6 @@
 import Foundation
 import LoomCore
 
-struct TextQuote {
-    var frame: CGRect
-    var color: CGColor
-    var secondary: CGColor?
-    var tertiary: CGColor?
-    var icon: CGImage?
-    var code = false
-    var header: LoomShapedLine?
-    var headerText: String?
-    var headerAscent: CGFloat = 0
-    var headerHeight: CGFloat = 0
-    var link: String?
-
-    var headerFrame: CGRect? {
-        header == nil ? nil : CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: TextSystem.quoteHeaderBar)
-    }
-}
-
 extension TextSystem {
     static let quoteRadius = TextQuoteMetrics.radius
     static let quoteBar = TextQuoteMetrics.bar
@@ -30,10 +12,8 @@ extension TextSystem {
         let lift = attrs.font.map { LoomTextBaseline.lift($0, lineHeight: lineHeight, spacing: spacing) } ?? 0
         let mode: LoomLineTruncation = truncation == 1 ? .middle : (truncation == 2 ? .start : .end)
         let layout = TextQuoteLayout(breaker, length: breaker.length, width: width, limit: limit, quotes: quotes, headerWidths: headers.map { $0?.width },
-                                     lineHeight: lineHeight, spacing: spacing, lift: lift, clips: truncation == Int(TextKey.clip)) { start, original in
-            let inset = quotes.first { NSLocationInRange(start, $0.range) }.map { CGFloat($0.quote.space) * 2 + TextQuoteMetrics.gap } ?? 0
-            let room = width > inset ? width - inset : width
-            return LoomTypesetter.paragraphEndLine(text, from: start, maxWidth: room, truncation: mode) { attrs.truncationToken }.map { ($0, true) }
+                                     lineHeight: lineHeight, spacing: spacing, lift: lift, clips: truncation == Int(TextKey.clip)) { start, original, room in
+            LoomTypesetter.paragraphEndLine(text, from: start, maxWidth: room, truncation: mode) { attrs.truncationToken }.map { ($0, true) }
                 ?? LoomTypesetter.truncate(original, maxWidth: room, truncation: mode) { attrs.truncationToken }
         }
         let boxes = layout.boxes.map { rect in
@@ -138,45 +118,5 @@ public extension LoomHostTextLayout {
             ctx.setFillColor(monochrome ? (tint.copy(alpha: 0.4) ?? tint) : tertiary)
             dashes(isTertiary: true)
         }
-    }
-}
-
-public final class TextViewBlockQuoteData: NSObject {
-    public let id: Int
-    public let colors: LoomQuoteColors
-    public let space: CGFloat
-    public let isCode: Bool
-    public let header: LoomCoreTextBackend.LabelLayout?
-    public let collapsable: Bool
-
-    public init(id: Int, colors: LoomQuoteColors, isCode: Bool = false, space: CGFloat = 4, header: LoomCoreTextBackend.LabelLayout? = nil, collapsable: Bool = false) {
-        self.id = id
-        self.colors = colors
-        self.isCode = isCode
-        self.space = space
-        self.header = header
-        self.collapsable = collapsable
-        super.init()
-    }
-
-    override public func isEqual(_ object: Any?) -> Bool {
-        guard let other = object as? TextViewBlockQuoteData else { return false }
-        return id == other.id && colors == other.colors && isCode == other.isCode
-            && space == other.space && collapsable == other.collapsable && header === other.header
-    }
-
-    public override var hash: Int {
-        var hasher = Hasher()
-        hasher.combine(id)
-        hasher.combine(colors.main)
-        hasher.combine(colors.secondary)
-        hasher.combine(colors.tertiary)
-        hasher.combine(space)
-        hasher.combine(isCode)
-        hasher.combine(collapsable)
-        if let header {
-            hasher.combine(ObjectIdentifier(header))
-        }
-        return hasher.finalize()
     }
 }

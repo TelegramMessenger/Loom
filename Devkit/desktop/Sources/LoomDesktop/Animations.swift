@@ -58,6 +58,7 @@ extension LoomRotation3D: Blended {
 struct Turn: Blended {
     var sx = 1.0, sy = 1.0, angle = 0.0, x = 0.0, y = 0.0
     var spin = LoomRotation3D()
+    var matrix: LoomTransform3D?
     let anchor: CGPoint, inset: Insets
 
     init(_ e: Element) {
@@ -68,6 +69,7 @@ struct Turn: Blended {
         x = Double(s.offsetX)
         y = Double(s.offsetY)
         if s.rotation3D != .null, let rotation = LoomRotation3D(s.rotation3D) { spin = rotation }
+        if !s.transform.isNull { matrix = LoomTransform3D(e) }
         anchor = s.transformAnchor
         switch e.kind {
         case .divider, .image, .media, .segments, .spinner, .svg: inset = s.padding
@@ -89,18 +91,23 @@ struct Turn: Blended {
         out.x = x.blended(to.x, t)
         out.y = y.blended(to.y, t)
         if spin != to.spin { out.spin = spin.blended(to.spin, t) }
+        if matrix != nil || to.matrix != nil { out.matrix = (matrix ?? .identity).interpolated(to: to.matrix ?? .identity, by: CGFloat(t)) }
         return out
     }
 
-    var facesAway: Bool { !spin.isZero && spin.transform.facesAway }
+    var facesAway: Bool { matrix?.turned(by: spin).facesAway ?? (!spin.isZero && spin.transform.facesAway) }
 
     func pose(_ frame: CGRect) -> Affine {
         let place = Affine.translation(Double(frame.minX), Double(frame.minY))
-        guard sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || !spin.isZero else { return place }
+        guard matrix != nil || sx != 1 || sy != 1 || angle != 0 || x != 0 || y != 0 || !spin.isZero else { return place }
         let width = max(0, frame.width - inset.horizontal), height = max(0, frame.height - inset.vertical)
         let w = Double(inset.leading + width * anchor.x), h = Double(inset.top + height * anchor.y)
         var pose = Affine.translation(-w, -h)
-        if !spin.isZero { pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y))))) }
+        if let matrix {
+            pose = pose.then(matrix.flat(spin, size: CGSize(width: width, height: height), anchor: anchor))
+        } else if !spin.isZero {
+            pose = pose.then(Affine(flat: spin.transform.flattened(around: CGPoint(x: width * (0.5 - anchor.x), y: height * (0.5 - anchor.y)))))
+        }
         return pose.then(.rotation(angle * .pi / 180)).then(.scale(sx, sy)).then(.translation(w + x, h + y)).then(place)
     }
 }
@@ -127,36 +134,59 @@ private extension CGPoint {
     func isNear(_ p: CGPoint) -> Bool { abs(x - p.x) < 0.01 && abs(y - p.y) < 0.01 }
 }
 
+final class Pace {
+    let curve: LoomCurve
+    let start: Double
+    private var latest: (time: Double, progress: Double)?
+
+    init(_ curve: LoomCurve, from start: Double) { (self.curve, self.start) = (curve, start) }
+
+    func isOver(at time: Double, after tail: Double = 0) -> Bool { time - start >= curve.delay + curve.duration + tail }
+
+    func progress(at time: Double) -> Double {
+        if let latest, latest.time == time { return latest.progress }
+        let progress = curve.progress(at: time - start)
+        latest = (time, progress)
+        return progress
+    }
+}
+
 struct Track<Value: Blended> {
     private(set) var target: Value
-    private var start: (value: Value, time: Double, curve: LoomCurve)?
+    private var start: (value: Value, pace: Pace)?
 
     init(_ value: Value) { target = value }
 
     func value(at time: Double) -> Value {
         guard let start else { return target }
-        return start.value.blended(target, start.curve.progress(at: time - start.time))
+        return start.value.blended(target, start.pace.progress(at: time))
     }
 
-    mutating func aim(_ value: Value, _ curve: LoomCurve?, at time: Double, keeps: Bool = false) -> Value {
-        if let start, time - start.time >= start.curve.delay + start.curve.duration { self.start = nil }
-        if value != target { start = run(curve, at: time, keeps: keeps) }
+    mutating func aim(_ value: Value, _ curve: LoomCurve?, at time: Double, keeps: Bool = false, tail: Double = 0) -> Value {
+        aim(value, pace: curve.map { Pace($0, from: time) }, at: time, keeps: keeps, tail: tail)
+    }
+
+    mutating func aim(_ value: Value, pace: @autoclosure () -> Pace?, at time: Double, keeps: Bool = false, tail: Double = 0) -> Value {
+        if let start, start.pace.isOver(at: time, after: tail) { self.start = nil }
+        if value != target { start = run(pace(), at: time, keeps: keeps) }
         target = value
         return self.value(at: time)
     }
 
-    fileprivate func run(_ curve: LoomCurve?, at time: Double, keeps: Bool) -> (value: Value, time: Double, curve: LoomCurve)? {
-        curve.map { (value: value(at: time), time: time, curve: $0) } ?? (keeps ? start : nil)
+    fileprivate func run(_ pace: Pace?, at time: Double, keeps: Bool) -> (value: Value, pace: Pace)? {
+        pace.map { (value: value(at: time), pace: $0) } ?? (keeps ? start : nil)
     }
 
     var running: Bool { start != nil }
+
+    func moves(at time: Double) -> Bool { start.map { !$0.pace.isOver(at: time) } ?? false }
 }
 
 extension Track where Value == CGPoint {
     mutating func carry(to point: CGPoint) {
         if let start {
             let value = CGPoint(x: start.value.x + point.x - target.x, y: start.value.y + point.y - target.y)
-            self.start = (value, start.time, start.curve)
+            self.start = (value, start.pace)
         }
         target = point
     }
@@ -180,18 +210,36 @@ struct Shown {
     var blur: Double?
     var shadowOpacity: Double?
     var revealMask: KeyframeMask?
+    var rectMask: KeyframeMask?
     var pathFrame: PathFrame?
     var pathStroke: StrokeTrim?
     var dashPhase: Double?
+    var strokeWidth: Double?
+    var letters: ShownLetters?
+}
+
+final class KeptLook {
+    let shown: Shown
+
+    init(_ shown: Shown) { self.shown = shown }
 }
 
 @dynamicMemberLookup
 final class Moving {
-    private let look: Shown
+    let frame: CGRect
+    private let look: KeptLook
 
-    init(_ look: Shown) { self.look = look }
+    init(_ look: KeptLook, _ frame: CGRect) { (self.look, self.frame) = (look, frame) }
 
-    subscript<Value>(dynamicMember path: KeyPath<Shown, Value>) -> Value { look[keyPath: path] }
+    convenience init(_ shown: Shown) { self.init(KeptLook(shown), shown.frame) }
+
+    var shown: Shown {
+        var out = look.shown
+        out.frame = frame
+        return out
+    }
+
+    subscript<Value>(dynamicMember path: KeyPath<Shown, Value>) -> Value { look.shown[keyPath: path] }
 }
 
 private struct KeyframeFill {
@@ -291,19 +339,21 @@ private struct MorphingPath {
 
     var running: Bool { track != nil }
 
-    mutating func aim(_ next: String, fits: Bool, in size: CGSize, _ curve: LoomCurve?, at time: Double, keeps: Bool) -> PathFrame? {
+    func value(at time: Double) -> PathFrame? { track?.value(at: time) }
+
+    mutating func aim(_ next: String, fits: Bool, in size: CGSize, _ curve: LoomCurve?, at time: Double, keeps: Bool, tail: Double) -> PathFrame? {
         if next != data {
             let old = track ?? PathFrame(data).map(Track.init)
             track = nil
             data = next
-            if let old, let run = old.run(curve, at: time, keeps: keeps), let new = PathFrame(next),
+            if let old, let run = old.run(curve.map { Pace($0, from: time) }, at: time, keeps: keeps), let new = PathFrame(next),
                let start = LoomPathMorph.start(from: fits ? run.value.refitted(from: old.target, to: new, in: size) : run.value, to: new, commands: \.content.verbs) {
                 var morph = Track(start)
-                _ = morph.aim(new, run.curve, at: run.time)
+                _ = morph.aim(new, pace: run.pace, at: run.pace.start)
                 track = morph
             }
         }
-        guard let target = track?.target, let shown = track?.aim(target, curve, at: time), track?.running == true else {
+        guard let target = track?.target, let shown = track?.aim(target, curve, at: time, tail: tail), track?.running == true else {
             track = nil
             return nil
         }
@@ -325,18 +375,25 @@ private struct MovingShadow {
 
     var running: Bool { opacity.running || radius.running || offset.running }
 
-    mutating func aim(_ next: LoomShadowPlan?, _ curve: LoomCurve?, fading: LoomCurve?, at time: Double, keeps: Bool) -> LoomShadowPlan? {
+    func value(at time: Double) -> LoomShadowPlan? {
+        guard var shown = plan else { return nil }
+        let place = offset.value(at: time)
+        (shown.opacity, shown.radius, shown.offset) = (min(1, max(0, Float(opacity.value(at: time)))), CGFloat(max(0, radius.value(at: time))), CGSize(width: place.x, height: place.y))
+        return shown
+    }
+
+    mutating func aim(_ next: LoomShadowPlan?, _ curve: LoomCurve?, fading: LoomCurve?, at time: Double, keeps: Bool, tail: Double) -> LoomShadowPlan? {
         guard plan != nil || next != nil else { return nil }
-        let strength = opacity.aim(Double(next?.opacity ?? 0), fading, at: time, keeps: keeps)
+        let strength = opacity.aim(Double(next?.opacity ?? 0), fading, at: time, keeps: keeps, tail: tail)
         guard var shown = next ?? (opacity.running ? plan : nil) else {
             self = MovingShadow(nil)
             return nil
         }
         let glide = plan == nil ? nil : curve
         plan = shown
-        let place = offset.aim(CGPoint(x: shown.offset.width, y: shown.offset.height), glide, at: time, keeps: keeps)
+        let place = offset.aim(CGPoint(x: shown.offset.width, y: shown.offset.height), glide, at: time, keeps: keeps, tail: tail)
         shown.offset = CGSize(width: place.x, height: place.y)
-        shown.radius = max(0, CGFloat(radius.aim(Double(shown.radius), glide, at: time, keeps: keeps)))
+        shown.radius = max(0, CGFloat(radius.aim(Double(shown.radius), glide, at: time, keeps: keeps, tail: tail)))
         shown.opacity = min(1, max(0, Float(strength)))
         return shown
     }
@@ -373,18 +430,71 @@ private struct PathTrack {
     }
 }
 
-private struct DesktopKeyframes {
+private struct RectMaskTrack {
+    let frames: [CGRect]
+    let segments: LoomKeyframeSegments
+
+    init?(_ keyframes: LoomKeyframes) {
+        guard let frames = LoomKeyframeGeometryMath.maskRects(keyframes) else { return nil }
+        self.frames = frames
+        segments = LoomKeyframeSegments(count: frames.count, in: keyframes, named: "maskRect")
+    }
+
+    func sample(_ progress: Double?) -> KeyframeMask? {
+        guard let progress else { return frames.last.map { KeyframeMask(rect: $0, radius: 0, inverted: false) } }
+        guard let part = segments.sample(at: progress), part.fraction.isFinite else { return nil }
+        let from = frames[part.from], to = frames[part.to], share = CGFloat(part.fraction)
+        func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { a + (b - a) * share }
+        let rect = CGRect(x: mix(from.minX, to.minX), y: mix(from.minY, to.minY),
+                          width: mix(from.width, to.width), height: mix(from.height, to.height))
+        return KeyframeMask(rect: rect, radius: 0, inverted: false)
+    }
+}
+
+private struct MatrixTrack {
+    let frames: [LoomTransform3D]
+    let xs: [Double]?, ys: [Double]?
+    let segments: LoomKeyframeSegments
+
+    init?(_ k: LoomKeyframes) {
+        guard let list = k.lists["matrix"] else { return nil }
+        let frames = list.compactMap { LoomTransform3D(loom: $0) }
+        func offsets(_ name: String) -> [Double]? { k.values[name].flatMap { $0.count == frames.count ? $0 : nil } }
+        self.frames = frames
+        (xs, ys) = (offsets("x"), offsets("y"))
+        segments = LoomKeyframeSegments(count: frames.count, in: k, named: "matrix")
+    }
+
+    func apply(to turn: inout Turn, at progress: Double) {
+        guard let part = segments.sample(at: progress) else { return }
+        let frame = frames[part.from].interpolated(to: frames[part.to], by: CGFloat(part.fraction))
+        turn.matrix = turn.matrix.map { frame.concatenating($0) } ?? frame
+        if let xs { turn.x += xs[part.from].blended(xs[part.to], part.fraction) }
+        if let ys { turn.y += ys[part.from].blended(ys[part.to], part.fraction) }
+    }
+}
+
+private final class DesktopKeyframes {
     let hasMask: Bool
+    let rectMask: RectMaskTrack?
+    let matrices: MatrixTrack?
     let path: PathTrack?
     let source: LoomKeyframes
+    let onlyOpacityAndRectMask: Bool
     let clock: LoomKeyframeClock
     let tracks: [String: LoomKeyframeTrack]
     let fill: KeyframeFill?
     let gradientColors: GradientTrack<ColorRef?>?
     let gradientStops: GradientTrack<Double>?
     let gradientAngle: LoomKeyframeTrack?
+    let letters: LetterTrack?
+    private var retiming: KeyframeRetiming?
 
-    init(_ k: LoomKeyframes, for element: Element, at now: Double, on clock: (Double) -> Double) {
+    init(_ k: LoomKeyframes, for element: Element, at now: Double, mediaOffset: Double, on clock: (Double) -> Double) {
+        rectMask = RectMaskTrack(k)
+        matrices = MatrixTrack(k)
+        let isSampled = k.sampled && k.canBeSampled(scrubbed: element.style.scrub != nil)
+        retiming = isSampled && k.followsTimeline ? element.timelineAncestor.map { KeyframeRetiming(by: $0) } : nil
         path = element.style.pathData.isEmpty ? nil : PathTrack(k)
         gradientColors = GradientTrack<ColorRef?>(k, name: "gradientColors") { list in
             let colors = list.map { ColorRef($0) }
@@ -396,7 +506,11 @@ private struct DesktopKeyframes {
         }
         fill = k.colors.isEmpty ? nil : KeyframeFill(k, for: element)
         source = k
-        var start = clock(k.since ?? now) + k.delay
+        onlyOpacityAndRectMask = !k.sampled && k.timeline == nil && k.copies == nil &&
+            k.colors.isEmpty && k.params.isEmpty && k.events.isEmpty &&
+            k.values.keys.allSatisfy { $0 == "opacity" } &&
+            k.lists.keys.allSatisfy { $0 == "maskRect" }
+        var start = clock(k.since.map { $0 - mediaOffset } ?? now) + k.delay
         if k.globalPhase && k.since == nil {
             let period = max(0.001, k.duration) * (k.autoreverse ? 2 : 1), begin = now + k.delay
             start = clock(begin) - begin.truncatingRemainder(dividingBy: period)
@@ -408,6 +522,8 @@ private struct DesktopKeyframes {
                 channels[name] = LoomKeyframeTrack(values, in: k, named: name)
             }
         }
+        if matrices?.xs != nil { channels["x"] = nil }
+        if matrices?.ys != nil { channels["y"] = nil }
         hasMask = element.style.mask.isNull && k.values.keys.contains(where: LoomKeyframes.maskTracks.contains)
         if hasMask {
             for name in LoomKeyframes.maskTracks {
@@ -422,19 +538,68 @@ private struct DesktopKeyframes {
         if let values = k.values["shadowOpacity"], !values.isEmpty, element.style.shadow > 0 || !element.style.shadowStyle.isNull {
             channels["shadowOpacity"] = LoomKeyframeTrack(values, in: k, named: "shadowOpacity")
         }
-        if !element.style.pathData.isEmpty {
+        let isPath = !element.style.pathData.isEmpty
+        let isSvg = element.kind == .svg && element.style.vector != nil
+        let isBorder = BoxEdge.hasStrokeBorder(element)
+        if isPath || isSvg || isBorder {
+            let hasDash = !element.style.dash.isNull || (isSvg && element.style.vector?.content.nodes.contains { $0.dashCount > 0 } == true)
             for name in LoomKeyframes.shapeTracks {
                 guard let values = k.values[name], !values.isEmpty else { continue }
-                if name == "lineDashPhase", element.style.dash.isNull { continue }
+                if name == "lineDashPhase", !hasDash { continue }
                 channels[name] = LoomKeyframeTrack(values.map { StrokeTrim.keyframe(name, $0) }, in: k, named: name)
             }
         }
         tracks = channels
+        letters = LetterTrack(k, for: element, isSampled: isSampled, y: channels["y"])
     }
 
-    func apply(_ e: Element, to look: inout Shown, palette: Palette, at now: Double) -> Bool {
-        let scrub = e.style.scrub.map { Double($0) }
-        guard let u = scrub ?? clock.progress(at: now) else { return false }
+    func isPlayed(at now: Double) -> Bool { clock.progress(at: now) == nil && retiming?.isRunning != true }
+
+    private func revealMask(in frame: CGRect, value: (String) -> Double?) -> KeyframeMask {
+        let width = max(0, value("maskWidth") ?? Double(frame.width))
+        let height = max(0, value("maskHeight") ?? Double(frame.height))
+        let x = (Double(frame.width) - width) / 2 + (value("maskX") ?? 0)
+        let y = (Double(frame.height) - height) / 2 + (value("maskY") ?? 0)
+        let radius = min(width / 2, height / 2, max(0, value("maskRadius") ?? 0))
+        return KeyframeMask(rect: CGRect(x: x, y: y, width: width, height: height), radius: radius, inverted: source.maskInverted)
+    }
+
+    func apply(_ e: Element, to look: inout Shown, palette: Palette, at now: Double, host: Double, ends: Bool) -> Bool {
+        let scrub = e.style.scrub.map { Double($0) }, own = scrub ?? clock.progress(at: now)
+        let plays = play(e, to: &look, palette: palette, at: own)
+        var moment = own.map { KeyframeMoment.own($0) }
+        if var timed = retiming {
+            moment = timed.moment(at: host, duration: clock.duration, ends: ends, own: own)
+            retiming = timed
+        }
+        let moves = move(e, to: &look, palette: palette, at: moment, own: own)
+        return scrub == nil && (plays || moves)
+    }
+
+    private func move(_ e: Element, to look: inout Shown, palette: Palette, at moment: KeyframeMoment?, own: Double?) -> Bool {
+        func sample(_ name: String) -> Double? { tracks[name].flatMap { moment?.value(of: $0) } }
+        if let value = sample("opacity") { look.opacity = min(1, max(0, value)) }
+        if let value = sample("x") { look.turn.x = e.mirroredInParent ? -value : value }
+        if let value = sample("y") { look.turn.y = value }
+        if let letters, let moment = letters.isSampled ? moment : own.map({ .own($0) }) {
+            look.letters = letters.shown(at: moment, opacity: look.opacity, palette: palette)
+            if look.letters?.copies.isEmpty == false { look.opacity = 1 }
+            return true
+        }
+        return moment != nil && !tracks.isEmpty
+    }
+
+    private func play(_ e: Element, to look: inout Shown, palette: Palette, at progress: Double?) -> Bool {
+        look.rectMask = rectMask?.sample(progress)
+        guard let u = progress else {
+            if hasMask, e.style.mask.isNull {
+                look.revealMask = revealMask(in: look.frame) { name in
+                    guard let value = source.values[name]?.last, value.isFinite else { return nil }
+                    return value
+                }
+            }
+            return false
+        }
         if gradientColors != nil || gradientStops != nil || gradientAngle != nil,
            let gradient = e.style.gradient.fields, let count = gradient["colors"]?.asList?.count, count > 0 {
             #if !os(Android)
@@ -449,44 +614,44 @@ private struct DesktopKeyframes {
         }
         let shape = path?.sample(u)
         if let shape { look.pathFrame = shape }
-        guard shape != nil || fill != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
+        guard look.rectMask != nil || shape != nil || fill != nil || matrices != nil || !tracks.isEmpty || look.gradientColors != nil || look.gradientStops != nil || look.gradientAngle != nil else { return false }
         func sample(_ name: String) -> Double? {
             guard let value = tracks[name]?.value(at: u), value.isFinite else { return nil }
             return value
         }
-        if !e.style.pathData.isEmpty {
-            if let value = sample("lineWidth") { look.border = max(0, value) }
+        let isPath = !e.style.pathData.isEmpty
+        let isSvg = e.kind == .svg && e.style.vector != nil
+        let isBorder = BoxEdge.hasStrokeBorder(e)
+        if isPath || isSvg || isBorder {
+            if let value = sample("lineWidth") {
+                if isPath || isBorder { look.border = max(0, value) }
+                if isSvg { look.strokeWidth = max(0, value) }
+            }
             look.dashPhase = sample("lineDashPhase")
             let start = sample("strokeStart"), end = sample("strokeEnd")
             if start != nil || end != nil {
-                let trim = look.pathStroke ?? StrokeTrim(e.style.stroke)
+                let base = isPath || isSvg ? StrokeTrim(e.style.stroke) : StrokeTrim(start: 0, end: 1)
+                let trim = look.pathStroke ?? base
                 look.pathStroke = StrokeTrim(start: start ?? trim.start, end: end ?? trim.end)
             }
         }
         if let value = sample("blur") { look.blur = min(200, max(0, value)) }
         if let value = sample("shadowOpacity") { look.shadowOpacity = min(1, max(0, value)) }
-        if let value = sample("opacity") { look.opacity = min(1, max(0, value)) }
-        if let value = sample("x") { look.turn.x = e.mirroredInParent ? -value : value }
-        if let value = sample("y") { look.turn.y = value }
         if let value = sample("rotation") { look.turn.angle = value }
         let scale = sample("scale")
         if let value = sample("scaleX") ?? scale { look.turn.sx = e.style.flipsForRightToLeft ? -value : value }
         if let value = sample("scaleY") ?? scale { look.turn.sy = value }
+        matrices?.apply(to: &look.turn, at: u)
         look.frame = LoomKeyframeSizes.frame(look.frame, width: sample("width"), height: sample("height"), anchor: e.style.transformAnchor, movesAnchor: e.style.anchor == .null)
         if hasMask, e.style.mask.isNull {
-            let width = max(0, sample("maskWidth") ?? Double(look.frame.width))
-            let height = max(0, sample("maskHeight") ?? Double(look.frame.height))
-            let x = (Double(look.frame.width) - width) / 2 + (sample("maskX") ?? 0)
-            let y = (Double(look.frame.height) - height) / 2 + (sample("maskY") ?? 0)
-            let radius = min(width / 2, height / 2, max(0, sample("maskRadius") ?? 0))
-            look.revealMask = KeyframeMask(rect: CGRect(x: x, y: y, width: width, height: height), radius: radius, inverted: source.maskInverted)
+            look.revealMask = revealMask(in: look.frame, value: sample)
         }
         if let value = sample("cornerRadius") { look.radii = Radii(max(0, value)) }
         if let ink = fill?.ink(at: u, palette: palette) {
             if e.kind == .divider { look.dividerInk = ink }
             else { look.fill.ink = ink }
         }
-        return scrub == nil
+        return true
     }
 }
 
@@ -503,21 +668,24 @@ final class Animations {
         var paint = 0
     }
 
-    private final class Motion {
-        weak var element: Element?
+    struct Known { fileprivate let motion: Motion? }
+
+    fileprivate final class Motion {
         let link: ElementLink
         let host: ObjectIdentifier?
         var frames: DesktopKeyframes?
         var settling: SettlingKeyframes?
         var paint = 0
         var rest: Rest?
+        var kept: (rest: Rest, look: KeptLook)?
+        var stamp: UInt32?
         var lent = false
+        var played: Rest?
         var center: Track<CGPoint>, size: Track<CGSize>, padding: Track<Insets>, opacity: Track<Double>, turn: Track<Turn>
         var radii: Track<Radii>, fill: Track<Tone>, border: Track<Double>, edge: Track<Tone>, blur: Track<Double>
         var path: MorphingPath, stroke: Track<StrokeTrim>, sides: Track<Insets>, shadow: MovingShadow
 
         init(_ e: Element, _ look: Shown) {
-            element = e
             link = e.link
             host = e.layoutParent.map(ObjectIdentifier.init)
             center = Track(CGPoint(x: look.frame.midX, y: look.frame.midY))
@@ -538,8 +706,35 @@ final class Animations {
 
         var origin: CGPoint { CGPoint(x: center.target.x - size.target.width / 2, y: center.target.y - size.target.height / 2) }
 
-        var running: Bool {
-            center.running || size.running || padding.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running || blur.running || path.running || stroke.running || sides.running || shadow.running
+        func look(_ model: Shown, at time: Double) -> Shown {
+            var out = model
+            if size.running || center.running {
+                let size = size.value(at: time), middle = center.value(at: time)
+                out.frame = CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
+            }
+            out.padding = padding.value(at: time)
+            out.opacity = max(0, min(1, opacity.value(at: time)))
+            out.turn = turn.value(at: time)
+            out.radii = radii.value(at: time)
+            out.fill = fill.value(at: time)
+            out.border = max(0, border.value(at: time))
+            out.edge = edge.value(at: time)
+            if blur.running { out.blur = max(0, blur.value(at: time)) }
+            out.pathFrame = path.value(at: time)
+            out.sides = sides.value(at: time)
+            out.shadow = shadow.value(at: time)
+            if stroke.running { out.pathStroke = stroke.value(at: time) }
+            return out
+        }
+
+        func look(for rest: Rest) -> KeptLook? { kept.flatMap { $0.rest.looks(like: rest) ? $0.look : nil } }
+
+        func plays(_ rest: Rest) -> Bool { frames != nil || settling != nil || stamp != rest.stamp }
+
+        var running: Bool { center.running || size.running || dressing }
+
+        var dressing: Bool {
+            padding.running || opacity.running || turn.running || radii.running || fill.running || border.running || edge.running || blur.running || path.running || stroke.running || sides.running || shadow.running
         }
     }
 
@@ -561,7 +756,12 @@ final class Animations {
     private var timings: [ObjectIdentifier: Timing] = [:]
 
     struct Rest: Equatable {
-        let frame: CGRect, stamp: UInt32, palette: Int, pressed: Bool, hovered: Bool
+        let frame: CGRect, stamp: UInt32, palette: Int, pressed: Bool, hovered: Bool, rightToLeft: Bool, mirrored: Bool
+
+        func looks(like other: Rest) -> Bool {
+            stamp == other.stamp && frame.size == other.frame.size && palette == other.palette && pressed == other.pressed && hovered == other.hovered
+                && rightToLeft == other.rightToLeft && mirrored == other.mirrored
+        }
     }
 
     private let nodes: [Bool]
@@ -573,7 +773,7 @@ final class Animations {
     private var time = 0.0
     private var still = false
     private var tracking = false
-    private var lending = false
+    private(set) var lending = false
     private var update: (curve: LoomCurve, onlyMoves: Bool)?
     private var nextUpdate: (curve: LoomCurve, onlyMoves: Bool)?
     private var left: [ObjectIdentifier: (element: Element, frame: CGRect)] = [:]
@@ -582,6 +782,10 @@ final class Animations {
     private var slides: [ObjectIdentifier: Slide] = [:]
     private var carriers: Set<ObjectIdentifier> = []
     var scrolled = Scrolled()
+    private(set) var lag = 0.0
+    private var mediaOffset = 0.0
+    private var tail = 0.0
+    private var pace: Pace?
     weak var reordered: Element?
 
     init(_ document: Document) {
@@ -631,6 +835,17 @@ final class Animations {
         return sequence(first: e, next: { $0.layoutParent }).contains { timed.contains($0.node) && ViewClock.stands($0.style) }
     }
 
+    func clock(_ e: Element, at time: Double) -> Double { local(e, time - lag) }
+
+    func repeating(_ delay: Double, through last: Double, _ body: () -> Void) {
+        let outer = (lag, tail)
+        (lag, tail) = (lag + delay, tail + max(0, last))
+        body()
+        (lag, tail) = outer
+    }
+
+    private func trail(_ e: Element, _ now: Double) -> Double { tail == 0 ? 0 : max(0, now - local(e, time - tail)) }
+
     private func local(_ e: Element, _ time: Double) -> Double {
         guard !timed.isEmpty else { return time }
         let outer = e.layoutParent.map { local($0, time) } ?? time
@@ -643,7 +858,8 @@ final class Animations {
         shifts[ObjectIdentifier(e)] = (e, carried + (known?.carried ?? .zero), slid + (known?.slid ?? .zero))
     }
 
-    func begin(at time: Double, size: CGSize, tracking: Bool) {
+    func begin(at time: Double, mediaOffset: Double, size: CGSize, tracking: Bool) {
+        self.mediaOffset = mediaOffset
         if !slides.isEmpty { slides = slides.filter { $0.value.element != nil } }
         if painted < motions.count { motions = motions.filter { $0.value.paint == paint } }
         if !timings.isEmpty { timings = timings.filter { $0.value.paint == paint } }
@@ -672,7 +888,7 @@ final class Animations {
         scrolled = Scrolled(moved: lastOffsets[id].map { $0 != e.scrollOffset } ?? false)
         guard !shifts.isEmpty || !slides.isEmpty else { return false }
         var slide = slides[id].flatMap { $0.element === e ? $0 : nil } ?? Slide(element: e)
-        let time = local(e, time)
+        let time = clock(e, at: time)
         if let shift = shifts[id] {
             (scrolled.moved, scrolled.carry) = (false, shift.carried)
             if slide.paint != paint {
@@ -680,7 +896,7 @@ final class Animations {
                 if shift.slid != .zero { slide.track = Track(slide.track.value(at: time) - shift.slid) }
             }
         }
-        scrolled.slide = slide.track.aim(.zero, still || tracking ? nil : update?.curve, at: time)
+        scrolled.slide = lag > 0 ? slide.track.value(at: time) : slide.track.aim(.zero, still || tracking ? nil : update?.curve, at: time, tail: trail(e, time))
         slides[id] = slide.track.running ? slide : nil
         return slide.track.running
     }
@@ -690,7 +906,7 @@ final class Animations {
     }
 
     private func motion(of e: Element) -> Motion? {
-        guard let motion = motions[ObjectIdentifier(e)], motion.element === e, motion.link === e.link, motion.host == e.layoutParent.map(ObjectIdentifier.init) else { return nil }
+        guard let motion = motions[ObjectIdentifier(e)], motion.link === e.link, e.layoutParent == nil || motion.host == e.layoutParent.map(ObjectIdentifier.init) else { return nil }
         return motion
     }
 
@@ -701,9 +917,9 @@ final class Animations {
         return made
     }
 
-    private func left(_ e: Element, _ look: Shown) -> Motion? {
+    private func left(_ e: Element, _ look: @autoclosure () -> Shown) -> Motion? {
         guard let place = left[ObjectIdentifier(e)] else { return nil }
-        var old = look
+        var old = look()
         (old.frame, old.radii) = (place.frame, Radii(e.style, place.frame.size))
         let made = track(e, old)
         made.lent = true
@@ -715,10 +931,25 @@ final class Animations {
         motion.paint = paint
     }
 
-    func rests(_ e: Element, _ rest: Rest) -> Bool {
-        guard let motion = motion(of: e), motion.rest == rest else { return false }
+    func known(_ e: Element) -> Known { Known(motion: motion(of: e)) }
+
+    func rests(_ known: Known, _ rest: Rest) -> Bool {
+        guard tail == 0, let motion = known.motion, motion.rest == rest else { return false }
         keep(motion)
         return true
+    }
+
+    func cycles(_ e: Element, _ rest: Rest) -> Bool {
+        guard timed.isEmpty, let motion = motion(of: e), motion.played == rest, motion.frames != nil, motion.settling == nil, !motion.running else { return false }
+        keep(motion)
+        return true
+    }
+
+    func play(_ e: Element, _ rest: Rest) { motions[ObjectIdentifier(e)]?.played = rest }
+
+    func canSleepWhenCulled(_ e: Element) -> Bool {
+        guard let motion = motions[ObjectIdentifier(e)], !motion.running, motion.settling == nil else { return false }
+        return motion.frames?.onlyOpacityAndRectMask == true
     }
 
     func settle(_ e: Element, _ rest: Rest) {
@@ -729,74 +960,106 @@ final class Animations {
             painted -= 1
             return
         }
-        guard timed.isEmpty else { return }
-        let played = motion.frames.map { $0.clock.progress(at: time) == nil } ?? (e.style.keyframes == nil)
+        guard timed.isEmpty, tail == 0 else { return }
+        let played = motion.frames.map { $0.isPlayed(at: time) } ?? (e.style.keyframes == nil)
         motion.rest = played && !motion.running && motion.settling == nil ? rest : nil
     }
 
-    func shown(_ e: Element, _ look: Shown, palette: Palette, reduced: Bool) -> (look: Shown, running: Bool) {
-        let s = e.style, now = self.time, time = local(e, now)
-        func present(_ motion: Motion, _ model: Shown) -> (Shown, Bool) {
+    private func pace(_ curve: LoomCurve?, from start: Double) -> Pace? {
+        guard let curve else { return nil }
+        if let pace, pace.start == start, pace.curve == curve { return pace }
+        let made = Pace(curve, from: start)
+        pace = made
+        return made
+    }
+
+    func curves(_ s: ElementStyle) -> (move: LoomCurve?, dress: LoomCurve?) {
+        guard !still, !tracking else { return (nil, nil) }
+        if s.animation > 0 {
+            let curve = s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0)
+            return (curve, curve)
+        }
+        return (update?.curve, update?.onlyMoves == false ? update?.curve : nil)
+    }
+
+    func shown(_ e: Element, _ known: Known, _ rest: Rest, palette: Palette, reduced: Bool, _ model: () -> Shown) -> (look: Moving, running: Bool) {
+        let s = e.style, now = self.time, time = clock(e, at: now), host = now - lag + mediaOffset, ends = lag == 0 && tail == 0
+        func present(_ motion: Motion, _ model: Shown, running: Bool) -> (Moving, Bool) {
             guard !reduced else {
-                (motion.frames, motion.settling) = (nil, nil)
-                return (model, motion.running)
+                (motion.frames, motion.settling, motion.stamp) = (nil, nil, nil)
+                return (Moving(model), running)
             }
+            guard motion.plays(rest) else { return (Moving(model), running) }
             var output = model
             if motion.settling?.apply(to: &output, at: time) == false { motion.settling = nil }
-            if motion.frames?.source != s.keyframes {
+            if motion.stamp != rest.stamp, motion.frames?.source != s.keyframes {
                 if let old = motion.frames {
                     var left = output
-                    motion.settling = !still && old.apply(e, to: &left, palette: palette, at: time) ? SettlingKeyframes(leaving: old.source, shown: left, at: time) : nil
+                    motion.settling = !still && old.apply(e, to: &left, palette: palette, at: time, host: host, ends: false) ? SettlingKeyframes(leaving: old.source, shown: left, at: time) : nil
                     output = model
                     _ = motion.settling?.apply(to: &output, at: time)
                 }
-                motion.frames = s.keyframes.map { DesktopKeyframes($0, for: e, at: now) { local(e, $0) } }
+                motion.frames = s.keyframes.map { DesktopKeyframes($0, for: e, at: now, mediaOffset: mediaOffset) { local(e, $0) } }
             }
-            let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time) == true
-            return (output, playing || motion.settling != nil || motion.running)
+            motion.stamp = rest.stamp
+            let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time, host: host, ends: ends) == true
+            return (Moving(output), playing || motion.settling != nil || running)
         }
-        guard let motion = motion(of: e) ?? left(e, look) else { return present(track(e, look), look) }
+        guard let motion = known.motion ?? left(e, model()) else {
+            let look = model(), made = track(e, look)
+            return present(made, look, running: made.running)
+        }
         keep(motion)
+        motion.rest = nil
+        guard lag == 0 else { return present(motion, motion.look(model(), at: time), running: motion.running) }
+        let tail = trail(e, time)
         let lands = still || tracking, own = s.animation > 0
-        let curve = lands ? nil : own ? s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0) : update?.curve
-        let dress = own || update?.onlyMoves == false ? curve : nil
+        let curve = curves(s).move
         if owns(e) { motion.lent = !own && (curve != nil || motion.lent && motion.running) }
         let keeps = motion.lent && !lands
-        let recolor = lands ? nil : s.colorCurve ?? dress
-        let center = CGPoint(x: look.frame.midX, y: look.frame.midY)
+        let center = CGPoint(x: rest.frame.midX, y: rest.frame.midY)
         let slides = reordered != nil && e.layoutParent === reordered
         if slides || scrolled.moved && (e.layoutParentKind == .list || e.layoutParentKind == .hlist) { motion.center.carry(to: center) }
-        if scrolled.carry != .zero, !motion.origin.isNear(look.frame.origin), !isCarried(e) {
+        if scrolled.carry != .zero, !motion.origin.isNear(rest.frame.origin), !isCarried(e) {
             let carried = motion.center.target + scrolled.carry
             motion.center.carry(to: carried.isNear(center) ? center : carried)
             carriers.insert(ObjectIdentifier(e))
         }
-        let hollow = motion.lent && motion.origin.isNear(look.frame.origin) && !motion.running && (e.renderObject as? Look).map { $0.isPlain && $0.isFrameOnly } == true
+        let hollow = curve != nil && motion.lent && motion.origin.isNear(rest.frame.origin) && !motion.running && (e.renderObject as? Look).map { $0.isPlain && $0.isFrameOnly } == true
+        let slide = hollow ? nil : curve
+        let size = motion.size.aim(rest.frame.size, pace: pace(slide, from: time), at: time, keeps: keeps, tail: tail), middle = motion.center.aim(center, pace: pace(slide, from: time), at: time, keeps: keeps, tail: tail)
+        let moves = motion.size.running || motion.center.running
+        let frame = moves ? CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height) : rest.frame
+        if let kept = motion.look(for: rest) {
+            let shown = Moving(kept, frame)
+            return motion.plays(rest) ? present(motion, shown.shown, running: moves) : (shown, moves)
+        }
+        let look = model()
+        var out = look
+        out.frame = frame
+        let dress = curves(s).dress
+        let recolor = lands ? nil : s.colorCurve ?? dress
         let state = look.fill.state || motion.fill.target.state
         let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: s.animation, delay: 0)
-        var out = look
-        let slide = hollow ? nil : curve
-        let size = motion.size.aim(look.frame.size, slide, at: time, keeps: keeps), middle = motion.center.aim(center, slide, at: time, keeps: keeps)
-        if motion.size.running || motion.center.running {
-            out.frame = CGRect(x: middle.x - size.width / 2, y: middle.y - size.height / 2, width: size.width, height: size.height)
-        }
-        out.padding = motion.padding.aim(look.padding, curve, at: time, keeps: keeps)
-        out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, dress, at: time, keeps: keeps)))
-        out.turn = motion.turn.aim(look.turn, dress, at: time, keeps: keeps)
-        out.radii = motion.radii.aim(look.radii, dress, at: time, keeps: keeps)
-        out.fill = motion.fill.aim(look.fill, state ? hover : recolor, at: time, keeps: keeps)
-        out.border = max(0, motion.border.aim(look.border, dress, at: time, keeps: keeps))
-        out.edge = motion.edge.aim(look.edge, recolor, at: time, keeps: keeps)
-        let blur = motion.blur.aim(Look.blur(e), dress, at: time, keeps: keeps)
+        out.padding = motion.padding.aim(look.padding, curve, at: time, keeps: keeps, tail: tail)
+        out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, dress, at: time, keeps: keeps, tail: tail)))
+        if motion.turn.running || motion.turn.target != look.turn { out.turn = motion.turn.aim(look.turn, dress, at: time, keeps: keeps, tail: tail) }
+        out.radii = motion.radii.aim(look.radii, dress, at: time, keeps: keeps, tail: tail)
+        out.fill = motion.fill.aim(look.fill, state ? hover : recolor, at: time, keeps: keeps, tail: tail)
+        out.border = max(0, motion.border.aim(look.border, dress, at: time, keeps: keeps, tail: tail))
+        out.edge = motion.edge.aim(look.edge, recolor, at: time, keeps: keeps, tail: tail)
+        let blur = motion.blur.aim(Look.blur(e), dress, at: time, keeps: keeps, tail: tail)
         if motion.blur.running { out.blur = max(0, blur) }
-        out.pathFrame = motion.path.aim(s.pathData, fits: s.contentMode != "original", in: out.frame.size, dress, at: time, keeps: keeps)
+        out.pathFrame = motion.path.aim(s.pathData, fits: s.contentMode != "original", in: out.frame.size, dress, at: time, keeps: keeps, tail: tail)
         let grows = LoomPathMorph.start(from: motion.sides.target, to: look.sides, commands: \.shownSides) != nil
-        out.sides = motion.sides.aim(look.sides, grows ? dress : nil, at: time, keeps: keeps && grows)
-        out.shadow = motion.shadow.aim(look.shadow, dress, fading: recolor, at: time, keeps: keeps)
+        out.sides = motion.sides.aim(look.sides, grows ? dress : nil, at: time, keeps: keeps && grows, tail: tail)
+        out.shadow = motion.shadow.aim(look.shadow, dress, fading: recolor, at: time, keeps: keeps, tail: tail)
         if e.kind == .svg || !s.pathData.isEmpty {
-            let trim = motion.stroke.aim(StrokeTrim(s.stroke), dress, at: time, keeps: keeps)
+            let trim = motion.stroke.aim(StrokeTrim(s.stroke), dress, at: time, keeps: keeps, tail: tail)
             if motion.stroke.running { out.pathStroke = trim }
         }
-        return present(motion, out)
+        let dressing = motion.dressing
+        motion.kept = dressing ? nil : (rest, KeptLook(out))
+        return present(motion, out, running: moves || dressing)
     }
 }

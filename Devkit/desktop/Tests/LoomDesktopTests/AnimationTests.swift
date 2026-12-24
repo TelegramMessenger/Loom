@@ -61,6 +61,37 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(try stage.paint(12).look.turn.x, 0, accuracy: 0.01)
     }
 
+    func testCulledStationaryVisualKeyframesSleepUntilRevealed() throws {
+        for track in ["opacity: [1, 0]", "maskRect: [[0, 0, 40, 40], [0, 0, 0, 0]]"] {
+            let stage = try box("""
+                .offset(x: on ? 0 : 400).keyframes(\(track), duration: 1, curve: "linear", repeat: true)
+                """)
+            XCTAssertNil(stage.draw(0), track)
+            XCTAssertNil(stage.draw(0.25), track)
+            let revealed = try stage.paint(0.5, ["on": .bool(true)])
+            XCTAssertNotNil(revealed.wake, track)
+            if track.hasPrefix("opacity") {
+                XCTAssertEqual(revealed.look.opacity, 0.5, accuracy: 0.01)
+            } else {
+                XCTAssertEqual(revealed.look.rectMask?.rect, CGRect(x: 0, y: 0, width: 20, height: 20))
+            }
+        }
+    }
+
+    func testVisibleKeyframesWakeFromZeroOpacityAndAMovingLeafWakesOutside() throws {
+        let visible = try box(".keyframes(opacity: [0, 1], duration: 1)")
+        XCTAssertNotNil(visible.draw(0))
+        XCTAssertNotNil(visible.draw(0.5))
+
+        let moving = try box(#".keyframes(x: [400, 0], duration: 1, curve: "linear")"#)
+        let outside = try moving.paint(0)
+        XCTAssertEqual(outside.look.turn.x, 400, accuracy: 0.01)
+        XCTAssertNotNil(outside.wake)
+        let inside = try moving.paint(0.75)
+        XCTAssertEqual(inside.look.turn.x, 100, accuracy: 0.01)
+        XCTAssertNotNil(inside.wake)
+    }
+
     func testPlayedKeyframesRestUntilTheyRestart() throws {
         let stage = try box(".keyframes(opacity: [1, 0, 1], duration: 1, restart: n)", state: "state n = 0")
         XCTAssertNotNil(stage.draw(0))
@@ -95,8 +126,99 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(mask.radius, 10)
         XCTAssertTrue(mask.inverted)
         let ended = try stage.paint(3.1)
-        XCTAssertNil(ended.look.revealMask)
+        let held = try XCTUnwrap(ended.look.revealMask)
+        XCTAssertEqual(held.rect, CGRect(x: 4, y: 15, width: 40, height: 30))
+        XCTAssertEqual(held.radius, 15)
+        XCTAssertTrue(held.inverted)
         XCTAssertNil(ended.wake)
+        let toggled = try Stage("""
+            state on = true
+            ZStack {
+                if on {
+                    Rect().fill("#ee3333").frame(width: 100, height: 100).keyframes(maskWidth: [100, 40], maskHeight: [100, 40], duration: 0.4, curve: "linear").id("box")
+                } else {
+                    Rect().fill("#ee3333").frame(width: 100, height: 100).id("box")
+                }
+            }.fillWidth().fillHeight()
+            """)
+        _ = try toggled.paint(2)
+        XCTAssertEqual(try toggled.paint(2.6).look.revealMask?.rect, CGRect(x: 30, y: 30, width: 40, height: 40))
+        XCTAssertNil(try toggled.paint(2.6).wake)
+        let cleared = try toggled.paint(3.0, ["on": .bool(false)])
+        XCTAssertNil(cleared.look.revealMask)
+    }
+
+    func testMaskKeyframesStayMaskedInShotAfterEnding() throws {
+        func shot(_ source: String, wait: String? = nil) throws -> Data {
+            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 120), state: [:])
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            var args = ["mask.loom", "--scale", "1"]
+            if let wait { args += ["--wait", wait] }
+            args += ["--shot", file.path]
+            XCTAssertTrue(try Desktop.run(screen, Options(args)))
+            return try Data(contentsOf: file)
+        }
+        let animated = try shot(##"ZStack { Rect().fill("#ee3333").frame(width: 100, height: 100).keyframes(maskWidth: [100, 40], maskHeight: [100, 40], duration: 0.4, curve: "linear") }.fillWidth().fillHeight().background("#ffffff")"##, wait: "0.5")
+        let expected = try shot(##"ZStack { Rect().fill("#ee3333").frame(width: 40, height: 40) }.fillWidth().fillHeight().background("#ffffff")"##)
+        let full = try shot(##"ZStack { Rect().fill("#ee3333").frame(width: 100, height: 100) }.fillWidth().fillHeight().background("#ffffff")"##)
+        XCTAssertEqual(animated, expected)
+        XCTAssertNotEqual(animated, full)
+    }
+
+    func testStrokeKeyframesAnimateDashedAndShapedBorders() throws {
+        let dashed = try box(##".border("#000000", 6, dash: [30, 20]).keyframes(lineDashPhase: [0, 50], duration: 1, curve: "linear", repeat: true)"##)
+        XCTAssertNotNil(try dashed.paint(2).wake)
+        let midDash = try dashed.paint(2.5)
+        XCTAssertEqual(try XCTUnwrap(midDash.look.dashPhase), 25, accuracy: 0.001)
+        XCTAssertNotNil(midDash.wake)
+
+        let shaped = try box(##".cornerRadius(topLeading: 40, bottomTrailing: 20).border("#000000", 6).keyframes(strokeStart: [0, 0.2], strokeEnd: [0, 1], lineWidth: [2, 10], duration: 1, curve: "linear")"##)
+        XCTAssertNotNil(try shaped.paint(2).wake)
+        let midShape = try shaped.paint(2.5)
+        XCTAssertEqual(try XCTUnwrap(midShape.look.pathStroke).start, 0.1, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(midShape.look.pathStroke).end, 0.5, accuracy: 0.001)
+        XCTAssertEqual(midShape.look.border, 6, accuracy: 0.001)
+
+        let plain = try box(##".cornerRadius(12).border("#000000", 6).keyframes(strokeEnd: [0, 1], lineDashPhase: [0, 50], duration: 1, curve: "linear")"##)
+        let plainMid = try plain.paint(2.5)
+        XCTAssertNil(plainMid.look.pathStroke)
+        XCTAssertNil(plainMid.look.dashPhase)
+        XCTAssertNil(plainMid.wake)
+    }
+
+    func testStrokeKeyframesAnimateSvgPaths() throws {
+        let svg = ##"<svg viewBox="0 0 100 100"><path d="M10 80 L40 20 L60 70 L90 20" fill="none" stroke="#000000" stroke-width="6"/></svg>"##
+        let stage = try Stage("VStack { Svg(\"\"\"" + svg + "\"\"\").stroke(start: 0, end: 1).frame(width: 100, height: 100).keyframes(strokeStart: [0, 0.2], strokeEnd: [0, 1], lineWidth: [2, 10], duration: 1, curve: \"linear\").id(\"box\") }.fillWidth().fillHeight().background(\"#ffffff\")")
+        XCTAssertNotNil(try stage.paint(2).wake)
+        let middle = try stage.paint(2.5)
+        XCTAssertEqual(try XCTUnwrap(middle.look.pathStroke).start, 0.1, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(middle.look.pathStroke).end, 0.5, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(middle.look.strokeWidth), 6, accuracy: 0.001)
+
+        let dashedSvg = ##"<svg viewBox="0 0 100 100"><path d="M10 50 L90 50" fill="none" stroke="#000000" stroke-width="6" stroke-dasharray="16 10"/></svg>"##
+        let dashStage = try Stage("VStack { Svg(\"\"\"" + dashedSvg + "\"\"\").stroke(start: 0, end: 1).frame(width: 100, height: 100).keyframes(lineDashPhase: [0, 26], duration: 1, curve: \"linear\").id(\"box\") }.fillWidth().fillHeight().background(\"#ffffff\")")
+        _ = try dashStage.paint(2)
+        XCTAssertEqual(try XCTUnwrap(dashStage.paint(2.5).look.dashPhase), 13, accuracy: 0.001)
+
+        func shot(_ source: String, wait: String) throws -> Data {
+            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 120), state: [:])
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            XCTAssertTrue(try Desktop.run(screen, Options(["svg.loom", "--scale", "1", "--wait", wait, "--shot", file.path])))
+            return try Data(contentsOf: file)
+        }
+        let drawDoc = "VStack { Svg(\"\"\"" + svg + "\"\"\").stroke(start: 0, end: 1).frame(width: 100, height: 100).keyframes(strokeEnd: [0, 1], duration: 1, curve: \"linear\") }.fillWidth().fillHeight().background(\"#ffffff\")"
+        let f1 = try shot(drawDoc, wait: "0.25"), f2 = try shot(drawDoc, wait: "0.5"), f3 = try shot(drawDoc, wait: "0.75")
+        XCTAssertNotEqual(f1, f2)
+        XCTAssertNotEqual(f2, f3)
+        XCTAssertNotEqual(f1, f3)
+
+        let dashDoc = "VStack { Svg(\"\"\"" + dashedSvg + "\"\"\").stroke(start: 0, end: 1).frame(width: 100, height: 100).keyframes(lineDashPhase: [0, 26], duration: 1, curve: \"linear\") }.fillWidth().fillHeight().background(\"#ffffff\")"
+        XCTAssertNotEqual(try shot(dashDoc, wait: "0.25"), try shot(dashDoc, wait: "0.75"))
+
+        let widthDoc = "VStack { Svg(\"\"\"" + svg + "\"\"\").stroke(start: 0, end: 1).frame(width: 100, height: 100).keyframes(lineWidth: [2, 14], duration: 1, curve: \"linear\") }.fillWidth().fillHeight().background(\"#ffffff\")"
+        XCTAssertNotEqual(try shot(widthDoc, wait: "0.25"), try shot(widthDoc, wait: "0.75"))
     }
 
     func testSizeKeyframesKeepTheLeadingEdgeOrExplicitAnchor() throws {
@@ -639,11 +761,27 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(try stage.paint(3).look.fill.ink, Ink(0, 0, 1))
     }
 
+    func testAnInstanceReappearsAtItsCurrentPosition() throws {
+        let stage = try Stage("""
+        state x = 12
+        state gone = false
+        MetalView("quad", "red", instances: [["x": x, "y": 10, "width": 4, "height": 4]])
+            .frame(width: 100, height: 20).animation(duration: 1, curve: "linear").hidden(gone)
+        """)
+        XCTAssertNil(stage.draw(0))
+        stage.draw(1, ["gone": true])
+        stage.draw(2, ["x": 72])
+        XCTAssertNil(stage.draw(3, ["gone": false]))
+        XCTAssertNotNil(stage.draw(4, ["x": 42]))
+    }
+
     func testARecycledRowStartsWithItsOwnLook() throws {
         let stage = try Stage("""
         ScrollView { List(spacing: 0) { for row in range(400) key row {
             ZStack(alignment: row % 2 == 0 ? .leading : .trailing) {
                 Rect().fill(row % 2 == 0 ? "#ff0000" : "#0000ff").frame(width: 20, height: 20).animation(duration: 1, curve: "linear")
+                MetalView("quad", "red", instances: [["x": 2 + row % 180, "y": 10, "width": 4, "height": 4]])
+                    .frame(width: 200, height: 20).animation(duration: 1, curve: "linear")
             }.frame(height: 20).fillWidth().opacity(row % 3 == 0 ? 0.5 : 1).animation(duration: 1, curve: "linear").id("\\(row)")
         } } }.fillWidth().fillHeight().id("scroll")
         """)
@@ -674,11 +812,33 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(carried.wake)
         XCTAssertEqual(try stage.paint(3, ["lead": .int(0)]).look.frame.minY, 80)
         XCTAssertEqual(try stage.paint(3.5).look.frame.minY, 65)
+        try XCTUnwrap(stage.find("scroll")).scrollOffset.y = 100
+        XCTAssertEqual(try stage.paint(3.5, ["lead": .int(30)]).look.frame.minY, 95)
+        XCTAssertEqual(try stage.paint(4).look.frame.minY, 80)
     }
 
     private static let turns = "state on = false\nstate gone = false\non turn() { withAnimation(1) { on = !on } }\n"
 
     private func eased(_ progress: Double) -> Double { LoomCurve(kind: .timing("easeOut"), duration: 1, delay: 0).progress(at: progress) }
+
+    func testInstancesTakeTheUpdateCurveUnlessTheyHaveTheirOwn() throws {
+        let source = Self.turns + """
+        MetalView("quad", "red", instances: [["x": on ? 72 : 12, "y": 10, "width": 4, "height": 4]])
+            .frame(width: 100, height: 20)
+        """
+        for own in [false, true] {
+            let stage = try Stage(source + (own ? ".animation(duration: 2)" : ""))
+            XCTAssertNil(stage.draw(0))
+            XCTAssertTrue(stage.session.runtime.handle("turn", []))
+            XCTAssertNotNil(stage.draw(1))
+            XCTAssertNotNil(stage.draw(1.5))
+            XCTAssertEqual(stage.draw(2.1) != nil, own)
+            XCTAssertNil(stage.draw(3.1))
+            stage.painter.reducesMotion = true
+            XCTAssertTrue(stage.session.runtime.handle("turn", []))
+            XCTAssertNil(stage.draw(4))
+        }
+    }
 
     func testAnAnimatedUpdateMovesResizesFadesAndRecolors() throws {
         let stage = try Stage(Self.turns + """
@@ -753,6 +913,36 @@ final class AnimationTests: XCTestCase {
         let half = try stage.paint(1.5).look
         XCTAssertEqual(half.radii.tl, 30 - 20 * eased(0.5), accuracy: 1e-6)
         XCTAssertEqual(half.frame.height, 60 - 40 * eased(0.5), accuracy: 1e-6)
+    }
+
+    func testAPictureIsAskedForInItsLastSizeWhileItsViewResizes() throws {
+        let stage = try Stage(Self.turns + """
+        ZStack(alignment: .topLeading) {
+            Image("image").padding(h: 6, v: 2).frame(width: on ? 160 : 40, height: 40).id("box")
+            Media("media").padding(4).frame(width: 60, height: on ? 30 : 90)
+        }.fillWidth().fillHeight()
+        """)
+        var asked: [String: CGSize] = [:]
+        stage.painter.images.host = { name, size in
+            asked[name] = size
+            return HostPicture(id: 0)
+        }
+        func sizes(_ draw: () throws -> Void) rethrows -> [String: CGSize] {
+            asked = [:]
+            try draw()
+            return asked
+        }
+        for _ in 0..<2 {
+            let start = stage.painter.time + 1, before = sizes { stage.draw(start) }
+            XCTAssertEqual(before.count, 2)
+            let during = try [sizes { try stage.run("turn", start + 1) }] + [0.25, 0.5, 0.9].map { step in try sizes { try stage.paint(start + 1 + step) } }
+            let width = try stage.paint(start + 1.95).look.frame.width
+            XCTAssertTrue(width > 40 && width < 160)
+            let last = sizes { stage.draw(start + 3) }
+            XCTAssertNotEqual(before["image"], last["image"])
+            XCTAssertNotEqual(before["media"], last["media"])
+            for step in during { XCTAssertEqual(step, last) }
+        }
     }
 
     func testAViewWithAMaskIsDrawnWhileAnUpdateMovesAnother() throws {
@@ -903,6 +1093,158 @@ final class AnimationTests: XCTestCase {
         try stage.run("turn", 1)
         XCTAssertEqual(try stage.paint(2).look.turn.x, 100 * eased(0.5), accuracy: 1e-6)
         XCTAssertNil(try stage.paint(3).wake)
+    }
+
+    func testAMovingViewTurnsBackFromWhereItIs() throws {
+        let stage = try Stage("""
+        state open = false
+        ZStack(alignment: .topLeading) { VStack(spacing: 0, alignment: .leading) {
+            Rect().frame(width: 20, height: open ? 100 : 0)
+            Rect().fill("#ff0000").frame(width: 40, height: 40).animation(duration: 1, curve: "linear").id("box")
+        } }.fillWidth().fillHeight()
+        """)
+        for time in [0.0, 1] { XCTAssertNil(stage.draw(time)) }
+        stage.draw(2, ["open": .bool(true)])
+        XCTAssertEqual(try stage.paint(2.5).look.frame.minY, 50, accuracy: 0.001)
+        XCTAssertNotNil(stage.draw(2.5, ["open": .bool(false)]))
+        XCTAssertEqual(try stage.paint(3).look.frame.minY, 25, accuracy: 0.001)
+        XCTAssertNil(try stage.paint(4).wake)
+        stage.draw(5, ["open": .bool(true)])
+        XCTAssertEqual(try stage.paint(5.5).look.frame.minY, 50, accuracy: 0.001)
+    }
+
+    func testAMovingViewShowsANewThemePressHoverSizeAndStyle() throws {
+        let stage = try Stage(Self.turns + """
+        state low = false
+        ZStack(alignment: .topLeading) {
+            Rect().fill("card").hoverColor("#0000ff").pressColor("#00ff00").frame(width: 40, height: low ? 20 : 40).cornerRadius(999).opacity(low ? 0.5 : 1).margin(leading: on ? 100 : 0).id("box")
+        }.fillWidth().fillHeight()
+        """)
+        let night = try Palette(file: nil, name: "Night"), box = try XCTUnwrap(stage.find("box")), painter = stage.painter
+        let day = painter.palette.colors["card"]
+        func look(_ time: Double, _ changes: [String: Value] = [:]) throws -> Shown {
+            try stage.paint(time, changes)
+            let look = try stage.paint(time + 0.01).look
+            XCTAssertEqual(look.frame.minX, 100 * eased(time - 0.99), accuracy: 1e-6)
+            return look
+        }
+        stage.draw(0)
+        try stage.run("turn", 1)
+        XCTAssertEqual(try look(1.1).fill.ink, day)
+        painter.type.palette = night
+        XCTAssertEqual(try look(1.2).fill.ink, night.colors["card"])
+        painter.hoverColored = box
+        XCTAssertEqual(try look(1.3).fill.ink, Ink(0, 0, 1))
+        painter.pressed = box
+        XCTAssertEqual(try look(1.4).fill.ink, Ink(0, 1, 0))
+        (painter.pressed, painter.hoverColored) = (nil, nil)
+        let round = try look(1.5)
+        XCTAssertEqual(round.fill.ink, night.colors["card"])
+        XCTAssertEqual(round.radii, Radii(20))
+        XCTAssertEqual(round.opacity, 1)
+        let low = try look(1.6, ["low": .bool(true)])
+        XCTAssertEqual(low.frame.height, 20)
+        XCTAssertEqual(low.radii, Radii(10))
+        XCTAssertEqual(low.opacity, 0.5)
+        XCTAssertNil(try stage.paint(2).wake)
+    }
+
+    func testAColorStartsFromTheThemeThatCameWhileTheViewRested() throws {
+        let stage = try Stage(Self.turns + """
+        Rect().fill(on ? "#ff0000" : "card").frame(width: 40, height: 40).animation(duration: 1, curve: "linear").id("box")
+        """)
+        let night = try Palette(file: nil, name: "Night")
+        stage.draw(0)
+        stage.painter.type.palette = night
+        stage.draw(1)
+        try stage.run("turn", 2)
+        XCTAssertEqual(try stage.paint(2.5).look.fill.ink, try XCTUnwrap(night.colors["card"]).mixed(Ink(1, 0, 0), 0.5))
+    }
+
+    func testAKeptLookIsTheOneOfThatFrameInEveryKindOfMotion() throws {
+        for motion in [
+            "",
+            ".animation(duration: 0.5)",
+            ".animation(.bouncy)",
+            ".animation(duration: 0.4, curve: \"linear\", delay: 0.3)",
+            ".colorAnimation(duration: 0.3)",
+            ".animation(duration: 1.5, curve: \"linear\").colorAnimation(duration: 0.2)",
+            ".keyframes(x: [0, 30, 0], opacity: [1, 0.2, 1], width: [40, 70, 40], cornerRadius: [0, 20, 0], duration: 0.7, repeat: true)",
+            ".keyframes(x: low ? [] : [0, 30], scale: low ? [] : [1, 2], duration: 3, settle: 0.5)",
+            ".keyframes(y: [0, 30], background: [\"#ff0000\", \"#00ff00\"], duration: 0.8, restart: low).animation(duration: 0.5)",
+            ".keyframes(maskWidth: [0, 40], blur: [0, 8], shadowOpacity: [0, 1], duration: 0.6, autoreverse: true, repeat: true)"
+        ] {
+            let source = """
+            meta structuralAnimation = 0.6
+            state items = [1]
+            state low = false
+            state mirrored = false
+            \(Self.turns)
+            ZStack(alignment: .topLeading) { VStack(spacing: 0, alignment: .leading) {
+                for item in items key item { Rect().frame(width: 20, height: 20) }
+                Rect().fill("card").hoverColor("#0000ff").pressColor("#00ff00").border("separator", low ? 3 : 1).shadow(radius: low ? 8 : 2, y: 2)
+                    .frame(width: 40, height: low ? 20 : 40).cornerRadius(999).opacity(low ? 0.5 : 1).offset(x: on ? 50 : 0)\(motion).id("box")
+                HStack(spacing: 0) { Rect().fill("card").fillWidth().fillHeight().cornerRadius(999).offset(x: 10).layoutDirection(.leftToRight)\(motion).id("bar") }
+                    .frame(width: 60, height: low ? 10 : 30)
+            } }.fillWidth().fillHeight().layoutDirection(mirrored ? .rightToLeft : .leftToRight)
+            """
+            let stage = try Stage(source), fresh = try Stage(source), night = try Palette(file: nil, name: "Night")
+            for stage in [stage, fresh] { stage.session.engine.rightToLeft = true }
+            func shown(_ stage: Stage, _ frame: Int) throws -> [String] {
+                let painter = stage.painter, box = try XCTUnwrap(stage.find("box")), bar = try XCTUnwrap(stage.find("bar"))
+                func forget() { if stage === fresh { painter.type.palette = painter.type.palette } }
+                switch frame {
+                case 5: stage.session.runtime.set("items", numbers([1, 2]))
+                case 12: painter.type.palette = night
+                case 18: painter.hoverColored = box
+                case 24: painter.pressed = box
+                case 30: (painter.pressed, painter.hoverColored) = (nil, nil)
+                case 36, 80: stage.session.runtime.set("low", .bool(frame == 36))
+                case 44, 90: XCTAssertTrue(stage.session.runtime.handle("turn", []))
+                case 50, 135: stage.session.runtime.set("items", numbers(frame == 50 ? [2] : [2, 3]))
+                case 58, 96: stage.session.runtime.set("mirrored", .bool(frame == 58))
+                default: break
+                }
+                forget()
+                let wake = stage.draw(Double(frame) / 60)
+                forget()
+                return ["\(painter.shown(box))", "\(painter.shown(bar))", "\(String(describing: wake))"]
+            }
+            for frame in 0..<150 { XCTAssertEqual(try shown(stage, frame), try shown(fresh, frame), "\(motion) \(frame)") }
+        }
+    }
+
+    func testKeyframesStartAnewAfterReducedMotion() throws {
+        let stage = try box(#".keyframes(x: [0, 100], duration: 1, curve: "linear")"#)
+        stage.draw(0)
+        XCTAssertEqual(try stage.paint(0.5).look.turn.x, 50, accuracy: 0.001)
+        stage.painter.reducesMotion = true
+        XCTAssertNil(try stage.paint(0.6).wake)
+        XCTAssertEqual(try stage.paint(0.6).look.turn.x, 0)
+        stage.painter.reducesMotion = false
+        XCTAssertNotNil(try stage.paint(0.7).wake)
+        XCTAssertEqual(try stage.paint(1.2).look.turn.x, 50, accuracy: 0.001)
+    }
+
+    func testViewsThatStartTogetherKeepTheirOwnCurvesClocksAndStarts() throws {
+        let linear = ".animation(duration: 1, curve: \"linear\")", eased = LoomCurve(kind: .timing("easeIn"), duration: 1, delay: 0).progress(at: 0.5)
+        let views: [(state: String, motion: String, width: Double)] = [
+            ("open", linear, 70),
+            ("open", ".animation(duration: 1, curve: \"easeIn\")", 20 + 100 * eased),
+            ("open", ".animation(duration: 2, curve: \"linear\")", 45),
+            ("open", ".animation(duration: 1, curve: \"linear\", delay: 0.25)", 45),
+            ("open", linear + ".speed(0.5)", 45),
+            ("late", linear, 45)
+        ]
+        let marks = views.enumerated().map { "Rect().frame(width: \($1.state) ? 120 : 20, height: 20)\($1.motion).id(\"view\($0)\")" }
+        let stage = try Stage("state open = false\nstate late = false\nVStack(spacing: 0, alignment: .leading) { \(marks.joined(separator: "\n")) }.fillWidth().fillHeight()")
+        for time in [0.0, 1] { XCTAssertNil(stage.draw(time)) }
+        stage.draw(2, ["open": .bool(true)])
+        stage.draw(2.25, ["late": .bool(true)])
+        stage.draw(2.5)
+        for (index, view) in views.enumerated() {
+            XCTAssertEqual(Double(stage.painter.shown(try XCTUnwrap(stage.find("view\(index)"))).look.frame.width), view.width, accuracy: 0.001, "\(view)")
+        }
     }
 
     func testClicksAndScreenReadersUseTheFinalPlaceAtOnce() throws {

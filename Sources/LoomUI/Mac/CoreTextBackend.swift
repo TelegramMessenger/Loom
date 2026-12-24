@@ -269,7 +269,7 @@ public final class LoomCoreTextBackend: LoomTextBackend {
                 attributed.emojis.indices.contains(item.index) ? (range: item.range, id: attributed.emojis[item.index].id, rect: item.rect) : nil
             }
         } else {
-            let rects = placed.isEmpty ? [] : TextBox.embeddedRects(placed.map(\.range), lines: shaped.lines, origins: shaped.origins)
+            let rects = placed.isEmpty ? [] : LoomEmbeddedText.rects(placed.map(\.range), lines: shaped.lines, origins: shaped.origins)
             emojis = zip(placed, rects).compactMap { emoji, rect in rect.map { (range: emoji.range, id: emoji.id, rect: $0) } }
         }
         guard var host = LoomHostTextLayout(lines: shaped.lines, origins: shaped.origins, size: shaped.size, lineHeight: shaped.lineHeight,

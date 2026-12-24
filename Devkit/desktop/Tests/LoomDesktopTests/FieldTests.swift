@@ -193,6 +193,26 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testADraftOverTheLimitReachesTheBindingOnlyWhenItIsFinished() throws {
+        let size = CGSize(width: 300, height: 100)
+        let screen = try Screen(document: LoomCompiler.compile("""
+        state code = "12"
+        VStack { TextField("Code", text: $code).id("code").limit(3).onChange { emit("changed", code) } }
+        """), title: "", size: size, state: [:])
+        var session: UInt64?, changes: [String] = []
+        screen.onFieldSync = { field, _ in session = field?.editor.sessionID }
+        screen.emitted = { _, args in changes.append(args.map(\.text).joined()); return true }
+        screen.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(screen.focus(on: "code"))
+        let id = UInt32(try XCTUnwrap(session))
+        for (draft, expected) in [("a", ["12a"]), ("abc", ["12a"]), ("b", ["12a", "12b"]), ("cde", ["12a", "12b"])] {
+            screen.edit(1, session: id, range: nil, text: draft, selected: nil)
+            XCTAssertEqual(changes, expected, draft)
+        }
+        screen.edit(2, session: id, range: nil, text: "", selected: nil)
+        XCTAssertEqual(changes, ["12a", "12b", "12c"])
+    }
+
     func testBoundFieldShowsAValueRestoredByItsAction() throws {
         let (session, field) = try open("""
         state code = ""
@@ -470,6 +490,26 @@ final class FieldTests: XCTestCase {
     private func point(_ screen: Screen, _ field: Field, on letter: Int, _ part: CGFloat = 0.5) throws -> CGPoint {
         let left = try XCTUnwrap(screen.caret(field.session, letter..<letter)), right = try XCTUnwrap(screen.caret(field.session, letter + 1..<letter + 1))
         return CGPoint(x: left.minX + (right.minX - left.minX) * part, y: left.midY)
+    }
+
+    func testAGrowingFieldIsAsTallAsTheLinesItDraws() throws {
+        try startTextSystem()
+        let size = CGSize(width: 300, height: 200)
+        for padding in ["", ".padding(leading: 30)", ".padding(h: 16)"] {
+            for width in stride(from: 120, through: 200, by: 2) {
+                let document = try LoomCompiler.compile("""
+                state note = "hello wonderful world of things"
+                VStack { TextField("Note", text: $note).lineLimit(4)\(padding).id("note").frame(width: \(width)) }
+                """)
+                let screen = try Screen(document: document, title: "", size: size, state: [:])
+                screen.frame(size, scale: 1, time: 0)
+                var found: Element?
+                screen.runtime.root.forEachDescendant { if $0.kind == .textField { found = $0 } }
+                let field = try XCTUnwrap(found), layout = FieldLayout(field, screen.type, field: nil, texts: screen.painter.texts)
+                XCTAssertEqual(layout.overflow, 0, "\(width) \(padding)")
+                XCTAssertEqual(Double(field.frame.height), max(28, Double(layout.block.lines) * layout.block.height + Field.margin * 2), "\(width) \(padding)")
+            }
+        }
     }
 
     func testTheCaretStaysInViewAfterTrailingSpaces() throws {

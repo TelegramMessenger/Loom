@@ -88,9 +88,14 @@ public final class LoomScreenFrames {
     }
 
     static func rate(for intervals: [Double], screenRate top: Double) -> Double {
-        guard !intervals.isEmpty, !intervals.contains(0), let slowest = intervals.max() else { return top }
+        guard top.isFinite, top > 0 else { return 60 }
+        guard !intervals.isEmpty, intervals.allSatisfy({ $0.isFinite && $0 > 0 }) else { return top }
         let wanted = intervals.map { ticks(every: $0, at: top) }
-        for divisor in stride(from: max(1, Int((top * slowest).rounded(.up))), to: 1, by: -1) {
+        let fastest = wanted.max() ?? top
+        guard fastest.isFinite, fastest > 0 else { return top }
+        let rawDivisor = (top / fastest).rounded(.up)
+        let maxDivisor = rawDivisor.isFinite ? Int(max(1, min(4096, rawDivisor))) : 4096
+        for divisor in stride(from: maxDivisor, to: 1, by: -1) {
             let rate = top / Double(divisor)
             if zip(intervals, wanted).allSatisfy({ ticks(every: $0, at: rate) >= $1 - 1e-9 }) { return rate }
         }

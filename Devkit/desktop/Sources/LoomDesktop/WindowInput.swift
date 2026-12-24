@@ -1,3 +1,4 @@
+import CLoomHost
 import Foundation
 import LoomCore
 
@@ -16,19 +17,53 @@ extension DocumentWindowInput {
     }
 
     static func wheel(dx: Double, dy: Double, precise: Bool, momentum: Bool) -> Self {
-        .scroll(dx: dx, dy: dy, phase: precise && !momentum ? .changed : .none, precise: precise, momentum: momentum)
+        let unit = precise ? 1 : Screen.wheelLineHeight
+        return .scroll(dx: dx / unit, dy: dy / unit, phase: precise && !momentum ? .changed : .none, precise: precise, momentum: momentum)
     }
 }
 
 extension Screen {
+    private var hearsWindowInput: Bool { runtime.hasHandler(Self.windowInputHandler) || nested.values.contains(where: \.hearsWindowInput) }
+
+    private func menuTakes(_ p: CGPoint) -> Bool { painter.menu != nil || child(p).map { $0.menuTakes($0.local(p)) } ?? false }
+
     func announce(_ input: DocumentWindowInput, at p: CGPoint) {
-        guard parent == nil else { return }
+        guard parent == nil, painter.hostMenu == nil, hearsWindowInput, !menuTakes(p) else { return }
+        switch input {
+        case let .scroll(dx, dy, .changed, precise, momentum):
+            let phase = windowScroll == nil ? DocumentWindowInput.Phase.began : .changed
+            holdWindowScroll(at: p)
+            report(.scroll(dx: dx, dy: dy, phase: phase, precise: precise, momentum: momentum), at: p)
+        case .scroll:
+            report(input, at: p)
+        case .primary, .context:
+            endWindowScroll(.ended)
+            report(input, at: p)
+        }
+    }
+
+    private func holdWindowScroll(at p: CGPoint) {
+        if let cancel = windowScroll { cancel() } else { loom_host_redraw() }
+        scrollPoint = p
+        windowScroll = Self.endsScrollAtRest ? clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.endWindowScroll(.ended) } : {}
+    }
+
+    func endWindowScroll(_ phase: DocumentWindowInput.Phase) {
+        guard let cancel = windowScroll else { return }
+        windowScroll = nil
+        cancel()
+        report(.scroll(dx: 0, dy: 0, phase: phase, precise: true, momentum: false), at: scrollPoint)
+    }
+
+    private func report(_ input: DocumentWindowInput, at p: CGPoint) {
         report(input, at: p, over: CGRect(origin: .zero, size: size).contains(p))
     }
 
     private func report(_ input: DocumentWindowInput, at p: CGPoint, over: Bool) {
-        let under = over ? child(p) : nil
         if runtime.hasHandler(Self.windowInputHandler) { reportWindowInput(input, over: over) }
-        for child in nested.values { child.report(input, at: child.local(p), over: child === under) }
+        let under = over ? child(p) : nil
+        for child in nested.values where fieldIsVisible(child.hostElement) {
+            child.report(input, at: child.local(p), over: child === under)
+        }
     }
 }

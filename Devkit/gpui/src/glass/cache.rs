@@ -1,5 +1,5 @@
 use gpui::{EffectContents, EffectImage, EffectTexture};
-use std::{collections::HashMap, rc::Rc};
+use std::rc::Rc;
 
 pub const MAX_ENTRIES: usize = 128;
 pub const MAX_COST: u64 = 256 << 20;
@@ -7,8 +7,7 @@ pub const MAX_COST: u64 = 256 << 20;
 pub struct Fresh {
     pub id: u64,
     pub definition: Box<[u8]>,
-    pub dependencies: Vec<Rc<EffectImage>>,
-    pub dependency_slots: Vec<usize>,
+    pub dependencies: Box<[(usize, Rc<EffectImage>)]>,
     pub texture_bytes: u64,
     pub step_count: usize,
     pub cost: u64,
@@ -25,11 +24,13 @@ pub struct CachedSteps {
 struct Kept {
     fresh: Fresh,
     used: u64,
+    next: u8,
 }
 
 #[derive(Default)]
 pub struct Cache {
-    entries: HashMap<u64, Kept>,
+    entries: Vec<Kept>,
+    heads: [u8; 32],
     cost: u64,
     tick: u64,
     decoded: Vec<Rc<EffectImage>>,
@@ -38,6 +39,61 @@ pub struct Cache {
 }
 
 impl Cache {
+    pub(super) fn mix_id(id: u64) -> usize {
+        let product = id.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (product ^ (product >> 32)) as usize
+    }
+
+    fn bucket(&self, id: u64) -> usize {
+        Self::mix_id(id) & (self.heads.len() - 1)
+    }
+
+    fn index(&self, id: u64) -> Option<usize> {
+        let mut link = self.heads[self.bucket(id)];
+        while link != 0 {
+            let index = usize::from(link - 1);
+            let entry = &self.entries[index];
+            if entry.fresh.id == id {
+                return Some(index);
+            }
+            link = entry.next;
+        }
+        None
+    }
+
+    fn link(&mut self, index: usize) {
+        let bucket = self.bucket(self.entries[index].fresh.id);
+        self.entries[index].next = self.heads[bucket];
+        self.heads[bucket] = (index + 1) as u8;
+    }
+
+    fn unlink(&mut self, index: usize) {
+        let bucket = self.bucket(self.entries[index].fresh.id);
+        let next = self.entries[index].next;
+        let head = self.heads[bucket];
+        if usize::from(head) == index + 1 {
+            self.heads[bucket] = next;
+        } else {
+            let mut prev = usize::from(head - 1);
+            while usize::from(self.entries[prev].next) != index + 1 {
+                prev = usize::from(self.entries[prev].next - 1);
+            }
+            self.entries[prev].next = next;
+        }
+    }
+
+    fn remove(&mut self, index: usize) {
+        let last = self.entries.len() - 1;
+        self.unlink(index);
+        if index != last {
+            self.unlink(last);
+        }
+        self.cost -= self.entries.swap_remove(index).fresh.cost;
+        if index != last {
+            self.link(index);
+        }
+    }
+
     pub fn find_pixels(
         &self,
         id: u64,
@@ -45,7 +101,7 @@ impl Cache {
         pixels: &[u8],
         padding: &[u8],
     ) -> Option<Rc<EffectImage>> {
-        let kept = &self.entries.get(&id)?.fresh;
+        let kept = &self.entries[self.index(id)?].fresh;
         let EffectContents::Pixels(bytes) = &kept.image.contents else {
             return None;
         };
@@ -59,22 +115,18 @@ impl Cache {
         remaining: &[u8],
         decoded: &[Rc<EffectImage>],
     ) -> Option<CachedSteps> {
-        let kept = &self.entries.get(&id)?.fresh;
+        let kept = &self.entries[self.index(id)?].fresh;
         if !matches!(kept.image.contents, EffectContents::Steps { .. }) {
             return None;
         }
         if !remaining.starts_with(&kept.definition) {
             return None;
         }
-        let same_deps = kept
-            .dependency_slots
-            .iter()
-            .zip(&kept.dependencies)
-            .all(|(&slot, expected)| {
-                decoded
-                    .get(slot)
-                    .is_some_and(|actual| Rc::ptr_eq(actual, expected))
-            });
+        let same_deps = kept.dependencies.iter().all(|(slot, expected)| {
+            decoded
+                .get(*slot)
+                .is_some_and(|actual| Rc::ptr_eq(actual, expected))
+        });
         same_deps.then(|| CachedSteps {
             image: kept.image.clone(),
             definition_len: kept.definition.len(),
@@ -117,40 +169,46 @@ impl Cache {
 
     pub fn commit(&mut self, used: &[u64], fresh: &mut Vec<Fresh>) {
         self.tick += 1;
-        for entry in fresh.drain(..) {
-            self.remove(entry.id);
-            if entry.cost <= MAX_COST {
-                self.cost += entry.cost;
-                self.entries.insert(
-                    entry.id,
-                    Kept {
-                        fresh: entry,
-                        used: self.tick,
-                    },
-                );
+        let mut pending = fresh.iter().peekable();
+        for &id in used {
+            if pending.next_if(|entry| entry.id == id).is_none()
+                && let Some(index) = self.index(id)
+            {
+                self.entries[index].used = self.tick;
             }
         }
-        for id in used {
-            if let Some(kept) = self.entries.get_mut(id) {
+        for entry in fresh.drain(..) {
+            let index = self.index(entry.id);
+            if entry.cost > MAX_COST {
+                if let Some(index) = index {
+                    self.remove(index);
+                }
+                continue;
+            }
+            self.cost += entry.cost;
+            if let Some(index) = index {
+                let kept = &mut self.entries[index];
+                self.cost -= kept.fresh.cost;
+                kept.fresh = entry;
                 kept.used = self.tick;
+            } else {
+                self.entries.push(Kept {
+                    fresh: entry,
+                    used: self.tick,
+                    next: 0,
+                });
+                self.link(self.entries.len() - 1);
             }
         }
         while self.entries.len() > MAX_ENTRIES || self.cost > MAX_COST {
-            let Some(oldest) = self
+            let oldest = self
                 .entries
                 .iter()
+                .enumerate()
                 .min_by_key(|(_, kept)| kept.used)
-                .map(|(id, _)| *id)
-            else {
-                break;
-            };
+                .unwrap()
+                .0;
             self.remove(oldest);
-        }
-    }
-
-    fn remove(&mut self, id: u64) {
-        if let Some(kept) = self.entries.remove(&id) {
-            self.cost -= kept.fresh.cost;
         }
     }
 
@@ -165,7 +223,7 @@ impl Cache {
 
     #[cfg(test)]
     pub fn definition_bytes(&self, id: u64) -> usize {
-        self.entries[&id].fresh.definition.len()
+        self.entries[self.index(id).unwrap()].fresh.definition.len()
     }
 
     #[cfg(test)]

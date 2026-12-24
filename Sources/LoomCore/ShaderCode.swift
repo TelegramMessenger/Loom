@@ -8,6 +8,7 @@ public struct LoomShaderInfo: Equatable {
     public var source: String
     public var line: Int
     public var readsColorsByComputedIndex = false
+    public var program: Value?
 
     public init(name: String, kind: String, argCount: Int, colorArgs: [Int], source: String, line: Int) {
         self.name = name
@@ -19,19 +20,25 @@ public struct LoomShaderInfo: Equatable {
     }
 
     public var value: Value {
-        .record(["source": .string(source), "kind": .string(kind), "args": .int(argCount), "colors": .list(colorArgs.map { .int($0) }), "line": .int(line)])
+        var fields: [String: Value] = ["source": .string(source), "kind": .string(kind), "args": .int(argCount), "colors": .list(colorArgs.map { .int($0) }), "line": .int(line)]
+        if let program { fields["program"] = program }
+        return .record(fields)
     }
 
     public init?(name: String, value: Value) {
         guard case let .record(r) = value, let source = r["source"]?.text, let kind = r["kind"]?.text else { return nil }
         self.init(name: name, kind: kind, argCount: r["args"]?.asInt ?? 0, colorArgs: (r["colors"]?.asList ?? []).map { $0.asInt ?? 0 }, source: source, line: r["line"]?.asInt ?? 1)
+        program = r["program"]
     }
 }
 
 public enum LoomShaderCode {
-    public static let curated: Set<String> = ["identity", "grayscale", "tint", "shimmer", "wave", "pixellate", "mosaic", "ripple", "aurora", "meshGradient", "blob", "glow", "noise", "gradient", "atlas", "quad"]
+    public static let curated: Set<String> = ["identity", "grayscale", "tint", "shimmer", "wave", "pixellate", "mosaic", "ripple", "aurora", "meshGradient", "blob", "glow", "noise", "gradient", "atlas", "quad", "scatter"]
     public static let instanced: Set<String> = ["atlas", "quad"]
-    public static let kinds: [String: String] = ["COLOR_EFFECT": "color", "DISTORTION_EFFECT": "distortion", "LAYER_EFFECT": "layer", "FILL": "fill", "INSTANCE": "instance", "MATERIAL": "material"]
+    public static let scattered: Set<String> = ["scatter"]
+    public static let maxScatterBlocks = 65536
+    public static let maxAppScatterBlocks = 1_048_576
+    public static let kinds: [String: String] = ["COLOR_EFFECT": "color", "DISTORTION_EFFECT": "distortion", "LAYER_EFFECT": "layer", "FILL": "fill", "INSTANCE": "instance", "MATERIAL": "material", "PLACE": "place"]
     public static let modifierKinds: [String: String] = ["colorEffect": "color", "distortionEffect": "distortion", "layerEffect": "layer"]
     public static let maxUntrustedArgument: Float = 64
     public static let maxInstances = 512
@@ -75,6 +82,24 @@ public enum LoomShaderCode {
         var info = LoomShaderInfo(name: name, kind: kind, argCount: min(count, 8), colorArgs: colors.sorted(), source: source, line: line)
         info.readsColorsByComputedIndex = anyColor
         return info
+    }
+
+    public static func program(_ info: LoomShaderInfo) -> LoomShaderProgram? {
+        guard isIdentifier(info.name), let value = info.program, let program = try? LoomShaderProgram(value: value), program.kind.rawValue == info.kind else { return nil }
+        return program
+    }
+
+    public static func portable(_ info: LoomShaderInfo) -> LoomShaderInfo? {
+        guard let program = program(info) else { return nil }
+        var checked = info
+        checked.source = program.metalSource(name: info.name)
+        return checked
+    }
+
+    static func isIdentifier(_ name: String) -> Bool {
+        let b = Array(name.utf8)
+        guard let first = b.first, b.count <= 64, first == 95 || (first | 32) >= 97 && (first | 32) <= 122 else { return false }
+        return b.allSatisfy { $0 == 95 || ($0 | 32) >= 97 && ($0 | 32) <= 122 || $0 >= 48 && $0 <= 57 }
     }
 
     public static func shaders(in meta: LoomRecord) -> [LoomShaderInfo] {
@@ -183,6 +208,7 @@ public enum LoomShaderCode {
         private static let fillKind = "FILL".utf8
         private static let instanceKind = "INSTANCE".utf8
         private static let materialKind = "MATERIAL".utf8
+        private static let placeKind = "PLACE".utf8
         private static let argsWord = "args".utf8
         private static let loomArgWord = "loom_arg".utf8
         private static let loomColorWord = "loom_color".utf8
@@ -223,6 +249,9 @@ public enum LoomShaderCode {
                 i = next
             } else if let next = match(Self.materialKind, at: afterPrefix) {
                 kind = "material"
+                i = next
+            } else if let next = match(Self.placeKind, at: afterPrefix) {
+                kind = "place"
                 i = next
             } else {
                 return nil
@@ -389,6 +418,12 @@ struct LoomSceneVertex {
     float4 color;
     float4 lightPos;
     uint params [[flat]];
+    float3 local;
+    float3 localNormal;
+    float3 localCamera [[flat]];
+    float3 modelX [[flat]];
+    float3 modelY [[flat]];
+    float3 modelZ [[flat]];
 };
 
 struct LoomSceneUniforms {
@@ -406,6 +441,10 @@ struct LoomSurface {
     float4 color;
     float3 view;
     float2 screen;
+    float3 local;
+    float3 localNormal;
+    float3 localView;
+    float3x3 model;
 };
 
 #define LOOM_INPUTS LoomShaderInputs{loom_first, loom_second, loom_sampler0, loom_sampler1, loom_source, u.sourceScale}
@@ -466,13 +505,67 @@ fragment half4 NAME(LoomInstanceVertex loom_in [[stage_in]], constant LoomUnifor
 } \\
 static half4 NAME##_body(float2 position, LoomInstance instance, constant LoomUniforms &u, LoomShaderInputs inputs)
 
+#define LOOM_PLACE(NAME) \\
+static float4x4 NAME##_body(constant LoomUniforms &u, LoomInstance instance); \\
+vertex LoomInstanceVertex NAME(uint vid [[vertex_id]], uint iid [[instance_id]], constant LoomUniforms &u [[buffer(0)]]) { \\
+    LoomInstance i = { float2(0), float2(0), 1.0, 0.0, float(iid), float4(0), float4(0, 0, 1, 1), float4(0) }; \\
+    float4x4 p = NAME##_body(u, i); \\
+    float2 corner = float2(float(vid & 1), float(vid >> 1)); \\
+    float side = p[3].x > 0 && p[0].z > 0 && all(isfinite(p[0])) ? p[0].z : 0.0; \\
+    float2 local = (corner - 0.5) * side; \\
+    float c = cos(p[0].w), s = sin(p[0].w); \\
+    float2 q = p[0].xy + float2(local.x * c - local.y * s, local.x * s + local.y * c); \\
+    LoomInstanceVertex out; \\
+    out.position = float4(q.x / u.size.x * 2.0 - 1.0, 1.0 - q.y / u.size.y * 2.0, 0, 1); \\
+    out.uv = corner; \\
+    out.cellUV = corner; \\
+    out.opacity = saturate(p[3].x); \\
+    out.cell = p[3].y; \\
+    out.index = float(iid); \\
+    out.args = p[1]; \\
+    out.cellRect = float4(0, 0, 1, 1); \\
+    out.cellBox = p[2]; \\
+    return out; \\
+} \\
+static float4x4 NAME##_body(constant LoomUniforms &u, LoomInstance instance)
+
 #define LOOM_MATERIAL(NAME) \\
 static half4 NAME##_body(LoomSurface surface, constant LoomSceneUniforms &u, LoomShaderInputs inputs); \\
 fragment half4 NAME(LoomSceneVertex loom_in [[stage_in]], constant LoomSceneUniforms &u [[buffer(4)]], texture2d<half> loom_first [[texture(5)]], texture2d<half> loom_second [[texture(6)]], texture2d<half> loom_source [[texture(7)]], sampler loom_sampler0 [[sampler(4)]], sampler loom_sampler1 [[sampler(5)]]) { \\
-    LoomSurface s = { loom_in.world, normalize(loom_in.normal), loom_in.color, normalize(u.camera.xyz - loom_in.world), loom_in.position.xy / u.viewport }; \\
+    LoomSurface s = { loom_in.world, normalize(loom_in.normal), loom_in.color, normalize(u.camera.xyz - loom_in.world), loom_in.position.xy / u.viewport, loom_in.local, normalize(loom_in.localNormal), normalize(loom_in.localCamera - loom_in.local), float3x3(loom_in.modelX, loom_in.modelY, loom_in.modelZ) }; \\
     return NAME##_body(s, u, LoomShaderInputs{loom_first, loom_second, loom_sampler0, loom_sampler1, loom_source, 1.0}); \\
 } \\
 static half4 NAME##_body(LoomSurface surface, constant LoomSceneUniforms &u, LoomShaderInputs inputs)
 #endif
 """
+}
+
+public struct LoomScatterGrid: Equatable {
+    public let columns: Int
+    public let rows: Int
+    public let block: Double
+
+    public var count: Int { columns * rows }
+    public var slot: [Float] { [Float(columns), Float(rows), Float(block), 0] }
+
+    public init?(width: Double, height: Double, block requested: Double, limit: Int) {
+        guard width.isFinite, height.isFinite, width > 0, height > 0, width <= 65536, height <= 65536, limit > 0 else { return nil }
+        let base = requested.isFinite && requested >= 1 ? min(requested, 4096) : 2
+        func dimensions(_ step: Double) -> (Int, Int) {
+            let side = base + step
+            return (max(1, Int((width / side).rounded(.up))), max(1, Int((height / side).rounded(.up))))
+        }
+        var step = 0.0
+        if dimensions(0).0 * dimensions(0).1 > limit {
+            var low = 0.0, high = max(width, height).rounded(.up)
+            while low < high {
+                let middle = ((low + high) / 2).rounded(.down)
+                let (x, y) = dimensions(middle)
+                if x * y > limit { low = middle + 1 } else { high = middle }
+            }
+            step = low
+        }
+        (columns, rows) = dimensions(step)
+        block = base + step
+    }
 }

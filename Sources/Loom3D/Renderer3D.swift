@@ -183,31 +183,6 @@ struct AsciiFrame {
     var fineLevel = 2
 }
 
-struct AsciiNodeSets {
-    static let defaults = F4(1, 0, 0, 1)
-    static let capacity = 8
-    private(set) var sets: [F4] = [AsciiNodeSets.defaults]
-    private(set) var tints: [F4] = [.zero]
-
-    mutating func bits(_ key: F4, tint: F4 = .zero) -> UInt32 {
-        guard key != AsciiNodeSets.defaults || tint != .zero else { return 0 }
-        var index = -1
-        for i in sets.indices where sets[i] == key && tints[i] == tint { index = i; break }
-        if index < 0 {
-            guard sets.count < AsciiNodeSets.capacity else { return 0 }
-            index = sets.count
-            sets.append(key)
-            tints.append(tint)
-        }
-        return UInt32(index & 3) << 26 | UInt32((index >> 2) & 1) << 31
-    }
-
-    mutating func reset() {
-        sets = [AsciiNodeSets.defaults]
-        tints = [.zero]
-    }
-}
-
 final class Metal3D {
     let device: MTLDevice
     let queue: MTLCommandQueue
@@ -576,7 +551,7 @@ final class Metal3D {
         let cacheKey = "\(key ?? 0):\(name)"
         if let p = materialPipelines[cacheKey] { return p }
         guard !materialFailures.contains(cacheKey), let fragment = LoomShaders.materialFunction(name, library: key),
-              let vertex = library.makeFunction(name: "loom3dVertex") else { return nil }
+              let vertex = library.makeFunction(name: "loom3dMaterialVertex") else { return nil }
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = vertex
         d.fragmentFunction = fragment
@@ -812,6 +787,14 @@ final class Metal3D {
         return vertices[vid];
     }
 
+    static float3x3 loom3dInverse(float3x3 m) {
+        float3 a = m[0], b = m[1], c = m[2];
+        float3 r0 = cross(b, c), r1 = cross(c, a), r2 = cross(a, b);
+        float d = dot(a, r0);
+        float k = abs(d) > 1e-12 ? 1.0 / d : 0.0;
+        return transpose(float3x3(r0 * k, r1 * k, r2 * k));
+    }
+
     static VO loom3dMake(V v, Inst i, constant U &u) {
         float4 w = i.m * float4(float3(v.p), 1.0);
         float3 c0 = i.m[0].xyz, c1 = i.m[1].xyz, c2 = i.m[2].xyz;
@@ -832,6 +815,23 @@ final class Metal3D {
     vertex VO loom3dVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device V *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device V *original [[buffer(3)]]) {
         Inst i = inst[iid];
         return loom3dMake(sceneVertex(verts, original, i, vid), i, u);
+    }
+
+    struct VOM { float4 position [[position]]; float3 world; float3 normal; float4 color; float4 lightPos; uint params [[flat]]; float3 local; float3 localNormal; float3 localCamera [[flat]]; float3 modelX [[flat]]; float3 modelY [[flat]]; float3 modelZ [[flat]]; };
+
+    vertex VOM loom3dMaterialVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device V *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device V *original [[buffer(3)]]) {
+        Inst i = inst[iid];
+        V v = sceneVertex(verts, original, i, vid);
+        VO b = loom3dMake(v, i, u);
+        float3x3 linear = float3x3(i.m[0].xyz, i.m[1].xyz, i.m[2].xyz);
+        float3x3 back = loom3dInverse(linear);
+        VOM o;
+        o.position = b.position; o.world = b.world; o.normal = b.normal; o.color = b.color; o.lightPos = b.lightPos; o.params = b.params;
+        o.local = float3(v.p);
+        o.localNormal = float3(v.n.xyz) / 127.0;
+        o.localCamera = back * (u.camPos.xyz - i.m[3].xyz);
+        o.modelX = linear[0]; o.modelY = linear[1]; o.modelZ = linear[2];
+        return o;
     }
 
     vertex float4 loom3dShadowVertex(uint vid [[vertex_id]], uint iid [[instance_id]], const device V *verts [[buffer(0)]], const device Inst *inst [[buffer(1)]], constant U &u [[buffer(2)]], const device V *original [[buffer(3)]]) {
@@ -3028,8 +3028,8 @@ final class AsciiPipelines {
         self.sampler = sampler
     }
 
-    static let samplesX = 6
-    static let samplesY = 8
+    static let samplesX = AsciiCells3D.samplesX
+    static let samplesY = AsciiCells3D.samplesY
 }
 
 final class AsciiRenderer {
@@ -3048,8 +3048,7 @@ final class AsciiRenderer {
     private var fineAtlas: AsciiGlyphAtlas?
     private var fineAtlasKey: (slot: SIMD2<Int>, config: Ascii3DConfig)?
     private(set) var fineCells = 0
-    static let maxFineCells = 4096
-    static let maxFineHeight: Float = 28
+    static let maxFineCells = AsciiGrid3D.maxFineCells
     private var atlas: AsciiGlyphAtlas?
     private var atlasKey: (slot: SIMD2<Int>, config: Ascii3DConfig)?
     let scenePass = MTLRenderPassDescriptor()
@@ -3098,30 +3097,14 @@ final class AsciiRenderer {
         }
     }
 
-    static func cellPixels(_ config: Ascii3DConfig, scale: Float) -> SIMD2<Int> {
-        SIMD2(max(2, Int((config.cell.x * scale).rounded())), max(2, Int((config.cell.y * scale).rounded())))
-    }
-
     static let sceneBytesPerPixel = 14
 
     func prepare(drawable: SIMD2<Int>, scale: Float, config: Ascii3DConfig, budget: Int) -> Bool {
         guard drawable.x > 0, drawable.y > 0 else { return false }
-        let cellPx = AsciiRenderer.cellPixels(config, scale: scale)
-        let cols = (drawable.x + cellPx.x - 1) / cellPx.x, rows = (drawable.y + cellPx.y - 1) / cellPx.y
-        var sw = cols * AsciiPipelines.samplesX, sh = rows * AsciiPipelines.samplesY
-        let gridPixels = SIMD2(cols * cellPx.x, rows * cellPx.y)
-        sw = min(sw, gridPixels.x)
-        sh = min(sh, gridPixels.y)
-        let perPixel = AsciiRenderer.sceneBytesPerPixel
-        let cellBytes = cols * rows * 8
-        let available = max(1 << 18, budget - cellBytes - 64 * cellPx.x * cellPx.y)
-        if sw * sh * perPixel > available {
-            let k = (Double(available) / Double(sw * sh * perPixel)).squareRoot()
-            sw = max(cols, Int(Double(sw) * k))
-            sh = max(rows, Int(Double(sh) * k))
-        }
-        sw = min(sw, 16_384)
-        sh = min(sh, 16_384)
+        let layout = AsciiGrid3D(drawable: drawable, scale: scale, config: config, budget: budget, bytesPerPixel: Self.sceneBytesPerPixel)
+        let cellPx = layout.cellPixels, cellBytes = layout.cellBytes
+        let cols = layout.grid.x, rows = layout.grid.y
+        let sw = layout.sceneSize.x, sh = layout.sceneSize.y, perPixel = Self.sceneBytesPerPixel
         if grid != SIMD2(cols, rows) {
             grid = SIMD2(cols, rows)
             cellA = makeTexture(.rgba8Unorm, cols, rows, usage: [.renderTarget, .shaderRead])
@@ -3156,10 +3139,7 @@ final class AsciiRenderer {
     var gridPixels: SIMD2<Int> { grid &* cellPixels }
 
     func projection(view: SIMD2<Int>) -> M4 {
-        let sx = Float(view.x) / Float(max(1, gridPixels.x)), sy = Float(view.y) / Float(max(1, gridPixels.y))
-        var m = M4(diagonal: F4(sx, sy, 1, 1))
-        m.columns.3 = F4(sx - 1, 1 - sy, 0, 1)
-        return m
+        AsciiGrid3D.projection(gridPixels: gridPixels, view: view)
     }
 
     func configureScenePass(clear: MTLClearColor) -> MTLRenderPassDescriptor {
@@ -3170,28 +3150,10 @@ final class AsciiRenderer {
         return scenePass
     }
 
-    static let maxFineRects = 8
+    static let maxFineRects = AsciiGrid3D.maxFineRects
 
     func fineCellRects(_ rects: [SIMD4<Float>], target: SIMD2<Int>) -> [SIMD4<Float>] {
-        guard !rects.isEmpty, cellPixels.x >= 4, cellPixels.y >= 4, grid.x > 0, grid.y > 0 else { return [] }
-        let cols = Float(grid.x), rows = Float(grid.y)
-        let scale = SIMD2<Float>(Float(target.x) / Float(cellPixels.x), Float(target.y) / Float(cellPixels.y))
-        var out: [SIMD4<Float>] = []
-        var area: Float = 0
-        for r in rects.prefix(32) {
-            guard r.x.isFinite, r.y.isFinite, r.z.isFinite, r.w.isFinite, r.z > r.x, r.w > r.y else { continue }
-            let height = (r.w - r.y) * scale.y
-            guard height > 0, height <= Self.maxFineHeight else { continue }
-            let lo = SIMD2(r.x, r.y) * scale - 1, hi = SIMD2(r.z, r.w) * scale + 1
-            let x0 = max(0, lo.x.rounded(.down)), y0 = max(0, lo.y.rounded(.down))
-            let x1 = min(cols, hi.x.rounded(.up)), y1 = min(rows, hi.y.rounded(.up))
-            guard x1 > x0, y1 > y0 else { continue }
-            let next = (x1 - x0) * (y1 - y0)
-            guard area + next <= Float(Self.maxFineCells), out.count < Self.maxFineRects else { continue }
-            area += next
-            out.append(SIMD4(x0, y0, x1, y1))
-        }
-        return out
+        AsciiGrid3D.fineCellRects(cellPixels: cellPixels, grid: grid, rects, target: target)
     }
 
     func uniforms(_ config: Ascii3DConfig, background: UInt32, fogColor: UInt32, time: Float, target: SIMD2<Int>, fine: [SIMD4<Float>] = [], fineLevel: Int = 1, nodeSets: [F4] = [], nodeTints: [F4] = []) -> [F4] {

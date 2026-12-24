@@ -208,7 +208,7 @@ public struct LoomPointerTransformState: Equatable, Sendable {
         let value = spec.colorAxis == 0 ? arg.x : arg.y
         let position = ((value + 1) * (Float(count - 1) / 2)).rounded()
         guard position.isFinite else { return count / 2 }
-        return min(count - 1, max(0, Int(position)))
+        return Int(min(Float(count - 1), max(0, position)))
     }
 
     public func compose(spec: LoomPointerTransformSpec, size: CGSize, backingScale: CGFloat) -> LoomPointerTransformResult {

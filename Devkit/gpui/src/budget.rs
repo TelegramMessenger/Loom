@@ -8,6 +8,7 @@ pub const SHORT_PAGE_HEIGHT: u32 = 256;
 pub const GUTTER: u32 = 2;
 pub const PREPARED_IDLE_SWEEPS: u32 = 1;
 pub const PREPARED_COPY_CAP: usize = 32;
+pub const CLOSED_PICTURES_BUDGET: usize = 16 * 1024 * 1024;
 pub(crate) const MIN_LAYER_BUDGET: usize = 32 * 1024 * 1024;
 pub(crate) const MAX_LAYER_BUDGET: usize = 256 * 1024 * 1024;
 pub(crate) const MIN_POOL_BUDGET: usize = 48 * 1024 * 1024;
@@ -19,7 +20,9 @@ pub(crate) fn layer_budget(width: u32, height: u32) -> usize {
 }
 
 pub(crate) fn pool_budget(width: u32, height: u32) -> usize {
-    let window = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+    let window = (padded(width) as usize)
+        .saturating_mul(padded(height) as usize)
+        .saturating_mul(4);
     window.saturating_mul(2).clamp(MIN_POOL_BUDGET, MAX_POOL_BUDGET)
 }
 
@@ -154,8 +157,13 @@ fn changing_step(extent: u32) -> u32 {
     (extent.next_power_of_two() / 16).max(8)
 }
 
-pub fn changing_target_side(extent: u32) -> u32 {
-    extent.next_multiple_of(changing_step(extent))
+pub fn changing_target_side(extent: u32, window: u32) -> u32 {
+    let whole = padded(window);
+    if window > 0 && extent <= whole && u64::from(extent) * 4 >= u64::from(whole) * 3 {
+        whole
+    } else {
+        extent.next_multiple_of(2 * changing_step(extent))
+    }
 }
 
 pub fn changed_slightly(from: (u32, u32), to: (u32, u32)) -> bool {
@@ -316,17 +324,31 @@ mod tests {
     }
 
     #[test]
-    fn changing_targets_round_up_by_an_eighth_at_most() {
+    fn changing_targets_round_up_by_a_quarter_at_most() {
+        let side = |extent| changing_target_side(extent, 0);
         let mut last = 0;
         for extent in 1..=16384 {
-            let side = changing_target_side(extent);
-            assert!(side >= extent && side >= last && side <= 16384);
-            assert!(side - extent < 8.max(extent / 8 + 1), "{extent} became {side}");
-            assert_eq!(changing_target_side(side), side);
-            last = side;
+            let rounded = side(extent);
+            assert!(rounded >= extent && rounded >= last && rounded <= 16384);
+            assert!(rounded - extent < 16.max(extent / 4 + 1), "{extent} became {rounded}");
+            assert_eq!(side(rounded), rounded);
+            last = rounded;
         }
-        assert_eq!((962..=1024).map(changing_target_side).max(), Some(1024));
-        assert_eq!((2433..=2560).map(changing_target_side).min(), Some(2560));
+        assert_eq!((897..=1024).map(side).max(), Some(1024));
+        assert_eq!((2049..=2560).map(side).min(), Some(2560));
+    }
+
+    #[test]
+    fn a_changing_target_that_covers_most_of_the_window_gets_its_size() {
+        for window in [200, 1040, 1920, 2720, 5120] {
+            let full = padded(window);
+            for extent in 1..=full + 2000 {
+                let side = changing_target_side(extent, window);
+                assert!(side >= extent, "{extent} of {window} became {side}");
+                let covers = extent <= full && extent * 4 >= full * 3;
+                assert_eq!(side, if covers { full } else { changing_target_side(extent, 0) });
+            }
+        }
     }
 
     #[test]
@@ -438,12 +460,13 @@ mod tests {
 
     #[test]
     fn budgets_scale_across_window_sizes() {
+        let whole = |w, h| pixmap_bytes(padded(w), padded(h));
         let three_full_pages = 3 * scratch_page_bytes(PAGE);
         for (w, h, expected_layer, expected_pool) in [
             (1520, 2720, pixmap_bytes(1520, 2720) * 3, MIN_POOL_BUDGET),
-            (3600, 2720, pixmap_bytes(3600, 2720) * 3, pixmap_bytes(3600, 2720) * 2),
-            (4800, 2720, pixmap_bytes(4800, 2720) * 3, pixmap_bytes(4800, 2720) * 2),
-            (5120, 2880, pixmap_bytes(5120, 2880) * 3, pixmap_bytes(5120, 2880) * 2),
+            (3600, 2720, pixmap_bytes(3600, 2720) * 3, whole(3600, 2720) * 2),
+            (4800, 2720, pixmap_bytes(4800, 2720) * 3, whole(4800, 2720) * 2),
+            (5120, 2880, pixmap_bytes(5120, 2880) * 3, whole(5120, 2880) * 2),
         ] {
             assert_eq!(layer_budget(w, h), expected_layer);
             assert_eq!(pool_budget(w, h), expected_pool);

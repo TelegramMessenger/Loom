@@ -2,7 +2,11 @@ use ffmpeg_sidecar::{child::FfmpegChild, command::FfmpegCommand};
 use std::{
     io::Read,
     process::{ChildStderr, ChildStdout},
-    sync::mpsc::{Receiver, sync_channel},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, sync_channel},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -23,17 +27,28 @@ pub(super) fn run<T: Send + 'static>(
     mut command: FfmpegCommand,
     output: impl FnOnce(ChildStdout) -> Option<T> + Send + 'static,
     metadata: impl FnOnce(ChildStderr) -> Option<Vec<u8>> + Send + 'static,
-) -> Option<(T, Vec<u8>)> {
+) -> Option<(Option<T>, Vec<u8>)> {
     let mut child = command.spawn().ok()?;
     let stdout = child.take_stdout()?;
     let stderr = child.take_stderr()?;
     let deadline = Instant::now() + DEADLINE;
-    let output = thread::Builder::new().spawn(move || output(stdout));
+    let refused = Arc::new(AtomicBool::new(false));
+    let refuse = Arc::clone(&refused);
+    let output = thread::Builder::new().spawn(move || {
+        let output = output(stdout);
+        refuse.store(output.is_none(), Ordering::Release);
+        output
+    });
     let metadata = thread::Builder::new().spawn(move || metadata(stderr));
     let success = loop {
         match child.as_inner_mut().try_wait() {
             Ok(Some(status)) => break status.success(),
-            Ok(None) if output.is_ok() && metadata.is_ok() && Instant::now() < deadline => {
+            Ok(None)
+                if output.is_ok()
+                    && metadata.is_ok()
+                    && !refused.load(Ordering::Acquire)
+                    && Instant::now() < deadline =>
+            {
                 thread::sleep(Duration::from_millis(2));
             }
             _ => {
@@ -45,7 +60,7 @@ pub(super) fn run<T: Send + 'static>(
     };
     let output = output.ok()?.join().ok()?;
     let metadata = metadata.ok()?.join().ok()?;
-    success.then_some((output?, metadata?))
+    Some((output.filter(|_| success), metadata?))
 }
 
 pub(super) struct Frames {
@@ -61,9 +76,12 @@ impl Frames {
         let frames = Self { child, ready };
         let mut output = output?;
         let read = move || {
-            let mut frame = vec![0; bytes];
-            while output.read_exact(&mut frame).is_ok() && send.send(frame).is_ok() {
-                frame = vec![0; bytes];
+            loop {
+                let mut frame = Vec::with_capacity(bytes);
+                let read = output.by_ref().take(bytes as u64).read_to_end(&mut frame);
+                if !read.is_ok_and(|read| read == bytes) || send.send(frame).is_err() {
+                    break;
+                }
             }
         };
         thread::Builder::new().spawn(read).ok()?;

@@ -101,6 +101,10 @@ public enum LoomPreludeNames {
         return words
     }
 
+    package static func references(in text: String) -> [String: Set<String>] {
+        LoomPreludeChanges.definitions(in: text).mapValues(identifiers(in:))
+    }
+
     package static func forEachIdentifier(in text: String, _ body: (String) -> Void) {
         let bytes = Array(text.utf8)
         var index = 0
@@ -120,7 +124,7 @@ public enum LoomPreludeNames {
         }
     }
 
-    private static let keywords: [[UInt8]] = ["component ", "let ", "type ", "enum "].map { Array($0.utf8) }
+    private static let keywords: [[UInt8]] = ["component ", "func ", "let ", "type ", "enum "].map { Array($0.utf8) }
 
     private static func keywordLength(_ bytes: [UInt8], at index: Int) -> Int? {
         for keyword in keywords where index + keyword.count <= bytes.count {

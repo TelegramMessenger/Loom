@@ -33,20 +33,57 @@ extension LoomCompiler {
         var components: [String: ComponentAST]
         var constants: [(name: String, value: ExprAST, loc: Location)]
         var types: [String: TypeDeclaration]
+        var functions: [String: PureFunction] = [:]
+        var functionTypes: [String: FunctionTypes] = [:]
+        var funcBindings: [String: [PureBinding]] = [:]
+        var references: [String: Set<String>] = [:]
+        var shaders: [(name: String, source: String, loc: Location)] = []
 
         static func parse(_ source: String, ordinal: Int) throws -> PreludeParts {
             var lexer = Lexer(source, offsetBase: LoomCompiler.preludeBase + ordinal << 32)
             var parser = Parser(try lexer.tokens())
             let file = try parser.file(allowingComponentOverrides: true)
-            return PreludeParts(components: file.components,
-                                constants: file.state.filter { file.constantNames.contains($0.0) }.map { (name: $0.0, value: $0.1, loc: $0.2) },
-                                types: file.types)
+            if let action = file.actionFunctions.values.min(by: { $0.loc.offset < $1.loc.offset }) {
+                throw CompileError(message: "a prelude func must be pure: \(action.name) runs actions", line: action.loc.line, column: action.loc.column)
+            }
+            var parts = PreludeParts(components: file.components,
+                                     constants: file.state.filter { file.constantNames.contains($0.0) }.map { (name: $0.0, value: $0.1, loc: $0.2) },
+                                     types: file.types)
+            parts.references = LoomPreludeNames.references(in: source)
+            parts.shaders = file.shaders
+            guard !file.functions.isEmpty else { return parts }
+            parts.functions = Dictionary(file.functions.map { ($0.name, $0) }) { first, _ in first }
+            parts.functionTypes = file.functionTypes
+            parts.funcBindings = file.funcBindings
+            return parts
         }
 
         mutating func add(_ family: PreludeParts) {
             components.merge(family.components) { _, later in later }
             constants += family.constants
             types.merge(family.types) { _, later in later }
+            references.merge(family.references) { _, later in later }
+            for shader in family.shaders {
+                shaders.removeAll { $0.name == shader.name }
+                shaders.append(shader)
+            }
+            guard !family.functions.isEmpty else { return }
+            functions.merge(family.functions) { _, later in later }
+            functionTypes.merge(family.functionTypes) { _, later in later }
+            funcBindings.merge(family.funcBindings) { _, later in later }
+        }
+
+        func functions(reachableFrom texts: [String]) -> [PureFunction] {
+            guard !functions.isEmpty else { return [] }
+            var reached = Set<String>()
+            var queue: [String] = []
+            for text in texts {
+                LoomPreludeNames.forEachIdentifier(in: text) { if reached.insert($0).inserted { queue.append($0) } }
+            }
+            while let name = queue.popLast() {
+                for word in references[name] ?? [] where reached.insert(word).inserted { queue.append(word) }
+            }
+            return functions.values.filter { reached.contains($0.name) }.sorted { $0.loc.offset < $1.loc.offset }
         }
     }
 

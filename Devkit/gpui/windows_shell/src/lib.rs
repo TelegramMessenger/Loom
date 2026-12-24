@@ -1,18 +1,31 @@
 #![allow(unsafe_code)]
 
+mod pictures;
+pub mod raw_input;
+pub mod resources;
+pub mod speech;
+
+pub use pictures::{Picture, icon, thumbnail};
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
 use std::sync::LazyLock;
 use windows::ApplicationModel::DataTransfer::DataTransferManager;
 use windows::Win32::{
-    Foundation::{E_INVALIDARG, HWND},
+    Foundation::{E_INVALIDARG, HANDLE, HWND},
+    Globalization::LCIDToLocaleName,
     Media::Audio::{Endpoints::IAudioEndpointVolume, IMMDeviceEnumerator, MMDeviceEnumerator, eConsole, eRender},
+    Storage::{
+        EnhancedStorage::PKEY_AppUserModel_ID,
+        Packaging::Appx::{APPLICATION_USER_MODEL_ID_MAX_LENGTH, GetApplicationUserModelId},
+    },
     System::Com::{CLSCTX_ALL, CoCreateInstance, CoIncrementMTAUsage, CoTaskMemFree as free},
+    UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL},
     UI::Shell::{
         ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_IS_PROTOCOL, ASSOCSTR_PROGID, AssocQueryStringW, BHID_Transfer, FOLDERID_RecycleBinFolder, IDataTransferManagerInterop, IShellItem,
-        ITransferSource, KF_FLAG_DEFAULT, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject,
+        ITransferSource, KF_FLAG_DEFAULT, PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject,
         SHGetKnownFolderItem, SIGDN_FILESYSPATH, ShellExecuteExW, TSF_NORMAL,
     },
+    UI::WindowsAndMessaging::InternalGetWindowText,
 };
 use windows::core::{HSTRING, PWSTR, Result, factory};
 
@@ -138,6 +151,42 @@ pub fn program(scheme: &str) -> Option<String> {
     let mut length = text.len() as u32;
     let found = unsafe { AssocQueryStringW(ASSOCF_IS_PROTOCOL | ASSOCF_INIT_IGNOREUNKNOWN, ASSOCSTR_PROGID, &HSTRING::from(scheme), None, Some(PWSTR(text.as_mut_ptr())), &mut length) };
     (found.0 == 0).then(|| String::from_utf16_lossy(&text[..length as usize]).trim_end_matches('\0').to_owned())
+}
+
+pub fn process_app(process: u64) -> Option<String> {
+    let mut text = [0; APPLICATION_USER_MODEL_ID_MAX_LENGTH as usize];
+    let mut length = text.len() as u32;
+    let found = unsafe { GetApplicationUserModelId(HANDLE(process as _), &mut length, Some(PWSTR(text.as_mut_ptr()))) };
+    found.is_ok().then(|| String::from_utf16_lossy(&text[..length as usize]).trim_end_matches('\0').to_owned())
+}
+
+pub fn window_app(window: u64) -> Result<String> {
+    LazyLock::force(&APARTMENT);
+    let id = unsafe { SHGetPropertyStoreForWindow::<IPropertyStore>(HWND(window as _))?.GetValue(&PKEY_AppUserModel_ID)? };
+    Ok(id.to_string())
+}
+
+pub fn window_title(window: u64) -> String {
+    let mut text = [0; 1024];
+    let length = unsafe { InternalGetWindowText(HWND(window as _), &mut text) };
+    String::from_utf16_lossy(&text[..length as usize])
+}
+
+fn described(layout: HKL) -> (u64, String) {
+    let handle = layout.0 as u64;
+    let mut name = [0; 85];
+    let length = unsafe { LCIDToLocaleName(handle as u32 & 0xffff, Some(&mut name), 0) };
+    (handle, String::from_utf16_lossy(&name[..length as usize]).trim_end_matches('\0').to_owned())
+}
+
+pub fn layouts() -> Vec<(u64, String)> {
+    let mut layouts = vec![HKL::default(); unsafe { GetKeyboardLayoutList(None) } as usize];
+    let count = unsafe { GetKeyboardLayoutList(Some(&mut layouts)) };
+    layouts.into_iter().take(count as usize).map(described).collect()
+}
+
+pub fn active_layout() -> (u64, String) {
+    described(unsafe { GetKeyboardLayout(0) })
 }
 
 pub fn share_manager(window: u64) -> Result<DataTransferManager> {

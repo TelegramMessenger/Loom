@@ -92,6 +92,17 @@ final class MediaClockTests: XCTestCase {
         XCTAssertEqual(try play([(0, ":still:from=2"), (5, ":still:from=2")]), ["2|load4", "2|"])
     }
 
+    func testLastShowsTheEndOfTheRangeWithoutMoving() throws {
+        XCTAssertEqual(try play([(0, ":last"), (5, ":last")]), ["3|load4", "3|"])
+        XCTAssertEqual(try play([(0, ":last:to=2"), (5, ":last:to=2")]), ["2|load4", "2|"])
+        XCTAssertTrue(try source(":last").controlsPlayback)
+        XCTAssertFalse(try source(":last").repeats)
+    }
+
+    func testFromTheFirstFramePlaysOnceAndReportsTheEnd() throws {
+        XCTAssertEqual(try play([(0, ":from=0"), (0.35, ":from=0"), (2, ":from=0"), (3, ":from=0")]), ["0>load4", "2>", "3|end3", "3|"])
+    }
+
     func testTriggersRunOncePerPassAlsoWhenFramesAreSkipped() throws {
         let at = ":loop:at=0,2"
         XCTAssertEqual(try play([(0, at), (0.05, at), (0.7, at), (1.02, at), (1.9, at)]), ["0>load4,frame0", "0>", "3>frame2", "0>loop3,frame0", "3>frame2"])

@@ -55,6 +55,9 @@ struct ShaderArguments {
 
 final class ShaderTime {
     private var last: Double?
+    private var configuration = Value.null
+    private var spec: LoomShaderClock?
+    private var clock: LoomShaderClockState?
     private(set) var seconds = 0.0
 
     static func of(_ e: Element) -> ShaderTime {
@@ -64,11 +67,32 @@ final class ShaderTime {
         return made
     }
 
-    func pause() { last = nil }
-
-    func advance(to now: Double) {
-        seconds += max(0, now - (last ?? now))
-        last = now
+    func sample(_ value: Value, running: Bool, in painter: Painter, start: Double = -.infinity, end: Double = .infinity) -> Bool {
+        guard running else {
+            last = nil
+            return false
+        }
+        if configuration != value {
+            configuration = value
+            spec = LoomShaderClock(value)
+            if spec == nil || spec?.name != clock?.name || spec?.anchor != nil { clock = nil }
+        }
+        guard let spec else {
+            seconds += max(0, painter.time - (last ?? painter.time))
+            last = painter.time
+            return seconds < end
+        }
+        last = nil
+        if let anchor = spec.anchor {
+            seconds = anchor.time(at: painter.media)
+            return seconds < end || anchor.hasPendingTransition(at: painter.media)
+        }
+        let clock = self.clock ?? LoomShaderClockState.make(spec, view: painter)
+        self.clock = clock
+        seconds = clock.sample(spec, at: painter.time, frame: painter.turn)
+        guard spec.speed != 0 else { return false }
+        if spec.speed < 0 ? seconds >= start : seconds < end { return true }
+        return clock.isBoosting(at: painter.time)
     }
 }
 
@@ -173,32 +197,83 @@ struct ShaderBlob {
 
 extension Canvas {
     fileprivate func shader(_ kind: UInt32, _ arguments: ShaderArguments, at time: Float, _ rect: CGRect, _ radii: Radii) -> Bool {
-        let whole = t.area(rect), (shown, corners) = shaped(rect, radii)
-        guard shown.width > 0, shown.height > 0 else { return true }
-        for v in arguments.values { loom_shader_argument(v.x, v.y, v.z, v.w) }
-        return loom_shader_paint(kind, time, Float(shown.left), Float(shown.top), Float(shown.width), Float(shown.height),
-                                 Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
-                                 Float(corners.tl), Float(corners.tr), Float(corners.br), Float(corners.bl), Float(alpha))
+        let whole = t.area(rect), scaled = radii.isZero ? radii : radii.map { $0 * t.magnitude }
+        guard whole.width > 0, whole.height > 0 else { return true }
+        func paint(_ shown: Area, _ corners: Radii, opacity: Double) -> Bool {
+            guard shown.width > 0, shown.height > 0 else { return true }
+            for v in arguments.values { loom_shader_argument(v.x, v.y, v.z, v.w) }
+            return loom_shader_paint(kind, time, Float(shown.left), Float(shown.top), Float(shown.width), Float(shown.height),
+                                     Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
+                                     Float(corners.tl), Float(corners.tr), Float(corners.br), Float(corners.bl), Float(opacity))
+        }
+        guard !clips.isEmpty else { return paint(whole, scaled, opacity: alpha) }
+        let wholePixels = pixels(whole)
+        let cut = clips.reduce((rect: wholePixels, radii: scaled.map { $0 * scale }, isExact: true)) { shape, clip in
+            let next = clip.quad(shape.rect, shape.radii)
+            return (next.rect, next.radii, shape.isExact && next.isExact)
+        }
+        guard cut.rect.width > 0, cut.rect.height > 0 else { return true }
+        if cut.isExact {
+            return paint(cut.rect == wholePixels ? whole : points(cut.rect), cut.radii.map { $0 / scale }, opacity: alpha)
+        }
+        if loom_turn_begin() {
+            let painted = paint(whole, scaled, opacity: 1)
+            for clip in clips {
+                let area = points(clip.rect), r = clip.radii.map { $0 / scale }
+                loom_turn_clip(Float(area.left), Float(area.top), Float(area.width), Float(area.height), Float(r.tl), Float(r.tr), Float(r.br), Float(r.bl))
+            }
+            if loom_turn_end(1, 0, 0, 1, 0, 0, Float(alpha)) { return painted }
+        }
+        return paint(cut.rect == wholePixels ? whole : points(cut.rect), cut.radii.map { $0 / scale }, opacity: alpha)
     }
 }
 
 extension Painter {
-    func fill(_ shader: ShaderFill?, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area) -> Bool {
+    func fillInstances(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area) -> Bool {
         guard case let .record(fields) = e.style.shader else { return false }
-        guard let shader else {
-            let name = fields["value"]?.text ?? ""
+        let name = fields["value"]?.text ?? ""
+        guard LoomShaderCode.instanced.contains(name), fields["fill"]?.isTruthy == true, fields["instances"]?.asList != nil,
+              e.style.mask.fields?["image"] == nil else {
+            if fields["fill"]?.isTruthy == true, fields["instances"] ?? .null == .null, e.style.mask.fields?["image"] == nil, portableFills.draws(name) {
+                return portable(name, fields, e, c, bounds, radii, in: visible)
+            }
+            if fields["fill"]?.isTruthy == true, let place = fields["place"]?.asString, e.style.mask.fields?["image"] == nil, portableFills.places(name, with: place) {
+                return portable(name, fields, e, c, bounds, radii, in: visible, place: place)
+            }
             if name != "identity", ShaderEffect(e) == nil { Log.note("no drawing for shader \(name)") }
             return false
         }
         guard !c.t.area(bounds).shared(visible).isEmpty else { return false }
+        let batch = e.renderObject as? ShaderInstances ?? ShaderInstances()
+        e.renderObject = batch
+        return batch.draw(e, fields, self, c, bounds, radii)
+    }
+
+    func fill(_ shader: ShaderFill, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area) -> Bool {
+        guard case let .record(fields) = e.style.shader, !c.t.area(bounds).shared(visible).isEmpty else { return false }
         let animated = shader != .gradient && !reducesMotion && fields["animated"]?.isTruthy == true, time = ShaderTime.of(e)
-        if animated { time.advance(to: self.time) } else { time.pause() }
+        let moving = time.sample(fields["clock"] ?? .null, running: animated, in: self)
         let seconds = Float(time.seconds.truncatingRemainder(dividingBy: 3600))
         let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette)
         guard let raster = shader.raster else {
             ShaderBlob(arguments).paint(c, bounds, radii, at: seconds)
-            return animated
+            return moving
         }
-        return !c.shader(raster, arguments, at: seconds, bounds, radii) || animated
+        return !c.shader(raster, arguments, at: seconds, bounds, radii) || moving
+    }
+
+    private func portable(_ name: String, _ fields: LoomRecord, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area, place: String? = nil) -> Bool {
+        guard !c.t.area(bounds).shared(visible).isEmpty else { return false }
+        let animated = !reducesMotion && fields["animated"]?.isTruthy == true, time = ShaderTime.of(e)
+        let moving = time.sample(fields["clock"] ?? .null, running: animated, in: self)
+        let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette, limit: trusted ? 1e6 : Double(LoomShaderCode.maxUntrustedArgument))
+        let seconds = Float(time.seconds.truncatingRemainder(dividingBy: 3600)), magnitude = Double(c.t.magnitude * c.scale)
+        let limit = Double(trusted ? LoomShaderCode.maxAppInstances : LoomShaderCode.maxInstances)
+        let count = Int(max(0, min(limit, fields["instances"]?.asDouble ?? 0)))
+        let drawn = if let place { portableFills.placed(name, place: place, count: count, for: e, size: bounds.size, magnitude: magnitude, arguments: arguments, time: seconds, moving: animated, turn: turn) }
+            else { portableFills.picture(name, for: e, size: bounds.size, magnitude: magnitude, arguments: arguments, time: seconds, moving: animated, turn: turn) }
+        guard let picture = drawn else { return false }
+        c.pixels(picture.bgra, width: picture.width, bounds, picture: bounds, radii)
+        return moving
     }
 }

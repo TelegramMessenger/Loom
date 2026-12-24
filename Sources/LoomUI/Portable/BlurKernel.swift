@@ -3,8 +3,8 @@ import LoomCore
 
 enum LoomBlurKernel {
     static func taps(sigma: Float) -> [Float] {
-        guard sigma > 0.01 else { return [0, 1] }
-        let reach = min(126, Int((sigma * 3).rounded(.up)))
+        guard sigma.isFinite, sigma > 0.01 else { return [0, 1] }
+        let reach = Int(min(126, max(1, (sigma * 3).rounded(.up))))
         var weights = [Float](repeating: 0, count: reach + 1)
         var total: Float = 0
         for k in 0...reach {

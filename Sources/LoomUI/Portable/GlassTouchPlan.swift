@@ -1,15 +1,6 @@
 import Foundation
 import LoomCore
 
-struct LoomGlassStretch: Equatable {
-    var scaleX: Double
-    var scaleY: Double
-    var tx: Double
-    var ty: Double
-
-    static let identity = LoomGlassStretch(scaleX: 1, scaleY: 1, tx: 0, ty: 0)
-}
-
 extension LoomGlassTouchPlan {
     static let barLiftDuration = 0.45
 

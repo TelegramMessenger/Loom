@@ -22,6 +22,7 @@ final class Reorder {
     var drag: ReorderDrag
     var cancelHold: (() -> Void)?
     private let session: LoomLayoutSession
+    private let bodies: ElementBodies?
     private let pressedContent: Affine
     private var pointer: CGPoint?
     private var order: [Int]?
@@ -30,10 +31,10 @@ final class Reorder {
     private var gapSliding: Slide?
     private var slides: [ObjectIdentifier: Slide] = [:]
 
-    init?(_ loop: Element, _ row: Element, session: LoomLayoutSession, at p: CGPoint) {
+    init?(_ loop: Element, _ row: Element, session: LoomLayoutSession, bodies: ElementBodies?, at p: CGPoint) {
         guard let container = row.layoutChildren.first?.layoutParent, let index = loop.reorderIndex(of: row), let range = loop.movableRange(around: index),
-              let back = Painter.content(container).inverse else { return nil }
-        (self.loop, self.row, self.container, self.session, pressedContent) = (loop, row, container, session, back)
+              let back = Painter.content(container, bodies).inverse else { return nil }
+        (self.loop, self.row, self.container, self.session, self.bodies, pressedContent) = (loop, row, container, session, bodies, back)
         drag = ReorderDrag(from: index, range: range, down: back.apply(p), row: Self.slot(row), horizontal: container.rowLineIsHorizontal, hold: loop.style.hold,
                            grid: loop.isLazyGrid || container.kind == .grid && row.layoutChildren.count == 1, lazy: loop.isLazy)
     }
@@ -46,6 +47,11 @@ final class Reorder {
         var top = loop
         while let parent = top.parent { top = parent }
         return top === session.runtime.root
+    }
+
+    func reconcile(in screen: Screen) -> Bool {
+        if session.runtime.hasPendingChanges { screen.relayout() }
+        return isCurrent
     }
 
     var scroll: Element? {
@@ -62,7 +68,7 @@ final class Reorder {
         return slot.isNull ? .zero : slot
     }
 
-    private func content(_ p: CGPoint) -> CGPoint { Painter.content(container).inverse?.apply(p) ?? p }
+    private func content(_ p: CGPoint) -> CGPoint { Painter.content(container, bodies).inverse?.apply(p) ?? p }
 
     func startsLift(at p: CGPoint) -> Bool { drag.startsLift(at: pressedContent.apply(p)) }
 
@@ -81,7 +87,7 @@ final class Reorder {
 
     private var target: CGPoint {
         guard let pointer else { return slot.origin }
-        let edge = scroll.map { content(Painter.content($0).apply(.zero)) }
+        let edge = scroll.map { content(Painter.content($0, bodies).apply(.zero)) }
         return drag.position(at: content(pointer), from: drag.origin, contentStart: drag.horizontal ? edge?.x : edge?.y ?? content(.zero).y)
     }
 
@@ -93,7 +99,7 @@ final class Reorder {
         settling = Slide(from: CGPoint(x: start.x - end.x, y: start.y - end.y), start: time, duration: 0.2, curve: LoomTimingCurve(.named("easeOut")))
     }
 
-    func moveHole(under p: CGPoint, in size: CGSize, at time: Double) {
+    func moveHole(under p: CGPoint, in screen: Screen, at time: Double) {
         guard let found = loop.reorderTarget(at: content(p), moving: row, from: drag.hole, slots: slots, in: container, grid: drag.grid) else { return }
         let index = drag.destination(found) { session.runtime.realize(loop, row: $0)?.isMovableRow == true }
         guard index != drag.hole else { return }
@@ -103,7 +109,7 @@ final class Reorder {
             before[ObjectIdentifier(other)] = (other.link, CGPoint(x: at.x + shift.x, y: at.y + shift.y))
         }
         let left = gapSlide(at: time), old = CGPoint(x: slot.minX + left.x, y: slot.minY + left.y)
-        guard shift(to: index, in: size) else { return }
+        guard shift(to: index, in: screen) else { return }
         slides = [:]
         for other in loop.children {
             let id = ObjectIdentifier(other)
@@ -112,12 +118,12 @@ final class Reorder {
         gapSliding = slide(from: old, to: slot.origin, at: time)
     }
 
-    private func shift(to index: Int, in size: CGSize) -> Bool {
+    private func shift(to index: Int, in screen: Screen) -> Bool {
         let offsets = scrolls.map { ($0, $0.scrollOffset, $0.sticksToBottom) }
         guard session.runtime.moveRow(loop, from: drag.hole, to: index) else { return false }
         drag.moveHole(to: index)
         order = loop.displayOrder
-        _ = session.layout(in: size)
+        screen.relayout()
         for (e, offset, sticks) in offsets {
             e.scrollOffset = offset
             e.sticksToBottom = sticks
@@ -134,8 +140,8 @@ final class Reorder {
         return found
     }
 
-    func revert(in size: CGSize) {
-        if drag.hasMoved, isCurrent { _ = shift(to: drag.from, in: size) }
+    func revert(in screen: Screen) {
+        if drag.hasMoved, reconcile(in: screen) { _ = shift(to: drag.from, in: screen) }
     }
 
     func drop(at time: Double) -> Double {

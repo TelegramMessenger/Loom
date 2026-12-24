@@ -4,22 +4,23 @@ import LoomGeometry
 public enum LoomFocusTraversal {
     public static func order(in runtime: LoomRuntime, keeping kept: Element?, isInteractive: (Element) -> Bool) -> [Element] {
         var out: [Element] = []
-        func visit(_ e: Element) {
+        func visit(_ e: Element, silent: Bool) {
             if e.style.hidden { return }
             let field = e.kind == .textField || e.kind.isFieldInput
-            if e === kept || !e.style.disabled && (field || isInteractive(e)) {
+            let silent = silent || e.style.accessibilityRole == "none"
+            if e === kept || !e.style.disabled && (field || !silent && isInteractive(e)) {
                 out.append(e)
-                if !e.style.disabled, e.kind == .button || e.style.onTap != nil { return }
+                if !e.style.disabled, e.kind == .button { return }
             }
             if e.kind == .fits || e.isPager {
-                if let chosen = selectedChild(of: e) { visit(chosen) }
+                if let chosen = selectedChild(of: e) { visit(chosen, silent: silent) }
             } else if e.lazyRows != nil {
-                e.children.sorted { rowIndex($0) < rowIndex($1) }.forEach(visit)
+                for child in e.children.sorted(by: { rowIndex($0) < rowIndex($1) }) { visit(child, silent: silent) }
             } else {
-                e.children.forEach(visit)
+                for child in e.children { visit(child, silent: silent) }
             }
         }
-        visit(runtime.root)
+        visit(runtime.root, silent: false)
         return runtime.hasTabOptOuts ? out.filter { !skipsTab($0) } : out
     }
 
@@ -66,6 +67,15 @@ public enum LoomFocusTraversal {
         return false
     }
 
+    public static func speaks(_ focused: Element?, inside row: Element, readsSensitive: @autoclosure () -> Bool) -> Bool {
+        guard let focused, focused !== row else { return false }
+        for e in sequence(first: focused, next: \.parent) {
+            if e === row { return true }
+            if e.style.hidden || e.style.accessibilityRole == "none" || e.style.accessibilityRole == "sensitive" && !readsSensitive() { return false }
+        }
+        return false
+    }
+
     public static func fieldId(_ e: Element) -> String? {
         var x: Element? = e
         while let c = x {
@@ -81,7 +91,7 @@ public enum LoomFocusTraversal {
         return items[(index + (forward ? 1 : -1) + items.count) % items.count]
     }
 
-    package static func absoluteFrame(_ e: Element) -> CGRect {
+    public static func absoluteFrame(_ e: Element) -> CGRect {
         var r = e.frame
         var p = e.layoutParent
         while let x = p {

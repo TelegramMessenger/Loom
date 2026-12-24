@@ -21,7 +21,7 @@ enum LoomScrollFlightTiming {
 
     static func pinTrack(from: CGFloat, begin: TimeInterval, end: TimeInterval, progress: (TimeInterval) -> Double) -> (times: [TimeInterval], offsets: [CGFloat]) {
         let span = end - begin
-        let steps = max(1, Int((span * 120).rounded(.up)))
+        let steps = span.isFinite && span > 0 ? Int(max(1, min(12_000, (span * 120).rounded(.up)))) : 1
         let times = (0 ... steps).map { begin + span * Double($0) / Double(steps) }
         return (times, times.map { -from * CGFloat(1 - progress($0 - begin)) })
     }

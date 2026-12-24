@@ -47,7 +47,7 @@ public struct TextQuoteLayout<Line: LoomFlowLine> {
 
     public init<Breaker: LoomFlowBreaking>(_ breaker: Breaker, length: Int, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], headerWidths: [CGFloat?],
          lineHeight: CGFloat, spacing: CGFloat, lift: CGFloat, clips: Bool,
-         fit: (Int, Line) -> (line: Line, truncated: Bool)) where Breaker.Line == Line {
+         fit: (_ start: Int, _ rest: Line, _ room: CGFloat) -> (line: Line, truncated: Bool)) where Breaker.Line == Line {
         func header(_ qi: Int) -> CGFloat { quotes[qi].quote.header == nil ? 0 : TextQuoteMetrics.headerSpace }
         func minimumWidth(_ qi: Int) -> CGFloat {
             guard quotes[qi].quote.header != nil, qi < headerWidths.count else { return 0 }
@@ -97,7 +97,7 @@ public struct TextQuoteLayout<Line: LoomFlowLine> {
             if isLastAllowed && !clips && count > 0 {
                 if first { first = false } else { height += spacing }
                 let original = breaker.rest(at: start)
-                let fitted = fit(start, original)
+                let fitted = fit(start, original, breakWidth > 0 ? breakWidth : width)
                 let line = fitted.line
                 if fitted.truncated {
                     source = original

@@ -1,33 +1,24 @@
 #if LOOM_CAPTURE && (os(Linux) || os(Windows))
 import CLoomHost
 import Foundation
+import LoomBenchScenes
+import LoomCompiler
 import LoomCore
 @_spi(LoomDesktop) import LoomTools
+import LoomUI
 
 enum DesktopDocumentTests {
     private static var runOnce: (() -> Void)?
+    private static var renderFrame: ((Float, Float, Float, Double) -> Void)?
 
-    static func run(_ path: URL, options: Options) throws -> LoomTestReport {
+    private static func withHost<T>(scale: Double, _ body: @escaping () throws -> T) throws -> T {
         guard runOnce == nil else { throw Failure("a desktop test run is already active") }
         let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: image) }
-        var result: Result<LoomTestReport, Error>?
-        runOnce = {
-            result = Result {
-                try LoomTestReport.run(path, filter: options.filter, scenario: options.scenario) { url in
-                    var file = try Options([url.path])
-                    file.prelude = options.prelude ?? file.prelude
-                    let prelude = try Prelude.cached(file.prelude)
-                    let registry = try LoomPortableCheck.fixtureRegistry(for: url, base: prelude.libraries)
-                    let document = try LoomTestReport.compileFixture(url) {
-                        try Screen.compile(url, prelude: prelude, source: $0, registry: registry)
-                    }
-                    return { try DesktopTestScreen(document, registry: registry, scenario: $0, options: file) }
-                }
-            }
-        }
+        var result: Result<T, Error>?
+        runOnce = { result = Result(catching: body) }
         defer { runOnce = nil }
-        let captured = loom_host_capture(image.path, 16, 16, Float(options.scale), { _, _, _, _ in }, { _, _, _, _, _, _ in },
+        let captured = loom_host_capture(image.path, 16, 16, Float(scale), { _, _, _, _ in }, { _, _, _, _, _, _ in },
                                          { _, _, _, _, _ in }, { _, _, _ in }, { _ in
             DesktopDocumentTests.runOnce?()
             return false
@@ -35,17 +26,693 @@ enum DesktopDocumentTests {
         guard captured, let result else { throw Failure("could not start the headless desktop test host") }
         return try result.get()
     }
+
+    private static func prepare(_ screen: URL, options: Options, width: Double? = nil) throws -> (document: Document, registry: LoomLibraries, scenario: LoomScenario, options: Options) {
+        let prelude = try Prelude.cached(options.prelude)
+        let registry = try LoomPortableCheck.fixtureRegistry(for: screen, base: prelude.libraries)
+        let document = try Screen.compile(screen, prelude: prelude, registry: registry)
+        var scenario = try LoomScenarioFile.load(beside: screen).resolve(options.scenario)
+        if let width {
+            guard width.isFinite, (1...4096).contains(width) else { throw Failure("width must be 1...4096") }
+            scenario.width = width
+        }
+        return (document, registry, scenario, options)
+    }
+
+    static func jsonString(_ object: Any) throws -> String {
+        let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func run(_ path: URL, options: Options) throws -> LoomTestReport {
+        try withHost(scale: options.scale) {
+            try LoomTestReport.run(path, filter: options.filter, scenario: options.scenario) { url in
+                var file = try Options([url.path])
+                file.prelude = options.prelude ?? file.prelude
+                let prelude = try Prelude.cached(file.prelude)
+                let registry = try LoomPortableCheck.fixtureRegistry(for: url, base: prelude.libraries)
+                let document = try LoomTestReport.compileFixture(url) {
+                    try Screen.compile(url, prelude: prelude, source: $0, registry: registry)
+                }
+                return { try DesktopTestScreen(document, registry: registry, scenario: $0, options: file) }
+            }
+        }
+    }
+
+    static func inspect(_ screen: URL, options: Options) throws -> [[String: Any]] {
+        try withHost(scale: options.scale) {
+            let prepared = try prepare(screen, options: options, width: options.width)
+            let session = try DesktopTestScreen(prepared.document, registry: prepared.registry, scenario: prepared.scenario, options: prepared.options)
+            try session.playScenario()
+            let rows = session.screen.elementInspector().inspectionTree(
+                ElementInspectionQuery(
+                    limit: 5000,
+                    details: true,
+                    element: options.element,
+                    question: options.question,
+                    tokens: options.tokens ?? 8000
+                )
+            )
+            if let element = options.element, rows.isEmpty {
+                throw Failure("No element \(element) within the budget")
+            }
+            return rows
+        }
+    }
+
+    static func query(_ screen: URL, predicate: String, options: Options) throws -> [String: Any] {
+        try withHost(scale: options.scale) {
+            let prepared = try prepare(screen, options: options, width: options.width)
+            let session = try DesktopTestScreen(prepared.document, registry: prepared.registry, scenario: prepared.scenario, options: prepared.options)
+            try session.playScenario()
+            let rows = session.screen.elementInspector().inspectionOfEverything()
+            return try LoomElementIndex(rows).query(predicate, tokens: options.tokens ?? 2000)
+        }
+    }
+
+    static func validate(_ screen: URL, options: Options) throws -> [[String: Any]] {
+        let inset = options.inset ?? 0
+        guard (options.width ?? 1).isFinite, (1...4096).contains(options.width ?? 1), inset.isFinite, (0...1024).contains(inset) else {
+            throw Failure("Invalid width or inset")
+        }
+        return try withHost(scale: options.scale) {
+            let prepared = try prepare(screen, options: options, width: options.width)
+            return try ["light", "dark"].flatMap { theme -> [[String: Any]] in
+                var scenario = prepared.scenario
+                scenario.theme = theme
+                let session = try DesktopTestScreen(prepared.document, registry: prepared.registry, scenario: scenario, options: prepared.options)
+                try session.playScenario()
+                let safeArea = CGRect(origin: .zero, size: session.screen.size).insetBy(dx: CGFloat(inset), dy: CGFloat(inset))
+                let rows = session.screen.elementInspector().inspectionOfEverything()
+                return LoomElementIndex(rows).validate(safeArea: safeArea, dark: session.screen.type.palette.isDark).map { issue in
+                    var issue = issue
+                    issue["theme"] = theme
+                    return issue
+                }
+            }
+        }
+    }
+
+    static func journal(_ screen: URL, writing output: URL? = nil, options: Options) throws -> LoomJournal {
+        guard LoomDiagnostics.isAvailable else {
+            throw Failure("journal requires a diagnostics build: a Debug build or one compiled with -DLOOM_DIAGNOSTICS")
+        }
+        let journal = LoomJournal()
+        let profiler = LoomProfiler()
+        profiler.onFault = { [weak journal] fault in
+            journal?.diagnostics.record("error", fault.message, value: .string(fault.description))
+        }
+        func save() throws {
+            if let output { try journal.write(to: output) }
+        }
+        do {
+            try withHost(scale: options.scale) {
+                let prepared = try prepare(screen, options: options)
+                let session = try DesktopTestScreen(
+                    prepared.document,
+                    registry: prepared.registry,
+                    scenario: prepared.scenario,
+                    options: prepared.options,
+                    diagnostics: journal.diagnostics,
+                    recordCalls: false,
+                    profiler: profiler
+                )
+                try session.playScenario()
+                session.screen.runtime.profiler = nil
+            }
+        } catch {
+            journal.diagnostics.record("error", String(describing: error))
+            try save()
+            throw error
+        }
+        try save()
+        return journal
+    }
+
+    static func profile(_ screen: URL, options: Options) throws -> LoomProfileReport {
+        try withHost(scale: options.scale) {
+            let prepared = try prepare(screen, options: options)
+            let trace = ProfileTrace()
+            let update = LoomProfileUpdate.values(prepared.document, proposed: prepared.scenario.update, state: prepared.scenario.state)
+
+            func make(_ diagnostics: LoomDiagnostics?, profiler: LoomProfiler? = nil) throws -> DesktopTestScreen {
+                try DesktopTestScreen(
+                    prepared.document,
+                    registry: prepared.registry,
+                    scenario: prepared.scenario,
+                    options: prepared.options,
+                    diagnostics: diagnostics,
+                    recordCalls: false,
+                    profiler: profiler
+                )
+            }
+
+            func scroll(_ session: DesktopTestScreen) -> Double {
+                guard let target = firstScrollable(in: session, includeHorizontal: true) else { return 0 }
+                let horizontal = target.kind == .hscroll
+                let range = horizontal ? max(0, target.contentSize.width - target.frame.width) : target.maxScrollOffset
+                let before = horizontal ? target.scrollOffset.x : target.scrollOffset.y
+                let step = Double(before >= range ? -37 : 37)
+                for _ in 0..<8 {
+                    session.scroll(target, by: step)
+                    session.update()
+                }
+                let after = horizontal ? target.scrollOffset.x : target.scrollOffset.y
+                return abs(Double(after - before))
+            }
+
+            let diagnosticSession = try make(trace.diagnostics)
+            let openTrace = (trace.elements, trace.dirty, trace.renders)
+            try diagnosticSession.playScenario()
+            trace.reset()
+            try diagnosticSession.set(update)
+            let updateTrace = (trace.elements, trace.dirty, trace.renders)
+            trace.reset()
+            _ = scroll(diagnosticSession)
+            let scrollTrace = (trace.elements, trace.dirty, trace.renders)
+
+            let profiler = LoomProfiler()
+            let profiled = try make(nil, profiler: profiler)
+            var functions = [profiler.report(prepared.document, label: "open")]
+            try profiled.playScenario()
+            profiler.reset()
+            try profiled.set(update)
+            functions.append(profiler.report(prepared.document, label: "update"))
+            profiler.reset()
+            _ = scroll(profiled)
+            functions.append(profiler.report(prepared.document, label: "scroll"))
+            let faults = profiler.faults
+            profiled.screen.runtime.profiler = nil
+
+            func sample<T>(_ work: () throws -> T) rethrows -> (value: T, milliseconds: Double, memoryDeltaBytes: Int) {
+                let memoryBefore = ProcessMemory.isReadable ? ProcessMemory.megabytes : 0
+                let start = ContinuousClock.now
+                let value = try work()
+                let elapsed = (.now - start) / .milliseconds(1)
+                let memoryDelta = ProcessMemory.isReadable ? Int((ProcessMemory.megabytes - memoryBefore) * 1_048_576) : 0
+                return (value, elapsed, memoryDelta)
+            }
+
+            func phase<T>(
+                _ name: String,
+                _ session: DesktopTestScreen,
+                _ measured: (value: T, milliseconds: Double, memoryDeltaBytes: Int),
+                _ trace: ([String: Int], [String: Int], [String: Int]),
+                beforeEvaluations: Int,
+                beforeFrames: UInt64 = 0,
+                distance: Double = 0
+            ) -> LoomProfileReport.Phase {
+                let counts = elementCounts(in: session.runtime.root)
+                return LoomProfileReport.Phase(
+                    name: name,
+                    instructions: nil,
+                    milliseconds: measured.milliseconds,
+                    memoryDeltaBytes: measured.memoryDeltaBytes,
+                    layers: counts.total,
+                    flatLayers: counts.leaf,
+                    evaluations: session.runtime.stats.evaluations - beforeEvaluations,
+                    renderPasses: Int(session.screen.frameNumber &- beforeFrames),
+                    elementEvaluations: trace.0,
+                    dirtyCauses: trace.1,
+                    renderCauses: trace.2,
+                    scrollDistance: distance
+                )
+            }
+
+            let opened = try sample { try make(nil) }
+            let session = opened.value
+            let openPhase = phase("open", session, opened, openTrace, beforeEvaluations: 0)
+            try session.playScenario()
+            let beforeUpdateEvaluations = session.runtime.stats.evaluations
+            let beforeUpdateFrames = session.screen.frameNumber
+            let updated = try sample { try session.set(update) }
+            let updatePhase = phase("update", session, updated, updateTrace, beforeEvaluations: beforeUpdateEvaluations, beforeFrames: beforeUpdateFrames)
+            let beforeScrollEvaluations = session.runtime.stats.evaluations
+            let beforeScrollFrames = session.screen.frameNumber
+            let scrolled = sample { scroll(session) }
+            let scrollPhase = phase("scroll", session, scrolled, scrollTrace, beforeEvaluations: beforeScrollEvaluations, beforeFrames: beforeScrollFrames, distance: scrolled.value)
+
+            return LoomProfileReport(
+                scenario: options.scenario ?? "default",
+                instrumentationAvailable: LoomDiagnostics.isAvailable,
+                updateSlots: update.keys.sorted(),
+                phases: [openPhase, updatePhase, scrollPhase],
+                functions: functions,
+                faults: faults
+            )
+        }
+    }
+
+    static func budget(_ screen: URL, options: Options, repetitions: Int = 3) throws -> [String: Any] {
+        try withHost(scale: options.scale) {
+            let prepared = try prepare(screen, options: options)
+            let policy = try LoomScreenBudget(prepared.document, file: screen)
+            func open() throws -> DesktopTestScreen {
+                try DesktopTestScreen(
+                    prepared.document,
+                    registry: prepared.registry,
+                    scenario: prepared.scenario,
+                    options: prepared.options,
+                    recordCalls: false
+                )
+            }
+            _ = try open()
+            var scrolled = false
+            let count = max(1, repetitions)
+            let samples = try (0..<count).map { _ -> [String: Double] in
+                let memoryBefore = ProcessMemory.isReadable ? ProcessMemory.megabytes : 0
+                let cpuBefore = Usage().seconds
+                let start = ContinuousClock.now
+                let session = try open()
+                let firstFrameMs = (.now - start) / .milliseconds(1)
+                var peak = ProcessMemory.isReadable ? max(memoryBefore, ProcessMemory.megabytes) : 0
+                try session.playScenario()
+                var frames = [Double]()
+                func measureFrame(_ action: () throws -> Void) rethrows {
+                    let begin = ContinuousClock.now
+                    try action()
+                    frames.append((.now - begin) / .milliseconds(1))
+                    if ProcessMemory.isReadable { peak = max(peak, ProcessMemory.megabytes) }
+                }
+                if let target = firstScrollable(in: session, includeHorizontal: false) {
+                    scrolled = true
+                    for step in 0..<12 {
+                        measureFrame {
+                            session.scroll(target, by: step < 6 ? 37 : -37)
+                            session.update()
+                        }
+                    }
+                }
+                if prepared.scenario.update.isEmpty {
+                    var reopened: DesktopTestScreen?
+                    try measureFrame { reopened = try open() }
+                    withExtendedLifetime(reopened) {}
+                } else {
+                    try measureFrame { try session.set(prepared.scenario.update) }
+                }
+                let cpuMs = max(0, (Usage().seconds - cpuBefore) * 1000)
+                var values: [String: Double] = [
+                    "cpuMs": cpuMs,
+                    "firstFrameMs": firstFrameMs,
+                    "prepareMs": session.prepareMs,
+                    "frameMs": frames.max() ?? 0,
+                    "hitches": Double(frames.filter { $0 > 1000 / 60 }.count),
+                ]
+                if ProcessMemory.isReadable {
+                    values["memoryMB"] = max(0, peak - memoryBefore)
+                }
+                return values
+            }
+            var result = policy.report(samples)
+            result["scroll"] = scrolled
+            result["switch"] = prepared.scenario.update.isEmpty ? "reopen" : "mock update"
+            return result
+        }
+    }
+
+    private struct DesktopScrollState: Equatable {
+        let targetID: String
+        let horizontal: Bool
+        let offset: Double
+    }
+
+    static func contractTest(_ contractsFile: URL, options: Options) throws -> [String: Any] {
+        let data = try Data(contentsOf: contractsFile)
+        var catalog = try JSONDecoder().decode([String: LoomComponentContract].self, from: data)
+        for (key, var item) in catalog where item.name.isEmpty {
+            item.name = key
+            catalog[key] = item
+        }
+        let selected: [String: LoomComponentContract]
+        if let name = options.component {
+            guard let match = catalog[name] else { throw Failure("Unknown component \(name)") }
+            selected = [name: match]
+        } else {
+            selected = catalog
+        }
+        let prelude = try options.prelude.map { try String(contentsOf: $0, encoding: .utf8) } ?? ""
+        let reference = try options.reference.map { try String(contentsOf: $0, encoding: .utf8) }
+        return try withHost(scale: options.scale) {
+            try LoomContractTests.run(selected, prelude: prelude, reference: reference) { document in
+                let screen = try Screen(document: document, title: "contract", size: CGSize(width: 400, height: 640), state: [:])
+                return LoomContractHost(
+                    runtime: screen.runtime,
+                    update: { screen.frame(screen.initialSize, scale: options.scale, time: 0) },
+                    setOnEmit: { handler in
+                        screen.emitted = handler.map { callback in
+                            { name, args in
+                                callback(name, args)
+                                return true
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    static func record(_ screen: URL, options: Options) throws -> [String: Any] {
+        if let width = options.width {
+            guard width.isFinite, (1...4096).contains(width) else { throw Failure("Invalid width") }
+        }
+        return try withHost(scale: options.scale) {
+            let prepared = try prepare(screen, options: options)
+            let trace = try LoomRecordingTrace<DesktopScrollState>(document: prepared.document, seconds: 30, live: false)
+
+            func scrollState(in session: DesktopTestScreen) -> DesktopScrollState? {
+                guard let target = firstScrollable(in: session, includeHorizontal: true) else { return nil }
+                let horizontal = target.kind == .hscroll
+                let offset = Double(horizontal ? target.scrollOffset.x : target.scrollOffset.y)
+                return DesktopScrollState(targetID: target.style.id, horizontal: horizontal, offset: offset)
+            }
+
+            func restoreScroll(_ saved: DesktopScrollState, in session: DesktopTestScreen) {
+                let target: Element?
+                if !saved.targetID.isEmpty {
+                    target = findElement(id: saved.targetID, in: session.runtime.root)
+                } else {
+                    target = firstScrollable(in: session, includeHorizontal: saved.horizontal)
+                }
+                guard let target else { return }
+                let current = Double(saved.horizontal ? target.scrollOffset.x : target.scrollOffset.y)
+                let delta = saved.offset - current
+                if abs(delta) > 0.001 {
+                    session.scroll(target, by: delta)
+                    session.update()
+                }
+            }
+
+            let session = try DesktopTestScreen(
+                prepared.document,
+                registry: prepared.registry,
+                scenario: prepared.scenario,
+                options: prepared.options,
+                recordCalls: false,
+                onPrepare: { runtime in try trace.attach(to: runtime) },
+                onUpdate: { current in
+                    guard trace.isAttached(to: current.runtime) else { return }
+                    let rows = current.screen.elementInspector().inspectionTree(ElementInspectionQuery(limit: 513))
+                    trace.capture(
+                        size: current.screen.size,
+                        slots: current.runtime.slots,
+                        scroll: scrollState(in: current),
+                        scrollKey: nil,
+                        rows: rows
+                    )
+                }
+            )
+            try session.playScenario()
+            if let width = options.width {
+                session.resize(width: width)
+            }
+            trace.detach()
+            return try trace.replay(
+                index: options.step ?? -1,
+                element: options.element,
+                anonymize: options.anonymize,
+                recording: false
+            ) { frame, state in
+                var replayScenario = prepared.scenario
+                replayScenario.width = Double(frame.size.width)
+                replayScenario.height = Double(frame.size.height)
+                let replaySession = try DesktopTestScreen(
+                    prepared.document,
+                    registry: prepared.registry,
+                    scenario: replayScenario,
+                    options: prepared.options,
+                    recordCalls: false,
+                    initialState: state,
+                    stubActions: true,
+                    disableTimers: true
+                )
+                if let saved = frame.scroll {
+                    restoreScroll(saved, in: replaySession)
+                }
+                let snapshotRows = replaySession.screen.elementInspector().inspectionTree(ElementInspectionQuery(limit: 513))
+                let detailTree = replaySession.screen.elementInspector().inspectionTree(
+                    ElementInspectionQuery(limit: 80, details: true, element: options.element, tokens: 2400)
+                )
+                return (snapshotRows, detailTree)
+            }
+        }
+    }
+
+    private struct CapturedPreviewTile {
+        let url: URL
+        let label: String
+        let rows: [[String: Any]]
+    }
+
+    static func previews(_ screen: URL?, variantsText: String, options: Options) throws -> [String: Any] {
+        guard runOnce == nil, renderFrame == nil else { throw Failure("a desktop test run is already active") }
+        let variants = try LoomPreviewSheet.decodeVariants(variantsText)
+        let prelude = try Prelude.cached(options.prelude)
+        let source: String
+        let scenarios: LoomScenarioFile?
+        let registry: LoomLibraries
+        let baseOptions: Options
+        if let screen {
+            source = try String(contentsOf: screen, encoding: .utf8)
+            scenarios = try LoomScenarioFile.load(beside: screen)
+            registry = try LoomPortableCheck.fixtureRegistry(for: screen, base: prelude.libraries)
+            baseOptions = options
+        } else if let contractsFile = options.contracts, let componentName = options.component {
+            let data = try Data(contentsOf: contractsFile)
+            var catalog = try JSONDecoder().decode([String: LoomComponentContract].self, from: data)
+            for (key, var item) in catalog where item.name.isEmpty {
+                item.name = key
+                catalog[key] = item
+            }
+            guard let contract = catalog[componentName] else { throw Failure("Unknown component \(componentName)") }
+            source = try LoomComponentContracts.probe(contract).0
+            scenarios = nil
+            registry = prelude.libraries
+            var synthetic = try Options([contractsFile.path])
+            synthetic.prelude = options.prelude
+            baseOptions = synthetic
+        } else {
+            throw Failure("--previews requires a screen or --component with --contracts")
+        }
+
+        let candidates = try LoomPreviewSheet.candidates(
+            variants,
+            source: source,
+            scenarios: scenarios,
+            skins: [],
+            edit: LoomPortableAST.apply
+        )
+        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent("loom-previews-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        var compiled: [String: Document] = [:]
+        var tilePixels: [PreviewSheetLayout.Pixels] = []
+        var capturedTiles: [CapturedPreviewTile] = []
+
+        for (index, candidate) in candidates.enumerated() {
+            let document: Document
+            if let cached = compiled[candidate.source] {
+                document = cached
+            } else {
+                if let screen {
+                    document = try Screen.compile(screen, prelude: prelude, source: candidate.source, registry: registry)
+                } else {
+                    document = try LoomCompiler.compile(candidate.source, prelude: prelude.text, libraries: registry)
+                }
+                compiled[candidate.source] = document
+            }
+            let probeState = try LoomTestState(candidate.scenario, for: document, registry: registry, recordCalls: false)
+            let size = probeState.size(for: document)
+            guard PreviewSheetLayout.fits(size, scale: candidate.scale, after: tilePixels) else {
+                throw Failure("Preview exceeds 16 megapixels or cannot render")
+            }
+
+            let tileURL = tempDir.appendingPathComponent("tile-\(index).png")
+            let captureScale = max(1.0, Double(candidate.scale))
+            var tileOptions = baseOptions
+            tileOptions.scale = captureScale
+            tileOptions.isFixture = true
+            var session: DesktopTestScreen?
+            var rows: [[String: Any]] = []
+            var captureError: Error?
+
+            GlassHost.capturing = true
+            PressFades.areInstant = true
+            renderFrame = { width, height, scale, _ in
+                guard captureError == nil else { return }
+                do {
+                    if session == nil {
+                        let created = try DesktopTestScreen(
+                            document,
+                            registry: registry,
+                            scenario: candidate.scenario,
+                            options: tileOptions,
+                            recordCalls: false
+                        )
+                        try created.playScenario()
+                        rows = created.screen.elementInspector().inspectionOfEverything()
+                        session = created
+                    }
+                    if let current = session {
+                        current.screen.frame(CGSize(width: Double(width), height: Double(height)), scale: Double(scale), time: current.test.seconds)
+                    }
+                } catch {
+                    captureError = error
+                }
+            }
+            let ok = loom_host_capture(tileURL.path, Float(size.width), Float(size.height), Float(captureScale), { w, h, s, t in
+                DesktopDocumentTests.renderFrame?(w, h, s, t)
+            }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
+            renderFrame = nil
+            GlassHost.capturing = false
+            PressFades.areInstant = false
+
+            if let captureError { throw captureError }
+            guard ok, FileManager.default.fileExists(atPath: tileURL.path) else {
+                throw Failure("Preview exceeds 16 megapixels or cannot render")
+            }
+            let pixelWidth = max(1, Int((size.width * candidate.scale).rounded()))
+            let pixelHeight = max(1, Int((size.height * candidate.scale).rounded()))
+            tilePixels.append(PreviewSheetLayout.Pixels(width: pixelWidth, height: pixelHeight))
+            capturedTiles.append(CapturedPreviewTile(
+                url: tileURL,
+                label: LoomPreviewSheet.tileLabel(for: candidate, size: size),
+                rows: rows
+            ))
+        }
+
+        guard let layout = PreviewSheetLayout(tilePixels) else { throw Failure("Empty sheet") }
+        let sheetURL = tempDir.appendingPathComponent("sheet.png")
+        var imageIDs: [UInt32] = []
+        var sheetTypesetter: Typesetter?
+        var sheetError: Error?
+        defer {
+            for id in imageIDs where id != 0 { loom_image_close(id) }
+        }
+
+        renderFrame = { width, height, _, _ in
+            guard sheetError == nil else { return }
+            do {
+                if imageIDs.isEmpty {
+                    imageIDs = capturedTiles.map { loom_image_open($0.url.path) }
+                }
+                if sheetTypesetter == nil {
+                    let palette = try Palette(file: nil, name: "Night")
+                    let images = try Images(icons: nil, media: nil)
+                    sheetTypesetter = Typesetter(palette: palette, images: images)
+                }
+                let background = Ink(0.14, 0.14, 0.14, 1).packed
+                loom_quad(0, 0, width, height, 0, 0, 0, 0, background, 0, 0)
+                let canvas = Canvas()
+                let face = Face(family: "", size: 12, weight: 500)
+                let white = Ink(1, 1, 1, 1)
+                for (index, tile) in capturedTiles.enumerated() {
+                    let labelRect = layout.topDownLabel(index)
+                    if let typesetter = sheetTypesetter {
+                        let block = typesetter.block(Typesetter.Key(
+                            spans: [Span(text: tile.label, face: face, ink: white)],
+                            width: Double(labelRect.width),
+                            limit: 1,
+                            truncation: .end
+                        ))
+                        canvas.text(block, x: Double(labelRect.minX), y: Double(labelRect.minY), width: Double(labelRect.width), align: .start)
+                    }
+                    let picRect = layout.topDownPicture(index)
+                    let id = index < imageIDs.count ? imageIDs[index] : 0
+                    if id != 0 {
+                        _ = loom_image_paint(
+                            id, 0,
+                            Float(picRect.minX), Float(picRect.minY), Float(picRect.width), Float(picRect.height),
+                            Float(picRect.minX), Float(picRect.minY), Float(picRect.width), Float(picRect.height),
+                            0, 0, 0, 0, 0, 1
+                        )
+                    }
+                }
+            } catch {
+                sheetError = error
+            }
+        }
+        let sheetCaptured = loom_host_capture(sheetURL.path, Float(layout.width), Float(layout.height), 1.0, { w, h, s, t in
+            DesktopDocumentTests.renderFrame?(w, h, s, t)
+        }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
+        renderFrame = nil
+
+        if let sheetError { throw sheetError }
+        guard sheetCaptured, let pngData = try? Data(contentsOf: sheetURL), !pngData.isEmpty else {
+            throw Failure("Failed to encode the contact sheet")
+        }
+        let reports = LoomPreviewSheet.variantReports(for: capturedTiles.map { ($0.label, $0.rows) })
+        return try LoomPreviewSheet.reply(reports: reports, layout: layout, output: options.out, pngData: pngData)
+    }
+
+    private static func findElement(id: String, in element: Element) -> Element? {
+        if element.style.id == id { return element }
+        for child in element.children where element.hostsChosenAlternative(child) {
+            if let match = findElement(id: id, in: child) { return match }
+        }
+        return nil
+    }
+
+    private static func firstScrollable(in session: DesktopTestScreen, includeHorizontal: Bool) -> Element? {
+        func find(_ element: Element) -> Element? {
+            if element.kind == .scroll, element.maxScrollOffset > 0, session.isVisible(element) {
+                return element
+            }
+            if includeHorizontal, element.kind == .hscroll, max(0, element.contentSize.width - element.frame.width) > 0, session.isVisible(element) {
+                return element
+            }
+            for child in element.children where element.hostsChosenAlternative(child) {
+                if let match = find(child) { return match }
+            }
+            return nil
+        }
+        return find(session.runtime.root)
+    }
+
+    private static func elementCounts(in root: Element) -> (total: Int, leaf: Int) {
+        var total = 0
+        var leaf = 0
+        func visit(_ element: Element) {
+            if !element.kind.isTransparent {
+                total += 1
+                if element.children.isEmpty { leaf += 1 }
+            }
+            for child in element.children where element.hostsChosenAlternative(child) {
+                visit(child)
+            }
+        }
+        visit(root)
+        return (total, leaf)
+    }
 }
 
 private final class DesktopTestScreen: LoomTestScreen {
     let test: LoomTestState
     let screen: Screen
     let scale: Double
+    let prepareMs: Double
+    private var currentSize: CGSize
+    private let onUpdate: ((DesktopTestScreen) -> Void)?
     var runtime: LoomRuntime { screen.runtime }
 
-    init(_ document: Document, registry: LoomLibraries, scenario: LoomScenario, options: Options) throws {
-        let test = try LoomTestState(scenario, for: document, registry: registry)
+    init(
+        _ document: Document,
+        registry: LoomLibraries,
+        scenario: LoomScenario,
+        options: Options,
+        diagnostics: LoomDiagnostics? = nil,
+        recordCalls: Bool = true,
+        profiler: LoomProfiler? = nil,
+        initialState: [String: Value] = [:],
+        stubActions: Bool = false,
+        disableTimers: Bool = false,
+        onPrepare: ((LoomRuntime) throws -> Void)? = nil,
+        onUpdate: ((DesktopTestScreen) -> Void)? = nil
+    ) throws {
+        let start = ContinuousClock.now
+        let test = try LoomTestState(scenario, for: document, registry: registry, recordCalls: recordCalls)
         self.test = test
+        self.onUpdate = onUpdate
         scale = options.scale
         var settings = options
         settings.size = test.size(for: document)
@@ -54,19 +721,53 @@ private final class DesktopTestScreen: LoomTestScreen {
         values.strings = scenario.strings
         values.theme = scenario.theme
         values.rightToLeft = scenario.direction == "rtl"
-        let fixture = Screen.Fixture(document: document, scenario: values, registry: registry,
-                                     libraries: { test.libraries($0, for: document) }, prepare: test.installClocks)
-        screen = try Screen(settings, fixture: fixture)
+        var prepareError: Error?
+        let fixture = Screen.Fixture(
+            document: document,
+            scenario: values,
+            registry: registry,
+            libraries: { base in
+                let resolved = test.libraries(base, for: document)
+                if stubActions {
+                    for name in document.functions where registry.functions(named: name).contains(where: { $0.kind == .action }) {
+                        resolved.implementAction(name) { _, _ in }
+                    }
+                }
+                return resolved
+            },
+            prepare: { runtime in
+                if disableTimers {
+                    test.disableTimers(on: runtime)
+                } else {
+                    test.installClocks(on: runtime)
+                }
+                if let onPrepare {
+                    do { try onPrepare(runtime) } catch { prepareError = error }
+                }
+            },
+            diagnostics: diagnostics,
+            profiler: profiler
+        )
+        screen = try Screen(settings, state: initialState, fixture: fixture)
+        currentSize = screen.initialSize
         screen.clock.uptime = { test.seconds }
         screen.emitted = { name, args in
             test.record(name, args)
             return true
         }
+        prepareMs = (.now - start) / .milliseconds(1)
         update()
+        if let prepareError { throw prepareError }
     }
 
     func update() {
-        screen.frame(screen.initialSize, scale: scale, time: test.seconds)
+        screen.frame(currentSize, scale: scale, time: test.seconds)
+        onUpdate?(self)
+    }
+
+    func resize(width: Double) {
+        currentSize = CGSize(width: width, height: currentSize.height)
+        update()
     }
 
     func settle() {

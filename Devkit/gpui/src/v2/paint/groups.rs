@@ -1,5 +1,5 @@
 use super::*;
-use cache::{GUTTER, PAGE};
+use cache::GUTTER;
 use gpu::GpuTexture;
 use objc2_metal::MTLTexture;
 
@@ -34,8 +34,32 @@ fn cover(bounds: Rect) -> Rect {
     )
 }
 
+fn join(a: Rect, b: Rect) -> Rect {
+    let empty = |r: Rect| r.size.width.0 <= 0. || r.size.height.0 <= 0.;
+    if empty(a) {
+        return b;
+    }
+    if empty(b) {
+        return a;
+    }
+    let x = a.origin.x.0.min(b.origin.x.0);
+    let y = a.origin.y.0.min(b.origin.y.0);
+    let right = a.right().0.max(b.right().0);
+    let bottom = a.bottom().0.max(b.bottom().0);
+    rect(x, y, right - x, bottom - y)
+}
+
 fn extent(area: Rect) -> (u32, u32) {
     (area.size.width.0 as u32, area.size.height.0 as u32)
+}
+
+fn shrink_to_fit((w, h): (u32, u32)) -> f32 {
+    let (w, h) = (crate::budget::padded(w), crate::budget::padded(h));
+    if dimensions(w, h).is_ok() {
+        return 1.;
+    }
+    let (w, h) = (w as f32, h as f32);
+    (MAX_GROUP_SIDE / w.max(h)).min((MAX_GROUP_PIXELS / (w * h)).sqrt())
 }
 
 fn path_bounds(item: &Record) -> Rect {
@@ -55,7 +79,7 @@ fn path_bounds(item: &Record) -> Rect {
         };
         for j in 0..n {
             let [x, y] = floats(cmd, 4 + 8 * j);
-            bounds = bounds.join(&rect(x - 1., y - 1., 2., 2.));
+            bounds = join(bounds, rect(x - 1., y - 1., 2., 2.));
         }
     }
     bounds.dilate(Px(margin))
@@ -65,13 +89,6 @@ fn measure(items: Records<'_>, range: Range<usize>, m: Transform) -> Rect {
     let mut total = Rect::default();
     let mut i = range.start;
     while i < range.end {
-        if let Records::List(list) = items
-            && let Some([x, y, w, h]) = list.leaf_rect(i)
-        {
-            total = total.join(&map(rect(x, y, w, h), m));
-            i += 1;
-            continue;
-        }
         let item = &items.at(i);
         let p = item.p;
         let children = i + 1..item.end;
@@ -84,7 +101,7 @@ fn measure(items: Records<'_>, range: Range<usize>, m: Transform) -> Rect {
                 let offset = point(Px(m.sx * dx + m.kx * dy), Px(m.ky * dx + m.sy * dy));
                 let stretch = (m.sx.abs() + m.kx.abs()).max(m.ky.abs() + m.sy.abs());
                 let shadow = (content + offset).dilate(Px(3. * blur * stretch));
-                content.join(&shadow)
+                join(content, shadow)
             }
             11 => measure(items, children, m.pre_concat(transform(p))),
             66 => measure(items, i + 1..item.split, m).intersect(&measure(
@@ -97,12 +114,12 @@ fn measure(items: Records<'_>, range: Range<usize>, m: Transform) -> Rect {
                 let mut r = rect(x, y, w, h);
                 if item.op == 3 && word(p, 60) & 255 != 0 {
                     let [dx, dy, blur, spread] = floats(p, 44);
-                    r = r.join(&(r + point(Px(dx), Px(dy))).dilate(Px(spread + 3. * blur.max(0.))));
+                    r = join(r, (r + point(Px(dx), Px(dy))).dilate(Px(spread + 3. * blur.max(0.))));
                 }
                 map(r, m)
             }
         };
-        total = total.join(&area);
+        total = join(total, area);
         i = item.end + 1;
     }
     total
@@ -111,6 +128,22 @@ fn measure(items: Records<'_>, range: Range<usize>, m: Transform) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::v2::list::Content;
+
+    #[test]
+    fn joined_areas_are_the_bounds_gpui_joins() {
+        let (mut total, mut expected) = (Rect::default(), Rect::default());
+        for i in 0..600 {
+            if i % 5 == 0 {
+                (total, expected) = Default::default();
+            }
+            let at = |step: i32| (i * step % 97) as f32 * 0.37 - 13.1;
+            let next = rect(at(31), at(53), at(7).max(0.), at(11).max(0.));
+            total = join(total, next);
+            expected = expected.join(&next);
+            assert_eq!(total, expected, "area {i}");
+        }
+    }
 
     #[test]
     fn a_turned_group_measures_its_shadow_where_it_is_cast() {
@@ -135,10 +168,10 @@ mod tests {
             let start = 8 + index * 4;
             quad[start..start + 4].copy_from_slice(&value.to_le_bytes());
         }
-        list.push(3, &quad, None, None, None, None).unwrap();
+        list.push(3, &quad, None, Content::Plain).unwrap();
         quad[52..56].copy_from_slice(&30f32.to_le_bytes());
         quad[68] = 255;
-        list.push(3, &quad, None, None, None, None).unwrap();
+        list.push(3, &quad, None, Content::Plain).unwrap();
         list.link(size(DevicePixels(100), DevicePixels(100)), 1.).unwrap();
 
         let inline = [list.record(0), list.record(1)];
@@ -176,6 +209,8 @@ fn apply(m: Transform, x: f32, y: f32) -> [f32; 2] {
     [m.sx * x + m.kx * y + m.tx, m.ky * x + m.sy * y + m.ty]
 }
 
+const MAX_GROUP_PIXELS: f32 = 33_000_000.;
+const MAX_GROUP_SIDE: f32 = 16_000.;
 const MAX_SHADOW_PIXELS: f32 = 8_388_608.;
 const MAX_SHADOW_SIDE: f32 = 8192.;
 /// Shadows with a smaller sigma are blurred at full size, pixel by pixel.
@@ -303,7 +338,15 @@ impl Painter<'_, '_> {
             children.start = item.split + 1;
             bounds = bounds.intersect(&measure(self.items, children.clone(), m));
         }
-        let source = cover(bounds.intersect(&map(state.clip, inverse)));
+        let mut source = cover(bounds.intersect(&map(state.clip, inverse)));
+        if item.op == 11 {
+            let fit = shrink_to_fit(extent(source));
+            if fit < 1. {
+                m = m.post_scale(fit, fit);
+                projection = projection.pre_scale(1. / fit, 1. / fit);
+                source = cover(source.map(|v| Px(v.0 * fit)));
+            }
+        }
         let dest = cover(map(source, projection).intersect(&state.clip));
         if source.is_empty() || dest.is_empty() {
             return Ok(());
@@ -373,7 +416,11 @@ impl Painter<'_, '_> {
             layer
         } else if let Some((page, x, y)) = slot {
                 self.cache.rasters += 1;
-                let mut target = std::mem::take(&mut self.cache.pages[page].scene);
+                let scratch = &mut self.cache.pages[page];
+                let (x, y) = if scratch.tall { (y, x) } else { (x, y) };
+                let (width, height) = scratch.size();
+                let (width, height) = (width as f32, height as f32);
+                let mut target = std::mem::take(&mut scratch.scene);
                 let at = |x: u32| State {
                     matrix: m.post_translate(x as f32 - source.left().0, y as f32 - source.top().0),
                     clip: rect(x as f32, y as f32, sw as f32, sh as f32),
@@ -388,8 +435,6 @@ impl Painter<'_, '_> {
                 self.level -= 1;
                 self.cache.pages[page].scene = target;
                 drawn?;
-                let width = PAGE as f32;
-                let height = self.cache.pages[page].height as f32;
                 let uv = [
                     x as f32 / width,
                     y as f32 / height,
@@ -680,8 +725,13 @@ impl Painter<'_, '_> {
                 let clip = state.shape(item);
                 state = state.with_content_mask(clip.bounds);
                 if clip.is_rounded() {
-                    if simple && state.shape(single).fits_inside_corners_of(&clip) {
-                        state.rounded = Some(clip);
+                    let cut = State { rounded: Some(clip), ..state };
+                    let bends_border = single.op == 3
+                        && scalar(single.p, 36) > 0.
+                        && word(single.p, 40) & 255 != 0
+                        && cut.shape(single).radii != state.shape(single).radii;
+                    if simple && !bends_border && state.shape(single).fits_inside_corners_of(&clip) {
+                        state = cut;
                     } else {
                         return self.isolate(scene, state, i);
                     }

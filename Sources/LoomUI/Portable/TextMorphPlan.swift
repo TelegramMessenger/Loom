@@ -49,8 +49,16 @@ struct TextMorphRaster: Equatable {
     let scale: CGFloat
     let outset: CGSize
 
-    func pixel(y: CGFloat) -> Int { max(0, min(height, Int((y * scale).rounded()))) }
-    func pixel(x: CGFloat) -> Int { max(0, min(width, Int(((x + outset.width) * scale).rounded()))) }
+    func pixel(y: CGFloat) -> Int {
+        let raw = (y * scale).rounded()
+        guard raw.isFinite else { return raw > 0 ? height : 0 }
+        return Int(max(0, min(CGFloat(height), raw)))
+    }
+    func pixel(x: CGFloat) -> Int {
+        let raw = ((x + outset.width) * scale).rounded()
+        guard raw.isFinite else { return raw > 0 ? width : 0 }
+        return Int(max(0, min(CGFloat(width), raw)))
+    }
 
     func contents(_ slice: TextMorphSlice) -> CGRect {
         CGRect(x: CGFloat(slice.left) / CGFloat(width), y: CGFloat(slice.top) / CGFloat(height),

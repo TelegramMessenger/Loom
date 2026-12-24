@@ -8,6 +8,7 @@ public struct LoomMediaSource: Equatable {
     public let loop: Bool
     public let once: Bool
     public let still: Bool
+    public let last: Bool
     public let playing: Bool
     public let autoplay: Bool
     public let from: Int?
@@ -41,6 +42,7 @@ public struct LoomMediaSource: Equatable {
         loop = parts.contains("loop")
         once = parts.contains("once")
         still = parts.contains("still")
+        last = parts.contains("last")
         playing = !parts.contains("paused")
         autoplay = !parts.contains("manual")
         from = options["from"].flatMap { Int($0) }.map { max(0, $0) }
@@ -54,10 +56,11 @@ public struct LoomMediaSource: Equatable {
 
     public func frameRange(count: Int) -> ClosedRange<Int>? {
         guard count > 0 else { return nil }
-        let last = count - 1
-        let start = min(from ?? 0, last)
-        let end = min(to ?? last, last)
-        return start <= end ? start...end : end...start
+        let final = count - 1
+        let start = min(from ?? 0, final)
+        let end = min(to ?? final, final)
+        let range = start <= end ? start...end : end...start
+        return last ? range.upperBound...range.upperBound : range
     }
 
     public func frameTriggers(count: Int) -> [Int] {

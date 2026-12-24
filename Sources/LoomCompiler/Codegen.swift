@@ -172,9 +172,28 @@ public enum LoomCompiler {
                     file.components.merge(prelude.components) { local, _ in local }
                 }
             }
+            for shader in prelude.shaders where !file.shaders.contains(where: { $0.name == shader.name }) {
+                file.shaders.append(shader)
+            }
             if !prelude.types.isEmpty {
                 preludeTypesOnly = file.types.isEmpty
                 file.types.merge(prelude.types) { local, _ in local }
+            }
+            let declared = Set(file.functions.map(\.name)).union(file.actionFunctions.keys)
+            for function in prelude.functions(reachableFrom: referencing) {
+                if declared.contains(function.name) {
+                    let local = file.functions.first { $0.name == function.name }?.loc ?? file.actionFunctions[function.name]?.loc
+                    throw CompileError(message: "func \(function.name) has the name of a prelude func; rename it", line: local?.line ?? 1, column: local?.column ?? 1)
+                }
+                file.functions.append(function)
+                if let types = prelude.functionTypes[function.name] { file.functionTypes[function.name] = types }
+                if let bindings = prelude.funcBindings[function.name] { file.funcBindings[function.name] = bindings }
+                if var linked = graph {
+                    for module in linked.sources.keys where linked.visible[module]?[function.name] == nil {
+                        linked.visible[module, default: [:]][function.name] = function.name
+                    }
+                    graph = linked
+                }
             }
             if !prelude.constants.isEmpty {
                 var linked = graph ?? ModuleGraph()
@@ -353,6 +372,7 @@ struct Codegen {
     var textureSourceIDs = Set<String>()
     var dynamicTextureSource = false
     var analyzedShaders: [Int: LoomShaderInfo] = [:]
+    var portableShaders: [Int: Result<LoomShaderProgram, ShaderLanguageError>] = [:]
     var nodes: [Node] = []
     var exprs: [Expr] = []
     private var exprIndex: Set<IndexedExpression> = []
@@ -2799,7 +2819,51 @@ struct Codegen {
         return try constant(e, scope, &code)
     }
 
+    private func literalData(_ e: ExprAST, budget: inout Int) -> Value? {
+        budget -= 1
+        guard budget >= 0 else { return nil }
+        switch e {
+        case let .literal(value): return value
+        case let .unary(.neg, .literal(.int(n))) where n != Int.min: return .int(-n)
+        case let .unary(.neg, .literal(.double(d))): return .double(-d)
+        case let .list(items):
+            guard items.count <= VM.collectionLimit else { return nil }
+            var values: [Value] = []
+            values.reserveCapacity(items.count)
+            for item in items {
+                guard let value = literalData(item, budget: &budget) else { return nil }
+                values.append(value)
+            }
+            return .list(values)
+        case let .record(fields):
+            guard fields.count <= Self.literalChunk * 2, Set(fields.map(\.0)).count == fields.count else { return nil }
+            var code: [Instr] = []
+            for (_, field) in fields {
+                guard let value = literalData(field, budget: &budget) else { return nil }
+                code.append(.push(value))
+            }
+            code.append(.makeRecord(fields.map(\.0)))
+            var work = 0
+            let value = VM.eval(Expr(code: code), slots: [], locals: [], env: nil, program: exprs, work: &work)
+            return value.isNull ? nil : value
+        default: return nil
+        }
+    }
+
+    func foldedLiteral(_ e: ExprAST) -> Value? {
+        switch e {
+        case .list, .record:
+            var budget = VM.collectionLimit * 4
+            return literalData(e, budget: &budget)
+        default: return nil
+        }
+    }
+
     private mutating func constant(_ e: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws -> Value? {
+        if let value = foldedLiteral(e) {
+            foldExceeded = false
+            return value
+        }
         switch e {
         case let .literal(value):
             foldExceeded = false

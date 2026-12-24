@@ -107,6 +107,7 @@ final class LoomFrameClock {
         #if DEBUG || LOOM_TEST_CLOCK
         driven = false
         #endif
+        if cancelRequest != nil { DispatchQueue.main.async { LoomFrameCommit.drainInFrame() } }
         stop()
         stopObserving?()
     }

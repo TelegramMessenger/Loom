@@ -19,6 +19,11 @@ public extension LoomPictureDrawing {
         guard let context = CGContext(data: nil, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: LoomBitmap.rowBytes(pixelWidth),
                                       space: space ?? deviceColorSpace, bitmapInfo: format) else { return nil }
         context.scaleBy(x: scale, y: scale)
+        draw(in: context)
+        return LoomPicture(context, isHighQuality: isHighQuality)
+    }
+
+    internal func draw(in context: CGContext) {
         var mask: Mask?
         for step in steps {
             if step.mask != mask {
@@ -35,7 +40,6 @@ public extension LoomPictureDrawing {
             step.draw(in: context)
         }
         if mask != nil { context.restoreGState() }
-        return LoomPicture(context, isHighQuality: isHighQuality)
     }
 
     func image() -> LoomPixelImage? { render()?.makeImage() }

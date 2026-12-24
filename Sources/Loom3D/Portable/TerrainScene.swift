@@ -380,6 +380,23 @@ extension Scene3DModel {
         return (p.xyz, normal)
     }
 
+    func applySculpt(_ args: [Value], physics: ScenePhysics?, awake: inout Bool) -> Bool {
+        func num(_ i: Int) -> Float? { args.clampedFloat(at: i, limit: 1e6) }
+        guard let id = args.first?.asString, let n = terrainNode(id),
+              let x = num(1), let z = num(2), let radius = num(3), radius > 0, let amount = num(4), amount != 0 else { return false }
+        let supports = physics?.terrainSupports(n, x: x, z: z, radius: radius, scene: self) ?? [:]
+        let changed = sculpt(n, x: x, z: z, radius: radius, amount: amount)
+        guard !changed.isEmpty else { return false }
+        if n.bodySpec != .null {
+            if let terrain = n.terrain, n.body >= 0 {
+                for i in changed.sorted() where i < terrain.colliderShapes.count { physics?.world.refitHeightfield(terrain.colliderShapes[i]) }
+            }
+            physics?.wakeTerrainSupports(supports, on: n, scene: self)
+            awake = true
+        }
+        return true
+    }
+
     func sculpt(_ n: Node3D, x: Float, z: Float, radius: Float, amount: Float) -> Set<Int> {
         guard let terrain = n.terrain, terrain.grid.samples != nil else { return [] }
         let changed = terrain.grid.sculpt(x: x, z: z, radius: radius, amount: amount, transform: n.terrainMatrix)

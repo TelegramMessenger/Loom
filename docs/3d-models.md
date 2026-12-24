@@ -62,6 +62,8 @@ Model3DAsset (shared, cached in ModelLibrary) ──▶ AnimationPlayer3D (per n
 
 Model names are 1–200 bytes. Below app trust, a view without a `models` source resolves no models.
 
+On Linux and Windows, supply the same `LoomModelAssetSource` to `SceneDriver3D(trust:models:)` or set `Options.models` in LoomDesktop. The [desktop CLI](../Devkit/desktop/README.md) accepts `--models` with a JSON map of names to payload files. A source resolves names within its own scope. If it has no entry, that model stays absent even if an app registered the same name globally.
+
 ## Payload format (`LoomModelPayload`)
 
 `ModelPreviewPayload` uses the little-endian magic `0x334D4754` (`TGM3`) for both versions; the next 32-bit field is the version.
@@ -117,7 +119,7 @@ Every decode rejects:
 |---|---|
 | Meshes: `TRIANGLES`, `TRIANGLE_STRIP`, `TRIANGLE_FAN` (points and lines are skipped), indexed or not, `POSITION`, `NORMAL`, `TEXCOORD_n`, sparse accessors, `KHR_mesh_quantization` | One payload mesh per primitive instance. Static meshes are baked to world space (normals by the inverse transpose, winding flipped under mirroring); missing normals are generated. |
 | Materials: `pbrMetallicRoughness` base colour factor (linear, converted to sRGB), metallic and roughness factors, `doubleSided`, `KHR_materials_unlit` | PBR or constant material. A `metallicRoughnessTexture` is averaged into the two factors. |
-| `baseColorTexture` (PNG, JPEG, or still WebP via `EXT_texture_webp`) from a buffer view or data URI | RGBA8 texture, downscaled to `maxTextureDimension`; dropped (the material keeps its colour) past `maxTextures` / `maxTextureBytes`. |
+| `baseColorTexture` (PNG, JPEG, or still WebP via `EXT_texture_webp`) from a buffer view or data URI | RGBA8 texture, downscaled to `maxTextureDimension`; dropped (the material keeps its colour) past `maxTextures` / `maxTextureBytes`. Its alpha counts only when the material's `alphaMode` is `MASK` or `BLEND`. |
 | Base colour UVs: `baseColorTexture.texCoord` and `KHR_texture_transform` (required or optional) | Each primitive keeps one UV set. The extension’s `texCoord` overrides the texture’s set (default `0`). Scale, rotation in radians about the origin and offset are applied in that order, **before** converting V to `1 − V`. UVs are not clamped. |
 | Node hierarchy: TRS or `matrix`, default scene or all roots | Skeleton joints: every skin joint and every animated node with a mesh below it, plus their ancestors, so joint names are node names (`.attach("head")`). Meshes on non-skinned nodes under an animated node are bound rigidly to it (a spinning propeller). |
 | Skins: `joints`, `inverseBindMatrices`, `JOINTS_0/1`, `WEIGHTS_0/1` | All skins share one skeleton; a node bound by two skins with different inverse bind matrices is duplicated (`name~skin`). The 4 largest influences are kept and normalised. |

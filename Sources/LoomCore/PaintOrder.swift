@@ -1,5 +1,5 @@
 extension Element {
-    @inlinable public var hasChildren: Bool { !storedChildren.isEmpty }
+    public var hasChildren: Bool { !storedChildren.isEmpty }
 
     public var raisesChildren: Bool { storedChildren.contains { $0.isRaised } }
 

@@ -141,7 +141,7 @@ extension SVGBuilder {
         guard index < c.nodes.count else { return nil }
         if p["overflow"] != "visible" {
             let key = PaintKey(element: id, width: size.width, height: size.height)
-            if clipIndex[key] == nil { clipIndex[key] = try markerClip(size) }
+            if clipIndex[key] == nil { clipIndex[key] = try rectangleClip(CGRect(origin: .zero, size: size)) }
             c.nodes[index].clip = clipIndex[key] ?? -1
         }
         let orient = (p["orient"] ?? "0").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -167,11 +167,12 @@ extension SVGBuilder {
         return scanner.atEnd && angle.isFinite ? CGFloat(angle) : 0
     }
 
-    private mutating func markerClip(_ size: CGSize) throws -> Int32 {
+    mutating func rectangleClip(_ bounds: CGRect, transform: Int32 = -1) throws -> Int32 {
         try spend()
         var rectangle = PathSink(points: [], verbs: [])
-        rectangle.rect(0, 0, size.width, size.height, 0, 0)
+        rectangle.rect(bounds.minX, bounds.minY, bounds.width, bounds.height, 0, 0)
         var clip = VectorClip()
+        clip.transform = transform
         var shape = VectorNode()
         clip.start = Int32(c.clipNodes.count)
         clip.end = clip.start + 1

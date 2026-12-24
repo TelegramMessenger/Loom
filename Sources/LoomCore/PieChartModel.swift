@@ -146,7 +146,9 @@ public struct PieChartCountUp {
 
     public mutating func advance<Color, Badge, Particle>(_ model: PieChartModel<Color, Badge, Particle>, to time: Double) -> Bool {
         guard isRunning else { return false }
-        let due = 1 + Int(((time - start) * Self.rate + 0.0001).rounded(.down))
+        let raw = ((time - start) * Self.rate + 0.0001).rounded(.down)
+        guard raw.isFinite else { return false }
+        let due = 1 + Int(max(0, min(Double(Int.max - 2), raw)))
         guard due > steps else { return false }
         while steps < due, isRunning {
             model.stepCount(&counts)
@@ -166,7 +168,10 @@ public struct PieChartHover {
     public init() {}
 
     public func frame(at time: Double) -> Int {
-        max(0, min(frames - 1, Int(((time - start) * LoomPieChartSimulation.hoverRate + 0.0001).rounded(.down))))
+        guard frames > 1 else { return 0 }
+        let raw = ((time - start) * LoomPieChartSimulation.hoverRate + 0.0001).rounded(.down)
+        guard raw.isFinite else { return raw > 0 ? frames - 1 : 0 }
+        return Int(max(0, min(Double(frames - 1), raw)))
     }
 
     public func isRunning(at time: Double) -> Bool {

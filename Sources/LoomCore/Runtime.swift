@@ -604,7 +604,7 @@ public final class Element {
     public let node: Int32
     public let kind: NodeKind
     private var storedHitFlags: UInt8 = 0
-    var storedPaintKinds: UInt8 = 0
+    private var storedPaintFlags: UInt8 = 0
     private var cachedLayoutParentKind: NodeKind??
     private var styleValue = Style()
     var storedStyle: Style {
@@ -621,11 +621,14 @@ public final class Element {
         body(&s)
         swap(&s, &storedStyle)
     }
-    @usableFromInline var storedChildren: [Element] = []
+    var storedChildren: [Element] = []
     private var storedParent: UnownedElement?
     public internal(set) var children: [Element] {
-        @inlinable get { storedChildren }
-        set { storedChildren = newValue }
+        get { storedChildren }
+        set {
+            revise()
+            storedChildren = newValue
+        }
     }
     public internal(set) var parent: Element? {
         get { storedParent?.element }
@@ -635,7 +638,7 @@ public final class Element {
     var storedDirty: Dirty = [.created]
     private var storedBits: UInt8 = Element.touchedBit
     private var measuredRange = MeasureWidthRange.exact
-    @usableFromInline var storedStyleStamp: UInt32 = 0
+    var storedStyleStamp: UInt32 = 0
     public internal(set) var key: Value {
         get { storedKey }
         set {
@@ -707,8 +710,9 @@ public final class Element {
     public var rightToLeft: Bool { storedDirection & Element.directionRTL != 0 }
     public var mirroredInParent: Bool { storedDirection & Element.directionMirrored != 0 }
     public internal(set) var styleStamp: UInt32 {
-        @inlinable get { storedStyleStamp }
+        get { storedStyleStamp }
         set {
+            revise()
             storedStyleStamp = newValue
             textMeasureWidth = .nan
         }
@@ -719,11 +723,30 @@ public final class Element {
         set { storedHitFlags = newValue }
     }
 
-    @usableFromInline var storedFrame = CGRect.zero
+    private var storedFrame = CGRect.zero
     public internal(set) var frame: CGRect {
-        @inlinable get { storedFrame }
-        set { storedFrame = newValue }
+        get { storedFrame }
+        set {
+            if storedFrame.size != newValue.size {
+                revise()
+            } else if storedFrame.origin != newValue.origin {
+                parent?.revise()
+            }
+            storedFrame = newValue
+        }
     }
+    func revise() {
+        guard !isRevised else { return }
+        isRevised = true
+        var next = parent
+        while let e = next, !e.isRevised {
+            e.isRevised = true
+            next = e.parent
+        }
+    }
+
+    public func acceptRevision() { isRevised = false }
+
     private var measuredProposal = CGSize.zero
     private var measuredSize = CGSize.zero
     var storedProposal: CGSize { measuredProposal }
@@ -758,7 +781,7 @@ public final class Element {
         get { storedTextStamp }
         set { storedTextStamp = newValue }
     }
-    @usableFromInline var storedRenderObject: AnyObject?
+    var storedRenderObject: AnyObject?
     var storedTextLayout: AnyObject?
     public var dirty: Dirty {
         get { storedDirty }
@@ -770,6 +793,15 @@ public final class Element {
     }
     public var backgroundPaint: Bool { storedPaintKinds == Element.backgroundPaint }
     public var textPaint: Bool { storedPaintKinds == Element.textPaint }
+    static let revisedBit: UInt8 = 0x80
+    var storedPaintKinds: UInt8 {
+        get { storedPaintFlags & ~Element.revisedBit }
+        set { storedPaintFlags = storedPaintFlags & Element.revisedBit | newValue }
+    }
+    public private(set) var isRevised: Bool {
+        get { storedPaintFlags & Element.revisedBit != 0 }
+        set { storedPaintFlags = newValue ? storedPaintFlags | Element.revisedBit : storedPaintFlags & ~Element.revisedBit }
+    }
     static let shaderPaint: UInt8 = 1
     static let backgroundPaint: UInt8 = 2
     static let otherPaint: UInt8 = 4
@@ -795,7 +827,7 @@ public final class Element {
         set { storedCullPlain = newValue }
     }
     public var renderObject: AnyObject? {
-        @inlinable get { storedRenderObject }
+        get { storedRenderObject }
         set { storedRenderObject = newValue }
     }
     public var textLayout: AnyObject? {
@@ -1100,6 +1132,8 @@ public final class LoomRuntime {
     package let hasTransitions: Bool
     package let hasOpacity: Bool
     public private(set) var busyGeneration = 0
+    public private(set) var changeCount = 0
+    public private(set) var childGeneration = 0
     public private(set) var hasBeenBusy: Bool
     public let hasTabOptOuts: Bool
     public let hasAdjustables: Bool
@@ -1557,6 +1591,12 @@ public final class LoomRuntime {
     private var localPatchFields: [String] = []
     private var localPatchWhole = SlotSet()
     private var localPatchRecords: [LocalRecordChange] = []
+    private var localPatchMemoLocal = -1
+    private var localPatchMemoFields: [String] = []
+    private var localPatchMemoGeneration: UInt32 = 0
+    private var localPatchMemoActive: UInt32 = 0
+    private var localPatchMemoDisabled = false
+    private var localPatchMemoResults: [UInt16] = []
     private var localReadSummaries: [LocalReadSummary?] = []
     private lazy var argumentReads = LoomArgumentReads(exprs)
     private var refinedDeps: [ExprFieldDeps?] = []
@@ -3621,11 +3661,48 @@ public final class LoomRuntime {
         return false
     }
 
+    private func beginLocalPatchMemo(_ local: Int, _ fields: [String]) {
+        guard !localPatchMemoDisabled, trust == .app, local >= 0, local < LoomRuntime.bindLocalsPatch,
+              exprs.count <= 16_384, fields.count <= 4,
+              fields.allSatisfy({ $0.utf8.count <= 64 }) else { return }
+        if localPatchMemoGeneration == 0 || localPatchMemoLocal != local || localPatchMemoFields != fields {
+            localPatchMemoGeneration &+= 2
+            if localPatchMemoGeneration == 0 {
+                localPatchMemoDisabled = true
+                localPatchMemoResults = []
+                localPatchMemoFields = []
+                return
+            }
+            if UInt16(truncatingIfNeeded: localPatchMemoGeneration) == 0 {
+                localPatchMemoGeneration &+= 2
+                localPatchMemoResults = [UInt16](repeating: 0, count: exprs.count)
+            } else if localPatchMemoResults.count != exprs.count {
+                localPatchMemoResults = [UInt16](repeating: 0, count: exprs.count)
+            }
+            localPatchMemoLocal = local
+            localPatchMemoFields = fields
+        }
+        localPatchMemoActive = localPatchMemoGeneration
+    }
+
     @inline(__always)
     private func localAffected(_ ex: Expr, _ x: Int32) -> Bool {
         guard ex.usesLocals else { return false }
         if localPatchLocal < 0 { return true }
-        if localPatchRecords.isEmpty { return localPatchMatches(ex) }
+        if localPatchRecords.isEmpty {
+            let generation = localPatchMemoActive
+            if trust == .app, generation != 0, generation == localPatchMemoGeneration,
+               localPatchLocal == localPatchMemoLocal, localPatchWhole.isEmpty {
+                let i = Int(x)
+                let stamp = UInt16(truncatingIfNeeded: generation)
+                let cached = localPatchMemoResults[i]
+                if cached & ~UInt16(1) == stamp { return cached & 1 != 0 }
+                let matches = localPatchMatches(ex)
+                localPatchMemoResults[i] = stamp | (matches ? 1 : 0)
+                return matches
+            }
+            return localPatchMatches(ex)
+        }
         return recordPatchMatches(x)
     }
 
@@ -4661,6 +4738,7 @@ public final class LoomRuntime {
         if d.contains(.paint) { e.storedPaintKinds = (e.dirty.contains(.paint) ? e.storedPaintKinds : 0) | paint }
         if e.dirty.isSubset(of: .moved) { notePendingChanged(e) }
         e.dirty.formUnion(d)
+        changeCount &+= 1
         e.styleStamp &+= 1
         if e.styleStamp == .max { e.styleStamp = 0 }
         let layout = d.contains(.layout) || d.contains(.children)
@@ -4668,6 +4746,7 @@ public final class LoomRuntime {
             pending.needsLayout = true
             if d.contains(.children), !sameRowOrder {
                 pending.changesChildren = true
+                childGeneration &+= 1
                 if e.isLazy { e.lazyState.invalidateCreatedRange() }
             }
             if d.contains(.children) || parentChange == .visibility {
@@ -6216,11 +6295,14 @@ public final class LoomRuntime {
         let savedFields = localPatchFields
         let savedWhole = localPatchWhole
         let savedRecords = localPatchRecords
+        let savedMemoActive = localPatchMemoActive
+        localPatchMemoActive = 0
         localPatchRecords = []
         if let fields {
             localPatchLocal = itemSlot
             localPatchFields = fields
             localPatchWhole = SlotSet()
+            beginLocalPatchMemo(itemSlot, fields)
         } else {
             localPatchLocal = -1
         }
@@ -6232,6 +6314,7 @@ public final class LoomRuntime {
         localPatchFields = savedFields
         localPatchWhole = savedWhole
         localPatchRecords = savedRecords
+        localPatchMemoActive = savedMemoActive
         if stats.evaluations != before { stats.rowUpdates += 1 }
         recomputeSubtree(row)
     }
@@ -6433,6 +6516,7 @@ public final class LoomRuntime {
                         }
                     }
                 }
+                refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged, items: items)
                 recomputeUp(e)
                 return true
             }
@@ -6484,6 +6568,7 @@ public final class LoomRuntime {
                     }
                 }
             }
+            refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged, items: items)
             recomputeUp(e)
             return true
         }
@@ -6759,6 +6844,7 @@ public final class LoomRuntime {
         }
         applyStickyOps(e, node: node, items: items, batch: batch, changed: changed)
         mark(e, .children)
+        refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged, items: items)
         recomputeUp(e)
         return true
     }
@@ -7844,6 +7930,7 @@ public final class LoomRuntime {
         }
         if delta == 0 {
             if replacedLo <= replacedHi { e.lazyState.excludeCreated(replacedLo..<(replacedHi + 1)) }
+            childGeneration &+= 1
             mark(e, .children, sameRowOrder: true)
         } else {
             mark(e, .children)

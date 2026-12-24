@@ -56,6 +56,11 @@ import LoomCompiler
         }
     }
 
+    public func disableTimers(on runtime: LoomRuntime) {
+        runtime.developerTimerClock = { _, _, _ in nil }
+        runtime.developerAwaitClock = { _, _ in nil }
+    }
+
     public func record(_ event: String, _ arguments: [Value]) {
         events.append(.init(name: event, arguments: arguments))
     }
@@ -106,7 +111,7 @@ struct FixtureArgs {
 }
 
 extension LoomTestScreen {
-    func playScenario() throws {
+    @_spi(LoomDesktop) public func playScenario() throws {
         try test.mocks.advance(0, settle: settle)
         for action in test.scenario.actions {
             guard let fields = action.fixtureFields, fields.count == 1, let (name, value) = fields.first else {
@@ -276,7 +281,7 @@ extension LoomTestScreen {
         try checkRuntime()
     }
 
-    func set(_ values: [String: Value]) throws {
+    public func set(_ values: [String: Value]) throws {
         for (name, value) in values.sorted(by: { $0.key < $1.key }) {
             guard let slot = runtime.document.slot(named: name) else { throw LoomToolError("unknown state slot \(name)") }
             runtime.set(slot: slot, value)

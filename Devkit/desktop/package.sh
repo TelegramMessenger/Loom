@@ -5,13 +5,20 @@ cd "$(dirname "$0")"
 
 features=capture
 [[ "${LOOM_HOST_CAPTURE:-1}" == 0 ]] && features=desktop
+export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-thin}"
 out=dist/LoomDesktop
 
 case "$(uname -s)" in
     Darwin) name=libloom_gpui.dylib; link=(-- -C "link-arg=-Wl,-install_name,@rpath/$name"); swift=() ;;
-    Linux) name=libloom_gpui.so; link=(-- -C "link-arg=-Wl,-soname,$name"); swift=(--static-swift-stdlib) ;;
+    Linux) name=libloom_gpui.so; link=(-- -C "link-arg=-Wl,-soname,$name"); swift=(--static-swift-stdlib -Xlinker --no-export-dynamic) ;;
     *) name=loom_gpui.dll; link=(); swift=() ;;
 esac
+if [[ "$name" == *.so ]] && pkg-config --atleast-version=1.0 libpipewire-0.3; then
+    features+=,pipewire-camera
+fi
+if [[ "$name" == *.so && "$(getconf GNU_LIBC_VERSION | cut -d. -f2)" -ge 36 ]]; then
+    swift+=(-Xswiftc -use-ld=lld -Xlinker -z -Xlinker pack-relative-relocs)
+fi
 
 library=$(
     cd ../gpui

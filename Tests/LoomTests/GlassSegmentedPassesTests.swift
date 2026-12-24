@@ -79,7 +79,7 @@ final class GlassSegmentedPassesTests: XCTestCase {
         let lens = GlassSegmentedLensShape(control).frame
         XCTAssertEqual(displacement.lens, lens)
         XCTAssertEqual(displacement.parameters(scale: 2), [Float(lens.minX * 2), Float(lens.minY * 2), Float(lens.maxX * 2), Float(lens.maxY * 2),
-                                                          Float(layout.size.displacementHeight), 11.25, 1.25])
+                                                          Float(layout.size.displacementHeight), 11.25, 1.25, 0])
         XCTAssertEqual(displacement.scene.elements[0].gradientOvalization, 0.5)
     }
 

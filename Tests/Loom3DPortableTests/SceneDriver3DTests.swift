@@ -1,0 +1,471 @@
+@testable import Loom3D
+import LoomCompiler
+@testable import LoomCore
+import LoomModelPayload
+import LoomSIMD
+import XCTest
+
+final class SceneDriver3DTests: XCTestCase {
+    private final class Stage {
+        let runtime: LoomRuntime
+        let driver: SceneDriver3D
+        var ticks: [Double] = []
+        private var container: Element?
+
+        init(_ source: String, ticks: Bool = false, resolver: ((String) -> Model3DAsset?)? = nil) throws {
+            runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
+            var report: (Double) -> Void = { _ in }
+            driver = SceneDriver3D(trust: .app, tick: ticks ? { report($0) } : nil)
+            if let resolver { driver.scene.modelResolver = { name, _ in resolver(name) } }
+            report = { [unowned self] in self.ticks.append($0) }
+            sync()
+        }
+
+        func sync() {
+            _ = runtime.flush()
+            if runtime.root.kind == .scene3D { container = runtime.root }
+            runtime.root.forEachDescendant { if $0.kind == .scene3D { self.container = $0 } }
+            container?.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+            if let container { driver.sync(container) }
+        }
+
+        func draw() -> Bool { driver.draw(width: 100, height: 100) }
+
+        func pixel(_ x: Int, _ y: Int) -> SIMD4<UInt8> {
+            let at = (y * driver.width + x) * 4
+            return SIMD4(driver.pixels[at], driver.pixels[at + 1], driver.pixels[at + 2], driver.pixels[at + 3])
+        }
+    }
+
+    private func scene(_ nodes: String, _ arguments: String = "camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: \"#0000ff\"") -> String {
+        "Scene3D(\(arguments)) { \(nodes) }.frame(width: 100, height: 100)"
+    }
+
+    private let red = SIMD4<UInt8>(255, 0, 0, 255), blue = SIMD4<UInt8>(0, 0, 255, 255)
+
+    func testAStillSceneIsDrawnOnce() throws {
+        let stage = try Stage(scene("Mesh(.box).material(.unlit(\"#ff0000\"))"))
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(50, 50), red)
+        XCTAssertEqual(stage.pixel(10, 10), blue)
+        XCTAssertFalse(stage.driver.wantsClock)
+        stage.sync()
+        XCTAssertFalse(stage.draw())
+        XCTAssertTrue(stage.driver.draw(width: 50, height: 50))
+    }
+
+    func testAStateChangeDrawsAgainAndATweenRunsToItsEnd() throws {
+        let stage = try Stage("state x = 0.0\n" + scene("Mesh(.box).material(.unlit(\"#ff0000\")).position([x, 0, 0]).animation(duration: 0.5, curve: \"linear\")"))
+        XCTAssertTrue(stage.draw())
+        stage.runtime.set("x", .double(1.4))
+        stage.sync()
+        stage.driver.advance(0)
+        XCTAssertTrue(stage.driver.wantsClock)
+        for _ in 0..<40 where stage.driver.wantsClock {
+            stage.driver.advance(1 / 60)
+            XCTAssertTrue(stage.draw())
+        }
+        XCTAssertFalse(stage.driver.wantsClock)
+        XCTAssertEqual(stage.pixel(97, 50), SIMD4(128, 0, 128, 255))
+        XCTAssertEqual(stage.pixel(85, 50), red)
+        XCTAssertEqual(stage.pixel(50, 50), blue)
+        XCTAssertFalse(stage.draw())
+    }
+
+    func testMotionWantsTheClockUnlessPaused() throws {
+        let moving = "Mesh(.box).move([1, 0, 0]).material(.unlit(\"#ff0000\"))"
+        let stage = try Stage(scene(moving))
+        _ = stage.draw()
+        XCTAssertTrue(stage.driver.wantsClock)
+        for _ in 0..<15 { stage.driver.advance(0.1) }
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(87, 50), red)
+        let paused = try Stage(scene(moving, "camera: .ortho(size: 4, position: [0, 0, 10]), paused: true"))
+        _ = paused.draw()
+        paused.driver.advance(0.1)
+        XCTAssertFalse(paused.driver.wantsClock)
+        XCTAssertFalse(paused.draw())
+    }
+
+    func testSwayInTheWindMovesANode() throws {
+        let stage = try Stage(scene("Mesh(.box).size(2).material(.unlit(\"#ff0000\")).sway(wind: true)"))
+        XCTAssertTrue(stage.draw())
+        let first = stage.driver.pixels
+        XCTAssertTrue(stage.driver.wantsClock)
+        for _ in 0..<20 { stage.driver.advance(1 / 20) }
+        XCTAssertTrue(stage.draw())
+        XCTAssertNotEqual(stage.driver.pixels, first)
+    }
+
+    func testAKickStartsASwayThatComesToRest() throws {
+        let stage = try Stage("state hits = 0\n" + scene("Mesh(.box).size(2).sway(wind: false, kick: hits)"))
+        _ = stage.draw()
+        stage.driver.advance(1 / 60)
+        XCTAssertFalse(stage.driver.wantsClock)
+        stage.runtime.set("hits", .int(1))
+        stage.sync()
+        XCTAssertTrue(stage.driver.wantsClock)
+        for _ in 0..<600 where stage.driver.wantsClock { stage.driver.advance(1 / 60) }
+        XCTAssertFalse(stage.driver.wantsClock)
+    }
+
+    func testTheWindOfTheSceneReachesSpringBones() throws {
+        let asset = try Model3DAsset(id: "rig", payload: DemoRig3D.payload())
+        let clip = try XCTUnwrap(asset.clips.first)
+        func picture(_ fields: String) throws -> [UInt8] {
+            let model = "Model(\"rig\").play(\"\(clip.name)\").springBones([\"scarf_1\", \"scarf_2\", \"scarf_3\", \"scarf_4\", \"scarf_5\"], wind: true)"
+            let stage = try Stage(scene(model, "camera: .ortho(size: 2, position: [10, 1, 0], target: [0, 1, 0])\(fields)"), resolver: { _ in asset })
+            for _ in 0..<30 { stage.driver.advance(1 / 30) }
+            XCTAssertTrue(stage.draw())
+            return stage.driver.pixels
+        }
+        XCTAssertNotEqual(try picture(", fields: [.wind(vector: [0, 0, -30])]"), try picture(""))
+    }
+
+    func testAShaderMaterialIsDrawnAsLambert() throws {
+        func picture(_ material: String) throws -> [UInt8] {
+            let stage = try Stage(scene("Light(.ambient, intensity: 0.4); Light(.directional, intensity: 0.5, direction: [0, 0, -1]); Mesh(.box).size(2).color(\"#e5484d\")\(material)"))
+            XCTAssertTrue(stage.draw())
+            return stage.driver.pixels
+        }
+        XCTAssertEqual(try picture(".material(.shader(\"shine\"))"), try picture(".material(.lambert(\"#e5484d\"))"))
+    }
+
+    func testTheFollowCameraEasesToItsNodeAndSettles() throws {
+        let stage = try Stage("state x = 0.0\n" + scene("Mesh(.box).position([x, 0, 0]).material(.unlit(\"#ff0000\")).id(\"hero\")", "camera: .follow(\"hero\", offset: [0, 0, 10], smoothing: 0.1, size: 4)"))
+        _ = stage.draw()
+        XCTAssertFalse(stage.driver.wantsClock)
+        stage.runtime.set("x", .double(2))
+        stage.sync()
+        _ = stage.draw()
+        XCTAssertTrue(stage.driver.wantsClock)
+        XCTAssertEqual(stage.pixel(50, 50).w, 0)
+        for _ in 0..<120 where stage.driver.wantsClock {
+            stage.driver.advance(1 / 60)
+            _ = stage.draw()
+        }
+        XCTAssertFalse(stage.driver.wantsClock)
+        XCTAssertEqual(stage.pixel(50, 50), red)
+    }
+
+    func testTicksCarryTheElapsedTime() throws {
+        let stage = try Stage(scene("Mesh(.box)"), ticks: true)
+        XCTAssertTrue(stage.driver.wantsClock)
+        stage.driver.advance(0.02)
+        stage.driver.advance(0.5)
+        XCTAssertEqual(stage.ticks, [0.02, 0.1])
+        let still = try Stage("state runs = false\n" + scene("Mesh(.box)", "camera: .ortho(size: 4, position: [0, 0, 10]), ticks: runs"), ticks: true)
+        XCTAssertFalse(still.driver.wantsClock)
+        still.driver.advance(0.05)
+        XCTAssertEqual(still.ticks, [])
+        still.runtime.set("runs", .bool(true))
+        still.sync()
+        still.driver.advance(0.03)
+        XCTAssertEqual(still.ticks, [0.03])
+    }
+
+    func testReleaseGivesBackTheBuffersAndTheNextFrameDrawsAgain() throws {
+        let stage = try Stage(scene("Mesh(.box).material(.unlit(\"#ff0000\"))"))
+        _ = stage.draw()
+        XCTAssertGreaterThan(stage.driver.bufferBytes, 40_000)
+        stage.driver.release()
+        XCTAssertLessThan(stage.driver.bufferBytes, 1000)
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(50, 50), red)
+    }
+
+    func testTapsNameTheNodeOrTheGround() throws {
+        let stage = try Stage(scene("Mesh(.box).id(\"left\").position([-1, 0, 0]); Mesh(.box).id(\"right\").position([1, 0, 0]).hoverable(false)", "camera: .perspective(fov: 60, position: [0, 3, 6], target: [0, 0, 0])"))
+        _ = stage.draw()
+        XCTAssertEqual(stage.driver.tapArguments(at: CGPoint(x: 35, y: 50))?.first, .string("left"))
+        XCTAssertEqual(stage.driver.tapArguments(at: CGPoint(x: 65, y: 50))?.first, .string("right"))
+        let ground = try XCTUnwrap(stage.driver.tapArguments(at: CGPoint(x: 50, y: 50)))
+        XCTAssertEqual(ground.first, .string(""))
+        XCTAssertEqual(try XCTUnwrap(ground[3].asDouble), 0, accuracy: 0.01)
+        XCTAssertNil(stage.driver.tapArguments(at: CGPoint(x: 50, y: 0)))
+        XCTAssertEqual(stage.driver.hoverArguments(at: CGPoint(x: 35, y: 50)).first, .string("left"))
+        XCTAssertEqual(stage.driver.hoverArguments(at: CGPoint(x: 65, y: 50)).first, .string(""))
+    }
+
+    func testVoxelsKeepTheirColorsAndHiddenNodesStayOut() throws {
+        let voxels = "Voxels(palette: [\"r\": \"#ff0000\", \"g\": \"#00ff00\"], size: [2, 1, 1], data: \"rg\", scale: 1).material(.unlit(\"#ffffff\")).position([0, -0.5, 0])"
+        let stage = try Stage(scene(voxels + "; Mesh(.box).size(4).visible(false)"))
+        _ = stage.draw()
+        XCTAssertEqual(stage.pixel(37, 50), red)
+        XCTAssertEqual(stage.pixel(62, 50), SIMD4(0, 255, 0, 255))
+    }
+
+    private func glyphMask(_ scalar: String, _ width: Int, _ height: Int, _ style: SceneDriver3D.GlyphStyle) -> [UInt8]? {
+        [UInt8](repeating: scalar == "A" ? 0 : 255, count: width * height)
+    }
+
+    func testAsciiAndSurfaceGlyphsSwitchWithoutSharingMasks() throws {
+        let stage = try Stage("""
+        state effect = true
+        Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])) {
+            Light(.ambient, intensity: 1.25)
+            Mesh(.box).size([10, 10, 1]).material(.glyphs("#ff0000", alphabet: "B", grain: 0, fill: 0))
+        }.ascii(effect, cell: [8, 12], ramp: "#", edges: false, crisp: true).frame(width: 100, height: 100)
+        """)
+        var cells = 0, surfaces = 0
+        stage.driver.glyphProvider = { text, width, height, style in
+            switch style {
+            case .ascii:
+                cells += 1
+                return [UInt8](repeating: 0, count: width * height)
+            case .surface:
+                surfaces += 1
+                XCTAssertEqual(text, "B")
+                return [UInt8](repeating: 255, count: width * height)
+            }
+        }
+        XCTAssertTrue(stage.draw())
+        let ascii = stage.driver.pixels
+        XCTAssertGreaterThan(cells, 0)
+        XCTAssertEqual(surfaces, 0)
+        stage.runtime.set("effect", .bool(false))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(surfaces, 1)
+        XCTAssertNotEqual(stage.driver.pixels, ascii)
+        stage.runtime.set("effect", .bool(true))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(surfaces, 1)
+        XCTAssertEqual(stage.driver.pixels, ascii)
+    }
+
+    func testGlyphCellsFollowTheMeshAcrossTheOriginAndReuseTheHostMasks() throws {
+        let stage = try Stage("state x = 0.0\n" + scene("""
+        Light(.ambient, intensity: 1.25)
+        Mesh(.box).size(2).position([x, 0, 0]).material(.glyphs("#ff0000", alphabet: "AA◇◇", weight: "heavy", scale: 4, grain: 0, fill: 0, ink: 1))
+        """))
+        var masks: [String] = []
+        stage.driver.glyphProvider = { scalar, w, h, style in
+            guard case let .surface(weight) = style else { XCTFail("Unexpected ASCII pass"); return nil }
+            masks.append("\(scalar):\(weight)")
+            return self.glyphMask(scalar, w, h, style)
+        }
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(masks, ["A:2", "◇:2"])
+        XCTAssertFalse(stage.driver.wantsClock)
+        XCTAssertFalse(stage.draw())
+        let black = SIMD4<UInt8>(0, 0, 0, 255)
+        XCTAssertEqual(stage.pixel(54, 54), black)
+        XCTAssertEqual(stage.pixel(65, 54), red)
+        XCTAssertEqual(stage.pixel(44, 44), red)
+        let first = stage.driver.pixels
+        stage.runtime.set("x", .double(0.4))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(64, 54), black)
+        XCTAssertEqual(stage.pixel(75, 54), red)
+        XCTAssertEqual(stage.pixel(54, 44), red)
+        XCTAssertNotEqual(first, stage.driver.pixels)
+        XCTAssertEqual(masks.count, 2)
+        stage.driver.release()
+        XCTAssertEqual(stage.driver.bufferBytes, 0)
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(masks.count, 4)
+    }
+
+    func testGlyphCutoutDoesNotTakeDepthFromTheBoxBehindIt() throws {
+        let front = "Mesh(.box).size([2, 2, 0.1]).position([0, 0, 1]).material(.glyphs(\"#ff0000\", alphabet: \"B\", scale: 8, cutout: 0.5, grain: 0, ink: 1))"
+        let back = "Mesh(.box).size(1.9).material(.unlit(\"#00ff00\"))"
+        for pair in [[front, back], [back, front]] {
+            let stage = try Stage(scene("Light(.ambient, intensity: 1.25); " + pair.joined(separator: "; ")))
+            stage.driver.glyphProvider = { _, w, h, _ in (0..<(w * h)).map { $0 % w < w / 2 ? 255 : 0 } }
+            XCTAssertTrue(stage.draw())
+            XCTAssertEqual(stage.pixel(54, 55), red)
+            XCTAssertEqual(stage.pixel(66, 55), SIMD4(0, 255, 0, 255))
+        }
+    }
+
+    func testGlyphMaterialVariantsPickTheSubmeshSlotAndRespectInkFloor() throws {
+        func quad(_ x: Float, _ slot: Int32) -> ModelPreviewPayload.Mesh {
+            ModelPreviewPayload.Mesh(positions: [x, -1, 0, x + 1, -1, 0, x + 1, 1, 0, x, 1, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1],
+                                     texcoords: [0, 0, 1, 0, 1, 1, 0, 1], indices: [0, 1, 2, 0, 2, 3], material: slot)
+        }
+        let materials = ["cloth", "Trim.001"].map {
+            ModelPreviewPayload.Material(color: SIMD4(1, 1, 1, 1), metalness: 0, roughness: 1, texture: -1, lighting: .physicallyBased, isDoubleSided: false, name: $0)
+        }
+        let asset = try Model3DAsset(id: "sign", payload: ModelPreviewPayload(meshes: [quad(-1, 0), quad(0, 1)], materials: materials, textures: []))
+        let stage = try Stage(scene("""
+        Light(.ambient, intensity: 0)
+        Model("sign").material(.glyphs("#ffffff", alphabet: "A", grain: 0, inkFloor: 0.5, alphabets: ["trim": "B"])).materialColors(["trim": "#ff0000"])
+        """), resolver: { _ in asset })
+        stage.driver.glyphProvider = glyphMask
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(37, 50), SIMD4(0, 0, 0, 255))
+        XCTAssertEqual(stage.pixel(62, 50), SIMD4(128, 0, 0, 255))
+    }
+
+    func testLiveGlyphsAdvanceOnlyWhileTheSceneRuns() throws {
+        let stage = try Stage("state stop = false\n" + scene("""
+        Mesh(.box).size(2).material(.glyphs("#ff0000", alphabet: "AB", live: ["rate": 5, "motion": 0, "wind": 0]))
+        """, "camera: .ortho(size: 4, position: [0, 0, 10]), paused: stop"))
+        stage.driver.glyphProvider = glyphMask
+        XCTAssertTrue(stage.draw())
+        let still = stage.driver.pixels
+        XCTAssertTrue(stage.driver.wantsClock)
+        stage.driver.advance(0.1)
+        XCTAssertTrue(stage.draw())
+        XCTAssertNotEqual(still, stage.driver.pixels)
+        stage.runtime.set("stop", .bool(true))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertFalse(stage.driver.wantsClock)
+        stage.driver.advance(0.1)
+        XCTAssertFalse(stage.draw())
+    }
+
+    func testReplacingTheProviderRefreshesGrassAndSurfaceMasksTogether() throws {
+        let stage = try Stage(scene("""
+        Light(.ambient, intensity: 1)
+        Mesh(.box).size([3, 3, 0.1]).position([0, 0, -1]).material(.glyphs("#ff0000", alphabet: "B", grain: 0, fill: 0, weight: "heavy"))
+        GlyphGrass(area: [1, 1], density: 1, height: 1, patches: 0, sway: 0, colors: ["#00ff00"], glyphs: "↑", weight: "bold").position([0.5, -0.5, 0.5])
+        """))
+        var requested: [String] = []
+        func install(_ opacity: UInt8) {
+            stage.driver.glyphProvider = { text, width, height, style in
+                switch style {
+                case let .ascii(bold): XCTAssertTrue(bold)
+                case let .surface(weight): XCTAssertEqual(weight, 2)
+                }
+                requested.append(text)
+                return [UInt8](repeating: opacity, count: width * height)
+            }
+        }
+        install(255)
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(requested.sorted(), ["B", "↑"])
+        XCTAssertGreaterThan(stage.pixel(25, 50).x, 120)
+        XCTAssertGreaterThan(stage.pixel(50, 50).y, 120)
+        install(0)
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(requested.count, 4)
+        XCTAssertEqual(stage.pixel(25, 50).x, 0)
+        XCTAssertEqual(stage.pixel(50, 50).y, 0)
+    }
+
+    func testUnusedAndOverflowGlyphMaterialsStayPlain() throws {
+        let plain = try Stage(scene("Mesh(.box).material(.unlit(\"#ff0000\"))"))
+        plain.driver.glyphProvider = { _, _, _, _ in XCTFail("A plain mesh needs no atlas"); return nil }
+        XCTAssertTrue(plain.draw())
+        XCTAssertEqual(plain.pixel(50, 50), red)
+        let decoys = (0..<GlyphMaterial3D.maxPerScene).map { i in
+            "Mesh(.box).position([40, 0, 0]).material(.glyphs(\"#ffffff\", alphabet: \"A\(i)\"))"
+        }
+        let box = "Mesh(.box).material(.glyphs(\"#ff0000\", alphabet: \"A\", grain: 0, fill: 0))"
+        for count in [decoys.count - 1, decoys.count] {
+            let stage = try Stage(scene("Light(.ambient, intensity: 1.25); " + (decoys.prefix(count) + [box]).joined(separator: "\n")))
+            stage.driver.glyphProvider = glyphMask
+            XCTAssertTrue(stage.draw())
+            XCTAssertEqual(stage.driver.scene.glyphTable.count, GlyphMaterial3D.maxPerScene)
+            XCTAssertEqual(stage.pixel(50, 50), count == decoys.count ? red : SIMD4(0, 0, 0, 255))
+        }
+    }
+
+    func testGlyphMasksFailClosedAndFilterFineDetailAtADistance() throws {
+        XCTAssertNil(RasterGlyph3D([255]))
+        let w = RasterGlyph3D.width, h = RasterGlyph3D.height
+        let mask = try XCTUnwrap(RasterGlyph3D((0..<(w * h)).map { $0.isMultiple(of: 2) ? 0 : 255 }))
+        XCTAssertEqual(mask.ink(.zero, .zero, .zero), 0)
+        XCTAssertEqual(mask.ink(SIMD2(1, 1), .zero, .zero), 1)
+        XCTAssertEqual(mask.ink(.zero, SIMD2(1, 0), SIMD2(0, 1)), 0.625, accuracy: 0.01)
+        XCTAssertEqual(mask.ink(.zero, .zero, SIMD2(0, 4 / Float(h))), 0)
+        XCTAssertEqual(mask.ink(SIMD2(.nan, 0), .zero, .zero), 0)
+        XCTAssertEqual(mask.ink(.zero, .zero, SIMD2(0, .infinity)), 0)
+    }
+
+    func testLosingTheLastGlyphReleasesItsMasksAndStopsTheClock() throws {
+        let stage = try Stage("state marked = true\n" + scene("""
+        if marked { Mesh(.box).material(.glyphs("#ff0000", alphabet: "A", live: true)) }
+        else { Mesh(.box).material(.unlit("#ff0000")) }
+        """))
+        stage.driver.glyphProvider = glyphMask
+        XCTAssertTrue(stage.draw())
+        let marked = stage.driver.bufferBytes
+        XCTAssertTrue(stage.driver.wantsClock)
+        stage.runtime.set("marked", .bool(false))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertFalse(stage.driver.wantsClock)
+        XCTAssertLessThan(stage.driver.bufferBytes, marked)
+        XCTAssertEqual(stage.pixel(50, 50), red)
+    }
+
+    func testUnsupportedNodesAndGlyphsWithoutAHostAreSkipped() throws {
+        let stage = try Stage(scene("Mesh(.box).size(4).material(.glyphs(\"#ffffff\")); GlyphGrass(area: [4, 4], density: 4); Panel3D(width: 3) { Text(\"a\") }; Mesh(.box).material(.unlit(\"#ff0000\"))"))
+        _ = stage.draw()
+        XCTAssertEqual(stage.pixel(50, 50), red)
+        XCTAssertEqual(stage.pixel(20, 20), blue)
+    }
+
+    func testTerrainOfBothStylesIsDrawnFromItsPackedTiles() throws {
+        for style in ["smooth", "blocks"] {
+            let stage = try Stage(scene("Terrain(size: [64, 64], cell: 0.25, style: .\(style))", "camera: .ortho(size: 8, position: [0, 20, 0.01], target: [0, 0, 0])"))
+            XCTAssertTrue(stage.driver.wantsClock)
+            stage.driver.finishTerrain(within: 20)
+            XCTAssertFalse(stage.driver.wantsClock)
+            XCTAssertTrue(stage.draw())
+            for (x, y) in [(5, 5), (50, 50), (95, 95), (20, 80)] { XCTAssertEqual(stage.pixel(x, y).w, 255, style) }
+            let tile = try XCTUnwrap(stage.driver.scene.nodes.first { $0.mesh != nil }?.mesh), data = try XCTUnwrap(tile.rasterData)
+            XCTAssertEqual(data.triangles, tile.triangles)
+            XCTAssertEqual(data.lo.y, tile.lo.y, accuracy: 0.001)
+            XCTAssertEqual(data.hi.y, tile.hi.y, accuracy: 0.001)
+        }
+    }
+
+    func testPackedTerrainTilesMatchTheirPlainMeshes() throws {
+        for style in ["smooth", "blocks"] {
+            let stage = try Stage(scene("Terrain(size: [32, 32], style: .\(style))"))
+            stage.driver.finishTerrain(within: 20)
+            let node = try XCTUnwrap(stage.driver.scene.terrains.first?.terrain), tile = try XCTUnwrap(node.chunks.first?.mesh?.rasterData)
+            let plain = TerrainTile(node.grid, chunk: 0).mesh()
+            XCTAssertEqual(tile.indices, plain.indices, style)
+            XCTAssertEqual(tile.vertices.map(\.position), plain.vertices.map(\.position), style)
+            XCTAssertEqual(tile.vertices.map(\.color), plain.vertices.map(\.color), style)
+            XCTAssertEqual(tile.vertices.map(\.normal), plain.vertices.map(\.normal), style)
+        }
+    }
+
+    func testASkinnedModelFollowsItsPose() throws {
+        let asset = try Model3DAsset(id: "rig", payload: DemoRig3D.payload())
+        let clip = try XCTUnwrap(asset.clips.first)
+        let source = scene("Model(\"rig\").play(\"\(clip.name)\")", "camera: .ortho(size: 4, position: [0, 1, 10], target: [0, 1, 0])")
+        let stage = try Stage(source, resolver: { $0 == "rig" ? asset : nil })
+        XCTAssertTrue(stage.draw())
+        XCTAssertTrue(stage.driver.wantsClock)
+        let first = stage.driver.pixels
+        XCTAssertTrue(first.contains { $0 != 0 })
+        for _ in 0..<4 { stage.driver.advance(0.05) }
+        XCTAssertTrue(stage.draw())
+        XCTAssertNotEqual(stage.driver.pixels, first)
+    }
+
+    func testAModelShowsItsTextureTheRightWayUp() throws {
+        let mesh = ModelPreviewPayload.Mesh(positions: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1],
+                                            texcoords: [0, 0, 1, 0, 1, 1, 0, 1], indices: [0, 1, 2, 0, 2, 3], material: 0)
+        let material = ModelPreviewPayload.Material(color: SIMD4(1, 1, 1, 1), metalness: 0, roughness: 1, texture: 0, lighting: .physicallyBased, isDoubleSided: false)
+        let pixels = Data([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 0, 255, 255, 255, 255, 255])
+        let payload = ModelPreviewPayload(meshes: [mesh], materials: [material], textures: [ModelPreviewPayload.Texture(width: 2, height: 2, pixels: pixels)])
+        let asset = try Model3DAsset(id: "sign", payload: payload)
+        let stage = try Stage(scene("Model(\"sign\").material(.unlit(\"#ffffff\"))"), resolver: { _ in asset })
+        XCTAssertTrue(stage.draw())
+        XCTAssertGreaterThan(stage.pixel(37, 37).x, 240)
+        XCTAssertEqual(stage.pixel(62, 37).y, 255)
+        XCTAssertLessThan(max(stage.pixel(37, 62).x, stage.pixel(37, 62).y, stage.pixel(37, 62).z), 12)
+        XCTAssertGreaterThan(stage.pixel(62, 62).z, 240)
+        XCTAssertEqual(stage.pixel(20, 50), blue)
+    }
+
+    func testATextureRepeatsAndIsFiltered() throws {
+        let pixels = Data([255, 0, 0, 255, 0, 255, 0, 255])
+        let texture = try XCTUnwrap(RasterTexture3D(ModelTexture3D(ModelPreviewPayload.Texture(width: 2, height: 1, pixels: pixels))))
+        XCTAssertEqual(texture.sample(SIMD2(0.25, 0.5)), F4(1, 0, 0, 0))
+        XCTAssertEqual(texture.sample(SIMD2(1.75, -3)), F4(0, 1, 0, 0))
+        XCTAssertEqual(texture.sample(SIMD2(0.5, 0.5)), F4(0.5, 0.5, 0, 0))
+        XCTAssertEqual(texture.sample(SIMD2(.nan, 0)), F4(1, 1, 1, 1))
+    }
+}

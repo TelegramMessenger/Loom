@@ -28,4 +28,10 @@ final class MediaSourceTests: XCTestCase {
         XCTAssertNil(source.frameRange(count: 0))
         XCTAssertEqual(source.frameTriggers(count: 0), [])
     }
+
+    func testLastCollapsesTheRangeToItsEnd() throws {
+        XCTAssertEqual(try XCTUnwrap(LoomMediaSource("lottie:data:a:last")).frameRange(count: 30), 29...29)
+        XCTAssertEqual(try XCTUnwrap(LoomMediaSource("lottie:icon:from=3:to=8:last")).frameRange(count: 30), 8...8)
+        XCTAssertFalse(try XCTUnwrap(LoomMediaSource("lottie:icon:still")).last)
+    }
 }

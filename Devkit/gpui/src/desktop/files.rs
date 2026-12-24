@@ -73,8 +73,14 @@ fn png(source: impl Read + Seek, side: u32) -> Option<Picture> {
     };
     reader.finish().ok()?;
     let text = |key: &str| {
-        let texts = &reader.info().uncompressed_latin1_text;
-        texts.iter().find(|text| text.keyword == key && text.text.len() <= TEXT_LIMIT).map(|text| text.text.clone()).unwrap_or_default()
+        let info = reader.info();
+        let plain = info.uncompressed_latin1_text.iter().find(|text| text.keyword == key && text.text.len() <= TEXT_LIMIT).map(|text| text.text.clone());
+        let compressed = || {
+            let mut text = info.compressed_latin1_text.iter().find(|text| text.keyword == key)?.clone();
+            text.decompress_text_with_limit(TEXT_LIMIT).ok()?;
+            text.get_text().ok()
+        };
+        plain.or_else(compressed).unwrap_or_default()
     };
     Some(Picture { width, height, pixels, uri: text("Thumb::URI"), modified: text("Thumb::MTime") })
 }
@@ -173,6 +179,19 @@ mod tests {
         assert_eq!(picture.pixels, [100, 50, 0, 128, 0, 0, 0, 0]);
         assert_eq!((picture.width, picture.height), (2, 1));
         assert_eq!((picture.uri.as_str(), picture.modified.as_str()), ("file:///tmp/a%20b.pdf", "1700000000"));
+    }
+
+    #[test]
+    fn a_long_address_that_qt_compressed_is_read() {
+        let uri = "file:///home/user/Documents/Contracts/2026/rental-agreement-final.pdf";
+        let mut bytes = Vec::new();
+        let mut encoder = Encoder::new(&mut bytes, 1, 1);
+        encoder.set_color(ColorType::Rgb);
+        encoder.add_ztxt_chunk("Thumb::URI".into(), uri.into()).unwrap();
+        encoder.add_text_chunk("Thumb::MTime".into(), "1700000000".into()).unwrap();
+        encoder.write_header().unwrap().write_image_data(&[1, 2, 3]).unwrap();
+        let picture = png(Cursor::new(&bytes), 8).unwrap();
+        assert_eq!((picture.uri.as_str(), picture.modified.as_str()), (uri, "1700000000"));
     }
 
     #[test]

@@ -3,7 +3,9 @@ import LoomGeometry
 
 enum LoomVariableBlurPlan {
     static func pixelDimensions(maskHeight: CGFloat, scale: CGFloat) -> (width: Int, height: Int) {
-        (max(1, Int(scale.rounded(.up))), max(1, Int((maskHeight * scale).rounded(.up))))
+        let width = scale.isFinite ? Int(max(1, min(16384, scale.rounded(.up)))) : 1
+        let height = maskHeight.isFinite && scale.isFinite ? Int(max(1, min(16384, (maskHeight * scale).rounded(.up)))) : 1
+        return (width, height)
     }
 
     static func backdropScale(captureDensity: CGFloat, scale: CGFloat) -> CGFloat {

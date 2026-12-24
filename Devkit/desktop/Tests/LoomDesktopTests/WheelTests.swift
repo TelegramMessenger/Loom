@@ -116,12 +116,30 @@ final class WheelTests: XCTestCase {
             ("ZStack { \(media)\n\(cover).swallowsScroll() }", [], false),
             ("ZStack { \(media) }.onScroll { emit(\"wheel\") }", [], true),
             ("ZStack { \(media) }.swallowsScroll()", [], true),
+            ("ZStack { \(media)\n\(cover) }.swallowsScroll()", [], true),
+            ("ZStack(alignment: .topLeading) { \(media)\nZStack { \(cover) }.frame(width: 10, height: 10).swallowsScroll() }", [], false),
+            ("ZStack { \(media)\n\(list) }", [], false),
+            ("ZStack { \(media)\nScrollView { \(cover) }.frame(width: 100, height: 100) }", [], true),
+            ("ScrollView { \(media)\nRect().frame(width: 100, height: 400) }.frame(width: 100, height: 100)", [], true),
         ]
         for (source, events, reaches) in cases {
             let window = try open(source), child = try open(list)
             window.embedded = { $0 == "screen:child" ? child : nil }
             XCTAssertEqual(wheel(window), events, source)
             XCTAssertEqual(try isScrolled(child), reaches, source)
+        }
+    }
+
+    func testAScrollViewDrawnOverAnEmbeddedScreenScrolls() throws {
+        let strip = "ScrollView(.horizontal) { Rect().frame(width: 400, height: 100) }.frame(width: 100, height: 100)"
+        for (above, kind) in [(list, NodeKind.scroll), (strip, .hscroll)] {
+            let window = try open("ZStack { Media(\"screen:child\").frame(width: 100, height: 100)\n\(above) }"), child = try open(list)
+            window.embedded = { $0 == "screen:child" ? child : nil }
+            window.frame(size, scale: 1, time: 0)
+            XCTAssertTrue(window.scroll(point, dx: 0, dy: -20, precise: false))
+            let offset = try XCTUnwrap(window.hit(point) { $0.kind == kind }).element.scrollOffset
+            XCTAssertEqual(offset, kind == .scroll ? CGPoint(x: 0, y: 20) : CGPoint(x: 20, y: 0), above)
+            XCTAssertFalse(try isScrolled(child), above)
         }
     }
 

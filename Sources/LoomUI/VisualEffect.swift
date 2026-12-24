@@ -483,23 +483,6 @@ enum LoomWindowActivity {
     static let occlusionChange = LoomNativeWindowChanges.occlusion
 }
 
-extension LoomTheme {
-    static var genericRGB: CGColorSpace? { LoomNativeColors.genericRGB }
-
-    public static func systemColors(dark: Bool) -> [String: CGColor] {
-        let system = LoomNativeColors.system(dark: dark)
-        return LoomThemeBackendPolicy.systemColors(blue: system.blue, teal: system.teal, orange: system.orange, yellow: system.yellow)
-    }
-
-    static func deviceRGB(_ c: CGColor) -> CGColor? {
-        LoomNativeColors.deviceRGB(c)
-    }
-
-    static func brightness(_ c: CGColor, _ amount: CGFloat) -> CGColor? {
-        LoomNativeColors.adjustingBrightness(c) { LoomThemeBackendPolicy.brightness($0, amount: amount) }
-    }
-}
-
 enum VoiceBlobFrame {
     static func scheduleStart(_ flush: @escaping () -> Void) {
         if !LoomFrameCommit.inNextFrame(flush) { DispatchQueue.main.async(execute: flush) }

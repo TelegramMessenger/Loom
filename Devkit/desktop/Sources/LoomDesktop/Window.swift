@@ -1,8 +1,5 @@
 import CLoomHost
 import Foundation
-#if LOOM_PLATFORM_SERVICES && os(Linux)
-import LinuxPortal
-#endif
 
 enum Desktop {
     static var screen: Screen? {
@@ -13,12 +10,14 @@ enum Desktop {
         }
     }
     static var retitle: (String) -> Void = { loom_host_title($0) }
+    static var running: (@escaping () -> Bool) -> Bool = { $0() }
     static var steps: [Options.Step] = []
     static var element: String?
     static var tree: URL?
     static var ahead = 0.0
     static var back: (() -> Bool)?
     static var draw: ((Double) -> Void)?
+    static var size = CGSize.zero
     static var tick: (() -> Double)?
     static var pause: ((Double) -> Void)?
     static var problem: Error?
@@ -55,40 +54,48 @@ enum Desktop {
             #endif
         } else {
             let title = screen.title
-            let loop = {
+            return running {
                 loom_host_run(title, width, height, { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
                               { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) })
             }
-            #if LOOM_PLATFORM_SERVICES && os(Linux)
-            return LinuxPlatform.run(loop)
-            #else
-            return loop()
-            #endif
         }
     }
 }
 
 func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
-    if let draw = Desktop.draw { return draw(Double(scale)) }
     let size = CGSize(width: Double(width), height: Double(height))
-    Desktop.arrange(in: size, scale: Double(scale), time: time + Desktop.ahead)
-    Desktop.screen?.frame(size, scale: Double(scale), time: time + Desktop.ahead)
+    Desktop.size = size
+    if let draw = Desktop.draw { return draw(Double(scale)) }
+    let now = time + Desktop.ahead
+    PointerLock.frame(scale: Double(scale))
+    Desktop.arrange(in: size, scale: Double(scale), time: now)
+    guard let screen = Desktop.screen else { return }
+    screen.frame(size, scale: Double(scale), time: now)
+    _ = PointerLock.active
+    if Desktop.screen === screen { Desktop.followPopoverAnchors(in: size, at: now) }
 }
 
 func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: UInt32, _ modifiers: UInt32) {
-    let p = CGPoint(x: Double(x), y: Double(y))
-    Desktop.card?.track(kind < 3 ? p : nil, held: kind == 0 && button == 1)
+    var p = CGPoint(x: Double(x), y: Double(y))
+    if let look = PointerLock.active {
+        guard let spot = look.route(kind, p, button: button) else { return }
+        p = spot
+    }
+    Desktop.trackPopovers(at: kind < 3 ? p : nil, held: kind == 0 && button == 1)
     if kind == 1 { Desktop.leavePopovers(at: p) }
     guard let screen = Desktop.screen else { return }
     switch kind {
     case 0: screen.move(p, held: button == 1, modifiers: modifiers)
-    case 1: screen.down(p, button: button, clicks: Int(clicks), modifiers: modifiers)
+    case 1:
+        screen.down(p, button: button, clicks: Int(clicks), modifiers: modifiers)
+        PointerLock.current?.start(at: p)
     case 2: screen.up(p, button: button, clicks: Int(clicks), modifiers: modifiers)
     default: screen.exit()
     }
 }
 
 func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
+    if let look = PointerLock.active { return look.scroll(dx: Double(dx), dy: Double(dy), precise: precise) }
     let p = CGPoint(x: Double(x), y: Double(y))
     Desktop.leavePopovers(at: p)
     Desktop.screen?.scroll(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers())
@@ -97,6 +104,7 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
     if kind == 0, Int(code) < Screen.keys.count {
         let name = Screen.keys[Int(code)]
+        if PointerLock.takesKey(name, modifiers: modifiers) { return }
         if name == "menu" {
             if modifiers & 32 == 0 { Desktop.screen?.openFocusedMenu() }
             return
@@ -139,6 +147,7 @@ func listen() {
     loom_host_on_scroll_cancel { Desktop.screen?.cancelScroll() }
     loom_host_on_pinch { kind, x, y, magnification in
         guard let phase = Screen.Pinch(rawValue: kind) else { return }
+        if let look = PointerLock.active { return look.pinch(by: Double(magnification), phase) }
         Desktop.screen?.pinch(CGPoint(x: Double(x), y: Double(y)), by: Double(magnification), phase)
     }
 }

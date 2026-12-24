@@ -33,3 +33,14 @@ public enum LoomGlassTouchPlan {
         return nil
     }
 }
+
+public struct LoomGlassStretch: Equatable {
+    public var scaleX: Double
+    public var scaleY: Double
+    public var tx: Double
+    public var ty: Double
+
+    public init(scaleX: Double, scaleY: Double, tx: Double, ty: Double) { (self.scaleX, self.scaleY, self.tx, self.ty) = (scaleX, scaleY, tx, ty) }
+
+    public static let identity = LoomGlassStretch(scaleX: 1, scaleY: 1, tx: 0, ty: 0)
+}
