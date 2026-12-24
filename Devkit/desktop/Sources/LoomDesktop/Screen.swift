@@ -3158,7 +3158,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return loom_host_redraw()
         }
         painter.menu = nil
-        if kind == 4, let taken = documentTakes(text, pastedInto: e) { guard !taken, settleField(), painter.field === field else { return } }
+        if kind == 4, let taken = documentTakes(text, pastedInto: e) { guard !taken, settleField(field) else { return } }
         if KeyEntry.holds(e) {
             if kind == 4 || kind == 0 && !text.isEmpty { enter(e, KeyEntry.text(kind == 4 ? "paste" : "insert", text)) }
             return
@@ -3211,7 +3211,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func paste(_ text: String) {
         if painter.hostMenu != nil { return }
         if painter.field == nil, let child = nested.values.first(where: \.editing) { return child.paste(text) }
-        if let e = painter.field?.element, let taken = documentTakes(text, pastedInto: e) { guard !taken, settleField() else { return } }
+        if let field = painter.field, let e = field.element, let taken = documentTakes(text, pastedInto: e) { guard !taken, settleField(field) else { return } }
         type(text)
     }
 
@@ -3441,7 +3441,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         documentID(e, "paste").map { offers("paste", [.string($0), .string(e.style.secretField.isEmpty ? text : "")]) }
     }
 
-    private func settleField() -> Bool {
+    private func settleField(_ original: Field) -> Bool {
         let changed = runtime.hasPendingChanges
         if changed {
             keepElements()
@@ -3452,7 +3452,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             refresh(field)
             tellHost(field)
         }
-        return true
+        return painter.field === original
     }
 
     func wantFocus(_ id: String, selectAll: Bool) {
@@ -3533,7 +3533,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         func addsLine(_ e: Element?) -> Bool { name == "enter" && modifiers & 5 != 0 && !command && e.map(Field.takesLines) == true }
         if !addsLine(painter.field?.element), let field = painter.field, let e = field.element, field.edit.marked == nil, let key = FieldTexts.key(e), pressed?(key.name, name, field.edit.selection) == true { return }
         if let field = painter.field, let e = field.element, field.edit.marked == nil, let taken = documentTakes(name, typedInto: e, modifiers: modifiers) {
-            guard !taken, settleField() else { return }
+            guard !taken, settleField(field) else { return }
         }
         if name == "tab", painter.field?.element?.kind != .codeField { return tab(back: extending) }
         if operate(name) { return }
