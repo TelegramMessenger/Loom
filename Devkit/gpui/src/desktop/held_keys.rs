@@ -71,7 +71,7 @@ pub fn loom_host_on_key_up(released: extern "C" fn(char_p::Raw)) {
 mod tests {
     use super::*;
     use crate::desktop::{media, window};
-    use gpui::{KeyUpEvent, Keystroke, PlatformInput, TestAppContext, TestDispatcher, VisualTestContext, px, size};
+    use gpui::{KeyUpEvent, Keystroke, PlatformInput, TestAppContext, VisualTestContext, px, size};
 
     thread_local! {
         static REPORTS: Cell<usize> = const { Cell::new(0) };
@@ -90,7 +90,7 @@ mod tests {
         window::install_hooks(frame, mouse, scroll, key);
         loom_host_on_key_up(count);
         REPORTS.take();
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let handle = cx.open_window(size(px(480.), px(320.)), window::screen_view);
         let mut visual = VisualTestContext::from_window(handle.into(), &cx);
         visual.update(|window, cx| {

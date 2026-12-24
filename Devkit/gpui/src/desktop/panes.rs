@@ -257,8 +257,7 @@ pub fn loom_host_select_window(id: u32) -> u32 {
 mod tests {
     use super::*;
     use gpui::{
-        AppContext, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseMoveEvent, PlatformInput, TestAppContext, TestDispatcher, VisualTestContext, point, px,
-        size,
+        AppContext, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseMoveEvent, PlatformInput, TestAppContext, VisualTestContext, point, px, size,
     };
 
     #[derive(Debug, PartialEq)]
@@ -330,7 +329,7 @@ mod tests {
         window::install_hooks(frame, mouse, scroll, key);
         field::loom_host_text_input(edited, place, index);
         loom_host_on_window(shown, closed);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let first = cx.open_window(size(px(480.), px(320.)), window::screen_view).into();
         let second = cx.open_window(size(px(300.), px(200.)), window::screen_view).into();
         draw(&mut cx, first);
@@ -495,7 +494,7 @@ mod tests {
             cx.run_until_parked();
             assert!(KEPT.with_borrow(|kept| kept.values().all(|kept| !kept.window.waits())));
             assert_eq!(current(), 1);
-            cx.update_window(second, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+            cx.update_window(second, |_, window, cx| window.run_next_frame_callbacks(cx)).unwrap();
             assert!(GOT.take().contains(&Got::Frame(1, 300.)));
         });
     }
@@ -561,7 +560,7 @@ mod tests {
                 CHANGES.store(0, Ordering::SeqCst);
                 assert!(super::super::assistive::loom_assistive_observe(on_change));
             }
-            let mut first_view = VisualTestContext::from_window(first, cx);
+            let first_view = VisualTestContext::from_window(first, cx);
             first_view.simulate_accessibility_activation();
 
             draw(cx, first);
@@ -617,7 +616,7 @@ mod tests {
                 CHANGES.store(0, Ordering::SeqCst);
                 assert!(super::super::assistive::loom_assistive_observe(on_change));
             }
-            let mut first_view = VisualTestContext::from_window(first, cx);
+            let first_view = VisualTestContext::from_window(first, cx);
             first_view.simulate_accessibility_activation();
 
             draw(cx, first);

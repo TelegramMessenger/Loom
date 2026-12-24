@@ -41,9 +41,10 @@ final class Transitions {
     private var screen: (size: CGSize, scale: CGFloat)?
 
     init(_ document: Document) {
-        let own = document.nodes.map { node in !node.kind.isTransparent && node.props.contains { $0.key == .transition } }
-        nodes = own.contains(true) ? own : []
-        paths = nodes.isEmpty ? [] : Self.paths(to: own, in: document)
+        (nodes, paths) = document.uses(.transition) ? document.memoized("transitionNodes") {
+            let own = document.nodes.map { node in !node.kind.isTransparent && node.props.contains { $0.key == .transition } }
+            return own.contains(true) ? (own, Self.paths(to: own, in: document)) : ([], [])
+        } : ([], [])
         swaps = document.containerTransitionNodes
     }
 

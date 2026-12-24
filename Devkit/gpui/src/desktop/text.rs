@@ -1987,10 +1987,10 @@ pub fn loom_text_extent_edge(id: u32, line: u32, from: u32, to: u32, index: u32,
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use gpui::{TestAppContext, TestDispatcher};
+    use gpui::TestAppContext;
 
     fn system() -> Rc<WindowTextSystem> {
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         cx.add_empty_window().update(|window, _| window.text_system().clone())
     }
 
@@ -3023,7 +3023,7 @@ pub mod tests {
     }
 
     pub fn bundled() -> Rc<WindowTextSystem> {
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         cx.update(super::super::window::load_fonts);
         cx.add_empty_window().update(|window, _| window.text_system().clone())
     }
@@ -3306,7 +3306,7 @@ pub mod tests {
 #[cfg(all(test, feature = "capture"))]
 mod painted_emoji_tests {
     use super::*;
-    use gpui::{AppContext, Bounds, Context, HeadlessAppContext, IntoElement, Render, Styled, canvas, size};
+    use gpui::{AppContext, Bounds, Context, IntoElement, Render, Styled, TestAppContext, canvas, size};
     use std::ffi::CStr;
 
     struct Label {
@@ -3339,12 +3339,8 @@ mod painted_emoji_tests {
     }
 
     fn shot(label: Label) -> Vec<u8> {
-        let mut cx = HeadlessAppContext::with_platform(
-            gpui_platform::current_text_system(),
-            Arc::new(()),
-            gpui_platform::current_headless_renderer,
-        );
-        let window = cx.open_window(size(px(80.), px(40.)), |_, cx| cx.new(|_| label)).unwrap();
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+        let window = cx.open_headless_window(size(px(80.), px(40.)), |_, cx| cx.new(|_| label)).unwrap();
         cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.capture_screenshot(window.into()).unwrap().into_bytes()
     }
@@ -3477,12 +3473,8 @@ mod painted_emoji_tests {
         }
 
         let render = |mode: Mode| {
-            let mut cx = HeadlessAppContext::with_platform(
-                gpui_platform::current_text_system(),
-                Arc::new(()),
-                gpui_platform::current_headless_renderer,
-            );
-            let window = cx.open_window(size(px(240.), px(240.)), |_, cx| cx.new(|_| SceneView { mode })).unwrap();
+            let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+            let window = cx.open_headless_window(size(px(240.), px(240.)), |_, cx| cx.new(|_| SceneView { mode })).unwrap();
             cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
             cx.capture_screenshot(window.into()).unwrap().into_bytes()
         };
@@ -3551,8 +3543,8 @@ mod painted_emoji_tests {
         }
 
         let shot = |in_runs, zoom| {
-            let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_text_system(), Arc::new(()), gpui_platform::current_headless_renderer);
-            let window = cx.open_window(size(px(430.), px(120.)), |_, cx| cx.new(|_| Lines { in_runs, zoom })).unwrap();
+            let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+            let window = cx.open_headless_window(size(px(430.), px(120.)), |_, cx| cx.new(|_| Lines { in_runs, zoom })).unwrap();
             cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
             cx.capture_screenshot(window.into()).unwrap().into_bytes()
         };
