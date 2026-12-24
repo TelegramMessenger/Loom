@@ -123,6 +123,10 @@ final class Field {
     static func edge(_ e: Element) -> CGFloat { 10 }
     static func inset(_ e: Element) -> CGFloat { max(edge(e), e.style.logicalPadding.leading) }
 
+    static func ink(_ e: Element, _ palette: Palette) -> Ink {
+        palette.ink(e.effectiveForeground, "text").faded(e.kind == .textField && e.style.disabled ? 0.5 : 1)
+    }
+
     static func prefix(_ e: Element) -> String { affix(e, e.style.prefix) }
     static func suffix(_ e: Element) -> String { affix(e, e.style.suffix) }
 
@@ -137,7 +141,7 @@ final class Field {
         if s.secure { shown = String(repeating: "•", count: shown.count) }
         shown = prefix(e) + shown
         let suffix = shown.isEmpty ? "" : suffix(e), hint = type.palette.ink(s.tint, "secondary")
-        let ink = shown.isEmpty ? hint : type.palette.ink(e.effectiveForeground, "text")
+        let ink = shown.isEmpty ? hint : ink(e, type.palette)
         let label = shown.isEmpty ? TokenList.hint(e) : shown, face = TokenList.face(e, type.palette)
         let wraps = wraps(e, empty: shown.isEmpty)
         let limit = !wraps ? 1 : !shown.isEmpty ? 0 : wrapsPlaceholder(e) ? s.placeholderLines : s.lineLimit
