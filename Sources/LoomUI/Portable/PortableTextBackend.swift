@@ -20,7 +20,9 @@ public enum LoomLabelLineBreak: Int {
     case byWordWrapping, byCharWrapping, byClipping, byTruncatingHead, byTruncatingTail, byTruncatingMiddle
 }
 
-public enum TextSystem {}
+public enum TextSystem {
+    public typealias AttributedTextAlignment = LoomTextAlignment
+}
 
 public final class LoomCoreTextBackend {
     static let alignmentKey = NSAttributedString.Key("LoomAlignment")

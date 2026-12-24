@@ -2,30 +2,13 @@ import LoomCore
 import LoomGeometry
 import Foundation
 
-public enum LoomSelectionShape {
-    public static func radius(lineHeight: CGFloat) -> CGFloat {
-        LoomSelectionShapeModel.radius(lineHeight: lineHeight)
-    }
-
-    public static func groups(_ rects: [CGRect], minWidth: CGFloat = 2) -> [[CGRect]] {
-        LoomSelectionShapeModel.groups(rects, minWidth: minWidth)
-    }
-
-    static func outline(_ group: [CGRect]) -> [CGPoint] {
-        LoomSelectionShapeModel.outline(group)
-    }
-
+extension LoomSelectionShape {
     public static func path(_ rects: [CGRect], radius: CGFloat) -> CGPath {
         let path = CGMutablePath()
         for group in groups(rects) {
             append(outline(group), outerRadius: radius, innerRadius: radius, to: path)
         }
         return path
-    }
-
-    public static func lineRects(_ lines: [(frame: CGRect, flush: CGFloat)], width: CGFloat, join: CGFloat,
-                                 padding: (side: CGFloat, top: CGFloat, bottom: CGFloat) = (0, 0, 0)) -> [CGRect] {
-        LoomSelectionShapeModel.lineRects(lines, width: width, join: join, padding: padding)
     }
 
     public static func blockImage(_ rects: [CGRect], color: CGColor, scale: CGFloat, space: CGColorSpace,

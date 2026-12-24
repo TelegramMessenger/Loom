@@ -231,6 +231,51 @@ final class SegmentsIconTests: XCTestCase {
         XCTAssertEqual(accessory.icons[1].layer.frame.maxX, accessory.icons[0].layer.frame.minX - 1)
     }
 
+    private func assertLikeNew(_ kept: SegmentsLayer, _ fresh: SegmentsLayer, line: UInt = #line) throws {
+        func pixels(_ layer: CALayer) throws -> Data {
+            try XCTUnwrap((try XCTUnwrap(layer.contents) as! CGImage).dataProvider?.data as Data?)
+        }
+        XCTAssertEqual(kept.slotFrames, fresh.slotFrames, line: line)
+        XCTAssertEqual(kept.labelLayers.map(\.frame), fresh.labelLayers.map(\.frame), line: line)
+        for index in fresh.labelLayers.indices {
+            XCTAssertEqual(kept.accessories[index] == nil, fresh.accessories[index] == nil, line: line)
+            let a = kept.accessories[index]?.text ?? kept.labelLayers[index], b = fresh.accessories[index]?.text ?? fresh.labelLayers[index]
+            XCTAssertEqual(a.frame, b.frame, line: line)
+            XCTAssertEqual(try pixels(a), try pixels(b), "label \(index)", line: line)
+        }
+    }
+
+    func testATitleThatChangesLeavesTheOtherTitlesDrawn() throws {
+        func source(_ count: Int, icon: String) -> String {
+            """
+            state count = \(count)
+            state icon = "\(icon)"
+            VStack(alignment: .leading) { Segments(titles: [["id": "a", "title": "All"], ["id": "u", "title": "Unread \\(count)"], ["id": "w", "title": "Work", "icon": icon]], selected: 0).id("s") }
+            """
+        }
+        let v = try view(source(9, icon: ""), images: IconSource())
+        let l = try layer(v)
+        v.runtime.set("count", .int(8))
+        v.updateNow()
+        var before = l.labelLayers.map { $0.contents as AnyObject }
+        for count in [10, 11, 128] {
+            v.runtime.set("count", .int(count))
+            v.updateNow()
+            let after = l.labelLayers.map { $0.contents as AnyObject }
+            XCTAssertTrue(after[0] === before[0])
+            XCTAssertFalse(after[1] === before[1])
+            XCTAssertTrue(after[2] === before[2])
+            try assertLikeNew(l, try layer(try view(source(count, icon: ""), images: IconSource())))
+            before = after
+        }
+        for icon in ["icon:w", "", "icon:v"] {
+            v.runtime.set("icon", .string(icon))
+            v.updateNow()
+            XCTAssertTrue(l.labelLayers[0].contents as AnyObject === before[0])
+            try assertLikeNew(l, try layer(try view(source(128, icon: icon), images: IconSource())))
+        }
+    }
+
     func testVoiceOverReadsTheTitlesOfRecordSegments() throws {
         let v = try view("""
         state tab = 1

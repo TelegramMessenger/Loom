@@ -272,6 +272,10 @@ pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
     });
 }
 
+pub fn scale() -> f32 {
+    stage(|s| s.scale)
+}
+
 pub fn expect_single_frame() {
     stage(|s| s.is_single = true);
 }

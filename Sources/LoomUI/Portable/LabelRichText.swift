@@ -10,7 +10,7 @@ extension LoomCoreTextBackend.Label {
             var run = LoomRun(location: range.location, length: range.length)
             if let font = LoomFont.attribute(fields[.font]) {
                 run.size = Double(font.pointSize)
-                run.weight = Self.name(of: font.face.weight)
+                run.weight = font.face.weight.name
                 run.italic = font.face.isItalic
                 run.mono = font.face.isMonospaced
             } else {
@@ -22,12 +22,6 @@ extension LoomCoreTextBackend.Label {
             runs.append(run)
         }
         return LoomRichText(string: string, runs: runs)
-    }
-
-    private static func name(of weight: LoomFontWeight) -> String {
-        let names: [(LoomFontWeight, String)] = [(.black, "black"), (.heavy, "heavy"), (.bold, "bold"), (.semibold, "semibold"), (.medium, "medium"), (.regular, "regular"),
-                                                 (.light, "light"), (.thin, "thin")]
-        return names.first { weight >= $0.0 }?.1 ?? "ultralight"
     }
 }
 #endif
