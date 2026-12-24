@@ -10,6 +10,8 @@ mod appearance;
 #[cfg(target_os = "windows")]
 mod capabilities;
 #[cfg(target_os = "windows")]
+mod hello;
+#[cfg(target_os = "windows")]
 mod clipboard;
 #[cfg(target_os = "windows")]
 mod dialogs;
