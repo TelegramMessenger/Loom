@@ -13,8 +13,79 @@ pub struct SymbolImage {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn raster(_: &str, _: f32, _: f32, _: f32, _: bool) -> Option<([f32; 2], Pixmap)> {
-    None
+pub struct Icon {
+    pub light: &'static str,
+    pub regular: &'static str,
+    pub bold: &'static str,
+    pub solid: &'static str,
+}
+
+#[cfg(not(target_os = "macos"))]
+#[path = "symbol_set.rs"]
+mod set;
+
+#[cfg(not(target_os = "macos"))]
+mod drawn {
+    use super::{Icon, Pixmap, set};
+    use resvg::{
+        tiny_skia::{Pixmap as Canvas, Transform},
+        usvg::{Options, Resolvers, Tree},
+    };
+
+    const UNIT: f32 = 1. / 200.;
+    const PIXELS: f32 = 4096.;
+
+    pub fn find(name: &str) -> Option<(&'static Icon, bool)> {
+        let at = set::NAMES.binary_search_by(|(known, ..)| (*known).cmp(name)).ok()?;
+        let (_, icon, solid) = set::NAMES[at];
+        Some((&set::ICONS[usize::from(icon)], solid))
+    }
+
+    fn outline(icon: &Icon, weight: f32) -> &'static str {
+        match weight {
+            w if w < 350. => icon.light,
+            w if w < 550. => icon.regular,
+            _ => icon.bold,
+        }
+    }
+
+    fn thickening(weight: f32) -> f32 {
+        match weight {
+            w if w < 550. => 0.,
+            w if w < 650. => 6.,
+            w if w < 750. => 10.,
+            _ => 14.,
+        }
+    }
+
+    pub fn tree(path: &str, thickening: f32) -> Option<Tree> {
+        let stroke = if thickening > 0. { format!(" stroke=\"#000\" stroke-width=\"{thickening}\" stroke-linejoin=\"round\"") } else { String::new() };
+        let svg = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 256 256\" width=\"256\" height=\"256\"><path d=\"{path}\"{stroke}/></svg>");
+        Tree::from_str(&svg, &Options::default(), &Resolvers::default()).ok()
+    }
+
+    pub fn raster(name: &str, points: f32, weight: f32, scale: f32) -> Option<([f32; 2], Pixmap)> {
+        let (icon, solid) = find(name)?;
+        let (path, thick) = if solid { (icon.solid, thickening(weight)) } else { (outline(icon, weight), 0.) };
+        let tree = tree(path, thick)?;
+        let ink = tree.root().stroke_bounding_box().or_else(|| tree.root().bounding_box())?;
+        let unit = points * UNIT;
+        let (width, height) = (ink.width() * unit, ink.height() * unit);
+        let (columns, rows) = ((width * scale).ceil().max(1.), (height * scale).ceil().max(1.));
+        if columns > PIXELS || rows > PIXELS {
+            return None;
+        }
+        let mut canvas = Canvas::new(columns as u32, rows as u32)?;
+        let zoom = unit * scale;
+        let (x, y) = ((columns - ink.width() * zoom) / 2. - ink.x() * zoom, (rows - ink.height() * zoom) / 2. - ink.y() * zoom);
+        resvg::render(&tree, Transform::from_row(zoom, 0., 0., zoom, x, y), &mut canvas.as_mut());
+        Pixmap::from_rgba(canvas.width(), canvas.height(), canvas.take()).map(|pixels| ([width, height], pixels))
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn raster(name: &str, points: f32, weight: f32, scale: f32, _: bool) -> Option<([f32; 2], Pixmap)> {
+    drawn::raster(name, points, weight, scale)
 }
 
 #[cfg(target_os = "macos")]
@@ -48,7 +119,7 @@ pub fn loom_image_symbol_close(id: u32) {
     });
 }
 
-#[cfg(all(test, target_os = "macos"))]
+#[cfg(test)]
 mod tests {
     use super::super::{reset, tests::exclusive};
     use super::*;
@@ -83,6 +154,64 @@ mod tests {
         reset();
         for (name, points, scale) in [("no.such.symbol", 20., 1.), ("lock.fill", 0., 1.), ("lock.fill", 5000., 1.), ("lock.fill", 20., f32::NAN)] {
             assert_eq!(symbol(name, points, 400., scale).id, 0);
+        }
+        reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_names_are_sorted_and_every_picture_has_ink() {
+        use super::{drawn, set};
+        assert!(set::NAMES.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        for (name, icon, solid) in set::NAMES {
+            let icon = &set::ICONS[usize::from(*icon)];
+            let paths = if *solid { vec![icon.solid] } else { vec![icon.light, icon.regular, icon.bold] };
+            for path in paths {
+                let tree = drawn::tree(path, 0.).unwrap_or_else(|| panic!("{name} does not parse"));
+                let ink = tree.root().bounding_box().unwrap_or_else(|| panic!("{name} has no ink"));
+                assert!(ink.width() > 8. && ink.height() > 8. && ink.width() <= 256. && ink.height() <= 256., "{name}");
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn the_names_of_the_app_have_pictures() {
+        let _guard = exclusive();
+        reset();
+        for name in [
+            "lock.fill", "star.fill", "sparkles", "xmark", "chevron.down", "chevron.right", "chevron.left", "chevron.up", "lock.shield.fill", "magnifyingglass", "plus", "square.and.pencil",
+            "eye.slash.fill", "arrow.clockwise", "checkmark.circle.fill", "music.note", "paperplane.fill", "play.fill", "stop.fill", "bell", "exclamationmark.triangle.fill", "folder.fill",
+            "hammer.fill", "pencil", "puzzlepiece.extension", "bell.slash.fill", "cube.transparent", "ellipsis", "eye.slash", "pause.fill", "pin.fill", "speaker.slash.fill",
+            "speaker.wave.2.fill", "trash", "bolt", "bubble.left", "info.circle", "phone", "qrcode", "doc.fill", "key.fill", "heart.fill", "sidebar.left", "sun.max", "moon",
+        ] {
+            let image = symbol(name, 15., 600., 2.);
+            assert!(image.id > 0 && image.w > 1. && image.h > 1. && image.w < 40. && image.h < 40., "{name}");
+            assert!(covered(image.id) > 0, "{name}");
+        }
+        reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn heavier_weights_cover_more_and_lighter_ones_less() {
+        let _guard = exclusive();
+        reset();
+        let by = |name: &str, weight: f32| covered(symbol(name, 40., weight, 2.).id);
+        assert!(by("lock", 300.) < by("lock", 400.) && by("lock", 400.) < by("lock", 700.));
+        assert!(by("lock.fill", 400.) < by("lock.fill", 700.) && by("lock.fill", 700.) < by("lock.fill", 900.));
+        assert_eq!(by("lock", 400.), by("lock", 500.));
+        assert_eq!(by("lock", 100.), by("lock", 300.));
+        reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_name_without_a_picture_stays_without() {
+        let _guard = exclusive();
+        reset();
+        for name in ["", "Lock.fill", "lock.fill.fill", "chevron.right.fill", "xmark.octagon.fill", "loom.no.such.symbol", "icon.chatActions"] {
+            assert_eq!(symbol(name, 20., 400., 1.).id, 0, "{name}");
         }
         reset();
     }
