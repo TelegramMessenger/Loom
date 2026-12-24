@@ -113,11 +113,12 @@ extension Painter {
             c.fill(cell, Radii(10), palette.ink(.token("surface"), "surface"), border: index == outlined ? 1 : 0, borderInk: palette.ink(.token("accent"), "accent"))
             for digit in digits.digits(in: index, at: time) where digit.pose.opacity > 0 {
                 let block = type.line(String(digit.text), face, ink), pose = digit.pose
+                let frame = LoomCodeDigitMotion(size: block.size, scale: scale).frame.offsetBy(dx: cell.minX, dy: cell.minY)
                 var c = c
                 c.alpha *= pose.opacity
-                c.t = Affine.translation(Double(-cell.midX), Double(-cell.midY)).then(.scale(pose.scale, pose.scale))
-                    .then(.translation(Double(cell.midX), Double(cell.midY) + pose.rise)).then(c.t)
-                c.text(block, x: Double(cell.minX), y: Double(cell.midY - block.size.height / 2), width: Double(cell.width), align: .center)
+                c.t = Affine.translation(Double(-frame.midX), Double(-frame.midY)).then(.scale(pose.scale, pose.scale))
+                    .then(.translation(Double(frame.midX), Double(frame.midY) + pose.rise)).then(c.t)
+                c.text(block, x: Double(frame.minX), y: Double(frame.minY), width: Double(frame.width), align: .start)
             }
         }
     }
