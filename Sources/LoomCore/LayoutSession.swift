@@ -18,14 +18,14 @@ public final class LoomLayoutSession {
 
     public init(document: Document, state: [String: Value] = [:], measurer: TextMeasurer,
                 environment: LoomEnvironment? = nil, libraries: LoomLibraries? = nil,
-                trust: LoomTrust = .untrusted, visibleRowsOnly: Bool = false,
+                trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements, visibleRowsOnly: Bool = false,
                 imageSizes: ((String) -> CGSize?)? = nil) {
         self.visibleRowsOnly = visibleRowsOnly
         margins = LoomRowMargins(document)
         structuralAnimation = document.meta["structuralAnimation"]?.asFiniteDouble ?? 0
         headers = LoomHeaderPins(document)
         runtime = LoomRuntime(document: document, environment: environment, initialState: state,
-                              lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust,
+                              lazy: visibleRowsOnly, libraries: libraries ?? .standard, trust: trust, maximumElements: maximumElements,
                               spanTextLayout: measurer as? LoomSpanTextLayout, imageSizes: imageSizes)
         engine = LayoutEngine(measurer: measurer)
     }
@@ -78,7 +78,7 @@ public final class LoomLayoutSession {
     private func announce(_ result: UpdateResult, rowsChanged: Bool, since before: [PlacedRow]) {
         let places = engine.leftPlaces ?? [], offsets = engine.leftOffsets
         (engine.leftPlaces, engine.leftOffsets) = (nil, [])
-        guard asked != nil || !places.isEmpty else { return }
+        guard asked != nil || !places.isEmpty || !result.removed.isEmpty else { return }
         let grows = places.contains { $0.element.kind == .textField && $0.element.frame.height != $0.frame.height }
         let change = LoomUpdateChange(result, isForced: false, rowsChanged: rowsChanged, fieldsChanged: grows, holdsStill: false, requested: asked?.duration, structuralDuration: structuralAnimation)
         guard change.duration > 0 else { return }
