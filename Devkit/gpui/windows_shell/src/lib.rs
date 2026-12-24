@@ -9,6 +9,7 @@ pub mod preview;
 pub mod raw_input;
 pub mod resources;
 pub mod speech;
+pub mod spelling;
 pub mod text;
 pub mod web;
 
