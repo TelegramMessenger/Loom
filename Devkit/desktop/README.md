@@ -109,6 +109,10 @@ On Windows a click on a view with [`onLook`](../../Sources/LoomCompiler/Docs/inp
 
 Horizontal scroll views, pagers, small views and views inside a blurred one keep a flat edge. The edge also stays flat while a blurred or shaded row crosses it or if its contents cannot be drawn into a bitmap. Use `.bendsBottom(false)` to turn the effect off.
 
+## Lazy lists
+
+A `List` or `LazyGrid` creates rows half a viewport ahead and behind. `meta lazyMargin` and `meta lazyGridMargin` set another distance, by the rules of LoomUI. The least is a quarter of the viewport.
+
 ## Views beside rows
 
 `.rowPin(...)` keeps a view of an embedded screen beside its rows in the list of another one, with LoomUI's rules and names: `overlay.pinRows(to: list)` names the list, and `holdRowPins()` and `releaseRowPins(duration:timing:)` go around a change that moves rows. With Reduce Motion the views jump. The handlers hear of a fling while it runs; only `scroll` actions report their whole way at the start.

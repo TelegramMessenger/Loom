@@ -1428,8 +1428,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         content.backgroundColor = appliedTheme.colorOrNil(.token(backgroundToken))
         if contextInk == nil { layer?.addSublayer(content) }
         runtime.delegate = self
-        if let margin = document.meta["lazyMargin"]?.asDouble, margin.isFinite, margin >= 0 { lazyMargin = CGFloat(margin) }
-        if let margin = document.meta["lazyGridMargin"]?.asDouble, margin.isFinite, margin >= 0 { lazyGridMargin = CGFloat(margin) }
+        let margins = LoomRowMargins(document)
+        if let margin = margins.list { lazyMargin = margin }
+        if let margin = margins.grid { lazyGridMargin = margin }
         syncShaderLibrary()
         if !LoomPlugins.factories.isEmpty || runtime.document.hasRowPins { attachPlugins() }
         if native?.usesFrameTimers == true {
