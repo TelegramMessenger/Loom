@@ -362,6 +362,27 @@ final class DesktopStageTests: XCTestCase {
         }
     }
 
+    func testASearchFieldGivesItsIconsTheSizeOfTheThemesPictures() throws {
+        func place(_ theme: LoomTheme) throws -> (icon: CGRect, clear: CGRect) {
+            let (view, screen) = try iconView(theme, "state query = \"a\"\nSearchField(\"Find\", text: $query).frame(width: 200, height: 30).id(\"search\")")
+            let e = try XCTUnwrap(view.element(id: "search")), search = try XCTUnwrap(FieldLayout(e, screen.type, field: nil, texts: screen.painter.texts).search)
+            return (try XCTUnwrap(search.icon), try XCTUnwrap(search.clear(scale: 2)))
+        }
+        let glyphs = try place(.light)
+        var theme = LoomTheme.light
+        theme.imageScale = 2
+        theme.images = { name in
+            let side = name == "icon.searchField" ? 24 : name == "icon.searchClear" ? 20 : 0
+            return side == 0 ? nil : LoomPixelImage(width: side, height: side, bytesPerRow: side * 4, pixels: [UInt8](repeating: 255, count: side * side * 4))
+        }
+        let pictures = try place(theme)
+        XCTAssertEqual(glyphs.icon.size, CGSize(width: 20, height: 20))
+        XCTAssertEqual(glyphs.clear.size, CGSize(width: 16, height: 16))
+        XCTAssertEqual(pictures.icon.size, CGSize(width: 12, height: 12))
+        XCTAssertEqual(pictures.clear.size, CGSize(width: 10, height: 10))
+        XCTAssertEqual(pictures.icon.midY, glyphs.icon.midY)
+    }
+
     func testAPageKeepsItsOwnNightThemeInTheWindow() throws {
         var night = context(.standard)
         night.theme = .dark

@@ -1,5 +1,5 @@
 use gpui::{
-    App, Bounds, DecorationRun, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, Point, ShapedGlyph, ShapedRun, SharedString,
+    App, Bounds, DecorationRun, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedRun, SharedString,
     TextAlign, TextRun, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_properties::{CodePointMapData, props::BidiMirroringGlyph};
@@ -208,6 +208,7 @@ impl Part {
 #[derive(Default)]
 struct State {
     system: Option<Rc<WindowTextSystem>>,
+    platform: Option<Arc<dyn PlatformTextSystem>>,
     text: String,
     spans: Vec<Span>,
     base: Option<Style>,
@@ -233,6 +234,14 @@ pub fn system() -> Option<Rc<WindowTextSystem>> {
     STATE.with_borrow(|s| s.system.clone())
 }
 
+pub fn install_platform(system: Arc<dyn PlatformTextSystem>) {
+    STATE.with_borrow_mut(|s| s.platform = Some(system));
+}
+
+pub fn platform() -> Option<Arc<dyn PlatformTextSystem>> {
+    STATE.with_borrow(|s| s.platform.clone())
+}
+
 pub fn block(id: u32) -> Option<Rc<Block>> {
     STATE.with_borrow(|s| s.blocks.get(&id).cloned())
 }
@@ -243,7 +252,7 @@ pub fn count() -> u32 {
 
 pub fn reset() {
     STATE.with_borrow_mut(|s| {
-        *s = State { system: s.system.take(), features: std::mem::take(&mut s.features), next: s.next, ..State::default() };
+        *s = State { system: s.system.take(), platform: s.platform.take(), features: std::mem::take(&mut s.features), next: s.next, ..State::default() };
     });
 }
 
@@ -1439,7 +1448,7 @@ fn placed_bar([left, right, top, bottom]: [f32; 4], x: f32, baseline: f32, scale
 
 pub enum Mark {
     Rect(Bounds<Pixels>, Hsla),
-    Glyph { origin: [f32; 2], font_id: FontId, glyph_id: GlyphId, size: Pixels, color: Hsla },
+    Glyph { origin: [f32; 2], font_id: FontId, glyph_id: GlyphId, size: Pixels, color: Hsla, is_emoji: bool },
 }
 
 impl Block {
@@ -1462,9 +1471,6 @@ impl Block {
             }
             for run in part.runs(layout) {
                 for glyph in part.glyphs(run) {
-                    if glyph.is_emoji {
-                        return None;
-                    }
                     let style = s.style(glyph.index);
                     marks.push(Mark::Glyph {
                         origin: [x + (s.x + f32::from(glyph.position.x)) * scale, baseline + f32::from(glyph.position.y) * scale],
@@ -1472,6 +1478,7 @@ impl Block {
                         glyph_id: glyph.id,
                         size: px(style.size * scale),
                         color: ink.unwrap_or(style.color).opacity(opacity),
+                        is_emoji: glyph.is_emoji,
                     });
                 }
             }
@@ -2490,7 +2497,7 @@ pub mod tests {
             source: Storage::Piece(source.clone(), passes),
         };
         let glyphs = |marks: Vec<Mark>| marks.into_iter().filter_map(|mark| match mark {
-            Mark::Glyph { origin, font_id, glyph_id, size, color } => Some((origin, font_id, glyph_id, size, color)),
+            Mark::Glyph { origin, font_id, glyph_id, size, color, .. } => Some((origin, font_id, glyph_id, size, color)),
             Mark::Rect(..) => None,
         }).collect::<Vec<_>>();
         let whole = glyphs(source.marks(0, 12., 30., 2., 0.8, None).unwrap());

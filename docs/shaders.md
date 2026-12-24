@@ -84,7 +84,7 @@ For content effects, blur passes run after the shader, including `identity`, wit
 - The effect is drawn only where the view is visible, with a margin for the pixels that it moves. In a turned view and under a shadow with `path: false` it is drawn whole.
 - `.alphaMorphology` is drawn by the same code and has the same limits. It is applied after the shader of the view, and computed again only when something in it changes.
 - With Reduce Motion a moving effect stands still, and `mosaic` shows the sharp view. `mosaic` asks for no more frames once every cell is sharp, and `scatter` once the last block's life is over.
-- The view stays plain with `passes:`, and when it contains an emoji, an inner shadow, glass or a `.blend(...)`. Scroll views, text fields and media stay plain too. A rotated, mirrored or skewed view keeps its effect where the renderer can turn a bitmap, else it stays plain.
+- The view stays plain with `passes:`, and when it contains an inner shadow, glass or a `.blend(...)`. Scroll views, text fields and media stay plain too. A rotated, mirrored or skewed view keeps its effect where the renderer can turn a bitmap, else it stays plain.
 
 ## Watchdog
 
