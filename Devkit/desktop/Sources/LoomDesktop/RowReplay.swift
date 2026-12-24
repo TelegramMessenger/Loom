@@ -196,7 +196,7 @@ extension Painter {
         if let changes = look.changes { row.changes.append(changes) }
         if !animations.leaves(e) || transitions.changes(e) { row.animated.append(e) }
         if let reach = row.reach {
-            let isBound = look.isPlain && look.children == nil && !e.rightToLeft && !e.kind.isScroll && e.kind != .hscroll && Self.staysNear(look.shadow?.plan) && e.style.replicate == .null
+            let isBound = look.isPlain && look.children == nil && !e.rightToLeft && !e.kind.isScroll && e.kind != .hscroll && Self.staysNear(look.shadow?.plan) && e.style.replicate == .null && !animations.matches(e)
             row.reach = isBound ? e.kind.isTransparent ? reach : reach.union(CGRect(origin: origin, size: e.frame.size)) : nil
         }
         guard row.fits || row.reach != nil else { return }

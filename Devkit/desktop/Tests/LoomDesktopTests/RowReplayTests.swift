@@ -285,6 +285,31 @@ final class RowReplayTests: XCTestCase {
     if open >= 0 { Rect().fill("accent").frame(width: 120, height: 90).matchedGeometry("card\\(open)").animation("linear", duration: 0.2).margin(leading: 100, top: 150) }
     """
 
+    func testAViewThatMovesOutOfARowPastTheWindow() throws {
+        let source = """
+        state rows = []
+        state open = false
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                VStack(spacing: 4) {
+                    for row in rows key row {
+                        HStack(spacing: 6) {
+                            Rect().fill("accent").frame(width: 20, height: 20)
+                            if row == 20 && !open { Rect().fill("red").frame(width: 30, height: 20).matchedGeometry("card") }
+                        }.padding(4).fillWidth().background("surface")
+                    }
+                }
+            }.fillWidth().fillHeight()
+            if open { Rect().fill("red").frame(width: 60, height: 40).margin(leading: 100, top: 60).matchedGeometry("card").animation("linear", duration: 0.3) }
+        }.fillWidth().fillHeight()
+        """
+        for duration in [0, 0.3] {
+            func act(_ step: Int, _ screen: Screen) { if step == 3 { screen.change(duration) { $0.set("open", .bool(true)) } } }
+            try compare(of: source, [3, 4, 5, 8, 12, 16, 24], act)
+            XCTAssertNotEqual(try play(of: source, 12, reuses: true, act).picture, try play(of: source, 24, reuses: true, act).picture)
+        }
+    }
+
     func testRowsReplayWhileAnotherFades() throws {
         func act(_ step: Int, _ screen: Screen) {
             switch step {
