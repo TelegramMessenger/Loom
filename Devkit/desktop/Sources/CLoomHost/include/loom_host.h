@@ -603,6 +603,16 @@ static inline bool loom_aac_samples(uint32_t id, const float *_Nonnull data, siz
 static inline bool loom_encoder_copy(uint32_t id, uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_encoder_read(id, (LoomClipboardBuffer){data, length});
 }
+typedef struct { float x, y, width, height; } LoomTextPlace;
+typedef struct { double angle; bool read; } LoomTextPage;
+void loom_text_languages(void (*_Nonnull found)(const char *_Nonnull language));
+uint32_t loom_text_side(void);
+LoomTextPage loom_text_read(uint32_t id, const char *_Nonnull language, LoomClipboardBytes gray, uint32_t width, uint32_t height,
+                            void (*_Nonnull word)(uint32_t id, uint32_t line, LoomTextPlace place, const char *_Nonnull text));
+static inline LoomTextPage loom_text_pixels(uint32_t id, const char *_Nonnull language, const uint8_t *_Nonnull data, size_t length, uint32_t width, uint32_t height,
+                                            void (*_Nonnull word)(uint32_t id, uint32_t line, LoomTextPlace place, const char *_Nonnull text)) {
+    return loom_text_read(id, language, (LoomClipboardBytes){data, length}, width, height, word);
+}
 bool loom_hello_state(uint32_t id, void (*_Nonnull reply)(uint32_t id, int32_t availability, uint32_t present, uint32_t enrolled));
 bool loom_hello_verify(uint32_t id, uint64_t window, const char *_Nonnull message, void (*_Nonnull reply)(uint32_t id, int32_t result));
 void loom_hello_cancel(uint32_t id);

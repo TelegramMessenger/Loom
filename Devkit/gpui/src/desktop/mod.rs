@@ -115,6 +115,8 @@ mod surface;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod text;
+#[cfg(target_os = "windows")]
+mod text_reader;
 #[cfg(target_os = "linux")]
 mod thumbnails;
 #[cfg(target_os = "windows")]
