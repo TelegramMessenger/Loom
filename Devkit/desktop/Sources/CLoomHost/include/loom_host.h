@@ -425,9 +425,10 @@ static inline void loom_start_samples(uint32_t id, const float *_Nonnull data, s
     loom_sound_start_samples(id, (LoomAudioSamples){data, length}, channels, rate, repeats);
 }
 #else
-uint32_t loom_sound_play(LoomSoundBytes bytes, float volume);
-static inline uint32_t loom_play_bytes(const uint8_t *_Nonnull data, size_t length, float volume) {
-    return loom_sound_play((LoomSoundBytes){data, length}, volume);
+uint32_t loom_sound_open(float volume);
+void loom_sound_start(uint32_t id, LoomSoundBytes bytes);
+static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, size_t length) {
+    loom_sound_start(id, (LoomSoundBytes){data, length});
 }
 #endif
 #endif
