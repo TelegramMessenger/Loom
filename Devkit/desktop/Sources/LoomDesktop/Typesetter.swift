@@ -460,6 +460,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     let shaper = HostTextShaper()
     var hostedText: ((Value) -> HostedText?)?
     let spoilers = Spoilers()
+    var textFieldInset: CGFloat = 8
     var measureChild: ((Element, CGSize) -> CGSize?)?
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { block, mark, origin in
         let region: TextBlock.Region = mark.spoiler && mark.shown == 0 ? .spoiler : .link
@@ -687,20 +688,29 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return Content(spans: [span], marks: [], tint: base, lineHeight: lineHeight, secret: secret)
     }
 
-    func laid(_ source: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> LaidText? {
+    func laid(_ source: Value, style s: Style, lineFont: FontSpec? = nil, maxWidth: CGFloat, lineLimit: Int?) -> LaidText? {
         let spans: Value
         if case let .string(text) = source { spans = .spans(LoomParsedSpans(plain: text)) } else { spans = source }
         let rich = s.markdown.isEmpty ? LoomSpans.parse(spans) : LoomSpans.parse(spans, markdown: s.markdown, boldInk: s.markdownInk, linkWeight: s.markdownLink)
         guard !rich.string.isEmpty else { return nil }
         let content = content(rich, s.font, Ink(0, 0, 0), 0, kern: Double(s.kerning), link: nil, shown: 1)
         guard !content.spans.isEmpty else { return nil }
+        let base = palette.face(lineFont ?? s.font)
         let made = block(Key(spans: content.spans, quotes: content.quotes, width: maxWidth < .greatestFiniteMagnitude ? Double(maxWidth) : .infinity, limit: lineLimit ?? 0,
-                             truncation: Truncation(s.truncation), base: palette.face(s.font), natural: s.naturalTextAlignment))
-        return LaidText(block: made, spans: content.spans, base: palette.face(s.font))
+                             truncation: Truncation(s.truncation), base: base, natural: s.naturalTextAlignment))
+        return LaidText(block: made, spans: content.spans, base: base)
     }
 
     func loomSpanTextSize(_ spans: Value, style s: Style, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
-        guard let laid = laid(spans, style: s, maxWidth: maxWidth, lineLimit: lineLimit) else { return (.zero, 0) }
+        Self.size(laid(spans, style: s, maxWidth: maxWidth, lineLimit: lineLimit), maxWidth: maxWidth)
+    }
+
+    func loomShapedSpanSize(_ spans: Value, font: Value, maxWidth: CGFloat, lineLimit: Int?) -> (size: CGSize, lines: Int)? {
+        Self.size(TextQueries(self).laid([spans, font], width: .double(Double(maxWidth)), lineLimit: lineLimit.map { .int($0) } ?? .null), maxWidth: maxWidth)
+    }
+
+    private static func size(_ laid: LaidText?, maxWidth: CGFloat) -> (size: CGSize, lines: Int) {
+        guard let laid else { return (.zero, 0) }
         guard let block = laid.block as? TextBlock, block.quotes.isEmpty, let width = block.widths.max() else { return (laid.block.size, laid.block.lines) }
         return (CGSize(width: min(width, Double(maxWidth)), height: block.size.height), block.lines)
     }
@@ -894,7 +904,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             let width = maxWidth.isFinite ? maxWidth : 200
             return CGSize(width: width, height: min(tokens(element, width: width).height, TokenList.tallest))
         case .textField where s.lineLimit > 1 || Field.wrapsPlaceholder(element):
-            let width = maxWidth.isFinite ? maxWidth : 200, inner = width + s.padding.horizontal - Field.inset(element) - Field.edge(element)
+            let width = maxWidth.isFinite ? maxWidth : 200, inner = width + s.padding.horizontal - Field.inset(element, self) - Field.edge(element, self)
             let field = Field.block(element, self, width: inner)
             var lines = min(field.lines, max(1, s.lineLimit))
             if Field.wrapsPlaceholder(element) { lines = max(lines, Field.block(element, self, width: inner, text: "").lines) }
