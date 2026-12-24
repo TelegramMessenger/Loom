@@ -2019,6 +2019,20 @@ final class Renderer {
         l.add(a, forKey: "loom.slide.\(slideSerial)")
     }
 
+    private func slideDeclared(_ l: LoomLayer, to center: CGPoint, shift: CGFloat) -> Bool {
+        guard let curve = l.curve, curve.delay == 0, !l.mayMove, !l.animatesFromModel, !l.pixelSteps, l.animatedImageMask == nil else { return false }
+        let running = l.animation(forKey: "position")
+        let keepsRunning = running.map { ($0 as? CAPropertyAnimation)?.isAdditive == true } ?? true
+        let followsRow = l.position.x == center.x && abs(l.position.y + shift - center.y) < 0.0001
+        if !followsRow || !keepsRunning {
+            let shown = l.displayed.position
+            let offset = CGPoint(x: shown.x - center.x, y: shown.y + shift - center.y)
+            l.add(curve.animation(keyPath: "position", from: NSValue(point: offset), to: NSValue(point: .zero), additive: true), forKey: "position")
+        }
+        withoutLayerActions { l.position = center }
+        return true
+    }
+
     func isLifted(_ e: Element) -> Bool {
         guard let g = lifted else { return false }
         var p: Element? = e
@@ -2422,7 +2436,7 @@ final class Renderer {
                 if slide, let curve = slideCurve { slideAdditively(l, from: CGPoint(x: l.position.x, y: l.position.y + shift), to: center, curve: curve) }
                 if settleGeometry {
                     withoutLayerActions { l.position = center }
-                } else {
+                } else if !(animate && rowLevel && !e.isLazyGridCell && !created && !holdsRowPlacement && !recordsGlassMotion && slideDeclared(l, to: center, shift: shift)) {
                     l.position = center
                 }
                 if e.hitFlags & LoomView.hitPosed != 0 { LoomView.noteEscape(e) }
