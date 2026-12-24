@@ -1,4 +1,4 @@
-use super::{access, drops, field, group, media, pinch, place, pointer, shader, stage, surface, window};
+use super::{access, drops, field, group, held_keys, media, pinch, place, pointer, shader, stage, surface, window};
 use gpui::{AnyWindowHandle, App, Window};
 use safer_ffi::prelude::*;
 use std::{
@@ -13,6 +13,7 @@ struct Kept {
     drops: drops::Kept,
     field: field::Kept,
     group: group::Kept,
+    held_keys: held_keys::Kept,
     pinch: pinch::Kept,
     place: place::Kept,
     pixels: media::PixelCache,
@@ -29,6 +30,7 @@ impl Kept {
         drops::swap(&mut self.drops);
         field::swap(&mut self.field);
         group::swap(&mut self.group);
+        held_keys::swap(&mut self.held_keys);
         pinch::swap(&mut self.pinch);
         place::swap(&mut self.place);
         media::swap(&mut self.pixels);
@@ -260,7 +262,9 @@ pub fn loom_host_select_window(id: u32) -> u32 {
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::*;
-    use gpui::{AppContext, InputHandler, Keystroke, MouseMoveEvent, PlatformInput, TestAppContext, VisualTestContext, point, px, size};
+    use gpui::{
+        AppContext, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseMoveEvent, PlatformInput, TestAppContext, VisualTestContext, point, px, size,
+    };
 
     #[derive(Debug, PartialEq)]
     enum Got {
@@ -268,6 +272,7 @@ mod tests {
         Move(u32, f32),
         Key(u32),
         Text(u32, u32),
+        Up(u32),
         Shown(u32),
         Closed(u32),
     }
@@ -298,6 +303,9 @@ mod tests {
     }
     extern "C" fn edited(_: u32, session: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
         got(Got::Text(current(), session));
+    }
+    extern "C" fn released(_: char_p::Raw) {
+        got(Got::Up(current()));
     }
     extern "C" fn place(_: u32, _: u32, _: u32) -> field::LoomHostRect {
         field::LoomHostRect::default()
@@ -383,6 +391,23 @@ mod tests {
             let texts = GOT.take().into_iter().filter(|got| matches!(got, Got::Text(..))).collect::<Vec<_>>();
             assert_eq!(texts, [Got::Text(1, 0), Got::Text(0, 4)]);
             assert!(field::active());
+        });
+    }
+
+    #[test]
+    fn a_held_key_is_released_in_its_window() {
+        two(|cx, first, second| {
+            held_keys::loom_host_on_key_up(released);
+            let keystroke = Keystroke::parse("w->w").unwrap();
+            let down = KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false };
+            let up = KeyUpEvent { keystroke };
+            let mut send = |window: AnyWindowHandle, event| cx.update_window(window, |_, window, cx| window.dispatch_event(event, cx)).unwrap();
+            send(first, PlatformInput::KeyDown(down));
+            GOT.take();
+            send(second, PlatformInput::KeyUp(up.clone()));
+            assert_eq!(GOT.take(), [Got::Shown(1)]);
+            send(first, PlatformInput::KeyUp(up));
+            assert_eq!(GOT.take(), [Got::Shown(0), Got::Up(0)]);
         });
     }
 

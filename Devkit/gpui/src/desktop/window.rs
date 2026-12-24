@@ -1,7 +1,7 @@
-use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, media, panes, place, shield, stage, surface, text};
+use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, surface, text};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowOptions,
     Pixels, canvas, div, px, size,
 };
@@ -157,7 +157,7 @@ pub fn share(kept: &mut Kept) {
 fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Option<stage::Scene> {
     media::sweep(cx, window);
     text::install(window.text_system().clone());
-    glass::set_window_effects(window.supports_backdrop_effects());
+    glass::set_window_effects(window.supports_backdrop_effects() && glass::is_allowed());
     stage::begin(bounds, window.scale_factor());
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     surface::set_visible(window.is_visible());
@@ -472,7 +472,7 @@ fn typed(event: &KeyDownEvent) -> Option<&str> {
     let types = if event.prefer_character_input {
         alt_gr(held) && text.chars().all(|c| c.is_lowercase() || c.is_uppercase())
     } else {
-        !held.control && !text.chars().any(char::is_control)
+        !held.control && (cfg!(target_os = "macos") || !held.alt) && !text.chars().any(char::is_control)
     };
     (types && !text.is_empty()).then_some(text)
 }
@@ -504,14 +504,22 @@ impl Render for Screen {
                 if !is_character && key == "v" && letter_shortcut(modifiers) {
                     paste(cx);
                 } else if let Some(code) = code(key, modifiers).filter(|_| !is_character) {
+                    held_keys::press(event, NAMED[code as usize]);
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
                 } else if let Some(text) = typed(event) {
+                    held_keys::press(event, text);
                     field::type_without_field(text, event.is_held);
                 } else {
                     return;
                 }
                 cx.stop_propagation();
                 settle(window, cx);
+            }))
+            .on_key_up(cx.listener(|_, event: &KeyUpEvent, window, cx| {
+                panes::enter(window);
+                if held_keys::release(&event.keystroke.key) {
+                    settle(window, cx);
+                }
             }))
             .child(
                 access::Described(field::track(div().size_full()).child(
@@ -611,6 +619,8 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
         if phase.bubble() && !drag_out::replaying() {
             panes::enter(window);
+            #[cfg(target_os = "linux")]
+            super::pointer_lock::pressed(window);
             if e.button == MouseButton::Left {
                 drag_out::pressed(e.position);
             }
@@ -701,9 +711,10 @@ fn listen(window: &mut Window) {
 
 #[cfg(target_os = "linux")]
 pub fn load_fonts(cx: &mut App) {
-    let fonts: [&'static [u8]; 4] = [
+    let fonts: [&'static [u8]; 5] = [
         include_bytes!("../../fonts/IBMPlexSans-Regular.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-Italic.ttf"),
+        include_bytes!("../../fonts/IBMPlexSans-Medium.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-SemiBold.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-SemiBoldItalic.ttf"),
     ];
@@ -742,6 +753,7 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     }
     let focus = cx.focus_handle();
     field::start(&focus);
+    held_keys::forget();
     window.focus(&focus, cx);
     let visibility = window.observe_window_visibility(|visibility, window, _| {
         panes::enter(window);
@@ -751,16 +763,19 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
             window.refresh();
         }
     });
-    let activation = cx.observe_window_activation(window, |_, window, _cx| {
+    let activation = cx.observe_window_activation(window, |_, window, cx| {
         panes::enter(window);
         if !window.is_window_active() {
             super::pointer_lock::loom_pointer_unlock();
         }
         report_presence(window);
+        if !window.is_window_active() && held_keys::release_all() {
+            settle(window, cx);
+        }
         #[cfg(target_os = "linux")]
         if window.is_window_active() && panes::windows().len() > 1 {
             let handle = window.window_handle();
-            _cx.spawn(async move |_, cx| super::parent::name(handle, cx).await).detach();
+            cx.spawn(async move |_, cx| super::parent::name(handle, cx).await).detach();
         }
         window.refresh();
     });
@@ -1110,7 +1125,7 @@ const HOST: gpui::OperatingSystem = gpui::OperatingSystem::Linux;
 
 #[cfg(feature = "capture")]
 #[ffi_export]
-pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool) -> bool {
+pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool, held: bool) -> bool {
     let text = text.to_str();
     let keystroke = if typed {
         Ok(gpui::Keystroke { modifiers: Modifiers::default(), key: text.to_lowercase(), key_char: Some(text.to_owned()) })
@@ -1118,8 +1133,20 @@ pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool) -> bool {
         gpui::Keystroke::parse_with_os(text, HOST)
     };
     let Ok(keystroke) = keystroke else { return false };
-    let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
-    QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::KeyDown(event))));
+    let up = (!held).then(|| Step::Input(gpui::PlatformInput::KeyUp(KeyUpEvent { keystroke: keystroke.clone() })));
+    let down = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+    QUEUE.with_borrow_mut(|q| {
+        q.push(Step::Input(gpui::PlatformInput::KeyDown(down)));
+        q.extend(up);
+    });
+    true
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_host_send_key_up(text: char_p::Ref<'_>) -> bool {
+    let Ok(keystroke) = gpui::Keystroke::parse_with_os(text.to_str(), HOST) else { return false };
+    QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::KeyUp(KeyUpEvent { keystroke }))));
     true
 }
 

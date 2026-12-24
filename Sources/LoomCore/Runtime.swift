@@ -1023,10 +1023,25 @@ public final class Element {
         return k
     }
 
-    package var isInRow: Bool {
+    public var isInRow: Bool {
         switch layoutParent?.kind {
         case .hstack, .button, .hlist, .hscroll: return true
         default: return false
+        }
+    }
+
+    public var insetsLayer: Bool {
+        switch kind {
+        case .divider, .image, .spinner, .svg, .media, .segments, .toggle, .progress, .colorPicker: return true
+        case .slider: return !style.vertical && (style.lineWidth == nil || style.linear == .null)
+        default: return false
+        }
+    }
+
+    public var roundsLayer: Bool {
+        switch kind {
+        case .divider, .toggle, .colorPicker, .progress, .slider, .stepSlider, .radialProgress, .infiniteProgress, .voiceBlob, .pieChart, .fireTimer, .chart, .chartPreview, .chartLegend, .glassWave: return false
+        default: return true
         }
     }
 
@@ -2081,8 +2096,8 @@ public final class LoomRuntime {
 
     private func reuseLazyRow(_ list: Element, node: Node, item: Value, index: Int) -> Element? {
         let id = ObjectIdentifier(list)
-        guard !refreshing, let match = parkedLazyRowIndex(list, node: node, item: item, index: index),
-              let entry = parkedLazyRows[id]?.remove(at: match) else { return nil }
+        guard !refreshing, let match = parkedLazyRowIndex(list, node: node, item: item, index: index) else { return nil }
+        let entry = parkedLazyRows[id, default: []].remove(at: match)
         if parkedLazyRows[id]?.isEmpty == true { parkedLazyRows[id] = nil }
         let row = entry.row
         guard !row.subtreeDeps.intersects(activeSlotChanges),
@@ -2305,7 +2320,8 @@ public final class LoomRuntime {
     private let exprs: [Expr]
     private var fusedExprs: [Expr] = []
     private var fuseState: [UInt8] = []
-    private var propPlans: [NodePropPlan?] = []
+    private var propPlanIndex: [Int32] = []
+    private var propPlanList: [NodePropPlan] = []
 
     private struct PropPlan {
         let key: PropKey
@@ -2346,14 +2362,19 @@ public final class LoomRuntime {
     }
 
     @inline(__always)
+    private func knownPropPlan(_ n: Int) -> NodePropPlan? {
+        guard n < propPlanIndex.count, propPlanIndex[n] > 0 else { return nil }
+        return propPlanList[Int(propPlanIndex[n]) - 1]
+    }
+
+    @inline(__always)
     private func propPlan(_ n: Int) -> NodePropPlan {
-        if n < propPlans.count, let plan = propPlans[n] { return plan }
-        return buildPropPlan(n)
+        knownPropPlan(n) ?? buildPropPlan(n)
     }
 
     @inline(__always)
     private func initialPropPlan(_ n: Int) -> NodePropPlan {
-        guard n < propPlans.count, let plan = propPlans[n] else { return buildPropPlan(n) }
+        guard let plan = knownPropPlan(n) else { return buildPropPlan(n) }
         return plan.staticPrefix > 0 && plan.staticStyle == nil ? buildStaticStyle(n, plan) : plan
     }
 
@@ -2369,10 +2390,7 @@ public final class LoomRuntime {
         }
         if style.alignCode == Style.alignUnparsed { style.cacheAlignCode(Style.alignCode(style.align)) }
         let shared = plan.sharing(style)
-        var plans: [NodePropPlan?] = []
-        swap(&plans, &propPlans)
-        plans[n] = shared
-        swap(&plans, &propPlans)
+        propPlanList[Int(propPlanIndex[n]) - 1] = shared
         return shared
     }
 
@@ -2405,7 +2423,7 @@ public final class LoomRuntime {
         return applied > 0 ? count : 0
     }
 
-    var staticStyleCount: Int { propPlans.reduce(0) { $0 + ($1?.staticStyle == nil ? 0 : 1) } }
+    var staticStyleCount: Int { propPlanList.reduce(0) { $0 + ($1.staticStyle == nil ? 0 : 1) } }
 
     @inline(never)
     private func buildPropPlan(_ n: Int) -> NodePropPlan {
@@ -2439,11 +2457,9 @@ public final class LoomRuntime {
         let prefix = sharesStaticStyles ? LoomRuntime.staticPrefix(node) : 0
         let plan = dynamic.isEmpty && prefix == 0 && !mayPaint ? NodePropPlan.empty :
             NodePropPlan(dynamic: dynamic, deps: deps, selectors: selectors, usesLocals: usesLocals, mayPaint: mayPaint, staticPrefix: prefix)
-        var plans: [NodePropPlan?] = []
-        swap(&plans, &propPlans)
-        if plans.isEmpty { plans = [NodePropPlan?](repeating: nil, count: nodes.count) }
-        plans[n] = plan
-        swap(&plans, &propPlans)
+        if propPlanIndex.isEmpty { propPlanIndex = [Int32](repeating: 0, count: nodes.count) }
+        propPlanList.append(plan)
+        propPlanIndex[n] = Int32(propPlanList.count)
         return plan
     }
     private let nodes: [Node]
@@ -2521,6 +2537,23 @@ public final class LoomRuntime {
             return nil
         }
         return buildKernel(i, speculate: true)
+    }
+
+    private static let expensiveSteps = 1_000
+    private static let stepsPerCompiledInstruction = 32
+
+    @inline(never)
+    private func compileNextTime(_ i: Int, after steps: Int) {
+        guard i < kernelState.count, kernelState[i] < LoomRuntime.kernelAfter else { return }
+        var affordable = steps / LoomRuntime.stepsPerCompiledInstruction
+        var pending = [i]
+        while let n = pending.popLast() {
+            guard exprs.indices.contains(n) else { continue }
+            affordable -= exprs[n].code.count
+            if affordable < 0 { return }
+            for callee in exprs[n].callees() { pending.append(callee.index) }
+        }
+        kernelState[i] = LoomRuntime.kernelAfter - 1
     }
 
     @inline(never)
@@ -4004,6 +4037,7 @@ public final class LoomRuntime {
             : VM.eval(fusedExprs[i], slots: slots, locals: locals, env: hostEnvironment ?? environment, program: fusedExprs, work: &spent, allowance: LoomRuntimeLimits.appExpressionSteps, stack: &stack)
         swap(&stack, &vmStack)
         work += spent
+        if spent >= LoomRuntime.expensiveSteps { compileNextTime(i, after: spent) }
         return value
     }
 
@@ -5969,7 +6003,7 @@ public final class LoomRuntime {
             let node = nodes[index]
             guard node.kind != .forEach else { return false }
             if !node.props.isEmpty {
-                guard propPlans.indices.contains(index), let plan = propPlans[index] else { return false }
+                guard let plan = knownPropPlan(index) else { return false }
                 deps.formUnion(plan.deps)
                 usesLocals = usesLocals || plan.usesLocals
             }

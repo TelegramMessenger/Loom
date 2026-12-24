@@ -236,7 +236,7 @@ mod tests {
         let mut start = 0;
         for (&at, (delay, pixels)) in media.starts.iter().zip(&expected) {
             assert_eq!(at, start);
-            assert!(media.take(at as f64 / 1e6).as_ref() == Some(pixels));
+            assert!(media.take(at as f64 / 1e6, u32::MAX).is_some_and(|(_, _, taken)| taken == *pixels));
             start += delay;
         }
         assert_eq!(media.duration, start);

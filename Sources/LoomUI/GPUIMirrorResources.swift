@@ -368,7 +368,7 @@ final class GPUIMirrorResources {
             prepared[last] = nil
             remove(entry)
         }
-        guard image.width * image.height <= asynchronousPixels, known(key, image) == nil, let entry = makeEntry(image, as: key) else { return nil }
+        guard image.width * image.height <= asynchronousPixels, !Self.isReadyToCopy(image), known(key, image) == nil, let entry = makeEntry(image, as: key) else { return nil }
         entry.preparedAs = key
         let conversion = Conversion(entry: entry, image: image)
         prepared[key] = conversion
@@ -478,12 +478,19 @@ final class GPUIMirrorResources {
                   bitmapInfo: LoomBitmap.bgra)
     }
 
+    private static func isReadyToCopy(_ image: CGImage) -> Bool {
+        isStored(image) && image.bytesPerRow <= LoomBitmap.rowBytes(image.width)
+    }
+
+    private static func isStored(_ image: CGImage) -> Bool {
+        image.bitsPerComponent == 8 && image.bitsPerPixel == 32
+            && (image.bitmapInfo.rawValue == LoomBitmap.bgra || GPUIDisplayImages.isFilled(image))
+            && image.decode == nil && !image.isMask && image.colorSpace == sRGB
+            && max(image.width, image.height) <= maximumSide && image.width * image.height <= maximumPixels
+    }
+
     private static func stored(_ image: CGImage) -> NSData? {
-        guard image.bitsPerComponent == 8, image.bitsPerPixel == 32,
-              image.bitmapInfo.rawValue == LoomBitmap.bgra || GPUIDisplayImages.isFilled(image),
-              image.decode == nil, !image.isMask, image.colorSpace == sRGB,
-              max(image.width, image.height) <= maximumSide, image.width * image.height <= maximumPixels,
-              let data = image.dataProvider?.data as NSData?, data.length == image.bytesPerRow * image.height else { return nil }
+        guard isStored(image), let data = image.dataProvider?.data as NSData?, data.length == image.bytesPerRow * image.height else { return nil }
         return data.mutableCopy() as? NSData
     }
 

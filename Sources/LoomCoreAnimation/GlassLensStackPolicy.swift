@@ -97,8 +97,7 @@ package enum LoomGlassLensAnimationUpdatePlan: Equatable {
         if let current = current as? NSObject, let next = next as? NSObject, current.isEqual(next) {
             return (duration == nil ? .clearAnimationAndStop : .noOp, nil)
         }
-        let from = previous()
-        guard let duration, duration > 0, let from else { return (.setImmediateWithoutAnimation, nil) }
+        guard let duration, duration > 0, let from = previous() else { return (.setImmediateWithoutAnimation, nil) }
         return (.animate(fromValuePresent: true), from)
     }
 }

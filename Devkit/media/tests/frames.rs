@@ -170,6 +170,41 @@ fn truncated_gif_keeps_its_complete_frames() {
 }
 
 #[test]
+fn only_a_sticker_is_rendered_at_the_asked_size() {
+    let open = |name: &str| {
+        let id = loom_media_open_path(format!("fixtures/{name}").as_bytes().into());
+        assert_ne!(id, 0, "{name}");
+        id
+    };
+    let size = |id, edge| {
+        let (width, height, pixels) = loom_media_take_frame(id, 0.5, edge).unwrap();
+        assert_eq!(pixels.len(), width as usize * height as usize * 4);
+        (width, height)
+    };
+    let plane = open("plane.tgs");
+    assert!(loom_media_scales(plane));
+    for edge in [1, 36, 152, 511] {
+        assert_eq!(size(plane, edge), (edge, edge));
+    }
+    assert_eq!(size(plane, 0), (1, 1));
+    for edge in [512, 513, u32::MAX] {
+        let (_, _, pixels) = loom_media_take_frame(plane, 0.5, edge).unwrap();
+        assert!(pixels == frame(plane, 0.5));
+    }
+    assert_eq!((loom_media_width(plane), loom_media_height(plane)), (512, 512));
+    let gif = open("sample.gif");
+    assert!(!loom_media_scales(gif) && !loom_media_scales(0));
+    assert_eq!(size(gif, 8), (64, 48));
+    let wide = loom_media_open_lottie_json(
+        br#"{"v":"5.5.2","fr":60,"ip":0,"op":60,"w":300,"h":100,"layers":[]}"#,
+    );
+    assert_eq!([size(wide, 100), size(wide, 3), size(wide, 1)], [(100, 34), (3, 1), (1, 1)]);
+    for id in [plane, gif, wide] {
+        loom_media_close(id);
+    }
+}
+
+#[test]
 fn gif_clock_and_caller_buffer() {
     let id = loom_media_open_bytes(include_bytes!("../fixtures/sample.gif").as_slice().into());
     assert_ne!(id, 0);

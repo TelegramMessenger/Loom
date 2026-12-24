@@ -92,16 +92,31 @@ open class SimpleLayer: LoomHostLayer {
         }
     }
 
-    public var picture: LoomPixelImage? { contents as? LoomPixelImage }
+    public var picture: LoomPixelImage? {
+        #if canImport(CoreGraphics)
+        guard let contents, CFGetTypeID(contents as CFTypeRef) == LoomPixelImage.typeID else { return nil }
+        return (contents as! LoomPixelImage)
+        #else
+        contents as? LoomPixelImage
+        #endif
+    }
 
     public var pictureFrame: CGRect? {
         picture.map { contentsGravity.frame(of: $0.pointSize(scale: contentsScale), in: bounds.size) }
     }
 
-    public var shownOpacity: Double { fades > 0 ? motion.presentation.opacity : Double(opacity) }
+    var keyframes: LoomLayerKeyframes?
+
+    public var shownOpacity: Double { keyframes?.pose.opacity ?? (fades > 0 ? motion.presentation.opacity : Double(opacity)) }
+
+    public var shownScale: CGSize { keyframes?.pose.scale ?? CGSize(width: 1, height: 1) }
 
     public var shownFrame: CGRect {
-        slides > 0 ? frame.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY)) : frame
+        let resting = slides > 0 ? frame.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY)) : frame
+        guard let pose = keyframes?.pose else { return resting }
+        let size = CGSize(width: resting.width * pose.scale.width, height: resting.height * pose.scale.height)
+        return CGRect(x: resting.minX + pose.offset.x + anchorPoint.x * (resting.width - size.width), y: resting.minY + pose.offset.y + anchorPoint.y * (resting.height - size.height),
+                      width: size.width, height: size.height)
     }
 
     public func animateAlpha(from: CGFloat, to: CGFloat, duration: Double, timingFunction: LoomStageCurve = .easeOut, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
@@ -176,9 +191,9 @@ open class SimpleLayer: LoomHostLayer {
         sequence(first: self, next: \.superlayer).reduce(.zero) { CGPoint(x: $0.x + $1.frame.minX, y: $0.y + $1.frame.minY) }
     }
 
-    private func changed() {
-        if isInHierarchy { LoomHostMotion.requestFrame() }
-    }
+    private func changed() { redraw() }
+
+    func redraw() { if isInHierarchy { LoomHostMotion.requestFrame() } }
 
     private func hierarchyChanged() {
         let inside = superlayer?.isInHierarchy ?? (hostView != nil)
@@ -191,10 +206,10 @@ open class SimpleLayer: LoomHostLayer {
 }
 
 public final class LoomLayerView: LoomHostView {
-    public private(set) var layer: SimpleLayer
+    public let hosted: SimpleLayer
 
     public init(_ layer: SimpleLayer) {
-        self.layer = layer
+        hosted = layer
         super.init(frame: CGRect(origin: .zero, size: layer.bounds.size))
         isEventLess = true
         masksToBounds = false
@@ -202,14 +217,14 @@ public final class LoomLayerView: LoomHostView {
 
     required public convenience init(frame: CGRect) { self.init(SimpleLayer(frame: CGRect(origin: .zero, size: frame.size))) }
 
-    deinit { layer.hostView = nil }
+    deinit { hosted.hostView = nil }
 
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         syncHost()
     }
 
-    func syncHost() { layer.hostView = window != nil || (superview as? LoomView)?.isShown == true ? self : nil }
+    func syncHost() { hosted.hostView = window != nil || (superview as? LoomView)?.isShown == true ? self : nil }
 }
 
 public final class LoomLayerHostRootLayer: SimpleLayer {

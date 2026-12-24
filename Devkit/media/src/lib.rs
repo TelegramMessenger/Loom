@@ -5,6 +5,7 @@ mod gif;
 mod process;
 mod sound;
 mod stickers;
+mod still;
 mod video;
 
 pub use sound::{SOUND_RATE, decode_sound};
@@ -74,19 +75,6 @@ enum Source {
     Clip(video::Clip),
 }
 
-fn decode_opaque_rgb(decoder: impl ImageDecoder, size: Size) -> Option<Vec<u8>> {
-    let mut pixels = vec![[0; 4]; size.bytes / 4];
-    let rgb_bytes = pixels.len() * 3;
-    decoder
-        .read_image(&mut pixels.as_flattened_mut()[..rgb_bytes])
-        .ok()?;
-    for index in (0..pixels.len()).rev() {
-        let [red, green, blue] = pixels.as_flattened().as_chunks::<3>().0[index];
-        pixels[index] = [red, green, blue, 255];
-    }
-    Some(pixels.into_flattened())
-}
-
 fn premultiply(pixels: &mut [u8]) {
     let opaque = |pixels: &[[u8; 4]]| {
         let all = |all, &pixel| all & u32::from_ne_bytes(pixel);
@@ -138,19 +126,14 @@ impl Media {
                 reader.limits(limits);
                 let mut decoder = reader.into_decoder().ok()?;
                 let (width, height) = decoder.dimensions();
-                let mut size = Size::new(width, height)?;
+                let size = Size::new(width, height)?;
                 let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-                if decoder.color_type() == ColorType::Rgb8
-                    && orientation == Orientation::NoTransforms
-                {
-                    return Self::still(size, decode_opaque_rgb(decoder, size)?);
-                }
-                let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
-                image.apply_orientation(orientation);
-                let pixels = image.into_rgba8();
-                (size.width, size.height) = pixels.dimensions();
-                let mut pixels = pixels.into_raw();
-                premultiply(&mut pixels);
+                let opaque = match decoder.color_type() {
+                    ColorType::Rgb8 => still::opaque::<3>,
+                    ColorType::L8 => still::opaque::<1>,
+                    _ => return Self::blended(decoder, orientation),
+                };
+                let (size, pixels) = opaque(decoder, size, orientation)?;
                 Self::still(size, pixels)
             }
             _ => None,
@@ -167,6 +150,16 @@ impl Media {
             duration: 0,
             source: Source::Pixels(premultiplied),
         })
+    }
+
+    fn blended(decoder: impl ImageDecoder, orientation: Orientation) -> Option<Self> {
+        let mut image = image::DynamicImage::from_decoder(decoder).ok()?;
+        image.apply_orientation(orientation);
+        let pixels = image.into_rgba8();
+        let size = Size::new(pixels.width(), pixels.height())?;
+        let mut pixels = pixels.into_raw();
+        premultiply(&mut pixels);
+        Self::still(size, pixels)
     }
 
     fn animation(starts: Vec<u64>, duration: u64, frames: Frames) -> Option<Self> {
@@ -237,23 +230,43 @@ impl Media {
             .checked_sub(1)
     }
 
-    fn take(&self, seconds: f64) -> Option<Vec<u8>> {
-        if let Source::Clip(clip) = &self.source {
-            return clip.take(self.index(seconds)?, &self.starts, self.size.bytes);
+    fn scaled(&self, edge: u32) -> Option<Size> {
+        let Size { width, height, .. } = self.size;
+        let longest = width.max(height);
+        if edge >= longest || !matches!(self.source, Source::Sticker(_)) {
+            return Some(self.size);
         }
-        let mut pixels = vec![0; self.size.bytes];
-        self.render(seconds, &mut pixels)?;
-        Some(pixels)
+        let side = |side: u32| (side * edge.max(1)).div_ceil(longest);
+        Size::new(side(width), side(height))
+    }
+
+    fn take(&self, seconds: f64, edge: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let index = self.index(seconds)?;
+        let size = self.scaled(edge)?;
+        let pixels = if let Source::Clip(clip) = &self.source {
+            clip.take(index, &self.starts, size.bytes)?
+        } else {
+            let mut pixels = vec![0; size.bytes];
+            self.draw(index, size, &mut pixels)?;
+            pixels
+        };
+        Some((size.width, size.height, pixels))
     }
 
     fn render(&self, seconds: f64, out: &mut [u8]) -> Option<()> {
-        let index = self.index(seconds)?;
-        let out = out.get_mut(..self.size.bytes)?;
+        self.draw(
+            self.index(seconds)?,
+            self.size,
+            out.get_mut(..self.size.bytes)?,
+        )
+    }
+
+    fn draw(&self, index: usize, size: Size, out: &mut [u8]) -> Option<()> {
         match &self.source {
             Source::Pixels(pixels) => out.copy_from_slice(pixels),
             Source::Frames(frames) => frames.render(index, out),
             Source::Clip(clip) => clip.render(index, &self.starts, out)?,
-            Source::Sticker(comp) => stickers::render(comp, index, self.size, out)?,
+            Source::Sticker(comp) => stickers::render(comp, index, size, out)?,
         }
         Some(())
     }
@@ -363,8 +376,12 @@ pub fn loom_media_frame_at(id: u64, seconds: f64, mut rgba: slice::Mut<'_, u8>) 
         .is_ok_and(|result| result.is_some())
 }
 
-pub fn loom_media_take_frame(id: u64, seconds: f64) -> Option<Vec<u8>> {
-    catch_unwind(AssertUnwindSafe(|| get(id)?.take(seconds))).ok()?
+pub fn loom_media_take_frame(id: u64, seconds: f64, edge: u32) -> Option<(u32, u32, Vec<u8>)> {
+    catch_unwind(AssertUnwindSafe(|| get(id)?.take(seconds, edge))).ok()?
+}
+
+pub fn loom_media_scales(id: u64) -> bool {
+    get(id).is_some_and(|m| matches!(m.source, Source::Sticker(_)))
 }
 
 pub fn loom_media_frame_index(id: u64, seconds: f64) -> Option<usize> {

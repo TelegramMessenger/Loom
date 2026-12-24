@@ -34,6 +34,7 @@ mod fprint;
 mod glass;
 mod glide;
 mod group;
+mod held_keys;
 mod idle;
 #[cfg(target_os = "linux")]
 mod keyboard;
@@ -86,6 +87,8 @@ mod scroll;
 mod search;
 #[cfg(target_os = "linux")]
 mod secrets;
+#[cfg(target_os = "linux")]
+mod session;
 mod shade;
 mod shader;
 mod shader_code;

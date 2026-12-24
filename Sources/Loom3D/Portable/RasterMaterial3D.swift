@@ -5,9 +5,9 @@ final class RasterMaterials3D {
     private var machines: [String: LoomShaderMachine] = [:]
     private var failed: Set<String> = []
 
-    func machine(_ name: String, in scene: Scene3DModel) -> LoomShaderMachine? {
+    func machine(_ name: String, kind: LoomShaderKind = .material, in scene: Scene3DModel) -> LoomShaderMachine? {
         if let known = machines[name] { return known }
-        guard !failed.contains(name), let program = scene.portableMaterials[name], program.kind == .material, let made = try? LoomShaderMachine(program) else {
+        guard !failed.contains(name), let program = scene.portableMaterials[name], program.kind == kind, let made = try? LoomShaderMachine(program) else {
             failed.insert(name)
             return nil
         }

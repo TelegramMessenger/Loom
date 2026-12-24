@@ -46,6 +46,26 @@ final class IconSetTests: XCTestCase {
         XCTAssertFalse(images.takesInk("bell"))
     }
 
+    func testTheTintAndPlateOfAnIconAreReadWithTheIndex() throws {
+        try #"<svg width="20" height="10"><rect width="20" height="10"/></svg>"#.write(to: folder.appendingPathComponent("card.svg"), atomically: true, encoding: .utf8)
+        try ##"{"badge": {"file": "card.svg", "tint": "#ff0000", "plate": "round:palette.accent:2:24", "flip": true}, "plain": {"file": "card.svg", "plate": "round:red:2", "zoom": 1.5}}"##
+            .write(to: folder.appendingPathComponent("icons.json"), atomically: true, encoding: .utf8)
+        let images = try Images(icons: folder, media: nil)
+        guard case let .vector(_, badge)? = images.art("badge"), case let .vector(_, plain)? = images.art("plain"), case let .vector(_, named)? = images.art("theme:card:red:0.5") else {
+            return XCTFail("the drawings are missing")
+        }
+        XCTAssertEqual(badge.tint, ColorRef(string: "#ff0000"))
+        XCTAssertEqual([badge.base?.inset, badge.base?.side], [2, 24])
+        XCTAssertEqual(badge.base?.shape, "round")
+        XCTAssertEqual(badge.base?.color, ColorRef(string: "palette.accent"))
+        XCTAssertEqual(badge.flip, true)
+        XCTAssertEqual(images.size("badge"), CGSize(width: 24, height: 24))
+        XCTAssertNil(plain.base)
+        XCTAssertNil(plain.tint)
+        XCTAssertEqual(images.size("plain"), CGSize(width: 30, height: 15))
+        XCTAssertEqual(named.tint, ColorRef(string: "red@0.5"))
+    }
+
     func testADamagedSetIsReported() throws {
         let file = folder.appendingPathComponent("broken.lvt")
         try Data("nothing".utf8).write(to: file)
