@@ -1,6 +1,6 @@
 use gpui::{
     App, Bounds, DecorationRun, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedRun, SharedString,
-    TextAlign, TextRun, Window, WindowTextSystem, fill, font, point, px, rgba, size,
+    SUBPIXEL_VARIANTS_X, TextAlign, TextRun, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_properties::{CodePointMapData, props::BidiMirroringGlyph};
 use icu_segmenter::{GraphemeClusterSegmenter, LineSegmenter};
@@ -1684,6 +1684,18 @@ impl Segment {
             }
         }
     }
+}
+
+pub fn device_spot([x, y]: [f32; 2], size: Pixels, is_emoji: bool, device: f32) -> ([i32; 2], u8) {
+    let origin = point(px(x), px(y));
+    let at = if is_emoji { emoji_spot(origin, device) } else { spot(origin, size, device) };
+    let [x, y] = [at.x, at.y].map(|v| f32::from(v) * device);
+    let whole = |v: f32| (v.abs() - 0.5).ceil().copysign(v) as i32;
+    if is_emoji {
+        return ([whole(x), whole(y)], 0);
+    }
+    let steps = whole(x * f32::from(SUBPIXEL_VARIANTS_X));
+    ([steps.div_euclid(i32::from(SUBPIXEL_VARIANTS_X)), whole(y)], steps.rem_euclid(i32::from(SUBPIXEL_VARIANTS_X)) as u8)
 }
 
 fn raster_size(size: f32, zooms: bool, steps: f32, device: f32) -> Pixels {
