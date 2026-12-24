@@ -326,7 +326,8 @@ extension RasterFrame3D {
         let instance = node.instance, base = vertices.count, whole = view.viewProj * instance, tint = Self.unpacked(node.color), turn = Self.normals(instance)
         let (c0, c1, c2, c3) = whole.columns, (m0, m1, m2, m3) = instance.columns
         for v in data.vertices {
-            let clip = c0 * v.x + c1 * v.y + c2 * v.z + c3, world = m0 * v.x + m1 * v.y + m2 * v.z + m3
+            let clip: F4 = c0 * v.x + c1 * v.y + c2 * v.z + c3
+            let world: F4 = m0 * v.x + m1 * v.y + m2 * v.z + m3
             let packed = MeshEntry.unpackedNormal(v.normal)
             var color = Self.unpacked(v.color)
             color = F4(color.x * tint.x, color.y * tint.y, color.z * tint.z, color.w)
@@ -358,7 +359,8 @@ extension RasterFrame3D {
             }
             (low, high) = (pointwiseMin(low, SIMD2(t.minX, t.minY)), pointwiseMax(high, SIMD2(t.maxX, t.maxY)))
             let a = vertices[Int(t.a)].screen, b = vertices[Int(t.b)].screen, c = vertices[Int(t.c)].screen
-            let area = abs(Double(b.x - a.x) * Double(c.y - a.y) - Double(b.y - a.y) * Double(c.x - a.x)) / 2
+            let right = SIMD2<Double>(Double(b.x - a.x), Double(b.y - a.y)), left = SIMD2<Double>(Double(c.x - a.x), Double(c.y - a.y))
+            let area: Double = abs(right.x * left.y - right.y * left.x) / 2
             for i in 0..<5 {
                 let columns = Double(t.maxX >> i - t.minX >> i + 1), rows = Double(t.maxY >> i - t.minY >> i + 1)
                 sum[i] += min(columns * rows, area / Double(1 << (2 * i)) + 2 * (columns + rows))

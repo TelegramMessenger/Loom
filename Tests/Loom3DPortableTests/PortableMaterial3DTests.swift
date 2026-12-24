@@ -83,7 +83,8 @@ final class PortableMaterial3DTests: XCTestCase {
         for y in 0 ..< 100 {
             for x in 0 ..< 100 {
                 let u = (Double(x) + 0.5) / 100, v = (Double(y) + 0.5) / 100
-                let a = (2 * u - 1) * slope, b = (1 - 2 * v) * slope, away = 6 / (1 + a)
+                let a: Double = (2 * u - 1) * slope, b: Double = (1 - 2 * v) * slope
+                let away: Double = 6 / (1 + a)
                 let place = SIMD3<Double>(a * away, b * away, a * away)
                 guard abs(place.x) < 0.95, abs(place.y) < 0.95 else { continue }
                 seen += 1
@@ -288,7 +289,10 @@ final class PortableMaterial3DTests: XCTestCase {
         let square = "Mesh(geometry: \(Self.square)).material(.shader(\"made\"))"
         let fine = try draw(.user, Self.material(body(8), square)), coarse = try draw(.user, Self.material(body(64), square))
         for y in 28 ..< 72 {
-            for x in 28 ..< 72 where abs(x / 4 * 4 + y / 4 * 4 - 96) > 8 {
+            let row: Int = y / 4 * 4
+            for x in 28 ..< 72 {
+                let column: Int = x / 4 * 4
+                guard abs(column + row - 96) > 8 else { continue }
                 XCTAssertEqual(Double(pixel(fine, x, y).x), level(x), accuracy: 1, "\(x) \(y)")
                 XCTAssertEqual(Double(pixel(coarse, x, y).x), level(x / 4 * 4), accuracy: 1, "\(x) \(y)")
                 XCTAssertEqual(Double(pixel(coarse, x, y).y), 255 - level(y / 4 * 4), accuracy: 1, "\(x) \(y)")
@@ -303,7 +307,8 @@ final class PortableMaterial3DTests: XCTestCase {
         }
         func spheres(_ side: Int) -> String {
             (0 ..< side * side).map { i in
-                let size = 4 / Double(side), x = (Double(i % side) + 0.5) * size - 2, y = (Double(i / side) + 0.5) * size - 2
+                let size: Double = 4 / Double(side), column = Double(i % side) + 0.5, row = Double(i / side) + 0.5
+                let x: Double = column * size - 2, y: Double = row * size - 2
                 return "Mesh(.sphere).size(\(size)).position([\(x), \(y), 0]).material(.shader(\"made\"))"
             }.joined(separator: "\n")
         }
@@ -312,7 +317,10 @@ final class PortableMaterial3DTests: XCTestCase {
             XCTAssertTrue(green.contains("half3(0, sum"))
             let driver = try draw(.user, Self.material(green, spheres(side))), step = 100 / side, materials = driver.raster.materials
             XCTAssertLessThanOrEqual(Double(materials.runs) * materials.machines[0].cost, RasterMaterials3D.work)
-            return (0 ..< side * side).count { pixel(driver, $0 % side * step + step / 2, $0 / side * step + step / 2).x > 0 }
+            return (0 ..< side * side).count { i in
+                let x: Int = i % side * step + step / 2, y: Int = i / side * step + step / 2
+                return pixel(driver, x, y).x > 0
+            }
         }
         XCTAssertEqual(try whites(5, 24), 0)
         let lost = try whites(10, 128)
