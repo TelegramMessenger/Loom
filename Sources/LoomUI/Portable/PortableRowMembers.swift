@@ -119,32 +119,51 @@ public extension LoomView {
     func removeLayerAnimations(id: String) { element(id: id).map { surface.finishMotion(of: $0) } }
 }
 
-public final class LoomElementBacking {
-    private weak var view: LoomView?
-    private weak var element: Element?
-    private var isHidden = false
-
-    public init(_ element: Element, in view: LoomView) { (self.view, self.element) = (view, element) }
-    deinit { show() }
-
-    public var isAttached: Bool {
-        guard let view, let element, !element.style.hidden else { return false }
-        return sequence(first: element, next: \.parent).contains { $0 === view.runtime.root }
+struct LoomBackingHides {
+    private struct Entry {
+        weak var surface: LoomViewSurface?
+        weak var element: Element?
+        var count: Int
     }
 
-    public func picture(scale: CGFloat? = nil) -> LoomPixelImage? {
-        guard let view, let element else { return nil }
-        let scale = scale ?? max(1, view.window?.backingScaleFactor ?? 1)
-        return LoomElementPicturePlan.fits(element.frame.size, scale: scale) ? view.surface.picture(of: element, scale: scale) : nil
+    private var entries: [Entry] = []
+
+    mutating func change(_ element: Element, on surface: LoomViewSurface, hidden: Bool) -> Bool {
+        entries.removeAll { $0.element == nil || $0.surface == nil }
+        if let index = entries.firstIndex(where: { $0.element === element && $0.surface === surface }) {
+            entries[index].count += hidden ? 1 : -1
+            guard entries[index].count == 0 else { return false }
+            entries.remove(at: index)
+        } else {
+            guard hidden else { return false }
+            entries.append(Entry(surface: surface, element: element, count: 1))
+        }
+        return true
+    }
+}
+
+struct LoomBackingTarget {
+    private weak var surface: LoomViewSurface?
+
+    init(_ element: Element, in view: LoomView) { surface = view.surface }
+
+    func isAttached(_ element: Element, in view: LoomView) -> Bool {
+        surface === view.surface && !element.style.hidden && LoomLazyAnchor.isAttached(element, in: view.runtime)
     }
 
-    public func hide() { conceal(true) }
-    public func show() { conceal(false) }
+    var contentsScale: CGFloat { 1 }
 
-    private func conceal(_ hidden: Bool) {
-        guard isHidden != hidden, let view, let element else { return }
-        isHidden = hidden
-        view.surface.conceal(element, hidden)
+    func frame(of element: Element, in view: LoomView) -> CGRect { element.frame }
+
+    func picture(of element: Element, in view: LoomView, frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        guard surface === view.surface else { return nil }
+        return view.surface.picture(of: element, scale: scale)
+    }
+
+    func conceal(_ hidden: Bool, element: Element?, in view: LoomView?) {
+        guard let element, let view, let surface, !hidden || surface === view.surface,
+              view.backingHides.change(element, on: surface, hidden: hidden) else { return }
+        surface.conceal(element, hidden)
         LoomHostMotion.requestFrame()
     }
 }

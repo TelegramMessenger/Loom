@@ -114,6 +114,36 @@ private final class LoomCapturedGradient: CAGradientLayer {
 }
 
 enum LoomElementCapture {
+    static func contains(_ layer: LoomHostLayer, in view: LoomView) -> Bool {
+        guard let native = layer.appKitLayer else { return false }
+        return native === view.contentLayer || native.isDescendant(of: view.contentLayer)
+    }
+
+    static func contentsScale(of layer: LoomHostLayer) -> CGFloat? { layer.appKitLayer?.contentsScale }
+
+    static func conceal(_ layers: some Sequence<LoomHostLayer>, hidden: Bool, key: String) {
+        let native = layers.compactMap { $0.appKitLayer }
+        if hidden { LoomLayerConceal.hide(native, key: key) }
+        else { LoomLayerConceal.show(native, key: key) }
+    }
+
+    static func picture(of layer: LoomHostLayer, in bounds: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        guard let own = layer.appKitLayer else { return nil }
+        let flipped = own.contentsAreFlipped() || own.isGeometryFlipped || own.superlayer?.contentsAreFlipped() == true
+        return LoomRaster.image(in: bounds, scale: scale, flipped: flipped) { own.render(in: $0) }
+    }
+
+    static func picture(of parts: [(LoomHostLayer, CGRect)], in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        LoomRaster.image(in: frame, scale: scale) { context in
+            for (layer, child) in parts {
+                context.saveGState()
+                context.translateBy(x: child.minX - layer.bounds.minX, y: child.minY - layer.bounds.minY)
+                layer.appKitLayer?.render(in: context)
+                context.restoreGState()
+            }
+        }
+    }
+
     static let idle = LoomCaptureRendererCache<CARenderer>.idle
     private static var cache = LoomCaptureRendererCache<CARenderer>()
     static var renderersMade: Int { cache.renderersMade }
