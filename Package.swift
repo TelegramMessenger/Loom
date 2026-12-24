@@ -149,6 +149,9 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
     package.products.append(.library(name: "Loom2D", targets: ["Loom2D"]))
     package.targets.append(.executableTarget(name: "loomc", dependencies: ["LoomTools", "LoomFuzz"]))
     package.products.append(.executable(name: "loomc", targets: ["loomc"]))
+    package.targets.append(.target(name: "LoomToolsGallery", dependencies: ["LoomAssetClient", "LoomAssetWire", "LoomCore", "LoomTools", "LoomUI"], path: "Sources/LoomTools/Gallery", sources: ["LoomDemoCatalog.swift"], swiftSettings: [.define("LOOM_PORTABLE")]))
+    package.products.append(.library(name: "LoomToolsGallery", targets: ["LoomToolsGallery"]))
+    package.targets.append(.testTarget(name: "LoomDemoCatalogTests", dependencies: ["LoomToolsGallery", "LoomUI"], path: "Tests/LoomUITests", sources: ["LoomDemoCatalogTests.swift"], swiftSettings: [.define("LOOM_PORTABLE")]))
     package.targets.append(.target(name: "LoomCMSVerifierServer", dependencies: ["LoomAssetWire", "LoomWireBytes"], exclude: ["CMSVerifier.swift"]))
     package.products.append(.library(name: "LoomCMSVerifierServer", targets: ["LoomCMSVerifierServer"]))
     package.targets.append(.testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetClient", "LoomAssetWire", "LoomCMSVerifierServer", "LoomWireBytes"],
