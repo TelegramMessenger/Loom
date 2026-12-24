@@ -32,7 +32,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var state: [String: Value]
     private let libraries: LoomLibraries
     let rightToLeft: Bool
-    let trust = LoomTrust.app
+    let trust: LoomTrust
     let clock: Clock
     private let mock: Mock
     private let environment: Environment
@@ -163,6 +163,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
     }
     var emitted: ((String, [Value]) -> Bool)?
+    var needsFlush: (() -> Void)?
     var onFieldSync: ((Field?, Bool) -> Void)?
     var typed: ((String, String, Int) -> Void)?
     var pressed: ((String, String, Range<Int>) -> Bool)?
@@ -238,6 +239,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     init(_ options: Options, state extra: [String: Value] = [:], host: ScreenLibraries? = nil, fixture: Fixture? = nil, cache: Cache? = nil) throws {
         guard let screenURL = options.screen else { throw Failure(Options.usage) }
         self.options = options
+        trust = .app
         let prelude = try Prelude.cached(options.prelude, refresh: cache != nil)
         self.fixture = fixture
         let scenario = try fixture?.scenario ?? Scenario(options.mock, name: options.scenario)
@@ -278,11 +280,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         dress(nil)
     }
 
-    init(document: Document, title: String, size: CGSize, state: [String: Value], rightToLeft: Bool = false) throws {
+    init(document: Document, title: String, size: CGSize, state: [String: Value], rightToLeft: Bool = false, palette: Palette? = nil, libraries: LoomLibraries = .standard, trust: LoomTrust = .app, fallback: LoomEnvironment? = nil) throws {
         options = nil
-        theme = try Palette(file: nil, name: "Day")
+        self.trust = trust
+        theme = try palette ?? Palette(file: nil, name: "Day")
         images = try Images(icons: nil, media: nil)
         environment = try Environment(nil)
+        environment.fallback = fallback
         clock = Clock()
         tooltips = Tooltips(clock)
         mock = Mock([:], clock: clock)
@@ -290,7 +294,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter = Painter(type: type, images: images, clock: clock, document: document)
         environment.type = type
         shade = document.meta["background"]?.asString
-        (self.document, self.title, self.state, libraries, self.rightToLeft, updates) = (document, title, state, clock.install(in: .standard, for: document), rightToLeft, [:])
+        (self.document, self.title, self.state, self.libraries, self.rightToLeft, updates) = (document, title, state, clock.install(in: libraries, for: document), rightToLeft, [:])
         (self.size, initialSize) = (size, size)
         painter.changingNodes = document.contentTransitionNodes
         painter.swappingNodes = document.containerTransitionNodes
@@ -342,7 +346,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         wear(palette)
     }
 
-    private func wear(_ palette: Palette) {
+    func wear(_ palette: Palette) {
         let keepsLayout = !isOpen || palette.hasFonts(of: theme)
         theme = palette
         dress(tokenState)
@@ -427,7 +431,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         Log.note("event \(name)(\(args.map(\.text).joined(separator: ", ")))")
     }
 
-    func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { loom_host_redraw() }
+    func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {
+        needsFlush?()
+        loom_host_redraw()
+    }
 
     func loomFrames(maxFps: Double, _ tick: @escaping (Double) -> Void) -> () -> Void {
         loom_host_redraw()
@@ -1405,6 +1412,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             loom_host_redraw()
         }
     }
+
+    var heldElement: Element? { gesture?.element ?? painter.pressed }
 
     func settlePress() {
         #if os(Linux) || os(Windows)

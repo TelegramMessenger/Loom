@@ -151,6 +151,13 @@ final class Flights {
         loom_host_redraw()
     }
 
+    func end() {
+        for record in registry.pending { take(record) }
+        for landing in registry.landings { registry.finish(landing) }
+        (parked, concealed, posters) = ([], [], [])
+        (standIns, nextPoll) = (LoomFlightStandInQueue(), nil)
+    }
+
     func end(in closed: Screen) {
         let documents = closed.documents
         for landing in registry.landings where documents.contains(where: { $0 === landing.screen }) { land(landing) }

@@ -104,11 +104,11 @@ fn kernel(sigma: f32) -> Vec<f32> {
 
 const TAPS: usize = 4;
 
-fn add<const N: usize>(sums: &mut [[f32; 4]], rows: [&[[f32; 4]]; N], weights: [f32; N]) {
+fn add<const N: usize, const FIRST: bool>(sums: &mut [[f32; 4]], rows: [&[[f32; 4]]; N], weights: [f32; N]) {
     let sums = sums.as_flattened_mut();
     let rows = rows.map(|row| &row.as_flattened()[..sums.len()]);
     for (i, sum) in sums.iter_mut().enumerate() {
-        let mut total = *sum;
+        let mut total = if FIRST { 0. } else { *sum };
         for (row, weight) in rows.iter().zip(weights) {
             total += row[i] * weight;
         }
@@ -117,13 +117,23 @@ fn add<const N: usize>(sums: &mut [[f32; 4]], rows: [&[[f32; 4]]; N], weights: [
 }
 
 fn weigh<'a>(sums: &mut [[f32; 4]], kernel: &[f32], row: impl Fn(usize) -> &'a [[f32; 4]]) {
-    let (blocks, rest) = kernel.as_chunks::<TAPS>();
-    for (block, weights) in blocks.iter().enumerate() {
-        add(sums, std::array::from_fn(|i| row(block * TAPS + i)), *weights);
+    if kernel.is_empty() {
+        sums.fill([0.; 4]);
     }
-    for (i, weight) in rest.iter().enumerate() {
-        add(sums, [row(blocks.len() * TAPS + i)], [*weight]);
+    let (most, rest) = kernel.as_chunks::<TAPS>();
+    let (twos, ones) = rest.as_chunks::<2>();
+    let done = weigh_blocks(sums, 0, most, &row);
+    let done = weigh_blocks(sums, done, twos, &row);
+    weigh_blocks(sums, done, ones.as_chunks::<1>().0, &row);
+}
+
+fn weigh_blocks<'a, const N: usize>(sums: &mut [[f32; 4]], mut done: usize, blocks: &[[f32; N]], row: &impl Fn(usize) -> &'a [[f32; 4]]) -> usize {
+    for weights in blocks {
+        let rows = std::array::from_fn(|i| row(done + i));
+        if done == 0 { add::<N, true>(sums, rows, *weights) } else { add::<N, false>(sums, rows, *weights) }
+        done += N;
     }
+    done
 }
 
 fn smooth_rows(cells: &mut [[f32; 4]], width: usize, lit: Range<usize>, kernel: &[f32]) {
@@ -132,7 +142,6 @@ fn smooth_rows(cells: &mut [[f32; 4]], width: usize, lit: Range<usize>, kernel: 
     let mut padded = vec![[0.; 4]; width + 2 * radius];
     for cells in cells.chunks_exact_mut(width) {
         padded[radius..][lit.clone()].copy_from_slice(&cells[lit.clone()]);
-        cells.fill([0.; 4]);
         weigh(&mut cells[reached.clone()], kernel, |i| &padded[reached.start + i..]);
     }
 }
@@ -141,7 +150,6 @@ fn smooth_columns(cells: &[[f32; 4]], width: usize, lit: Range<usize>, kernel: &
     let radius = kernel.len() / 2;
     let mut sums = vec![[0.; 4]; width];
     for y in 0..cells.len() / width {
-        sums.fill([0.; 4]);
         let near = (lit.start + radius).saturating_sub(y).min(kernel.len());
         let far = (lit.end + radius).saturating_sub(y).clamp(near, kernel.len());
         weigh(&mut sums, &kernel[near..far], |i| &cells[(y + near + i - radius) * width..][..width]);
@@ -180,20 +188,78 @@ fn taps(cells: usize, step: f32, scale: f32, span: impl Fn(usize) -> Option<(f32
     }).collect()
 }
 
-fn gather(row: &[[u8; 4]], premultiplied: bool, across: &[Taps], line: &mut [[f32; 4]]) {
-    let row: Vec<_> = row.iter().map(|pixel| {
-        let [r, g, b, a] = pixel.map(f32::from);
-        let scale = if premultiplied { 1. } else { a / 255. };
-        [r * scale, g * scale, b * scale, a]
-    }).collect();
-    for (taps, cell) in across.iter().zip(line) {
-        let mut sums = [0.; 4];
-        for (pixel, weight) in row[taps.first..].iter().zip(&taps.weights) {
-            for (sum, channel) in sums.iter_mut().zip(pixel) {
-                *sum += channel * weight;
+struct Gather {
+    spans: Vec<(usize, usize)>,
+    weights: Vec<[f32; 4]>,
+    most: usize,
+    lights: Vec<[f32; 4]>,
+}
+
+impl Gather {
+    fn new(across: &[Taps], columns: usize) -> Self {
+        let most = across.iter().map(|taps| taps.weights.len()).max().unwrap_or(0);
+        let spans: Vec<_> = across.iter().map(|taps| {
+            let count = if most <= 4 { most } else { taps.weights.len() };
+            (taps.first.min(columns.saturating_sub(count)), count)
+        }).collect();
+        let weights = across.iter().zip(&spans).flat_map(|(taps, (first, count))| (0..*count).map(move |i| {
+            let known = (first + i).checked_sub(taps.first).and_then(|i| taps.weights.get(i));
+            [known.copied().unwrap_or(0.); 4]
+        })).collect();
+        Self { spans, weights, most, lights: vec![[0.; 4]; columns] }
+    }
+
+    fn row(&mut self, row: &[[u8; 4]], premultiplied: bool, line: &mut [[f32; 4]]) {
+        if premultiplied {
+            for (light, channel) in self.lights.as_flattened_mut().iter_mut().zip(row.as_flattened()) {
+                *light = f32::from(*channel);
+            }
+        } else {
+            for (light, pixel) in self.lights.iter_mut().zip(row) {
+                let [r, g, b, a] = pixel.map(f32::from);
+                let scale = a / 255.;
+                *light = [r * scale, g * scale, b * scale, a];
             }
         }
-        *cell = sums;
+        match self.most {
+            0 => line.fill([0.; 4]),
+            1 => self.sum_few::<1>(line),
+            2 => self.sum_few::<2>(line),
+            3 => self.sum_few::<3>(line),
+            4 => self.sum_few::<4>(line),
+            _ => self.sum(line),
+        }
+    }
+
+    fn sum_few<const N: usize>(&self, line: &mut [[f32; 4]]) {
+        for (((first, _), weights), cell) in self.spans.iter().zip(self.weights.as_chunks::<N>().0).zip(line) {
+            let Some(pixels) = self.lights[*first..].first_chunk::<N>() else { continue };
+            let mut sums = [0.; 4];
+            for i in 0..N {
+                sums = std::array::from_fn(|c| sums[c] + pixels[i][c] * weights[i][c]);
+            }
+            *cell = sums;
+        }
+    }
+
+    fn sum(&self, line: &mut [[f32; 4]]) {
+        let mut rest = self.weights.as_slice();
+        for ((first, count), cell) in self.spans.iter().zip(line) {
+            let (weights, after) = rest.split_at(*count);
+            rest = after;
+            let (pixels, last) = self.lights[*first..][..*count].as_chunks::<4>();
+            let (blocks, left) = weights.as_chunks::<4>();
+            let mut sums = [0.; 4];
+            for (pixels, weights) in pixels.iter().zip(blocks) {
+                for i in 0..4 {
+                    sums = std::array::from_fn(|c| sums[c] + pixels[i][c] * weights[i][c]);
+                }
+            }
+            for (pixel, weight) in last.iter().zip(left) {
+                sums = std::array::from_fn(|c| sums[c] + pixel[c] * weight[c]);
+            }
+            *cell = sums;
+        }
     }
 }
 
@@ -202,12 +268,12 @@ fn enlarge(source: &[[u8; 4]], columns: usize, premultiplied: bool, across: &[Ta
     let top = down.iter().find(|taps| !taps.weights.is_empty()).map_or(0, |taps| taps.first);
     let bottom = down.iter().map(|taps| taps.first + taps.weights.len()).max().unwrap_or(0);
     let mut lines = vec![[0.; 4]; bottom * width];
+    let mut gather = Gather::new(across, columns);
     for (line, row) in lines.chunks_exact_mut(width).zip(source.chunks_exact(columns)).skip(top) {
-        gather(row, premultiplied, across, line);
+        gather.row(row, premultiplied, line);
     }
     let mut sums = vec![[0.; 4]; width];
     for (taps, pixels) in down.iter().zip(pixels.chunks_exact_mut(width)) {
-        sums.fill([0.; 4]);
         weigh(&mut sums, &taps.weights, |i| &lines[(taps.first + i) * width..][..width]);
         round(&sums, pixels);
     }
@@ -266,16 +332,17 @@ pub fn blur(source: &[[u8; 4]], size: (u32, u32), premultiplied: bool, shape: Sh
     let mut cells = vec![[0.; 4]; width * height];
     let mut lines = 0..0;
     let mut row_cells = vec![[0.; 4]; width];
+    let mut gather = Gather::new(&across, columns);
     let mut known = None;
     for y in 0..height {
         let Some((top, bottom, part)) = span(y, step_y, h, py, ph, scale_y, rows) else { continue };
         lines = if lines.is_empty() { y } else { lines.start }..y + 1;
         for (row, weight) in share(top, bottom, part, rows) {
             if known != Some(row) {
-                gather(&source[row * columns..][..columns], premultiplied, &across, &mut row_cells);
+                gather.row(&source[row * columns..][..columns], premultiplied, &mut row_cells);
                 known = Some(row);
             }
-            add(&mut cells[y * width..][lit.clone()], [&row_cells[lit.clone()]], [weight]);
+            add::<1, false>(&mut cells[y * width..][lit.clone()], [&row_cells[lit.clone()]], [weight]);
         }
     }
     smooth_rows(&mut cells[lines.start * width..lines.end * width], width, lit, &kernel(1. / step_x));
@@ -314,7 +381,7 @@ mod tests {
     #[test]
     fn whole_rows_add_up_like_single_cells() {
         let cell = |i: usize| [i * 37 % 256, i * 91 % 211, i * 53 % 199, i * 17 % 256].map(|v| v as f32 / 1.7);
-        for (width, height, sigma, lit, lines) in [(40, 23, 4., 0..40, 0..23), (7, 5, 4., 2..6, 1..4), (1, 9, 1.3, 0..1, 8..9), (30, 1, 2.6, 20..30, 0..1), (50, 9, 4., 0..3, 0..2), (9, 9, 4., 0..0, 0..0)] {
+        for (width, height, sigma, lit, lines) in [(40, 23, 4., 0..40, 0..23), (7, 5, 4., 2..6, 1..4), (1, 9, 1.3, 0..1, 8..9), (30, 1, 2.6, 20..30, 0..1), (50, 9, 4., 0..3, 0..2), (3, 30, 1.3, 1..3, 4..6), (9, 9, 4., 0..0, 0..0)] {
             let filled = |i: usize| lit.contains(&(i % width)) && lines.contains(&(i / width));
             let cells: Vec<_> = (0..width * height).map(|i| if filled(i) { cell(i) } else { [0.; 4] }).collect();
             let kernel = kernel(sigma);
@@ -333,6 +400,34 @@ mod tests {
             assert_eq!(across, all(true));
             assert_eq!(down, all(false));
         }
+    }
+
+    #[test]
+    fn a_row_adds_up_like_pixel_after_pixel() {
+        let row: Vec<_> = (0..23).map(|i| [i * 37 % 256, i * 91 % 211, i * 53 % 199, i * 17 % 256].map(|v| v as u8)).collect();
+        for most in 0..=14 {
+            let across: Vec<_> = (0..=23 - most).map(|first| Taps { first, weights: (0..most - first % (most / 2 + 1)).map(|i| 0.3 / (first + i + 1) as f32).collect() }).collect();
+            for premultiplied in [true, false] {
+                let mut line = vec![[7.; 4]; across.len()];
+                Gather::new(&across, row.len()).row(&row, premultiplied, &mut line);
+                for (taps, cell) in across.iter().zip(line) {
+                    let expected = row[taps.first..].iter().zip(&taps.weights).fold([0.; 4], |sum: [f32; 4], (pixel, weight)| {
+                        let alpha = f32::from(pixel[3]);
+                        let scale = if premultiplied { 1. } else { alpha / 255. };
+                        std::array::from_fn(|c| sum[c] + if c == 3 { alpha } else { f32::from(pixel[c]) * scale } * weight)
+                    });
+                    assert_eq!(cell, expected, "{most} {} {premultiplied}", taps.first);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_cell_with_many_pixels_leaves_the_others_short() {
+        let across = [0, 90, 3, 0, 1].map(|count| Taps { first: 100 - count, weights: vec![0.5; count] });
+        let gather = Gather::new(&across, 100);
+        assert_eq!(gather.weights.len(), 94);
+        assert_eq!(gather.spans.iter().map(|(_, count)| *count).collect::<Vec<_>>(), [0, 90, 3, 0, 1]);
     }
 
     fn weighed(source: &[[u8; 4]], size: (usize, usize), premultiplied: bool, shape: Shape, width: usize, height: usize) -> Vec<f64> {

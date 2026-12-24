@@ -26,6 +26,18 @@ A document with `presentation = "modal"` or `"popover"` is a card over the scree
 
 Cards open and close with the motion of LoomUI: a modal rises and fades in, a popover only fades in, and both fade out. A closing card takes no clicks or keys. `--shot` draws every card at rest. The edge of a modal's header fades without a blur. Tab moves inside the opened document and doesn't reach its close button and primary button. `--fixture` draws the document alone, like `loom shot`.
 
+## Windows
+
+`emit("openWindow", "name", arguments)` opens `name.loom` from the same folder in a window of its own, by the same rules as `emit("open", …)`. `emit("close")` in it closes the window, and Escape closes only its cards. Each window has its own size, scale, keyboard focus, cards and accessibility tree. LoomDesktop ends when its last window is closed. `demo/windows.loom` shows it.
+
+A host calls `Desktop.openWindow(screen)`. Work that changes a screen of another window goes into `HostWindow.perform`, so that its requests for a frame, a title or a cursor reach that window. `--shot` and `--fixture` draw the first window only.
+
+## Dragging files out
+
+`emit("dragFiles", paths)` in `onDrag` lets the pointer take files out of the window, to a folder or another program. `paths` is one path or a list. Missing files are left out, and only a document with `app` trust may do it. The press ends without a tap, and a picture of the pressed view follows the pointer until it leaves the window. A view that prevents capture has no picture. Letting go inside the window drops nothing. `demo/shelf.loom` shows it.
+
+A host calls `Desktop.dragFiles(paths)`, also a moment after the press, when a file is ready. It returns false once the button is up, and it shows no picture. Works on Wayland, Windows and macOS. GPUI can't start a file drag on X11 yet, so there it ends at the edge of the window.
+
 ## Liquid Glass
 
 `.glass(...)`, `glassGroup`, `Segments(glassSize:)` and the lenses of `Toggle` and `StepSlider` are drawn by GPUI's renderer. `--glass gpui|flat` chooses, `LOOM_GLASS` is the same setting for a host, and the default is `gpui` where the renderer has effects, else the flat panel. The window answers whether it has effects when it draws a frame, so a GPU without compute shaders draws the flat panel. `--verbose` prints the choice. The demo is `demo/glass.loom`.
@@ -84,6 +96,12 @@ A rounded `clip()` cuts everything in the view. Boxes and pictures get the corne
 ## Shaders
 
 `MetalView` draws `gradient`, `aurora`, `meshGradient` and `blob`. `.colorEffect`, `.distortionEffect`, `.layerEffect` and `.shader` draw the built-in effects over a view: `grayscale`, `tint`, `shimmer`, `noise`, `wave`, `ripple`, `pixellate`, `mosaic`, `glow` and `scatter`. `identity` and all of these take blur passes, `passes: [["blur": 8]]`. `.alphaMorphology` draws the silhouette of a view the same way. The limits are in [docs/shaders.md](../../docs/shaders.md#loomdesktop). A document's own `shader` blocks in Loom shader are drawn as well, full Metal is not.
+
+## Particles
+
+LoomDesktop runs the programmatic `Particles(engine: "spritekit")` element in a portable simulation. Archived `.sks` files still require SpriteKit. Set `playing: false` to stop new births while live particles finish. Resuming an explicit finite `count` starts a new burst. Moving the emitter changes the origin of new particles and the field center. Hiding the element or deactivating the window suspends its clock.
+
+The desktop simulation uses deterministic birth times and random ranges. Fields approximate SpriteKit, including smooth procedural noise and turbulence. A particle lives for at most 600 seconds. The renderer keeps up to 1,500 live particles per emitter (300 in untrusted documents) and accepts up to 64 keys per track. Textures use the requested square `size`. Additive blending and rotated bitmaps use GPUI effects when available.
 
 ## 3D scenes
 
@@ -153,6 +171,23 @@ python3 sync-fixtures.py <telegram checkout>
 
 This fills `assets`. With Telegram's `TelegramLibraries.json` beside the prelude, a `TextField` without a background has no plate, like in Telegram (`nativeControls`). To see the Telegram screens in a downloaded package, copy `assets` next to the program.
 
+## App screens
+
+A Swift package that opens its screens with `LoomView`, `LoomScreenHost` and `LoomNavigationHost` runs on Linux and Windows with the same code as on macOS. `LoomNavigationHost` lives in a `LoomViewWindow`, and `DesktopStage` shows that window here:
+
+```swift
+DesktopStage.install()
+let window = LoomViewWindow(size: CGSize(width: 420, height: 720))
+let navigation = LoomNavigationHost(root, window)
+navigation._frameRect = window.root.bounds
+navigation.view.autoresizingMask = [.width, .height]
+window.root.addSubview(navigation.view)
+navigation.viewDidAppear(false)
+try DesktopStage(window, title: "App").show()
+```
+
+Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. `theme.images`, `LoomView.images` and native controls that are not Loom views are not drawn yet.
+
 ## Backdrops
 
 `.backdrop(blur:, saturation:, brightness:)`, the materials and `variableBlur` blur what is drawn below the view. `window`, `hudWindow`, `titlebar`, `popover` and `light` use the values in the `effect-metrics` topic. The tones of `dark`, `ultraDark`, `menu` and `selection` come from the system on macOS, so here they are approximate. `variableBlur` fades between the blurred and the sharp picture. `behindWindow` blurs within the window, and `followsWindow` has no inactive look. A turned view, and any view on a renderer without effects, gets a panel instead, or nothing with `variableBlur`.
@@ -186,6 +221,7 @@ Image(photo).flightSource("photo").onTap { emit("launchFlight", "photo", ["parks
 - A document that isn't drawn, such as one in a hidden view or a view with `opacity(0)`, catches nothing, and a flight that has landed in it ends.
 - A view that flies into an opening card is at its final place at once, while the card still moves there, as in LoomUI. A card that closes ends the flights to its views and catches no new ones.
 - A view in the air keeps its own `transform(matrix:)` and those of the views and documents around it, so it looks the same when it lands. In LoomUI it keeps only its own while it flies.
+- Each window has its own flights. A view never flies into another window, and a window that closes ends its flights.
 - A flight ends with a frame. In a window that draws none, such as a minimized one, it stays until the next frame. There is no notification that a flight has changed.
 
 ## Blending
@@ -279,6 +315,21 @@ python3 -B Tests/parity/check.py ../telegram-macos --cli loomc-telegram --deskto
 ```
 
 `--fixture` draws a mock the way `loom shot` does: at the state the mock leaves, with animations at rest and the same stand-ins for missing pictures.
+
+## Spelling
+
+On Linux and Windows `--spell` checks a text and prints every misspelled word with up to eight corrections. The exit status is 1 if it found one, and 2 without a dictionary that it can read:
+
+```sh
+./LoomDesktop --spell "I cannot beleive it"
+beleive: believe, believed, believer, believes, beehive
+```
+
+`LoomSpelling` reads Hunspell dictionaries, a `.dic` and an `.aff` file with the same name. LoomDesktop has none of its own. It looks in the folders of `DICPATH`, and on Linux also in `hunspell` and `myspell` of the system's data folders, where packages like `hunspell-en-us` and `hunspell-ru` install them. `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` choose the languages. For a script that none of them uses, up to three installed languages count together, and English for Latin letters. Words in a script without a dictionary are left out, and so are Thai, Lao, Khmer, Burmese, Chinese and Japanese, which put no spaces between words. `--verbose` prints the names of the dictionaries.
+
+Links, addresses, names with `@`, tags, words with digits and capital abbreviations of up to five letters are not checked.
+
+Not read are `PHONE` tables, `COMPLEXPREFIXES`, the replacement in `CHECKCOMPOUNDPATTERN`, the Hungarian rules in `SYLLABLENUM`, and the ISCII encoding. There is no grammar check. Text fields don't check their text yet.
 
 ## Input methods
 

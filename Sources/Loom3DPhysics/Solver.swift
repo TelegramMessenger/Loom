@@ -8,7 +8,6 @@ let p3Lanes = 4
 let p3ColorCount = 24
 let p3DynamicColorCount = 20
 let p3OverflowColor = p3ColorCount
-let p3Uncolored: UInt8 = 0xFF
 let p3PointClasses = 4
 
 struct P3PointW {
@@ -273,8 +272,10 @@ extension P3World {
         let contactCount = contacts.count
         let st = states
         let counts = colorCounts
+        solvedContacts.resize(contactCount, 0)
+        let solved = solvedContacts
+        var solvedCount = 0
         for i in 0..<contactCount {
-            cs[i].color = p3Uncolored
             guard cs[i].flags & (P3ContactFlags.touching | P3ContactFlags.sensor) == P3ContactFlags.touching else { continue }
             let a = Int(cs[i].bodyA), b = Int(cs[i].bodyB)
             let fa = st[a].flags, fb = st[b].flags
@@ -300,6 +301,8 @@ extension P3World {
             let cls = Int(cs[i].manifold.count) - 1
             counts[color * p3PointClasses + cls] += 1
             cs[i].color = UInt8(color * p3PointClasses + cls)
+            solved[solvedCount] = Int32(i)
+            solvedCount += 1
         }
         colorStart.removeAll()
         colorStart.resize(classes + 1, 0)
@@ -324,9 +327,10 @@ extension P3World {
         let fill = counts
         for k in 0..<classes { fill[k] = 0 }
         let sl = slots
-        for i in 0..<contactCount {
+        solvedContacts.resize(solvedCount, 0)
+        for k in 0..<solvedCount {
+            let i = Int(solved[k])
             let key = Int(cs[i].color)
-            guard key != Int(p3Uncolored) else { continue }
             let n = Int(fill[key])
             fill[key] += 1
             let index = key / p3PointClasses == p3OverflowColor ? (Int(starts[key]) + n) * p3Lanes : Int(starts[key]) * p3Lanes + n

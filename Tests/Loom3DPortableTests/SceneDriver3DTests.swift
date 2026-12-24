@@ -235,6 +235,100 @@ final class SceneDriver3DTests: XCTestCase {
         XCTAssertEqual(stage.driver.pixels, ascii)
     }
 
+    private func checks(_ scalar: String, _ width: Int, _ height: Int, _ style: SceneDriver3D.GlyphStyle) -> [UInt8]? {
+        let code = Int(scalar.unicodeScalars.first!.value)
+        var mask: [UInt8] = []
+        for y in 0..<height {
+            for x in 0..<width {
+                let level = (x / 5 * code + y / 7) % 3
+                mask.append(UInt8(level * 127))
+            }
+        }
+        return mask
+    }
+
+    func testACutoutKeepsTheInkAboveItsLimitAndNothingElse() throws {
+        let stage = try Stage("state limit = 0.0\n" + scene("""
+        Light(.ambient, intensity: 1)
+        Mesh(.box).size(3).position([0.0123, 0.0171, 0]).material(.glyphs("#ff0000", alphabet: "AB#", scale: 6, grain: 0, fill: 0, ink: 1, inkFloor: 1, cutout: limit))
+        """))
+        stage.driver.glyphProvider = checks
+        XCTAssertTrue(stage.draw())
+        let places = (20..<80).flatMap { y in (20..<80).map { x in (x, y) } }, ink = places.map { stage.pixel($0.0, $0.1).x }
+        stage.runtime.set("limit", .double(0.5))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        var least = UInt8.max, most = UInt8.min, holes = 0
+        for (place, ink) in zip(places, ink) {
+            if stage.pixel(place.0, place.1) == blue {
+                most = max(most, ink)
+                holes += 1
+            } else {
+                least = min(least, ink)
+            }
+        }
+        XCTAssertGreaterThan(holes, 500)
+        XCTAssertLessThan(holes, 3000)
+        XCTAssertGreaterThanOrEqual(least, 127)
+        XCTAssertLessThanOrEqual(most, 128)
+    }
+
+    func testBarsInFrontOfGlyphsChangeNoColorBetweenThem() throws {
+        try checkBars("""
+        Mesh(.sphere).size(2.4).position([-1, 0, 0]).material(.glyphs("#d0a060", alphabet: "AB#", scale: 10, inkFloor: 0.8, live: ["rate": 0, "light": 2]))
+        Mesh(.box).size([1.8, 2, 0.6]).position([1, 0, 0]).rotation([10, 30, 0]).material(.glyphs("#50c070", alphabet: "foliage", scale: 2, cutout: 0.4))
+        """)
+    }
+
+    func testBarsInFrontOfWaterChangeNoColorBetweenThem() throws {
+        try checkBars("""
+        Light(.point, color: "#ff8040", intensity: 3, range: 8).position([-0.5, 1, -3])
+        Mesh(.plane).size([20, 1, 20]).position([0, -0.6, 0]).material(.water("#163080", alphabet: "AB#", ripples: ["buoy"]))
+        Mesh(.sphere).size(0.4).position([0.6, -0.5, 1]).material(.pbr("#c04020")).id("buoy")
+        """)
+    }
+
+    private func checkBars(_ nodes: String) throws {
+        let stage = try Stage("""
+        state shown = true
+        state bars = false
+        state shift = 0.0
+        Scene3D(camera: .perspective(fov: 45, position: [0, 1, 6], target: [0, 0, 0]), fog: [3, 12], frost: 0.4, wetness: 0.7) {
+            Light(.ambient, intensity: 0.4)
+            Light(.directional, direction: [-0.5, -1, -0.6])
+            Light(.point, color: "#5099ff", range: 6).position([1, 1, 3])
+            if shown {
+                \(nodes)
+            }
+            if bars {
+                for i in range(14) key i {
+                    Mesh(.box).size([0.012, 2, 0.01]).position([i * 0.07 - 0.45 + shift, 1, 5]).rotation([0, 0, i * 1.3 - 8]).material(.unlit("#ff0000")).castShadow(false)
+                }
+            }
+        }.frame(width: 100, height: 100)
+        """)
+        stage.driver.glyphProvider = checks
+        func picture(shown: Bool, bars: Bool) -> [SIMD4<UInt8>] {
+            stage.runtime.set("shown", .bool(shown))
+            stage.runtime.set("bars", .bool(bars))
+            stage.sync()
+            XCTAssertTrue(stage.draw())
+            return (0..<10_000).map { i in stage.pixel(i % 100, i / 100) }
+        }
+        let empty = picture(shown: false, bars: false), whole = picture(shown: true, bars: false)
+        for shift: Double in [0, 0.013, 0.029] {
+            stage.runtime.set("shift", .double(shift))
+            let alone = picture(shown: false, bars: true), fenced = picture(shown: true, bars: true)
+            var seen = 0, changed = 0
+            for i in alone.indices where alone[i] == empty[i] {
+                if whole[i] != empty[i] { seen += 1 }
+                if fenced[i] != whole[i] { changed += 1 }
+            }
+            XCTAssertGreaterThan(seen, 1000)
+            XCTAssertEqual(changed, 0, "shift \(shift)")
+        }
+    }
+
     func testGlyphCellsFollowTheMeshAcrossTheOriginAndReuseTheHostMasks() throws {
         let stage = try Stage("state x = 0.0\n" + scene("""
         Light(.ambient, intensity: 1.25)

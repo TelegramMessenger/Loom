@@ -73,6 +73,7 @@ final class Look {
     var first: FirstPicture?
     var digits: CodeDigits?
     var roll: TextRoll?
+    var asked: CGSize?
     let hasParticleOverlay: Bool
     let effect: ShaderEffect?
     let isShaded: Bool

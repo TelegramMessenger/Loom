@@ -1,0 +1,239 @@
+import CLoomHost
+import Foundation
+import LoomCompiler
+import LoomCore
+#if os(Linux) || os(Windows)
+import LoomNavigation
+import LoomUI
+
+extension Palette {
+    init(_ theme: LoomTheme) throws {
+        try self.init(file: nil, name: theme.isDark ? "Night" : "Day")
+        adopt(theme.colors.compactMapValues(Ink.init), fonts: theme.fontSizes)
+    }
+}
+
+extension Ink {
+    init?(_ color: LoomColor) {
+        guard let parts = color.components, parts.count == 4 else { return nil }
+        self.init(Double(parts[0]), Double(parts[1]), Double(parts[2]), Double(parts[3]))
+    }
+
+    var text: String { "#" + String(UInt64(packed) + 0x1_0000_0000, radix: 16).dropFirst() }
+}
+
+extension Screen: LoomViewSurface {
+    convenience init(_ request: LoomViewSurfaceRequest) throws {
+        try self.init(document: request.document, title: request.document.title, size: .zero, state: request.state, rightToLeft: LoomNavigationStage.rightToLeft,
+                      palette: Palette(request.context.theme), libraries: request.context.libraries, trust: request.trust, fallback: request.environment)
+        paintsBackground = false
+    }
+
+    var measuresText: Bool { Desktop.drawsFrames }
+
+    func wear(_ theme: LoomTheme) {
+        if let palette = try? Palette(theme) { wear(palette) }
+    }
+
+    func report(to view: LoomRuntimeDelegate) {
+        emitted = { [weak self, weak view] name, arguments in
+            guard let self, let view else { return false }
+            view.loomRuntime(self.runtime, emitted: name, args: arguments)
+            return true
+        }
+        needsFlush = { [weak self, weak view] in
+            if let self { view?.loomRuntimeNeedsFlush(self.runtime) }
+        }
+    }
+}
+
+final class DesktopStage {
+    private final class Input: LoomInputEvent {
+        var eventKind: LoomEventKind
+        weak var eventWindow: LoomHostWindow?
+        var eventPhase: LoomEventPhase = []
+        var eventMomentum: LoomEventPhase = []
+        var eventModifiers: LoomModifierFlags = []
+        var rawScrollDelta: (x: Double, y: Double, count: Int) = (0, 0, 0)
+        let timestamp = LoomHostMotion.now()
+        let locationInWindow: CGPoint
+        let eventNumber = 0, clickCount = 0
+        let deltaX: CGFloat = 0, deltaY: CGFloat = 0
+        var scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0
+        let hasPreciseScrollingDeltas = true, isDirectionInvertedFromDevice = true
+        let magnification: CGFloat = 0, rotation: Float = 0
+        var keyCode: UInt16 = 0
+        let isARepeat = false
+        let characters: String? = nil, charactersIgnoringModifiers: String? = nil
+
+        init(_ kind: LoomEventKind, in window: LoomViewWindow, at point: CGPoint) {
+            (eventKind, eventWindow, locationInWindow) = (kind, window, point)
+        }
+    }
+
+    private static let codes: [String: UInt16] = ["enter": 36, "left": 123, "right": 124, "down": 125, "up": 126, "escape": 53]
+    private static let chrome = Result { try LoomCompiler.compile(source) }
+    private static let source = """
+    meta background = "clear"
+    state views = []
+    ZStack(alignment: .topLeading) {
+        for view in views key view.id {
+            ZStack(alignment: .topLeading) {
+                if view.fill != "" { Rect().fill(view.fill).frame(width: view.width, height: view.height).margin(leading: view.left, top: view.top).accessibility(role: "none") }
+                if view.hosts { Media(view.id).frame(width: view.width, height: view.height).margin(leading: view.left, top: view.top) }
+            }.frame(width: view.clipWidth, height: view.clipHeight).cornerRadius(view.radius).clip().opacity(view.opacity).margin(leading: view.x, top: view.y)
+        }
+    }.fillWidth().fillHeight()
+    """
+
+    private struct Placed {
+        let view: LoomHostView
+        let frame: CGRect
+        let clip: CGRect
+        let radius: CGFloat
+        let opacity: Double
+    }
+
+    let window: LoomViewWindow
+    let screen: Screen
+    private var hosted: [String: Screen] = [:]
+    private var order: [LoomView] = []
+    private var shown: Value?
+    private var scrolling = false
+    private var cancelRest: () -> Void = {}
+
+    init(_ window: LoomViewWindow, title: String) throws {
+        self.window = window
+        screen = try Screen(document: Self.chrome.get(), title: title, size: window.root.frame.size, state: [:])
+        screen.embedded = { [weak self] in self?.hosted[$0] }
+        screen.keyScreen = { [weak self] in self?.keyScreen }
+    }
+
+    static func install() {
+        LoomView.makeSurface = { request in
+            do {
+                return try Screen(request)
+            } catch {
+                Log.warn("\(error)")
+                return nil
+            }
+        }
+        LoomHostMotion.now = { LoomHostClock.now + Desktop.ahead }
+        LoomHostMotion.onNeedsFrame = { loom_host_redraw() }
+    }
+
+    func show() {
+        Desktop.stage = self
+        Desktop.begin(with: Desktop.Layer(document: screen, card: nil))
+        Desktop.back = { [weak self] in self?.takesKey("escape", modifiers: 0) ?? false }
+    }
+
+    private var keyScreen: Screen? {
+        if let view = window.focusTarget as? LoomView, view.window === window { return view.surface as? Screen }
+        return order.last { $0.acceptsFocus && !$0.passesThroughUnpainted && $0.superview?.isHidden == false }?.surface as? Screen
+    }
+
+    func arrange(in size: CGSize, scale: Double, time: Double) {
+        window.backingScaleFactor = CGFloat(scale)
+        if window.root.frame.size != size { window.root.frame.size = size }
+        LoomHostMotion.advance(to: LoomHostMotion.now())
+        LoomView.updateWaiting()
+        var placed: [Placed] = []
+        collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), radius: 0, opacity: 1, into: &placed)
+        hosted = [:]
+        order = []
+        let views = placed.map { item -> Value in
+            let id = "view\(UInt(bitPattern: ObjectIdentifier(item.view)))"
+            var hosts = false
+            if let view = item.view as? LoomView {
+                view.updateIfPending()
+                if view.paintsDocument, let surface = view.surface as? Screen {
+                    surface.passesThroughNonInteractive = view.passesThroughUnpainted
+                    hosted[id] = surface
+                    order.append(view)
+                    hosts = true
+                }
+            }
+            let ink = Ink(item.view.shownColor) ?? .clear
+            func number(_ value: CGFloat) -> Value { .double(Double(value)) }
+            return .record([
+                "id": .string(id), "hosts": .bool(hosts), "fill": .string(ink.a > 0 ? ink.text : ""), "opacity": .double(item.opacity), "radius": number(item.radius),
+                "x": number(item.clip.minX), "y": number(item.clip.minY), "clipWidth": number(item.clip.width), "clipHeight": number(item.clip.height),
+                "left": number(item.frame.minX - item.clip.minX), "top": number(item.frame.minY - item.clip.minY), "width": number(item.frame.width), "height": number(item.frame.height),
+            ])
+        }
+        screen.nested = screen.nested.filter { entry in hosted[entry.key] === entry.value }
+        let next = Value.list(views)
+        if shown != next {
+            shown = next
+            screen.show(["views": next])
+        }
+        if LoomHostMotion.isRunning { loom_host_redraw() }
+    }
+
+    private func collect(_ view: LoomHostView, at origin: CGPoint, clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
+        let frame = view.shownFrame.offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * view.shownOpacity
+        guard !view.isHidden, opacity > 0 else { return }
+        let radius = view.cornerRadius > 0 ? view.cornerRadius : radius
+        let own = frame.intersection(clip)
+        if !own.isNull, own.width > 0, own.height > 0 {
+            placed.append(Placed(view: view, frame: frame, clip: own, radius: own == frame ? radius : 0, opacity: opacity))
+        }
+        let inner = view.masksToBounds ? own : clip
+        guard !inner.isNull else { return }
+        for child in view.subviews { collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed) }
+    }
+
+    func takesKey(_ name: String, modifiers: UInt32) -> Bool {
+        guard let code = Self.codes[name] else { return false }
+        let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
+        event.keyCode = code
+        event.eventModifiers = Self.modifiers(modifiers)
+        return window.router.send(event)
+    }
+
+    private static func modifiers(_ flags: UInt32) -> LoomModifierFlags {
+        var result: LoomModifierFlags = []
+        for (bit, flag) in [(1, .shift), (2, .control), (4, .option), (8, .command)] as [(UInt32, LoomModifierFlags)] where flags & bit != 0 { result.insert(flag) }
+        return result
+    }
+
+    func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32) -> Bool {
+        guard kind < 3 else { return false }
+        let kinds: [LoomEventKind] = button == 1 && kind > 0 ? [.moved, .secondaryDown, .secondaryUp] : [.moved, .primaryDown, .primaryUp]
+        return window.router.send(Input(kinds[Int(kind)], in: window, at: p))
+    }
+
+    func takesScroll(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
+        let began = !scrolling
+        scrolling = true
+        cancelRest()
+        if Screen.endsScrollAtRest { cancelRest = screen.clock.schedule(screen.scrollRouter.gestureTimeout) { [weak self] in _ = self?.endScroll(.ended) } }
+        return send(began ? .began : .changed, p, dx: dx, dy: dy)
+    }
+
+    func endScroll(_ phase: LoomEventPhase) -> Bool {
+        guard scrolling else { return false }
+        scrolling = false
+        cancelRest()
+        let swiping = window.router.isSwiping
+        _ = send(phase, window.mouseLocationOutsideOfEventStream, dx: 0, dy: 0)
+        return swiping
+    }
+
+    private func send(_ phase: LoomEventPhase, _ p: CGPoint, dx: Double, dy: Double) -> Bool {
+        let event = Input(.scroll, in: window, at: p)
+        event.eventPhase = phase
+        (event.scrollingDeltaX, event.scrollingDeltaY) = (CGFloat(dx), CGFloat(dy))
+        return window.router.send(event)
+    }
+}
+#else
+final class DesktopStage {
+    func arrange(in _: CGSize, scale _: Double, time _: Double) {}
+    func takesKey(_: String, modifiers _: UInt32) -> Bool { false }
+    func takesMouse(_: UInt32, _: CGPoint, button _: UInt32) -> Bool { false }
+    func takesScroll(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }
+    func endScroll(_: LoomEventPhase) -> Bool { false }
+}
+#endif

@@ -1,4 +1,4 @@
-use super::window::settle;
+use super::{panes, window::settle};
 use gpui::{PinchEvent, TouchPhase, Window};
 use safer_ffi::prelude::*;
 use std::cell::Cell;
@@ -17,6 +17,18 @@ thread_local! {
     static SCALE: Cell<f32> = const { Cell::new(1.) };
 }
 
+pub struct Kept(f32);
+
+impl Default for Kept {
+    fn default() -> Self {
+        Self(1.)
+    }
+}
+
+pub fn swap(kept: &mut Kept) {
+    kept.0 = SCALE.replace(kept.0);
+}
+
 fn magnification(delta: f32, scale: f32, relative: bool) -> (f32, f32) {
     let next = if relative { scale * (1. + delta) } else { scale + delta };
     if next.is_finite() && next > 0. { (next / scale - 1., next) } else { (0., scale) }
@@ -25,6 +37,7 @@ fn magnification(delta: f32, scale: f32, relative: bool) -> (f32, f32) {
 pub fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &PinchEvent, phase, window, cx| {
         let Some(hook) = HOOK.get().filter(|_| phase.bubble()) else { return };
+        panes::enter(window);
         let kind = match e.phase {
             TouchPhase::Started => BEGAN,
             TouchPhase::Moved => CHANGED,

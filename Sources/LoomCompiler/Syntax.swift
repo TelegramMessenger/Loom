@@ -39,45 +39,32 @@ struct Lexer {
 
     private struct Characters: RandomAccessCollection {
         private static let table = (UInt8(0)...127).map { Character(Unicode.Scalar($0)) }
-        let codes: [UInt8]
-        private let characters: [Character]
+        private static let rareCode = UInt8.max
+        private(set) var codes: [UInt8]
+        private let plain = Self.table
+        private var others: [Character] = []
+        private var rare: [Int: Character] = [:]
         let startIndex = 0
-        let endIndex: Int
+        var endIndex: Int { codes.count }
 
         init(_ source: some StringProtocol) {
-            var extraBytes = 0
-            for byte in source.utf8 where byte >= 128 || byte == UInt8(ascii: "\r") {
-                extraBytes += 1
-                if extraBytes > 128 { break }
-            }
-            if extraBytes == 0 {
-                codes = Array(source.utf8)
-                characters = Self.table
-                endIndex = codes.count
-            } else if extraBytes <= 128, source.utf8.count >= 512, let compact = Self.compact(source) {
-                codes = compact.codes
-                characters = compact.table
-                endIndex = codes.count
-            } else {
-                codes = []
-                var expanded: [Character] = []
-                for character in source {
-                    if let pieces = Self.delimiterPieces(character) {
-                        expanded.append(contentsOf: pieces)
-                    } else {
-                        expanded.append(character)
-                    }
-                }
-                characters = expanded
-                endIndex = expanded.count
-            }
+            codes = Array(source.utf8)
+            if !Self.isPlain(codes) { compact(source) }
         }
 
-        private static func compact(_ source: some StringProtocol) -> (codes: [UInt8], table: [Character])? {
-            var codes = Array(source.utf8)
-            var table = Self.table
+        private static func isPlain(_ codes: [UInt8]) -> Bool {
+            var high: UInt8 = 0, returns: UInt8 = 0
+            for code in codes {
+                high |= code
+                returns |= code == UInt8(ascii: "\r") ? 1 : 0
+            }
+            return high < 128 && returns == 0
+        }
+
+        private mutating func compact(_ source: some StringProtocol) {
             func special(_ byte: UInt8) -> Bool { byte >= 128 || byte == UInt8(ascii: "\r") }
-            guard let first = codes.firstIndex(where: special), let last = codes.lastIndex(where: special) else { return (codes, table) }
+            guard let first = codes.firstIndex(where: special), let last = codes.lastIndex(where: special) else { return }
+            var known: [UInt32: UInt8] = [:]
             var input = Swift.max(0, first - 1)
             var boundary = source.startIndex
             var boundaryOffset = 0
@@ -91,32 +78,35 @@ struct Lexer {
                     boundary = source.utf8.index(boundary, offsetBy: input - boundaryOffset)
                     boundaryOffset = input
                     let character = source[boundary]
-                    let length = character.utf8.count
-                    if length == 1 {
+                    input += character.utf8.count
+                    if input == boundaryOffset + 1 {
                         codes[output] = byte
-                    } else if let pieces = delimiterPieces(character) {
-                        guard output + pieces.count <= input + length else { return nil }
+                    } else if let pieces = Self.delimiterPieces(character) {
                         for (offset, piece) in pieces.enumerated() {
-                            if let ascii = piece.asciiValue {
-                                codes[output + offset] = ascii
-                            } else {
-                                guard let code = UInt8(exactly: table.count) else { return nil }
-                                codes[output + offset] = code
-                                table.append(piece)
-                            }
+                            codes[output + offset] = piece.asciiValue ?? code(for: piece, at: output + offset, &known)
                         }
                         output += pieces.count - 1
                     } else {
-                        guard let code = UInt8(exactly: table.count) else { return nil }
-                        codes[output] = code
-                        table.append(character)
+                        codes[output] = code(for: character, at: output, &known)
                     }
-                    input += length
                 }
                 output += 1
             }
             codes.removeSubrange(output..<input)
-            return (codes, table)
+        }
+
+        private mutating func code(for character: Character, at index: Int, _ known: inout [UInt32: UInt8]) -> UInt8 {
+            let scalars = character.unicodeScalars
+            let key = character == "\r\n" ? UInt32.max : scalars.count == 1 ? scalars.first?.value : nil
+            if let key, let code = known[key] { return code }
+            guard let key, others.count < Int(Self.rareCode) - 128 else {
+                rare[index] = character
+                return Self.rareCode
+            }
+            let code = UInt8(128 + others.count)
+            others.append(character)
+            known[key] = code
+            return code
         }
 
         static func delimiterPieces(_ character: Character) -> [Character]? {
@@ -126,13 +116,14 @@ struct Lexer {
         }
 
         func byte(at index: Int) -> UInt8? {
-            if codes.isEmpty { return characters[index].asciiValue }
             let code = codes[index]
             return code < 128 ? code : nil
         }
 
         subscript(index: Int) -> Character {
-            characters[codes.isEmpty ? index : Int(codes[index])]
+            let code = codes[index]
+            if code < 128 { return plain[Int(code)] }
+            return code < Self.rareCode ? others[Int(code) - 128] : rare[index] ?? "\u{FFFD}"
         }
     }
 
@@ -164,8 +155,8 @@ struct Lexer {
     }
 
     private func symbol(_ byte: UInt8) -> String? {
-        func follows(_ expected: Character, at offset: Int = 1) -> Bool {
-            i + offset < chars.count && chars[i + offset] == expected
+        func follows(_ expected: Unicode.Scalar, at offset: Int = 1) -> Bool {
+            i + offset < chars.codes.count && chars.codes[i + offset] == UInt8(ascii: expected)
         }
         switch byte {
         case UInt8(ascii: "{"): return "{"
@@ -224,7 +215,7 @@ struct Lexer {
 
     mutating func advance(allowRestart: Bool = false) {
         let newline: Bool
-        if chars.codes.isEmpty || chars.codes[i] >= 128 {
+        if chars.codes[i] >= 128 {
             let c = chars[i]
             u16 += c.utf16.count
             newline = c == "\n" || c == "\r\n"
@@ -281,7 +272,8 @@ struct Lexer {
     }
 
     private var atRawQuote: Bool {
-        i + 2 < chars.count && chars[i] == "\"" && chars[i + 1] == "\"" && chars[i + 2] == "\""
+        let quote = UInt8(ascii: "\"")
+        return i + 2 < chars.codes.count && chars.codes[i] == quote && chars.codes[i + 1] == quote && chars.codes[i + 2] == quote
     }
 
     private mutating func scanInterpolation() -> Bool {
@@ -495,17 +487,24 @@ struct Lexer {
         }
     }
 
+    private mutating func skipLine() {
+        while i < chars.count {
+            let start = i
+            while i < chars.codes.count, chars.codes[i] < 128, chars.codes[i] != UInt8(ascii: "\n") { i += 1 }
+            col += i - start
+            u16 += i - start
+            guard i < chars.count, chars.codes[i] >= 128, chars[i] != "\r\n" else { return }
+            advance()
+        }
+    }
+
     mutating func skipTrivia() -> UInt8? {
         while i < chars.count {
             if let byte = chars.byte(at: i) {
                 switch byte {
                 case UInt8(ascii: " "):
                     let start = i
-                    if chars.codes.isEmpty {
-                        repeat { i += 1 } while i < chars.count && chars[i] == " "
-                    } else {
-                        repeat { i += 1 } while i < chars.codes.count && chars.codes[i] == UInt8(ascii: " ")
-                    }
+                    repeat { i += 1 } while i < chars.codes.count && chars.codes[i] == UInt8(ascii: " ")
                     col += i - start
                     u16 += i - start
                     continue
@@ -522,17 +521,17 @@ struct Lexer {
                 continue
             }
             guard i + 1 < chars.count else { return UInt8(ascii: "/") }
-            if chars[i + 1] == "/" {
+            if chars.codes[i + 1] == UInt8(ascii: "/") {
                 let start = u16
-                while i < chars.count && chars[i] != "\n" && chars[i] != "\r\n" { advance() }
+                skipLine()
                 comments.append((start, u16))
                 continue
             }
-            if chars[i + 1] == "*" {
+            if chars.codes[i + 1] == UInt8(ascii: "*") {
                 let start = u16
                 let opening = Location(line: line, column: col, offset: u16)
                 advance(); advance()
-                while i + 1 < chars.count && !(chars[i] == "*" && chars[i + 1] == "/") { advance() }
+                while i + 1 < chars.count && !(chars.codes[i] == UInt8(ascii: "*") && chars.codes[i + 1] == UInt8(ascii: "/")) { advance() }
                 if i + 1 < chars.count {
                     advance(); advance()
                 } else {

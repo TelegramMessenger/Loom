@@ -96,35 +96,9 @@ public func performSublayerRemoval(_ view: CALayer, animated: Bool, duration: Do
     }
 }
 
-public enum ContainedViewLayoutTransition {
-    case immediate
-    case animated(duration: Double, curve: CAMediaTimingFunctionName)
+extension CAMediaTimingFunctionName: LoomTransitionCurve {}
 
-    public var isAnimated: Bool {
-        if case .animated = self { return true }
-        return false
-    }
-
-    public var duration: Double {
-        if case let .animated(duration, _) = self { return duration }
-        return 0
-    }
-
-    public var timingFunction: CAMediaTimingFunctionName {
-        if case let .animated(_, curve) = self { return curve }
-        return .linear
-    }
-
-    public static func named(_ curve: String, duration: Double?) -> ContainedViewLayoutTransition {
-        guard let duration else { return .immediate }
-        switch curve {
-        case "easeInOut": return .animated(duration: duration, curve: .easeInEaseOut)
-        case "linear": return .animated(duration: duration, curve: .linear)
-        case "spring": return .animated(duration: duration, curve: .spring)
-        default: return .animated(duration: duration, curve: .easeOut)
-        }
-    }
-}
+public typealias ContainedViewLayoutTransition = LoomLayoutTransition<CAMediaTimingFunctionName>
 
 public extension LoomHost {
     func _change(pos position: CGPoint, animated: Bool, removeOnCompletion: Bool = true, duration: Double = 0.2, timingFunction: CAMediaTimingFunctionName = CAMediaTimingFunctionName.easeOut, forceAnimateIfHasAnimation: Bool = false, completion: ((Bool) -> Void)? = nil) {
