@@ -505,7 +505,7 @@ final class Painter {
     }
 
     private func drawAfresh(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
-        if look.holdsBody, bodies?.hides(e) == true { return }
+        if look.holdsBody, isUnseen(e) { return }
         if let flights, flights.holdsBack(e) { return }
         let canvas = shaken(e, canvas)
         var c = canvas
@@ -682,6 +682,14 @@ final class Painter {
             }
             return
         }
+        if look.holdsBody, let mask = bodyMask(e, bounds) {
+            guard loom_glass_supported() else {
+                if look.draws { content(e, look, c, bounds, look.padding, radii, visible, shown, blurred: false) }
+                if e.hasChildren { drawChildren(e, look, c, bounds, radii, visible) }
+                return
+            }
+            return masked(e, mask, c, bounds, visible) { paint(e, look, shown, c, bounds, radii, resting: resting, visible) }
+        }
         let hasMask = usesMask && look.hasMask
         if hasMask, let strips = maskStrips(e, c, bounds) {
             if c.t.area(bounds).touches(visible) { again(1.0 / 60) }
@@ -838,7 +846,7 @@ final class Painter {
             for (child, look) in shownChildren(parent) {
                 if child.kind.isTransparent {
                     collect(child)
-                } else if bodies?.hides(child) != true {
+                } else if !isUnseen(child) {
                     let shown = animated(child)
                     if look.oneSided, (shown?.turn ?? Turn(child)).facesAway { continue }
                     let frame = shown?.frame ?? child.frame

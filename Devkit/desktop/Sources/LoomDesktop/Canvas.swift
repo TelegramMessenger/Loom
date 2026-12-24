@@ -158,7 +158,7 @@ struct Canvas {
         contour(r, radii)
     }
 
-    private func contour(_ r: CGRect, _ radii: Radii) {
+    func contour(_ r: CGRect, _ radii: Radii) {
         let x0 = Double(r.minX), y0 = Double(r.minY), x1 = Double(r.maxX), y1 = Double(r.maxY)
         let k = Self.arc
         move(x0 + radii.tl, y0)
