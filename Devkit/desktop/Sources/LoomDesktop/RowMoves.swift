@@ -77,6 +77,7 @@ final class RowMoves {
     }
 
     func removeSettled(at time: Double) {
+        if !pictures.isEmpty { pictures = [:] }
         guard !isEmpty else { return }
         let starting = queued
         queued = []
@@ -93,7 +94,7 @@ final class RowMoves {
     }
 
     func paint(on canvas: Canvas, at time: Double, under host: Element? = nil) {
-        for ghost in ghosts.values where ghost.host == nil ? host == nil : ghost.host?.element === host {
+        for ghost in ghosts.values where (ghost.host == nil) == (host == nil) && ghost.host?.element === host {
             _ = canvas.opaque(canvas.alpha * ghost.opacity(at: time)).image(ghost.picture.id, ghost.frame, picture: ghost.frame, Radii(), time: 0, tint: nil)
         }
     }
@@ -128,7 +129,7 @@ extension Screen {
     }
 
     func pictureMovingRows(_ rows: [Element]) {
-        painter.rowMoves.pictures = Dictionary(uniqueKeysWithValues: rows.compactMap { row in FlightPicture.taken(of: row, in: self).map { (ObjectIdentifier(row), $0) } })
+        for row in rows { painter.rowMoves.pictures[ObjectIdentifier(row)] = FlightPicture.taken(of: row, in: self) }
     }
 
     func ghost(of row: Element) -> AnyObject? { FlightPicture.taken(of: row, in: self) }
