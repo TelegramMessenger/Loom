@@ -484,7 +484,7 @@ final class GPUIMirrorResources {
               image.decode == nil, !image.isMask, image.colorSpace == sRGB,
               max(image.width, image.height) <= maximumSide, image.width * image.height <= maximumPixels,
               let data = image.dataProvider?.data as NSData?, data.length == image.bytesPerRow * image.height else { return nil }
-        return data.mutableCopy() as? NSData
+        return GPUIDisplayImages.isFilled(image) ? data : data.mutableCopy() as? NSData
     }
 
     private static func convert(_ image: CGImage, resource: GPUIResource) -> GPUIImageUpload? {
