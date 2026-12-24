@@ -176,6 +176,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     #if os(Linux) || os(Windows)
     private(set) lazy var physicsSimulation = makePhysics()
     private(set) lazy var gamePictures = physicsSimulation.map { GamePictures($0, images) }
+    var physicsLetterSets: [ObjectIdentifier: WeakPhysicsLetters] = [:]
     private var syncedBodies: BodySyncStamp?
     private var secretInputs: [String: DesktopSecretInput] = [:]
     private var refreshingInputs = false
@@ -618,6 +619,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
             physics.followScrolls()
             painter.bodies = physics
+            painter.confetti = { [unowned self] e, canvas in paintConfetti(in: e, canvas) }
+            painter.physicsLetters = { [unowned self] e, placed, canvas, visible in paintPhysicsLetters(e, placed, canvas, visible) }
             if let gamePictures { painter.game = { [unowned self] in gamePictures.paint($0, $1, $2, turn: painter.turn, visible: $3) } }
         }
         #endif

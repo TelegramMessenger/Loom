@@ -89,14 +89,41 @@ final class DesktopStage {
         for view in views key view.id {
             ZStack(alignment: .topLeading) {
                 if view.fill != "" { Rect().fill(view.fill).frame(width: view.width, height: view.height).margin(leading: view.left, top: view.top).accessibility(role: "none") }
+                if view.picture != "" { Image(view.picture).tint(view.tint).frame(width: view.pictureWidth, height: view.pictureHeight).margin(leading: view.left + view.pictureX, top: view.top + view.pictureY).accessibility(role: "none") }
                 if view.hosts { Media(view.id).frame(width: view.width, height: view.height).margin(leading: view.left, top: view.top) }
             }.frame(width: view.clipWidth, height: view.clipHeight).cornerRadius(view.radius).clip().opacity(view.opacity).margin(leading: view.x, top: view.y)
         }
     }.fillWidth().fillHeight()
     """
 
+    private final class Picture {
+        let id = loom_image_create()
+        private(set) weak var shown: LoomPixelImage?
+
+        func show(_ image: LoomPixelImage) {
+            guard shown !== image else { return }
+            shown = image
+            var pixels: [UInt8] = []
+            pixels.reserveCapacity(image.width * image.height * 4)
+            for row in 0..<image.height {
+                for at in stride(from: row * image.bytesPerRow, to: row * image.bytesPerRow + image.width * 4, by: 4) {
+                    pixels.append(image.pixels[at + 2])
+                    pixels.append(image.pixels[at + 1])
+                    pixels.append(image.pixels[at])
+                    pixels.append(image.pixels[at + 3])
+                }
+            }
+            _ = loom_image_show(id, UInt32(image.width), UInt32(image.height), pixels, pixels.count)
+        }
+
+        deinit { loom_image_close(id) }
+    }
+
     private struct Placed {
-        let view: LoomHostView
+        let id: String
+        let fill: LoomColor
+        let document: LoomView?
+        var picture: SimpleLayer?
         let frame: CGRect
         let clip: CGRect
         let radius: CGFloat
@@ -106,6 +133,7 @@ final class DesktopStage {
     let window: LoomViewWindow
     let screen: Screen
     private var hosted: [String: Screen] = [:]
+    private var pictures: [String: Picture] = [:]
     private var order: [LoomView] = []
     private var shown: Value?
     private var scrolling = false
@@ -116,6 +144,7 @@ final class DesktopStage {
         screen = try Screen(document: Self.chrome.get(), title: title, size: window.root.frame.size, state: [:])
         screen.embedded = { [weak self] in self?.hosted[$0] }
         screen.keyScreen = { [weak self] in self?.keyScreen }
+        screen.images.host = { [weak self] name, _ in self?.pictures[name].map { HostPicture(id: $0.id) } }
     }
 
     static func install() {
@@ -144,6 +173,7 @@ final class DesktopStage {
 
     func arrange(in size: CGSize, scale: Double, time: Double) {
         window.backingScaleFactor = CGFloat(scale)
+        SimpleLayer.screenScale = CGFloat(scale)
         if window.root.frame.size != size { window.root.frame.size = size }
         LoomHostMotion.advance(to: LoomHostMotion.now())
         LoomView.updateWaiting()
@@ -151,10 +181,17 @@ final class DesktopStage {
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), radius: 0, opacity: 1, into: &placed)
         hosted = [:]
         order = []
+        var drawn: [String: Picture] = [:]
         let views = placed.map { item -> Value in
-            let id = "view\(UInt(bitPattern: ObjectIdentifier(item.view)))"
-            var hosts = false
-            if let view = item.view as? LoomView {
+            let id = item.id
+            var hosts = false, pictureFrame = CGRect.zero
+            if let layer = item.picture, let image = layer.picture, let frame = layer.pictureFrame {
+                let picture = pictures[id] ?? Picture()
+                picture.show(image)
+                drawn[id] = picture
+                pictureFrame = frame
+            }
+            if let view = item.document {
                 view.updateIfPending()
                 if view.paintsDocument, let surface = view.surface as? Screen {
                     surface.passesThroughNonInteractive = view.passesThroughUnpainted || view.passesThroughNonInteractive
@@ -164,14 +201,17 @@ final class DesktopStage {
                     hosts = true
                 }
             }
-            let ink = Ink(item.view.shownColor) ?? .clear
+            let ink = Ink(item.fill) ?? .clear
             func number(_ value: CGFloat) -> Value { .double(Double(value)) }
             return .record([
                 "id": .string(id), "hosts": .bool(hosts), "fill": .string(ink.a > 0 ? ink.text : ""), "opacity": .double(item.opacity), "radius": number(item.radius),
                 "x": number(item.clip.minX), "y": number(item.clip.minY), "clipWidth": number(item.clip.width), "clipHeight": number(item.clip.height),
+                "picture": .string(drawn[id] == nil ? "" : id), "tint": item.picture?.contentsTint.flatMap(Ink.init).map { .string($0.text) } ?? .null,
+                "pictureX": number(pictureFrame.minX), "pictureY": number(pictureFrame.minY), "pictureWidth": number(pictureFrame.width), "pictureHeight": number(pictureFrame.height),
                 "left": number(item.frame.minX - item.clip.minX), "top": number(item.frame.minY - item.clip.minY), "width": number(item.frame.width), "height": number(item.frame.height),
             ])
         }
+        pictures = drawn
         screen.nested = screen.nested.filter { entry in hosted[entry.key] === entry.value }
         let next = Value.list(views)
         if shown != next {
@@ -187,11 +227,28 @@ final class DesktopStage {
         let radius = view.cornerRadius > 0 ? view.cornerRadius : radius
         let own = frame.intersection(clip)
         if !own.isNull, own.width > 0, own.height > 0 {
-            placed.append(Placed(view: view, frame: frame, clip: own, radius: own == frame ? radius : 0, opacity: opacity))
+            placed.append(Placed(id: Self.id(view), fill: view.shownColor, document: view as? LoomView, frame: frame, clip: own, radius: own == frame ? radius : 0, opacity: opacity))
         }
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }
+        if let view = view as? LoomLayerView { collect(view.layer, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
         for child in view.subviews { collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed) }
+    }
+
+    private static func id(_ object: AnyObject) -> String { "view\(UInt(bitPattern: ObjectIdentifier(object)))" }
+
+    private func collect(_ layer: SimpleLayer, at origin: CGPoint, clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
+        let frame = layer.frame.offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * Double(layer.opacity)
+        guard !layer.isHidden, opacity > 0 else { return }
+        let radius = layer.cornerRadius > 0 ? layer.cornerRadius : radius, own = frame.intersection(clip)
+        let shown = layer.masksToBounds || layer.pictureFrame.map { CGRect(origin: .zero, size: frame.size).contains($0) } != false ? own : clip
+        if !shown.isNull, shown.width > 0, shown.height > 0, layer.picture != nil || (layer.backgroundColor?.alpha ?? 0) > 0 {
+            placed.append(Placed(id: Self.id(layer), fill: layer.backgroundColor ?? .clear, document: nil, picture: layer, frame: frame, clip: shown, radius: shown == frame ? radius : 0, opacity: opacity))
+        }
+        let inner = layer.masksToBounds ? own : clip
+        guard !inner.isNull else { return }
+        if let host = (layer as? LoomLayerHostRootLayer)?.host { collect(host.view, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
+        for child in layer.sublayers ?? [] { collect(child, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
     }
 
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {

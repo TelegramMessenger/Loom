@@ -9,7 +9,7 @@ extension LoomTheme {
             : LoomThemeBackendPolicy.systemColors(blue: rgb(0x007aff), teal: rgb(0x30b0c7), orange: rgb(0xff9500), yellow: rgb(0xffcc00))
     }
 
-    static func srgbComponents(_ c: LoomColor) -> [Double]? {
+    public static func srgbComponents(_ c: LoomColor) -> [Double]? {
         guard let parts = c.components, parts.count == 4 else { return nil }
         return parts.map { Double($0) }
     }

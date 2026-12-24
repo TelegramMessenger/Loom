@@ -165,6 +165,59 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(navigation.controller === root)
     }
 
+    private func shown(_ key: String) -> [LoomRecord] {
+        guard case let .list(items)? = stage.screen.runtime.value(of: "views") else { return [] }
+        return items.compactMap { item in
+            guard case let .record(record) = item, record[key] != .string("") else { return nil }
+            return record
+        }
+    }
+
+    private func show(_ view: LoomHostView) throws {
+        window = LoomViewWindow(size: size)
+        window.root.addSubview(view)
+        stage = try DesktopStage(window, title: "Loom")
+        stage.show()
+        settle()
+    }
+
+    func testALayerDrawsItsPictureInsideItsClip() throws {
+        let parent = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), child = SimpleLayer(frame: CGRect(x: 30, y: 10, width: 20, height: 20))
+        parent.masksToBounds = true
+        parent.addSublayer(child)
+        child.contents = LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 128, count: 16))
+        child.opacity = 0.5
+        let view = LoomLayerView(parent)
+        view.frame = CGRect(x: 100, y: 200, width: 40, height: 40)
+        try show(view)
+        let drawn = shown("picture")
+        XCTAssertEqual(drawn.count, 1)
+        XCTAssertEqual(drawn.first?["x"], .double(130))
+        XCTAssertEqual(drawn.first?["y"], .double(210))
+        XCTAssertEqual(drawn.first?["clipWidth"], .double(10))
+        XCTAssertEqual(drawn.first?["pictureWidth"], .double(20))
+        XCTAssertEqual(drawn.first?["opacity"], .double(0.5))
+        child.isHidden = true
+        draw()
+        XCTAssertTrue(shown("picture").isEmpty)
+    }
+
+    func testAHostDecidesWhetherItsDocumentTakesKeys() throws {
+        let source = "state keys = 0\non key(name) { keys = keys + 1 }\nRect().frame(width: 40, height: 40)"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40), trust: .app)
+        try show(view)
+        let surface = try XCTUnwrap(view.surface as? Screen)
+        XCTAssertTrue(surface.takes("enter", modifiers: 0))
+        view.routesKeys = false
+        draw()
+        XCTAssertFalse(surface.takes("enter", modifiers: 0))
+        XCTAssertEqual(view.runtime.value(of: "keys"), .int(1))
+        view.inputCaptureHint = "Press Esc"
+        view.showInputCaptureHint()
+        XCTAssertEqual(surface.inputCaptureHint, "Press Esc")
+        XCTAssertNotNil(surface.captureHintStart)
+    }
+
     func testAViewWaitsForTheRendererBeforeItMeasuresText() throws {
         let drew = Desktop.drawsFrames
         defer { Desktop.drawsFrames = drew }
