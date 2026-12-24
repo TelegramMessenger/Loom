@@ -182,6 +182,12 @@ struct Frame {
     stops: Vec<Stop>,
 }
 
+struct OpenGroup {
+    bounds: Bounds<Pixels>,
+    kept: usize,
+    start: usize,
+}
+
 #[derive(Default)]
 pub struct Stage {
     conics: conic::Cache,
@@ -206,7 +212,7 @@ pub struct Stage {
     cursor: u32,
     blend: Option<Blend>,
     curve: CornerCurve,
-    groups: Vec<(Bounds<Pixels>, usize)>,
+    groups: Vec<OpenGroup>,
     layering: layer::Open,
     text_scales: [Vec<f32>; 2],
     is_single: bool,
@@ -408,6 +414,10 @@ impl Stage {
             return None;
         }
         Some(clip)
+    }
+
+    fn draws_in_software(&self) -> bool {
+        !loom_glass_supported() && self.depth() > 0
     }
 
     fn zooms(&mut self, scale: f32) -> bool {
@@ -888,10 +898,10 @@ pub fn loom_smooth_corners(on: bool) {
 pub fn loom_group_begin(x: f32, y: f32, w: f32, h: f32, clears: bool) -> bool {
     stage(|s| {
         let bounds = rect(x, y, w, h);
-        let Some(clip) = s.visible_clip(Some(bounds)).filter(|_| loom_glass_supported() && s.groups.len() < group::MAX_DEPTH) else { return false };
+        let Some(clip) = s.visible_clip(Some(bounds)).filter(|_| s.groups.len() < group::MAX_DEPTH) else { return false };
         let bounds = bounds.intersect(&clip);
         s.clips.push(bounds);
-        s.groups.push((bounds, 1));
+        s.groups.push(OpenGroup { bounds, kept: 1, start: s.frame.items.len() });
         s.frame.items.push(Item { clip: bounds, shape: Shape::Group(Group::Keep { clears }, bounds), curve: CornerCurve::Circular });
         true
     })
@@ -900,26 +910,36 @@ pub fn loom_group_begin(x: f32, y: f32, w: f32, h: f32, clears: bool) -> bool {
 #[ffi_export]
 pub fn loom_group_next() {
     stage(|s| {
-        let Some((bounds, kept)) = s.groups.last_mut() else { return };
-        *kept += 1;
-        let bounds = *bounds;
+        let Some(open) = s.groups.last_mut() else { return };
+        open.kept += 1;
+        let bounds = open.bounds;
         s.frame.items.push(Item { clip: bounds, shape: Shape::Group(Group::Keep { clears: true }, bounds), curve: CornerCurve::Circular });
     });
 }
 
 #[ffi_export]
-pub fn loom_group_end(kind: u32, opacity: f32) {
+pub fn loom_group_end(kind: u32, opacity: f32) -> bool {
     stage(|s| {
-        let Some(group) = Group::finish(kind, finite(opacity).clamp(0., 1.)) else { return };
-        let Some((bounds, kept)) = s.groups.last_mut().filter(|(_, kept)| *kept >= group.reads()) else { return };
-        *kept -= group.reads();
-        let (bounds, is_done) = (*bounds, *kept == 0);
+        let Some(group) = Group::finish(kind, finite(opacity).clamp(0., 1.)) else { return false };
+        let Some(open) = s.groups.last_mut().filter(|open| open.kept >= group.reads()) else { return false };
+        open.kept -= group.reads();
+        let (bounds, start, is_done) = (open.bounds, open.start, open.kept == 0);
         if is_done {
             s.groups.pop();
             s.clips.pop();
         }
         s.frame.items.push(Item { clip: bounds, shape: Shape::Group(group, bounds), curve: CornerCurve::Circular });
-    });
+        let is_flat = match group {
+            _ if !is_done || loom_glass_supported() => true,
+            Group::Erase | Group::Outside => !s.groups.is_empty(),
+            _ => soft::flatten(s, start, None, &[], 1.),
+        };
+        if !is_flat {
+            s.frame.items.truncate(start);
+            s.layers.forget(start);
+        }
+        is_flat
+    })
 }
 
 #[ffi_export]
@@ -1245,7 +1265,7 @@ pub fn loom_path_fill(color: u32, even_odd: bool) {
         let path = build(s, style, |path, _| path.with_style(PathStyle::Fill(FillOptions { fill_rule })));
         if let Some(path) = path {
             let fill = s.fill(color);
-            s.layers.record(s.frame.items.len(), style, &s.steps, &s.dash);
+            s.layers.record(s.draws_in_software(), s.frame.items.len(), style, &s.steps, &s.dash);
             s.push(None, Shape::Path(path, fill));
         } else {
             s.clear_stops(s.stops.len());
@@ -1273,7 +1293,7 @@ pub fn loom_path_stroke(color: u32, width: f32, cap: u32, join: u32) {
         })).flatten();
         if let Some(path) = path {
             let fill = s.fill(color);
-            s.layers.record(s.frame.items.len(), style, &s.steps, &s.dash);
+            s.layers.record(s.draws_in_software(), s.frame.items.len(), style, &s.steps, &s.dash);
             s.push(None, Shape::Path(path, fill));
         } else {
             s.clear_stops(s.stops.len());
@@ -1298,7 +1318,7 @@ pub fn loom_path_again(kept: u64, color: u32) -> bool {
             s.clear_stops(s.stops.len());
             return true;
         };
-        if s.layers.is_open() {
+        if s.layers.is_open() || s.draws_in_software() {
             return false;
         }
         if let Some(cached) = s.earlier_long_paths.remove(&kept) {
