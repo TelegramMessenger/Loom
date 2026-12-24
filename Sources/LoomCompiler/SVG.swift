@@ -912,7 +912,10 @@ struct SVGBuilder {
     private static let transformUnits: [(String, Double)] = lengthUnits + [("deg", 1), ("grad", 0.9), ("rad", 180 / .pi), ("turn", 360)]
 
     static func transform(_ raw: String?) -> CGAffineTransform {
-        guard let raw = raw, !raw.isEmpty else { return .identity }
+        raw.flatMap(validTransform) ?? .identity
+    }
+
+    static func validTransform(_ raw: String) -> CGAffineTransform? {
         var scanner = NumberScanner(raw)
         var result = CGAffineTransform.identity
 
@@ -948,9 +951,9 @@ struct SVGBuilder {
 
         scanner.skipSpace()
         while !scanner.atEnd {
-            guard let name = transformName() else { return .identity }
+            guard let name = transformName() else { return nil }
             scanner.skipSpace()
-            guard consume(UInt8(ascii: "(")), let arguments = arguments() else { return .identity }
+            guard consume(UInt8(ascii: "(")), let arguments = arguments() else { return nil }
 
             var t = CGAffineTransform.identity
             switch name {
@@ -980,21 +983,24 @@ struct SVGBuilder {
             case "skewY" where arguments.count == 1:
                 t = CGAffineTransform(a: 1, b: tan(arguments[0] * .pi / 180), c: 0, d: 1, tx: 0, ty: 0)
             default:
-                return .identity
+                return nil
             }
             result = t.concatenating(result)
 
             scanner.skipSpace()
             if consume(UInt8(ascii: ",")) {
                 scanner.skipSpace()
-                guard !scanner.atEnd else { return .identity }
+                guard !scanner.atEnd else { return nil }
             }
         }
         return result
     }
 
     mutating func transform(_ p: SVGAttributes) -> CGAffineTransform {
-        let t = SVGBuilder.transform(p[.transform])
+        aroundOrigin(SVGBuilder.transform(p[.transform]), p)
+    }
+
+    mutating func aroundOrigin(_ t: CGAffineTransform, _ p: SVGAttributes) -> CGAffineTransform {
         guard !t.isIdentity, let raw = p[.transformOrigin], let origin = transformOrigin(raw) else { return t }
         if let box = p[.transformBox]?.trimmed().lowercased(), box != "view-box" {
             warn("transform-origin is ignored with transform-box \(box.prefix(32))")
@@ -1368,13 +1374,12 @@ struct SVGBuilder {
         case "repeat": g.spread = 2
         default: g.spread = 0
         }
-        let gt = SVGBuilder.transform(attr(.gradientTransform))
+        let gt = gradientTransform(links, userSpace: g.userSpace)
         func coord(_ name: SVGName, _ fallback: Double, axis: Int) -> Float {
-            guard let v = attr(name) else { return Float(fallback) }
-            if g.userSpace { return Float(length(v, axis: axis) ?? fallback) }
-            let t = v.trimmed()
-            if t.hasSuffix("%") { return Float((Double(t.dropLast()) ?? fallback * 100) / 100) }
-            return Float(Double(t) ?? fallback)
+            for link in links where link === e || link.name == e.name {
+                if let v = link.attrs[name], let value = g.userSpace ? length(v, axis: axis) : SVGBuilder.boxFraction(v) { return Float(value) }
+            }
+            return Float(fallback)
         }
         let w = Double(viewport.width), h = Double(viewport.height), d = (w * w + h * h).squareRoot() / 2.squareRoot()
         if g.radial {
@@ -1394,14 +1399,20 @@ struct SVGBuilder {
             }
             offset = max(last, min(1, max(0, offset)))
             last = offset
-            var col = SVGBuilder.color(sp[.stopColor] ?? "black", current: nil) ?? 0x0000_00ff
-            if (sp[.stopColor] ?? "").lowercased() == "currentcolor" { warn("currentColor in gradient stops draws black") }
+            let authored = inheriting(.stopColor, sp, of: s) ?? "black"
+            var color = SVGBuilder.color(authored, current: nil)
+            if color == nil, SVGBuilder.keyword(authored) == "currentcolor" {
+                color = inheritedStyle(s).color
+                if color == nil { warn("currentColor in gradient stops draws black without a color in the drawing") }
+            }
+            var col = color ?? 0x0000_00ff
             let alpha = Float(col & 0xff) / 255 * (SVGBuilder.fraction(sp[.stopOpacity] ?? "1") ?? 1)
             col = col & 0xffff_ff00 | UInt32(max(0, min(255, (alpha * 255).rounded())))
             g.offsets.append(offset)
             g.colors.append(col)
             guard g.offsets.count <= limits.maxStops else { throw SVGError(message: "a gradient has more than \(limits.maxStops) stops") }
         }
+        if interpolatesInLinearRGB(e) { addLinearRGBStops(to: &g) }
         let result: VectorPaint
         if g.offsets.isEmpty {
             result = .none
@@ -1417,6 +1428,79 @@ struct SVGBuilder {
             result = .gradient(index)
         }
         return result
+    }
+
+    static func boxFraction(_ raw: String) -> Double? {
+        let v = raw.trimmed()
+        guard let number = v.hasSuffix("%") ? Double(v.dropLast()).map({ $0 / 100 }) : Double(v), number.isFinite else { return nil }
+        return number
+    }
+
+    mutating func gradientTransform(_ links: [XMLElement], userSpace: Bool) -> CGAffineTransform {
+        for link in links {
+            guard let raw = link.attrs[.gradientTransform], let t = SVGBuilder.validTransform(raw) else { continue }
+            let outer = viewport
+            defer { viewport = outer }
+            if !userSpace { viewport = CGSize(width: 1, height: 1) }
+            return aroundOrigin(t, props(link))
+        }
+        return .identity
+    }
+
+    mutating func inheriting(_ name: SVGName, _ p: SVGAttributes, of e: XMLElement) -> String? {
+        var value = p[name], owner = e
+        while let inherited = value, SVGBuilder.isInherit(inherited) {
+            guard let parent = owner.parent else { return nil }
+            (value, owner) = (props(parent)[name], parent)
+        }
+        return value
+    }
+
+    mutating func interpolatesInLinearRGB(_ e: XMLElement) -> Bool {
+        var element: XMLElement? = e
+        while let current = element {
+            if let value = props(current).others["color-interpolation"], !SVGBuilder.isInherit(value) { return SVGBuilder.keyword(value) == "linearrgb" }
+            element = current.parent
+        }
+        return false
+    }
+
+    mutating func addLinearRGBStops(to g: inout VectorGradient) {
+        func linear(_ byte: UInt32) -> Double {
+            let v = Double(byte & 0xff) / 255
+            return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+        }
+        func middle(_ a: UInt32, _ b: UInt32) -> UInt32 {
+            func channel(_ shift: UInt32) -> Double {
+                let v = (linear(a >> shift) + linear(b >> shift)) / 2
+                let power: Double = 1.055 * pow(v, 1 / 2.4)
+                let encoded: Double = v <= 0.0031308 ? v * 12.92 : power - 0.055
+                return encoded * 255
+            }
+            return SVGBuilder.rgba(channel(24), channel(16), channel(8), Double(a & 0xff + b & 0xff) / 510)
+        }
+        func isStraight(_ a: UInt32, _ b: UInt32, _ middle: UInt32) -> Bool {
+            [24, 16, 8].allSatisfy { (shift: UInt32) in
+                abs(Int(a >> shift & 0xff) + Int(b >> shift & 0xff) - 2 * Int(middle >> shift & 0xff)) <= 4
+            }
+        }
+        for _ in 0..<8 {
+            var offsets: [Float] = [], colors: [UInt32] = [], room = limits.maxStops - g.offsets.count
+            for (offset, color) in zip(g.offsets, g.colors) {
+                if let from = offsets.last, let first = colors.last, offset > from {
+                    let between = middle(first, color)
+                    if !isStraight(first, color, between), room > 0 {
+                        offsets.append((from + offset) / 2)
+                        colors.append(between)
+                        room -= 1
+                    }
+                }
+                offsets.append(offset)
+                colors.append(color)
+            }
+            guard offsets.count > g.offsets.count else { return }
+            (g.offsets, g.colors) = (offsets, colors)
+        }
     }
 
     mutating func reference(_ raw: String?, kind: String) -> XMLElement? {
