@@ -64,10 +64,22 @@ final class RasterGlyph3D {
 
     func ink(_ uv: SIMD2<Float>, _ dx: SIMD2<Float>, _ dy: SIMD2<Float>) -> Float { Self.ink(texels, 0, uv, dx, dy) }
 
+    private static func size(_ level: Int) -> (width: Int, height: Int, start: Int) {
+        switch level {
+        case 0: return (40, 64, 0)
+        case 1: return (20, 32, 2560)
+        case 2: return (10, 16, 3200)
+        case 3: return (5, 8, 3360)
+        case 4: return (2, 4, 3400)
+        case 5: return (1, 2, 3408)
+        default: return (1, 1, 3410)
+        }
+    }
+
     private struct Level {
-        static let all = [(40, 64), (20, 32), (10, 16), (5, 8), (2, 4), (1, 2), (1, 1)].reduce(into: [Level]()) { levels, size in
-            let start = levels.last.map { $0.start + $0.width * $0.height } ?? .zero
-            levels.append(Level(width: F4(repeating: Float(size.0)), height: F4(repeating: Float(size.1)), start: start))
+        static let all = (0...6).map { level in
+            let size = RasterGlyph3D.size(level)
+            return Level(width: F4(repeating: Float(size.width)), height: F4(repeating: Float(size.height)), start: F4(repeating: Float(size.start)))
         }
 
         var width, height, start: F4
@@ -148,11 +160,12 @@ final class RasterGlyph3D {
         }
     }
 
-    private static func sample(_ texels: [UInt32], _ letter: Int, _ uv: SIMD2<Float>, _ level: Int) -> Float {
-        let level = Level.all[level], width = level.width.x, height = level.height.x
-        let x = (uv.x * width - 0.5).clamped(0...width - 1), y = (uv.y * height - 0.5).clamped(0...height - 1)
+    @inline(__always)
+    private static func sample(_ texels: [UInt32], _ letter: Int, _ uv: SIMD2<Float>, _ size: (width: Int, height: Int, start: Int)) -> Float {
+        let width = Float(size.width), height = Float(size.height)
+        let x = min(max(uv.x * width - 0.5, 0), width - 1), y = min(max(uv.y * height - 0.5, 0), height - 1)
         let i = Int(x), j = Int(y), dx = x - Float(i), dy = y - Float(j)
-        let corners = texels[letter + Int(level.start.x) + j * Int(width) + i]
+        let corners = texels[letter + size.start + j * size.width + i]
         let a: Float = Float(corners & 255) * (1 - dx) + Float((corners >> 8) & 255) * dx
         let b: Float = Float((corners >> 16) & 255) * (1 - dx) + Float(corners >> 24) * dx
         return (a * (1 - dy) + b * dy) / 255
@@ -160,16 +173,16 @@ final class RasterGlyph3D {
 
     /// The coverage of a letter at a point that is alone among its neighbors.
     static func ink(_ texels: [UInt32], _ letter: Int32, _ uv: SIMD2<Float>, _ dx: SIMD2<Float>, _ dy: SIMD2<Float>) -> Float {
-        let size = SIMD2(Float(width), Float(height)), x = dx * size, y = dy * size, xx = x.x * x.x + x.y * x.y, yy = y.x * y.x + y.y * y.y
+        let slot = SIMD2(Float(width), Float(height)), x = dx * slot, y = dy * slot, xx = x.x * x.x + x.y * x.y, yy = y.x * y.x + y.y * y.y
         guard uv.x.isFinite, uv.y.isFinite, xx.isFinite, yy.isFinite else { return 0 }
         let texel = max(xx, yy).squareRoot(), minor = max(1, min(xx, yy).squareRoot()), taps = max(1, Int(min(4, texel / minor) + 0.5))
         let detail = max(minor, texel / Float(taps)), lod = detail > 1 ? min(lastLevel, log2(detail)) : 0, level = Int(lod), part = lod - Float(level)
-        let axis = xx > yy ? dx : dy
+        let axis = xx > yy ? dx : dy, first = size(level), second = size(level + 1)
         var sum: Float = 0
         for tap in 0..<taps {
             let place = uv + axis * ((Float(tap) + 0.5) / Float(taps) - 0.5)
-            let near = sample(texels, Int(letter), place, level)
-            sum += part > 0 ? near + (sample(texels, Int(letter), place, level + 1) - near) * part : near
+            let near = sample(texels, Int(letter), place, first)
+            sum += part > 0 ? near + (sample(texels, Int(letter), place, second) - near) * part : near
         }
         let a = sum / Float(taps), sharp = min(1, max(0, (a - 0.45) * 1.6 / min(1, max(texel, 0.04)) + 0.5))
         return sharp + (min(1, a * 1.25) - sharp) * min(1, max(0, texel - 1.5))
@@ -177,8 +190,8 @@ final class RasterGlyph3D {
 
     func covers(_ uv: SIMD2<Float>, filter: Filter) -> Bool {
         guard uv.x.isFinite, uv.y.isFinite else { return false }
-        var a = Self.sample(texels, 0, uv, filter.level)
-        if filter.mix > 0 { a += (Self.sample(texels, 0, uv, filter.level + 1) - a) * filter.mix }
+        var a = Self.sample(texels, 0, uv, Self.size(filter.level))
+        if filter.mix > 0 { a += (Self.sample(texels, 0, uv, Self.size(filter.level + 1)) - a) * filter.mix }
         let sharp = ((a - 0.45) * filter.sharpness + 0.5).clamped(0...1)
         return sharp + (min(a * 1.25, 1) - sharp) * filter.fade >= 0.4
     }
