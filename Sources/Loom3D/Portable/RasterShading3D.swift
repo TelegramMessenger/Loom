@@ -206,6 +206,8 @@ final class RasterTexture3D {
         texels = (0..<width * height).map { SIMD4(bytes[$0 * 4], bytes[$0 * 4 + 1], bytes[$0 * 4 + 2], bytes[$0 * 4 + 3]) }
     }
 
+    init(sharing other: RasterTexture3D) { (width, height, texels) = (other.width, other.height, other.texels) }
+
     static func of(_ texture: ModelTexture3D) -> RasterTexture3D? {
         if let known = texture.gpuStorage as? RasterTexture3D { return known }
         let made = RasterTexture3D(texture)
@@ -216,6 +218,15 @@ final class RasterTexture3D {
     private func texel(_ x: Int, _ y: Int) -> F4 {
         let texel = texels[y * width + x]
         return F4(Float(texel.x), Float(texel.y), Float(texel.z), 0)
+    }
+
+    func sample(_ u: F4, _ v: F4, _ seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
+        var texels = RasterQuad3D(F4(repeating: 1))
+        for i in 0..<4 where seen[i] {
+            let texel = sample(SIMD2(u[i], v[i]))
+            (texels.x[i], texels.y[i], texels.z[i]) = (texel.x, texel.y, texel.z)
+        }
+        return texels
     }
 
     func sample(_ uv: SIMD2<Float>) -> F4 {

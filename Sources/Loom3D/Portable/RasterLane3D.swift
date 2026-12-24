@@ -124,6 +124,7 @@ final class RasterLane3D {
     private static let wholeDoubles = 0x1p52
     private static let wholeFloats: Float = 0x1p23
 
+    private var textures: [(shared: RasterTexture3D, own: RasterTexture3D)] = []
     private var depth: [SIMD4<Float>] = []
     private var owner: [SIMD4<UInt32>] = []
     private var samples: [SIMD4<UInt8>] = []
@@ -145,7 +146,18 @@ final class RasterLane3D {
         if pixels.count != area * bands * 4 { pixels = Array(repeating: 0, count: area * bands * 4) }
     }
 
+    func ownTextures(_ shared: [RasterTexture3D]) -> [RasterTexture3D] {
+        if textures.count > shared.count { textures.removeLast(textures.count - shared.count) }
+        for (i, texture) in shared.enumerated() {
+            if i == textures.count { textures.append((texture, RasterTexture3D(sharing: texture))) }
+            if textures[i].shared !== texture { textures[i] = (texture, RasterTexture3D(sharing: texture)) }
+        }
+        return textures.map(\.own)
+    }
+
     func draw(_ frame: RasterFrame3D, first: Int, step: Int) {
+        var frame = frame
+        frame.textures = ownTextures(frame.textures)
         if frame.asciiSets != nil { return Self.drawAscii(frame, first: first, step: step, &ascii, &pixels) }
         var depth: [SIMD4<Float>] = [], owner: [SIMD4<UInt32>] = [], pixels: [UInt8] = []
         swap(&depth, &self.depth)
@@ -495,12 +507,7 @@ final class RasterLane3D {
             if surface.custom { return Self.bytes(base) }
             if surface.texture >= 0 {
                 let u = shares.mixed(a.uv.x, b.uv.x, c.uv.x), v = shares.mixed(a.uv.y, b.uv.y, c.uv.y)
-                for i in 0..<4 where seen[i] {
-                    let texel = frame.textures[surface.texture].sample(SIMD2(u[i], v[i]))
-                    base.x[i] *= texel.x
-                    base.y[i] *= texel.y
-                    base.z[i] *= texel.z
-                }
+                base = base * frame.textures[surface.texture].sample(u, v, seen)
             }
             let normal = RasterQuad3D(a.normal, b.normal, c.normal, shares: shares)
             if frame.asciiSets != nil { infos = AsciiBuffer3D.sample(surface, eye: frame.light.eye, world: world, normal: normal) }
