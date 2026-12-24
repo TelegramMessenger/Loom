@@ -10,7 +10,6 @@ enum UserScreens {
         let libraries: LoomLibraries
     }
 
-    static let patience: TimeInterval = 10
     private static let lock = NSLock()
     private static var rules: (limits: DecodeLimits, resources: (String) -> String?) = (DecodeLimits(), { _ in nil })
     private static let compiler: Void = {
@@ -18,7 +17,7 @@ enum UserScreens {
         LoomCompilation.compile = { try compile($0, $1, $2, $3, nil, nil) }
     }()
 
-    static func serve(_ id: String, bundled: Document, from url: URL, prelude: Prelude, in folder: URL, with components: LoomUserPrelude = LoomUserPrelude()) -> Served {
+    static func serve(_ id: String, bundled: Document, from url: URL, prelude: Prelude, in folder: URL, with components: LoomUserPrelude = LoomUserPrelude(), patience: TimeInterval = 10) -> Served {
         let file = url.standardizedFileURL.resolvingSymlinksInPath(), screens = file.deletingLastPathComponent()
         let own = LoomSVG.fileResolver(base: screens), mine = LoomSVG.fileResolver(base: folder)
         var resolver = LoomScreenResolver(directory: folder, prelude: prelude.text.isEmpty ? nil : prelude.text)
@@ -28,14 +27,16 @@ enum UserScreens {
         resolver.userPrelude = components
         if let reason = resolver.componentsProblem { Log.warn("components.loom is not used: \(reason)") }
         if resolver.overrideURL(id: id) != nil, let reason = resolver.changeRefusal(id: id, bundled: bundled) { Log.warn(reason) }
-        let modules = LoomScreenBuild.moduleFiles(root: LoomScreenBuild.moduleRoot(from: screens))
-        useCompiler(.bundled) { own($0) ?? mine($0) }
-        components.install(resolver: resolver, abi: "LoomDesktop", cacheDirectory: nil, servedKey: { _ in "" }, screens: { done in
-            done([LoomUserPrelude.Screen(id: id, sourceID: file.path, modules: modules) { try? Data(contentsOf: file) }])
-        })
-        guard settles(components) else {
-            Log.warn("\(id): the components in \(folder.path) took too long to compile")
-            return Served(document: bundled, libraries: prelude.libraries)
+        if resolver.overrideURL(id: id) == nil {
+            let modules = LoomScreenBuild.moduleFiles(root: LoomScreenBuild.moduleRoot(from: screens))
+            useCompiler(.bundled) { own($0) ?? mine($0) }
+            components.install(resolver: resolver, abi: "LoomDesktop", cacheDirectory: nil, servedKey: { _ in "" }, screens: { done in
+                done([LoomUserPrelude.Screen(id: id, sourceID: file.path, modules: modules) { try? Data(contentsOf: file) }])
+            })
+            guard settles(components, patience) else {
+                Log.warn("\(id): the components in \(folder.path) took too long to compile")
+                return Served(document: bundled, libraries: prelude.libraries)
+            }
         }
         useCompiler(DecodeLimits()) { mine($0) ?? own($0) }
         let (document, origin) = resolver.resolve(id: id, bundled: bundled)
@@ -46,7 +47,7 @@ enum UserScreens {
         return Served(document: document, libraries: origin.isUserChange ? resolver.overrideLibraries : prelude.libraries)
     }
 
-    private static func settles(_ components: LoomUserPrelude) -> Bool {
+    private static func settles(_ components: LoomUserPrelude, _ patience: TimeInterval) -> Bool {
         let done = DispatchSemaphore(value: 0)
         Thread.detachNewThread {
             if components.waitUntilIdle(timeout: patience) { done.signal() }

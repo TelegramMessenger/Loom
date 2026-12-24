@@ -222,6 +222,45 @@ final class UserScreensTests: XCTestCase {
         XCTAssertEqual(compiles, 1)
     }
 
+    func testAChangedScreenDoesNotWaitForTheComponentsOfItsOwn() throws {
+        try write("mine/components.loom", "let pageInset = 31")
+        try write("mine/page.loom", "state count = 1\nText(\"mine \\(pageInset)\").id(\"inset\")")
+        _ = try Screen(options())
+        let compile = LoomCompilation.compile
+        defer { LoomCompilation.compile = compile }
+        var sources: [String] = []
+        LoomCompilation.compile = {
+            sources.append($0)
+            return try compile($0, $1, $2, $3)
+        }
+        XCTAssertEqual(try text("inset", in: options()), "mine 31")
+        XCTAssertEqual(sources.count, 1)
+        XCTAssertTrue(sources.first?.contains("mine") == true)
+    }
+
+    func testComponentsThatTakeTooLongLeaveTheScreen() throws {
+        try write("mine/components.loom", "let pageInset = 31")
+        _ = try Screen(options())
+        let compile = LoomCompilation.compile, started = DispatchSemaphore(value: 0), gate = DispatchSemaphore(value: 0)
+        LoomCompilation.compile = {
+            started.signal()
+            gate.wait()
+            return try compile($0, $1, $2, $3)
+        }
+        defer { LoomCompilation.compile = compile }
+        let file = root.appendingPathComponent("screens/page.loom")
+        let prelude = try Prelude.cached(options().prelude), bundled = try Screen.compile(file, prelude: prelude)
+        let components = LoomUserPrelude(), begun = Date()
+        let served = UserScreens.serve("page", bundled: bundled, from: file, prelude: prelude, in: root.appendingPathComponent("mine"), with: components, patience: 0.3)
+        XCTAssertLessThan(Date().timeIntervalSince(begun), 5)
+        XCTAssertEqual(started.wait(timeout: .now() + 5), .success)
+        gate.signal()
+        XCTAssertEqual(served.document, bundled)
+        XCTAssertEqual(notes.count, 1)
+        XCTAssertTrue(notes.first?.contains("took too long to compile") == true, notes.description)
+        XCTAssertTrue(components.waitUntilIdle())
+    }
+
     func testAnOpenedDocumentFollowsTheSameFolder() throws {
         XCTAssertEqual(try options().sibling("pay")?.overrides, try options().overrides)
         XCTAssertThrowsError(try Options([root.appendingPathComponent("screens/page.loom").path, "--overrides", root.appendingPathComponent("none").path]))
