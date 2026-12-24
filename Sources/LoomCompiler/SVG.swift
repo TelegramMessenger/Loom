@@ -1237,9 +1237,18 @@ struct SVGBuilder {
             t = fit.concatenating(t)
             viewport = CGSize(width: box[2], height: box[3])
         }
-        let overflow = props(e)[.overflow]?.trimmed().lowercased()
-        guard vw > 0, vh > 0, overflow != "visible", overflow != "auto" else { return (t, nil) }
+        guard vw > 0, vh > 0, clipsOverflow(e) else { return (t, nil) }
         return (t, CGRect(x: x, y: y, width: vw, height: vh).applying(t.inverted()))
+    }
+
+    mutating func clipsOverflow(_ e: XMLElement) -> Bool {
+        var element = e
+        while let value = props(element)[.overflow] {
+            guard SVGBuilder.isInherit(value) else { return !["visible", "auto"].contains(SVGBuilder.keyword(value)) }
+            guard let parent = element.parent else { return false }
+            element = parent
+        }
+        return element.name == "marker" || element.name == "symbol" || (element.name == "svg" && element.parent != nil)
     }
 
     func reachesOutside(_ visible: CGRect, from start: Int, _ toViewport: CGAffineTransform) -> Bool {
