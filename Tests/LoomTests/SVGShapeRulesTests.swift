@@ -26,4 +26,11 @@ final class SVGShapeRulesTests: XCTestCase {
         XCTAssertEqual(try bounds(compile("<g font-size='2rem'><rect width='1em' height='1rem'/></g>", "viewBox='0 0 100 100' font-size='10'")), CGRect(x: 0, y: 0, width: 20, height: 10))
         XCTAssertEqual(try compile("", "width='2rem' height='1rem' font-size='10'").width, 20)
     }
+
+    func testASymbolMovesByItsOwnPosition() throws {
+        let symbol = "<symbol id='s' x='40' y='20%'><rect width='9' height='9'/></symbol>"
+        XCTAssertEqual(try bounds(compile(symbol + "<use href='#s'/>")), CGRect(x: 40, y: 20, width: 9, height: 9))
+        XCTAssertEqual(try bounds(compile(symbol + "<use href='#s' x='1' y='2'/>")), CGRect(x: 41, y: 22, width: 9, height: 9))
+        XCTAssertEqual(try bounds(compile("<symbol id='s' x='10' viewBox='0 0 2 2' width='20' height='20'><rect width='1' height='1'/></symbol><use href='#s'/>")), CGRect(x: 10, y: 0, width: 10, height: 10))
+    }
 }

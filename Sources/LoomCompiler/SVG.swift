@@ -1296,8 +1296,8 @@ struct SVGBuilder {
         if target.name == "symbol" || target.name == "svg" {
             let own = props(target)
             var geometry = SVGAttributes()
+            (geometry[.x], geometry[.y]) = (own[.x], own[.y])
             (geometry[.width], geometry[.height]) = (p[.width] ?? own[.width], p[.height] ?? own[.height])
-            if target.name == "svg" { (geometry[.x], geometry[.y]) = (own[.x], own[.y]) }
             guard let nested = nestedViewport(target, geometry) else { return }
             content = nested.fit
             visible = nested.visible
