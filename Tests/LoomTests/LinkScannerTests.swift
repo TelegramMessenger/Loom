@@ -118,6 +118,30 @@ final class LinkScannerTests: XCTestCase {
         }
     }
 
+    func testSentenceMarksAloneDoNotBecomeSchemeOnlyLinks() {
+        let schemes = ["http://", "https://", "FTP://", "tg://"]
+        for scheme in schemes {
+            for mark in sentenceMarks {
+                for suffix in [mark, mark + mark + "!."] {
+                    let text = scheme + suffix
+                    XCTAssertEqual(scanned(text), [], text)
+                    #if !canImport(ObjectiveC)
+                    XCTAssertEqual(detected(text), [], text)
+                    XCTAssertEqual(textLinkRuns(in: text).map(\.linked), [false], text)
+                    #endif
+                }
+            }
+        }
+        XCTAssertEqual(scanned("https://["), [])
+        XCTAssertEqual(scanned("https://[::1]/path"), ["https://[::1]/path"])
+        XCTAssertEqual(scanned("https://例え.jp"), ["https://例え.jp"])
+        XCTAssertEqual(scanned("https://localhost"), ["https://localhost"])
+        XCTAssertEqual(scanned("https://؟ https://example.com"), ["https://example.com"])
+        #if !canImport(ObjectiveC)
+        XCTAssertEqual(detected("https://؟ https://example.com"), ["https://example.com"])
+        #endif
+    }
+
     func testSentenceMarksInsideLinkPathsAndQueriesStayInTheLink() {
         for mark in sentenceMarks {
             let links = [

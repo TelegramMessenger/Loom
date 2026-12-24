@@ -96,7 +96,9 @@ enum LoomLinkScanner {
         guard schemes.contains(text(units, start ..< atom.upperBound)) else { return nil }
         let host = atom.upperBound + 3
         guard host < word.upperBound, isASCIIAlphanumeric(units[host]) || units[host] == 91 || units[host] >= 0x80 else { return nil }
-        return start ..< tailEnd(units, from: host, before: word.upperBound)
+        let end = tailEnd(units, from: host, before: word.upperBound)
+        guard end > host else { return nil }
+        return start ..< end
     }
 
     private static func mailLink(_ units: [UInt16], at sign: Int, from limit: Int, before end: Int) -> Range<Int>? {
