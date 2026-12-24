@@ -1,6 +1,7 @@
 #if LOOM_PORTABLE
 import Foundation
 import LoomCore
+import LoomCoreAnimation
 import LoomNavigation
 
 public enum LoomLayerGravity {
@@ -60,6 +61,11 @@ open class SimpleLayer: LoomHostLayer {
     public var contentsTint: LoomColor? { didSet { changed() } }
     public var isOpaque = false
     public var cornerCurve = CornerCurve.continuous
+    public var compositingFilter: String?
+    private lazy var motion = LoomHostMotion.timeline.makeLayer()
+    private var moves = false
+    private var fades = 0
+    private var slides = 0
     public var edgeAntialiasingMask: EdgeMask = []
 
     public init() {}
@@ -74,6 +80,7 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     deinit {
+        if moves { LoomHostMotion.timeline.remove(motion) }
         for layer in sublayers ?? [] { layer.superlayer = nil }
     }
 
@@ -90,6 +97,46 @@ open class SimpleLayer: LoomHostLayer {
     public var pictureFrame: CGRect? {
         picture.map { contentsGravity.frame(of: $0.pointSize(scale: contentsScale), in: bounds.size) }
     }
+
+    public var shownOpacity: Double { fades > 0 ? motion.presentation.opacity : Double(opacity) }
+
+    public var shownFrame: CGRect {
+        slides > 0 ? frame.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY)) : frame
+    }
+
+    public func animateAlpha(from: CGFloat, to: CGFloat, duration: Double, timingFunction: LoomStageCurve = .easeOut, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
+        fades += 1
+        move([(.opacity, Double(from), Double(to))], duration, timingFunction) { [weak self] finished in
+            self?.fades -= 1
+            if finished, !removeOnCompletion { self?.opacity = Float(to) }
+            completion?(finished)
+        }
+    }
+
+    public func animatePosition(from: CGPoint, to: CGPoint, duration: Double, timingFunction: LoomStageCurve = .easeOut, completion: ((Bool) -> Void)? = nil) {
+        slides += 1
+        move([(.positionX, Double(from.x - to.x), 0), (.positionY, Double(from.y - to.y), 0)], duration, timingFunction) { [weak self] finished in
+            self?.slides -= 1
+            completion?(finished)
+        }
+    }
+
+    private func move(_ changes: [(LoomAnimationProperty, Double, Double)], _ duration: Double, _ curve: LoomStageCurve, completion: @escaping (Bool) -> Void) {
+        moves = true
+        let now = LoomHostMotion.now(), motion = motion
+        LoomHostMotion.timeline.commit(at: now) { transaction in
+            for (property, start, _) in changes { transaction.set(motion, property, to: start) }
+        }
+        let longest = changes.lastIndex { $0.1 != $0.2 } ?? changes.count - 1
+        LoomHostMotion.timeline.commit(at: now) { transaction in
+            for (index, (property, _, end)) in changes.enumerated() {
+                transaction.set(motion, property, to: end, timing: LoomAnimationTiming(kind: curve.kind, duration: duration, delay: 0), completion: index == longest ? completion : nil)
+            }
+        }
+        LoomHostMotion.requestFrame()
+    }
+
+    public func setNeedsDisplay() { changed() }
 
     open func layoutSublayers() {}
     open func hierarchyDidChange() {}

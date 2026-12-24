@@ -113,6 +113,29 @@ final class PortableLayerTests: XCTestCase {
         XCTAssertFalse(layer.isInHierarchy)
     }
 
+    func testATransitionMovesAndFadesALayer() {
+        var now = max(LoomHostClock.now, LoomHostMotion.latest), finished = 0
+        LoomHostMotion.now = { now }
+        defer { LoomHostMotion.now = { LoomHostClock.now } }
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 10)), move = ContainedViewLayoutTransition.animated(duration: 1, curve: .linear)
+        move.updateFrame(layer: layer, frame: CGRect(x: 100, y: 0, width: 10, height: 10)) { if $0 { finished += 1 } }
+        move.updateAlpha(layer: layer, alpha: 0) { if $0 { finished += 1 } }
+        XCTAssertEqual(layer.frame.minX, 100)
+        XCTAssertEqual(layer.shownFrame.minX, 0, accuracy: 0.01)
+        now += 0.5
+        LoomHostMotion.advance(to: now)
+        XCTAssertEqual(layer.shownFrame.minX, 50, accuracy: 1)
+        XCTAssertEqual(layer.shownOpacity, 0.5, accuracy: 0.02)
+        now += 1
+        LoomHostMotion.advance(to: now)
+        XCTAssertEqual(layer.shownFrame.minX, 100)
+        XCTAssertEqual(layer.shownOpacity, 0)
+        XCTAssertEqual(finished, 2)
+        ContainedViewLayoutTransition.immediate.updateAlpha(layer: layer, alpha: 1) { _ in finished += 1 }
+        XCTAssertEqual(layer.shownOpacity, 1)
+        XCTAssertEqual(finished, 3)
+    }
+
     func testADocumentLayerCarriesItsHost() throws {
         let layer = LoomDocumentLayer(), host = LoomLayerHost(document: try LoomCompiler.compile(Self.row), trust: .app)
         layer.contentsScale = 3

@@ -179,7 +179,7 @@ final class PhysicsTests: XCTestCase {
 
     private func box(_ body: String, _ content: String = "", color: String = "#ff0000") -> String {
         """
-        Physics(gravity: [0, 0]) {
+        Physics(gravity: [0, 0], paused: true) {
             VStack { \(content) }.frame(width: 80, height: 80).background("\(color)").offset(x: 100, y: 200)\(body).id("it")
         }.frame(width: 320, height: 480)
         """
