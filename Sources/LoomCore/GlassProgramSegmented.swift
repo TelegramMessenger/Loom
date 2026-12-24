@@ -100,20 +100,20 @@ extension GlassProgramBuilder {
         let lensU = GlassProgramBuilder.padded(MetalGlassPacker.pack(scene: ds, capture: plan.pyramid.geometry), 332)
         draw(.controls, .clipFrag, controlBindings(.frame, uniforms: platterU, params: controlParameters(target: area)), .texture(clip, mip: 0), area: nil)
         var d = [Float](repeating: 0, count: 23)
-        d.replaceSubrange(0..<7, with: displacement.parameters(scale: s))
+        d.replaceSubrange(0..<8, with: displacement.parameters(scale: s))
         d[22] = Float(s)
         draw(.controls, .displaceFrag, controlBindings(.frame, uniforms: lensU, params: controlParameters(d, aux: area), aux: .texture(clip)), .frame, area: area)
         return true
     }
 
     @discardableResult
-    public func lens(rect: CGRect, canvas: [Double], scale: Double, progress: Double, dark: Bool, drawsPill: Bool = true, followsTabs: Bool = false, plan: MetalGlassPlan) -> Bool {
+    public func lens(rect: CGRect, canvas: [Double], scale: Double, progress: Double, dark: Bool, drawsPill: Bool = true, followsTabs: Bool = false, parts: GlassProgramParts = .whole, plan: MetalGlassPlan) -> Bool {
         let size = CGSize(width: canvas[0], height: canvas[1])
         if drawsPill, progress < 1, !vibrant(MetalGlassVibrant(matrix: MetalGlassVibrant.offset(dark ? 0.08 : -0.08), opacity: 1 - progress,
                                                     shape: (rect, Double(rect.height) / 2)), canvas: size, scale: scale, gamma: 2.2) { return false }
         guard progress > 0.001 else { return true }
         let z = drawsPill ? MetalGlassPress.lensSourceSize(lens: rect, scale: scale) : MetalGlassPress.tabLensSourceSize(lens: rect, canvas: canvas, scale: scale)
-        return glass(GlassProgramGlass(plan: plan, foregroundAspect: Double(z.width / z.height), opacity: followsTabs ? nil : progress))
+        return glass(GlassProgramGlass(plan: plan, foregroundAspect: Double(z.width / z.height), opacity: followsTabs ? nil : progress, parts: parts))
     }
 
     public static func lensPlan(rect: CGRect, canvas: [Double], scale: Double) -> MetalGlassPlan? {

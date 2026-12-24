@@ -189,6 +189,9 @@ extension Codegen {
                 fields.append(("animated", e))
             case "animatesArgs":
                 fields.append(("animatesArgs", e))
+            case "fps":
+                if case let .literal(v) = e, !(v.asDouble.map { $0 > 0 && $0 <= 240 } ?? false) { throw error("fps: takes a frame rate from 1 to 240", loc) }
+                fields.append(("fps", e))
             case "clock":
                 if case let .record(items) = e {
                     for (key, _) in items where !["speed", "boost", "boostDuration", "boostCurve", "key", "name", "since", "from", "to", "duration", "curve"].contains(key) {

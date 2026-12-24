@@ -31,6 +31,32 @@ thread_local! {
     static HOLD: Cell<bool> = const { Cell::new(false) };
 }
 
+#[derive(Clone, Copy)]
+pub struct Kept {
+    counts: [u32; 5],
+    size: [f32; 2],
+    visible: bool,
+    lost: bool,
+    hold: bool,
+}
+
+impl Default for Kept {
+    fn default() -> Self {
+        Self { counts: [0; 5], size: [0.; 2], visible: true, lost: false, hold: false }
+    }
+}
+
+pub fn swap(kept: &mut Kept) {
+    let counts = [&FRAMES, &REDRAWS, &SKIPPED, &UNCHANGED, &ITEMS];
+    for (count, kept) in counts.into_iter().zip(&mut kept.counts) {
+        *kept = count.replace(*kept);
+    }
+    kept.size = [WIDTH.replace(kept.size[0]), HEIGHT.replace(kept.size[1])];
+    kept.visible = VISIBLE.replace(kept.visible);
+    kept.lost = LOST.replace(kept.lost);
+    kept.hold = HOLD.replace(kept.hold);
+}
+
 pub fn opened() {
     LIVE.set(LIVE.get() + 1);
     LOST.set(false);

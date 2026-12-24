@@ -12,8 +12,6 @@ final class ChartPreviewLayer: LoomLayer {
     private var theme: LoomTheme = .light
     private var palette = ChartPalette(theme: .light)
     var range: ClosedRange<Double> { preview.range }
-    private var visibleMask: [Bool] { preview.visibleMask }
-    private var pieData: ChartData? { preview.pieData }
     var isPieZoomed: Bool { preview.isPieZoomed }
 
     private let clipLayer = LoomActionlessDelegate.layer()
@@ -24,9 +22,8 @@ final class ChartPreviewLayer: LoomLayer {
     private let leftHandleLayer = LoomActionlessDelegate.layer()
     private let rightHandleLayer = LoomActionlessDelegate.layer()
 
-    private var lastMiniKey: ChartPreviewPlotKey<CGColorSpace>?
-    private var lastHandleKey: ChartPreviewHandleKey<CGColorSpace>?
-    private(set) var miniRedraws = 0
+    private var images = ChartPreviewImages<CGColorSpace>()
+    var miniRedraws: Int { images.redraws }
 
     override func commonInit() {
         super.commonInit()
@@ -47,9 +44,7 @@ final class ChartPreviewLayer: LoomLayer {
     func reset() {
         dataCache.clear()
         preview = ChartPreviewState()
-        lastMiniKey = nil
-        lastHandleKey = nil
-        miniRedraws = 0
+        images = ChartPreviewImages()
         miniPlotLayer.contents = nil
         leftHandleLayer.contents = nil
         rightHandleLayer.contents = nil
@@ -63,7 +58,7 @@ final class ChartPreviewLayer: LoomLayer {
             ?? dataCache.resolve(x: s.axisX, series: s.series)
         if preview.configure(data: nextData, type: ChartType.parse(s.chartType), options: ChartOptions.parse(s.chartOptions),
                              range: s.chartRange, visible: s.chartVisible) {
-            lastMiniKey = nil
+            images.invalidatePlot()
         }
         autoreleasepool { renderNow() }
     }
@@ -79,13 +74,13 @@ final class ChartPreviewLayer: LoomLayer {
 
     func beginPieZoom(data: ChartData, range: ClosedRange<Double>) {
         preview.beginPieZoom(data: data, range: range)
-        lastMiniKey = nil
+        images.invalidatePlot()
         renderNow()
     }
 
     func endPieZoom() {
         preview.endPieZoom()
-        lastMiniKey = nil
+        images.invalidatePlot()
         renderNow()
     }
 
@@ -124,18 +119,15 @@ final class ChartPreviewLayer: LoomLayer {
     }
 
     private func renderMiniPlot(rect pr: CGRect) {
-        switch ChartPreviewPlotStep(replacing: &lastMiniKey, data: pieData ?? data, type: chartType, options: options, visibleMask: visibleMask,
-                                    isPieZoomed: isPieZoomed, size: pr.size, scale: max(1, contentsScale), space: rasterSpace, themeIdentity: theme.identity) {
-        case .keep:
-            break
-        case .clear:
-            miniPlotLayer.contents = nil
-        case let .draw(input):
-            miniRedraws += 1
+        let space = rasterSpace
+        images.updatePlot(preview, size: pr.size, scale: contentsScale, space: space, themeIdentity: theme.identity,
+                          clear: { miniPlotLayer.contents = nil }) { input in
             let colors = input.data.series.enumerated().map { palette.seriesColor($0.element, index: $0.offset, theme: theme) }
             miniPlotLayer.frame = CGRect(origin: .zero, size: input.size)
             miniPlotLayer.contentsScale = input.scale
-            miniPlotLayer.contents = ChartPlotGeometry().preview(input, colors: colors, space: rasterSpace)
+            let image = ChartPlotGeometry().preview(input, colors: colors, space: space)
+            miniPlotLayer.contents = image
+            return image != nil
         }
     }
 
@@ -149,9 +141,17 @@ final class ChartPreviewLayer: LoomLayer {
 
     private func updateHandleImage(size: CGSize) {
         let space = rasterSpace
-        guard let plan = ChartPreviewHandlePlan(replacing: &lastHandleKey, size: size, style: options.style,
-                                                themeIdentity: theme.identity, isDark: palette.isDark, contentsScale: contentsScale, space: space),
-              let bitmap = LoomBitmap(width: plan.pixelWidth, height: plan.pixelHeight, space: space) else { return }
+        guard let result = images.updateHandles(size: size, style: options.style, themeIdentity: theme.identity,
+                                                isDark: palette.isDark, scale: contentsScale, space: space,
+                                                draw: { drawHandle($0, space: space) }) else { return }
+        for handle in [leftHandleLayer, rightHandleLayer] {
+            handle.contents = result.image
+            handle.contentsScale = result.scale
+        }
+    }
+
+    private func drawHandle(_ plan: ChartPreviewHandlePlan, space: CGColorSpace) -> CGImage? {
+        guard let bitmap = LoomBitmap(width: plan.pixelWidth, height: plan.pixelHeight, space: space) else { return nil }
         let context = bitmap.context
         context.translateBy(x: 0, y: CGFloat(plan.pixelHeight))
         context.scaleBy(x: plan.scale, y: -plan.scale)
@@ -173,11 +173,7 @@ final class ChartPreviewLayer: LoomLayer {
         canvas.addSublayer(shape)
         canvas.render(in: context)
 
-        let image = bitmap.makeImage()
-        for handle in [leftHandleLayer, rightHandleLayer] {
-            handle.contents = image
-            handle.contentsScale = plan.scale
-        }
+        return bitmap.makeImage()
     }
 
     private func layoutSelectionChrome() {

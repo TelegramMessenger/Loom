@@ -382,6 +382,7 @@ struct Codegen {
     var slots: [String: Int32] = [:]
     var focusSlot: Int32?
     var expansionDepth = 0
+    var expansions = 0
     var sourceMap: [Int32: Int]?
     var libraries = LoomLibraries.standard
     var trust: LoomTrust = .app
@@ -1474,8 +1475,18 @@ struct Codegen {
         return props
     }
 
+    static let maxNodes = DecodeLimits().maxNodes
+
+    mutating func countExpansion(_ name: @autoclosure () -> String, _ loc: Location) throws {
+        expansions += 1
+        guard max(expansions, nodes.count) <= Self.maxNodes else {
+            throw error("\(name()) expands the document to more than \(Self.maxNodes) views", loc)
+        }
+    }
+
     mutating func expand(_ comp: ComponentAST, args: [Arg], children: [ViewAST]?, modifiers: [Modifier], scope: Scope, loc: Location, module: Int) throws -> [Int32] {
         guard expansionDepth < 32 else { throw error("component \(comp.name) expands too deeply", loc) }
+        try countExpansion("component \(comp.name)", loc)
         expansionDepth += 1
         defer { expansionDepth -= 1 }
         let inner = Scope(parent: nil, module: module, inComponent: true)

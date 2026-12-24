@@ -3,7 +3,9 @@ import LoomCore
 import LoomLayoutPlans
 
 #if LOOM_PORTABLE
-public enum LoomDocumentModal {}
+public final class LoomDocumentModal {
+    private init() {}
+}
 #endif
 
 extension LoomDocumentModal {

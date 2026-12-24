@@ -5,6 +5,11 @@ import LoomCompiler
 import XCTest
 
 final class FlightRegistryTests: XCTestCase {
+    private final class Measurer: TextMeasurer {
+        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
+        func imageSize(_ element: Element) -> CGSize { .zero }
+    }
+
     private final class Window: LoomHostWindow {
         let frame = CGRect.zero
         let windowNumber = 1
@@ -101,6 +106,57 @@ final class FlightRegistryTests: XCTestCase {
         XCTAssertTrue(registry.snapshot(named: record.ghost) === snapshot)
     }
 
+    func testAPictureOfTheHostCountsAsASnapshot() {
+        final class Picture {}
+        var registry = LoomFlightRegistry<Landing>()
+        let picture = Picture(), record = registry.launch(launch(), picture: picture, in: window, known: [])
+        XCTAssertTrue(record.hasSnapshot)
+        XCTAssertTrue(registry.record(named: record.ghost)?.picture === picture)
+        XCTAssertNil(registry.snapshot(named: record.ghost))
+        let arrival = LoomFlightArrival(spots: [.init(element: Element(node: 0, kind: .rect, scope: .empty), frame: .zero)], source: .zero, snapshot: .zero, anchors: [:], since: 0)
+        XCTAssertEqual(arrival.landing(at: 0, of: record)["ghost"], .string(record.ghost))
+        XCTAssertFalse(registry.launch(launch(), in: window, known: []).hasSnapshot)
+    }
+
+    func testALaunchNeedsASizeAndWaitsAtLeastAMoment() {
+        var launch = launch()
+        XCTAssertTrue(launch.isVisible)
+        XCTAssertEqual(launch.wait, 1)
+        launch.timeout = 0
+        launch.frame.size.height = 0
+        XCTAssertFalse(launch.isVisible)
+        XCTAssertEqual(launch.wait, 0.05)
+    }
+
+    func testAnArrivalMovesTheLaunchIntoTheDocument() {
+        var registry = LoomFlightRegistry<Landing>()
+        var launch = launch()
+        launch.anchors = ["text": CGPoint(x: 1, y: 2)]
+        launch.timeout = 2
+        let spot = LoomFlightArrival.Spot(element: Element(node: 0, kind: .rect, scope: .empty), frame: CGRect(x: 0, y: 0, width: 5, height: 5))
+        func arrival(_ record: LoomFlightRecord) -> LoomFlightArrival {
+            LoomFlightArrival(of: record, at: [spot], since: 7, rect: { $0.offsetBy(dx: 10, dy: 20) }, point: { CGPoint(x: $0.x + 10, y: $0.y + 20) })
+        }
+        let plain = registry.launch(launch, in: window, known: []), first = arrival(plain)
+        XCTAssertEqual([first.source, first.snapshot], [CGRect(x: 10, y: 20, width: 10, height: 10), CGRect(x: 10, y: 20, width: 10, height: 10)])
+        XCTAssertEqual(first.anchors, ["text": CGPoint(x: 11, y: 22)])
+        XCTAssertEqual(first.standInEnd(at: spot, of: plain), 9.5)
+        launch.snapshotFrame = CGRect(x: -1, y: -1, width: 12, height: 12)
+        XCTAssertEqual(arrival(registry.launch(launch, in: window, known: [])).snapshot, CGRect(x: 9, y: 19, width: 12, height: 12))
+    }
+
+    func testTheFrameInTheDocumentCountsScrollingAndSkipsTransparentParents() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        ScrollView { VStack(spacing: 0) { Rect().frame(width: 50, height: 90) if true { Rect().frame(width: 50, height: 90).offset(x: 9).id("a") } } }.frame(width: 50, height: 60).margin(leading: 5, top: 7).id("scroll")
+        """), measurer: Measurer())
+        let root = session.layout(in: CGSize(width: 100, height: 100))
+        let a = try XCTUnwrap(find("a", in: root)), scroll = try XCTUnwrap(find("scroll", in: root))
+        let top = a.layoutFrameInRoot
+        scroll.scrollOffset.y = 30
+        XCTAssertEqual(a.layoutFrameInRoot, top.offsetBy(dx: 0, dy: -30))
+        XCTAssertEqual(top, CGRect(x: scroll.frame.minX, y: scroll.frame.minY + 90, width: 50, height: 90))
+    }
+
     func testTargetOptionsAreClampedAndChecked() {
         func target(_ fields: [String: Value]) -> LoomFlightTarget { LoomFlightTarget(.record(LoomRecord(fields))) }
         XCTAssertEqual([LoomFlightTarget(.string("send")), target([:]), target(["hold": .double(.nan)])].map(\.hold), [0.5, 0.5, 0.5])
@@ -121,6 +177,12 @@ final class FlightRegistryTests: XCTestCase {
                                        .init(keyPath: "transform.scale", to: 0.1, curve: LoomCurve(kind: spring, duration: 0.3, delay: 0))])
         XCTAssertEqual(shrink.span, 0.3)
         XCTAssertEqual(LoomFlightDrop(fadeDuration: 0.4).span, 0.4, "the snapshot stays until its fade is over")
+        XCTAssertEqual(LoomFlightDrop.fade.look(at: 0.075).opacity, 0.5, accuracy: 1e-3)
+        XCTAssertEqual(LoomFlightDrop.fade.look(at: 0.075).scale, 1)
+        XCTAssertEqual(LoomFlightDrop.fade.look(at: 1).opacity, 0)
+        XCTAssertEqual(shrink.look(at: 0).scale, 1)
+        XCTAssertGreaterThan(shrink.look(at: 0.1).scale, shrink.look(at: 0.2).scale)
+        XCTAssertEqual(shrink.look(at: 1).scale, 0.1, accuracy: 0.01)
         XCTAssertEqual(LoomFlightDrop(duration: 0, fadeDuration: -1).tracks.map(\.curve.duration), [0.01])
     }
 

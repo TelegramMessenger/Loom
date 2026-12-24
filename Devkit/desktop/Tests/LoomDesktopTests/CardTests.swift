@@ -277,6 +277,18 @@ final class CardTests: XCTestCase {
         XCTAssertEqual(page?.runtime.value(of: "keys"), .int(1))
     }
 
+    func testAModalFindsAViewWhereItsMatrixDrawsIt() throws {
+        _ = try openModal("""
+        state taps = 0
+        ZStack { Rect().frame(width: 40, height: 20).transform(matrix: [0, 1, -1, 0, 100, 0]).onTap { taps = taps + 1 }.id("moved") }.fillWidth().frame(height: 80)
+        """)
+        let place = try place("moved")
+        XCTAssertEqual(place.size, CGSize(width: 20, height: 40))
+        click(CGPoint(x: place.midX, y: place.minY + 2))
+        click(CGPoint(x: place.midX - 100, y: place.midY))
+        XCTAssertEqual(top?.runtime.value(of: "taps"), .int(1))
+    }
+
     func testAModalTakesTheKeyboardAndThePointerFromThePage() throws {
         try write("page", """
         state text = ""
@@ -463,6 +475,103 @@ final class CardTests: XCTestCase {
             draw(after: 1)
             XCTAssertEqual(popover?.runtime.value(of: "picks"), .list([.int(2)]))
         }
+    }
+
+    private func openNested(_ depth: Int = 2, _ meta: String = "") throws -> [Card] {
+        let names = ["page", "first", "second", "third"], sizes = [CGSize.zero, CGSize(width: 200, height: 80), CGSize(width: 160, height: 120), CGSize(width: 60, height: 40)]
+        for (i, name) in names.enumerated() {
+            try write(name, (i == 0 ? "" : "meta presentation = \"popover\"\nmeta width = \(Int(sizes[i].width))\nmeta height = \(Int(sizes[i].height))\n") + (i == 1 ? meta : "") + """
+
+            state clicks = 0
+            on next(name) { emit("open", name) }
+            ZStack(alignment: .topLeading) {
+                Rect().fillWidth().fillHeight().onTap { clicks = clicks + 1 }
+                Rect().frame(width: 40, height: 20).margin(leading: 10, top: 10).onTap { emit("open", "\(i < 3 ? names[i + 1] : "")") }.id("\(name)")
+            }.fillWidth().fillHeight()
+            """)
+        }
+        try write("other", "meta presentation = \"popover\"\nmeta width = 60\nmeta height = 40\nRect()")
+        try write("modal", "meta presentation = \"modal\"\nRect().frame(height: 60)")
+        try start()
+        for name in names.prefix(depth) {
+            try tap(name)
+            draw(after: 0.1)
+        }
+        let cards = Desktop.layers.compactMap(\.card)
+        guard cards.count == depth else { throw Failure("\(cards.count) of \(depth) popovers are open") }
+        return cards
+    }
+
+    private func isOpen(_ cards: Card...) -> Bool { Desktop.layers.compactMap(\.card).elementsEqual(cards, by: ===) }
+
+    func testAPopoverOpenedFromAPopoverLiesAtItsControl() throws {
+        for meta in ["", "meta autoclose = false"] {
+            let cards = try openNested(3, meta)
+            XCTAssertEqual(cards.map { $0.content.title }, ["first", "second", "third"], meta)
+            for (name, card) in zip(["page", "first", "second"], cards) { XCTAssertEqual(card.frame.minY, try place(name).maxY + 4, name) }
+            draw(after: 1)
+            XCTAssertTrue(isOpen(cards[0], cards[1], cards[2]))
+            try press("escape")
+            XCTAssertTrue(isOpen(cards[0], cards[1]))
+            try press("escape")
+            XCTAssertTrue(isOpen(cards[0]))
+            try press("escape")
+            XCTAssertTrue(isOpen())
+        }
+    }
+
+    func testAPopoverReplacesTheOnesAboveItsOpener() throws {
+        for (opener, next, meta, left) in [("first", "other", "", ["first", "other"]), ("page", "other", "", ["other"]), ("second", "modal", "", ["modal"]),
+                                           ("page", "other", "meta autoclose = false", ["first", "other"]), ("second", "modal", "meta autoclose = false", ["first", "modal"])] {
+            _ = try openNested(2, meta)
+            XCTAssertEqual(Desktop.layers.first { $0.document.title == opener }?.document.send("next", [.string(next)]), true)
+            draw()
+            XCTAssertEqual(Desktop.layers.dropFirst().map(\.document.title), left, "\(next) from \(opener) \(meta)")
+        }
+    }
+
+    func testAPopoverClosesWithTheOneItWasOpenedFrom() throws {
+        let cards = try openNested(3)
+        XCTAssertTrue(Desktop.close(cards[1].content))
+        draw()
+        XCTAssertTrue(isOpen(cards[0]))
+        try tap("first")
+        XCTAssertEqual(Desktop.layers.count, 3)
+        XCTAssertTrue(Desktop.close(cards[0].content))
+        draw()
+        XCTAssertTrue(isOpen())
+    }
+
+    func testAPressBesideNestedPopoversClosesOnlyThoseItMisses() throws {
+        let cards = try openNested()
+        click(CGPoint(x: cards[0].frame.maxX - 5, y: cards[0].frame.minY + 5))
+        XCTAssertTrue(isOpen(cards[0]))
+        XCTAssertEqual(cards[0].content.runtime.value(of: "clicks"), .int(1))
+        try tap("first")
+        XCTAssertEqual(Desktop.layers.count, 3)
+        click(CGPoint(x: size.width - 5, y: size.height - 5))
+        XCTAssertTrue(isOpen())
+        XCTAssertEqual(page?.runtime.value(of: "clicks"), .int(1))
+    }
+
+    func testAPopoverStaysWhileThePointerIsInTheOneOpenedFromIt() throws {
+        let cards = try openNested()
+        move(to: CGPoint(x: cards[1].frame.midX, y: cards[1].frame.maxY - 5))
+        XCTAssertGreaterThan(cards[1].frame.maxY - 5, cards[0].frame.maxY + 30)
+        draw(after: 1)
+        XCTAssertTrue(isOpen(cards[0], cards[1]))
+        move(to: CGPoint(x: cards[0].frame.maxX - 5, y: cards[0].frame.minY + 5))
+        draw(after: 0.25)
+        XCTAssertTrue(isOpen(cards[0]))
+        draw(after: 1)
+        XCTAssertTrue(isOpen(cards[0]))
+        try tap("first")
+        let next = try XCTUnwrap(Desktop.card)
+        move(to: CGPoint(x: size.width - 5, y: size.height - 5))
+        draw(after: 0.25)
+        XCTAssertFalse(isOpen(cards[0], next))
+        draw(after: 0.25)
+        XCTAssertTrue(isOpen())
     }
 
     func testAModalReplacesThePopoverThatOpensIt() throws {
@@ -785,11 +894,13 @@ final class CardTests: XCTestCase {
         _ = try openModal("Rect().frame(height: 60).onTap { emit(\"open\", \"next\") }.id(\"next\")")
         XCTAssertEqual(dims(), [1])
         try tap("next")
+        draw(after: 1)
         XCTAssertEqual(dims(), [0, 1])
         try tap("more")
         XCTAssertEqual(dims(), [0, 1, 0])
         try press("escape")
         click(CGPoint(x: 5, y: 5))
+        draw(after: 1)
         XCTAssertEqual(dims(), [1])
     }
 
@@ -829,5 +940,63 @@ final class CardTests: XCTestCase {
         XCTAssertEqual(Desktop.layers.count, 3)
         try press("escape")
         XCTAssertTrue(Desktop.screen === page)
+    }
+
+    private func landing(_ document: Screen?, _ keys: String...) -> [Double?] {
+        let fields = document?.runtime.value(of: "arrival")?.fields
+        return keys.map { fields?[$0]?.asDouble }
+    }
+
+    func testADocumentLaunchesAFlightWithAnEvent() throws {
+        try write("page", """
+        state arrival = nil
+        state rows = []
+        ZStack(alignment: .topLeading) {
+            for m in slice(rows, 0, 20) key m.id {
+                Rect().frame(width: m.w, height: 32).margin(leading: 200, top: 100).flightTarget("send", hold: 0.3).onFlight { arrival = mergeRecord(landing, ["k": m.id]) }
+            }
+            Rect().frame(width: 120, height: 40).cornerRadius(8).margin(leading: 20, top: 500).flightSource("send")
+                .onTap { emit("launchFlight", "send", ["parks": true]); rows = rows + [["id": 7, "w": 140]] }.id("send")
+            Rect().frame(width: 40, height: 40).margin(leading: 20, top: 560).onTap { emit("launchFlight", "send", ["timeout": 5]) }.id("wait")
+            Rect().frame(width: 40, height: 40).margin(leading: 80, top: 560).onTap { emit("launchFlight", "missing") }.id("miss")
+        }.fillWidth().fillHeight()
+        """)
+        try start()
+        try tap("miss")
+        XCTAssertNil(page?.flights)
+        try tap("send")
+        XCTAssertEqual(landing(page, "k", "x", "y", "w", "h", "r"), [7, -180, 400, 120, 40, 8])
+        XCTAssertEqual(page?.isFlightLanding("send"), true)
+        draw(after: 0.4)
+        XCTAssertEqual(page?.isFlightLanding("send"), false)
+        try tap("wait")
+        draw(after: 2)
+        XCTAssertEqual(page?.isFlightPending("send"), true)
+        draw(after: 4)
+        XCTAssertEqual(page?.isFlightPending("send"), false)
+    }
+
+    func testAViewFliesFromThePageIntoTheDocumentThatOpens() throws {
+        for presentation in ["meta presentation = \"modal\"\nmeta width = 300\nmeta height = 200\n", ""] {
+            try write("page", """
+            ZStack(alignment: .topLeading) {
+                Rect().frame(width: 60, height: 40).margin(leading: 20, top: 500).flightSource("photo").onTap { emit("launchFlight", "photo"); emit("open", "next") }.id("photo")
+            }.fillWidth().fillHeight()
+            """)
+            try write("next", presentation + """
+            state arrival = nil
+            ZStack(alignment: .topLeading) { Rect().frame(width: 120, height: 80).flightTarget("photo", hold: 0.3).onFlight { arrival = landing }.id("large") }.fillWidth().fillHeight()
+            """)
+            try start()
+            try tap("photo")
+            XCTAssertEqual(Desktop.layers.count, 2)
+            let place = try place("large")
+            XCTAssertEqual(landing(top, "x", "y", "w", "h"), [20 - Double(place.minX), 500 - Double(place.minY), 60, 40], presentation)
+            XCTAssertEqual(top?.isFlightLanding("photo"), true)
+            draw(after: 0.4)
+            XCTAssertEqual(top?.isFlightLanding("photo"), false)
+            try press("escape")
+            XCTAssertTrue(Desktop.screen === page)
+        }
     }
 }

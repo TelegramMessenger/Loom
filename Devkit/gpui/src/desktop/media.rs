@@ -1,4 +1,4 @@
-use super::stage::{self, corners, rect};
+use super::{panes, stage::{self, corners, rect}};
 use crate::budget::CLOSED_PICTURES_BUDGET;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
@@ -20,6 +20,11 @@ mod pattern;
 mod pixels;
 mod soft;
 mod still;
+mod symbol;
+pub use hosted::{MAX_SIDE, loom_image_push};
+#[cfg(test)]
+pub use {hosted::{loom_image_close, loom_image_create}, still::loom_image_read};
+pub use pixels::{Cache as PixelCache, swap};
 use soft::{Soft, decoded, reduced};
 
 const WORKERS: usize = 4;
@@ -42,8 +47,12 @@ fn swap_red_blue(bytes: &[u8]) -> Vec<u8> {
 
 impl Pixmap {
     fn from_bgra(width: u32, height: u32, bytes: Vec<u8>) -> Option<Self> {
-        let image = BgraImage::keep_premultiplied(width, height, bytes).ok()?;
-        Some(Self { width, height, image: Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])) })
+        BgraImage::keep_premultiplied(width, height, bytes).ok().map(Self::from_image)
+    }
+
+    fn from_image(image: BgraImage) -> Self {
+        let size = image.size();
+        Self { width: size.width.0 as u32, height: size.height.0 as u32, image: Arc::new(RenderImage::from_frames([ImageFrame { image, delay: Duration::ZERO }])) }
     }
 
     fn from_rgba(width: u32, height: u32, mut bytes: Vec<u8>) -> Option<Self> {
@@ -281,6 +290,7 @@ struct Media {
     handle: u64,
     ticket: u64,
     host_ticket: u64,
+    derived_ticket: u64,
     owners: u32,
     path: String,
     failed: bool,
@@ -293,6 +303,7 @@ struct Media {
     prepared: HashMap<u32, Arc<RenderImage>>,
     used: HashSet<u32>,
     painted: bool,
+    pane: u32,
     idle: u32,
     softens: bool,
     reducing: bool,
@@ -357,6 +368,7 @@ struct Store {
 
 impl Store {
     fn place(&mut self, media: Media) -> u32 {
+        let media = Media { stamp: next_stamp(), ..media };
         if let Some(id) = self.vacant.pop() {
             self.items[id as usize] = media;
             return id;
@@ -567,6 +579,9 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
 
 fn retire_idle(store: &mut Store) {
     for media in &mut store.items {
+        if !media.painted && media.pane != panes::current() && panes::is_open(media.pane) {
+            continue;
+        }
         if media.painted {
             media.idle = 0;
             store.retired.extend(
@@ -693,7 +708,11 @@ pub fn loom_image_close_lottie(image: LottieImage) {
         let index = image.id.wrapping_sub(1);
         if !s.items.get(index as usize).is_some_and(|media| media.ticket == image.ticket) { return }
         if let Some(samples) = s.samples.remove(&index) {
-            for sample in samples { s.release(sample); }
+            for sample in samples {
+                if s.items[sample as usize].ticket == image.ticket {
+                    s.release(sample);
+                }
+            }
         }
         s.release(index);
     });
@@ -778,6 +797,7 @@ pub fn loom_image_paint(
             submit(Job::Frame(media.request(s.generation, index), media.handle, tick, media.softens));
         }
         media.painted = true;
+        media.pane = panes::current();
         media.idle = 0;
         let tint = if tint & 0xff == 0 { 0 } else { tint };
         media.used.insert(tint);
@@ -809,6 +829,7 @@ pub fn loom_image_keep(id: u32) -> u32 {
             return 0;
         }
         media.painted = true;
+        media.pane = panes::current();
         media.idle = 0;
         media.used.extend(media.prepared.keys());
         media.stamp.max(1)

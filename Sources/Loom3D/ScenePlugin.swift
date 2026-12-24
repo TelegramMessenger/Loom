@@ -181,7 +181,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         self.index = index
         let doc = view.runtime.document
         usesPanels = index == 0 && doc.nodes.contains { n in n.props.contains { $0.key == .panel3d } }
-        hostsSeveralScenes = index == 0 && LoomScenePlugin.hostsSeveralScenes(doc)
+        hostsSeveralScenes = index == 0 && LoomSceneDocument.hostsSeveralScenes(doc)
         handlers = Set(doc.handlers.map { $0.name })
         keyParameters = doc.handlers.first(where: { $0.name == "key" })?.parameters ?? 1
         animationEventParameters = doc.handlers.first(where: { $0.name == "animationEvent" })?.parameters ?? 1
@@ -229,81 +229,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return nil
     }
 
-    public static func hostsSeveralScenes(_ document: Document) -> Bool {
-        var parents = [Int](repeating: -1, count: document.nodes.count)
-        var scenes: [Int] = []
-        for (i, n) in document.nodes.enumerated() {
-            for c in n.children where c >= 0 && Int(c) < parents.count { parents[Int(c)] = i }
-            if n.kind == .scene3D, n.props.contains(where: { $0.key == .scene3d }) { scenes.append(i) }
-        }
-        guard scenes.count == 1 else { return scenes.count > 1 }
-        var p = parents[scenes[0]]
-        var steps = 0
-        while p >= 0, steps < parents.count {
-            if [.forEach, .list, .hlist].contains(document.nodes[p].kind) { return true }
-            p = parents[p]
-            steps += 1
-        }
-        return false
-    }
-
-    public static let pluginEngine190 = "1.9.0"
-    public static let legacyParticleSystems = 16
-
-    public static func pluginEngine190Feature(_ document: Document) -> String? {
-        var particleSystems = 0
-        func unicode(_ v: Value?) -> Bool {
-            guard let s = v?.asString else { return false }
-            return !LoomGlyphScalars.extended(in: s).isEmpty
-        }
-        func glyphRecord(_ record: LoomRecord) -> String? {
-            if record["materialColors"] != nil { return "Model .materialColors" }
-            if record["kind"]?.asString == "particles" { particleSystems += 1 }
-            if case let .record(p)? = record["particles"] {
-                if unicode(p["glyphs"]) || unicode(p["splash"]) { return "Unicode glyphs in Particles3D" }
-                if case let .record(splash)? = p["splash"], unicode(splash["glyphs"]) { return "Unicode glyphs in Particles3D" }
-            }
-            if case let .record(g)? = record["grass"], unicode(g["glyphs"]) { return "Unicode glyphs in GlyphGrass" }
-            if case let .record(m)? = record["material"] {
-                if unicode(m["alphabet"]) { return "Unicode glyphs in .material(.glyphs) or .material(.water)" }
-                if case let .record(map)? = m["alphabets"] {
-                    for key in map.keys {
-                        if unicode(map[key]) { return "Unicode glyphs in .glyphs(alphabets:)" }
-                        if case let .record(variant)? = map[key], unicode(variant["alphabet"]) { return "Unicode glyphs in .glyphs(alphabets:)" }
-                    }
-                }
-            }
-            return nil
-        }
-        for node in document.nodes {
-            for prop in node.props where prop.key == .node3d {
-                switch prop.value {
-                case let .constant(.record(record)):
-                    if let feature = glyphRecord(record) { return feature }
-                case .constant, .binding, .action:
-                    continue
-                case let .expr(index):
-                    guard document.exprs.indices.contains(Int(index)) else { continue }
-                    var particles = false
-                    for instruction in document.exprs[Int(index)].code {
-                        switch instruction {
-                        case let .makeRecord(literal):
-                            if literal.keys.contains("materialColors") { return "Model .materialColors" }
-                        case let .push(value):
-                            if value.asString == "particles" { particles = true }
-                            if unicode(value) { return "Unicode glyphs in a 3D node" }
-                            if case let .record(record) = value, let feature = glyphRecord(record) { return feature }
-                        default:
-                            continue
-                        }
-                    }
-                    if particles { particleSystems += 1 }
-                }
-            }
-        }
-        if particleSystems > legacyParticleSystems { return "more than \(legacyParticleSystems) Particles3D systems in one document" }
-        return nil
-    }
+    public static func hostsSeveralScenes(_ document: Document) -> Bool { LoomSceneDocument.hostsSeveralScenes(document) }
+    public static func pluginEngine190Feature(_ document: Document) -> String? { LoomSceneDocument.pluginEngine190Feature(document) }
 
     static let releaseHiddenAfter: Double = 3
     static var trimModelsAfter: Double = 10
@@ -480,7 +407,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.ascii = Ascii3DConfig(r["ascii"])
             c.linear = r["linear"]?.isTruthy ?? false
             c.ticks = r["ticks"]?.isTruthy ?? true
-            c.vignette = Scene3DModel.float(r["vignette"], 0).clamped(0...1)
+            c.vignette = SceneVignette3D.intensity(Scene3DModel.float(r["vignette"], 0))
             c.tiltShift = TiltShift3D(r["tiltShift"])
             c.contactShadows = r["contactShadows"]?.isTruthy ?? true
             c.hoverPaused = r["hoverPaused"]?.isTruthy ?? false
@@ -751,7 +678,6 @@ public final class LoomScenePlugin: LoomViewPlugin {
             }
             ripples += 1
         }
-        let occluders = config.contactShadows && !config.linear ? contactOccluders(around: target) : 0
         scene.viewPlanes = Array(planes.prefix(6))
         var pushers = SIMD16<Float>()
         for (k, p) in scene.grassPushers.enumerated() {
@@ -775,8 +701,10 @@ public final class LoomScenePlugin: LoomViewPlugin {
         scene.sceneWindVelocity = scene.wind
         uniforms.camRight = F4(view.columns.0.x, view.columns.1.x, view.columns.2.x, 0)
         uniforms.camUp = F4(view.columns.0.y, view.columns.1.y, view.columns.2.y, 0)
-        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: Self.clockWrap)), config.vignette, Float(ripples), Float(occluders))
-        let lights = SceneLighting3D(scene.authoredNodes)
+        let contactTarget = config.contactShadows && !config.linear ? target : nil
+        let lights = SceneLighting3D(scene.authoredNodes, contactTarget: contactTarget)
+        if contactTarget != nil { uniforms.occluders = lights.contacts.packed }
+        uniforms.clock = F4(Float(scene.time.truncatingRemainder(dividingBy: Self.clockWrap)), config.vignette, Float(ripples), Float(lights.contacts.count))
         let dir = lights.direction
         let shadowsOn = config.shadows.active(lights, linear: config.linear) && renderer != nil
         uniforms.lightDir = F4(dir, shadowsOn ? 1 : 0)
@@ -803,29 +731,6 @@ public final class LoomScenePlugin: LoomViewPlugin {
 
     static let clockWrap = ScenePhases3D.clockWrap
     var phases = ScenePhases3D()
-
-    func contactOccluders(around target: F3) -> Int {
-        var found: [(Float, F3, F3, Float)] = []
-        for n in scene.authoredNodes where n.kind == .model && n.shown && n.hasBounds && n.castShadow {
-            guard let skeleton = n.modelAsset?.skeleton, !skeleton.joints.isEmpty else { continue }
-            let w = min(n.hi.x - n.lo.x, n.hi.z - n.lo.z), h = n.hi.y - n.lo.y
-            guard w > 0.01, h > 0.01 else { continue }
-            let r = min(w * 0.35, h * 0.45)
-            let cx = (n.lo.x + n.hi.x) / 2, cz = (n.lo.z + n.hi.z) / 2
-            let a = F3(cx, n.lo.y + r, cz), b = F3(cx, max(n.lo.y + r, n.hi.y - r), cz)
-            found.append((simd_length(F3(cx, target.y, cz) - target), a, b, r))
-        }
-        found.sort { $0.0 < $1.0 }
-        var values = SIMD64<Float>()
-        for (k, o) in found.prefix(Self.maxContactOccluders).enumerated() {
-            values[k * 8 + 0] = o.1.x; values[k * 8 + 1] = o.1.y; values[k * 8 + 2] = o.1.z; values[k * 8 + 3] = o.3
-            values[k * 8 + 4] = o.2.x; values[k * 8 + 5] = o.2.y; values[k * 8 + 6] = o.2.z
-        }
-        uniforms.occluders = values
-        return min(found.count, Self.maxContactOccluders)
-    }
-
-    static let maxContactOccluders = 4
 
     func placePausedPanels() {
         guard container != nil, size.width >= 1, size.height >= 1 else { return }
@@ -887,8 +792,8 @@ public final class LoomScenePlugin: LoomViewPlugin {
         return lead.sceneOwning(p, view) === self
     }
 
-    func sceneHolding(_ args: [Value]) -> LoomScenePlugin {
-        guard !extras.isEmpty, let id = args.first?.asString, !id.isEmpty, scene.node(id) == nil else { return self }
+    func sceneHolding(_ name: String, _ args: [Value]) -> LoomScenePlugin {
+        guard !extras.isEmpty, let id = Scene3DModel.targetID(name, args), !id.isEmpty, scene.node(id) == nil else { return self }
         return extras.first { $0.scene.node(id) != nil } ?? self
     }
 
@@ -1042,13 +947,12 @@ public final class LoomScenePlugin: LoomViewPlugin {
     }
 
     func query(_ name: String, _ args: [Value]) -> Value {
-        sceneHolding(args).answer(name, args)
+        sceneHolding(name, args).answer(name, args)
     }
 
     func answer(_ name: String, _ args: [Value]) -> Value {
         if let result = queryGame(name, args) { return result }
         if let result = queryCustom(name, args) { return result }
-        func num(_ i: Int) -> Float? { args.finiteFloat(at: i) }
         switch name {
         case "g3d.keys":
             return .list(Set(heldKeyNames.values).sorted().map(Value.string))
@@ -1062,21 +966,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
         case "g3d.joints":
             guard let id = args.first?.asString, let n = scene.node(id), let skel = n.modelAsset?.skeleton else { return .list([]) }
             return .list(skel.joints.map { .string($0.name) })
-        case "g3d.pick":
-            guard let x = num(0), let y = num(1), let (o, d) = ray(CGPoint(x: CGFloat(x), y: CGFloat(y))), let hit = scene.pick(origin: o, direction: d) else { return .null }
-            if args.count > 2 && args[2].isTruthy {
-                return .record(LoomRecord(["id": .string(hit.id), "x": .double(Double(hit.point.x)),
-                                           "y": .double(Double(hit.point.y)), "z": .double(Double(hit.point.z))]))
-            }
-            return .string(hit.id)
         default:
-            if Scene3DModel.worldQueries.contains(name) { return scene.worldQuery(name, args) }
+            if Scene3DModel.worldQueries.contains(name) { return scene.worldQuery(name, args, size: size, viewProj: viewProj) }
             return physics?.query(name, args, in: scene) ?? ScenePhysics.emptyQuery(name)
         }
     }
 
     public func perform(_ name: String, _ args: [Value]) {
-        sceneHolding(args).act(name, args)
+        sceneHolding(name, args).act(name, args)
     }
 
     func act(_ name: String, _ args: [Value]) {
@@ -1085,18 +982,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         func num(_ i: Int) -> Float? { args.clampedFloat(at: i, limit: 1e6) }
         switch name {
         case "g3d.sculpt":
-            guard let id = args.first?.asString, let n = scene.terrainNode(id),
-                  let x = num(1), let z = num(2), let radius = num(3), radius > 0, let amount = num(4), amount != 0 else { return }
-            let supports = physics?.terrainSupports(n, x: x, z: z, radius: radius, scene: scene) ?? [:]
-            let changed = scene.sculpt(n, x: x, z: z, radius: radius, amount: amount)
-            guard !changed.isEmpty else { return }
-            if n.bodySpec != .null {
-                if let terrain = n.terrain, n.body >= 0 {
-                    for i in changed.sorted() where i < terrain.colliderShapes.count { physics?.world.refitHeightfield(terrain.colliderShapes[i]) }
-                }
-                physics?.wakeTerrainSupports(supports, on: n, scene: scene)
-                physicsAwake = true
-            }
+            guard scene.applySculpt(args, physics: physics, awake: &physicsAwake) else { return }
             needsDraw = true
             schedule()
             return

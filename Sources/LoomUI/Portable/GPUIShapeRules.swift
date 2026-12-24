@@ -171,6 +171,32 @@ enum GPUIReplicaFrame: Equatable {
     }
 }
 
+struct GPUIReplicaScalar {
+    let timing: GPUIReplicaTiming
+    let values, times: [Double]
+    let curves: [SIMD4<Float>]
+
+    init?(timing: GPUIReplicaTiming, values: [Double], times: [Double], curves: [SIMD4<Float>]) {
+        guard timing.begin != 0, timing.duration > 0, values.count >= 2,
+              times.count == values.count, curves.count == values.count - 1 else { return nil }
+        self.timing = timing
+        self.values = values
+        self.times = times
+        self.curves = curves
+    }
+
+    func value(at time: Double) -> Double? {
+        guard let t = timing.position(at: time) else { return nil }
+        switch GPUIReplicaFrame(at: t / timing.duration, count: values.count, discrete: false, time: { times[$0] }) {
+        case let .still(index): return values[index]
+        case let .moving(index, share):
+            let c = curves[index]
+            let fraction = GPUIReplicaTiming.eased(share, (c.x, c.y), (c.z, c.w))
+            return GPUIReplicaTiming.between(values[index], values[index + 1], fraction)
+        }
+    }
+}
+
 struct GPUIMaterialBackdrop<Color> {
     private(set) var color: Color?
 

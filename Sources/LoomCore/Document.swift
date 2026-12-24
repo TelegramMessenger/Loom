@@ -921,7 +921,7 @@ public struct Document: Hashable {
         facts.facts.rowPins { nodes.contains { node in node.props.contains { $0.key == .rowPin } } }
     }
 
-    package var hasFlightTargets: Bool {
+    public var hasFlightTargets: Bool {
         facts.facts.flightTargets { nodes.contains { node in node.props.contains { $0.key == .flightTarget } } }
     }
 

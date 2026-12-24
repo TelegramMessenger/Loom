@@ -18,6 +18,11 @@ pub fn decode(bytes: &[u8]) -> Option<BackdropEffect> {
 }
 
 #[cfg(feature = "desktop")]
+pub fn decode_transient(bytes: &[u8]) -> Option<BackdropEffect> {
+    decode::decode(bytes, &mut cache::Cache::default())
+}
+
+#[cfg(feature = "desktop")]
 pub fn reset() {
     CACHE.with_borrow_mut(|cache| *cache = cache::Cache::default());
 }

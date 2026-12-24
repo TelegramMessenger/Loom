@@ -54,7 +54,7 @@ final class LoomBlendingGlassContext {
     }
 }
 
-extension LoomGlassTier: GlassLifecycleTier {}
+extension LoomGlassTier: GlassLifecycleTier, LoomGlassTierMember {}
 extension LoomHostedGlassGroupSlot: GlassLifecycleGroup {}
 extension LoomHostedGlassSlot: GlassLifecycleMember {}
 
@@ -132,14 +132,10 @@ extension Renderer {
     }
 
     private func makeGlassTier(_ g: LoomHostedGlassGroupSlot) -> LoomGlassTier? {
-        guard LoomGlassTierLayoutPlan.canAllocateTier(existingCount: g.tiers.count), let l = g.layer else { return nil }
-        let tier: LoomGlassTier
-        if let i = glassTierPool.lastIndex(where: { $0.spacing == g.spacing }) {
-            tier = glassTierPool.remove(at: i)
-        } else {
-            guard let made = glassGroupFactory?(g.spacing) else { return nil }
-            tier = LoomGlassTier(made, spacing: g.spacing)
-        }
+        guard let l = g.layer,
+              let tier = glassTierPool.acquire(existingCount: g.tiers.count, spacing: g.spacing, make: {
+                  glassGroupFactory?(g.spacing).map { LoomGlassTier($0, spacing: g.spacing) }
+              }) else { return nil }
         tier.owner = g
         g.tiers.append(tier)
         CATransaction.begin()
@@ -169,7 +165,7 @@ extension Renderer {
                 tier.size = .zero
                 tier.pendingSize = nil
             }, poolCount: glassTierPool.count)
-            if pool { glassTierPool.append(tier) }
+            if pool { glassTierPool.recycle(tier) }
         }
         g.layer = nil
         liveGlassGroups[ObjectIdentifier(g)] = nil

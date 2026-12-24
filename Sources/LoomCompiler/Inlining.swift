@@ -191,6 +191,7 @@ extension Codegen {
         let elementType = checksTypes ? typeOf(items, scope).element : nil
         var out: [Int32] = []
         for (position, element) in elements.enumerated() {
+            try countExpansion("inline for", loc)
             let inner = Scope(parent: scope)
             inner.params[item] = (element, origin)
             if let elementType { inner.localTypes[item] = elementType }

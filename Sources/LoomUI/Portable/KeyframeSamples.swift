@@ -21,9 +21,7 @@ enum LoomKeyframeSamples {
     }
 
     static func revealCounts(from first: Double?, to last: Double?, total: Int) -> [Int] {
-        func clamped(_ value: Double?) -> Int { Int(max(0, min(Double(total), (value ?? 0).rounded()))) }
-        let from = clamped(first), to = clamped(last), step = max(1, abs(to - from) / 256)
-        return Array(stride(from: from, to: to, by: from <= to ? step : -step)) + [to]
+        LoomRevealSteps.counts(from: first, to: last, total: total)
     }
 
     static func roundedRects(_ widths: [Double]?, _ heights: [Double]?, _ radii: [Double]?, bounds: CGRect, radius: CGFloat) -> [(rect: CGRect, radius: CGFloat)]? {

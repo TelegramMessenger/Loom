@@ -22,8 +22,9 @@ extension Desktop {
         SystemTheme.isDark = application.effectiveAppearance == .dark
         appearance = application.observeAppearance {
             SystemTheme.isDark = application.effectiveAppearance == .dark
-            let screens: [Screen?] = [screen] + layers.flatMap { [$0.screen, $0.document] }
-            for shown in screens { shown?.followSystemTheme() }
+            for window in windows.values {
+                window.perform { window.shown.forEach { $0.followSystemTheme() } }
+            }
         }
         LoomStandardLibrary.reduceMotionSource = (
             current: { Platform.current.accessibility.reduceMotion },

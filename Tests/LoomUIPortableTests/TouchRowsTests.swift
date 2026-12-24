@@ -13,7 +13,7 @@ final class TouchRowsTests: XCTestCase {
         return (runtime, named)
     }
 
-    func testTheRowsOfAShiftedListAreTouchedDownToTheirLayers() throws {
+    func testTheRowsOfAShiftedListAreTouchedDownToTheirLayersOrTheFirstUndrawnView() throws {
         let row = "VStack { Rect().id(\"NAME\\(r)\") }.id(\"NAMEbox\\(r)\")"
         func rows(_ name: String) -> String { "List { for r in range(3) key r { \(row.replacingOccurrences(of: "NAME", with: name)) } }.id(\"\(name)list\")" }
         let (runtime, named) = try elements("""
@@ -29,14 +29,15 @@ final class TouchRowsTests: XCTestCase {
             runtime.root.forEachDescendant { $0.touched = false }
         }
         clear()
+        for name in named.keys where name.hasPrefix("a") { named[name]?.rendered = true }
         named["abox1"]?.renderObject = NSObject()
         named["column"]?.renderObject = NSObject()
         scroll.touchRows(of: runtime.lazyForEaches)
-        XCTAssertEqual(touched(), ["a0", "a2", "abox0", "abox1", "abox2", "alist", "b0", "b1", "b2", "bbox0", "bbox1", "bbox2", "blist", "column"])
+        XCTAssertEqual(touched(), ["a0", "a2", "abox0", "abox1", "abox2", "alist", "bbox0", "bbox1", "bbox2", "blist", "column"])
         XCTAssertEqual(runtime.lazyForEaches.map(\.touched), [true, true, false])
         XCTAssertFalse(runtime.root.touched)
         clear()
         try XCTUnwrap(named["other"]).touchRows(of: runtime.lazyForEaches)
-        XCTAssertEqual(touched(), ["c0", "c1", "c2", "cbox0", "cbox1", "cbox2", "clist"])
+        XCTAssertEqual(touched(), ["cbox0", "cbox1", "cbox2", "clist"])
     }
 }

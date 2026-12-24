@@ -165,6 +165,10 @@ extension Flattener {
         return hasFlatStyles(e, scope: .drawnRoot, drawsItself: drawsItself)
     }
 
+    static func isBareTextBox(_ e: Element, theme: LoomTheme) -> Bool {
+        isBareText(e, margin: TextLayer.outset) { (theme.colorOrNil($0)?.alpha ?? 0) > 0 } && !e.defaultHoverFeedback && hasFlatStyles(e, scope: .bareRoot, drawsItself: drawsItself)
+    }
+
     private static func drawsItself(_ e: Element) -> Bool {
         let s = e.style
         guard e.kind == .text else {
