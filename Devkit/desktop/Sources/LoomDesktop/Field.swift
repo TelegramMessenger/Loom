@@ -144,7 +144,7 @@ final class Field {
         var spans = [Span(text: label.isEmpty ? "\u{200b}" : label, face: face, ink: ink)]
         if !suffix.isEmpty { spans.append(Span(text: suffix, face: face, ink: hint)) }
         return type.block(Typesetter.Key(spans: spans, width: wraps ? Double(max(1, width)) : .infinity, limit: limit, truncation: wraps ? .end : .clip,
-                                         editing: multiline(e) && !shown.isEmpty))
+                                         editing: multiline(e) && !shown.isEmpty, inField: e.kind == .textField))
     }
 
     var edit: LoomTextEdit {
@@ -221,6 +221,7 @@ struct FieldSpot {
 struct FieldLayout {
     let block: TextBlock
     let area: CGRect
+    let clip: CGRect
     let textWidth: Double
     let left: Double
     let top: Double
@@ -247,7 +248,9 @@ struct FieldLayout {
         search = e.kind == .searchField ? SearchLayout(e, block: block, images: type.images, focused: field != nil || texts.search(e) != nil, hasText: !edit.text.isEmpty) : nil
         area = search?.area ?? (e.kind == .tokenField ? type.tokens(e).area(e) : plain)
         overflow = multiline ? max(0, Double(block.size.height - area.height) + Field.margin * 2) : 0
-        top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.minY) + Double(area.height - block.size.height) / 2
+        let rounding = e.kind == .textField ? type.fieldLine(block.layout.face).rounding : 0
+        top = multiline ? Field.margin - min(overflow, field?.scroll ?? 0) : Double(area.minY) + Double(area.height - block.size.height - rounding) / 2
+        clip = multiline ? area.insetBy(dx: 0, dy: min(CGFloat(Field.margin), area.height / 2)) : area
         spot = field?.spot
         textWidth = max(Double(block.size.width), multiline ? 0 : block.x(0, block.end(0)))
         left = Double(area.minX) + (mirrored ? max(0, Double(area.width) - textWidth - 1) : 0) - (field?.shift ?? 0)

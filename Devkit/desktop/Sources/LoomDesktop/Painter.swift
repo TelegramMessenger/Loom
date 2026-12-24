@@ -1894,7 +1894,7 @@ final class Painter {
             let shift = self.search(e, search, layout.block, c)
             c.t = Affine.translation(shift, 0).then(c.t)
         }
-        c.clipping(layout.area, Radii()) { inner in
+        c.clipping(layout.clip, Radii()) { inner in
             if let edit = active?.edit {
                 for rect in layout.rects(edit.selection) { inner.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
             }
