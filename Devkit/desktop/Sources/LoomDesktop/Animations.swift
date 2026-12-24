@@ -844,7 +844,7 @@ final class Animations {
         (lag, tail) = outer
     }
 
-    private func trail(_ e: Element, _ now: Double) -> Double { tail == 0 ? 0 : max(0, now - local(e, time - tail)) }
+    func trail(_ e: Element, _ now: Double) -> Double { tail == 0 ? 0 : max(0, now - local(e, time - tail)) }
 
     private func local(_ e: Element, _ time: Double) -> Double {
         guard !timed.isEmpty else { return time }

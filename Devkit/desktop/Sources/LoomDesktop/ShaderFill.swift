@@ -90,11 +90,17 @@ private final class FillMotion {
             return false
         }
         let now = painter.animations.clock(e, at: painter.time + painter.animations.lag)
+        let tail = painter.animations.trail(e, now)
         let curve = painter.animations.curves(e.style).dress
         let shape = passes.target.values
         let matches = shape.count == chain.count && zip(shape, chain).allSatisfy { $0.sameShape($1) }
-        args = arguments.aim(args, tween ? curve : nil, at: now)
-        chain = passes.aim(Passes(values: chain), matches ? curve : nil, at: now).values
+        args = arguments.aim(args, tween ? curve : nil, at: now, tail: tail)
+        chain = passes.aim(Passes(values: chain), matches ? curve : nil, at: now, tail: tail).values
+        if painter.animations.lag != 0 {
+            let delayed = painter.animations.clock(e, at: painter.time)
+            args = arguments.value(at: delayed)
+            chain = passes.value(at: delayed).values
+        }
         return (arguments.running || passes.running) && !painter.animations.stands(e)
     }
 }

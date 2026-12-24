@@ -277,6 +277,25 @@ final class ShaderFillTests: XCTestCase {
         XCTAssertEqual(soft.rgb(0, 0).g, 0)
     }
 
+    func testBlurWithinClipsToTheFillAndDropsAnEmptyIntersection() throws {
+        func gradient(_ within: String? = nil, scale: String = "1") throws -> [UInt8] {
+            let region = within.map { "\"within\": [\($0)]" } ?? "\"edge\": \"extend\""
+            return try render("""
+            MetalView("gradient", "#FF0000", "#0000FF", 90, passes: [["blur": 6, "scale": \(scale), \(region)]])
+                .frame(width: 100, height: 60)
+            """, width: 100, height: 60).rgba
+        }
+        let full = try gradient()
+        for rect in ["120, 0, 10, 10", "-10, 0, 10, 10", "20, 60, 10, 20", "20, -20, 10, 10"] {
+            XCTAssertTrue(try gradient(rect) == full, rect)
+        }
+        let scale = "[0.375, 0.625]"
+        XCTAssertTrue(try gradient("99, -10, 20, 10", scale: scale) == gradient(scale: scale))
+        let partial = try gradient("-4.5, -12, 30, 100", scale: scale)
+        XCTAssertTrue(try partial == gradient("0, 0, 25.5, 60", scale: scale))
+        XCTAssertTrue(try partial != gradient(scale: scale))
+    }
+
     func testExtendedFillDoesNotSampleAFringeAtFractionalSizes() throws {
         let image = try render("""
         ZStack {
@@ -422,6 +441,30 @@ final class ShaderFillTests: XCTestCase {
             XCTAssertEqual(stage.nextFrame(at: 1) != nil, tween && speed > 0)
             XCTAssertNil(stage.nextFrame(at: 1.6))
         }
+    }
+
+    func testDelayedFillCopiesKeepTheirOwnArgumentsAndBlurUntilTheLastCopySettles() throws {
+        let stage = try Stage("""
+        state color = "#FC0000"
+        state radius = 2
+        ZStack {
+            MetalView("gradient", color, color, 90, animatesArgs: true, passes: [["blur": radius]])
+                .frame(width: 100, height: 20).animation(duration: 1, curve: "linear")
+        }.frame(width: 100, height: 20).replicate(count: 2, y: 30, delay: 0.25)
+        """)
+        let halfway = try Stage("""
+        ZStack {
+            MetalView("gradient", "#7E007E", "#7E007E", 90, passes: [["blur": 6]]).frame(width: 100, height: 20)
+            MetalView("gradient", "#BD003F", "#BD003F", 90, passes: [["blur": 4]]).frame(width: 100, height: 20).offset(y: 30)
+        }.frame(width: 100, height: 20)
+        """)
+        XCTAssertNil(stage.nextFrame(at: 0))
+        stage.set("color", "#0000FC")
+        stage.set("radius", 10)
+        XCTAssertNotNil(stage.nextFrame(at: 1))
+        XCTAssertEqual(try capture(stage, at: 1.5), try capture(halfway, at: 0))
+        XCTAssertNotNil(stage.nextFrame(at: 2.1))
+        XCTAssertNil(stage.nextFrame(at: 2.3))
     }
 
     func testHiddenFillDropsItsMotionAndReappearsAtTheTarget() throws {
