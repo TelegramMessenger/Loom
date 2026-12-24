@@ -421,11 +421,12 @@ extension Painter {
         let own = passes.lastIndex { $0.name != nil }.map { $0 + 1 } ?? 0, size = bounds.size, magnitude = Double(c.t.magnitude * c.scale), moving = animated || transitioning
         let inputs = portableFills.textures.bind(fields["textures"] ?? .null, for: e, size: size, magnitude: magnitude, in: self)
         portableFills.drawsOneFrame = GlassHost.capturing
+        let turns = moving || portableFills.textures.movesPictures
         let bgra: [UInt8], width: Int
         if own > 0 {
-            guard let made = portableFills.chain(name, Array(passes[..<own]), for: e, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: seconds, moving: moving, turn: turn) else { return false }
+            guard let made = portableFills.chain(name, Array(passes[..<own]), for: e, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: seconds, moving: turns, now: self.time, turn: turn) else { return false }
             (bgra, width) = (made.bgra, made.width)
-            transitioning = transitioning || made.waits
+            if let wait = made.wait { again(wait) }
         } else {
             guard let made = portableFills.picture(name, for: e, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: seconds, moving: moving, turn: turn) else { return false }
             (bgra, width) = made

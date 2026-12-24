@@ -68,6 +68,7 @@ final class ShaderTextures {
     private struct Parsed {
         let value: Value
         let inputs: [(input: ShaderInput, number: Int)]
+        var last: [Key?]
         var turn: Int
     }
 
@@ -78,16 +79,26 @@ final class ShaderTextures {
     private var refused: [Key: (turn: Int, closed: Int)] = [:]
     private static var closed = 0
     private(set) var opened = 0
+    private(set) var movesPictures = false
     var openCount: Int { held.count }
 
     func bind(_ value: Value, for e: Element, size: CGSize, magnitude: Double = 1, in painter: Painter) -> [BoundInput] {
+        movesPictures = false
         guard value != .null, painter.trusted else { return [] }
         let id = ObjectIdentifier(e)
-        if parsed[id]?.value != value {
-            parsed[id] = Parsed(value: value, inputs: ShaderInput.list(value).map { ($0, number(of: $0.source)) }, turn: painter.turn)
+        var known: Parsed
+        if let found = parsed[id], found.value == value {
+            known = found
+        } else {
+            let inputs = ShaderInput.list(value).map { ($0, number(of: $0.source)) }
+            known = Parsed(value: value, inputs: inputs, last: Array(repeating: nil, count: inputs.count), turn: painter.turn)
         }
-        parsed[id]?.turn = painter.turn
-        return (parsed[id]?.inputs ?? []).map { BoundInput(texture: texture($0, $1, size, magnitude, painter), wrap: $0.wrap, linear: $0.linear) }
+        known.turn = painter.turn
+        let bound = known.inputs.enumerated().map { slot, made in
+            BoundInput(texture: texture(made.input, made.number, size, magnitude, painter, last: &known.last[slot]), wrap: made.input.wrap, linear: made.input.linear)
+        }
+        parsed[id] = known
+        return bound
     }
 
     private func number(of source: ShaderInput.Source?) -> Int {
@@ -98,7 +109,7 @@ final class ShaderTextures {
         return count
     }
 
-    private func texture(_ input: ShaderInput, _ number: Int, _ size: CGSize, _ magnitude: Double, _ painter: Painter) -> UInt32 {
+    private func texture(_ input: ShaderInput, _ number: Int, _ size: CGSize, _ magnitude: Double, _ painter: Painter, last: inout Key?) -> UInt32 {
         switch input.source {
         case nil: return 0
         case let .values(numbers, width, height): return keep(.made(number), painter.turn) { load(numbers, width, height) }
@@ -110,13 +121,29 @@ final class ShaderTextures {
                 painter.spoil()
                 return 0
             }
+            _ = loom_image_keep(image)
             painter.recordPicture(image, hosted: host.map { _ in (name, wanted) })
-            return keep(.image(image, loom_image_stamp(image)), painter.turn) {
+            if host?.next != nil || loom_image_frame_count(image) > 1 { movesPictures = true }
+            let key = Key.image(image, loom_image_stamp(image))
+            var isRead = true
+            let texture = keep(key, painter.turn) {
                 let width = Int(loom_image_width(image)), height = Int(loom_image_height(image))
+                isRead = width > 0 && height > 0
+                guard isRead else { return nil }
                 guard ShaderInput.accepts(width, height) else { return 0 }
                 var bgra = [UInt8](repeating: 0, count: width * height * 4)
-                return loom_image_copy(image, &bgra, bgra.count) ? loom_texture_load(UInt32(width), UInt32(height), bgra, bgra.count, [], 0) : 0
+                isRead = loom_image_copy(image, &bgra, bgra.count)
+                return isRead ? loom_texture_load(UInt32(width), UInt32(height), bgra, bgra.count, [], 0) : nil
             }
+            if !isRead {
+                painter.spoil()
+                if let last, let old = held[last]?.texture {
+                    held[last]?.turn = painter.turn
+                    return old
+                }
+            }
+            last = texture > 0 ? key : nil
+            return texture
         }
     }
 
@@ -130,16 +157,31 @@ final class ShaderTextures {
         loom_texture_load(UInt32(width), UInt32(height), [], 0, numbers, numbers.count)
     }
 
-    private func keep(_ key: Key, _ turn: Int, _ make: () -> UInt32) -> UInt32 {
+    private func keep(_ key: Key, _ turn: Int, _ make: () -> UInt32?) -> UInt32 {
+        if let known = held[key]?.texture {
+            held[key]?.turn = turn
+            return known
+        }
         if refused[key]?.closed == Self.closed {
             refused[key]?.turn = turn
             return 0
         }
         refused[key] = nil
-        if held[key] == nil { opened += 1 }
-        let texture = held[key]?.texture ?? make()
+        guard var texture = make() else { return 0 }
+        opened += 1
+        if texture == 0, close(before: turn - 1) { texture = make() ?? 0 }
         if texture > 0 { held[key] = (texture, turn) } else { refused[key] = (turn, Self.closed) }
         return texture
+    }
+
+    private func close(before turn: Int) -> Bool {
+        let old = held.filter { $0.value.turn < turn }
+        for (key, entry) in old {
+            loom_texture_close(entry.texture)
+            held[key] = nil
+        }
+        Self.closed += old.count
+        return !old.isEmpty
     }
 
     private static func noise(_ seed: UInt32, _ count: Int) -> [Float] {
@@ -152,17 +194,12 @@ final class ShaderTextures {
 
     func finish(turn: Int) -> Bool {
         guard !parsed.isEmpty || !held.isEmpty else { return false }
-        if parsed.values.contains(where: { $0.turn < turn }) { parsed = parsed.filter { $0.value.turn >= turn } }
+        let oldest = turn - PortableFills.keptTurns
+        if parsed.values.contains(where: { $0.turn < oldest }) { parsed = parsed.filter { $0.value.turn >= oldest } }
         let used = Set(parsed.values.flatMap { $0.inputs.map(\.number) })
         if numbers.count > used.count { numbers = numbers.filter { used.contains($0.value) } }
-        let old = held.filter { $0.value.turn < turn }
-        for (key, entry) in old {
-            loom_texture_close(entry.texture)
-            held[key] = nil
-        }
-        Self.closed += old.count
         refused = refused.filter { $0.value.turn >= turn }
-        return !old.isEmpty && !refused.isEmpty
+        return close(before: refused.isEmpty ? oldest : turn) && !refused.isEmpty
     }
 
     deinit { held.values.forEach { loom_texture_close($0.texture) } }

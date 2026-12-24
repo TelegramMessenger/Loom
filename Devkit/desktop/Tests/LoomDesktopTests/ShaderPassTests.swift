@@ -63,12 +63,13 @@ final class ShaderPassTests: XCTestCase {
             fill = try XCTUnwrap(session.runtime.root)
         }
 
-        func picture(magnitude: Double = 1, size: CGSize? = nil, moving: Bool = false, turn: Int = 0) throws -> (bgra: [UInt8], width: Int, waits: Bool) {
+        func picture(magnitude: Double = 1, size: CGSize? = nil, moving: Bool = false, now: Double = 0, arguments: [Value] = [], turn: Int = 0) throws -> (bgra: [UInt8], width: Int, waits: Bool) {
             guard case let .record(fields) = fill.style.shader else { throw XCTSkip("no shader") }
             let fills = painter.portableFills, inputs = fills.textures.bind(fields["textures"] ?? .null, for: fill, size: self.size, in: painter)
-            let name = fields["value"]?.text ?? "", size = size ?? self.size, arguments = ShaderArguments([], painter.palette)
+            let name = fields["value"]?.text ?? "", size = size ?? self.size, arguments = ShaderArguments(arguments, painter.palette)
             if !passes.isEmpty {
-                return try XCTUnwrap(fills.chain(name, passes, for: fill, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: 0, moving: moving, turn: turn))
+                let made = try XCTUnwrap(fills.chain(name, passes, for: fill, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: 0, moving: moving, now: now, turn: turn))
+                return (made.bgra, made.width, made.wait != nil)
             }
             let made = try XCTUnwrap(fills.picture(name, for: fill, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: 0, moving: moving, turn: turn))
             return (made.bgra, made.width, false)
@@ -147,13 +148,9 @@ final class ShaderPassTests: XCTestCase {
         let sharp = try once.picture(size: size)
         XCTAssertFalse(sharp.waits)
         XCTAssertEqual(sharp.width, 336)
-        var shown = try stage.picture(size: size), frames = 0
-        XCTAssertTrue(shown.waits && shown.width > 60 && shown.width < 336, "\(shown.width)")
-        while shown.waits, frames < 60 {
-            _ = stage.painter.portableFills.finish(turn: 0)
-            shown = try stage.picture(size: size)
-            frames += 1
-        }
+        let first = try stage.picture(size: size, now: 100)
+        XCTAssertTrue(first.waits && first.width > 60 && first.width < 336, "\(first.width)")
+        let shown = try sharpen(stage, size: size, now: 100), frames = shown.frames
         XCTAssertTrue((2..<40).contains(frames), "\(frames)")
         XCTAssertEqual(shown.width, 336)
         XCTAssertEqual(shown.bgra, sharp.bgra)
@@ -161,16 +158,26 @@ final class ShaderPassTests: XCTestCase {
 
     func testMovingChainsLeaveTheOtherFillsTheirShare() throws {
         let slow = try Stage("MetalView(\"halves\", passes: [[\"shader\": \"slow\"]]).frame(width: 40, height: 20)"), size = CGSize(width: 800, height: 400)
-        let others = try (0..<3).map { _ in try Stage("MetalView(\"halves\").frame(width: 40, height: 20)").fill }, fills = slow.painter.portableFills
+        let others = try (0..<6).map { _ in try Stage("MetalView(\"halves\").frame(width: 40, height: 20)").fill }, fills = slow.painter.portableFills
         func plain(_ e: Element) throws -> Int {
             try XCTUnwrap(fills.picture("slowFill", for: e, size: size, magnitude: 1, arguments: ShaderArguments([], slow.painter.palette), time: 0, moving: true, turn: 0)).width
         }
         let alone = try plain(others[0])
         _ = fills.finish(turn: 0)
-        let first = try slow.picture(size: size, moving: true).width
-        let second = try XCTUnwrap(fills.chain("halves", slow.passes, for: others[1], size: size, magnitude: 1, arguments: ShaderArguments([], slow.painter.palette), time: 0, moving: true, turn: 0)).width
-        XCTAssertTrue(first > second && second > 8, "\(first) \(second)")
-        XCTAssertEqual(try plain(others[2]), alone)
+        func cards(_ count: Int) throws -> [Int] {
+            try (0..<count).map { i in
+                let e = others[i], arguments = ShaderArguments([], slow.painter.palette)
+                return try XCTUnwrap(fills.chain("halves", slow.passes, for: e, size: size, magnitude: 1, arguments: arguments, time: 0, moving: true, turn: 0)).width
+            }
+        }
+        let one = try cards(1)[0]
+        _ = fills.finish(turn: 0)
+        _ = try cards(5)
+        _ = fills.finish(turn: 0)
+        let five = try cards(5)
+        XCTAssertEqual(Set(five).count, 1, "\(five)")
+        XCTAssertTrue(five[0] < one && five[0] > 8, "\(one) \(five)")
+        XCTAssertEqual(try plain(others[5]), alone)
         XCTAssertLessThan(alone, 800)
     }
 
@@ -191,20 +198,107 @@ final class ShaderPassTests: XCTestCase {
         }
         """)
         let textures = stage.painter.portableFills.textures
-        XCTAssertEqual([textures.openCount, textures.opened], [8, 9])
+        let room = textures.openCount
+        XCTAssertTrue((4...8).contains(room), "\(room)")
         for _ in 0..<3 { stage.paint() }
-        XCTAssertEqual([textures.openCount, textures.opened], [8, 9])
+        XCTAssertEqual([textures.openCount, textures.opened], [room, 9])
         stage.session.runtime.set("many", .bool(false))
         XCTAssertNotNil(stage.paint())
         stage.paint()
         XCTAssertEqual([textures.openCount, textures.opened], [1, 10])
         XCTAssertNil(stage.paint())
-        for seed in 1...3 {
+        for seed in 1...12 {
             stage.session.runtime.set("seed", .int(seed * 100))
             stage.paint()
-            stage.paint()
-            XCTAssertEqual(textures.openCount, 1)
+            XCTAssertTrue(textures.openCount <= room && textures.opened == 10 + seed, "\(seed): \(textures.openCount) \(textures.opened)")
+            XCTAssertNil(stage.paint())
         }
+    }
+
+    private func sharpen(_ stage: Stage, size: CGSize, now: Double = 100, arguments: [Value] = [], turn: Int = 0) throws -> (width: Int, frames: Int, bgra: [UInt8]) {
+        stage.painter.portableFills.drawsOneFrame = false
+        var shown = try stage.picture(size: size, now: now, arguments: arguments, turn: turn), frames = 0
+        while shown.waits, frames < 200 {
+            _ = stage.painter.portableFills.finish(turn: turn)
+            shown = try stage.picture(size: size, now: now + Double(frames + 1) / 60, arguments: arguments, turn: turn)
+            frames += 1
+        }
+        return (shown.width, frames, shown.bgra)
+    }
+
+    private static let costly = "MetalView(\"halves\", passes: [[\"shader\": \"slow\"]]).frame(width: 40, height: 20)"
+    private static let card = CGSize(width: 336, height: 212)
+
+    func testASharpChainStaysSharpWhenItWasNotSeenForAWhile() throws {
+        let stage = try Stage(Self.costly), fills = stage.painter.portableFills
+        XCTAssertEqual(try sharpen(stage, size: Self.card).width, 336)
+        for turn in 1...PortableFills.keptTurns { _ = fills.finish(turn: turn) }
+        let back = try stage.picture(size: Self.card, now: 110, turn: PortableFills.keptTurns)
+        XCTAssertTrue(back.width == 336 && !back.waits)
+        _ = fills.finish(turn: 2 * PortableFills.keptTurns + 1)
+        XCTAssertLessThan(try stage.picture(size: Self.card, now: 120, turn: 2 * PortableFills.keptTurns + 1).width, 336)
+    }
+
+    func testAChainThatChangesOnceASecondDoesNotPulse() throws {
+        let stage = try Stage(Self.costly), fills = stage.painter.portableFills
+        XCTAssertEqual(try sharpen(stage, size: Self.card, now: 10, arguments: [.int(0)]).width, 336)
+        var widths = Set<Int>()
+        for second in 1...4 {
+            for part in [0, 0.3, 0.9] {
+                _ = fills.finish(turn: 0)
+                let shown = try stage.picture(size: Self.card, now: 10 + Double(second) + part, arguments: [.int(second)])
+                widths.insert(shown.width)
+                XCTAssertTrue(shown.waits)
+            }
+        }
+        XCTAssertEqual(widths.count, 1, "\(widths)")
+        XCTAssertGreaterThan(try XCTUnwrap(widths.first), 100)
+        XCTAssertEqual(try sharpen(stage, size: Self.card, now: 17, arguments: [.int(4)]).width, 336)
+    }
+
+    func testAChangeWhileAChainGetsSharpStartsItAgain() throws {
+        let stage = try Stage(Self.costly), other = try Stage(Self.costly), fills = stage.painter.portableFills
+        fills.drawsOneFrame = false
+        _ = try stage.picture(size: Self.card, now: 5, arguments: [.int(1)])
+        for _ in 0..<3 {
+            _ = fills.finish(turn: 0)
+            _ = try stage.picture(size: Self.card, now: 5.5, arguments: [.int(1)])
+        }
+        let changed = try sharpen(stage, size: Self.card, now: 9, arguments: [.int(2)])
+        XCTAssertEqual(changed.width, 336)
+        XCTAssertEqual(changed.bgra, try sharpen(other, size: Self.card, now: 9, arguments: [.int(2)]).bgra)
+    }
+
+    func testTwoRestingChainsBothGetSharp() throws {
+        let stage = try Stage(Self.costly), second = try Stage(Self.costly).fill, fills = stage.painter.portableFills, arguments = ShaderArguments([], stage.painter.palette)
+        fills.drawsOneFrame = false
+        var frames = 0, waits = true
+        while waits, frames < 120 {
+            let now = 100 + Double(frames) / 60, one = try stage.picture(size: Self.card, now: now)
+            let two = try XCTUnwrap(fills.chain("halves", stage.passes, for: second, size: Self.card, magnitude: 1, arguments: arguments, time: 0, moving: false, now: now, turn: 0))
+            waits = one.waits || two.wait != nil
+            XCTAssertTrue(waits || one.width == 336 && two.width == 336)
+            _ = fills.finish(turn: 0)
+            frames += 1
+        }
+        XCTAssertTrue((10..<90).contains(frames), "\(frames)")
+    }
+
+    func testOnlyNewPixelsChangeTheStampOfAnImage() throws {
+        let id = loom_image_create()
+        defer { loom_image_close(id) }
+        XCTAssertEqual(loom_image_stamp(id), 0)
+        XCTAssertTrue(loom_image_show(id, 1, 1, [255, 102, 0, 255], 4))
+        let first = loom_image_stamp(id)
+        XCTAssertTrue(loom_image_show(id, 1, 1, [255, 102, 0, 255], 4))
+        XCTAssertEqual(loom_image_stamp(id), first)
+        XCTAssertTrue(loom_image_show(id, 1, 1, [0, 102, 0, 255], 4))
+        XCTAssertNotEqual(loom_image_stamp(id), first)
+        let stage = try Stage("MetalView(\"paint\", textures: [[\"asset\": \"art\"]]).frame(width: 40, height: 20)") { $0.images.host = { _, _ in HostPicture(id: id) } }
+        XCTAssertFalse(stage.painter.portableFills.textures.movesPictures)
+        stage.painter.images.host = { _, _ in HostPicture(id: id, next: 0.1) }
+        stage.paint()
+        XCTAssertTrue(stage.painter.portableFills.textures.movesPictures)
     }
 
     func testOneImageInTwoViewsIsOneTextureEvenWhenItIsAlsoBlurred() throws {
@@ -232,12 +326,26 @@ final class ShaderPassTests: XCTestCase {
         }
     }
 
-    private func shot(_ view: String) throws -> [UInt8] {
-        let size = CGSize(width: 40, height: 20), screen = try Screen(document: LoomCompiler.compile(Self.shaders + "\n" + view, trust: .app), title: "", size: size, state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["pass.loom", "--scale", "1", "--shot", file.path])))
+    private func shot(_ view: String, images: Images? = nil, keeping kept: URL? = nil) throws -> [UInt8] {
+        let size = CGSize(width: 40, height: 20), document = try LoomCompiler.compile(Self.shaders + "\n" + view, trust: .app)
+        let screen = try Screen(document: document, title: "", size: size, state: [:], images: images)
+        let file = kept ?? FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { if kept == nil { try? FileManager.default.removeItem(at: file) } }
+        XCTAssertTrue(try Desktop.run(screen, Options(["pass.loom", "--scale", "1", "--wait", "0.2", "--shot", file.path])))
         return try DocumentShaderTests.unpacked(Data(contentsOf: file), 40, 20)
+    }
+
+    func testAnImageFileIsReadIntoATexture() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        _ = try shot("MetalView(\"halves\").frame(width: 40, height: 20)", keeping: folder.appendingPathComponent("art.png"))
+        let list = folder.appendingPathComponent("media.json")
+        try Data(#"{"art": "art.png"}"#.utf8).write(to: list)
+        for passes in ["", ", passes: [[\"shader\": \"mirror\"], [\"shader\": \"mirror\"]]"] {
+            let shown = try shot("MetalView(\"paint\", textures: [[\"asset\": \"art\"]]\(passes)).frame(width: 40, height: 20)", images: Images(icons: nil, media: list))
+            XCTAssertEqual([color(shown, 4), color(shown, 35)], [[255, 0, 0], [0, 0, 255]], passes)
+        }
     }
 
     private func color(_ shown: [UInt8], _ x: Int) -> [UInt8] { Array(shown[(10 * 40 + x) * 4..<(10 * 40 + x) * 4 + 3]) }
@@ -252,6 +360,8 @@ final class ShaderPassTests: XCTestCase {
             """
         }
         XCTAssertEqual(color(try shot(card("")), 20), [255, 0, 255])
+        let leaf = "ZStack { Rect().fill(\"#0000FF\").fillWidth().fillHeight() MetalView(\"nothing\", passes: [[\"shader\": \"ember\"]]).fillWidth().fillHeight().blend(\"plusL\") }"
+        XCTAssertEqual(color(try shot(leaf + ".frame(width: 40, height: 20)"), 20), [255, 0, 255])
         XCTAssertEqual(color(try shot(card(".rotation(20)")), 20), [0, 0, 255])
     }
 

@@ -1,7 +1,7 @@
 use super::{
-    shade::{Content, Shade},
-    shader,
     passes,
+    shade::{Content, Shade},
+    shader::{self, Color},
     shader_code::{Frame, Grid, Pictures, Program},
     shader_texture,
     stage::soft::round_channel,
@@ -103,11 +103,12 @@ fn content(pixels: &[[u8; 4]], columns: usize, size: [f32; 2]) -> Option<Content
     (rows > 0 && rows * columns == pixels.len()).then(|| Content { pixels, columns, rows, origin: [0.; 2], density: [columns as f32 / size[0], rows as f32 / size[1]] })
 }
 
-fn taps(from: usize, to: usize) -> Vec<(usize, Vec<f32>)> {
+fn taps(from: usize, to: usize, goes_on: bool) -> Vec<(usize, Vec<f32>)> {
     let step = from as f32 / to as f32;
     (0..to).map(|at| {
         if from <= to {
-            let place = ((at as f32 + 0.5) * step - 0.5).clamp(0., (from - 1) as f32);
+            let place = (at as f32 + 0.5) * step - 0.5;
+            let place = if goes_on { place } else { place.clamp(0., (from - 1) as f32) };
             let first = (place as usize).min(from.saturating_sub(2));
             let right = place - first as f32;
             return (first, if from == 1 { vec![1.] } else { vec![1. - right, right] });
@@ -121,21 +122,19 @@ fn taps(from: usize, to: usize) -> Vec<(usize, Vec<f32>)> {
     }).collect()
 }
 
-fn resized(pixels: &[[u8; 4]], columns: usize, [wide, high]: [usize; 2]) -> Vec<[u8; 4]> {
-    let rows = pixels.len() / columns;
+fn resized(cells: Vec<Color>, columns: usize, [wide, high]: [usize; 2], goes_on: bool) -> Vec<Color> {
+    let rows = cells.len() / columns;
     if (columns, rows) == (wide, high) {
-        return pixels.to_vec();
+        return cells;
     }
-    let across = taps(columns, wide);
-    let mut lines: Vec<[f32; 4]> = Vec::with_capacity(wide * rows);
-    for row in pixels.chunks_exact(columns) {
-        lines.extend(across.iter().map(|(first, weights)| -> [f32; 4] {
-            from_fn(|i| weights.iter().zip(&row[*first..]).map(|(weight, pixel)| weight * f32::from(pixel[i])).sum())
-        }));
+    let across = taps(columns, wide, goes_on);
+    let mut lines: Vec<Color> = Vec::with_capacity(wide * rows);
+    for row in cells.chunks_exact(columns) {
+        lines.extend(across.iter().map(|(first, weights)| -> Color { from_fn(|i| weights.iter().zip(&row[*first..]).map(|(weight, cell)| weight * cell[i]).sum()) }));
     }
-    taps(rows, high).iter().flat_map(|(first, weights)| {
+    taps(rows, high, goes_on).iter().flat_map(|(first, weights)| {
         let lines = &lines[first * wide..];
-        (0..wide).map(move |x| from_fn(|i| (weights.iter().zip(lines[x..].iter().step_by(wide)).map(|(weight, line)| weight * line[i]).sum::<f32>() + 0.5) as u8))
+        (0..wide).map(move |x| -> Color { from_fn(|i| weights.iter().zip(lines[x..].iter().step_by(wide)).map(|(weight, line)| weight * line[i]).sum()) })
     }).collect()
 }
 
@@ -158,8 +157,10 @@ pub fn loom_program_blur(across: f32, down: f32, pass: c_slice::Ref<'_, f32>, co
     let enough = from_fn(|axis| [columns, rows][axis].min((CELLS * size[axis] / radius[axis]).ceil().max(1.) as usize) as u32);
     let small = pass.fill_size(size, enough).map(|side| side as usize);
     let density = from_fn(|axis| small[axis] as f32 / size[axis]);
-    let soft = passes::draw(&resized(before, before_columns, small), small[0], [0.; 2], density, size, &passes);
-    out.copy_from_slice(resized(soft.as_chunks::<4>().0, small[0], [columns, rows]).as_flattened());
+    let mut cells: Vec<Color> = before.iter().map(|pixel| pixel.map(|v| f32::from(v) / 255.)).collect();
+    pass.prepare(&mut cells, before_columns, size);
+    let soft = passes::run(resized(cells, before_columns, small, false), small[0], [0.; 2], density, size, &passes, true);
+    out.copy_from_slice(&passes::bytes(&resized(soft, small[0], [columns, rows], true)));
     true
 }
 
@@ -236,13 +237,27 @@ mod tests {
 
     #[test]
     fn a_wide_blur_counts_every_pixel_of_odd_sides_and_of_one_axis() {
-        for (columns, rows) in [(101, 100), (100, 101), (101, 101), (1023, 7), (640, 64)] {
+        for (columns, rows, linear) in [(101, 100, false), (100, 101, false), (101, 101, false), (1023, 7, false), (640, 64, false), (101, 100, true), (100, 101, true), (1023, 7, true)] {
+            let grey = if linear { 188 } else { 128 };
             for radius in [[100., 100.], [100., 0.], [60., 0.]] {
-                let shown = blurred(columns, rows, radius, false, |x, _| if x % 2 == 0 { 255 } else { 0 });
-                assert!(shown.iter().all(|v| v.abs_diff(128) <= 6), "{columns} {rows} {radius:?} {:?} {:?}", shown.iter().min(), shown.iter().max());
-                let shown = blurred(rows, columns, [radius[1], radius[0]], false, |_, y| if y % 2 == 0 { 255 } else { 0 });
-                assert!(shown.iter().all(|v| v.abs_diff(128) <= 6), "{rows} {columns} {radius:?} {:?} {:?}", shown.iter().min(), shown.iter().max());
+                let shown = blurred(columns, rows, radius, linear, |x, _| if x % 2 == 0 { 255 } else { 0 });
+                assert!(shown.iter().all(|v| v.abs_diff(grey) <= 6), "{columns} {rows} {radius:?} {:?} {:?}", shown.iter().min(), shown.iter().max());
+                let shown = blurred(rows, columns, [radius[1], radius[0]], linear, |_, y| if y % 2 == 0 { 255 } else { 0 });
+                assert!(shown.iter().all(|v| v.abs_diff(grey) <= 6), "{rows} {columns} {radius:?} {:?} {:?}", shown.iter().min(), shown.iter().max());
             }
+        }
+    }
+
+    #[test]
+    fn a_wide_blur_keeps_the_edges_of_its_rectangle() {
+        let (columns, rows) = (640, 64);
+        let pixels: Vec<[u8; 4]> = (0..columns * rows).map(|at| if (103..297).contains(&(at % columns)) { [(at % columns - 103) as u8, 90, 200, 255] } else { [255; 4] }).collect();
+        for values in [[40., 40., 5., 103., 0., 194., 64.], [90., 0., 7., 103., 5., 194., 40.], [40., 40., 4., 103., 0., 194., 64.], [30., 20., 0., 0., 0., 0., 0.]] {
+            let sharp = passes::draw(&pixels, columns, [0.; 2], [1.; 2], [640., 64.], &passes::read(&values));
+            let mut quick = vec![0; sharp.len()];
+            assert!(loom_program_blur(640., 64., values.as_slice().into(), 640, pixels.as_flattened().into(), 640, quick.as_mut_slice().into()));
+            let worst = sharp.iter().zip(&quick).map(|(a, b)| a.abs_diff(*b)).max();
+            assert!(worst <= Some(4), "{worst:?} {values:?}");
         }
     }
 
