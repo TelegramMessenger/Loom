@@ -109,6 +109,105 @@ final class PhysicsSimulationTests: XCTestCase {
         }
     }
 
+    private func assertBodiesMatchThePage(_ host: Host, _ message: String) throws {
+        let physics = host.physics, container = try XCTUnwrap(physics.container)
+        var count = 0
+        func check(_ e: Element, _ origin: CGPoint) {
+            for child in e.children {
+                let corner = CGPoint(x: origin.x + child.frame.minX, y: origin.y + child.frame.minY)
+                guard child.style.body != .null else {
+                    check(child, corner)
+                    continue
+                }
+                guard !child.style.hidden else { continue }
+                count += 1
+                guard let i = physics.index[ObjectIdentifier(child)], physics.bodies.indices.contains(i) else { return XCTFail("\(message): no body for \(child.style.id)") }
+                let body = physics.bodies[i], place = CGPoint(x: origin.x + child.frame.midX + child.style.offsetX, y: origin.y + child.frame.midY + child.style.offsetY)
+                XCTAssertTrue(body.element === child, message)
+                XCTAssertEqual(body.spec, child.style.body, message)
+                XCTAssertEqual(body.size, child.frame.size, message)
+                XCTAssertEqual(body.joint, child.style.joint, message)
+                XCTAssertEqual(body.layoutStart, place, message)
+                XCTAssertEqual(physics.byBody[body.id], i, message)
+                if physics.world.bodyType(body.id) == .static {
+                    XCTAssertEqual(physics.world.position(body.id), V2(Float(place.x), Float(place.y)) / physics.config.scale, "\(message): \(child.style.id)")
+                }
+            }
+        }
+        check(container, .zero)
+        XCTAssertEqual(physics.bodies.count, count, message)
+        XCTAssertEqual(physics.index.count, count, message)
+    }
+
+    func testBodiesFollowEveryChangeOfThePage() throws {
+        let host = try Host("""
+        state n = 12
+        state shift = 0
+        state wide = 20
+        state pick = 0
+        state hide = -1
+        state kind = 0
+        state group = 1
+        state pad = 0
+        state deep = false
+        state link = false
+        state first = 0
+        state soft = false
+        VStack(spacing: 0) {
+            Rectangle().frame(width: 10, height: 10 + pad)
+            Physics(gravity: [0, 900], bounds: true) {
+                for i in range(n) key i + first {
+                    if i % 5 == 4 && deep {
+                        ZStack { Rectangle().frame(width: wide, height: 18).body(.dynamic).id("b\\(i)") }.frame(width: 60, height: 40).offset(x: 20 + i * 22, y: 30)
+                    } else {
+                        Rectangle().frame(width: i == pick ? wide : 20, height: 18 + i % 4 * 5)
+                            .offset(x: 20 + i * 22 + (i == pick ? shift : 0), y: 40 + (i % 3) * 50 + pad)
+                            .body(i % 4 == 0 ? (kind == 1 ? .dynamic : .static) : i % 4 == 1 ? (kind == 2 ? .static : .kinematic) : .dynamic, category: i == pick ? group : 1)
+                            .hidden(i == hide).id("b\\(i)")
+                    }
+                }
+                if link { Rectangle().frame(width: 12, height: 12).offset(x: 200, y: 20).body(.dynamic).joint(.rope, to: "b2", length: 80).id("tail") }
+            }.frame(width: 390, height: 320 + pad)
+        }
+        """)
+        var state: UInt64 = 5
+        func random(_ n: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(n))
+        }
+        let edits: [(String, () -> Value)] = [
+            ("n", { .int(random(17)) }), ("shift", { .int(random(60) - 30) }), ("wide", { .int(8 + random(40)) }), ("pick", { .int(random(14)) }),
+            ("hide", { .int(random(16) - 2) }), ("kind", { .int(random(3)) }), ("group", { .int(1 + random(3)) }), ("pad", { .int(random(3) * 7) }),
+            ("deep", { .bool(random(2) == 0) }), ("link", { .bool(random(2) == 0) }), ("first", { .int(random(4)) }),
+        ]
+        for step in 0..<400 {
+            let (name, value) = edits[random(edits.count)]
+            host.runtime.set(name, value())
+            if random(3) == 0 { host.physics.perform("p2d.place", [.string("b\(random(12))"), .int(random(300)), .int(random(300))]) }
+            if random(4) == 0 { host.run(1 / 60) } else { host.update() }
+            try assertBodiesMatchThePage(host, "step \(step), \(name)")
+        }
+    }
+
+    func testTheFirstOfTwoBodiesWithOneIdAnswersAlsoAfterARename() throws {
+        let host = try Host("""
+        state name = "one"
+        Physics(gravity: [0, 0]) {
+            Rectangle().frame(width: 10, height: 10).offset(x: 20, y: 20).body(.dynamic).id(name)
+            Rectangle().frame(width: 10, height: 10).offset(x: 120, y: 20).body(.dynamic).id("two")
+            Rectangle().frame(width: 10, height: 10).offset(x: 220, y: 20).body(.dynamic).id("two")
+        }.frame(width: 400, height: 300)
+        """)
+        XCTAssertEqual(host.physics.body(named: "two"), 1)
+        XCTAssertNil(host.physics.body(named: "three"))
+        host.set("name", .string("two"))
+        XCTAssertEqual(host.physics.body(named: "two"), 0)
+        XCTAssertNil(host.physics.body(named: "one"))
+        host.physics.perform("p2d.velocity", [.string("two"), .int(60), .int(0)])
+        host.run(0.5)
+        XCTAssertEqual(host.physics.bodies.map { host.physics.world.linearVelocity($0.id).x > 0 }, [true, false, false])
+    }
+
     func testContainerArgumentsStayInTheirRanges() {
         let wild = P2Configuration(record(("scale", .double(0)), ("gravity", .list([.double(.nan), .double(1e30)])), ("substeps", .double(1e30)), ("hz", .double(-4)),
                                           ("seed", .double(-1e300)), ("maxBodies", .double(1e18)), ("inertia", .double(7)), ("bounds", .bool(false)), ("paused", .bool(true))), trust: .app, budget: nil)
