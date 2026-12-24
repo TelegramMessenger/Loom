@@ -476,6 +476,10 @@ int64_t loom_protection_run(bool opens, LoomClipboardBytes data, LoomClipboardBy
 bool loom_protection_take(LoomClipboardBuffer bytes);
 LoomAppearance loom_appearance_state(void);
 void loom_appearance_observe(void (*_Nonnull changed)(void));
+bool loom_assistive_screen_reader(void);
+bool loom_assistive_observe(void (*_Nonnull changed)(void));
+void loom_assistive_stop(void);
+bool loom_assistive_announce(uint64_t window, const char *_Nonnull text);
 void loom_sound_beep(void);
 typedef struct { const int16_t *_Nonnull data; size_t length; } LoomSpeechSamples;
 void loom_speech_engines(void (*_Nonnull attribute)(const char *_Nonnull engine, const char *_Nonnull name, const char *_Nonnull value));

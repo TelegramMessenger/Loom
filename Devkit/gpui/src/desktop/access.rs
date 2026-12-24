@@ -5,7 +5,10 @@ use gpui::{
     accesskit::{ActionData, CustomAction, Node, NodeId, Rect},
 };
 use safer_ffi::prelude::*;
-use std::cell::{Cell, RefCell};
+use std::{
+    cell::{Cell, RefCell},
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 const DISABLED: u32 = 1;
 const CHECKABLE: u32 = 1 << 1;
@@ -320,10 +323,30 @@ pub fn swap(kept: &mut Kept) {
     TREE.with_borrow_mut(|tree| std::mem::swap(tree, &mut kept.0));
 }
 
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "windows")]
+pub fn is_active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
+}
+
+fn set_active(active: bool) {
+    if ACTIVE.swap(active, Ordering::Relaxed) != active {
+        #[cfg(target_os = "windows")]
+        super::assistive::notify_access_changed();
+    }
+}
+
+#[cfg(all(test, target_os = "windows"))]
+pub(super) fn set_active_for_test(active: bool) {
+    set_active(active);
+}
+
 pub fn begin(window: &Window, now: f64) {
     let active = window.is_a11y_active();
     let scale = f64::from(window.scale_factor());
     TREE.with_borrow_mut(|tree| tree.begin(active, scale, now));
+    set_active(active);
 }
 
 pub fn next_update(now: f64) -> Option<f64> {
@@ -332,6 +355,7 @@ pub fn next_update(now: f64) -> Option<f64> {
 
 pub fn reset() {
     TREE.with_borrow_mut(|tree| *tree = Tree::default());
+    set_active(false);
 }
 
 pub fn changed() -> bool {
