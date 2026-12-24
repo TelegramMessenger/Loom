@@ -54,4 +54,21 @@ final class SVGShapeRulesTests: XCTestCase {
         XCTAssertEqual(try dashes("stroke-dasharray='10 5' pathLength='50'"), [20, 10])
         XCTAssertEqual(try dashes("stroke-dasharray='10 5' pathLength='-1'"), [10, 5])
     }
+
+    func testADrawingWithoutASizeSaysWhatIsLost() throws {
+        let tall = "<rect x='20' y='20' width='160' height='160'/>"
+        XCTAssertEqual(try compile(tall, "", warnings: ["without a viewBox the size is 300 x 150, and the drawing reaches outside"]).viewBox, [0, 0, 300, 150])
+        XCTAssertEqual(try compile(tall, "height='40'", warnings: ["without a viewBox the size is 300 x 40, and the drawing reaches outside"]).viewBox, [0, 0, 300, 40])
+        XCTAssertEqual(try compile(tall, "height='180'").viewBox, [0, 0, 300, 180])
+        XCTAssertEqual(try compile(tall, "width='60' height='40'").viewBox, [0, 0, 60, 40])
+        XCTAssertEqual(try compile(tall, "viewBox='0 0 5 6'").viewBox, [0, 0, 5, 6])
+        XCTAssertEqual(try compile("<rect width='9' height='9'/>", "").viewBox, [0, 0, 300, 150])
+        XCTAssertEqual(try compile("<path d='M150000 0h9v9z'/>", "width='200000'").width, 100_000)
+    }
+
+    func testABrokenSizeIsRefusedBeforeAnythingElse() {
+        for (root, path) in [("font-size='1e308em' width='0em'", "M0 0h9v9z"), ("width='-1e19'", "M2e15 0h9v9z"), ("height='1e308pt'", "M0 0h9v9z"), ("width='-1e308em' font-size='1e300'", "M0 0h9v9z")] {
+            XCTAssertThrowsError(try LoomSVG.compile("<svg \(root)><path d='\(path)'/></svg>"), root)
+        }
+    }
 }

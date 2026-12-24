@@ -17,6 +17,7 @@ public enum LoomSVG {
         var builder = SVGBuilder(limits: limits)
         try builder.build(root)
         if let problem = builder.c.validate(limits) { throw SVGError(message: problem) }
+        builder.warnAboutMissingSize()
         return (LoomVector(builder.c), builder.warnings)
     }
 
@@ -388,6 +389,7 @@ struct SVGBuilder {
     var useDepth = 0
     var markerContext: VectorNode?
     var boxClipDepth = 0
+    var isMissingSize = false
     var viewport = CGSize(width: 300, height: 150)
     var fontSize: Double = 16
     var rootFontSize: Double = 16
@@ -448,6 +450,13 @@ struct SVGBuilder {
         (c.align, c.slice) = SVGBuilder.aspect(root.attrs[.preserveAspectRatio])
         viewport = CGSize(width: vb[2], height: vb[3])
         try element(root, isRoot: true, style: SVGStyle(), pending: .identity)
+        isMissingSize = box.count != 4 && (w == nil || h == nil)
+    }
+
+    mutating func warnAboutMissingSize() {
+        let (width, height) = (c.viewBox[2], c.viewBox[3])
+        guard isMissingSize, reachesOutside(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)), from: 0, .identity) else { return }
+        warn("without a viewBox the size is \(Int(width)) x \(Int(height)), and the drawing reaches outside")
     }
 
     mutating func rootLength(_ root: XMLElement, _ name: SVGName) -> Double? {
