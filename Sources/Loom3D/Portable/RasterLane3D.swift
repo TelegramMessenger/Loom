@@ -418,7 +418,7 @@ final class RasterLane3D {
                 return infos = SIMD4(repeating: RasterLane3D.packed(AsciiBuffer3D.clear))
             }
             let t = frame.triangles[Int(id) - 1]
-            guard !t.isEven || frame.light.fogs else { return colors = Self.bytes(RasterQuad3D(t.even)) }
+            guard !t.isEven || frame.light.fogs && !frame.surfaces[Int(t.surface)].custom else { return colors = Self.bytes(RasterQuad3D(t.even)) }
             reach = 4
             colors = shaded(frame, t, x: x, y: y, seen)
         }
@@ -447,6 +447,7 @@ final class RasterLane3D {
             let surface = frame.surfaces[Int(t.surface)]
             var base = RasterQuad3D(shares.mixed(a.color.x, b.color.x, c.color.x), shares.mixed(a.color.y, b.color.y, c.color.y),
                                     shares.mixed(a.color.z, b.color.z, c.color.z))
+            if surface.custom { return Self.bytes(base) }
             if surface.texture >= 0 {
                 let u = shares.mixed(a.uv.x, b.uv.x, c.uv.x), v = shares.mixed(a.uv.y, b.uv.y, c.uv.y)
                 for i in 0..<4 where seen[i] {

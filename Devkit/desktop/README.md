@@ -105,7 +105,7 @@ The desktop simulation uses deterministic birth times and random ranges. Fields 
 
 ## 3D scenes
 
-`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. The renderer skips glyph materials, `Particles3D`, tilt-shift and `Panel3D`. Shader materials draw as `lambert`, `mist`, `cloudShadows` and `idleFps` are ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second. The host reports no key releases, so `on key(code, down)` only runs with `down` true.
+`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. Moving `cloudShadows` shade the sunlit parts of the scene and `mist` blends low surfaces toward the fog colour. The renderer skips `Particles3D`, tilt-shift and `Panel3D`. Shader materials draw as `lambert`, `idleFps` is ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second. The host reports no key releases, so `on key(code, down)` only runs with `down` true.
 
 For `.ascii`, LoomDesktop renders a grid of cells with its monospaced font. See the [ASCII farm](../../Sources/LoomGalleryDemos/GalleryAscii.swift) for sky, water, grass and daylight controls. Font metrics and glyph coverage depend on the platform.
 
@@ -309,6 +309,21 @@ python3 -B Tests/parity/check.py ../telegram-macos --cli loomc-telegram --deskto
 ```
 
 `--fixture` draws a mock the way `loom shot` does: at the state the mock leaves, with animations at rest and the same stand-ins for missing pictures.
+
+## Spelling
+
+On Linux and Windows `--spell` checks a text and prints every misspelled word with up to eight corrections. The exit status is 1 if it found one, and 2 without a dictionary that it can read:
+
+```sh
+./LoomDesktop --spell "I cannot beleive it"
+beleive: believe, believed, believer, believes, beehive
+```
+
+`LoomSpelling` reads Hunspell dictionaries, a `.dic` and an `.aff` file with the same name. LoomDesktop has none of its own. It looks in the folders of `DICPATH`, and on Linux also in `hunspell` and `myspell` of the system's data folders, where packages like `hunspell-en-us` and `hunspell-ru` install them. `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` choose the languages. For a script that none of them uses, up to three installed languages count together, and English for Latin letters. Words in a script without a dictionary are left out, and so are Thai, Lao, Khmer, Burmese, Chinese and Japanese, which put no spaces between words. `--verbose` prints the names of the dictionaries.
+
+Links, addresses, names with `@`, tags, words with digits and capital abbreviations of up to five letters are not checked.
+
+Not read are `PHONE` tables, `COMPLEXPREFIXES`, the replacement in `CHECKCOMPOUNDPATTERN`, the Hungarian rules in `SYLLABLENUM`, and the ISCII encoding. There is no grammar check. Text fields don't check their text yet.
 
 ## Input methods
 

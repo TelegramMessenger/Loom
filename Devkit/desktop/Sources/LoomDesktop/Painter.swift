@@ -290,6 +290,7 @@ final class Painter {
         if e.kind == .codeField { made.digits = (kept as? Look)?.digits ?? CodeDigits(e) }
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
         made.roll = (kept as? Look)?.roll
+        made.asked = (kept as? Look)?.asked
         if swappingNodes.indices.contains(Int(e.node)), swappingNodes[Int(e.node)] { made.children = (kept as? Look)?.children ?? SwappedChildren(e) }
         return made
     }
@@ -1209,7 +1210,7 @@ final class Painter {
             draw(letters, e, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, c, inner)
         case .image:
             let imageRadii = s.clip || (LoomImagePlacement(s.contentMode) ?? .fit).clips ? radii : Radii()
-            asking(for: e.frame.size, look.padding) { picture(e, look, c, inner, imageRadii, blur: shown?.blur ?? look.blur) }
+            asking(e, look, shown: bounds.size) { picture(e, look, c, inner, imageRadii, blur: shown?.blur ?? look.blur) }
             flights?.cover(e, c, inner, imageRadii, in: self)
             if !s.checkmark.isEmpty { checkmark(e, look, c, inner, turn: turn) }
         case .svg:
@@ -1217,7 +1218,7 @@ final class Painter {
                 let stroke = VectorStroke(LoomStrokeOverride(s), trim: shown?.pathStroke, dashPhase: shown?.dashPhase, lineWidth: shown?.strokeWidth, unit: c.t.magnitude)
                 c.vector(vector, inner, current: palette.ink(foreground(e), "text"), tint: palette.ink(s.tint), stroke: stroke, clipToFrame: true)
             }
-        case .media: asking(for: e.frame.size, look.padding) { media(e, c, inner, radii) }
+        case .media: asking(e, look, shown: bounds.size) { media(e, c, inner, radii) }
         case .divider: divider(e, c, inner, shown?.dividerInk)
         case .toggle: toggle(e, look, c, bounds)
         case .segments: if !drawGlassSegments(e, c) { segments(e, c, blurred: blurred) }
@@ -1633,10 +1634,16 @@ final class Painter {
         CGSize(width: max(0, size.width - padding.horizontal), height: max(0, size.height - padding.top - padding.bottom))
     }
 
-    private func asking(for size: CGSize, _ padding: Insets, _ draw: () -> Void) {
-        restingSize = Self.pictureSize(size, padding)
+    private func asking(_ e: Element, _ look: Look, shown: CGSize, _ draw: () -> Void) {
+        let size = e.frame.size, end = Self.pictureSize(size, look.padding)
+        if look.asked != end, look.asked == nil || shown == size || !endsOutside(e) { look.asked = end }
+        restingSize = look.asked
         draw()
         restingSize = nil
+    }
+
+    private func endsOutside(_ e: Element) -> Bool {
+        !Self.window(e, bodies).area(CGRect(origin: .zero, size: e.frame.size)).touches(Area(CGRect(origin: .zero, size: screen)), within: 60)
     }
 
     func hosted(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?) -> Bool {

@@ -101,38 +101,48 @@ private struct WaveFormat {
               count <= (limits.maxPayloadBytes - LoomAudioPayload.headerSize) / 4 else {
             throw LoomAudioPayloadError.limitExceeded
         }
-        var samples = [Float]()
-        samples.reserveCapacity(count)
-        for channel in 0..<channels {
-            var offset = audio.lowerBound + channel * width
-            for _ in 0..<frames {
-                samples.append(try sample(data, at: offset))
-                offset += stride
+        var samples = [Float](repeating: 0, count: count)
+        let valid: Bool
+        if #available(macOS 10.14.4, *) {
+            let start = audio.lowerBound - data.startIndex
+            let bytes = data.span.extracting(start..<(start + audio.count))
+            switch width {
+            case 1: valid = fill(&samples) { UInt64(bytes[$0]) }
+            case 2: valid = fill(&samples) { UInt64(LoomWireBytes.u16(bytes, at: $0)) }
+            case 3: valid = fill(&samples) { UInt64(LoomWireBytes.u16(bytes, at: $0)) | UInt64(bytes[$0 + 2]) << 16 }
+            case 4: valid = fill(&samples) { UInt64(LoomWireBytes.u32(bytes, at: $0)) }
+            default: valid = fill(&samples) { UInt64(LoomWireBytes.u32(bytes, at: $0)) | UInt64(LoomWireBytes.u32(bytes, at: $0 + 4)) << 32 }
+            }
+        } else {
+            valid = fill(&samples) { offset in
+                (0..<width).reduce(0) { $0 | UInt64(data[audio.lowerBound + offset + $1]) << ($1 * 8) }
             }
         }
+        guard valid else { throw LoomAudioPayloadError.badSamples }
         return LoomAudioPayload(sampleRate: rate, channels: channels, frames: frames, samples: samples)
     }
 
-    private func sample(_ data: Data, at offset: Int) throws -> Float {
-        if floatingPoint {
-            let value: Double
-            if width == 4 {
-                value = Double(Float(bitPattern: LoomWireBytes.word(data, at: offset, as: UInt32.self)))
-            } else {
-                value = Double(bitPattern: LoomWireBytes.word(data, at: offset, as: UInt64.self))
+    @inline(__always)
+    private func fill(_ samples: inout [Float], word: (Int) -> UInt64) -> Bool {
+        let frames = samples.count / channels, stride = channels * width
+        var valid = true
+        for channel in 0..<channels {
+            for frame in 0..<frames {
+                let (sample, fits) = convert(word(frame &* stride &+ channel &* width))
+                samples[channel &* frames &+ frame] = sample
+                valid = fits && valid
             }
-            guard abs(value) <= Double(LoomAudioPayload.maxAmplitude) else { throw LoomAudioPayloadError.badSamples }
-            return Float(value)
         }
-        let raw: UInt32
-        switch width {
-        case 1: raw = UInt32(data[offset]) ^ 0x80
-        case 2: raw = UInt32(LoomWireBytes.word(data, at: offset, as: UInt16.self))
-        case 3: raw = UInt32(LoomWireBytes.word(data, at: offset, as: UInt16.self)) | UInt32(data[offset + 2]) << 16
-        default: raw = LoomWireBytes.word(data, at: offset, as: UInt32.self)
+        return valid
+    }
+
+    @inline(__always)
+    private func convert(_ word: UInt64) -> (sample: Float, valid: Bool) {
+        if floatingPoint {
+            let value = width == 4 ? Double(Float(bitPattern: UInt32(truncatingIfNeeded: word))) : Double(bitPattern: word)
+            return (Float(value), abs(value) <= Double(LoomAudioPayload.maxAmplitude))
         }
-        guard raw & paddingMask == 0 else { throw LoomAudioPayloadError.badSamples }
-        let signed = Int32(bitPattern: raw << (32 - width * 8))
-        return Float(signed) / 2_147_483_648
+        let raw = UInt32(truncatingIfNeeded: word) ^ (width == 1 ? 0x80 : 0)
+        return (Float(Int32(bitPattern: raw << (32 - width * 8))) / 2_147_483_648, raw & paddingMask == 0)
     }
 }

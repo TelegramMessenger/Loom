@@ -1028,6 +1028,37 @@ final class AnimationTests: XCTestCase {
         }
     }
 
+    func testAPictureIsNotAskedForInASizeThatWillNotBeSeen() throws {
+        let stage = try Stage(Self.turns + """
+        ZStack(alignment: .topLeading) {
+            Image("leaves").padding(h: 6, v: 2).frame(width: on ? 80 : 40, height: 40).cornerRadius(on ? 8 : 2).margin(leading: on ? 400 : 0)
+            Media("scrolls").frame(width: on ? 90 : 60, height: 30).offset(y: on ? -300 : 20)
+            Image("stays").frame(width: on ? 80 : 40, height: 40).margin(leading: on ? 230 : 0)
+        }.fillWidth().fillHeight()
+        """)
+        var asked: [String: CGFloat] = [:]
+        stage.painter.images.host = { name, size in
+            asked[name] = size.width
+            return HostPicture(id: 0)
+        }
+        func widths(_ draw: () throws -> Void) rethrows -> [String: CGFloat] {
+            asked = [:]
+            try draw()
+            return asked
+        }
+        let small: [String: CGFloat] = ["leaves": 28, "scrolls": 60, "stays": 40]
+        XCTAssertEqual(widths { stage.draw(0) }, small)
+        XCTAssertTrue(stage.session.runtime.handle("turn", []))
+        for time in [1, 1.05, 1.1] { XCTAssertEqual(widths { stage.draw(time) }, ["leaves": 28, "scrolls": 60, "stays": 80]) }
+        XCTAssertEqual(widths { stage.draw(3) }, ["stays": 80])
+        stage.size.width = 500
+        XCTAssertEqual(widths { stage.draw(4) }, ["leaves": 68, "stays": 80])
+        stage.size.width = 200
+        XCTAssertTrue(stage.session.runtime.handle("turn", []))
+        stage.draw(5)
+        for time in [5.9, 7] { XCTAssertEqual(widths { stage.draw(time) }, small) }
+    }
+
     func testAViewWithAMaskIsDrawnWhileAnUpdateMovesAnother() throws {
         let stage = try Stage(Self.turns + """
         ZStack(alignment: .topLeading) {

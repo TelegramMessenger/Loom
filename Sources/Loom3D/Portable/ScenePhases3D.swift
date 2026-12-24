@@ -11,6 +11,7 @@ struct ScenePhases3D {
     private(set) var gustTurns: Double = 0
     private(set) var sway: Double = 0
     private(set) var clouds = SIMD2<Double>(0, 0)
+    private(set) var cloudsMoving = false
     private(set) var direction = F3(0.94, 0, 0.34)
 
     func gustWave(_ root: F3, _ time: Float) -> Float {
@@ -47,6 +48,8 @@ struct ScenePhases3D {
             sway = (1.05 * gust * now).truncatingRemainder(dividingBy: 2 * .pi)
             clouds = -cloudVelocity(gust) * now
         }
+        let drifting = target > 0 || gust > 1e-4
+        cloudsMoving = cloudVelocity(drifting ? 1 : 0) != .zero
         time = now
     }
 }

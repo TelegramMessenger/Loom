@@ -133,7 +133,7 @@ public final class SceneDriver3D {
     }
 
     private var isLively: Bool {
-        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites || raster.animatesGrass || asciiAnimating || liveGlyphs
+        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites || raster.animatesGrass || raster.animatesClouds || asciiAnimating || liveGlyphs
     }
 
     private var asciiAnimating: Bool {
@@ -202,6 +202,7 @@ public final class SceneDriver3D {
         view.shadows = SceneShadows3D(fields)
         scene.linear = fields?["linear"]?.isTruthy ?? false
         view.linear = scene.linear
+        view.atmosphere = view.linear ? SceneAtmosphere3D() : SceneAtmosphere3D(fields)
         gust = Scene3DModel.float(fields?["gust"], 1).clamped(0...6)
         contactShadows = !view.linear && (fields?["contactShadows"]?.isTruthy ?? true)
         asciiConfig = view.linear ? nil : Ascii3DConfig(fields?["ascii"])
@@ -394,8 +395,8 @@ public final class SceneDriver3D {
         updateWorld()
         if asciiConfig != nil && glyphProvider != nil { sprites.removeAll() } else { updateSprites(sprite) }
         if width == self.width, height == self.height, !pixels.isEmpty, !needsDraw { return false }
-        if scene.hasGrass || !scene.swayNodes.isEmpty || !scene.liveNodes.isEmpty {
-            view.phases.advance(scene, gust: gust)
+        if scene.hasGrass || !scene.swayNodes.isEmpty || !scene.liveNodes.isEmpty || view.atmosphere.casts {
+            view.phases.advance(scene, gust: gust, cloudSpeed: view.atmosphere.cloudSpeed)
             scene.gust = Float(view.phases.gust)
         }
         view.viewProj = cameraProjection(after: unseen, drawing: true)
