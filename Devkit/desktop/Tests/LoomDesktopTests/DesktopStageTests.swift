@@ -782,6 +782,53 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(order(), [false, true])
     }
 
+    func testRaisedPartsAreDrawnOverAHostedViewThatHasTheCornersOfItsPlace() throws {
+        let drew = Desktop.drawsFrames
+        defer { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        let source = """
+        state title = true
+        state corner = 20
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                if title { ZStack(alignment: .topLeading) { Rect().fill("#ff0000").frame(width: 80, height: 20).aboveNatives().zIndex(1) }.id("title") }
+                Media("slot").id("slot").frame(width: 80, height: 80)
+                Rect().fill("#00ff00").frame(width: 80, height: 10).margin(top: 70)
+            }.frame(width: 80, height: 80).cornerRadius(corner).clip()
+        }.fillWidth().fillHeight()
+        """
+        let content = LoomView(document: try LoomCompiler.compile("Rect().fill(\"#0000ff\").fillWidth().fillHeight()"), context: context(.standard), trust: .app)
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        view.media = { _, _ in LoomViewSlot(content) }
+        try show(view)
+        XCTAssertEqual([content.cornerRadius, content.masksToBounds ? 1 : 0], [20, 1])
+        let screen = stage.screen
+        func colors() throws -> [[UInt8]] {
+            draw()
+            let root = try XCTUnwrap(screen.runtime.root)
+            let image = try XCTUnwrap(screen.picture(of: root, scale: 1))
+            return [(1, 1), (40, 10), (40, 40), (40, 75), (1, 78)].map { x, y in Array(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(4)) }
+        }
+        let paper: [UInt8] = [255, 255, 255, 255], red: [UInt8] = [0, 0, 255, 255], blue: [UInt8] = [255, 0, 0, 255]
+        XCTAssertEqual(try colors(), [paper, red, blue, blue, paper])
+        XCTAssertEqual(try colors(), [paper, red, blue, blue, paper])
+        view.runtime.set("title", .bool(false))
+        settle()
+        XCTAssertEqual(try colors(), [paper, blue, blue, blue, paper])
+        view.runtime.set("corner", .double(0))
+        settle()
+        XCTAssertEqual(content.cornerRadius, 0)
+        XCTAssertEqual(try colors(), [blue, blue, blue, blue, blue])
+    }
+
+    func testAKeyItsDocumentPassesOnIsNotTaken() throws {
+        let view = LoomView(document: try LoomCompiler.compile("on key(name) { if name == \"escape\" { emit(\"pass\") } }\nRect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        view.onEmit = { [weak view] name, _ in if name == "pass" { view?.passEvent() } }
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        XCTAssertFalse(screen.offers("key", [.string("escape")]))
+        XCTAssertTrue(screen.offers("key", [.string("enter")]))
+    }
+
     func testAHostGivesItsViewTooltipsWhileItKeepsThem() throws {
         let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
         try show(view)

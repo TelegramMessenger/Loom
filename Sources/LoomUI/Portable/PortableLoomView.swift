@@ -13,6 +13,7 @@ public protocol LoomViewSurface: AnyObject {
     func focusInput(_ element: Element) -> Bool
     func showInputCaptureHint()
     func releasePointerLock()
+    func passEvent()
     func conceal(_ element: Element, _ hidden: Bool)
     func press(_ element: Element, _ pressed: Bool)
     func dragFiles(_ paths: [String]) -> Bool
@@ -94,6 +95,7 @@ public extension LoomViewSurface {
     func focusInput(_ element: Element) -> Bool { false }
     func showInputCaptureHint() {}
     func releasePointerLock() {}
+    func passEvent() {}
     func conceal(_ element: Element, _ hidden: Bool) {}
     func press(_ element: Element, _ pressed: Bool) {}
     func dragFiles(_ paths: [String]) -> Bool { false }
@@ -259,6 +261,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     weak var documentLayer: SimpleLayer?
     private var slots: LoomNativeSlotRegistry?
     private var mounted: [Element] = []
+    private var rounded: [ObjectIdentifier: Rounded] = [:]
+
+    private struct Rounded {
+        weak var view: LoomHostView?
+        let masked: Bool
+    }
     var controlTimelines: [ObjectIdentifier: LoomControlTimeline] = [:]
     var controlTimelineStop: (() -> Void)?
     public var allowsHitTest: ((CGPoint) -> Bool)?
@@ -761,14 +769,36 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
         visit(runtime.root)
         for element in mounted where !live.contains(where: { $0 === element }) {
+            slots.host(of: element)?.hostView.map { round($0, 0) }
             slots.unmount(element)
             controlTimelines[ObjectIdentifier(element)] = nil
         }
         mounted = live
         for element in live {
-            guard let control = slots.mount(element, frame: rect(of: element), theme: theme) as? LoomNativeAnimatedControl else { continue }
+            let mounted = slots.mount(element, frame: rect(of: element), theme: theme)
+            slots.host(of: element)?.hostView.map { round($0, hostedRadius(of: element)) }
+            guard let control = mounted as? LoomNativeAnimatedControl else { continue }
             syncControlTimeline(control, element, id: ObjectIdentifier(element))
         }
+    }
+
+    private func hostedRadius(of element: Element) -> CGFloat {
+        let frame = rect(of: element)
+        return sequence(first: element, next: \.parent).reduce(0) { radius, clip in
+            guard clip.style.cornerRadius > 0, clip === element || HostedClipPlan.clip(of: clip, viewports: false) != nil else { return radius }
+            var plan = HostedClipPlan(frame: frame, flipsY: false, overflows: false)
+            let bounds = rect(of: clip)
+            _ = plan.addBounds(bounds, radius: HostedClipPlan.radius(clip.style.cornerRadius, in: bounds.size, unlimited: false), uniform: true, continuous: false)
+            return max(radius, plan.frameRadius ?? 0)
+        }
+    }
+
+    private func round(_ view: LoomHostView, _ radius: CGFloat) {
+        let id = ObjectIdentifier(view), known = rounded[id].flatMap { $0.view === view ? $0 : nil }
+        guard known != nil || radius > 0 && view.cornerRadius == 0 else { return }
+        let masked = known?.masked ?? view.masksToBounds
+        rounded[id] = radius > 0 ? Rounded(view: view, masked: masked) : nil
+        (view.cornerRadius, view.masksToBounds) = (radius, masked || radius > 0)
     }
 
     public override func frameSizeDidChange(from previous: CGSize) {
