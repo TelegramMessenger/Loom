@@ -1182,13 +1182,19 @@ struct SVGBuilder {
     static let drawable: Set<String> = ["g", "svg", "a", "switch", "use", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon"]
 
     static func switchChoice(_ e: XMLElement) -> [XMLElement] {
-        let eligible = e.children.filter { $0.attrs["requiredExtensions"] == nil && !ignoredSilently.contains($0.name) }
+        let eligible = e.children.filter { $0.attrs["requiredExtensions"] == nil && isForEnglish($0) && !ignoredSilently.contains($0.name) }
         return (eligible.first { drawable.contains($0.name) } ?? eligible.first).map { [$0] } ?? []
+    }
+
+    static func isForEnglish(_ e: XMLElement) -> Bool {
+        guard !e.attrs.others.isEmpty, let languages = e.attrs.others["systemLanguage"] else { return true }
+        return languages.lowercased().split(separator: ",").contains { String($0).trimmed(newlines: true).split(separator: "-").first == "en" }
     }
 
     mutating func element(_ e: XMLElement, isRoot: Bool = false, style parentStyle: SVGStyle, pending: CGAffineTransform, extra: CGAffineTransform = .identity) throws {
         try spendVisit()
         if SVGBuilder.ignoredSilently.contains(e.name) { return }
+        guard SVGBuilder.isForEnglish(e) else { return }
         if let message = SVGBuilder.unsupported[e.name] { warn(message); return }
         var p = props(e)
         scanUnsafe(e.attrs)
@@ -1735,6 +1741,7 @@ struct SVGBuilder {
         defer { fontSize = savedFontSize }
         for e in list {
             try spendVisit()
+            guard SVGBuilder.isForEnglish(e) else { continue }
             let p = props(e)
             if p[.display]?.trimmed().lowercased() == "none" { continue }
             let s = inherit(style, p)
