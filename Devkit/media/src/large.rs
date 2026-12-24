@@ -9,7 +9,7 @@ use zune_jpeg::{
 };
 
 const MAX_FILE_EDGE: usize = 16_384;
-const MAX_FILE_PIXELS: usize = 48 << 20;
+pub(super) const MAX_FILE_PIXELS: usize = 48 << 20;
 const MAX_COEFFICIENT_BYTES: usize = 160 << 20;
 const PIXELS_PER_BYTE: usize = 256;
 
