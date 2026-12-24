@@ -24,7 +24,7 @@ enum ShaderFill: String {
     }
 }
 
-struct ShaderArguments {
+struct ShaderArguments: Blended {
     private(set) var values = [SIMD4<Float>](repeating: .zero, count: 8)
 
     init(_ list: [Value], _ palette: Palette, limit: Double = 1e6) {
@@ -47,9 +47,55 @@ struct ShaderArguments {
         values[2].x = plan.invert ? 1 : 0
     }
 
+    func blended(_ to: Self, _ t: Double) -> Self {
+        var shown = self
+        for i in values.indices { shown.values[i] += (to.values[i] - values[i]) * Float(t) }
+        return shown
+    }
+
     func ink(_ index: Int) -> Ink? {
         let v = values[index]
         return v.w > 0 ? Ink(Double(v.x), Double(v.y), Double(v.z), Double(v.w)) : nil
+    }
+}
+
+private final class FillMotion {
+    private struct Passes: Blended {
+        let values: [LoomShaderPass]
+
+        func blended(_ to: Self, _ t: Double) -> Self {
+            Passes(values: LoomShaderPass.mix(values, to.values, Float(t)))
+        }
+    }
+
+    private var link: ElementLink?
+    private var turn = 0
+    private var shader: ShaderFill?
+    private var arguments: Track<ShaderArguments>
+    private var passes: Track<Passes>
+
+    init(_ args: ShaderArguments, _ chain: [LoomShaderPass]) {
+        arguments = Track(args)
+        passes = Track(Passes(values: chain))
+    }
+
+    func sample(_ fill: ShaderFill, _ e: Element, _ painter: Painter, tween: Bool, args: inout ShaderArguments, chain: inout [LoomShaderPass]) -> Bool {
+        let follows = link === e.link && shader == fill && (turn == painter.turn || turn &+ 1 == painter.turn)
+        link = e.link
+        turn = painter.turn
+        shader = fill
+        if !follows || painter.reducesMotion {
+            arguments = Track(args)
+            passes = Track(Passes(values: chain))
+            return false
+        }
+        let now = painter.animations.clock(e, at: painter.time + painter.animations.lag)
+        let curve = painter.animations.curves(e.style).dress
+        let shape = passes.target.values
+        let matches = shape.count == chain.count && zip(shape, chain).allSatisfy { $0.sameShape($1) }
+        args = arguments.aim(args, tween ? curve : nil, at: now)
+        chain = passes.aim(Passes(values: chain), matches ? curve : nil, at: now).values
+        return (arguments.running || passes.running) && !painter.animations.stands(e)
     }
 }
 
@@ -59,6 +105,7 @@ final class ShaderTime {
     private var spec: LoomShaderClock?
     private var clock: LoomShaderClockState?
     private(set) var seconds = 0.0
+    fileprivate var fillMotion: FillMotion?
 
     static func of(_ e: Element) -> ShaderTime {
         if let known = e.renderObject as? ShaderTime { return known }
@@ -196,17 +243,37 @@ struct ShaderBlob {
 }
 
 extension Canvas {
-    fileprivate func shader(_ kind: UInt32, _ arguments: ShaderArguments, at time: Float, _ rect: CGRect, _ radii: Radii) -> Bool {
+    fileprivate func shader(_ kind: UInt32?, _ arguments: ShaderArguments, at time: Float, _ rect: CGRect, _ radii: Radii, passes: [LoomShaderPass] = []) -> Bool {
         let whole = t.area(rect), scaled = radii.isZero ? radii : radii.map { $0 * t.magnitude }
         guard whole.width > 0, whole.height > 0 else { return true }
         func paint(_ shown: Area, _ corners: Radii, opacity: Double) -> Bool {
             guard shown.width > 0, shown.height > 0 else { return true }
+            #if !os(Android)
+            if !passes.isEmpty {
+                loom_fill_begin(Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height))
+                var source = self
+                source.clips = []
+                source.alpha = 1
+                let ready = source.shader(kind, arguments, at: time, rect, Radii())
+                for pass in passes {
+                    let band = pass.within ?? .zero
+                    loom_fill_pass(pass.radius, pass.radiusY, pass.blurFlags, band.x, band.y, band.z, band.w, pass.scale, pass.scaleY)
+                }
+                if loom_fill_end(Float(shown.left), Float(shown.top), Float(shown.width), Float(shown.height),
+                                 Float(corners.tl), Float(corners.tr), Float(corners.br), Float(corners.bl), Float(opacity),
+                                 Float(rect.width), Float(rect.height)) { return ready }
+            }
+            #endif
+            guard let kind else {
+                ShaderBlob(arguments).paint(self, rect, radii, at: time)
+                return true
+            }
             for v in arguments.values { loom_shader_argument(v.x, v.y, v.z, v.w) }
             return loom_shader_paint(kind, time, Float(shown.left), Float(shown.top), Float(shown.width), Float(shown.height),
                                      Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
                                      Float(corners.tl), Float(corners.tr), Float(corners.br), Float(corners.bl), Float(opacity))
         }
-        guard !clips.isEmpty else { return paint(whole, scaled, opacity: alpha) }
+        guard !clips.isEmpty, kind != nil || !passes.isEmpty else { return paint(whole, scaled, opacity: alpha) }
         let wholePixels = pixels(whole)
         let cut = clips.reduce((rect: wholePixels, radii: scaled.map { $0 * scale }, isExact: true)) { shape, clip in
             let next = clip.quad(shape.rect, shape.radii)
@@ -254,13 +321,21 @@ extension Painter {
         if let name = fields["value"]?.text, fields["instances"] ?? .null == .null, portableFills.draws(name) { return portable(name, fields, e, c, bounds, radii, in: visible) }
         let animated = shader != .gradient && !reducesMotion && fields["animated"]?.isTruthy == true, time = ShaderTime.of(e)
         let moving = time.sample(fields["clock"] ?? .null, running: animated, in: self)
-        let seconds = Float(time.seconds.truncatingRemainder(dividingBy: 3600))
-        let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette)
-        guard let raster = shader.raster else {
-            ShaderBlob(arguments).paint(c, bounds, radii, at: seconds)
-            return moving
+        let still = fields["still"]?.isTruthy == true && fields["animated"]?.isTruthy != true
+        let seconds = still ? 0 : Float(time.seconds.truncatingRemainder(dividingBy: 3600))
+        var arguments = ShaderArguments(fields["args"]?.asList ?? [], palette, limit: trusted ? 1e6 : Double(LoomShaderCode.maxUntrustedArgument))
+        var passes = ShaderEffect.passes(of: e.style.shader) ?? []
+        let tween = fields["animatesArgs"]?.isTruthy == true
+        var transitioning = false
+        if tween || !passes.isEmpty {
+            let motion = time.fillMotion ?? FillMotion(arguments, passes)
+            time.fillMotion = motion
+            transitioning = motion.sample(shader, e, self, tween: tween, args: &arguments, chain: &passes)
+            passes.removeAll { max($0.radius, $0.radiusY) * Float(c.scale) <= 0.01 }
+        } else {
+            time.fillMotion = nil
         }
-        return !c.shader(raster, arguments, at: seconds, bounds, radii) || moving
+        return !c.shader(shader.raster, arguments, at: seconds, bounds, radii, passes: passes) || moving || transitioning
     }
 
     private func portable(_ name: String, _ fields: LoomRecord, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, in visible: Area, place: String? = nil) -> Bool {

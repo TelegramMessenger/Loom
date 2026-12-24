@@ -196,6 +196,9 @@ static inline bool loom_label_mask_copy(uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_label_mask_read((LoomMaskBuffer){data, length});
 }
 
+void loom_fill_begin(float x, float y, float w, float h);
+void loom_fill_pass(float across, float down, uint32_t flags, float x, float y, float w, float h, float sx, float sy);
+bool loom_fill_end(float x, float y, float w, float h, float tl, float tr, float br, float bl, float opacity, float width, float height);
 void loom_shader_argument(float x, float y, float z, float w);
 bool loom_shader_paint(uint32_t kind, float time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity);
 

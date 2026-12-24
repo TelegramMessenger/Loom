@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -8,10 +9,11 @@ final class ShaderFillTests: XCTestCase {
         private let session: LoomLayoutSession
         private let painter: Painter
 
-        init(_ source: String, media: URL? = nil) throws {
+        init(_ source: String, media: URL? = nil, trust: LoomTrust = .app) throws {
             let images = try Images(icons: nil, media: media), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: type)
+            session = LoomLayoutSession(document: try LoomCompiler.compile(source, trust: trust), measurer: type)
             painter = Painter(type: type, images: images, document: session.runtime.document)
+            painter.trusted = trust == .app
         }
 
         func set(_ slot: String, _ value: Value) { session.runtime.set(slot, value) }
@@ -263,6 +265,200 @@ final class ShaderFillTests: XCTestCase {
         return try XCTUnwrap(TestPNG.decode(try Data(contentsOf: picture)))
     }
 
+    func testStillViewRunsItsPasses() throws {
+        func gradient(_ passes: String) throws -> TestPNG.Picture {
+            try render("""
+            MetalView("gradient", "#FF0000", "#0000FF", 90, still: true, passes: \(passes))
+                .frame(width: 32, height: 8).background("#00FF00")
+            """, width: 32, height: 8)
+        }
+        let sharp = try gradient("[]"), soft = try gradient(#"[["blur": 6, "edge": "extend"]]"#)
+        XCTAssertGreaterThan(soft.rgb(0, 4).b, sharp.rgb(0, 4).b + 10)
+        XCTAssertEqual(soft.rgb(0, 0).g, 0)
+    }
+
+    func testExtendedFillDoesNotSampleAFringeAtFractionalSizes() throws {
+        let image = try render("""
+        ZStack {
+            MetalView("gradient", "#FF0000", "#FF0000", 90, passes: [["blur": 4, "edge": "extend"]])
+                .frame(width: 64.25, height: 40.25)
+        }.frame(width: 84, height: 60).background("#FFFFFF")
+        """, width: 84, height: 60)
+        XCTAssertEqual(image.rgb(71, 30).g, 0)
+        XCTAssertEqual(image.rgb(42, 47).g, 0)
+    }
+
+    func testBlurResolutionIsPerAxis() throws {
+        func edge(_ scale: String) throws -> Int {
+            let image = try render("""
+            MetalView("gradient", "#FF0000", "#0000FF", 90, passes: [["blur": 1, "edge": "extend", "scale": \(scale)]])
+                .frame(width: 32, height: 8)
+            """, width: 32, height: 8)
+            return image.rgb(0, 4).b
+        }
+        let sharp = try edge("1")
+        XCTAssertEqual(try edge("[1, 0.125]"), sharp, accuracy: 1)
+        XCTAssertGreaterThan(try edge("[0.125, 1]"), sharp + 10)
+    }
+
+    private static var draw: (() -> Void)?
+
+    private func capture(_ stage: Stage, at time: Double) throws -> Data {
+        Self.draw = { _ = stage.nextFrame(at: time) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer {
+            Self.draw = nil
+            try? FileManager.default.removeItem(at: file)
+        }
+        XCTAssertTrue(loom_host_capture(file.path, 200, 200, 1, { _, _, _, _ in ShaderFillTests.draw?() },
+                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
+        return try Data(contentsOf: file)
+    }
+
+    func testCallBackgroundTweensColorsAndPhaseFromTheShownValue() throws {
+        func call(_ color: String, _ phase: Double) throws -> Stage {
+            try Stage("""
+            state first = "\(color)"
+            state phase = \(phase)
+            MetalView("meshGradient", first, "#626ED5", "#A667D5", "#7664DA", phase, [1, 1, 0], [-0.1, -0.1, 1.2, 1.2],
+                      animated: true, animatesArgs: true, clock: ["speed": 0])
+                .frame(width: 200, height: 200).animation(duration: 1, curve: "linear")
+            """)
+        }
+        let stage = try call("#FC0000", 0)
+        XCTAssertNil(stage.nextFrame(at: 0))
+        stage.set("first", "#0000FC")
+        stage.set("phase", 2)
+        XCTAssertNotNil(stage.nextFrame(at: 1))
+        XCTAssertEqual(try capture(stage, at: 1.5), try capture(call("#7E007E", 1), at: 0))
+        stage.set("first", "#00FC00")
+        stage.set("phase", 3)
+        XCTAssertNotNil(stage.nextFrame(at: 1.5))
+        XCTAssertEqual(try capture(stage, at: 2), try capture(call("#3F7E3F", 2), at: 0))
+        XCTAssertNil(stage.nextFrame(at: 2.5))
+        XCTAssertEqual(try capture(stage, at: 3), try capture(call("#00FC00", 3), at: 0))
+    }
+
+    func testPassesRetargetWithoutOptingIntoArgumentMotion() throws {
+        func gradient(_ radius: Double, _ left: Double) throws -> Stage {
+            try Stage("""
+            state radius = \(radius)
+            state left = \(left)
+            state scale = 1.0
+            MetalView("gradient", "#FF0000", "#0000FF", 90, still: true,
+                      passes: [["blur": [radius, 0], "within": [left, 0, 80, 200], "scale": scale]])
+                .frame(width: 200, height: 200).animation(duration: 1, curve: "linear")
+            """)
+        }
+        let stage = try gradient(2, 10)
+        XCTAssertNil(stage.nextFrame(at: 0))
+        stage.set("radius", 10)
+        stage.set("left", 50)
+        XCTAssertNotNil(stage.nextFrame(at: 1))
+        XCTAssertEqual(try capture(stage, at: 1.5), try capture(gradient(6, 30), at: 0))
+        stage.set("radius", 2)
+        XCTAssertNotNil(stage.nextFrame(at: 1.5))
+        XCTAssertEqual(try capture(stage, at: 2), try capture(gradient(4, 40), at: 0))
+        stage.set("scale", .double(0.5))
+        XCTAssertNil(stage.nextFrame(at: 2.1))
+        stage.set("radius", 10)
+        XCTAssertNotNil(stage.nextFrame(at: 3))
+        stage.reduceMotion()
+        XCTAssertNil(stage.nextFrame(at: 3.1))
+    }
+
+    func testPassesReadPriorOutputAndMixInLinearLight() throws {
+        func gradient(_ passes: String) throws -> TestPNG.Picture {
+            try render("""
+            ZStack {
+                MetalView("gradient", "#FF0000", "#0000FF", 90, passes: [\(passes)]).frame(width: 64, height: 40)
+            }.frame(width: 64, height: 40).background("#FFFFFF")
+            """, width: 64, height: 40)
+        }
+        let horizontal = #"["blur": [10, 0]]"#, vertical = #"["blur": [0, 6]]"#
+        let plain = try gradient("")
+        XCTAssertEqual(plain.rgba, try gradient(#"["blur": 0, "scale": 0.125]"#).rgba)
+        let first = try gradient(horizontal), both = try gradient(horizontal + ", " + vertical)
+        XCTAssertGreaterThan(first.rgb(0, 20).g, 90)
+        XCTAssertEqual(first.rgb(32, 0).g, 0)
+        XCTAssertGreaterThan(both.rgb(32, 0).g, 90)
+        XCTAssertGreaterThan(both.rgb(0, 0).g, both.rgb(32, 0).g + 30)
+        let gamma = try gradient(#"["blur": 12, "edge": "extend"]"#)
+        let linear = try gradient(#"["blur": 12, "linear": true, "edge": "extend"]"#)
+        XCTAssertGreaterThan(linear.rgb(0, 20).b, gamma.rgb(0, 20).b + 5)
+        let within = try gradient(#"["blur": 4, "within": [0, 0, 8, 40]]"#)
+        XCTAssertGreaterThan(within.rgb(63, 20).r, 210)
+        XCTAssertEqual(within.rgb(63, 20).g, 0)
+    }
+
+    func testBlurredBlobKeepsTransparencyAndRotatesWithItsView() throws {
+        func blob(_ radius: Int) throws -> TestPNG.Picture {
+            try render("""
+            ZStack {
+                MetalView("blob", "#FF0000", [7, 12, 0.3], [1, 0, 1], passes: [["blur": [\(radius), 0]]])
+                    .frame(width: 100, height: 100).opacity(0.5).rotation(90)
+            }.frame(width: 140, height: 140).background("#FFFFFF")
+            """, width: 140, height: 140)
+        }
+        let sharp = try blob(0), soft = try blob(10)
+        XCTAssertEqual(soft.rgb(70, 70).g, 128, accuracy: 3)
+        XCTAssertLessThan(soft.rgb(70, 105).g, sharp.rgb(70, 105).g - 10)
+        XCTAssertEqual(soft.rgb(105, 70).g, 255)
+        XCTAssertEqual(soft.rgb(70, 121).g, 255)
+    }
+
+    func testFillMotionRequiresOptInAndFollowsViewSpeed() throws {
+        func view(_ tween: Bool, _ speed: Double) throws -> Stage {
+            try Stage("""
+            state angle = 90
+            MetalView("gradient", "red", "blue", angle, animatesArgs: \(tween))
+                .frame(width: 100, height: 100).animation(duration: 1, curve: "linear").speed(\(speed))
+            """)
+        }
+        for (tween, speed) in [(false, 1.0), (true, 0.0), (true, 2.0)] {
+            let stage = try view(tween, speed)
+            XCTAssertNil(stage.nextFrame(at: 0))
+            stage.set("angle", 180)
+            XCTAssertEqual(stage.nextFrame(at: 1) != nil, tween && speed > 0)
+            XCTAssertNil(stage.nextFrame(at: 1.6))
+        }
+    }
+
+    func testHiddenFillDropsItsMotionAndReappearsAtTheTarget() throws {
+        let stage = try Stage("""
+        state gone = false
+        state angle = 90
+        MetalView("gradient", "red", "blue", angle, animatesArgs: true, passes: [["blur": 4]])
+            .frame(width: 100, height: 100).hidden(gone).animation(duration: 1, curve: "linear")
+        """)
+        XCTAssertNil(stage.nextFrame(at: 0))
+        stage.set("angle", 180)
+        XCTAssertNotNil(stage.nextFrame(at: 1))
+        stage.set("gone", true)
+        XCTAssertNil(stage.nextFrame(at: 1.1))
+        stage.set("angle", 270)
+        stage.set("gone", false)
+        XCTAssertNil(stage.nextFrame(at: 1.2))
+    }
+
+    func testUntrustedFillsAdmitOnlyACompleteBoundedChain() throws {
+        let stage = try Stage("""
+        state chain = []
+        MetalView("gradient", "#FF0000", "#0000FF", 90, passes: chain).frame(width: 200, height: 200)
+        """, trust: .untrusted)
+        let plain = try capture(stage, at: 0)
+        let pass: Value = ["blur": 100, "scale": 0.125, "edge": "extend"]
+        stage.set("chain", .list(Array(repeating: pass, count: 8)))
+        let soft = try capture(stage, at: 1)
+        XCTAssertNotEqual(plain, soft)
+        stage.set("chain", .list(Array(repeating: ["blur": 10000, "scale": 0.01, "edge": "extend"], count: 8)))
+        XCTAssertEqual(try capture(stage, at: 2), soft)
+        stage.set("chain", .list(Array(repeating: pass, count: 9)))
+        XCTAssertEqual(try capture(stage, at: 3), plain)
+        stage.set("chain", .list([pass, ["shader": "external"]]))
+        XCTAssertEqual(try capture(stage, at: 4), plain)
+    }
+
     func testGradientRotatesAndMirrorsWithItsView() throws {
         let rotated = try render("""
         ZStack {
@@ -299,6 +495,7 @@ final class ShaderFillTests: XCTestCase {
         """, width: 200, height: 200)
         for fill in [
             ##"MetalView("gradient", "#ff3b30", "#007aff", 90).frame(width: 150, height: 90).cornerRadius(10)"##,
+            ##"MetalView("aurora", passes: [["blur": 4, "edge": "extend"]]).frame(width: 150, height: 90).cornerRadius(10)"##,
             ##"MetalView("aurora").frame(width: 150, height: 90).cornerRadius(10)"##,
             ##"MetalView("meshGradient").frame(width: 150, height: 90).cornerRadius(10)"##,
         ] {
