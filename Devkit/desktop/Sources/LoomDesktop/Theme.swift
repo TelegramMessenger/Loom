@@ -165,6 +165,7 @@ struct Palette {
         for (name, ref) in ColorRef.tokenOverrides(in: layers) {
             if let ink = base.resolve(ref) { colors[name] = ink }
         }
+        if colors["toggleOff"] == base.colors["track"] { colors["toggleOff"] = colors["track"] }
     }
 
     func ink(_ ref: ColorRef?, _ fallback: String) -> Ink { ref.flatMap(resolve) ?? colors[fallback] ?? Ink(0, 0, 0) }

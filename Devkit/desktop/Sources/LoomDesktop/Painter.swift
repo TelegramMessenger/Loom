@@ -1844,8 +1844,9 @@ final class Painter {
             if lens.lifted { return }
             c.alpha *= 1 - slide.lift
         }
-        c.shadow(knob, radius: Double(knob.height) / 2, dx: 0, dy: 0.5, blur: 1, Ink(0, 0, 0, 0.2))
-        c.fill(knob, Radii(Double(knob.height) / 2), Ink(1, 1, 1, disabled ? 0.6 : 1))
+        let solid = disabled ? 0.6 : 1
+        c.shadow(knob, radius: Double(knob.height) / 2, dx: 0, dy: 0.5, blur: 0.5, Ink(0, 0, 0, 0.12 * solid))
+        c.fill(knob, Radii(Double(knob.height) / 2), Ink(1, 1, 1, solid))
     }
 
     private static func fraction(_ e: Element) -> CGFloat {
