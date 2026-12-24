@@ -453,6 +453,15 @@ enum SVGPaint {
     case current
     case url(String, fallback: VectorPaint)
     case context(VectorPaint)
+
+    func painted(with color: UInt32?) -> SVGPaint {
+        let current = color.map { VectorPaint.color($0) } ?? .current
+        switch self {
+        case .current: return .context(current)
+        case .url(let id, .current): return .url(id, fallback: current)
+        default: return self
+        }
+    }
 }
 
 struct SVGStyle {
@@ -495,6 +504,7 @@ struct SVGBuilder {
     var expanding: Set<ObjectIdentifier> = []
     var useDepth = 0
     var markerContext: VectorNode?
+    var contextPaints: (fill: SVGPaint, stroke: SVGPaint)?
     var boxClipDepth = 0
     var isMissingSize = false
     var viewport = CGSize(width: 300, height: 150)
@@ -688,13 +698,19 @@ struct SVGBuilder {
         let v = raw.trimmed()
         if v.utf8.first == UInt8(ascii: "#"), let col = SVGBuilder.color(v, current: current) { return .color(col) }
         let lower = v.lowercased()
-        if let context = markerContext, lower == "context-fill" || lower == "context-stroke" {
-            let paint = lower == "context-fill" ? context.fill : context.stroke
-            if case .gradient = paint {
+        if let context = contextPaints, lower == "context-fill" || lower == "context-stroke" {
+            switch lower == "context-fill" ? context.fill : context.stroke {
+            case .context(.gradient):
                 warn("gradient context paint on markers is ignored")
                 return SVGPaint.none
+            case let .url(id, fallback):
+                if let target = ids[id], target.name == "pattern" || target.name.hasSuffix("Gradient") {
+                    warn("a gradient or pattern as context paint in <use> is ignored")
+                    return SVGPaint.none
+                }
+                return .context(fallback)
+            case let paint: return paint
             }
-            return .context(paint)
         }
         if lower == "none" || lower.hasPrefix("context-") { return SVGPaint.none }
         if lower == "currentcolor" { return .current }
@@ -1430,8 +1446,9 @@ struct SVGBuilder {
         var visible: CGRect?
         let start = c.nodes.count
         let g = XMLElement(name: "g")
-        let outer = viewport
-        defer { viewport = outer }
+        let outer = viewport, outerPaints = contextPaints
+        defer { (viewport, contextPaints) = (outer, outerPaints) }
+        contextPaints = (style.fill.painted(with: style.color), style.stroke.painted(with: style.color))
         if target.name == "symbol" || target.name == "svg" {
             let own = props(target)
             var geometry = SVGAttributes()

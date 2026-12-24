@@ -59,9 +59,10 @@ extension SVGBuilder {
         guard c.verbs.count <= limits.maxPoints * 2 else { throw SVGError(message: "too many path points") }
         let vertices = c.markerVertices(shape, skipping: joins)
         var drawings: [ObjectIdentifier: SVGMarkerDrawing?] = [:]
-        let previous = markerContext
+        let previous = (markerContext, contextPaints)
         markerContext = shape
-        defer { markerContext = previous }
+        contextPaints = (.context(shape.fill), .context(shape.stroke))
+        defer { (markerContext, contextPaints) = previous }
         for (i, vertex) in vertices.enumerated() {
             if i == 0, let start = markers.start {
                 try drawMarker(start, at: vertex, start: true, drawings: &drawings)
