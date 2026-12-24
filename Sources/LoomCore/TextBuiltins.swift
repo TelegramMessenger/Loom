@@ -470,6 +470,14 @@ enum LoomLinkDetector {
         }
     }
 
+    static func mayHoldTonDomain(_ units: [UInt16]) -> Bool {
+        units.indices.dropLast(3).contains { units[$0] == 46 && units[$0 + 1] | 32 == 116 && units[$0 + 2] | 32 == 111 && units[$0 + 3] | 32 == 110 }
+    }
+
+    static func mayHoldTonConnectLink(_ units: [UInt16]) -> Bool {
+        units.indices.dropLast(3).contains { units[$0] == 58 && units[$0 + 1] == 47 && units[$0 + 2] == 47 && units[$0 + 3] == 63 }
+    }
+
     static func rawRanges(in text: String, mentions: Bool, hashtags: Bool, commands: Bool, dotInMention: Bool) -> [NSRange] {
         let utf16 = Array(text.utf16)
         let length = utf16.count
@@ -518,7 +526,7 @@ enum LoomLinkDetector {
         #else
         results.append(contentsOf: LoomLinkScanner.ranges(in: utf16))
         #endif
-        let connectRanges = tonConnectRegex?.matches(in: text, options: [], range: full).map(\.range) ?? []
+        let connectRanges = mayHoldTonConnectLink(utf16) ? tonConnectRegex?.matches(in: text, options: [], range: full).map(\.range) ?? [] : []
         var connectCoverage = IndexSet()
         if !connectRanges.isEmpty {
             let detectedCoverage = results.reduce(into: IndexSet()) { coverage, range in
@@ -531,9 +539,11 @@ enum LoomLinkDetector {
                 }
             }
         }
-        tonRegex?.enumerateMatches(in: text, options: [], range: full) { match, _, _ in
-            if let range = match?.range(at: 1), !connectCoverage.contains(integersIn: range.location ..< range.upperBound) {
-                results.append(range)
+        if mayHoldTonDomain(utf16) {
+            tonRegex?.enumerateMatches(in: text, options: [], range: full) { match, _, _ in
+                if let range = match?.range(at: 1), !connectCoverage.contains(integersIn: range.location ..< range.upperBound) {
+                    results.append(range)
+                }
             }
         }
         results.append(contentsOf: connectRanges)
