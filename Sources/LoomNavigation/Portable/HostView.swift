@@ -119,6 +119,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     package var backing: AnyObject?
     package var contextProvider: (() -> AnyObject?)?
+    package var windowChanged: (() -> Void)?
     package var pose: (() -> (opacity: Double?, offset: CGPoint, scale: CGSize)?)?
 
     public var shownFrame: CGRect {
@@ -219,6 +220,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
         if next == nil { window?.forget(self) }
         window = next
         viewDidMoveToWindow()
+        windowChanged?()
         NotificationCenter.default.post(name: Self.didMoveToWindowNotification, object: self)
         for view in subviews { view.move(to: next) }
     }

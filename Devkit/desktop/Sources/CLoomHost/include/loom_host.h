@@ -660,6 +660,7 @@ bool loom_webkit_send(const char *_Nonnull command);
 void loom_webkit_open(uint32_t page);
 void loom_webkit_close(uint32_t page);
 bool loom_webkit_show(uint32_t page, uint32_t image);
+void loom_webkit_hold(uint32_t page, bool held);
 void loom_webkit_focus(uint32_t page, void (*_Nullable typed)(uint32_t page, uint32_t flags, const char *_Nonnull name, const char *_Nonnull text));
 typedef struct { double value; bool known; } LoomReading;
 typedef struct {

@@ -83,6 +83,16 @@ extension LoomView: LoomFrameDriver {
     }
 }
 
+extension LoomView: LoomControlTimelineHost {
+    var reducesControlMotion: Bool { LoomPortableInput.shared.reducesMotion }
+    var animationLocalTime: Double { LoomHostMotion.now() }
+    func animationLocalTime(at hostTime: Double) -> Double { hostTime }
+}
+
+public enum LoomShaders {
+    public static var isAvailable: Bool { LoomView.makeSurface != nil }
+}
+
 private final class LoomViewFrames: LoomHostMotionPlayer {
     private weak var view: LoomView?
     private let interval: Double
@@ -151,6 +161,13 @@ public extension LoomView {
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
         updateIfPending()
         return surface.snapshot(scale: scale)
+    }
+
+    func snapshotPicture(in region: CGRect) -> LoomPixelImage? {
+        let scale = window?.backingScaleFactor ?? SimpleLayer.screenScale
+        guard let whole = snapshotImage(scale: scale) else { return nil }
+        guard region != bounds else { return whole }
+        return whole.cropping(to: CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral)
     }
 
     @_spi(LoomTools) func automationVisible(_ element: Element) -> Bool {

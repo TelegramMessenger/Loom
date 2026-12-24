@@ -303,7 +303,7 @@ struct Canvas {
         if let g { gradient(g) }
         blend?.apply()
         if c.isSmooth { loom_smooth_corners(true) }
-        loom_quad(Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.packed, Float(border), borderInk.packed)
+        loom_quad(Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink.packed, Float(border), border > 0 ? borderInk.packed : 0)
     }
 
     private func quad(_ r: CGRect, _ c: Radii, _ ink: Ink, _ g: Gradient? = nil, _ border: Double = 0, _ borderInk: Ink = .clear) {

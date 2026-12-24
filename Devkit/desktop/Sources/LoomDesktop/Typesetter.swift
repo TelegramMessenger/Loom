@@ -60,7 +60,9 @@ final class TextLayout {
         ascent = metrics.ascent
         descent = metrics.descent
         let grid: LoomLineGrid
-        if let height = key.lineHeight {
+        if key.inField {
+            grid = LoomLineGrid(LoomFieldLine(ascent: CGFloat(ascent), descent: CGFloat(descent)))
+        } else if let height = key.lineHeight {
             grid = LoomLineGrid(ascent: CGFloat(ascent), descent: CGFloat(descent), fixedHeight: CGFloat(height))
         } else {
             let line = CGFloat((ascent + descent).rounded(.down))
@@ -398,6 +400,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         var lineHeight: Double?
         var base: Face?
         var editing = false
+        var inField = false
         var natural = false
         var smooth = false
         var secret = false
@@ -855,9 +858,14 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
 
     func firstBaseline(_ element: Element) -> CGFloat? { hosted(element)?.baseline ?? ElementText.measured(element)?.baselines.first.map { CGFloat($0) } }
 
+    func fieldLine(_ face: Face) -> LoomFieldLine {
+        let metrics = shaper.metrics(face)
+        return LoomFieldLine(ascent: CGFloat(metrics.ascent), descent: CGFloat(metrics.descent))
+    }
+
     func fieldBaseline(_ element: Element, height: CGFloat) -> CGFloat? {
-        let sample = line("Hg", palette.face(element.effectiveFont), Ink(0, 0, 0))
-        return (height - sample.size.height) / 2 + CGFloat(sample.baselines.first ?? 0)
+        let line = fieldLine(palette.face(element.effectiveFont))
+        return (height - line.height) / 2 + line.baseline
     }
 
     private func size(_ image: String, for element: Element?) -> CGSize? {
@@ -903,7 +911,7 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             let field = Field.block(element, self, width: inner)
             var lines = min(field.lines, max(1, s.lineLimit))
             if Field.wrapsPlaceholder(element) { lines = max(lines, Field.block(element, self, width: inner, text: "").lines) }
-            return CGSize(width: width, height: max(28, Double(lines) * field.height + Field.margin * 2))
+            return CGSize(width: width, height: LoomFieldLine.fieldHeight(lines: lines, advance: CGFloat(field.height)))
         case .chart, .chartLegend: return measureChart(element, width: maxWidth)
         default:
             return nil
