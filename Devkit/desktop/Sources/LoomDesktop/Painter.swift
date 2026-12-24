@@ -138,7 +138,7 @@ final class Painter {
     var replicaLimit = LoomReplicas.limit(.app)
     var silhouetteLimit: CGFloat = 64
     var wall: () -> Double = { Date().timeIntervalSince1970 }
-    var fireTimers: [Element] = []
+    var fireTimerEvents: [(Element, Int32, FireTimerEvent)] = []
     let mediaPlayers = MediaPlayers()
 
     var followsPointer = false
@@ -223,7 +223,7 @@ final class Painter {
         }
         replays = reusesRows && isCalm && swells.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && !animations.lending
         startRows()
-        fireTimers.removeAll(keepingCapacity: true)
+        fireTimerEvents.removeAll(keepingCapacity: true)
         mediaPlayers.inActiveWindow = glass.keyWindow()
         let bounds = CGRect(origin: .zero, size: size)
         window = canvas.place.bounds(bounds)
@@ -428,12 +428,11 @@ final class Painter {
 
     private func drawLeaving(_ elements: [Element], of host: @autoclosure () -> Element?, _ canvas: Canvas, _ visible: Area) {
         guard !elements.isEmpty else { return }
-        let outer = (goneForeground, drawsGone), held = (strips.count, fireTimers.count)
+        let outer = (goneForeground, drawsGone), scrolled = strips.count
         (goneForeground, drawsGone) = (host().flatMap(foreground), true)
         for e in elements { draw(e, look(e), canvas, visible) }
         (goneForeground, drawsGone) = outer
-        strips.removeSubrange(held.0...)
-        fireTimers.removeSubrange(held.1...)
+        strips.removeSubrange(scrolled...)
     }
 
     private func drawRows(_ reorder: Reorder, _ canvas: Canvas, _ visible: Area) {
@@ -491,7 +490,11 @@ final class Painter {
         }
         if !raised, let tabs, tabs.pickup === e { return }
         if let tabs, e === tabs.container, e !== tabs.group { drawMarker(tabs, canvas.moved(Double(e.frame.minX), Double(e.frame.minY), opacity: 1)) }
-        let shown = animated(e), swipe = swipes.swipe(e), tab = tabs?.pose(of: e, at: time), pin = rowPins?.pose(of: e, at: time)
+        let leaf = !e.hasChildren
+        let (shown, wakesUnlessCulled) = animated(e, deferringWake: leaf)
+        var culled = false
+        defer { if wakesUnlessCulled, !culled { again(1.0 / 60) } }
+        let swipe = swipes.swipe(e), tab = tabs?.pose(of: e, at: time), pin = rowPins?.pose(of: e, at: time)
         if tab?.moves == true || pin?.moves == true { again(1.0 / 60) }
         if look.oneSided, (shown?.turn ?? Turn(e)).facesAway { return }
         let frame = shown?.frame ?? e.frame, side = cubes.face(e), turned = side?.face.pose(frame)
@@ -544,9 +547,12 @@ final class Painter {
         let resting = c.place
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
         let bounds = CGRect(origin: .zero, size: frame.size)
-        let area = c.t.area(bounds), leaf = !e.hasChildren
+        let area = c.t.area(bounds)
         let blur = shown?.blur ?? look.blur
-        if (look.clips || leaf) && look.path == nil && !area.touches(visible, within: 60 + 3 * blur * c.t.magnitude) { return spoil() }
+        if (look.clips || leaf) && look.path == nil && !area.touches(visible, within: 60 + 3 * blur * c.t.magnitude) {
+            culled = true
+            return spoil()
+        }
         let wasGuarded = isGuarded
         isGuarded = wasGuarded || look.guarded
         defer { isGuarded = wasGuarded }
@@ -674,19 +680,19 @@ final class Painter {
 
     private func paint(_ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
         let leaf = !e.hasChildren
-        var paintBorder: (() -> Void)?
+        var finishSurface: (() -> Void)?
         var blurred = false
         var plainBorder: (width: Double, ink: Ink)?
         var surface = c
         surface.blend = c.frame == nil && c.mixing !== e ? look.blend : nil
         switch look.surface {
-        case _ where shown != nil || look.hasStateColor && (pressLook === e || hoverColored === e): paintBorder = box(e, look, surface, bounds, radii, shown, resting: resting, in: visible, blurred: &blurred)
+        case _ where shown != nil || look.hasStateColor && (pressLook === e || hoverColored === e): finishSurface = box(e, look, surface, bounds, radii, shown, resting: resting, in: visible, blurred: &blurred)
         case .none: break
         case let .plain(ink, border, line):
             surface.fill(bounds, radii, ink)
             if border > 0 { plainBorder = (border, line) }
-        case let .custom(box?): paintBorder = box.paint(surface, bounds, radii, palette)
-        case .custom: paintBorder = box(e, look, surface, bounds, radii, resting: resting, in: visible, blurred: &blurred)
+        case let .custom(box?): finishSurface = box.paint(surface, bounds, radii, palette)
+        case .custom: finishSurface = box(e, look, surface, bounds, radii, resting: resting, in: visible, blurred: &blurred)
         }
         if look.draws { content(e, look, c, shown == nil ? bounds : contentBounds(e, bounds), shown.flatMap { Self.stretches(e) ? $0.padding : nil } ?? look.padding, radii, visible, shown, blurred: blurred) }
         if look.hasParticleOverlay {
@@ -754,13 +760,13 @@ final class Painter {
                 } else {
                     descend(c, visible)
                 }
-                if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { paintBorder?() }
+                if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { finishSurface?() }
                 if scrolls { scroller(e, c) }
                 return
             }
             drawChildren(e, look, c, bounds, radii, visible)
         }
-        if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { paintBorder?() }
+        if let border = plainBorder { c.fill(bounds, radii, nil, border: border.width, borderInk: border.ink) } else { finishSurface?() }
     }
 
     private func particleOverlay(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
@@ -880,19 +886,24 @@ final class Painter {
 
     func cycles(_ e: Element) -> Bool { animations.cycles(e, rest(of: e)) }
 
-    func animated(_ e: Element) -> Moving? {
+    func animated(_ e: Element) -> Moving? { animated(e, deferringWake: false).look }
+
+    private func animated(_ e: Element, deferringWake: Bool) -> (look: Moving?, wakesUnlessCulled: Bool) {
         animations.follow(e)
-        guard animations.covers(e), !isFixture || e.style.scrub != nil else { return nil }
+        guard animations.covers(e), !isFixture || e.style.scrub != nil else { return (nil, false) }
         let rest = rest(of: e), known = animations.known(e)
-        if animations.rests(known, rest) { return nil }
+        if animations.rests(known, rest) { return (nil, false) }
         let shown = animations.shown(e, known, rest, palette: palette, reduced: reducesMotion) { model(e) }
         guard shown.running || e.style.scrub != nil || shown.look.revealMask != nil || shown.look.rectMask != nil else {
             animations.settle(e, rest)
-            return nil
+            return (nil, false)
         }
         animations.play(e, rest)
-        if shown.running, !animations.stands(e) { again(1.0 / 60) }
-        return shown.look
+        if shown.running, !animations.stands(e) {
+            if deferringWake, animations.canSleepWhenCulled(e) { return (shown.look, true) }
+            again(1.0 / 60)
+        }
+        return (shown.look, false)
     }
 
     func shown(_ e: Element) -> (look: Shown, running: Bool) {
@@ -980,7 +991,11 @@ final class Painter {
         if !s.pathData.isEmpty {
             if look == nil { flatOutline(e, c, bounds, frame: shown?.pathFrame) }
             path(e, c, bounds, shown)
-            if let look { glassPath(e, look, c, resting, bounds, shown) }
+            if let look {
+                return single(e, look, c, resting, bounds, corner: shown?.radii.tl, frame: shown?.pathFrame) {
+                    flatOutline(e, c, bounds, frame: shown?.pathFrame)
+                }
+            }
             return nil
         }
         let stencil = e === maskOwner ? nil : s.mask.fields?["image"]?.asString.flatMap { images.picture($0) }
@@ -1017,8 +1032,9 @@ final class Painter {
             return nil
         }
         if let shader, fill(shader, e, c, bounds, radii, in: visible) { again(1.0 / 60) }
+        var finishGlass: (() -> Void)?
         if let look {
-            glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient, border: 0, borderInk: .clear)
+            finishGlass = glassFill(e, look, c, resting, bounds, radii, shown, ink, gradient: gradient)
         } else if let wallpaper {
             paint(wallpaper, e, c, bounds, radii)
         } else if let shimmer {
@@ -1029,9 +1045,12 @@ final class Painter {
             c.fill(bounds, radii, baked ? nil : ink, gradient: gradient)
         }
         if e.kind == .rect, shader == nil, fillInstances(e, c, bounds, radii, in: visible) { again(1.0 / 60) }
-        guard let edge = BoxEdge(e, shown) else { return nil }
+        guard let edge = BoxEdge(e, shown) else { return finishGlass }
         let line = shown?.edge.ink ?? palette.ink(s.borderColor, "separator")
-        return { edge.paint(c, bounds, radii, line) }
+        return { [finishGlass] in
+            finishGlass?()
+            edge.paint(c, bounds, radii, line)
+        }
     }
 
     static func sides(_ s: ElementStyle) -> Insets {
@@ -1177,7 +1196,7 @@ final class Painter {
         case .spinner, .infiniteProgress: spinner(e, c, inner)
         case .radialProgress: radial(e, c, bounds)
         case .pieChart: pieChart(e, c, bounds)
-        case .fireTimer: fireTimer(e, c, bounds)
+        case .fireTimer: fireTimer(e, c, bounds, sendsEvents: !drawsGone)
         case .textField, .searchField: input(e, c, bounds)
         case .tokenField:
             tokens(e, c, bounds) { input(e, $0, bounds) }

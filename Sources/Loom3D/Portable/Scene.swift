@@ -4,8 +4,9 @@ import LoomCore
 import Loom3DPhysics
 
 public final class MeshEntry {
-    public private(set) var lo: F3
-    public private(set) var hi: F3
+    private var bounds: (lo: F3, hi: F3)
+    public private(set) var lo: F3 { get { bounds.lo } set { bounds.lo = newValue } }
+    public private(set) var hi: F3 { get { bounds.hi } set { bounds.hi = newValue } }
     public private(set) var triangles: Int
     var data: MeshData?
     var upload: ModelUpload3D?
@@ -21,14 +22,12 @@ public final class MeshEntry {
     var packedQuads: Bool { geometry == .blockQuads }
 
     init(lo: F3, hi: F3, triangles: Int) {
-        self.lo = lo
-        self.hi = hi
+        bounds = (lo, hi)
         self.triangles = triangles
     }
 
     init(_ data: MeshData) {
-        lo = data.lo
-        hi = data.hi
+        bounds = (data.lo, data.hi)
         triangles = data.triangles
         self.data = data
     }
@@ -127,17 +126,26 @@ public enum MeshLibrary {
     }
 }
 
+struct NodeState3D {
+    var kind = Node3D.Kind.group
+    var mesh: MeshEntry?
+    var shown = true
+    var world = M4(diagonal: F4(1, 1, 1, 1))
+    var lo = F3(0, 0, 0), hi = F3(0, 0, 0)
+}
+
 public final class Node3D {
     public enum Kind: UInt8 { case mesh, voxels, light, group, panel, model, terrain, grass, particles, emitter }
     public enum LightKind: UInt8 { case directional, ambient, point }
 
     public weak var element: Element?
     fileprivate weak var owner: Scene3DModel?
-    public internal(set) var kind: Kind = .group
+    private var state = NodeState3D()
+    public internal(set) var kind: Kind { get { state.kind } set { state.kind = newValue } }
     var terrain: TerrainInstance?
     var parent = -1
     var spec: Value = .null
-    public internal(set) var mesh: MeshEntry?
+    public internal(set) var mesh: MeshEntry? { get { state.mesh } set { state.mesh = newValue } }
     public internal(set) var modelName = ""
     public internal(set) var modelAsset: Model3DAsset?
     public internal(set) var animPlayer: AnimationPlayer3D?
@@ -189,7 +197,7 @@ public final class Node3D {
     var wrapLo: Float = 0, wrapHi: Float = 0
     var moving = false
     var castShadow = true, receiveShadow = true, visible = true
-    public internal(set) var shown = true
+    public internal(set) var shown: Bool { get { state.shown } set { state.shown = newValue } }
     var rig: CharacterRig3D?
     var partName = ""
     var modelPart: Model3DPart?
@@ -249,10 +257,11 @@ public final class Node3D {
     var asciiTint = F4.zero
     var tag: Int32 = -1
     public internal(set) var id = ""
-    public internal(set) var world = M4(diagonal: F4(1, 1, 1, 1))
+    public internal(set) var world: M4 { get { state.world } set { state.world = newValue } }
     var instance = M4(diagonal: F4(1, 1, 1, 1))
     var localMatrix = M4(diagonal: F4(1, 1, 1, 1))
-    public internal(set) var lo = F3(0, 0, 0), hi = F3(0, 0, 0)
+    public internal(set) var lo: F3 { get { state.lo } set { state.lo = newValue } }
+    public internal(set) var hi: F3 { get { state.hi } set { state.hi = newValue } }
     var hasBounds = false
     var meshFlags: UInt32 = 0, meshOffset: UInt32 = 0
     var terrainVisibility = TerrainVisibility.unknown

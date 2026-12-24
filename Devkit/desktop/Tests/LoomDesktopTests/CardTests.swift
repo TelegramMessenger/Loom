@@ -477,6 +477,103 @@ final class CardTests: XCTestCase {
         }
     }
 
+    private func openNested(_ depth: Int = 2, _ meta: String = "") throws -> [Card] {
+        let names = ["page", "first", "second", "third"], sizes = [CGSize.zero, CGSize(width: 200, height: 80), CGSize(width: 160, height: 120), CGSize(width: 60, height: 40)]
+        for (i, name) in names.enumerated() {
+            try write(name, (i == 0 ? "" : "meta presentation = \"popover\"\nmeta width = \(Int(sizes[i].width))\nmeta height = \(Int(sizes[i].height))\n") + (i == 1 ? meta : "") + """
+
+            state clicks = 0
+            on next(name) { emit("open", name) }
+            ZStack(alignment: .topLeading) {
+                Rect().fillWidth().fillHeight().onTap { clicks = clicks + 1 }
+                Rect().frame(width: 40, height: 20).margin(leading: 10, top: 10).onTap { emit("open", "\(i < 3 ? names[i + 1] : "")") }.id("\(name)")
+            }.fillWidth().fillHeight()
+            """)
+        }
+        try write("other", "meta presentation = \"popover\"\nmeta width = 60\nmeta height = 40\nRect()")
+        try write("modal", "meta presentation = \"modal\"\nRect().frame(height: 60)")
+        try start()
+        for name in names.prefix(depth) {
+            try tap(name)
+            draw(after: 0.1)
+        }
+        let cards = Desktop.layers.compactMap(\.card)
+        guard cards.count == depth else { throw Failure("\(cards.count) of \(depth) popovers are open") }
+        return cards
+    }
+
+    private func isOpen(_ cards: Card...) -> Bool { Desktop.layers.compactMap(\.card).elementsEqual(cards, by: ===) }
+
+    func testAPopoverOpenedFromAPopoverLiesAtItsControl() throws {
+        for meta in ["", "meta autoclose = false"] {
+            let cards = try openNested(3, meta)
+            XCTAssertEqual(cards.map { $0.content.title }, ["first", "second", "third"], meta)
+            for (name, card) in zip(["page", "first", "second"], cards) { XCTAssertEqual(card.frame.minY, try place(name).maxY + 4, name) }
+            draw(after: 1)
+            XCTAssertTrue(isOpen(cards[0], cards[1], cards[2]))
+            try press("escape")
+            XCTAssertTrue(isOpen(cards[0], cards[1]))
+            try press("escape")
+            XCTAssertTrue(isOpen(cards[0]))
+            try press("escape")
+            XCTAssertTrue(isOpen())
+        }
+    }
+
+    func testAPopoverReplacesTheOnesAboveItsOpener() throws {
+        for (opener, next, meta, left) in [("first", "other", "", ["first", "other"]), ("page", "other", "", ["other"]), ("second", "modal", "", ["modal"]),
+                                           ("page", "other", "meta autoclose = false", ["first", "other"]), ("second", "modal", "meta autoclose = false", ["first", "modal"])] {
+            _ = try openNested(2, meta)
+            XCTAssertEqual(Desktop.layers.first { $0.document.title == opener }?.document.send("next", [.string(next)]), true)
+            draw()
+            XCTAssertEqual(Desktop.layers.dropFirst().map(\.document.title), left, "\(next) from \(opener) \(meta)")
+        }
+    }
+
+    func testAPopoverClosesWithTheOneItWasOpenedFrom() throws {
+        let cards = try openNested(3)
+        XCTAssertTrue(Desktop.close(cards[1].content))
+        draw()
+        XCTAssertTrue(isOpen(cards[0]))
+        try tap("first")
+        XCTAssertEqual(Desktop.layers.count, 3)
+        XCTAssertTrue(Desktop.close(cards[0].content))
+        draw()
+        XCTAssertTrue(isOpen())
+    }
+
+    func testAPressBesideNestedPopoversClosesOnlyThoseItMisses() throws {
+        let cards = try openNested()
+        click(CGPoint(x: cards[0].frame.maxX - 5, y: cards[0].frame.minY + 5))
+        XCTAssertTrue(isOpen(cards[0]))
+        XCTAssertEqual(cards[0].content.runtime.value(of: "clicks"), .int(1))
+        try tap("first")
+        XCTAssertEqual(Desktop.layers.count, 3)
+        click(CGPoint(x: size.width - 5, y: size.height - 5))
+        XCTAssertTrue(isOpen())
+        XCTAssertEqual(page?.runtime.value(of: "clicks"), .int(1))
+    }
+
+    func testAPopoverStaysWhileThePointerIsInTheOneOpenedFromIt() throws {
+        let cards = try openNested()
+        move(to: CGPoint(x: cards[1].frame.midX, y: cards[1].frame.maxY - 5))
+        XCTAssertGreaterThan(cards[1].frame.maxY - 5, cards[0].frame.maxY + 30)
+        draw(after: 1)
+        XCTAssertTrue(isOpen(cards[0], cards[1]))
+        move(to: CGPoint(x: cards[0].frame.maxX - 5, y: cards[0].frame.minY + 5))
+        draw(after: 0.25)
+        XCTAssertTrue(isOpen(cards[0]))
+        draw(after: 1)
+        XCTAssertTrue(isOpen(cards[0]))
+        try tap("first")
+        let next = try XCTUnwrap(Desktop.card)
+        move(to: CGPoint(x: size.width - 5, y: size.height - 5))
+        draw(after: 0.25)
+        XCTAssertFalse(isOpen(cards[0], next))
+        draw(after: 0.25)
+        XCTAssertTrue(isOpen())
+    }
+
     func testAModalReplacesThePopoverThatOpensIt() throws {
         _ = try openPopover("on key(name) { text = name }\non next() { emit(\"open\", \"modal\") }")
         try write("modal", "meta presentation = \"modal\"\nRect().frame(height: 60)")

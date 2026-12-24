@@ -186,7 +186,7 @@ extension LoomView {
 
     private static func findClip(in source: CALayer, root: CALayer?, viewport: Bool) -> CGRect? {
         guard let root else { return nil }
-        let bounds = source is TextLayer ? source.bounds.insetBy(dx: -TextLayer.outset.width, dy: -TextLayer.outset.height) : source.bounds
+        let bounds = (source as? TextLayer).map { $0.bounds.insetBy(dx: -$0.rasterOutset.width, dy: -$0.rasterOutset.height) } ?? source.bounds
         let layers = sequence(first: source, next: \.superlayer).lazy.map { ancestor -> FindClipLayer in
             let isPlain = !ancestor.isHidden && ancestor.opacity > 0 && ancestor.mask == nil
                 && (ancestor as? LoomLayer)?.shader == nil && (ancestor as? LoomLayer)?.hasFilters != true

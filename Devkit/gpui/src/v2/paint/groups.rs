@@ -1,5 +1,5 @@
 use super::*;
-use cache::{GUTTER, PAGE};
+use cache::GUTTER;
 use gpu::GpuTexture;
 use objc2_metal::MTLTexture;
 
@@ -416,7 +416,11 @@ impl Painter<'_, '_> {
             layer
         } else if let Some((page, x, y)) = slot {
                 self.cache.rasters += 1;
-                let mut target = std::mem::take(&mut self.cache.pages[page].scene);
+                let scratch = &mut self.cache.pages[page];
+                let (x, y) = if scratch.tall { (y, x) } else { (x, y) };
+                let (width, height) = scratch.size();
+                let (width, height) = (width as f32, height as f32);
+                let mut target = std::mem::take(&mut scratch.scene);
                 let at = |x: u32| State {
                     matrix: m.post_translate(x as f32 - source.left().0, y as f32 - source.top().0),
                     clip: rect(x as f32, y as f32, sw as f32, sh as f32),
@@ -431,8 +435,6 @@ impl Painter<'_, '_> {
                 self.level -= 1;
                 self.cache.pages[page].scene = target;
                 drawn?;
-                let width = PAGE as f32;
-                let height = self.cache.pages[page].height as f32;
                 let uv = [
                     x as f32 / width,
                     y as f32 / height,

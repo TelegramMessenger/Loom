@@ -141,6 +141,11 @@ void loom_cursor_ask(uint32_t kind);
 void loom_cursor_hold(uint32_t kind);
 void loom_cursor_release(void);
 void loom_cursor_visible(bool visible);
+typedef struct { float dx, dy; } LoomPointerMove;
+bool loom_pointer_lock(void);
+bool loom_pointer_locked(void);
+LoomPointerMove loom_pointer_move(void);
+void loom_pointer_unlock(void);
 enum {
     LOOM_CURSOR_ARROW = 0,
     LOOM_CURSOR_POINTING_HAND,
@@ -172,6 +177,16 @@ typedef struct {
 } LoomLabelMask;
 bool loom_glass_supported(void);
 bool loom_glass(LoomGlassProgram program);
+bool loom_glass_content_begin(void);
+bool loom_glass_content_end(float x, float y, uint32_t width, uint32_t height);
+bool loom_glass_content_read(LoomMaskBuffer rgba);
+bool loom_glass_content_apply(LoomGlassProgram program);
+static inline bool loom_glass_content_copy(uint8_t *_Nonnull data, size_t length) {
+    return length > 0 && loom_glass_content_read((LoomMaskBuffer){data, length});
+}
+static inline bool loom_glass_content_paint(const uint8_t *_Nonnull data, size_t length) {
+    return length >= 32 && loom_glass_content_apply((LoomGlassProgram){data, length});
+}
 LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, float scale, float x, float y, bool light);
 bool loom_label_mask_read(LoomMaskBuffer pixels);
 static inline bool loom_glass_paint(const uint8_t *_Nonnull data, size_t length) {
@@ -183,6 +198,18 @@ static inline bool loom_label_mask_copy(uint8_t *_Nonnull data, size_t length) {
 
 void loom_shader_argument(float x, float y, float z, float w);
 bool loom_shader_paint(uint32_t kind, float time, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity);
+
+typedef struct { const uint32_t *_Nonnull data; size_t length; } LoomProgramWords;
+uint32_t loom_program_open(LoomProgramWords words);
+static inline uint32_t loom_program_load(const uint32_t *_Nonnull words, size_t count) {
+    return loom_program_open((LoomProgramWords){words, count});
+}
+void loom_program_close(uint32_t program);
+float loom_program_cost(uint32_t program);
+bool loom_program_picture(uint32_t program, float time, float across, float down, uint32_t columns, LoomMaskBuffer bgra);
+static inline bool loom_program_draw(uint32_t program, float time, float across, float down, uint32_t columns, uint8_t *_Nonnull data, size_t length) {
+    return length > 0 && loom_program_picture(program, time, across, down, columns, (LoomMaskBuffer){data, length});
+}
 
 uint32_t loom_image_open(const char *_Nonnull path);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomImageBytes;
@@ -453,6 +480,9 @@ void loom_speech_close(uint32_t id);
 static inline void loom_speech_samples(uint32_t id, const int16_t *_Nonnull data, size_t length) {
     if (length > 0) { loom_speech_write(id, (LoomSpeechSamples){data, length}); }
 }
+bool loom_hello_state(uint32_t id, void (*_Nonnull reply)(uint32_t id, int32_t availability, uint32_t present, uint32_t enrolled));
+bool loom_hello_verify(uint32_t id, uint64_t window, const char *_Nonnull message, void (*_Nonnull reply)(uint32_t id, int32_t result));
+void loom_hello_cancel(uint32_t id);
 bool loom_toasts_connect(const char *_Nonnull app, const char *_Nonnull name, const char *_Nonnull input, void (*_Nonnull activated)(const char *_Nonnull arguments, const char *_Nonnull typed));
 uint32_t loom_toasts_setting(void);
 bool loom_toasts_show(const char *_Nonnull xml, const char *_Nonnull tag, const char *_Nonnull group);
@@ -518,6 +548,8 @@ void loom_notifications_text(const char *_Nonnull name, const char *_Nonnull tex
 void loom_notifications_flag(const char *_Nonnull name, bool on);
 bool loom_notifications_send(uint32_t id, uint32_t replaces, const char *_Nonnull summary, const char *_Nonnull body);
 void loom_notifications_close(uint32_t id);
+bool loom_fprint_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code, const char *_Nonnull text));
+bool loom_fprint_call(uint32_t id, const char *_Nonnull member, const char *_Nonnull device);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomSearchBytes;
 void loom_search_connect(const char *_Nonnull name, const char *_Nonnull path, uint64_t token,
                          void (*_Nonnull call)(uint64_t token, uint32_t kind, LoomSearchBytes ids, LoomSearchBytes terms));

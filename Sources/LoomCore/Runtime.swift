@@ -823,8 +823,12 @@ public final class Element {
         set { setBit(Element.mayPaintBit, newValue) }
     }
     public var cullPlain: UInt16 {
-        get { storedCullPlain }
-        set { storedCullPlain = newValue }
+        get { storedCullPlain & ~Element.flatKindsMask }
+        set { storedCullPlain = newValue == 0 ? 0 : storedCullPlain & Element.flatKindsMask | newValue }
+    }
+    package var flatKinds: UInt8 {
+        get { UInt8(storedCullPlain >> 14) }
+        set { storedCullPlain = storedCullPlain & ~Element.flatKindsMask | UInt16(newValue & 3) << 14 }
     }
     public var renderObject: AnyObject? {
         get { storedRenderObject }
@@ -1000,6 +1004,7 @@ public final class Element {
         set { storedTextMeasureWidth = newValue }
     }
     var storedCullPlain: UInt16 = 0
+    private static let flatKindsMask: UInt16 = 0xC000
     private var storedNeedsLayout = true
     private var storedSubtreeNeedsLayout = true
     var needsLayout: Bool {
@@ -4858,6 +4863,7 @@ public final class LoomRuntime {
             if cached && y === boundaryVia { return boundaryAllowed(c) }
             guard let up = y.parent else { return false }
             y.touched = true
+            y.cullPlain = 0
             via = y
             y = up
         }
@@ -4875,6 +4881,7 @@ public final class LoomRuntime {
             let st = z.markStamp
             if st == full || st == touchedOnly { break }
             z.touched = true
+            z.cullPlain = 0
             z.markStamp = touchedOnly
             u = z.parent
         }

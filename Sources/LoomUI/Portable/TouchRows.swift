@@ -5,8 +5,13 @@ extension Element {
     func touchRows(of lists: [Element]) {
         func touch(_ element: Element) {
             element.touched = true
-            guard element.renderObject == nil else { return }
-            for child in element.children { touch(child) }
+            guard element.renderObject == nil, element.rendered || element.kind.isTransparent else { return }
+            let children = element.children
+            var i = 0
+            while i < children.count {
+                touch(children[i])
+                i += 1
+            }
         }
         for rows in lists where rows.verticalListPlace?.scroll === self {
             for row in rows.children { touch(row) }

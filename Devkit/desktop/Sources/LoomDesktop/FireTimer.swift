@@ -14,7 +14,7 @@ final class FireTimer {
     private(set) var overlay: LoomFireTimerSparksSimulation?
     private var blend = FireTimerBlend([])
     private var key: Key?
-    private var held = false
+    private var startupSparkTime: Double?
 
     static func of(_ e: Element) -> FireTimer {
         let timer = e.renderObject as? FireTimer ?? FireTimer()
@@ -43,25 +43,33 @@ final class FireTimer {
         return FireTimerPace.delay(remaining: state.remaining(at: wall), timeout: state.timeout, radius: Double(geometry.radius), scale: scale, wall: wall, colorCount: inks.count, perSecondStep: blend.redrawStep)
     }
 
-    func advance(_ geometry: FireTimerGeometry, share: CGFloat, at time: Double) {
-        let hold = share == 0.99, angle = FireTimerTiming.angle(share), head = geometry.head(angle)
-        defer { held = hold }
-        guard overlay == nil || !hold || !held else { return }
+    func advance(_ geometry: FireTimerGeometry, share: CGFloat, at time: Double) -> Double {
+        let atStartupClamp = share == 0.99
+        if atStartupClamp, let startupSparkTime { return startupSparkTime }
+        let angle = FireTimerTiming.angle(share), head = geometry.head(angle)
         var sparks = overlay ?? LoomFireTimerSparksSimulation()
         sparks.advance(time: time, head: LoomPoint(x: Double(head.x), y: Double(head.y)), angle: Double(angle), random: { .random(in: 0..<$0) }, speedRandom: { .random(in: 0...(.max)) })
         overlay = sparks
+        startupSparkTime = atStartupClamp ? time : nil
+        return time
     }
 
-    func stopOverlay() { overlay = nil }
+    func stopOverlay() {
+        overlay = nil
+        startupSparkTime = nil
+    }
 
-    func events(_ e: Element, at wall: Double) -> [FireTimerEvent] { state.events(at: wall, hasEvents: e.style.onChange != nil) }
+    func events(at wall: Double) -> [FireTimerEvent] { state.events(at: wall, hasEvents: true) }
 }
 
 extension Painter {
-    func fireTimer(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
+    func fireTimer(_ e: Element, _ c: Canvas, _ bounds: CGRect, sendsEvents: Bool) {
         let timer = FireTimer.of(e), s = e.style, now = wall()
         timer.update(e, palette, type.generation, wall: now)
-        fireTimers.append(e)
+        let action = sendsEvents ? s.onChange : nil
+        if let action {
+            for event in timer.events(at: now) { fireTimerEvents.append((e, action, event)) }
+        }
         let ink = timer.ink(at: now), disc = FireTimerRingLayout.normalizeDisc(s.inset), lineWidth = FireTimerRingLayout.normalizeLineWidth(s.lineWidth)
         if disc > 0 {
             c.fill(FireTimerRingLayout.discFrame(in: bounds.size, disc: disc), Radii(disc / 2), ink)
@@ -76,9 +84,9 @@ extension Painter {
             ring.fill(CGRect(x: x - Double(diameter) / 2, y: y - Double(diameter) / 2, width: Double(diameter), height: Double(diameter)), Radii(diameter / 2), ink.faded(opacity))
         }
         if s.markers.isTruthy, trusted, timer.state.counting, left > 0 {
-            timer.advance(geometry, share: share, at: time)
-            for particle in timer.overlay?.particles ?? [] { spark(particle.position.x, particle.position.y, particle.opacity(at: time)) }
-            again(1.0 / 60)
+            let sparkTime = timer.advance(geometry, share: share, at: time)
+            for particle in timer.overlay?.particles ?? [] { spark(particle.position.x, particle.position.y, particle.opacity(at: sparkTime)) }
+            if share < 0.99 { again(1.0 / 60) }
         } else {
             timer.stopOverlay()
             if timer.state.counting {
@@ -88,6 +96,6 @@ extension Painter {
             }
         }
         if let delay = timer.delay(geometry, scale: Double(scale) * c.t.magnitude, wall: now) { again(delay) }
-        if let due = timer.state.due(at: now, hasEvents: s.onChange != nil) { again(max(0, due - now)) }
+        if let due = timer.state.due(at: now, hasEvents: action != nil) { again(max(0, due - now)) }
     }
 }
