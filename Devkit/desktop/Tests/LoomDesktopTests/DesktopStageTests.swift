@@ -94,6 +94,28 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(pane.places.suffix(2), ["20,20 200x160 in 20,40 200x100", "gone"])
     }
 
+    func testAStageInsideADocumentFillsItsPlaceAndTakesItsClicks() throws {
+        let window = LoomViewWindow(size: CGSize(width: 10, height: 10))
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight().onTap { emit(\"tapped\") }"), context: context(.standard), frame: window.root.bounds, trust: .app)
+        view.autoresizingMask = [.width, .height]
+        window.root.addSubview(view)
+        var tapped: [String] = []
+        view.onEmit = { name, _ in tapped.append(name) }
+        let stage = try DesktopStage(window, title: "Inside"), inner = stage.embed()
+        let outer = try Screen(document: LoomCompiler.compile("HStack(spacing: 0) { Rect().frame(width: 100, height: 200) Media(\"inside\").frame(width: 300, height: 200) }"), title: "Outside", size: CGSize(width: 400, height: 200), state: [:])
+        outer.embedded = { $0 == "inside" ? inner : nil }
+        for _ in 0 ..< 3 { outer.frame(CGSize(width: 400, height: 200), scale: 1, time: 0) }
+        XCTAssertEqual(window.root.frame.size, CGSize(width: 300, height: 200))
+        XCTAssertEqual(view.frame.size, CGSize(width: 300, height: 200))
+        for point in [CGPoint(x: 50, y: 100), CGPoint(x: 250, y: 100)] {
+            outer.move(point, held: false)
+            outer.down(point, button: 0, clicks: 1, modifiers: 0)
+            outer.up(point, button: 0, clicks: 1, modifiers: 0)
+        }
+        XCTAssertEqual(tapped, ["tapped"])
+        XCTAssertNil(Desktop.stage)
+    }
+
     private static let bar = """
     state bar = nil
     state center = 0

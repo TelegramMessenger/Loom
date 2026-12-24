@@ -201,6 +201,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private(set) lazy var scenes = SceneDriver3D.applies(to: document) ? Scenes(self) : nil
     #endif
     var resized: ((CGSize) -> Void)?
+    var arranged: ((CGSize, Double, Double) -> Void)?
     let title: String
     let initialSize: CGSize
     private(set) var fixtureSteps: [Options.Step] = []
@@ -478,6 +479,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let resumingFrames = frameRoot !== rootScreen || number &- frameNumber > 1
         frameRoot = rootScreen
         frameNumber = number
+        arranged?(size, scale, time)
         if size != self.size || !shown { resized?(size) }
         if size != self.size {
             painter.hostMenu?.fit(in: size)
