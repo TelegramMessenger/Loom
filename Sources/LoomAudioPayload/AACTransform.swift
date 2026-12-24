@@ -45,7 +45,8 @@ struct AACTransform {
         fold()
         for index in 0..<(quarter / 4) {
             let point = points[index], (x, y) = (point.lowHalf, point.highHalf), real = twiddles.real[index], imaginary = twiddles.imaginary[index]
-            points[index] = SIMD8(lowHalf: x * real - y * imaginary, highHalf: y * real + x * imaginary)
+            let turnedX: SoundLanes = x * real - y * imaginary, turnedY: SoundLanes = y * real + x * imaginary
+            points[index] = SIMD8(lowHalf: turnedX, highHalf: turnedY)
         }
         let half = quarter / 8, part = quarter / 4, whole = size / 4
         for index in 0..<half {
@@ -79,16 +80,17 @@ struct AACTransform {
 
     @inline(__always)
     private static func cross(_ low: (SoundLanes, SoundLanes), _ high: (SoundLanes, SoundLanes), _ root: SIMD2<Float>) -> (SoundLanes, SoundLanes, SoundLanes, SoundLanes) {
-        let real = high.0 * root.x - high.1 * root.y, imaginary = high.0 * root.y + high.1 * root.x
+        let real: SoundLanes = high.0 * root.x - high.1 * root.y
+        let imaginary: SoundLanes = high.0 * root.y + high.1 * root.x
         return (low.0 + real, low.1 + imaginary, low.0 - real, low.1 - imaginary)
     }
 
     private mutating func gather() {
         let groups = quarter / 64
         for group in 0..<groups {
-            let place = 16 * group
             func rows(_ values: [SoundLanes], _ row: Int) -> Square {
-                (values[order[place + 4 * row]], values[order[place + 4 * row + 1]], values[order[place + 4 * row + 2]], values[order[place + 4 * row + 3]])
+                let place: Int = 16 * group + 4 * row
+                return (values[order[place]], values[order[place + 1]], values[order[place + 2]], values[order[place + 3]])
             }
             let real = (Self.flip(rows(turned.real, 0)), Self.flip(rows(turned.real, 1)), Self.flip(rows(turned.real, 2)), Self.flip(rows(turned.real, 3)))
             let imaginary = (Self.flip(rows(turned.imaginary, 0)), Self.flip(rows(turned.imaginary, 1)), Self.flip(rows(turned.imaginary, 2)), Self.flip(rows(turned.imaginary, 3)))
@@ -116,8 +118,8 @@ struct AACTransform {
             for start in stride(from: 0, to: quarter / 4, by: 2 * span) {
                 for index in start..<(start + span) {
                     let root = roots[place &+ index &- start], near = points[index], far = points[index &+ span]
-                    let real = far.lowHalf * root.lowHalf - far.highHalf * root.highHalf
-                    let imaginary = far.lowHalf * root.highHalf + far.highHalf * root.lowHalf
+                    let real: SoundLanes = far.lowHalf * root.lowHalf - far.highHalf * root.highHalf
+                    let imaginary: SoundLanes = far.lowHalf * root.highHalf + far.highHalf * root.lowHalf
                     points[index] = SIMD8(lowHalf: near.lowHalf + real, highHalf: near.highHalf + imaginary)
                     points[index &+ span] = SIMD8(lowHalf: near.lowHalf - real, highHalf: near.highHalf - imaginary)
                 }

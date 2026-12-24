@@ -73,8 +73,8 @@ struct SoundBits {
 
     private func word(_ start: Int) -> UInt64 {
         precondition(start >= 0 && start < bytes.count - 7)
-        let high = UInt32(bytes[start]) << 24 | UInt32(bytes[start &+ 1]) << 16 | UInt32(bytes[start &+ 2]) << 8 | UInt32(bytes[start &+ 3])
-        let low = UInt32(bytes[start &+ 4]) << 24 | UInt32(bytes[start &+ 5]) << 16 | UInt32(bytes[start &+ 6]) << 8 | UInt32(bytes[start &+ 7])
+        let high: UInt32 = UInt32(bytes[start]) << 24 | UInt32(bytes[start &+ 1]) << 16 | UInt32(bytes[start &+ 2]) << 8 | UInt32(bytes[start &+ 3])
+        let low: UInt32 = UInt32(bytes[start &+ 4]) << 24 | UInt32(bytes[start &+ 5]) << 16 | UInt32(bytes[start &+ 6]) << 8 | UInt32(bytes[start &+ 7])
         return UInt64(high) << 32 | UInt64(low)
     }
 }

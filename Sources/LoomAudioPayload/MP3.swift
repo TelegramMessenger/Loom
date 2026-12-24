@@ -124,13 +124,16 @@ struct MP3Decoder {
                 for band in layout where band.start < used {
                     for line in 0..<band.width {
                         let place = band.window < 0 ? band.start + line : band.position + 3 * line
-                        lines[place % 18 * 2 + place / 288][place / 18 % 16] = spectrum[band.start + line]
+                        let row: Int = place % 18 * 2 + place / 288, lane: Int = place / 18 % 16
+                        lines[row][lane] = spectrum[band.start + line]
                     }
                 }
                 if granule.isMixed {
                     for step in 0..<8 {
-                        let low = lines[34 - 2 * step][0], high = lines[2 * step][1], (near, far) = (MP3Decoder.turns.near[step], MP3Decoder.turns.far[step])
-                        (lines[34 - 2 * step][0], lines[2 * step][1]) = (low * near - high * far, high * near + low * far)
+                        let upper: Int = 34 - 2 * step, lower: Int = 2 * step
+                        let low: Float = lines[upper][0], high: Float = lines[lower][1], near: Float = MP3Decoder.turns.near[step], far: Float = MP3Decoder.turns.far[step]
+                        lines[upper][0] = low * near - high * far
+                        lines[lower][1] = high * near + low * far
                     }
                 }
             } else {
@@ -138,7 +141,7 @@ struct MP3Decoder {
                 for border in 1...min(31, used / 18 + 1) {
                     let low = spectrum[eight: 18 * border - 8], high = spectrum[eight: 18 * border]
                     let mirrored = SIMD8(low[7], low[6], low[5], low[4], low[3], low[2], low[1], low[0])
-                    let near = mirrored * turns.near - high * turns.far
+                    let near: SIMD8<Float> = mirrored * turns.near - high * turns.far
                     spectrum[eight: 18 * border - 8] = SIMD8(near[7], near[6], near[5], near[4], near[3], near[2], near[1], near[0])
                     spectrum[eight: 18 * border] = high * turns.near + mirrored * turns.far
                 }

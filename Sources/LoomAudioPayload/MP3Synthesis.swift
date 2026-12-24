@@ -21,7 +21,12 @@ struct MP3Synthesis {
 
     private static let longWaves = (0..<18).map { place in (0..<18).map { cosine((2 * place + 1) * (2 * $0 + 1), 72) } }
     private static let shortWaves = (0..<6).map { place in (0..<6).map { cosine((2 * place + 1) * (2 * $0 + 1), 24) } }
-    private static let waves = (0..<64).map { index in lines { cosine((16 + index / 16 % 2 + index / 32 * 32 + 2 * $0) * (2 * (index % 16) + 1), 64) } }
+    private static let waves = (0..<4).flatMap { part in
+        (0..<16).map { line in
+            let first: Int = 16 + part % 2 + part / 2 * 32, turns: Int = 2 * line + 1
+            return lines { cosine((first + 2 * $0) * turns, 64) }
+        }
+    }
     private static let shapes = (0..<4).map { kind in (0..<36).map { shape(kind, $0) } }
     private static let folds = (0..<8).map { kind in
         (0..<36).map { index in (0..<2).map { half in lines { line in (kind > 3 && half == 0 && line < 2 ? shapes[0][index] : kind == 6 ? 0 : shapes[kind % 4][index]) * (index < 9 ? 1 : -1) } } }
@@ -63,9 +68,10 @@ struct MP3Synthesis {
             if kind != 2 || isMixed { addLong(spectrum, half, kind: kind, isMixed: isMixed, &block) }
         }
         for time in 0..<18 {
-            var low = block[2 * time] + tail[2 * time], high = block[2 * time + 1] + tail[2 * time + 1]
+            let first: Int = 2 * time, second: Int = first + 1
+            var low: Lines = block[first] + tail[first], high: Lines = block[second] + tail[second]
             if !time.isMultiple(of: 2) { (low, high) = (low * Self.signs, high * Self.signs) }
-            (tail[2 * time], tail[2 * time + 1]) = (block[36 + 2 * time], block[37 + 2 * time])
+            (tail[first], tail[second]) = (block[36 + first], block[36 + second])
             synthesize(low, high, into: &sound, at: 32 * time)
         }
     }

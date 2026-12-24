@@ -250,22 +250,25 @@ struct ALACPredictor {
         for frame in (count + 1)..<frames {
             past[0] = base
             var spread = past &- base
-            let products = taps &* spread, pairs = products.lowHalf &+ products.highHalf, error = residuals[frame]
-            let sum = half &+ (pairs[0] &+ pairs[1] &+ pairs[2] &+ pairs[3]) &+ taps[0] &* (newest &- base)
-            let value = ((error &+ base &+ sum &>> shift) &<< spare) &>> spare
+            let products: Lanes = taps &* spread, pairs: SIMD4<Int32> = products.lowHalf &+ products.highHalf, error: Int32 = residuals[frame]
+            let older: Int32 = pairs[0] &+ pairs[1] &+ pairs[2] &+ pairs[3], latest: Int32 = taps[0] &* (newest &- base)
+            let change: Int32 = (half &+ older &+ latest) &>> shift
+            let value: Int32 = ((error &+ base &+ change) &<< spare) &>> spare
             output[frame] = value
             past[0] = newest
             if error != 0 {
                 spread[0] = newest &- base
-                let isBelow = spread &>> 31, flip = error &>> 31
-                let step = (((Lanes.zero &- spread) &>> 31 &- isBelow) ^ flip) &- flip
-                let share = ((((spread ^ isBelow) &- isBelow) &+ (flip & rounding)) &>> shift) &* factors
+                let flip: Int32 = error &>> 31, loudness: Int32 = (error ^ flip) &- flip
+                let isBelow: Lanes = spread &>> 31, isAbove: Lanes = (Lanes.zero &- spread) &>> 31
+                let direction: Lanes = isAbove &- isBelow, step: Lanes = (direction ^ flip) &- flip
+                let size: Lanes = (spread ^ isBelow) &- isBelow, rounded: Lanes = size &+ (flip & rounding)
+                let share: Lanes = (rounded &>> shift) &* factors
                 var spent = Lanes(share[1], share[2], share[3], share[4], share[5], share[6], share[7], 0)
                 spent = spent &+ Lanes(spent[1], spent[2], spent[3], spent[4], spent[5], spent[6], spent[7], 0)
                 spent = spent &+ Lanes(spent[2], spent[3], spent[4], spent[5], spent[6], spent[7], 0, 0)
                 spent = spent &+ Lanes(spent[4], spent[5], spent[6], spent[7], 0, 0, 0, 0)
-                let isOpen = (spent &- ((error ^ flip) &- flip)) &>> 31
-                taps = ((taps &- (step & isOpen & used)) &<< 16) &>> 16
+                let isOpen: Lanes = (spent &- loudness) &>> 31, moved: Lanes = taps &- (step & isOpen & used)
+                taps = (moved &<< 16) &>> 16
             }
             base = past[count - 1]
             past = Lanes(0, past[0], past[1], past[2], past[3], past[4], past[5], past[6])
