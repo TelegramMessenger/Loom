@@ -115,6 +115,8 @@ mod tray;
 mod turn;
 #[cfg(target_os = "windows")]
 mod transport;
+#[cfg(target_os = "windows")]
+mod web;
 mod window;
 #[cfg(target_os = "windows")]
 mod window_handle;

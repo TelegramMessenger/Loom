@@ -47,6 +47,7 @@ public final class WindowsPlatform: PlatformServicing {
     #endif
     public let location: PlatformLocation
     public let userVerification: PlatformUserVerification
+    public let webViews: PlatformWebViews?
     public var fonts: PlatformFonts { base.fonts }
     public var formulaFonts: PlatformFormulaFonts { base.formulaFonts }
     public var compositor: PlatformCompositor { base.compositor }
@@ -59,9 +60,10 @@ public final class WindowsPlatform: PlatformServicing {
     public var passkeys: PlatformPasskeys { base.passkeys }
 
     init(_ owner: ClipboardOwner, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil,
-         secrets: PlatformSecrets? = nil, keyboard: WindowsKeyboardLanguages? = nil, shortcuts: DesktopShortcutMonitor? = nil) {
+         secrets: PlatformSecrets? = nil, webViews: PlatformWebViews? = nil, keyboard: WindowsKeyboardLanguages? = nil, shortcuts: DesktopShortcutMonitor? = nil) {
         base = Platform.current
         self.secrets = secrets ?? base.secrets
+        self.webViews = webViews ?? base.webViews
         self.notifications = notifications ?? base.notifications
         input = idle.map { [base] in
             HostInput(base: base.input, idle: $0, languages: { keyboard.map { ($0.keyboardLanguages, $0.keyboardLanguage) } },
@@ -156,6 +158,13 @@ public final class WindowsPlatform: PlatformServicing {
         }
     }
 
+    static func webViews(app: String) -> PlatformWebViews? {
+        guard HostWebViews.isAvailable else { return nil }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first.map {
+            WindowsWebViews(host: HostWebViews(folder: $0.appendingPathComponent(app).appendingPathComponent("Web")))
+        }
+    }
+
     public static var describeUnread: (Int32) -> String = { "\($0) unread" }
 
     public static func install(app: String = "org.telegram.loom.desktop", name: String = "LoomDesktop") {
@@ -166,7 +175,7 @@ public final class WindowsPlatform: PlatformServicing {
         let notifications = HostToastBus.connect(app: app, name: name).map { WindowsNotificationCenter(bus: $0, deliver: onMain) }
         let platform = WindowsPlatform(NativeOwner(), notifications: notifications, idle: { idle.current }, tray: NativeTray.shared,
                                        appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain),
-                                       taskbar: .host(describeUnread: { describeUnread($0) }), secrets: secrets(app: app),
+                                       taskbar: .host(describeUnread: { describeUnread($0) }), secrets: secrets(app: app), webViews: webViews(app: app),
                                        keyboard: HostKeyboard.connect(), shortcuts: WindowsGlobalShortcuts(host: HostShortcuts(), onMain: onMain))
         Platform.install(platform)
         (platform.screens as? WindowsScreens)?.follow()

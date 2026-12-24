@@ -124,6 +124,7 @@ final class DesktopStage {
         let fill: LoomColor
         let document: LoomView?
         var picture: SimpleLayer?
+        var pane: PlacedPane?
         let frame: CGRect
         let clip: CGRect
         let radius: CGFloat
@@ -138,6 +139,7 @@ final class DesktopStage {
     private var shown: Value?
     private var scrolling = false
     private var cancelRest: () -> Void = {}
+    private var panes: [ObjectIdentifier: PlacedPane] = [:]
 
     init(_ window: LoomViewWindow, title: String) throws {
         self.window = window
@@ -146,6 +148,8 @@ final class DesktopStage {
         screen.keyScreen = { [weak self] in self?.keyScreen }
         screen.images.host = { [weak self] name, _ in self?.pictures[name].map { HostPicture(id: $0.id) } }
     }
+
+    deinit { panes.values.forEach { $0.unplace() } }
 
     static func install() {
         LoomView.makeSurface = { request in
@@ -179,6 +183,7 @@ final class DesktopStage {
         LoomView.updateWaiting()
         var placed: [Placed] = []
         collect(window.root, at: .zero, clip: CGRect(origin: .zero, size: size), radius: 0, opacity: 1, into: &placed)
+        place(placed.compactMap { item in item.pane.map { ($0, item.frame, item.clip) } }, scale: CGFloat(scale))
         hosted = [:]
         order = []
         var drawn: [String: Picture] = [:]
@@ -221,13 +226,22 @@ final class DesktopStage {
         if LoomHostMotion.isRunning { loom_host_redraw() }
     }
 
+    private func place(_ next: [(pane: PlacedPane, frame: CGRect, clip: CGRect)], scale: CGFloat) {
+        guard !next.isEmpty || !panes.isEmpty else { return }
+        let before = panes
+        panes = Dictionary(next.map { (ObjectIdentifier($0.pane), $0.pane) }, uniquingKeysWith: { first, _ in first })
+        for (id, pane) in before where panes[id] == nil { pane.unplace() }
+        func pixels(_ rect: CGRect) -> CGRect { CGRect(x: rect.minX * scale, y: rect.minY * scale, width: rect.width * scale, height: rect.height * scale) }
+        for (pane, frame, clip) in next { pane.place(pixels(frame), clip: pixels(clip), in: Desktop.window.id) }
+    }
+
     private func collect(_ view: LoomHostView, at origin: CGPoint, clip: CGRect, radius: CGFloat, opacity: Double, into placed: inout [Placed]) {
         let frame = view.shownFrame.offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * view.shownOpacity
         guard !view.isHidden, opacity > 0 else { return }
         let radius = view.cornerRadius > 0 ? view.cornerRadius : radius
         let own = frame.intersection(clip)
         if !own.isNull, own.width > 0, own.height > 0 {
-            placed.append(Placed(id: Self.id(view), fill: view.shownColor, document: view as? LoomView, frame: frame, clip: own, radius: own == frame ? radius : 0, opacity: opacity))
+            placed.append(Placed(id: Self.id(view), fill: view.shownColor, document: view as? LoomView, pane: view as? PlacedPane, frame: frame, clip: own, radius: own == frame ? radius : 0, opacity: opacity))
         }
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }

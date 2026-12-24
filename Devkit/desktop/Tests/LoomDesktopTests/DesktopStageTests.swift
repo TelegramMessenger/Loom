@@ -28,6 +28,32 @@ final class DesktopStageTests: XCTestCase {
         override func viewDidDisappear(_ animated: Bool) { super.viewDidDisappear(animated); events.append("hidden") }
     }
 
+    private final class Pane: LoomHostView, PlacedPane {
+        var places: [String] = []
+        func place(_ frame: CGRect, clip: CGRect, in window: UInt32) { places.append([frame, clip].map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))x\(Int($0.height))" }.joined(separator: " in ")) }
+        func unplace() { places.append("gone") }
+    }
+
+    func testAPaneFollowsItsPlaceInPixelsUntilItLeaves() throws {
+        let window = LoomViewWindow(size: CGSize(width: 200, height: 100)), box = LoomHostView(frame: CGRect(x: 10, y: 20, width: 100, height: 50))
+        let pane = Pane(frame: CGRect(x: 0, y: -10, width: 100, height: 80))
+        window.root.addSubview(box)
+        box.addSubview(pane)
+        var stage: DesktopStage? = try DesktopStage(window, title: "Panes")
+        func arrange() { stage?.arrange(in: CGSize(width: 200, height: 100), scale: 2, time: 0) }
+        arrange()
+        XCTAssertEqual(pane.places, ["20,20 200x160 in 20,40 200x100"])
+        box.isHidden = true
+        arrange()
+        arrange()
+        XCTAssertEqual(pane.places.count, 2)
+        XCTAssertEqual(pane.places.last, "gone")
+        box.isHidden = false
+        arrange()
+        stage = nil
+        XCTAssertEqual(pane.places.suffix(2), ["20,20 200x160 in 20,40 200x100", "gone"])
+    }
+
     private static let bar = """
     state bar = nil
     state center = 0

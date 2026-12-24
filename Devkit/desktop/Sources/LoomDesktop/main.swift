@@ -137,6 +137,7 @@ do {
     LinuxPlatform.install()
     Desktop.running = LinuxPlatform.run
     #else
+    HostWebViews.makePane = { WebPane() }
     WindowsPlatform.install()
     Desktop.running = WindowsPlatform.run
     loom_host_attend { WindowsPlatform.drain() }

@@ -498,6 +498,27 @@ void loom_speech_close(uint32_t id);
 static inline void loom_speech_samples(uint32_t id, const int16_t *_Nonnull data, size_t length) {
     if (length > 0) { loom_speech_write(id, (LoomSpeechSamples){data, length}); }
 }
+typedef struct { int32_t x, y, width, height; } LoomWebArea;
+uint64_t loom_window_handle(uint32_t id);
+bool loom_web_available(void);
+void loom_web_observe(bool (*_Nonnull allows)(uint32_t id, uint64_t navigation, int32_t kind, uint32_t flags, const char *_Nonnull url),
+                      void (*_Nonnull receive)(uint32_t id, uint32_t kind, uint64_t number, int32_t value, const char *_Nonnull first, const char *_Nonnull second));
+bool loom_web_open(uint32_t id, const char *_Nonnull folder, const char *_Nonnull profile, const char *_Nonnull schemes, bool is_private, bool inspectable, bool transparent);
+void loom_web_add_script(uint32_t id, const char *_Nonnull source);
+void loom_web_navigate(uint32_t id, const char *_Nonnull url);
+void loom_web_reload(uint32_t id);
+void loom_web_stop(uint32_t id);
+void loom_web_call(uint32_t id, uint64_t ticket, const char *_Nonnull method, const char *_Nonnull parameters);
+void loom_web_set_background(uint32_t id, uint8_t red, uint8_t green, uint8_t blue);
+void loom_web_place(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip);
+void loom_web_hide(uint32_t id);
+void loom_web_answer(uint32_t id, uint64_t ticket, int32_t answer);
+void loom_web_respond(uint32_t id, uint64_t ticket, int32_t status, const char *_Nonnull headers, LoomClipboardBytes body);
+static inline void loom_web_respond_bytes(uint32_t id, uint64_t ticket, int32_t status, const char *_Nonnull headers, const uint8_t *_Nonnull data, size_t length) {
+    loom_web_respond(id, ticket, status, headers, (LoomClipboardBytes){data, length});
+}
+void loom_web_close(uint32_t id);
+void loom_web_clear_cache(const char *_Nonnull folder);
 bool loom_hello_state(uint32_t id, void (*_Nonnull reply)(uint32_t id, int32_t availability, uint32_t present, uint32_t enrolled));
 bool loom_hello_verify(uint32_t id, uint64_t window, const char *_Nonnull message, void (*_Nonnull reply)(uint32_t id, int32_t result));
 void loom_hello_cancel(uint32_t id);

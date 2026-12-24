@@ -87,6 +87,8 @@ pub fn windows() -> Vec<AnyWindowHandle> {
 }
 
 pub fn opened(id: u32, window: &Window) {
+    #[cfg(target_os = "windows")]
+    super::window_handle::opened(id, window);
     OPENING.with_borrow_mut(|opening| opening.retain(|opening| *opening != id));
     let pane = Pane { id, window: window.window_handle(), active: false, visible: true, shielded: false };
     let first = OPEN.with_borrow_mut(|open| {
@@ -104,6 +106,8 @@ pub fn opened(id: u32, window: &Window) {
 }
 
 pub fn closed(id: u32) {
+    #[cfg(target_os = "windows")]
+    super::window_handle::closed(id);
     let (shielded, next) = OPEN.with_borrow_mut(|open| {
         let Some(at) = open.iter().position(|pane| pane.id == id) else { return (false, None) };
         let shielded = open.remove(at).shielded;
