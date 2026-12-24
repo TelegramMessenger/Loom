@@ -388,6 +388,16 @@ pub fn loom_media_frame_start(id: u64, index: u32) -> f64 {
         .unwrap_or(0.0)
 }
 
+pub fn loom_media_frame_starts(id: u64, seconds: &mut [f64]) -> bool {
+    let Some(media) = get(id).filter(|m| m.starts.len() == seconds.len()) else {
+        return false;
+    };
+    for (seconds, start) in seconds.iter_mut().zip(&media.starts) {
+        *seconds = *start as f64 / SECOND as f64;
+    }
+    true
+}
+
 #[ffi_export]
 pub fn loom_media_duration(id: u64) -> f64 {
     get(id).map_or(0.0, |m| m.duration_seconds())

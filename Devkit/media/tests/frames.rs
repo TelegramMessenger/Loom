@@ -445,7 +445,9 @@ fn a_lottie_file_opens_without_gzip() {
         loom_media_open_bytes(json.as_slice().into()),
         loom_media_open_bytes([b" \n".as_slice(), &json].concat().as_slice().into()),
     ];
-    let expected = frame(loom_media_open_lottie_json(&json), 0.25);
+    let same = loom_media_open_lottie_json(&json);
+    let expected = frame(same, 0.25);
+    loom_media_close(same);
     for id in ids {
         assert_ne!(id, 0);
         assert!(frame(id, 0.25) == expected);
@@ -517,9 +519,17 @@ fn the_longest_animation_opens() {
         let id = loom_media_open_lottie_json(lottie("64", "64", rate, first, last).as_bytes());
         assert_eq!(loom_media_frame_count(id), frames, "{rate} fps, {first} to {last}");
         assert!((loom_media_duration(id) - seconds).abs() < 1e-5);
+        let mut starts = vec![-1.; frames as usize];
+        assert!(loom_media_frame_starts(id, &mut starts));
+        for index in [0, 1, frames / 2, frames - 1] {
+            assert_eq!(starts[index as usize], loom_media_frame_start(id, index));
+        }
+        assert!(starts.is_sorted() && starts[0] == 0.);
+        assert!(!loom_media_frame_starts(id, &mut starts[1..]));
         for at in [0., seconds / 2., seconds, 1e9] {
             assert_eq!(frame(id, at).len(), 64 * 64 * 4);
         }
         loom_media_close(id);
+        assert!(!loom_media_frame_starts(id, &mut starts));
     }
 }
