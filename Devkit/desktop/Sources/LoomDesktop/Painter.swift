@@ -639,9 +639,11 @@ final class Painter {
                 for shade in shades.reversed() where shade.finish(e, in: self) { again(1.0 / 60) }
             }
         }
-        if let mask = shown?.revealMask {
-            mask.draw(c, visible: visible) { clipped, region in
-                paint(e, look, shown, clipped, bounds, radii, resting: resting, region)
+        if let masks = keyframeMasks(e, shown, bounds) {
+            for mask in masks {
+                mask.draw(c, visible: visible) { clipped, region in
+                    paint(e, look, shown, clipped, bounds, radii, resting: resting, region)
+                }
             }
             return
         }
@@ -658,7 +660,7 @@ final class Painter {
             }
             return
         }
-        if hasMask, let mask = mask(e, bounds) {
+        if hasMask, let mask = mask(e, bounds, shown?.pathMask) {
             if shown == nil, fills(mask, e, look, c, bounds, radii), !mask.isImage { return }
             if !(mask.isImage && fills(mask, e, look, c, bounds, radii)) {
                 return masked(e, mask, c, bounds, visible) {
@@ -886,7 +888,7 @@ final class Painter {
         let rest = rest(of: e), known = animations.known(e)
         if animations.rests(known, rest) { return nil }
         let shown = animations.shown(e, known, rest, palette: palette, reduced: reducesMotion) { model(e) }
-        guard shown.running || e.style.scrub != nil || shown.look.revealMask != nil || shown.look.rectMask != nil else {
+        guard shown.running || e.style.scrub != nil || shown.look.revealMask != nil || shown.look.rectMask != nil || shown.look.reveal != nil else {
             animations.settle(e, rest)
             return nil
         }
@@ -931,7 +933,7 @@ final class Painter {
         }
     }
 
-    private func contentBounds(_ e: Element, _ bounds: CGRect) -> CGRect {
+    func contentBounds(_ e: Element, _ bounds: CGRect) -> CGRect {
         if Self.stretches(e) { return bounds }
         switch e.kind {
         case .text:
