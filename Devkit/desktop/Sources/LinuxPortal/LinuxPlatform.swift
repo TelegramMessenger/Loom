@@ -37,7 +37,7 @@ public final class LinuxPlatform: PlatformServicing {
     public let pasteboard: PlatformPasteboard
     public let cursor: PlatformCursor
     private let web: HostWebViews?
-    public var webViews: PlatformWebViews? { web.flatMap { $0.isAvailable ? $0 : nil } ?? base.webViews }
+    public var webViews: PlatformWebViews? { web.flatMap { $0.isAvailable ? $0.views : nil } ?? base.webViews }
     public var haptics: PlatformHaptics { base.haptics }
     public var sharing: PlatformSharing { base.sharing }
     public var glass: PlatformGlassFactory { base.glass }
