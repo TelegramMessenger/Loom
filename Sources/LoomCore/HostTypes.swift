@@ -2,6 +2,10 @@ import LoomGeometry
 
 public protocol LoomFocusTarget: AnyObject {}
 
+public protocol LoomFocusObserver: LoomFocusTarget {
+    func focusChanged(_ focused: Bool)
+}
+
 public protocol LoomHost: AnyObject {
     var frame: CGRect { get set }
     var bounds: CGRect { get }

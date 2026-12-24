@@ -1,0 +1,126 @@
+#if LOOM_PORTABLE
+import Foundation
+import LoomCompiler
+import LoomCore
+@testable import LoomNavigation
+@testable import LoomUI
+import XCTest
+
+final class PortableLayerTests: XCTestCase {
+    private final class Sticker: LoomHostedArtwork {
+        var events: [String] = []
+        override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { events.append("arrange \(Int(size.width))") }
+        override func hostChanged() { events.append(attachedHost == nil ? "left" : "joined") }
+        override func playbackChanged() { events.append(isPlayable ? "plays" : "stops") }
+    }
+
+    private static let row = """
+    state name = "emoji:1"
+    state width = 20
+    HStack(spacing: 0) { Rect().frame(width: 10, height: 20) Media(name).frame(width: width, height: 20) }
+    """
+
+    private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
+    private var made: [Sticker] = []
+
+    private func view(_ source: String) throws -> LoomView {
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 30, height: 20), trust: .app)
+        view.hostedLayers = { [weak self] _ in
+            let sticker = Sticker()
+            self?.made.append(sticker)
+            return sticker
+        }
+        return view
+    }
+
+    func testFrameFollowsPositionAndAnchor() {
+        let layer = SimpleLayer(frame: CGRect(x: 10, y: 20, width: 40, height: 20))
+        XCTAssertEqual(layer.position, CGPoint(x: 30, y: 30))
+        layer.bounds.size = CGSize(width: 20, height: 20)
+        XCTAssertEqual(layer.frame, CGRect(x: 20, y: 20, width: 20, height: 20))
+        layer.anchorPoint = .zero
+        XCTAssertEqual(layer.frame.origin, CGPoint(x: 30, y: 30))
+        let child = SimpleLayer(frame: CGRect(x: 5, y: 6, width: 1, height: 1))
+        layer.addSublayer(child)
+        XCTAssertEqual(child.convert(CGPoint(x: 1, y: 1), to: nil), CGPoint(x: 36, y: 37))
+        XCTAssertEqual(child.convert(CGPoint(x: 36, y: 37), from: nil), CGPoint(x: 1, y: 1))
+        child.addSublayer(layer)
+        XCTAssertNil(layer.superlayer)
+        XCTAssertEqual(SimpleLayer(layer: layer).frame, layer.frame)
+    }
+
+    func testPicturesKeepTheirShape() {
+        let bounds = CGSize(width: 40, height: 20), picture = CGSize(width: 10, height: 10)
+        XCTAssertEqual(LoomLayerGravity.resize.frame(of: picture, in: bounds), CGRect(x: 0, y: 0, width: 40, height: 20))
+        XCTAssertEqual(LoomLayerGravity.center.frame(of: picture, in: bounds), CGRect(x: 15, y: 5, width: 10, height: 10))
+        XCTAssertEqual(LoomLayerGravity.resizeAspect.frame(of: picture, in: bounds), CGRect(x: 10, y: 0, width: 20, height: 20))
+        XCTAssertEqual(LoomLayerGravity.resizeAspectFill.frame(of: picture, in: bounds), CGRect(x: 0, y: -10, width: 40, height: 40))
+        let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 40, height: 20))
+        XCTAssertNil(layer.pictureFrame)
+        layer.contentsScale = 2
+        layer.contentsGravity = .center
+        layer.contents = LoomPixelImage(width: 4, height: 4, bytesPerRow: 16, pixels: [UInt8](repeating: 255, count: 64))
+        XCTAssertEqual(layer.pictureFrame, CGRect(x: 19, y: 9, width: 2, height: 2))
+    }
+
+    func testAHostedLayerFollowsItsElement() throws {
+        let view = try view(Self.row)
+        window.root.addSubview(view)
+        let sticker = try XCTUnwrap(made.first), layer = try XCTUnwrap(sticker.nativeContent as? SimpleLayer)
+        XCTAssertEqual(sticker.events, ["joined", "arrange 20", "stops", "plays"])
+        XCTAssertEqual(view.subviews.first?.frame, CGRect(x: 10, y: 0, width: 20, height: 20))
+        XCTAssertEqual(layer.frame, CGRect(x: 0, y: 0, width: 20, height: 20))
+        XCTAssertTrue(layer.isInHierarchy)
+        view.setPlaybackActive(false)
+        XCTAssertFalse(sticker.isPlayable)
+        view.setPlaybackActive(true)
+        view.runtime.set("name", .string("emoji:2"))
+        view.updateNow()
+        XCTAssertEqual(made.count, 2)
+        XCTAssertFalse(layer.isInHierarchy)
+        XCTAssertEqual(sticker.events.last, "left")
+        view.removeFromSuperview()
+        XCTAssertFalse(made[1].isPlayable)
+    }
+
+    func testALayerShowsADocumentThatSizesIt() throws {
+        let host = LoomLayerHost(document: try LoomCompiler.compile(Self.row), theme: .light, trust: .app, rendersInitially: false)
+        var sizes: [CGSize] = []
+        host.onIntrinsicSizeChange = { sizes.append($0) }
+        host.hostedLayers = { [weak self] _ in
+            let sticker = Sticker()
+            self?.made.append(sticker)
+            return sticker
+        }
+        host.sizesToFit = true
+        host.updateNow()
+        XCTAssertEqual(host.layer.bounds.size, CGSize(width: 30, height: 20))
+        host.set("width", .int(50))
+        host.updateNow()
+        XCTAssertEqual(host.layer.bounds.size, CGSize(width: 60, height: 20))
+        XCTAssertEqual(sizes, [CGSize(width: 30, height: 20), CGSize(width: 60, height: 20)])
+        XCTAssertEqual(host.view.frame.size, host.size)
+        let parent = SimpleLayer(), shown = LoomLayerView(parent), layer = try XCTUnwrap(made.last?.nativeContent as? SimpleLayer)
+        parent.addSublayer(host.layer)
+        XCTAssertFalse(layer.isInHierarchy)
+        window.root.addSubview(shown)
+        XCTAssertTrue(layer.isInHierarchy)
+        host.playsMedia = false
+        XCTAssertEqual(made.last?.isPlayable, false)
+        host.playsMedia = true
+        XCTAssertEqual(made.last?.isPlayable, true)
+        shown.removeFromSuperview()
+        XCTAssertFalse(layer.isInHierarchy)
+    }
+
+    func testADocumentLayerCarriesItsHost() throws {
+        let layer = LoomDocumentLayer(), host = LoomLayerHost(document: try LoomCompiler.compile(Self.row), trust: .app)
+        layer.contentsScale = 3
+        layer.host = host
+        XCTAssertIdentical(host.layer.superlayer, layer)
+        XCTAssertEqual(host.scale, 3)
+        layer.host = nil
+        XCTAssertNil(host.layer.superlayer)
+    }
+}
+#endif

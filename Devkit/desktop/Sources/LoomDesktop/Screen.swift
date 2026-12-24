@@ -109,6 +109,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var scrollPoint = CGPoint.zero
     private(set) var scrollModifiers: UInt32 = 0
     var passesThroughNonInteractive = false
+    var routesKeys = true
+    var inputCaptureHint: String?
+    var captureHintStart: Double?
     private var publishedSize: CGSize?
     var cancelScrollEnd: () -> Void = {}
     var windowScroll: (() -> Void)?
@@ -173,6 +176,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     #if os(Linux) || os(Windows)
     private(set) lazy var physicsSimulation = makePhysics()
     private(set) lazy var gamePictures = physicsSimulation.map { GamePictures($0, images) }
+    var physicsLetterSets: [ObjectIdentifier: WeakPhysicsLetters] = [:]
     private var syncedBodies: BodySyncStamp?
     private var secretInputs: [String: DesktopSecretInput] = [:]
     private var refreshingInputs = false
@@ -615,6 +619,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
             physics.followScrolls()
             painter.bodies = physics
+            painter.confetti = { [unowned self] e, canvas in paintConfetti(in: e, canvas) }
+            painter.physicsLetters = { [unowned self] e, placed, canvas, visible in paintPhysicsLetters(e, placed, canvas, visible) }
             if let gamePictures { painter.game = { [unowned self] in gamePictures.paint($0, $1, $2, turn: painter.turn, visible: $3) } }
         }
         #endif
@@ -3459,7 +3465,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func passEvent() { passed = true }
 
-    private func handles(_ name: String) -> Bool { document.handlers.contains { $0.name == name } }
+    private func handles(_ name: String) -> Bool { (routesKeys || name != "key") && document.handlers.contains { $0.name == name } }
 
     func offers(_ name: String, _ arguments: [Value]) -> Bool {
         let outer = passed
@@ -3578,7 +3584,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #if os(Linux) || os(Windows)
         if let scenes, scenes.takesKeys { return scenes.key(name, isRepeat: modifiers & 32 != 0) }
         #endif
-        return runtime.handle("key", [.string(name), Self.modifiers(modifiers), .bool(modifiers & 32 != 0)]) && !passed
+        return routesKeys && runtime.handle("key", [.string(name), Self.modifiers(modifiers), .bool(modifiers & 32 != 0)]) && !passed
     }
 
     func key(_ name: String, modifiers: UInt32) {
