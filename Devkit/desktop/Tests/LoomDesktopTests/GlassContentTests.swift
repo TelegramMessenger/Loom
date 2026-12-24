@@ -66,6 +66,7 @@ final class GlassContentTests: XCTestCase {
     }
 
     func testAScaledGlassRefractsItsChildrenAtItsSizeAndARoundedParentCutsThem() throws {
+        try XCTSkipUnless(loom_glass_supported())
         func bar(_ zoom: Double, _ lensing: Bool) throws -> Double {
             let picture = try shot("""
             ZStack {
@@ -124,6 +125,7 @@ final class GlassContentTests: XCTestCase {
     }
 
     func testFadingGlassFadesItsTintAndAppliesOpacityToItsChildrenOnce() throws {
+        try XCTSkipUnless(loom_glass_supported())
         for lensing in [false, true] {
             for look in ["", ", tint: \"#00FF00\"", ", interactive: true", ", tint: \"#00FF00\", interactive: true"] {
                 func render(_ children: Bool, _ opacity: Double) throws -> [UInt8] {
