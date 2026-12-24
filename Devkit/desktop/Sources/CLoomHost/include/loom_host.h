@@ -132,6 +132,11 @@ void loom_path_dash(float length);
 void loom_path_miter(float limit);
 void loom_path_fill(uint32_t color, bool even_odd);
 void loom_path_stroke(uint32_t color, float width, uint32_t cap, uint32_t join);
+typedef struct { const uint32_t *_Nonnull data; size_t length; } LoomColors;
+bool loom_path_cycle(LoomColors colors, double time, double every);
+static inline bool loom_path_cycle_part(const uint32_t *_Nonnull colors, size_t start, size_t count, double time, double every) {
+    return loom_path_cycle((LoomColors){colors + start, count}, time, every);
+}
 void loom_path_name(uint64_t name);
 uint64_t loom_path_kept(void);
 bool loom_path_again(uint64_t kept, uint32_t color);

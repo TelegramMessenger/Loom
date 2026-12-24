@@ -11,6 +11,7 @@ use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use safer_ffi::prelude::*;
 use std::{
     cell::{Cell, RefCell},
+    rc::Rc,
     sync::Mutex,
     time::{Duration, Instant},
 };
@@ -91,6 +92,7 @@ thread_local! {
     static GENERATION: Cell<u64> = const { Cell::new(0) };
     static STAGED_AT: Cell<f64> = const { Cell::new(0.) };
     static REFRESH: Cell<f64> = const { Cell::new(0.) };
+    static TURN_AT: Cell<Option<f64>> = const { Cell::new(None) };
     static PACED: Cell<Option<f64>> = const { Cell::new(None) };
     static LINKED: Cell<Option<f64>> = const { Cell::new(None) };
     static FOLLOWING: Cell<bool> = const { Cell::new(false) };
@@ -107,9 +109,11 @@ thread_local! {
 #[derive(Clone)]
 struct Shown {
     window: gpui::AnyWindowHandle,
+    view: gpui::EntityId,
     bounds: Bounds<Pixels>,
     scale: f32,
     scene: stage::Scene,
+    steps: Option<Rc<stage::Steps>>,
 }
 
 #[derive(Default)]
@@ -126,6 +130,7 @@ pub struct Kept {
     staging: bool,
     generation: u64,
     staged_at: f64,
+    turn_at: Option<f64>,
     paced: Option<f64>,
     linked: Option<f64>,
     following: bool,
@@ -155,6 +160,7 @@ pub fn swap(kept: &mut Kept) {
     kept.staging = STAGING.replace(kept.staging);
     kept.generation = GENERATION.replace(kept.generation);
     kept.staged_at = STAGED_AT.replace(kept.staged_at);
+    kept.turn_at = TURN_AT.replace(kept.turn_at);
     kept.paced = PACED.replace(kept.paced);
     kept.linked = LINKED.replace(kept.linked);
     kept.following = FOLLOWING.replace(kept.following);
@@ -259,9 +265,16 @@ fn advance(window: &mut Window, cx: &mut App) {
     let _stage = stages::enter(stages::Stage::Frame);
     #[cfg(feature = "capture")]
     if idles() {
+        if SHOWN.with_borrow(|shown| shown.as_ref().is_some_and(|shown| shown.scene.turns_by(now()))) {
+            return turn_scene(window, cx);
+        }
         surface::unchanged();
         return settle(window, cx);
     }
+    restage(window, cx);
+}
+
+fn restage(window: &mut Window, cx: &mut App) {
     let Some(shown) = SHOWN.with_borrow(Option::clone)
         .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor())
     else {
@@ -272,9 +285,60 @@ fn advance(window: &mut Window, cx: &mut App) {
         surface::unchanged();
         settle(window, cx);
     } else {
-        NEXT.set(Some(Shown { scene, ..shown }));
+        NEXT.set(Some(Shown { scene, steps: None, ..shown }));
         window.refresh();
     }
+}
+
+pub fn staged_at() -> f64 {
+    STAGED_AT.get()
+}
+
+fn next_turn() -> Option<f64> {
+    SHOWN.with_borrow(|shown| shown.as_ref()?.scene.next_turn())
+}
+
+fn turn_scene(window: &mut Window, cx: &mut App) {
+    if STAGING.get() || NEXT.with_borrow(Option::is_some) {
+        return;
+    }
+    let time = now();
+    let Some(shown) = SHOWN.with_borrow(Option::clone)
+        .filter(|s| s.window == window.window_handle() && s.scale == window.scale_factor() && !window.is_a11y_active())
+        .filter(|s| s.scene.turns_by(time))
+    else {
+        return restage(window, cx);
+    };
+    let steps = shown.steps.clone().unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, cx)));
+    cx.notify(shown.view);
+    NEXT.set(Some(Shown { scene: shown.scene.at(time), steps: Some(steps), ..shown }));
+}
+
+fn await_turn(window: &mut Window, cx: &mut App) {
+    let Some(at) = next_turn() else { return };
+    if TURN_AT.replace(Some(at)) == Some(at) {
+        return;
+    }
+    let delay = Duration::from_secs_f64((at - now()).clamp(0.001, 3600.));
+    window
+        .spawn(cx, async move |cx| {
+            cx.background_executor().timer(delay).await;
+            let _ = cx.update(|window, _| {
+                panes::enter(window);
+                if TURN_AT.get() != Some(at) {
+                    return;
+                }
+                if next_turn() != Some(at) || !surface::request_redraw() {
+                    return TURN_AT.set(None);
+                }
+                window.on_next_frame(|window, cx| {
+                    panes::enter(window);
+                    TURN_AT.set(None);
+                    turn_scene(window, cx);
+                });
+            });
+        })
+        .detach();
 }
 
 pub fn forget() {
@@ -287,6 +351,7 @@ pub fn forget() {
     SHOWN.set(None);
     NEXT.set(None);
     STAGING.set(false);
+    TURN_AT.set(None);
     PACED.set(None);
     LINKED.set(None);
     FOLLOWING.set(false);
@@ -462,6 +527,7 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     } else if let Some(due) = linked {
         rest_until(due, window, cx);
     }
+    await_turn(window, cx);
     let Some(delay) = delay else { return };
     let generation = GENERATION.get() + 1;
     GENERATION.set(generation);
@@ -603,24 +669,29 @@ impl Render for Screen {
                         let scale = window.scale_factor();
                         let matches = |s: &Shown| s.window == handle && s.bounds == bounds && s.scale == scale;
                         let next = NEXT.take().filter(|n| window.is_visible() && matches(n));
-                        let staged = next.map(|n| n.scene).or_else(|| {
+                        let staged = next.or_else(|| {
                             stage::expect_single_frame();
-                            stage_frame(bounds, window, cx)
+                            let scene = stage_frame(bounds, window, cx)?;
+                            Some(Shown { window: handle, view: window.current_view(), bounds, scale, scene, steps: None })
                         });
-                        let Some(scene) = staged else {
+                        let Some(shown) = staged else {
                             if !window.is_visible() {
-                                return SHOWN.with_borrow(Option::clone).filter(matches).map(|s| s.scene).unwrap_or_default();
+                                return (SHOWN.with_borrow(Option::clone).filter(matches).map(|s| s.scene).unwrap_or_default(), None);
                             }
                             SHOWN.set(None);
-                            return stage::Scene::default();
+                            return Default::default();
                         };
-                        surface::painted(scene.len());
-                        SHOWN.set(Some(Shown { window: handle, bounds, scale, scene: scene.clone() }));
-                        scene
+                        surface::painted(shown.scene.len());
+                        SHOWN.set(Some(shown.clone()));
+                        let stills = shown.steps.map(|steps| (steps.prepaint(bounds, window, cx), steps));
+                        (shown.scene, stills)
                     },
-                    |_, scene, window, cx| {
+                    |_, (scene, stills), window, cx| {
                         panes::enter(window);
-                        scene.paint(window, cx);
+                        match stills {
+                            Some((stills, steps)) => steps.paint(&scene, stills, window, cx),
+                            None => scene.paint(window, cx),
+                        }
                         listen(window);
                         drops::listen(window);
                         drag_out::listen(window, cx);
@@ -1489,6 +1560,9 @@ pub fn loom_host_quit() {
 mod sway_tests;
 #[cfg(all(test, target_os = "linux"))]
 pub mod x11_tests;
+
+#[cfg(all(test, feature = "capture"))]
+mod step_tests;
 
 #[cfg(all(test, feature = "capture"))]
 mod tests {
