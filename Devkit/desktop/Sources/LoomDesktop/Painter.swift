@@ -90,10 +90,11 @@ final class Painter {
     var rows: [ObjectIdentifier: RowRecording] = [:]
     var recording: RowRecording?
     var spoils = 0
+    var culls = 0
     var replayed = 0
     var lively: Set<ObjectIdentifier> = []
     var rowsShown = 0
-    var opened: Set<ObjectIdentifier> = []
+    var isListing = false
     var ancestry: (parent: ObjectIdentifier, turn: Int, isHovered: Bool, foreground: ColorRef?)?
     var timeEntry: TimeEntry?
     var stepThumbs: [ObjectIdentifier: StepThumb] = [:]
@@ -466,10 +467,10 @@ final class Painter {
 
     private func drawLeaving(_ elements: [Element], of host: @autoclosure () -> Element?, _ canvas: Canvas, _ visible: Area) {
         guard !elements.isEmpty else { return }
-        let outer = (goneForeground, drawsGone), scrolled = strips.count
-        (goneForeground, drawsGone) = (host().flatMap(foreground), true)
+        let outer = (goneForeground, drawsGone, isListing), scrolled = strips.count
+        (goneForeground, drawsGone, isListing) = (host().flatMap(foreground), true, false)
         for e in elements { draw(e, look(e), canvas, visible) }
-        (goneForeground, drawsGone) = outer
+        (goneForeground, drawsGone, isListing) = outer
         strips.removeSubrange(scrolled...)
     }
 
@@ -495,24 +496,32 @@ final class Painter {
     private var maskOwner: Element?
     private var isCopying = false
 
-    private var takesRows: Bool { replays && !isCopying && recording == nil && bendCapture == .idle && blurDepth == 0 && maskOwner == nil && shaded == nil && !isGuarded && !hidesDividers }
+    private var takesRows: Bool { replays && recording == nil && !isCopying && bendCapture == .idle && blurDepth == 0 && maskOwner == nil && shaded == nil && !isGuarded && !hidesDividers }
 
     func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
         if hidesDividers, e.kind == .divider { return }
-        let isReplaying = replays
-        defer { replays = isReplaying }
-        if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
+        let (isListed, isReplaying) = (isListing, replays)
+        defer { (isListing, replays) = (isListed, isReplaying) }
+        if e.kind.isTransparent {
+            isListing = isListed || e.kind == .forEach
+            return drawChildren(e, canvas, visible)
+        }
         if !raised { drawLeaving(transitions.leaving(before: e), of: e.layoutParent, canvas, visible) }
-        guard takesRows, isRow(e), canvas.t.isStraight, let row = row(e) else { return drawAfresh(e, look, canvas, visible, raised: raised) }
+        isListing = false
+        guard isListed, e.hasChildren, takesRows, canvas.t.isStraight, let row = row(e) else { return drawAfresh(e, look, canvas, visible, raised: raised) }
         if isAway(row, on: canvas, visible) { return }
         guard row.fits, let setting = setting(of: e, on: canvas) else { return drawAfresh(e, look, canvas, visible) }
         guard stands(row) else {
-            opened.insert(ObjectIdentifier(e))
+            isListing = true
             return drawAfresh(e, look, canvas, visible)
         }
-        if replay(row, setting, on: canvas) { return }
-        guard row.resumes <= turn, canvas.t.area(e.frame).isInside(visible) else { return drawAfresh(e, look, canvas, visible) }
-        record(row, setting, on: canvas) { drawAfresh(e, look, canvas, visible) }
+        let origin = canvas.t.apply(e.frame.origin)
+        if replay(row, setting, at: origin, on: canvas, visible) { return }
+        if row.setting != nil, row.age == 0 { postpone(row) }
+        let isStill = row.last == origin
+        row.last = origin
+        guard row.resumes <= turn, isStill || canvas.t.area(e.frame).isInside(visible) else { return drawAfresh(e, look, canvas, visible) }
+        record(row, setting, at: origin, on: canvas, visible) { drawAfresh(e, look, canvas, visible) }
     }
 
     private func drawAfresh(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
@@ -525,7 +534,7 @@ final class Painter {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
             if look.isFrameOnly { return leaf ? () : drawChildren(e, c, visible) }
             let bounds = CGRect(origin: .zero, size: frame.size)
-            if (look.clips || leaf) && !c.t.area(bounds).touches(visible, within: 60) { return spoil() }
+            if (look.clips || leaf) && !c.t.area(bounds).touches(visible, within: 60) { return cull() }
             return paint(e, look, nil, c, bounds, look.radii(e, frame.size), resting: c.place, visible)
         }
         if !raised, let tabs, tabs.pickup === e { return }
@@ -592,7 +601,7 @@ final class Painter {
         let blur = shown?.blur ?? look.blur
         if (look.clips || leaf) && look.path == nil && !area.touches(visible, within: 60 + 3 * blur * c.t.magnitude) {
             culled = true
-            return spoil()
+            return cull()
         }
         let wasGuarded = isGuarded
         isGuarded = wasGuarded || look.guarded
@@ -1559,10 +1568,14 @@ final class Painter {
             if sliced, size.width > 0 {
                 c.clipping(rect, radii) { c in parts.forEach { _ = c.image(id, $0.target, picture: $0.picture, Radii(), time: time, tint: tint) } }
             } else if !soft, !c.image(recorded(sampled(id, sampling, c, parts[0].picture)), parts[0].target, picture: parts[0].picture, radii, time: time, tint: tint) {
+                spoil()
                 placeholder(name, c, rect, radii)
             }
             if loom_image_duration(id) > 0, loom_image_frame_count(id) > 1 { pace(1.0 / 60) }
-        case nil: if !symbol() { placeholder(name, c, rect, radii) }
+        case nil:
+            guard !symbol() else { return }
+            if images.art(name) != nil { spoil() }
+            placeholder(name, c, rect, radii)
         }
     }
 
@@ -1639,7 +1652,6 @@ final class Painter {
     }
 
     private func placeholder(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii) {
-        spoil()
         guard !isFixture else { return }
         switch stand(name) {
         case .empty: break
@@ -1710,6 +1722,7 @@ final class Painter {
             return nil
         }
         Log.missing("media", name)
+        spoil()
         placeholder(name, c, rect, radii)
         return nil
     }

@@ -77,7 +77,7 @@ uint32_t loom_text_extents(uint32_t id, uint32_t line, uint32_t from, uint32_t t
 float loom_text_extent_edge(uint32_t id, uint32_t line, uint32_t from, uint32_t to, uint32_t index, bool end);
 void loom_text_paint(uint32_t id, uint32_t line, float x, float baseline, float scale, float opacity, bool tinted, uint32_t color);
 
-typedef struct { uint32_t start; uint32_t end; bool whole; } LoomStretch;
+typedef struct { uint32_t start; uint32_t end; bool whole; bool cut; } LoomStretch;
 uint32_t loom_replay_number(void);
 void loom_record_begin(void);
 LoomStretch loom_record_end(void);

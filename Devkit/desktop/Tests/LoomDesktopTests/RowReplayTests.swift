@@ -215,4 +215,62 @@ final class RowReplayTests: XCTestCase {
         try compare(of: source, [4, 7, 9, 10, 12], scale: 1, act)
         try compare(of: source, [4, 7, 9, 10, 12], act)
     }
+
+    func testViewsInsideAClippedRowReplayWhileItMoves() throws {
+        let source = """
+        state rows = []
+        ScrollView {
+            VStack(spacing: 4) {
+                for row in rows key row {
+                    HStack(spacing: 6) {
+                        Rect().fill("red").frame(width: 10, height: 10).keyframes(opacity: [0.2, 1], duration: 5)
+                        ZStack { Rect().fill("accent").frame(width: 60, height: 30) }.frame(width: 40, height: 20)
+                    }.padding(4).background("surface").clip()
+                }
+            }
+        }.fillWidth().fillHeight()
+        """
+        func act(_ step: Int, _ screen: Screen) { screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -6, precise: true) }
+        try compare(of: source, [3, 6, 9], act)
+        let replays = try play(of: source, 9, reuses: true, act).replays
+        XCTAssertGreaterThan(try XCTUnwrap(replays[4...].min()), 5)
+    }
+
+    func testRowsCutByTheEdgeReplayInTheirPlace() throws {
+        let source = """
+        state rows = []
+        state tall = 205
+        ZStack(alignment: .topLeading) {
+            ScrollView {
+                VStack(spacing: 4) {
+                    for row in rows key row {
+                        HStack(spacing: 6) {
+                            Rect().fill(row % 2 == 0 ? "accent" : "red").frame(width: 20, height: 40)
+                            if row == 1 { Image("icon.unknown").frame(width: 16, height: 16) }
+                            if row % 3 == 0 { ZStack { Rect().fill("green").frame(width: 64, height: 32) }.frame(width: 40, height: 40).cornerRadius(9).clip() }
+                            if row == 2 { Circle().fill("green").frame(width: 16, height: 16).offset(x: 100, y: 100) }
+                            VStack(alignment: "leading", spacing: 2) { for line in [1, 2, 3] key line { Text("Line \\(line)").font(size: 10) } }
+                        }.padding(4).background("surface").cornerRadius(7).shadow(color: "text", radius: 6, opacity: 0.5)
+                    }
+                }
+            }.fillWidth().frame(height: tall)
+        }.fillWidth().fillHeight()
+        """
+        func act(_ step: Int, _ screen: Screen) {
+            switch step {
+            case 4, 5: screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -7, precise: true)
+            case 9: screen.change(0) { $0.set("tall", .double(231)) }
+            case 13: screen.change(0) { $0.set("tall", .double(190)) }
+            case 17: screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -80.4, precise: true)
+            default: break
+            }
+        }
+        for scale in [Float(1), 1.25, 1.5, 2] { try compare(of: source, [3, 5, 6, 7, 10, 11, 14, 15] + (scale == scale.rounded() ? [18, 19, 22] : []), scale: scale, act) }
+        let replays = try play(of: source, 22, reuses: true, act).replays
+        XCTAssertEqual(replays[2], 6)
+        XCTAssertLessThan(replays[5], 6)
+        XCTAssertEqual(replays[9], 0)
+        XCTAssertEqual(replays[12], 6)
+        XCTAssertEqual(replays[21], 7)
+    }
 }

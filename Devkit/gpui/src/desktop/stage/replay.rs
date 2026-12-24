@@ -16,6 +16,7 @@ struct Open {
     depth: usize,
     outer: Bounds<Pixels>,
     is_whole: bool,
+    is_cut: bool,
 }
 
 #[derive_ReprC]
@@ -25,6 +26,7 @@ pub struct LoomStretch {
     pub start: u32,
     pub end: u32,
     pub whole: bool,
+    pub cut: bool,
 }
 
 impl Replay {
@@ -51,14 +53,16 @@ impl Replay {
     }
 
     pub(super) fn cut(&mut self, whole: &Bounds<Pixels>, clip: &Bounds<Pixels>) {
-        if self.open.as_ref().is_some_and(|open| *clip == open.outer) && (!is_within(whole, clip) || whole == clip) {
-            self.lose();
+        if let Some(open) = &mut self.open {
+            open.is_cut |= *clip == open.outer && (!is_within(whole, clip) || whole == clip);
         }
     }
 
     pub(super) fn cull(&mut self, clip: Option<&Bounds<Pixels>>) {
-        if self.open.as_ref().is_some_and(|open| clip.is_none_or(|clip| *clip == open.outer)) {
-            self.lose();
+        match (&mut self.open, clip) {
+            (Some(open), Some(clip)) => open.is_cut |= *clip == open.outer,
+            (_, None) => self.lose(),
+            _ => {}
         }
     }
 }
@@ -122,7 +126,7 @@ impl Stage {
             }
             self.frame.items.push(Item { clip, shape, curve: item.curve });
         }
-        Some(LoomStretch { start: from as u32, end: self.frame.items.len() as u32, whole: true })
+        Some(LoomStretch { start: from as u32, end: self.frame.items.len() as u32, whole: true, cut: false })
     }
 }
 
@@ -136,7 +140,7 @@ pub fn loom_record_begin() {
     stage(|s| {
         let outer = s.clips.last().copied().unwrap_or_default();
         let is_whole = !s.is_layered() && s.blend.is_none() && s.stops.is_empty() && !outer.is_empty();
-        s.replay.open = Some(Open { start: s.frame.items.len(), depth: s.clips.len(), outer, is_whole });
+        s.replay.open = Some(Open { start: s.frame.items.len(), depth: s.clips.len(), outer, is_whole, is_cut: false });
     });
 }
 
@@ -146,7 +150,7 @@ pub fn loom_record_end() -> LoomStretch {
         let Some(open) = s.replay.open.take() else { return LoomStretch::default() };
         let items = s.frame.items.get(open.start..).unwrap_or_default();
         let whole = open.is_whole && open.depth == s.clips.len() && s.clips.last() == Some(&open.outer) && !s.is_layered() && items.iter().all(moves);
-        LoomStretch { start: open.start as u32, end: s.frame.items.len() as u32, whole }
+        LoomStretch { start: open.start as u32, end: s.frame.items.len() as u32, whole, cut: open.is_cut }
     })
 }
 
@@ -258,10 +262,27 @@ mod tests {
     }
 
     #[test]
-    fn a_row_cut_by_the_window_is_not_whole() {
+    fn a_row_cut_by_the_window_is_replayed_in_its_place() {
+        for y in [-10., 300.] {
+            reset();
+            let (mut row_at, mut number) = (LoomStretch::default(), 0);
+            let painted = frame(|| {
+                row_at = recorded(|| row(y));
+                number = loom_replay_number();
+            });
+            assert!(row_at.whole && row_at.cut);
+            let replayed = frame(|| assert!(loom_replay(number, row_at.start, row_at.end, 0., 0.).whole));
+            assert_eq!(places(&replayed), places(&painted));
+        }
         reset();
-        frame(|| assert!(!recorded(|| row(-10.)).whole));
-        frame(|| assert!(!recorded(|| row(300.)).whole));
+    }
+
+    #[test]
+    fn a_row_in_a_full_frame_is_not_whole() {
+        reset();
+        frame(|| {
+            assert!(!recorded(|| (0..=crate::desktop::stage::MAX_ITEMS).for_each(|_| row(50.))).whole);
+        });
         reset();
     }
 
@@ -306,7 +327,7 @@ mod tests {
                 loom_quad(100., 50., 20., 20., 0., 0., 0., 0., 0xff0000ff, 0., 0);
                 loom_clip_pop();
             });
-            assert!(kept.whole);
+            assert!(kept.whole && !kept.cut);
         });
         reset();
     }
