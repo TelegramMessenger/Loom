@@ -6607,6 +6607,7 @@ public final class LoomRuntime {
         var rowsOpt: [Element?]? = nil
         swap(&rowsOpt, &st.lazyRows)
         guard var rows = rowsOpt else { return false }
+        rowsOpt = nil
         var heights: [CGFloat] = []
         var offsets: [CGFloat] = []
         swap(&heights, &st.rowHeights)
