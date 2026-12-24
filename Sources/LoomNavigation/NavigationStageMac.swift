@@ -189,7 +189,7 @@ extension CASpringAnimation {
     static func navigation(keyPath: String, duration: TimeInterval) -> CASpringAnimation {
         let plan = NavigationLayout.spring(duration: duration)
         let spring = CASpringAnimation(keyPath: keyPath)
-        spring.mass = 3
+        spring.mass = plan.mass
         spring.stiffness = plan.stiffness
         spring.damping = plan.damping
         spring.initialVelocity = 0

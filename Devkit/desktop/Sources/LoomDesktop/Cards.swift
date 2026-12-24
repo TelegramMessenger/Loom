@@ -198,7 +198,7 @@ final class Card {
         return content.options?.size ?? CGSize(width: max(usual.width, width(content) + 80), height: max(usual.height, 700))
     }
 
-    private static func hex(_ ink: Ink) -> Value { .string("#" + String(UInt64(ink.packed) + 0x1_0000_0000, radix: 16).dropFirst()) }
+    static func hex(_ ink: Ink) -> Value { .string("#" + String(UInt64(ink.packed) + 0x1_0000_0000, radix: 16).dropFirst()) }
 
     private func modal(in size: CGSize, scale: Double, time: Double) -> [String: Value] {
         let title = content.document.title, closes = content.meta("closeButton")?.isTruthy == true, button = content.meta("button")?.asString
@@ -264,8 +264,9 @@ extension Desktop {
     struct Layer {
         let document: Screen
         let card: Card?
+        var page: Page?
 
-        var screen: Screen { card?.window ?? document }
+        var screen: Screen { card?.window ?? page?.window ?? document }
     }
 
     private static var popoverPointer: Card.Pointer? {
@@ -281,19 +282,25 @@ extension Desktop {
     }
 
     fileprivate static func containsAnchorScreen(_ screen: Screen) -> Bool {
-        sequence(first: screen) { $0.enclosing }.contains { source in layers.contains { $0.document === source } }
+        sequence(first: screen) { $0.enclosing }.contains { source in layers.contains { $0.document === source || $0.page?.window === source } }
     }
 
     static func start(with document: Screen) throws -> Screen {
         guard document.options?.isFixture != true else { return document }
         serve(document)
-        let layer = Layer(document: document, card: try Card(document, over: nil, at: nil))
+        let layer = try layer(document, over: nil)
         begin(with: layer)
         return layer.screen
     }
 
+    private static func layer(_ document: Screen, over below: Screen?, at control: CGRect? = nil, anchor: Card.Anchor? = nil, asPage: Bool = true) throws -> Layer {
+        let card = try Card(document, over: below, at: control, anchor: anchor)
+        return Layer(document: document, card: card, page: card == nil ? try Page(document, over: asPage ? below : nil) : nil)
+    }
+
     static func begin(with layer: Layer) {
-        back = { layers.count > 1 && close() }
+        back = { goBack() }
+        finishTurn()
         layers = []
         popoverPointer = nil
         push(layer)
@@ -306,14 +313,18 @@ extension Desktop {
         screen = layer.screen
     }
 
-    static func show(_ next: Screen, from opener: Screen) throws {
+    static func show(_ next: Screen, from opener: Screen, asPage: Bool = true) throws {
+        finishTurn()
+        dropSwipe()
         let isPopover = next.meta("presentation")?.asString == "popover"
-        let origin = isPopover ? opener.popoverOrigin : (frame: nil, anchor: nil)
+        let origin = isPopover ? (page(of: opener)?.popoverOpener ?? opener).popoverOrigin : (frame: nil, anchor: nil)
         guard origin.anchor == nil || origin.frame != nil else { return }
         let kept = isPopover ? layers.firstIndex { $0.document === opener } ?? 0 : 0
         if let replaced = layers.dropFirst(kept + 1).first(where: { $0.card?.closesItself == true }) { close(replaced.document, fades: !isPopover) }
         guard let below = screen else { return }
-        let layer = Layer(document: next, card: try Card(next, over: below, at: origin.frame, anchor: origin.anchor))
+        let layer = try layer(next, over: below, at: origin.frame, anchor: origin.anchor, asPage: asPage)
+        if layer.page != nil { settleCoveredPages() }
+        layer.page?.open()
         serve(next)
         push(layer)
         if let pointer = popoverPointer, let point = pointer.point, origin.frame?.contains(point) == true { layer.card?.track(pointer) }
@@ -334,7 +345,12 @@ extension Desktop {
         let closed = layers[first..<end]
         layers.removeSubrange(first..<end)
         screen = layers.last?.screen
-        layers[first - 1].screen.depart(closed, fades: fades)
+        if layers.count == first, let page = closed.first?.page, turnBack(from: page) {
+            page.window.flights?.end(in: page.content)
+            page.window.depart(closed.dropFirst(), fades: fades)
+        } else {
+            layers[first - 1].screen.depart(closed, fades: fades)
+        }
         if card !== previous, let pointer = popoverPointer { card?.track(pointer) }
         for layer in closed.reversed() {
             layer.screen.makeWay()
@@ -358,8 +374,13 @@ extension Desktop {
     static func arrange(in size: CGSize, scale: Double, time: Double) {
         while layers.count > 1, let card, card.hasResized(to: size) || (!card.followsAnchor && card.pointerLeft(at: time)), close() {}
         var light = 1.0
+        if let page = leaving {
+            page.window.departures.removeAll { !$0.moves(under: &light, at: time) }
+            if page.rests(in: size, scale: scale, time: time) { finishTurn() }
+        }
         for layer in layers.reversed() {
             layer.screen.departures.removeAll { !$0.moves(under: &light, at: time) }
+            if let page = layer.page, !page.rests(in: size, scale: scale, time: time) { continue }
             guard let card = layer.card else { break }
             card.fit(in: size, under: &light, scale: scale, time: time)
         }
@@ -379,11 +400,13 @@ extension Desktop {
     static func takesReturn() -> Bool { reader.map(accept) == true }
 
     static func holder(of id: String) -> Screen? {
-        for layer in layers.reversed() where layer.card?.isModal != false || layer.document.hasElement(id) { return layer.document }
+        for layer in layers.reversed() where layer.card?.isModal != false || layer.document.hasElement(id) {
+            return layer.page.flatMap { !layer.document.hasElement(id) && $0.window.hasElement(id) ? $0.window : nil } ?? layer.document
+        }
         return screen
     }
 
-    private static func accept(_ document: Screen) -> Bool { document.meta("returnKey")?.asString.map { document.send($0) } == true }
+    private static func accept(_ document: Screen) -> Bool { page(of: document)?.takesReturn() == true || document.meta("returnKey")?.asString.map { document.send($0) } == true }
 
     private static func serve(_ document: Screen) {
         document.returned = { [weak document] in _ = document.map(accept) }
@@ -393,6 +416,7 @@ extension Desktop {
                 switch name {
                 case "open": return open(args, from: document) { try show($0, from: document) }
                 case "openWindow": return open(args, from: document) { _ = try openWindow($0) }
+                case "fullScreen": return fullScreen(args, from: document)
                 case "close": return close(document) || closeWindow(of: document)
                 case "dragFiles": return document.runtime.trust >= .app && dragFiles(FileDrag.paths(args), from: document)
                 case "launchFlight": return document.launchFlight(args)

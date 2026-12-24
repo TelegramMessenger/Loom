@@ -3,7 +3,7 @@ use super::super::{
     glass::loom_glass_supported,
     stage::{self, corners, rect},
 };
-use super::{Job, Media, Pixmap, STORE, submit, swap_red_blue};
+use super::{Media, Pixmap, STORE, swap_red_blue};
 use gpui::{EffectContents, EffectFormat, EffectImage, EffectTexture};
 use safer_ffi::prelude::*;
 use std::rc::Rc;
@@ -72,10 +72,12 @@ pub fn loom_pattern_paint(
         if media.handle == 0 {
             return None;
         }
-        if media.pixels.is_none() && media.needs(0) {
-            media.wanted = Some(0);
-            submit(Job::Frame(media.request(s.generation, index), media.handle, 0, media.softens));
+        media.extent.whole = true;
+        let tick = media.tick;
+        if media.needs(tick) {
+            s.ask(index, tick);
         }
+        let media = &mut s.items[index as usize];
         media.painted = true;
         media.idle = 0;
         media.texture()

@@ -1,9 +1,9 @@
-use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, media, panes, shield, stage, surface, text};
+use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, surface, text};
 use gpui::{
     App, AppContext, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
-    KeyDownEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, Pixels, canvas, div, px, size,
+    KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, TaskExt, TitlebarOptions, Window, WindowOptions,
+    Pixels, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use safer_ffi::prelude::*;
@@ -42,6 +42,7 @@ struct Pending {
     activate: bool,
     attention: bool,
     hide: bool,
+    full_screen: Option<Option<bool>>,
 }
 
 #[derive(Default)]
@@ -156,11 +157,12 @@ pub fn share(kept: &mut Kept) {
 fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Option<stage::Scene> {
     media::sweep(cx, window);
     text::install(window.text_system().clone());
-    glass::set_window_effects(window.supports_backdrop_effects());
+    glass::set_window_effects(window.supports_backdrop_effects() && glass::is_allowed());
     stage::begin(bounds, window.scale_factor());
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     surface::set_visible(window.is_visible());
     ACTIVE.set(window.is_window_active());
+    place::report(window);
     let drawn = surface::measure(w, h);
     if drawn {
         let time = now();
@@ -371,6 +373,13 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if pending.hide {
         window.minimize_window();
     }
+    #[cfg(feature = "capture")]
+    let turns = TICK.get().is_none();
+    #[cfg(not(feature = "capture"))]
+    let turns = true;
+    if let Some(wanted) = pending.full_screen.filter(|_| turns) {
+        place::turn(window, wanted);
+    }
     if pending.activate {
         window.activate_window();
         #[cfg(target_os = "linux")]
@@ -424,6 +433,7 @@ pub struct Screen {
     focus: FocusHandle,
     _visibility: Subscription,
     _activation: Subscription,
+    _bounds: Subscription,
 }
 
 impl Drop for Screen {
@@ -462,7 +472,7 @@ fn typed(event: &KeyDownEvent) -> Option<&str> {
     let types = if event.prefer_character_input {
         alt_gr(held) && text.chars().all(|c| c.is_lowercase() || c.is_uppercase())
     } else {
-        !held.control && !text.chars().any(char::is_control)
+        !held.control && (cfg!(target_os = "macos") || !held.alt) && !text.chars().any(char::is_control)
     };
     (types && !text.is_empty()).then_some(text)
 }
@@ -494,14 +504,22 @@ impl Render for Screen {
                 if !is_character && key == "v" && letter_shortcut(modifiers) {
                     paste(cx);
                 } else if let Some(code) = code(key, modifiers).filter(|_| !is_character) {
+                    held_keys::press(event, NAMED[code as usize]);
                     input(|h| (h.key)(0, code, mask(modifiers) | u32::from(event.is_held) << 5));
                 } else if let Some(text) = typed(event) {
+                    held_keys::press(event, text);
                     field::type_without_field(text, event.is_held);
                 } else {
                     return;
                 }
                 cx.stop_propagation();
                 settle(window, cx);
+            }))
+            .on_key_up(cx.listener(|_, event: &KeyUpEvent, window, cx| {
+                panes::enter(window);
+                if held_keys::release(&event.keystroke.key) {
+                    settle(window, cx);
+                }
             }))
             .child(
                 access::Described(field::track(div().size_full()).child(
@@ -732,6 +750,7 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     }
     let focus = cx.focus_handle();
     field::start(&focus);
+    held_keys::forget();
     window.focus(&focus, cx);
     let visibility = window.observe_window_visibility(|visibility, window, _| {
         panes::enter(window);
@@ -741,21 +760,28 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
             window.refresh();
         }
     });
-    let activation = cx.observe_window_activation(window, |_, window, _cx| {
+    let activation = cx.observe_window_activation(window, |_, window, cx| {
         panes::enter(window);
         if !window.is_window_active() {
             super::pointer_lock::loom_pointer_unlock();
         }
         report_presence(window);
+        if !window.is_window_active() && held_keys::release_all() {
+            settle(window, cx);
+        }
         #[cfg(target_os = "linux")]
         if window.is_window_active() && panes::windows().len() > 1 {
             let handle = window.window_handle();
-            _cx.spawn(async move |_, cx| super::parent::name(handle, cx).await).detach();
+            cx.spawn(async move |_, cx| super::parent::name(handle, cx).await).detach();
         }
         window.refresh();
     });
+    let bounds = cx.observe_window_bounds(window, |_, window, _| {
+        panes::enter(window);
+        place::report(window);
+    });
     report_presence(window);
-    Screen { pane, focus, _visibility: visibility, _activation: activation }
+    Screen { pane, focus, _visibility: visibility, _activation: activation, _bounds: bounds }
 }
 
 fn signals() -> futures::channel::mpsc::UnboundedReceiver<()> {
@@ -809,13 +835,14 @@ pub fn screen(window: &mut Window, cx: &mut App) -> gpui::Entity<Screen> {
     cx.new(|cx| screen_view(window, cx))
 }
 
-fn extent_of(width: f32, height: f32) -> gpui::Size<Pixels> {
-    size(px(width.clamp(100., 8192.)), px(height.clamp(100., 8192.)))
+pub(super) fn ask_full_screen(wanted: Option<bool>) {
+    PENDING.with_borrow_mut(|p| p.full_screen = Some(wanted));
+    loom_host_signal();
 }
 
 pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
-        let options = options(asked.title, extent_of(asked.width, asked.height), cx);
+        let options = options(asked.id, asked.title, place::extent(asked.width, asked.height), cx);
         let made = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
         cx.spawn(async move |cx| {
             let made = made.await;
@@ -829,9 +856,11 @@ pub(super) fn open_asked(cx: &mut App) {
     }
 }
 
-fn options(title: String, extent: gpui::Size<Pixels>, cx: &App) -> WindowOptions {
+fn options(id: u32, title: String, extent: gpui::Size<Pixels>, cx: &App) -> WindowOptions {
+    let (bounds, least) = place::opening(id, extent, cx);
     WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, extent, cx))),
+        window_bounds: Some(bounds),
+        window_min_size: least,
         titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
         #[cfg(feature = "capture")]
         is_resizable: TICK.get().is_none(),
@@ -853,9 +882,11 @@ pub fn loom_host_run(
     #[cfg(target_os = "windows")]
     super::trace::install();
     let title = title.to_str().to_owned();
-    let extent = extent_of(width, height);
+    let extent = place::extent(width, height);
     std::panic::catch_unwind(|| {
-        let app = gpui_platform::application().with_quit_mode(gpui::QuitMode::LastWindowClosed);
+        let platform = gpui_platform::current_platform(false);
+        text::install_platform(platform.text_system());
+        let app = gpui::Application::with_platform(platform).with_quit_mode(gpui::QuitMode::LastWindowClosed);
         app.run(move |cx: &mut App| {
             load_fonts(cx);
             #[cfg(target_os = "windows")]
@@ -875,7 +906,7 @@ pub fn loom_host_run(
             #[cfg(target_os = "windows")]
             super::layouts::watch(cx);
             super::idle::watch(cx);
-            let first = options(title, extent, cx);
+            let first = options(0, title, extent, cx);
             let window = cx.open_window(first, screen);
             let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
             cx.spawn(async move |cx| {
@@ -917,6 +948,7 @@ pub fn loom_host_run(
 #[cfg(feature = "capture")]
 thread_local! {
     static CUT: std::cell::Cell<Option<[u32; 4]>> = const { std::cell::Cell::new(None) };
+    static CAPTURE_FONTS: std::cell::OnceCell<std::sync::Arc<dyn gpui::PlatformTextSystem>> = const { std::cell::OnceCell::new() };
 }
 
 #[cfg(feature = "capture")]
@@ -941,8 +973,13 @@ pub fn loom_host_capture(
     HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
     CUT.set(None);
     let result = (|| -> gpui::Result<()> {
-        let mut cx = gpui::TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
-        cx.update(load_fonts);
+        let loaded = CAPTURE_FONTS.with(|fonts| fonts.get().is_some());
+        let fonts = CAPTURE_FONTS.with(|fonts| fonts.get_or_init(gpui_platform::current_text_system).clone());
+        text::install_platform(fonts.clone());
+        let mut cx = gpui::TestAppContext::builder().with_text_system(fonts).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+        if !loaded || cfg!(target_os = "macos") {
+            cx.update(load_fonts);
+        }
         let extent = size(px(width.clamp(16., 8192.)), px(height.clamp(16., 8192.)));
         let window: gpui::AnyWindowHandle = cx.open_headless_window(extent, screen)?.into();
         cx.platform().window(window).unwrap().simulate_scale_factor_change(scale.clamp(1., 4.));
@@ -1085,7 +1122,7 @@ const HOST: gpui::OperatingSystem = gpui::OperatingSystem::Linux;
 
 #[cfg(feature = "capture")]
 #[ffi_export]
-pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool) -> bool {
+pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool, held: bool) -> bool {
     let text = text.to_str();
     let keystroke = if typed {
         Ok(gpui::Keystroke { modifiers: Modifiers::default(), key: text.to_lowercase(), key_char: Some(text.to_owned()) })
@@ -1093,8 +1130,20 @@ pub fn loom_host_send_key(text: char_p::Ref<'_>, typed: bool) -> bool {
         gpui::Keystroke::parse_with_os(text, HOST)
     };
     let Ok(keystroke) = keystroke else { return false };
-    let event = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
-    QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::KeyDown(event))));
+    let up = (!held).then(|| Step::Input(gpui::PlatformInput::KeyUp(KeyUpEvent { keystroke: keystroke.clone() })));
+    let down = KeyDownEvent { keystroke, is_held: false, prefer_character_input: false };
+    QUEUE.with_borrow_mut(|q| {
+        q.push(Step::Input(gpui::PlatformInput::KeyDown(down)));
+        q.extend(up);
+    });
+    true
+}
+
+#[cfg(feature = "capture")]
+#[ffi_export]
+pub fn loom_host_send_key_up(text: char_p::Ref<'_>) -> bool {
+    let Ok(keystroke) = gpui::Keystroke::parse_with_os(text.to_str(), HOST) else { return false };
+    QUEUE.with_borrow_mut(|q| q.push(Step::Input(gpui::PlatformInput::KeyUp(KeyUpEvent { keystroke }))));
     true
 }
 
@@ -1270,6 +1319,9 @@ pub fn loom_host_shield(wanted: bool) {
 pub fn loom_host_quit() {
     PENDING.with_borrow_mut(|p| p.quit = true);
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod x11_tests;
 
 #[cfg(all(test, feature = "capture"))]
 mod tests {

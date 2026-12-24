@@ -13,7 +13,7 @@ struct BodySyncStamp: Equatable {
 }
 
 extension Screen: LoomPhysicsHost {
-    var effectBudget: LoomEffectBudget? { nil }
+    var effectBudget: LoomEffectBudget? { hostingView?.effectBudget }
     var pixelsPerPoint: CGFloat { scale }
     var usesPortableEffects: Bool { true }
     var physicsTheme: LoomTheme { painter.palette.loomTheme }
@@ -72,6 +72,8 @@ extension Screen: LoomPhysicsHost {
     }
 
     func physicsPoint(_ point: CGPoint, in container: Element) -> CGPoint? { window(container).inverse?.apply(point) }
+
+    func shownPoint(_ point: CGPoint, of container: Element) -> CGPoint { window(container).apply(point) }
 
     func interactiveElement(at point: CGPoint) -> Element? { hit(point, Self.interactive)?.element }
 

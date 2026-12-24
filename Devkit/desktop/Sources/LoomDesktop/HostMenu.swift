@@ -190,7 +190,7 @@ final class HostMenu {
         let accessoryText: TextBlock?
     }
 
-    final class Panel {}
+    final class Panel: Sendable {}
 
     struct Level {
         let panel = Panel()
@@ -1001,8 +1001,9 @@ extension Screen {
                   slide: ((HostMenu.Item, HostMenu.Slider, Double, Bool) -> Void)? = nil, more: ((Value) -> Void)? = nil,
                   picked: @escaping (Value?) -> Void) -> Bool {
         let top = top
-        let anchor = placement.flatMap { menuAnchorRect(id: $0.trailingAnchor) }
-        guard let menu = HostMenu(HostMenu.Item.read(values), from: self, at: self.placement.apply(menuPoint), anchor: anchor, placement: placement,
+        let button = menuButton.map { ($0, HostMenu.Placement(trailingAnchor: "", anchorX: Double($0.width), anchorY: Double($0.height))) }
+        let spot = placement.flatMap { wanted in menuAnchorRect(id: wanted.trailingAnchor).map { ($0, wanted) } } ?? button
+        guard let menu = HostMenu(HostMenu.Item.read(values), from: self, at: self.placement.apply(menuPoint), anchor: spot?.0, placement: spot?.1,
                                   in: top.viewport, type: top.type, clock: top.clock, hover: hover, slide: slide, more: more, done: { [weak top] value in
             top?.painter.hostMenu = nil
             loom_host_redraw()

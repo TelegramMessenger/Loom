@@ -28,14 +28,29 @@ final class Images {
     }
 
     struct Icon: Decodable {
-        var file: String
-        var tint: String?
-        var plate: String?
-        var flip: Bool?
-        var mirror: Bool?
-        var zoom: Double?
+        private enum Keys: CodingKey { case file, tint, plate, flip, mirror, zoom }
 
-        var base: Plate? { plate.flatMap(Plate.init) }
+        let file: String
+        let tint: ColorRef?
+        let base: Plate?
+        let flip: Bool?
+        let mirror: Bool?
+        let zoom: Double?
+
+        init(file: String, tint: String? = nil) {
+            (self.file, self.tint) = (file, tint.flatMap { ColorRef(string: $0) })
+            (base, flip, mirror, zoom) = (nil, nil, nil, nil)
+        }
+
+        init(from decoder: Decoder) throws {
+            let fields = try decoder.container(keyedBy: Keys.self)
+            file = try fields.decode(String.self, forKey: .file)
+            tint = try fields.decodeIfPresent(String.self, forKey: .tint).flatMap { ColorRef(string: $0) }
+            base = try fields.decodeIfPresent(String.self, forKey: .plate).flatMap(Plate.init)
+            flip = try fields.decodeIfPresent(Bool.self, forKey: .flip)
+            mirror = try fields.decodeIfPresent(Bool.self, forKey: .mirror)
+            zoom = try fields.decodeIfPresent(Double.self, forKey: .zoom)
+        }
     }
 
     private let folder: URL?
@@ -48,8 +63,11 @@ final class Images {
     var symbols: [SystemSymbol.Look: SystemSymbol?] = [:]
     private var registeredImages: [String: (revision: Int, image: LoomLottieImage)] = [:]
     private var registryObserver: NSObjectProtocol?
-    private let iconSet: LoomIconCatalog?
-    private let grays = GrayImages()
+    typealias ThemePicture = (pixels: [UInt8], width: Int, scale: Double)
+    private var iconSet: LoomIconCatalog?
+    private var themed: ((String) -> ThemePicture?)?
+    private var themePictures: [String: (picture: OwnedDerivedImage, scale: Double)?] = [:]
+    private var grays = GrayImages()
     let samples = SampledImages()
     let bitmapScale = 2.0
     var probe: (UInt32) -> (state: UInt32, size: CGSize) = { (loom_image_state($0), CGSize(width: Double(loom_image_width($0)), height: Double(loom_image_height($0)))) }
@@ -116,7 +134,7 @@ final class Images {
     func art(_ name: String) -> Art? {
         if let known = arts[name] { return known }
         if name.hasPrefix(LoomFlightRecord.ghostPrefix) { return nil }
-        let made = packed(name).map { .vector($0, Icon(file: name)) } ?? load(name)
+        let made = themePicture(name) ?? packed(name).map { .vector($0, Icon(file: name)) } ?? load(name)
         if made == nil { Log.missing("image", name) }
         arts[name] = .some(made)
         return made
@@ -124,14 +142,31 @@ final class Images {
 
     func holds(_ name: String) -> Bool {
         if let known = arts[name] { return known != nil }
-        return lookup(name) != nil || packed(name) != nil || icon(name) != nil
+        return lookup(name) != nil || themePicture(name) != nil || packed(name) != nil || icon(name) != nil
     }
 
     private func packed(_ name: String) -> LoomVector? {
         lookup(name) == nil ? iconSet?.vector(named: name) : nil
     }
 
-    func takesInk(_ name: String) -> Bool { iconSet != nil && packed(name) != nil }
+    func takesInk(_ name: String) -> Bool { iconSet != nil && themePicture(name) == nil && packed(name) != nil }
+
+    func wear(icons: LoomIconCatalog?, pictures: ((String) -> ThemePicture?)?) {
+        for case let known? in themePictures.values { samples.discard(known.picture.id) }
+        (iconSet, themed, themePictures, arts, grays) = (icons, pictures, [:], [:], GrayImages())
+    }
+
+    private func themePicture(_ name: String) -> Art? {
+        guard let themed, !name.isEmpty, lookup(name) == nil else { return nil }
+        let known: (picture: OwnedDerivedImage, scale: Double)?
+        if let made = themePictures[name] {
+            known = made
+        } else {
+            known = themed(name).flatMap { source in OwnedDerivedImage(source.pixels, width: UInt32(source.width)).map { ($0, source.scale) } }
+            themePictures[name] = .some(known)
+        }
+        return known.map { .bitmap($0.picture.id, scale: $0.scale) }
+    }
 
     func gray(_ name: String) -> Art? {
         switch art(name) {

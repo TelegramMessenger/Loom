@@ -59,8 +59,11 @@ fn read_table(table: &[f32], value: f32) -> f32 {
 
 fn relight(cells: &mut [Color], table: &[f32]) {
     for [r, g, b, a] in cells {
-        if *a > 0. {
-            [*r, *g, *b] = [*r, *g, *b].map(|channel| read_table(table, channel / *a) * *a);
+        let alpha = *a;
+        if alpha == 1. {
+            [*r, *g, *b] = [*r, *g, *b].map(|channel| read_table(table, channel));
+        } else if alpha > 0. {
+            [*r, *g, *b] = [*r, *g, *b].map(|channel| read_table(table, channel / alpha) * alpha);
         }
     }
 }
@@ -85,9 +88,37 @@ fn kernel(sigma: f32) -> Vec<f32> {
     weights.into_iter().map(|weight| weight / total).collect()
 }
 
+#[cfg(test)]
 fn add(sums: &mut [Color], cells: &[Color], weight: f32) {
     for (sum, cell) in sums.as_flattened_mut().iter_mut().zip(cells.as_flattened()) {
         *sum += cell * weight;
+    }
+}
+
+fn add_flat(sums: &mut [f32], cells: &[f32], weight: f32) {
+    for (sum, &cell) in sums.iter_mut().zip(cells) {
+        *sum += cell * weight;
+    }
+}
+
+fn add_flat4(sums: &mut [f32], rows: [&[f32]; 4], weights: [f32; 4]) {
+    let [r0, r1, r2, r3] = rows;
+    let [w0, w1, w2, w3] = weights;
+    for ((((sum, &a), &b), &c), &d) in sums.iter_mut().zip(r0).zip(r1).zip(r2).zip(r3) {
+        *sum += a * w0;
+        *sum += b * w1;
+        *sum += c * w2;
+        *sum += d * w3;
+    }
+}
+
+fn accumulate_taps(sums: &mut [f32], taps: &[(&[f32], f32)]) {
+    let (fours, tail) = taps.as_chunks::<4>();
+    for chunk in fours {
+        add_flat4(sums, from_fn(|i| chunk[i].0), from_fn(|i| chunk[i].1));
+    }
+    for &(row, weight) in tail {
+        add_flat(sums, row, weight);
     }
 }
 
@@ -133,13 +164,23 @@ fn down(cells: &mut Vec<Color>, columns: usize, kernel: &[f32], extends: bool) {
     }
     let mut out = vec![[0.; 4]; cells.len()];
     for (y, row) in out.chunks_exact_mut(columns).enumerate() {
-        for (i, weight) in kernel.iter().enumerate() {
+        let sums = row.as_flattened_mut();
+        let mut batch: [(&[f32], f32); 4] = [(&[], 0.); 4];
+        let mut len = 0;
+        for (i, &weight) in kernel.iter().enumerate() {
             let from = (y + i) as isize - reach as isize;
             let near = from.clamp(0, rows as isize - 1);
             if extends || near == from {
-                add(row, &cells[near as usize * columns..], *weight);
+                let slice = &cells[near as usize * columns..][..columns];
+                batch[len] = (slice.as_flattened(), weight);
+                len += 1;
+                if len == 4 {
+                    add_flat4(sums, from_fn(|k| batch[k].0), from_fn(|k| batch[k].1));
+                    len = 0;
+                }
             }
         }
+        accumulate_taps(sums, &batch[..len]);
     }
     *cells = out;
 }
@@ -160,23 +201,34 @@ fn down_rows(cells: &mut [Color], columns: usize, kernel: &[f32], extends: bool)
             out.fill([0.; 4]);
             0
         };
-        for (i, weight) in kernel.iter().enumerate().skip(start) {
-            let from = (y + i) as isize - reach as isize;
-            let near = from.clamp(0, rows as isize - 1);
-            if extends || near == from {
-                let near = near as usize;
-                let row = if near < y {
-                    let index = near % reach;
-                    if index < slot_index {
-                        &before[index * columns..][..columns]
+        {
+            let sums = out.as_flattened_mut();
+            let mut batch: [(&[f32], f32); 4] = [(&[], 0.); 4];
+            let mut len = 0;
+            for (i, &weight) in kernel.iter().enumerate().skip(start) {
+                let from = (y + i) as isize - reach as isize;
+                let near = from.clamp(0, rows as isize - 1);
+                if extends || near == from {
+                    let near = near as usize;
+                    let row = if near < y {
+                        let index = near % reach;
+                        if index < slot_index {
+                            &before[index * columns..][..columns]
+                        } else {
+                            &after[(index - slot_index - 1) * columns..][..columns]
+                        }
                     } else {
-                        &after[(index - slot_index - 1) * columns..][..columns]
+                        &cells[near * columns..][..columns]
+                    };
+                    batch[len] = (row.as_flattened(), weight);
+                    len += 1;
+                    if len == 4 {
+                        add_flat4(sums, from_fn(|k| batch[k].0), from_fn(|k| batch[k].1));
+                        len = 0;
                     }
-                } else {
-                    &cells[near * columns..][..columns]
-                };
-                add(out, row, *weight);
+                }
             }
+            accumulate_taps(sums, &batch[..len]);
         }
         let row = &mut cells[y * columns..][..columns];
         row.swap_with_slice(out);
@@ -239,8 +291,12 @@ pub fn draw(pixels: &[[u8; 4]], columns: usize, origin: [f32; 2], density: [f32;
         if pass.linear {
             relight(&mut cells, to_linear());
         }
-        across(&mut cells, width, &horizontal, pass.extends);
-        down(&mut cells, width, &kernel(sigma[1]), pass.extends);
+        if sigma[0] > SMALLEST {
+            across(&mut cells, width, &horizontal, pass.extends);
+        }
+        if sigma[1] > SMALLEST {
+            down(&mut cells, width, &kernel(sigma[1]), pass.extends);
+        }
         if pass.linear {
             relight(&mut cells, to_gamma());
         }
@@ -253,10 +309,12 @@ pub fn draw(pixels: &[[u8; 4]], columns: usize, origin: [f32; 2], density: [f32;
             }
         }
     }
-    cells.into_iter().flat_map(|cell| {
+    let mut out = vec![0u8; cells.len() * 4];
+    for (dst, cell) in out.as_chunks_mut::<4>().0.iter_mut().zip(&cells) {
         let [r, g, b, a] = cell.map(|v| (v * 255. + 0.5) as u8);
-        [r.min(a), g.min(a), b.min(a), a]
-    }).collect()
+        *dst = [r.min(a), g.min(a), b.min(a), a];
+    }
+    out
 }
 
 #[cfg(test)]

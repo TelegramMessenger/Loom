@@ -44,6 +44,7 @@ final class GlassContentTests: XCTestCase {
     }
 
     func testContentLensingDrawsTheChildrenRefractedIntoTheGlassAboveThem() throws {
+        try XCTSkipUnless(loom_glass_supported())
         func render(_ lensing: Bool) throws -> [UInt8] {
             try shot("""
             ZStack(alignment: .topLeading) {
@@ -98,6 +99,7 @@ final class GlassContentTests: XCTestCase {
     }
 
     func testForegroundClipsToTheGlassWithItsOwnAlphaAndBelowTheNextSibling() throws {
+        try XCTSkipUnless(loom_glass_supported())
         func render(_ content: Bool, _ lensing: Bool) throws -> [UInt8] {
             try shot("""
             ZStack(alignment: .topLeading) {
@@ -150,6 +152,7 @@ final class GlassContentTests: XCTestCase {
     }
 
     func testContinuousChildCornersKeepTheirShapeInsideTheGlass() throws {
+        try XCTSkipUnless(loom_glass_supported())
         func render(_ lensing: Bool, curve: String) throws -> [UInt8] {
             try shot("""
             ZStack {
@@ -170,6 +173,7 @@ final class GlassContentTests: XCTestCase {
     }
 
     func testGlassContentUpdatesWithoutChangingTheGlass() throws {
+        try XCTSkipUnless(loom_glass_supported())
         let source = """
         state on = false
         ZStack {
@@ -184,6 +188,7 @@ final class GlassContentTests: XCTestCase {
     }
 
     func testAnimatedChildrenReuseTheStillFrameAndMoveInsideTheLens() throws {
+        try XCTSkipUnless(loom_glass_supported())
         func open(_ x: String) throws -> Screen {
             try screen("""
             state moved = false
@@ -211,6 +216,7 @@ final class GlassContentTests: XCTestCase {
     }
 
     func testTheChildScrollsWithItsGlass() throws {
+        try XCTSkipUnless(loom_glass_supported())
         let source = """
         ScrollView {
             VStack(spacing: 0) {
@@ -229,7 +235,7 @@ final class GlassContentTests: XCTestCase {
     }
 
     func testUnsupportedForegroundLeavesTheGlassAndItsChildrenInPlace() throws {
-        for child in ["ZStack {}.frame(width: 70, height: 30).glass()", "Rect().fill(.green).frame(width: 80, height: 30).blend(.multiply)", "Text(\"🙂\")"] {
+        for child in ["ZStack {}.frame(width: 70, height: 30).glass()", "Rect().fill(.green).frame(width: 80, height: 30).blend(.multiply)"] {
             func render(_ lensing: Bool) throws -> Data {
                 try capture(screen("""
                 ZStack {

@@ -41,9 +41,9 @@ public final class LoomMenuPresenter {
     public struct Style {
         public var backdrop: LoomMenuPanel.Backdrop
         public var dark, rim, consumeOutsideClick, keyboardSubmenus: Bool
-        public var fill: CGColor
+        public var fill: LoomColor
         public var cornerRadius: CGFloat
-        public init(backdrop: LoomMenuPanel.Backdrop, dark: Bool, fill: CGColor, cornerRadius: CGFloat = LoomMenuPanel.cornerRadius, rim: Bool = true, consumeOutsideClick: Bool = false, keyboardSubmenus: Bool = false) {
+        public init(backdrop: LoomMenuPanel.Backdrop, dark: Bool, fill: LoomColor, cornerRadius: CGFloat = LoomMenuPanel.cornerRadius, rim: Bool = true, consumeOutsideClick: Bool = false, keyboardSubmenus: Bool = false) {
             self.backdrop = backdrop
             self.dark = dark
             self.fill = fill
@@ -244,7 +244,7 @@ public final class LoomMenuPresenter {
         if let morphOwner { LoomModalMorphContext.registerOwner(morphOwner) }
         let level = makeLevel(entries, screen: screen, parentRow: nil, source: rootSource)
         let size = level.surface.frame.size
-        let trigger = window.convertPoint(toScreen: event.locationInWindow)
+        let trigger = window.menuPoint(event.locationInWindow)
         let cursor: CGPoint
         switch event.eventKind {
         case .primaryDown, .primaryUp, .secondaryDown, .secondaryUp, .otherDown, .otherUp:
@@ -400,7 +400,7 @@ public final class LoomMenuPresenter {
     private var visibleBounds: CGRect? {
         guard let owner = parentWindow, let screen = owner.menuScreen else { return nil }
         return LoomMenuVisibilityPolicy.visibleBounds(betterInside: betterInside, isFullScreen: owner.fillsScreen,
-                                                      ownerFrame: owner.frame, screenVisibleFrame: screen.visibleFrame)
+                                                      ownerFrame: owner.menuFrame, screenVisibleFrame: screen.visibleFrame)
     }
 
     private func keepInside(_ rect: CGRect) -> CGRect {
@@ -434,9 +434,9 @@ public final class LoomMenuPresenter {
         if openingPress?.consume(event) == true { return nil }
         let routedEvent = host.map { $0.route(event) } ?? event
         let eventWindow = routedEvent?.eventWindow
-        let inMenu = eventWindow != nil && eventWindow === host
+        let inMenu = routedEvent.map { host?.takes($0) == true } == true
         let isSidePanel = sidePanelWindow != nil && eventWindow === sidePanelWindow
-        let isParentEvent = parentWindow != nil && eventWindow === parentWindow
+        let isParentEvent = !inMenu && parentWindow != nil && eventWindow === parentWindow
         let expandedWindow = topPanelWindow != nil ? topPanel?.view.owningWindow : nil
         let hasExpandedTopPanel = expandedWindow != nil && expandedWindow !== topPanelWindow
         let kind = LoomMenuEventPolicy.EventKind(routedEvent ?? event)
@@ -588,8 +588,8 @@ public final class LoomMenuPresenter {
     private func registerMorphSnapshot(_ level: Level, row: Int) {
         guard let element = level.content.element(id: "menu.\(row)") else { return }
         let rect = level.content.rect(of: element)
-        guard rect.width >= 1, rect.height >= 1, let image = LoomModalMorph.controlImage(level.content, rect: rect) else { return }
-        LoomModalMorphContext.register(image: image, screenRect: level.content.screenRect(rect))
+        guard rect.width >= 1, rect.height >= 1, let image = LoomModalMorphContext.picture(of: level.content, rect) else { return }
+        LoomModalMorphContext.register(image: image, screenRect: level.content.windowScreenRect(rect))
     }
 
     static func pointerRows(in content: LoomView, entries: [LoomMenuEntry], at point: CGPoint, includingHighlight: Bool) -> (hovered: Int?, highlighted: Int?) {
@@ -721,7 +721,7 @@ public final class LoomMenuPresenter {
     private func adjust(_ rect: CGRect, parent: Level?) -> CGRect {
         guard let owner = parentWindow, let screen = owner.menuScreen else { return rect }
         let fullScreen = owner.fillsScreen
-        let visible = (parent != nil || !betterInside) && !fullScreen ? screen.visibleFrame : owner.frame
+        let visible = (parent != nil || !betterInside) && !fullScreen ? screen.visibleFrame : owner.menuFrame
         return LoomMenuPlacement.adjusted(rect, visible: visible, fullScreen: fullScreen, parent: parent?.frame, rtl: LoomView.interfaceRightToLeft)
     }
 

@@ -8,20 +8,24 @@ final class HostWindow {
         didSet {
             guard let oldValue, oldValue !== screen else { return }
             oldValue.cancelPinch()
-            if let screen { Desktop.retitle(screen.title) }
+            if let shown = leaving == nil ? screen : layers.last?.screen { Desktop.retitle(shown.title) }
             if let flights = oldValue.flights { screen?.take(flights) }
         }
     }
     var layers: [Desktop.Layer] = []
+    var leaving: Page?
+    var backSwipe = BackSwipe()
     var popoverPointer: Card.Pointer?
     var back: (() -> Bool)?
     var stage: DesktopStage?
     var size = CGSize.zero
+    var place: WindowPlace?
+    var placeChanged: ((WindowPlace) -> Void)?
 
     init(id: UInt32) { self.id = id }
 
     var flights: Flights? { screen?.flights }
-    var shown: [Screen] { ([screen] + layers.flatMap { [$0.screen, $0.document] }).compactMap { $0 } }
+    var shown: [Screen] { ([screen, leaving?.window, leaving?.content] + layers.flatMap { [$0.screen, $0.document] }).compactMap { $0 } }
 
     func perform<T>(_ work: () throws -> T) rethrows -> T {
         let current = Desktop.window, selected = loom_host_select_window(id)
@@ -46,7 +50,7 @@ final class HostWindow {
             layer.document.unfocus()
             layer.document.reportSteps()
         }
-        (screen, layers, back, stage) = (nil, [], nil, nil)
+        (leaving, screen, layers, back, stage) = (nil, nil, [], nil, nil)
     }
 }
 
@@ -80,17 +84,19 @@ extension Desktop {
     static func window(of document: Screen) -> HostWindow { windows.values.first { $0.shown.contains { $0 === document } } ?? window }
 
     @discardableResult
-    static func openWindow(_ document: Screen) throws -> HostWindow {
+    static func openWindow(_ document: Screen, at place: WindowPlace? = nil, minimumSize: CGSize? = nil) throws -> HostWindow {
         lastWindow += 1
         let made = HostWindow(id: lastWindow)
         try made.perform { made.screen = try start(with: document) }
         windows[made.id] = made
         let size = made.screen?.initialSize ?? document.initialSize
+        made.start(at: place, minimumSize: minimumSize)
         loom_host_open_window(made.id, document.title, Float(size.width), Float(size.height))
         return made
     }
 
     static func followWindows() {
+        loom_host_on_place { Desktop.window.moved(to: WindowPlace($0)) }
         loom_host_on_window({ id in
             if let next = Desktop.windows[id] { Desktop.window = next }
         }, { id in

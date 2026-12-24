@@ -56,6 +56,14 @@ final class Painter {
     var isActive: () -> Bool = { loom_host_active() }
     private var active = false
     private var dustTime = 0.0
+    private var concealed: [Concealed] = []
+
+    private struct Concealed { weak var element: Element? }
+
+    func conceal(_ e: Element, _ hidden: Bool) {
+        concealed.removeAll { $0.element == nil || $0.element === e }
+        if hidden { concealed.append(Concealed(element: e)) }
+    }
     var dustLimit: Int?
     private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
     var effectClocks: [ObjectIdentifier: EffectClock] = [:]
@@ -108,6 +116,9 @@ final class Painter {
         }
     }
     var closingMenu: EditMenu?
+    #if os(Linux) || os(Windows)
+    var leftFields: [Field] = []
+    #endif
     weak var leftPress: Element?
     var hoverColored: Element?
     var hoverContent: Element?
@@ -116,7 +127,7 @@ final class Painter {
     var fades = PressFades()
     var poses: [String: CardMotion.Pose] = [:]
     var departures: [Card] = []
-    var lift = 0.0
+    var drift = CGPoint.zero
     var holdsMenus = false
     var heldMenus: [() -> Void] = []
     var hostMenu: HostPanel?
@@ -454,11 +465,14 @@ final class Painter {
                 if look.cuts { cut(child, look, canvas, visible) } else { draw(child, look, canvas, visible) }
             }
         }
+        let (seen, scrolled) = (showsGuarded, strips.count)
         let grouped = canvas.grouped(area, clears: true) {
             paint(cutting: true)
-            canvas.finish(.over)
+            return canvas.finish(.over)
         }
-        if !grouped { paint(cutting: false) }
+        guard !grouped else { return }
+        rewind(seen, scrolled)
+        paint(cutting: false)
     }
 
     private func drawLeaving(_ elements: [Element], of host: @autoclosure () -> Element?, _ canvas: Canvas, _ visible: Area) {
@@ -514,6 +528,7 @@ final class Painter {
     private func drawAfresh(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
         if look.holdsBody, isUnseen(e) { return }
         if let flights, flights.holdsBack(e) { return }
+        if !concealed.isEmpty, concealed.contains(where: { $0.element === e }) { return }
         let canvas = shaken(e, canvas)
         var c = canvas
         if isCalm, look.isPlain, look.children == nil, !isGuarded, swells.isEmpty, !e.rightToLeft, canvas.t.isStraight, animations.leaves(e) {
@@ -566,7 +581,7 @@ final class Painter {
         } else {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         }
-        if let cardPose { c.t = c.t.moved(0, cardPose.y) }
+        if let cardPose { c.t = c.t.moved(cardPose.x, cardPose.y) }
         let beside = swipe.map { (swipe: $0, canvas: c.opaque(opacity)) }
         if let beside {
             c.t = Affine.translation(Double(swipes.offset(e)), 0).then(c.t)
@@ -634,6 +649,7 @@ final class Painter {
             if faded { return }
             rewind(seen, scrolled)
         }
+        if cardPose != nil { c.alpha = max(c.alpha, 0.0019) }
         compose(e, look, shown, c, bounds, radii, resting: resting, visible)
     }
 
@@ -690,12 +706,13 @@ final class Painter {
             return
         }
         if look.holdsBody, let mask = bodyMask(e, bounds) {
-            guard loom_glass_supported() else {
-                if look.draws { content(e, look, c, bounds, look.padding, radii, visible, shown, blurred: false) }
-                if e.hasChildren { drawChildren(e, look, c, bounds, radii, visible) }
-                return
-            }
-            return masked(e, mask, c, bounds, visible) { paint(e, look, shown, c, bounds, radii, resting: resting, visible) }
+            let (seen, scrolled) = (showsGuarded, strips.count)
+            let isMasked = masked(e, mask, c, bounds, visible) { paint(e, look, shown, c, bounds, radii, resting: resting, visible) }
+            guard !isMasked else { return }
+            rewind(seen, scrolled)
+            if look.draws { content(e, look, c, bounds, look.padding, radii, visible, shown, blurred: false) }
+            if e.hasChildren { drawChildren(e, look, c, bounds, radii, visible) }
+            return
         }
         let hasMask = usesMask && look.hasMask
         if hasMask, let strips = maskStrips(e, c, bounds) {
@@ -713,12 +730,16 @@ final class Painter {
         if hasMask, let mask = mask(e, bounds, shown?.pathMask) {
             if shown == nil, fills(mask, e, look, c, bounds, radii), !mask.isImage { return }
             if !(mask.isImage && fills(mask, e, look, c, bounds, radii)) {
-                return masked(e, mask, c, bounds, visible) {
+                func body() {
                     let outer = maskOwner
                     maskOwner = e
                     paint(e, look, shown, c, bounds, radii, resting: resting, visible)
                     maskOwner = outer
                 }
+                let (seen, scrolled) = (showsGuarded, strips.count)
+                guard !masked(e, mask, c, bounds, visible, body) else { return }
+                rewind(seen, scrolled)
+                return body()
             }
         }
         paint(e, look, shown, c, bounds, radii, resting: resting, visible)
@@ -1038,7 +1059,7 @@ final class Painter {
         let look = glass.enabled && glassSegments(e) == nil ? glassLook(e) : nil
         if !s.pathData.isEmpty {
             if look == nil { flatOutline(e, c, bounds, frame: shown?.pathFrame) }
-            path(e, c, bounds, shown)
+            path(e, resolved, c, bounds, shown)
             if let look {
                 return single(e, look, c, resting, bounds, corner: shown?.radii.tl, frame: shown?.pathFrame) {
                     flatOutline(e, c, bounds, frame: shown?.pathFrame)
@@ -1208,20 +1229,29 @@ final class Painter {
         return (frame?.content ?? vector.content, frame?.node ?? node, inner)
     }
 
-    private func path(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ shown: Moving?) {
+    private func path(_ e: Element, _ resolved: Look, _ c: Canvas, _ bounds: CGRect, _ shown: Moving?) {
         let s = e.style
-        guard let (vector, node, inner) = outline(e, c, bounds, frame: shown?.pathFrame) else { return }
+        let traced = shown == nil ? resolved.traced.flatMap { $0.fits(c.t, bounds.size) ? $0 : nil } : nil
+        var next = TracedPath(t: c.t, size: bounds.size)
+        lazy var shape = outline(e, c, bounds, frame: shown?.pathFrame)
+        defer { resolved.traced = shown == nil ? next : nil }
         if let ink = shown?.fill.ink ?? palette.ink(s.background ?? s.foreground) {
-            loom_path_begin()
-            inner.trace(vector, node)
-            loom_path_fill(ink.faded(c.alpha).packed, s.fillRule == "evenOdd")
+            let color = ink.faded(c.alpha).packed
+            next.fill = TracedPath.draw(traced?.fill, color) {
+                guard let (vector, node, inner) = shape else { return }
+                inner.trace(vector, node)
+                loom_path_fill(color, s.fillRule == "evenOdd")
+            }
         }
         let border = shown?.border ?? Double(s.borderWidth)
         guard border > 0 else { return }
-        loom_path_begin()
-        let dash = LoomStrokeDash(s.dash).map { LoomStrokeDash(pattern: $0.pattern, phase: shown?.dashPhase ?? $0.phase) }
-        inner.traceStroke(vector, node, trim: shown?.pathStroke ?? StrokeTrim(s.stroke), dash: dash, unit: c.t.magnitude)
-        loom_path_stroke((shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed, Float(border * c.t.magnitude), UInt32(LoomStrokeCap(named: s.lineCap).rawValue), UInt32(LoomStrokeJoin(named: s.lineJoin).rawValue))
+        let color = (shown?.edge.ink ?? palette.ink(s.borderColor, "separator")).faded(c.alpha).packed
+        next.stroke = TracedPath.draw(traced?.stroke, color) {
+            guard let (vector, node, inner) = shape else { return }
+            let dash = LoomStrokeDash(s.dash).map { LoomStrokeDash(pattern: $0.pattern, phase: shown?.dashPhase ?? $0.phase) }
+            inner.traceStroke(vector, node, trim: shown?.pathStroke ?? StrokeTrim(s.stroke), dash: dash, unit: c.t.magnitude)
+            loom_path_stroke(color, Float(border * c.t.magnitude), UInt32(LoomStrokeCap(named: s.lineCap).rawValue), UInt32(LoomStrokeJoin(named: s.lineJoin).rawValue))
+        }
     }
 
     private func content(_ e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ padding: Insets, _ radii: Radii, _ visible: Area, _ shown: Moving?, blurred: Bool) {
@@ -1312,7 +1342,7 @@ final class Painter {
                     rotated.t = Affine.translation(-spark.x, -spark.y).then(.rotation(spark.turn)).then(.translation(spark.x, spark.y)).then(canvas.t)
                     switch art {
                     case let .vector(vector, icon):
-                        rotated.vector(vector, rect, current: ink, tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { palette.ink($0, "text") })
+                        rotated.vector(vector, rect, current: ink, tint: tint ?? icon.tint.map { palette.ink($0, "text") })
                     case let .bitmap(id, _):
                         func image(_ c: Canvas) { _ = c.image(id, rect, picture: rect, Radii(), time: time, tint: tint) }
                         if particles.isSprite, spark.turn != 0, rotated.turned(rotated.t.area(rect), { c, _ in image(c) }) { return }
@@ -1326,6 +1356,7 @@ final class Painter {
     }
 
     private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ visible: Area) {
+        if let hosted = type.hosted(e) { return draw(hosted, e, c, inner) }
         let s = e.style, text = look.text(e, type, width: inner.width, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, isGone: drawsGone), content = text.content, block = text.block
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
@@ -1412,7 +1443,7 @@ final class Painter {
         } else {
             drawText(block, c, x: Double(x), y: Double(y), width: placed.width, align: placed.align, tint: placed.content.tint)
         }
-        dust(e, c, placed.content, block, placed.origin, placed.width)
+        dust(e, c, placed)
         drawAttachments(placed, on: c) { name, c, rect in
             let face = face(e, name)
             if isFixture, art == nil, images.art(face.name) == nil { return }
@@ -1441,15 +1472,20 @@ final class Painter {
         }
     }
 
-    private func dust(_ e: Element, _ c: Canvas, _ content: Typesetter.Content, _ block: TextBlock, _ origin: CGPoint, _ width: Double) {
-        let hidden = content.marks.filter { $0.spoiler && $0.shown < 1 }
+    private func dust(_ e: Element, _ c: Canvas, _ placed: Typesetter.Placed) {
+        let hidden = placed.content.marks.filter { $0.spoiler && $0.shown < 1 }
         guard let shown = hidden.first?.shown else { return }
         spoil()
-        let rects = hidden.flatMap { mark in
-            block.rects(mark.start, mark.end) { CGPoint(x: Double(origin.x) + block.lead($0, width: width, align: e.style.textAlign), y: Double(origin.y)) }
-        }
+        let rects = hidden.flatMap { placed.rects($0.start..<$0.end, for: .spoiler) }
         Dust(rects, on: c, in: window).paint(c, palette.ink(foreground(e), "text").faded(1 - shown), time: dustTime)
         if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
+    }
+
+    func cover(_ rects: [CGRect], _ c: Canvas, _ ink: Ink) {
+        guard !rects.isEmpty else { return }
+        spoil()
+        Dust(rects, on: c, in: window).paint(c, ink, time: dustTime)
+        if active { again(Dust.frame) }
     }
 
     private func blursItself(_ e: Element) -> Bool {
@@ -1530,7 +1566,7 @@ final class Painter {
                     let x = Double(placed.midX), y = Double(placed.midY)
                     c.t = Affine.translation(-x, -y).then(.scale(icon.mirror == true ? -1 : 1, icon.flip == true ? -1 : 1)).then(.translation(x, y)).then(c.t)
                 }
-                c.vector(vector, placed, current: ink(current), tint: tint ?? icon.tint.flatMap { ColorRef(string: $0) }.map { ink(palette.ink($0, "text")) })
+                c.vector(vector, placed, current: ink(current), tint: tint ?? icon.tint.map { ink(palette.ink($0, "text")) })
             }
             let parts = parts(placement, of: size, in: rect, on: c)
             switch placement {
@@ -1823,6 +1859,9 @@ final class Painter {
                 for rect in layout.rects(edit.selection) { inner.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
             }
             if layout.search?.model.hasText != false { inner.text(layout.block, x: layout.left, y: layout.top, width: Double(layout.area.width), align: layout.align) }
+            #if os(Linux) || os(Windows)
+            spelling(active, e, layout, inner)
+            #endif
             guard let active else { return }
             let edit = active.edit, phase = max(0, time - active.since)
             for rect in layout.rects(edit.marked ?? 0..<0) {

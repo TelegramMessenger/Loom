@@ -1,154 +1,62 @@
-#if LOOM_PORTABLE
 import Foundation
 import LoomCore
 import LoomNavigation
 
-public final class LoomWindowRouter {
-    private struct Handler<Action> {
-        weak var owner: AnyObject?
-        let priority: HandlerPriority
-        let order: Int
-        let modifiers: LoomModifierFlags?
-        let action: Action
+public protocol LoomRoutedWindow: LoomHostWindow {
+    var router: LoomWindowRouter { get }
+    var blocksSwipe: ((LoomPlatformWindow) -> Bool)? { get set }
+    var acceptFirstMouse: Bool { get }
+    func applyResponder()
+}
 
-        static func runsBefore(_ a: Self, _ b: Self) -> Bool { a.priority == b.priority ? a.order > b.order : a.priority > b.priority }
+public extension LoomWindowBridge {
+    static var routed: LoomWindowBridge {
+        func window(_ window: LoomPlatformWindow) -> LoomRoutedWindow? { window as? LoomRoutedWindow }
+        var bridge = LoomWindowBridge()
+        bridge.inLiveSwiping = { window($0)?.router.isSwiping == true }
+        bridge.navigationSwipeBlocked = { window($0)?.router.isSwipeBlocked == true }
+        bridge.blocksNavigationSwipe = { host in window(host)?.blocksSwipe?(host) == true }
+        bridge.abortSwiping = { window($0)?.router.abortSwipe() }
+        bridge.acceptsFirstMouse = { window($0)?.acceptFirstMouse ?? true }
+        bridge.ensureSwipeBlocker = { host, blocks in if let window = window(host), window.blocksSwipe == nil { window.blocksSwipe = blocks } }
+        bridge.setScrollWheelHandler = { host, owner, action in
+            window(host)?.router.setPointer(.scroll, with: owner, priority: .gesture) { ($0 as? LoomPlatformEvent).map(action) == true ? .invoked : .rejected }
+        }
+        bridge.trackSwipe = { host, view, update in window(host)?.router.track(view) { update($0 as? LoomPlatformEvent) } }
+        bridge.removeAllHandlers = { window($0)?.router.removeAll(of: $1) }
+        bridge.removeObserver = { window($0)?.router.removeResponder(of: $1) }
+        bridge.removeKeyHandler = { window($0)?.router.removeKey($2, of: $1) }
+        bridge.setKeyHandler = { host, owner, code, priority, modifiers, action in
+            window(host)?.router.setKey(code, with: owner, priority: priority, modifiers: modifiers.map { LoomModifierFlags(rawValue: UInt($0.rawValue)) }) { ($0 as? LoomPlatformEvent).map(action) ?? .rejected }
+        }
+        bridge.setResponder = { window($0)?.router.setResponder(with: $1, priority: $2, ignoring: LoomWindowRouter.movementKeys, $3) }
+        bridge.applyResponderIfNeeded = { window($0)?.applyResponder() }
+        return bridge
     }
+}
 
-    private static let keypadEnter: UInt16 = 76
-    private weak var window: LoomViewWindow?
-    private var keys: [UInt16: [Handler<(LoomInputEvent) -> KeyHandlerResult>]] = [:]
-    private var scrolls: [Handler<(LoomInputEvent) -> Bool>] = []
-    private var responders: [Handler<() -> LoomFocusTarget?>] = []
-    private var order = 0
-    private weak var swipeOwner: LoomHostView?
-    private var swipe: ((LoomInputEvent?) -> Void)?
-    public var blocksSwipe: ((LoomViewWindow) -> Bool)?
-    public private(set) var isSwipeBlocked = false
-    public var isSwiping: Bool { swipe != nil && swipeOwner != nil }
-
-    fileprivate init(_ window: LoomViewWindow) { self.window = window }
-
-    private func handler<Action>(_ owner: AnyObject, _ priority: HandlerPriority, _ modifiers: LoomModifierFlags? = nil, _ action: Action) -> Handler<Action> {
-        order += 1
-        return Handler(owner: owner, priority: priority, order: order, modifiers: modifiers, action: action)
-    }
-
-    func setKey(_ code: UInt16, _ owner: AnyObject, _ priority: HandlerPriority, _ modifiers: LoomModifierFlags?, _ action: @escaping (LoomInputEvent) -> KeyHandlerResult) {
-        keys[code, default: []].append(handler(owner, priority, modifiers, action))
-    }
-
-    func removeKey(_ code: UInt16, _ owner: AnyObject) { keys[code]?.removeAll { $0.owner == nil || $0.owner === owner } }
-
-    func setScroll(_ owner: AnyObject, _ action: @escaping (LoomInputEvent) -> Bool) {
-        scrolls.removeAll { $0.owner == nil || $0.owner === owner }
-        scrolls.append(handler(owner, .gesture, nil, action))
-    }
-
-    func setResponder(_ owner: AnyObject, _ priority: HandlerPriority, _ responder: @escaping () -> LoomFocusTarget?) {
-        responders.append(handler(owner, priority, nil, responder))
-    }
-
-    func removeResponder(_ owner: AnyObject) { responders.removeAll { $0.owner == nil || $0.owner === owner } }
-
-    func removeAll(_ owner: AnyObject) {
-        for code in keys.keys { removeKey(code, owner) }
-        scrolls.removeAll { $0.owner == nil || $0.owner === owner }
-        removeResponder(owner)
-    }
-
-    func track(_ owner: LoomHostView, _ update: @escaping (LoomInputEvent?) -> Void) {
-        swipeOwner = owner
-        swipe = update
-    }
-
-    public func abortSwipe() {
-        let previous = swipe
-        swipe = nil
-        previous?(nil)
-    }
+#if LOOM_PORTABLE
+extension LoomViewWindow: LoomRoutedWindow {
+    public var acceptFirstMouse: Bool { true }
 
     public func applyResponder() {
-        for candidate in responders.sorted(by: Handler.runsBefore) where candidate.owner != nil {
-            guard let responder = candidate.action() else { continue }
-            window?.makeFirstResponder(responder)
+        for target in router.responderTargets() {
+            guard let target = target() else { continue }
+            makeFirstResponder(target)
             return
         }
     }
 
-    public func send(_ event: LoomInputEvent) -> Bool {
-        guard let window else { return false }
-        switch event.eventKind {
-        case .keyDown:
-            return key(event, in: window) == .invoked
-        case .scroll:
-            window.mouseLocationOutsideOfEventStream = event.locationInWindow
-            return scroll(event, in: window)
-        case .moved, .primaryDown, .primaryDragged, .primaryUp, .secondaryUp:
-            window.mouseLocationOutsideOfEventStream = event.locationInWindow
-            return false
-        case .secondaryDown:
-            window.mouseLocationOutsideOfEventStream = event.locationInWindow
-            abortSwipe()
-            return false
-        default:
-            return false
-        }
-    }
+    public func send(_ event: LoomInputEvent) -> Bool { LoomPortableInput.shared.deliver(event, to: route) }
 
-    private func key(_ event: LoomInputEvent, in window: LoomViewWindow) -> KeyHandlerResult {
-        let code = event.keyCode == Self.keypadEnter ? NavigationKey.submit.rawValue : event.keyCode
-        for handler in (keys[code] ?? []).sorted(by: Handler.runsBefore) where handler.owner != nil && window.isKeyWindow {
-            if let modifiers = handler.modifiers, !event.eventModifiers.isSuperset(of: modifiers) { continue }
-            let result = handler.action(event)
-            if result != .rejected { return result }
-        }
-        return .invokeNext
-    }
-
-    private func scroll(_ event: LoomInputEvent, in window: LoomViewWindow) -> Bool {
-        let began = event.eventPhase == .began
-        if began, isSwiping { abortSwipe() }
-        isSwipeBlocked = began && blocksSwipe?(window) == true
-        for handler in scrolls.sorted(by: Handler.runsBefore) where handler.owner != nil {
-            if handler.action(event) { return true }
-        }
-        guard isSwiping, !began else { return isSwiping }
-        swipe?(event)
-        if event.eventPhase == .ended || event.eventPhase == .cancelled { swipe = nil }
-        return true
-    }
-}
-
-public extension LoomViewWindow {
-    private static var routers: [ObjectIdentifier: (window: Weak, router: LoomWindowRouter)] = [:]
-    private struct Weak { weak var window: LoomViewWindow? }
-
-    var router: LoomWindowRouter {
-        if let known = Self.routers[ObjectIdentifier(self)], known.window.window === self { return known.router }
-        Self.routers = Self.routers.filter { $0.value.window.window != nil }
-        let router = LoomWindowRouter(self)
-        Self.routers[ObjectIdentifier(self)] = (Weak(window: self), router)
-        return router
-    }
-}
-
-public extension LoomWindowBridge {
-    static var portable: LoomWindowBridge {
-        var bridge = LoomWindowBridge()
-        bridge.inLiveSwiping = { $0.router.isSwiping }
-        bridge.navigationSwipeBlocked = { $0.router.isSwipeBlocked }
-        bridge.blocksNavigationSwipe = { $0.router.blocksSwipe?($0) == true }
-        bridge.abortSwiping = { $0.router.abortSwipe() }
-        bridge.ensureSwipeBlocker = { window, blocks in if window.router.blocksSwipe == nil { window.router.blocksSwipe = blocks } }
-        bridge.setScrollWheelHandler = { $0.router.setScroll($1, $2) }
-        bridge.trackSwipe = { $0.router.track($1, $2) }
-        bridge.removeAllHandlers = { $0.router.removeAll($1) }
-        bridge.removeObserver = { $0.router.removeResponder($1) }
-        bridge.removeKeyHandler = { $0.router.removeKey($2, $1) }
-        bridge.setKeyHandler = { $0.router.setKey($2, $1, $3, $4, $5) }
-        bridge.setResponder = { $0.router.setResponder($1, $2, $3) }
-        bridge.applyResponderIfNeeded = { $0.router.applyResponder() }
-        return bridge
+    private func route(_ event: LoomInputEvent) -> Bool {
+        guard event.eventKind != .keyDown else { return router.key(event, isKeyWindow: { isKeyWindow }) == .invoked }
+        guard event.eventKind != .keyUp else { return false }
+        mouseLocationOutsideOfEventStream = event.locationInWindow
+        let scrolls = event.eventKind == .scroll, swiped = scrolls && router.isSwiping && event.eventPhase != .began
+        if event.eventKind == .secondaryDown { router.abortSwipe() }
+        if router.pointer(event, blocksSwipe: { blocksSwipe?(self) == true }) || swiped || (scrolls && router.isSwiping) { return true }
+        return (root.hitTest(event.locationInWindow) as? LoomView)?.takesPointer(event) == true
     }
 }
 #endif

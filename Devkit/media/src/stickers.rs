@@ -135,6 +135,26 @@ mod tests {
     }
 
     #[test]
+    fn a_kept_renderer_draws_the_same_pixels_when_the_size_changes() {
+        let (composition, full) = sticker();
+        let count = composition.frame_count() as usize;
+        let (mut expected, mut out) = (vec![0; full.bytes], vec![255; full.bytes]);
+        let (mut players, now) = (Players::default(), Instant::now());
+        let mut seed = 11_usize;
+        for _ in 0..200 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let (index, edge) = ((seed >> 16) % count, (seed >> 24) as u32 % full.width + 1);
+            let size = Size::new(edge, edge).unwrap();
+            let (expected, out) = (&mut expected[..size.bytes], &mut out[..size.bytes]);
+            Players::default()
+                .render(&composition, index, size, expected, now)
+                .unwrap();
+            players.render(&composition, index, size, out, now).unwrap();
+            assert!(expected == out, "frame {index} at {edge}");
+        }
+    }
+
+    #[test]
     fn a_frame_matches_at_every_byte_alignment() {
         let (composition, size) = sticker();
         let mut players = Players::default();

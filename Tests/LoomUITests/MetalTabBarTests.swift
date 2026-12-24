@@ -430,6 +430,56 @@ final class MetalTabBarTests: XCTestCase {
         XCTAssertNotNil(glass()?.shownHighlight)
     }
 
+    func testIconMasksRefreshBothTexturesAfterGeometryAndAnimationChanges() throws {
+        guard #available(macOS 10.14, *), let gpu = LoomMetalGlassPipelines.shared else { throw XCTSkip("Metal unavailable") }
+        let root = CALayer(), host = LoomLayer(), icon = CALayer(), child = CALayer()
+        let glass = LoomMetalGlass(layer: host)
+        root.bounds = CGRect(x: 0, y: 0, width: 512, height: 320)
+        host.frame = CGRect(x: 164, y: 96, width: 152, height: 60)
+        root.addSublayer(host)
+        glass.own.add(glass)
+        glass.own.mount(on: host)
+        icon.frame = CGRect(x: 170, y: 101, width: 65, height: 42)
+        root.addSublayer(icon)
+        child.frame = CGRect(x: 0, y: 0, width: 52, height: 39)
+        child.backgroundColor = CGColor(gray: 1, alpha: 1)
+        icon.addSublayer(child)
+        let plan = try XCTUnwrap(glass.own.plan(root: root, scale: 2, live: false, gamma: 2.2))
+        let rect = CGRect(x: 172, y: 104, width: 62, height: 36)
+        let ink = LoomTabInk(icons: [icon], neutral: CGColor(gray: 0, alpha: 1), selected: CGColor(gray: 1, alpha: 1))
+        func pixels(_ target: LoomTabIconInk<CALayer>, radius: Double) throws -> [Data] {
+            target.ink = ink
+            let snapshot = target.snapshot(in: root, live: false)
+            let masks = try XCTUnwrap(target.masks.render(snapshot, plan: plan, highlight: (rect, radius), scale: 2, space: LoomRasterSpace.sRGB, live: false, pipelines: gpu))
+            return try [masks.inside, masks.outside].map { texture in
+                let output = try XCTUnwrap(gpu.device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(plan.width, plan.height)))
+                let buffer = try XCTUnwrap(gpu.queue.makeCommandBuffer())
+                XCTAssertTrue(gpu.copy(buffer, from: texture, to: output))
+                buffer.commit()
+                buffer.waitUntilCompleted()
+                XCTAssertEqual(buffer.status, .completed)
+                return try XCTUnwrap(LoomShaders.readBack(output)?.dataProvider?.data) as Data
+            }
+        }
+        let target = LoomTabIconInk()
+        let square = try pixels(target, radius: 0)
+        let round = try pixels(target, radius: 18)
+        for i in 0..<2 { XCTAssertNotEqual(square[i], round[i]) }
+        XCTAssertEqual(round, try pixels(LoomTabIconInk(), radius: 18))
+        icon.bounds.origin = CGPoint(x: 9, y: 4)
+        let shifted = try pixels(target, radius: 18)
+        XCTAssertNotEqual(shifted, round)
+        XCTAssertEqual(shifted, try pixels(LoomTabIconInk(), radius: 18))
+        let motion = CABasicAnimation(keyPath: "opacity")
+        motion.duration = 100
+        child.add(motion, forKey: "fade")
+        child.backgroundColor = CGColor(gray: 1, alpha: 0.25)
+        XCTAssertNotEqual(try pixels(target, radius: 18), shifted)
+        child.removeAnimation(forKey: "fade")
+        child.backgroundColor = CGColor(gray: 1, alpha: 1)
+        XCTAssertEqual(try pixels(target, radius: 18), shifted)
+    }
+
     func testTheBarDrawsItsRestingIconsAndNeverLosesThem() throws {
         LoomMetalGlass.stills = false
         let tabs = """
