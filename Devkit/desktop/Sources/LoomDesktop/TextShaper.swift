@@ -56,6 +56,7 @@ final class HostTextShaper: LoomTextShaper {
     private var indices: [Cut: Int] = [:]
     private(set) var paragraphs = ParagraphCache()
     private var remembers = true
+    let measuredTexts = LoomMeasuredTexts()
     static let capacity = 1024
 
     func withoutRemembering<T>(_ body: () -> T) -> T {
