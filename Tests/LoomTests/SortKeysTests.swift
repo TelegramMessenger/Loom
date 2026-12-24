@@ -78,6 +78,26 @@ final class SortKeysTests: XCTestCase {
         }
     }
 
+    func testListsThatTakeTheQuickWayHaveTodaysOrder() throws {
+        let names = ["Zoe", "Анна", "«Анна»", "Борис — друг", "ёлка", "Ёлка", "漢字", "你好", "Иван 🎉", "Ольга ❤\u{fe0f}".replacingOccurrences(of: "❤", with: "🎈"), "", "é", "Анна\u{a0}Б"].map(Value.string)
+        let numbers: [Value] = [.int(3), .double(0.5), .double(-0.0), .int(0), .double(0), .double(.infinity), .double(-1e300), .int(-(1 << 53)), .double(3)]
+        var dice = Dice(state: 23)
+        for round in 0 ..< 600 {
+            let count = 64 + dice.roll(137), isText = round % 2 == 0, kind = isText ? names : numbers
+            var keys = (0 ..< count).map { _ in kind[dice.roll(kind.count)] }
+            keys[0] = isText ? .string("Adam") : .int(7)
+            keys[isText ? count / 2 : count - 1] = isText ? .string("Яна") : .double(2.25)
+            let order = try XCTUnwrap(LoomSortKeys.order(of: keys), "round \(round)")
+            XCTAssertEqual(order, today(keys), "round \(round)")
+            if round % 20 < 2 { XCTAssertTrue(try check(keys, "quick round \(round)")) }
+        }
+    }
+
+    func testListsAboveTheCollectionLimitAreLeftToTodaysCode() {
+        XCTAssertNil(LoomSortKeys.order(of: Array(repeating: .string("Имя"), count: VM.collectionLimit + 1)))
+        XCTAssertNotNil(LoomSortKeys.order(of: Array(repeating: .double(0.5), count: VM.collectionLimit)))
+    }
+
     func testOneSharedLongNameIsNotCopiedForEveryRow() {
         let long = "Ж" + String(repeating: "name ", count: 200_000)
         let keys = (0 ..< 5_000).map { Value.string($0 % 2 == 0 ? long : "Ж\($0)") }

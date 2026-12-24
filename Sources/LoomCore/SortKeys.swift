@@ -1,7 +1,7 @@
 enum LoomSortKeys {
     @inline(__always)
     static func order(of keys: [Value]) -> [Int]? {
-        guard keys.count >= 32 else { return nil }
+        guard keys.count >= 32, keys.count <= VM.collectionLimit else { return nil }
         switch keys[0] {
         case .double: return numbers(keys)
         case let .string(first): return keys.count >= 64 || isForeign(first) ? names(keys) : nil
