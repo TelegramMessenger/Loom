@@ -458,7 +458,7 @@ impl Painter<'_, '_> {
             let area = source.dilate(Px(g));
             let reads_below = self.items.iter(i + 1..item.end)
                 .any(|child| matches!(child.op, 69 | 72));
-            let target = if stable || reads_below || item.op == 11 {
+            let target = if stable || reads_below {
                 padded
             } else {
                 self.cache.target_size(padded)

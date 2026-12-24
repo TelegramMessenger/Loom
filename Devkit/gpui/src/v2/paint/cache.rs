@@ -374,6 +374,14 @@ impl Cache {
             if layer.rounded && !self.sized.iter().any(in_use) {
                 continue;
             }
+            let one_off_large = size.0.max(size.1) > PAGE
+                && self
+                    .large_sizes
+                    .get(&size)
+                    .is_some_and(|&(first, last)| first == last && last < frame);
+            if one_off_large {
+                continue;
+            }
             for texture in [Some(layer.content), layer.mask].into_iter().flatten() {
                 self.recycled.push((size, texture, layer.rounded));
             }

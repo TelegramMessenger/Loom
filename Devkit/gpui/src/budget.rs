@@ -10,13 +10,13 @@ pub const PREPARED_IDLE_SWEEPS: u32 = 1;
 pub const PREPARED_COPY_CAP: usize = 32;
 pub const CLOSED_PICTURES_BUDGET: usize = 16 * 1024 * 1024;
 pub(crate) const MIN_LAYER_BUDGET: usize = 32 * 1024 * 1024;
-pub(crate) const MAX_LAYER_BUDGET: usize = 256 * 1024 * 1024;
+pub(crate) const MAX_LAYER_BUDGET: usize = 128 * 1024 * 1024;
 pub(crate) const MIN_POOL_BUDGET: usize = 48 * 1024 * 1024;
 pub(crate) const MAX_POOL_BUDGET: usize = 128 * 1024 * 1024;
 
 pub(crate) fn layer_budget(width: u32, height: u32) -> usize {
     let window = (width as usize).saturating_mul(height as usize).saturating_mul(4);
-    window.saturating_mul(3).clamp(MIN_LAYER_BUDGET, MAX_LAYER_BUDGET)
+    window.saturating_mul(2).clamp(MIN_LAYER_BUDGET, MAX_LAYER_BUDGET)
 }
 
 pub(crate) fn pool_budget(width: u32, height: u32) -> usize {
@@ -463,17 +463,17 @@ mod tests {
         let whole = |w, h| pixmap_bytes(padded(w), padded(h));
         let three_full_pages = 3 * scratch_page_bytes(PAGE);
         for (w, h, expected_layer, expected_pool) in [
-            (1520, 2720, pixmap_bytes(1520, 2720) * 3, MIN_POOL_BUDGET),
-            (3600, 2720, pixmap_bytes(3600, 2720) * 3, whole(3600, 2720) * 2),
-            (4800, 2720, pixmap_bytes(4800, 2720) * 3, whole(4800, 2720) * 2),
-            (5120, 2880, pixmap_bytes(5120, 2880) * 3, whole(5120, 2880) * 2),
+            (1520, 2720, MIN_LAYER_BUDGET, MIN_POOL_BUDGET),
+            (3600, 2720, pixmap_bytes(3600, 2720) * 2, whole(3600, 2720) * 2),
+            (4800, 2720, pixmap_bytes(4800, 2720) * 2, whole(4800, 2720) * 2),
+            (5120, 2880, pixmap_bytes(5120, 2880) * 2, whole(5120, 2880) * 2),
         ] {
             assert_eq!(layer_budget(w, h), expected_layer);
             assert_eq!(pool_budget(w, h), expected_pool);
             assert!(pool_budget(w, h) >= three_full_pages);
         }
         let five_k = pixmap_bytes(5120, 2880);
-        assert!(layer_budget(5120, 2880) >= 3 * five_k);
+        assert!(layer_budget(5120, 2880) >= 2 * five_k);
         assert!(pool_budget(5120, 2880) >= 2 * five_k);
     }
 }
