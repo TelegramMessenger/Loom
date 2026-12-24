@@ -232,7 +232,7 @@ struct FieldLayout {
     private let secure: Bool
     private let wraps: Bool
     private let mirrored: Bool
-    private let prefix: Int
+    let prefix: Int
     private let hasSuffix: Bool
 
     init(_ e: Element, _ type: Typesetter, field: Field?, texts: FieldTexts) {
