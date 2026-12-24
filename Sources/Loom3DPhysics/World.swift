@@ -246,6 +246,9 @@ public final class P3World {
     var triangleFaceStart: Int32 = 0
     var triangleEdgeStart: Int32 = 0
     var contacts = P3Buffer<P3Contact>(capacity: 256)
+    var contactEnds = P3ContactEnds()
+    private var listing = false
+    var listsContacts: Bool { listing }
     var pairs = P3PairMap(capacity: 256)
     var staticTree = P3Tree()
     var dynamicTree = P3Tree()
@@ -313,7 +316,7 @@ public final class P3World {
     deinit {
         states.free(); sims.free(); freeBodies.free(); shapes.free(); freeShapes.free()
         polys.free(); polyLocalBox.free()
-        contacts.free(); staticTree.free(); dynamicTree.free(); moveBuffer.free(); awake.free(); fast.free()
+        contacts.free(); contactEnds.free(); staticTree.free(); dynamicTree.free(); moveBuffer.free(); awake.free(); fast.free()
         collideResults.free(); finalizeResults.free(); sweepResults.free()
         bundles.free(); bundlePoints.free(); bundleMeta.free(); colorCounts.free(); colorStart.free(); slots.free()
         joints.free(); freeJoints.free(); activeJoints.free(); islandParent.free(); islandMin.free(); solvedContacts.free()
@@ -330,7 +333,7 @@ public final class P3World {
             ("heightfields", fieldBytes),
             ("states", states.bytes), ("sims", sims.bytes), ("shapes", shapes.bytes),
             ("polys", polys.bytes + polyLocalBox.bytes + polyVerts.capacity * MemoryLayout<V3>.stride + polyPlanes.capacity * MemoryLayout<SIMD4<Float>>.stride + polyFaces.capacity * MemoryLayout<P3Face>.stride + polyFaceVerts.capacity * MemoryLayout<Int32>.stride + polyEdges.capacity * MemoryLayout<P3Edge>.stride),
-            ("contacts", contacts.bytes), ("pairs", pairs.bytes), ("staticTree", staticTree.bytes), ("dynamicTree", dynamicTree.bytes),
+            ("contacts", contacts.bytes), ("contactEnds", contactEnds.bytes), ("pairs", pairs.bytes), ("staticTree", staticTree.bytes), ("dynamicTree", dynamicTree.bytes),
             ("velocitySteps", velocitySteps.capacity * MemoryLayout<VelocityStep>.stride),
             ("moveBuffer", moveBuffer.bytes), ("awake", awake.bytes), ("fast", fast.bytes),
             ("collideResults", collideResults.bytes), ("finalizeResults", finalizeResults.bytes), ("sweepResults", sweepResults.bytes),
@@ -397,6 +400,7 @@ public final class P3World {
             index = Int32(sims.count)
             states.append(st)
             sims.append(sim)
+            if listing { contactEnds.addBody() }
         }
         bodyCount += 1
         return index
@@ -420,7 +424,7 @@ public final class P3World {
             destroyJoint(j)
             j = next
         }
-        var i = contacts.count - 1
+        var i = destroyListedContacts(of: body) ? -1 : contacts.count - 1
         while i >= 0 {
             let c = contacts[i]
             if c.bodyA == body || c.bodyB == body {
@@ -1024,24 +1028,31 @@ public final class P3World {
 
     public func visitTouching(_ body: Int32, _ visit: (Int32, V3, V3, Float) -> Void) {
         guard isValid(body) else { return }
+        if let listed = listedContacts(of: body) {
+            for i in listed where i < contacts.count { visitTouching(body, contacts[i], visit) }
+            return
+        }
         var i = 0
         while i < contacts.count {
-            let c = contacts[i]
+            visitTouching(body, contacts[i], visit)
             i += 1
-            guard c.flags & (P3ContactFlags.touching | P3ContactFlags.sensor) == P3ContactFlags.touching,
-                  c.bodyA == body || c.bodyB == body, c.manifold.count > 0 else { continue }
-            var impulse: Float = 0
-            var anchor = V3.zero
-            for j in 0..<Int(c.manifold.count) {
-                let pt = c.manifold.point(j)
-                impulse += pt.maxNormalImpulse
-                anchor += pt.anchorA
-            }
-            anchor /= Float(c.manifold.count)
-            let point = sims[c.bodyA].c + anchor
-            let n = c.manifold.normal
-            if c.bodyA == body { visit(c.bodyB, -n, point, impulse) } else { visit(c.bodyA, n, point, impulse) }
         }
+    }
+
+    @inline(__always) private func visitTouching(_ body: Int32, _ c: P3Contact, _ visit: (Int32, V3, V3, Float) -> Void) {
+        guard c.flags & (P3ContactFlags.touching | P3ContactFlags.sensor) == P3ContactFlags.touching,
+              c.bodyA == body || c.bodyB == body, c.manifold.count > 0 else { return }
+        var impulse: Float = 0
+        var anchor = V3.zero
+        for j in 0..<Int(c.manifold.count) {
+            let pt = c.manifold.point(j)
+            impulse += pt.maxNormalImpulse
+            anchor += pt.anchorA
+        }
+        anchor /= Float(c.manifold.count)
+        let point = sims[c.bodyA].c + anchor
+        let n = c.manifold.normal
+        if c.bodyA == body { visit(c.bodyB, -n, point, impulse) } else { visit(c.bodyA, n, point, impulse) }
     }
 
     public var beginContactEvents: [P3ContactEvent] { beginEvents }
@@ -1170,6 +1181,16 @@ public final class P3World {
         let c = P3Contact(shapeA: a, shapeB: b, bodyA: sa.body, bodyB: sb.body, flags: flags, color: 0, friction: (sa.friction * sb.friction).squareRoot(), restitution: max(sa.restitution, sb.restitution), manifold: P3Manifold())
         pairs.insert(key, Int32(contacts.count))
         contacts.append(c)
+        if listing {
+            contactEnds.append(c.bodyA, c.bodyB)
+        } else if contacts.count >= P3ContactEnds.enough {
+            contactEnds.fill(contacts, bodies: sims.count)
+            listing = true
+        }
+    }
+
+    func listedContacts(of body: Int32) -> [Int32]? {
+        listing ? contactEnds.contacts(of: body, limit: contacts.count / 16) : nil
     }
 
     func destroyContact(_ i: Int, report: Bool) {
@@ -1188,6 +1209,25 @@ public final class P3World {
             pairs.update(pairKey(moved.shapeA, moved.shapeB), Int32(i))
         }
         contacts.swapRemove(i)
+        if listing { unlist(i, c.bodyA, c.bodyB) }
+    }
+
+    private func unlist(_ i: Int, _ a: Int32, _ b: Int32) {
+        let moved = contacts[min(i, contacts.count - 1)]
+        contactEnds.swapRemove(i, a, b, last: (moved.bodyA, moved.bodyB))
+        guard contacts.count < P3ContactEnds.fewest else { return }
+        contactEnds.empty()
+        listing = false
+    }
+
+    private func destroyListedContacts(of body: Int32) -> Bool {
+        guard let listed = listedContacts(of: body) else { return false }
+        for i in listed.reversed() {
+            let c = contacts[i]
+            if c.flags & P3ContactFlags.touching != 0 { wake(c.bodyA == body ? c.bodyB : c.bodyA) }
+            destroyContact(Int(i), report: false)
+        }
+        return true
     }
 
     func localManifold(_ a: Int32, _ xfA: P3Transform, _ b: Int32, _ xfB: P3Transform, _ world: P3ContactRows, _ scratch: inout P3Scratch, _ cache: inout P3SatCache) -> P3LocalManifold {

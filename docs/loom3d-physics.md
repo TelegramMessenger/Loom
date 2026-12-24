@@ -120,6 +120,7 @@ Barrier cost grows with machine load, so small worlds stay on one thread. Parall
 ## Memory
 
 - Every buffer is a `P3Buffer`: a contiguous arena that doubles when a count first passes its capacity and is then reused by every step. There are no classes, ARC traffic or existentials in the step; per-worker narrowphase scratch arenas (`P3Scratch`) are allocated once per world.
+- A world that reaches 512 contacts keeps a list of the contacts of every body (`P3ContactEnds`) until it has fewer than 256. Removing a body, `visitTouching` and a joint between two bodies then go through that list instead of all contacts, in the same order. A body that has more than 1/16 of all contacts, and every smaller world, still scans them all.
 - Steps make no allocations once the world has reached its peak contact count (`testNoAllocationsOnceWarm`, with 1 and 4 workers, joints and every shape).
 
 ## Trust budgets and watchdog
