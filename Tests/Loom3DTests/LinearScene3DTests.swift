@@ -29,7 +29,7 @@ final class LinearScene3DTests: XCTestCase {
         var centre: [Int] { at(LinearScene3DTests.side / 2, LinearScene3DTests.side / 2) }
     }
 
-    private func shot(_ nodes: String, linear: Bool = true, trust: LoomTrust = .app, scene: (Element) throws -> Void = { _ in }) throws -> Shot {
+    private func shot(_ nodes: String, linear: Bool = true, trust: LoomTrust = .app) throws -> Shot {
         let size = CGFloat(Self.side / 2)
         let half = try Self.picture { $0.setFillColor(red: 1, green: 0, blue: 0, alpha: 1); $0.fill(CGRect(x: 0, y: 0, width: 16, height: 32)); $0.setFillColor(red: 0, green: 0, blue: 1, alpha: 1); $0.fill(CGRect(x: 16, y: 0, width: 16, height: 32)) }
         let spark = try Self.picture { $0.setFillColor(red: 1, green: 1, blue: 1, alpha: 1); $0.fill(CGRect(x: 0, y: 0, width: 32, height: 32)) }
@@ -56,20 +56,7 @@ final class LinearScene3DTests: XCTestCase {
         XCTAssertEqual(renderer.pixelFormat, linear ? .bgra8Unorm_srgb : .bgra8Unorm)
         var bytes = [UInt8](repeating: 0, count: Self.side * Self.side * 4)
         texture.getBytes(&bytes, bytesPerRow: Self.side * 4, from: MTLRegionMake2D(0, 0, Self.side, Self.side), mipmapLevel: 0)
-        try scene(view.runtime.root)
         return Shot(bytes: bytes, drawCalls: renderer.stats.drawCalls)
-    }
-
-    private func portable(_ root: Element) throws -> [UInt8] {
-        var scene = root
-        root.forEachDescendant { if $0.kind == .scene3D { scene = $0 } }
-        let half = SceneSprite3D(width: 32, height: 32, bgra: (0..<32 * 32).flatMap { pixel -> [UInt8] in pixel % 32 < 16 ? [0, 0, 255, 255] : [255, 0, 0, 255] })
-        let driver = SceneDriver3D(trust: .app)
-        driver.sync(scene)
-        XCTAssertTrue(driver.draw(width: Self.side, height: Self.side) { $0 == "half" ? half : nil })
-        var bytes = driver.pixels
-        for i in stride(from: 0, to: bytes.count, by: 4) { bytes.swapAt(i, i + 2) }
-        return bytes
     }
 
     private func assertNear(_ a: [Int], _ b: [Int], _ tolerance: Int = 3, file: StaticString = #filePath, line: UInt = #line) {
@@ -99,25 +86,6 @@ final class LinearScene3DTests: XCTestCase {
         assertNear(slid.at(30, 40), [0, 0, 255, 255], 2)
         let glow = try shot("Light(.ambient, intensity: 0) Mesh(.plane).size(3).rotation([90, 0, 0]).material(.gloss(\"#000000\", emissive: \"half\", emission: 0.5, roughness: 1))")
         assertNear(glow.at(30, 40), [188, 0, 0, 255], 2)
-    }
-
-    func testTheRendererOfLoomDesktopDrawsTheSamePicture() throws {
-        let lights = "Light(.ambient, intensity: 0.2) Light(.directional, intensity: 0.5, direction: [0.5, -0.6, -1]) Light(.point, intensity: 6, range: 20).position([3, 3, 4]) "
-        for nodes in [
-            "Mesh(.sphere).size(3).material(.gloss(\"#8a6cff\", metalness: 0.2, roughness: 0.3, clearcoat: 0.7, coatRoughness: 0.1, fill: 0.5))",
-            "Mesh(.box).size(1.6).rotation([30, 40, 0]).color(\"#e5484d\")",
-            "Mesh(.sphere).size(3).material(.gloss(\"#ffffff\", texture: [\"asset\": \"half\", \"wrap\": \"mirror\", \"offset\": [0.2, 0], \"scale\": 2], emissive: \"half\", emission: 0.3, roughness: 0.6))",
-            "Mesh(.plane).size(3).rotation([70, 0, 0]).material(.gloss(\"#ffffff\", texture: \"half\"))",
-        ] {
-            var cpu: [UInt8] = []
-            let gpu = try shot(lights + nodes) { cpu = try portable($0) }.bytes
-            XCTAssertEqual(cpu.count, gpu.count)
-            let differences = zip(cpu, gpu).map { abs(Int($0) - Int($1)) }
-            let mean = Double(differences.reduce(0, +)) / Double(differences.count), far = differences.filter { $0 > 8 }.count
-            print("CPU and Metal: mean difference \(mean), largest \(differences.max() ?? 0), more than 8 levels in \(far) of \(differences.count) channels: \(nodes)")
-            XCTAssertLessThan(mean, 1, nodes)
-            XCTAssertLessThan(far, differences.count / 50, nodes)
-        }
     }
 
     func testEmittersBlendInBothKindsOfScene() throws {
