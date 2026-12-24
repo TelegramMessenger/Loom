@@ -262,9 +262,23 @@ public final class P3World {
     var sweepResults = P3Buffer<Float>(capacity: 16)
     private final class WorkerScratch {
         var pairs: [SIMD2<Int32>] = []
-        var stack = [Int32](repeating: 0, count: 256)
+        var stack = P3Buffer<Int32>(capacity: 256)
         var collision = P3Scratch()
+        init() { stack.resize(256, 0) }
+        deinit { stack.free() }
     }
+
+    var searchStack: P3Buffer<Int32> { workerScratch[0].stack }
+
+    struct Buffers {
+        let states: P3Buffer<P3BodyState>
+        let sims: P3Buffer<P3BodySim>
+        let shapes: P3Buffer<P3ShapeData>
+        let staticTree: P3Tree
+        let dynamicTree: P3Tree
+    }
+
+    var buffers: Buffers { Buffers(states: states, sims: sims, shapes: shapes, staticTree: staticTree, dynamicTree: dynamicTree) }
 
     private let workerScratch = (0..<p3Workers.maxWorkers).map { _ in WorkerScratch() }
     var bundles = P3Buffer<P3Bundle>(capacity: 64)
@@ -326,7 +340,7 @@ public final class P3World {
             ("velocitySteps", velocitySteps.capacity * MemoryLayout<VelocityStep>.stride),
             ("moveBuffer", moveBuffer.bytes), ("awake", awake.bytes), ("fast", fast.bytes),
             ("collideResults", collideResults.bytes), ("finalizeResults", finalizeResults.bytes), ("sweepResults", sweepResults.bytes),
-            ("pairOut", workerScratch.reduce(0) { $0 + $1.pairs.capacity * MemoryLayout<SIMD2<Int32>>.stride + $1.stack.capacity * MemoryLayout<Int32>.stride }),
+            ("pairOut", workerScratch.reduce(0) { $0 + $1.pairs.capacity * MemoryLayout<SIMD2<Int32>>.stride + $1.stack.bytes }),
             ("bundles", bundles.bytes), ("bundlePoints", bundlePoints.bytes), ("bundleMeta", bundleMeta.bytes),
             ("colorBits", colorBits.capacity * MemoryLayout<UInt32>.stride), ("slots", slots.bytes),
             ("joints", joints.bytes + activeJoints.bytes), ("islands", islandParent.bytes + islandMin.bytes), ("solvedContacts", solvedContacts.bytes),
@@ -534,7 +548,7 @@ public final class P3World {
         sims[body].c0 = c
         sims[body].q0 = q
         if turned { resetHingeTurns(of: body) }
-        updateBodyAABBs(body, force: true)
+        updateBodyAABBs(body, buffers, force: true)
         if moved { wakeDependents(of: body) }
         if sims[body].type != .static { wake(body) }
     }
@@ -557,9 +571,9 @@ public final class P3World {
             let support = shapes[shape]
             if support.flags & P3ShapeFlags.sensor == 0 || sims[body].type == .static {
                 let box = support.tight.inflated(p3SpeculativeDistance)
-                dynamicTree.visit(box, stack: &workerScratch[0].stack) { id in
+                dynamicTree.visit(box, stack: searchStack) { id in
                     let other = shapes[id]
-                    guard other.flags & P3ShapeFlags.sensor == 0, box.overlaps(other.tight), shouldCollide(shape, id) else { return }
+                    guard other.flags & P3ShapeFlags.sensor == 0, box.overlaps(other.tight), shouldCollide(shape, id, shapes, sims) else { return }
                     wake(other.body)
                 }
             }
@@ -775,7 +789,7 @@ public final class P3World {
             shapes.append(data)
         }
         sims[body].firstShape = index
-        let box = refreshBounds(index, sims[body].transform)
+        let box = refreshBounds(index, sims[body].transform, shapes)
         let fat = isStatic ? box : box.inflated(p3AABBMargin)
         shapes[index].fat = fat
         if isStatic {
@@ -794,8 +808,8 @@ public final class P3World {
     }
 
     private func wakeOverlaps(of shape: Int32, in box: P3AABB) {
-        dynamicTree.visit(box) { id in
-            guard shouldCollide(shape, id), box.overlaps(shapes[id].tight) else { return }
+        dynamicTree.visit(box, stack: searchStack) { id in
+            guard shouldCollide(shape, id, shapes, sims), box.overlaps(shapes[id].tight) else { return }
             wake(shapes[id].body)
         }
     }
@@ -887,7 +901,7 @@ public final class P3World {
             let e = shapeExtent(s, sim.localCenter)
             sim.minExtent = min(sim.minExtent, e.0)
             sim.maxExtent = max(sim.maxExtent, e.1)
-            refreshBounds(s, transform)
+            refreshBounds(s, transform, shapes)
             s = shapes[s].next
         }
         if sim.minExtent == p3Huge { sim.minExtent = 0 }
@@ -932,16 +946,18 @@ public final class P3World {
         bodyXf.mul(shapes[s].local)
     }
 
-    @inline(__always) func shapeAABB(_ s: Int32, _ bodyXf: P3Transform) -> P3AABB {
-        bounds(shapes[s], shapeTransform(s, bodyXf))
+    func shapeAABB(_ s: Int32, _ bodyXf: P3Transform) -> P3AABB { shapeAABB(s, bodyXf, shapes) }
+
+    @inline(__always) func shapeAABB(_ s: Int32, _ bodyXf: P3Transform, _ shapes: P3Buffer<P3ShapeData>) -> P3AABB {
+        bounds(shapes[s], bodyXf.mul(shapes[s].local))
     }
 
     @discardableResult
-    @inline(__always) func refreshBounds(_ s: Int32, _ bodyXf: P3Transform) -> P3AABB {
-        let xf = shapeTransform(s, bodyXf)
+    @inline(__always) func refreshBounds(_ s: Int32, _ bodyXf: P3Transform, _ shapes: P3Buffer<P3ShapeData>) -> P3AABB {
+        let xf = bodyXf.mul(shapes[s].local)
         let box = bounds(shapes[s], xf)
-        shapes[s].worldTransform = xf
-        shapes[s].tight = box
+        shapes[Int(s)].worldTransform = xf
+        shapes[Int(s)].tight = box
         return box
     }
 
@@ -1080,16 +1096,16 @@ public final class P3World {
         if watchdog.enabled { watchdog.record(Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6, budget: def.limits.stepBudgetMs, steps: def.limits.watchdogSteps) }
     }
 
-    @inline(__always) func shouldCollide(_ a: Int32, _ b: Int32) -> Bool {
-        let sa = shapes[a], sb = shapes[b]
+    @inline(__always) func shouldCollide(_ a: Int32, _ b: Int32, _ sh: P3Buffer<P3ShapeData>, _ sm: P3Buffer<P3BodySim>) -> Bool {
+        let sa = sh[a], sb = sh[b]
         if sa.body == sb.body { return false }
         if sa.category & sb.mask == 0 || sb.category & sa.mask == 0 { return false }
-        let ta = sims[sa.body].type, tb = sims[sb.body].type
+        let ta = sm[sa.body].type, tb = sm[sb.body].type
         if sa.flags & P3ShapeFlags.sensor != 0 && sb.flags & P3ShapeFlags.sensor != 0 { return false }
         if ta != .dynamic && tb != .dynamic {
             guard (sa.flags | sb.flags) & P3ShapeFlags.sensor != 0, ta == .kinematic || tb == .kinematic else { return false }
         }
-        var j = sims[sa.body].firstJoint
+        var j = sm[sa.body].firstJoint
         while j != -1 {
             let jt = joints[j]
             if !jt.collideConnected && ((jt.bodyA == sa.body && jt.bodyB == sb.body) || (jt.bodyB == sa.body && jt.bodyA == sb.body)) { return false }
@@ -1108,7 +1124,8 @@ public final class P3World {
         let sm = sims
         let blockSize = (n + blocks - 1) / blocks
         let existing = pairs
-        @inline(__always) func collect(_ lo: Int, _ hi: Int, _ output: inout [SIMD2<Int32>], _ stack: inout [Int32]) {
+        let still = staticTree, moving = dynamicTree
+        @inline(__always) func collect(_ lo: Int, _ hi: Int, _ output: inout [SIMD2<Int32>], _ stack: P3Buffer<Int32>) {
             output.removeAll(keepingCapacity: true)
             for m in lo..<hi {
                 let s = moves[m]
@@ -1118,16 +1135,16 @@ public final class P3World {
                     if t == s { return }
                     if sh[Int(t)].flags & P3ShapeFlags.moved != 0 && t < s && sh[Int(t)].tree == 1 { return }
                     if existing.find(pairKey(s, t)) != -1 { return }
-                    guard self.shouldCollide(s, t) else { return }
+                    guard self.shouldCollide(s, t, sh, sm) else { return }
                     if output.count < p3MaxContacts { output.append(SIMD2(s, t)) }
                 }
-                dynamicTree.visit(box, stack: &stack) { candidate($0) }
-                if sh[Int(s)].tree != 0 && sm[Int(sh[Int(s)].body)].type != .static { staticTree.visit(box, stack: &stack) { candidate($0) } }
+                moving.visit(box, stack: stack) { candidate($0) }
+                if sh[Int(s)].tree != 0 && sm[Int(sh[Int(s)].body)].type != .static { still.visit(box, stack: stack) { candidate($0) } }
             }
         }
         @inline(__always) func find(_ lo: Int, _ hi: Int) {
             let scratch = workerScratch[lo / blockSize]
-            collect(lo, hi, &scratch.pairs, &scratch.stack)
+            collect(lo, hi, &scratch.pairs, scratch.stack)
         }
         if workers > 1 {
             p3Workers.run(workers: workers) { worker, sync in
@@ -1137,7 +1154,7 @@ public final class P3World {
         } else {
             find(0, n)
         }
-        for m in 0..<n { shapes[moves[m]].flags &= ~P3ShapeFlags.moved }
+        for m in 0..<n { sh[Int(moves[m])].flags &= ~P3ShapeFlags.moved }
         for b in 0..<blocks {
             for p in workerScratch[b].pairs {
                 let key = pairKey(p.x, p.y)
@@ -1376,7 +1393,7 @@ public final class P3World {
                 var moved: UInt8 = 0
                 var s = sm[i].firstShape
                 while s != -1 {
-                    let box = refreshBounds(s, xf)
+                    let box = refreshBounds(s, xf, sh)
                     if !sh[Int(s)].fat.contains(box) { moved = 1 }
                     s = sh[Int(s)].next
                 }
@@ -1392,33 +1409,37 @@ public final class P3World {
         } else {
             run(0, count)
         }
+        var fast = self.fast
         fast.removeAll()
+        let world = buffers
         for k in 0..<count {
             let result = results[k]
             if result == 2 {
                 fast.append(awakeList[k])
             } else if result == 1 {
-                updateBodyAABBs(awakeList[k], dt: dt, reuseTight: true)
+                updateBodyAABBs(awakeList[k], world, dt: dt, reuseTight: true)
             }
         }
+        self.fast = fast
     }
 
-    func updateBodyAABBs(_ body: Int32, dt: Float = 0, force: Bool = false, reuseTight: Bool = false) {
-        let xf = sims[body].transform
-        let d = 2 * dt * states[body].v
-        let isStatic = sims[body].type == .static
-        var s = sims[body].firstShape
+    func updateBodyAABBs(_ body: Int32, _ world: Buffers, dt: Float = 0, force: Bool = false, reuseTight: Bool = false) {
+        let shapes = world.shapes, sim = world.sims[body]
+        let xf = sim.transform
+        let d = 2 * dt * world.states[body].v
+        let isStatic = sim.type == .static
+        var s = sim.firstShape
         while s != -1 {
-            let box = reuseTight ? shapes[s].tight : refreshBounds(s, xf)
+            let box = reuseTight ? shapes[s].tight : refreshBounds(s, xf, shapes)
             if force || !shapes[s].fat.contains(box) {
                 if isStatic {
-                    shapes[s].fat = box
+                    shapes[Int(s)].fat = box
                     staticTree.move(shapes[s].proxy, box)
                 } else {
                     var fat = box.inflated(p3AABBMargin)
                     fat.lower += vmin3(d, .zero)
                     fat.upper += vmax3(d, .zero)
-                    shapes[s].fat = fat
+                    shapes[Int(s)].fat = fat
                     if force { dynamicTree.move(shapes[s].proxy, fat) } else { dynamicTree.enlarge(shapes[s].proxy, fat) }
                 }
                 markMoved(s)
@@ -1439,40 +1460,41 @@ public final class P3World {
         }
     }
 
-    func sweep(_ body: Int32, stack: inout [Int32]) -> Float {
-        let isBullet = states[body].flags & P3BodyFlags.bullet != 0
-        let s0 = sims[body]
+    func sweep(_ body: Int32, _ world: Buffers, stack: P3Buffer<Int32>) -> Float {
+        let st = world.states, sm = world.sims, sh = world.shapes
+        let isBullet = st[Int(body)].flags & P3BodyFlags.bullet != 0
+        let s0 = sm[body]
         let xf1 = P3Transform(p: s0.c0 - rotate(s0.q0, s0.localCenter), q: s0.q0)
         let xf2 = s0.transform
         var box = P3AABB(lower: V3(repeating: p3Huge), upper: V3(repeating: -p3Huge))
         var any = false
         var s = s0.firstShape
         while s != -1 {
-            if shapes[s].flags & P3ShapeFlags.sensor == 0 {
-                box = box.union(shapeAABB(s, xf1).union(shapeAABB(s, xf2)))
+            if sh[s].flags & P3ShapeFlags.sensor == 0 {
+                box = box.union(shapeAABB(s, xf1, sh).union(shapeAABB(s, xf2, sh)))
                 any = true
             }
-            s = shapes[s].next
+            s = sh[s].next
         }
         guard any else { return 1 }
         var tMin: Float = 1
         @inline(__always) func visit(_ other: Int32) {
-            let ob = shapes[other].body
-            if ob == body || shapes[other].flags & P3ShapeFlags.sensor != 0 { return }
-            if sims[ob].type == .dynamic && (states[ob].flags & P3BodyFlags.bullet != 0) { return }
-            if !shapes[other].fat.overlaps(box) { return }
-            let oxf = shapeTransform(other, sims[ob].transform)
+            let ob = sh[other].body
+            if ob == body || sh[other].flags & P3ShapeFlags.sensor != 0 { return }
+            if sm[ob].type == .dynamic && (st[Int(ob)].flags & P3BodyFlags.bullet != 0) { return }
+            if !sh[other].fat.overlaps(box) { return }
+            let oxf = sm[ob].transform.mul(sh[other].local)
             var s = s0.firstShape
             while s != -1 {
-                if shapes[s].flags & P3ShapeFlags.sensor == 0 && shouldCollide(s, other) {
+                if sh[s].flags & P3ShapeFlags.sensor == 0 && shouldCollide(s, other, sh, sm) {
                     let t = timeOfImpact(s, s0, other, oxf, tMax: tMin)
                     if t < tMin { tMin = t }
                 }
-                s = shapes[s].next
+                s = sh[s].next
             }
         }
-        staticTree.visit(box, stack: &stack) { visit($0) }
-        if isBullet { dynamicTree.visit(box, stack: &stack) { visit($0) } }
+        world.staticTree.visit(box, stack: stack) { visit($0) }
+        if isBullet { world.dynamicTree.visit(box, stack: stack) { visit($0) } }
         return tMin
     }
 
@@ -1481,37 +1503,39 @@ public final class P3World {
         sweepResults.resize(count, 0)
         let results = sweepResults
         let list = fast
+        let world = buffers
         let workers = count >= 32 ? max(1, min(def.workers, p3Workers.maxWorkers)) : 1
         if workers > 1 {
             p3Workers.run(workers: workers) { worker, sync in
                 let r = StageRunner(sync: sync, worker: worker, workers: workers)
                 r.distribute(count, block: 8) { lo, hi in
-                    for k in lo..<hi { results[k] = self.sweep(list[k], stack: &self.workerScratch[worker].stack) }
+                    for k in lo..<hi { results[k] = self.sweep(list[k], world, stack: self.workerScratch[worker].stack) }
                 }
             }
         } else {
-            for k in 0..<count { results[k] = sweep(list[k], stack: &workerScratch[0].stack) }
+            let stack = searchStack
+            for k in 0..<count { results[k] = sweep(list[k], world, stack: stack) }
         }
         for k in 0..<count {
             let body = list[k]
             let tMin = results[k]
             if tMin < 1 {
-                let s0 = sims[body]
-                sims[body].q = simd_slerp(s0.q0, s0.q, tMin)
-                sims[body].c = s0.c0 + (s0.c - s0.c0) * tMin
+                let s0 = world.sims[body]
+                world.sims[Int(body)].q = simd_slerp(s0.q0, s0.q, tMin)
+                world.sims[Int(body)].c = s0.c0 + (s0.c - s0.c0) * tMin
             }
-            updateBodyAABBs(body)
+            updateBodyAABBs(body, world)
         }
     }
 
     func timeOfImpact(_ s: Int32, _ sim: P3BodySim, _ other: Int32, _ oxf: P3Transform, tMax: Float) -> Float {
         let target = p3LinearSlop
         let tolerance = 0.25 * p3LinearSlop
-        let pa = shapeProxy(s)
+        let pa = shapeProxy(s), local = shapes[s].local
         let dq = sim.q * sim.q0.conjugate
         let dAngle = len3(quatAxisAngle(dq))
         let dCenter = len3(sim.c - sim.c0)
-        let extent = len3(shapes[s].local.p - sim.localCenter) + shapeExtent(s, shapes[s].local.p).1
+        let extent = len3(local.p - sim.localCenter) + shapeExtent(s, local.p).1
         let bound = dCenter + dAngle * extent
         guard bound > 1e-9 else { return 1 }
         func advance(_ pb: P3Proxy, limit: Float) -> Float {
@@ -1520,7 +1544,7 @@ public final class P3World {
                 let q = simd_slerp(sim.q0, sim.q, t)
                 let c = sim.c0 + (sim.c - sim.c0) * t
                 let bxf = P3Transform(p: c - rotate(q, sim.localCenter), q: q)
-                let xf = bxf.mul(shapes[s].local)
+                let xf = bxf.mul(local)
                 let out = p3Distance(pa, pb, xf.invMul(oxf))
                 let d = out.overlap ? -1 : out.distance
                 if d <= target + tolerance {
@@ -1533,7 +1557,7 @@ public final class P3World {
             return t
         }
         guard shapes[other].kind == .heightfield else { return advance(shapeProxy(other), limit: tMax) }
-        let start = P3Transform(p: sim.c0 - rotate(sim.q0, sim.localCenter), q: sim.q0).mul(shapes[s].local)
+        let start = P3Transform(p: sim.c0 - rotate(sim.q0, sim.localCenter), q: sim.q0).mul(local)
         let box = pa.bounds(in: oxf.invMul(start)).inflated(dAngle * extent + target + tolerance)
         var earliest = tMax
         visitProxies(other, bounds: box, translation: invRotate(oxf.q, sim.c - sim.c0) * tMax) { triangle in

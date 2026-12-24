@@ -105,6 +105,8 @@ The solver is Box2D v3's soft step, in 3D.
 
 `P3WorkerPool.shared` is a fixed pool of up to 6 threads (at most half the cores) that sleep on semaphores between jobs. Inside a job every stage hands out blocks through an atomic counter and ends in a spin barrier.
 
+Rays, overlaps and shape casts share one search list of the world, so ask one world from one thread at a time.
+
 | Stage | Runs threaded from |
 |---|---|
 | Solve | `parallelSolveBundles` bundles (default 512) |

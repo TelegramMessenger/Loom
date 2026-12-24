@@ -263,12 +263,7 @@ struct P3Tree {
         return iA
     }
 
-    @inline(__always) func visit(_ box: P3AABB, _ body: (Int32) -> Void) {
-        var stack = [Int32](repeating: 0, count: 256)
-        visit(box, stack: &stack, body)
-    }
-
-    @inline(__always) func visit(_ box: P3AABB, stack: inout [Int32], _ body: (Int32) -> Void) {
+    @inline(__always) func visit(_ box: P3AABB, stack: P3Buffer<Int32>, _ body: (Int32) -> Void) {
         guard root != -1 else { return }
         var top = 1
         stack[0] = root
@@ -287,13 +282,12 @@ struct P3Tree {
         }
     }
 
-    func rayCast(from p1: V3, to p2: V3, maxFraction: Float, _ visit: (Int32, Float) -> Float) {
+    func rayCast(from p1: V3, to p2: V3, maxFraction: Float, stack: P3Buffer<Int32>, _ visit: (Int32, Float) -> Float) {
         guard root != -1 else { return }
         let d = p2 - p1
         let parallel = d .== V3.zero
         let inv = 1 / d.replacing(with: V3(repeating: 1), where: parallel)
         var maxF = maxFraction
-        var stack = [Int32](repeating: 0, count: 256)
         var top = 1
         stack[0] = root
         let nodes = self.nodes

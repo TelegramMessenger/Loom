@@ -40,7 +40,7 @@ extension P3World {
         let index = Int(shape.poly)
         guard index >= 0, index < heightfields.count, heightfields[index] != nil else { return }
         heightfields[index]?.refit()
-        let box = refreshBounds(id, sims[shape.body].transform)
+        let box = refreshBounds(id, sims[shape.body].transform, shapes)
         if box != shape.fat {
             staticTree.move(shape.proxy, box)
             shapes[id].fat = box
@@ -49,7 +49,7 @@ extension P3World {
     }
 
     func wakeHeightfieldOverlaps(in box: P3AABB) {
-        dynamicTree.visit(box.inflated(p3SpeculativeDistance)) { id in
+        dynamicTree.visit(box.inflated(p3SpeculativeDistance), stack: searchStack) { id in
             wake(shapes[id].body)
             markMoved(id)
         }

@@ -67,21 +67,22 @@ extension P3World {
         guard p3Valid(p1), p3Valid(p2) else { return nil }
         var best: P3RayHit?
         var maxF: Float = 1
+        let shapes = self.shapes, sims = self.sims, polys = self.polys, planes = polyPlanes
+        let stack = searchStack
         @inline(__always) func visit(_ s: Int32, _ limit: Float) -> Float {
-            guard shapes[s].flags & P3ShapeFlags.sensor == 0, shapes[s].category & mask != 0 else { return -1 }
-            guard let hit = rayCastShape(s, p1, p2, limit) else { return -1 }
+            let shape = shapes[s]
+            guard shape.flags & P3ShapeFlags.sensor == 0, shape.category & mask != 0 else { return -1 }
+            guard let hit = rayCastShape(s, shape, sims[shape.body].transform.mul(shape.local), p1, p2, limit, polys, planes) else { return -1 }
             best = hit
             return hit.fraction
         }
-        staticTree.rayCast(from: p1, to: p2, maxFraction: maxF) { s, m in visit(s, m) }
+        staticTree.rayCast(from: p1, to: p2, maxFraction: maxF, stack: stack) { s, m in visit(s, m) }
         if let b = best { maxF = b.fraction }
-        dynamicTree.rayCast(from: p1, to: p2, maxFraction: maxF) { s, m in visit(s, m) }
+        dynamicTree.rayCast(from: p1, to: p2, maxFraction: maxF, stack: stack) { s, m in visit(s, m) }
         return best
     }
 
-    func rayCastShape(_ s: Int32, _ p1: V3, _ p2: V3, _ maxF: Float) -> P3RayHit? {
-        let sh = shapes[s]
-        let xf = shapeTransform(s, sims[sh.body].transform)
+    private func rayCastShape(_ s: Int32, _ sh: P3ShapeData, _ xf: P3Transform, _ p1: V3, _ p2: V3, _ maxF: Float, _ polys: P3Buffer<P3PolyData>, _ planes: ContiguousArray<SIMD4<Float>>) -> P3RayHit? {
         let a = xf.invApply(p1), b = xf.invApply(p2)
         let d = b - a
         var bestT = maxF
@@ -122,12 +123,12 @@ extension P3World {
             guard hit else { return nil }
             return hitAt(limit, normal: bestN)
         case .poly:
-            let p = polyView(sh.poly)
+            let p = polys[sh.poly]
             var lower = -Float.infinity, upper = bestT
             var normal = V3.zero
             var inside = true
-            for f in 0..<p.fCount {
-                let pl = p.planes[f]
+            for f in 0..<Int(p.fCount) {
+                let pl = planes[Int(p.planeStart) + f]
                 let n = V3(pl.x, pl.y, pl.z)
                 let num = pl.w - dot3(n, a)
                 let den = dot3(n, d)
@@ -195,8 +196,8 @@ extension P3World {
             }
             if overlaps { results.append(s) }
         }
-        staticTree.visit(box) { visit($0) }
-        dynamicTree.visit(box) { visit($0) }
+        staticTree.visit(box, stack: searchStack) { visit($0) }
+        dynamicTree.visit(box, stack: searchStack) { visit($0) }
         results.sort()
     }
 
@@ -238,8 +239,8 @@ extension P3World {
                 }
             }
         }
-        staticTree.visit(box) { visit($0) }
-        dynamicTree.visit(box) { visit($0) }
+        staticTree.visit(box, stack: searchStack) { visit($0) }
+        dynamicTree.visit(box, stack: searchStack) { visit($0) }
         return best
     }
 }
