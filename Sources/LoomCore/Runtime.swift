@@ -8187,6 +8187,15 @@ extension LoomRuntime {
                 profiler.record(LoomRuntimeFault(message: "frame instruction limit", frames: profiler.trace(.instructionLimit, frames: [e], arguments: [], document: document, redactor: redactor()).frames))
                 return .null
             }
+            if work >= nextCheck {
+                nextCheck = work + 65_536
+                if meterExpired {
+                    let message = "evaluation ran longer than \(LoomRuntimeLimits.evaluationSeconds) s"
+                    exceeded = message
+                    profiler.record(LoomRuntimeFault(message: message, frames: profiler.trace(.instructionLimit, frames: [e], arguments: [], document: document, redactor: redactor()).frames))
+                    return .null
+                }
+            }
         }
         let probe = profiler.probe
         probe.prepare(exprs.count)
