@@ -28,6 +28,101 @@ final class PortableCommandLineTests: XCTestCase {
         )
     }
 
+    private let button = #"component Action(h = 32) { Text("Open").frame(height: h).id("press").accessibility(role: "button").onTap { emit("open") } }"#
+    private let catalog = #"""
+    {
+      "Action": {"family":"test","version":1,"summary":"","parameters":["h = 32"],"sample":"","variants":["h: 48"],
+                 "ids":["press"],"roles":["button"],"events":{"open":[0]},"sizes":{"press":{"height":"h"}}},
+      "Missing": {"family":"test","version":1,"summary":"","parameters":[],"sample":""}
+    }
+    """#
+
+    private func contracts(_ args: [String], in folder: URL, exit: Int32, line: UInt = #line) throws -> [String: Any] {
+        let result = LoomPortableCommandLine.run(["loomc", "contract-test", "--json"] + args, currentDirectory: folder)
+        XCTAssertEqual(result.exitCode, exit, result.stdout + result.stderr, line: line)
+        XCTAssertTrue(result.stderr.isEmpty, result.stderr, line: line)
+        let report = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(result.stdout.utf8)) as? [String: Any])
+        XCTAssertEqual(report["ok"] as? Bool, exit == 0, line: line)
+        return report
+    }
+
+    func testContractCatalogAndComponentSelection() throws {
+        let folder = try makeDirectory()
+        try catalog.write(to: folder.appendingPathComponent("catalog.json"), atomically: true, encoding: .utf8)
+        try button.write(to: folder.appendingPathComponent("skin.loom"), atomically: true, encoding: .utf8)
+        let args = ["--contracts", "catalog.json", "--prelude", "skin.loom"]
+        let selected = try contracts(args + ["Action"], in: folder, exit: 0)
+        XCTAssertEqual(selected["checked"] as? Int, 1)
+        XCTAssertEqual(selected["events"] as? Int, 1)
+        let all = try contracts(args, in: folder, exit: 1)
+        XCTAssertEqual(all["checked"] as? Int, 2)
+        XCTAssertEqual((all["failures"] as? [String: [String]])?.keys.sorted(), ["Missing"])
+        let broken = #"component Action(h = 32) { Text("Open").frame(height: 32).id("press") }"#
+        try broken.write(to: folder.appendingPathComponent("skin.loom"), atomically: true, encoding: .utf8)
+        let result = try contracts(args + ["Action"], in: folder, exit: 1)
+        let failures = try XCTUnwrap((result["failures"] as? [String: [String]])?["Action"])
+        XCTAssertTrue(failures.contains("missing role button"))
+        XCTAssertTrue(failures.contains("event missing open"))
+        XCTAssertTrue(failures.contains { $0.contains("measured") && $0.contains("48") })
+    }
+
+    func testExportedProfileKeepsContractAndReferenceWhenOverridingPrelude() throws {
+        let folder = try makeDirectory()
+        let silent = #"component Action(h = 32) { Text("Open").frame(height: h).id("press").accessibility(role: "button") }"#
+        var host = LoomHostProfile(name: "Sample", prelude: { silent }, libraries: { .standard })
+        host.referencePrelude = { silent }
+        host.previewContracts = try JSONDecoder().decode([String: LoomComponentContract].self, from: Data(catalog.utf8))
+        host.previewContracts["Action"]?.name = "Action"
+        host.previewContracts["Missing"] = nil
+        try button.write(to: folder.appendingPathComponent("active.loom"), atomically: true, encoding: .utf8)
+        let export = LoomPortableCommandLine.run(["loomc", "export-profile", "host", "--prelude", "active.loom"], host: host, currentDirectory: folder)
+        XCTAssertEqual(export.exitCode, 0, export.stderr)
+        let loaded = try LoomHostProfileFile.load(folder.appendingPathComponent("host"))
+        XCTAssertEqual(loaded.previewContracts, host.previewContracts)
+        XCTAssertEqual(loaded.contractNames, ["Action"])
+        XCTAssertEqual(loaded.referencePrelude?(), silent)
+        let args = ["--profile", "host"]
+        let active = try contracts(args, in: folder, exit: 0)
+        XCTAssertEqual(active["events"] as? Int, 1)
+        try silent.write(to: folder.appendingPathComponent("silent.loom"), atomically: true, encoding: .utf8)
+        let override = args + ["--prelude", "silent.loom"]
+        let compared = try contracts(override, in: folder, exit: 0)
+        XCTAssertEqual((compared["conditional"] as? [String: [String]])?["Action"], ["event missing open"])
+        _ = try contracts(override + ["--reference", "active.loom"], in: folder, exit: 1)
+    }
+
+    func testVersionedContractRegistryUsesComponentAlias() throws {
+        let folder = try makeDirectory()
+        let url = folder.appendingPathComponent("registry.json")
+        let registry = #"{"version":1,"contracts":{"Primary":{"component":"Action","family":"test","version":1,"summary":"","parameters":["h = 32"],"sample":"","events":{"open":[0]}}}}"#
+        try registry.write(to: url, atomically: true, encoding: .utf8)
+        try button.write(to: folder.appendingPathComponent("skin.loom"), atomically: true, encoding: .utf8)
+        let args = ["Primary", "--contracts", "registry.json", "--prelude", "skin.loom"]
+        let report = try contracts(args, in: folder, exit: 0)
+        XCTAssertEqual(report["events"] as? Int, 1)
+        for invalid in [#"{"version":2,"contracts":{}}"#, #"{"version":1,"contracts":{},"contracts":{}}"#] {
+            try invalid.write(to: url, atomically: true, encoding: .utf8)
+            let result = try contracts(args, in: folder, exit: 1)
+            XCTAssertNotNil(result["error"])
+        }
+    }
+
+    func testContractInputErrorsAreReportedAsJSON() throws {
+        let folder = try makeDirectory()
+        try catalog.write(to: folder.appendingPathComponent("catalog.json"), atomically: true, encoding: .utf8)
+        for args in [[], ["--contracts"], ["--bad"], ["a", "b"], ["--contracts", "catalog.json", "Unknown"],
+                     ["--profile", "no-profile"], ["--contracts", "catalog.json", "--contracts", "catalog.json"]] {
+            let result = try contracts(args, in: folder, exit: 1)
+            XCTAssertNotNil(result["error"] as? String, "\(args)")
+        }
+        for key in ["contracts", "referencePrelude"] {
+            let json = #"{"name":"test","libraries":[],"\#(key)":"../outside"}"#
+            try json.write(to: folder.appendingPathComponent("profile.json"), atomically: true, encoding: .utf8)
+            let result = try contracts(["--profile", "."], in: folder, exit: 1)
+            XCTAssertTrue((result["error"] as? String)?.contains("outside the profile") == true, "\(result)")
+        }
+    }
+
     func testHelpAndMissingArguments() {
         for flag in ["help", "--help", "-h"] {
             let result = LoomPortableCommandLine.run(["loomc", flag])

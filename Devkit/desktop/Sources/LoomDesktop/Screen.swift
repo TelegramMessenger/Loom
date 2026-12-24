@@ -120,6 +120,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var routesShortcutKeys = true
     var isAccessibilityHidden = false
     var inputCaptureHint: String?
+    var textFieldInset: CGFloat {
+        get { type.textFieldInset }
+        set { type.textFieldInset = newValue }
+    }
     var captureHintStart: Double?
     weak var host: AnyObject?
     var loomCallOrigin: AnyObject { host ?? self }
