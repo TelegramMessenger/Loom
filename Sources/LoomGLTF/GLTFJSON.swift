@@ -96,6 +96,10 @@ enum J {
         return out
     }
 
+    static func requires(_ root: JObject, _ names: [String]) -> Bool {
+        array(root["extensionsRequired"])?.contains { string($0).map(names.contains) ?? false } ?? false
+    }
+
     static func list(_ root: JObject, _ key: String, max: Int, what: String) throws -> [JObject] {
         guard let raw = root[key] else { return [] }
         guard let list = raw as? [Any] else { throw GLTFError.malformed("\(what) is not an array") }

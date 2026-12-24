@@ -15,7 +15,7 @@ extension LoomFuzz {
         tri.meshes = [["primitives": [["attributes": ["POSITION": pos, "TEXCOORD_0": uv], "indices": idx, "material": 0]]]]
         tri.nodes = [["children": [1], "rotation": [0, 0.7071, 0, 0.7071]], ["mesh": 0, "scale": [2, 2, 2]]]
         tri.sceneNodes = [0]
-        return [DemoGLTF3D.glb(), tri.glb(), tri.gltf(), compressedQuad]
+        return [DemoGLTF3D.glb(), tri.glb(), tri.gltf(), compressedQuad, draco()]
     }()
 
     private static let compressedQuad: Data = {
@@ -40,6 +40,19 @@ extension LoomFuzz {
         ]
         return joinGLB(json: (try? JSONSerialization.data(withJSONObject: root)) ?? Data(), bin: points + triangles)
     }()
+
+    private static func draco() -> Data {
+        let mesh = "RFJBQ08CAgEBAAAAGSACIAMACu/T6lOt6lPVqhr/ARFTB/kSUx4pQoH/AsxCA/8AAAABAAEAAAEACQMAAgIBAwkCAQACAQEJAwABAwEBAQAMD5ECkQIhBQc9CikcXQ8Jc8fXu91Jl76F//+/AP7nP3wC0P+KAAAQPQAEsEkAAHAXAACQfQAAeA9AADQC0AEAoHUAAHAcAADXAAsAwGYAAEA/AGwBAID1AAAwBwAA3AEQgEgCAIC2AARcB4BYAAC0BQAAAAD/BwAAAAAAAAAAAAAuWDC/AACAQAsFAQEACQPVAQN9Bc0MEQrsSRKhDhjqZSm+aV8mKxSorCjze1hTwh+Frt7SbICSkklk5bY2QEkuBnN1xI08KuTUD41SHgGSFSttI48LoCSR9qPuxH10BMTDvZ1UOuHb20dlIQkAUIoZKZlEhi6APBLJza0EOMstiUyCN9vZyiSeTAKOHSBtK5PrB3ek8qgQeYQEAAIgAAAACAP4MIUAAAAA/wAAAAAAAAAAAAAAMzMzPwgGAwEACQ+RApECIQU9CoUrB+r6Blz3iYa+/SPyseMV1DDCrhI/L84M8osP09UX7kOsYv5XcTxzyfpZvtdvEf+Jf/gANISgA/8AAAB/AAAA/wKzQQg="
+        var writer = GLTFWriter()
+        let view = writer.view(Data(base64Encoded: mesh) ?? Data())
+        writer.accessors = [("VEC3", 5126, 70), ("VEC2", 5126, 70), ("VEC3", 5126, 70), ("SCALAR", 5123, 96)].map { ["type": $0.0, "componentType": $0.1, "count": $0.2] }
+        let compressed: [String: Any] = ["bufferView": view, "attributes": ["POSITION": 2, "TEXCOORD_0": 0, "NORMAL": 1]]
+        writer.meshes = [["primitives": [["attributes": ["POSITION": 0, "TEXCOORD_0": 1, "NORMAL": 2], "indices": 3, "extensions": ["KHR_draco_mesh_compression": compressed]] as [String: Any]]]]
+        writer.nodes = [["mesh": 0]]
+        writer.sceneNodes = [0]
+        writer.extensionsUsed = ["KHR_draco_mesh_compression"]
+        return writer.glb()
+    }
 
     static let gltfExtremes: [Any] = [-1, 0, 1, 2, 3, 255, 65535, 65536, 2_147_483_647, 4_294_967_295, 1e300, -1e300, 0.5, "", "SCALAR", "MAT4", "STEP", "CUBICSPLINE", [Any](), [String: Any](), NSNull(), true, [0, 0, 0], [1e30, 1e30, 1e30, 1e30]]
 
