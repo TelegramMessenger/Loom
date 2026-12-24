@@ -20,7 +20,10 @@ struct RasterQuad3D {
     func mixed(_ a: Float, _ b: Float, _ c: Float) -> F4 { x * F4(repeating: a) + y * F4(repeating: b) + z * F4(repeating: c) }
 
     @inline(__always)
-    subscript(i: Int) -> F3 { F3(x[i], y[i], z[i]) }
+    subscript(i: Int) -> F3 {
+        get { F3(x[i], y[i], z[i]) }
+        set { (x[i], y[i], z[i]) = (newValue.x, newValue.y, newValue.z) }
+    }
 
     @inline(__always)
     var first: F4 { F4(x.x, y.x, z.x, 0) }
@@ -47,6 +50,11 @@ struct RasterQuad3D {
     func dot(_ other: Self) -> F4 { x * other.x + y * other.y + z * other.z }
 
     @inline(__always)
+    var magnitude: Self {
+        Self(x.replacing(with: -x, where: x .< 0), y.replacing(with: -y, where: y .< 0), z.replacing(with: -z, where: z .< 0))
+    }
+
+    @inline(__always)
     func lower(_ other: Self) -> Self { Self(pointwiseMin(x, other.x), pointwiseMin(y, other.y), pointwiseMin(z, other.z)) }
 
     @inline(__always)
@@ -56,5 +64,65 @@ struct RasterQuad3D {
     var unit: Self {
         let squared = dot(self)
         return self / F4(repeating: 1).replacing(with: squared.squareRoot(), where: squared .> 0)
+    }
+}
+
+/// Two coordinates of four points.
+struct RasterPoint3D {
+    var x: F4
+    var y: F4
+
+    @inline(__always)
+    init(_ x: F4, _ y: F4) { (self.x, self.y) = (x, y) }
+
+    @inline(__always)
+    init(_ v: SIMD2<Float>) { self.init(F4(repeating: v.x), F4(repeating: v.y)) }
+
+    @inline(__always)
+    subscript(i: Int) -> SIMD2<Float> { SIMD2(x[i], y[i]) }
+}
+
+extension SIMD4 where Scalar == Float {
+    /// Added to a number below 2^22, it leaves the nearest whole number in the low bits.
+    private static var shift: Float { 12_582_912 }
+
+    @inline(__always)
+    func atLeast(_ least: Self) -> Self { least.replacing(with: self, where: self .> least) }
+
+    @inline(__always)
+    func atLeast(_ least: Float) -> Self { atLeast(Self(repeating: least)) }
+
+    @inline(__always)
+    func atMost(_ most: Self) -> Self { most.replacing(with: self, where: self .< most) }
+
+    @inline(__always)
+    func atMost(_ most: Float) -> Self { atMost(Self(repeating: most)) }
+
+    @inline(__always)
+    func within(_ most: Self) -> Self { atLeast(0).atMost(most) }
+
+    @inline(__always)
+    func within(_ most: Float) -> Self { within(Self(repeating: most)) }
+
+    /// The next whole number down, for numbers between -2^22 and 2^22.
+    @inline(__always)
+    var wholeBelow: Self {
+        let near = self + Self.shift - Self.shift
+        return near.replacing(with: near - 1, where: near .> self)
+    }
+
+    /// The bits of whole numbers between -2^22 and 2^22 as integers.
+    @inline(__always)
+    var smallInteger: SIMD4<Int32> {
+        let near = self + Self.shift
+        return SIMD4<Int32>(Int32(bitPattern: near.x.bitPattern), Int32(bitPattern: near.y.bitPattern),
+                            Int32(bitPattern: near.z.bitPattern), Int32(bitPattern: near.w.bitPattern)) &- 0x4B40_0000
+    }
+
+    /// Integers from 0 to 2^22.
+    @inline(__always)
+    init(small v: SIMD4<UInt32>) {
+        let bits = v | 0x4B00_0000
+        self = Self(Float(bitPattern: bits.x), Float(bitPattern: bits.y), Float(bitPattern: bits.z), Float(bitPattern: bits.w)) - 8_388_608
     }
 }

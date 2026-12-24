@@ -82,53 +82,59 @@ extension RasterGlyphTriangle3D {
     @inline(never)
     func water(_ base: RasterQuad3D, _ t: RasterTriangle3D, _ sum: F4, world: RasterQuad3D, light: RasterLight3D,
                seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
-        var colors = RasterQuad3D(F4.zero)
+        let size = SIMD2(g.cellFillGrain.x, g.cellFillGrain.y), drift = atlas.water.drift
+        var colors = RasterQuad3D(.zero), tints = colors, uv = RasterPoint3D(.zero, .zero), glows = F4.zero, shadows = glows, keeps = glows
+        var hashes = SIMD4<UInt32>.zero, streaks = SIMD4<Int32>.zero, marked = SIMDMask<SIMD4<Int32>>(repeating: false), bright = marked
         for i in 0..<4 where seen[i] {
-            let inverse: Float = sum[i] > 0 ? 1 / sum[i] : 0
-            let color = water(F4(base[i], 0), F4(world[i], 0), t.weightX * inverse, t.weightY * inverse, light)
-            (colors.x[i], colors.y[i], colors.z[i]) = (color.x, color.y, color.z)
-        }
-        return colors
-    }
-
-    func water(_ base: F4, _ world: F4, _ dx: F3, _ dy: F3, _ light: RasterLight3D) -> F4 {
-        let position = F3(world.x, world.y, world.z)
-        let shadow = light.shadow?.visibility(position, F3(0, 1, 0)) ?? 1
-        let keep = light.shadows.ambient + (1 - light.shadows.ambient) * shadow
-        let view = RasterLight3D.unit(light.eye - world)
-        let fresnel = pow(1 - max(0, min(1, view.y)), 4)
-        var color = (base * (light.ambient * 0.5 + 0.08) + light.fogColor * (fresnel * 0.3)) * keep
-        let cloud = light.clouds?.sunlight(at: world) ?? 1
-        color *= 1 - 0.3 * (1 - cloud)
-        let p = SIMD2(world.x, world.z), size = SIMD2(g.cellFillGrain.x, g.cellFillGrain.y)
-        let grid = (p + atlas.water.drift) / size, cell = grid.rounded(.down)
-        guard let x = Int32(exactly: cell.x), let y = Int32(exactly: cell.y) else { return light.distanceFogged(color, at: world) }
-        let hash = RasterGlyphs3D.hash(UInt32(bitPattern: x), UInt32(bitPattern: y))
-        let centre = (cell + 0.5) * size - atlas.water.drift
-        let glow = RasterWater3D.reflection(F4(centre.x, world.y, centre.y, 0), hash, light, shadow * cloud)
-        let level = max(glow.x, glow.y, glow.z)
-        func gradient(_ d: F3) -> SIMD2<Float> {
-            let v = a.point * d.x + b.point * d.y + c.point * d.z - position * d.sum()
-            return SIMD2(v.x, v.z) / size
-        }
-        let uv = grid - cell, across = gradient(dx), down = gradient(dy)
-        if level > 0.18 {
-            let code = level > 0.55 ? RasterWater3D.doubleDash : RasterWater3D.dash
-            let ink = atlas.ink(g.maskOffset + code, uv, across, down)
-            color += glow * (ink * (level > 0.55 ? 1.4 : 0.8) / level)
-        } else {
-            var choice = hash
-            if g.live.w > 0 {
-                var phase = atlas.time * Double(g.live.x) + Double((hash >> 8) & 255) / 255
-                if g.live.z > 0 { phase += atlas.gust(world) * Double(g.live.z) }
-                if let slot = Int64(exactly: floor(phase)) { choice = Self.pick(hash, UInt32(truncatingIfNeeded: slot)) }
+            let place = world[i], at = F4(place, 0), own = F4(base[i], 0)
+            let shadow = light.shadow?.visibility(place, F3(0, 1, 0)) ?? 1
+            let keep = light.shadows.ambient + (1 - light.shadows.ambient) * shadow
+            let view = RasterLight3D.unit(light.eye - at)
+            let fresnel = pow(1 - max(0, min(1, view.y)), 4)
+            var color = (own * (light.ambient * 0.5 + 0.08) + light.fogColor * (fresnel * 0.3)) * keep
+            let cloud = light.clouds?.sunlight(at: at) ?? 1
+            color *= 1 - 0.3 * (1 - cloud)
+            colors[i] = F3(color.x, color.y, color.z)
+            let grid = (SIMD2(place.x, place.z) + drift) / size, cell = grid.rounded(.down)
+            guard let x = Int32(exactly: cell.x), let y = Int32(exactly: cell.y) else { continue }
+            let hash = RasterGlyphs3D.hash(UInt32(bitPattern: x), UInt32(bitPattern: y))
+            let centre = (cell + 0.5) * size - drift
+            let glow = RasterWater3D.reflection(F4(centre.x, place.y, centre.y, 0), hash, light, shadow * cloud)
+            let level = max(glow.x, glow.y, glow.z)
+            marked[i] = true
+            (uv.x[i], uv.y[i]) = (grid.x - cell.x, grid.y - cell.y)
+            (glows[i], shadows[i], keeps[i]) = (level, shadow, keep)
+            var tint = glow
+            if level > 0.18 {
+                bright[i] = true
+                streaks[i] = atlas.start(g.maskOffset + (level > 0.55 ? RasterWater3D.doubleDash : RasterWater3D.dash))
+            } else {
+                hashes[i] = hash
+                if g.live.w > 0 {
+                    var phase = atlas.time * Double(g.live.x) + Double((hash >> 8) & 255) / 255
+                    if g.live.z > 0 { phase += atlas.gust(at) * Double(g.live.z) }
+                    if let slot = Int64(exactly: floor(phase)) { hashes[i] = Self.pick(hash, UInt32(truncatingIfNeeded: slot)) }
+                }
+                tint = own * 0.65 + 0.35 + light.sun * 0.15
             }
-            let ink = atlas.ink(g, choice, uv, across, down)
-            if ink > 0 {
-                let tint = base * 0.65 + 0.35 + light.sun * 0.15
-                color += tint * (ink * atlas.water.waves(p, g.countSparseInk.z, shadow) * keep)
-            }
+            tints[i] = F3(tint.x, tint.y, tint.z)
         }
-        return light.distanceFogged(color, at: world)
+        let inverse = F4.zero.replacing(with: 1 / sum, where: sum .> 0)
+        func gradient(_ weight: F3) -> RasterPoint3D {
+            let d = RasterQuad3D(F4(weight, 0)) * inverse, v = RasterQuad3D(a.point, b.point, c.point, shares: d) - world * (d.x + d.y + d.z)
+            return RasterPoint3D(v.x / size.x, v.z / size.y)
+        }
+        let letters = atlas.picked(material, UInt32(g.countSparseInk.x), hashes).replacing(with: streaks, where: bright)
+        let ink = RasterGlyph3D.ink(atlas.texels, letters, uv, gradient(t.weightX), gradient(t.weightY), seen: marked)
+        for i in 0..<4 where ink[i] > 0 {
+            var strength = ink[i]
+            if bright[i] {
+                strength = strength * (glows[i] > 0.55 ? 1.4 : 0.8) / glows[i]
+            } else {
+                strength = strength * atlas.water.waves(SIMD2(world.x[i], world.z[i]), g.countSparseInk.z, shadows[i]) * keeps[i]
+            }
+            colors[i] += tints[i] * strength
+        }
+        return light.distanceFogged(colors, at: world)
     }
 }
