@@ -94,7 +94,7 @@ final class ChangedRowKeysTests: XCTestCase {
         for lazy in [false, true] {
             let rows = """
             for i in range(count(folders)) key folders[i].id { Text(folders[i].id) }
-                .onMove { folders = moved(folders, from, to) }
+                .onMove { folders = [folders[1], folders[2], folders[0], folders[3]] }
             """
             let runtime = try runtime("""
             state folders = [["id": "a"], ["id": "b"], ["id": "c"], ["id": "d"]]
@@ -125,5 +125,317 @@ final class ChangedRowKeysTests: XCTestCase {
         runtime.set("wave", .int(1))
         _ = runtime.flush()
         XCTAssertTrue(zip(before, list.children).allSatisfy { $0 === $1 })
+    }
+
+    private func wave(_ rows: String, _ state: String = "") throws -> LoomRuntime {
+        try runtime("state wave = 0\n\(state)\nVStack { \(rows) }")
+    }
+
+    private func change(_ runtime: LoomRuntime, _ values: (String, Value)...) {
+        for (name, value) in values { runtime.set(name, value) }
+        _ = runtime.flush()
+    }
+
+    func testRepeatedKeysAreAllReplaced() throws {
+        let runtime = try wave("for i in range(4) key \"\\(wave)_\\(i % 2)\" { Text(\"\\(wave):\\(i)\") }")
+        let list = try XCTUnwrap(loop(runtime.root)), before = list.children
+        change(runtime, ("wave", 1))
+        XCTAssertEqual(list.children.map(\.key), ["1_0", "1_1", "1_0", "1_1"])
+        XCTAssertEqual(texts(list), ["1:0", "1:1", "1:2", "1:3"])
+        XCTAssertFalse(list.children.contains { row in before.contains { $0 === row } })
+    }
+
+    func testAnEmptyListTakesTheNewKeyForItsFirstRows() throws {
+        let runtime = try wave("for i in range(n) key \"\\(wave)_\\(i)\" { Text(\"\\(i)\") }", "state n = 0")
+        let list = try XCTUnwrap(loop(runtime.root))
+        change(runtime, ("wave", 1))
+        XCTAssertTrue(list.children.isEmpty)
+        change(runtime, ("n", 2))
+        XCTAssertEqual(list.children.map(\.key), ["1_0", "1_1"])
+        change(runtime, ("wave", 2), ("n", 0))
+        XCTAssertTrue(list.children.isEmpty)
+    }
+
+    func testALoopInsideARowIsReplacedAndTheRowStays() throws {
+        let runtime = try wave("for g in range(2) key g { VStack { for i in range(2) key \"\\(wave)_\\(i)\" { Text(\"\\(g)\\(i)\") } } }")
+        let list = try XCTUnwrap(loop(runtime.root)), rows = list.children
+        let inner = try rows.map { try XCTUnwrap(loop($0)) }, before = inner.map(\.children)
+        change(runtime, ("wave", 1))
+        XCTAssertTrue(zip(rows, list.children).allSatisfy { $0 === $1 })
+        for (loop, old) in zip(inner, before) {
+            XCTAssertEqual(loop.children.map(\.key), ["1_0", "1_1"])
+            XCTAssertTrue(zip(old, loop.children).allSatisfy { $0 !== $1 })
+        }
+    }
+
+    func testAKeyThatReadsTheOuterRowFollowsOnlyThatRow() throws {
+        let runtime = try runtime("""
+        state groups = [["id": 1, "tag": "a", "name": "x"], ["id": 2, "tag": "b", "name": "y"]]
+        VStack { for g in groups key g.id { VStack { for i in range(2) key "\\(g.tag)_\\(i)" { Text(g.name) } } } }
+        """)
+        let list = try XCTUnwrap(loop(runtime.root))
+        let inner = try list.children.map { try XCTUnwrap(loop($0)) }, before = inner.map(\.children)
+        XCTAssertTrue(runtime.applyListOps("groups", [.patch(key: 1, fields: ["name": "z"])]))
+        _ = runtime.flush()
+        XCTAssertEqual(texts(list), ["z", "z", "y", "y"])
+        XCTAssertTrue(zip(before[0], inner[0].children).allSatisfy { $0 === $1 })
+        XCTAssertTrue(runtime.applyListOps("groups", [.patch(key: 1, fields: ["tag": "c"])]))
+        _ = runtime.flush()
+        XCTAssertEqual(inner[0].children.map(\.key), ["c_0", "c_1"])
+        XCTAssertTrue(zip(before[0], inner[0].children).allSatisfy { $0 !== $1 })
+        XCTAssertTrue(zip(before[1], inner[1].children).allSatisfy { $0 === $1 })
+    }
+
+    func testAConditionInsideAReplacedRowStartsAgain() throws {
+        let runtime = try wave("for i in range(2) key \"\\(wave)_\\(i)\" { if i == wave { Text(\"on\") } else { Text(\"off\") } }")
+        let list = try XCTUnwrap(loop(runtime.root))
+        XCTAssertEqual(texts(list), ["on", "off"])
+        change(runtime, ("wave", 1))
+        XCTAssertEqual(texts(list), ["off", "on"])
+        XCTAssertEqual(list.children.map(\.key), ["1_0", "1_1"])
+    }
+
+    func testAComparisonAsTheKeyMovesTheRows() throws {
+        let runtime = try wave("for i in range(2) key wave == i { Text(\"\\(i)\") }")
+        let list = try XCTUnwrap(loop(runtime.root)), before = list.children
+        change(runtime, ("wave", 1))
+        XCTAssertEqual(list.children.map(\.key), [false, true])
+        XCTAssertTrue(list.children[0] === before[1])
+        XCTAssertTrue(list.children[1] === before[0])
+        XCTAssertEqual(texts(list), ["0", "1"])
+    }
+
+    func testOnlyTheLastValueOfOneUpdateCounts() throws {
+        let runtime = try wave("for i in range(2) key \"\\(wave)_\\(i)\" { Text(\"\\(i)\") }")
+        let list = try XCTUnwrap(loop(runtime.root)), before = list.children
+        change(runtime, ("wave", 1), ("wave", 0))
+        XCTAssertTrue(zip(before, list.children).allSatisfy { $0 === $1 })
+        change(runtime, ("wave", 1), ("wave", 2))
+        XCTAssertEqual(list.children.map(\.key), ["2_0", "2_1"])
+    }
+
+    func testAKeyAndItsListChangeInOneUpdate() throws {
+        let runtime = try runtime("""
+        state wave = 0
+        state rows = [["id": 1], ["id": 2]]
+        VStack { for r in rows key "\\(wave)_\\(r.id)" { Text("\\(r.id)") } }
+        """)
+        let list = try XCTUnwrap(loop(runtime.root)), before = list.children
+        runtime.set("wave", 1)
+        XCTAssertTrue(runtime.applyListOps("rows", [.insert(at: 0, record: ["id": 3])]))
+        _ = runtime.flush()
+        XCTAssertEqual(list.children.map(\.key), ["1_3", "1_1", "1_2"])
+        XCTAssertFalse(list.children.contains { row in before.contains { $0 === row } })
+    }
+
+    func testRowsOverPositionsFollowHostEdits() throws {
+        let runtime = try runtime("""
+        state tabs = [["id": "a", "n": 0], ["id": "b", "n": 0], ["id": "c", "n": 0]]
+        VStack {
+            for i in range(count(tabs)) key tabs[i].id { Text("\\(tabs[i].id)\\(tabs[i].n)") }
+            Group { for t in tabs key t.id { Rect() } }
+        }
+        """)
+        let list = try XCTUnwrap(loop(runtime.root)), before = list.children
+        XCTAssertTrue(runtime.applyListOps("tabs", [.patch(key: "b", fields: ["n": 5])]))
+        _ = runtime.flush()
+        XCTAssertEqual(texts(list), ["a0", "b5", "c0"])
+        XCTAssertTrue(zip(before, list.children).allSatisfy { $0 === $1 })
+        XCTAssertTrue(runtime.applyListOps("tabs", [.move(key: "c", to: 0)]))
+        _ = runtime.flush()
+        XCTAssertEqual(texts(list), ["c0", "a0", "b5"])
+        XCTAssertTrue(list.children[0] === before[2])
+        XCTAssertTrue(list.children[1] === before[0])
+    }
+
+    func testAHeldRowOrderEndsWithTheKeysItWasMadeFor() throws {
+        for lazy in [false, true] {
+            let rows = "for i in range(3) key \"\\(wave / 2)_\\(i)\" { Text(\"\\(wave):\\(i)\") }.onMove { wave = wave }"
+            let runtime = try runtime("state wave = 0\n" + (lazy ? "ScrollView { List { \(rows) } }" : "VStack { \(rows) }"))
+            let list = try XCTUnwrap(loop(runtime.root))
+            func shown() throws -> [String] {
+                lazy ? try (0..<3).flatMap { texts(try XCTUnwrap(runtime.realize(list, row: $0))) } : texts(list)
+            }
+            _ = try shown()
+            _ = runtime.flush()
+            XCTAssertTrue(runtime.moveRow(list, from: 0, to: 2))
+            runtime.holdDisplayOrder(of: list)
+            let held = try shown()
+            XCTAssertEqual(held, ["0:1", "0:2", "0:0"], "lazy \(lazy)")
+            change(runtime, ("wave", 2))
+            XCTAssertNil(list.displayOrder, "lazy \(lazy)")
+            XCTAssertEqual(try shown(), ["2:0", "2:1", "2:2"], "lazy \(lazy)")
+            runtime.releaseDisplayOrder()
+        }
+    }
+
+    func testAFullRefreshComparesKeysThatReadState() throws {
+        let runtime = try wave("for i in range(2) key \"\\(wave)_\\(i)\" { Text(\"\\(i)\") }")
+        let list = try XCTUnwrap(loop(runtime.root)), before = list.children
+        runtime.refreshEnvironment()
+        _ = runtime.flush()
+        XCTAssertTrue(zip(before, list.children).allSatisfy { $0 === $1 })
+    }
+
+    func testUnbuiltLazyRowsAnswerWithTheNewKeys() throws {
+        let runtime = try runtime("""
+        state tabs = []
+        ScrollView { List { for i in range(count(tabs)) key tabs[i].id { Text(tabs[i].id) } } }
+        """)
+        let ids = (0..<60).map { "t\($0)" }
+        change(runtime, ("tabs", .list(ids.map { ["id": .string($0)] })))
+        let list = try XCTUnwrap(runtime.lazyForEaches.first)
+        let before = try (0..<4).map { try XCTUnwrap(runtime.realize(list, row: $0)) }
+        _ = runtime.flush()
+        let next = ["t59"] + ids.dropLast()
+        change(runtime, ("tabs", .list(next.map { ["id": .string($0)] })))
+        XCTAssertEqual(runtime.rowKeys(list), next.map { .string($0) })
+        for i in 0..<4 { XCTAssertTrue(runtime.realize(list, row: i + 1) === before[i]) }
+        XCTAssertEqual(texts(try XCTUnwrap(runtime.realize(list, row: 0))), ["t59"])
+    }
+
+    func testAKeyOfItsOwnRowIsNotComparedWhenOtherStateChanges() throws {
+        let runtime = try runtime("""
+        state picked = 0
+        state rows = [["id": 1], ["id": 2], ["id": 3]]
+        VStack { let shown = picked + 1; for r in rows key "row_\\(r.id)_\\(r.id)" { Text("\\(shown)") } }
+        """)
+        let list = try XCTUnwrap(loop(runtime.root)), before = list.children
+        let evaluations = runtime.stats.evaluations
+        change(runtime, ("picked", 1))
+        XCTAssertEqual(texts(list), ["2", "2", "2"])
+        XCTAssertTrue(zip(before, list.children).allSatisfy { $0 === $1 })
+        XCTAssertEqual(runtime.stats.evaluations - evaluations, 4)
+    }
+
+    func testAReplacedRowLeavesWithItsTransitionAndAnEqualKeyDoesNot() throws {
+        let runtime = try wave("for i in range(2) key i == 0 ? \"first\" : \"\\(wave)\" { Text(\"\\(i)\").transition(.pop) }")
+        let list = try XCTUnwrap(loop(runtime.root)), before = list.children
+        runtime.set("wave", 1)
+        let result = runtime.flush()
+        XCTAssertEqual(result.removed.count, 1)
+        XCTAssertTrue(result.removed.first === before[1])
+        XCTAssertTrue(list.children[0] === before[0])
+        XCTAssertTrue(list.children[1] !== before[1])
+    }
+
+    func testAScrollPositionInsideARowGoesWithItsKey() throws {
+        let runtime = try wave("for i in range(2) key \"\\(wave / 2)_\\(i)\" { ScrollView { Text(\"\\(wave)\") }.frame(height: 20) }")
+        let list = try XCTUnwrap(loop(runtime.root))
+        list.children[0].children[0].scrollOffset.y = 12
+        change(runtime, ("wave", 0))
+        XCTAssertEqual(list.children[0].children[0].scrollOffset.y, 12)
+        change(runtime, ("wave", 2))
+        XCTAssertEqual(list.children[0].children[0].scrollOffset.y, 0)
+    }
+
+    func testTheRowOnScreenStaysWhenRowsOverPositionsMove() throws {
+        let ids = (0..<80).map { "t\($0)" }
+        func records(_ ids: [String]) -> Value { .list(ids.map { ["id": .string($0)] }) }
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        state tabs = []
+        ScrollView { List(spacing: 0) { for i in range(count(tabs)) key tabs[i].id { Text(tabs[i].id).frame(height: 30) } } }.fillWidth().fillHeight()
+        """), state: ["tabs": records(ids)], measurer: FixedMeasurer(), visibleRowsOnly: true)
+        let viewport = CGSize(width: 200, height: 300)
+        let root = session.layout(in: viewport)
+        let list = try XCTUnwrap(loop(root)), scroll = try XCTUnwrap(list.parent?.parent)
+        scroll.scrollOffset.y = 600
+        _ = session.layout(in: viewport)
+        let row = try XCTUnwrap(list.children.first { texts($0) == ["t22"] })
+        let place = row.children[0].frame.minY + row.frame.minY - scroll.scrollOffset.y
+        session.runtime.set("tabs", records(["t70"] + ids.filter { $0 != "t70" }))
+        _ = session.layout(in: viewport)
+        XCTAssertTrue(list.children.contains { $0 === row })
+        XCTAssertEqual(texts(row), ["t22"])
+        XCTAssertEqual(row.children[0].frame.minY + row.frame.minY - scroll.scrollOffset.y, place)
+        XCTAssertEqual(scroll.scrollOffset.y, 630)
+    }
+
+    private final class Language: LoomEnvironment {
+        let prefix: String
+        init(_ prefix: String) { self.prefix = prefix }
+        func localized(_ key: String) -> String { prefix + key }
+    }
+
+    func testANewLanguageReplacesRowsKeyedByATranslation() throws {
+        let runtime = try wave("for i in range(2) key l10n(\"row\") + str(i) { Text(\"\\(i)\") }")
+        runtime.environment = Language("en-")
+        runtime.refreshEnvironment()
+        _ = runtime.flush()
+        let list = try XCTUnwrap(loop(runtime.root)), before = list.children
+        XCTAssertEqual(before.map(\.key), ["en-row0", "en-row1"])
+        runtime.environment = Language("ru-")
+        runtime.refreshEnvironment()
+        _ = runtime.flush()
+        XCTAssertEqual(list.children.map(\.key), ["ru-row0", "ru-row1"])
+        XCTAssertTrue(zip(before, list.children).allSatisfy { $0 !== $1 })
+    }
+
+    func testRowHeightsAndLaterChangesReachTheNewRows() throws {
+        let runtime = try runtime("""
+        state wave = 0
+        state note = "a"
+        ScrollView { List { for i in range(4) key "\\(wave)_\\(i)" { Text("\\(note)\\(i)") }.rowHeight(20 + wave * 10) } }
+        """)
+        let list = try XCTUnwrap(runtime.lazyForEaches.first)
+        for i in 0..<2 { _ = runtime.realize(list, row: i) }
+        _ = runtime.flush()
+        change(runtime, ("wave", 1))
+        XCTAssertEqual(list.rowHeights, [30, 30, 30, 30])
+        for i in 0..<2 { _ = runtime.realize(list, row: i) }
+        change(runtime, ("note", "b"))
+        XCTAssertEqual(texts(list), ["b0", "b1"])
+    }
+
+    func testAMoveBeforeTheUpdateIsKeptWhenTheKeysChange() throws {
+        for lazy in [false, true] {
+            let rows = "for t in tabs key \"\\(wave)_\\(t.id)\" { Text(\"\\(t.id)\\(t.n)\") }.onMove { wave = wave }"
+            let runtime = try runtime("""
+            state wave = 0
+            state tabs = [["id": "a", "n": 0], ["id": "b", "n": 0], ["id": "c", "n": 0]]
+            \(lazy ? "ScrollView { List { \(rows) } }" : "VStack { \(rows) }")
+            """)
+            let list = try XCTUnwrap(loop(runtime.root))
+            func shown() throws -> [String] {
+                lazy ? try (0..<3).flatMap { texts(try XCTUnwrap(runtime.realize(list, row: $0))) } : texts(list)
+            }
+            _ = try shown()
+            _ = runtime.flush()
+            XCTAssertTrue(runtime.applyListOps("tabs", [.patch(key: "0_b", fields: ["n": 7])]))
+            XCTAssertTrue(runtime.moveRow(list, from: 0, to: 2))
+            change(runtime, ("wave", 1))
+            XCTAssertEqual(try shown(), ["a0", "b7", "c0"], "lazy \(lazy)")
+            XCTAssertEqual((lazy ? runtime.rowKeys(list) : list.children.map(\.key)), ["1_a", "1_b", "1_c"], "lazy \(lazy)")
+        }
+    }
+
+    func testARowThatKeepsItsKeyTakesTheNewHeight() throws {
+        let runtime = try runtime("""
+        state wave = 0
+        ScrollView { List { for i in range(3) key i == 0 ? "first\\(wave)" : str(i) { Text("\\(i)") }.rowHeight(20 + wave * 10) } }
+        """)
+        let list = try XCTUnwrap(runtime.lazyForEaches.first)
+        let before = (0..<3).map { runtime.realize(list, row: $0) }
+        _ = runtime.flush()
+        change(runtime, ("wave", 1))
+        XCTAssertEqual(list.rowHeights, [30, 30, 30])
+        XCTAssertTrue(runtime.realize(list, row: 0) !== before[0])
+        XCTAssertTrue(runtime.realize(list, row: 1) === before[1])
+        XCTAssertTrue(runtime.realize(list, row: 2) === before[2])
+    }
+
+    func testReplacedRowsFollowAStateTheOldRowsDidNotRead() throws {
+        for lazy in [false, true] {
+            let rows = "for i in range(2) key \"\\(wave)_\\(i)\" { if wave == 1 { Text(note + str(i)) } else { Rect() } }"
+            let runtime = try runtime("state wave = 0\nstate note = \"a\"\n" + (lazy ? "ScrollView { List { \(rows) } }" : "VStack { \(rows) }"))
+            let list = try XCTUnwrap(loop(runtime.root))
+            if lazy { for i in 0..<2 { _ = runtime.realize(list, row: i) } }
+            _ = runtime.flush()
+            change(runtime, ("wave", 1))
+            if lazy { for i in 0..<2 { _ = runtime.realize(list, row: i) } }
+            XCTAssertEqual(texts(list), ["a0", "a1"], "lazy \(lazy)")
+            change(runtime, ("note", "b"))
+            XCTAssertEqual(texts(list), ["b0", "b1"], "lazy \(lazy)")
+        }
     }
 }

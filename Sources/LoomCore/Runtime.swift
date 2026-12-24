@@ -2530,7 +2530,7 @@ public final class LoomRuntime {
                 dynamic.append(PropPlan(key: p.key, binding: false, source: x))
                 let ex = exprs[Int(x)]
                 usesLocals = usesLocals || ex.usesLocals
-                if node.kind != .bind, p.key != .rowHeight, let selector = ex.selector, ex.deps.isOnly(selector.slot) {
+                if node.kind != .bind, p.key != .rowHeight, p.key != .key, let selector = ex.selector, ex.deps.isOnly(selector.slot) {
                     selectors.append(selector)
                 } else {
                     deps.formUnion(ex.deps)
@@ -6330,6 +6330,7 @@ public final class LoomRuntime {
         let reconciliation = batch?.reconciliation(of: e)
         let applied = reconciliation?.applied ?? 0
         var reflectedItems: [Value]?
+        var reflectedSource: [Value]?
         if let batch, applied < batch.ops.count {
             updateForEachExtraProps(e, changed: changed, localsChanged: localsChanged)
             let node = nodes[Int(e.node)]
@@ -6348,6 +6349,7 @@ public final class LoomRuntime {
             return
         } else if let batch, let items = reconciliation?.items ?? batch.activeItems {
             reflectedItems = itemsInDisplayOrder(e, items)
+            reflectedSource = items
             if own { updateForEachExtraProps(e, changed: changed, localsChanged: localsChanged) }
         }
         var itemsChanged = false
@@ -6423,6 +6425,18 @@ public final class LoomRuntime {
             refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged)
             recomputeUp(e)
             if let old = previousItems, old.count >= LazyEdit.discardMinimum { LazyEdit.discard(old) }
+            return
+        case .forEach where own && rowKeysChanged(e, changed: changed, localsChanged: localsChanged):
+            if e.isLazyGrid { e.captureGridAnchor(editing: true) }
+            let node = nodes[Int(e.node)]
+            resetDisplayOrder(e, node: node, items: reflectedSource)
+            let items = reflectedSource.map { itemsInDisplayOrder(e, $0) }
+            let savedLocal = localPatchLocal
+            localPatchLocal = -1
+            reconcile(e, node: node, changed: changed, localsChanged: localsChanged, updatedItems: items)
+            localPatchLocal = savedLocal
+            refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged, items: items)
+            recomputeUp(e)
             return
         case .forEach where e.isLazy:
             let node = nodes[Int(e.node)]
@@ -8227,6 +8241,7 @@ public final class LoomRuntime {
     }
 
     private var indexReaders: [Int32: Bool] = [:]
+    private var outerKeyReaders: [Int32: Bool] = [:]
     private var indexActionReaders: [Int32: Bool] = [:]
 
     private func rowsActionsReadIndex(_ id: Int32, _ node: Node) -> Bool {
@@ -8322,6 +8337,28 @@ public final class LoomRuntime {
         let r = node.children.contains { visit($0) }
         indexReaders[id] = r
         return r
+    }
+
+    private func rowKeysChanged(_ e: Element, changed: SlotSet, localsChanged: Bool) -> Bool {
+        let node = nodes[Int(e.node)]
+        guard case let .expr(key)? = node.prop(.key), !e.children.isEmpty else { return false }
+        guard refreshing || affected(key, changed) || (localsChanged && rowKeyReadsOuterLocal(e.node, node, key) && localAffected(key)) else { return false }
+        var locals = rowLocals(e, node: node, item: .null, index: 0)
+        let itemSlot = locals.count - 2
+        return e.children.contains { row in
+            guard row.kind == .group, row.scope !== e.scope, row.scope.count == locals.count else { return false }
+            locals[itemSlot] = row.scope[itemSlot]
+            locals[itemSlot + 1] = row.scope[itemSlot + 1]
+            return rowKey(node, locals: locals, item: locals[itemSlot]) != row.key
+        }
+    }
+
+    private func rowKeyReadsOuterLocal(_ id: Int32, _ node: Node, _ key: Int32) -> Bool {
+        guard node.locals > 0 else { return false }
+        if let known = outerKeyReaders[id] { return known }
+        let reads = (0..<Int32(node.locals)).contains { expressionReadsLocal(key, index: $0) }
+        outerKeyReaders[id] = reads
+        return reads
     }
 
     private func rowKeyNeedsEval(_ node: Node) -> Bool {
