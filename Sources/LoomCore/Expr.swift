@@ -339,6 +339,7 @@ public struct Expr: Hashable {
             iterates = false
             applies = false
             lowestLocal = Int.max
+            openSlot = nil
         }
     }
 
@@ -456,8 +457,9 @@ public struct Expr: Hashable {
         var captured: [Int: Int] = [:]
         var visits = [Int](repeating: -1, count: callers.count), changes = [Int](repeating: -1, count: exprs.count)
         var time = 0
+        var readsLaterCaller = false
         for pass in 0...VM.callDepthLimit {
-            var changed = false, readsLaterCaller = false
+            var changed = false
             var start = 0
             for caller in callers.indices {
                 let (i, end, direct) = callers[caller]
@@ -497,7 +499,7 @@ public struct Expr: Hashable {
                 }
                 if lowest != Int.max && !exprs[i].usesLocals { exprs[i].usesLocals = true }
             }
-            if !changed || !(pass > 0 || readsLaterCaller) { break }
+            if !changed || !readsLaterCaller { break }
         }
     }
 
