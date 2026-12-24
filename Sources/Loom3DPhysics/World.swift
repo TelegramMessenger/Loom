@@ -1388,7 +1388,7 @@ public final class P3World {
                 var s = sm[i].firstShape
                 while s != -1 {
                     let box = refreshBounds(s, xf)
-                    if !sh[Int(s)].fat.contains(box) { moved = 1 }
+                    if !sh[Int(s)].fat.contains(box.inflated(p3SpeculativeDistance)) { moved = 1 }
                     s = sh[Int(s)].next
                 }
                 results[k] = moved
@@ -1421,7 +1421,7 @@ public final class P3World {
         var s = sims[body].firstShape
         while s != -1 {
             let box = reuseTight ? shapes[s].tight : refreshBounds(s, xf)
-            if force || !shapes[s].fat.contains(box) {
+            if force || !shapes[s].fat.contains(box.inflated(p3SpeculativeDistance)) {
                 if isStatic {
                     shapes[s].fat = box
                     staticTree.move(shapes[s].proxy, box)
@@ -1438,15 +1438,16 @@ public final class P3World {
         }
     }
 
-    func shapeProxy(_ s: Int32) -> P3Proxy {
+    func shapeProxy(_ s: Int32, size: Float = 1) -> P3Proxy {
         let sh = shapes[s]
         switch sh.kind {
         case .heightfield: preconditionFailure("A heightfield has one convex proxy per visited triangle")
-        case .sphere: return P3Proxy(point: .zero, radius: sh.radius)
-        case .capsule: return P3Proxy(segment: V3(0, sh.halfHeight, 0), V3(0, -sh.halfHeight, 0), radius: sh.radius)
+        case .sphere: return P3Proxy(point: .zero, radius: sh.radius * size)
+        case .capsule: return P3Proxy(segment: V3(0, sh.halfHeight * size, 0), V3(0, -sh.halfHeight * size, 0), radius: sh.radius * size)
         case .poly, .triangle:
-            let p = polys[sh.poly]
-            return P3Proxy(verts: P3Rows(polyVerts, from: p.vStart), count: Int(p.vCount), radius: 0)
+            let p = polys[sh.poly], corners = P3Rows(polyVerts, from: p.vStart), count = Int(p.vCount)
+            let middle = size == 1 ? .zero : (0..<count).reduce(V3.zero) { $0 + corners[$1] } / Float(count)
+            return P3Proxy(verts: corners, count: count, radius: 0, size: size, shift: (1 - size) * middle)
         }
     }
 
@@ -1518,16 +1519,17 @@ public final class P3World {
     func timeOfImpact(_ s: Int32, _ sim: P3BodySim, _ other: Int32, _ oxf: P3Transform, tMax: Float) -> Float {
         let target = p3LinearSlop
         let tolerance = 0.25 * p3LinearSlop
-        let pa = shapeProxy(s)
+        let whole = shapeProxy(s)
         let dq = sim.q * sim.q0.conjugate
-        let dAngle = len3(quatAxisAngle(dq))
+        let turn = quatAxisAngle(dq), dAngle = len3(turn)
         let dCenter = len3(sim.c - sim.c0)
         let extent = len3(shapes[s].local.p - sim.localCenter) + shapeExtent(s, shapes[s].local.p).1
         let bound = dCenter + dAngle * extent
         guard bound > 1e-9 else { return 1 }
+        let centered = shapes[s].kind == .sphere && shapes[s].local.p == sim.localCenter
         func advance(_ pb: P3Proxy, limit: Float) -> Float {
-            var t: Float = 0
-            for iter in 0..<30 {
+            var t: Float = 0, size: Float = 1, pa = whole, turning: Float = 0
+            for _ in 0..<30 {
                 let q = simd_slerp(sim.q0, sim.q, t)
                 let c = sim.c0 + (sim.c - sim.c0) * t
                 let bxf = P3Transform(p: c - rotate(q, sim.localCenter), q: q)
@@ -1535,17 +1537,23 @@ public final class P3World {
                 let out = p3Distance(pa, pb, xf.invMul(oxf))
                 let d = out.overlap ? -1 : out.distance
                 if d <= target + tolerance {
-                    if iter == 0 { return 1 }
-                    return t
+                    if t > 0 { return t }
+                    if size < 0.02 || centered { return 1 }
+                    size *= 0.7
+                    pa = shapeProxy(s, size: size)
+                    let axis = invRotate(sim.q0, turn)
+                    turning = (0..<pa.count).reduce(0) { max($0, len3(cross3(axis, shapes[s].local.apply(pa.vertex($1)) - sim.localCenter))) }
+                    continue
                 }
-                t += (d - target) / bound
+                let approach = size == 1 ? bound : max(0, dot3(sim.c - sim.c0, rotate(xf.q, out.normal))) + turning
+                t += (d - target) / approach
                 if t >= limit { return 1 }
             }
             return t
         }
         guard shapes[other].kind == .heightfield else { return advance(shapeProxy(other), limit: tMax) }
         let start = P3Transform(p: sim.c0 - rotate(sim.q0, sim.localCenter), q: sim.q0).mul(shapes[s].local)
-        let box = pa.bounds(in: oxf.invMul(start)).inflated(dAngle * extent + target + tolerance)
+        let box = whole.bounds(in: oxf.invMul(start)).inflated(dAngle * extent + target + tolerance)
         var earliest = tMax
         visitProxies(other, bounds: box, translation: invRotate(oxf.q, sim.c - sim.c0) * tMax) { triangle in
             earliest = min(earliest, advance(triangle, limit: earliest))
