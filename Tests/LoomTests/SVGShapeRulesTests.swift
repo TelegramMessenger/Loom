@@ -1,0 +1,29 @@
+import LoomGeometry
+import XCTest
+@testable import LoomCompiler
+@testable import LoomCore
+
+final class SVGShapeRulesTests: XCTestCase {
+    private func compile(_ body: String, _ root: String = "viewBox='0 0 100 100'", warnings expected: [String] = []) throws -> VectorContent {
+        let (vector, warnings) = try LoomSVG.compile("<svg \(root)>\(body)</svg>", limits: .app)
+        XCTAssertEqual(warnings, expected, body)
+        XCTAssertNil(vector.content.validate(.app), body)
+        return vector.content
+    }
+
+    private func bounds(_ c: VectorContent) throws -> CGRect {
+        let node = try XCTUnwrap(c.nodes.first { !$0.group }), t = c.transform(node.transform)
+        let points = stride(from: Int(node.pointStart), to: c.points.count, by: 2).map { CGPoint(x: CGFloat(c.points[$0]), y: CGFloat(c.points[$0 + 1])).applying(t) }
+        let xs = points.map(\.x), ys = points.map(\.y)
+        return CGRect(x: xs.min() ?? 0, y: ys.min() ?? 0, width: (xs.max() ?? 0) - (xs.min() ?? 0), height: (ys.max() ?? 0) - (ys.min() ?? 0))
+    }
+
+    func testRemIsTheFontSizeOfTheRoot() throws {
+        let rem = "<g font-size='3'><rect font-size='5' x='1rem' width='2rem' height='1em'/></g>"
+        XCTAssertEqual(try bounds(compile(rem, "viewBox='0 0 100 100' font-size='10'")), CGRect(x: 10, y: 0, width: 20, height: 5))
+        XCTAssertEqual(try bounds(compile(rem, "viewBox='0 0 100 100' style='font-size:2rem'")), CGRect(x: 32, y: 0, width: 64, height: 5))
+        XCTAssertEqual(try bounds(compile(rem)), CGRect(x: 16, y: 0, width: 32, height: 5))
+        XCTAssertEqual(try bounds(compile("<g font-size='2rem'><rect width='1em' height='1rem'/></g>", "viewBox='0 0 100 100' font-size='10'")), CGRect(x: 0, y: 0, width: 20, height: 10))
+        XCTAssertEqual(try compile("", "width='2rem' height='1rem' font-size='10'").width, 20)
+    }
+}

@@ -390,6 +390,7 @@ struct SVGBuilder {
     var boxClipDepth = 0
     var viewport = CGSize(width: 300, height: 150)
     var fontSize: Double = 16
+    var rootFontSize: Double = 16
     var budget: Int
     let visitLimit: Int
     var visitBudget: Int
@@ -426,7 +427,7 @@ struct SVGBuilder {
         collectIds(root)
         try applyStyleSheets(root)
         if let raw = props(root)[.fontSize], let size = SVGBuilder.resolveFontSize(raw, parent: fontSize) {
-            fontSize = size
+            (fontSize, rootFontSize) = (size, size)
         }
         let box = SVGBuilder.numbers(root.attrs[.viewBox] ?? "")
         let w = rootLength(root, .width)
@@ -450,8 +451,8 @@ struct SVGBuilder {
     }
 
     mutating func rootLength(_ root: XMLElement, _ name: SVGName) -> Double? {
-        let styled = props(root)[name].flatMap { SVGBuilder.absoluteLength($0, fontSize: fontSize) }
-        return styled ?? root.attrs[name].flatMap { SVGBuilder.absoluteLength($0, fontSize: fontSize) }
+        let styled = props(root)[name].flatMap { SVGBuilder.absoluteLength($0, fontSize: fontSize, rootFontSize: rootFontSize) }
+        return styled ?? root.attrs[name].flatMap { SVGBuilder.absoluteLength($0, fontSize: fontSize, rootFontSize: rootFontSize) }
     }
 
     mutating func scanUnsafe(_ attrs: SVGAttributes) {
@@ -480,11 +481,11 @@ struct SVGBuilder {
         return out
     }
 
-    mutating func inherit(_ parent: SVGStyle, _ p: SVGAttributes) -> SVGStyle {
+    mutating func inherit(_ parent: SVGStyle, _ p: SVGAttributes, isRoot: Bool = false) -> SVGStyle {
         var s = parent
         let savedFontSize = fontSize
         defer { fontSize = savedFontSize }
-        if let v = p[.fontSize], let size = SVGBuilder.resolveFontSize(v, parent: parent.fontSize) { s.fontSize = size }
+        if let v = p[.fontSize], let size = SVGBuilder.resolveFontSize(v, parent: parent.fontSize, root: isRoot ? 16 : rootFontSize) { s.fontSize = size }
         fontSize = s.fontSize
         if let v = p[.color], !SVGBuilder.isInherit(v), let col = SVGBuilder.color(v, current: parent.color) { s.color = col }
         if let v = p[.fill], !SVGBuilder.isInherit(v), let fill = paint(v, current: s.color) { s.fill = fill }
@@ -564,7 +565,7 @@ struct SVGBuilder {
 
     mutating func inheritedStyle(_ e: XMLElement) -> SVGStyle {
         let parentStyle = e.parent.map { inheritedStyle($0) } ?? SVGStyle()
-        return inherit(parentStyle, props(e))
+        return inherit(parentStyle, props(e), isRoot: e.parent == nil)
     }
 
     mutating func paint(_ raw: String, current: UInt32?) -> SVGPaint? {
@@ -623,14 +624,14 @@ struct SVGBuilder {
             }
             return n / 100 * base
         }
-        return SVGBuilder.absoluteLength(v, fontSize: fontSize)
+        return SVGBuilder.absoluteLength(v, fontSize: fontSize, rootFontSize: rootFontSize)
     }
 
     private static let lengthUnits: [(String, Double)] = [
         ("px", 1), ("pt", 4.0 / 3), ("pc", 16), ("q", 96 / 101.6), ("mm", 96 / 25.4), ("cm", 96 / 2.54), ("in", 96), ("rem", 16), ("em", 16), ("ex", 8),
     ]
 
-    static func absoluteLength(_ raw: String, fontSize: Double = 16) -> Double? {
+    static func absoluteLength(_ raw: String, fontSize: Double = 16, rootFontSize: Double = 16) -> Double? {
         if let number = raw.plainNumber { return number }
         let v = raw.trimmed().lowercased()
         if v.hasSuffix("%") { return nil }
@@ -638,20 +639,21 @@ struct SVGBuilder {
             guard let n = Double(String(v.dropLast(u.count)).trimmed()), n.isFinite else { return nil }
             if u == "em" { return n * fontSize }
             if u == "ex" { return n * fontSize * 0.5 }
+            if u == "rem" { return n * rootFontSize }
             return n * k
         }
         guard let n = Double(v), n.isFinite else { return nil }
         return n
     }
 
-    static func resolveFontSize(_ raw: String, parent: Double) -> Double? {
+    static func resolveFontSize(_ raw: String, parent: Double, root: Double = 16) -> Double? {
         let v = raw.trimmed().lowercased()
         if v == "inherit" { return parent }
         if v.hasSuffix("%") {
             guard let n = Double(String(v.dropLast()).trimmed()), n.isFinite, n >= 0 else { return nil }
             return n / 100 * parent
         }
-        guard let size = absoluteLength(v, fontSize: parent), size >= 0 else { return nil }
+        guard let size = absoluteLength(v, fontSize: parent, rootFontSize: root), size >= 0 else { return nil }
         return size
     }
 
@@ -1077,7 +1079,7 @@ struct SVGBuilder {
         if p[.display]?.trimmed().lowercased() == "none" { return }
         let parentFontSize = fontSize
         defer { fontSize = parentFontSize }
-        let style = inherit(parentStyle, p)
+        let style = inherit(parentStyle, p, isRoot: isRoot)
         fontSize = style.fontSize
         var local = transform(p).concatenating(extra), pending = pending
         let opacity = SVGBuilder.fraction(p[.opacity] ?? "1") ?? 1
