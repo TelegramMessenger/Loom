@@ -47,6 +47,7 @@ enum LoomCulling {
 struct LoomPlainViews {
     static let largestTree = 64
 
+    private static let lastGeneration: UInt16 = 1 << 12
     private var hosted: UInt64
     private var generation: UInt16 = 1
 
@@ -56,7 +57,7 @@ struct LoomPlainViews {
 
     mutating func host(_ kinds: Set<NodeKind>) {
         hosted = Self.bits(kinds)
-        generation = generation >= 1 << 14 ? 1 : generation + 1
+        generation = generation >= Self.lastGeneration ? 1 : generation + 1
     }
 
     @inline(__always) func hosts(_ kind: NodeKind) -> Bool {

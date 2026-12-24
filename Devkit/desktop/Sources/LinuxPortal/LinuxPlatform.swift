@@ -7,6 +7,7 @@ import PlatformServices
 public final class LinuxPlatform: PlatformServicing {
     private static var idle: LinuxIdleTime?
     private let base: PlatformServicing
+    private let fprintVerification: FprintUserVerification?
     private let host: HostApplication
     private let linux: LinuxApplication
     public let filePanels: PlatformFilePanels
@@ -39,16 +40,17 @@ public final class LinuxPlatform: PlatformServicing {
     public var sharing: PlatformSharing { base.sharing }
     public var glass: PlatformGlassFactory { base.glass }
     public var mapSnapshots: PlatformMapSnapshots { base.mapSnapshots }
-    public var userVerification: PlatformUserVerification { base.userVerification }
+    public var userVerification: PlatformUserVerification { fprintVerification ?? base.userVerification }
     public var fonts: PlatformFonts { base.fonts }
     public var formulaFonts: PlatformFormulaFonts { base.formulaFonts }
     public var compositor: PlatformCompositor { base.compositor }
     public var geocoder: PlatformGeocoder { base.geocoder }
-    public var biometricsAvailable: Bool { base.biometricsAvailable }
+    public var biometricsAvailable: Bool { fprintVerification?.biometry.isAvailable ?? base.biometricsAvailable }
     public var passkeys: PlatformPasskeys { base.passkeys }
 
-    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus & PortalNetworkBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, clipboard: DesktopClipboardBus? = nil, control: HostWindowControl = HostWindowControl()) {
+    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus & PortalNetworkBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, clipboard: DesktopClipboardBus? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil) {
         base = Platform.current
+        fprintVerification = fprint.map { FprintUserVerification(bus: $0, deliver: HostMainQueue.async) }
         cursor = HostCursor(over: base.cursor)
         pasteboard = clipboard.map { DesktopPasteboard(bus: $0, encodePNG: HostClipboardBus.png, schedule: HostMainQueue.async) } ?? base.pasteboard
         workspace = portal.map { [base] in PortalWorkspace(bus: $0, base: base.workspace, processShell: HostPrograms(), deliver: HostMainQueue.async) } ?? base.workspace
@@ -125,13 +127,14 @@ public final class LinuxPlatform: PlatformServicing {
         let keyboard = HostKeyboard.connect()
         let previewer = HostPreviewer.connect()
         let clipboard = HostClipboardBus.connect()
+        let fprint = HostFprintBus.connect()
         let idle = systemIdleTime()
         loom_host_identify(HostLauncher.applicationID())
         LinuxPlatform.idle = idle
         loom_input_observe { LinuxPlatform.idle?.inputReceived() }
-        let platform = LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, previewer: previewer, clipboard: clipboard)
+        let platform = LinuxPlatform(portal: portal, notifications: notifications, monitors: monitors, idle: idle, media: media, status: status, launcher: launcher, sounds: HostSounds(), secrets: secrets, keyboard: keyboard, previewer: previewer, clipboard: clipboard, fprint: fprint)
         platform.search = HostSearchBus.install(searchProvider)
         Platform.install(platform)
-        return portal != nil || notifications != nil || monitors != nil || media != nil || status != nil || launcher != nil || secrets != nil || keyboard != nil || previewer != nil || clipboard != nil
+        return portal != nil || notifications != nil || monitors != nil || media != nil || status != nil || launcher != nil || secrets != nil || keyboard != nil || previewer != nil || clipboard != nil || fprint != nil
     }
 }

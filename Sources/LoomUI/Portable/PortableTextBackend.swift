@@ -32,6 +32,8 @@ public enum LoomLabelLineBreak: Int {
     case byWordWrapping, byCharWrapping, byClipping, byTruncatingHead, byTruncatingTail, byTruncatingMiddle
 }
 
+public enum TextSystem {}
+
 public final class LoomCoreTextBackend {
     static let alignmentKey = NSAttributedString.Key("LoomAlignment")
     static let spacerKey = NSAttributedString.Key("CTRunDelegate")
@@ -255,6 +257,36 @@ extension LoomCoreTextBackend.Label {
             fields[.kern] = kern
             return fields
         }
+    }
+}
+
+extension LoomCoreTextBackend.Label {
+    var paragraphText: LoomClusterText { cluster }
+
+    public func paragraph(width: CGFloat, lineLimit: Int? = nil, truncationReserve: CGFloat = 0, topLeadingCutout: CGSize? = nil) -> TextSystem.AttributedParagraphShape {
+        TextSystem.shapeAttributedParagraph(self, width: width, lineLimit: lineLimit, truncationReserve: truncationReserve, topLeadingCutout: topLeadingCutout)
+    }
+
+    func hidingGlyphs(in ranges: [NSRange]) -> Self {
+        guard !ranges.isEmpty else { return self }
+        let text = NSMutableAttributedString(attributedString: bridged)
+        for range in ranges { text.addAttribute(.foregroundColor, value: LoomColor.clear, range: range) }
+        return Self(input: text)
+    }
+
+    func removingStrikethrough() -> Self {
+        let text = NSMutableAttributedString(attributedString: bridged)
+        text.removeAttribute(.strikethroughStyle, range: NSRange(location: 0, length: length))
+        return Self(input: text)
+    }
+
+    var decorationFlags: (strikethrough: Bool, underline: Bool) {
+        var flags = (strikethrough: false, underline: false)
+        bridged.enumerateAttributes(in: NSRange(location: 0, length: length)) { fields, _, _ in
+            flags.strikethrough = flags.strikethrough || fields[.strikethroughStyle] != nil
+            flags.underline = flags.underline || fields[.underlineStyle] != nil
+        }
+        return flags
     }
 }
 #endif

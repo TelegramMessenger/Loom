@@ -164,11 +164,14 @@ class LoomLayer: LoomMotionLayer {
     final var animatesFromModel = false
     final var declaresMove = false
     final var surface: LoomSurface?
-    final var curve: LoomCurve?
-    final var colorCurve: LoomCurve?
+    final private(set) var hasCurve = false
+    final var curve: LoomCurve? { didSet { hasCurve = curve != nil } }
+    final private(set) var hasColorCurve = false
+    final var colorCurve: LoomCurve? { didSet { hasColorCurve = colorCurve != nil } }
     final var pixelSteps = false
     final var zIndexed = false
-    final var keyframes: LoomKeyframes?
+    final private(set) var hasKeyframes = false
+    final var keyframes: LoomKeyframes? { didSet { hasKeyframes = keyframes != nil } }
     final var sampledTrack: LoomSampledTrack?
     final var inactivePauseMark: UInt32 = 0
     weak var revealFlash: CALayer?

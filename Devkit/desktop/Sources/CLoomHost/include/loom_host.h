@@ -548,6 +548,8 @@ void loom_notifications_text(const char *_Nonnull name, const char *_Nonnull tex
 void loom_notifications_flag(const char *_Nonnull name, bool on);
 bool loom_notifications_send(uint32_t id, uint32_t replaces, const char *_Nonnull summary, const char *_Nonnull body);
 void loom_notifications_close(uint32_t id);
+bool loom_fprint_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code, const char *_Nonnull text));
+bool loom_fprint_call(uint32_t id, const char *_Nonnull member, const char *_Nonnull device);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomSearchBytes;
 void loom_search_connect(const char *_Nonnull name, const char *_Nonnull path, uint64_t token,
                          void (*_Nonnull call)(uint64_t token, uint32_t kind, LoomSearchBytes ids, LoomSearchBytes terms));

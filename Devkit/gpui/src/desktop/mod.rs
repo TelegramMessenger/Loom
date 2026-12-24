@@ -26,6 +26,8 @@ mod blur;
 mod field;
 #[cfg(target_os = "linux")]
 mod files;
+#[cfg(target_os = "linux")]
+mod fprint;
 mod glass;
 mod glide;
 mod group;
