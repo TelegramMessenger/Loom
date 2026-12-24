@@ -83,8 +83,19 @@ extension LoomView: LoomFrameHost {
     }
 }
 
+extension LoomHostView {
+    func embeddedInHost(drawsOutsideFrame: Bool) -> LoomHost {
+        if drawsOutsideFrame { masksToBounds = false }
+        return self
+    }
+}
+
 public extension SimpleLayer {
     func contentsAreFlipped() -> Bool { true }
+}
+
+public enum LoomMaterialWarmup {
+    public static func warm(_ name: String, dark: Bool, behindWindow: Bool = false) {}
 }
 
 extension LoomView {

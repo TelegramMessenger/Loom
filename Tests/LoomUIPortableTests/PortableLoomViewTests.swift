@@ -16,6 +16,7 @@ final class PortableLoomViewTests: XCTestCase {
         let session: LoomLayoutSession
         var inputCaptureHint: String?
         var textFieldInset: CGFloat = 8
+        var dragThreshold: CGFloat = 3
         var events: [String] = []
 
         init(_ request: LoomViewSurfaceRequest) {
@@ -408,6 +409,16 @@ final class PortableLoomViewTests: XCTestCase {
         view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
         XCTAssertFalse(surface === first)
         XCTAssertEqual(surface.textFieldInset, 0)
+    }
+
+    func testTheDragThresholdReachesEverySurface() throws {
+        XCTAssertEqual(view.dragThreshold, 3)
+        view.dragThreshold = 0
+        XCTAssertEqual(surface.dragThreshold, 0)
+        let first = surface
+        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
+        XCTAssertFalse(surface === first)
+        XCTAssertEqual(surface.dragThreshold, 0)
     }
 
     func testPlaybackAndTheCaptureHintReachTheSurface() {

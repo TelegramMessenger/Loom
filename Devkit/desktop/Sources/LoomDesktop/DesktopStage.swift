@@ -96,12 +96,19 @@ extension Screen: LoomViewSurface {
 
     func picture(of element: Element, scale: CGFloat) -> LoomPixelImage? { picture(of: element, in: element.frame, scale: scale) }
 
-    private func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? {
+    func tokenRect(_ element: Element, token id: Int64) -> CGRect? {
+        guard element.kind == .tokenField else { return nil }
+        let list = type.tokens(element), origin = list.origin(element)
+        return list.tokens.first { Int64($0.id) == id && !list.removed.contains($0.part) }?.frame.offsetBy(dx: origin.x, dy: origin.y)
+    }
+
+    private func picture(of element: Element, in frame: CGRect, over background: Ink? = nil, scale: CGFloat) -> LoomPixelImage? {
         guard canCapture(element) else { return nil }
-        let area = Area(CGRect(origin: .zero, size: frame.size)), painter = painter
+        let bounds = CGRect(origin: .zero, size: frame.size), area = Area(bounds), painter = painter
         let look = painter.look(element)
         guard case let .drawn(width, height, texels) = PictureSheet().draw(frame.size, scale: Double(scale), with: painter, { canvas in
             var canvas = canvas
+            background.map { canvas.fill(bounds, $0) }
             canvas.t = canvas.t.moved(-Double(frame.minX), -Double(frame.minY))
             if !look.hidden { betweenFrames { painter.draw(element, look, canvas, area) } }
         }) else { return nil }
@@ -172,7 +179,11 @@ extension Screen: LoomViewSurface {
         textActionHit(at: point).flatMap { hit in hit.element.map { (hit.action.id, hit.action.payload, view(hit.frame, of: $0), hit.action.cursor) } }
     }
 
-    func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? { picture(of: runtime.root, in: area, scale: scale) }
+    func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? {
+        guard measuresText, let root = runtime.root else { return nil }
+        return picture(of: root, in: area, over: hostingView.flatMap { Ink($0.shownColor) }, scale: scale)
+    }
+
     func isLifted(_ element: Element) -> Bool { painter.flights?.holdsBack(element) == true }
 
     private func view(_ rect: CGRect, of element: Element) -> CGRect {
@@ -606,6 +617,7 @@ final class DesktopStage {
         } else if kind == 2 {
             pressedPane = nil
         }
+        if kind == 0, button == 0 { _ = window.send(Input(.moved, in: window, at: p)) }
         window.mouseLocationOutsideOfEventStream = p
         hit.mouse(kind, at: hit.convert(p, from: nil), button: button, clicks: clicks, modifiers: modifiers)
         loom_cursor(hit.cursor)
@@ -667,10 +679,18 @@ final class DesktopStage {
 
     func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32 = 1, modifiers: UInt32 = 0) -> Bool {
         if paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
-        guard kind < 3 else { return false }
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
-        let kinds: [LoomEventKind] = button == 1 ? [.primaryDragged, .secondaryDown, .secondaryUp] : [.moved, .primaryDown, .primaryUp]
-        return window.send(Input(kinds[Int(kind)], in: window, at: p))
+        let taken = window.send(Input(Self.event(kind, button: button), in: window, at: kind < 3 || !window.root.bounds.contains(p) ? p : CGPoint(x: -1, y: -1)))
+        return taken && kind < 3
+    }
+
+    private static func event(_ kind: UInt32, button: UInt32) -> LoomEventKind {
+        switch kind {
+        case 0: return button == 0 ? .moved : button == 1 ? .primaryDragged : button == 2 ? .secondaryDragged : .otherDragged
+        case 1: return button == 1 ? .secondaryDown : .primaryDown
+        case 2: return button == 1 ? .secondaryUp : .primaryUp
+        default: return .exited
+        }
     }
 
     func takesScroll(_ p: CGPoint, dx: Double, dy: Double) -> Bool {

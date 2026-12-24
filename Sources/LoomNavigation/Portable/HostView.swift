@@ -91,7 +91,11 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
 
     public var isHidden = false {
-        didSet { if isHidden != oldValue { LoomHostMotion.requestFrame() } }
+        didSet {
+            guard isHidden != oldValue else { return }
+            LoomHostMotion.requestFrame()
+            if superview?.isHiddenOrHasHiddenAncestor != true { hidingChanged(to: isHidden) }
+        }
     }
 
     public var alphaValue: CGFloat = 1 {
@@ -158,6 +162,13 @@ open class LoomHostView: NSObject, LoomFocusHost {
     open func viewWillMove(toWindow window: LoomViewWindow?) {}
     open func viewDidMoveToWindow() {}
     open func liveResizeChanged(_ resizing: Bool) { for view in subviews { view.liveResizeChanged(resizing) } }
+    open func viewDidHide() {}
+    open func viewDidUnhide() {}
+
+    private func hidingChanged(to hidden: Bool) {
+        if hidden { viewDidHide() } else { viewDidUnhide() }
+        for view in subviews where !view.isHidden { view.hidingChanged(to: hidden) }
+    }
 
     open func hitTest(_ point: CGPoint) -> LoomHostView? {
         guard !isHidden, alphaValue > 0, userInteractionEnabled else { return nil }
@@ -186,13 +197,16 @@ open class LoomHostView: NSObject, LoomFocusHost {
         guard view.superview !== self else { return }
         view.superview = self
         view.move(to: window)
+        if !view.isHidden, isHiddenOrHasHiddenAncestor { view.hidingChanged(to: true) }
     }
 
     public func removeFromSuperview() {
         guard let superview else { return }
+        let appears = !isHidden && superview.isHiddenOrHasHiddenAncestor
         superview.subviews.removeAll { $0 === self }
         self.superview = nil
         move(to: nil)
+        if appears { hidingChanged(to: false) }
         stopSliding()
         stopFading()
         LoomHostMotion.requestFrame()
