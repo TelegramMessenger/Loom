@@ -27,7 +27,7 @@ func rim(x, z) = sqrt(x * x + z * z) ?? 0
 func height(x, z) = 0.32 * sin(x * 0.33 + 0.7) * cos(z * 0.29) + 0.22 * sin(z * 0.51 + x * 0.17) + 3.4 * pow(bump(rim(x, z), 11, 16.5), 2) - 0.9 * clamp(pondDepth(x, z), 0, 1) - 0.25 * bump(3 - abs(x - 4.5) - abs(z + 4), 0, 3)
 func ground() = map(range(73), j => map(range(73), i => height(i * 0.5 - 18, j * 0.5 - 18)))
 func cam(y, p, d) = .perspective(fov: 34, position: [sin(y * 0.01745) * cos(p * 0.01745) * d, sin(p * 0.01745) * d + 0.5, cos(y * 0.01745) * cos(p * 0.01745) * d], target: [0, 0.6, 0])
-func path(a) = [-5.2 + cos(a) * 4.6, 0.02, 3.2 + sin(a) * 3.4]
+func path(a) = [-5.2 + cos(a) * 4.6, height(-5.2 + cos(a) * 4.6, 3.2 + sin(a) * 3.4), 3.2 + sin(a) * 3.4]
 
 on tick(dt) {
     clock += dt
