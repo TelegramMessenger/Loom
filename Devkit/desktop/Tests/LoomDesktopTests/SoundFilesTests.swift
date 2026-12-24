@@ -91,6 +91,17 @@ final class SoundFilesTests: XCTestCase {
         screen.frame(size, scale: 1, time: 0.1)
     }
 
+    private func payload(_ sounds: SoundFiles?, _ name: String) -> Data? {
+        let done = expectation(description: name)
+        var payload: Data?
+        sounds?.loadAudioPayload(named: name) {
+            payload = $0
+            done.fulfill()
+        }
+        wait(for: [done], timeout: 20)
+        return payload
+    }
+
     private func buttons(_ names: [String]) -> String {
         "import audio\nHStack(spacing: 0) {\n" + names.map { "Rect().frame(width: 100, height: 100).onTap { audio.play(\"\($0)\") }" }.joined(separator: "\n") + "\n}"
     }
@@ -103,6 +114,7 @@ final class SoundFilesTests: XCTestCase {
         try fixture("tone.caf").write(to: sounds.appendingPathComponent("c.caf"))
         try write(#"{"ding":"a.wav","song":"./b.m4a","bell":"c.caf"}"#, to: "sounds/sounds.json")
         let screen = try show(buttons(["ding", "song", "bell"]))
+        for name in ["ding", "song", "bell"] { XCTAssertNotNil(payload(screen.options?.sounds, name), name) }
         for index in 0..<3 {
             XCTAssertEqual(device.loudest(), 0)
             tap(screen, index)
@@ -117,6 +129,8 @@ final class SoundFilesTests: XCTestCase {
         try Data(wave(8192).prefix(60)).write(to: folder.appendingPathComponent("cut.wav"))
         try write(#"{"good":"good.wav","cut":"cut.wav","gone":"gone.wav"}"#, to: "map.json")
         let screen = try show(buttons(["cut", "gone", "good"]), ["--sounds", folder.appendingPathComponent("map.json").path])
+        for name in ["cut", "gone"] { XCTAssertNil(payload(screen.options?.sounds, name), name) }
+        XCTAssertNotNil(payload(screen.options?.sounds, "good"))
         tap(screen, 0)
         tap(screen, 1)
         XCTAssertEqual(device.loudest(), 0)
@@ -142,7 +156,7 @@ final class SoundFilesTests: XCTestCase {
         for text in [#"{"sprites":[{"file":"a.wav","start":0}]}"#, #"["a.wav"]"#, "not JSON", "", #"{"builtin:coin":"a.wav"}"#] {
             messages = []
             try write(text, to: "assets/sounds/sounds.json")
-            let screen = try show(buttons(["builtin:blip"]))
+            let screen = try show(buttons(["builtin:blip", "builtin:blip", "builtin:blip"]))
             XCTAssertNil(screen.options?.sounds, text)
             tap(screen, 0)
             XCTAssertGreaterThan(device.loudest(), 0.1, text)
@@ -164,8 +178,47 @@ final class SoundFilesTests: XCTestCase {
         for name in ["jump.wav", "hit.wav", ".hidden.wav", "notes.txt"] { try wave(8192).write(to: folder.appendingPathComponent(name)) }
         try fixture("tone.caf").write(to: folder.appendingPathComponent("hit.caf"))
         let sounds = try SoundFiles(folder)
-        for name in ["jump", "jump.wav", "hit.wav", "hit.caf"] { XCTAssertNotNil(sounds.audioPayloadData(named: name), name) }
-        for name in ["hit", ".hidden", "notes", "notes.txt"] { XCTAssertNil(sounds.audioPayloadData(named: name), name) }
+        for name in ["jump", "jump.wav", "hit.wav", "hit.caf"] {
+            XCTAssertNotNil(payload(sounds, name), name)
+            XCTAssertNotNil(sounds.audioPayloadData(named: name), name)
+        }
+        for name in ["hit", ".hidden", "notes", "notes.txt"] { XCTAssertNil(payload(sounds, name), name) }
+    }
+
+    func testALoopStartsWhenItsFileIsDecodedAndNothingWaitsForIt() throws {
+        try fixture("tone.m4a").write(to: folder.appendingPathComponent("tone.m4a"))
+        let screen = try show("Rect().frame(width: 100, height: 100).sound(\"tone\", loop: true)", ["--sounds", folder.path])
+        XCTAssertEqual(screen.sound?.session.stats.plays, 0)
+        XCTAssertNotNil(payload(screen.options?.sounds, "tone"))
+        XCTAssertEqual(screen.sound?.session.stats.plays, 1)
+        XCTAssertGreaterThan(device.loudest(), 0.2)
+    }
+
+    func testAFileThatWasFoundNamesOnlyFilesOfItsFolder() throws {
+        let sounds = folder.appendingPathComponent("sounds"), outside = folder.appendingPathComponent("a.wav")
+        try FileManager.default.createDirectory(at: sounds.appendingPathComponent("more"), withIntermediateDirectories: true)
+        for file in [outside, sounds.appendingPathComponent("more/b.wav")] { try wave(8192).write(to: file) }
+        #if !os(Windows)
+        try FileManager.default.createSymbolicLink(at: sounds.appendingPathComponent("link.wav"), withDestinationURL: outside)
+        #endif
+        let map = sounds.appendingPathComponent("sounds.json")
+        for path in ["../a.wav", outside.path, "more/../../a.wav", "link.wav"] {
+            try JSONEncoder().encode(["ding": path]).write(to: map)
+            XCTAssertNil(SoundFiles.found(map), path)
+            XCTAssertNotNil(payload(try SoundFiles(map), "ding"), path)
+        }
+        XCTAssertEqual(said.count, 1)
+        try JSONEncoder().encode(["ding": "more/../more/b.wav"]).write(to: map)
+        XCTAssertNotNil(payload(SoundFiles.found(map), "ding"))
+    }
+
+    func testAnotherRateSaysWhatIsAllowed() throws {
+        var fast = wave(8192)
+        fast.replaceSubrange(24..<28, with: [0, 0x77, 1, 0])
+        fast.replaceSubrange(28..<32, with: [0, 0xEE, 2, 0])
+        try fast.write(to: folder.appendingPathComponent("fast.wav"))
+        XCTAssertNil(payload(try SoundFiles(folder), "fast"))
+        XCTAssertTrue(said.count == 1 && said[0].contains("8 to 48 kHz"), "\(said)")
     }
 
     func testNamesThatCouldNeverPlayAreRefused() throws {
@@ -173,7 +226,7 @@ final class SoundFilesTests: XCTestCase {
             try write("{\"\(name)\":\"a.wav\"}", to: "map.json")
             XCTAssertThrowsError(try SoundFiles(folder.appendingPathComponent("map.json")), name)
         }
-        try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: (0...SoundFiles.mostFiles).map { ("s\($0)", "a.wav") })).write(to: folder.appendingPathComponent("map.json"))
+        try JSONEncoder().encode(Dictionary(uniqueKeysWithValues: (0...SoundFiles.mostFiles).map { ("s\($0)", "a\($0).wav") })).write(to: folder.appendingPathComponent("map.json"))
         XCTAssertThrowsError(try SoundFiles(folder.appendingPathComponent("map.json")))
         XCTAssertThrowsError(try SoundFiles(folder.appendingPathComponent("absent.json")))
     }
@@ -181,9 +234,9 @@ final class SoundFilesTests: XCTestCase {
     func testDecodedSoundIsLimitedInAll() throws {
         for (name, seconds) in [("short", 1.0), ("long", 14), ("longer", 20)] { try wave(8192, seconds: seconds).write(to: folder.appendingPathComponent(name + ".wav")) }
         let sounds = try SoundFiles(folder, mostBytes: 1 << 20)
-        XCTAssertNotNil(sounds.audioPayloadData(named: "short"))
-        XCTAssertNotNil(sounds.audioPayloadData(named: "long"))
-        XCTAssertNil(sounds.audioPayloadData(named: "longer"))
+        XCTAssertNotNil(payload(sounds, "short"))
+        XCTAssertNotNil(payload(sounds, "long"))
+        XCTAssertNil(payload(sounds, "longer"))
         XCTAssertEqual(said.filter { $0.contains("\"longer\", \"longer.wav\"") && $0.contains("1 MiB") }.count, 1)
     }
 }
