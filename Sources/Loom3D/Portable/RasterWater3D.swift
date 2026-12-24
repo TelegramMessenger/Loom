@@ -98,12 +98,14 @@ extension RasterGlyphTriangle3D {
         let view = RasterLight3D.unit(light.eye - world)
         let fresnel = pow(1 - max(0, min(1, view.y)), 4)
         var color = (base * (light.ambient * 0.5 + 0.08) + light.fogColor * (fresnel * 0.3)) * keep
+        let cloud = light.clouds?.sunlight(at: world) ?? 1
+        color *= 1 - 0.3 * (1 - cloud)
         let p = SIMD2(world.x, world.z), size = SIMD2(g.cellFillGrain.x, g.cellFillGrain.y)
         let grid = (p + atlas.water.drift) / size, cell = grid.rounded(.down)
-        guard let x = Int32(exactly: cell.x), let y = Int32(exactly: cell.y) else { return light.fogged(color, at: world) }
+        guard let x = Int32(exactly: cell.x), let y = Int32(exactly: cell.y) else { return light.distanceFogged(color, at: world) }
         let hash = RasterGlyphs3D.hash(UInt32(bitPattern: x), UInt32(bitPattern: y))
         let centre = (cell + 0.5) * size - atlas.water.drift
-        let glow = RasterWater3D.reflection(F4(centre.x, world.y, centre.y, 0), hash, light, shadow)
+        let glow = RasterWater3D.reflection(F4(centre.x, world.y, centre.y, 0), hash, light, shadow * cloud)
         let level = max(glow.x, glow.y, glow.z)
         func gradient(_ d: F3) -> SIMD2<Float> {
             let v = a.point * d.x + b.point * d.y + c.point * d.z - position * d.sum()
@@ -127,6 +129,6 @@ extension RasterGlyphTriangle3D {
                 color += tint * (ink * atlas.water.waves(p, g.countSparseInk.z, shadow) * keep)
             }
         }
-        return light.fogged(color, at: world)
+        return light.distanceFogged(color, at: world)
     }
 }

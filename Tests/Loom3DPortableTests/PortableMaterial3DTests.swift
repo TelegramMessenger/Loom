@@ -49,6 +49,16 @@ final class PortableMaterial3DTests: XCTestCase {
         }
     }
 
+    func testCustomMaterialReturnsItsOwnColorInMist() throws {
+        for shader in [Self.source, Self.source.replacingOccurrences(of: "tint * facing", with: "tint * abs(surface.local.x) * facing")] {
+            let wet = shader.replacingOccurrences(of: "Scene3D(", with: "Scene3D(mist: 1, fog: [1, 3], ")
+            let clear = try draw(.app, shader)
+            let mist = try draw(.app, wet)
+            XCTAssertGreaterThan(pixel(clear, 35, 60).x, 50)
+            XCTAssertTrue(clear.pixels == mist.pixels)
+        }
+    }
+
     func testCameraShiftMovesThePictureWithoutChangingItsPerspective() throws {
         func scene(_ shift: String) -> String {
             """

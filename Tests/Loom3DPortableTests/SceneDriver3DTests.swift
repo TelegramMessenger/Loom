@@ -131,6 +131,105 @@ final class SceneDriver3DTests: XCTestCase {
         XCTAssertEqual(try picture(".material(.shader(\"shine\"))"), try picture(".material(.lambert(\"#e5484d\"))"))
     }
 
+    private func ground(_ options: String, light: String = "Light(.directional, intensity: 0.8, direction: [0, -1, 0])", mesh: String = "") throws -> Stage {
+        let stage = try Stage(scene("""
+        Light(.ambient, intensity: 0.2)
+        \(light)
+        Mesh(.plane).size([16, 1, 16]).color("#ffffff").receiveShadow(false)\(mesh)
+        """, "camera: .ortho(size: 12, position: [0, 10, 0]), shadows: false, \(options)"))
+        XCTAssertTrue(stage.draw())
+        return stage
+    }
+
+    func testCloudsShadeTheSunAndDriftEvenWithoutAShadowMap() throws {
+        let clear = try ground("cloudShadows: false")
+        let clouds = try ground(#"cloudShadows: ["scale": 3, "speed": [3, 0], "darkness": 1]"#)
+        let first = clouds.driver.pixels
+        XCTAssertTrue(clouds.driver.wantsClock)
+        let shades = stride(from: 0, to: first.count, by: 4).map { first[$0] }
+        XCTAssertEqual(shades.max(), clear.pixel(50, 50).x)
+        XCTAssertEqual(shades.min(), 51)
+        XCTAssertGreaterThan(Set(shades).count, 50)
+        for _ in 0..<4 { clouds.driver.advance(0.1) }
+        XCTAssertTrue(clouds.draw())
+        for y in stride(from: 5, to: 96, by: 10) {
+            for x in stride(from: 5, to: 85, by: 10) {
+                let previous = first[(y * 100 + x) * 4]
+                XCTAssertEqual(Int(clouds.pixel(x + 10, y).x), Int(previous), accuracy: 1)
+            }
+        }
+        XCTAssertNotEqual(first, clouds.driver.pixels)
+    }
+
+    func testCloudsUseWindUnlessSpeedIsExplicit() throws {
+        let wind = try ground("cloudShadows: true, fields: [.wind(vector: [-2, 0, 3])], gust: 2")
+        let speed = try ground(#"cloudShadows: ["speed": [-4, 6]], fields: [.wind(vector: [2, 0, 2])], gust: 0"#)
+        for stage in [wind, speed] {
+            XCTAssertTrue(stage.driver.wantsClock)
+            stage.driver.advance(0.1)
+            XCTAssertTrue(stage.draw())
+        }
+        XCTAssertEqual(wind.driver.pixels, speed.driver.pixels)
+    }
+
+    func testIdleCloudsDontScheduleFrames() throws {
+        let clear = try ground("cloudShadows: false").driver.pixels
+        for options in [#"cloudShadows: ["coverage": 0]"#, #"cloudShadows: ["darkness": 0]"#, "cloudShadows: true, linear: true"] {
+            let stage = try ground(options)
+            XCTAssertFalse(stage.driver.wantsClock)
+            XCTAssertEqual(stage.driver.pixels, clear)
+        }
+        for options in [#"cloudShadows: ["speed": [0, 0]]"#, "cloudShadows: true, paused: true",
+                        "cloudShadows: true, fields: [.wind(vector: [1, 0, 1])], gust: 0"] {
+            let stage = try ground(options)
+            XCTAssertFalse(stage.driver.wantsClock)
+            XCTAssertNotEqual(stage.driver.pixels, clear)
+            XCTAssertFalse(stage.draw())
+        }
+        XCTAssertFalse(try ground("cloudShadows: true", light: "").driver.wantsClock)
+        XCTAssertFalse(try ground("cloudShadows: true", light: "Light(.directional, direction: [0, 1, 0])").driver.wantsClock)
+        XCTAssertFalse(try ground("cloudShadows: true", mesh: ".visible(false)").driver.wantsClock)
+        XCTAssertFalse(try ground("cloudShadows: true", mesh: ".material(.unlit(\"#ffffff\"))").driver.wantsClock)
+    }
+
+    func testIncreasingGustStartsCloudsFromRestWithoutAnInitialTick() throws {
+        let stage = try Stage("""
+        state strength = 0
+        Scene3D(camera: .ortho(size: 12, position: [0, 10, 0]), shadows: false, cloudShadows: true,
+                fields: [.wind(vector: [2, 0, 1])], gust: strength) {
+            Mesh(.plane).size([16, 1, 16])
+        }
+        """)
+        XCTAssertTrue(stage.draw())
+        XCTAssertFalse(stage.driver.wantsClock)
+        let first = stage.driver.pixels
+        stage.runtime.set("strength", .int(1))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertTrue(stage.driver.wantsClock)
+        stage.driver.advance(0.1)
+        XCTAssertTrue(stage.draw())
+        XCTAssertNotEqual(first, stage.driver.pixels)
+    }
+
+    func testMistFollowsHeightAndCombinesWithDistanceFogOnUnlitFaces() throws {
+        let boxes = """
+        Mesh(.box).position([0, -1, 0]).material(.unlit("#ff0000"))
+        Mesh(.box).position([0, 1, 0]).material(.unlit("#ff0000"))
+        """
+        let camera = "camera: .ortho(size: 4, position: [0, 0, 10]), background: \"#0000ff\", mist: 1"
+        let mist = try Stage(scene(boxes, camera))
+        XCTAssertTrue(mist.draw())
+        XCTAssertFalse(mist.driver.wantsClock)
+        XCTAssertEqual(mist.pixel(50, 75), SIMD4(153, 0, 102, 255))
+        XCTAssertEqual(Int(mist.pixel(50, 25).z), 31, accuracy: 1)
+        XCTAssertEqual(mist.pixel(10, 75), blue)
+        let both = try Stage(scene(boxes, camera + ", fog: [9, 10], fogColor: \"#00ff00\""))
+        XCTAssertTrue(both.draw())
+        XCTAssertEqual(Int(both.pixel(50, 75).y), 187, accuracy: 2)
+        XCTAssertEqual(both.pixel(50, 75).z, 0)
+    }
+
     func testTheFollowCameraEasesToItsNodeAndSettles() throws {
         let stage = try Stage("state x = 0.0\n" + scene("Mesh(.box).position([x, 0, 0]).material(.unlit(\"#ff0000\")).id(\"hero\")", "camera: .follow(\"hero\", offset: [0, 0, 10], smoothing: 0.1, size: 4)"))
         _ = stage.draw()
@@ -394,6 +493,46 @@ final class SceneDriver3DTests: XCTestCase {
         XCTAssertEqual(stage.pixel(62, 50), SIMD4(128, 0, 0, 255))
     }
 
+    func testCloudsDimTheSunButNotAmbientLightWhenChoosingAGlyph() {
+        var light = RasterLight3D()
+        let normal = F4(0, 1, 0, 0)
+        light.sun = F4(1, 1, 1, 0)
+        light.ambient = F4(0.25, 0.25, 0.25, 0)
+        XCTAssertEqual(light.glyphLevel(.zero, normal), 8.5, accuracy: 0.001)
+        light.clouds = RasterClouds3D(F4(1, 12, 0, 1), drift: .zero)
+        XCTAssertEqual(light.glyphLevel(.zero, normal), 0.5, accuracy: 0.001)
+    }
+
+    func testCloudsCanDriveGlyphsOnTheBackOfADoubleSidedSign() throws {
+        let mesh = ModelPreviewPayload.Mesh(positions: [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], normals: [0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1],
+                                            texcoords: [0, 0, 1, 0, 1, 1, 0, 1], indices: [0, 1, 2, 0, 2, 3], material: 0)
+        let material = ModelPreviewPayload.Material(color: SIMD4(1, 1, 1, 1), metalness: 0, roughness: 1, texture: -1, lighting: .physicallyBased, isDoubleSided: true)
+        let asset = try Model3DAsset(id: "sign", payload: ModelPreviewPayload(meshes: [mesh], materials: [material], textures: []))
+        let stage = try Stage(scene("""
+        Light(.directional, direction: [0, 0, -1])
+        Model("sign").material(.glyphs("#ffffff", alphabet: "AB", scale: 8, inkFloor: 1, live: ["rate": 0, "light": 2]))
+        """, #"camera: .ortho(size: 4, position: [0, 0, -10]), shadows: false, cloudShadows: ["scale": 1, "speed": [3, 0], "darkness": 1]"#), resolver: { _ in asset })
+        stage.driver.glyphProvider = glyphMask
+        XCTAssertTrue(stage.draw())
+        let before = stage.driver.pixels
+        XCTAssertTrue(stage.driver.wantsClock)
+        for _ in 0..<4 { stage.driver.advance(0.1) }
+        XCTAssertTrue(stage.draw())
+        XCTAssertFalse(stage.driver.pixels == before)
+    }
+
+    func testGlyphInkFloorGetsDistanceFogButNotMist() throws {
+        let stage = try Stage(scene("""
+        Light(.ambient, intensity: 0)
+        Mesh(.box).size(2).material(.glyphs("#ff0000", alphabet: "B", scale: 4, grain: 0, inkFloor: 0.5))
+        """, "camera: .ortho(size: 4, position: [0, 0, 10]), background: \"#0000ff\", fog: [8, 10], mist: 1"))
+        stage.driver.glyphProvider = glyphMask
+        XCTAssertTrue(stage.draw())
+        let stroke = stage.pixel(50, 50)
+        XCTAssertEqual(Int(stroke.x), 64, accuracy: 1)
+        XCTAssertEqual(Int(stroke.z), 179, accuracy: 1)
+    }
+
     func testLiveGlyphsAdvanceOnlyWhileTheSceneRuns() throws {
         let stage = try Stage("state stop = false\n" + scene("""
         Mesh(.box).size(2).material(.glyphs("#ff0000", alphabet: "AB", live: ["rate": 5, "motion": 0, "wind": 0]))
@@ -494,6 +633,50 @@ final class SceneDriver3DTests: XCTestCase {
         XCTAssertTrue(stage.draw())
         XCTAssertEqual(stage.pixel(50, 50), blue)
         XCTAssertFalse(stage.driver.wantsClock)
+    }
+
+    func testCloudsMoveOverWaterWithoutSunAndMistDoesNotTintIt() throws {
+        func water(_ options: String) throws -> Stage {
+            let stage = try Stage(scene("""
+            Light(.ambient, intensity: 1)
+            Mesh(.plane).size([16, 1, 16]).material(.water("#ffffff", alphabet: "A"))
+            """, "camera: .ortho(size: 12, position: [0, 10, 0]), shadows: false, fogColor: \"#000000\", \(options)"))
+            stage.driver.glyphProvider = glyphMask
+            XCTAssertTrue(stage.draw())
+            return stage
+        }
+        let clear = try water("mist: 0")
+        XCTAssertTrue(try water("mist: 1").driver.pixels == clear.driver.pixels)
+        let clouds = try water(#"cloudShadows: ["scale": 3, "speed": [3, 0], "darkness": 1]"#)
+        let first = clouds.driver.pixels
+        XCTAssertTrue(clouds.driver.wantsClock)
+        let shades = stride(from: 0, to: first.count, by: 4).map { first[$0] }
+        let full = Int(clear.pixel(50, 50).x)
+        XCTAssertEqual(Int(try XCTUnwrap(shades.min())), full * 7 / 10, accuracy: 1)
+        XCTAssertEqual(Int(try XCTUnwrap(shades.max())), full, accuracy: 1)
+        for _ in 0..<4 { clouds.driver.advance(0.1) }
+        XCTAssertTrue(clouds.draw())
+        XCTAssertTrue(first != clouds.driver.pixels)
+    }
+
+    func testCloudsShadeTheReflectionOfTheSunButNotTheLamp() throws {
+        func reflection(_ light: String, covered: Bool) throws -> UInt8 {
+            let clouds = covered ? #"["coverage": 1, "darkness": 1, "softness": 0]"# : "false"
+            let stage = try Stage(scene("""
+            \(light)
+            Mesh(.plane).size([20, 1, 20]).material(.water("#000000", alphabet: "A"))
+            """, "camera: .perspective(fov: 40, position: [0, 4, 8], target: [0, 0, 0]), shadows: false, fogColor: \"#000000\", cloudShadows: \(clouds)"))
+            stage.driver.glyphProvider = glyphMask
+            XCTAssertTrue(stage.draw())
+            return stage.pixel(50, 50).x
+        }
+        let sun = ##"Light(.directional, color: "#ff0000", intensity: 1, direction: [0, -1, 2])"##
+        let lamp = ##"Light(.point, color: "#ff0000", intensity: 3, range: 6).position([0, 1.2, -3])"##
+        XCTAssertGreaterThan(try reflection(sun, covered: false), 200)
+        XCTAssertEqual(try reflection(sun, covered: true), 0)
+        let clear = try reflection(lamp, covered: false)
+        XCTAssertGreaterThan(clear, 200)
+        XCTAssertEqual(try reflection(lamp, covered: true), clear)
     }
 
     func testWaterUsesWorldSpaceAndFadesIntoFog() throws {

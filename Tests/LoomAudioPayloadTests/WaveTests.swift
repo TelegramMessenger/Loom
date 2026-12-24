@@ -83,6 +83,31 @@ final class WaveTests: XCTestCase {
         }
     }
 
+    func testEverySampleOfEveryFormatIsReadAndChecked() throws {
+        for (tag, bits, precision) in [(1, 8, 6), (1, 16, 12), (1, 24, 20), (1, 32, 24), (3, 32, 32), (3, 64, 64)] as [(UInt16, UInt16, UInt16)] {
+            for channels in 1...2 {
+                let expected = (0..<(channels * 9)).map { Float($0 - 8) / 32 }, width = Int(bits / 8)
+                var body = Data()
+                for index in expected.indices {
+                    let value = expected[index % channels * 9 + index / channels]
+                    if tag == 1 {
+                        body += bytes(Int32(value * 2_147_483_648)).suffix(width)
+                        if bits == 8 { body[index] ^= 0x80 }
+                    } else {
+                        body += bits == 32 ? bytes(value.bitPattern) : bytes(Double(value).bitPattern)
+                    }
+                }
+                let fmt = format(bits, channels: UInt16(channels), tag: tag, precision: precision)
+                XCTAssertEqual(try LoomAudioPayload.decodeWave(wave(fmt + chunk("data", body)), limits: .plugin).samples, expected)
+                for index in expected.indices {
+                    var bad = body
+                    if tag == 1 { bad[index * width] ^= 1 } else { bad[index * width + width - 1] = 0x7f }
+                    reject(wave(fmt + chunk("data", bad)), .badSamples)
+                }
+            }
+        }
+    }
+
     func testFloatHeadroomAndRejectionBeforeNarrowing() throws {
         for fmt in [format(32, tag: 3), format(32, tag: 3, precision: 32, mask: 4)] {
             let body = bytes(Float(-4).bitPattern) + bytes(Float(1.5).bitPattern)

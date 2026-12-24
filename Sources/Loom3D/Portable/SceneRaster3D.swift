@@ -17,6 +17,7 @@ struct SceneView3D {
     var vignette: Float = 0
     var triangles = Int.max
     var phases = ScenePhases3D()
+    var atmosphere = SceneAtmosphere3D()
     var ascii = false
     var frost: Float = 0, wetness: Float = 0
 }
@@ -55,6 +56,7 @@ final class SceneRaster3D {
         }
     }
     var animatesGrass: Bool { frame.grass?.animating == true }
+    private(set) var animatesClouds = false
     var width: Int { frame.width }
     var height: Int { frame.height }
     var bytes: Int {
@@ -68,6 +70,7 @@ final class SceneRaster3D {
 
     func release() {
         (frame, lanes, pixels) = (RasterFrame3D(), [], [])
+        animatesClouds = false
         releaseAscii()
     }
 
@@ -89,6 +92,7 @@ final class SceneRaster3D {
             frame.glyphs = nil
         }
         frame.add(scene, view, materials, view.linear ? nil : glyphMask, grass)
+        animatesClouds = frame.light.clouds != nil && view.phases.cloudsMoving && frame.receivesSun
         if !sprites.isEmpty { frame.addEmitters(scene, view, sprites) }
         finish()
         if !view.ascii && view.vignette > 0 { SceneVignette3D.apply(view.vignette, width: width, height: height, pixels: &pixels) }
@@ -163,6 +167,23 @@ final class SceneRaster3D {
 }
 
 extension RasterFrame3D {
+    fileprivate var receivesSun: Bool {
+        guard light.sun != .zero else { return false }
+        let sun = light.towardsSun
+        if sun.y > 0, grass?.hasBlades == true { return true }
+        return triangles.contains { triangle in
+            let surface = surfaces[Int(triangle.surface)]
+            guard surface.kind != RasterSurface3D.unlit, surface.kind != 2 || surface.metalness < 1 else { return false }
+            func facesSun(_ index: Int32) -> Bool {
+                let normal = vertices[Int(index)].normal
+                let facing = RasterLight3D.dot(F4(normal, 0), sun)
+                guard triangle.turned else { return facing > 0 }
+                return facing < 0 || facing > 0 && glyphs?.drivenByLight(surface.glyph) == true
+            }
+            return facesSun(triangle.a) || facesSun(triangle.b) || facesSun(triangle.c)
+        }
+    }
+
     mutating func begin(_ view: SceneView3D, width: Int, height: Int) {
         (self.width, self.height) = (width, height)
         half = SIMD2(Float(width), Float(height)) / 2
@@ -192,8 +213,9 @@ extension RasterFrame3D {
             light.points.append((F4(position.x, position.y, position.z, 0), position.w, F4(color.x, color.y, color.z, 0)))
         }
         light.fogColor = F4(view.fogColor, 0)
+        light.mist = view.atmosphere.mist
+        if view.atmosphere.casts { light.clouds = RasterClouds3D(view.atmosphere.clouds, drift: view.phases.clouds) }
         if let fog = view.fog {
-            light.fogs = true
             light.fogStart = fog.near
             light.fogDepth = max(fog.far - fog.near, 1e-3)
         }
@@ -308,6 +330,7 @@ extension RasterFrame3D {
         var surface = RasterSurface3D(material: RasterSurface3D.unlit, roughness: node.roughness, metalness: node.metalness)
         surface.casts = node.castShadow
         surface.receives = false
+        surface.custom = true
         add(data.indices[...], base: base, surface)
     }
 

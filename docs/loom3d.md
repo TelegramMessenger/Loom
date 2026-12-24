@@ -138,8 +138,9 @@ LoomDesktop on Linux and Windows has no Metal: `SceneDriver3D` runs the same sce
 - `.glyphs` covers meshes, voxels, terrain and models. LoomDesktop uses the same `glyphProvider` for both passes and draws each requested character and weight once into a 40 × 64 mask with its monospaced font. The CPU samples those masks in scaled local coordinates (bind pose on skinned models), including per-material alphabets, live changes, cutouts and their directional shadows. Letter shapes depend on the installed fonts. Linear and `.ascii` scenes use ordinary diffuse shading for these surfaces.
 - `GlyphGrass` shares the scene's card limit across visible fields (20,000, 80,000 or 250,000 by trust level). It samples 40 × 64 glyph masks from the desktop text host, receives directional shadows and skips linear scenes. An embedded driver needs a `glyphProvider` or `glyphMask`. Projected card bounds share a per-frame limit of 16 screen areas, with a minimum of 65,536 pixels.
 - `.water` uses the same masks on a drifting grid in world XZ. The sun and point lights reflect in the cells. The surface follows up to four named ripple sources and reads the rain ring density from visible `Particles3D` nodes. Linear and `.ascii` scenes skip the effect.
-- The renderer skips cloud shadows, `Particles3D`, tilt-shift and `Panel3D`.
-- Shader materials draw as `lambert`. Linear colour and `.gloss` fall back to ordinary `pbr` lighting. `mist` and `idleFps` are ignored. Ordinary non-linear scenes support `vignette`, with the same corner-darkening formula as Metal and no changes to alpha.
+- `cloudShadows` follow the wind or the specified speed. They dim direct sunlight, the water surface and the reflection of the sun independently of the shadow map. `mist` blends surfaces near the ground towards `fogColor` after distance fog. Water and the minimum brightness of glyph strokes use distance fog alone.
+- The renderer skips `Particles3D`, tilt-shift and `Panel3D`.
+- Shader materials draw as `lambert`. Linear colour and `.gloss` fall back to ordinary `pbr` lighting. `idleFps` is ignored. Ordinary non-linear scenes support `vignette`, with the same corner-darkening formula as Metal and no changes to alpha.
 - A picture is at most 2048 px on its longest side.
 
 ## Demos and tests
