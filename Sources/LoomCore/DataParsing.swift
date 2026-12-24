@@ -14,7 +14,7 @@ public enum LoomJSON {
     public static func decodeUTF8(_ bytes: Data, maxBytes: Int, maxNodes: Int, maxDepth: Int = 24, uniqueKeys: Bool = false, strict: Bool = false) -> Value? {
         guard bytes.count <= maxBytes, (1...2_000_000).contains(maxNodes), (1...48).contains(maxDepth),
               let string = String(data: bytes, encoding: .utf8) else { return nil }
-        var reader = LoomJSONReader(string.utf8, nodes: maxNodes, uniqueKeys: uniqueKeys || strict, strict: strict)
+        var reader = LoomJSONReader(Array(string.utf8), nodes: maxNodes, uniqueKeys: uniqueKeys || strict, strict: strict)
         return reader.read(depth: maxDepth)
     }
 

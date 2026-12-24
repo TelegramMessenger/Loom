@@ -335,6 +335,32 @@ impl<'a> Shaper<'a> {
         self.paragraph(index).is_some_and(|p| p.level.is_rtl())
     }
 
+    fn bidi(&self, order: &ReadingOrder, level: Level, range: Range<usize>) -> ParagraphBidiInfo<'_> {
+        ParagraphBidiInfo {
+            text: &self.text[range.clone()],
+            original_classes: order.classes[range.clone()].to_vec(),
+            levels: order.levels[range].to_vec(),
+            paragraph_level: level,
+            is_pure_ltr: false,
+        }
+    }
+
+    fn levels(&self, range: &Range<usize>) -> Vec<Level> {
+        if let Some(paragraph) = self.paragraph(range.start).filter(|p| p.range.end < range.end) {
+            let line = clean_line(&self.text[range.clone()]).replace('\u{85}', "  ").replace('\u{2029}', "   ");
+            let bidi = BidiInfo::new(&line, Some(paragraph.level));
+            return bidi.paragraphs.iter().flat_map(|p| bidi.reordered_levels(p, p.range.clone())[p.range.clone()].to_vec()).collect();
+        }
+        let mut levels = Vec::with_capacity(range.len());
+        while let Some(order) = &self.order && let start = range.start + levels.len() && start < range.end {
+            let Some(paragraph) = self.paragraph(start) else { break };
+            let line = self.bidi(order, paragraph.level, start..range.end.min(paragraph.range.end));
+            levels.extend(line.reordered_levels(0..line.text.len()));
+        }
+        levels.resize(range.len(), Level::ltr());
+        levels
+    }
+
     fn visual_runs(&self, range: &Range<usize>) -> Vec<(Range<usize>, bool)> {
         let Some(order) = &self.order else { return vec![(range.clone(), false)] };
         let mut runs = Vec::new();
@@ -346,13 +372,7 @@ impl<'a> Shaper<'a> {
             if paragraph.level.is_ltr() && levels.iter().all(|level| level.is_ltr()) {
                 runs.push((start..end, false));
             } else {
-                let line = ParagraphBidiInfo {
-                    text: &self.text[start..end],
-                    original_classes: order.classes[start..end].to_vec(),
-                    levels: levels.to_vec(),
-                    paragraph_level: paragraph.level,
-                    is_pure_ltr: false,
-                };
+                let line = self.bidi(order, paragraph.level, start..end);
                 let (resolved, visual) = line.visual_runs(0..line.text.len());
                 runs.extend(visual.into_iter().map(|r| (start + r.start..start + r.end, resolved[r.start].is_rtl())));
             }
@@ -658,23 +678,60 @@ impl<'a> Shaper<'a> {
             }
             return line;
         };
-        let mut head = self.shape(row.range.start..cut.start);
-        let mut dots = self.segment(ELLIPSIS, cut.start, rtl, vec![(ELLIPSIS.len(), base.clone())]);
-        dots.len = 0;
         let shown = self.trimmed(cut.end..row.range.end);
-        let before = if self.text[shown.clone()].contains('\t') { self.shape(row.range.start..cut.end).width } else { 0. };
-        let mut tail = self.shape_after(before, shown);
-        if rtl {
-            dots.x = tail.width;
-            head.shift(tail.width + dots.width);
-        } else {
-            dots.x = head.width;
-            tail.shift(head.width + dots.width);
+        let word = shown.end - self.text[shown.clone()].trim_start().len();
+        let mut known = self.levels(&row.range);
+        let from = |index: usize| index - row.range.start;
+        let is_middle = !shown.is_empty() && cut.start > row.range.start;
+        let is_beside_tail = is_middle && known[from(word)].is_ltr();
+        if is_beside_tail {
+            let level = known[from(word)];
+            known[from(shown.start)..from(word)].fill(level);
+            let end = row.range.start + self.text[row.range.start..cut.start].trim_end().len();
+            if rtl && end > row.range.start && known[from(end - 1)] == level {
+                known[from(end)..from(cut.start)].fill(level);
+            }
         }
-        let width = head.width + dots.width + tail.width;
-        let mut segments = head.segments;
+        let level = |index: usize| known.get(index - row.range.start).copied().unwrap_or(if rtl { Level::rtl() } else { Level::ltr() });
+        let pieces = |range: Range<usize>, before: f32| {
+            let (mut segments, mut start) = (vec![], range.start);
+            while start < range.end {
+                let end = (start..range.end).find(|&index| level(index) != level(start)).unwrap_or(range.end);
+                segments.append(&mut self.pieces(start..end, level(start).is_rtl()));
+                start = end;
+            }
+            if self.has_tabs {
+                self.stop_tabs(before, &mut segments);
+            }
+            segments
+        };
+        let before = if self.text[shown.clone()].contains('\t') { self.shape(row.range.start..cut.end).width } else { 0. };
+        let mut segments = pieces(row.range.start..cut.start, 0.);
+        let hidden = self.trimmed(cut.clone());
+        let beside = level(if is_beside_tail {
+            word
+        } else if is_middle && rtl && level(cut.start - 1).number() == 2 {
+            cut.start - 1
+        } else if hidden.is_empty() {
+            cut.start.max(row.range.start + 1) - 1
+        } else if shown.is_empty() {
+            hidden.end - self.text[hidden.clone()].trim_start().len()
+        } else {
+            hidden.end - 1
+        });
+        let mut dots = self.segment(ELLIPSIS, cut.start, beside.is_rtl(), vec![(ELLIPSIS.len(), base.clone())]);
+        dots.len = 0;
+        let mut levels: Vec<Level> = segments.iter().map(|s| level(s.start)).collect();
         segments.push(dots);
-        segments.append(&mut tail.segments);
+        levels.push(beside);
+        let tail = pieces(shown, before);
+        levels.extend(tail.iter().map(|s| level(s.start)));
+        segments.extend(tail);
+        let mut width = 0.;
+        for index in BidiInfo::reorder_visual(&levels) {
+            segments[index].x = width;
+            width += segments[index].width;
+        }
         Line::new(row.clone(), width, segments)
     }
 
@@ -1930,10 +1987,10 @@ pub fn loom_text_extent_edge(id: u32, line: u32, from: u32, to: u32, index: u32,
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use gpui::{TestAppContext, TestDispatcher};
+    use gpui::TestAppContext;
 
     fn system() -> Rc<WindowTextSystem> {
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         cx.add_empty_window().update(|window, _| window.text_system().clone())
     }
 
@@ -2156,6 +2213,41 @@ pub mod tests {
         let dots = line.segments.iter().find(|s| s.len == 0).unwrap();
         assert!(dots.x == 0. && line.segments[0].x >= dots.width);
         assert_eq!(line.x(text.len()), 0.);
+    }
+
+    #[test]
+    fn the_ellipsis_stays_beside_the_words_it_shortens() {
+        let system = system();
+        let visible = |text: &str, cut: Range<usize>| {
+            let spans = sized(text, &[(text.len(), 13.)]);
+            let line = Shaper::new(&system, text, &spans).line(&Row { range: 0..text.len(), cut: Some(cut) }, &style(13., 0.));
+            let mut segments: Vec<_> = line.segments.iter().collect();
+            segments.sort_by(|a, b| a.x.total_cmp(&b.x));
+            let mut end = 0.;
+            for segment in &segments {
+                assert!((segment.x - end).abs() < 0.01, "{text}");
+                end = segment.x + segment.width;
+            }
+            assert!((line.width - end).abs() < 0.01, "{text}");
+            segments.iter().map(|s| s.text.trim()).filter(|s| !s.is_empty()).collect::<Vec<_>>().join("|")
+        };
+        assert_eq!(visible("אבגדה long title", 15..21), "long|…|אבגדה");
+        assert_eq!(visible("long אבגדה וזחט", 9..24), "long|…|אב");
+        assert_eq!(visible("אבגדה 12345", 13..16), "12|…|אבגדה");
+        assert_eq!(visible("אבגדה long", 11..15), "…|אבגדה");
+        assert_eq!(visible("אבגדה long", 0..13), "…|ng");
+        assert_eq!(visible("long אבגדה", 2..11), "lo|דה|…");
+        assert_eq!(visible("אבגדה 12345 90", 0..17), "…|90");
+        assert_eq!(visible("אבגדה 12345 90", 16..19), "12345|…|אבגדה");
+        assert_eq!(visible("price אבגדה 12-34", 5..17), "price|…|12-34");
+        assert_eq!(visible("price אבגדה 12-34", 0..17), "12-34|…");
+        assert_eq!(visible("אבגדה\nlong text here", 4..23), "…|re|אב");
+        assert_eq!(visible("abcdef 123 אבג", 3..11), "abc|…|אבג");
+        assert_eq!(visible("one two", 3..7), "one|…");
+        assert_eq!(visible("Total שלום 250", 4..14), "Tota|…|250");
+        assert_eq!(visible("12 קבצים 34", 3..13), "12|…|34");
+        assert_eq!(visible("הזמנה 20245678 בדרך", 14..22), "דרך|202|…|הזמנה");
+        assert_eq!(visible("abc אבג\u{2029}דהו xyz", 0..3).replace('\u{2029}', "\n"), visible("abc אבג\nדהו xyz", 0..3));
     }
 
     #[test]
@@ -2931,7 +3023,7 @@ pub mod tests {
     }
 
     pub fn bundled() -> Rc<WindowTextSystem> {
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         cx.update(super::super::window::load_fonts);
         cx.add_empty_window().update(|window, _| window.text_system().clone())
     }
@@ -3214,7 +3306,7 @@ pub mod tests {
 #[cfg(all(test, feature = "capture"))]
 mod painted_emoji_tests {
     use super::*;
-    use gpui::{AppContext, Bounds, Context, HeadlessAppContext, IntoElement, Render, Styled, canvas, size};
+    use gpui::{AppContext, Bounds, Context, IntoElement, Render, Styled, TestAppContext, canvas, size};
     use std::ffi::CStr;
 
     struct Label {
@@ -3247,12 +3339,8 @@ mod painted_emoji_tests {
     }
 
     fn shot(label: Label) -> Vec<u8> {
-        let mut cx = HeadlessAppContext::with_platform(
-            gpui_platform::current_text_system(),
-            Arc::new(()),
-            gpui_platform::current_headless_renderer,
-        );
-        let window = cx.open_window(size(px(80.), px(40.)), |_, cx| cx.new(|_| label)).unwrap();
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+        let window = cx.open_headless_window(size(px(80.), px(40.)), |_, cx| cx.new(|_| label)).unwrap();
         cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.capture_screenshot(window.into()).unwrap().into_bytes()
     }
@@ -3385,12 +3473,8 @@ mod painted_emoji_tests {
         }
 
         let render = |mode: Mode| {
-            let mut cx = HeadlessAppContext::with_platform(
-                gpui_platform::current_text_system(),
-                Arc::new(()),
-                gpui_platform::current_headless_renderer,
-            );
-            let window = cx.open_window(size(px(240.), px(240.)), |_, cx| cx.new(|_| SceneView { mode })).unwrap();
+            let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+            let window = cx.open_headless_window(size(px(240.), px(240.)), |_, cx| cx.new(|_| SceneView { mode })).unwrap();
             cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
             cx.capture_screenshot(window.into()).unwrap().into_bytes()
         };
@@ -3459,8 +3543,8 @@ mod painted_emoji_tests {
         }
 
         let shot = |in_runs, zoom| {
-            let mut cx = HeadlessAppContext::with_platform(gpui_platform::current_text_system(), Arc::new(()), gpui_platform::current_headless_renderer);
-            let window = cx.open_window(size(px(430.), px(120.)), |_, cx| cx.new(|_| Lines { in_runs, zoom })).unwrap();
+            let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+            let window = cx.open_headless_window(size(px(430.), px(120.)), |_, cx| cx.new(|_| Lines { in_runs, zoom })).unwrap();
             cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
             cx.capture_screenshot(window.into()).unwrap().into_bytes()
         };

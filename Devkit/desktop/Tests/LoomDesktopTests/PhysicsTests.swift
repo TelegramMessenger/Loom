@@ -177,6 +177,52 @@ final class PhysicsTests: XCTestCase {
         XCTAssertEqual(Set([bare, drawn, colored]).count, 3)
     }
 
+    private func box(_ body: String, _ content: String = "", color: String = "#ff0000") -> String {
+        """
+        Physics(gravity: [0, 0], paused: true) {
+            VStack { \(content) }.frame(width: 80, height: 80).background("\(color)").offset(x: 100, y: 200)\(body).id("it")
+        }.frame(width: 320, height: 480)
+        """
+    }
+
+    func testEverySoftKindIsDrawnInItsOwnShapeAndColor() throws {
+        let kinds = ["soft", "rope", "cloth", "fluid", "particles"]
+        let shots = try kinds.map { try shot(box(".body(.\($0), pinned: true)")) }
+        XCTAssertEqual(Set(shots + [try shot(box(""))]).count, kinds.count + 1)
+        for (kind, red) in zip(kinds, shots) { XCTAssertNotEqual(red, try shot(box(".body(.\(kind), pinned: true)", color: "#00ff00")), kind) }
+    }
+
+    func testOnlyASoftBodyShowsItsContent() throws {
+        let content = "Rect().fill(\"#ffffff\").frame(width: 30, height: 30)"
+        XCTAssertNotEqual(try shot(box(".body(.soft)", content)), try shot(box(".body(.soft)")))
+        for kind in ["cloth", "fluid"] { XCTAssertEqual(try shot(box(".body(.\(kind), pinned: true)", content)), try shot(box(".body(.\(kind), pinned: true)")), kind) }
+    }
+
+    func testASoftBodyFallsAndIsHitDraggedAndLeftToRest() throws {
+        let screen = try open("""
+        Physics(gravity: [0, 900]) {
+            Circle().frame(width: 80, height: 80).background("#ff0000").offset(x: 40, y: 20).body(.soft, drag: true).id("it")
+        }.frame(width: 320, height: 480)
+        """)
+        let start = try center(screen, "it"), it = try element(screen, "it")
+        run(screen, 12)
+        let end = try center(screen, "it")
+        XCTAssertGreaterThan(end.y, start.y + 200)
+        XCTAssertTrue(screen.hit(end) { $0 === it }?.element === it)
+        XCTAssertNil(screen.hit(start) { $0 === it })
+        XCTAssertEqual(screen.physicsSimulation?.stats.running, false)
+        screen.down(end, button: 0, clicks: 1, modifiers: 0)
+        for i in 1...20 {
+            screen.move(CGPoint(x: end.x + Double(i) * 6, y: end.y - Double(i) * 3), held: true)
+            run(screen, 1.0 / 60)
+        }
+        run(screen, 1)
+        XCTAssertGreaterThan(try center(screen, "it").x, end.x + 60)
+        screen.up(CGPoint(x: end.x + 120, y: end.y - 60), button: 0, clicks: 1, modifiers: 0)
+        run(screen, 12)
+        XCTAssertEqual(screen.physicsSimulation?.stats.running, false)
+    }
+
     func testAScrolledBodyOnASpringLagsBehind() throws {
         let screen = try open("""
         ScrollView {

@@ -519,10 +519,6 @@ public final class LoomDeformableShape {
 
     public init() {}
 
-    public func contains(_ point: CGPoint) -> Bool { drawing.path?.contains(point) == true }
-
-    public func intersects(_ rect: CGRect) -> Bool { drawing.path?.boundingBox.intersects(rect) == true }
-
     public func remove(opacity: Float?) {
         if let layer = maskedLayer, layer.mask === clipping { layer.mask = priorMask }
         maskedLayer = nil

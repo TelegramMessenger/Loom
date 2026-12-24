@@ -29,9 +29,9 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
         hit(runtime.root, point, match)
     }
 
-    func takesClick(at point: CGPoint) -> Bool {
-        hit(point, where: isClickable) != nil
-    }
+    func clickTarget(at point: CGPoint) -> Element? { hit(point, where: isClickable)?.element }
+
+    func takesClick(at point: CGPoint) -> Bool { clickTarget(at: point) != nil }
 
     func click(at point: CGPoint) -> Bool {
         guard let (e, local) = hit(point, where: isClickable) else { return false }

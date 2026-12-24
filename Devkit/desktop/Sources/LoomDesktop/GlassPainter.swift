@@ -113,7 +113,7 @@ extension Painter {
         var members: [GlassMember] = []
         var tiers = LoomGlassTiers<GlassMember>()
         func cover(_ e: Element, _ t: Affine) {
-            guard apart, !e.style.hidden, bodies?.hides(e) != true else { return }
+            guard apart, !e.style.hidden, !isUnseen(e) else { return }
             guard !e.kind.isTransparent else { return e.children.forEach { cover($0, t) } }
             let shown = animations.covers(e) ? self.shown(e).look : nil, frame = shown?.frame ?? e.frame
             let resting = Affine.translation(Double(swipes.offset(e)), 0).then(pose(e, shown?.turn, frame)).then(t)
