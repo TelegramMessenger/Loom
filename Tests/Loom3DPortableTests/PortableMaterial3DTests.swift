@@ -59,6 +59,32 @@ final class PortableMaterial3DTests: XCTestCase {
         }
     }
 
+    func testSpritesDrawBehindAndInFrontOfMeshesOnTheCPU() throws {
+        let source = #"""
+        shader paint """
+        LOOM_INSTANCE(paint) { return half4(half3(instance.args.rgb), 1.0h); }
+        """
+        shader paintPlace """
+        LOOM_PLACE(paintPlace) {
+            float4 at = u.args[0];
+            return float4x4(float4(u.size.x * at.x, u.size.y * at.y, u.size.y * at.z, 0.0), u.args[1], float4(0.0), float4(1.0, 0.0, 0.0, 0.0));
+        }
+        """
+        Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: "clear", shadows: false) {
+            Sprites3D("paint", [0.5, 0.5, 0.8, 0], [1, 0, 0, 1], instances: 1, place: "paintPlace", depth: .back)
+            Mesh(.box).size([1, 1, 1]).material(.unlit).color("#00FF00")
+            Sprites3D("paint", [0.5, 0.5, 0.1, 0], [0, 0, 1, 1], instances: 1, place: "paintPlace", depth: .front)
+        }.frame(width: 100, height: 100)
+        """#
+        for trust in [LoomTrust.user, .app] {
+            let driver = try draw(trust, source)
+            XCTAssertEqual(pixel(driver, 15, 50), SIMD4(255, 0, 0, 255), "\(trust): the back sprite shows around the mesh")
+            XCTAssertEqual(pixel(driver, 42, 50), SIMD4(0, 255, 0, 255), "\(trust): the mesh covers the back sprite")
+            XCTAssertEqual(pixel(driver, 50, 50), SIMD4(0, 0, 255, 255), "\(trust): the front sprite covers the mesh")
+            XCTAssertEqual(pixel(driver, 2, 2), SIMD4(0, 0, 0, 0), "\(trust)")
+        }
+    }
+
     func testCameraShiftMovesThePictureWithoutChangingItsPerspective() throws {
         func scene(_ shift: String) -> String {
             """

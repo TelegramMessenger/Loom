@@ -12,7 +12,7 @@ final class LoomMetalLens {
     let output = LoomMetalGlassLayer()
     let raised = LoomMetalGlassLayer()
     var sources: [LoomLensSource] = []
-    var ink: LoomTabInk? {
+    var ink: LoomTabInk<CALayer>? {
         didSet { glass.map(share) }
     }
     var restShown = true {
@@ -166,7 +166,7 @@ final class LoomMetalLens {
         var neutral: CALayer?
     }
 
-    private func sheets(_ items: CALayer, lens frame: CGRect, size: CGSize, progress: CGFloat, lift: CGFloat, shown: CGFloat) -> Sheets? {
+    private func sheets(_ items: CALayer, lens frame: CGRect, whole pixels: CGRect, size: CGSize, progress: CGFloat, lift: CGFloat, shown: CGFloat) -> Sheets? {
         let live = !LoomMetalGlass.stills
         guard let host = output.superlayer else { return nil }
         let lens = items.convert(frame, from: host), rounded = CGMutablePath(), radius = min(size.width, size.height) / 2
@@ -196,6 +196,14 @@ final class LoomMetalLens {
             path.addPath(rounded)
             window.path = path
             window.fillRule = outside ? .evenOdd : .nonZero
+            if outside {
+                let edge = CAShapeLayer(), around = CGMutablePath()
+                around.addRect(everything)
+                around.addRect(pixels)
+                edge.path = around
+                edge.fillRule = .evenOdd
+                window.addSublayer(edge)
+            }
             clip.mask = window
             clip.opacity = Float(opacity)
             return clip
@@ -249,10 +257,11 @@ final class LoomMetalLens {
     private func innerShadow(_ lens: CGRect, corner: CGSize, progress: CGFloat) -> CALayer {
         let clip = LoomLensLayers.plain(), window = CAShapeLayer(), ring = CAShapeLayer(), path = CGMutablePath()
         clip.frame = lens
-        window.path = CGPath(roundedRect: clip.bounds, cornerWidth: min(corner.width, clip.bounds.width / 2), cornerHeight: min(corner.height, clip.bounds.height / 2), transform: nil)
+        let shape = CGPath(roundedRect: clip.bounds, cornerWidth: min(corner.width, clip.bounds.width / 2), cornerHeight: min(corner.height, clip.bounds.height / 2), transform: nil)
+        window.path = shape
         clip.mask = window
         path.addRect(clip.bounds.insetBy(dx: -32, dy: -32))
-        path.addRoundedRect(in: clip.bounds.insetBy(dx: -1, dy: -1), cornerWidth: corner.width + 1, cornerHeight: corner.height + 1)
+        path.addPath(shape)
         ring.frame = clip.bounds
         ring.path = path
         ring.fillRule = .evenOdd
@@ -313,7 +322,9 @@ final class LoomMetalLens {
         var keep: [Float]?
         let content: (MTLCommandBuffer, MTLTexture) -> Bool
         if raises, let items, let tabs {
-            guard let made = sheets(items, lens: frame, size: size, progress: CGFloat(progress), lift: CGFloat(lift), shown: glass != nil && ink != nil ? 1 : CGFloat(tabs.iconOpacity)) else { return }
+            let edge = GlassTabLens.wholePixels(rect, scale: Double(scale)).map { CGFloat($0) / scale }
+            let pixels = items.convert(CGRect(x: edge[0], y: edge[1], width: edge[2] - edge[0], height: edge[3] - edge[1]), from: root)
+            guard let made = sheets(items, lens: frame, whole: pixels, size: size, progress: CGFloat(progress), lift: CGFloat(lift), shown: glass != nil && ink != nil ? 1 : CGFloat(tabs.iconOpacity)) else { return }
             let grown = items.convert(items.bounds, to: root), origin = items.convert(plan.canvas.origin, from: root)
             let stretch = CGSize(width: grown.width / max(1, items.bounds.width), height: grown.height / max(1, items.bounds.height))
             func picture(_ layer: CALayer, owner: CALayer) -> MTLTexture? {
@@ -332,7 +343,7 @@ final class LoomMetalLens {
             }
             if let ink, let selected = made.selected, let neutral = made.neutral {
                 guard let marked = picture(selected, owner: pictures[1]), let plain = picture(neutral, owner: pictures[2]) else { return }
-                let accent = LoomTabInk.components(ink.selected, in: space.cgSpace), text = LoomTabInk.components(ink.neutral, in: space.cgSpace)
+                let accent = ink.components(ink.selected, in: space.cgSpace), text = ink.components(ink.neutral, in: space.cgSpace)
                 let amount = glass != nil ? 1 : tabs.iconOpacity
                 drawn.selected = (marked, GlassTabInk.blend(GlassTabInk.selected(accent, dark: isDark), from: accent, by: amount))
                 drawn.neutral = (plain, GlassTabInk.blend(GlassTabInk.neutral(dark: isDark), from: text, by: amount))

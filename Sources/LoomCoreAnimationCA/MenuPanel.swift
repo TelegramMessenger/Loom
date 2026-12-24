@@ -557,6 +557,8 @@ public final class LoomMenuWindow: NSPanel {
         return contentView?.hitTest(event.locationInWindow)?.isDescendant(of: view) ?? false
     }
 
+    package func takes(_ event: LoomInputEvent) -> Bool { event.eventWindow === self }
+
     package func route(_ event: LoomInputEvent) -> LoomInputEvent? {
         guard let event = event as? NSEvent, event.window === self, let content = contentView else { return event }
         switch event.type {
@@ -603,6 +605,8 @@ package struct LoomMenuScreen {
 
 extension LoomHostWindow {
     package var menuScreen: LoomMenuScreen? { (self as? NSWindow)?.screen.map(LoomMenuScreen.init) }
+    package var menuFrame: CGRect { frame }
+    package func menuPoint(_ point: CGPoint) -> CGPoint { convertPoint(toScreen: point) }
     package var fillsScreen: Bool { (self as? NSWindow)?.styleMask.contains(.fullScreen) == true }
 }
 
@@ -618,6 +622,8 @@ extension LoomHost {
         guard let view = self as? NSView, let window = view.window else { return rect }
         return window.convertToScreen(view.convert(rect, to: nil))
     }
+
+    package func windowScreenRect(_ rect: CGRect) -> CGRect { screenRect(rect) }
 
     package func point(fromScreen point: CGPoint) -> CGPoint {
         guard let view = self as? NSView, let window = view.window else { return point }

@@ -68,6 +68,16 @@ final class SoftwarePictureTests: XCTestCase {
         try compare(scaled, worst: 12, mean: 1)
     }
 
+    func testACopiedPictureReplacesWhatItCovers() throws {
+        for isOpaque in [false, true] {
+            var drawing = drawing(isOpaque: isOpaque)
+            drawing.fill(drawing.bounds, green)
+            drawing.draw(try dot(), in: CGRect(x: 1, y: 2, width: 12, height: 12), blend: .copy)
+            drawing.draw(try dot(), in: CGRect(x: 13.25, y: 2, width: 8, height: 14), quality: .medium, blend: .copy)
+            try compare(drawing, worst: 3, mean: 0.5, note: isOpaque ? "opaque" : "clear")
+        }
+    }
+
     private func stripes(_ width: Int, _ height: Int) throws -> CGImage {
         var drawing = drawing(CGFloat(width), CGFloat(height), scale: 1)
         for index in 0 ..< 20 {

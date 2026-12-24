@@ -45,14 +45,13 @@ enum GroupMix: UInt32 {
 }
 
 extension Canvas {
-    func grouped(_ area: Area, clears: Bool, _ body: () -> Void) -> Bool {
+    func grouped(_ area: Area, clears: Bool, _ body: () -> Bool) -> Bool {
         let whole = pixels(area).insetBy(dx: -1, dy: -1), side = scale
         guard loom_group_begin(Float(Double(whole.minX) / side), Float(Double(whole.minY) / side), Float(Double(whole.width) / side), Float(Double(whole.height) / side), clears) else { return false }
-        body()
-        return true
+        return body()
     }
 
-    func finish(_ mix: GroupMix, opacity: Double = 1) { loom_group_end(mix.rawValue, Float(opacity)) }
+    func finish(_ mix: GroupMix, opacity: Double = 1) -> Bool { loom_group_end(mix.rawValue, Float(opacity)) }
 }
 
 extension Painter {
@@ -69,22 +68,28 @@ extension Painter {
             }
             return .path(content, node, box: box, strokes: Self.strokes(fields, frame), evenOdd: fields["fillRule"]?.asString == "evenOdd")
         }
-        if let fields, let name = fields["image"]?.asString {
-            if let id = images.picture(name) {
-                let scale = max(1, fields["assetScale"]?.asDouble ?? 1)
-                return .image(id, CGSize(width: Double(loom_image_width(id)) / scale, height: Double(loom_image_height(id)) / scale), mode: fields["slice"]?.asString ?? "")
-            }
-            if fields["slice"] == nil, case let .vector(vector, icon)? = images.art(name),
-               icon.base == nil, icon.flip != true, icon.mirror != true, icon.tint == nil {
-                return .vectorImage(vector)
-            }
-        }
+        if let image = imageMask(fields) { return image }
         switch value.asString ?? fields?["value"]?.asString {
         case "circle":
             let side = min(bounds.width, bounds.height)
             return .shape(CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side), radius: Double(side) / 2)
         case "capsule": return .shape(bounds, radius: Double(min(bounds.width, bounds.height)) / 2)
         default: return nil
+        }
+    }
+
+    func imageMask(_ fields: [String: Value]?) -> ElementMask? {
+        guard let fields, let name = fields["image"]?.asString else { return nil }
+        let art = images.picture(name).map { Images.Art.bitmap($0, scale: 1) } ?? images.art(name)
+        switch art {
+        case let .bitmap(id, scale)?:
+            let assetScale = max(1, fields["assetScale"]?.asDouble ?? scale)
+            let size = CGSize(width: Double(loom_image_width(id)) / assetScale, height: Double(loom_image_height(id)) / assetScale)
+            return .image(id, size, mode: fields["slice"]?.asString ?? "")
+        case let .vector(vector, icon)? where fields["slice"] == nil && icon.base == nil && icon.flip != true && icon.mirror != true && icon.tint == nil:
+            return .vectorImage(vector)
+        default:
+            return nil
         }
     }
 
@@ -115,10 +120,10 @@ extension Painter {
         return true
     }
 
-    func masked(_ e: Element, _ mask: ElementMask, _ c: Canvas, _ bounds: CGRect, _ visible: Area, _ body: () -> Void) {
+    func masked(_ e: Element, _ mask: ElementMask, _ c: Canvas, _ bounds: CGRect, _ visible: Area, _ body: () -> Void) -> Bool {
         let area = mask.extent(bounds, in: c.t)
-        guard !area.isEmpty, area.touches(visible) else { return }
-        let grouped = c.grouped(area, clears: false) {
+        guard !area.isEmpty, area.touches(visible) else { return true }
+        return c.grouped(area, clears: false) {
             body()
             loom_group_next()
             var stencil = c
@@ -128,9 +133,8 @@ extension Painter {
             } else {
                 draw(mask, bounds, Ink(0, 0, 0), stencil)
             }
-            c.finish(.mask)
+            return c.finish(.mask)
         }
-        if !grouped { body() }
     }
 
     private func draw(_ mask: ElementMask, _ bounds: CGRect, _ ink: Ink, _ c: Canvas) {
@@ -148,10 +152,20 @@ extension Painter {
                 c.trace(vector, node)
                 return loom_path_fill(ink.faded(c.alpha).packed, evenOdd)
             }
-            for stroke in strokes {
+            func paint(_ stroke: ElementMask.Stroke) {
                 loom_path_begin()
                 c.trace(vector, node, stroke: stroke.trim)
                 loom_path_stroke(ink.faded(c.alpha).packed, Float(stroke.width * c.t.magnitude), stroke.cap, stroke.join)
+            }
+            guard evenOdd else { return strokes.forEach(paint) }
+            let rings = strokes.sorted { $0.width > $1.width }.reduce(into: [ElementMask.Stroke]()) { rings, stroke in
+                if rings.last?.width == stroke.width { rings.removeLast() } else { rings.append(stroke) }
+            }
+            for (index, stroke) in rings.enumerated() {
+                let erases = index % 2 == 1
+                if erases { loom_group_next() }
+                paint(stroke)
+                if erases { _ = c.finish(.erase) }
             }
         }
     }
@@ -159,10 +173,10 @@ extension Painter {
     func cut(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area) {
         var solid = canvas
         solid.alpha = 1
-        let name = e.style.blend, area = pose(e).then(canvas.t).area(CGRect(origin: .zero, size: e.frame.size))
+        let name = e.style.blend, area = layer(e).then(canvas.t).area(CGRect(origin: .zero, size: e.layerFrame.size))
         let grouped = canvas.grouped(area, clears: true) {
             draw(e, look, name == "destinationOut" ? canvas : solid, visible)
-            canvas.finish(name == "sourceOut" ? .outside : .erase)
+            return canvas.finish(name == "sourceOut" ? .outside : .erase)
         }
         if grouped, name == "copy" { draw(e, look, canvas, visible) }
     }

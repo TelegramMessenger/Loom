@@ -177,6 +177,7 @@ public extension LoomEventKind {
         case .keyUp: return 18
         case .modifiersChanged: return 19
         case .other: return 20
+        case .pressure: return 21
         }
     }
 
@@ -202,6 +203,7 @@ public extension LoomEventKind {
         case 17: self = .keyDown
         case 18: self = .keyUp
         case 19: self = .modifiersChanged
+        case 21: self = .pressure
         default: self = .other
         }
     }
@@ -465,8 +467,6 @@ package struct LoomNativeMotion {
         o.toValue = to
         return o
     }
-
-    package static func softFade(from: Float, to: Float) -> CABasicAnimation { opacity(from: from, to: to, LoomHostedMotion.softFade) }
 
     private static func isFlipped(_ view: NSView) -> Bool { view.superview?.isFlipped ?? true }
 

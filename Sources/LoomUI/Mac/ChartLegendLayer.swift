@@ -87,9 +87,10 @@ final class ChartLegendLayer: LoomLayer, ChartLegendDisplaying {
             let chip = chips[i]
             let color = palette.seriesColor(series[i], index: i, theme: theme)
             func shade(_ ink: ChartLegendChip.Ink) -> CGColor? {
-                switch ink {
-                case let .white(alpha): return LoomTheme.rgb(0xFFFFFF, CGFloat(alpha))
-                case let .series(alpha): return alpha == 1 ? color : color.copy(alpha: CGFloat(alpha))
+                switch ChartLegendPoolPlan.resolvedInk(for: ink) {
+                case let .white(alpha): return LoomTheme.rgb(0xFFFFFF, alpha)
+                case .seriesFull: return color
+                case let .seriesAlpha(alpha): return color.copy(alpha: alpha)
                 }
             }
             chip.box.isHidden = false

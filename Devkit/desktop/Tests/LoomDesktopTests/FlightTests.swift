@@ -940,6 +940,17 @@ final class FlightTests: XCTestCase {
         XCTAssertTrue(scene.isAtRest)
     }
 
+    func testAPaddedImageInTheTargetShowsThePartBehindItsPicture() throws {
+        let scene = try open(Self.list("ZStack { Image(\"peer:a\").frame(width: 50, height: 40).padding(leading: 10, top: 20) }.frame(width: 50, height: 40).flightTarget(\"send\", hold: 0.2, standIn: true)"))
+        scene["list"].images.host = { _, _ in nil }
+        XCTAssertTrue(scene["input"].launchFlight("send"))
+        scene["list"].runtime.set("rows", rows(1...2))
+        scene.frame(0.1)
+        let crops = try XCTUnwrap(scene.window.flights?.crops)
+        XCTAssertEqual(crops.count, 1)
+        for (part, expected) in zip([crops[0].minX, crops[0].minY, crops[0].width, crops[0].height], [0.2, 0.5, 0.8, 0.5]) { XCTAssertEqual(part, expected, accuracy: 1e-9) }
+    }
+
     func testAWaitingImageIsLookedAtAFewTimesASecond() throws {
         let scene = try open(Self.scrolled.replacingOccurrences(of: "k == 5", with: "k == 2")), list = scene["list"]
         let id = loom_image_create()
@@ -1061,8 +1072,10 @@ final class FlightTests: XCTestCase {
         let next = try Self.document("ZStack { }")
         try Desktop.show(next, from: scene.window)
         present(0.4)
+        present(0.9)
         XCTAssertFalse(input.launchFlight("send"), "another document fills the window")
         XCTAssertTrue(Desktop.close(next))
+        present(1)
         XCTAssertTrue(input.launchFlight("send"))
     }
 

@@ -57,6 +57,12 @@ package final class ModuleParseCache {
     }
 }
 
+extension Dictionary {
+    mutating func fill(from other: [Key: Value]) {
+        if isEmpty { self = other } else { merge(other) { own, _ in own } }
+    }
+}
+
 struct ModuleGraph {
     static let sourceLimit = 1_048_576
     static let totalLimit = 4 * sourceLimit
@@ -85,19 +91,12 @@ struct ModuleGraph {
         visible[ModuleGraph.preludeModule]?[name]
     }
 
-    mutating func addPreludeConstants(_ entries: [(name: String, value: ExprAST, loc: Location)]) {
-        var added: [String] = []
-        for entry in entries {
-            let key = "@prelude.\(entry.name)"
-            constants[key] = (entry.value, entry.loc)
-            origins[key] = ModuleGraph.preludeModule
-            visible[ModuleGraph.preludeModule, default: [:]][entry.name] = key
-            added.append(key)
-            for module in [0] + Array(sources.keys) where visible[module]?[entry.name] == nil {
-                visible[module, default: [:]][entry.name] = key
-            }
-        }
-        orderedConstants = added + orderedConstants
+    mutating func addPreludeConstants(_ added: LoomCompiler.PreludeConstants) {
+        constants.fill(from: added.expressions)
+        origins.fill(from: added.origins)
+        visible[ModuleGraph.preludeModule] = added.keys
+        for module in [0] + Array(sources.keys) { visible[module, default: [:]].fill(from: added.keys) }
+        orderedConstants = added.unevaluated + orderedConstants
     }
 
     struct Linker {
@@ -381,6 +380,7 @@ extension LoomCompiler {
         var lexer = Lexer(source)
         guard let tokens = try? lexer.tokens() else { return false }
         var parser = Parser(tokens)
+        parser.acceptsModulesOnly = true
         return (try? parser.file().isModule) == true
     }
 }

@@ -12,6 +12,7 @@ public protocol LoomPhysicsHost: LoomFrameDriver {
     var usesPortableEffects: Bool { get }
     func beginPhysicsLetters(_ element: Element) -> LoomPhysicsLetters?
     func physicsPoint(_ point: CGPoint, in container: Element) -> CGPoint?
+    func shownPoint(_ point: CGPoint, of container: Element) -> CGPoint
     func interactiveElement(at point: CGPoint) -> Element?
     func element(withId id: String) -> Element?
     func handlePhysics(_ name: String, _ arguments: [Value])
@@ -20,6 +21,11 @@ public protocol LoomPhysicsHost: LoomFrameDriver {
 }
 
 extension LoomPhysicsHost {
+    public func shownPoint(_ point: CGPoint, of container: Element) -> CGPoint {
+        let origin = LoomFocusTraversal.absoluteFrame(container).origin
+        return CGPoint(x: origin.x + point.x, y: origin.y + point.y)
+    }
+
     public var pixelsPerPoint: CGFloat { 2 }
     public var physicsTheme: LoomTheme { .light }
     public var usesPortableEffects: Bool { false }
@@ -47,7 +53,7 @@ public enum Loom2D {
             switch f.kind {
             case .action:
                 LoomStandardLibrary.pluginActions[name] = { args, call in
-                    (call.origin as? LoomPhysicsHost)?.physicsSimulation?.perform(name, args)
+                    (call.renderer as? LoomPhysicsHost)?.physicsSimulation?.perform(name, args)
                 }
             case .pure:
                 LoomStandardLibrary.scopedPluginQueries[name] = { args, origin in
@@ -55,7 +61,7 @@ public enum Loom2D {
                 }
             case .source:
                 LoomStandardLibrary.pluginSources[name] = { args, call, emit in
-                    (call.origin as? LoomPhysicsHost)?.physicsSimulation?.watch(name, args, emit) ?? {}
+                    (call.renderer as? LoomPhysicsHost)?.physicsSimulation?.watch(name, args, emit) ?? {}
                 }
             case .async:
                 break

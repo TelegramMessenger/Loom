@@ -299,18 +299,25 @@ final class HostMenu {
     private let onSlide: ((Item, Slider, Double, Bool) -> Void)?
     private let onMore: ((Value) -> Void)?
 
-    init?(_ items: [Item], from opener: Screen, at p: CGPoint, anchor: CGRect? = nil, placement: Placement? = nil, in size: CGSize, type: Typesetter, clock: Clock,
+    init?(_ items: [Item], from opener: Screen, at p: CGPoint, anchor: CGRect? = nil, placement: Placement? = nil, covering covered: CGRect? = nil, in size: CGSize, type: Typesetter, clock: Clock,
           hover: ((Value) -> Void)? = nil, slide: ((Item, Slider, Double, Bool) -> Void)? = nil, more: ((Value) -> Void)? = nil, done: @escaping (Value?) -> Void) {
         guard !items.isEmpty else { return nil }
         (self.opener, self.size, self.type, self.clock, rightToLeft, origin) = (opener, size, type, clock, opener.rightToLeft, p)
         (self.onHover, self.onSlide, self.onMore, self.done) = (hover, slide, more, done)
         var level = measure(items, parentRow: nil)
+        if let covered { level.frame.size.width = max(level.frame.width, min(covered.width, size.width - CGFloat(Self.margin) * 2)) }
         let width = Double(level.frame.width), height = Double(level.frame.height)
         func fit(_ at: Double, _ length: Double, _ limit: Double) -> Double {
             max(Self.margin, at + length <= limit - Self.margin ? at : at - length >= Self.margin ? at - length : limit - length - Self.margin)
         }
         let x: Double, y: Double
-        if let anchor, let placement {
+        if let covered {
+            let row = items.firstIndex(where: \.checked) ?? 0
+            level.reveal(row)
+            level.selected = level.entries[row].enabled ? row : nil
+            x = max(Self.margin, min(Double(size.width) - width - Self.margin, Double(rightToLeft ? covered.maxX : covered.minX) - (rightToLeft ? width : 0)))
+            y = max(Self.margin, min(Double(size.height) - height - Self.margin, Double(covered.midY - level.frame(of: row).midY + level.frame.minY)))
+        } else if let anchor, let placement {
             let rawX = rightToLeft ? Double(anchor.maxX) - placement.anchorX : Double(anchor.minX) + placement.anchorX - width
             let rawY = Double(anchor.minY) + placement.anchorY
             x = max(Self.margin, min(Double(size.width) - width - Self.margin, rawX))
@@ -967,13 +974,13 @@ extension Painter {
 
 extension Painter {
     private func glassPanel(_ level: HostMenu.Level, over root: Element, on canvas: Canvas) -> Bool {
-        guard glass.enabled, Self.isShift(canvas.t) else { return false }
+        guard glass.enabled, let zoom = canvas.t.zoom else { return false }
         let dark = palette.isDark, frame = level.frame, radii = Radii(HostMenu.corner).clamped(frame.size)
         var look = GlassLook()
         look.dark = dark
         look.keyWindow = glass.keyWindow()
         look.radius = CGFloat(radii.tl)
-        guard glass.glass([GlassMember(element: root, rect: canvas.t.bounds(frame), look: look)], id: ObjectIdentifier(level.panel), spacing: nil, opacity: canvas.alpha) else { return false }
+        guard glass.glass([GlassMember(element: root, rect: canvas.t.unzoomed(zoom).bounds(frame), look: look)], id: ObjectIdentifier(level.panel), spacing: nil, zoom: zoom, opacity: canvas.alpha) else { return false }
         canvas.fill(frame, radii, palette.ink(.token("background"), "background").opaque(0.35), border: 1, borderInk: Ink(1, 1, 1, dark ? 0.1 : 0.5))
         canvas.fill(frame.insetBy(dx: -0.5, dy: -0.5), Radii(radii.tl + 0.5), nil, border: 0.5, borderInk: Ink(0, 0, 0, dark ? 0.85 : 0.2))
         return true
@@ -993,16 +1000,17 @@ extension Screen {
             return nil
         }
         guard let target = find(runtime.root) else { return nil }
-        return window(target).then(placement).bounds(CGRect(origin: .zero, size: target.frame.size))
+        return layer(target).then(placement).bounds(CGRect(origin: .zero, size: target.layerFrame.size))
     }
 
     @discardableResult
-    func showMenu(_ values: [Value], placement: HostMenu.Placement? = nil, hover: ((Value) -> Void)? = nil,
+    func showMenu(_ values: [Value], placement: HostMenu.Placement? = nil, covering: CGRect? = nil, hover: ((Value) -> Void)? = nil,
                   slide: ((HostMenu.Item, HostMenu.Slider, Double, Bool) -> Void)? = nil, more: ((Value) -> Void)? = nil,
                   picked: @escaping (Value?) -> Void) -> Bool {
         let top = top
-        let anchor = placement.flatMap { menuAnchorRect(id: $0.trailingAnchor) }
-        guard let menu = HostMenu(HostMenu.Item.read(values), from: self, at: self.placement.apply(menuPoint), anchor: anchor, placement: placement,
+        let button = menuButton.map { ($0, HostMenu.Placement(trailingAnchor: "", anchorX: Double($0.width), anchorY: Double($0.height))) }
+        let spot = placement.flatMap { wanted in menuAnchorRect(id: wanted.trailingAnchor).map { ($0, wanted) } } ?? button
+        guard let menu = HostMenu(HostMenu.Item.read(values), from: self, at: self.placement.apply(menuPoint), anchor: spot?.0, placement: spot?.1, covering: covering,
                                   in: top.viewport, type: top.type, clock: top.clock, hover: hover, slide: slide, more: more, done: { [weak top] value in
             top?.painter.hostMenu = nil
             loom_host_redraw()
@@ -1049,7 +1057,7 @@ extension Screen {
     static func implementMenu(in registry: LoomLibraries) {
         if registry.function("ui.menu", kind: .action) != nil {
             registry.implementAction("ui.menu") { arguments, call in
-                guard let screen = call.origin as? Screen, arguments.count > 1, let items = arguments[1].asList else { return }
+                guard let screen = call.renderer as? Screen, arguments.count > 1, let items = arguments[1].asList else { return }
                 let hoverName = arguments.count > 2 ? arguments[2].text : ""
                 let options = arguments.count > 3 ? arguments[3].fields : nil
                 let slideName = options?["slide"]?.asString.flatMap { $0.isEmpty ? nil : $0 }
@@ -1073,7 +1081,7 @@ extension Screen {
         if registry.function("ui.menu", kind: .async) != nil {
             registry.implementAsync("ui.menu") { arguments, call in
                 call.waiveTimeout()
-                guard let screen = call.origin as? Screen, let items = arguments.first?.asList else { return call.reply(.null) }
+                guard let screen = call.renderer as? Screen, let items = arguments.first?.asList else { return call.reply(.null) }
                 let slide: (HostMenu.Item, HostMenu.Slider, Double, Bool) -> Void = { _, slider, value, final in
                     if let event = slider.onChange { call.send(event, [.double(value), .bool(final)]) }
                 }
@@ -1082,7 +1090,7 @@ extension Screen {
         }
         if registry.function("ui.menuUpdate", kind: .action) != nil {
             registry.implementAction("ui.menuUpdate") { arguments, call in
-                if let items = arguments.first?.asList { (call.origin as? Screen)?.updateMenu(items) }
+                if let items = arguments.first?.asList { (call.renderer as? Screen)?.updateMenu(items) }
             }
         }
     }

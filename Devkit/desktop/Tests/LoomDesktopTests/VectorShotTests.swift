@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+import CLoomHost
 import LoomCompiler
 import XCTest
 
@@ -7,12 +8,53 @@ final class VectorShotTests: XCTestCase {
         try render("Svg(\"\"\"<svg viewBox=\"0 0 100 100\">\(body)</svg>\"\"\").frame(width: 100, height: 100)")
     }
 
-    private func render(_ source: String) throws -> Data {
+    private func render(_ source: String, _ steps: [String] = []) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 100, height: 100), state: [:])
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["vector.loom", "--shot", file.path])))
+        XCTAssertTrue(try Desktop.run(screen, Options(["vector.loom", "--shot", file.path] + steps)))
         return try Data(contentsOf: file)
+    }
+
+    func testAKeptDrawingFollowsItsPlaceColorSizeAndContent() throws {
+        let curves = (0..<8).map { "C\($0 * 9) \(90 - $0 * 7) \(30 + $0 * 5) \($0 * 8) \(20 + $0 * 9) \(80 - $0 * 9)" }.joined(separator: " ")
+        for shape in ["<path d='M5 5 H80 V60 Z' fill='currentColor' stroke='#0000ff' stroke-width='3'/>",
+                      "<g transform='rotate(9)'><path d='M5 5 \(curves) Z' fill='currentColor' fill-rule='evenodd' stroke='#00ff00' stroke-width='2'/></g>"] {
+            func source(_ step: Int) -> String {
+                let other = "<path d='M50 5 L90 90 L10 90 Z' fill='currentColor'/>"
+                func svg(_ body: String) -> String { "Svg(\"\"\"<svg viewBox=\"0 0 100 100\">\(body)</svg>\"\"\")" }
+                let look = ".color(step >= 2 ? \"red\" : \"text\").frame(width: step >= 3 ? 61 : 40, height: step >= 3 ? 61 : 40).offset(x: step >= 1 ? 7.3 : 2, y: step >= 1 ? 3.7 : 2)"
+                return """
+                state step = \(step)
+                ZStack(alignment: .topLeading) {
+                    if step >= 4 { \(svg(other))\(look) } else { \(svg(shape))\(look) }
+                }.frame(width: 100, height: 100).onTap { step = step + 1 }
+                """
+            }
+            let click = ["--click", "50,50"], rest = ["--wait", "0.1", "--wait", "0.1"]
+            var steps = rest, shots: [Data] = []
+            for step in 0...4 {
+                shots.append(try render(source(step)))
+                XCTAssertEqual(try render(source(0), steps), shots[step], "step \(step)")
+                steps += click + rest
+            }
+            XCTAssertEqual(Set(shots).count, 5)
+        }
+    }
+
+    func testAShortDrawingIsKeptByItsNameUnlessItIsDashed() throws {
+        func kept(_ attributes: String) throws -> UInt64 {
+            let stage = try PaintStage("Svg(\"\"\"<svg viewBox=\"0 0 100 100\"><path d='M20 10 L80 10 L80 50 Z' \(attributes)/></svg>\"\"\").frame(width: 100, height: 100)")
+            var names: [UInt64] = []
+            stage.painter.overlays = { _ in
+                names.append(loom_path_kept())
+                return nil
+            }
+            _ = try stage.shot()
+            return try XCTUnwrap(names.first)
+        }
+        XCTAssertNotEqual(try kept("fill='#ff0000'"), 0)
+        XCTAssertEqual(try kept("fill='none' stroke='#ff0000' stroke-width='4' stroke-dasharray='6 4'"), 0)
     }
 
     func testAQuadraticCurveAfterCloseStartsAtTheSubpathStart() throws {
@@ -37,6 +79,29 @@ final class VectorShotTests: XCTestCase {
             XCTAssertEqual(try line("stroke-dasharray='2 1' stroke-dashoffset='1'", ".dash([12, 8])"), dashed, group)
             XCTAssertEqual(try line("", ".dash([\"pattern\": [12, 8], \"phase\": 6])"), moved, group)
         }
+    }
+
+    func testStrokeKeyframesRunAlongTheStrokesOfADrawing() throws {
+        for group in ["", "opacity='0.5'"] {
+            func line(_ attributes: String, _ modifiers: String, _ tracks: String? = nil, width: Int = 6) throws -> Data {
+                let path = "<path d='M10 25 H40' stroke='#ff0000' stroke-width='\(width)' fill='none' \(attributes)/>"
+                let frames = tracks.map { ".keyframes(\($0), duration: 1, curve: \"linear\").scrub(by: 0.5)" } ?? ""
+                return try render("Svg(\"\"\"<svg viewBox=\"0 0 50 50\"><g \(group)>\(path)\(path)</g></svg>\"\"\")\(modifiers)\(frames).frame(width: 100, height: 100)")
+            }
+            let trimmed = try line("", ".stroke(start: 0.25, end: 0.75)"), moved = try line("", ".dash([\"pattern\": [12, 8], \"phase\": 6])")
+            XCTAssertEqual(try line("", "", "strokeStart: [0, 0.5], strokeEnd: [0.5, 1]"), trimmed, group)
+            XCTAssertEqual(try line("", ".stroke(start: 0.25, end: 1)", "strokeEnd: [0.5, 1]"), trimmed, group)
+            XCTAssertEqual(try line("", ".dash([12, 8])", "lineDashPhase: [0, 12]"), moved, group)
+            XCTAssertEqual(try line("stroke-dasharray='6 4' stroke-dashoffset='1'", "", "lineDashPhase: [0, 12]"), moved, group)
+            XCTAssertEqual(try line("", "", "lineWidth: [2, 6]"), try line("", "", width: 2), group)
+            XCTAssertEqual(try line("", ".border(\"#0000ff\", 8)", "lineWidth: [2, 6]"), try line("", ".border(\"#0000ff\", 8)", width: 2), group)
+            XCTAssertEqual(try line("", "", "lineWidth: [0, 0]"), try line("", ".stroke(end: 0)"), group)
+        }
+        func rails(_ width: Int, _ modifiers: String = "") throws -> Data {
+            let lines = [20, 30].map { "<path d='M10 \($0) H40' stroke='#ff0000' stroke-width='\(width)' fill='none'/>" }.joined()
+            return try render("Svg(\"\"\"<svg viewBox=\"0 0 50 50\"><g opacity='0.5'>\(lines)</g></svg>\"\"\")\(modifiers).frame(width: 100, height: 100)")
+        }
+        XCTAssertEqual(try rails(2, ".keyframes(lineWidth: [28, 28], duration: 1).scrub(by: 0)"), try rails(14))
     }
 
     func testDrawingsWithOtherDashesDoNotShareAPicture() throws {

@@ -28,6 +28,10 @@ struct Area {
         left - margin <= o.right && right + margin >= o.left && top - margin <= o.bottom && bottom + margin >= o.top
     }
 
+    func widened(to step: Double) -> Area {
+        Area(left: (left / step).rounded(.down) * step, top: (top / step).rounded(.down) * step, right: (right / step).rounded(.up) * step, bottom: (bottom / step).rounded(.up) * step)
+    }
+
     func shared(_ o: Area) -> Area {
         guard touches(o) else { return .nowhere }
         return Area(left: max(left, o.left), top: max(top, o.top), right: min(right, o.right), bottom: min(bottom, o.bottom))
@@ -54,8 +58,16 @@ struct Affine: Equatable {
     }
 
     var isStraight: Bool { abs(b) < 1e-9 && abs(c) < 1e-9 && a > 0 && d > 0 }
+    var isEven: Bool { abs(b) < 1e-9 && abs(c) < 1e-9 && a > 0 && abs(a - d) <= a * 1e-4 }
     var isMirrored: Bool { a * d < b * c }
     var magnitude: Double { abs(a * d - b * c).squareRoot() }
+
+    var zoom: Double? {
+        guard a > 1e-3, abs(a - d) < 1e-6, abs(b) < 1e-6, abs(c) < 1e-6 else { return nil }
+        return abs(a - 1) < 1e-6 ? 1 : a
+    }
+
+    func unzoomed(_ zoom: Double) -> Affine { zoom == 1 ? self : then(.scale(1 / zoom, 1 / zoom)) }
 
     func line(_ x: Double, _ y: Double, width: Double, rise: Double) -> (x: Double, y: Double, scale: Double) {
         let across = hypot(a, b), down = hypot(c, d)

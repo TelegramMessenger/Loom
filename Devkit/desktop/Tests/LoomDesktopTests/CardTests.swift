@@ -644,8 +644,10 @@ final class CardTests: XCTestCase {
         try tap("open")
         XCTAssertEqual(top?.title, "other")
         XCTAssertNil(Desktop.card)
-        XCTAssertTrue(Desktop.screen === top)
+        XCTAssertTrue(Desktop.screen === Desktop.layers.last?.page?.window)
+        draw(after: 0.5)
         try press("escape")
+        draw(after: 0.5)
         XCTAssertTrue(Desktop.screen === page)
     }
 
@@ -663,6 +665,7 @@ final class CardTests: XCTestCase {
         draw()
         try tap("open")
         XCTAssertEqual(top?.runtime.value(of: "peer"), .int(7))
+        draw(after: 0.5)
         try tap("done")
         XCTAssertEqual(Desktop.layers.count, 1)
         XCTAssertEqual(notes, ["chat needs peer"])
@@ -993,9 +996,10 @@ final class CardTests: XCTestCase {
             let place = try place("large")
             XCTAssertEqual(landing(top, "x", "y", "w", "h"), [20 - Double(place.minX), 500 - Double(place.minY), 60, 40], presentation)
             XCTAssertEqual(top?.isFlightLanding("photo"), true)
-            draw(after: 0.4)
+            draw(after: 0.5)
             XCTAssertEqual(top?.isFlightLanding("photo"), false)
             try press("escape")
+            draw(after: 0.5)
             XCTAssertTrue(Desktop.screen === page)
         }
     }

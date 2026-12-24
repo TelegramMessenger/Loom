@@ -4,7 +4,7 @@ use super::{
     shader_fill,
     silhouette,
 };
-use std::{array::from_fn, f32::consts::TAU};
+use std::{array::from_fn, f32::consts::TAU, ops::Range};
 
 const WHITE: Color = [1.; 4];
 const CLEAR: Color = [0.; 4];
@@ -333,13 +333,30 @@ impl Content<'_> {
         color
     }
 
+    fn covered(&self) -> [Range<i32>; 2] {
+        let [mut left, mut top, mut right, mut bottom] = [i32::MAX, i32::MAX, 0, 0];
+        for (y, row) in self.pixels.chunks_exact(self.columns).enumerate() {
+            let shown = |pixel: &[u8; 4]| pixel[3] > 0;
+            if let Some(first) = row.iter().position(shown) {
+                let last = row.iter().rposition(shown).unwrap_or(first);
+                (left, right) = (left.min(first as i32), right.max(last as i32 + 1));
+                (top, bottom) = (top.min(y as i32), y as i32 + 1);
+            }
+        }
+        [left..right, top..bottom]
+    }
+
     fn each(&self, color: impl Fn([f32; 2], Color) -> Color) -> Vec<u8> {
+        self.map_pixels(|position, pixel| color(position, pixel.map(|v| f32::from(v) / 255.)).map(|v| (v * 255. + 0.5) as u8))
+    }
+
+    fn map_pixels(&self, color: impl Fn([f32; 2], [u8; 4]) -> [u8; 4]) -> Vec<u8> {
         let point = |index: usize, axis: usize| (index as f32 + 0.5 - self.origin[axis]) / self.density[axis];
         let mut out = vec![0; self.pixels.len() * 4];
         let rows = out.as_chunks_mut::<4>().0.chunks_exact_mut(self.columns);
         for (y, (out, row)) in rows.zip(self.pixels.chunks_exact(self.columns)).enumerate() {
             for (x, (out, pixel)) in out.iter_mut().zip(row).enumerate() {
-                let [r, g, b, a] = color([point(x, 0), point(y, 1)], pixel.map(|v| f32::from(v) / 255.)).map(|v| (v * 255. + 0.5) as u8);
+                let [r, g, b, a] = color([point(x, 0), point(y, 1)], *pixel);
                 *out = [r.min(a), g.min(a), b.min(a), a];
             }
         }
@@ -516,11 +533,38 @@ impl Shade<'_> {
         let span = (self.size[0] + self.size[1] * SLANT).max(1.);
         let turn = self.time / period;
         let band = (turn - turn.floor()) * (1. + 2. * width) - width;
-        content.each(|[x, y], color| {
-            let far = (((x + y * SLANT) / span - band).abs() / width).clamp(0., 1.);
-            let share = (1. - far * far * (3. - 2. * far)) * 0.6 * color[3];
-            lit(color, |i| light[i] * share)
-        })
+        const STEP: usize = 16;
+        let bounded = width > 0. && light[..3].iter().all(|v| v.is_finite());
+        let mut out = vec![0; content.pixels.len() * 4];
+        let rows = out.as_chunks_mut::<4>().0.chunks_exact_mut(content.columns);
+        for (y, (row, source)) in rows.zip(content.pixels.chunks_exact(content.columns)).enumerate() {
+            let y = (y as f32 + 0.5 - content.origin[1]) / content.density[1];
+            let offset = |x: usize| {
+                let x = (x as f32 + 0.5 - content.origin[0]) / content.density[0];
+                (x + y * SLANT) / span - band
+            };
+            let (mut start, mut end) = (0, content.columns);
+            if bounded {
+                while start + STEP <= end && offset(start + STEP - 1) <= -width {
+                    start += STEP;
+                }
+                while end >= start + STEP && offset(end - STEP) >= width {
+                    end -= STEP;
+                }
+            }
+            for range in [0..start, end..content.columns] {
+                for (pixel, &[r, g, b, a]) in row[range.clone()].iter_mut().zip(&source[range]) {
+                    *pixel = [r.min(a), g.min(a), b.min(a), a];
+                }
+            }
+            for (x, (pixel, &input)) in row[start..end].iter_mut().zip(&source[start..end]).enumerate() {
+                let far = (offset(start + x).abs() / width).clamp(0., 1.);
+                let color = input.map(|v| f32::from(v) / 255.);
+                let share = (1. - far * far * (3. - 2. * far)) * 0.6 * color[3];
+                *pixel = lit(color, |i| light[i] * share).map(|v| (v * 255. + 0.5) as u8);
+            }
+        }
+        out
     }
 
     fn ripple(&self, content: &Content<'_>) -> Vec<u8> {
@@ -528,7 +572,7 @@ impl Shade<'_> {
         let origin = if given > 0. { [x, y] } else { self.size.map(|v| v / 2.) };
         let (height, frequency, decay) = (self.number(1, 12.), self.number(2, 15.), self.number(3, 8.));
         let (speed, elapsed) = (self.number(4, 1200.), self.time % self.number(5, 1.2));
-        content.each(|position, color| {
+        content.map_pixels(|position, color| {
             let away: [f32; 2] = from_fn(|i| position[i] - origin[i]);
             let far = length(away);
             let t = elapsed - far / speed;
@@ -537,8 +581,9 @@ impl Shade<'_> {
             }
             let rise = (frequency * t).sin() * (-decay * t).exp();
             let push = if far > 0. { height * rise / far } else { 0. };
-            let color = content.sample(from_fn(|i| position[i] + away[i] * push));
-            lit(color, |_| 0.3 * rise * color[3])
+            let [r, g, b, a] = content.sample(from_fn(|i| position[i] + away[i] * push));
+            let light = 0.3 * rise * a;
+            [r + light, g + light, b + light, a].map(|v| (v * 255. + 0.5) as u8)
         })
     }
 
@@ -641,7 +686,16 @@ impl Shade<'_> {
         let mut sum = Vec::new();
         let mut horizontal = vec![0.; content.columns];
         let pixels = [content.columns as f32, content.rows as f32];
-        for index in 0..count {
+        let covered = content.covered();
+        let near = |count: u32, axis: usize| {
+            let (side, Range { start, end }) = (block * content.density[axis], &covered[axis]);
+            let (before, after) = (*start as f32 - side - 1., *end as f32 + 1.);
+            let inside = |index: &u32| (before..after).contains(&(*index as f32 * side + content.origin[axis]));
+            let first = (0..count).find(inside).unwrap_or(count);
+            first..(first..count).find(|index| !inside(index)).unwrap_or(count)
+        };
+        let (near_x, near_y) = (near(columns, 0), near(rows, 1));
+        for index in near_y.flat_map(|row| near_x.clone().map(move |column| row * columns + column)) {
             let origin = [(index % columns) as f32 * block, (index / columns) as f32 * block];
             let sample = |axis: usize, offset: f32| (origin[axis] + offset * block) * content.density[axis] + content.origin[axis] - 0.5;
             if !content.scatter_row(sample(1, 0.5)).is_some_and(|row| row.covered(sample(0, 0.5))) {
@@ -734,15 +788,22 @@ impl Shade<'_> {
             }
         }
         let alphas: Vec<_> = content.pixels.iter().map(|pixel| f32::from(pixel[3])).collect();
+        let spans: Vec<_> = alphas.chunks_exact(content.columns).map(|row| {
+            let first = row.iter().position(|a| *a != 0.)?;
+            let last = row.iter().rposition(|a| *a != 0.)?;
+            Some((first as isize, &row[first..=last]))
+        }).collect();
         let mut near = vec![0.; content.columns];
         let mut out = Vec::with_capacity(content.pixels.len() * 4);
         for (y, row) in content.pixels.chunks_exact(content.columns).enumerate() {
             near.fill(0.);
             for (dx, dy, share) in &taps {
                 let Some(from) = y.checked_add_signed(*dy).filter(|from| *from < content.rows) else { continue };
-                let source = &alphas[from * content.columns..][..content.columns];
-                let (skip, start) = ((-dx).max(0) as usize, (*dx).max(0) as usize);
-                for (sum, alpha) in near.iter_mut().skip(skip).zip(source.iter().skip(start)) {
+                let Some((first, source)) = spans[from] else { continue };
+                let offset = first - dx;
+                let Some(target) = near.get_mut(offset.max(0) as usize..) else { continue };
+                let Some(source) = source.get((-offset).max(0) as usize..) else { continue };
+                for (sum, alpha) in target.iter_mut().zip(source) {
                     *sum += alpha * share;
                 }
             }
@@ -773,6 +834,29 @@ mod tests {
         let content = Content { pixels: &pixels, columns: side, rows: side, origin: [0.; 2], density: [1.; 2] };
         let shade = Shade { kind, time, size: [side as f32; 2], arguments: arguments(given), starts, columns: starts.len(), passes: &[] };
         shade.draw(&content).unwrap().as_chunks::<4>().0.to_vec()
+    }
+
+    #[test]
+    fn a_glow_is_the_same_wherever_its_view_stands() {
+        let glow = |side: usize, x: usize, y: usize| {
+            let block = |column: usize, row: usize| {
+                let (column, row) = (column.wrapping_sub(x), row.wrapping_sub(y));
+                if column < 6 && row < 4 && column != row { RED } else { EMPTY }
+            };
+            draw(Kind::Glow, 0., &[[1.; 4], [8., 0., 0., 0.]], &[], side, block)
+        };
+        let middle = glow(48, 20, 22);
+        assert!(middle[22 * 48 + 14][3] > 0 && middle[22 * 48 + 20][3] > 0);
+        for (side, x, y) in [(48, 0, 0), (48, 42, 44), (48, 3, 40), (12, 0, 5), (12, 6, 8), (7, 1, 3)] {
+            let moved = glow(side, x, y);
+            for row in 0..side {
+                for column in 0..side {
+                    let from = (row + 22).checked_sub(y).zip((column + 20).checked_sub(x)).filter(|(row, column)| *row < 48 && *column < 48);
+                    let expected = from.map_or(EMPTY, |(row, column)| middle[row * 48 + column]);
+                    assert_eq!(moved[row * side + column], expected, "{side} {x} {y} {column} {row}");
+                }
+            }
+        }
     }
 
     #[test]
@@ -827,6 +911,38 @@ mod tests {
                         let shade = Shade { kind: Kind::Wave, time, size: [columns as f32, rows as f32], arguments: arguments(&given), starts: &[], columns: 0, passes: &[] };
                         let expected = content.each(|[x, y], _| content.sample([x, y + (x / length * TAU + time * speed).sin() * height]));
                         assert_eq!(shade.draw(&content).unwrap(), expected);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn shimmer_matches_the_light_of_every_pixel() {
+        let mut rng = 47u32;
+        for (columns, rows) in [(1, 1), (15, 2), (16, 2), (17, 3), (31, 2), (32, 2), (33, 3), (127, 9), (400, 5)] {
+            let pixels: Vec<_> = (0..columns * rows).map(|_| {
+                rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+                rng.to_le_bytes()
+            }).collect();
+            for (density, origin) in [([1., 1.], [0., 0.]), ([2., 2.], [0.3, -1.7]), ([0.75, 1.25], [73.25, -8.5])] {
+                let content = Content { pixels: &pixels, columns, rows, origin, density };
+                let size = [columns as f32 / density[0], rows as f32 / density[1]];
+                for (light, width, period) in [([1., 1., 1., 0.3], 0.35, 2.), ([1., 0.4, 0., 1.], 0.02, 1.6), ([0.2, 0.9, 1., 0.7], 3., 0.7), ([1., 1., 1., 1.], -0.2, 1.)] {
+                    for step in 0..24 {
+                        let time = step as f32 * 0.09;
+                        let given = [light, [width, 0., 0., 0.], [period, 0., 0., 0.]];
+                        let shade = Shade { kind: Kind::Shimmer, time, size, arguments: arguments(&given), starts: &[], columns: 0, passes: &[] };
+                        let (ink, width, period) = (premultiplied(shade.arguments[0], WHITE), shade.number(1, 0.35), shade.number(2, 1.6));
+                        let span = (size[0] + size[1] * 0.3).max(1.);
+                        let turn = time / period;
+                        let band = (turn - turn.floor()) * (1. + 2. * width) - width;
+                        let expected = content.each(|[x, y], color| {
+                            let far = (((x + y * 0.3) / span - band).abs() / width).clamp(0., 1.);
+                            let share = (1. - far * far * (3. - 2. * far)) * 0.6 * color[3];
+                            lit(color, |i| ink[i] * share)
+                        });
+                        assert_eq!(shade.draw(&content).unwrap(), expected, "{columns}x{rows}, {density:?}, {width}, {time}");
                     }
                 }
             }
@@ -937,6 +1053,65 @@ mod tests {
         let given = [[4., 1., 0., 0.], [1., 0., 0., 0.], [16., 16., 1., 0.], [0.; 4], [0.; 4], [0.1, 0.1, 0., 0.]];
         let shown = scatter(0.3, &given, 32, |_, _| RED);
         assert_eq!((shown[16 * 32 + 16], shown[0]), (EMPTY, RED));
+    }
+
+    fn scatter_block_by_block(shade: &Shade<'_>, content: &Content<'_>) -> Vec<u8> {
+        let &[columns, rows, block, ..] = shade.starts else { return Vec::new() };
+        let scatter = Scatter::new(shade, [columns as u32, rows as u32], block, shade.arguments[0][1] as u32);
+        let mut sum = vec![CLEAR; content.pixels.len()];
+        for index in 0..columns as u32 * rows as u32 {
+            let origin = [(index % columns as u32) as f32 * block, (index / columns as u32) as f32 * block];
+            let empty = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]].iter().all(|at| content.sample([origin[0] + at[0] * block, origin[1] + at[1] * block])[3] <= 0.);
+            let Some(piece) = scatter.piece(index, origin).filter(|piece| !empty && piece.scale > 0. && piece.alpha > 0.) else { continue };
+            let half = block * piece.scale * 0.5;
+            let span = |axis: usize, most: usize| {
+                let edge = |v: f32| ((v * content.density[axis] + content.origin[axis]).round().max(0.) as usize).min(most);
+                let from = edge(piece.center[axis] - half);
+                from..edge(piece.center[axis] + half).max(from + 1).min(most)
+            };
+            for y in span(1, content.rows) {
+                for x in span(0, content.columns) {
+                    let color = content.sample(from_fn(|i| {
+                        let point = ([x, y][i] as f32 + 0.5 - content.origin[i]) / content.density[i];
+                        origin[i] + ((point - piece.center[i] + half) / (2. * half)).clamp(0., 1.) * block
+                    }));
+                    let (alpha, under) = (color[3] * piece.alpha, &mut sum[y * content.columns + x]);
+                    *under = from_fn(|i| if i < 3 { (color[i] + piece.glow * color[3]).min(color[3]) * piece.alpha } else { alpha } + under[i] * (1. - alpha));
+                }
+            }
+        }
+        sum.iter().flat_map(|color| {
+            let [r, g, b, a] = color.map(|v| (v.clamp(0., 1.) * 255. + 0.5) as u8);
+            [r.min(a), g.min(a), b.min(a), a]
+        }).collect()
+    }
+
+    #[test]
+    fn a_scatter_skips_only_blocks_without_content() {
+        let shade = |x: usize, y: usize| [(x * 37 + y * 11) as u8, (x * 5) as u8, (y * 23) as u8, 255];
+        let padded = |x: usize, y: usize| if (14..47).contains(&x) && (15..30).contains(&y) { shade(x, y) } else { EMPTY };
+        let faint = |x: usize, y: usize| if y == 9 && (5..52).contains(&x) || (9..33).contains(&y) && (28..31).contains(&x) { [1, 0, 1, 1] } else { EMPTY };
+        let clear = |_: usize, _: usize| EMPTY;
+        let pictures: [(&str, &dyn Fn(usize, usize) -> [u8; 4]); 4] = [("full", &shade), ("padded", &padded), ("faint", &faint), ("clear", &clear)];
+        for (name, picture) in pictures {
+            let pixels: Vec<_> = (0..61 * 47).map(|i| picture(i % 61, i / 61)).collect();
+            for (density, origin) in [([1.; 2], [0.; 2]), ([2.; 2], [0.; 2]), ([1.5, 1.25], [0.3, -1.7]), ([2.9, 0.61], [12.5, 4.])] {
+                let content = Content { pixels: &pixels, columns: 61, rows: 47, origin, density };
+                let size = [61. / density[0], 47. / density[1]];
+                for (block, front) in [(1., [1., 0.3, 0., 0.]), (2., [size[0] / 2., size[1] / 2., 1., 0.]), (7.3, [-0.4, 1., 0., 0.])] {
+                    let given = [[block, 9., 0., 0.], [0.8, 0.3, 0.2, 3.], front, [60., 0.5, 0.2, -0.4], [20., -240., 0.8, 1.5], [0.35, 0.75, 0.6, 0.1], [1.2, 0.4, 0.7, 0.5], [0.2, 0.4, 0., 0.]];
+                    let starts = [(size[0] / block).ceil(), (size[1] / block).ceil(), block, 0.];
+                    for time in [0., 0.2, 0.55, 1.1] {
+                        let shade = Shade { kind: Kind::Scatter, time, size, arguments: arguments(&given), starts: &starts, columns: 0, passes: &[] };
+                        let (shown, expected) = (shade.draw(&content).unwrap(), scatter_block_by_block(&shade, &content));
+                        assert!(shown == expected, "{name}, {density:?}, block {block}, {time} s");
+                        if time == 0. && block == 1. && density == [1.; 2] {
+                            assert_eq!(shown.as_chunks().0, pixels, "{name}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -271,6 +271,34 @@ final class KernelTests: XCTestCase {
         XCTAssertGreaterThan(rt.compiledKernelCount, 0)
     }
 
+    func testAnEvaluationThatCostsMoreThanItsKernelIsTheLastInterpretedOne() throws {
+        let doc = try LoomCompiler.compile("""
+        state rows = []
+        func area(r) = r.w * r.h + r.w * 2 + r.h * 2 + (r.w > r.h ? r.w - r.h : r.h - r.w)
+        func areas(list) {
+            let known = map(list, r => area(r))
+            return sum(known) + count(known)
+        }
+        VStack { Text("\\(areas(rows))") }
+        """)
+        func compiled(rows: Int, trust: LoomTrust) throws -> [Int] {
+            LoomDocumentCache.purge()
+            let runtime = LoomRuntime(document: doc, trust: trust)
+            _ = runtime.flush()
+            return try (1...3).map { round in
+                runtime.set("rows", .list((0..<rows).map { .record(["w": .int($0 + round), "h": .int($0)]) }))
+                _ = runtime.flush()
+                let expected = (0..<rows).reduce(rows) { sum, h in sum + (h + round) * h + (h + round) * 2 + h * 2 + round }
+                XCTAssertEqual(try XCTUnwrap(runtime.root.children.first?.children.first ?? runtime.root.children.first).style.text, "\(expected)")
+                return runtime.compiledKernelCount
+            }
+        }
+        XCTAssertEqual(try compiled(rows: 2_000, trust: .app), [0, 1, 1])
+        XCTAssertEqual(try compiled(rows: 40, trust: .app), [0, 0, 0])
+        XCTAssertEqual(try compiled(rows: 2, trust: .app), [0, 0, 0])
+        XCTAssertEqual(try compiled(rows: 2_000, trust: .user), [0, 0, 0])
+    }
+
     func testRuntimeUsesKernelForHotHandlers() throws {
         let doc = try LoomCompiler.compile("""
         state ents = map(range(50), i => ["x": i, "v": i % 3])

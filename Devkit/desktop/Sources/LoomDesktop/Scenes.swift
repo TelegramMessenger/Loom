@@ -4,6 +4,7 @@ import Foundation
 import Loom2D
 import Loom3D
 import LoomCore
+import LoomUI
 
 final class Scenes {
     private final class Shown {
@@ -93,30 +94,32 @@ final class Scenes {
     private static let terrainPatience = 20.0
 
     private unowned let screen: Screen
+    let panels: ScenePanels?
     private var shown: [Shown] = []
     var pendingLayout = false
     private var press: (scene: Shown, point: CGPoint)?
     private var isHeld = false
     private var pointer: CGPoint?
     private var hoveredID = ""
-    private var heldKeys: Set<String> = []
+    let gameKeys: LoomGameKeys
     private let handlers: Set<String>
-    private let handlesKeys: Bool
     private let animationEventParameters: Int
 
     private let materials: [String: LoomShaderProgram]
 
     init(_ screen: Screen) {
         self.screen = screen
+        panels = SceneDriver3D.holdsPanels(screen.document) ? ScenePanels(screen) : nil
         materials = SceneDriver3D.materials(in: screen.document)
         handlers = Set(screen.document.handlers.map(\.name))
-        handlesKeys = handlers.contains("key")
+        gameKeys = LoomGameKeys(screen.document, hearsKeyUp: false)
         animationEventParameters = screen.document.handlers.first { $0.name == "animationEvent" }?.parameters ?? 1
     }
 
-    var takesKeys: Bool { handlesKeys && images > 0 }
+    var hearsKeys: Bool { handlers.contains("key") && images > 0 }
     var bufferBytes: Int { shown.reduce(0) { $0 + $1.driver.bufferBytes } }
     var images: Int { shown.count { $0.image != nil } }
+    var first: SceneDriver3D? { shown.first?.driver }
     var isRunning: Bool { shown.contains { $0.cancelFrames != nil } }
 
     func picture(_ index: Int) -> (width: Int, height: Int, pixels: [UInt8])? {
@@ -124,7 +127,8 @@ final class Scenes {
     }
 
     func install(in libraries: LoomLibraries) -> LoomLibraries {
-        SceneDriver3D.installingPhysics(in: libraries, for: screen.document, scenes: { [weak self] in
+        LoomStandardLibrary.scopedPluginQueries["g3d.keys"] = { _, origin in (origin as? Screen)?.scenes?.gameKeys.list ?? .null }
+        return SceneDriver3D.installingPhysics(in: libraries, for: screen.document, scenes: { [weak self] in
             guard let self else { return [] }
             if self.pendingLayout { self.sync() }
             return self.shown.map(\.driver)
@@ -156,6 +160,7 @@ final class Scenes {
         for (index, element) in found.enumerated() {
             shown[index].driver.sync(element, primary: index == 0 && drivesClock)
         }
+        panels?.hold(shown.first?.driver, of: found.first)
     }
 
     func paint(_ element: Element, _ canvas: Canvas, _ bounds: CGRect, _ radii: Radii, turn: Int, visible: Area) {
@@ -164,6 +169,7 @@ final class Scenes {
         let magnitude = canvas.t.magnitude * canvas.scale, width = Double(bounds.width) * magnitude, height = Double(bounds.height) * magnitude
         guard width >= 1, height >= 1, width.isFinite, height.isFinite else { return }
         let fit = min(1, Self.longestSide / max(width, height))
+        panels?.paint(in: scene.driver, backing: canvas.scale)
         if GlassHost.capturing { scene.driver.finishTerrain(within: Self.terrainPatience) }
         if scene.draw(width: max(1, Int((width * fit).rounded())), height: max(1, Int((height * fit).rounded())), screen: screen, size: bounds.size) {
             let image = scene.image ?? loom_image_create()
@@ -178,13 +184,14 @@ final class Scenes {
         for scene in shown {
             guard scene.turn == turn else {
                 scene.release()
+                panels?.release(from: scene.driver)
                 continue
             }
             guard scene.driver.wantsClock else {
                 scene.rest()
                 continue
             }
-            let rate = Self.frameRate(drawMs: scene.driver.drawMs)
+            let rate = GlassHost.capturing ? Self.frameRates[0] : Self.frameRate(drawMs: scene.driver.drawMs)
             guard rate != scene.rate else { continue }
             scene.rest()
             scene.rate = rate
@@ -199,7 +206,7 @@ final class Scenes {
     }
 
     private func target(at point: CGPoint) -> (scene: Shown, local: CGPoint)? {
-        guard let (element, local) = screen.hit(point, { $0.kind == .scene3D || Screen.interactive($0) || $0.style.physics != .null }),
+        guard let (element, local) = screen.hit(point, { $0.kind == .scene3D || (Screen.interactive($0) || $0.style.physics != .null) && panels?.letsPointerThrough($0) != true }),
               let scene = shown.first(where: { $0.element === element }) else { return nil }
         return (scene, local)
     }
@@ -223,12 +230,12 @@ final class Scenes {
         _ = screen.runtime.handle("tap3d", arguments)
     }
 
-    func key(_ name: String, isRepeat: Bool) -> Bool {
-        if isRepeat { return heldKeys.contains(name) }
-        heldKeys.remove(name)
-        guard screen.offers("key", [.string(name), .bool(true)]) else { return false }
-        heldKeys.insert(name)
-        return true
+    func pressKey(_ name: String, isRepeat: Bool) -> Bool {
+        images > 0 && gameKeys.press(name, name: name, isRepeat: isRepeat) { screen.offers("key", $0) }
+    }
+
+    func releaseKey(_ name: String) {
+        for event in gameKeys.release(name)?.events ?? [] { _ = screen.runtime.handle(event.name, event.arguments) }
     }
 
     func cancelPress() { (press, isHeld) = (nil, false) }

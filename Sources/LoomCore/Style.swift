@@ -2157,6 +2157,23 @@ public struct Style: Hashable {
         d.isFinite ? CGFloat(max(0, min(LoomRuntimeLimits.fontSize, d))) : nil
     }
 
+    static func opacity(_ v: Value) -> CGFloat { finite(v) ?? 1 }
+
+    static func applyPose(_ key: PropKey, _ v: Value, to rare: inout RareBox?) {
+        let number = finite(v)
+        mutateStyleBox(&rare) {
+            switch key {
+            case .offsetX: $0.offsetX = number ?? 0
+            case .offsetY: $0.offsetY = number ?? 0
+            case .scale: $0.scale = number ?? 1
+            case .scaleX: $0.scaleX = number ?? 1
+            case .scaleY: $0.scaleY = number ?? 1
+            case .rotation: $0.rotation = number ?? 0
+            default: break
+            }
+        }
+    }
+
     mutating func apply(_ key: PropKey, _ v: Value) {
         switch key {
         case .text: text = v.text
@@ -2186,7 +2203,7 @@ public struct Style: Hashable {
         case .cornerRadius: cornerRadius = Style.finite(v) ?? 0
         case .borderColor: borderColor = ColorRef.operand(v)
         case .borderWidth: borderWidth = Style.finite(v) ?? 0
-        case .opacity: opacity = Style.finite(v) ?? 1
+        case .opacity: opacity = Style.opacity(v)
         case .shadow: shadow = Style.finite(v) ?? 0
         case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures:
             fontSet = true
@@ -2217,11 +2234,7 @@ public struct Style: Hashable {
             var appear = ""
             if case let .record(r) = v, let a = r["appear"] { appear = a.text }
             if appear != animationAppear { animationAppear = appear }
-        case .offsetX: offsetX = Style.finite(v) ?? 0
-        case .offsetY: offsetY = Style.finite(v) ?? 0
-        case .scale: scale = Style.finite(v) ?? 1
-        case .scaleX: scaleX = Style.finite(v) ?? 1
-        case .scaleY: scaleY = Style.finite(v) ?? 1
+        case .offsetX, .offsetY, .scale, .scaleX, .scaleY, .rotation: Style.applyPose(key, v, to: &rare)
         case .colorAnimation:
             let (duration, curve) = LoomCurve.parse(v)
             colorCurve = duration > 0 ? (curve ?? LoomCurve(kind: .timing("default"), duration: duration, delay: 0)) : nil
@@ -2235,7 +2248,6 @@ public struct Style: Hashable {
         case .glassGroup: glassGroup = v == .null || v == .bool(false) ? -1 : max(0, Style.finite(v) ?? 0)
         case .linear: linear = v
         case .playback: playback = v
-        case .rotation: rotation = Style.finite(v) ?? 0
         case .id: id = v.text
         case .accessibilityLabel: accessibilityLabel = v.text
         case .accessibilityRole: accessibilityRole = v.text

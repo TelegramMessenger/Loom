@@ -73,7 +73,7 @@ final class SceneTests: XCTestCase {
 
     func testTheSceneKeepsToItsClipAndOpacity() throws {
         let red = scene("Mesh(.box).size([20, 20, 1]).material(.unlit(\"#ff0000\"))") + ".frame(width: 100, height: 100)"
-        for look in ["", ".cornerRadius(50).clip()", ".opacity(0.5)"] {
+        for look in ["", ".cornerRadius(50).clip()", ".opacity(0.8)"] {
             XCTAssertEqual(try shot(rect("#ffffff", 200) + "; " + red + look), try shot(rect("#ffffff", 200) + "; " + rect("#ff0000", 100) + look), look)
         }
     }
@@ -87,6 +87,8 @@ final class SceneTests: XCTestCase {
         let still = scene("Mesh(.box).material(.unlit(\"#ff0000\"))") + whole, moving = scene("Mesh(.box).move([1, 0, 0]).material(.unlit(\"#ff0000\"))") + whole
         XCTAssertEqual(try shot(still, ["--wait", "0.05"]), try shot(still))
         XCTAssertNotEqual(try shot(moving, ["--wait", "0.05"]), try shot(moving))
+        let slow = scene(Array(repeating: "Mesh(.sphere).move([1, 0, 0]).material(.unlit(\"#ff0000\"))", count: 6).joined(separator: "; ")) + whole
+        XCTAssertNotEqual(try shot(slow, ["--wait", "0.02"]), try shot(slow))
     }
 
     func testAMovingNodeMovesInTheWindow() throws {

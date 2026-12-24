@@ -18,20 +18,48 @@ final class PortableFills {
         let time: Float
         var place = ""
         var count = 0
+        var records: UInt32?
+        var shader = ""
+        var image: InstanceImage?
     }
 
     private final class Shown {
         var key: Key?
         var bgra: [UInt8] = []
+        var rows = 1
         var turn = 0
+        var order = 0
+        var moves = false
+        var cost = 0.0
+        var drawn = 0
+        var drawRank = 0
+        var mayDraw = true
+        var wanted: InstanceImage?
+        var loaded = 0
+        var loadRank = 0
+        var mayLoad = true
     }
 
     private let programs: [String: LoomShaderProgram]
     private var machines: [String: LoomShaderMachine] = [:]
+    private var works: [String: Double] = [:]
     private var shown: [ObjectIdentifier: Shown] = [:]
     private var spent = 0.0
+    private var recorded = 0.0
     private(set) var computed = 0
     let shaders: DocumentShaders
+    private var movingLists = 0
+    private var painted = 0
+    private static let recordSide = 512.0
+    private static let leastRecordSide = 96.0
+    private static let recordBudget = 4e6
+    private static let movingBudget = 3e6
+    private static let boxWork = 4.0
+    private static let recordWork = 8.0
+    private static let pixelWork = 12.0
+    private static let texturePixels = 4 * 1_048_576
+    private var remainingPixels = texturePixels
+    private var textures: [InstanceImage: (pixels: InstancePixels, turn: Int)] = [:]
 
     init(_ document: Document) {
         shaders = DocumentShaders(document)
@@ -43,6 +71,8 @@ final class PortableFills {
     }
 
     func draws(_ name: String) -> Bool { programs[name]?.kind == .fill }
+
+    func instances(_ name: String) -> Bool { programs[name]?.kind == .instance }
 
     func places(_ name: String, with place: String) -> Bool { programs[name]?.kind == .instance && programs[place]?.kind == .place }
 
@@ -82,64 +112,125 @@ final class PortableFills {
         held.turn = turn
         let key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, place: place, count: count)
         if held.key == key { return (held.bgra, width) }
-        let scale = SIMD2(Float(width) / Float(size.width), Float(height) / Float(size.height))
-        for machine in [fragment, placer] {
-            machine.set(.size, SIMD4(Float(size.width), Float(size.height), 0, 0))
-            machine.set(.targetSize, SIMD4(Float(size.width), Float(size.height), 0, 0))
-            machine.set(.scale, SIMD4(scale.x, 0, 0, 0))
-            machine.set(.time, SIMD4(time, 0, 0, 0))
-            for (i, v) in arguments.values.enumerated() { machine.setArgument(i, v) }
-        }
-        placer.set(.instanceOpacity, SIMD4(1, 0, 0, 0))
-        placer.set(.instanceCellRect, SIMD4(0, 0, 1, 1))
-        fragment.set(.instanceCellRect, SIMD4(0, 0, 1, 1))
         var color = [SIMD4<Float>](repeating: .zero, count: width * height)
-        for index in 0 ..< count {
-            placer.set(.instanceIndex, SIMD4(Float(index), 0, 0, 0))
-            let p = placer.place()
-            guard p.count == 16, p.allSatisfy(\.isFinite), p[12] > 0, p[2] > 0 else { continue }
-            let center = SIMD2(p[0], p[1]), side = p[2], turn = SIMD2(cos(p[3]), sin(p[3]))
-            let reach = side * 0.5 * (abs(turn.x) + abs(turn.y))
-            let x0 = max(0, Int(((center.x - reach) * scale.x).rounded(.down))), x1 = min(width, Int(((center.x + reach) * scale.x).rounded(.up)))
-            let y0 = max(0, Int(((center.y - reach) * scale.y).rounded(.down))), y1 = min(height, Int(((center.y + reach) * scale.y).rounded(.up)))
-            guard x0 < x1, y0 < y1 else { continue }
-            fragment.set(.instanceOpacity, SIMD4(min(p[12], 1), 0, 0, 0))
-            fragment.set(.instanceCell, SIMD4(p[13], 0, 0, 0))
-            fragment.set(.instanceIndex, SIMD4(Float(index), 0, 0, 0))
-            fragment.set(.instanceArgs, SIMD4(p[4], p[5], p[6], p[7]))
-            fragment.set(.instanceCellBox, SIMD4(p[8], p[9], p[10], p[11]))
-            for y in y0 ..< y1 {
-                for x in x0 ..< x1 {
-                    let point = SIMD2((Float(x) + 0.5) / scale.x, (Float(y) + 0.5) / scale.y), d = point - center
-                    let uv = SIMD2(d.x * turn.x + d.y * turn.y, d.y * turn.x - d.x * turn.y) / side + 0.5
-                    guard uv.x >= 0, uv.x <= 1, uv.y >= 0, uv.y <= 1 else { continue }
-                    fragment.set(.position, SIMD4(point.x, point.y, 0, 0))
-                    fragment.set(.instanceUV, SIMD4(uv.x, uv.y, 0, 0))
-                    fragment.set(.instanceCellUV, SIMD4(uv.x, uv.y, 0, 0))
-                    let v = fragment.run()
-                    guard v.x.isFinite, v.y.isFinite, v.z.isFinite, v.w.isFinite else { continue }
-                    let src = SIMD4(max(v.x, 0), max(v.y, 0), max(v.z, 0), min(max(v.w, 0), 1)), at = y * width + x
-                    color[at] = src + color[at] * (1 - src.w)
-                }
-            }
-        }
-        func byte(_ v: Float) -> UInt8 { UInt8(min(max(v, 0), 1) * 255 + 0.5) }
-        var bgra = [UInt8](repeating: 0, count: width * height * 4)
-        for (at, v) in color.enumerated() {
-            let a = min(v.w, 1)
-            bgra[at * 4] = byte(min(v.z, a))
-            bgra[at * 4 + 1] = byte(min(v.y, a))
-            bgra[at * 4 + 2] = byte(min(v.x, a))
-            bgra[at * 4 + 3] = byte(a)
-        }
+        LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: count, size: SIMD2(Float(size.width), Float(size.height)), width: width, height: height,
+                               time: time, arguments: arguments.values, into: &color)
+        let bgra = InstanceRaster.bgra(color)
         held.key = key
         held.bgra = bgra
         computed += 1
         return (bgra, width)
     }
 
+    private func pixels(_ image: InstanceImage, for held: Shown, turn: Int) -> (pixels: InstancePixels?, waits: Bool) {
+        if let known = textures[image] {
+            textures[image]?.turn = turn
+            return (known.pixels, false)
+        }
+        guard let area = image.area else { return (nil, false) }
+        held.wanted = image
+        guard held.mayLoad, area <= remainingPixels else { return (nil, true) }
+        remainingPixels -= area
+        held.loaded = turn
+        let made = image.pixels()
+        if let made, image.stamp > 0 { textures[image] = (made, turn) }
+        return (made, false)
+    }
+
+    private func work(_ name: String) -> Double {
+        if let known = works[name] { return known }
+        let made = programs[name]?.work ?? 1
+        works[name] = made
+        return made
+    }
+
+    func records(_ name: String, targets: [LoomShaderInstanceSpec], positions: [[Float]], asset: InstanceAsset?, image: InstanceImage?,
+                 for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, time: Float, moving: Bool, turn: Int) -> (picture: (bgra: [UInt8], width: Int)?, waits: Bool) {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
+              magnitude.isFinite, magnitude > 0, targets.count == positions.count else { return (nil, false) }
+        var fit = min(magnitude, Self.recordSide / max(Double(size.width), Double(size.height)))
+        func side(_ length: CGFloat) -> Int { max(1, Int((Double(length) * fit).rounded())) }
+        var width = side(size.width), height = side(size.height)
+        let id = ObjectIdentifier(e), held = shown[id] ?? Shown()
+        shown[id] = held
+        held.turn = turn
+        let key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, records: e.styleStamp, shader: name, image: image)
+        if !moving, held.key == key { return (held.bgra.isEmpty ? nil : (held.bgra, held.bgra.count / 4 / held.rows), false) }
+        let holds = !held.bgra.isEmpty && held.key?.shader == name
+        painted += 1
+        held.order = painted
+        held.moves = moving
+        let last = holds ? (held.bgra, held.bgra.count / 4 / held.rows) : nil
+        if moving, holds, !held.mayDraw { return (last, true) }
+        let fragment = instances(name) ? machine(name) : nil
+        var texture: InstanceTexture?
+        if let asset, let image, fragment != nil || name == "atlas" {
+            let found = pixels(image, for: held, turn: turn)
+            if found.waits { return (last, true) }
+            texture = found.pixels.flatMap { InstanceTexture($0, columns: asset.columns, rows: asset.rows, linear: asset.linear) }
+        }
+        held.key = nil
+        guard fragment != nil || texture != nil else { return (nil, false) }
+        let keeps = !moving && (asset == nil || texture != nil && image?.stamp != 0)
+        let share = Self.movingBudget / Double(max(1, movingLists)), left = max(Self.movingBudget - recorded, Self.movingBudget / 16)
+        let limit = keeps ? Self.recordBudget : holds ? share : min(share, left)
+        let weight = Self.pixelWork + (fragment == nil ? 0 : work(name))
+        let quads = targets.enumerated().compactMap { InstanceQuad($1, values: positions[$0], index: $0, grid: texture?.grid) }
+        func cost() -> Double {
+            let pixels = InstanceRaster.pixels(quads, width: width, height: height, size: size)
+            return Double(width * height) + Double(quads.count) * Self.recordWork + pixels.boxes * Self.boxWork + pixels.covered * weight
+        }
+        var spending = cost()
+        let least = Self.leastRecordSide / max(Double(size.width), Double(size.height))
+        while spending > (fit > least ? limit : Self.recordBudget), width > 1 || height > 1 {
+            let next = fit * min(0.85, (limit / spending).squareRoot())
+            fit = fit > least ? max(least, next) : next
+            (width, height) = (side(size.width), side(size.height))
+            spending = cost()
+        }
+        var bgra: [UInt8] = []
+        if spending <= Self.recordBudget {
+            let raster = InstanceRaster(width: width, height: height, size: size, fragment: fragment, texture: texture, arguments: arguments.values, time: time)
+            quads.forEach(raster.draw)
+            bgra = InstanceRaster.bgra(raster.color)
+            computed += 1
+            if !keeps { recorded += spending }
+        }
+        held.key = key
+        held.bgra = bgra
+        held.rows = height
+        held.cost = spending
+        held.drawn = turn
+        if !keeps { held.key?.records = nil }
+        return (bgra.isEmpty ? nil : (bgra, width), false)
+    }
+
     func finish(turn: Int) {
         spent = 0
+        recorded = 0
+        painted = 0
+        remainingPixels = Self.texturePixels
+        textures = textures.filter { $0.value.turn >= turn }
         shown = shown.filter { $0.value.turn >= turn }
+        let moving = shown.values.filter { $0.moves && $0.order > 0 }.sorted { ($0.drawn, $0.drawRank, $0.order) < ($1.drawn, $1.drawRank, $1.order) }
+        movingLists = moving.count
+        var planned = 0.0
+        for (rank, list) in moving.enumerated() {
+            list.drawRank = rank
+            list.mayDraw = planned == 0 || planned + list.cost <= Self.movingBudget
+            if list.mayDraw { planned += list.cost }
+        }
+        var images = Set<InstanceImage>(), area = 0
+        let loading = shown.values.filter { $0.wanted != nil }.sorted { ($0.loaded, $0.loadRank, $0.order) < ($1.loaded, $1.loadRank, $1.order) }
+        for (rank, list) in loading.enumerated() {
+            list.loadRank = rank
+            if let image = list.wanted, images.insert(image).inserted { area += image.area ?? 0 }
+            list.mayLoad = area <= Self.texturePixels
+        }
+        for held in shown.values {
+            if held.wanted == nil { held.mayLoad = true }
+            held.wanted = nil
+            held.order = 0
+        }
     }
 }

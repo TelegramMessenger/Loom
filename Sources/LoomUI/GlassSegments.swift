@@ -1,41 +1,6 @@
 import Foundation
 import LoomCore
 
-final class SegmentsBox {
-    typealias Key = LoomSegmentsLabels
-
-    let key: Key
-    let boxes: [TextBox]
-    let sizes: [CGSize]
-
-    var overlappingFrames: [CGRect] {
-        let height = key.compact ? LoomSegmentsGeometry.compactHeight : LoomSegmentsGeometry.height
-        return LoomSegmentsGeometry.overlappingFrames(labelWidths: sizes.map { $0.width }, height: height)
-    }
-
-    var hasIcons: Bool { key.icons.contains { !$0.isEmpty } }
-
-    init(key: Key, boxes: [TextBox]) {
-        self.key = key
-        self.boxes = boxes
-        self.sizes = boxes.enumerated().map { index, box in
-            LoomSegmentsGeometry.itemSize(text: box.size, iconCount: key.icons.indices.contains(index) ? key.icons[index].count : 0)
-        }
-    }
-}
-
-extension TextSystem {
-    func segmentsBox(_ e: Element) -> SegmentsBox {
-        let key = SegmentsBox.Key(e, themed: theme.compactSegmentStyle)
-        if let b = e.textLayout as? SegmentsBox, b.key == key { return b }
-        let font = key.font(e.effectiveFont)
-        let boxes = key.titles.map { box(for: TextKey(text: $0, font: font, lineLimit: 1, align: .start, strike: false, underline: false)) }
-        let b = SegmentsBox(key: key, boxes: boxes)
-        e.textLayout = b
-        return b
-    }
-}
-
 extension LoomSegmentsTransition {
     var lens: LoomLensAnimation {
         switch self {
@@ -189,7 +154,7 @@ final class SegmentsLayer: LoomLayer {
         let layer = LoomLensLayers.plain()
         var accessory: Accessory?
         var textSize = CGSize.zero
-        var rendered: (serial: UInt64, color: CGColor, scale: CGFloat)?
+        var rendered: (serial: UInt64, color: CGColor, scale: CGFloat, space: CGColorSpace)?
         var images: (selected: CGImage?, inactive: CGImage?)?
 
         init() {
@@ -432,10 +397,12 @@ final class SegmentsLayer: LoomLayer {
         state.layout.labelSizes = box?.sizes ?? Array(repeating: .zero, count: labels.count)
         let animated = selectedIndex != nil
         for (i, label) in labels.enumerated() {
-            label.rendered = nil
+            let hadAccessory = label.accessory != nil
+            if box == nil || label.images != nil || content.inactiveInk != nil { label.rendered = nil }
             label.images = nil
             label.textSize = box?.boxes[i].size ?? .zero
             syncAccessory(of: label, names: box != nil && i < content.icons.count ? content.icons[i] : [], animated: animated)
+            if hadAccessory != (label.accessory != nil) { label.rendered = nil }
         }
     }
 
@@ -444,8 +411,8 @@ final class SegmentsLayer: LoomLayer {
             let target = label.accessory?.text ?? label.layer
             label.layer.contentsScale = contentsScale
             target.contentsScale = contentsScale
-            if let r = label.rendered, r.serial == b.serial, r.color == color, r.scale == contentsScale { continue }
-            label.rendered = (b.serial, color, contentsScale)
+            if let r = label.rendered, r.serial == b.serial, r.color == color, r.scale == contentsScale, r.space == rasterSpace { continue }
+            label.rendered = (b.serial, color, contentsScale, rasterSpace)
             target.bounds = CGRect(origin: .zero, size: b.size)
             let selected = TextRasterizer.draw(b, color: color, size: b.size, scale: contentsScale, inset: Insets(), align: .start, space: rasterSpace)
             if let inactiveInk = content.inactiveInk {

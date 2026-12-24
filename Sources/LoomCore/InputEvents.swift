@@ -6,7 +6,7 @@ public enum LoomEventKind: Hashable, Sendable {
     case otherDown, otherDragged, otherUp
     case moved, entered, exited
     case scroll, magnify, smartMagnify, rotate, swipe
-    case keyDown, keyUp, modifiersChanged
+    case keyDown, keyUp, modifiersChanged, pressure
     case other
 }
 
@@ -33,6 +33,34 @@ public protocol LoomInputEvent: AnyObject {
     var isARepeat: Bool { get }
     var characters: String? { get }
     var charactersIgnoringModifiers: String? { get }
+}
+
+open class LoomForwardedEvent: LoomInputEvent {
+    public let source: LoomInputEvent
+    public init(_ source: LoomInputEvent) { self.source = source }
+
+    public var eventKind: LoomEventKind { source.eventKind }
+    public var eventWindow: LoomHostWindow? { source.eventWindow }
+    public var eventPhase: LoomEventPhase { source.eventPhase }
+    public var eventMomentum: LoomEventPhase { source.eventMomentum }
+    public var eventModifiers: LoomModifierFlags { source.eventModifiers }
+    public var rawScrollDelta: (x: Double, y: Double, count: Int) { source.rawScrollDelta }
+    public var timestamp: TimeInterval { source.timestamp }
+    public var locationInWindow: CGPoint { source.locationInWindow }
+    public var eventNumber: Int { source.eventNumber }
+    public var clickCount: Int { source.clickCount }
+    public var deltaX: CGFloat { source.deltaX }
+    public var deltaY: CGFloat { source.deltaY }
+    public var scrollingDeltaX: CGFloat { source.scrollingDeltaX }
+    public var scrollingDeltaY: CGFloat { source.scrollingDeltaY }
+    public var hasPreciseScrollingDeltas: Bool { source.hasPreciseScrollingDeltas }
+    public var isDirectionInvertedFromDevice: Bool { source.isDirectionInvertedFromDevice }
+    public var magnification: CGFloat { source.magnification }
+    public var rotation: Float { source.rotation }
+    public var keyCode: UInt16 { source.keyCode }
+    public var isARepeat: Bool { source.isARepeat }
+    public var characters: String? { source.characters }
+    public var charactersIgnoringModifiers: String? { source.charactersIgnoringModifiers }
 }
 
 public struct LoomPointerCapture {
@@ -66,6 +94,14 @@ public extension LoomInputHost {
 public enum LoomKeyNames {
     private static let digits: [UInt16: Int] = [29: 0, 18: 1, 19: 2, 20: 3, 21: 4, 23: 5, 22: 6, 26: 7, 28: 8, 25: 9, 82: 0, 83: 1, 84: 2, 85: 3, 86: 4, 87: 5, 88: 6, 89: 7, 91: 8, 92: 9]
 
+    private static let codes: [String: UInt16] = {
+        var codes: [String: UInt16] = ["left": 123, "right": 124, "down": 125, "up": 126, "escape": 53, "pageup": 116, "pagedown": 121, "home": 115, "end": 119,
+                                       "enter": 36, "backspace": 51, "delete": 117, "space": 49, "tab": 48, "-": 27, "=": 24, "[": 33, "]": 30, ",": 43, ".": 47, "/": 44, ";": 41, "'": 39, "`": 50, "\\": 42]
+        for (index, letter) in "asdfhgzxcv bqweryt123465=97-80]ou[ip lj'k;\\,/nm.".enumerated() where letter.isLetter || letter.isNumber { codes[String(letter)] = UInt16(index) }
+        return codes
+    }()
+
+    public static func code(of name: String) -> UInt16? { codes[name] }
     public static func digit(_ keyCode: UInt16) -> Int? { digits[keyCode] }
 
     public static func navigation(_ keyCode: UInt16) -> String? {

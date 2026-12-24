@@ -28,6 +28,7 @@ public final class LoomShaders {
     private var scatterVertex: MTLFunction?
     private var pipelines: [String: MTLRenderPipelineState] = [:]
     private var missing: Set<String> = []
+    private var spriteBuffers: [Int: MTLBuffer] = [:]
     private var documentLibraries: [Int: MTLLibrary] = [:] {
         didSet { if documentLibraries.count > LoomShaders.maxDocumentLibraries { evict() } }
     }
@@ -53,9 +54,9 @@ public final class LoomShaders {
                                                  "loom_glasswave_content", "loom_glasswave_multiply", "loom_glasswave_mask", "loom_glasswave_displacement",
                                                  "glasswave_content", "glasswave_multiply", "glasswave_mask", "glasswave_displacement",
                                                  "canvas_vert", "quad_vert", "capture_frag", "downsample_frag", "box_downsample_frag", "glass_frag",
-                                                 "tint_frag", "rim_frag", "foreground_frag", "glass_frag_sdf", "tint_frag_sdf", "rim_frag_sdf", "foreground_frag_sdf", "gc_vert", "gc_vibrant_frag", "gc_vibrant_off_frag", "gc_soften_frag", "gc_over_frag", "gc_over_p_frag", "gc_group_frag", "gc_displace_frag", "gc_displace_native_frag", "gc_mix_frag", "gc_clip_frag", "loom_glass_diff_frag", "loom_glass_diff_keep_frag", "loom_glass_over_frag",
+                                                 "tint_frag", "rim_frag", "foreground_frag", "glass_frag_sdf", "tint_frag_sdf", "rim_frag_sdf", "foreground_frag_sdf", "gc_vert", "gc_vibrant_frag", "gc_vibrant_off_frag", "gc_soften_frag", "gc_over_frag", "gc_over_p_frag", "gc_group_frag", "gc_displace_frag", "gc_displace_native_frag", "gc_mix_frag", "gc_lift_frag", "gc_most_frag", "gc_clip_frag", "loom_glass_diff_frag", "loom_glass_diff_keep_frag", "loom_glass_over_frag",
                                                  "lg_capture", "lg_copy_tex", "lg_copy_base", "lg_copy_blur", "lg_downsample", "lg_lossy_vert", "lg_lossy_frag", "lg_lossy_back", "lg_lossy_cap_frag", "lg_lossy_cap_back",
-                                                 "gc_vibrant_frag_tex", "gc_group_frag_tex", "gc_displace_frag_tex", "gc_displace_native_frag_tex", "gc_mix_frag_tex", "sdf_gen_vert", "brim_init", "brim_jump", "sdf_gen_field", "sdf_gen_blur", "sdf_gen_gradients", "sdf_gen_path", "sdf_group_union", "loom_sdf_rounded_frag"]
+                                                 "gc_vibrant_frag_tex", "gc_group_frag_tex", "gc_displace_frag_tex", "gc_displace_native_frag_tex", "gc_mix_frag_tex", "gc_lift_frag_tex", "gc_most_frag_tex", "sdf_gen_vert", "brim_init", "brim_jump", "sdf_gen_field", "sdf_gen_blur", "sdf_gen_gradients", "sdf_gen_path", "sdf_group_union", "loom_sdf_rounded_frag"]
     let states = LoomShaderSet()
 
     private init() {
@@ -150,6 +151,7 @@ public final class LoomShaders {
             let prefix = "\(oldest):"
             pipelines = pipelines.filter { !$0.key.hasPrefix(prefix) }
             missing = missing.filter { !$0.hasPrefix(prefix) }
+            spritePipelines = spritePipelines.filter { $0.key.library != oldest }
         }
     }
 
@@ -182,8 +184,35 @@ public final class LoomShaders {
 
     package static var placeholderSampler: MTLSamplerState? { shared.defaultSampler }
 
-    func instancePipeline(_ name: String, library key: Int? = nil, place: String? = nil) -> MTLRenderPipelineState? {
-        let cacheKey = (key.map { "\($0):" } ?? "") + "instance:" + name + (place.map { "@" + $0 } ?? "")
+    private struct SpriteKey: Hashable { let name: String; let place: String; let library: Int; let samples: Int }
+    private var spritePipelines: [SpriteKey: MTLRenderPipelineState] = [:]
+
+    package static func spritePipeline(_ name: String, place: String, library key: Int?, samples: Int) -> MTLRenderPipelineState? {
+        let s = shared, cacheKey = SpriteKey(name: name, place: place, library: key ?? 0, samples: samples)
+        if let known = s.spritePipelines[cacheKey] { return known }
+        guard let made = s.instancePipeline(name, library: key, place: place, samples: samples, depth: true) else { return nil }
+        if s.spritePipelines.count >= 32 { s.spritePipelines.removeAll() }
+        s.spritePipelines[cacheKey] = made
+        return made
+    }
+
+    package static func spriteInstances(_ count: Int) -> MTLBuffer? {
+        let s = shared
+        if let buffer = s.spriteBuffers[count] { return buffer }
+        let defaults = Array(repeating: LoomShaderInstance(values: LoomShaderInstanceSpec.defaults), count: count)
+        guard let buffer = LoomShaderChain.instanceBuffer(LoomShaderInstance.pack(defaults, shown: [], atlas: nil)) else { return nil }
+        if s.spriteBuffers.count >= 8 { s.spriteBuffers.removeAll() }
+        s.spriteBuffers[count] = buffer
+        return buffer
+    }
+
+    package static func encodeSprites(_ encoder: MTLRenderCommandEncoder, _ pipeline: MTLRenderPipelineState, size: SIMD2<Float>, scale: Float, time: Float, args: [Float], target: SIMD2<Float>, instances: MTLBuffer, count: Int) {
+        let uniforms = [size.x, size.y, time, scale] + args + [scale, scale, target.x, target.y]
+        LoomShaderChain.encodeInstances(encoder, pipeline, uniforms: uniforms, instances: instances, count: count, inputs: [])
+    }
+
+    func instancePipeline(_ name: String, library key: Int? = nil, place: String? = nil, samples: Int = 1, depth: Bool = false) -> MTLRenderPipelineState? {
+        let cacheKey = (key.map { "\($0):" } ?? "") + "instance:" + name + (place.map { "@" + $0 } ?? "") + (samples > 1 || depth ? "#\(samples)\(depth ? "d" : "")" : "")
         if let p = pipelines[cacheKey] { return p }
         guard !missing.contains(cacheKey), let device else { return nil }
         if let key, documentLibraries[key] == nil { return nil }
@@ -194,11 +223,13 @@ public final class LoomShaders {
             return nil
         }
         let own = key.flatMap { documentLibraries[$0]?.makeFunction(name: name) }
-        if key != nil && own == nil { return place == nil ? instancePipeline(name, library: nil) : nil }
+        if key != nil && own == nil { return place == nil ? instancePipeline(name, library: nil, samples: samples, depth: depth) : nil }
         let fragment = own ?? libraries.lazy.compactMap { $0.makeFunction(name: name) ?? $0.makeFunction(name: "loom_" + name) }.first
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = vertex
         d.fragmentFunction = fragment
+        d.rasterSampleCount = samples
+        if depth { d.depthAttachmentPixelFormat = .depth32Float }
         let color = d.colorAttachments[0]
         color?.pixelFormat = .bgra8Unorm
         color?.isBlendingEnabled = true
@@ -1157,9 +1188,9 @@ final class LoomShaderState {
             return
         }
         #if DEBUG || LOOM_TEST_CLOCK
-        let continuous = animated && manualClock == nil
+        let continuous = (animated || stopMotionFrames != nil) && manualClock == nil
         #else
-        let continuous = animated
+        let continuous = animated || stopMotionFrames != nil
         #endif
         if continuous {
             let metal = self.metal

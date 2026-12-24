@@ -135,7 +135,7 @@ struct NodeState3D {
 }
 
 public final class Node3D {
-    public enum Kind: UInt8 { case mesh, voxels, light, group, panel, model, terrain, grass, particles, emitter }
+    public enum Kind: UInt8 { case mesh, voxels, light, group, panel, model, terrain, grass, particles, emitter, sprites }
     public enum LightKind: UInt8 { case directional, ambient, point }
 
     public weak var element: Element?
@@ -176,6 +176,7 @@ public final class Node3D {
     var liveSpeed: Float = 0
     var livePhase: Float = 0
     var particles: ParticlesSpec3D?
+    var sprites: Sprites3D?
     var emitter: Emitter3D?
     var emitterTexture: Value?
     var gloss: Gloss3D?
@@ -386,6 +387,7 @@ public final class Scene3DModel {
     var swayNodes: [Node3D] = []
     var liveNodes: [Node3D] = []
     var particleNodes: [Node3D] = []
+    var spriteNodes: [Node3D] = []
     var gust: Float = 1
     var particleCentre = F3(0, 0, 0)
     var sceneWindVelocity = F3(0, 0, 0)
@@ -432,6 +434,7 @@ public final class Scene3DModel {
     public internal(set) var animatingModels = false
     var modelEvents: [(name: String, id: String, clip: String, player: AnimationPlayer3D)] = []
     var hasCrossAttachments = false
+    var settlesPanels = false
     var hasPendingModels = false
     var hasRigs = false
     var wind = F3.zero
@@ -736,6 +739,26 @@ public final class Scene3DModel {
             n.modelName = ""
             let spec = ParticlesSpec3D(r["particles"], codes: glyphCodes)
             if n.particles != spec { n.particles = spec; batchesDirty = true }
+        case "sprites":
+            n.kind = .sprites
+            n.mesh = nil
+            n.modelAsset = nil
+            n.animPlayer = nil
+            n.modelName = ""
+            if let spec = Sprites3D(r["sprites"], trust: trust) {
+                usesMaterialShaders = true
+                if !initial, var shown = n.sprites, shown.draws(like: spec) {
+                    let duration = e.style.animationCurve?.duration ?? e.style.animation
+                    shown.retarget(spec.args, at: time, curve: Scene3DModel.tweenCurve(e.style.animationCurve), duration: duration)
+                    n.sprites = shown
+                } else {
+                    n.sprites = spec
+                    batchesDirty = true
+                }
+            } else if n.sprites != nil {
+                n.sprites = nil
+                batchesDirty = true
+            }
         case "emitter":
             n.kind = .emitter
             n.mesh = nil
@@ -992,7 +1015,13 @@ public final class Scene3DModel {
                         structural = true
                     }
                 }
-                if panel { continue }
+                if panel {
+                    if settlesPanels {
+                        c.dirty = []
+                        if c.style.hidden { c.touched = false }
+                    }
+                    continue
+                }
                 walk(c)
                 c.touched = false
                 c.dirty = []
@@ -1125,6 +1154,7 @@ public final class Scene3DModel {
         swayNodes.removeAll(keepingCapacity: true)
         liveNodes.removeAll(keepingCapacity: true)
         particleNodes.removeAll(keepingCapacity: true)
+        spriteNodes.removeAll(keepingCapacity: true)
         shimmering = false
         grassPushers.removeAll(keepingCapacity: true)
         hasGrass = false
@@ -1168,6 +1198,7 @@ public final class Scene3DModel {
             }
             if n.swaySpec != nil, swayNodes.count < Self.maxSwayNodes { swayNodes.append(n) }
             if n.kind == .particles, n.particles != nil, particleNodes.count < ParticlesSpec3D.maxCandidates { particleNodes.append(n) }
+            if n.kind == .sprites, n.sprites != nil, spriteNodes.count < Sprites3D.maxPerScene { spriteNodes.append(n) }
             guard let m = n.deformedMesh ?? n.mesh, n.kind == .mesh || n.kind == .voxels else { n.batch = -1; continue }
             let drawMesh = m.terrainPage ?? m
             let key = BatchKey(mesh: ObjectIdentifier(drawMesh), material: n.material, shader: n.materialShader)
@@ -1419,6 +1450,7 @@ public final class Scene3DModel {
             updateNodes(nodes, in: nodes)
         }
         stepEmitters(dt)
+        for n in spriteNodes where n.sprites?.step(at: time) == true { anyTween = true }
         moving = anyMoving
         tweening = anyTween
         animatingModels = anyModelAnim

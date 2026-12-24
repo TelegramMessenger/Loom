@@ -47,9 +47,7 @@ extension LoomView {
     }
 
     @_spi(LoomTools) @discardableResult public func glassSegmentsPointer(id: String, phase: Int, x: CGFloat, y: CGFloat) -> Int? {
-        var found: Element?
-        runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        guard let l = found?.renderObject as? SegmentsLayer, let native = l.native else { return nil }
+        guard let l = LoomElementLookup.findElement(in: runtime.root, id: id)?.renderObject as? SegmentsLayer, let native = l.native else { return nil }
         let cs = native.layout.controlSize
         let p = AutomationActionPolicy.pointerPoint(x: x, y: y, bounds: l.bounds.size, control: cs)
         switch AutomationActionPolicy.pointerPhase(phase) {
@@ -63,9 +61,7 @@ extension LoomView {
     }
 
     @_spi(LoomTools) @discardableResult public func glassSegmentsSelect(id: String, index: Int, animated: Bool) -> Bool {
-        var found: Element?
-        runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        guard let l = found?.renderObject as? SegmentsLayer, let native = l.native else { return false }
+        guard let l = LoomElementLookup.findElement(in: runtime.root, id: id)?.renderObject as? SegmentsLayer, let native = l.native else { return false }
         native.select(index, animated: animated)
         return true
     }
@@ -108,24 +104,6 @@ extension LoomView {
             }
         }
     }
-
-    static func orderSublayersByZPosition(_ root: CALayer) -> [(CALayer, [CALayer])] {
-        var changed: [(CALayer, [CALayer])] = []
-        func visit(_ layer: CALayer) {
-            guard let sublayers = layer.sublayers else { return }
-            sublayers.forEach(visit)
-            guard let order = AutomationSnapshotPlan.changedOrder(zPositions: sublayers.map { Double($0.zPosition) }) else { return }
-            changed.append((layer, sublayers))
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            layer.sublayers = order.map { sublayers[$0] }
-            CATransaction.commit()
-        }
-        visit(root)
-        return changed
-    }
-
-
 }
 
 

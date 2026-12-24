@@ -53,8 +53,32 @@ struct TextSelection {
     }
 }
 
+protocol SelectableText {
+    var text: String { get }
+    var area: CGRect { get }
+    func covers(_ p: CGPoint) -> Bool
+    func offset(_ p: CGPoint, under: Bool) -> Int
+    func selectionRects(_ range: Range<Int>) -> [CGRect]
+    func span(of link: Mark) -> Range<Int>
+}
+
+extension String {
+    func bytes(_ range: NSRange) -> Range<Int>? {
+        guard range.location >= 0, let range = Range(range, in: self) else { return nil }
+        let start = utf8.distance(from: utf8.startIndex, to: range.lowerBound)
+        return start..<start + utf8.distance(from: range.lowerBound, to: range.upperBound)
+    }
+
+    func units(_ bytes: Range<Int>) -> NSRange {
+        let start = utf8.index(utf8.startIndex, offsetBy: bytes.lowerBound)
+        return NSRange(start..<utf8.index(start, offsetBy: bytes.count), in: self)
+    }
+}
+
 extension Typesetter {
-    struct Placed {
+    func selectable(_ e: Element) -> SelectableText { hosted(e).map { HostedText.Placed(hosted: $0, origin: $0.origin(in: e)) } ?? placed(e) }
+
+    struct Placed: SelectableText {
         let content: Content
         let block: TextBlock
         let align: Align
@@ -62,6 +86,7 @@ extension Typesetter {
         let origin: CGPoint
 
         var text: String { content.spans.map(\.text).joined() }
+        var area: CGRect { CGRect(x: origin.x, y: origin.y, width: width, height: block.size.height) }
 
         func covers(_ p: CGPoint) -> Bool {
             guard block.lines > 0, p.y >= origin.y, p.y <= origin.y + block.size.height, !isHeader(p) else { return false }
@@ -108,13 +133,13 @@ extension Typesetter {
         }
     }
 
-    func placed(_ e: Element) -> Placed { placed(e, content: content(e)) }
+    func placed(_ e: Element) -> Placed { placed(e, text(e)) }
 
-    func placed(_ e: Element, content: Content) -> Placed {
+    func placed(_ e: Element, _ text: ElementText) -> Placed {
         let s = e.style
         let width = e.frame.width - s.padding.horizontal, height = e.frame.height - s.padding.top - s.padding.bottom
-        let block = block(e, content: content, width: width)
-        return Placed(content: content, block: block, align: s.textAlign, width: Double(width),
+        let block = block(e, text, width: width)
+        return Placed(content: text.content, block: block, align: s.textAlign, width: Double(width),
                       origin: CGPoint(x: s.padding.leading, y: s.padding.top + max(0, ((height - block.size.height) / 2).rounded())))
     }
 }

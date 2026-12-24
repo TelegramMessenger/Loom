@@ -23,6 +23,8 @@ mod backdrop;
 mod blend;
 mod drag_out;
 mod drops;
+#[cfg(target_os = "windows")]
+mod encoders;
 #[cfg(any(target_os = "windows", test))]
 mod badge;
 mod blur;
@@ -34,6 +36,7 @@ mod fprint;
 mod glass;
 mod glide;
 mod group;
+mod held_keys;
 mod idle;
 #[cfg(target_os = "linux")]
 mod keyboard;
@@ -76,16 +79,21 @@ mod power;
 #[cfg(target_os = "linux")]
 mod previewer;
 #[cfg(target_os = "windows")]
+mod preview;
+#[cfg(target_os = "windows")]
 mod processes;
 #[cfg(target_os = "windows")]
 mod protection;
 #[cfg(target_os = "windows")]
 mod resources;
+mod screen_reader;
 mod scroll;
 #[cfg(target_os = "linux")]
 mod search;
 #[cfg(target_os = "linux")]
 mod secrets;
+#[cfg(target_os = "linux")]
+mod session;
 mod shade;
 mod shader;
 mod shader_code;
@@ -122,6 +130,8 @@ mod transport;
 mod video;
 #[cfg(target_os = "windows")]
 mod web;
+#[cfg(target_os = "linux")]
+mod webkit;
 mod window;
 #[cfg(target_os = "windows")]
 mod window_handle;

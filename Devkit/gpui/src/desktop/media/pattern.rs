@@ -1,9 +1,9 @@
 use super::super::{
     blend::{Blend, Pattern},
-    glass::loom_glass_supported,
     stage::{self, corners, rect},
+    turn::next_id,
 };
-use super::{Job, Media, Pixmap, STORE, submit, swap_red_blue};
+use super::{Media, Pixmap, STORE, swap_red_blue};
 use gpui::{EffectContents, EffectFormat, EffectImage, EffectTexture};
 use safer_ffi::prelude::*;
 use std::rc::Rc;
@@ -13,6 +13,7 @@ const MAX_COLUMNS: u32 = 256;
 
 pub(super) struct Texture {
     tick: i64,
+    id: u64,
     image: Rc<EffectImage>,
     painted: bool,
 }
@@ -31,7 +32,7 @@ impl Media {
         let tick = self.tick;
         if self.texture.as_ref().is_none_or(|texture| texture.tick != tick) {
             let image = upload(self.pixels.as_ref()?)?;
-            self.texture = Some(Texture { tick, image, painted: false });
+            self.texture = Some(Texture { tick, id: next_id(), image, painted: false });
         }
         let texture = self.texture.as_mut()?;
         texture.painted = true;
@@ -65,22 +66,28 @@ pub fn loom_pattern_paint(
     d: f32,
     opacity: f32,
 ) -> bool {
-    let Some(blend) = Blend::new(mode, linear).filter(|_| loom_glass_supported() && tw > 0. && th > 0.) else { return false };
+    let Some(blend) = Blend::new(mode, linear).filter(|_| tw > 0. && th > 0.) else { return false };
     let picture = STORE.with_borrow_mut(|s| {
         let index = id.wrapping_sub(1);
         let media = s.items.get_mut(index as usize)?;
         if media.handle == 0 {
+            media.expects = [f32::INFINITY; 2];
             return None;
         }
-        if media.pixels.is_none() && media.needs(0) {
-            media.wanted = Some(0);
-            submit(Job::Frame(media.request(s.generation, index), media.handle, 0, media.softens));
+        media.extent.whole = true;
+        let tick = media.tick;
+        if media.needs(tick) {
+            s.ask(index, tick);
         }
+        let media = &mut s.items[index as usize];
+        media.ask(u32::MAX);
+        media.read_larger(s.generation, index, u32::MAX);
         media.painted = true;
         media.idle = 0;
-        media.texture()
+        let picture = media.texture()?;
+        Some((media.texture.as_ref()?.id, picture))
     });
-    let Some(picture) = picture else { return false };
+    let Some((id, picture)) = picture else { return false };
     stage::pattern(Pattern {
         blend,
         bounds: rect(x, y, w, h),
@@ -88,9 +95,9 @@ pub fn loom_pattern_paint(
         tile: rect(tx, ty, tw, th),
         columns: columns.clamp(1, MAX_COLUMNS),
         opacity: if opacity.is_finite() { opacity.clamp(0., 1.) } else { 0. },
+        id,
         picture,
-    });
-    true
+    })
 }
 
 #[cfg(test)]

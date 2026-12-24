@@ -1,17 +1,12 @@
-#if !LOOM_PORTABLE || !canImport(CoreText)
 import Foundation
 import LoomCore
 import LoomGeometry
-#if canImport(AppKit)
-import AppKit
-import LoomCoreAnimationCA
-#endif
 
 enum LoomTextInk {
     static let singleLine = 1
 
-    #if canImport(AppKit)
-    static func value(_ color: LoomColor) -> Any { color.native }
+    #if !LOOM_PORTABLE
+    static func value(_ color: LoomColor) -> Any { LoomNativeTextInk.value(color) }
     #else
     static func value(_ color: LoomColor) -> Any { color }
     #endif
@@ -99,7 +94,7 @@ enum LoomSpanShaper {
                 }
                 if font !== baseFont { out.addAttribute(.font, value: font, range: range) }
             }
-            if let kern = run.kern { out.addAttribute(.kern, value: CGFloat(kern), range: range) }
+            if let kern = run.kern { out.addAttribute(.kern, value: Double(kern), range: range) }
             if let id = run.emoji {
                 emojis.append((range, id))
                 if resolvesInk { out.addAttribute(.foregroundColor, value: LoomTextInk.value(.clear), range: range) }
@@ -122,4 +117,3 @@ enum LoomSpanShaper {
         return Attributed(text: out, links: links, emojis: emojis)
     }
 }
-#endif

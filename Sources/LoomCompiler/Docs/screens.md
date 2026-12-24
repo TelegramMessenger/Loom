@@ -44,7 +44,7 @@ The compiler stores both lists as `meta requires` and `meta libraries`, so a doc
 
 ## Screen metadata
 
-- **Metadata.** `meta key = value` tells the host how to present the screen. `title "Key"` is the localised title. The app's screen host reads these keys; standalone `loomc` and a plain `LoomView` accept them and ignore them:
+- **Metadata.** `meta key = value` tells the host how to present the screen. `title "Key"` is the localised title. The app's screen host reads these keys. LoomDesktop reads those of modals, popovers and the navigation bar that its README names. Standalone `loomc` and a plain `LoomView` accept them and ignore them:
   - `presentation`: `"modal"`, `"popover"`, or push (the default). A popover is sized by `width` and `height`, honours `autoclose` and `popoverBackground`, has no bar, and takes no focus unless `acceptsFocus`.
   - `button`: a localisation key for the modal's primary button, which runs `on primary()`. `buttonStyle` (`"destructive"`) styles it.
   - `buttonState`: the name of a state slot holding `["title": key, "enabled": Bool, "destructive": Bool]`, applied to the primary button after every update; a missing key keeps the default. `buttonEnabled`: a state slot; the primary button is enabled while it is truthy.
@@ -62,6 +62,9 @@ The compiler stores both lists as `meta requires` and `meta libraries`, so a doc
     the Tab key and a horizontal two-finger swipe page between them; swipe-back works only on the first section; the page is ready when the selected child is. A click, Tab or swipe writes `selected` and runs `on section(index)`; writing `selected` from the file switches the section.
   - `sensitive`: `true` for screens that hold payment card data. Only the bundled document runs: no override replaces it or is watched, and the host's snapshot of the current state (which a debug editor opens with) is empty.
   - `structuralAnimation`: seconds for rows inserted, removed or moved by any update, 0.2 by default in the app's screen host and 0 in LoomDesktop; 0 shows updates at once. The engine does not read it, so motion that must work everywhere uses `withAnimation` and a row `.transition` (the `animation` topic).
+  - `imageReleaseDelay`: seconds after which a hidden macOS view gives up its pictures.
+  - `nativesFollowAncestorScale`: `true` scales native content with the static scale of its ancestors on macOS.
+  - `updateNativesOnScroll`: `false` moves native content with the scroll layer on macOS instead of updating it at every step.
   - `background`: the colour token under the screen, `background` by default; `"clear"` lets the view behind show through.
   - `tokens`: a record of theme token overrides for this document, read by the engine itself (the `theme` topic, Document tokens).
   - `tokensState`: the name of a state slot whose record of token overrides applies over `tokens` and follows the slot.
