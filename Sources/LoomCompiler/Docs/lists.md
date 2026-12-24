@@ -188,6 +188,35 @@ Also written `LazyVGrid`.
 A lazy, keyed grid. `columns: n` gives n equal columns (`LazyGrid(3)` is the same); `minCellWidth: w` fits as many columns of at least `w` as the width allows. `spacing` is the gap between columns (default 8), `rowSpacing` between rows (default `spacing`). A row is as tall as its tallest cell; `cellHeight: h` makes every cell `h` tall.
 Each cell has its own key, so an insert or a delete moves only the following cells, and with an animated update they slide to their new slots. A row whose top element has `.section()` or `.sticky()` is a full-width header. `.onMove` drags cells in two dimensions. Use it instead of a `List` of chunked `HStack` rows; compute `columns` from `.geometry` for widths (the `layout` topic).
 
+### Effects in rows
+
+The cost of some effects grows with the number of visible rows. `loomc check` warns when every row of a `List` or `LazyGrid` draws one of them. Don't write:
+
+<!-- fragment -->
+```loom
+ScrollView { List { for c in chats key c.id {
+    Text(c.name).padding(12).fillWidth().glass(radius: 12)
+} } }.grow()
+```
+
+Write a plain fill, or `look: "baked"`, which keeps the glass as a still picture:
+
+<!-- fragment -->
+```loom
+ScrollView { List { for c in chats key c.id {
+    Text(c.name).padding(12).fillWidth().background(.card).cornerRadius(12)
+} } }.grow()
+```
+
+| In every row | What happens | Instead |
+|---|---|---|
+| `.glass`, `.backdrop(blur:)` | Each row blurs what is behind it again on every frame of a scroll | `.background`, `.glass(look: "baked")`, or one `.glass` or `.backdrop` for the whole list |
+| `.blur` | Each row is blurred again on every frame of a scroll | `.layerEffect("identity", passes: [["blur": 6]])`, which blurs once and keeps the picture; it is cut off at the row's edges |
+| `.shadow(path: false)` | The shadow is made from the row's picture on every frame of a scroll | `.shadow(…)` without `path: false` |
+| A shader with `animated: true` | Each row is drawn on every frame, also while nothing scrolls | Animate only the row that needs it |
+
+There is no warning for an effect that a row shows only at times (inside an `if`, or with a condition in `opacity`, `hidden` or the effect's own value), for a loop with a fixed number of rows, for a `.backdrop(material:)`, a plain `.shadow`, a gradient or a shader that stands still.
+
 ## Sections and sticky headers
 
 ### sticky
