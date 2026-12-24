@@ -33,4 +33,13 @@ final class SVGShapeRulesTests: XCTestCase {
         XCTAssertEqual(try bounds(compile(symbol + "<use href='#s' x='1' y='2'/>")), CGRect(x: 41, y: 22, width: 9, height: 9))
         XCTAssertEqual(try bounds(compile("<symbol id='s' x='10' viewBox='0 0 2 2' width='20' height='20'><rect width='1' height='1'/></symbol><use href='#s'/>")), CGRect(x: 10, y: 0, width: 10, height: 10))
     }
+
+    func testANegativeRadiusTakesTheOtherOne() throws {
+        for radii in ["rx='-8' ry='5'", "rx='5' ry='-1%'", "rx='5'", "ry='5'"] {
+            XCTAssertEqual(try bounds(compile("<ellipse cx='10' cy='10' \(radii)/>")), CGRect(x: 5, y: 5, width: 10, height: 10), radii)
+        }
+        for radii in ["rx='-5' ry='-5'", "rx='0' ry='5'", "rx='-5' ry='0'"] {
+            XCTAssertEqual(try compile("<ellipse \(radii)/>").nodes.count, 0, radii)
+        }
+    }
 }

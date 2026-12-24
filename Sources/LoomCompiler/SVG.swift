@@ -1648,6 +1648,7 @@ struct SVGBuilder {
     @discardableResult
     mutating func shape(_ e: XMLElement, _ p: SVGAttributes, marked: Bool = false) -> Set<Int> {
         func len(_ k: SVGName, _ axis: Int) -> Double? { p[k].flatMap { length($0, axis: axis) } }
+        func radius(_ k: SVGName, _ axis: Int) -> Double? { len(k, axis).flatMap { $0 >= 0 ? $0 : nil } }
         var path = PathSink(points: [], verbs: [], joins: marked ? [] : nil)
         swap(&path.points, &c.points)
         swap(&path.verbs, &c.verbs)
@@ -1663,10 +1664,7 @@ struct SVGBuilder {
         case "rect":
             let x = len(.x, 0) ?? 0, y = len(.y, 1) ?? 0
             guard let w = len(.width, 0), let h = len(.height, 1), w > 0, h > 0 else { break }
-            let rawRx = len(.rx, 0)
-            let rawRy = len(.ry, 1)
-            let validRx = rawRx.flatMap { $0 >= 0 ? $0 : nil }
-            let validRy = rawRy.flatMap { $0 >= 0 ? $0 : nil }
+            let (validRx, validRy) = (radius(.rx, 0), radius(.ry, 1))
             let rx = validRx ?? validRy ?? 0
             let ry = validRy ?? rx
             path.rect(x, y, w, h, min(rx, w / 2), min(ry, h / 2))
@@ -1674,10 +1672,8 @@ struct SVGBuilder {
             guard let r = len(.r, 2), r > 0 else { break }
             path.ellipse(len(.cx, 0) ?? 0, len(.cy, 1) ?? 0, r, r)
         case "ellipse":
-            var rx = len(.rx, 0), ry = len(.ry, 1)
-            if rx == nil { rx = ry }
-            if ry == nil { ry = rx }
-            guard let a = rx, let b = ry, a > 0, b > 0 else { break }
+            let (rx, ry) = (radius(.rx, 0), radius(.ry, 1))
+            guard let a = rx ?? ry, let b = ry ?? rx, a > 0, b > 0 else { break }
             path.ellipse(len(.cx, 0) ?? 0, len(.cy, 1) ?? 0, a, b)
         case "line":
             path.move(len(.x1, 0) ?? 0, len(.y1, 1) ?? 0)
