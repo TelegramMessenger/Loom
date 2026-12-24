@@ -394,12 +394,22 @@ extension Painter {
         let list = LoomShaderPass.list(value, trusted: trusted) { values in
             ShaderArguments(values, palette, limit: limit).values.prefix(values.count).flatMap { [$0.x, $0.y, $0.z, $0.w] }
         }
-        return (list ?? []).filter { $0.name.map { portableFills.shaders[$0] != nil } ?? true }
+        return (list ?? []).filter { pass in
+            guard let name = pass.name else { return true }
+            return portableFills.shaders[name].map { $0.isEffect || $0.kind == .fill } ?? false
+        }
+    }
+
+    private func losesBlend(_ e: Element, _ c: Canvas) -> Bool {
+        var node: Element? = e
+        while let x = node, Blend(x.style.blend) == nil { node = x.parent }
+        return node != nil && c.mixing !== node
     }
 
     private func chained(_ name: String, _ fields: LoomRecord, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, _ target: ShaderArguments, at seconds: Float, animated: Bool) -> Bool {
         var arguments = target, passes = passes(fields["passes"] ?? .null), transitioning = false
         let time = ShaderTime.of(e)
+        if passes.contains(where: { $0.name != nil }), losesBlend(e, c) { passes = [] }
         if passes.isEmpty {
             time.fillMotion = nil
         } else {
@@ -408,11 +418,19 @@ extension Painter {
             transitioning = motion.sample(name, e, self, tween: false, args: &arguments, chain: &passes)
             passes.removeAll { $0.name == nil && max($0.radius, $0.radiusY) * Float(c.scale) <= 0.01 }
         }
-        let inputs = portableFills.textures.bind(fields["textures"] ?? .null, for: e, size: bounds.size, in: self)
-        let own = passes.lastIndex { $0.name != nil }.map { $0 + 1 } ?? 0, magnitude = Double(c.t.magnitude * c.scale)
-        guard let picture = portableFills.picture(name, for: e, size: bounds.size, magnitude: magnitude, arguments: arguments, inputs: inputs, passes: Array(passes[..<own]),
-                                                  time: seconds, moving: animated || transitioning, turn: turn) else { return false }
-        c.softened(by: Array(passes[own...]), bounds, radii) { c, radii in c.pixels(picture.bgra, width: picture.width, bounds, picture: bounds, radii) }
+        let own = passes.lastIndex { $0.name != nil }.map { $0 + 1 } ?? 0, size = bounds.size, magnitude = Double(c.t.magnitude * c.scale), moving = animated || transitioning
+        let inputs = portableFills.textures.bind(fields["textures"] ?? .null, for: e, size: size, magnitude: magnitude, in: self)
+        portableFills.drawsOneFrame = GlassHost.capturing
+        let bgra: [UInt8], width: Int
+        if own > 0 {
+            guard let made = portableFills.chain(name, Array(passes[..<own]), for: e, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: seconds, moving: moving, turn: turn) else { return false }
+            (bgra, width) = (made.bgra, made.width)
+            transitioning = transitioning || made.waits
+        } else {
+            guard let made = portableFills.picture(name, for: e, size: size, magnitude: magnitude, arguments: arguments, inputs: inputs, time: seconds, moving: moving, turn: turn) else { return false }
+            (bgra, width) = made
+        }
+        c.softened(by: Array(passes[own...]), bounds, radii) { c, radii in c.pixels(bgra, width: width, bounds, picture: bounds, radii) }
         return transitioning
     }
 }

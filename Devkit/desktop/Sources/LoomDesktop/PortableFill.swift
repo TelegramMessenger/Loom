@@ -9,7 +9,9 @@ final class PortableFills {
     private static let movingWork = 2e6
     private static let stillWork = 2e7
     private static let leastWork = movingWork / 32
-    private static let blurWork = 96.0
+    private static let chainWork = 4e6
+    private static let sharpeningWork = 6e6
+    private static let mostChainWork = 6e8
 
     private struct Key: Equatable {
         let width: Int
@@ -27,6 +29,7 @@ final class PortableFills {
         var key: Key?
         var bgra: [UInt8] = []
         var width = 0
+        var chain: ShaderChain?
         var turn = 0
     }
 
@@ -34,6 +37,9 @@ final class PortableFills {
     private var machines: [String: LoomShaderMachine] = [:]
     private var shown: [ObjectIdentifier: Shown] = [:]
     private var spent = 0.0
+    private var chained = 0.0
+    private var sharpened = PortableFills.sharpeningWork
+    var drawsOneFrame = false
     private(set) var computed = 0
     let shaders: DocumentShaders
     let textures = ShaderTextures()
@@ -58,38 +64,63 @@ final class PortableFills {
         return made
     }
 
-    private func cost(_ pass: LoomShaderPass) -> Double {
-        pass.name.map { shaders[$0]?.cost ?? 0 } ?? Self.blurWork
-    }
-
-    private func run(_ pass: LoomShaderPass, over picture: ShaderPicture, width: Int, height: Int, size: CGSize, time: Float, inputs: [BoundInput]) -> ShaderPicture? {
-        func side(_ whole: Int, _ scale: Float) -> Int { max(1, Int((Double(whole) * Double(scale)).rounded())) }
-        let across = side(width, pass.scale), down = side(height, pass.scaleY)
-        guard let name = pass.name else { return picture.blurred(pass, width: across, height: down, size: size) }
-        let arguments = stride(from: 0, to: pass.args.count - 3, by: 4).map { SIMD4(pass.args[$0], pass.args[$0 + 1], pass.args[$0 + 2], pass.args[$0 + 3]) }
-        return shaders[name]?.picture(width: across, height: down, size: size, arguments: arguments, time: time, inputs: inputs, over: picture)
-    }
-
-    func picture(_ name: String, for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, inputs: [BoundInput] = [], passes: [LoomShaderPass] = [], time: Float, moving: Bool, turn: Int) -> (bgra: [UInt8], width: Int)? {
+    func picture(_ name: String, for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, inputs: [BoundInput] = [], time: Float, moving: Bool, turn: Int) -> (bgra: [UInt8], width: Int)? {
         guard let shader = shaders[name], shader.kind == .fill, size.width > 0, size.height > 0 else { return nil }
-        let wanted = max(Double(size.width), Double(size.height)) * magnitude, area = Double(size.width) * Double(size.height) * magnitude * magnitude
         let work = moving ? max(Self.movingWork - spent, Self.leastWork) : Self.stillWork
-        let cost = passes.reduce(shader.cost) { $0 + self.cost($1) * Double($1.scale * $1.scaleY) }
-        let fit = min(1, (moving ? Self.movingSide : Self.stillSide) / max(1, wanted), (work / max(1, cost * area)).squareRoot())
-        let width = max(1, Int((Double(size.width) * magnitude * fit).rounded())), height = max(1, Int((Double(size.height) * magnitude * fit).rounded()))
+        let (width, height) = Self.sides(size, magnitude, moving, cost: shader.cost, work: work)
         let id = ObjectIdentifier(e), held = shown[id] ?? Shown()
         shown[id] = held
         held.turn = turn
-        let key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, inputs: inputs, passes: passes)
-        if held.key == key { return (held.bgra, held.width) }
-        guard var made = shader.picture(width: width, height: height, size: size, arguments: arguments.values, time: time, inputs: inputs) else { return nil }
-        for pass in passes { made = run(pass, over: made, width: width, height: height, size: size, time: time, inputs: inputs) ?? made }
-        if moving { spent += cost * Double(width * height) }
+        held.chain = nil
+        let key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, inputs: inputs)
+        if held.key == key { return (held.bgra, width) }
+        guard let made = shader.picture(width: width, height: height, size: size, arguments: arguments.values, time: time, inputs: inputs) else { return nil }
+        if moving { spent += shader.cost * Double(width * height) }
         held.key = key
         held.bgra = made.bgra
-        held.width = made.width
         computed += 1
-        return (made.bgra, made.width)
+        return (made.bgra, width)
+    }
+
+    private static func sides(_ size: CGSize, _ magnitude: Double, _ moving: Bool, cost: Double, work: Double) -> (Int, Int) {
+        let wanted = max(Double(size.width), Double(size.height)) * magnitude, area = Double(size.width) * Double(size.height) * magnitude * magnitude
+        let fit = min(1, (moving ? movingSide : stillSide) / max(1, wanted), (work / max(1, cost * area)).squareRoot())
+        func side(_ length: CGFloat) -> Int { max(1, Int((Double(length) * magnitude * fit).rounded())) }
+        return (side(size.width), side(size.height))
+    }
+
+    func chain(_ name: String, _ passes: [LoomShaderPass], for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, inputs: [BoundInput] = [], time: Float, moving: Bool,
+               turn: Int) -> (bgra: [UInt8], width: Int, waits: Bool)? {
+        guard let shader = shaders[name], shader.kind == .fill, size.width > 0, size.height > 0 else { return nil }
+        let steps = [ShaderStep(shader: shader, arguments: arguments.values)] + passes.map { ShaderStep($0, shaders) }
+        let cost = steps.reduce(0) { $0 + $1.cost }
+        func sides(_ work: Double) -> (Int, Int) { Self.sides(size, magnitude, moving, cost: cost, work: work) }
+        func chain(_ sides: (Int, Int)) -> ShaderChain { ShaderChain(steps: steps, width: sides.0, height: sides.1, size: size, time: time, inputs: inputs) }
+        let whole = sides(moving ? max((Self.chainWork - chained) / 2, Self.leastWork) : Self.mostChainWork)
+        let id = ObjectIdentifier(e), held = shown[id] ?? Shown()
+        shown[id] = held
+        held.turn = turn
+        let key = Key(width: whole.0, height: whole.1, size: size, arguments: arguments.values, time: time, inputs: inputs, passes: passes)
+        if held.key != key {
+            let quick = moving || drawsOneFrame ? whole : sides(Self.sharpeningWork), first = chain(quick)
+            var work = Double.infinity
+            guard let made = first.advance(&work) else { return nil }
+            if moving { chained += cost * Double(quick.0 * quick.1) }
+            held.key = key
+            held.bgra = made.bgra
+            held.width = made.width
+            held.chain = quick == whole ? nil : chain(whole)
+            computed += 1
+        } else if let chain = held.chain, sharpened > 0 {
+            if let made = chain.advance(&sharpened) {
+                held.bgra = made.bgra
+                held.width = made.width
+                held.chain = nil
+            } else if chain.failed {
+                held.chain = nil
+            }
+        }
+        return (held.bgra, held.width, held.chain != nil)
     }
 
     func placed(_ name: String, place: String, count: Int, for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, time: Float, moving: Bool, turn: Int) -> (bgra: [UInt8], width: Int)? {
@@ -120,9 +151,11 @@ final class PortableFills {
         return (bgra, width)
     }
 
-    func finish(turn: Int) {
+    func finish(turn: Int) -> Bool {
         spent = 0
+        chained = 0
+        sharpened = Self.sharpeningWork
         shown = shown.filter { $0.value.turn >= turn }
-        textures.finish(turn: turn)
+        return textures.finish(turn: turn)
     }
 }

@@ -43,12 +43,13 @@ final class DocumentShader {
         cost = Double(loom_program_cost(id))
     }
 
-    func picture(width: Int, height: Int, size: CGSize, arguments: [SIMD4<Float>], time: Float, inputs: [BoundInput] = [], over before: ShaderPicture? = nil) -> ShaderPicture? {
+    func picture(width: Int, height: Int, size: CGSize, arguments: [SIMD4<Float>], time: Float, inputs: [BoundInput] = [], over before: ShaderPicture? = nil, rows: Range<Int>? = nil) -> ShaderPicture? {
         for v in arguments { loom_shader_argument(v.x, v.y, v.z, v.w) }
         for (slot, input) in inputs.enumerated() { loom_program_input(UInt32(slot), input.texture, input.wrap, input.linear) }
-        var bgra = [UInt8](repeating: 0, count: width * height * 4)
+        let rows = rows ?? 0..<height
+        var bgra = [UInt8](repeating: 0, count: width * rows.count * 4)
         let below = before?.bgra ?? []
-        guard loom_program_draw(id, time, Float(size.width), Float(size.height), UInt32(width), below, below.count, UInt32(before?.width ?? 0), &bgra, bgra.count) else { return nil }
+        guard loom_program_draw(id, time, Float(size.width), Float(size.height), UInt32(width), UInt32(height), UInt32(rows.lowerBound), below, below.count, UInt32(before?.width ?? 0), &bgra, bgra.count) else { return nil }
         return ShaderPicture(bgra: bgra, width: width)
     }
 

@@ -336,9 +336,10 @@ impl Machine<'_> {
             self.registers[0] = from_fn(|lane| place(left + lane % ACROSS, 0).to_bits());
             self.registers[1] = from_fn(|lane| place(top + lane / ACROSS, 1).to_bits());
             if let Some(content) = self.pictures.content {
-                let same = content.columns == grid.columns && content.rows == grid.rows;
+                let skipped = content.origin[1] - grid.origin[1];
+                let same = content.columns == grid.columns && content.density == grid.density && content.origin[0] == grid.origin[0] && skipped >= 0. && skipped.fract() == 0.;
                 let colors: [Color; LANES] = from_fn(|lane| {
-                    if same { content.pixel(left + lane % ACROSS, top + lane / ACROSS) } else { content.sample([0, 1].map(|axis: usize| f(self.registers[axis][lane]))) }
+                    if same { content.pixel(left + lane % ACROSS, top + skipped as usize + lane / ACROSS) } else { content.sample([0, 1].map(|axis: usize| f(self.registers[axis][lane]))) }
                 });
                 for (i, register) in self.registers[2..6].iter_mut().enumerate() {
                     *register = from_fn(|lane| colors[lane][i].to_bits());

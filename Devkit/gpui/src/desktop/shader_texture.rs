@@ -74,10 +74,14 @@ impl Wrap {
     }
 }
 
+pub fn fits(columns: usize, rows: usize) -> bool {
+    let sides = 1..=MAX_SIDE;
+    sides.contains(&columns) && sides.contains(&rows) && columns * rows <= MAX_PIXELS
+}
+
 impl Picture {
     fn new(columns: usize, rows: usize, colors: &[u8], numbers: &[f32]) -> Option<Self> {
-        let sides = 1..=MAX_SIDE;
-        if !sides.contains(&columns) || !sides.contains(&rows) || columns * rows > MAX_PIXELS {
+        if !fits(columns, rows) {
             return None;
         }
         let texels = match (colors.as_chunks::<4>(), numbers) {

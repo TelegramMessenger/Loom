@@ -14,6 +14,7 @@ const MAX_PROGRAMS: usize = 256;
 const MAX_WORK: u64 = 40_000_000;
 const MOVING_WORK: u64 = 2_000_000;
 const STILL_WORK: u64 = 6_000_000;
+const CELLS: f32 = 6.;
 
 #[derive(Default)]
 struct Store {
@@ -76,14 +77,14 @@ pub fn loom_program_cost(id: u32) -> f32 {
 }
 
 #[ffi_export]
-pub fn loom_program_picture(id: u32, time: f32, across: f32, down: f32, columns: u32, before: c_slice::Ref<'_, u8>, before_columns: u32, mut bgra: c_slice::Mut<'_, u8>) -> bool {
+pub fn loom_program_picture(id: u32, time: f32, across: f32, down: f32, columns: u32, height: u32, top: u32, before: c_slice::Ref<'_, u8>, before_columns: u32, mut bgra: c_slice::Mut<'_, u8>) -> bool {
     let (size, arguments, inputs) = ([across, down].map(finite), shader::arguments(), shader_texture::inputs());
     let columns = columns as usize;
     let rows = bgra.len() / 4 / columns.max(1);
-    if columns == 0 || rows == 0 || bgra.len() != columns * rows * 4 || !size.iter().all(|v| *v > 0.) {
+    if columns == 0 || rows == 0 || bgra.len() != columns * rows * 4 || (top as usize).saturating_add(rows) > height as usize || !size.iter().all(|v| *v > 0.) {
         return false;
     }
-    let grid = Grid { columns, rows, origin: [0.; 2], density: [columns as f32 / size[0], rows as f32 / size[1]] };
+    let grid = Grid { columns, rows, origin: [0., -(top as f32)], density: [columns as f32 / size[0], height as f32 / size[1]] };
     let frame = Frame { size, time: finite(time), arguments };
     let pixels: Vec<[u8; 4]> = before.as_chunks::<4>().0.iter().map(|[b, g, r, a]| [*r, *g, *b, *a]).collect();
     let before = content(&pixels, before_columns as usize, size);
@@ -102,51 +103,62 @@ fn content(pixels: &[[u8; 4]], columns: usize, size: [f32; 2]) -> Option<Content
     (rows > 0 && rows * columns == pixels.len()).then(|| Content { pixels, columns, rows, origin: [0.; 2], density: [columns as f32 / size[0], rows as f32 / size[1]] })
 }
 
-fn halved(pixels: &[[u8; 4]], columns: usize) -> Vec<[u8; 4]> {
-    let rows = pixels.len() / columns;
-    (0..rows / 2).flat_map(|y| (0..columns / 2).map(move |x| (y * 2 * columns + x * 2, columns))).map(|(at, below)| {
-        from_fn(|i| ([at, at + 1, at + below, at + below + 1].into_iter().map(|at| u16::from(pixels[at][i])).sum::<u16>() + 2).div_euclid(4) as u8)
+fn taps(from: usize, to: usize) -> Vec<(usize, Vec<f32>)> {
+    let step = from as f32 / to as f32;
+    (0..to).map(|at| {
+        if from <= to {
+            let place = ((at as f32 + 0.5) * step - 0.5).clamp(0., (from - 1) as f32);
+            let first = (place as usize).min(from.saturating_sub(2));
+            let right = place - first as f32;
+            return (first, if from == 1 { vec![1.] } else { vec![1. - right, right] });
+        }
+        let (start, end) = (at as f32 * step, (at + 1) as f32 * step);
+        let first = (start as usize).min(from - 1);
+        let last = (end.ceil() as usize).clamp(first + 1, from);
+        let covered: Vec<f32> = (first..last).map(|i| (end.min((i + 1) as f32) - start.max(i as f32)).max(0.)).collect();
+        let sum: f32 = covered.iter().sum();
+        (first, covered.into_iter().map(|part| part / sum).collect())
     }).collect()
 }
 
 fn resized(pixels: &[[u8; 4]], columns: usize, [wide, high]: [usize; 2]) -> Vec<[u8; 4]> {
     let rows = pixels.len() / columns;
-    let place = |at: usize, from: usize, to: usize| {
-        let v = ((at as f32 + 0.5) * from as f32 / to as f32 - 0.5).max(0.);
-        let low = (v as usize).min(from - 1);
-        (low, (low + 1).min(from - 1), v - low as f32)
-    };
-    (0..wide * high).map(|at| {
-        let ((left, right, x), (top, bottom, y)) = (place(at % wide, columns, wide), place(at / wide, rows, high));
-        from_fn(|i| {
-            let row = |y: usize| {
-                let [a, b] = [left, right].map(|x| f32::from(pixels[y * columns + x][i]));
-                a + (b - a) * x
-            };
-            let (a, b) = (row(top), row(bottom));
-            (a + (b - a) * y + 0.5) as u8
-        })
+    if (columns, rows) == (wide, high) {
+        return pixels.to_vec();
+    }
+    let across = taps(columns, wide);
+    let mut lines: Vec<[f32; 4]> = Vec::with_capacity(wide * rows);
+    for row in pixels.chunks_exact(columns) {
+        lines.extend(across.iter().map(|(first, weights)| -> [f32; 4] {
+            from_fn(|i| weights.iter().zip(&row[*first..]).map(|(weight, pixel)| weight * f32::from(pixel[i])).sum())
+        }));
+    }
+    taps(rows, high).iter().flat_map(|(first, weights)| {
+        let lines = &lines[first * wide..];
+        (0..wide).map(move |x| from_fn(|i| (weights.iter().zip(lines[x..].iter().step_by(wide)).map(|(weight, line)| weight * line[i]).sum::<f32>() + 0.5) as u8))
     }).collect()
 }
 
 #[ffi_export]
 pub fn loom_program_blur(across: f32, down: f32, pass: c_slice::Ref<'_, f32>, columns: u32, before: c_slice::Ref<'_, u8>, before_columns: u32, mut out: c_slice::Mut<'_, u8>) -> bool {
     let size = [across, down].map(finite);
-    let (columns, mut held) = (columns as usize, before.as_chunks::<4>().0.to_vec());
-    let (rows, mut wide) = (out.len() / 4 / columns.max(1), before_columns as usize);
-    let whole = |pixels: usize, columns: usize, rows: usize| columns > 0 && rows > 0 && pixels == columns * rows;
-    if !whole(held.len(), wide, held.len() / wide.max(1)) || !whole(out.len() / 4, columns, rows) || out.len() % 4 != 0 || !size.iter().all(|v| *v > 0.) {
+    let (before, columns, before_columns) = (before.as_chunks::<4>().0, columns as usize, before_columns as usize);
+    let rows = out.len() / 4 / columns.max(1);
+    let whole = |bytes: usize, columns: usize| {
+        let rows = bytes / 4 / columns.max(1);
+        shader_texture::fits(columns, rows) && bytes == columns * rows * 4
+    };
+    if !whole(before.len() * 4, before_columns) || !whole(out.len(), columns) || !size.iter().all(|v| *v > 0.) {
         return false;
     }
-    let mut passes = passes::read(&pass.iter().copied().map(finite).collect::<Vec<_>>());
+    let pass_values: Vec<f32> = pass.iter().copied().map(finite).collect();
+    let mut passes = passes::read(&pass_values);
     let Some(pass) = passes.first_mut() else { return false };
-    let small = pass.fill_size(size, [columns as u32, rows as u32]).map(|side| side as usize);
-    while wide >= small[0] * 2 && wide % 2 == 0 && held.len() / wide >= small[1] * 2 && held.len() / wide % 2 == 0 {
-        held = halved(&held, wide);
-        wide /= 2;
-    }
+    let radius = [pass_values.first(), pass_values.get(1)].map(|radius| radius.copied().unwrap_or(0.).clamp(0., 100.));
+    let enough = from_fn(|axis| [columns, rows][axis].min((CELLS * size[axis] / radius[axis]).ceil().max(1.) as usize) as u32);
+    let small = pass.fill_size(size, enough).map(|side| side as usize);
     let density = from_fn(|axis| small[axis] as f32 / size[axis]);
-    let soft = passes::draw(&resized(&held, wide, small), small[0], [0.; 2], density, size, &passes);
+    let soft = passes::draw(&resized(before, before_columns, small), small[0], [0.; 2], density, size, &passes);
     out.copy_from_slice(resized(soft.as_chunks::<4>().0, small[0], [columns, rows]).as_flattened());
     true
 }
@@ -173,9 +185,9 @@ mod tests {
         let id = loom_program_open(words.into());
         assert!(id > 0);
         let mut out = vec![7; length];
-        let drawn = loom_program_picture(id, 0., size, size, columns, [].as_slice().into(), 0, out.as_mut_slice().into());
+        let drawn = loom_program_picture(id, 0., size, size, columns, (length / 4 / columns.max(1) as usize) as u32, 0, [].as_slice().into(), 0, out.as_mut_slice().into());
         loom_program_close(id);
-        assert!(!loom_program_picture(id, 0., size, size, columns, [].as_slice().into(), 0, out.as_mut_slice().into()));
+        assert!(!loom_program_picture(id, 0., size, size, columns, (length / 4 / columns.max(1) as usize) as u32, 0, [].as_slice().into(), 0, out.as_mut_slice().into()));
         drawn.then_some(out)
     }
 
@@ -204,12 +216,41 @@ mod tests {
         };
         assert_eq!(blur(0., 8, 128, &halves, 8), Some(halves.clone()));
         assert_eq!(blur(0., 4, 32, &halves, 8), Some([[0, 0, 255, 255], [0, 0, 255, 255], [255, 0, 0, 255], [255, 0, 0, 255]].concat().repeat(2)));
-        assert_eq!(blur(0., 3, 12, &halves, 8).map(|out| out[4..8].to_vec()), Some(vec![128, 0, 128, 255]));
+        let middle = blur(0., 3, 12, &halves, 8).unwrap()[4..8].to_vec();
+        assert!(middle.iter().zip([128_u8, 0, 128, 255]).all(|(a, b)| a.abs_diff(b) <= 1), "{middle:?}");
         let soft = blur(1., 8, 128, &halves, 8).unwrap();
         assert!(soft.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 255 && (254..=256).contains(&(u32::from(pixel[0]) + u32::from(pixel[2])))));
         assert!(soft[0] < 5 && (50..128).contains(&soft[12]) && soft[28] > 250);
-        for (columns, length, before, before_columns) in [(0, 32, 128, 8), (4, 31, 128, 8), (4, 0, 128, 8), (4, 32, 127, 8), (4, 32, 128, 7), (4, 32, 128, 0), (4, 32, 0, 8)] {
+        for (columns, length, before, before_columns) in [(4096, 65_536, 128, 8), (0, 32, 128, 8), (4, 31, 128, 8), (4, 0, 128, 8), (4, 32, 127, 8), (4, 32, 128, 7), (4, 32, 128, 0), (4, 32, 0, 8)] {
             assert!(blur(1., columns, length, &halves[..before], before_columns).is_none(), "{columns} {length} {before} {before_columns}");
+        }
+    }
+
+    fn blurred(columns: usize, rows: usize, radius: [f32; 2], linear: bool, color: impl Fn(usize, usize) -> u8) -> Vec<u8> {
+        let pixels: Vec<u8> = (0..columns * rows).flat_map(|at| [color(at % columns, at / columns); 3].into_iter().chain([255])).collect();
+        let mut out = vec![0; pixels.len()];
+        let pass = [radius[0], radius[1], if linear { 3. } else { 1. }, 0., 0., 0., 0.];
+        assert!(loom_program_blur(columns as f32, rows as f32, pass.as_slice().into(), columns as u32, pixels.as_slice().into(), columns as u32, out.as_mut_slice().into()));
+        out.into_iter().step_by(4).collect()
+    }
+
+    #[test]
+    fn a_wide_blur_counts_every_pixel_of_odd_sides_and_of_one_axis() {
+        for (columns, rows) in [(101, 100), (100, 101), (101, 101), (1023, 7), (640, 64)] {
+            for radius in [[100., 100.], [100., 0.], [60., 0.]] {
+                let shown = blurred(columns, rows, radius, false, |x, _| if x % 2 == 0 { 255 } else { 0 });
+                assert!(shown.iter().all(|v| v.abs_diff(128) <= 6), "{columns} {rows} {radius:?} {:?} {:?}", shown.iter().min(), shown.iter().max());
+                let shown = blurred(rows, columns, [radius[1], radius[0]], false, |_, y| if y % 2 == 0 { 255 } else { 0 });
+                assert!(shown.iter().all(|v| v.abs_diff(128) <= 6), "{rows} {columns} {radius:?} {:?} {:?}", shown.iter().min(), shown.iter().max());
+            }
+        }
+    }
+
+    #[test]
+    fn a_blurred_step_has_the_colors_of_metal() {
+        let step = |linear: bool| blurred(8, 1, [1., 0.], linear, |x, _| if x < 4 { 0 } else { 255 });
+        for (shown, expected) in [(step(false), [0, 1, 15, 77, 178, 240, 254, 255]), (step(true), [0, 14, 68, 149, 218, 248, 255, 255])] {
+            assert!(shown.iter().zip(expected).all(|(a, b): (&u8, u8)| a.abs_diff(b) <= 1), "{shown:?} {expected:?}");
         }
     }
 
