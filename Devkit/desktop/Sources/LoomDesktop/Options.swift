@@ -1,5 +1,8 @@
 import Foundation
 import LoomCore
+#if os(Linux) || os(Windows)
+import protocol LoomUI.LoomModelAssetSource
+#endif
 
 struct Failure: Error, CustomStringConvertible {
     let description: String
@@ -31,9 +34,15 @@ struct Options {
     static let testUsage = ""
     #endif
 
+    #if os(Linux) || os(Windows)
+    private static let modelsUsage = " [--models file.json]"
+    #else
+    private static let modelsUsage = ""
+    #endif
+
     static let usage = """
     usage: LoomDesktop [screen.loom] [--mock file.json] [--prelude prelude.loom] [--scenario name] [--theme file.json[:name]]
-                       [--icons folder|set.lvt] [--strings file.strings] [--media file.json] [--size WxH] [--scale n] [--verbose] [--fixture]
+                       [--icons folder|set.lvt] [--strings file.strings] [--media file.json]\(modelsUsage) [--size WxH] [--scale n] [--verbose] [--fixture]
                        [--shot out.png] [--element id] [--tree out.json] [--click x,y] [--tap id] [--menu x,y] [--hover x,y] [--scroll x,y,dx,dy] [--type text] [--key name]
                        [--preedit text[@start,end]] [--commit text] [--drag x,y,path[,path]] [--drop x,y,path[,path]]
                        [--select x,y,x,y,clicks] [--swipe x,y,dx] [--pinch x,y,scale] [--wait seconds] [--glass gpui|flat]
@@ -70,6 +79,9 @@ struct Options {
     var icons: URL?
     var strings: URL?
     var media: URL?
+    #if os(Linux) || os(Windows)
+    var models: LoomModelAssetSource?
+    #endif
     var size: CGSize?
     var scale = 2.0
     var shot: String?
@@ -237,6 +249,9 @@ struct Options {
             case "--icons": icons = URL(fileURLWithPath: value)
             case "--strings": strings = URL(fileURLWithPath: value)
             case "--media": media = URL(fileURLWithPath: value)
+            #if os(Linux) || os(Windows)
+            case "--models": models = try SceneModels(URL(fileURLWithPath: value))
+            #endif
             case "--size":
                 let v = try numbers(value, 2, argument)
                 size = CGSize(width: v[0], height: v[1])
@@ -395,6 +410,9 @@ struct Options {
         var next = try Options([file.path])
         (next.prelude, next.theme, next.explicitThemeName) = (prelude, theme, explicitThemeName)
         (next.icons, next.strings, next.media) = (icons, strings, media)
+        #if os(Linux) || os(Windows)
+        next.models = models
+        #endif
         return next
     }
 
