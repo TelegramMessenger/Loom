@@ -103,9 +103,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
         var frost: Float = 0
         var gust: Float = 1
         var wetness: Float = 0
-        var mist: Float = 0
-        var clouds = F4.zero
-        var cloudSpeed: F3?
+        var atmosphere = SceneAtmosphere3D()
         var linear = false
         var ticks = true
     }
@@ -414,16 +412,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             c.frost = Scene3DModel.float(r["frost"], 0).clamped(0...1)
             c.gust = Scene3DModel.float(r["gust"], 1).clamped(0...6)
             c.wetness = Scene3DModel.float(r["wetness"], 0).clamped(0...1)
-            c.mist = Scene3DModel.float(r["mist"], 0).clamped(0...1)
-            if case let .record(cr)? = r["cloudShadows"] {
-                c.clouds = F4(Scene3DModel.float(cr["coverage"], 0.5).clamped(0...1), Scene3DModel.float(cr["scale"], 12).clamped(0.5...500),
-                              Scene3DModel.float(cr["softness"], 0.5).clamped(0...1), Scene3DModel.float(cr["darkness"], 0.6).clamped(0...1))
-                if let l = cr["speed"]?.asList, l.count >= 2 {
-                    c.cloudSpeed = F3(Scene3DModel.float(l[0], 0).clamped(-100...100), 0, Scene3DModel.float(l[1], 0).clamped(-100...100))
-                }
-            } else if r["cloudShadows"]?.isTruthy == true {
-                c.clouds = F4(0.5, 12, 0.5, 0.6)
-            }
+            c.atmosphere = SceneAtmosphere3D(r)
         }
         if c.camera.follow != config.camera.follow {
             followTarget = nil
@@ -686,14 +675,14 @@ public final class LoomScenePlugin: LoomViewPlugin {
             pushers[k * 4] = w.x; pushers[k * 4 + 1] = w.y; pushers[k * 4 + 2] = w.z; pushers[k * 4 + 3] = p.radius
         }
         uniforms.pushers = pushers
-        phases.advance(scene, gust: config.gust, cloudSpeed: config.cloudSpeed)
+        phases.advance(scene, gust: config.gust, cloudSpeed: config.atmosphere.cloudSpeed)
         let windDir = phases.direction
         scene.gust = Float(phases.gust)
         var rings: Float = 0
         for n in scene.particleNodes where n.shown { rings = max(rings, n.particles?.rings ?? 0) }
         uniforms.wind = F4(windDir.x, windDir.z, Float(phases.wind), rings)
-        uniforms.weather = F4(config.mist, config.frost, Float(phases.gust), config.wetness)
-        uniforms.clouds = config.clouds
+        uniforms.weather = F4(config.atmosphere.mist, config.frost, Float(phases.gust), config.wetness)
+        uniforms.clouds = config.atmosphere.clouds
         uniforms.cloudDrift = F4(Float(phases.clouds.x), Float(phases.clouds.y), 0, 0)
         let gustWraps = (phases.gustTurns / Self.clockWrap).rounded(.down)
         uniforms.phases = F4(Float((scene.time / Self.clockWrap).rounded(.down)), Float(gustWraps), Float(phases.gustTurns - gustWraps * Self.clockWrap), Float(phases.sway))

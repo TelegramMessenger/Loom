@@ -97,6 +97,8 @@ final class RasterGlyphs3D {
 
     func cutout(_ index: Int) -> Bool { usesLocalSpace(index) && table[index].extra.x > 0 }
 
+    func drivenByLight(_ index: Int) -> Bool { usesLocalSpace(index) && table[index].extra.z > 0 }
+
     func triangle(_ a: RasterVertex3D, _ b: RasterVertex3D, _ c: RasterVertex3D, _ surface: RasterSurface3D) -> RasterGlyphTriangle3D? {
         guard table.indices.contains(surface.glyph) else { return nil }
         let g = table[surface.glyph]
@@ -150,7 +152,7 @@ struct RasterGlyphTriangle3D {
             result = result + RasterQuad3D(capped.x * room.x / sum.x, capped.y * room.y / sum.y, capped.z * room.z / sum.z)
         }
         if g.extra.y > 0 {
-            let glow = result.higher(light.fogged(stroke * F4(repeating: g.extra.y), at: world) * marks.ink), inked = marks.ink .> 0
+            let glow = result.higher(light.distanceFogged(stroke * F4(repeating: g.extra.y), at: world) * marks.ink), inked = marks.ink .> 0
             result = RasterQuad3D(result.x.replacing(with: glow.x, where: inked), result.y.replacing(with: glow.y, where: inked),
                                   result.z.replacing(with: glow.z, where: inked))
         }

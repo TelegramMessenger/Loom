@@ -319,10 +319,15 @@ final class SceneRaster3DTests: XCTestCase {
         (walker.kind, walker.modelAsset, walker.hasBounds, walker.lo, walker.hi) = (.model, rig, true, F3(0.1, -1, -0.5), F3(1.1, 1, 0.5))
         var bar = surface()
         bar.casts = false
-        for (i, (kind, fog, shadows)) in [(UInt8(0), Float(0), false), (0, 9, false), (1, 0, false), (1, 9, true), (2, 0, true), (2, 9, false)].enumerated() {
+        var weather = SceneAtmosphere3D()
+        (weather.mist, weather.clouds) = (0.8, F4(0.6, 2, 0.3, 0.9))
+        for (i, (kind, fog, shadows, cloudy)) in [(UInt8(0), Float(0), false, false), (0, 9, false, false), (1, 0, false, false), (1, 9, true, false), (2, 0, true, false), (2, 9, false, false),
+                                                  (0, 0, false, true), (1, 0, false, true), (1, 9, true, true), (2, 0, true, true), (2, 9, false, true)].enumerated() {
             view.lighting = SceneLighting3D(i % 3 == 2 ? lights + [walker] : lights, contactTarget: .zero)
-            if fog > 0 { (view.fog, view.fogColor) = ((3, fog), F3(0.6, 0.7, 0.8)) } else { view.fog = nil }
+            view.fogColor = F3(0.6, 0.7, 0.8)
+            view.fog = fog > 0 ? (3, fog) : nil
             view.shadow = shadows ? SceneShadows3D.fit(direction: view.lighting.direction, viewProj: view.viewProj, distance: 6, ortho: false, fogFar: nil) : nil
+            view.atmosphere = cloudy ? weather : SceneAtmosphere3D()
             var both = surface(kind)
             (both.culls, both.flipsBack) = (false, true)
             func scene(_ raster: SceneRaster3D) {
@@ -332,6 +337,12 @@ final class SceneRaster3DTests: XCTestCase {
             for ascii in [false, true] {
                 view.ascii = ascii
                 let whole = draw(view, width: width, height: height, scene), clear = Pixel(0, 0, 0, ascii ? 255 : 0)
+                if cloudy {
+                    var clear = view, dry = view
+                    (clear.atmosphere.clouds, dry.atmosphere.mist) = (.zero, 0)
+                    if kind != 0 { XCTAssertNotEqual(draw(clear, width: width, height: height, scene).pixels, whole.pixels, "clouds, kind \(kind), ascii \(ascii)") }
+                    XCTAssertNotEqual(draw(dry, width: width, height: height, scene).pixels, whole.pixels, "mist, kind \(kind), ascii \(ascii)")
+                }
                 for _ in 0..<3 {
                     let bars = (0..<14).map { _ in self.place(F3(random.signed(0.5), 1, 5), F3(0.002 + random.next() * 0.02, 2, 0.01), turn: F3(0, 0, random.signed(4))) }
                     func fence(_ raster: SceneRaster3D) { for place in bars { raster.add(Primitives.box(), place, color: Self.red, bar, view) } }
@@ -347,7 +358,7 @@ final class SceneRaster3DTests: XCTestCase {
                         }
                     }
                     XCTAssertGreaterThan(seen, 500)
-                    XCTAssertEqual(changed, 0, "kind \(kind), fog \(fog), shadows \(shadows), ascii \(ascii)")
+                    XCTAssertEqual(changed, 0, "kind \(kind), fog \(fog), shadows \(shadows), ascii \(ascii), clouds and mist \(cloudy)")
                 }
             }
         }
