@@ -215,6 +215,7 @@ extension Canvas {
         if n.isStroked {
             loom_path_begin()
             traceStroke(c, n, stroke, unit: stroke?.unit ?? 1)
+            loom_path_miter(n.miter)
             if let paint = paint(n.stroke, n.strokeOpacity) {
                 let width = stroke?.lineWidth.map { $0 * (stroke?.unit ?? 1) } ?? Double(n.strokeWidth) * t.magnitude
                 loom_path_stroke(paint.ink.packed, Float(width), stroke?.cap(n) ?? UInt32(n.cap), stroke?.join(n) ?? UInt32(n.join))

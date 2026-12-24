@@ -221,15 +221,23 @@ final class ChartTests: XCTestCase {
         }
     }
 
-    func testClickingAnyPartOfABarZoomsIntoThatBar() throws {
-        for type in ["bars", "stackedBars"] {
-            let screen = try open(type: type, count: 7, chart: ["zoomable: true"])
+    func testClickingAnyPartOfABarOrStepZoomsIntoThatInterval() throws {
+        for type in ["bars", "stackedBars", "step"] {
+            var chart = ["zoomable: true"]
+            if type == "step" { chart.append("dualAxis: true") }
+            let screen = try open(type: type, count: 7, chart: chart)
             for index in 0..<7 {
                 for part in [0.1, 0.4, 0.6, 0.9] { tap(screen, CGPoint(x: 16 + 368 * (Double(index) + part) / 7, y: 100)) }
                 XCTAssertEqual(events, [String](repeating: "zoom \(1_704_067_200 + index * 86_400) \(index)", count: 4), type)
                 events = []
             }
         }
+    }
+
+    func testClickingASingleAxisStepZoomsToTheNearestSample() throws {
+        let screen = try open(type: "step", chart: ["zoomable: true"])
+        tap(screen, CGPoint(x: 16 + 368 * 2.25 / 5, y: 100))
+        XCTAssertEqual(events, ["zoom 1704153600 1"])
     }
 
     func testDraggingAcrossTheChartDoesNotZoom() throws {

@@ -1,6 +1,9 @@
 #if LOOM_PLATFORM_SERVICES
 import Foundation
 import PlatformServices
+#if os(Windows)
+import PlatformWindows
+#endif
 import XCTest
 @testable import WindowsClipboard
 
@@ -44,10 +47,15 @@ final class PlatformTests: XCTestCase {
     func testServicesWithoutAWindowsVersionComeFromTheInstalledPlatform() {
         let base = Platform.current
         let platform = WindowsPlatform(FakeOwner())
+        #if os(Windows)
+        XCTAssertTrue(platform.userVerification is WindowsUserVerification)
+        XCTAssertEqual(platform.biometricsAvailable, platform.userVerification.biometry.isAvailable)
+        #else
         XCTAssertTrue(platform.userVerification === base.userVerification)
+        XCTAssertEqual(platform.biometricsAvailable, base.biometricsAvailable)
+        #endif
         XCTAssertTrue(platform.mapSnapshots === base.mapSnapshots)
         XCTAssertTrue(platform.formulaFonts === base.formulaFonts)
-        XCTAssertEqual(platform.biometricsAvailable, base.biometricsAvailable)
         XCTAssertEqual(platform.distanceString(meters: 1_500), base.distanceString(meters: 1_500))
     }
 

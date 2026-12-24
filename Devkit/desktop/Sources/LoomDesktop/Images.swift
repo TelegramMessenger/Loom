@@ -115,6 +115,7 @@ final class Images {
 
     func art(_ name: String) -> Art? {
         if let known = arts[name] { return known }
+        if name.hasPrefix(LoomFlightRecord.ghostPrefix) { return nil }
         let made = packed(name).map { .vector($0, Icon(file: name)) } ?? load(name)
         if made == nil { Log.missing("image", name) }
         arts[name] = .some(made)

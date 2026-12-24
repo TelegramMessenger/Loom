@@ -1,4 +1,4 @@
-use super::stage::{self, corners, rect};
+use super::{panes, stage::{self, corners, rect}};
 use crate::budget::CLOSED_PICTURES_BUDGET;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
@@ -21,6 +21,10 @@ mod pixels;
 mod soft;
 mod still;
 mod symbol;
+pub use hosted::{MAX_SIDE, loom_image_push};
+#[cfg(test)]
+pub use {hosted::{loom_image_close, loom_image_create}, still::loom_image_read};
+pub use pixels::{Cache as PixelCache, swap};
 use soft::{Soft, decoded, reduced};
 
 const WORKERS: usize = 4;
@@ -298,6 +302,7 @@ struct Media {
     prepared: HashMap<u32, Arc<RenderImage>>,
     used: HashSet<u32>,
     painted: bool,
+    pane: u32,
     idle: u32,
     softens: bool,
     reducing: bool,
@@ -573,6 +578,9 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
 
 fn retire_idle(store: &mut Store) {
     for media in &mut store.items {
+        if !media.painted && media.pane != panes::current() && panes::is_open(media.pane) {
+            continue;
+        }
         if media.painted {
             media.idle = 0;
             store.retired.extend(
@@ -784,6 +792,7 @@ pub fn loom_image_paint(
             submit(Job::Frame(media.request(s.generation, index), media.handle, tick, media.softens));
         }
         media.painted = true;
+        media.pane = panes::current();
         media.idle = 0;
         let tint = if tint & 0xff == 0 { 0 } else { tint };
         media.used.insert(tint);
@@ -815,6 +824,7 @@ pub fn loom_image_keep(id: u32) -> u32 {
             return 0;
         }
         media.painted = true;
+        media.pane = panes::current();
         media.idle = 0;
         media.used.extend(media.prepared.keys());
         media.stamp.max(1)

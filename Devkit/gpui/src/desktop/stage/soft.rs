@@ -204,10 +204,10 @@ pub(super) fn outline(steps: &[Step]) -> Option<tiny_skia::Path> {
     path.finish()
 }
 
-pub(super) fn stroke(width: f32, cap: u32, join: u32, dash: &[f32], offset: f32) -> Stroke {
+pub(super) fn stroke(width: f32, miter_limit: f32, cap: u32, join: u32, dash: &[f32], offset: f32) -> Stroke {
     Stroke {
         width,
-        miter_limit: super::MITER_LIMIT,
+        miter_limit,
         line_cap: [LineCap::Butt, LineCap::Round, LineCap::Square][cap.min(2) as usize],
         line_join: [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel][join.min(2) as usize],
         dash: StrokeDash::new(if dash.len() % 2 == 0 { dash.to_vec() } else { dash.repeat(2) }, offset),
@@ -413,11 +413,11 @@ impl Group {
                 }
                 Part::Path(index, bounds, ink) => {
                     let drawn = &drawn[*index];
-                    let (kind, width) = match drawn.style {
-                        PathStyleKey::Fill(even_odd) => (u32::from(even_odd), 0),
-                        PathStyleKey::Stroke { width, cap, join } => (2 + cap * 4 + join * 16, width),
+                    let (kind, width, miter) = match drawn.style {
+                        PathStyleKey::Fill(even_odd) => (u32::from(even_odd), 0, 0),
+                        PathStyleKey::Stroke { width, cap, join, miter } => (2 + cap * 4 + join * 16, width, miter),
                     };
-                    key.extend([3, kind, width, drawn.dash.len() as u32]);
+                    key.extend([3, kind, width, miter, drawn.dash.len() as u32]);
                     key.extend(drawn.dash.iter().map(|v| v.to_bits()));
                     place(bounds, key);
                     key.push(drawn.steps.len() as u32);
@@ -525,8 +525,8 @@ impl Group {
                     let (Some(path), Some(paint)) = (outline(&drawn.steps), ink.paint(bounds)) else { continue };
                     match drawn.style {
                         PathStyleKey::Fill(even_odd) => map.fill_path(&path, &paint, rule(even_odd), view, mask),
-                        PathStyleKey::Stroke { width, cap, join } => {
-                            map.stroke_path(&path, &paint, &stroke(f32::from_bits(width), cap, join, &drawn.dash, 0.), view, mask);
+                        PathStyleKey::Stroke { width, cap, join, miter } => {
+                            map.stroke_path(&path, &paint, &stroke(f32::from_bits(width), f32::from_bits(miter), cap, join, &drawn.dash, 0.), view, mask);
                         }
                     }
                 }
@@ -1240,6 +1240,42 @@ pub fn loom_turn_end(a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32, opacity: 
         s.layers.forget(start);
         done
     })
+}
+
+fn snapshot(s: &mut super::Stage, start: usize, bounds: Bounds<Pixels>) -> Option<Pixmap> {
+    let mut group = Group::gather(s.frame.items.get(start..)?, start, &s.frame.stops, &s.layers.drawn)?;
+    let resolution = s.scale.max(1.).min(media::MAX_SIDE as f32 / f32::from(bounds.size.width.max(bounds.size.height)));
+    group.bounds = bounds;
+    for (clip, part) in &mut group.parts {
+        if matches!(part, Part::Layer(..)) {
+            *clip = boundless();
+        }
+    }
+    group.parts.retain(|(clip, _)| !clip.intersect(&bounds).is_empty());
+    group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, true)
+}
+
+#[ffi_export]
+pub fn loom_snapshot_begin() {
+    begin_layer(true);
+    stage(|s| s.clips.push(boundless()));
+}
+
+#[ffi_export]
+pub fn loom_snapshot_end(image: u32, x: f32, y: f32, w: f32, h: f32) -> bool {
+    let map = stage(|s| {
+        if !matches!(s.layers.open.last(), Some(Capture { outer: Some(_), .. })) {
+            return None;
+        }
+        let Some(Capture { start, outer: Some(outer) }) = s.layers.open.pop() else { return None };
+        s.clips = outer;
+        let bounds = rect(x, y, w, h);
+        let map = if bounds.is_empty() { None } else { snapshot(s, start, bounds) };
+        s.frame.items.truncate(start);
+        s.layers.forget(start);
+        map
+    });
+    map.is_some_and(|map| media::loom_image_push(image, map.width(), map.height(), Some(map.data().into())))
 }
 
 #[ffi_export]
@@ -2352,6 +2388,70 @@ mod tests {
         let shown = images().pop().unwrap().1;
         assert_eq!(shown.size(0).width.0, 1024);
         assert_ne!(at(&shown, 0.25, 0.5), at(&shown, 0.251, 0.5));
+        reset();
+    }
+
+    fn snapshot_of(area: [f32; 4], draw: impl Fn()) -> Option<([u32; 2], Vec<[u8; 4]>)> {
+        let id = media::loom_image_create();
+        loom_snapshot_begin();
+        draw();
+        let [x, y, w, h] = area;
+        let taken = loom_snapshot_end(id, x, y, w, h);
+        let size = [media::loom_image_width(id), media::loom_image_height(id)];
+        let mut bgra = vec![0; (size[0] * size[1] * 4) as usize];
+        let read = media::loom_image_read(id, bgra.as_mut_slice().into());
+        media::loom_image_close(id);
+        assert_eq!(taken, read);
+        taken.then(|| (size, bgra.as_chunks::<4>().0.to_vec()))
+    }
+
+    #[test]
+    fn a_snapshot_keeps_the_pixels_of_its_area_and_draws_nothing() {
+        let _guard = exclusive();
+        reset();
+        media::reset();
+        begin(rect(0., 0., 400., 400.), 2.);
+        square(300., 300.);
+        loom_clip_push(0., 0., 5., 5.);
+        let taken = || {
+            snapshot_of([0., 0., 50., 40.], || {
+                square(10., 10.);
+                loom_quad(45., 0., 5., 40., 0., 0., 0., 0., 0x0000ff80, 0., 0);
+                loom_clip_push(200., 200., 10., 10.);
+                square(200., 200.);
+                loom_clip_pop();
+            })
+        };
+        let (size, pixels) = taken().unwrap();
+        loom_clip_pop();
+        assert_eq!(size, [100, 80]);
+        let at = |x: usize, y: usize| pixels[y * 100 + x];
+        assert_eq!([at(4, 4), at(40, 40)], [[0; 4], [0, 0, 255, 255]]);
+        assert_eq!(at(95, 4), [128, 0, 0, 128]);
+        assert_eq!(count(), 1);
+        STAGE.with_borrow(|s| assert!(s.layers.open.is_empty() && s.clips.len() == 1));
+        drop(super::super::end());
+        assert_eq!(taken().unwrap().1, pixels);
+        assert_eq!(count(), 0);
+        reset();
+    }
+
+    #[test]
+    fn a_snapshot_is_small_enough_empty_or_refused() {
+        let _guard = exclusive();
+        reset();
+        media::reset();
+        begin(rect(0., 0., 400., 400.), 2.);
+        assert_eq!(snapshot_of([0., 0., 4096., 8.], || square(0., 0.)).unwrap().0, [2048, 4]);
+        assert!(snapshot_of([0., 0., 2., 2.], || {}).unwrap().1.iter().all(|pixel| *pixel == [0; 4]));
+        assert!(snapshot_of([0., 0., 0., 8.], || square(0., 0.)).is_none());
+        let blended = || {
+            loom_blend(1, false);
+            square(0., 0.);
+        };
+        assert!(snapshot_of([0., 0., 40., 40.], blended).is_none());
+        assert_eq!(count(), 0);
+        assert!(!loom_snapshot_end(0, 0., 0., 1., 1.));
         reset();
     }
 

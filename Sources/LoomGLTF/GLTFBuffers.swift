@@ -62,7 +62,7 @@ struct GLTFContainer {
     }
 
     static let unsupportedRequired: Set<String> = [
-        "KHR_draco_mesh_compression", "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_texture_basisu",
+        "KHR_draco_mesh_compression", "KHR_texture_basisu",
     ]
 }
 
@@ -174,11 +174,30 @@ final class GLTFStore {
 
     init(json: JObject, bin: Data?, options: GLTFImportOptions) throws {
         let bufferList = try J.list(json, "buffers", max: options.maxBuffers, what: "buffers")
-        var loaded: [Data] = []
+        let viewList = try J.list(json, "bufferViews", max: options.maxBufferViews, what: "bufferViews")
+        let isRequired = J.array(json["extensionsRequired"])?.contains { ($0 as? String).map(GLTFMeshopt.extensions.contains) ?? false } ?? false
+        var compressed: [JObject?] = []
+        var needed: Set<Int> = [], spare: Set<Int> = []
+        for view in viewList {
+            let source = GLTFMeshopt.properties(view), plain = J.index(view["buffer"])
+            let hasCopy = plain.map { $0 < bufferList.count && (bufferList[$0]["uri"] != nil || ($0 == 0 && bin != nil)) } ?? false
+            let isCompressed = source != nil && (isRequired || !hasCopy)
+            compressed.append(isCompressed ? source : nil)
+            let packed = source.flatMap { J.index($0["buffer"]) }
+            if let used = isCompressed ? packed : plain { needed.insert(used) }
+            if source != nil, let unused = isCompressed ? plain : packed { spare.insert(unused) }
+        }
+        var lengths: [Int] = []
+        var loaded: [Data?] = []
         loaded.reserveCapacity(bufferList.count)
         var total = 0
         for (i, b) in bufferList.enumerated() {
             guard let length = J.index(b["byteLength"]), length >= 1 else { throw GLTFError.malformed("buffer \(i) has no byteLength") }
+            lengths.append(length)
+            if !needed.contains(i), spare.contains(i) || J.bool(GLTFMeshopt.properties(b)?["fallback"]) == true {
+                loaded.append(nil)
+                continue
+            }
             guard length <= options.maxBufferBytes - total else { throw GLTFError.limitExceeded("buffers are larger than \(options.maxBufferBytes) bytes") }
             let data: Data
             if let uri = b["uri"] {
@@ -192,13 +211,11 @@ final class GLTFStore {
             total += length
             loaded.append(data.count == length ? data : data.subdata(in: 0 ..< length))
         }
-        buffers = loaded
-
-        let viewList = try J.list(json, "bufferViews", max: options.maxBufferViews, what: "bufferViews")
+        var decoded: [Data] = []
         var viewsOut: [GLTFBufferView] = []
         viewsOut.reserveCapacity(viewList.count)
         for (i, v) in viewList.enumerated() {
-            let buffer = try J.requiredIndex(v, "buffer", below: loaded.count, what: "bufferView \(i)")
+            let buffer = try J.requiredIndex(v, "buffer", below: lengths.count, what: "bufferView \(i)")
             let offset = v["byteOffset"] == nil ? 0 : try J.index(v["byteOffset"]).orThrow("bufferView \(i) byteOffset")
             guard let length = J.index(v["byteLength"]), length >= 1 else { throw GLTFError.malformed("bufferView \(i) has no byteLength") }
             var stride = 0
@@ -206,11 +223,19 @@ final class GLTFStore {
                 guard let s = J.index(v["byteStride"]), s >= 4, s <= 252, s % 4 == 0 else { throw GLTFError.malformed("bufferView \(i) byteStride is invalid") }
                 stride = s
             }
-            guard offset <= loaded[buffer].count, length <= loaded[buffer].count - offset else {
+            guard offset <= lengths[buffer], length <= lengths[buffer] - offset else {
                 throw GLTFError.malformed("bufferView \(i) runs past its buffer")
             }
-            viewsOut.append(GLTFBufferView(buffer: buffer, offset: offset, length: length, stride: stride))
+            if let source = compressed[i] {
+                guard length <= options.maxBufferBytes - total else { throw GLTFError.limitExceeded("buffers are larger than \(options.maxBufferBytes) bytes") }
+                total += length
+                viewsOut.append(GLTFBufferView(buffer: loaded.count + decoded.count, offset: 0, length: length, stride: stride))
+                decoded.append(try GLTFStore.decompress(source, from: loaded, length: length, what: "bufferView \(i)"))
+            } else {
+                viewsOut.append(GLTFBufferView(buffer: buffer, offset: offset, length: length, stride: stride))
+            }
         }
+        buffers = loaded.map { $0 ?? Data() } + decoded
         views = viewsOut
 
         let accessorList = try J.list(json, "accessors", max: options.maxAccessors, what: "accessors")
@@ -253,6 +278,23 @@ final class GLTFStore {
         }
         accessors = accessorsOut
         budget = options.maxReadComponents
+    }
+
+    private static func decompress(_ source: JObject, from buffers: [Data?], length: Int, what: String) throws -> Data {
+        let buffer = try J.requiredIndex(source, "buffer", below: buffers.count, what: "\(what) compression")
+        let offset = source["byteOffset"] == nil ? 0 : try J.index(source["byteOffset"]).orThrow("\(what) compression byteOffset")
+        guard let data = buffers[buffer], let size = J.index(source["byteLength"]), offset <= data.count, size <= data.count - offset else {
+            throw GLTFError.malformed("\(what) compressed data runs past its buffer")
+        }
+        guard let count = J.index(source["count"]), let stride = J.index(source["byteStride"]), stride >= 1,
+              length % stride == 0, count == length / stride,
+              let mode = J.string(source["mode"]).flatMap(GLTFMeshopt.Mode.init),
+              let filter = source["filter"] == nil ? GLTFMeshopt.Filter.none : J.string(source["filter"]).flatMap(GLTFMeshopt.Filter.init),
+              let layout = GLTFMeshopt(count: count, stride: stride, mode: mode, filter: filter) else {
+            throw GLTFError.malformed("\(what) compression is invalid")
+        }
+        guard let out = layout.decode(data[offset ..< offset + size]) else { throw GLTFError.malformed("\(what) compressed data is damaged") }
+        return out
     }
 
     static func load(uri: String, maxBytes: Int, options: GLTFImportOptions) throws -> Data {

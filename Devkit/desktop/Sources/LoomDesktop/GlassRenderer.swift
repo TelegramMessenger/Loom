@@ -56,8 +56,9 @@ final class GlassRenderer {
 
     func begin() { frame += 1 }
 
-    func end() {
-        if cache.contains(where: { $0.value.frame != frame }) { cache = cache.filter { $0.value.frame == frame } }
+    func end(keepingLast: Bool = false) {
+        let oldest = keepingLast ? frame - 1 : frame
+        if cache.contains(where: { $0.value.frame < oldest }) { cache = cache.filter { $0.value.frame >= oldest } }
     }
 
     func draw(_ id: GlassCacheID, _ key: GlassKey, build: () -> [UInt8]?) -> Bool {

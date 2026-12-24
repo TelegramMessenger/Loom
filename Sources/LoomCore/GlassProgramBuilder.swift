@@ -112,6 +112,16 @@ public struct GlassProgramPress {
     }
 }
 
+public struct GlassProgramParts: OptionSet, Sendable {
+    public let rawValue: Int
+    public static let body = GlassProgramParts(rawValue: 1)
+    public static let fringe = GlassProgramParts(rawValue: 2)
+    public static let rim = GlassProgramParts(rawValue: 4)
+    public static let whole: GlassProgramParts = [.body, .fringe, .rim]
+
+    public init(rawValue: Int) { self.rawValue = rawValue }
+}
+
 public struct GlassProgramGlass {
     public var plan: MetalGlassPlan
     public var shape: GlassProgramShape
@@ -119,15 +129,17 @@ public struct GlassProgramGlass {
     public var foregroundAspect: Double?
     public var opacity: Double?
     public var press: [GlassProgramPress]
+    public var parts: GlassProgramParts
 
     public init(plan: MetalGlassPlan, shape: GlassProgramShape = .analytic, content: GlassProgramContent? = nil, foregroundAspect: Double? = nil,
-                opacity: Double? = nil, press: [GlassProgramPress] = []) {
+                opacity: Double? = nil, press: [GlassProgramPress] = [], parts: GlassProgramParts = .whole) {
         self.plan = plan
         self.shape = shape
         self.content = content
         self.foregroundAspect = foregroundAspect
         self.opacity = opacity
         self.press = press
+        self.parts = parts
     }
 }
 
@@ -423,6 +435,7 @@ public final class GlassProgramBuilder {
         let scene = plan.root
         let scale = scene.scale, gamma = scene.renderOptions.targetGamma
         func extra() -> Bool {
+            guard g.parts.contains(.rim) else { return true }
             for press in g.press {
                 if let highlight = press.highlight {
                     vibrant(highlight, canvas: CGSize(width: scene.canvas[0], height: scene.canvas[1]), scale: scale, gamma: gamma)
@@ -438,10 +451,9 @@ public final class GlassProgramBuilder {
         guard let area = cropped(plan) else { return extra() }
         var analytic = false
         if case .analytic = g.shape { analytic = true }
-        if let o = g.opacity, o < 1, g.content == nil, analytic {
+        if let o = g.opacity, o < 1, g.content == nil, analytic, g.parts == .whole {
             return group(g, area: area, opacity: o, extra: extra)
         }
-        let source = pyramid(plan)
         let u = uniforms(plan)
         let sdf: GlassProgramField?
         switch g.shape {
@@ -461,28 +473,33 @@ public final class GlassProgramBuilder {
                 draw(.overlay, .tintFrag, glassBindings(.frame, u, MetalGlassTintPacker.pack(f, gamma: gamma), sdf), .frame, area: area)
             }
         }
-        mixed(area, opacity: g.opacity) {
-            draw(.body, .glassFrag, glassBindings(source, u, [], sdf), .frame, blend: .sourceOver, area: area)
-            if g.content != nil { overlays() }
-        }
-        if g.content == nil { overlays() }
-        if let f = scene.foreground, let content = g.content {
-            guard content.rgba.count == content.width * content.height * 4, content.width > 0, content.height > 0 else { return fail() }
-            let r = plan.rootRect(content.rect)
-            let v = MetalGlassForegroundPacker.pack(f, scale: scale, width: content.width, height: content.height,
-                                                    content: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]))
-            let picture = pixels(content.width, content.height, .rgba8Unorm, content.rgba)
-            draw(.controls, .foregroundFrag, controlBindings(.image(picture), uniforms: u, values: v, params: controlParameters(), field: sdf), .frame,
-                 blend: .sourceOver, area: area)
-        } else if let f = scene.foreground {
-            let v = foregroundValues(f, plan: plan, aspect: g.foregroundAspect)
+        if g.parts.contains(.body) {
+            let source = pyramid(plan)
             mixed(area, opacity: g.opacity) {
-                draw(.controls, .foregroundFrag, controlBindings(.frame, uniforms: u, values: v, params: controlParameters(), field: sdf), .frame,
+                draw(.body, .glassFrag, glassBindings(source, u, [], sdf), .frame, blend: .sourceOver, area: area)
+                if g.content != nil { overlays() }
+            }
+            if g.content == nil { overlays() }
+        }
+        if g.parts.contains(.fringe) {
+            if let f = scene.foreground, let content = g.content {
+                guard content.rgba.count == content.width * content.height * 4, content.width > 0, content.height > 0 else { return fail() }
+                let r = plan.rootRect(content.rect)
+                let v = MetalGlassForegroundPacker.pack(f, scale: scale, width: content.width, height: content.height,
+                                                        content: CGRect(x: r[0], y: r[1], width: r[2], height: r[3]))
+                let picture = pixels(content.width, content.height, .rgba8Unorm, content.rgba)
+                draw(.controls, .foregroundFrag, controlBindings(.image(picture), uniforms: u, values: v, params: controlParameters(), field: sdf), .frame,
                      blend: .sourceOver, area: area)
+            } else if let f = scene.foreground {
+                let v = foregroundValues(f, plan: plan, aspect: g.foregroundAspect)
+                mixed(area, opacity: g.opacity) {
+                    draw(.controls, .foregroundFrag, controlBindings(.frame, uniforms: u, values: v, params: controlParameters(), field: sdf), .frame,
+                         blend: .sourceOver, area: area)
+                }
             }
         }
         guard extra() else { return fail() }
-        if let rim = scene.rimValues() {
+        if g.parts.contains(.rim), let rim = scene.rimValues() {
             mixed(area, opacity: g.opacity) {
                 draw(.overlay, .rimFrag, glassBindings(.frame, u, rim, sdf), .frame, area: area)
             }

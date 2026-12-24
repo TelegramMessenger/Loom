@@ -230,10 +230,28 @@ public enum LoomText {
                 if wholeMatch(in: text, at: at, length: needle.count) { return true }
             }
         }
-        #if os(Linux) || os(Windows)
-        if part.utf8.contains(0) { return text.firstRange(of: part) != nil }
+        #if (os(Linux) || os(Windows)) && compiler(>=6.3)
+        if let isFound = containsBytes(text, part) { return isFound }
         #endif
-        return text.contains(part)
+        return firstMatch(of: part, in: text) != nil
+    }
+
+    #if (os(Linux) || os(Windows)) && compiler(>=6.3)
+    private static func containsBytes(_ text: String, _ part: String) -> Bool? {
+        var query = part.utf8Span, input = text.utf8Span
+        guard let at = find(input.span, query.span) else {
+            return query.checkForNFC(quickCheck: true) && input.checkForNFC(quickCheck: true) ? false : nil
+        }
+        return wholeMatch(in: text, at: text.utf8.index(text.startIndex, offsetBy: at), length: query.count) ? true : nil
+    }
+    #endif
+
+    static func firstMatch(of part: String, in text: String) -> Range<String.Index>? {
+        #if os(Linux) || os(Windows)
+        return text.firstRange(of: part)
+        #else
+        return text.range(of: part)
+        #endif
     }
 
     static func wholeMatch(in text: String, at index: String.Index, length: Int) -> Bool {

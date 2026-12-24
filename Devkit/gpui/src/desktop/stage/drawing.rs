@@ -282,8 +282,7 @@ pub fn loom_drawing_stroke(color: u32, stroke: LoomStroke) {
             && let Some(path) = soft::outline(&s.steps)
         {
             let dash: Vec<f32> = s.dash.iter().map(|length| f32::from(*length)).collect();
-            let mut style = soft::stroke(stroke.width, stroke.cap, stroke.join, &dash, stroke.offset);
-            style.miter_limit = stroke.miter;
+            let style = soft::stroke(stroke.width, stroke.miter, stroke.cap, stroke.join, &dash, stroke.offset);
             let matrix = open.matrix;
             open.map().stroke_path(&path, &paint, &style, matrix, None);
         }

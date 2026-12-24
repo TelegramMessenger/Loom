@@ -313,7 +313,7 @@ final class LoomMetalLens {
         var keep: [Float]?
         let content: (MTLCommandBuffer, MTLTexture) -> Bool
         if raises, let items, let tabs {
-            guard let made = sheets(items, lens: frame, size: size, progress: CGFloat(progress), lift: CGFloat(lift), shown: LoomTabIconInk.drawsAtRest && glass != nil && ink != nil ? 1 : CGFloat(tabs.iconOpacity)) else { return }
+            guard let made = sheets(items, lens: frame, size: size, progress: CGFloat(progress), lift: CGFloat(lift), shown: glass != nil && ink != nil ? 1 : CGFloat(tabs.iconOpacity)) else { return }
             let grown = items.convert(items.bounds, to: root), origin = items.convert(plan.canvas.origin, from: root)
             let stretch = CGSize(width: grown.width / max(1, items.bounds.width), height: grown.height / max(1, items.bounds.height))
             func picture(_ layer: CALayer, owner: CALayer) -> MTLTexture? {
@@ -333,7 +333,7 @@ final class LoomMetalLens {
             if let ink, let selected = made.selected, let neutral = made.neutral {
                 guard let marked = picture(selected, owner: pictures[1]), let plain = picture(neutral, owner: pictures[2]) else { return }
                 let accent = LoomTabInk.components(ink.selected, in: space.cgSpace), text = LoomTabInk.components(ink.neutral, in: space.cgSpace)
-                let amount = LoomTabIconInk.drawsAtRest && glass != nil ? 1 : tabs.iconOpacity
+                let amount = glass != nil ? 1 : tabs.iconOpacity
                 drawn.selected = (marked, GlassTabInk.blend(GlassTabInk.selected(accent, dark: isDark), from: accent, by: amount))
                 drawn.neutral = (plain, GlassTabInk.blend(GlassTabInk.neutral(dark: isDark), from: text, by: amount))
             }

@@ -164,11 +164,14 @@ class LoomLayer: LoomMotionLayer {
     final var animatesFromModel = false
     final var declaresMove = false
     final var surface: LoomSurface?
-    final var curve: LoomCurve?
-    final var colorCurve: LoomCurve?
+    final private(set) var hasCurve = false
+    final var curve: LoomCurve? { didSet { hasCurve = curve != nil } }
+    final private(set) var hasColorCurve = false
+    final var colorCurve: LoomCurve? { didSet { hasColorCurve = colorCurve != nil } }
     final var pixelSteps = false
     final var zIndexed = false
-    final var keyframes: LoomKeyframes?
+    final private(set) var hasKeyframes = false
+    final var keyframes: LoomKeyframes? { didSet { hasKeyframes = keyframes != nil } }
     final var sampledTrack: LoomSampledTrack?
     final var inactivePauseMark: UInt32 = 0
     weak var revealFlash: CALayer?
@@ -3016,6 +3019,15 @@ final class ImageLayer: LoomLayer {
 
     static func isSymbolName(_ name: String) -> Bool {
         !name.isEmpty && name.utf8.allSatisfy { ($0 >= 97 && $0 <= 122) || ($0 >= 48 && $0 <= 57) || $0 == 46 }
+    }
+
+    static func checkboxImage(_ name: String, _ e: Element, size: CGSize, theme: LoomTheme, scale: CGFloat) -> CGImage? {
+        let color = theme.color(e.effectiveForeground, default: "accent")
+        let key = renderKey(name, size: size, color: colorKey(color), scale: scale, element: e)
+        if let cached = cache.get(key) { return cached }
+        let image = render(name, size: size, color: color, scale: scale, weight: key.weight, symbolSize: key.symbolSize, hidesMissingSymbol: key.hidesMissingSymbol)
+        cache.set(key, image)
+        return image
     }
 
     static func render(_ name: String, size: CGSize, color: CGColor, scale: CGFloat, weight: String?, symbolSize: CGFloat = 0, symbolsOnly: Bool = false, hidesMissingSymbol: Bool = false) -> CGImage? {

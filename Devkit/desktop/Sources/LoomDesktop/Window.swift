@@ -2,22 +2,13 @@ import CLoomHost
 import Foundation
 
 enum Desktop {
-    static var screen: Screen? {
-        didSet {
-            guard let oldValue, oldValue !== screen else { return }
-            oldValue.cancelPinch()
-            if let screen { retitle(screen.title) }
-        }
-    }
     static var retitle: (String) -> Void = { loom_host_title($0) }
     static var running: (@escaping () -> Bool) -> Bool = { $0() }
     static var steps: [Options.Step] = []
     static var element: String?
     static var tree: URL?
     static var ahead = 0.0
-    static var back: (() -> Bool)?
     static var draw: ((Double) -> Void)?
-    static var size = CGSize.zero
     static var tick: (() -> Double)?
     static var pause: ((Double) -> Void)?
     static var problem: Error?
@@ -123,6 +114,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
 func span(_ start: UInt32, _ end: UInt32) -> Range<Int>? { start == .max || end < start ? nil : Int(start)..<Int(end) }
 
 func listen() {
+    Desktop.followWindows()
     loom_host_text_input({ kind, session, start, end, text, from, to in
         Desktop.screen?.edit(kind, session: session, range: span(start, end), text: String(cString: text), selected: span(from, to))
     }, { session, start, end in

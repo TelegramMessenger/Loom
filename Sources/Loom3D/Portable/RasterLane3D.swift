@@ -101,7 +101,7 @@ struct RasterFrame3D {
     var glyphs: RasterGlyphs3D?
 
     func glyphTriangle(_ a: Int, _ b: Int, _ c: Int, _ surface: RasterSurface3D) -> RasterGlyphTriangle3D? {
-        glyphs?.triangle(vertices[a].glyph, vertices[b].glyph, vertices[c].glyph, surface)
+        glyphs?.triangle(vertices[a], vertices[b], vertices[c], surface)
     }
     var bands: [[UInt32]] = []
     var firstEmission = UInt32.max
@@ -453,6 +453,7 @@ final class RasterLane3D {
             if frame.asciiSets != nil { infos = AsciiBuffer3D.sample(surface, eye: frame.light.eye, world: world, normal: normal) }
             let occlusion = shares.mixed(a.color.w, b.color.w, c.color.w)
             if surface.glyph >= 0, let glyph = frame.glyphTriangle(Int(t.a), Int(t.b), Int(t.c), surface) {
+                if glyph.g.isWater { return Self.bytes(glyph.water(base, t, sum, world: world, light: frame.light, seen: seen)) }
                 let marks = glyph.sample(shares, t, sum, world: world, normal: normal, light: frame.light, seen: seen)
                 return Self.bytes(glyph.color(marks, frame.light, surface, base: base, occlusion: occlusion, world: world, normal: normal, turned: t.turned, seen: seen))
             }

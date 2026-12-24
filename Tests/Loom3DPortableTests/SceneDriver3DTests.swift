@@ -274,6 +274,21 @@ final class SceneDriver3DTests: XCTestCase {
     }
 
     func testBarsInFrontOfGlyphsChangeNoColorBetweenThem() throws {
+        try checkBars("""
+        Mesh(.sphere).size(2.4).position([-1, 0, 0]).material(.glyphs("#d0a060", alphabet: "AB#", scale: 10, inkFloor: 0.8, live: ["rate": 0, "light": 2]))
+        Mesh(.box).size([1.8, 2, 0.6]).position([1, 0, 0]).rotation([10, 30, 0]).material(.glyphs("#50c070", alphabet: "foliage", scale: 2, cutout: 0.4))
+        """)
+    }
+
+    func testBarsInFrontOfWaterChangeNoColorBetweenThem() throws {
+        try checkBars("""
+        Light(.point, color: "#ff8040", intensity: 3, range: 8).position([-0.5, 1, -3])
+        Mesh(.plane).size([20, 1, 20]).position([0, -0.6, 0]).material(.water("#163080", alphabet: "AB#", ripples: ["buoy"]))
+        Mesh(.sphere).size(0.4).position([0.6, -0.5, 1]).material(.pbr("#c04020")).id("buoy")
+        """)
+    }
+
+    private func checkBars(_ nodes: String) throws {
         let stage = try Stage("""
         state shown = true
         state bars = false
@@ -283,8 +298,7 @@ final class SceneDriver3DTests: XCTestCase {
             Light(.directional, direction: [-0.5, -1, -0.6])
             Light(.point, color: "#5099ff", range: 6).position([1, 1, 3])
             if shown {
-                Mesh(.sphere).size(2.4).position([-1, 0, 0]).material(.glyphs("#d0a060", alphabet: "AB#", scale: 10, inkFloor: 0.8, live: ["rate": 0, "light": 2]))
-                Mesh(.box).size([1.8, 2, 0.6]).position([1, 0, 0]).rotation([10, 30, 0]).material(.glyphs("#50c070", alphabet: "foliage", scale: 2, cutout: 0.4))
+                \(nodes)
             }
             if bars {
                 for i in range(14) key i {
@@ -426,6 +440,102 @@ final class SceneDriver3DTests: XCTestCase {
         XCTAssertEqual(requested.count, 4)
         XCTAssertEqual(stage.pixel(25, 50).x, 0)
         XCTAssertEqual(stage.pixel(50, 50).y, 0)
+    }
+
+    func testWaterReflectsTheLampInItsOwnWeightAndKeepsTheMasksBetweenFrames() throws {
+        let stage = try Stage("""
+        state stop = false
+        state shown = true
+        Scene3D(camera: .perspective(fov: 40, position: [0, 4, 8], target: [0, 0, 0]), background: "#0000ff", shadows: false, paused: stop) {
+            Light(.ambient, intensity: 0.3)
+            Light(.point, color: "#ff4000", intensity: 3, range: 6).position([0, 1.2, -3])
+            Mesh(.plane).size([20, 1, 20]).material(.water("#0c2030", alphabet: "◇", weight: "heavy")).visible(shown)
+        }.frame(width: 100, height: 100)
+        """)
+        XCTAssertTrue(stage.draw())
+        XCTAssertFalse(stage.driver.wantsClock)
+        XCTAssertEqual(stage.pixel(50, 50), blue)
+        var masks: [String] = []
+        stage.driver.glyphProvider = { scalar, w, h, style in
+            guard case let .surface(weight) = style else { XCTFail("Unexpected ASCII pass"); return nil }
+            masks.append("\(scalar):\(weight)")
+            return self.glyphMask(scalar, w, h, style)
+        }
+        XCTAssertTrue(stage.draw())
+        XCTAssertTrue(stage.driver.wantsClock)
+        XCTAssertEqual(masks.sorted(), ["-:2", "=:2", "◇:2"])
+        var columns = Set<Int>(), rows = Set<Int>()
+        for y in 0..<100 {
+            for x in 0..<100 {
+                let p = stage.pixel(x, y)
+                if Int(p.x) - Int(p.z) > 150 {
+                    columns.insert(x)
+                    rows.insert(y)
+                }
+            }
+        }
+        XCTAssertGreaterThan(rows.count, 10)
+        XCTAssertGreaterThan(columns.count, 0)
+        XCTAssertTrue(columns.allSatisfy { abs($0 - 50) < 8 })
+        let first = stage.driver.pixels
+        stage.driver.advance(0.1)
+        XCTAssertTrue(stage.draw())
+        XCTAssertNotEqual(stage.driver.pixels, first)
+        XCTAssertEqual(masks.count, 3)
+        stage.runtime.set("stop", .bool(true))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertFalse(stage.driver.wantsClock)
+        stage.driver.advance(0.1)
+        XCTAssertFalse(stage.draw())
+        stage.runtime.set("stop", .bool(false))
+        stage.runtime.set("shown", .bool(false))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(50, 50), blue)
+        XCTAssertFalse(stage.driver.wantsClock)
+    }
+
+    func testWaterUsesWorldSpaceAndFadesIntoFog() throws {
+        let stage = try Stage("""
+        state x = 0.0
+        state far = 50.0
+        Scene3D(camera: .ortho(size: 3, position: [0, 6, 3], target: [0, 0, 0]), fog: [0, far], fogColor: "#ff0000", shadows: false) {
+            Mesh(.plane).size([20, 1, 20]).position([x, 0, 0]).material(.water("#163080", alphabet: "AB"))
+        }.frame(width: 100, height: 100)
+        """)
+        stage.driver.glyphProvider = glyphMask
+        XCTAssertTrue(stage.draw())
+        let first = stage.driver.pixels
+        stage.runtime.set("x", .double(0.8))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        let moved = stage.driver.pixels
+        XCTAssertLessThan(zip(first, moved).filter { abs(Int($0) - Int($1)) > 1 }.count, 20)
+        XCTAssertNotEqual(stage.pixel(50, 50), red)
+        stage.runtime.set("far", .double(1))
+        stage.sync()
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(50, 50), red)
+    }
+
+    func testAsciiAndLinearScenesDoNotUseTheWaterClockOrSurfaceMasks() throws {
+        for style in ["linear: true", "linear: false"] {
+            let stage = try Stage("""
+            Scene3D(camera: .ortho(size: 3, position: [0, 6, 3], target: [0, 0, 0]), \(style)) {
+                Mesh(.plane).size([20, 1, 20]).material(.water("#163080", live: true))
+            }.ascii(true, cell: [8, 12], animate: false).frame(width: 100, height: 100)
+            """)
+            var cells = 0
+            stage.driver.glyphProvider = { text, w, h, style in
+                guard case .ascii = style else { XCTFail("Unexpected water pass"); return nil }
+                cells += 1
+                return self.glyphMask(text, w, h, style)
+            }
+            XCTAssertTrue(stage.draw())
+            XCTAssertEqual(cells > 0, style == "linear: false")
+            XCTAssertFalse(stage.driver.wantsClock)
+        }
     }
 
     func testUnusedAndOverflowGlyphMaterialsStayPlain() throws {

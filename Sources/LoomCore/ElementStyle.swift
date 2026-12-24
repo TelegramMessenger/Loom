@@ -59,6 +59,8 @@ public struct ElementStyle {
     public var accessibilitySelected: Bool? { element.storedStyle.accessibilitySelected }
     public var animationCurve: LoomCurve? { element.storedStyle.animationCurve }
     public var animationAppear: String { element.storedStyle.animationAppear }
+    package var hasKeyframes: Bool { element.storedStyle.hasKeyframes }
+    package var hasColorCurve: Bool { element.storedStyle.hasColorCurve }
     public var keyframes: LoomKeyframes? { element.storedStyle.keyframes }
     public var matchedGeometry: String { element.storedStyle.matchedGeometry }
     public var onDrag: Int32? { element.storedStyle.onDrag }

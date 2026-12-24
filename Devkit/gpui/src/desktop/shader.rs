@@ -166,7 +166,7 @@ struct Entry {
 }
 
 #[derive(Default)]
-struct Store {
+pub struct Store {
     arguments: Vec<Color>,
     entries: HashMap<Key, Entry>,
     frame: u64,
@@ -211,6 +211,10 @@ impl Store {
 
 thread_local! {
     static STORE: RefCell<Store> = RefCell::default();
+}
+
+pub fn swap(kept: &mut Store) {
+    STORE.with_borrow_mut(|s| std::mem::swap(s, kept));
 }
 
 pub fn begin() {

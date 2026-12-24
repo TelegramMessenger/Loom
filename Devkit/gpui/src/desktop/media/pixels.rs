@@ -4,7 +4,7 @@ use gpui::{BgraImage, ImageFrame, RenderImage};
 use safer_ffi::prelude::*;
 use std::{cell::RefCell, collections::HashMap, sync::Arc, time::Duration};
 
-const MAX_BYTES: usize = 1 << 16;
+const MAX_BYTES: usize = 1 << 22;
 
 fn hash_key(width: u32, bgra: &[u8]) -> u64 {
     let pixels = bgra.as_chunks::<4>().0;
@@ -28,7 +28,7 @@ impl Held {
 }
 
 #[derive(Default)]
-struct Cache {
+pub struct Cache {
     buckets: HashMap<u64, Vec<Held>>,
 }
 
@@ -83,6 +83,10 @@ thread_local! {
 
 pub fn reset() {
     HELD.with_borrow_mut(Cache::clear);
+}
+
+pub fn swap(kept: &mut Cache) {
+    HELD.with_borrow_mut(|held| std::mem::swap(held, kept));
 }
 
 pub fn sweep() -> Vec<Arc<RenderImage>> {

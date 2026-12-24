@@ -196,10 +196,12 @@ extension Renderer {
     var hostsLeaveTheirTree: Bool { !raised.isEmpty || !lowered.isEmpty || !presentations.isEmpty }
 
     func noteHostGeometry(_ e: Element, _ l: LoomLayer, fresh: Bool) {
+        guard !playingHosts.isEmpty || hostsLeaveTheirTree else { return }
         if !hostsLeaveTheirTree, e.children.isEmpty || (fresh && !e.children.contains { $0.rendered }) {
             unplaceHost(l)
-        } else if hostsLeaveTheirTree || !unplaceHosts(in: e, l) {
-            LoomLayer.geometryGeneration &+= 1
+        } else {
+            var budget = 16
+            if hostsLeaveTheirTree || !unplaceHosts(in: e, &budget) { LoomLayer.geometryGeneration &+= 1 }
         }
     }
 
@@ -208,17 +210,15 @@ extension Renderer {
         if activeSlack != nil || idleSlack != nil, l.playingHostIndex != nil { unplacedHosts.append(l) }
     }
 
-    private func unplaceHosts(in e: Element, _ l: LoomLayer) -> Bool {
-        var elements = [e]
-        var next = 0
-        while next < elements.count {
-            elements.append(contentsOf: elements[next].children)
-            guard elements.count <= 16 else { return false }
-            next += 1
-        }
-        unplaceHost(l)
-        for x in elements.dropFirst() {
-            if let layer = x.renderObject as? LoomLayer { unplaceHost(layer) }
+    private func unplaceHosts(in e: Element, _ budget: inout Int) -> Bool {
+        budget -= 1
+        guard budget >= 0 else { return false }
+        if let layer = e.renderObject as? LoomLayer, layer.playingHostIndex != nil { unplaceHost(layer) }
+        let children = e.children
+        var i = 0
+        while i < children.count {
+            if !unplaceHosts(in: children[i], &budget) { return false }
+            i += 1
         }
         return true
     }

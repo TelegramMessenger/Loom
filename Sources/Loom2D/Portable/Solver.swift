@@ -7,7 +7,6 @@ let p2Lanes = 4
 let p2ColorCount = 24
 let p2DynamicColorCount = 20
 let p2OverflowColor = p2ColorCount
-let p2Uncolored: UInt8 = 0xFF
 
 struct P2PointW {
     var ax = FW(), ay = FW(), bx = FW(), by = FW()
@@ -249,8 +248,10 @@ extension P2World {
         let contactCount = contacts.count
         let st = states
         let counts = colorCounts
+        solvedContacts.resize(contactCount, 0)
+        let solved = solvedContacts
+        var solvedCount = 0
         for i in 0..<contactCount {
-            cs[i].color = p2Uncolored
             guard cs[i].flags & (ContactFlags.touching | ContactFlags.sensor) == ContactFlags.touching else { continue }
             let a = Int(cs[i].bodyA), b = Int(cs[i].bodyB)
             let fa = st[a].flags, fb = st[b].flags
@@ -276,6 +277,8 @@ extension P2World {
             let one = color != p2OverflowColor && cs[i].manifold.count < 2 ? 1 : 0
             counts[2 * color + one] += 1
             cs[i].color = UInt8(color << 1 | one)
+            solved[solvedCount] = Int32(i)
+            solvedCount += 1
         }
         colorStart.removeAll()
         colorStart.resize(2 * (p2ColorCount + 1) + 1, 0)
@@ -302,9 +305,10 @@ extension P2World {
         let fill = counts
         for k in 0..<countSlots { fill[k] = 0 }
         let sl = slots
-        for i in 0..<contactCount {
+        solvedContacts.resize(solvedCount, 0)
+        for k in 0..<solvedCount {
+            let i = Int(solved[k])
             let key = Int(cs[i].color)
-            guard key != Int(p2Uncolored) else { continue }
             let n = Int(fill[key])
             fill[key] += 1
             let index = key >> 1 == p2OverflowColor ? (Int(starts[key]) + n) * p2Lanes : Int(starts[key]) * p2Lanes + n

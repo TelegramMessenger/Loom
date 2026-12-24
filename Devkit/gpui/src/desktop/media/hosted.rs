@@ -2,7 +2,7 @@ use super::{Media, Pixmap, STORE, swap_red_blue};
 use safer_ffi::{prelude::*, slice};
 
 pub const HANDLE: u64 = u64::MAX;
-const MAX_SIDE: u32 = 2048;
+pub const MAX_SIDE: u32 = 2048;
 const SHARED_MIN_BYTES: usize = 4096;
 
 fn hosted(items: &mut [Media], id: u32) -> Option<&mut Media> {

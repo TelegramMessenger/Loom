@@ -69,6 +69,28 @@ final class PointerLockTests: XCTestCase {
 
     private func press(_ name: String, modifiers: UInt32 = 0) throws { key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name), name)), modifiers) }
 
+    func testAnotherWindowKeepsTheLockAndClosingItsWindowEndsIt() throws {
+        let window = HostWindow(id: 7), other = HostWindow(id: 8)
+        try window.perform {
+            _ = try open(game)
+            click(100, 75)
+        }
+        XCTAssertTrue(mouse.isLocked)
+        _ = take()
+        try other.perform {
+            _ = try open(game)
+            draw(0.1, scale: 2)
+            try press("escape")
+        }
+        XCTAssertTrue(mouse.isLocked)
+        XCTAssertNotNil(PointerLock.current)
+        PointerLock.end(in: other)
+        XCTAssertTrue(mouse.isLocked)
+        PointerLock.end(in: window)
+        XCTAssertFalse(mouse.isLocked)
+        XCTAssertNil(PointerLock.current)
+    }
+
     private func take() -> [String] {
         defer { events = [] }
         return events
