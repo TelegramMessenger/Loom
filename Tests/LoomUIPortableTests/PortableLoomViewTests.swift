@@ -126,6 +126,30 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertFalse(view.needsLayout)
     }
 
+    func testTextInputResponderFollowsTheMountedControl() throws {
+        final class Input: LoomHostedControl, LoomFocusProvider {
+            var focusTarget: LoomFocusTarget?
+            var onSubmit: ((String) -> Void)?
+            func shake() {}
+        }
+
+        let host = LoomHostView()
+        let input = Input(host)
+        let editor = LoomHostView()
+        input.focusTarget = editor
+        let document = try LoomCompiler.compile(#"VStack { Media("editor").frame(width: 80, height: 30).id("field") }"#)
+        let view = LoomView(document: document, frame: window.root.bounds, media: { _, _ in input }, trust: .app)
+        window.root.addSubview(view)
+        view.updateNow()
+        XCTAssertTrue(view.textInputResponder(id: "field") === editor)
+        input.focusTarget = nil
+        XCTAssertNil(view.textInputResponder(id: "field"))
+        input.focusTarget = host
+        XCTAssertTrue(view.textInputResponder(id: "field") === host)
+        view.media = nil
+        XCTAssertNil(view.textInputResponder(id: "field"))
+    }
+
     func testFocusReachesTheFieldAndTheHost() throws {
         var focused: [Bool] = []
         view.onKeyboardFocus = { focused.append($0) }

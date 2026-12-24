@@ -475,6 +475,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public func nativeView(for element: Element) -> LoomHostView? { slots?.host(of: element)?.hostView }
 
+    public func textInputResponder(id: String) -> LoomFocusTarget? {
+        updateIfPending()
+        guard let element = element(id: id) else { return nil }
+        if let target = slots?.focusTarget(of: element) { return target }
+        return LoomInputLookup.input(at: element).map { LoomViewInput($0, in: self) }
+    }
+
     private func mountSlots() {
         guard let slots else { return }
         var live: [Element] = []

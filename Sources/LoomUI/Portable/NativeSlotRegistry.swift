@@ -80,6 +80,12 @@ public final class LoomNativeSlotRegistry {
 
     public func host(of element: Element) -> LoomHost? { slots[ObjectIdentifier(element)]?.host }
 
+    func focusTarget(of element: Element) -> LoomFocusTarget? {
+        guard let slot = slots[ObjectIdentifier(element)], let host = slot.host,
+              let input = slot.control as? LoomFocusProvider, input.mountHost === host else { return nil }
+        return input.focusTarget
+    }
+
     public func unmount(_ element: Element) {
         if let slot = slots.removeValue(forKey: ObjectIdentifier(element)) { detach(slot) }
     }
