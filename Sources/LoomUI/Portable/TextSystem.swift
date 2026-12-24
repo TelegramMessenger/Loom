@@ -868,6 +868,10 @@ public final class TextSystem: TextMeasurer {
             return nil
         }
         c.touch(i)
+        if liveResizing, b.width < .greatestFiniteMagnitude {
+            c.entries[Int(i)].boxes.remove(at: j)
+            c.entries[Int(i)].boxes.append(b)
+        }
         return b
     }
 
@@ -923,7 +927,7 @@ public final class TextSystem: TextMeasurer {
                     return
                 }
             } else {
-                let finiteLimit = liveResizing ? 1 : 2
+                let finiteLimit = liveResizing ? 4 : 2
                 var finiteCount = 0
                 var oldestFinite = -1
                 for (j, existing) in c.entries[Int(i)].boxes.enumerated() where existing.width < .greatestFiniteMagnitude {
