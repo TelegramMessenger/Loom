@@ -1,5 +1,6 @@
-use super::{Capture, Group, Held, Pictures, Shape, rect, stage};
+use super::{Capture, Group, Held, Layer, Part, Pictures, Shape, rect, stage};
 use crate::desktop::{glass::Glass, stage::Stage};
+use gpui::CornerCurve;
 use safer_ffi::prelude::*;
 use std::collections::HashMap;
 use tiny_skia::Pixmap;
@@ -26,12 +27,35 @@ pub(super) struct Lenses {
     pending: Option<Pending>,
     held: HashMap<Vec<u32>, Held<Lens>>,
     pixels: usize,
+    copy_pixels: usize,
 }
 
 impl Lenses {
     pub(super) fn begin(&mut self) {
         self.pending = None;
         self.pixels = 0;
+        self.copy_pixels = 0;
+    }
+
+    fn reserve(&mut self, group: &Group, pixels: usize) -> Option<()> {
+        let mut copied = self.copy_pixels;
+        for (_, part) in &group.parts {
+            let cost = match part {
+                Part::Picture(.., data) => {
+                    let size = data.size(0);
+                    usize::try_from(size.width.0).ok()?.checked_mul(usize::try_from(size.height.0).ok()?)?
+                }
+                Part::Layer(Layer::Keep { .. }, _) => pixels,
+                _ => continue,
+            };
+            copied = copied.checked_add(cost)?;
+            if copied > MAX_FRAME_PIXELS {
+                return None;
+            }
+        }
+        self.copy_pixels = copied;
+        self.pixels += pixels;
+        Some(())
     }
 
     pub(super) fn sweep(&mut self) {
@@ -65,15 +89,19 @@ fn prepare(s: &mut Stage, start: usize, x: f32, y: f32, width: u32, height: u32)
         return None;
     }
     let Shape::Glass(plain) = &s.frame.items.get(start.checked_sub(1)?)?.shape else { return None };
-    let mut group = Group::gather(&s.frame.items[start..], start, &s.frame.stops, &s.layers.drawn)?;
+    let items = &s.frame.items[start..];
+    if items.iter().any(|item| item.curve != CornerCurve::Circular) {
+        return None;
+    }
+    let mut group = Group::gather(items, start, &s.frame.stops, &s.layers.drawn)?;
     if group.parts.is_empty() {
         return None;
     }
+    s.layers.lenses.reserve(&group, pixels)?;
     group.bounds = rect(x, y, width as f32 / s.scale, height as f32 / s.scale);
     let mut key = std::mem::take(&mut s.layers.scratch_key);
     group.write_key(&mut key, s.scale, 0., &s.layers.drawn);
     key.extend([x.to_bits(), y.to_bits(), width, height]);
-    s.layers.lenses.pixels += pixels;
     if let Some(held) = s.layers.lenses.held.get_mut(&key)
         && &held.image.plain == plain
     {
@@ -221,6 +249,59 @@ mod tests {
         assert_eq!(stage(|s| s.frame.items.len()), 8);
         assert_eq!(stage(|s| s.layers.lenses.pixels), 0);
         assert!(!stage(|s| s.layers.is_open()));
+        reset();
+    }
+
+    #[test]
+    fn a_small_lens_refuses_large_picture_copies_before_caching_any_sources() {
+        use crate::desktop::{media, stage::image};
+        use gpui::{BgraImage, Corners, ImageFrame, RenderImage};
+        use std::{sync::Arc, time::Duration};
+
+        let _guard = media::tests::exclusive();
+        reset();
+        frame();
+        assert!(loom_glass(shift_program(64, 2.).as_slice().into()));
+        assert!(loom_glass_content_begin());
+        for _ in 0..3 {
+            let pixels = BgraImage::from_bgra(2048, 1024, vec![255; 2048 * 1024 * 4]).unwrap();
+            let data = Arc::new(RenderImage::from_frames([ImageFrame { image: pixels, delay: Duration::ZERO }]));
+            let bounds = rect(0., 0., 2048., 1024.);
+            image(media::Draw { bounds, image: bounds, radii: Corners::default(), opacity: 1., data });
+        }
+        assert!(!loom_glass_content_end(0., 0., 64, 64));
+        assert_eq!(stage(|s| (s.frame.items.len(), s.layers.sources.len())), (4, 0));
+        reset();
+    }
+
+    #[test]
+    fn nested_layers_share_a_copy_budget_across_glasses_for_one_frame() {
+        use crate::desktop::{glass::{loom_glass_supported, set_window_effects}, stage::{loom_group_begin, loom_group_end}};
+
+        fn capture(depth: usize) -> bool {
+            assert!(loom_glass(shift_program(64, 2.).as_slice().into()));
+            assert!(loom_glass_content_begin());
+            for _ in 0..depth {
+                assert!(loom_group_begin(0., 0., 400., 300., true));
+            }
+            loom_quad(0., 0., 40., 40., 0., 0., 0., 0., 0xff0000ff, 0., 0);
+            for _ in 0..depth {
+                loom_group_end(1, 0.5);
+            }
+            loom_glass_content_end(0., 0., 1024, 1024)
+        }
+
+        let _guard = crate::desktop::media::tests::exclusive();
+        reset();
+        let supported = loom_glass_supported();
+        set_window_effects(true);
+        frame();
+        assert!(capture(2));
+        assert!(!capture(3));
+        assert_eq!(stage(|s| s.frame.items.len()), 14);
+        frame();
+        assert!(capture(3));
+        set_window_effects(supported);
         reset();
     }
 

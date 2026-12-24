@@ -88,6 +88,54 @@ final class GlassContentTests: XCTestCase {
         }
     }
 
+    func testFadingGlassFadesItsTintAndAppliesOpacityToItsChildrenOnce() throws {
+        func render(_ lensing: Bool, opacity: Double, tint: Bool) throws -> [UInt8] {
+            try shot("""
+            ZStack(alignment: .topLeading) {
+                Rect().fill("#808080").frame(width: 400, height: 300)
+                ZStack(alignment: .topLeading) {
+                    Rect().fill("#FF0000").frame(width: 200, height: 20).offset(x: 0, y: 20)
+                    Rect().fill("#0000FF").frame(width: 200, height: 6).offset(x: 0, y: 3)
+                }.frame(width: 200, height: 150).glass(radius: 12, contentLensing: \(lensing)\(tint ? ", tint: \"#00FF00\"" : "")).offset(x: 100, y: 75).opacity(\(opacity))
+            }.frame(width: 400, height: 300)
+            """)
+        }
+        let faded = try render(true, opacity: 0.01, tint: true)
+        for channel in rgb(faded, 200, 150) {
+            XCTAssertLessThanOrEqual(abs(Int(channel) - 128), 4)
+        }
+        let tinted = try render(true, opacity: 0.5, tint: true)
+        let opaque = try render(true, opacity: 1, tint: true)
+        for (a, b) in zip(rgb(tinted, 200, 150), rgb(opaque, 200, 150)) {
+            XCTAssertLessThanOrEqual(abs(Int(a) - (128 + Int(b)) / 2), 2)
+        }
+        let half = try render(true, opacity: 0.5, tint: false)
+        let plain = try render(false, opacity: 0.5, tint: false)
+        for (a, b) in zip(rgb(half, 200, 105), rgb(plain, 200, 105)) {
+            XCTAssertLessThanOrEqual(abs(Int(a) - Int(b)), 2)
+        }
+    }
+
+    func testContinuousChildCornersKeepTheirShapeInsideTheGlass() throws {
+        func render(_ lensing: Bool, curve: String) throws -> [UInt8] {
+            try shot("""
+            ZStack {
+                Rect().fill("#808080").fillWidth().fillHeight()
+                ZStack {
+                    Rect().fill("#FF0000").frame(width: 140, height: 120).cornerRadius(32, curve: "\(curve)")
+                }.frame(width: 260, height: 200).glass(radius: 20, contentLensing: \(lensing))
+            }.fillWidth().fillHeight()
+            """)
+        }
+        let plain = try render(false, curve: "continuous")
+        let continuous = try render(true, curve: "continuous")
+        let circular = try render(true, curve: "circular")
+        XCTAssertEqual(rgb(continuous, 269.5, 179), rgb(plain, 269.5, 179))
+        XCTAssertLessThan(rgb(continuous, 269.5, 179)[0], 200)
+        XCTAssertGreaterThan(rgb(circular, 269.5, 179)[0], 220)
+        XCTAssertLessThan(rgb(circular, 269.5, 179)[1], 60)
+    }
+
     func testGlassContentUpdatesWithoutChangingTheGlass() throws {
         let source = """
         state on = false

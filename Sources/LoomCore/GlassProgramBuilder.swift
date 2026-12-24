@@ -453,15 +453,19 @@ public final class GlassProgramBuilder {
             sdf = groupField(members, rect: rect, smoothness: smoothness, clamp: clamp, plan: plan)
             if sdf == nil { return fail() }
         }
+        func overlays() {
+            if let t = scene.tint {
+                draw(.overlay, .tintFrag, glassBindings(.frame, u, MetalGlassTintPacker.pack(t, gamma: gamma, offscreen8: true), sdf), .frame, area: area)
+            }
+            if let f = scene.contentFill {
+                draw(.overlay, .tintFrag, glassBindings(.frame, u, MetalGlassTintPacker.pack(f, gamma: gamma), sdf), .frame, area: area)
+            }
+        }
         mixed(area, opacity: g.opacity) {
             draw(.body, .glassFrag, glassBindings(source, u, [], sdf), .frame, blend: .sourceOver, area: area)
+            if g.content != nil { overlays() }
         }
-        if let t = scene.tint {
-            draw(.overlay, .tintFrag, glassBindings(.frame, u, MetalGlassTintPacker.pack(t, gamma: gamma, offscreen8: true), sdf), .frame, area: area)
-        }
-        if let f = scene.contentFill {
-            draw(.overlay, .tintFrag, glassBindings(.frame, u, MetalGlassTintPacker.pack(f, gamma: gamma), sdf), .frame, area: area)
-        }
+        if g.content == nil { overlays() }
         if let f = scene.foreground, let content = g.content {
             guard content.rgba.count == content.width * content.height * 4, content.width > 0, content.height > 0 else { return fail() }
             let r = plan.rootRect(content.rect)
