@@ -587,6 +587,10 @@ struct SVGBuilder {
             if ref.hasPrefix("\"") || ref.hasPrefix("'") { ref = String(ref.dropFirst().dropLast()) }
             let spare = String(v[v.index(after: close)...]).trimmed()
             let fallback = spare.lowercased() == "currentcolor" ? VectorPaint.current : SVGBuilder.color(spare, current: current).map { .color($0) } ?? .none
+            guard !fallback.isNone || spare.isEmpty || spare.lowercased() == "none" else {
+                warn("unknown paint \(v.prefix(32))")
+                return nil
+            }
             guard ref.hasPrefix("#") else {
                 warn("external references are ignored")
                 switch fallback {
@@ -1129,16 +1133,20 @@ struct SVGBuilder {
             try use(e, p, style: style, local: local, pending: pending, opacity: opacity, clip: clip)
         case "path", "rect", "circle", "ellipse", "line", "polyline", "polygon":
             guard style.visible || boxClipDepth > 0 else { return }
-            let fill = style.visible ? try resolve(style.fill, current: style.color) : .none
+            var fill = style.visible ? try resolve(style.fill, current: style.color) : .none
             let hasMarkers = style.visible && !style.markers.isEmpty
             let marked = hasMarkers && boxClipDepth == 0
             if hasMarkers && !marked { warn("markers under an objectBoundingBox clip are ignored") }
-            let stroke = style.visible && (style.strokeWidth > 0 || marked) ? try resolve(style.stroke, current: style.color) : .none
+            var stroke = style.visible && (style.strokeWidth > 0 || marked) ? try resolve(style.stroke, current: style.color) : .none
             guard !fill.isNone || !stroke.isNone || marked || boxClipDepth > 0 else { return }
             let verbStart = c.verbs.count, pointStart = c.points.count
             let joins = shape(e, p, marked: marked)
             let verbCount = c.verbs.count - verbStart
             guard verbCount > 0 else { return }
+            if isBoxGradient(fill) || isBoxGradient(stroke), isFlat(from: pointStart) {
+                fill = withoutBox(fill, style.fill, current: style.color)
+                stroke = withoutBox(stroke, style.stroke, current: style.color)
+            }
             var n = VectorNode()
             n.transform = addTransform(local.concatenating(pending))
             n.opacity = opacity
@@ -1336,11 +1344,30 @@ struct SVGBuilder {
         case let .context(value): return value
         case let .url(id, fallback):
             if let target = ids[id] {
-                if target.name == "linearGradient" || target.name == "radialGradient" { return try gradient(target) }
+                if target.name == "linearGradient" || target.name == "radialGradient" {
+                    let drawn = try gradient(target)
+                    if !drawn.isNone { return drawn }
+                }
                 if target.name == "pattern" { warn("patterns are not supported and are ignored") }
             }
             return fallback == .current ? try resolve(.current, current: current) : fallback
         }
+    }
+
+    func isBoxGradient(_ paint: VectorPaint) -> Bool {
+        guard case let .gradient(index) = paint else { return false }
+        return !c.gradients[Int(index)].userSpace
+    }
+
+    func isFlat(from start: Int) -> Bool {
+        [start, start + 1].contains { first in
+            stride(from: first, to: c.points.count, by: 2).allSatisfy { c.points[$0] == c.points[first] }
+        }
+    }
+
+    func withoutBox(_ drawn: VectorPaint, _ paint: SVGPaint, current: UInt32?) -> VectorPaint {
+        guard isBoxGradient(drawn), case let .url(_, fallback) = paint, !fallback.isNone else { return drawn }
+        return fallback == .current ? current.map { .color($0) } ?? .current : fallback
     }
 
     func chain(_ e: XMLElement) -> [XMLElement] {
