@@ -319,6 +319,35 @@ final class SceneDriver3DTests: XCTestCase {
         XCTAssertFalse(stage.draw())
     }
 
+    func testReplacingTheProviderRefreshesGrassAndSurfaceMasksTogether() throws {
+        let stage = try Stage(scene("""
+        Light(.ambient, intensity: 1)
+        Mesh(.box).size([3, 3, 0.1]).position([0, 0, -1]).material(.glyphs("#ff0000", alphabet: "B", grain: 0, fill: 0, weight: "heavy"))
+        GlyphGrass(area: [1, 1], density: 1, height: 1, patches: 0, sway: 0, colors: ["#00ff00"], glyphs: "↑", weight: "bold").position([0.5, -0.5, 0.5])
+        """))
+        var requested: [String] = []
+        func install(_ opacity: UInt8) {
+            stage.driver.glyphProvider = { text, width, height, style in
+                switch style {
+                case let .ascii(bold): XCTAssertTrue(bold)
+                case let .surface(weight): XCTAssertEqual(weight, 2)
+                }
+                requested.append(text)
+                return [UInt8](repeating: opacity, count: width * height)
+            }
+        }
+        install(255)
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(requested.sorted(), ["B", "↑"])
+        XCTAssertGreaterThan(stage.pixel(25, 50).x, 120)
+        XCTAssertGreaterThan(stage.pixel(50, 50).y, 120)
+        install(0)
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(requested.count, 4)
+        XCTAssertEqual(stage.pixel(25, 50).x, 0)
+        XCTAssertEqual(stage.pixel(50, 50).y, 0)
+    }
+
     func testUnusedAndOverflowGlyphMaterialsStayPlain() throws {
         let plain = try Stage(scene("Mesh(.box).material(.unlit(\"#ff0000\"))"))
         plain.driver.glyphProvider = { _, _, _, _ in XCTFail("A plain mesh needs no atlas"); return nil }
@@ -337,11 +366,10 @@ final class SceneDriver3DTests: XCTestCase {
         }
     }
 
-    func testGlyphMasksFailClosedAndFilterFineDetailAtADistance() {
-        let invalid = RasterGlyphMask3D([255])
-        XCTAssertEqual(invalid.ink(.zero, .zero, .zero), 0)
-        let w = RasterGlyphMask3D.width, h = RasterGlyphMask3D.height
-        let mask = RasterGlyphMask3D((0..<(w * h)).map { $0.isMultiple(of: 2) ? 0 : 255 })
+    func testGlyphMasksFailClosedAndFilterFineDetailAtADistance() throws {
+        XCTAssertNil(RasterGlyph3D([255]))
+        let w = RasterGlyph3D.width, h = RasterGlyph3D.height
+        let mask = try XCTUnwrap(RasterGlyph3D((0..<(w * h)).map { $0.isMultiple(of: 2) ? 0 : 255 }))
         XCTAssertEqual(mask.ink(.zero, .zero, .zero), 0)
         XCTAssertEqual(mask.ink(SIMD2(1, 1), .zero, .zero), 1)
         XCTAssertEqual(mask.ink(.zero, SIMD2(1, 0), SIMD2(0, 1)), 0.625, accuracy: 0.01)

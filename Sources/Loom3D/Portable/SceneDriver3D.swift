@@ -21,25 +21,20 @@ public final class SceneDriver3D {
     private var asciiPass: AsciiPass3D?
     private var fogColor: UInt32 = 0
     public var glyphProvider: GlyphProvider? {
-        get { raster.glyphMask }
+        get { raster.glyphProvider }
         set {
-            raster.glyphMask = newValue
+            raster.glyphProvider = newValue
             asciiPass = nil
             needsDraw = true
         }
     }
 
     public var glyphMask: SceneGlyph3D? {
-        get { glyphProvider.map { mask in { mask($0, $1, $2, .ascii(bold: $3)) } } }
+        get { raster.glyphMask }
         set {
-            glyphProvider = newValue.map { mask in
-                { text, width, height, style in
-                    switch style {
-                    case let .ascii(bold): return mask(text, width, height, bold)
-                    case let .surface(weight): return mask(text, width, height, weight > 0)
-                    }
-                }
-            }
+            raster.glyphMask = newValue
+            asciiPass = nil
+            needsDraw = true
         }
     }
     private var sprites: [String: SceneSprite3D] = [:]
@@ -56,6 +51,7 @@ public final class SceneDriver3D {
     private var spec = Value.null
     private var camera = SceneCamera3D()
     private var view = SceneView3D()
+    private var gust: Float = 1
     private var paused = false
     private var ticking = true
     private var size = CGSize.zero
@@ -136,7 +132,7 @@ public final class SceneDriver3D {
     }
 
     private var isLively: Bool {
-        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites || asciiAnimating || liveGlyphs
+        scene.moving || scene.tweening || scene.animatingModels || scene.swaying || stirred || !settled || animatingSprites || raster.animatesGrass || asciiAnimating || liveGlyphs
     }
 
     private var asciiAnimating: Bool {
@@ -203,11 +199,11 @@ public final class SceneDriver3D {
         view.triangles = scene.limits.triangles
         view.shadows = SceneShadows3D(fields)
         view.linear = fields?["linear"]?.isTruthy ?? false
+        gust = Scene3DModel.float(fields?["gust"], 1).clamped(0...6)
         asciiConfig = view.linear ? nil : Ascii3DConfig(fields?["ascii"])
         if asciiConfig == nil { asciiPass = nil }
         view.frost = Scene3DModel.float(fields?["frost"], 0).clamped(0...1)
         view.wetness = Scene3DModel.float(fields?["wetness"], 0).clamped(0...1)
-        view.gust = Scene3DModel.float(fields?["gust"], 1).clamped(0...6)
         scene.wind = Scene3DModel.wind(fields?["fields"] ?? .null)
         gravity = Scene3DModel.vec(fields?["gravity"], F3(0, -9.81, 0))
         budget.configure(fields, trust: scene.trust)
@@ -364,6 +360,10 @@ public final class SceneDriver3D {
         needsUpdate = false
         if asciiConfig != nil && glyphProvider != nil { sprites.removeAll() } else { updateSprites(sprite) }
         if width == self.width, height == self.height, !pixels.isEmpty, !needsDraw { return false }
+        if scene.hasGrass || !scene.swayNodes.isEmpty || !scene.liveNodes.isEmpty {
+            view.phases.advance(scene, gust: gust)
+            scene.gust = Float(view.phases.gust)
+        }
         view.lighting = SceneLighting3D(scene.authoredNodes)
         look(after: unseen)
         unseen = 0

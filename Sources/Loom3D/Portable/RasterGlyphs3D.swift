@@ -11,38 +11,22 @@ final class RasterGlyphs3D {
     private weak var scene: Scene3DModel?
     private var version = -1
     private var table: [GlyphGPU] = []
-    private var masks = [RasterGlyphMask3D?](repeating: nil, count: 3 * 256)
+    private var masks = [RasterGlyph3D?](repeating: nil, count: 3 * 256)
     private var vertices: [Vertex] = []
     private(set) var time = 0.0
-    private var wind = SIMD2<Float>.zero
-    private var strength = 1.0
-    private var turns = 0.0
-    private var gust = 1.0
+    private var phases = ScenePhases3D()
     private(set) var frost: Float = 0, wetness: Float = 0
 
     var bytes: Int {
-        vertices.capacity * MemoryLayout<Vertex>.stride + masks.capacity * MemoryLayout<RasterGlyphMask3D?>.stride
+        vertices.capacity * MemoryLayout<Vertex>.stride + masks.capacity * MemoryLayout<RasterGlyph3D?>.stride
             + masks.reduce(0) { $0 + ($1?.bytes ?? 0) }
     }
 
     func begin(_ model: Scene3DModel, _ view: SceneView3D, mask: SceneDriver3D.GlyphProvider) {
         vertices.removeAll(keepingCapacity: true)
-        let flat = F3(model.wind.x, 0, model.wind.z), speed = simd_length(flat)
-        wind = speed > 1e-3 ? SIMD2(flat.x, flat.z) / speed : SIMD2(0.94, 0.34)
-        let factor = speed > 1e-3 ? Double(min(2, 0.4 + speed * 0.3)) : 1
+        phases = view.phases
         frost = view.frost
         wetness = view.wetness
-        let dt = model.time - time
-        if scene === model, dt >= 0, dt < 5 {
-            let ease = 1 - exp(-dt / 0.6)
-            strength += (factor - strength) * ease
-            gust += (Double(view.gust) - gust) * ease
-            turns += 0.55 * strength * gust * dt
-        } else {
-            strength = factor
-            gust = Double(view.gust)
-            turns = 0.55 * strength * gust * model.time
-        }
         time = model.time
         guard scene !== model || version != model.glyphTableVersion else { return }
         if scene !== model { masks = Array(repeating: nil, count: masks.count) }
@@ -57,7 +41,7 @@ final class RasterGlyphs3D {
                 let code = slot & 255, index = code - GlyphCodes3D.firstExtended
                 let value = extended.indices.contains(index) ? extended[index] : UInt32(code)
                 guard code > 32, code < 127 || extended.indices.contains(index), let scalar = Unicode.Scalar(value) else { continue }
-                masks[slot] = RasterGlyphMask3D(mask(String(scalar), RasterGlyphMask3D.width, RasterGlyphMask3D.height, .surface(weight: slot >> 8)))
+                masks[slot] = RasterGlyph3D(mask(String(scalar), RasterGlyph3D.width, RasterGlyph3D.height, .surface(weight: slot >> 8)))
             }
         }
     }
@@ -75,11 +59,8 @@ final class RasterGlyphs3D {
     }
 
     func gust(_ world: F4) -> Double {
-        let phase = (world.x * wind.x + world.z * wind.y) * 0.8
-        let t = Float(time.truncatingRemainder(dividingBy: 4096))
-        let a = Float.pi * 2 * 847 / 4096, b = Float.pi * 2 * 1890 / 4096
-        let wave = -0.3 / a * cos(a * t - phase) - 0.15 / b * cos(b * t - phase * 1.7 + world.x * 0.3)
-        return turns + strength * gust * Double(wave)
+        let t = Float(time.truncatingRemainder(dividingBy: ScenePhases3D.clockWrap))
+        return phases.gustTurns + Double(phases.gustWave(F3(world.x, world.y, world.z), t))
     }
 
     func ink(_ g: GlyphGPU, _ hash: UInt32, _ uv: SIMD2<Float>, _ dx: SIMD2<Float>, _ dy: SIMD2<Float>) -> Float {
