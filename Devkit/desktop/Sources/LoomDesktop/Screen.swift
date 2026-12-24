@@ -3,12 +3,14 @@ import Foundation
 import LoomCompiler
 import LoomCore
 import LoomCoreAnimation
-#if os(Linux) || os(Windows)
+#if !os(Android)
 import Loom2D
 import Loom3D
+import LoomUI
+#endif
+#if os(Linux) || os(Windows)
 import LoomAudio
 import LoomSpelling
-import LoomUI
 #endif
 
 final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
@@ -205,15 +207,17 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var submitted: ((String, String) -> Void)?
     var returned: (() -> Void)?
     var opened: ((String) -> Void)?
-    #if os(Linux) || os(Windows)
+    #if !os(Android)
     private(set) lazy var physicsSimulation = makePhysics()
     private(set) lazy var gamePictures = physicsSimulation.map { GamePictures($0, images) }
     var physicsLetterSets: [ObjectIdentifier: WeakPhysicsLetters] = [:]
     private var syncedBodies: BodySyncStamp?
+    private(set) lazy var scenes = SceneDriver3D.applies(to: document) ? Scenes(self) : nil
+    #endif
+    #if os(Linux) || os(Windows)
     private var secretInputs: [String: DesktopSecretInput] = [:]
     private var refreshingInputs = false
     private(set) lazy var sound = LoomAudioPlugin.applies(to: document) ? LoomAudioPlugin(view: self) : nil
-    private(set) lazy var scenes = SceneDriver3D.applies(to: document) ? Scenes(self) : nil
     #endif
     var resized: ((CGSize) -> Void)?
     var arranged: ((CGSize, Double, Double) -> Void)?
@@ -479,13 +483,13 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func open() -> LoomLayoutSession {
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         if LoomPhysicsSimulation.applies(to: document) { Loom2D.registerFunctions() }
         #endif
         let images = images, clock = clock
         let state = rightToLeft ? state.merging(["env.rtl": .bool(true)]) { $1 } : state
         var installed = overlayEffects.install(in: scrollActions.install(in: libraries, for: document), for: document)
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         if let scenes { installed = scenes.install(in: installed) }
         #endif
         func makeSession() -> LoomLayoutSession {
@@ -617,7 +621,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         func settle() {
             for _ in 0..<4 {
-                #if os(Linux) || os(Windows)
+                #if !os(Android)
                 scenes?.pendingLayout = true
                 #endif
                 let appeared = session.runAppearanceHandlers(), cleared = clearQueries(), measured = runtime.publishGeometry(feedback: .heldUntilSettled)
@@ -706,7 +710,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         overlayEffects.start(limit: OverlayEffectPlan.limit(for: runtime.trust), rightToLeft: self.rightToLeft, still: reducesMotion) { [unowned self] in elementFrame($0) }
         painter.overlays = overlayEffects.count == 0 ? nil : { [unowned self] canvas in overlayEffects.draw(at: time) { painter.overlay($0, canvas, $1, $2) } }
         (nestedBefore, nested) = (nested, [:])
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         if let physics = physicsSimulation {
             let stamp = BodySyncStamp(changes: runtime.changeCount, moves: session.engine.moveCount, rows: session.rowGeneration, scale: scale)
             if stamp != syncedBodies {
@@ -721,7 +725,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         #endif
         painter.settleToggles()
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         if let scenes {
             scenes.sync()
             if let panels = scenes.panels {
@@ -823,7 +827,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func finishPictures() {
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         let wasDrawing = drawing
         drawing = true
         defer { drawing = wasDrawing }
@@ -949,7 +953,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if painter.childrenReach(within, in: e, look), let found = hitChildren(e, within, match) { return found }
         }
         guard inside else { return nil }
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         if !leaf, e.kind == .scene3D, let panels = scenes?.panels {
             for panel in panels.hits(in: e, at: local) {
                 if let found = hit(panel, local, match) { return found }
@@ -1121,7 +1125,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if hoverScrub(p) { acted = true }
         tooltips.aim(at: tooltipHit.flatMap { !isBusy($0.element) ? $0.element : nil } ?? (showsTooltip ? p.flatMap(hostTooltip) : nil), p)
         painter.hovered = top?.element
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         if scenes?.hover(p) == true { acted = true }
         #endif
         if let top, [.chart, .pieChart].contains(top.element.kind) { painter.chartPointer = top.local }
@@ -1243,7 +1247,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func move(_ p: CGPoint, held: Bool, modifiers: UInt32 = 0) {
         let rests = !held && restsUnderPointer
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         scenes?.panels?.aim(at: p)
         #endif
         if scrollPoint != p {
@@ -1280,7 +1284,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let e = painter.swipes.open?.element, let local = swipePoint(e, p) { painter.swipes.aim(local) }
             return
         }
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         if held { scenes?.drag(to: p) } else { scenes?.cancelPress() }
         #endif
         if held { pressedPoint = p }
@@ -1549,7 +1553,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var heldElement: Element? { gesture?.element ?? painter.pressed }
 
     func settlePress() {
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         scenes?.cancelPress()
         #endif
         cancelLongPress()
@@ -1633,7 +1637,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if modifiers & 2 != 0 { return menu(p) }
         #endif
         if startsLook(at: p, modifiers: modifiers) { return resign() }
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         let takenByScene = modifiers & 2 == 0 && scenes?.press(at: p) == true
         #endif
         cancelLongPress()
@@ -1648,7 +1652,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         pressedPoint = p
         pressStart = p
         if let held = gesture?.last { drop(at: held, modifiers: modifiers) }
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         if takenByScene {
             buttonPressCancelled = true
             pressedSpoiler = nil
@@ -1847,7 +1851,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let toggle = painter.toggleDrag?.element
         if button == 0, releaseGlass(p, modifiers: modifiers) { return loom_host_redraw() }
         guard button == 0 else { return loom_host_redraw() }
-        #if os(Linux) || os(Windows)
+        #if !os(Android)
         scenes?.release(at: p)
         #endif
         if let e = drag, e.kind == .colorPicker {

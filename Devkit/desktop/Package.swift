@@ -39,7 +39,7 @@ let measures: [Target.Dependency] = [.product(name: "LoomBenchSupport", package:
 let measures: [Target.Dependency] = []
 #endif
 
-let documentHost = Target.Dependency.product(name: "LoomUI", package: "Loom", condition: .when(platforms: [.linux, .windows]))
+let documentHost = Target.Dependency.product(name: "LoomUI", package: "Loom")
 
 let package = Package(
     name: "LoomDesktop",
@@ -54,7 +54,7 @@ let package = Package(
         .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop", documentHost, .product(name: "LoomWireBytes", package: "Loom"), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows]))], swiftSettings: capture, linkerSettings: secondTestLink),
         .executableTarget(
             name: "LoomDesktop",
-            dependencies: ["CLoomHost", documentHost, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomLayoutPlans", package: "Loom"), .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomAudioPayload", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom3D", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom2D", package: "Loom", condition: .when(platforms: [.linux, .windows]))] + measures,
+            dependencies: ["CLoomHost", documentHost, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomLayoutPlans", package: "Loom"), .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomAudioPayload", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom3D", package: "Loom"), .product(name: "Loom2D", package: "Loom")] + measures,
             swiftSettings: capture,
             linkerSettings: hostLink
         ),

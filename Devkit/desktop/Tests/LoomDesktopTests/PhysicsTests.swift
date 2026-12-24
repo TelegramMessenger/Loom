@@ -1,4 +1,3 @@
-#if os(Linux) || os(Windows)
 @testable import LoomDesktop
 @testable import Loom2D
 import LoomCompiler
@@ -588,4 +587,3 @@ final class PhysicsTests: XCTestCase {
         XCTAssertTrue(screen.clock.frames.isEmpty)
     }
 }
-#endif
