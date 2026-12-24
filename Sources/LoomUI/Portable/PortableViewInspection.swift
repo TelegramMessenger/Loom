@@ -1,6 +1,7 @@
 #if LOOM_PORTABLE
 import Foundation
 import LoomCore
+import LoomCoreAnimation
 import LoomNavigation
 
 public final class LoomViewInput: LoomFocusObserver {
@@ -79,6 +80,31 @@ public extension LoomView {
     }
 }
 
+extension LoomView: LoomFrameDriver {
+    public func loomFrames(maxFps: Double, _ tick: @escaping (Double) -> Void) -> () -> Void {
+        let fps = LoomFrameClockPolicy.clampedRequestedFps(maxFps, untrusted: trust == .untrusted), frames = LoomViewFrames(self, interval: fps > 0 ? 1 / fps : 0, tick)
+        LoomHostMotion.play(frames)
+        return { LoomHostMotion.stop(frames) }
+    }
+}
+
+private final class LoomViewFrames: LoomHostMotionPlayer {
+    private weak var view: LoomView?
+    private let interval: Double
+    private let tick: (Double) -> Void
+    private var due = -Double.infinity
+
+    init(_ view: LoomView, interval: Double, _ tick: @escaping (Double) -> Void) { (self.view, self.interval, self.tick) = (view, interval, tick) }
+
+    func advance(to time: TimeInterval) -> Bool {
+        guard let view else { return false }
+        guard view.window != nil, !view.isHiddenOrHasHiddenAncestor, time >= due - 0.001 else { return true }
+        due = time - due < interval ? due + interval : time + interval
+        tick(time)
+        return true
+    }
+}
+
 extension LoomView: LoomHitRoutingHost {
     var ownHit: LoomHostView { self }
     var isHosted: Bool { superview != nil }
@@ -151,10 +177,11 @@ public extension LoomView {
 
     internal func takesPointer(_ event: LoomInputEvent) -> Bool {
         let point = convert(event.locationInWindow, from: nil)
+        if event.eventKind == .primaryDown || event.eventKind == .secondaryDown { noteActivation(event) }
         switch event.eventKind {
-        case .primaryDown, .primaryDragged, .primaryUp: return onHostPrimaryPointer?(event, point) == true
+        case .primaryDown, .primaryDragged, .primaryUp: return pluginTakes(event, at: point) || onHostPrimaryPointer?(event, point) == true
         case .secondaryDown, .secondaryUp: return onHostSecondaryPointer?(event, point) == true
-        case .scroll: return onHostScrollWheel?(event) == true
+        case .scroll: return shouldScroll?(event) == false || onHostScrollWheel?(event) == true
         default: return false
         }
     }

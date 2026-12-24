@@ -25,6 +25,7 @@ public struct GlassTabLens {
         guard size.width > 0, size.height > 0,
               var s = MetalGlassControlScenes.lens(frame: CGRect(origin: rect.origin, size: size), canvas: canvas, scale: scale) else { return nil }
         s.shapeTransform = [Double(rect.minX), Double(rect.minY), Double(rect.width / size.width), Double(rect.height / size.height)]
+        s.renderOptions.pyramidCoversStretch = true
         return s
     }
 

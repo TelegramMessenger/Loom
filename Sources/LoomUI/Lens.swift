@@ -148,6 +148,15 @@ final class LoomLensRestingBackdrop {
     let layer = CALayer()
     private let backdrop: CALayer
     private let tint = CALayer()
+    private var look: Look?
+
+    private struct Look: Equatable {
+        let frame: CGRect
+        let opacity: CGFloat
+        let blurRadius: CGFloat
+        let tint: CGColor?
+        let scale: CGFloat
+    }
 
     init?(runtime: LoomLensRuntime) {
         guard let blur = runtime.makeFilter("gaussianBlur", inputs: ["inputRadius", "inputNormalizeEdges"]) else { return nil }
@@ -164,6 +173,8 @@ final class LoomLensRestingBackdrop {
     }
 
     func update(frame: CGRect, opacity: CGFloat, blurRadius: CGFloat, tintColor: CGColor?, scale: CGFloat, animation: LoomLensAnimation) {
+        let next = Look(frame: frame, opacity: opacity, blurRadius: blurRadius, tint: tintColor, scale: scale)
+        if next == look, [layer, backdrop, tint].allSatisfy({ $0.animationKeys() == nil }) { return }
         let bounds = LoomLensLayoutPlan.restingChildBounds(for: frame)
         animation.frame(layer, frame)
         animation.update(layer, key: "cornerRadius", value: LoomLensLayoutPlan.restingCornerRadius(for: frame))
@@ -173,9 +184,10 @@ final class LoomLensRestingBackdrop {
             child.contentsScale = scale
         }
         layer.contentsScale = scale
-        backdrop.setValue(scale, forKey: "scale")
-        backdrop.setValue(blurRadius, forKeyPath: "filters.lensRestingBlur.inputRadius")
+        if look?.scale != scale { backdrop.setValue(scale, forKey: "scale") }
+        if look?.blurRadius != blurRadius { backdrop.setValue(blurRadius, forKeyPath: "filters.lensRestingBlur.inputRadius") }
         tint.backgroundColor = tintColor
+        look = next
     }
 
     func remove() {

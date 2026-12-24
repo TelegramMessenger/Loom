@@ -91,6 +91,24 @@ final class PhysicsSimulationTests: XCTestCase {
         try XCTUnwrap(Host("Physics { \(source).id(\"it\") }.frame(width: 400, height: 600)").element(withId: "it"))
     }
 
+    func testASoundIsHeardWhereTheCameraShowsItsBody() throws {
+        let host = try Host("""
+        VStack { Physics(bounds: false, camera: .fixed(at: [600, 50])) {
+            Rectangle().frame(width: 10, height: 10).offset(x: 595, y: 45).body(.static).id("bell")
+            Rectangle().frame(width: 10, height: 10).offset(x: 615, y: 65).id("lamp")
+        }.frame(width: 200, height: 100) }
+        """)
+        host.run(0.1)
+        let origin = LoomFocusTraversal.absoluteFrame(try XCTUnwrap(host.physics.container)).origin
+        for (id, x, y) in [("bell", 100.0, 50.0), ("lamp", 120.0, 70.0)] {
+            let element = try XCTUnwrap(host.element(withId: id))
+            XCTAssertTrue(host.physics.spatialContains(element), id)
+            let position = try XCTUnwrap(host.physics.spatialPosition(of: element), id)
+            XCTAssertEqual(Double(position.x), Double(origin.x) + x, accuracy: 0.6, id)
+            XCTAssertEqual(Double(position.y), Double(origin.y) + y, accuracy: 0.6, id)
+        }
+    }
+
     func testContainerArgumentsStayInTheirRanges() {
         let wild = P2Configuration(record(("scale", .double(0)), ("gravity", .list([.double(.nan), .double(1e30)])), ("substeps", .double(1e30)), ("hz", .double(-4)),
                                           ("seed", .double(-1e300)), ("maxBodies", .double(1e18)), ("inertia", .double(7)), ("bounds", .bool(false)), ("paused", .bool(true))), trust: .app, budget: nil)
@@ -346,6 +364,74 @@ final class PhysicsSimulationTests: XCTestCase {
         host.physics.perform("p2d.burst", [.int(1), .int(1)])
         host.run(2)
         XCTAssertTrue(host.frames.isEmpty)
+    }
+
+    private static let platformer = """
+    import p2d
+    state held = []
+    on key(code, down) { held = p2d.keys() }
+    on keyUp(code) {}
+    Physics(gravity: [0, 1500], bounds: false) {
+        Rect().frame(width: 400, height: 20).offset(x: 0, y: 300).body(.static)
+        Rect().frame(width: 20, height: 40).offset(x: 40, y: 260).body(.platformer, speed: 100).id("hero")
+    }.frame(width: 400, height: 600)
+    """
+
+    func testAPlatformerWalksWhileAKeyIsHeldAndStopsAfterItsRelease() throws {
+        let host = try Host(Self.platformer)
+        func press(_ key: String, _ name: String, isRepeat: Bool = false) -> Bool {
+            host.physics.pressKey(key, name: name, isRepeat: isRepeat) { host.runtime.handle("key", $0) }
+        }
+        host.run(0.5)
+        let start = try host.place("hero")
+        XCTAssertTrue(press("124", "right"))
+        XCTAssertEqual(host.runtime.value(of: "held"), .list([.string("right")]))
+        for _ in 0..<10 {
+            XCTAssertTrue(press("124", "right", isRepeat: true))
+            host.run(0.1)
+        }
+        let walked = try host.place("hero")
+        XCTAssertEqual(walked.x - start.x, 100, accuracy: 8)
+        XCTAssertEqual(walked.y, start.y, accuracy: 0.5)
+        XCTAssertTrue(host.physics.releaseKey("124"))
+        XCTAssertEqual(host.events, ["keyUp right", "key right 0.0"])
+        XCTAssertEqual(host.runtime.value(of: "held"), .list([]))
+        host.run(0.3)
+        let stopped = try host.place("hero").x
+        XCTAssertLessThan(stopped - walked.x, 6)
+        host.run(0.5)
+        XCTAssertEqual(try host.place("hero").x, stopped, accuracy: 0.05)
+        XCTAssertFalse(host.physics.releaseKey("124"))
+        XCTAssertTrue(press("0", "a"))
+        XCTAssertTrue(press("49", "space"))
+        host.run(0.1)
+        XCTAssertLessThan(try host.place("hero").x, stopped)
+        XCTAssertLessThan(try host.place("hero").y, start.y - 10)
+    }
+
+    func testAPlatformerTakesEscapeOnlyForTheHandlerOfTheDocument() throws {
+        let host = try Host(Self.platformer)
+        XCTAssertFalse(host.physics.pressKey("53", name: "escape", isRepeat: false) { _ in false })
+        XCTAssertFalse(host.physics.releaseKey("53"))
+        XCTAssertEqual(host.physics.game.heldKeys, [])
+        XCTAssertTrue(host.physics.pressKey("53", name: "escape", isRepeat: false) { _ in true })
+        XCTAssertTrue(host.physics.releaseKey("53"))
+        XCTAssertTrue(host.physics.pressKey("12", name: "q", isRepeat: false) { _ in false })
+    }
+
+    func testAPlatformerWithItsOwnKeysOrOutOfSightLeavesThemToTheDocument() throws {
+        let own = try Host(Self.platformer.replacingOccurrences(of: "speed: 100", with: "speed: 100, keys: false"))
+        own.run(0.5)
+        let start = try own.place("hero")
+        XCTAssertFalse(own.physics.pressKey("124", name: "right", isRepeat: false) { _ in false })
+        own.run(0.5)
+        XCTAssertEqual(try own.place("hero").x, start.x, accuracy: 0.05)
+        let hidden = try Host("state shown = false\nif shown { Physics { Rect().frame(width: 20, height: 40).body(.platformer) }.frame(width: 400, height: 600) }")
+        XCTAssertFalse(hidden.physics.pressKey("124", name: "right", isRepeat: false) { _ in true })
+        XCTAssertEqual(hidden.physics.query("p2d.keys", []), .list([]))
+        hidden.set("shown", .bool(true))
+        XCTAssertTrue(hidden.physics.pressKey("124", name: "right", isRepeat: false) { _ in false })
+        XCTAssertEqual(hidden.physics.query("p2d.keys", []), .list([.string("right")]))
     }
 
     private func look(_ host: Host, _ id: String) throws -> LoomDeformableLook.Form {
@@ -693,6 +779,46 @@ final class PhysicsSimulationTests: XCTestCase {
         }
         XCTAssertNil(map.pixels(of: chunk, LoomPixelRect(x: 0, y: 8, width: 32, height: 8), width: 32, height: 8, atlases: atlases))
         XCTAssertNil(map.pixels(of: chunk, whole, width: 32, height: 32, atlases: [nil]))
+    }
+
+    func testALargePictureIsDrawnInTexelsAndThenEnlarged() throws {
+        var state: UInt64 = 11
+        func next(_ limit: Int) -> Int {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Int((state >> 33) % UInt64(limit))
+        }
+        for round in 0..<18 {
+            let (width, height) = [(2, 3), (3, 2), (4, 4)][round % 3]
+            let sets = [LoomTileset(firstGid: 1, image: "a", tileWidth: width, tileHeight: height, columns: 6, tileCount: 6),
+                        LoomTileset(firstGid: 7, image: "b", tileWidth: width + 2, tileHeight: height + 3, columns: 6, tileCount: 6)]
+            let atlases = sets.map { set in
+                LoomGamePixels(width: 6 * set.tileWidth, height: set.tileHeight, bytes: (0..<6 * set.tileWidth * set.tileHeight).flatMap { _ -> [UInt8] in
+                    let alpha = [0, 255, 255, 128 + next(128)][next(4)]
+                    return (0..<3).map { _ in UInt8(next(alpha + 1)) } + [UInt8(alpha)]
+                })
+            }
+            let layers = (0..<3).map { layer in
+                LoomTileLayer(name: "\(layer)", width: 20, height: 18, gids: (0..<360).map { _ in next(3) == 0 ? 0 : UInt32(next(12) + 1) | UInt32(next(8)) << 29 },
+                              opacity: [1, 0.5, 0.2, 0][next(4)])
+            }
+            let map = LoomTilemap(width: 20, height: 18, tileWidth: width, tileHeight: height, tilesets: sets, layers: layers)
+            var tiles = LoomGameRules2D.Tilemap(element: nil, mapValue: .null, map: map, origin: .zero, atlasKeys: ["a", "b"], drawing: nil)
+            tiles.changed()
+            let picture = LoomTilemapPicture(tiles, visible: CGRect(x: 0, y: 0, width: 200, height: 200), arts: [:]), chunk = picture.chunks[next(picture.chunks.count)]
+            let whole = LoomPixelRect(x: 0, y: 0, width: picture.chunkWidth, height: picture.chunkHeight), x = next(whole.width), y = next(whole.height)
+            let native = picture.pixels(of: chunk, whole, width: whole.width, height: whole.height, atlases: atlases)?.bytes ?? [UInt8](repeating: 0, count: whole.width * whole.height * 4)
+            for part in [whole, LoomPixelRect(x: x, y: y, width: next(whole.width - x) + 1, height: next(whole.height - y) + 1)] {
+                for (width, height) in [(part.width, part.height), (2 * part.width, 3 * part.height), (next(90) + 1, next(90) + 1), (1, 2 * part.height + 1), (2 * part.width + 1, 1)] {
+                    let nearest = (0..<width * height).flatMap { pixel -> ArraySlice<UInt8> in
+                        let column = part.x + (2 * (pixel % width) + 1) * part.width / (2 * width), row = part.y + (2 * (pixel / width) + 1) * part.height / (2 * height)
+                        return native[(row * whole.width + column) * 4..<(row * whole.width + column + 1) * 4]
+                    }
+                    let shown = nearest.contains { $0 != 0 }, drawn = picture.drawn(chunk, part, width: width, height: height, atlases: atlases)
+                    XCTAssertEqual(picture.pixels(of: chunk, part, width: width, height: height, atlases: atlases)?.bytes, shown ? nearest : nil, "\(round) \(part) \(width) \(height)")
+                    XCTAssertLessThan((drawn?.bytes.count ?? 0) / 4, 2 * part.width * part.height, "\(round) \(part) \(width) \(height)")
+                }
+            }
+        }
     }
 
     func testAPictureIsEnlargedByWholePixels() throws {

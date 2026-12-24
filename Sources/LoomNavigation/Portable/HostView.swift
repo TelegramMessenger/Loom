@@ -41,13 +41,19 @@ open class LoomHostView: NSObject, LoomFocusHost {
         public init(rawValue: Int) { self.rawValue = rawValue }
         public static let width = AutoresizingMask(rawValue: 1)
         public static let height = AutoresizingMask(rawValue: 2)
+        public static let minXMargin = AutoresizingMask(rawValue: 4)
+        public static let maxXMargin = AutoresizingMask(rawValue: 8)
+        public static let minYMargin = AutoresizingMask(rawValue: 16)
+        public static let maxYMargin = AutoresizingMask(rawValue: 32)
     }
 
     public private(set) weak var superview: LoomHostView?
     public private(set) var subviews: [LoomHostView] = []
     public private(set) weak var window: LoomViewWindow?
     public static let frameDidChangeNotification = Notification.Name("LoomHostViewFrameDidChange")
+    public static let didMoveToWindowNotification = Notification.Name("LoomHostViewDidMoveToWindow")
     public var isEventLess = false
+    public var hostIdentifier: String?
     public var autoresizesSubviews = false
     public var autoresizingMask: AutoresizingMask = []
     public var userInteractionEnabled = true
@@ -109,11 +115,18 @@ open class LoomHostView: NSObject, LoomFocusHost {
 
     public func isDescendant(of view: LoomHostView) -> Bool { isInside(view) }
 
+    package var backing: AnyObject?
+    package var contextProvider: (() -> AnyObject?)?
+    package var pose: (() -> (opacity: Double?, offset: CGPoint, scale: CGSize)?)?
+
     public var shownFrame: CGRect {
-        frame.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY))
+        let resting = frame.offsetBy(dx: CGFloat(motion.presentation.positionX), dy: CGFloat(motion.presentation.positionY))
+        guard let pose = pose?() else { return resting }
+        let size = CGSize(width: resting.width * pose.scale.width, height: resting.height * pose.scale.height)
+        return CGRect(x: resting.midX - size.width / 2 + pose.offset.x, y: resting.midY - size.height / 2 + pose.offset.y, width: size.width, height: size.height)
     }
 
-    public var shownOpacity: Double { isFading ? motion.presentation.opacity : Double(alphaValue) }
+    public var shownOpacity: Double { pose?()?.opacity ?? (isFading ? motion.presentation.opacity : Double(alphaValue)) }
 
     open func frameSizeDidChange(from previous: CGSize) {
         if autoresizesSubviews {
@@ -123,10 +136,14 @@ open class LoomHostView: NSObject, LoomFocusHost {
     }
 
     private func resize(by change: CGSize) {
-        var next = frame
-        if autoresizingMask.contains(.width) { next.size.width += change.width }
-        if autoresizingMask.contains(.height) { next.size.height += change.height }
-        frame = next
+        func share(_ change: CGFloat, _ before: AutoresizingMask, _ size: AutoresizingMask, _ after: AutoresizingMask) -> (origin: CGFloat, size: CGFloat) {
+            let flexible = [before, size, after].filter(autoresizingMask.contains).count
+            guard flexible > 0 else { return (0, 0) }
+            let part = change / CGFloat(flexible)
+            return (autoresizingMask.contains(before) ? part : 0, autoresizingMask.contains(size) ? part : 0)
+        }
+        let across = share(change.width, .minXMargin, .width, .maxXMargin), down = share(change.height, .minYMargin, .height, .maxYMargin)
+        frame = CGRect(x: frame.minX + across.origin, y: frame.minY + down.origin, width: frame.width + across.size, height: frame.height + down.size)
     }
 
     open func layout() {}
@@ -198,10 +215,11 @@ open class LoomHostView: NSObject, LoomFocusHost {
         if next == nil { window?.forget(self) }
         window = next
         viewDidMoveToWindow()
+        NotificationCenter.default.post(name: Self.didMoveToWindowNotification, object: self)
         for view in subviews { view.move(to: next) }
     }
 
-    func slide(from offset: CGPoint, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
+    public func slide(from offset: CGPoint, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
         slide += 1
         let turn = slide, now = LoomHostMotion.now()
         LoomHostMotion.timeline.commit(at: now) {
@@ -220,7 +238,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
         LoomHostMotion.requestFrame()
     }
 
-    func stopSliding() {
+    public func stopSliding() {
         guard isSliding else { return }
         slide += 1
         isSliding = false
@@ -230,7 +248,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
         }
     }
 
-    func fade(from start: Double, to target: Double, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
+    public func fade(from start: Double, to target: Double, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
         alphaValue = CGFloat(target)
         fade += 1
         let turn = fade, now = LoomHostMotion.now()
@@ -262,7 +280,10 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     private static var numbers = 0
     public static let didBecomeKeyNotification = Notification.Name("LoomViewWindowDidBecomeKey")
     public static let didResignKeyNotification = Notification.Name("LoomViewWindowDidResignKey")
+    public static let didChangeFocusNotification = Notification.Name("LoomViewWindowDidChangeFocus")
     public let root: LoomHostView
+    public let router = LoomWindowRouter(endsSwipeWithOwner: true)
+    public var blocksSwipe: ((LoomViewWindow) -> Bool)?
     public var contentView: LoomHostView? { root }
     public var firstResponder: LoomFocusTarget? { focusTarget }
     public var mouseLocationOutsideOfEventStream = CGPoint(x: -1, y: -1)
@@ -301,7 +322,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
 
     public func convertPoint(toScreen point: CGPoint) -> CGPoint { CGPoint(x: point.x + origin.x, y: point.y + origin.y) }
     public func convertPoint(fromScreen point: CGPoint) -> CGPoint { CGPoint(x: point.x - origin.x, y: point.y - origin.y) }
-    open func makeKeyAndOrderFront(_ sender: Any?) { isKeyWindow = true }
+    open func makeKeyAndOrderFront(_ sender: Any?) { (isVisible, isKeyWindow) = (true, true) }
 
     @discardableResult
     open func makeFirstResponder(_ target: LoomFocusTarget?) -> Bool {
@@ -311,6 +332,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
         (left as? LoomFocusObserver)?.focusChanged(false)
         if focusTarget === target { (target as? LoomFocusObserver)?.focusChanged(true) }
         onFocusChange?(target)
+        NotificationCenter.default.post(name: Self.didChangeFocusNotification, object: self)
         return true
     }
 

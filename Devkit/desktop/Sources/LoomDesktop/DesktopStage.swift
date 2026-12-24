@@ -40,9 +40,16 @@ extension Screen: LoomViewSurface {
     convenience init(_ request: LoomViewSurfaceRequest) throws {
         try self.init(document: request.document, title: request.document.title, size: .zero, state: request.state, rightToLeft: LoomNavigationStage.rightToLeft,
                       palette: Palette(request.context.theme), libraries: request.context.libraries, trust: request.trust, fallback: request.environment)
+        maximumElements = request.context.maximumElements
         paintsBackground = false
         keepsTheme = true
         images.wear(request.context.theme)
+        images.hostHandles = { [weak self] name in self?.hostingView?.images?.handles(name) == true }
+        images.hostSize = { [weak self] name in
+            guard let view = self?.hostingView else { return nil }
+            let scale = max(1, view.theme.imageScale ?? view.window?.backingScaleFactor ?? System.backingScale)
+            return view.images?.imageSize(name, scale: scale)
+        }
     }
 
     var measuresText: Bool { Desktop.drawsFrames }
@@ -84,6 +91,12 @@ extension Screen: LoomViewSurface {
         return made
     }
 
+    func reveal(_ element: Element, animated: Bool) -> Bool {
+        reveal(element)
+        loom_host_redraw()
+        return true
+    }
+
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool {
         scroll(point, dx: Double(event.scrollingDeltaX), dy: Double(event.scrollingDeltaY), precise: event.hasPreciseScrollingDeltas)
     }
@@ -121,14 +134,14 @@ final class DesktopStage {
         let magnification: CGFloat = 0, rotation: Float = 0
         var keyCode: UInt16 = 0
         let isARepeat = false
-        let characters: String? = nil, charactersIgnoringModifiers: String? = nil
+        var characters: String?
+        var charactersIgnoringModifiers: String? { characters }
 
         init(_ kind: LoomEventKind, in window: LoomViewWindow, at point: CGPoint) {
             (eventKind, eventWindow, locationInWindow) = (kind, window, point)
         }
     }
 
-    private static let codes: [String: UInt16] = ["enter": 36, "left": 123, "right": 124, "down": 125, "up": 126, "escape": 53]
     private static let chrome = Result { try LoomCompiler.compile(source) }
     private static let source = """
     meta background = "clear"
@@ -234,6 +247,7 @@ final class DesktopStage {
         if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
         LoomHostMotion.now = { LoomHostClock.now + Desktop.ahead }
         LoomHostMotion.onNeedsFrame = { loom_host_redraw() }
+        LoomView.releasePointerLocks = { PointerLock.end() }
     }
 
     func show() {
@@ -251,6 +265,8 @@ final class DesktopStage {
         window.backingScaleFactor = CGFloat(scale)
         SimpleLayer.screenScale = CGFloat(scale)
         if window.root.frame.size != size { window.root.frame.size = size }
+        let input = LoomPortableInput.shared
+        (input.isActive, input.reducesMotion) = (Screen.isWindowActive(), LoomStandardLibrary.reduceMotion)
         LoomHostMotion.advance(to: LoomHostMotion.now())
         for view in order { view.advanceScrolling() }
         LoomView.updateWaiting()
@@ -322,7 +338,7 @@ final class DesktopStage {
         }
         let inner = view.masksToBounds ? own : clip
         guard !inner.isNull else { return }
-        if let view = view as? LoomLayerView { collect(view.layer, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
+        if let view = view as? LoomLayerView { collect(view.hosted, at: frame.origin, clip: inner, radius: 0, opacity: opacity, into: &placed) }
         for child in view.subviews { collect(child, at: frame.origin, clip: inner, radius: inner.size == child.frame.size ? radius : 0, opacity: opacity, into: &placed) }
     }
 
@@ -334,7 +350,7 @@ final class DesktopStage {
         let asked = Asked(source: ObjectIdentifier(source), name: source.contentIdentity(name), width: Int(size.width.rounded()), height: Int(size.height.rounded()), scale: Int((scale * 100).rounded()))
         if let known = loaded[asked] {
             known.turn = turn
-            return known.picture.map { HostPicture(id: $0.id) }
+            return known.picture.map { HostPicture(id: $0.id, scale: Double(max(1, scale))) }
         }
         let entry = Loaded(source)
         entry.turn = turn
@@ -351,7 +367,7 @@ final class DesktopStage {
             }
             if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }
         }
-        return entry.picture.map { HostPicture(id: $0.id) }
+        return entry.picture.map { HostPicture(id: $0.id, scale: Double(max(1, scale))) }
     }
 
     private static func id(_ object: AnyObject) -> String { "view\(UInt(bitPattern: ObjectIdentifier(object)))" }
@@ -373,11 +389,12 @@ final class DesktopStage {
     }
 
     func takesKey(_ name: String, modifiers: UInt32) -> Bool {
-        guard let code = Self.codes[name] else { return false }
+        guard let code = LoomKeyNames.code(of: name) else { return false }
         let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
+        if name.count == 1 { event.characters = modifiers & 1 != 0 ? name.uppercased() : name }
         event.eventModifiers = Self.modifiers(modifiers)
-        return window.router.send(event)
+        return window.send(event)
     }
 
     private static func modifiers(_ flags: UInt32) -> LoomModifierFlags {
@@ -389,7 +406,7 @@ final class DesktopStage {
     func takesMouse(_ kind: UInt32, _ p: CGPoint, button: UInt32) -> Bool {
         guard kind < 3 else { return false }
         let kinds: [LoomEventKind] = button == 1 && kind > 0 ? [.moved, .secondaryDown, .secondaryUp] : [.moved, .primaryDown, .primaryUp]
-        return window.router.send(Input(kinds[Int(kind)], in: window, at: p))
+        return window.send(Input(kinds[Int(kind)], in: window, at: p))
     }
 
     func takesScroll(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
@@ -413,7 +430,7 @@ final class DesktopStage {
         let event = Input(.scroll, in: window, at: p)
         event.eventPhase = phase
         (event.scrollingDeltaX, event.scrollingDeltaY) = (CGFloat(dx), CGFloat(dy))
-        return window.router.send(event)
+        return window.send(event)
     }
 }
 #else

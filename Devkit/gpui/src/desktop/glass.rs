@@ -1,7 +1,8 @@
 use super::{stage, text};
 use gpui::{
-    BackdropEffect, Font, FontWeight, Hsla, RenderGlyphParams, SUBPIXEL_VARIANTS_X, SharedString,
-    TextRun, WindowTextSystem, black, font, point, px, white,
+    BackdropEffect, Bounds, EffectStep, EffectTarget, Font, FontWeight, Hsla, Pixels,
+    RenderGlyphParams, SUBPIXEL_VARIANTS_X, SharedString, TextRun, WindowTextSystem, black, font,
+    point, px, white,
 };
 use safer_ffi::prelude::*;
 use std::{
@@ -30,6 +31,20 @@ impl Glass {
     pub(super) fn with_content(program: &[u8]) -> Option<Self> {
         let effect = Rc::new(crate::glass::decode_transient(program)?);
         Some(Self { program: Rc::from(program), effect })
+    }
+
+    pub fn painted(&self, scale: f32) -> Option<Bounds<Pixels>> {
+        let areas = self.effect.steps.iter().filter_map(|step| match step {
+            EffectStep::Draw {
+                target: EffectTarget::Frame,
+                area,
+                ..
+            } => *area,
+            _ => None,
+        });
+        areas
+            .reduce(|whole, area| whole.union(&area))
+            .map(|area| area.map(|side| px(side.as_f32() / scale)))
     }
 }
 
@@ -281,6 +296,17 @@ pub fn loom_glass(program: c_slice::Ref<'_, u8>) -> bool {
     true
 }
 
+#[cfg(feature = "capture")]
+pub fn is_allowed() -> bool {
+    static ALLOWED: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("LOOM_HOST_EFFECTS").is_none_or(|value| value != "0"));
+    *ALLOWED
+}
+
+#[cfg(not(feature = "capture"))]
+pub fn is_allowed() -> bool {
+    true
+}
+
 pub fn set_window_effects(supported: bool) {
     WINDOW_EFFECTS.set(Some(supported));
 }
@@ -289,7 +315,7 @@ pub fn set_window_effects(supported: bool) {
 pub fn loom_glass_supported() -> bool {
     WINDOW_EFFECTS
         .get()
-        .unwrap_or(cfg!(not(target_os = "windows")))
+        .unwrap_or(cfg!(not(target_os = "windows")) && is_allowed())
 }
 
 #[derive_ReprC]

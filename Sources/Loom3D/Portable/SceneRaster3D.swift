@@ -63,7 +63,7 @@ final class SceneRaster3D {
         let ascii = (asciiDepth.capacity + asciiInfo.capacity) * 4 + (asciiSets.capacity + asciiTints.capacity) * 16
         return ascii + pixels.capacity + lanes.reduce(0) { $0 + $1.bytes } + (frame.light.shadow?.bytes ?? 0)
             + (frame.glyphs?.bytes ?? 0) + (frame.grass?.bytes ?? 0)
-            + frame.vertices.capacity * MemoryLayout<RasterVertex3D>.stride
+            + frame.vertices.capacity * MemoryLayout<RasterVertex3D>.stride + frame.partSlots.capacity * MemoryLayout<UInt32>.stride
             + frame.emissions.capacity * MemoryLayout<RasterEmission3D>.stride
             + frame.triangles.capacity * MemoryLayout<RasterTriangle3D>.stride + frame.bands.reduce(0) { $0 + $1.capacity * 4 }
     }
@@ -79,7 +79,7 @@ final class SceneRaster3D {
     }
 
     @discardableResult
-    func draw(_ scene: Scene3DModel, _ view: SceneView3D, width: Int, height: Int, sprites: [String: SceneSprite3D] = [:]) -> Bool {
+    func draw(_ scene: Scene3DModel, _ view: SceneView3D, width: Int, height: Int, sprites: [String: SceneSprite3D] = [:], points: SIMD2<Float>? = nil) -> Bool {
         var view = view
         if view.shadow != nil && !needsShadows(scene, ambient: view.shadows.ambient, ascii: view.ascii) { view.shadow = nil }
         let grass = frame.grass
@@ -91,12 +91,36 @@ final class SceneRaster3D {
         } else {
             frame.glyphs = nil
         }
-        frame.add(scene, view, materials, view.linear ? nil : glyphMask, grass)
+        if view.linear { frame.addLinear(scene, view, sprites) } else { frame.add(scene, view, materials, glyphMask, grass) }
         animatesClouds = frame.light.clouds != nil && view.phases.cloudsMoving && frame.receivesSun
         if !sprites.isEmpty { frame.addEmitters(scene, view, sprites) }
         finish()
+        if !view.ascii, !scene.spriteNodes.isEmpty { drawSprites(scene, points: points ?? SIMD2(Float(width), Float(height))) }
         if !view.ascii && view.vignette > 0 { SceneVignette3D.apply(view.vignette, width: width, height: height, pixels: &pixels) }
         return true
+    }
+
+    private func drawSprites(_ scene: Scene3DModel, points: SIMD2<Float>) {
+        let width = frame.width, height = frame.height, time = Float(scene.time.truncatingRemainder(dividingBy: 3600))
+        guard pixels.count == width * height * 4 else { return }
+        for front in [false, true] {
+            var layer: [SIMD4<Float>] = []
+            for node in scene.spriteNodes where node.shown {
+                guard let sprites = node.sprites, sprites.front == front, sprites.count > 0,
+                      let fragment = materials.machine(sprites.name, kind: .instance, in: scene),
+                      let placer = materials.machine(sprites.place, kind: .place, in: scene) else { continue }
+                if layer.isEmpty { layer = Array(repeating: .zero, count: width * height) }
+                LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: sprites.count, size: points, width: width, height: height,
+                                       time: time, arguments: sprites.shown, into: &layer)
+            }
+            for (at, v) in layer.enumerated() where v.w > 0 || v.x > 0 || v.y > 0 || v.z > 0 {
+                let o = at * 4, a = min(v.w, 1)
+                let source = SIMD4(min(v.x, a), min(v.y, a), min(v.z, a), a)
+                let target = SIMD4(Float(pixels[o]), Float(pixels[o + 1]), Float(pixels[o + 2]), Float(pixels[o + 3])) / 255
+                let out = front ? source + target * (1 - source.w) : target + source * (1 - target.w)
+                for c in 0 ..< 4 { pixels[o + c] = UInt8(min(max(out[c], 0), 1) * 255 + 0.5) }
+            }
+        }
     }
 
     private func needsShadows(_ scene: Scene3DModel, ambient: Float, ascii: Bool) -> Bool {
@@ -226,6 +250,7 @@ extension RasterFrame3D {
             light.shadows = view.shadows
         }
         self.light = light
+        gloss = nil
     }
 
     mutating func add(_ scene: Scene3DModel, _ view: SceneView3D, _ materials: RasterMaterials3D, _ mask: SceneGlyph3D?, _ cached: RasterGrass3D?) {
@@ -338,7 +363,7 @@ extension RasterFrame3D {
         F4(Float(color & 255), Float((color >> 8) & 255), Float((color >> 16) & 255), Float(color >> 24)) / 255
     }
 
-    private static func normals(_ m: M4) -> (F3, F3, F3) {
+    static func normals(_ m: M4) -> (F3, F3, F3) {
         let x = F3(m.columns.0.x, m.columns.0.y, m.columns.0.z), y = F3(m.columns.1.x, m.columns.1.y, m.columns.1.z), z = F3(m.columns.2.x, m.columns.2.y, m.columns.2.z)
         return (x / max((x * x).sum(), 1e-8), y / max((y * y).sum(), 1e-8), z / max((z * z).sum(), 1e-8))
     }
@@ -433,8 +458,7 @@ extension RasterFrame3D {
         let cardScale = simd_length(F3(m0.x, m0.y, m0.z)) / 1024
         let axes = submesh.hasCards && surface.casts && view.shadow != nil ? RasterShadow3D.cardAxes(view.lighting.direction) : nil
         var casters: [F3] = []
-        if axes != nil { casters.reserveCapacity(submesh.vertices.count) }
-        for v in submesh.vertices {
+        func appendVertex(_ v: ModelVertex3D) {
             var place = F4(v.px, v.py, v.pz, 1), normal = F3(v.nx, v.ny, v.nz)
             if skins {
                 var x = F4.zero, y = F4.zero, z = F4.zero, w = F4.zero
@@ -469,10 +493,31 @@ extension RasterFrame3D {
             }
             vertices.append(vertex)
         }
-        add(submesh.indices[range], base: base, surface, casters: casters)
+        let indices = submesh.indices[range]
+        if range.count <= submesh.indices.count / 2, range.count <= 2 * submesh.vertices.count {
+            if partSlots.count < submesh.vertices.count {
+                partSlots = [UInt32](repeating: .max, count: submesh.vertices.count)
+            }
+            var local: [UInt32] = []
+            local.reserveCapacity(indices.count)
+            for index in indices {
+                let i = Int(index)
+                if partSlots[i] == .max {
+                    partSlots[i] = UInt32(vertices.count - base)
+                    appendVertex(submesh.vertices[i])
+                }
+                local.append(partSlots[i])
+            }
+            for index in indices { partSlots[Int(index)] = .max }
+            add(local[...], base: base, surface, casters: casters)
+        } else {
+            if axes != nil { casters.reserveCapacity(submesh.vertices.count) }
+            for vertex in submesh.vertices { appendVertex(vertex) }
+            add(indices, base: base, surface, casters: casters)
+        }
     }
 
-    private mutating func add(_ indices: ArraySlice<UInt32>, base: Int, _ surface: RasterSurface3D, casters: [F3] = []) {
+    mutating func add(_ indices: ArraySlice<UInt32>, base: Int, _ surface: RasterSurface3D, casters: [F3] = []) {
         let count = vertices.count, index = surfaces.count, uniform = asciiSets == nil && light.isUniform(surface)
         surfaces.append(surface)
         let shadow = surface.casts ? light.shadow : nil
