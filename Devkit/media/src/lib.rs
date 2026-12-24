@@ -281,23 +281,43 @@ impl Media {
             .checked_sub(1)
     }
 
-    fn take(&self, seconds: f64) -> Option<Vec<u8>> {
-        if let Source::Clip(clip) = &self.source {
-            return clip.take(self.index(seconds)?, &self.starts, self.size.bytes);
+    fn scaled(&self, edge: u32) -> Option<Size> {
+        let Size { width, height, .. } = self.size;
+        let longest = width.max(height);
+        if edge >= longest || !matches!(self.source, Source::Sticker(_)) {
+            return Some(self.size);
         }
-        let mut pixels = vec![0; self.size.bytes];
-        self.render(seconds, &mut pixels)?;
-        Some(pixels)
+        let side = |side: u32| (side * edge.max(1)).div_ceil(longest);
+        Size::new(side(width), side(height))
+    }
+
+    fn take(&self, seconds: f64, edge: u32) -> Option<(u32, u32, Vec<u8>)> {
+        let index = self.index(seconds)?;
+        let size = self.scaled(edge)?;
+        let pixels = if let Source::Clip(clip) = &self.source {
+            clip.take(index, &self.starts, size.bytes)?
+        } else {
+            let mut pixels = vec![0; size.bytes];
+            self.draw(index, size, &mut pixels)?;
+            pixels
+        };
+        Some((size.width, size.height, pixels))
     }
 
     fn render(&self, seconds: f64, out: &mut [u8]) -> Option<()> {
-        let index = self.index(seconds)?;
-        let out = out.get_mut(..self.size.bytes)?;
+        self.draw(
+            self.index(seconds)?,
+            self.size,
+            out.get_mut(..self.size.bytes)?,
+        )
+    }
+
+    fn draw(&self, index: usize, size: Size, out: &mut [u8]) -> Option<()> {
         match &self.source {
             Source::Pixels(pixels) => out.copy_from_slice(pixels),
             Source::Frames(frames) => frames.render(index, out),
             Source::Clip(clip) => clip.render(index, &self.starts, out)?,
-            Source::Sticker(comp) => stickers::render(comp, index, self.size, out)?,
+            Source::Sticker(comp) => stickers::render(comp, index, size, out)?,
         }
         Some(())
     }
@@ -407,8 +427,12 @@ pub fn loom_media_frame_at(id: u64, seconds: f64, mut rgba: slice::Mut<'_, u8>) 
         .is_ok_and(|result| result.is_some())
 }
 
-pub fn loom_media_take_frame(id: u64, seconds: f64) -> Option<Vec<u8>> {
-    catch_unwind(AssertUnwindSafe(|| get(id)?.take(seconds))).ok()?
+pub fn loom_media_take_frame(id: u64, seconds: f64, edge: u32) -> Option<(u32, u32, Vec<u8>)> {
+    catch_unwind(AssertUnwindSafe(|| get(id)?.take(seconds, edge))).ok()?
+}
+
+pub fn loom_media_scales(id: u64) -> bool {
+    get(id).is_some_and(|m| matches!(m.source, Source::Sticker(_)))
 }
 
 pub fn loom_media_frame_index(id: u64, seconds: f64) -> Option<usize> {
