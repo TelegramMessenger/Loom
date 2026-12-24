@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 #if os(Linux) || os(Windows)
 import LoomNavigation
-import LoomUI
+@_spi(LoomDesktop) import LoomUI
 
 extension Palette {
     init(_ theme: LoomTheme) throws {
@@ -63,6 +63,20 @@ extension Screen: LoomViewSurface {
     }
 
     var hostingView: LoomView? { host as? LoomView }
+
+    func snapshot(scale: CGFloat) -> LoomPixelImage? {
+        guard measuresText, let view = hostingView, let (width, height, fitted) = view.snapshotPixels(scale: scale),
+              let root = runtime.root, canCapture(root), loom_view_snapshot_begin(UInt32(width), UInt32(height), Float(fitted)) else { return nil }
+        let canvas = Canvas(scale: Double(fitted), frame: Affine())
+        let look = painter.look(root)
+        if !look.hidden {
+            betweenFrames { _ = painter.glass.capture { painter.draw(root, look, canvas, Area(view.bounds)) } }
+        }
+        let row = width * 4
+        var pixels = [UInt8](repeating: 0, count: row * height)
+        guard loom_view_snapshot_copy(&pixels, pixels.count) else { return nil }
+        return LoomPixelImage(width: width, height: height, bytesPerRow: row, pixels: pixels)
+    }
 
     var measuresMedia: LoomNativeControlMeasure? {
         get { hostMeasure }

@@ -33,6 +33,8 @@ const BLURRED: usize = 2;
 const MAX_SIDE: f32 = 1024.;
 const MIN_SIGMA: f32 = 0.25;
 const MAX_PARTS: usize = 4096;
+const VIEW_SIDE: u32 = 8192;
+const VIEW_PIXELS: usize = 4096 * 4096;
 const MAX_TURNED_SIDE: f32 = 4096.;
 const MAX_TURNED_AREA: f32 = 8_388_608.;
 const BOUNDLESS: f32 = 65_536.;
@@ -79,6 +81,11 @@ struct Held<T> {
     painted: bool,
 }
 
+struct ViewSnapshot {
+    outer: super::Stage,
+    size: [u32; 2],
+}
+
 struct Capture {
     start: usize,
     outer: Option<Vec<Bounds<Pixels>>>,
@@ -111,6 +118,7 @@ struct Canvas {
 #[derive(Default)]
 pub(super) struct Layers {
     open: Vec<Capture>,
+    snapshot: Option<Box<ViewSnapshot>>,
     lenses: lens::Lenses,
     drawn: Vec<Drawn>,
     held: HashMap<Vec<u32>, Held<Arc<RenderImage>>>,
@@ -1384,9 +1392,8 @@ pub fn loom_turn_end(a: f32, b: f32, c: f32, d: f32, tx: f32, ty: f32, opacity: 
     })
 }
 
-fn snapshot(s: &mut super::Stage, start: usize, bounds: Bounds<Pixels>) -> Option<Pixmap> {
+fn snapshot_group(s: &super::Stage, start: usize, bounds: Bounds<Pixels>) -> Option<Group> {
     let mut group = Group::gather(s.frame.items.get(start..)?, start, &s.frame.stops, &s.layers.drawn)?;
-    let resolution = s.scale.max(1.).min(media::MAX_SIDE as f32 / f32::from(bounds.size.width.max(bounds.size.height)));
     group.bounds = bounds;
     for (clip, part) in &mut group.parts {
         if matches!(part, Part::Layer(..)) {
@@ -1394,7 +1401,67 @@ fn snapshot(s: &mut super::Stage, start: usize, bounds: Bounds<Pixels>) -> Optio
         }
     }
     group.parts.retain(|(clip, _)| !clip.intersect(&bounds).is_empty());
+    Some(group)
+}
+
+fn snapshot(s: &mut super::Stage, start: usize, bounds: Bounds<Pixels>) -> Option<Pixmap> {
+    let group = snapshot_group(s, start, bounds)?;
+    let resolution = s.scale.max(1.).min(media::MAX_SIDE as f32 / f32::from(bounds.size.width.max(bounds.size.height)));
     group.draw(resolution, &s.layers.drawn, &mut s.layers.sources, &mut s.layers.glyphs, true)
+}
+
+fn view_layers_fit(group: &Group, pixels: usize) -> bool {
+    let limit = 2 * VIEW_PIXELS / pixels;
+    let mut kept = 0;
+    for (_, part) in &group.parts {
+        match part {
+            Part::Layer(Layer::Keep { .. }, _) if kept == limit => return false,
+            Part::Layer(Layer::Keep { .. }, _) => kept += 1,
+            Part::Layer(layer, _) if kept < layer.reads() => return false,
+            Part::Layer(layer, _) => kept -= layer.reads(),
+            _ => {}
+        }
+    }
+    kept == 0
+}
+
+#[ffi_export]
+pub fn loom_view_snapshot_begin(width: u32, height: u32, scale: f32) -> bool {
+    if width.min(height) == 0 || width.max(height) > VIEW_SIDE || (width * height) as usize > VIEW_PIXELS || !scale.is_finite() || scale <= 0. {
+        return false;
+    }
+    let bounds = rect(0., 0., width as f32 / scale, height as f32 / scale);
+    stage(|s| {
+        if bounds.is_empty() || s.layers.snapshot.is_some() {
+            return false;
+        }
+        let outer = std::mem::take(s);
+        s.layers.snapshot = Some(Box::new(ViewSnapshot { outer, size: [width, height] }));
+        s.scale = scale;
+        s.clips.push(bounds);
+        s.layers.open.push(Capture { start: 0, outer: None });
+        true
+    })
+}
+
+#[ffi_export]
+pub fn loom_view_snapshot_read(mut rgba: c_slice::Mut<'_, u8>) -> bool {
+    stage(|s| {
+        let Some(view) = s.layers.snapshot.take() else { return false };
+        let [width, height] = view.size;
+        let mut frame = std::mem::replace(s, view.outer);
+        if rgba.len() != crate::budget::pixmap_bytes(width, height) || frame.depth() != 0 || frame.layers.open.len() != 1 || frame.clips.len() != 1 {
+            return false;
+        }
+        let Some(group) = snapshot_group(&frame, 0, frame.clips[0]) else { return false };
+        if !view_layers_fit(&group, (width * height) as usize) {
+            return false;
+        }
+        let layers = &mut frame.layers;
+        let Some(map) = group.draw_sized(view.size, frame.scale, &layers.drawn, &mut layers.sources, &mut layers.glyphs, true) else { return false };
+        rgba.copy_from_slice(map.data());
+        true
+    })
 }
 
 #[ffi_export]
@@ -2677,6 +2744,63 @@ mod tests {
         drop(super::super::end());
         assert_eq!(taken().unwrap().1, pixels);
         assert_eq!(count(), 0);
+        reset();
+    }
+
+    #[test]
+    fn view_layers_only_budget_simultaneous_copies() {
+        let bounds = rect(0., 0., 10., 10.);
+        let mut group = Group::gather(&[], 0, &[], &[]).unwrap();
+        for _ in 0..4 {
+            group.parts.push((bounds, Part::Layer(Layer::Keep { clears: true }, bounds)));
+            group.parts.push((bounds, Part::Layer(Layer::Over(0.5), bounds)));
+        }
+        assert!(view_layers_fit(&group, VIEW_PIXELS));
+        group.parts.extend((0..3).map(|_| (bounds, Part::Layer(Layer::Keep { clears: true }, bounds))));
+        group.parts.extend((0..3).map(|_| (bounds, Part::Layer(Layer::Over(0.5), bounds))));
+        assert!(!view_layers_fit(&group, VIEW_PIXELS));
+        assert!(view_layers_fit(&group, VIEW_PIXELS / 2));
+    }
+
+    #[test]
+    fn view_pixels_are_rgba_and_isolated_from_the_open_frame() {
+        let _guard = exclusive();
+        reset();
+        begin(rect(0., 0., 80., 80.), 2.);
+        square(4., 4.);
+        loom_clip_push(0., 0., 1., 1.);
+        let mut pixels = [0; 12 * 6 * 4];
+        let mut read = || loom_view_snapshot_read(pixels.as_mut_slice().into());
+        assert!(!read());
+        for (w, h, scale) in [(0, 1, 1.), (8193, 1, 1.), (8192, 4096, 1.), (1, 1, f32::NAN), (1, 1, 0.)] {
+            assert!(!loom_view_snapshot_begin(w, h, scale));
+        }
+        assert!(loom_view_snapshot_begin(12, 6, 1.5));
+        assert!(!loom_view_snapshot_begin(1, 1, 1.));
+        loom_quad(2., 0., 4., 4., 0., 0., 0., 0., 0xff000080, 0., 0);
+        assert!(read());
+        let at = |x: usize| &pixels[x * 4..x * 4 + 4];
+        assert_eq!(at(2), [0; 4]);
+        assert_eq!(at(3), [128, 0, 0, 128]);
+        assert_eq!(at(8), [128, 0, 0, 128]);
+        assert_eq!(at(9), [0; 4]);
+        assert!(loom_view_snapshot_begin(12, 6, 1.));
+        square(0., 0.);
+        assert!(!loom_view_snapshot_read((&mut pixels[..4]).into()));
+        assert!(loom_view_snapshot_begin(12, 6, 1.));
+        assert!(loom_fade_begin());
+        assert!(!loom_view_snapshot_read(pixels.as_mut_slice().into()));
+        assert!(loom_view_snapshot_begin(12, 6, 1.));
+        loom_blend(1, false);
+        square(0., 0.);
+        assert!(!loom_view_snapshot_read(pixels.as_mut_slice().into()));
+        STAGE.with_borrow(|s| {
+            assert_eq!(s.scale, 2.);
+            assert_eq!(s.clips.last(), Some(&rect(0., 0., 1., 1.)));
+            assert!(s.layers.open.is_empty());
+        });
+        loom_clip_pop();
+        assert_eq!(count(), 1);
         reset();
     }
 

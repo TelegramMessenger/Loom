@@ -154,6 +154,10 @@ public extension LoomView {
 
     func scrollWheel(with event: LoomInputEvent) { _ = surface.scroll(event, at: convert(event.locationInWindow, from: nil)) }
 
+    @_spi(LoomDesktop) func snapshotPixels(scale: CGFloat) -> (width: Int, height: Int, scale: CGFloat)? {
+        AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale)
+    }
+
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
         updateIfPending()
         return surface.snapshot(scale: scale)

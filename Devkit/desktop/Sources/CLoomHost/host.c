@@ -57,6 +57,8 @@ void loom_shade_begin(void) { }
 bool loom_shade_end(float dx, float dy, float sigma, uint32_t color) { return 0; }
 void loom_snapshot_begin(void) { }
 bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h) { return 0; }
+bool loom_view_snapshot_begin(uint32_t width, uint32_t height, float scale) { return 0; }
+bool loom_view_snapshot_read(LoomMaskBuffer rgba) { return 0; }
 bool loom_turn_begin(void) { return 0; }
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl) { }
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity) { return 0; }

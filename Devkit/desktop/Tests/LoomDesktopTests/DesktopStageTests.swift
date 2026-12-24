@@ -600,6 +600,94 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(screen.painter.palette.ink(ColorRef(string: "background"), "text"), Ink(LoomColor.loomSRGB(red: 0x1c / 255, green: 0x1c / 255, blue: 0x1e / 255, alpha: 1)))
     }
 
+    func testSnapshotDrawsTheDocumentBetweenFramesAtTheRequestedScale() throws {
+        let drew = Desktop.drawsFrames
+        defer { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        let body = """
+        ZStack(alignment: .topLeading) {
+            ZStack { Rect().fill("#ff000080").frame(width: 20, height: 16) }
+                .frame(width: 8, height: 6).clip().offset(x: 4, y: 2)
+        }.fillWidth().fillHeight()
+        """
+        let view = LoomView(document: try LoomCompiler.compile(body), context: context(.standard), frame: CGRect(x: 17, y: 12, width: 41, height: 21))
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        let turn = screen.painter.turn
+        let image = try XCTUnwrap(view.snapshotImage(scale: 1.5))
+        XCTAssertEqual([image.width, image.height, image.bytesPerRow, image.pixels.count], [61, 31, 244, 7564])
+        func pixel(_ x: Int, _ y: Int) -> [UInt8] {
+            let start = y * image.bytesPerRow + x * 4
+            return Array(image.pixels[start..<(start + 4)])
+        }
+        XCTAssertEqual(pixel(10, 6), [128, 0, 0, 128])
+        XCTAssertEqual(pixel(3, 6), [0, 0, 0, 0])
+        XCTAssertEqual(pixel(20, 6), [0, 0, 0, 0])
+        XCTAssertEqual(pixel(10, 14), [0, 0, 0, 0])
+        XCTAssertEqual(view.snapshotImage(scale: 1.5)?.pixels, image.pixels)
+        XCTAssertEqual(screen.painter.turn, turn)
+    }
+
+    func testSnapshotRespectsCaptureProtectionAndBitmapLimits() throws {
+        let drew = Desktop.drawsFrames
+        defer { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        let frame = CGRect(x: 0, y: 0, width: 256, height: 1)
+        let view = LoomView(document: try LoomCompiler.compile("ZStack { Rect().fill(.red).preventsCapture() }"), context: context(.standard), frame: frame)
+        XCTAssertNil(view.snapshotImage(scale: 1))
+        let empty = LoomView(document: try LoomCompiler.compile("Rect().hidden()"), context: context(.standard), frame: frame)
+        for scale: CGFloat in [0, -1, .nan, .infinity] { XCTAssertNil(empty.snapshotImage(scale: scale)) }
+        let image = try XCTUnwrap(empty.snapshotImage(scale: 100))
+        XCTAssertEqual(image.width, LoomRuntimeLimits.bitmapSide)
+        XCTAssertEqual(image.height, LoomRuntimeLimits.bitmapSide / 256)
+        XCTAssertTrue(image.pixels.allSatisfy { $0 == 0 })
+    }
+
+    func testSnapshotRespectsBothSidesOfAnEmbeddedDocument() throws {
+        let drew = Desktop.drawsFrames
+        defer { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        let frame = CGRect(x: 0, y: 0, width: 32, height: 16)
+        func document(_ body: String) throws -> LoomView {
+            LoomView(document: try LoomCompiler.compile("state hidden = false\n" + body), context: context(.standard), frame: frame, trust: .app)
+        }
+        let host = try document("Media(\"child\").fillWidth().fillHeight().preventsCapture(hidden)")
+        let child = try document("Rect().fill(\"#0000ff\").fillWidth().fillHeight().preventsCapture(hidden)")
+        let parent = try XCTUnwrap(host.surface as? Screen), nested = try XCTUnwrap(child.surface as? Screen)
+        parent.embedded = { $0 == "child" ? nested : nil }
+        func draw() { parent.frame(frame.size, scale: 2, time: 0) }
+        draw()
+        let first = try XCTUnwrap(host.snapshotImage(scale: 1))
+        XCTAssertEqual(Array(first.pixels.prefix(4)), [0, 0, 255, 255])
+        child.runtime.set("hidden", .bool(true))
+        draw()
+        XCTAssertNil(host.snapshotImage(scale: 1))
+        child.runtime.set("hidden", .bool(false))
+        host.runtime.set("hidden", .bool(true))
+        draw()
+        XCTAssertNil(child.snapshotImage(scale: 1))
+        host.runtime.set("hidden", .bool(false))
+        draw()
+        XCTAssertEqual(host.snapshotImage(scale: 1)?.pixels, first.pixels)
+    }
+
+    func testSnapshotUpdatesTextWithoutAdvancingTheScreen() throws {
+        let drew = Desktop.drawsFrames
+        defer { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = false
+        let body = try LoomCompiler.compile("state title = \"Loom\"\nText(title)")
+        let view = LoomView(document: body, context: context(.standard), frame: CGRect(x: 0, y: 0, width: 90, height: 32))
+        XCTAssertNil(view.snapshotImage(scale: 2))
+        prepareDesktopText()
+        Desktop.drawsFrames = true
+        let text = try XCTUnwrap(view.snapshotImage(scale: 2))
+        XCTAssertTrue(text.pixels.contains { $0 != 0 })
+        view.runtime.set("title", .string(""))
+        let cleared = try XCTUnwrap(view.snapshotImage(scale: 2))
+        XCTAssertTrue(cleared.pixels.allSatisfy { $0 == 0 })
+        view.frame = .zero
+        XCTAssertNil(view.snapshotImage(scale: 1))
+    }
+
     func testAViewWaitsForTheRendererBeforeItMeasuresText() throws {
         let drew = Desktop.drawsFrames
         defer { Desktop.drawsFrames = drew }

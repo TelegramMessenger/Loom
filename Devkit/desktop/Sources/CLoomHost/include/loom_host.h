@@ -302,6 +302,11 @@ void loom_shade_begin(void);
 bool loom_shade_end(float dx, float dy, float sigma, uint32_t color);
 void loom_snapshot_begin(void);
 bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h);
+bool loom_view_snapshot_begin(uint32_t width, uint32_t height, float scale);
+bool loom_view_snapshot_read(LoomMaskBuffer rgba);
+static inline bool loom_view_snapshot_copy(uint8_t *_Nonnull data, size_t length) {
+    return loom_view_snapshot_read((LoomMaskBuffer){data, length});
+}
 bool loom_turn_begin(void);
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl);
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity);
