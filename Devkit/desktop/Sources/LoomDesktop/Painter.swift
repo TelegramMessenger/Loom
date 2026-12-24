@@ -512,7 +512,7 @@ final class Painter {
         if hidesDividers, e.kind == .divider { return }
         if e.kind.isTransparent { return drawChildren(e, canvas, visible) }
         if !raised { drawLeaving(transitions.leaving(before: e), of: e.layoutParent, canvas, visible) }
-        guard takesRows, isRow(e), canvas.t.isStraight else { return drawAfresh(e, look, canvas, visible, raised: raised) }
+        guard takesRows, isRow(e), canvas.t.isEven else { return drawAfresh(e, look, canvas, visible, raised: raised) }
         let row = row(e)
         if isAway(row, on: canvas, visible) { return }
         guard row.fits, let setting = setting(of: e, on: canvas) else { return drawAfresh(e, look, canvas, visible) }
@@ -531,7 +531,7 @@ final class Painter {
         if !concealed.isEmpty, concealed.contains(where: { $0.element === e }) { return }
         let canvas = shaken(e, canvas)
         var c = canvas
-        if isCalm, look.isPlain, look.children == nil, !isGuarded, swells.isEmpty, !e.rightToLeft, canvas.t.isStraight, animations.leaves(e) {
+        if isCalm, look.isPlain, look.children == nil, !isGuarded, swells.isEmpty, !e.rightToLeft, canvas.t.isEven, animations.leaves(e) {
             let frame = e.frame, leaf = !e.hasChildren
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
             if look.isFrameOnly { return leaf ? () : drawChildren(e, c, visible) }
@@ -570,14 +570,10 @@ final class Painter {
             again(1.0 / 60)
         }
         guard c.alpha > 0.001 || cardPose != nil else { return }
-        var stretched = false
         if turned != nil || shown != nil || swipe != nil || tab != nil || pin != nil || look.moves(e) {
             let own = turned ?? pose(e, shown?.turn, frame)
             c.t = (tab.map { own.then($0.pose.affine(e, frame)) } ?? own).then(.translation(0, Double(pin?.shift ?? 0))).then(canvas.t)
-            if shown?.turn.matrix != nil || look.hasMatrix {
-                guard own.inverse != nil else { return }
-                stretched = look.blend == nil && !c.t.isUniform
-            }
+            if shown?.turn.matrix != nil || look.hasMatrix, own.inverse == nil { return }
         } else {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         }
@@ -631,7 +627,7 @@ final class Painter {
             }
         }
         let (seen, scrolled) = (showsGuarded, strips.count)
-        if stretched || !c.t.isStraight {
+        if !c.t.isEven, look.blend == nil || !c.t.isStraight {
             if c.turned(visible, { compose(e, look, shown, $0, bounds, radii, resting: resting, $1) }) { return }
             rewind(seen, scrolled)
         }
@@ -752,7 +748,7 @@ final class Painter {
         var blurred = false
         var plainBorder: (width: Double, ink: Ink)?
         var surface = c
-        surface.blend = c.frame == nil && c.mixing !== e ? look.blend : nil
+        surface.blend = !c.isFlat && c.mixing !== e ? look.blend : nil
         switch look.surface {
         case _ where shown != nil || look.hasStateColor && (pressLook === e || hoverColored === e): finishSurface = box(e, look, surface, bounds, radii, shown, resting: resting, in: visible, blurred: &blurred)
         case .none: break
@@ -1528,7 +1524,7 @@ final class Painter {
             if s.clip { return c.clipping(rect, radii) { image(e, face, $0, place, Radii(), blur: blur, first: first) } }
             return image(e, face, c, place, radii, blur: blur, first: first)
         }
-        let tint = face.tint ?? (images.takesInk(name) && !s.originalColors ? palette.ink(foreground(e), "accent") : nil)
+        let tint = face.tint ?? (first?.hasPicture != true && images.takesInk(name) && !s.originalColors ? palette.ink(foreground(e), "accent") : nil)
         guard !name.isEmpty, rect.width > 0, rect.height > 0 else { return }
         let blur = blur ?? look(e).blur
         func symbol() -> Bool { drawsSystemSymbol(e, name, c, rect, radii, tint ?? palette.ink(foreground(e), "accent"), blur: blur) }
@@ -1709,13 +1705,15 @@ final class Painter {
 
     func hosted(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?, first: FirstPicture.Request? = nil) -> Bool {
         let asked = restingSize ?? rect.size, flying = flights?.picture(named: name)
-        let picture = flying ?? images.host?(name, asked), held = flying == nil ? first?.picture(picture?.id, turn: turn) : nil
-        guard let id = held ?? picture?.id else {
-            if images.host != nil { recording?.pictures.append(RowRecording.Picture(id: 0, stamp: 0, hosted: (name, asked))) }
-            return false
+        let picture = flying ?? images.host?(name, asked), held = flying == nil ? first?.picture(picture, turn: turn) : nil
+        guard let shown = held ?? picture else {
+            let pending = images.hostHandles(name)
+            if images.host != nil { recording?.pictures.append(RowRecording.Picture(id: 0, stamp: 0, hosted: (name, asked), isPending: pending)) }
+            return pending
         }
+        let id = shown.id
         recordPicture(id, hosted: (name, asked), isHeld: held != nil)
-        let size = CGSize(width: Double(loom_image_width(id)), height: Double(loom_image_height(id)))
+        let size = CGSize(width: Double(loom_image_width(id)) / shown.scale, height: Double(loom_image_height(id)) / shown.scale)
         if size.width > 0 { _ = c.image(id, rect, picture: (LoomImagePlacement(mode) ?? .fit).rect(of: size, in: rect), radii, time: time, tint: tint) }
         if let next = picture?.next { expect(next) }
         return true

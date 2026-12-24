@@ -43,6 +43,12 @@ extension Screen: LoomViewSurface {
         paintsBackground = false
         keepsTheme = true
         images.wear(request.context.theme)
+        images.hostHandles = { [weak self] name in self?.hostingView?.images?.handles(name) == true }
+        images.hostSize = { [weak self] name in
+            guard let view = self?.hostingView else { return nil }
+            let scale = max(1, view.theme.imageScale ?? view.window?.backingScaleFactor ?? System.backingScale)
+            return view.images?.imageSize(name, scale: scale)
+        }
     }
 
     var measuresText: Bool { Desktop.drawsFrames }
@@ -343,7 +349,7 @@ final class DesktopStage {
         let asked = Asked(source: ObjectIdentifier(source), name: source.contentIdentity(name), width: Int(size.width.rounded()), height: Int(size.height.rounded()), scale: Int((scale * 100).rounded()))
         if let known = loaded[asked] {
             known.turn = turn
-            return known.picture.map { HostPicture(id: $0.id) }
+            return known.picture.map { HostPicture(id: $0.id, scale: Double(max(1, scale))) }
         }
         let entry = Loaded(source)
         entry.turn = turn
@@ -360,7 +366,7 @@ final class DesktopStage {
             }
             if Thread.isMainThread { show() } else { DispatchQueue.main.async(execute: show) }
         }
-        return entry.picture.map { HostPicture(id: $0.id) }
+        return entry.picture.map { HostPicture(id: $0.id, scale: Double(max(1, scale))) }
     }
 
     private static func id(_ object: AnyObject) -> String { "view\(UInt(bitPattern: ObjectIdentifier(object)))" }
