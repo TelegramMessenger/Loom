@@ -24,7 +24,7 @@ A document with `presentation = "modal"` or `"popover"` is a card over the scree
 
 `emit("open", "name", arguments)` opens `name.loom` from the same folder. The arguments are its initial `state`. It takes the prelude, theme, icons and strings file of the screen that opened it, but nothing from that screen's mock. What it `requires` can come from the arguments or from its own mock, and an account is assumed. A document without a `presentation` fills the window and has no navigation bar. `emit("close")` and Escape go back.
 
-Cards appear and disappear without an animation, and the edge of a modal's header fades without a blur. Tab moves inside the opened document and doesn't reach its close button and primary button. `--fixture` draws the document alone, like `loom shot`.
+Cards open and close with the motion of LoomUI: a modal rises and fades in, a popover only fades in, and both fade out. A closing card takes no clicks or keys. `--shot` draws every card at rest. The edge of a modal's header fades without a blur. Tab moves inside the opened document and doesn't reach its close button and primary button. `--fixture` draws the document alone, like `loom shot`.
 
 ## Liquid Glass
 
@@ -83,7 +83,7 @@ A rounded `clip()` cuts everything in the view. Boxes and pictures get the corne
 
 ## 3D scenes
 
-`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. The renderer skips glyph materials, `Particles3D`, linear lighting of meshes, tilt-shift and `Panel3D`. Shader materials draw as `lambert`, `mist`, `vignette`, `cloudShadows` and `idleFps` are ignored, and a picture is at most 2048 px on its longest side. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second. The host reports no key releases, so `on key(code, down)` only runs with `down` true.
+`Scene3D` is drawn on the CPU on Linux and Windows, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. The renderer skips glyph materials, `Particles3D`, linear lighting of meshes, tilt-shift and `Panel3D`. Shader materials draw as `lambert`, `mist`, `cloudShadows` and `idleFps` are ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second. The host reports no key releases, so `on key(code, down)` only runs with `down` true.
 
 For `.ascii`, LoomDesktop renders a grid of cells with its monospaced font. See the [ASCII farm](../../Sources/LoomGalleryDemos/GalleryAscii.swift) for sky, water, grass and daylight controls. Font metrics and glyph coverage depend on the platform.
 

@@ -206,6 +206,7 @@ public final class SceneDriver3D {
         if asciiConfig == nil { asciiPass = nil }
         view.frost = Scene3DModel.float(fields?["frost"], 0).clamped(0...1)
         view.wetness = Scene3DModel.float(fields?["wetness"], 0).clamped(0...1)
+        view.vignette = SceneVignette3D.intensity(Scene3DModel.float(fields?["vignette"], 0), linear: view.linear, ascii: asciiConfig != nil)
         scene.wind = Scene3DModel.wind(fields?["fields"] ?? .null)
         gravity = Scene3DModel.vec(fields?["gravity"], F3(0, -9.81, 0))
         budget.configure(fields, trust: scene.trust)

@@ -23,7 +23,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private var fixture: Fixture?
     private var openedSession: LoomLayoutSession?
-    private var session: LoomLayoutSession { openedSession ?? open() }
+    var session: LoomLayoutSession { openedSession ?? open() }
     let scrollActions = ScrollActions()
     let overlayEffects = OverlayEffects()
     private lazy var focusedFieldSlot = document.slot(named: "$focusedField")
@@ -137,7 +137,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var wantedShakes: [String: Bool] = [:]
     private weak var leaving: Field?
     var nested: [String: Screen] = [:]
-    private(set) weak var parent: Screen?
+    weak var parent: Screen?
     private(set) weak var hostElement: Element?
     private var layoutOriginAtPaint = CGPoint.zero
     private var hoveredChild: Screen?
@@ -463,7 +463,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             child.hostElement = element
             child.layoutOriginAtPaint = self.window(element).apply(.zero)
             let shift = Affine.translation(Double(rect.minX), Double(rect.minY))
-            child.placement = shift.then(canvas.place)
+            self.painter.host(child.painter, isBelow: name == "below", in: rect, shift, on: canvas)
+            child.placement = shift.then(canvas.place).then(.translation(0, -child.painter.lift))
             canvas.clipping(rect, radii) { inner in
                 var inner = inner
                 inner.t = shift.then(canvas.t)
@@ -659,7 +660,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     var pinsLag: Bool { painter.rowPins?.lags == true || nested.values.contains(where: \.pinsLag) }
 
-    var showsGuarded: Bool { painter.showsGuarded || nested.values.contains(where: \.showsGuarded) }
+    var showsGuarded: Bool { painter.showsGuarded || nested.values.contains(where: \.showsGuarded) || painter.departures.contains(where: \.window.showsGuarded) }
 
     private func takeUpdates() {
         for (name, value) in updates { runtime.set(name, value) }

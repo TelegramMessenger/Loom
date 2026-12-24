@@ -14,6 +14,7 @@ struct SceneView3D {
     var fog: (near: Float, far: Float)?
     var fogColor = F3(0, 0, 0)
     var background: UInt32 = 0
+    var vignette: Float = 0
     var triangles = Int.max
     var phases = ScenePhases3D()
     var ascii = false
@@ -90,6 +91,7 @@ final class SceneRaster3D {
         frame.add(scene, view, materials, view.linear ? nil : glyphMask, grass)
         if !sprites.isEmpty { frame.addEmitters(scene, view, sprites) }
         finish()
+        if !view.ascii && view.vignette > 0 { SceneVignette3D.apply(view.vignette, width: width, height: height, pixels: &pixels) }
         return true
     }
 
