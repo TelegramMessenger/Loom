@@ -2523,6 +2523,23 @@ public final class LoomRuntime {
         return buildKernel(i, speculate: true)
     }
 
+    private static let expensiveSteps = 1_000
+    private static let stepsPerCompiledInstruction = 32
+
+    @inline(never)
+    private func compileNextTime(_ i: Int, after steps: Int) {
+        guard i < kernelState.count, kernelState[i] < LoomRuntime.kernelAfter else { return }
+        var affordable = steps / LoomRuntime.stepsPerCompiledInstruction
+        var pending = [i]
+        while let n = pending.popLast() {
+            guard exprs.indices.contains(n) else { continue }
+            affordable -= exprs[n].code.count
+            if affordable < 0 { return }
+            for callee in exprs[n].callees() { pending.append(callee.index) }
+        }
+        kernelState[i] = LoomRuntime.kernelAfter - 1
+    }
+
     @inline(never)
     private func adoptKernel(_ i: Int, _ cached: LoomPreparedDocument.CachedKernel) -> Kernel? {
         guard case let .built(template) = cached else {
@@ -4004,6 +4021,7 @@ public final class LoomRuntime {
             : VM.eval(fusedExprs[i], slots: slots, locals: locals, env: hostEnvironment ?? environment, program: fusedExprs, work: &spent, allowance: LoomRuntimeLimits.appExpressionSteps, stack: &stack)
         swap(&stack, &vmStack)
         work += spent
+        if spent >= LoomRuntime.expensiveSteps { compileNextTime(i, after: spent) }
         return value
     }
 

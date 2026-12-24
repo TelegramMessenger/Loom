@@ -56,6 +56,14 @@ final class Painter {
     var isActive: () -> Bool = { loom_host_active() }
     private var active = false
     private var dustTime = 0.0
+    private var concealed: [Concealed] = []
+
+    private struct Concealed { weak var element: Element? }
+
+    func conceal(_ e: Element, _ hidden: Bool) {
+        concealed.removeAll { $0.element == nil || $0.element === e }
+        if hidden { concealed.append(Concealed(element: e)) }
+    }
     var dustLimit: Int?
     private(set) var particleOverlays: [ObjectIdentifier: ParticleOverlay] = [:]
     var effectClocks: [ObjectIdentifier: EffectClock] = [:]
@@ -517,6 +525,7 @@ final class Painter {
     private func drawAfresh(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
         if look.holdsBody, isUnseen(e) { return }
         if let flights, flights.holdsBack(e) { return }
+        if !concealed.isEmpty, concealed.contains(where: { $0.element === e }) { return }
         let canvas = shaken(e, canvas)
         var c = canvas
         if isCalm, look.isPlain, look.children == nil, !isGuarded, swells.isEmpty, !e.rightToLeft, canvas.t.isStraight, animations.leaves(e) {
@@ -1329,6 +1338,7 @@ final class Painter {
     }
 
     private func text(_ e: Element, _ look: Look, _ c: Canvas, _ inner: CGRect, _ visible: Area) {
+        if let hosted = type.hosted(e) { return draw(hosted, e, c, inner) }
         let s = e.style, text = look.text(e, type, width: inner.width, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, isGone: drawsGone), content = text.content, block = text.block
         let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
         let y = Double(inner.minY) + dy, x = Double(inner.minX)
@@ -1451,6 +1461,13 @@ final class Painter {
         let rects = hidden.flatMap { placed.rects($0.start..<$0.end, for: .spoiler) }
         Dust(rects, on: c, in: window).paint(c, palette.ink(foreground(e), "text").faded(1 - shown), time: dustTime)
         if shown > 0 { again(1.0 / 60) } else if active { again(Dust.frame) }
+    }
+
+    func cover(_ rects: [CGRect], _ c: Canvas, _ ink: Ink) {
+        guard !rects.isEmpty else { return }
+        spoil()
+        Dust(rects, on: c, in: window).paint(c, ink, time: dustTime)
+        if active { again(Dust.frame) }
     }
 
     private func blursItself(_ e: Element) -> Bool {
