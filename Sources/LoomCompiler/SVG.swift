@@ -620,7 +620,9 @@ struct SVGBuilder {
         if let v = p[.clipRule], let rule = SVGBuilder.fillRules[SVGBuilder.keyword(v)] { s.clipEvenOdd = rule }
         if let v = p[.stroke], !SVGBuilder.isInherit(v), let stroke = paint(v, current: s.color) { s.stroke = stroke }
         if let v = p[.strokeOpacity], let f = SVGBuilder.fraction(v) { s.strokeOpacity = f }
-        if let v = p[.strokeWidth], let f = length(v, axis: 2), f >= 0 { s.strokeWidth = Float(f) }
+        if let v = p[.strokeWidth], let f = length(v, axis: 2) {
+            if f >= 0 { s.strokeWidth = Float(f) } else { warn("a negative stroke-width is ignored") }
+        }
         if let v = p[.paintOrder], !SVGBuilder.isInherit(v) {
             let order = v.lowercased().split(whereSeparator: \.isWhitespace)
             if order == ["normal"] {
@@ -1147,6 +1149,31 @@ struct SVGBuilder {
         return CGAffineTransform(translationX: -origin.x, y: -origin.y).concatenating(t).concatenating(CGAffineTransform(translationX: origin.x, y: origin.y))
     }
 
+    mutating func rootTransform(_ p: SVGAttributes) -> CGAffineTransform {
+        guard p[.transform] != nil else { return .identity }
+        var centered = p
+        if p[.transformOrigin] == nil { centered[.transformOrigin] = "center" }
+        let size = CGSize(width: CGFloat(c.width), height: CGFloat(c.height)), box = c.viewBox.map { CGFloat($0) }, inner = viewport
+        defer { viewport = inner }
+        viewport = size
+        let fit = SVGBuilder.fit(viewBox: CGRect(x: box[0], y: box[1], width: box[2], height: box[3]), into: size, align: c.align, slice: c.slice)
+        return fit.concatenating(transform(centered)).concatenating(fit.inverted())
+    }
+
+    mutating func warnAboutStyle(_ p: SVGAttributes, isRoot: Bool) {
+        for (name, value) in p.others {
+            switch name {
+            case "mix-blend-mode":
+                guard !["normal", "inherit", "initial"].contains(SVGBuilder.keyword(value)), c.nodes.contains(where: { !$0.group }) else { continue }
+                warn("mix-blend-mode is not supported and is ignored")
+            case "background-color", "background":
+                guard isRoot, let color = SVGBuilder.color(value, current: 0xff), color & 0xff > 0 else { continue }
+                warn("background-color is not supported and is ignored")
+            default: continue
+            }
+        }
+    }
+
     func transformOrigin(_ raw: String) -> CGPoint? {
         var parts = raw.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         guard (1...3).contains(parts.count) else { return nil }
@@ -1219,7 +1246,8 @@ struct SVGBuilder {
         defer { fontSize = parentFontSize }
         let style = inherit(parentStyle, p, isRoot: isRoot)
         fontSize = style.fontSize
-        var local = transform(p).concatenating(extra), pending = pending
+        if !p.others.isEmpty { warnAboutStyle(p, isRoot: isRoot) }
+        var local = (isRoot ? rootTransform(p) : transform(p)).concatenating(extra), pending = pending
         let opacity = SVGBuilder.fraction(p[.opacity] ?? "1") ?? 1
         let clip = try clipReference(p[.clipPath]), outer = outerClips[clip] ?? []
         let clipsToBox = (outer + [clip]).contains { $0 >= 0 && !c.clips[Int($0)].userSpace }
@@ -1702,6 +1730,9 @@ struct SVGBuilder {
     }
 
     mutating func clipReference(_ raw: String?) throws -> Int32 {
+        if let shape = raw.map(SVGBuilder.keyword), !shape.hasPrefix("url("), shape.contains("(") || shape.hasSuffix("-box") {
+            warn("clip-path takes only url(#id); \(shape.prefix(32)) is ignored")
+        }
         guard let target = reference(raw, kind: "clipPath") else { return -1 }
         let userSpace = target.attrs[.clipPathUnits] != "objectBoundingBox"
         let key = paintKey(target, userSpace: userSpace), id = ObjectIdentifier(target)
@@ -1793,6 +1824,7 @@ struct SVGBuilder {
                 if let reference = p[.clipPath], reference.lowercased().contains("url(") { innerClips.append((reference, placed)) }
                 try clipShapes([target], style: s, pending: placed, depth: depth + 1)
             case "g":
+                warn("a <g> in a clipPath is drawn here, but browsers leave it out")
                 try clipShapes(e.children, style: s, pending: t, depth: depth + 1)
             case "text":
                 warn("text is not supported; convert it to paths")
