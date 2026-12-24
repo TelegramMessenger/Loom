@@ -172,6 +172,15 @@ jobs:
           name: LoomDesktop-${{ matrix.os }}
           if-no-files-found: error
           path: Devkit/desktop/dist/LoomDesktop/
+      - name: Start a program without a manifest on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        working-directory: Devkit/desktop
+        run: |
+          clang -ISources/CLoomHost/include Tests/packaging/host.c ../gpui/target/release/loom_gpui.lib -o ../gpui/target/release/host.exe
+          if ($LASTEXITCODE -ne 0) { throw 'C compilation failed' }
+          ../gpui/target/release/host.exe
+          if ($LASTEXITCODE -ne 0) { throw "The program exited with $LASTEXITCODE" }
       - name: Draw, click, type and scroll without a window
         shell: bash
         working-directory: Devkit/desktop/dist
