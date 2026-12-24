@@ -91,7 +91,7 @@ final class SceneRaster3D {
         } else {
             frame.glyphs = nil
         }
-        frame.add(scene, view, materials, view.linear ? nil : glyphMask, grass)
+        if view.linear { frame.addLinear(scene, view, sprites) } else { frame.add(scene, view, materials, glyphMask, grass) }
         frame.settle(materials)
         animatesClouds = frame.light.clouds != nil && view.phases.cloudsMoving && frame.receivesSun
         if !sprites.isEmpty { frame.addEmitters(scene, view, sprites) }
@@ -258,6 +258,7 @@ extension RasterFrame3D {
             light.shadows = view.shadows
         }
         self.light = light
+        gloss = nil
     }
 
     mutating func add(_ scene: Scene3DModel, _ view: SceneView3D, _ materials: RasterMaterials3D, _ mask: SceneGlyph3D?, _ cached: RasterGrass3D?) {
@@ -400,7 +401,7 @@ extension RasterFrame3D {
         F4(Float(color & 255), Float((color >> 8) & 255), Float((color >> 16) & 255), Float(color >> 24)) / 255
     }
 
-    private static func normals(_ m: M4) -> (F3, F3, F3) {
+    static func normals(_ m: M4) -> (F3, F3, F3) {
         let x = F3(m.columns.0.x, m.columns.0.y, m.columns.0.z), y = F3(m.columns.1.x, m.columns.1.y, m.columns.1.z), z = F3(m.columns.2.x, m.columns.2.y, m.columns.2.z)
         return (x / max((x * x).sum(), 1e-8), y / max((y * y).sum(), 1e-8), z / max((z * z).sum(), 1e-8))
     }
@@ -534,7 +535,7 @@ extension RasterFrame3D {
         add(submesh.indices[range], base: base, surface, casters: casters)
     }
 
-    private mutating func add(_ indices: ArraySlice<UInt32>, base: Int, _ surface: RasterSurface3D, casters: [F3] = []) {
+    mutating func add(_ indices: ArraySlice<UInt32>, base: Int, _ surface: RasterSurface3D, casters: [F3] = []) {
         let count = vertices.count, index = surfaces.count, uniform = asciiSets == nil && light.isUniform(surface)
         surfaces.append(surface)
         let shadow = surface.casts ? light.shadow : nil

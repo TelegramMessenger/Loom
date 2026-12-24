@@ -74,7 +74,9 @@ public extension LoomNativeControl {
     var view: LoomPlatformView { mountHost.hostView ?? LoomPlatformView() }
 }
 
+#if !canImport(ObjectiveC)
 public extension LoomController {
     var className: String { loomClassName(type(of: self)) }
 }
+#endif
 #endif
