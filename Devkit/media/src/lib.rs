@@ -3,6 +3,7 @@
 mod colors;
 mod frames;
 mod gif;
+mod large;
 mod process;
 mod sound;
 mod stickers;
@@ -16,6 +17,7 @@ use colors::Colors;
 use flate2::read::GzDecoder;
 use frames::Frames;
 use image::{ColorType, ImageDecoder, ImageFormat, ImageReader, Limits, metadata::Orientation};
+use large::LargePhoto;
 use safer_ffi::{prelude::*, slice};
 use std::{
     collections::HashMap,
@@ -127,22 +129,15 @@ impl Media {
             ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP => {
                 let mut reader = ImageReader::with_format(Cursor::new(data), format);
                 reader.limits(limits);
-                let mut decoder = reader.into_decoder().ok()?;
-                let (width, height) = decoder.dimensions();
-                let size = Size::new(width, height)?;
-                let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
-                let opaque = match decoder.color_type() {
-                    ColorType::Rgb8 => still::opaque::<3>,
-                    ColorType::L8 => still::opaque::<1>,
-                    _ => return Self::blended(decoder, orientation),
-                };
-                let (size, source) = opaque(decoder, size, orientation)?;
-                Some(Self {
-                    size,
-                    starts: vec![0],
-                    duration: 0,
-                    source,
-                })
+                let decoder = reader.into_decoder().ok().filter(|decoder| {
+                    let (width, height) = decoder.dimensions();
+                    Size::new(width, height).is_some()
+                });
+                match decoder {
+                    Some(decoder) => Self::photo(decoder),
+                    None if format == ImageFormat::Jpeg => Self::photo(LargePhoto::new(data)?),
+                    None => None,
+                }
             }
             _ => None,
         }
@@ -157,6 +152,24 @@ impl Media {
             starts: vec![0],
             duration: 0,
             source: Source::Pixels(premultiplied),
+        })
+    }
+
+    fn photo(mut decoder: impl ImageDecoder) -> Option<Self> {
+        let (width, height) = decoder.dimensions();
+        let size = Size::new(width, height)?;
+        let orientation = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+        let opaque = match decoder.color_type() {
+            ColorType::Rgb8 => still::opaque::<3>,
+            ColorType::L8 => still::opaque::<1>,
+            _ => return Self::blended(decoder, orientation),
+        };
+        let (size, source) = opaque(decoder, size, orientation)?;
+        Some(Self {
+            size,
+            starts: vec![0],
+            duration: 0,
+            source,
         })
     }
 
