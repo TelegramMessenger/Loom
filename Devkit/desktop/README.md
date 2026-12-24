@@ -32,6 +32,10 @@ Cards open and close with the motion of LoomUI: a modal rises and fades in, a po
 
 A host calls `Desktop.openWindow(screen)`. Work that changes a screen of another window goes into `HostWindow.perform`, so that its requests for a frame, a title or a cursor reach that window. `--shot` and `--fixture` draw the first window only.
 
+`HostWindow.place` is the frame of a window and whether it is maximized or full screen, and `placeChanged` hears each change. A maximized or full screen window keeps the frame it returns to. `openWindow(screen, at: place, minimumSize: size)` opens a window there, and `Desktop.main.start(at:minimumSize:)` does it for the first window before `Desktop.run`. A frame that no screen shows, or whose top is above the screen, opens in the middle of the main one. Wayland hides the position of a window from programs, so only the size and the state come back there. On X11 the window manager can choose the position of a window that opened maximized or full screen and then left that state. A desktop can ignore a size, a position or a minimum size.
+
+`emit("fullScreen", true)` and `emit("fullScreen", false)` turn full screen on and off for the window of the document, and `emit("fullScreen")` toggles it. It needs `app` trust. A host calls `window.setFullScreen(_:)` on an open window, or opens it with a `fullScreen` place. `--min-size WxH` limits the first window, and `--place file.json` opens it where it was and keeps its place in the file when LoomDesktop ends. `demo/fullscreen.loom` shows both.
+
 ## Dragging files out
 
 `emit("dragFiles", paths)` in `onDrag` lets the pointer take files out of the window, to a folder or another program. `paths` is one path or a list. Missing files are left out, and only a document with `app` trust may do it. The press ends without a tap, and a picture of the pressed view follows the pointer until it leaves the window. A view that prevents capture has no picture. Letting go inside the window drops nothing. `demo/shelf.loom` shows it.
@@ -42,7 +46,7 @@ A host calls `Desktop.dragFiles(paths)`, also a moment after the press, when a f
 
 `.glass(...)`, `glassGroup`, `Segments(glassSize:)` and the lenses of `Toggle` and `StepSlider` are drawn by GPUI's renderer. `--glass gpui|flat` chooses, `LOOM_GLASS` is the same setting for a host, and the default is `gpui` where the renderer has effects, else the flat panel. The window answers whether it has effects when it draws a frame, so a GPU without compute shaders draws the flat panel. `--verbose` prints the choice. The demo is `demo/glass.loom`.
 
-On Linux and Windows, `.glass(contentLensing: true)` on a single view refracts its children at the rim and clips them to the glass. GPUI keeps their picture separate from the backdrop. A group, a flat panel or a view with children that cannot be captured keeps its usual drawing order. This includes child drawings with continuous corners, another glass, a backdrop, a blend or an emoji.
+On Linux and Windows, `.glass(contentLensing: true)` on a single view refracts its children at the rim and clips them to the glass. GPUI keeps their picture separate from the backdrop. A group, a flat panel or a view with children that cannot be captured keeps its usual drawing order. This includes child drawings with continuous corners, another glass, a backdrop or a blend.
 
 The same fallback applies above 4096 parts, 4096 pixels on either side of the padded picture, 2,097,152 pixels per picture or 4,194,304 per frame. A separate limit of 4,194,304 pixels per frame covers source images and saved layers together. Each image counts at its original size and each saved layer at the size of the padded picture.
 
@@ -67,15 +71,15 @@ Shapes, strokes and linear gradients are painted directly. A drawing with a radi
 The moving `mask("shimmer")`, `mask("pending")` and `mask("thinking")` fade a view and its children in strips.
 ## Turned views
 
-A view with `rotation`, a negative `scale`, or a `.transform(matrix:)` that turns, slants or stretches it is drawn upright into a bitmap, and the bitmap is turned as a whole: text, pictures, shadows, gradients, rounded clips and children. The bitmap is kept while nothing in the view changes, so a spinning view is not drawn again. A view made only of shapes and paths in plain colors is turned without a bitmap. A matrix with perspective is drawn as the slanted rectangle nearest to its four corners, and clicks land on that rectangle. In a view with an emoji, an inner shadow or more than 4096 parts, each child is turned on its own. What cannot be turned, and any view on a renderer without effects, is drawn as before: shapes and their shadows turn, text and pictures only move.
+A view with `rotation`, a negative `scale`, or a `.transform(matrix:)` that turns, slants or stretches it is drawn upright into a bitmap, and the bitmap is turned as a whole: text, pictures, shadows, gradients, rounded clips and children. The bitmap is kept while nothing in the view changes, so a spinning view is not drawn again. A view made only of shapes and paths in plain colors is turned without a bitmap. A matrix with perspective is drawn as the slanted rectangle nearest to its four corners, and clicks land on that rectangle. In a view with an inner shadow or more than 4096 parts, each child is turned on its own. What cannot be turned, and any view on a renderer without effects, is drawn as before: shapes and their shadows turn, text and pictures only move.
 
 ## Opacity
 
-A view with an `opacity` below 1 fades as one picture when its parts overlap: children, the text over a background, a border or a shadow do not show through each other. A view that contains glass, a backdrop or a `.blend(...)`, and any view on a renderer without effects, fades part by part.
+A view with an `opacity` below 1 fades as one picture when its parts overlap: children, the text over a background, a border or a shadow do not show through each other. A child blend reads only the content inside its fading parent, even for a single child. Opacity on the blended view itself instead controls how strongly it mixes with its backdrop. A view that contains glass or a backdrop, and any view on a renderer without effects, fades part by part.
 
 ## Shadows
 
-A shadow has the shape of the view's box. With `path: false`, and for a `Path`, it has the shape of what the view draws, with its children. That shadow is blurred once and kept while the view moves. Content with an emoji, an inner shadow, glass, a backdrop or a `.blend(...)` casts no such shadow.
+A shadow has the shape of the view's box. With `path: false`, and for a `Path`, it has the shape of what the view draws, with its children. That shadow is blurred once and kept while the view moves. Content with an inner shadow, glass, a backdrop or a `.blend(...)` casts no such shadow.
 
 ## Physics
 
@@ -95,7 +99,7 @@ A rounded `clip()` cuts everything in the view. Boxes and pictures get the corne
 
 ## Blur
 
-`.blur(radius)` softens text, icons, shapes, paths, pictures and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. A view that contains an emoji, an inner shadow, glass or a `.blend(...)` is drawn sharp. A changed radius follows `.animation(...)`.
+`.blur(radius)` softens text, icons, shapes, paths, pictures and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. A view that contains an inner shadow, glass or a `.blend(...)` is drawn sharp. A changed radius follows `.animation(...)`.
 
 ## Shaders
 
@@ -145,7 +149,7 @@ A `List` or `LazyGrid` creates rows half a viewport ahead and behind. `meta lazy
 
 `Text(value).glyphRange(from, to)` draws only the letters of a UTF-16 range. Measuring, wrapping, alignment and hit testing use the whole text, and the letters keep their ligatures, kerning and joined forms because the text is not shaped again. A cluster belongs to the range that contains its first unit, and the ellipsis of a shortened text has the index `-1`.
 
-`Text(value).alongPath(rect:, radius:, offset:, speed:, inset:, anchor:, tracking:, repeat:)` sets the shaped clusters on the edge of a rounded rectangle with the geometry LoomUI uses, so ligatures, joined letters, emoji and right-to-left runs keep their shapes and advances. Each letter is drawn once and then only [turned](#turned-views) and moved. An emoji, and every letter on a renderer without effects, moves along the edge but stays upright. `speed` runs on the view's own clock; the text stands still with Reduce Motion, in an inactive window and in a fixture picture, and frames are asked for only while a letter is on screen. A new colour or size keeps the distance travelled, and a new argument starts again from `offset`. A text with inline images, spoilers, quotes or filled spans stays on its line.
+`Text(value).alongPath(rect:, radius:, offset:, speed:, inset:, anchor:, tracking:, repeat:)` sets the shaped clusters on the edge of a rounded rectangle with the geometry LoomUI uses, so ligatures, joined letters, emoji and right-to-left runs keep their shapes and advances. Each letter is drawn once and then only [turned](#turned-views) and moved. On a renderer without effects a letter moves along the edge but stays upright. `speed` runs on the view's own clock; the text stands still with Reduce Motion, in an inactive window and in a fixture picture, and frames are asked for only while a letter is on screen. A new colour or size keeps the distance travelled, and a new argument starts again from `offset`. A text with inline images, spoilers, quotes or filled spans stays on its line.
 
 `replicate(count:, x:, y:, rotation:, scale:, delay:, opacity:)` repeats the content of a view, each copy moved, turned, scaled and faded from the previous one around the middle of the view. `delay` shows the keyframes, transitions, spinners and shimmers of a copy that much later. An untrusted document gets at most 64 copies and any other document 1000.
 
@@ -190,7 +194,7 @@ navigation.viewDidAppear(false)
 try DesktopStage(window, title: "App").show()
 ```
 
-Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. `theme.images`, `LoomView.images` and native controls that are not Loom views are not drawn yet.
+Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. Icons come from `theme.images` and then `theme.icons`, as on macOS. `LoomView.images` and native controls that are not Loom views are not drawn yet.
 
 ## Backdrops
 
@@ -219,7 +223,7 @@ Image(photo).flightSource("photo").onTap { emit("launchFlight", "photo", ["parks
 `parks`, `timeout` and `conceals` are optional. Launch before the change that shows the target and before `emit("open", …)`, because the opened document covers the one with the source. Launch before `emit("close")` too, a closed document starts no flight. Swift code calls `launchFlight` and `cancelFlight` on the `Screen` that has the source. There `drop`, `anchors` and `snapshotFrame` can be given too. All of them mean the same as in LoomUI, and `onFlight` gets the same `landing`.
 
 - The snapshot is a picture of the source at the launch, with the documents inside it. Glass and backdrops are drawn as a panel in it, and `.blend(...)` is not mixed.
-- Some sources fly without a snapshot: one with an emoji, an inner shadow, a wallpaper pattern or more than 4096 parts, and one with a path, text or shadow that the rounded corner of a `clip()` cuts. A view with `preventsCapture`, around the source or inside it, also means no snapshot. Then `landing.ghost` is null and nothing is parked.
+- Some sources fly without a snapshot: one with an inner shadow, a wallpaper pattern or more than 4096 parts, and one with a path, text or shadow that the rounded corner of a `clip()` cuts. A view with `preventsCapture`, around the source or inside it, also means no snapshot. Then `landing.ghost` is null and nothing is parked.
 - The picture is released when the flight is over. After that `Image(landing.ghost)` draws nothing.
 - A view in the air is drawn above every document, but a click goes to what lies at its place without the flight.
 - A document that isn't drawn, such as one in a hidden view or a view with `opacity(0)`, catches nothing, and a flight that has landed in it ends.
@@ -230,7 +234,11 @@ Image(photo).flightSource("photo").onTap { emit("launchFlight", "photo", ["parks
 
 ## Blending
 
-`.blend(...)` mixes a view with what is drawn below it. A box with a color or a linear gradient of up to 16 stops is mixed directly. A view with text, a picture, a path or children is mixed as one picture. The colors are those of Core Animation, and of Core Image for the names without `BlendMode`. Radial and conic gradients of a box are drawn as usual. If a view contains glass, a backdrop or another blend, only its fill is mixed. A turned view, and any view on a renderer without effects, isn't mixed. `destinationOut`, `sourceOut` and `copy` cut into the group they are drawn in, as in LoomUI.
+`.blend(...)` mixes a view with what is drawn below it. A box with a color or a linear gradient of up to 16 stops is mixed directly. A view with text, a picture, a path or children is mixed as one picture. On Linux and Windows this includes nested blends. Children mix with what has already been drawn inside the view, then the whole result mixes with what is behind the view.
+
+`plusL`, `plusD` and names ending in `BlendMode` use display colors. The other color blends use linear light. `destinationOut`, `sourceOut` and `copy` cut into the group they are drawn in, as in LoomUI.
+
+Radial and conic gradients of a box are drawn as usual. If a view contains glass or a backdrop, only its fill is mixed. A turned view, and any view on a renderer without effects, isn't mixed.
 
 ## Build
 
@@ -322,18 +330,20 @@ python3 -B Tests/parity/check.py ../telegram-macos --cli loomc-telegram --deskto
 
 ## Spelling
 
-On Linux and Windows `--spell` checks a text and prints every misspelled word with up to eight corrections. The exit status is 1 if it found one, and 2 without a dictionary that it can read:
+On Linux and Windows a `TextField` with several lines puts red dots under misspelled words, by the rules of LoomUI's text editor. The word that you type gets its dots when the caret leaves it. The menu of a marked word offers up to eight corrections, Ignore Spelling and Learn Spelling. The corrections are found in the background, and the menu appears when they are ready. A correction is one undo step. Learned words are kept in `LoomDesktop/spelling.txt` in the data folder of the user, ignored ones until the program ends. Only the words around an edit are checked again, and a long pasted text is checked over several frames.
+
+`--spell` checks a text without a window and prints every misspelled word with its corrections. The exit status is 1 if it found one, and 2 without a dictionary that it can read:
 
 ```sh
 ./LoomDesktop --spell "I cannot beleive it"
 beleive: believe, believed, believer, believes, beehive
 ```
 
-`LoomSpelling` reads Hunspell dictionaries, a `.dic` and an `.aff` file with the same name. LoomDesktop has none of its own. It looks in the folders of `DICPATH`, and on Linux also in `hunspell` and `myspell` of the system's data folders, where packages like `hunspell-en-us` and `hunspell-ru` install them. `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` choose the languages. For a script that none of them uses, up to three installed languages count together, and English for Latin letters. Words in a script without a dictionary are left out, and so are Thai, Lao, Khmer, Burmese, Chinese and Japanese, which put no spaces between words. `--verbose` prints the names of the dictionaries.
+`LoomSpelling` reads Hunspell dictionaries, a `.dic` and an `.aff` file with the same name. LoomDesktop has none of its own. It looks in the folders of `DICPATH`, and on Linux also in `hunspell` and `myspell` of the system's data folders, where packages like `hunspell-en-us` and `hunspell-ru` install them. A field loads a dictionary in the background when the first word in its script is typed. `LANGUAGE`, `LC_ALL`, `LC_MESSAGES` and `LANG` choose the languages, and English words are always right in Latin letters if their dictionary is installed. If the first of your languages in a script, English aside, has no dictionary, the script is not checked at all, because another dictionary would mark your whole text. For a script that none of the languages uses, up to three installed ones count together. Words in a script without a dictionary are left out, and so are Thai, Lao, Khmer, Burmese, Chinese and Japanese, which put no spaces between words. `--verbose` prints the names of the dictionaries that `--spell` used.
 
-Links, addresses, names with `@`, tags, words with digits and capital abbreviations of up to five letters are not checked.
+Links, addresses, paths, names with `@`, tags, more than 256 letters without a space, words with digits and capital abbreviations of up to five letters are not checked, and neither are secure and secret fields. `--shot` marks words only when `DICPATH` is set, `--fixture` and `--bench` never do. A host sets `Screen.speller` to a `LoomSpellingChecker`. Without one no field is checked.
 
-Not read are `PHONE` tables, `COMPLEXPREFIXES`, the replacement in `CHECKCOMPOUNDPATTERN`, the Hungarian rules in `SYLLABLENUM`, and the ISCII encoding. There is no grammar check. Text fields don't check their text yet.
+Not read are `PHONE` tables, `COMPLEXPREFIXES`, the replacement in `CHECKCOMPOUNDPATTERN`, the Hungarian rules in `SYLLABLENUM`, and the ISCII encoding. There is no grammar check and no automatic correction.
 
 ## Input methods
 
@@ -437,7 +447,7 @@ LoomDesktop reports the connection that Windows uses for the internet as `Platfo
 
 ## Windows appearance
 
-`Platform.current.application` reports the light or dark mode for apps and the accent color of Windows. `Platform.current.accessibility` reports reduced motion when "Animation effects" is off, and reduced transparency when "Transparency effects" is off. The Rust host reads them from `UISettings`, and a change in the Windows settings arrives on the main thread. If Windows doesn't answer, the appearance is light, without an accent color or reduced effects. Screen readers are not reported yet.
+`Platform.current.application` reports the light or dark mode for apps and the accent color of Windows. `Platform.current.accessibility` reports reduced motion when "Animation effects" is off, and reduced transparency when "Transparency effects" is off. The Rust host reads them from `UISettings`, and a change in the Windows settings arrives on the main thread. If Windows doesn't answer, the appearance is light, without an accent color or reduced effects. `voiceOverEnabled` reports a running screen reader from `SPI_GETSCREENREADER` and active UI Automation access, updates on `WM_SETTINGCHANGE` and access state changes, and `announce(_:)` speaks through `UiaRaiseNotificationEvent` on the app's own window.
 
 An open window switches between the `Day` and `Night` themes with the system, and `motion.reduced()`, `env.reduceMotion` and `env.reduceTransparency` follow it. While the system reduces transparency, glass is drawn as the flat panel. A theme from `--theme`, `desktop.json` or the mock data stays, and so does `Day` from a theme file without `Night`. `--shot` and `--bench` don't follow the system. `--verbose` prints the settings at startup and after each change.
 
@@ -513,6 +523,16 @@ Run `/usr/bin/python3 Tests/power/linux.py swift test --filter PowerTests` in th
 
 `cargo test --features capture speech -- --ignored` in `Devkit/gpui` lets a voice of Windows say a sentence into memory and recognizes it. `LOOM_SPEECH_SMOKE` names a file with raw 16-bit mono samples at 16 kHz in which someone says "good morning", and `SpeechTests` sends it through the whole platform. `cargo test -p loom_win32_shell -- --include-ignored` checks the audio stream and that the recognizer does not adapt to the speaker. None of these tests makes a sound.
 
+## Web pages
+
+`Platform.current.webViews` opens web pages on Windows with the WebView2 runtime, which is part of Windows 11. It is `nil` when the runtime is missing. The rules are in `PlatformWindows`; here is the control behind them: `windows_shell/src/web.rs` holds it, `HostWebViews.swift` passes its events on, and `WebPane.swift` is the view that gives it a place in the window.
+
+A page keeps its data in the `Web` folder of the app. A private one uses InPrivate mode. Pages with an own scheme have a folder of their own, because WebView2 fixes the schemes for each folder. Saved passwords, autofill, downloads, sign-in dialogs of servers and links into other programs are off. A page asks again for the camera and the microphone each time.
+
+The page is a child window, so it lies above everything Loom draws in its place, menus too. It has square corners. A page in a frame inside another frame can't send messages.
+
+`WebViewTests` run the control with local pages from an own scheme and need no network.
+
 ## Windows Hello
 
 `Platform.current.userVerification` installs `WindowsUserVerification`, and `Platform.current.biometricsAvailable` reads its current biometry availability. The Rust host reads availability from WinRT `UserConsentVerifier` and reads installed and enrolled biometric factors from the Windows Biometric Framework (`winbio.dll`). Verification prompts attach to the app's own foreground window through `IUserConsentVerifierInterop`, cancel through the underlying `IAsyncOperation`, and refuse to show over another program's window. All callbacks arrive on the main thread.
@@ -586,6 +606,12 @@ LoomDesktop also shows the current track to the desktop and receives media keys 
 ## Windows camera
 
 The desktop platform lists cameras through `WindowsCaptureDevices`. On start, a camera session resolves the selection to its original device link and opens a shared, video-only MediaCapture reader. The UI thread starts initialization. A worker waits for the result and reads CPU NV12 frames. Both desktop hosts deliver I420 planes, colour information, rotation and a monotonic timestamp to the session. Stopping a session drops its subscription even when called inside a frame callback.
+
+## Windows video files
+
+`Platform.current.makeVideoEncoder` writes an MP4 with the H.264 or HEVC encoder of Windows, on the graphics card when that takes the size. Without a graphics card that encodes HEVC, an HEVC export fails. The frame rate is the step between the first two frames. A longer step repeats a frame, and frames that come faster are dropped. Width and height must be even.
+
+`next` is called on the queue of the caller, one picture ahead of the encoder. The answer comes on the same queue once the file is closed. A cancelled or failed export removes its file, and a file that is already at the path stays as it is.
 
 ## Linux application window
 

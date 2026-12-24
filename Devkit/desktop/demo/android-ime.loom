@@ -13,7 +13,7 @@ VStack(spacing: 12, alignment: .leading) {
         .id("search")
         .fillWidth()
         .frame(height: 40)
-        .onFocus { if focused { active = "search" } else if active == "search" { active = "" } }
+        .onFocus { if responder { active = "search" } else if active == "search" { active = "" } }
         .onChange { commits = commits + 1 }
         .onTap { submitted = "search:" + query; emit("submit", "search", query) }
     TextField("Write a multiline note", text: $note)

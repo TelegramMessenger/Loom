@@ -323,4 +323,27 @@ mod tests {
         assert_eq!(&pixels[at..at + 4], &[255, 255, 0, 255]);
         reset();
     }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_glass_refracts_an_emoji_in_its_colors() {
+        use super::super::shots::{gap_on_white, written};
+        use std::cell::Cell;
+
+        thread_local! {
+            static SEEN: Cell<Vec<u8>> = const { Cell::new(Vec::new()) };
+        }
+        fn scene() {
+            let mut pixels = vec![0; 120 * 120 * 4];
+            if loom_glass(shift_program(64, 2.).as_slice().into()) && loom_glass_content_begin() {
+                written(c"👋", 1.);
+                if loom_glass_content_end(0., 0., 120, 120) && loom_glass_content_read(pixels.as_mut_slice().into()) {
+                    SEEN.set(pixels);
+                }
+            }
+        }
+        crate::desktop::blend::capture::shot("glass-emoji", 60., scene);
+        let gap = gap_on_white(&SEEN.take());
+        assert!(gap <= 16, "{gap}");
+    }
 }

@@ -12,6 +12,8 @@ public protocol LoomViewSurface: AnyObject {
     func focusInput(_ element: Element) -> Bool
     func showInputCaptureHint()
     func releasePointerLock()
+    func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool
+    func snapshot(scale: CGFloat) -> LoomPixelImage?
 }
 
 public extension LoomViewSurface {
@@ -19,6 +21,8 @@ public extension LoomViewSurface {
     func focusInput(_ element: Element) -> Bool { false }
     func showInputCaptureHint() {}
     func releasePointerLock() {}
+    func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
+    func snapshot(scale: CGFloat) -> LoomPixelImage? { nil }
     func report(to view: LoomRuntimeDelegate) { session.runtime.delegate = view }
 }
 
@@ -86,6 +90,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onHostLayout: (() -> Void)?
     public var onWindowChange: ((LoomWindowChange) -> Void)?
     public var hostHitTest: ((CGPoint, () -> LoomHostView?) -> LoomHostView?)?
+    public var hostedLayers: LoomHostedLayerFactory? { didSet { rebuildHostedLayers() } }
+    public var hostedLayerFilter: LoomHostedLayerFilter?
+    public var playsHostedLayers = true { didSet { if playsHostedLayers != oldValue { syncHostedPlayback() } } }
+    var mountedLayers: [LoomMountedLayer] = []
+    weak var documentLayer: SimpleLayer?
     private var slots: LoomNativeSlotRegistry?
     private var mounted: [Element] = []
     public var allowsHitTest: ((CGPoint) -> Bool)?
@@ -98,6 +107,15 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public private(set) weak var activeElement: Element?
     public var onKeyboardFocus: ((Bool) -> Void)?
     public var routesKeys = true
+    public var routesShortcutKeys = true
+    public var isAccessibilityHidden = false
+    public let models: LoomModelAssetSource?
+    public var sounds: LoomAudioAssetSource?
+    public var effectBudget: LoomEffectBudget?
+    public var onHostPrimaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
+    public var onHostSecondaryPointer: ((LoomInputEvent, CGPoint) -> Bool)?
+    public var onHostScrollWheel: ((LoomInputEvent) -> Bool)?
+    var interactionViews: [String: LoomHostView] = [:]
     public var inputCaptureHint: String? { didSet { surface.inputCaptureHint = inputCaptureHint } }
     public private(set) var playbackActive = true
     var eventPassed = false
@@ -108,11 +126,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private var queued = false
 
     public init(document: Document, context: LoomUIContext, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil,
-                media: LoomNativeControlFactory? = nil, trust: LoomTrust = .untrusted, startsSources: Bool = true, rendersInitially: Bool = true) {
+                models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted,
+                startsSources: Bool = true, rendersInitially: Bool = true) {
         self.context = context
         self.trust = trust
         self.images = images
+        self.models = models
         self.media = media
+        hostedLayers = layers
         surface = Self.surface(for: document, context: context, state: initialState, trust: trust)
         super.init(frame: frame)
         autoresizesSubviews = true
@@ -120,6 +141,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.report(to: self)
         if startsSources { runtime.activateSources() }
         if rendersInitially { updateNow() }
+    }
+
+    public convenience init(document: Document, theme: LoomTheme = .light, initialState: [String: Value] = [:], frame: CGRect = .zero, images: LoomImageSource? = nil,
+                            models: LoomModelAssetSource? = nil, media: LoomNativeControlFactory? = nil, layers: LoomHostedLayerFactory? = nil, trust: LoomTrust = .untrusted,
+                            startsSources: Bool = true, rendersInitially: Bool = true) {
+        self.init(document: document, context: LoomUIContext(theme: theme, localize: { $0 }), initialState: initialState, frame: frame, images: images, models: models,
+                  media: media, layers: layers, trust: trust, startsSources: startsSources, rendersInitially: rendersInitially)
     }
 
     required public convenience init(frame: CGRect) {
@@ -146,6 +174,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public func setPlaybackActive(_ active: Bool) {
         guard playbackActive != active else { return }
         playbackActive = active
+        syncHostedPlayback()
         if active {
             runtime.activateSources()
         } else {
@@ -180,6 +209,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         metrics.measures = layoutEngine.measureCount - measured
         committed = true
         mountSlots()
+        mountHostedLayers()
         updating = false
         LoomHostMotion.requestFrame()
         onHostLayout?()
@@ -243,6 +273,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.report(to: self)
         surface.inputCaptureHint = inputCaptureHint
         rebuildSlots()
+        rebuildHostedLayers()
         if playbackActive { runtime.activateSources() }
         if committed { updateNow() }
     }
@@ -299,7 +330,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         var live: [Element] = []
         func visit(_ element: Element) {
             guard !element.style.hidden else { return }
-            if element.kind == .media { live.append(element) }
+            if element.kind == .media, !offersHostedLayer(element) { live.append(element) }
             for child in element.children where element.hostsChosenAlternative(child) { visit(child) }
         }
         visit(runtime.root)
@@ -317,6 +348,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil { updateIfPending() }
+        syncHostedLayers()
         onWindowChange?(.attachment(window))
     }
 
