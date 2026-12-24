@@ -128,6 +128,32 @@ final class PortableHostMembersTests: XCTestCase {
         XCTAssertNil(upper.chosenResponder)
     }
 
+    func testAPinchGoesOnToTheViewsAroundUntilAHostTakesIt() throws {
+        let outer = try view("Rect()"), beside = try view("Rect()"), between = LoomHostView(frame: outer.bounds), inner = try view("Rect()")
+        outer.addSubview(between)
+        between.addSubview(inner)
+        var heard: [String] = [], takes = false
+        func hear(_ name: String, _ event: LoomInputEvent) { heard.append("\(name) \(event.eventPhase.rawValue) \(event.magnification)") }
+        inner.onHostMagnify = { hear("inner", $0); return takes }
+        outer.onHostMagnify = { hear("outer", $0); return true }
+        beside.onHostMagnify = { hear("beside", $0); return true }
+        func pinch() {
+            for (phase, magnification) in [(.began, 0), (.changed, 0.5), (.ended, 0), (.cancelled, 0)] as [(LoomEventPhase, CGFloat)] {
+                inner.magnify(with: HostEvent(.magnify, in: window, at: CGPoint(x: 5, y: 5), phase: phase, magnification: magnification))
+            }
+        }
+        let phases = ["1 0.0", "4 0.5", "8 0.0", "16 0.0"]
+        pinch()
+        XCTAssertEqual(heard, phases.flatMap { ["inner \($0)", "outer \($0)"] })
+        (heard, takes) = ([], true)
+        pinch()
+        XCTAssertEqual(heard, phases.map { "inner \($0)" })
+        (heard, takes) = ([], false)
+        inner.nextResponder = beside
+        pinch()
+        XCTAssertEqual(heard, phases.flatMap { ["inner \($0)", "beside \($0)"] })
+    }
+
     func testAnAnimatedRemovalFadesFirst() {
         let root = SimpleLayer(), layer = SimpleLayer()
         root.addSublayer(layer)

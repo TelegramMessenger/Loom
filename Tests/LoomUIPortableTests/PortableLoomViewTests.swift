@@ -17,6 +17,7 @@ final class PortableLoomViewTests: XCTestCase {
         var inputCaptureHint: String?
         var textFieldInset: CGFloat = 8
         var events: [String] = []
+        var takesPinch = false
 
         init(_ request: LoomViewSurfaceRequest) {
             session = LoomLayoutSession(document: request.document, state: request.state, measurer: Measurer(), environment: request.environment,
@@ -28,6 +29,7 @@ final class PortableLoomViewTests: XCTestCase {
         func showInputCaptureHint() { events.append("hint") }
         func releasePointerLock() { events.append("release") }
         func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("scroll \(Int(point.x)) \(Int(point.y))"); return true }
+        func magnify(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("magnify \(Int(point.x)) \(Int(point.y))"); return takesPinch }
         func snapshot(scale: CGFloat) -> LoomPixelImage? { LoomBitmap.image([UInt8](repeating: 0, count: Int(scale) * 4), width: Int(scale), height: 1, bytesPerRow: Int(scale) * 4, space: LoomRasterSpace.sRGB) }
     }
 
@@ -56,6 +58,15 @@ final class PortableLoomViewTests: XCTestCase {
     override func tearDown() { LoomView.makeSurface = nil }
 
     private func hit(_ x: CGFloat, _ y: CGFloat) -> LoomHostView? { window.root.hitTest(CGPoint(x: x + 10, y: y + 10)) }
+
+    func testAPinchReachesTheDocumentBeforeItsHost() {
+        view.onHostMagnify = { [unowned self] _ in surface.events.append("host"); return true }
+        for takes in [false, true] {
+            surface.takesPinch = takes
+            view.magnify(with: HostEvent(.magnify, in: window, at: CGPoint(x: 15, y: 30), phase: .began))
+        }
+        XCTAssertEqual(surface.events, ["magnify 5 20", "host", "magnify 5 20"])
+    }
 
     func testElementsAreFoundWhereTheyAreDrawn() throws {
         let button = try XCTUnwrap(view.element(id: "button")), field = try XCTUnwrap(view.element(id: "field"))

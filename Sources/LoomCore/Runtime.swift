@@ -6200,7 +6200,18 @@ public final class LoomRuntime {
 
     private func update(_ e: Element, changed: SlotSet, localsChanged: Bool, force: Bool = false) {
         guard refreshing || force || localsChanged || e.subtreeDeps.intersects(changed) else { return }
+        if localsChanged, !refreshing, !force, localPatchLocal == LoomRuntime.outerLocalsPatch,
+           !readsPatchedLocal(e.node), let scope = e.parent?.scope {
+            relocal(e, scope)
+            if e.subtreeDeps.intersects(changed) { updateElement(e, changed: changed, localsChanged: false, force: false) }
+            return
+        }
         updateElement(e, changed: changed, localsChanged: localsChanged, force: force)
+    }
+
+    private func readsPatchedLocal(_ id: Int32) -> Bool {
+        let reads = subtreeTemplate(id).reads
+        return reads.intersects(localPatchWhole) || localPatchRecords.contains { reads.contains($0.local) }
     }
 
     private func updateElement(_ e: Element, changed: SlotSet, localsChanged: Bool, force: Bool) {
@@ -6351,7 +6362,7 @@ public final class LoomRuntime {
         Element.withEach(e.children) { c in
             if outerCount >= 0 && c.kind == .group { c.scope.copyPrefix(from: e.scope, count: outerCount) }
             let before = stats.evaluations
-            updateElement(c, changed: changed, localsChanged: localsChanged, force: false)
+            update(c, changed: changed, localsChanged: localsChanged)
             if rows && stats.evaluations != before { stats.rowUpdates += 1 }
         }
     }
@@ -6484,25 +6495,41 @@ public final class LoomRuntime {
     private struct RowTemplate {
         var reads = SlotSet()
         var scoped = false
+
+        mutating func formUnion(_ other: RowTemplate) {
+            reads.formUnion(other.reads)
+            scoped = scoped || other.scoped
+        }
     }
 
     private var rowTemplates: [Int32: RowTemplate] = [:]
+    private var subtreeTemplates: [RowTemplate?] = []
+    private static let lastLocal = Int(UInt8.max) + 1
     private static let outerLocalsPatch = Int.max
     private static let bindLocalsPatch = Int.max - 1
 
     private func rowTemplate(_ id: Int32, _ node: Node) -> RowTemplate {
         if let template = rowTemplates[id] { return template }
         var template = RowTemplate()
-        let limit = Int32(node.locals) + 2
+        for child in node.children { template.formUnion(subtreeTemplate(child)) }
+        rowTemplates[id] = template
+        return template
+    }
+
+    private func subtreeTemplate(_ id: Int32) -> RowTemplate {
+        if subtreeTemplates.isEmpty { subtreeTemplates = [RowTemplate?](repeating: nil, count: nodes.count) }
+        if let template = subtreeTemplates[Int(id)] { return template }
+        let node = nodes[Int(id)]
+        var template = RowTemplate(scoped: node.kind == .bind || node.kind == .forEach)
         func scan(_ x: Int32, depth: Int) {
             guard x >= 0, Int(x) < exprs.count, depth < 16 else {
-                for local in 0..<Int(limit) { template.reads.insert(local) }
+                for local in 0...LoomRuntime.lastLocal { template.reads.insert(local) }
                 return
             }
             for instruction in exprs[Int(x)].code {
                 switch instruction {
                 case let .local(local), let .localField(local, _), let .localIndex(local, _):
-                    if local >= 0 && local < limit { template.reads.insert(Int(local)) }
+                    if local <= LoomRuntime.lastLocal { template.reads.insert(Int(local)) }
                 case let .each(_, body, _):
                     scan(body, depth: depth + 1)
                 default:
@@ -6510,16 +6537,11 @@ public final class LoomRuntime {
                 }
             }
         }
-        func visit(_ id: Int32) {
-            let child = nodes[Int(id)]
-            if child.kind == .bind || child.kind == .forEach { template.scoped = true }
-            for prop in child.props {
-                if case let .expr(x) = prop.value { scan(x, depth: 0) }
-            }
-            for grandchild in child.children { visit(grandchild) }
+        for prop in node.props {
+            if case let .expr(x) = prop.value { scan(x, depth: 0) }
         }
-        for child in node.children { visit(child) }
-        rowTemplates[id] = template
+        for child in node.children { template.formUnion(subtreeTemplate(child)) }
+        subtreeTemplates[Int(id)] = template
         return template
     }
 
@@ -6564,7 +6586,7 @@ public final class LoomRuntime {
     @discardableResult
     private func updateRowLocals(_ row: Element, template: RowTemplate, touched: SlotSet, changed: SlotSet, records: SlotSet = SlotSet()) -> Bool {
         guard touched.intersects(template.reads) else {
-            if template.scoped && !touched.isEmpty { relocal(row, row.scope, slots: touched.slots) }
+            if template.scoped && !touched.isEmpty { relocal(row, row.scope) }
             Element.withEach(row.children) { c in update(c, changed: changed, localsChanged: false) }
             return false
         }
@@ -6949,8 +6971,8 @@ public final class LoomRuntime {
                 row.scope.set(indexSlot, .int(idx))
                 if readsIndex {
                     noteRowUpdate(row, fields: nil)
-                } else if actionsReadIndex {
-                    relocal(row, row.scope, count: indexSlot + 1)
+                } else if actionsReadIndex, updatedFields[ObjectIdentifier(row)] == nil {
+                    relocal(row, row.scope)
                 }
             }
             if hi >= shiftLo && hi - shiftLo + 1 <= e.children.count {
@@ -7162,8 +7184,8 @@ public final class LoomRuntime {
                     row.scope.set(indexSlot, .int(idx))
                     if readsIndex {
                         noteRowUpdate(row, fields: nil)
-                    } else if actionsReadIndex {
-                        relocal(row, row.scope, count: indexSlot + 1)
+                    } else if actionsReadIndex, updatedFields[ObjectIdentifier(row)] == nil {
+                        relocal(row, row.scope)
                     }
                 }
             }
@@ -8101,20 +8123,10 @@ public final class LoomRuntime {
         return true
     }
 
-    private func relocal(_ e: Element, _ scope: LocalScope, count: Int) {
-        for c in e.children {
-            if c.scope !== e.scope { c.scope.copyPrefix(from: scope, count: count) }
-            relocal(c, scope, count: count)
-        }
-    }
-
-    private func relocal(_ e: Element, _ scope: LocalScope, slots: [Int]) {
-        for c in e.children {
-            if c.scope !== e.scope {
-                for slot in slots where slot < scope.count { c.scope.set(slot, scope[slot]) }
-            }
-            relocal(c, scope, slots: slots)
-        }
+    private func relocal(_ e: Element, _ scope: LocalScope) {
+        guard subtreeTemplate(e.node).scoped else { return }
+        e.scope.copyPrefix(from: scope, count: Int(nodes[Int(e.node)].locals))
+        Element.withEach(e.children) { c in relocal(c, e.scope) }
     }
 
     private var indexReaders: [Int32: Bool] = [:]

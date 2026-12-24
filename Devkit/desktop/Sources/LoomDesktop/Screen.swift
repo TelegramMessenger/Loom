@@ -82,6 +82,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private weak var pinched: Element?
     private var pinchedChild: Screen?
     private var pinchPoint = CGPoint.zero
+    private var hostIsPinched = false
+    var hostPinch: ((CGPoint, Double, Pinch) -> Void)?
     private(set) var pressedAt = CGPoint.zero
     private(set) var menuPoint = CGPoint.zero
     private(set) var menuButton: CGRect?
@@ -143,6 +145,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     #if os(Linux) || os(Windows)
     var selectionRules = LoomSurfaceTextRules()
     var hostMeasure: LoomNativeControlMeasure?
+    var pinchPath: [PinchedView] = []
     #endif
     private var publishedSize: CGSize?
     var cancelScrollEnd: () -> Void = {}
@@ -2682,36 +2685,46 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if painter.bar.isPressed { painter.bar.release() }
     }
 
-    enum Pinch: UInt32 { case began, changed, ended, cancelled }
+    enum Pinch: UInt32 {
+        case began, changed, ended, cancelled
+        var isLast: Bool { self == .ended || self == .cancelled }
+    }
 
     func cancelPinch() {
         if let child = pinchedChild {
             pinchedChild = nil
             child.cancelPinch()
-        } else if pinched != nil {
+        } else if pinched != nil || hostIsPinched {
             pinch(pinchPoint, by: 0, .cancelled)
         }
     }
 
     func pinch(_ p: CGPoint, by magnification: Double, _ phase: Pinch) {
         if phase == .began {
-            if let target = pointerMagnifier {
-                pinchedChild = pressedChild
-                pinched = pinchedChild == nil ? target : nil
-            } else {
-                pinchedChild = child(p)
-                pinched = pinchedChild == nil && runtime.pinchHandlers ? magnified(at: p) : nil
-            }
+            pinchedChild = pointerMagnifier == nil ? child(p) : pressedChild
+            hostIsPinched = pinchedChild == nil && hostPinch != nil
         }
-        let over = phase == .ended || phase == .cancelled
-        let target = pinched, child = pinchedChild
-        if over { (pinched, pinchedChild) = (nil, nil) }
+        let child = pinchedChild, reachesHost = hostIsPinched
+        if phase.isLast { (pinchedChild, hostIsPinched) = (nil, false) }
         if let child { return child.pinch(child.local(p), by: magnification, phase) }
-        guard let e = target, let action = e.style.onMagnify, let local = window(e).inverse?.apply(p) else { return }
         pinchPoint = p
+        if let hostPinch {
+            if reachesHost { hostPinch(p, magnification, phase) }
+        } else {
+            magnify(p, by: magnification, phase)
+        }
+    }
+
+    @discardableResult
+    func magnify(_ p: CGPoint, by magnification: Double, _ phase: Pinch) -> Bool {
+        if phase == .began { pinched = (pressedChild == nil ? pointerMagnifier : nil) ?? (runtime.pinchHandlers ? magnified(at: p) : nil) }
+        let target = pinched
+        if phase.isLast { pinched = nil }
+        guard let e = target, let action = e.style.onMagnify, let local = window(e).inverse?.apply(p) else { return false }
         painter.followsPointer = true
-        runtime.perform(action: action, on: e, arguments: [.double(magnification), .bool(over), .double(logicalX(local.x, in: e)), .double(Double(local.y)), .bool(phase == .cancelled)])
+        runtime.perform(action: action, on: e, arguments: [.double(magnification), .bool(phase.isLast), .double(logicalX(local.x, in: e)), .double(Double(local.y)), .bool(phase == .cancelled)])
         loom_host_redraw()
+        return true
     }
 
     private var pointerMagnifier: Element? {
@@ -2770,13 +2783,26 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func layer(_ e: Element) -> Affine { place(painter.layer(e), of: e) }
 
+    func stableWindow(_ e: Element) -> Affine {
+        let center = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2)
+        return place(painter.pose(e, stableAnchor: center), of: e, stableAnchor: center)
+    }
+
+    func stableLayer(_ e: Element) -> Affine {
+        let center = CGPoint(x: e.layerFrame.width / 2, y: e.layerFrame.height / 2)
+        return place(painter.layer(e, stableAnchor: center), of: e, stableAnchor: center)
+    }
+
     func surroundings(of e: Element) -> Affine { place(Affine(), of: e) }
 
-    private func place(_ own: Affine, of e: Element) -> Affine {
+    private func place(_ own: Affine, of e: Element, stableAnchor: CGPoint? = nil) -> Affine {
         var pose = own, child = e
         while let x = child.parent {
             pose = pose.pinned(child, in: x).inside(x, painter.bodies)
-            if !x.kind.isTransparent { pose = pose.then(painter.pose(x)) }
+            if !x.kind.isTransparent {
+                let anchor = stableAnchor.map { pose.apply($0) }
+                pose = pose.then(painter.pose(x, stableAnchor: anchor))
+            }
             child = x
         }
         return pose
@@ -3909,7 +3935,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func accessNodes(readsSensitive: Bool = loom_access_screen_reader(), in area: CGRect? = nil) -> [Access.Node] {
         if let screen = menuScreen, let nodes = screen.painter.hostMenu?.accessNodes(for: screen) ?? screen.painter.menu?.accessNodes(for: screen) { return nodes }
         let current = focused ?? painter.field?.element ?? painter.timeEntry?.element, shown = placement.bounds(CGRect(origin: .zero, size: size))
-        var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: current, texts: painter.texts, strings: environment.strings, readsSensitive: readsSensitive, place: { self.layer($0).then(self.placement) },
+        var nodes = Access(screen: self, type: type, field: painter.field, timeEntry: painter.timeEntry, focus: current, texts: painter.texts, strings: environment.strings, readsSensitive: readsSensitive, place: { self.stableLayer($0).then(self.placement) },
                            embedded: { $0.kind == .media ? self.nested[Painter.source($0)].flatMap { $0.isAccessibilityHidden ? nil : $0 } : nil }).nodes(runtime.root, in: area?.intersection(shown) ?? shown)
         if !nodes.contains(where: \.focused), let current {
             for e in sequence(first: current, next: \.parent) {
