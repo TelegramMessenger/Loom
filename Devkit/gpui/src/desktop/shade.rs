@@ -334,12 +334,16 @@ impl Content<'_> {
     }
 
     fn each(&self, color: impl Fn([f32; 2], Color) -> Color) -> Vec<u8> {
+        self.map_pixels(|position, pixel| color(position, pixel.map(|v| f32::from(v) / 255.)).map(|v| (v * 255. + 0.5) as u8))
+    }
+
+    fn map_pixels(&self, color: impl Fn([f32; 2], [u8; 4]) -> [u8; 4]) -> Vec<u8> {
         let point = |index: usize, axis: usize| (index as f32 + 0.5 - self.origin[axis]) / self.density[axis];
         let mut out = vec![0; self.pixels.len() * 4];
         let rows = out.as_chunks_mut::<4>().0.chunks_exact_mut(self.columns);
         for (y, (out, row)) in rows.zip(self.pixels.chunks_exact(self.columns)).enumerate() {
             for (x, (out, pixel)) in out.iter_mut().zip(row).enumerate() {
-                let [r, g, b, a] = color([point(x, 0), point(y, 1)], pixel.map(|v| f32::from(v) / 255.)).map(|v| (v * 255. + 0.5) as u8);
+                let [r, g, b, a] = color([point(x, 0), point(y, 1)], *pixel);
                 *out = [r.min(a), g.min(a), b.min(a), a];
             }
         }
@@ -528,7 +532,7 @@ impl Shade<'_> {
         let origin = if given > 0. { [x, y] } else { self.size.map(|v| v / 2.) };
         let (height, frequency, decay) = (self.number(1, 12.), self.number(2, 15.), self.number(3, 8.));
         let (speed, elapsed) = (self.number(4, 1200.), self.time % self.number(5, 1.2));
-        content.each(|position, color| {
+        content.map_pixels(|position, color| {
             let away: [f32; 2] = from_fn(|i| position[i] - origin[i]);
             let far = length(away);
             let t = elapsed - far / speed;
@@ -537,8 +541,9 @@ impl Shade<'_> {
             }
             let rise = (frequency * t).sin() * (-decay * t).exp();
             let push = if far > 0. { height * rise / far } else { 0. };
-            let color = content.sample(from_fn(|i| position[i] + away[i] * push));
-            lit(color, |_| 0.3 * rise * color[3])
+            let [r, g, b, a] = content.sample(from_fn(|i| position[i] + away[i] * push));
+            let light = 0.3 * rise * a;
+            [r + light, g + light, b + light, a].map(|v| (v * 255. + 0.5) as u8)
         })
     }
 
