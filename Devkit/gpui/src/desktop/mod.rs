@@ -51,7 +51,11 @@ mod lifecycle;
 mod loom_shader;
 mod media;
 #[cfg(target_os = "linux")]
+mod microphone;
+#[cfg(target_os = "linux")]
 mod monitors;
+#[cfg(target_os = "linux")]
+mod movies;
 #[cfg(target_os = "windows")]
 mod network;
 mod panes;
@@ -111,7 +115,11 @@ mod silhouette;
 #[cfg(target_os = "linux")]
 mod sound_player;
 #[cfg(target_os = "windows")]
+mod sound_rate;
+#[cfg(target_os = "windows")]
 mod sounds;
+#[cfg(target_os = "windows")]
+mod speaker;
 #[cfg(target_os = "windows")]
 mod speech;
 mod stage;
@@ -120,6 +128,8 @@ mod surface;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod text;
+#[cfg(target_os = "windows")]
+mod text_reader;
 #[cfg(target_os = "linux")]
 mod thumbnails;
 #[cfg(target_os = "windows")]

@@ -164,7 +164,7 @@ final class PortableHostMembersTests: XCTestCase {
     }
 
     func testAPictureMaskColoursTheFillOfItsLayer() throws {
-        let picture = try XCTUnwrap(LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 255, count: 16)))
+        let picture = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
         let layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 20, height: 10)), mask = SimpleLayer(frame: CGRect(x: 5, y: 1, width: 8, height: 8)), red = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
         layer.backgroundColor = red
         layer.mask = mask

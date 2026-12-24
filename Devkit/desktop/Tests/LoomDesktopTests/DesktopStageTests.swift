@@ -105,6 +105,27 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(red.allSatisfy { picture.pixels[$0 + 2] > 200 && picture.pixels[$0] < 40 })
     }
 
+    func testAViewDrawsTheSecretTextOfItsHostAndKeepsItForItsNextDocument() throws {
+        let window = LoomViewWindow(size: CGSize(width: 200, height: 40)), source = "HStack { Text(\"\").secretText(\"phrase.0\").id(\"word\") }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, trust: .app)
+        window.root.addSubview(view)
+        let stage = try DesktopStage(window, title: "Secret")
+        func width() throws -> CGFloat {
+            view.updateIfPending()
+            stage.screen.frame(window.root.frame.size, scale: 1, time: 0)
+            return try XCTUnwrap(view.element(id: "word")).frame.width
+        }
+        let empty = try width()
+        view.setSecretText("abandon", for: "phrase.0")
+        let shown = try width()
+        XCTAssertGreaterThan(shown, empty)
+        XCTAssertEqual(try XCTUnwrap(view.element(id: "word")).style.text, "")
+        view.update(context: view.context, document: try LoomCompiler.compile(source.replacingOccurrences(of: "HStack", with: "VStack")))
+        XCTAssertEqual(try width(), shown)
+        view.setSecretText(nil, for: "phrase.0")
+        XCTAssertEqual(try width(), empty)
+    }
+
     func testAnElementHasItsOwnPicture() throws {
         let window = LoomViewWindow(size: CGSize(width: 60, height: 40)), source = "HStack(spacing: 0) { Rect().fill(\"#0000ff\").frame(width: 20, height: 40) VStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 10, height: 5) Rect().fill(\"#00ff00\").frame(width: 10, height: 5) }.id(\"part\") }"
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, trust: .app)
@@ -460,7 +481,9 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(stage.takesKey("tab", modifiers: 1))
         XCTAssertTrue(stage.takesKey("escape", modifiers: 0))
         XCTAssertFalse(stage.takesKey("q", modifiers: 2))
-        XCTAssertEqual(seen, ["w 2 w", "tab 1 -", "escape 0 -"])
+        XCTAssertTrue(stage.takesKey("w", modifiers: 2 | 16))
+        XCTAssertTrue(stage.takesKey("tab", modifiers: 2 | 16))
+        XCTAssertEqual(seen, ["w 2 w", "tab 1 -", "escape 0 -", "w 8 w", "tab 2 -"], "Ctrl is Command off the Mac, except in Ctrl+Tab")
     }
 
     func testAClickOpensAPageThatSlidesInAndTheBarGoesBack() throws {
