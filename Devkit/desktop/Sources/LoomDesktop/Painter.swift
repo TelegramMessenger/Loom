@@ -589,13 +589,18 @@ final class Painter {
     }
 
     private func compose(_ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
-        guard let shadow = shadow(look, shown), !shadow.plan.usesPath, shadow.ink.a > 0 else {
-            return draw(e, look, shown, c, bounds, radii, resting: resting, visible)
+        func content() {
+            if let mask = shown?.rectMask {
+                mask.draw(c, visible: visible) { clipped, region in
+                    draw(e, look, shown, clipped, bounds, radii, resting: resting, region)
+                }
+            } else {
+                draw(e, look, shown, c, bounds, radii, resting: resting, visible)
+            }
         }
+        guard let shadow = shadow(look, shown), !shadow.plan.usesPath, shadow.ink.a > 0 else { return content() }
         let plan = shadow.plan
-        c.shaded(dx: Double(plan.offset.width), dy: Double(plan.offset.height), radius: Double(plan.radius), shadow.ink) {
-            draw(e, look, shown, c, bounds, radii, resting: resting, visible)
-        }
+        c.shaded(dx: Double(plan.offset.width), dy: Double(plan.offset.height), radius: Double(plan.radius), shadow.ink, content)
     }
 
     private func draw(_ e: Element, _ look: Look, _ shown: Moving?, _ c: Canvas, _ bounds: CGRect, _ radii: Radii, resting: Affine, _ visible: Area) {
@@ -864,7 +869,7 @@ final class Painter {
         let rest = rest(of: e), known = animations.known(e)
         if animations.rests(known, rest) { return nil }
         let shown = animations.shown(e, known, rest, palette: palette, reduced: reducesMotion) { model(e) }
-        guard shown.running || e.style.scrub != nil || shown.look.revealMask != nil else {
+        guard shown.running || e.style.scrub != nil || shown.look.revealMask != nil || shown.look.rectMask != nil else {
             animations.settle(e, rest)
             return nil
         }
@@ -1141,7 +1146,9 @@ final class Painter {
         let s = e.style
         let inner = CGRect(x: padding.leading, y: padding.top, width: max(0, bounds.width - padding.horizontal), height: max(0, bounds.height - padding.top - padding.bottom))
         switch e.kind {
-        case .text: text(e, look, c, inner, visible)
+        case .text:
+            guard let letters = shown?.letters else { return text(e, look, c, inner, visible) }
+            draw(letters, e, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, c, inner)
         case .image:
             let imageRadii = s.clip || (LoomImagePlacement(s.contentMode) ?? .fit).clips ? radii : Radii()
             asking(for: e.frame.size, look.padding) { picture(e, look, c, inner, imageRadii, blur: shown?.blur ?? look.blur) }
@@ -1340,13 +1347,17 @@ final class Painter {
     }
 
     private func picture(_ e: Element, _ look: Look, _ c: Canvas, _ rect: CGRect, _ radii: Radii, blur: Double) {
-        let next = face(e, e.style.image), (c, rect, radii) = symbolPlace(e, next.name, c, rect, radii)
-        guard let shown = look.changes else { return image(e, next, c, rect, radii, blur: blur) }
+        func paint(_ face: ShownContent.Face, on canvas: Canvas) {
+            let (placed, target, corners) = symbolPlace(e, face.name, canvas, rect, radii)
+            image(e, face, placed, target, corners, blur: blur)
+        }
+        let next = face(e, e.style.image)
+        guard let shown = look.changes else { return paint(next, on: c) }
         if shown.show(next, e, images, turn: turn, at: time) { contentSteps += 1 }
-        guard let swap = shown.fade else { return image(e, shown.face ?? next, c, rect, radii, blur: blur) }
-        for (old, pose) in swap.leaving(at: time) { image(e, old, c.moved(0, 0, opacity: pose.opacity), rect, radii, blur: blur) }
+        guard let swap = shown.fade else { return paint(shown.face ?? next, on: c) }
+        for (old, pose) in swap.leaving(at: time) { paint(old, on: c.moved(0, 0, opacity: pose.opacity)) }
         let entering = swap.entering(at: time).opacity
-        if entering > 0 { image(e, shown.face ?? next, c.moved(0, 0, opacity: entering), rect, radii, blur: blur) }
+        if entering > 0 { paint(shown.face ?? next, on: c.moved(0, 0, opacity: entering)) }
         contentSteps += 1
         again(1.0 / 60)
     }
