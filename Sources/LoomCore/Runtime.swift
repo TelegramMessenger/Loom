@@ -3630,7 +3630,7 @@ public final class LoomRuntime {
     static func changedKeys(_ old: LoomRecord, _ new: LoomRecord) -> [String] {
         if old.sameStorage(as: new) { return [] }
         var keys: [String] = []
-        if old.shape === new.shape {
+        if old.shape.hasSameKeys(as: new.shape) {
             let a = old.values, b = new.values
             for i in 0..<a.count where !LazyEdit.same(a[i], b[i]) { keys.append(old.shape.keys[i]) }
             return keys
