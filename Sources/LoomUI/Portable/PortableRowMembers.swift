@@ -115,7 +115,11 @@ public extension LoomView {
     }
 
     func hostedGlassFrame(id: String) -> CGRect? {
-        element(id: id).flatMap { $0.style.backdrop.isNull ? nil : rect(of: $0) }
+        guard let element = element(id: id), !element.style.backdrop.isNull else { return nil }
+        #if os(Linux) || os(Windows)
+        if let frame = (surface as? LoomDesktopGlassPressSurface)?.pressedGlassFrame(of: element) { return frame }
+        #endif
+        return rect(of: element)
     }
 
     func isGlassGrouped(id: String) -> Bool { element(id: id).map { sequence(first: $0, next: \.parent).contains { $0.style.glassGroup > 0 } } ?? false }

@@ -52,6 +52,21 @@ final class PortableRowMembersTests: XCTestCase {
         return (view, try XCTUnwrap(view.element(id: "list")))
     }
 
+    func testHostedGlassFrameWithoutADesktopSurface() throws {
+        let view = try view("""
+        ZStack {
+            Rect().frame(width: 30, height: 12).glass(interactive: true).id("glass")
+            Rect().frame(width: 20, height: 10).id("plain")
+        }.scale(1.5).offset(x: 7, y: -3)
+        """)
+        view.updateNow()
+        let glass = try XCTUnwrap(view.element(id: "glass"))
+        XCTAssertNil(view.hostedGlassFrame(id: "missing"))
+        XCTAssertNil(view.hostedGlassFrame(id: "plain"))
+        XCTAssertEqual(view.hostedGlassFrame(id: "glass"), view.rect(of: glass))
+        XCTAssertEqual(view.hostedGlassFrame(id: "glass")?.size, CGSize(width: 45, height: 18))
+    }
+
     func testAnAnchorHoldsItsRowForOneUpdate() throws {
         let (view, scroll) = try list()
         view.anchorNextUpdate(try XCTUnwrap(view.scrollPosition()), in: scroll)
