@@ -611,6 +611,8 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
         if phase.bubble() && !drag_out::replaying() {
             panes::enter(window);
+            #[cfg(target_os = "linux")]
+            super::pointer_lock::pressed(window);
             if e.button == MouseButton::Left {
                 drag_out::pressed(e.position);
             }

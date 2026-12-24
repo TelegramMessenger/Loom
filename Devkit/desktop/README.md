@@ -127,7 +127,9 @@ For `Emitter3D` in an app document, supply the sprite image through the host or 
 
 ## Mouse look
 
-On Windows a click on a view with [`onLook`](../../Sources/LoomCompiler/Docs/input.md#onlook) hides the cursor, keeps it inside the window and gives the way of the mouse to the document once per frame, by the rules of LoomUI. The cursor waits in the middle of the window, so a turn never ends at the edge of the screen, and returns to the place of the click. Esc, a right click, a shortcut with the Windows key, a menu, a card, another page, a focused field and a window that loses focus end it. Shortcuts with Ctrl don't, because games use that key. Esc then goes to `on key("escape")` only and closes nothing. The notice comes from `PointerLock.hint`, and without a text the pointer never locks. On Linux and macOS a click on such a view does nothing.
+On Windows and in an X11 session on Linux, a click on a view with [`onLook`](../../Sources/LoomCompiler/Docs/input.md#onlook) hides the cursor, keeps it inside the window and gives the way of the mouse to the document once per frame, by the rules of LoomUI. The cursor waits in the middle of the window, so a turn never ends at the edge of the screen, and returns to the place of the click. Esc, a right click, a shortcut with the Windows key or Super, a menu, a card, another page, a focused field and a window that loses focus end it. Shortcuts with Ctrl don't, because games use that key. Esc then goes to `on key("escape")` only and closes nothing. The notice comes from `PointerLock.hint`, and without a text the pointer never locks. In a Wayland session and on macOS a click on such a view does nothing.
+
+With a private X server, `GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY cargo test --features capture pointer_lock -- --ignored` in `Devkit/gpui` moves the mouse of that server against the edges of a locked window.
 
 ## Bent edge
 
