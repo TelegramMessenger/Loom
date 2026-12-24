@@ -320,7 +320,6 @@ final class PortableMaterial3DTests: XCTestCase {
         XCTAssertLessThan(lost, 100)
     }
 
-
     func testCustomMaterialReturnsItsOwnColorInMist() throws {
         for shader in [Self.source, Self.source.replacingOccurrences(of: "tint * facing", with: "tint * abs(surface.local.x) * facing")] {
             let wet = shader.replacingOccurrences(of: "Scene3D(", with: "Scene3D(mist: 1, fog: [1, 3], ")
