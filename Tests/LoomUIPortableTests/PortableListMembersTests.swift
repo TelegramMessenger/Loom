@@ -198,7 +198,7 @@ final class PortableListMembersTests: XCTestCase {
     }
 
     func testRowsAreKeptAsFarAsLazyKeepSays() throws {
-        for (keep, first) in [(CGFloat(10), 0), (4, 230), (1, 244), (0.25, 244)] {
+        for (keep, first) in [(CGFloat(10), 199), (4, 229), (1, 244), (0.25, 247)] {
             let page = try feed(1000, at: 0) { $0.lazyKeep = keep }
             for offset in stride(from: CGFloat(100), through: 5000, by: 100) {
                 page.view.scroll(page.list, toOffset: offset, animated: false)
@@ -254,13 +254,13 @@ final class PortableListMembersTests: XCTestCase {
     func testAMovedRowWithOneEndOffScreenFades() throws {
         let fades: (LoomView) -> Void = { $0.fadesOffscreenListMoves = true }
         let leaving = try XCTUnwrap(try moved(1, to: 30, prepare: fades).update.fades.first)
-        XCTAssertEqual(leaving.departs?.minY, 20)
-        XCTAssertNil(leaving.arrives)
+        XCTAssertEqual(leaving.leaving.map(\.frame.minY), [20])
+        XCTAssertEqual(leaving.coming.count, 0)
         let coming = try moved(30, to: 1, prepare: fades)
         let fade = try XCTUnwrap(coming.update.fades.first)
-        XCTAssertNil(fade.departs)
-        XCTAssertEqual(fade.arrives?.style.id, "row30")
-        XCTAssertFalse(coming.update.places.contains { $0.element === fade.arrives })
+        XCTAssertEqual(fade.leaving.count, 0)
+        XCTAssertEqual(fade.coming.map(\.style.id), ["row30"])
+        XCTAssertFalse(coming.update.places.contains { place in fade.coming.contains { $0 === place.element } })
         XCTAssertEqual(try moved(1, to: 3, prepare: fades).update.fades.count, 0)
         XCTAssertEqual(try moved(1, to: 30) { _ in }.update.fades.count, 0)
     }

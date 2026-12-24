@@ -51,23 +51,18 @@ final class RowMoves {
         pictures = [:]
         queued.append { [unowned self] time in
             for fade in fades {
-                if let row = fade.row, let frame = fade.departs, let picture = taken[ObjectIdentifier(row)] {
-                    ghosts[ObjectIdentifier(row)] = Ghost(picture: picture, frame: frame, start: time, duration: curve.delay + curve.duration, host: fade.host.link, curve: curve)
+                for part in fade.leaving {
+                    guard let picture = taken[ObjectIdentifier(part.element)] else { continue }
+                    ghosts[ObjectIdentifier(part.element)] = Ghost(picture: picture, frame: part.frame, start: time, duration: curve.delay + curve.duration, host: fade.host.link, curve: curve)
                 }
-                if let row = fade.arrives { add(row, offset: 0, fades: true, height: nil, duration: curve.duration, curve: "easeOut", at: time) }
+                for part in fade.coming { add(part, offset: 0, fades: true, height: nil, duration: curve.duration, curve: "easeOut", at: time) }
             }
         }
     }
 
-    func lift(_ rows: [Element], duration: Double) {
-        var targets: [Element] = []
-        func take(_ e: Element) {
-            if e.kind.isTransparent { e.children.forEach(take) } else { targets.append(e) }
-        }
-        rows.forEach(take)
-        guard !targets.isEmpty else { return }
+    func lift(_ parts: [Element], duration: Double) {
         queued.append { [unowned self] time in
-            for e in targets { lifts[ObjectIdentifier(e)] = Lift(link: e.link, until: time + duration) }
+            for e in parts { lifts[ObjectIdentifier(e)] = Lift(link: e.link, until: time + duration) }
         }
     }
 

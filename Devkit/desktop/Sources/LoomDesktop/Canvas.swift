@@ -249,7 +249,7 @@ struct Canvas {
         }
         let ink = (ink ?? .clear).faded(alpha)
         let dashed = border > 0 && dash.contains { $0 > 0 }
-        guard t.isStraight && !dashed else {
+        guard t.isStraight && !dashed && !isExact else {
             outline(rect, radii)
             if ink.a > 0 || g != nil {
                 if let g { gradient(g) }

@@ -1163,7 +1163,7 @@ final class Painter {
         let duration = update.curve.delay + update.curve.duration
         if !update.lifted.isEmpty, moveBackdrop != nil { rowMoves.lift(update.lifted, duration: duration) }
         guard !update.fades.isEmpty, reorder == nil else { return }
-        for row in update.fades.flatMap({ [$0.row, $0.arrives].compactMap { $0 } }) { animations.forget(row) }
+        for part in update.fades.flatMap({ $0.leaving.map(\.element) + $0.coming }) { animations.forget(part) }
         rowMoves.fade(update.fades, along: update.curve)
     }
 

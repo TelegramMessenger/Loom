@@ -39,7 +39,12 @@ public final class LoomLayoutSession {
 
     public func holdsRowContent(_ element: Element) -> Bool {
         guard hostRules.rigidRows, element.style.animation <= 0 else { return false }
-        return sequence(first: element, next: \.parent).dropFirst().contains { $0.parent?.isLazy == true }
+        var isDeeper = false, isHeld = false
+        for ancestor in sequence(first: element, next: \.parent).dropFirst() {
+            if ancestor.isLazy { isHeld = isHeld || isDeeper }
+            if !ancestor.kind.isTransparent { isDeeper = true }
+        }
+        return isHeld
     }
 
     public func runAppearanceHandlers() -> Bool {
@@ -107,7 +112,7 @@ public final class LoomLayoutSession {
 
     private func leaveOut(_ fades: [LoomListFade], of places: inout [(element: Element, frame: CGRect)]) {
         if !fades.isEmpty {
-            let faded = Set(fades.flatMap { [$0.row, $0.arrives].compactMap { $0.map(ObjectIdentifier.init) } })
+            let faded = Set(fades.flatMap { $0.leaving.map(\.element) + $0.coming }.map(ObjectIdentifier.init))
             places.removeAll { place in sequence(first: place.element, next: \.parent).contains { faded.contains(ObjectIdentifier($0)) } }
         }
         if hostRules.rigidRows { places.removeAll { holdsRowContent($0.element) } }
@@ -243,7 +248,7 @@ public final class LoomLayoutSession {
             guard let window = RowWindow(rows, in: viewport), let span = rows.realizedSpan else { continue }
             let (keep, slack) = keptViewports(of: rows)
             func bounds(_ viewports: CGFloat) -> (first: Int, end: Int) {
-                let first = window.firstBuiltRow(from: window.top - window.length * viewports)
+                let first = firstKeptRow(in: window, from: window.top - window.length * viewports)
                 return (first, max(first, rows.rowOffsets.upperBound(of: window.top + window.length * (1 + viewports))))
             }
             let loose = bounds(keep + slack)
@@ -266,6 +271,12 @@ public final class LoomLayoutSession {
             }
         }
         return changed
+    }
+
+    private func firstKeptRow(in window: RowWindow, from position: CGFloat) -> Int {
+        guard hostRules.rowKeep != nil else { return window.firstBuiltRow(from: position) }
+        let row = max(0, window.rows.rowOffsets.lowerBound(of: position) - 1)
+        return window.rows.isLazyGrid ? window.rows.gridRowStart(row) : row
     }
 
     private func keptViewports(of rows: Element) -> (keep: CGFloat, slack: CGFloat) {

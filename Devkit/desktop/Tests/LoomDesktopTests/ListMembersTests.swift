@@ -14,13 +14,13 @@ final class ListMembersTests: XCTestCase {
     state rows = range(0, 40)
     ScrollView { List(spacing: 0) { for row in rows key row {
         Rect().fill(row == 1 ? "#ff0000" : row == 30 ? "#00ff00" : "#0000ff").frame(width: 100, height: 20)
-    } } }.frame(height: 100)
+    } } }.frame(height: 100).background("#ffffff")
     """
     private static let clear = """
     state rows = range(0, 40)
     ScrollView { List(spacing: 0) { for row in rows key row {
-        ZStack { Rect().fill(row == 1 ? "#ff0000" : "#0000ff").frame(width: 40, height: 20) }.frame(width: 100, height: 20)
-    } } }.frame(height: 100)
+        ZStack { Rect().fill(row == 3 ? "#ff0000" : "#0000ff").frame(width: 40, height: 20) }.frame(width: 100, height: 20)
+    } } }.frame(height: 100).background("#ffffff")
     """
 
     override func setUp() {
@@ -39,10 +39,12 @@ final class ListMembersTests: XCTestCase {
         LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: Self.size), trust: .app)
     }
 
-    private func picture(_ view: LoomView, at time: Double) throws -> TestPNG.Picture {
+    private func picture(_ view: LoomView, at times: Double...) throws -> TestPNG.Picture { try picture(view, times) }
+
+    private func picture(_ view: LoomView, _ times: [Double]) throws -> TestPNG.Picture {
         let screen = try XCTUnwrap(view.surface as? Screen)
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        Self.paint = { screen.frame(ListMembersTests.size, scale: 1, time: time) }
+        Self.paint = { times.forEach { screen.frame(ListMembersTests.size, scale: 1, time: $0) } }
         defer {
             Self.paint = {}
             try? FileManager.default.removeItem(at: file)
@@ -55,6 +57,7 @@ final class ListMembersTests: XCTestCase {
     private func moving(_ source: String, _ key: Int, to index: Int, prepare: (LoomView) -> Void) throws -> LoomView {
         let view = try view(source)
         view.structuralAnimation = 1
+        view.lazyKeep = 100
         prepare(view)
         _ = try picture(view, at: 1)
         XCTAssertTrue(view.runtime.applyListOps("rows", [.move(key: .int(key), to: index)]))
@@ -69,45 +72,52 @@ final class ListMembersTests: XCTestCase {
 
     func testARowThatLeavesTheScreenFadesWhereItWas() throws {
         for fades in [true, false] {
-            let view = try moving(Self.plain, 1, to: 30) { $0.fadesOffscreenListMoves = fades }
-            XCTAssertEqual(color(try picture(view, at: 10), 50, 30), [255, 0, 0], "\(fades)")
-            let middle = color(try picture(view, at: 10.5), 50, 22)
+            func shown(_ times: Double...) throws -> TestPNG.Picture {
+                let view = try moving(Self.plain, 1, to: 30) { $0.fadesOffscreenListMoves = fades }
+                return try picture(view, times)
+            }
+            XCTAssertEqual(color(try shown(10), 50, 30), [255, 0, 0], "\(fades)")
+            let middle = color(try shown(10, 10.5), 50, 22)
             XCTAssertEqual(middle[0], 255, "\(fades) \(middle)")
             if fades {
                 XCTAssertTrue((100...230).contains(middle[1]), "\(middle)")
             } else {
                 XCTAssertEqual(middle[1], 255, "\(middle)")
             }
-            XCTAssertEqual(color(try picture(view, at: 11.5), 50, 30), [0, 0, 255], "\(fades)")
+            XCTAssertEqual(color(try shown(10, 11.5), 50, 30), [0, 0, 255], "\(fades)")
         }
     }
 
     func testARowThatComesOntoTheScreenFadesInItsPlace() throws {
         for fades in [true, false] {
-            let view = try moving(Self.plain, 30, to: 1) { $0.fadesOffscreenListMoves = fades }
-            XCTAssertEqual(color(try picture(view, at: 10), 50, 10), [0, 0, 255], "\(fades)")
-            let middle = color(try picture(view, at: 10.5), 50, 24)
+            func shown(_ times: Double...) throws -> TestPNG.Picture {
+                let view = try moving(Self.plain, 30, to: 1) { $0.fadesOffscreenListMoves = fades }
+                return try picture(view, times)
+            }
+            XCTAssertEqual(color(try shown(10), 50, 10), [0, 0, 255], "\(fades)")
+            let middle = color(try shown(10, 10.5), 50, 24)
             XCTAssertEqual(middle[1], 255, "\(fades) \(middle)")
             if fades {
                 XCTAssertTrue((30...180).contains(middle[0]), "\(middle)")
             } else {
-                XCTAssertEqual(middle[0], 255, "\(middle)")
+                XCTAssertEqual(middle[0], 0, "\(middle)")
             }
-            XCTAssertEqual(color(try picture(view, at: 11.5), 50, 30), [0, 255, 0], "\(fades)")
+            XCTAssertEqual(color(try shown(10, 11.5), 50, 30), [0, 255, 0], "\(fades)")
         }
     }
 
     func testAMovingRowWithABackdropIsDrawnAboveTheOthersOnIt() throws {
         for backdrop in ["accent", "nothingOfThisName", nil] {
-            let view = try moving(Self.clear, 1, to: 3) { $0.listMoveBackdrop = backdrop }
-            _ = try picture(view, at: 10)
-            let middle = try picture(view, at: 10.5)
-            let lifted = backdrop == "accent"
-            XCTAssertEqual(color(middle, 50, 56), lifted ? [255, 0, 0] : [0, 0, 255], "\(backdrop ?? "none")")
-            XCTAssertEqual(color(middle, 90, 56) == [255, 255, 255], !lifted, "\(backdrop ?? "none") \(color(middle, 90, 56))")
-            let end = try picture(view, at: 11.5)
-            XCTAssertEqual(color(end, 90, 70), [255, 255, 255], "\(backdrop ?? "none")")
-            XCTAssertEqual(color(end, 50, 70), [255, 0, 0], "\(backdrop ?? "none")")
+            func shown(_ times: Double...) throws -> TestPNG.Picture {
+                let view = try moving(Self.clear, 3, to: 1) { $0.listMoveBackdrop = backdrop }
+                return try picture(view, times)
+            }
+            let middle = try shown(10, 10.5), lifted = backdrop == "accent"
+            XCTAssertEqual(color(middle, 50, 40), lifted ? [255, 0, 0] : [0, 0, 255], "\(backdrop ?? "none")")
+            XCTAssertEqual(color(middle, 90, 40) == [255, 255, 255], !lifted, "\(backdrop ?? "none") \(color(middle, 90, 40))")
+            let end = try shown(10, 11.5)
+            XCTAssertEqual(color(end, 90, 30), [255, 255, 255], "\(backdrop ?? "none")")
+            XCTAssertEqual(color(end, 50, 30), [255, 0, 0], "\(backdrop ?? "none")")
         }
     }
 
@@ -117,7 +127,7 @@ final class ListMembersTests: XCTestCase {
             state tall = false
             ScrollView { List(spacing: 0) { for row in range(0, 10) key row {
                 HStack(spacing: 0) { Rect().fill("#000000").frame(width: 10, height: 10) }.frame(width: 100, height: row == 0 && tall ? 60 : 20)
-            } } }.frame(height: 100)
+            } } }.frame(height: 100).background("#ffffff")
             """)
             view.structuralAnimation = 1
             view.rigidListRows = rigid
@@ -131,7 +141,7 @@ final class ListMembersTests: XCTestCase {
     }
 
     func testAListedFrameIsNotRoundedToPixels() throws {
-        let source = "ZStack(alignment: .topLeading) { Rect().fill(\"#000000\").frame(width: 10, height: 10).padding(left: 10.5).id(\"dot\") }.fillWidth().fillHeight()"
+        let source = "ZStack(alignment: .topLeading) { Rect().fill(\"#000000\").frame(width: 10, height: 10).offset(x: 10.5).id(\"dot\") }.fillWidth().fillHeight().background(\"#ffffff\")"
         for ids in [[], ["dot"]] as [Set<String>] {
             let view = try view(source)
             view.fractionalLayerFrameIDs = ids
