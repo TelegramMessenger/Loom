@@ -22,7 +22,7 @@ final class VectorShotTests: XCTestCase {
             func source(_ step: Int) -> String {
                 let other = "<path d='M50 5 L90 90 L10 90 Z' fill='currentColor'/>"
                 func svg(_ body: String) -> String { "Svg(\"\"\"<svg viewBox=\"0 0 100 100\">\(body)</svg>\"\"\")" }
-                let look = ".foregroundColor(step >= 2 ? \"red\" : \"text\").frame(width: step >= 3 ? 61 : 40, height: step >= 3 ? 61 : 40).offset(x: step >= 1 ? 7.3 : 2, y: step >= 1 ? 3.7 : 2)"
+                let look = ".color(step >= 2 ? \"red\" : \"text\").frame(width: step >= 3 ? 61 : 40, height: step >= 3 ? 61 : 40).offset(x: step >= 1 ? 7.3 : 2, y: step >= 1 ? 3.7 : 2)"
                 return """
                 state step = \(step)
                 ZStack(alignment: .topLeading) {
