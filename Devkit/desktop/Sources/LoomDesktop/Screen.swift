@@ -1114,13 +1114,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         window(e).inverse?.apply(p).applying(.init(translationX: painter.swipes.offset(e), y: 0))
     }
 
-    static var reportsLift: Bool = {
-        #if os(Windows)
-        return false
-        #else
-        return true
-        #endif
-    }()
+    static var reportsLift = true
 
     private func swipe(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Bool {
         let swipes = painter.swipes, now = clock.now
