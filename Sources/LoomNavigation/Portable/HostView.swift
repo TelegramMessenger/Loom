@@ -4,17 +4,30 @@ import LoomCore
 import LoomCoreAnimation
 import LoomGeometry
 
+package protocol LoomHostMotionPlayer: AnyObject {
+    func advance(to time: TimeInterval) -> Bool
+}
+
 public enum LoomHostMotion {
     package static let timeline = LoomAnimationTimeline()
     public static var now: () -> TimeInterval = { LoomHostClock.now }
     public static var onNeedsFrame: (() -> Void)?
-    public static var isRunning: Bool { timeline.hasAnimations }
+    public static var isRunning: Bool { timeline.hasAnimations || !players.isEmpty }
+    private static var players: [LoomHostMotionPlayer] = []
+
+    package static func play(_ player: LoomHostMotionPlayer) {
+        if !players.contains(where: { $0 === player }) { players.append(player) }
+        requestFrame()
+    }
+
+    package static func stop(_ player: LoomHostMotionPlayer) { players.removeAll { $0 === player } }
 
     package private(set) static var latest = 0.0
 
     public static func advance(to time: TimeInterval) {
         latest = max(latest, time)
         timeline.advance(to: time)
+        for player in players where !player.advance(to: time) { stop(player) }
     }
 
     public static func requestFrame() { onNeedsFrame?() }
@@ -257,6 +270,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public var origin = CGPoint.zero
     public var backingScaleFactor: CGFloat = 1
     public var isVisible = true
+    public var inLiveResize = false
     public private(set) var focusTarget: LoomFocusTarget?
     public var onFocusChange: ((LoomFocusTarget?) -> Void)?
     public var isKeyWindow = true {

@@ -121,7 +121,7 @@ public struct LoomHostTextLayout {
     public private(set) var spoilers: [(range: NSRange, rect: CGRect)]
     public private(set) var spoilerColor: LoomColor?
     public let spoilerMaskBounds: CGRect?
-    let onSpoilerReveal: (() -> Void)?
+    public let onSpoilerReveal: (() -> Void)?
     public private(set) var emojis: [(range: NSRange, id: String, rect: CGRect)]
     public let inlineMediaTint: LoomColor?
     public private(set) var decoration: LoomHostTextDecoration?

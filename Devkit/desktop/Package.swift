@@ -54,7 +54,7 @@ let package = Package(
         .testTarget(name: "LoomDesktopTests", dependencies: ["LoomDesktop", documentHost, .product(name: "LoomWireBytes", package: "Loom"), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows]))], swiftSettings: capture, linkerSettings: secondTestLink),
         .executableTarget(
             name: "LoomDesktop",
-            dependencies: ["CLoomHost", documentHost, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomLayoutPlans", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom3D", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom2D", package: "Loom", condition: .when(platforms: [.linux, .windows]))] + measures,
+            dependencies: ["CLoomHost", documentHost, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomLayoutPlans", package: "Loom"), .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "LoomSpelling", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom3D", package: "Loom", condition: .when(platforms: [.linux, .windows])), .product(name: "Loom2D", package: "Loom", condition: .when(platforms: [.linux, .windows]))] + measures,
             swiftSettings: capture,
             linkerSettings: hostLink
         ),
@@ -81,7 +81,7 @@ if let rust = Context.environment["LOOM_ANDROID"] {
             name: "LoomAndroid",
             dependencies: ["CLoomHost", .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom")],
             path: "Sources/LoomDesktop",
-            exclude: ["Cards.swift", "HostWindow.swift", "Window.swift", "main.swift"],
+            exclude: ["BackSwipe.swift", "Cards.swift", "HostWindow.swift", "PageBar.swift", "Pages.swift", "Window.swift", "main.swift"],
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-u", "-Xlinker", "ANativeActivity_onCreate", rust]),
                 .linkedLibrary("android"), .linkedLibrary("log"), .linkedLibrary("dl"), .linkedLibrary("m")

@@ -10,6 +10,7 @@ final class NavigationHostTests: XCTestCase {
     private final class Screen: LoomScreenHost {
         let document: LoomView
         var events: [String] = []
+        var allowsBack = true
 
         init(_ name: String, _ source: String) throws {
             document = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), trust: .app, rendersInitially: false)
@@ -23,6 +24,7 @@ final class NavigationHostTests: XCTestCase {
         }
 
         override var enableBack: Bool { true }
+        override func invokeNavigationBack() -> Bool { allowsBack }
         override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); events.append("willAppear") }
         override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); events.append("didAppear") }
         override func viewWillDisappear(_ animated: Bool) { super.viewWillDisappear(animated); events.append("willDisappear") }
@@ -159,17 +161,101 @@ final class NavigationHostTests: XCTestCase {
         var characters: String?, charactersIgnoringModifiers: String?
     }
 
-    private func swipe(_ steps: [CGFloat]) {
-        func send(_ phase: LoomEventPhase, _ delta: CGFloat) {
-            let event = Input()
-            (event.eventPhase, event.scrollingDeltaX, event.timestamp) = (phase, delta, Self.clock)
-            _ = window.router.send(event)
-            wait(0.02)
-        }
+    @discardableResult
+    private func send(_ phase: LoomEventPhase, _ delta: CGFloat = 0) -> Bool {
+        let event = Input()
+        (event.eventPhase, event.scrollingDeltaX, event.timestamp) = (phase, delta, Self.clock)
+        let handled = window.router.send(event)
+        wait(0.02)
+        return handled
+    }
+
+    private func drag(_ steps: [CGFloat]) {
         send(.began, steps[0])
         for step in steps { send(.changed, step) }
         wait(0.2)
-        send(.ended, 0)
+    }
+
+    private func swipe(_ steps: [CGFloat]) {
+        drag(steps)
+        send(.ended)
+    }
+
+    func testDisappearingDuringASwipeReleasesTheWindowAndKeepsThePage() throws {
+        let next = try open("swiped")
+        settle()
+        let page = try XCTUnwrap(next.page?.view)
+        drag([10, 100, 120])
+        XCTAssertGreaterThan(page.shownFrame.minX, 100)
+        XCTAssertTrue(navigation.isLocked)
+        XCTAssertTrue(window.router.isSwiping)
+
+        navigation.viewWillDisappear(false)
+        XCTAssertFalse(window.router.isSwiping)
+        XCTAssertFalse(navigation.isLocked)
+        XCTAssertEqual(page.shownFrame.minX, 0)
+        XCTAssertEqual(page.shownOpacity, 1)
+        XCTAssertNil(root.view.window)
+        XCTAssertFalse(send(.ended))
+        XCTAssertTrue(navigation.controller === next)
+        XCTAssertEqual(navigation.stack.count, 2)
+
+        navigation.viewDidAppear(false)
+        swipe([10, 100, 120])
+        XCTAssertTrue(navigation.controller === root)
+    }
+
+    func testRemovingAnotherOwnerLeavesTheSwipeAlone() throws {
+        let next = try open("swiped")
+        settle()
+        drag([10, 100, 120])
+        LoomView.windowBridge.removeAllHandlers(window, next)
+        XCTAssertTrue(window.router.isSwiping)
+        XCTAssertTrue(send(.ended))
+        XCTAssertTrue(navigation.controller === root)
+    }
+
+    private func finishWhileDisappearing(_ screen: Screen, with phase: LoomEventPhase) -> [LoomSwipeTracker.Phase] {
+        var phases: [LoomSwipeTracker.Phase] = []
+        screen.hostedSwipe = { [unowned self] swipe, _, _ in
+            phases.append(swipe.phase)
+            navigation.viewWillDisappear(false)
+        }
+        send(phase)
+        screen.hostedSwipe = nil
+        return phases
+    }
+
+    func testRemovingHandlersDuringCancellationDoesNotCancelTwice() throws {
+        let next = try open("swiped")
+        settle()
+        let page = try XCTUnwrap(next.page?.view)
+        drag([10, 20, 20])
+        XCTAssertEqual(finishWhileDisappearing(next, with: .cancelled), [.cancelled])
+        XCTAssertTrue(page.isSliding)
+        settle()
+        XCTAssertEqual(page.shownFrame.minX, 0)
+        XCTAssertFalse(navigation.isLocked)
+    }
+
+    func testRemovingHandlersDuringCommitDoesNotCancel() throws {
+        let next = try open("swiped")
+        settle()
+        drag([10, 100, 120])
+        XCTAssertEqual(finishWhileDisappearing(next, with: .ended), [.committed])
+        XCTAssertTrue(navigation.controller === root)
+    }
+
+    func testRemovingHandlersDuringCommitStillAllowsAVetoToCancel() throws {
+        let next = try open("swiped")
+        settle()
+        next.allowsBack = false
+        drag([10, 100, 120])
+        XCTAssertEqual(finishWhileDisappearing(next, with: .ended), [.committed, .cancelled])
+        XCTAssertFalse(window.router.isSwiping)
+        XCTAssertFalse(navigation.isLocked)
+        XCTAssertTrue(navigation.controller === next)
+        XCTAssertEqual(next.page?.view.shownFrame.minX, 0)
     }
 
     func testASwipeAcrossThePageGoesBack() throws {

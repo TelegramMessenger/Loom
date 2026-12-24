@@ -98,7 +98,7 @@ extension LoomHostTextLayout {
     }
 }
 
-final class HostTextBoxCache: NSObject {
+final class HostTextBoxCache: HostTextCache {
     private struct WeakBox {
         weak var box: TextBox?
     }
@@ -168,7 +168,7 @@ final class HostTextBoxCache: NSObject {
         recent.append(box)
     }
 
-    fileprivate func remove(_ id: String, through generation: UInt64) {
+    func remove(_ id: String, through generation: UInt64) {
         var dropped: [TextBox] = []
         lock.lock()
         defer {
@@ -187,281 +187,16 @@ final class HostTextBoxCache: NSObject {
     }
 }
 
-public final class LoomHostText {
-    public static let shared = LoomHostText()
-    private static let generationLock = NSLock()
-    private static var generation: UInt64 = 0
-    private let lock = NSLock()
-
-    private struct Retired {
-        let id: String
-        let generation: UInt64
-        let layout: LoomHostTextLayout
-        let caches: [HostTextBoxCache]
-    }
-
-    private static func nextGenerations(_ count: Int) -> UInt64? {
-        generationLock.lock()
-        defer { generationLock.unlock() }
-        guard UInt64(count) <= UInt64.max - generation else { return nil }
-        let first = generation + 1
-        generation += UInt64(count)
-        return first
-    }
-
-    private struct Entry {
-        let layout: LoomHostTextLayout
-        let generation: UInt64
-        var previous: String?
-        var next: String?
-        weak var firstBoxCache: HostTextBoxCache?
-        var boxCaches: NSHashTable<HostTextBoxCache>?
-    }
-
-    private let limit: Int
-    private let costLimit: Int
-    let keepsTextForRegistration: Bool
-    private var entries: [String: Entry] = [:]
-    private var oldest: String?
-    private var newest: String?
-    private var totalCost = 0
-    private var newestRegistration: UInt64 = 0
-
-    public convenience init(limit: Int = 4000, costLimit: Int = 24 * 1024 * 1024) {
-        self.init(limit: limit, costLimit: costLimit, keepsTextForRegistration: false)
-    }
-
-    public init(limit: Int = 4000, costLimit: Int = 24 * 1024 * 1024, keepsTextForRegistration: Bool) {
-        self.limit = max(0, limit)
-        self.costLimit = max(0, costLimit)
-        self.keepsTextForRegistration = keepsTextForRegistration
-    }
-
-    func isNewestRegistration(_ generation: UInt64) -> Bool {
-        guard keepsTextForRegistration else { return false }
-        lock.lock()
-        defer { lock.unlock() }
-        return newestRegistration == generation
-    }
-
-    @discardableResult
-    public func register(_ id: String, _ layout: LoomHostTextLayout) -> UInt64 {
-        var retired: [Retired] = []
-        lock.lock()
-        let generation = Self.nextGenerations(1) ?? UInt64.max
-        remove(id, into: &retired)
-        linkNewest(id, Entry(layout: layout, generation: generation))
-        totalCost += layout.estimatedCost
-        while let oldest, entries.count > limit || totalCost > costLimit {
-            remove(oldest, into: &retired)
-        }
-        lock.unlock()
-        Self.release(retired)
-        return generation
-    }
-
-    public func admit(_ batch: [(id: String, layout: LoomHostTextLayout)]) -> [UInt64]? {
-        var ids: Set<String> = []
-        ids.reserveCapacity(batch.count)
-        var batchCost = 0
-        for (id, layout) in batch {
-            guard ids.insert(id).inserted else { return nil }
-            batchCost += layout.estimatedCost
-        }
-        lock.lock()
-        defer { lock.unlock() }
-        guard batch.count <= limit - entries.count, batchCost <= costLimit - totalCost,
-              !batch.contains(where: { entries[$0.id] != nil }),
-              let first = Self.nextGenerations(batch.count) else { return nil }
-
-        var generations: [UInt64] = []
-        generations.reserveCapacity(batch.count)
-        var generation = first
-        for (id, layout) in batch {
-            linkNewest(id, Entry(layout: layout, generation: generation))
-            totalCost += layout.estimatedCost
-            generations.append(generation)
-            generation &+= 1
-        }
-        return generations
-    }
-
-    public func unregister(_ id: String) {
-        var retired: [Retired] = []
-        lock.lock()
-        _ = Self.nextGenerations(1)
-        remove(id, into: &retired)
-        lock.unlock()
-        Self.release(retired)
-    }
-
-    public func removeScope(_ scope: String) {
-        var retired: [Retired] = []
-        lock.lock()
-        _ = Self.nextGenerations(1)
-        let ids = entries.keys.filter { id in
-            guard let separator = id.unicodeScalars.firstIndex(of: "/") else { return false }
-            return id[..<separator] == scope
-        }
-        for id in ids { remove(id, into: &retired) }
-        lock.unlock()
-        Self.release(retired)
-    }
-
-    public func purge(keepingNewest count: Int) {
-        var retired: [Retired] = []
-        lock.lock()
-        while let oldest, entries.count > max(0, count) {
-            remove(oldest, into: &retired)
-        }
-        lock.unlock()
-        Self.release(retired)
-    }
-
-    private static func release(_ retired: [Retired]) {
-        for entry in retired {
-            for cache in entry.caches { cache.remove(entry.id, through: entry.generation) }
-        }
-    }
-
-    private func linkNewest(_ id: String, _ entry: Entry) {
-        var entry = entry
-        entry.previous = newest
-        entry.next = nil
-        entries[id] = entry
-        if let newest {
-            entries[newest]?.next = id
-        } else {
-            oldest = id
-        }
-        newest = id
-        if keepsTextForRegistration { newestRegistration = entry.generation }
-    }
-
-    private func remove(_ id: String, into retired: inout [Retired]) {
-        guard let entry = entries.removeValue(forKey: id) else { return }
-        unlink(entry)
-        totalCost -= entry.layout.estimatedCost
-        var caches = entry.boxCaches?.allObjects ?? []
-        if let first = entry.firstBoxCache { caches.append(first) }
-        retired.append(Retired(id: id, generation: entry.generation, layout: entry.layout, caches: caches))
-    }
-
-    private func unlink(_ entry: Entry) {
-        if let previous = entry.previous {
-            entries[previous]?.next = entry.next
-        } else {
-            oldest = entry.next
-        }
-        if let next = entry.next {
-            entries[next]?.previous = entry.previous
-        } else {
-            newest = entry.previous
-            if keepsTextForRegistration {
-                newestRegistration = newest.flatMap { entries[$0]?.generation } ?? 0
-            }
-        }
-    }
-
-    public func entry(_ id: String) -> (layout: LoomHostTextLayout, generation: UInt64)? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard let entry = entryLocked(id) else { return nil }
-        return (entry.layout, entry.generation)
-    }
-
-    private func entryLocked(_ id: String) -> Entry? {
-        guard let entry = entries[id] else { return nil }
-        if id != newest {
-            unlink(entry)
-            linkNewest(id, entry)
-        }
-        return entry
-    }
-
+extension LoomHostText {
     func cachedBox(_ id: String, cache: HostTextBoxCache, resolve: (LoomHostTextLayout, UInt64) -> TextBox?) -> TextBox? {
-        lock.lock()
-        guard let entry = entryLocked(id) else {
-            lock.unlock()
-            return nil
-        }
-        attach(cache, to: id, entry: entry)
-        lock.unlock()
-        guard let box = resolve(entry.layout, entry.generation) else { return nil }
+        guard let entry = entry(id, attaching: cache), let box = resolve(entry.layout, entry.generation) else { return nil }
         if !keepsTextForRegistration { cache.retain(box) }
-        lock.lock()
-        let current = entries[id]?.generation == entry.generation
-        lock.unlock()
-        if !current { cache.remove(id, through: entry.generation) }
+        if !isCurrent(id, entry.generation) { cache.remove(id, through: entry.generation) }
         return box
-    }
-
-    private func attach(_ cache: HostTextBoxCache, to id: String, entry: Entry) {
-        if let caches = entry.boxCaches {
-            caches.add(cache)
-        } else if let first = entry.firstBoxCache {
-            if first !== cache {
-                let caches = NSHashTable<HostTextBoxCache>.weakObjects()
-                caches.add(first)
-                caches.add(cache)
-                entries[id]?.firstBoxCache = nil
-                entries[id]?.boxCaches = caches
-            }
-        } else {
-            entries[id]?.firstBoxCache = cache
-        }
     }
 
     func boxKeyCount(in cache: HostTextBoxCache) -> Int {
         cache.keyCount
-    }
-
-    public func layout(_ id: String) -> LoomHostTextLayout? {
-        entry(id)?.layout
-    }
-
-    public var count: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return entries.count
-    }
-
-    public var cost: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return totalCost
-    }
-
-    public func removeAll() {
-        purge(keepingNewest: 0)
-    }
-
-    public static let spanShape = LoomShape.of(sorted: ["gen", "host", "text"])
-
-    @inline(__always)
-    public static func span(id: String, generation: Int, text: String) -> Value {
-        .record(LoomRecord(shape: spanShape, values: [.int(generation), .string(id), .string(text)]))
-    }
-
-    @inline(__always)
-    public static func span(id: String, generation: UInt64, text: String) -> Value {
-        span(id: id, generation: Int(generation), text: text)
-    }
-
-    @inline(__always)
-    public static func spans(id: String, generation: Int, text: String) -> Value {
-        .list([span(id: id, generation: generation, text: text)])
-    }
-
-    @inline(__always)
-    public static func spans(id: String, generation: UInt64, text: String) -> Value {
-        .list([span(id: id, generation: Int(generation), text: text)])
-    }
-
-    static func id(_ spans: Value) -> String? {
-        guard case let .list(items) = spans, items.count == 1, case let .record(record) = items[0],
-              let id = record["host"]?.asString, !id.isEmpty else { return nil }
-        return id
     }
 }
 
