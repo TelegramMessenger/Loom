@@ -903,8 +903,8 @@ impl<'a> Shaper<'a> {
     }
 }
 
-fn ends_a_line(text: &str) -> bool {
-    text.ends_with(['\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
+fn never_joins(text: &str) -> bool {
+    text.ends_with(['\t', '\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
 }
 
 fn clusters_of(text: &str, advances: &[(usize, f32)], clusters: &mut Vec<LoomTextCluster>) {
@@ -920,7 +920,7 @@ fn clusters_of(text: &str, advances: &[(usize, f32)], clusters: &mut Vec<LoomTex
                 glyphs += 1;
                 at += 1;
             }
-            let alone = text.as_bytes()[index] == b'\t' || ends_a_line(&text[..index]) || ends_a_line(&text[..to]);
+            let alone = never_joins(&text[..index]) || never_joins(&text[..to]);
             match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
                 Some(last) => last.length += 1,
                 None => clusters.push(LoomTextCluster { start: index as u32, length: 1, advance, rtl: false }),
@@ -940,7 +940,7 @@ fn clusters_of(text: &str, advances: &[(usize, f32)], clusters: &mut Vec<LoomTex
         }
         let piece = &text[from..to];
         let length = piece.encode_utf16().count() as u32;
-        let alone = piece == "\t" || ends_a_line(&text[..from]) || ends_a_line(piece);
+        let alone = never_joins(&text[..from]) || never_joins(piece);
         match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
             Some(last) => last.length += length,
             None => clusters.push(LoomTextCluster { start: units, length, advance, rtl: right_to_left(piece) }),
@@ -2387,7 +2387,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_line_break_without_a_glyph_stays_a_break_of_its_own() {
+    fn a_character_without_a_glyph_joins_neither_a_line_break_nor_a_tab() {
         for (text, glyphs, expected) in [
             ("bc\r\n\u{2028}\u{5d0}", &[0, 1, 2, 3, 7][..], &[1, 1, 2, 1, 1][..]),
             ("ab\u{2028}\u{5d0}", &[0, 1, 5], &[1, 1, 1, 1]),
@@ -2395,6 +2395,7 @@ pub mod tests {
             ("a\u{2029}\u{2029}\u{5d0}", &[0, 7], &[1, 1, 1, 1]),
             ("a\u{b}\u{c}b", &[0, 3], &[1, 1, 1, 1]),
             ("fi\u{5d0}", &[0, 2], &[2, 1]),
+            ("a\t\u{200c}\u{5d0}", &[0, 1, 5], &[1, 1, 1, 1]),
         ] {
             let advances: Vec<_> = glyphs.iter().map(|&at| (at, 7.)).collect();
             let mut clusters = Vec::new();
