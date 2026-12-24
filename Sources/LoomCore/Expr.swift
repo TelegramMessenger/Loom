@@ -268,6 +268,7 @@ public struct Expr: Hashable {
         fileprivate private(set) var fields: [SlotField] = []
         fileprivate private(set) var callers: [(index: Int, end: Int, lowest: Int)] = []
         fileprivate private(set) var edges: [(index: Int32, base: UInt8?)] = []
+        fileprivate private(set) var callsLater = false
         private var openSlot: Int?
         private var lowestLocal = Int.max
         private var expression = 0
@@ -316,12 +317,17 @@ public struct Expr: Hashable {
 
         mutating func add(apply f: Int32) {
             applies = true
-            edges.append((f, nil))
+            add(call: f, nil)
         }
 
         mutating func add(each f: Int32, _ base: UInt8) {
             iterates = true
+            add(call: f, base)
+        }
+
+        private mutating func add(call f: Int32, _ base: UInt8?) {
             edges.append((f, base))
+            if Int(f) > expression { callsLater = true }
         }
 
         mutating func addBuilding() { builds = true }
@@ -455,9 +461,12 @@ public struct Expr: Hashable {
         let callers = facts.callers, edges = facts.edges
         guard !callers.isEmpty else { return }
         var captured: [Int: Int] = [:]
-        var visits = [Int](repeating: -1, count: callers.count), changes = [Int](repeating: -1, count: exprs.count)
+        var visits: [Int] = [], changes: [Int] = []
+        if facts.callsLater {
+            visits = [Int](repeating: 0, count: callers.count)
+            changes = [Int](repeating: 0, count: exprs.count)
+        }
         var time = 0
-        var readsLaterCaller = false
         for pass in 0...VM.callDepthLimit {
             var changed = false
             var start = 0
@@ -466,8 +475,8 @@ public struct Expr: Hashable {
                 let calls = start..<end
                 start = end
                 if pass > 0, !calls.contains(where: { exprs.indices.contains(Int(edges[$0].index)) && changes[Int(edges[$0].index)] > visits[caller] }) { continue }
-                visits[caller] = time
                 time += 1
+                if facts.callsLater { visits[caller] = time }
                 var deps = exprs[i].depSet
                 var whole = exprs[i].wholeDeps
                 var fields = exprs[i].fieldDeps
@@ -477,7 +486,6 @@ public struct Expr: Hashable {
                 for call in calls {
                     let (index, base) = edges[call], f = Int(index)
                     guard exprs.indices.contains(f) else { continue }
-                    if f > i, exprs[f].calls { readsLaterCaller = true }
                     deps.formUnion(exprs[f].depSet)
                     if let info = exprs[f].fieldInfo {
                         whole.formUnion(info.whole)
@@ -494,12 +502,12 @@ public struct Expr: Hashable {
                 let widened = exprs[i].widen(deps, whole, fields, refinable)
                 if lowest != previous { captured[i] = lowest }
                 if widened || lowest != previous {
-                    changes[i] = time
+                    if facts.callsLater { changes[i] = time + 1 }
                     changed = true
                 }
                 if lowest != Int.max && !exprs[i].usesLocals { exprs[i].usesLocals = true }
             }
-            if !changed || !readsLaterCaller { break }
+            if !changed || !facts.callsLater { break }
         }
     }
 

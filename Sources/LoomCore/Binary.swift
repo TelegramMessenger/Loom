@@ -205,17 +205,9 @@ struct Reader {
     }
 
     static func isASCII(_ bytes: [UInt8], _ start: Int, _ end: Int) -> Bool {
-        var bits: UInt64 = 0
-        var i = start
-        while i + 8 <= end {
-            bits |= word(bytes, i)
-            i += 8
-        }
-        while i < end {
-            bits |= UInt64(bytes[i])
-            i += 1
-        }
-        return bits & 0x8080_8080_8080_8080 == 0
+        var bits: UInt8 = 0
+        for i in start..<end { bits |= bytes[i] }
+        return bits < 0x80
     }
 
     mutating func chargeInstructions(_ count: Int) throws {
