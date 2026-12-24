@@ -136,6 +136,20 @@ final class RasterMaterialLane3D {
             recent[column] = Block(owner: owner, row: row, color: color)
             return true
         }
+        if step == 1 {
+            var points = seen
+            for i in 0..<4 where seen[i] && finds(x + i) {
+                let color = recent[x + i].color
+                (colors.x[i], colors.y[i], colors.z[i], points[i]) = (color.x, color.y, color.z, false)
+            }
+            guard any(points) else { return colors }
+            let made = shaded(frame, triangle, material, machine, shares, x: x, y: y, points)
+            for i in 0..<4 where points[i] {
+                (colors.x[i], colors.y[i], colors.z[i]) = (made.x[i], made.y[i], made.z[i])
+                if clashes { blocks[key(owner, x + i, y, step)] = F4(made[i], 0) }
+            }
+            return colors
+        }
         for i in 0..<4 where seen[i] {
             let column = (x + i) / step
             if !finds(column) {
@@ -215,7 +229,7 @@ final class RasterMaterialLane3D {
 }
 
 final class RasterMaterials3D {
-    static let work = 2e7
+    static let work = 5e7
     static let margin = 0.75
 
     private var slots: [String: Int?] = [:]

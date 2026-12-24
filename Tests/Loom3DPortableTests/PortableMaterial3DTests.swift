@@ -298,7 +298,7 @@ final class PortableMaterial3DTests: XCTestCase {
         }
         func level(_ at: Int) -> Double { ((Double(at) + 0.5) / 25 - 2) * 127.5 + 127.5 }
         let square = "Mesh(geometry: \(Self.square)).material(.shader(\"made\"))"
-        let fine = try draw(.user, Self.material(body(8), square)), coarse = try draw(.user, Self.material(body(64), square))
+        let fine = try draw(.user, Self.material(body(8), square)), coarse = try draw(.user, Self.material(body(100), square))
         for y in 28 ..< 72 {
             let row: Int = y / 4 * 4
             for x in 28 ..< 72 {
@@ -310,7 +310,7 @@ final class PortableMaterial3DTests: XCTestCase {
             }
         }
         let row = (0 ..< 16).map { "Mesh(geometry: \(Self.square)).scale(0.25).position([\(Double($0 % 4) - 1.5), \(Double($0 / 4) - 1.5), 0]).color(\"#FF0000\").material(.shader(\"made\"))" }.joined(separator: "\n")
-        let many = try draw(.user, Self.material(body(28), row))
+        let many = try draw(.user, Self.material(body(44), row))
         for i in 0 ..< 16 {
             let shown = pixel(many, 12 + i % 4 * 25, 87 - i / 4 * 25)
             XCTAssertEqual(Double(shown.x), 127.5, accuracy: 35, "\(i)")
@@ -334,7 +334,7 @@ final class PortableMaterial3DTests: XCTestCase {
             }
         }
         XCTAssertEqual(try whites(5, 24), 0)
-        let lost = try whites(10, 128)
+        let lost = try whites(10, 200)
         XCTAssertGreaterThan(lost, 0)
         XCTAssertLessThan(lost, 100)
     }
