@@ -185,6 +185,7 @@ public struct MetalGlassOptions: Hashable {
     public var pyramidImpl: String = "apple"
     public var pyramidApronK: Double = 3.0.squareRoot()
     public var pyramidEdgeMode: Int = 2
+    public var pyramidReach: Double = 2
     public var pyramidExtraOutset: Double = 0
     public var pyramidCoversStretch = false
     public var pyramidYUp: Bool = true
@@ -1026,7 +1027,7 @@ public struct MetalGlassPyramidPlan: Equatable {
         let m = scene.marginWidth + opts.pyramidExtraOutset
         func span(_ k: Int) -> (window: Int, low: Int, high: Int) {
             let window = Int(floor(scene.canvas[k] * c + eps))
-            return (window, max(0, Int(ceil((u[k] - m - 2) * c - eps))), min(window, Int(floor((u[k] + u[k + 2] + m + 2) * c + eps))))
+            return (window, max(0, Int(ceil((u[k] - m - opts.pyramidReach) * c - eps))), min(window, Int(floor((u[k] + u[k + 2] + m + opts.pyramidReach) * c + eps))))
         }
         let across = span(0), down = span(1)
         windowTexels = [across.window, down.window]

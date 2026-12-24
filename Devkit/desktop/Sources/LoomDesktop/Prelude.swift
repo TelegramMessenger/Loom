@@ -19,13 +19,26 @@ struct Prelude {
     private var inputs: [String] = []
     private var declarations: Data?
     private var contracts: Data?
+    private static let lock = NSLock()
     private static var known: [URL: Prelude] = [:]
+
+    static func files(_ file: URL) -> [URL] {
+        let folder = file.deletingLastPathComponent()
+        let folders = ["modules", "families"].map(folder.appendingPathComponent)
+        return [file] + ["TelegramLibraries.json", "contracts.json"].map(folder.appendingPathComponent) + folders + folders.flatMap(sources)
+    }
+
+    private static func sources(_ folder: URL) -> [URL] {
+        let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        return (files ?? []).filter { $0.pathExtension == "loom" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
 
     static func cached(_ file: URL?, refresh: Bool = false) throws -> Prelude {
         guard let file else { return try Prelude(nil) }
-        if !refresh, let made = known[file] { return made }
-        let made = try Prelude(file, previous: known[file])
-        known[file] = made
+        let previous = lock.withLock { known[file] }
+        if !refresh, let previous { return previous }
+        let made = try Prelude(file, previous: previous)
+        lock.withLock { known[file] = made }
         return made
     }
 
@@ -38,14 +51,10 @@ struct Prelude {
         }
         let folder = file.deletingLastPathComponent()
         let core = try String(contentsOf: file, encoding: .utf8)
-        let sources = { (name: String) -> [URL] in
-            let files = try? FileManager.default.contentsOfDirectory(at: folder.appendingPathComponent(name), includingPropertiesForKeys: nil)
-            return (files ?? []).filter { $0.pathExtension == "loom" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        }
-        for module in sources("modules") {
+        for module in Self.sources(folder.appendingPathComponent("modules")) {
             LoomHostModules.register("telegram:" + module.deletingPathExtension().lastPathComponent, text: try String(contentsOf: module, encoding: .utf8))
         }
-        let families = try sources("families").map {
+        let families = try Self.sources(folder.appendingPathComponent("families")).map {
             LoomPreludeBundle.Family(name: $0.deletingPathExtension().lastPathComponent, text: try String(contentsOf: $0, encoding: .utf8))
         }
         func read(_ name: String) throws -> Data? {
@@ -190,24 +199,24 @@ struct Prelude {
         }
         let registry = LoomLibraries.standard.merged(with: declared)
         if registry.function("ui.pass", kind: .action) != nil {
-            registry.implementAction("ui.pass") { _, call in (call.origin as? Screen)?.passEvent() }
+            registry.implementAction("ui.pass") { _, call in (call.renderer as? Screen)?.passEvent() }
         }
         Screen.implementMenu(in: registry)
         Screen.implementConfirm(in: registry)
         if registry.function("ui.focus", kind: .action) != nil {
             registry.implementAction("ui.focus") { arguments, call in
                 guard let id = arguments.first?.asString else { return }
-                (call.origin as? Screen)?.wantFocus(id, selectAll: arguments.count > 1 && arguments[1].isTruthy)
+                (call.renderer as? Screen)?.wantFocus(id, selectAll: arguments.count > 1 && arguments[1].isTruthy)
             }
         }
         if registry.function("ui.shake", kind: .action) != nil {
             registry.implementAction("ui.shake") { arguments, call in
                 guard let id = arguments.first?.asString else { return }
-                (call.origin as? Screen)?.wantShake(id, silent: arguments.count > 1 && arguments[1].isTruthy)
+                (call.renderer as? Screen)?.wantShake(id, silent: arguments.count > 1 && arguments[1].isTruthy)
             }
         }
         if registry.function("ui.unfocus", kind: .action) != nil {
-            registry.implementAction("ui.unfocus") { _, call in (call.origin as? Screen)?.endEditing() }
+            registry.implementAction("ui.unfocus") { _, call in (call.renderer as? Screen)?.endEditing() }
         }
         return registry
     }
