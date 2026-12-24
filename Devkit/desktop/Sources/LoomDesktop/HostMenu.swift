@@ -1000,7 +1000,7 @@ extension Screen {
             return nil
         }
         guard let target = find(runtime.root) else { return nil }
-        return window(target).then(placement).bounds(CGRect(origin: .zero, size: target.frame.size))
+        return layer(target).then(placement).bounds(CGRect(origin: .zero, size: target.layerFrame.size))
     }
 
     @discardableResult

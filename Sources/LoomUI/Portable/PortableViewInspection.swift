@@ -160,7 +160,8 @@ public extension LoomView {
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
         updateIfPending()
-        return surface.snapshot(scale: scale)
+        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale) else { return nil }
+        return surface.snapshot(scale: pixels.scale)
     }
 
     func snapshotPicture(in region: CGRect) -> LoomPixelImage? {
