@@ -21,7 +21,7 @@ struct RasterSurface3D {
     var flipsBack = false
     var casts = true
     var receives = true
-    var custom = false
+    var shader = -1
 
     init(material: UInt8, roughness: UInt8, metalness: UInt8, ascii: Bool = false) {
         kind = material == SceneMaterialShader.kind && !ascii ? 1 : material & 3
@@ -79,7 +79,7 @@ struct RasterLight3D {
     }
 
     func isUniform(_ surface: RasterSurface3D) -> Bool {
-        guard surface.texture < 0 else { return false }
+        guard surface.texture < 0, surface.shader < 0 else { return false }
         if surface.kind == RasterSurface3D.unlit { return true }
         return surface.kind == 1 && sunClouds == nil && points.isEmpty && contacts.count == 0 && (shadow == nil || !surface.receives)
     }

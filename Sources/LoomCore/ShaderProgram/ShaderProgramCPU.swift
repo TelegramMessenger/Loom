@@ -18,10 +18,11 @@ public final class LoomShaderMachine {
     static let maxLevels = 256
 
     public let kind: LoomShaderKind
+    public let cost: Double
     var registers: [Float]
     private let entry: Block
     private let result: Int
-    private let inputs: [LoomShaderInput: Int]
+    private let inputs: [Range<Int>]
     private let arguments: Int
     private let samplers = SamplerBox()
 
@@ -37,21 +38,27 @@ public final class LoomShaderMachine {
         registers = b.initial
         entry = b.entry
         result = b.result
-        inputs = b.inputs
+        cost = b.costs[b.costs.count - 1]
+        inputs = LoomShaderInput.allCases.map { input in
+            guard b.reads.contains(input), let at = b.inputs[input] else { return 0 ..< 0 }
+            return at ..< at + input.type.components
+        }
         arguments = b.arguments
     }
 
     public func set(_ input: LoomShaderInput, _ v: SIMD4<Float>) {
-        guard let at = inputs[input] else { return }
-        for k in 0 ..< min(4, input.type.components) { registers[at + k] = v[k] }
+        let slot = inputs[input.rawValue]
+        for k in 0 ..< min(4, slot.count) { registers[slot.lowerBound + k] = v[k] }
     }
 
     public func set(_ input: LoomShaderInput, _ values: [Float]) {
-        guard let at = inputs[input] else { return }
-        for k in 0 ..< min(values.count, input.type.components) { registers[at + k] = values[k] }
+        let slot = inputs[input.rawValue]
+        for k in 0 ..< min(values.count, slot.count) { registers[slot.lowerBound + k] = values[k] }
     }
 
-    public func uses(_ input: LoomShaderInput) -> Bool { inputs[input] != nil }
+    public func uses(_ input: LoomShaderInput) -> Bool { !inputs[input.rawValue].isEmpty }
+
+    public var bytes: Int { registers.count * MemoryLayout<Float>.stride }
 
     public func setArgument(_ index: Int, _ v: SIMD4<Float>) {
         guard (0 ..< 8).contains(index) else { return }
@@ -88,6 +95,7 @@ struct LoomShaderMachineBuilder {
     var entry: Block = { _ in .done }
     var result = 0
     var inputs: [LoomShaderInput: Int] = [:]
+    var reads: Set<LoomShaderInput> = []
     var arguments = 0
     var globals: [Int] = []
     var functions: [(locals: [Int], result: Int, body: Block)] = []
@@ -98,6 +106,8 @@ struct LoomShaderMachineBuilder {
     var level = 0
     var deepest = 0
     var levels: [Int] = []
+    var cost = 0.0
+    var costs: [Double] = []
 
     init(program: LoomShaderProgram, samplers: LoomShaderMachine.SamplerBox) {
         self.program = program
@@ -110,6 +120,7 @@ struct LoomShaderMachineBuilder {
         let at = initial.count
         guard at + n <= LoomShaderMachine.maxRegisters else { throw fail() }
         initial += Array(repeating: 0, count: n)
+        cost += Double(n)
         return at
     }
 
@@ -132,12 +143,14 @@ struct LoomShaderMachineBuilder {
         for (i, f) in program.functions.enumerated() {
             function = f
             functionIndex = i
+            cost = 0
             locals = try f.locals.map { try alloc($0.components) }
             returnSlot = try alloc(f.returns.components)
             deepest = 0
             let body = try block(f.body)
             guard deepest <= LoomShaderMachine.maxLevels else { throw fail() }
             levels.append(deepest)
+            costs.append(cost)
             functions.append((locals, returnSlot, body))
         }
         entry = functions[functions.count - 1].body
@@ -179,6 +192,7 @@ struct LoomShaderMachineBuilder {
     mutating func stmt(_ s: LoomShaderStmt) throws -> Block {
         switch s {
         case let .assign(slot, path, e):
+            cost += Double(1 + type(e).components)
             var t = function!.locals[slot]
             let base = locals[slot]
             var steps: [(index: Code?, at: Int, count: Int, width: Int)] = []
@@ -222,6 +236,7 @@ struct LoomShaderMachineBuilder {
                 return .next
             }
         case let .branch(c, a, b):
+            cost += 1
             let (code, at) = try expr(c)
             let yes = try block(a), no = try block(b)
             return { r in
@@ -231,7 +246,9 @@ struct LoomShaderMachineBuilder {
         case let .loop(slot, start, count, step, body):
             let at = locals[slot]
             let unsigned = function!.locals[slot] == .uint
+            let outside = cost
             let inner = try block(body)
+            cost = outside + (cost - outside + 1) * Double(count)
             return { r in
                 for k in 0 ..< count {
                     let v = start &+ Int32(k) &* step
@@ -245,6 +262,7 @@ struct LoomShaderMachineBuilder {
                 return .next
             }
         case let .result(e):
+            cost += Double(1 + function!.returns.components)
             guard let e else { return { _ in .done } }
             let (code, src) = try expr(e)
             let n = function!.returns.components
@@ -281,7 +299,9 @@ struct LoomShaderMachineBuilder {
             return (nil, at)
         case let .local(slot): return (nil, locals[slot])
         case let .global(i): return (nil, globals[i])
-        case let .input(i): return (nil, inputs[i] ?? 0)
+        case let .input(i):
+            reads.insert(i)
+            return (nil, inputs[i] ?? 0)
         case let .argument(i):
             let (code, at) = try expr(i)
             let unsigned = type(i).scalar == .uint
@@ -325,6 +345,7 @@ struct LoomShaderMachineBuilder {
         case let .call(f, args):
             let callee = functions[f]
             deepest = max(deepest, level + levels[f])
+            cost += costs[f] + Double(1 + program.functions[f].returns.components)
             var codes: [(Code?, Int, Int, Int)] = []
             for (i, a) in args.enumerated() {
                 let (code, at) = try expr(a)
@@ -445,6 +466,7 @@ struct LoomShaderMachineBuilder {
             let cols = bt.isMatrix ? bt.columns : 1
             let rowsOut = at.isMatrix ? at.size : 1
             let vectorLeft = !at.isMatrix
+            cost += Double((inner - 1) * t.components)
             return ({ r in
                 ac?(&r)
                 bc?(&r)
@@ -638,6 +660,7 @@ struct LoomShaderMachineBuilder {
             }
         case .determinant:
             let size = first.size
+            cost += size == 2 ? 7 : size == 3 ? 14 : 100
             return run { r in
                 func m(_ col: Int, _ row: Int) -> Float { r[a + col * size + row] }
                 switch size {
@@ -646,9 +669,8 @@ struct LoomShaderMachineBuilder {
                 default:
                     var s: Float = 0
                     for j in 0 ..< 4 {
-                        var minor: [Float] = []
-                        for col in 1 ..< 4 { for row in 0 ..< 4 where row != j { minor.append(m(col, row)) } }
-                        let d3 = minor[0] * (minor[4] * minor[8] - minor[7] * minor[5]) - minor[3] * (minor[1] * minor[8] - minor[7] * minor[2]) + minor[6] * (minor[1] * minor[5] - minor[4] * minor[2])
+                        let x = j == 0 ? 1 : 0, y = j < 2 ? 2 : 1, z = j < 3 ? 3 : 2
+                        let d3 = m(1, x) * (m(2, y) * m(3, z) - m(3, y) * m(2, z)) - m(2, x) * (m(1, y) * m(3, z) - m(3, y) * m(1, z)) + m(3, x) * (m(1, y) * m(2, z) - m(2, y) * m(1, z))
                         s += (j % 2 == 0 ? 1 : -1) * m(0, j) * d3
                     }
                     r[dst] = s

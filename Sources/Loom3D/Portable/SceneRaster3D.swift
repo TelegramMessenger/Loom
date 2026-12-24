@@ -29,7 +29,7 @@ final class SceneRaster3D {
 
     private var frame = RasterFrame3D()
     private var lanes: [RasterLane3D] = []
-    private let materials = RasterMaterials3D()
+    private(set) var materials = RasterMaterials3D()
     private(set) var pixels: [UInt8] = []
     private(set) var asciiDepth: [Float] = []
     private(set) var asciiInfo: [SIMD4<UInt8>] = []
@@ -62,14 +62,14 @@ final class SceneRaster3D {
     var bytes: Int {
         let ascii = (asciiDepth.capacity + asciiInfo.capacity) * 4 + (asciiSets.capacity + asciiTints.capacity) * 16
         return ascii + pixels.capacity + lanes.reduce(0) { $0 + $1.bytes } + (frame.light.shadow?.bytes ?? 0)
-            + (frame.glyphs?.bytes ?? 0) + (frame.grass?.bytes ?? 0)
-            + frame.vertices.capacity * MemoryLayout<RasterVertex3D>.stride
+            + (frame.glyphs?.bytes ?? 0) + (frame.grass?.bytes ?? 0) + materials.bytes
+            + frame.vertices.capacity * MemoryLayout<RasterVertex3D>.stride + frame.locals.capacity * MemoryLayout<RasterGlyphs3D.Vertex>.stride
             + frame.emissions.capacity * MemoryLayout<RasterEmission3D>.stride
             + frame.triangles.capacity * MemoryLayout<RasterTriangle3D>.stride + frame.bands.reduce(0) { $0 + $1.capacity * 4 }
     }
 
     func release() {
-        (frame, lanes, pixels) = (RasterFrame3D(), [], [])
+        (frame, lanes, pixels, materials) = (RasterFrame3D(), [], [], RasterMaterials3D())
         animatesClouds = false
         releaseAscii()
     }
@@ -92,6 +92,7 @@ final class SceneRaster3D {
             frame.glyphs = nil
         }
         frame.add(scene, view, materials, view.linear ? nil : glyphMask, grass)
+        frame.settle(materials)
         animatesClouds = frame.light.clouds != nil && view.phases.cloudsMoving && frame.receivesSun
         if !sprites.isEmpty { frame.addEmitters(scene, view, sprites) }
         finish()
@@ -137,11 +138,16 @@ final class SceneRaster3D {
         if lanes.count > count { lanes.removeLast(lanes.count - count) }
         let ascii = frame.asciiSets != nil
         for (i, lane) in lanes.enumerated() { lane.resize(width: frame.width, bands: (bands - i + count - 1) / count, ascii: ascii) }
+        let frames = frame.materials.isEmpty ? Array(repeating: frame, count: count) : materials.lanes(count, width: frame.width).prefix(count).map { shading in
+            var frame = frame
+            frame.shading = shading
+            return frame
+        }
         if count == 1 {
-            lanes[0].draw(frame, first: 0, step: 1)
+            lanes[0].draw(frames[0], first: 0, step: 1)
         } else {
-            let lanes = lanes, frame = frame
-            DispatchQueue.concurrentPerform(iterations: count) { lanes[$0].draw(frame, first: $0, step: count) }
+            let lanes = lanes
+            DispatchQueue.concurrentPerform(iterations: count) { lanes[$0].draw(frames[$0], first: $0, step: count) }
         }
         let size = frame.width * frame.height, block = frame.width * RasterLane3D.bandHeight
         if pixels.count != size * 4 { pixels = Array(repeating: 0, count: size * 4) }
@@ -194,6 +200,8 @@ extension RasterFrame3D {
         triangles.removeAll(keepingCapacity: true)
         surfaces.removeAll(keepingCapacity: true)
         textures.removeAll(keepingCapacity: true)
+        materials.removeAll(keepingCapacity: true)
+        locals.removeAll(keepingCapacity: true)
         firstEmission = .max
         emissions.removeAll(keepingCapacity: true)
         let count = (height + RasterLane3D.bandHeight - 1) / RasterLane3D.bandHeight
@@ -281,57 +289,79 @@ extension RasterFrame3D {
         } else if node.kind == .mesh || node.kind == .voxels,
                   let mesh = node.deformedMesh ?? node.mesh, mesh.triangles <= view.triangles - drawnTriangles, let data = mesh.rasterData {
             drawnTriangles += mesh.triangles
-            if !view.ascii, node.material == SceneMaterialShader.kind, let shader = node.materialShader, let machine = materials.machine(shader.name, in: scene) {
-                addShaded(data, node, shader, machine, view, scene)
+            if !view.ascii, node.material == SceneMaterialShader.kind, let shader = node.materialShader, let slot = materials.slot(shader.name, in: scene) {
+                addShaded(data, node, shader, slot, materials.machines[slot], view, scene)
             } else {
                 add(data, node, view)
             }
         }
     }
 
-    private mutating func addShaded(_ data: MeshData, _ node: Node3D, _ shader: SceneMaterialShader, _ machine: LoomShaderMachine, _ view: SceneView3D, _ scene: Scene3DModel) {
+    private mutating func addShaded(_ data: MeshData, _ node: Node3D, _ shader: SceneMaterialShader, _ slot: Int, _ machine: LoomShaderMachine, _ view: SceneView3D, _ scene: Scene3DModel) {
         let instance = node.instance, base = vertices.count, whole = view.viewProj * instance, tint = Self.unpacked(node.color), turn = Self.normals(instance)
         let (c0, c1, c2, c3) = whole.columns, (m0, m1, m2, m3) = instance.columns
-        let linear = (F3(m0.x, m0.y, m0.z), F3(m1.x, m1.y, m1.z), F3(m2.x, m2.y, m2.z)), back = RasterMaterials3D.inverse(linear)
-        let offset = view.eye - F3(m3.x, m3.y, m3.z), localEye = back.0 * offset.x + back.1 * offset.y + back.2 * offset.z
-        machine.set(.camera, SIMD4(view.eye.x, view.eye.y, view.eye.z, 1))
-        let towards = -view.lighting.direction
-        machine.set(.light, SIMD4(towards.x, towards.y, towards.z, 1))
-        machine.set(.viewport, SIMD4(Float(width), Float(height), 0, 0))
-        machine.set(.time, SIMD4(Float(scene.time.truncatingRemainder(dividingBy: 3600)), 0, 0, 0))
-        machine.set(.scale, SIMD4(scene.scale, 0, 0, 0))
-        machine.set(.surfaceModel, [linear.0.x, linear.0.y, linear.0.z, linear.1.x, linear.1.y, linear.1.z, linear.2.x, linear.2.y, linear.2.z])
-        for (i, v) in RasterMaterials3D.arguments(shader.args).enumerated() { machine.setArgument(i, v) }
-        func unit(_ v: F3) -> F3 {
-            let l = (v * v).sum().squareRoot()
-            return l > 0 ? v / l : v
-        }
         for v in data.vertices {
-            let clip = c0 * v.x + c1 * v.y + c2 * v.z + c3, world4 = m0 * v.x + m1 * v.y + m2 * v.z + m3
-            let world = F3(world4.x, world4.y, world4.z), local = F3(v.x, v.y, v.z)
+            let clip = c0 * v.x + c1 * v.y + c2 * v.z + c3, world = m0 * v.x + m1 * v.y + m2 * v.z + m3
             let packed = MeshEntry.unpackedNormal(v.normal)
-            let normal = unit(turn.0 * packed.x + turn.1 * packed.y + turn.2 * packed.z)
             var color = Self.unpacked(v.color)
             color = F4(color.x * tint.x, color.y * tint.y, color.z * tint.z, color.w)
-            let view3 = unit(view.eye - world), localView = unit(localEye - local)
-            let screen = clip.w != 0 ? SIMD2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5) : SIMD2<Float>(0.5, 0.5)
-            machine.set(.surfaceWorld, SIMD4(world.x, world.y, world.z, 0))
-            machine.set(.surfaceNormal, SIMD4(normal.x, normal.y, normal.z, 0))
-            machine.set(.surfaceColor, color)
-            machine.set(.surfaceView, SIMD4(view3.x, view3.y, view3.z, 0))
-            machine.set(.surfaceScreen, SIMD4(screen.x, screen.y, 0, 0))
-            machine.set(.surfaceLocal, SIMD4(local.x, local.y, local.z, 0))
-            machine.set(.surfaceLocalNormal, SIMD4(packed.x, packed.y, packed.z, 0))
-            machine.set(.surfaceLocalView, SIMD4(localView.x, localView.y, localView.z, 0))
-            let out = machine.run()
-            let shaded = F4(out.x.isFinite ? out.x : 0, out.y.isFinite ? out.y : 0, out.z.isFinite ? out.z : 0, 1)
-            vertices.append(RasterVertex3D(clip: clip, world: world, normal: normal, color: shaded, half: half))
+            var vertex = RasterVertex3D(clip: clip, world: F3(world.x, world.y, world.z), normal: turn.0 * packed.x + turn.1 * packed.y + turn.2 * packed.z,
+                                        color: color, half: half)
+            vertex.glyph = locals.count
+            locals.append(.init(point: F3(v.x, v.y, v.z), normal: packed))
+            vertices.append(vertex)
         }
-        var surface = RasterSurface3D(material: RasterSurface3D.unlit, roughness: node.roughness, metalness: node.metalness)
-        surface.casts = node.castShadow
-        surface.receives = false
-        surface.custom = true
+        let model = (F3(m0.x, m0.y, m0.z), F3(m1.x, m1.y, m1.z), F3(m2.x, m2.y, m2.z)), back = RasterMaterials3D.inverse(model)
+        let offset = view.eye - F3(m3.x, m3.y, m3.z), start = triangles.count
+        var plain = RasterSurface3D(material: node.material, roughness: node.roughness, metalness: node.metalness), surface = plain
+        (plain.casts, plain.receives) = (node.castShadow, node.receiveShadow)
+        (surface.kind, surface.casts, surface.receives, surface.shader) = (RasterSurface3D.unlit, node.castShadow, false, materials.count)
         add(data.indices[...], base: base, surface)
+        materials.append(RasterMaterial3D(node: ObjectIdentifier(node), slot: slot, arguments: RasterMaterials3D.arguments(shader.args), model: model, eye: view.eye,
+                                          localEye: back.0 * offset.x + back.1 * offset.y + back.2 * offset.z, light: -view.lighting.direction,
+                                          viewport: half * 2, time: Float(scene.time.truncatingRemainder(dividingBy: 3600)), scale: scene.scale,
+                                          cost: machine.cost, plain: plain, triangles: start..<triangles.count,
+                                          blocks: blocks(start..<triangles.count, flat: RasterMaterials3D.isFlat(machine))))
+    }
+
+    private func blocks(_ range: Range<Int>, flat: Bool) -> SIMD8<Double> {
+        var sum = SIMD8<Double>.zero
+        for t in triangles[range] {
+            if flat, isFlat(t) {
+                sum += 1
+                continue
+            }
+            let a = vertices[Int(t.a)].screen, b = vertices[Int(t.b)].screen, c = vertices[Int(t.c)].screen
+            let area = abs(Double(b.x - a.x) * Double(c.y - a.y) - Double(b.y - a.y) * Double(c.x - a.x)) / 2
+            for i in 0..<5 {
+                let columns = Double(t.maxX >> i - t.minX >> i + 1), rows = Double(t.maxY >> i - t.minY >> i + 1)
+                sum[i] += min(columns * rows, area / Double(1 << (2 * i)) + 2 * (columns + rows))
+            }
+        }
+        return sum
+    }
+
+    private func isFlat(_ t: RasterTriangle3D) -> Bool {
+        let a = vertices[Int(t.a)], b = vertices[Int(t.b)], c = vertices[Int(t.c)], normal = locals[a.glyph].normal
+        return a.normal == b.normal && a.normal == c.normal && a.color == b.color && a.color == c.color
+            && normal == locals[b.glyph].normal && normal == locals[c.glyph].normal
+    }
+
+    mutating func settle(_ shaders: RasterMaterials3D) {
+        shaders.settle(&materials)
+        for material in materials where !material.triangles.isEmpty {
+            let machine = shaders.machines[material.slot]
+            if material.isPlain {
+                surfaces[Int(triangles[material.triangles.lowerBound].surface)] = material.plain
+            } else if RasterMaterials3D.isFlat(machine) {
+                material.bind(machine)
+                for i in material.triangles where isFlat(triangles[i]) {
+                    let v = vertices[Int(triangles[i].a)], local = locals[v.glyph]
+                    triangles[i].isEven = true
+                    triangles[i].even = material.color(machine, world: v.world, normal: v.normal, base: v.color, screen: .zero, local: local.point, localNormal: local.normal)
+                }
+            }
+        }
     }
 
     private static func unpacked(_ color: UInt32) -> F4 {
@@ -569,9 +599,14 @@ extension RasterFrame3D {
         }
     }
 
-    private func mixed(_ a: RasterVertex3D, _ b: RasterVertex3D, _ t: Float) -> RasterVertex3D {
+    private mutating func mixed(_ a: RasterVertex3D, _ b: RasterVertex3D, _ t: Float, _ surface: RasterSurface3D) -> RasterVertex3D {
         var v = a.mixed(b, t)
-        if a.glyph >= 0, let glyphs { v.glyph = glyphs.mixed(a.glyph, b.glyph, t) }
+        if surface.shader >= 0 {
+            v.glyph = locals.count
+            locals.append(locals[a.glyph].mixed(locals[b.glyph], t))
+        } else if surface.glyph >= 0, a.glyph >= 0, let glyphs {
+            v.glyph = glyphs.mixed(a.glyph, b.glyph, t)
+        }
         return v
     }
 
@@ -584,8 +619,8 @@ extension RasterFrame3D {
                 let v = polygon[i], next = polygon[i + 1 < polygon.count ? i + 1 : 0]
                 let here = Self.reach(v.clip, plane), there = Self.reach(next.clip, plane)
                 if here >= 0 { clipped.append(v) }
-                if here >= 0, there < 0 { clipped.append(mixed(v, next, here / (here - there))) }
-                if here < 0, there >= 0 { clipped.append(mixed(next, v, there / (there - here))) }
+                if here >= 0, there < 0 { clipped.append(mixed(v, next, here / (here - there), surface)) }
+                if here < 0, there >= 0 { clipped.append(mixed(next, v, there / (there - here), surface)) }
             }
             swap(&polygon, &clipped)
             guard polygon.count >= 3 else { return }

@@ -141,7 +141,8 @@ LoomDesktop on Linux and Windows has no Metal: `SceneDriver3D` runs the same sce
 - `.water` uses the same masks on a drifting grid in world XZ. The sun and point lights reflect in the cells. The surface follows up to four named ripple sources and reads the rain ring density from visible `Particles3D` nodes. Linear and `.ascii` scenes skip the effect.
 - `cloudShadows` follow the wind or the specified speed. They dim direct sunlight, the water surface and the reflection of the sun independently of the shadow map. `mist` blends surfaces near the ground towards `fogColor` after distance fog. Water and the minimum brightness of glyph strokes use distance fog alone.
 - The renderer skips `Particles3D`, tilt-shift and `Panel3D`.
-- Shader materials draw as `lambert`. Linear colour and `.gloss` fall back to ordinary `pbr` lighting. `idleFps` is ignored. Ordinary non-linear scenes support `vignette`, with the same corner-darkening formula as Metal and no changes to alpha.
+- A `LOOM_MATERIAL` in Loom shader runs for every pixel with the inputs of the Metal fragment. `fwidth`, `dfdx` and `dfdy` return 0. The work of a frame is limited, counted from the program and the area of the node on the screen: a costly node gets one color for 2 × 2 pixels, up to 16 × 16, and beyond that it draws as `lambert`. So do materials in full Metal.
+- Linear colour and `.gloss` fall back to ordinary `pbr` lighting. `idleFps` is ignored. Ordinary non-linear scenes support `vignette`, with the same corner-darkening formula as Metal and no changes to alpha.
 - A picture is at most 2048 px on its longest side.
 
 ## Demos and tests

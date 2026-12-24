@@ -19,7 +19,7 @@ MetalView("aurora", "accent", "#FF2D55", "#34C759", 0.5, animated: true).frame(w
 - A shader that goes over its budget three frames in a row is switched off and the plain view is shown.
 - With no Metal device, or an unknown name at run time, the view is drawn plain. The exception is `.layerEffect("identity", passes:)` with only `blur` passes: without Metal it is blurred on the CPU off the main thread, with the same `within`, `edge` and `linear` results.
 - On LoomDesktop (Linux and Windows) Loom shader blocks run on the CPU, as a `MetalView` (at most 1,024 pixels a side, fewer when costly) or as an effect over a view.
-- There, a `LOOM_MATERIAL` in Loom shader shades the CPU scene renderer once per vertex and the colours are blended across each triangle, so keep the colour detail in the geometry.
+- There, a `LOOM_MATERIAL` in Loom shader shades every pixel of the CPU scene renderer, or blocks of pixels when costly.
 
 ## Built-in shaders
 
