@@ -771,6 +771,14 @@ bool loom_thumbnails_queue(uint32_t id, const char *_Nonnull uri, const char *_N
 void loom_thumbnails_cancel(uint32_t id);
 bool loom_previewer_connect(void (*_Nonnull changed)(bool visible));
 bool loom_previewer_show(const char *_Nonnull uri);
+typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomMoviePixels;
+uint32_t loom_movie_open(const char *_Nonnull path, uint32_t width, uint32_t height, uint32_t bit_rate, uint32_t key_interval, bool hevc);
+bool loom_movie_add(uint32_t id, LoomMoviePixels rgba, int64_t ticks, int32_t scale);
+bool loom_movie_finish(uint32_t id, int64_t ticks, int32_t scale);
+void loom_movie_close(uint32_t id);
+static inline bool loom_movie_put(uint32_t id, const uint8_t *_Nonnull data, size_t length, int64_t ticks, int32_t scale) {
+    return length > 0 && loom_movie_add(id, (LoomMoviePixels){data, length}, ticks, scale);
+}
 typedef struct { double x, y, width, height; } LoomArea;
 typedef struct {
     LoomArea bounds, work;
