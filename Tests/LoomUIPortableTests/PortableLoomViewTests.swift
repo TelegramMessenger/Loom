@@ -202,6 +202,20 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(ended, 2)
     }
 
+    func testAViewDrivesFramesWhileItIsShown() {
+        var ticks: [Double] = []
+        let stop = view.loomFrames(maxFps: 10) { ticks.append($0) }
+        let start = LoomHostMotion.now() + 1
+        for step in 0 ..< 5 { LoomHostMotion.advance(to: start + Double(step) * 0.05) }
+        XCTAssertEqual(ticks.count, 3)
+        view.isHidden = true
+        LoomHostMotion.advance(to: start + 1)
+        XCTAssertEqual(ticks.count, 3)
+        XCTAssertTrue(LoomHostMotion.isRunning)
+        stop()
+        XCTAssertFalse(LoomHostMotion.isRunning)
+    }
+
     func testPlaybackAndTheCaptureHintReachTheSurface() {
         view.inputCaptureHint = "Press Esc"
         XCTAssertEqual(surface.inputCaptureHint, "Press Esc")

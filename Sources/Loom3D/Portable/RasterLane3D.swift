@@ -181,6 +181,8 @@ final class RasterLane3D {
                 }
             }
             let columns = Int(left)..<max(Int(left), Int(right) + 1)
+            frame.shading?.hold(owner, top: top)
+            defer { frame.shading?.hold([], top: 0) }
             if grass || first < ids.endIndex {
                 Self.blend(frame, ids[first...], columns, top: top, bottom: bottom, depth: &depth, owner: owner, samples: &samples, pixels: &pixels, start: start)
             } else {

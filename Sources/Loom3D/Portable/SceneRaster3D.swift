@@ -364,8 +364,11 @@ extension RasterFrame3D {
             }
         }
         for i in 1..<5 where low.x <= high.x {
-            let all = Double(high.x >> i - low.x >> i + 1) * Double(high.y >> i - low.y >> i + 1)
-            if shared < i || sum[i] > 2 * all { (sum[i], shared) = (min(sum[i], all), min(shared, i)) }
+            let columns: Int32 = (high.x >> i) - (low.x >> i) + 1, rows: Int32 = (high.y >> i) - (low.y >> i) + 1
+            let all = Double(columns) * Double(rows)
+            guard shared < i || sum[i] > 2 * all else { continue }
+            sum[i] = min(sum[i], all)
+            shared = min(shared, i)
         }
         return (sum + flats, shared)
     }
