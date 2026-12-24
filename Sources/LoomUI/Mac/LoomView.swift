@@ -5457,7 +5457,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let start = CACurrentMediaTime()
         let deadline = prefetch ? start + prefetchSlice : nil
         var speculative = 0
-        for round in 0..<6 {
+        for round in 0..<32 {
             if let deadline, round > 0, CACurrentMediaTime() > deadline {
                 prefetchPending = true
                 break
