@@ -7,6 +7,8 @@ struct RasterSurface3D {
     private static let faintestHighlight: Float = -20
 
     var kind: UInt8
+    var asciiStyle: UInt8 = 0
+    var asciiSet: UInt8 = 0
     var metalness: Float = 0
     var gloss: Float = 0
     var shininess: Float = 0
@@ -17,8 +19,8 @@ struct RasterSurface3D {
     var casts = true
     var receives = true
 
-    init(material: UInt8, roughness: UInt8, metalness: UInt8) {
-        kind = material == SceneMaterialShader.kind ? 1 : material & 3
+    init(material: UInt8, roughness: UInt8, metalness: UInt8, ascii: Bool = false) {
+        kind = material == SceneMaterialShader.kind && !ascii ? 1 : material & 3
         let rough = Float(roughness) / 255
         self.metalness = Float(metalness) / 255
         gloss = 1 - rough
@@ -41,6 +43,7 @@ struct RasterLight3D {
     var ambient = F4.zero
     var points: [(position: F4, range: Float, color: F4)] = []
     var shadow: RasterShadow3D?
+    var contacts = ContactShadows3D()
     var shadows = SceneShadows3D()
     var fogs = false
     var fogStart: Float = 0
@@ -60,7 +63,9 @@ struct RasterLight3D {
     }
 
     func isUniform(_ surface: RasterSurface3D) -> Bool {
-        surface.texture < 0 && (surface.kind == RasterSurface3D.unlit || surface.kind == 1 && points.isEmpty && (shadow == nil || !surface.receives))
+        guard surface.texture < 0 else { return false }
+        if surface.kind == RasterSurface3D.unlit { return true }
+        return surface.kind == 1 && points.isEmpty && contacts.count == 0 && (shadow == nil || !surface.receives)
     }
 
     @inline(__always)
@@ -86,13 +91,18 @@ struct RasterLight3D {
             ambientKeep = shadows.ambient + (1 - shadows.ambient) * visibility * t * t * (3 - 2 * t)
             sunKeep = 1 - shadows.strength * (1 - visibility)
         }
-        var light = ambient * ((Self.skyShare + Self.slopeShare * normal.y) * occlusion * ambientKeep)
+        let contact = contacts.count > 0 ? contacts.ambient(at: world, normal: normal) : 1
+        var light = ambient * ((Self.skyShare + Self.slopeShare * normal.y) * occlusion * ambientKeep * contact)
         light += sun * (facing * (Self.occludedSunShare + (1 - Self.occludedSunShare) * occlusion) * sunKeep)
         for point in points {
             let offset = point.position - world
             let distance = Self.dot(offset, offset).squareRoot()
             let fade = min(1, max(0, 1 - distance / point.range))
-            light += point.color * (max(Self.dot(normal, offset) / max(distance, 1e-4), 0) * fade * fade)
+            var diffuse = max(Self.dot(normal, offset) / max(distance, 1e-4), 0) * fade * fade
+            if diffuse > 0, contacts.count > 0, surface.receives {
+                diffuse *= contacts.visibility(at: world, direction: offset / max(distance, 1e-4), distance: distance) * contact
+            }
+            light += point.color * diffuse
         }
         guard surface.kind == 2 else { return base * light }
         let towardsEye = Self.unit(eye - world)
