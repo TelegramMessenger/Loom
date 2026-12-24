@@ -636,7 +636,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         scenes?.finish(turn: painter.turn)
         gamePictures?.finish(turn: painter.turn)
         #endif
-        for e in painter.fireTimers { for event in FireTimer.of(e).events(e, at: painter.wall()) { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)]) } } }
+        for (e, action, event) in painter.fireTimerEvents {
+            runtime.perform(action: action, on: e, arguments: [.string(event.rawValue)])
+        }
         for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
         for then in overlayEffects.takeFinished() { then() }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
