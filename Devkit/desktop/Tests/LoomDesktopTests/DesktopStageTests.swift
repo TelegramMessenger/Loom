@@ -110,6 +110,59 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(pane.places.suffix(2), ["20,20 200x160 in 20,40 200x100", "gone"])
     }
 
+    func testShownOpacityCarriesAnInterruptedFadeIntoItsReplacement() throws {
+        let source = """
+            state captured = -1.0
+            ZStack {
+                if captured < 0 {
+                    Rect().frame(width: 20, height: 20)
+                        .keyframes(opacity: [0, 1], duration: 0.2, curve: "easeOut", since: 1).id("item")
+                } else {
+                    Rect().frame(width: 20, height: 20).opacity(0)
+                        .keyframes(opacity: [captured, 0], duration: 0.2, curve: "easeOut", since: 1.1).id("item")
+                }
+            }.opacity(0.5)
+            """
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        screen.clock.uptime = { 1 }
+        func draw(_ time: Double) { screen.frame(view.frame.size, scale: 1, time: time) }
+        draw(0)
+        let item = try XCTUnwrap(view.element(id: "item"))
+        XCTAssertEqual(view.shownOpacity(of: item), 0)
+        draw(0.1)
+        let captured = try XCTUnwrap(view.shownOpacity(of: item))
+        XCTAssertEqual(captured, LoomTimingCurve(.named("easeOut")).value(at: 0.5), accuracy: 0.001)
+        XCTAssertEqual(view.shownOpacity(of: item), captured)
+        view.runtime.set("captured", .double(captured))
+        draw(0.1)
+        let copy = try XCTUnwrap(view.element(id: "item"))
+        XCTAssertEqual(view.shownOpacity(of: item), 1)
+        XCTAssertEqual(try XCTUnwrap(view.shownOpacity(of: copy)), captured, accuracy: 0.001)
+        draw(0.2)
+        XCTAssertEqual(try XCTUnwrap(view.shownOpacity(of: copy)), captured * (1 - captured), accuracy: 0.001)
+        draw(0.4)
+        XCTAssertEqual(view.shownOpacity(of: copy), 0)
+    }
+
+    func testShownOpacityDropsThePreviousSampleWithReducedMotion() throws {
+        let previous = LoomStandardLibrary.reduceMotionOverride
+        defer { LoomStandardLibrary.reduceMotionOverride = previous }
+        LoomStandardLibrary.reduceMotionOverride = false
+        let source = """
+            Rect().frame(width: 20, height: 20).opacity(0.75).keyframes(opacity: [0, 1], duration: 1, curve: "linear").id("item")
+            """
+        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        screen.frame(view.frame.size, scale: 1, time: 0)
+        screen.frame(view.frame.size, scale: 1, time: 0.25)
+        let item = try XCTUnwrap(view.element(id: "item"))
+        XCTAssertEqual(try XCTUnwrap(view.shownOpacity(of: item)), 0.25, accuracy: 0.001)
+        LoomStandardLibrary.reduceMotionOverride = true
+        screen.frame(view.frame.size, scale: 1, time: 0.5)
+        XCTAssertEqual(view.shownOpacity(of: item), 0.75)
+    }
+
     func testALabelBecomesAPicture() throws {
         prepareDesktopText()
         let label = LoomCoreTextBackend.Label("Hi", font: LoomFont.systemFont(ofSize: 20), color: LoomColor(red: 1, green: 0, blue: 0, alpha: 1))

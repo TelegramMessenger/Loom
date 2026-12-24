@@ -1218,7 +1218,7 @@ final class Painter {
             animations.settle(e, rest)
             return (nil, false)
         }
-        animations.play(e, rest)
+        animations.play(e, rest, opacity: shown.look.opacity)
         if shown.running, !animations.stands(e) {
             if deferringWake, animations.canSleepWhenCulled(e) { return (shown.look, true) }
             again(1.0 / 60)

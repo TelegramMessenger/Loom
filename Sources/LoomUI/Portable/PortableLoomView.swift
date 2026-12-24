@@ -43,6 +43,7 @@ public protocol LoomViewSurface: AnyObject {
     func isGliding(_ element: Element) -> Bool
     func stopGlide(of element: Element)
     func skipNextAppearances()
+    func shownOpacity(of element: Element) -> Double
     func textLink(at point: CGPoint) -> (element: Element, target: String)?
     func segmentFrames(of element: Element) -> [CGRect]
     func pinRows(of source: LoomViewSurface?)
@@ -158,6 +159,7 @@ public extension LoomViewSurface {
     func isGliding(_ element: Element) -> Bool { false }
     func stopGlide(of element: Element) {}
     func skipNextAppearances() {}
+    func shownOpacity(of element: Element) -> Double { element.style.opacity }
     func textLink(at point: CGPoint) -> (element: Element, target: String)? { nil }
     func pinRows(of source: LoomViewSurface?) {}
     func holdRowPins() {}

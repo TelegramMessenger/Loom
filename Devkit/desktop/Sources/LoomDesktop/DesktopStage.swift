@@ -169,6 +169,7 @@ extension Screen: LoomViewSurface {
     func liveScrolled(_ e: Element, started: Bool) { hostingView?.liveScrolled(e, started: started) }
     func isGliding(_ element: Element) -> Bool { glideOwner.map { $0.element === element && $0.time != nil } ?? false }
     func skipNextAppearances() { painter.transitions.quiet = true }
+    func shownOpacity(of element: Element) -> Double { painter.animations.shownOpacity(of: element) ?? Look.opacity(element) }
     func textLink(at point: CGPoint) -> (element: Element, target: String)? { link(at: point).map { ($0.0, $0.1) } }
 
     func stopGlide(of element: Element) {
