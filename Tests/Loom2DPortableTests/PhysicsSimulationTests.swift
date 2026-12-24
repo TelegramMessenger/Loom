@@ -206,6 +206,20 @@ final class PhysicsSimulationTests: XCTestCase {
         try assertBodiesMatchThePage(host, "right to left")
     }
 
+    func testABodyGetsTheNewSizeThatItsParentGivesIt() throws {
+        let host = try Host("""
+        state inset = 0
+        Physics(gravity: [0, 0]) {
+            ZStack { Rectangle().frame(maxWidth: 1000, height: 20).body(.static).id("bar") }.padding(horizontal: inset).frame(width: 200, height: 40)
+        }.frame(width: 400, height: 300)
+        """)
+        let place = try host.place("bar")
+        XCTAssertEqual(host.physics.bodies.map(\.size.width), [200])
+        host.set("inset", .int(30))
+        XCTAssertEqual(host.physics.bodies.map(\.size.width), [140])
+        XCTAssertEqual(try host.place("bar"), place)
+    }
+
     func testAnUnchangedBodyIsNotComparedAgain() throws {
         let host = try Host("""
         state tail = 0
