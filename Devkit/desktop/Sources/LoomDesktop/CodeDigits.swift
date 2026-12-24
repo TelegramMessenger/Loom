@@ -108,9 +108,11 @@ extension Painter {
         if digits.isMoving(at: time) { again(1.0 / 60) }
         let face = Face(family: Palette.monospaced, size: 24, weight: Palette.weight("medium"))
         let ink = palette.ink(.token(e.style.disabled ? "secondary" : "text"), "text")
+        var corners = Radii(10)
+        corners.isSmooth = true
         for index in 0..<cells.count {
             let c = shaken(e, cell: index, canvas), cell = cells.frame(index)
-            c.fill(cell, Radii(10), palette.ink(.token("surface"), "surface"), border: index == outlined ? 1 : 0, borderInk: palette.ink(.token("accent"), "accent"))
+            c.fill(cell, corners, palette.ink(.token("surface"), "surface"), border: index == outlined ? 1 : 0, borderInk: palette.ink(.token("accent"), "accent"))
             for digit in digits.digits(in: index, at: time) where digit.pose.opacity > 0 {
                 let block = type.line(String(digit.text), face, ink), pose = digit.pose
                 let frame = LoomCodeDigitMotion(size: block.size, scale: scale).frame.offsetBy(dx: cell.minX, dy: cell.minY)

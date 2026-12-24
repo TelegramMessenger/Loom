@@ -19,7 +19,7 @@ final class CodeFieldShotTests: XCTestCase {
     private func cell(_ index: Int, top: Int = 0, _ digits: String...) -> String {
         """
         ZStack(alignment: .topLeading) {
-            Rect().fill(.surface).frame(width: 40, height: 40).cornerRadius(10)
+            Rect().fill(.surface).frame(width: 40, height: 40).cornerRadius(10, curve: "continuous")
             \(digits.joined(separator: "\n"))
         }.offset(x: \(10 + index * 48), y: \(top))
 
