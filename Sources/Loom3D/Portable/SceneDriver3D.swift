@@ -53,7 +53,8 @@ public final class SceneDriver3D {
     private var view = SceneView3D()
     private var gust: Float = 1
     private var contactShadows = true
-    private var paused = false
+    private(set) var paused = false
+    private(set) var looked: (eye: F3, target: F3)?
     private var ticking = true
     private var size = CGSize.zero
     private var looksAt: F3?
@@ -430,6 +431,7 @@ public final class SceneDriver3D {
             ? SceneShadows3D.fit(direction: view.lighting.direction, viewProj: projection, distance: distance, ortho: camera.ortho, fogFar: view.fog?.far)
             : nil
         view.eye = position
+        looked = (position, target)
         view.right = F3(turn.columns.0.x, turn.columns.1.x, turn.columns.2.x)
         view.up = F3(turn.columns.0.y, turn.columns.1.y, turn.columns.2.y)
         scene.viewPlanes = M3D.frustumPlanes(projection)

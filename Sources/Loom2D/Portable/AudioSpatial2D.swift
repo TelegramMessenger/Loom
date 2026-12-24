@@ -1,8 +1,9 @@
+import Foundation
 import LoomCore
-import LoomUI
 import LoomSIMD
+import LoomUI
 
-extension LoomPhysicsPlugin: LoomSpatialAudioSource {
+extension LoomPhysicsSimulation: LoomSpatialAudioSource {
     public var spatialIs3D: Bool { false }
 
     public var spatialPaused: Bool {
@@ -15,13 +16,13 @@ extension LoomPhysicsPlugin: LoomSpatialAudioSource {
     }
 
     public func spatialPosition(of element: Element) -> SIMD3<Float>? {
-        guard let view, let container else { return nil }
-        let origin = view.absoluteFrame(container).origin
+        guard let container else { return nil }
+        let origin = LoomFocusTraversal.absoluteFrame(container).origin
         let point: V2
         if let i = index[ObjectIdentifier(element)] {
             point = world.position(bodies[i].id) * config.scale
         } else if movesWithCamera(element) {
-            let frame = view.absoluteFrame(element)
+            let frame = LoomFocusTraversal.absoluteFrame(element)
             point = V2(Float(frame.midX + element.style.offsetX - origin.x), Float(frame.midY + element.style.offsetY - origin.y))
         } else {
             return nil
