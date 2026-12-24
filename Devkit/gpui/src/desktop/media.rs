@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+mod enlarged;
 mod extent;
 mod hosted;
 mod pattern;
@@ -452,9 +453,11 @@ impl Draw {
     }
 
     pub fn paint(&self, window: &mut Window) {
+        let whole = (self.radii == Corners::default()).then(|| pixels::enlarged(self, window)).flatten();
+        let (bounds, image, data) = whole.map_or_else(|| (self.bounds, self.image, self.data.clone()), |(place, data)| (place, place, data));
         let scale = window.scale_factor();
         let painted = window.with_element_opacity((self.opacity < 1.).then_some(self.opacity), |window| {
-            window.paint_image(stage::settled(self.bounds, scale), stage::settled(self.image, scale), self.radii, self.data.clone(), 0, false)
+            window.paint_image(stage::settled(bounds, scale), stage::settled(image, scale), self.radii, data, 0, false)
         });
         if let Err(e) = painted {
             eprintln!("Loom image: {e}");
