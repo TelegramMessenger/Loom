@@ -42,4 +42,16 @@ final class SVGShapeRulesTests: XCTestCase {
             XCTAssertEqual(try compile("<ellipse \(radii)/>").nodes.count, 0, radii)
         }
     }
+
+    func testAPathLengthOfZeroStretchesTheDashesWithoutEnd() throws {
+        func dashes(_ attributes: String) throws -> [Float] {
+            let c = try compile("<path d='M0 0H80V20' stroke='red' \(attributes)/>")
+            return Array(c.dashes[Int(c.nodes[0].dashStart)..<Int(c.nodes[0].dashStart + c.nodes[0].dashCount)])
+        }
+        XCTAssertEqual(try dashes("stroke-dasharray='10 10' pathLength='0'"), [])
+        XCTAssertEqual(try dashes("stroke-dasharray='0 10' stroke-dashoffset='3' pathLength='0'"), [0, 101])
+        XCTAssertEqual(try dashes("stroke-dasharray='0 0 5 1' pathLength='0'"), [])
+        XCTAssertEqual(try dashes("stroke-dasharray='10 5' pathLength='50'"), [20, 10])
+        XCTAssertEqual(try dashes("stroke-dasharray='10 5' pathLength='-1'"), [10, 5])
+    }
 }

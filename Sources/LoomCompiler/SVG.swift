@@ -1166,11 +1166,13 @@ struct SVGBuilder {
             n.join = style.join
             n.miter = style.miter
             if !style.dash.isEmpty, !n.stroke.isNone {
-                n.dashStart = Int32(c.dashes.count)
-                n.dashCount = Int32(style.dash.count)
-                let scale = dashScale(e, n, style)
-                c.dashes += style.dash.map { $0 * scale }
-                n.dashOffset = style.dashOffset * scale
+                let (dash, offset) = dashes(e, n, style)
+                if !dash.isEmpty {
+                    n.dashStart = Int32(c.dashes.count)
+                    n.dashCount = Int32(dash.count)
+                    c.dashes += dash
+                    n.dashOffset = offset
+                }
             }
             if marked || (style.strokeFirst && !fill.isNone && !stroke.isNone) {
                 try appendLayers(n, style: style, marked: marked, skipping: joins)
@@ -1198,11 +1200,17 @@ struct SVGBuilder {
         c.nodes.append(node)
     }
 
-    func dashScale(_ e: XMLElement, _ n: VectorNode, _ style: SVGStyle) -> Float {
-        guard let authored = e.attrs[.pathLength].flatMap({ Double($0.trimmed()) }), authored > 0 else { return 1 }
-        let scale = Float(c.outlineLength(n) / authored)
+    func dashes(_ e: XMLElement, _ n: VectorNode, _ style: SVGStyle) -> (dash: [Float], offset: Float) {
+        guard let authored = e.attrs[.pathLength].flatMap({ Double($0.trimmed()) }), authored >= 0 else { return (style.dash, style.dashOffset) }
+        let length = c.outlineLength(n)
+        if authored == 0 {
+            let startsWithDot = style.dash[0] == 0 && style.dash[1] > 0
+            return (startsWithDot && length < 1e6 ? [0, Float(length) + 1] : [], 0)
+        }
+        let scale = Float(length / authored)
         let longest = (style.dash + [abs(style.dashOffset)]).max() ?? 0
-        return scale > 0 && longest * scale < 1e7 ? scale : 1
+        guard scale > 0, longest * scale < 1e7 else { return (style.dash, style.dashOffset) }
+        return (style.dash.map { $0 * scale }, style.dashOffset * scale)
     }
 
     mutating func nestedViewport(_ e: XMLElement, _ p: SVGAttributes) -> (fit: CGAffineTransform, visible: CGRect?)? {
