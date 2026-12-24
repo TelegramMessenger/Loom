@@ -139,4 +139,29 @@ final class JSONReaderRandomTests: XCTestCase {
             for count in 0..<min(bytes.count, 500) { XCTAssertNil(LoomJSON.decodeUTF8(Data(bytes.prefix(count)), maxBytes: 1 << 20, maxNodes: 100_000)) }
         }
     }
+
+    func testTheDeepestTextFitsASmallStack() {
+        func nested(_ levels: Int, _ parts: [(String, String)]) -> Data {
+            let used = (0..<levels).map { parts[$0 % parts.count] }
+            return Data((used.map(\.0).joined() + "0" + used.reversed().map(\.1).joined()).utf8)
+        }
+        let list = ("[1,", "]"), record = (#"{"a":1,"b":"#, "}")
+        let finished = expectation(description: "every text is read")
+        let thread = Thread {
+            for parts in [[list], [record], [list, record]] {
+                for strict in [false, true] {
+                    func reads(_ levels: Int) -> Bool {
+                        LoomJSON.decodeUTF8(nested(levels, parts), maxBytes: 1 << 20, maxNodes: 200_000, maxDepth: 48, strict: strict) != nil
+                    }
+                    XCTAssertTrue(reads(48))
+                    XCTAssertFalse(reads(49))
+                    XCTAssertFalse(reads(100_000))
+                }
+            }
+            finished.fulfill()
+        }
+        thread.stackSize = 512 << 10
+        thread.start()
+        wait(for: [finished], timeout: 60)
+    }
 }
