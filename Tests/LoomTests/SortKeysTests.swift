@@ -102,7 +102,13 @@ final class SortKeysTests: XCTestCase {
         XCTAssertEqual(LoomSortKeys.order(of: names), Array(0 ..< 80))
         XCTAssertEqual(LoomSortKeys.order(of: Array(repeating: .string("Имя"), count: 80)), Array(0 ..< 80))
         XCTAssertEqual(LoomSortKeys.order(of: names + [.string("Имя 100"), .string("Аня")]), [81, 0, 80] + Array(1 ..< 80))
-        XCTAssertNil(LoomSortKeys.order(of: names + [.int(1), .string("Аня")]))
+        XCTAssertNil(LoomSortKeys.order(of: names + [.string("Аня"), .int(1)]))
+    }
+
+    func testADescendingListKeepsEqualRowsInTheirPlaces() {
+        let expected = (0 ..< 40).reversed().flatMap { [$0 * 2, $0 * 2 + 1] }
+        XCTAssertEqual(LoomSortKeys.order(of: (0 ..< 80).map { .string("Имя \(200 - $0 / 2)") }), expected)
+        XCTAssertEqual(LoomSortKeys.order(of: (0 ..< 80).map { .double(Double(200 - $0 / 2) + 0.5) }), expected)
     }
 
     func testListsAboveTheCollectionLimitAreLeftToTodaysCode() {
