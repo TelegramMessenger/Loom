@@ -98,7 +98,7 @@ The file must have one `fmt ` chunk before a single nonempty, frame-aligned `dat
 
 This is an explicit import API, not fallback detection in `decode` or `LoomAudioClip(name:data:limits:)`. Keep plugin file decoding in the sandbox; only validated TGA1 crosses into playback.
 
-## Importing M4A, AAC, CAF, FLAC, MP3 and AIFF
+## Importing M4A, AAC, CAF, FLAC, MP3, Ogg Vorbis and AIFF
 
 `LoomAudioPayload.decodeFile(_:limits:)` recognises the container by its bytes and decodes a complete file to planar Float32 in Swift, on every platform. `LoomAudioClip(name:file:limits:)` makes a clip of it. WAVE files go through `decodeWave`.
 
@@ -108,6 +108,7 @@ This is an explicit import API, not fallback detection in `decode` or `LoomAudio
 | ADTS (`.aac`) | AAC-LC, one block per frame |
 | CAF | AAC-LC, Apple Lossless, signed 8/16/24/32-bit PCM and Float32/64 in either byte order |
 | FLAC (`.flac`) | 4 to 24 bits per sample, with an ID3v2 tag in front of it or without |
+| Ogg (`.ogg`, `.oga`) | Vorbis I: both kinds of floor, all three kinds of residue, coupled channels, blocks of 64 to 8192 samples |
 | MP3 | Layer III of MPEG-1, MPEG-2 and MPEG-2.5 at 8 to 48 kHz, with a constant, variable or free bit rate and every stereo mode |
 | AIFF and AIFF-C (`.aiff`, `.aif`, `.aifc`) | signed PCM of 1 to 32 bits in either byte order, unsigned 8-bit PCM, Float32/64, A-law and µ-law |
 
@@ -116,7 +117,8 @@ This is an explicit import API, not fallback detection in `decode` or `LoomAudio
 - Refused with `badFormat`: HE-AAC (instead of playing it without its upper half), AAC Main, SSR and LTP, frames of 960 samples, coupling channels, fragmented and encrypted files, several edits and packets that overlap.
 - FLAC: the checksums of every frame header and every frame are compared, and the number of samples if the file names it. Frames have to follow each other without a gap in their numbers. The MD5 sum of the whole sound isn't compared. All other metadata, the seek table included, is skipped. Refused with `badFormat`: 32-bit samples, a format that changes inside the file, Ogg FLAC.
 - A FLAC file that doesn't name its number of samples ends with its last frame. Only an ID3v1 tag, an APE tag or zeros may follow. In a file that names it, nothing after the last sample is read.
-- One damaged packet refuses the whole file, unless it comes after the end of the sound. AAC and MP3 samples past ±4 are cut there.
+- Ogg: the first Vorbis stream plays and other streams beside it are skipped. The checksum and the number of every page of the stream are compared, and a chain of several sounds is refused with `badFormat`. The positions in the pages cut the start and the end, as libvorbis does it. A file cut between two pages plays up to there. An Ogg file without Vorbis, such as Opus or FLAC, is refused with `badMagic`. A Vorbis packet that ends early is valid: what is missing is silent. Codebooks may hold 1,048,576 entries and 4,194,304 values together, and a block may join channels up to 8 times, so that a small file can't take the processor for long.
+- One damaged packet refuses the whole file, unless it comes after the end of the sound. AAC, MP3 and Vorbis samples past ±4 are cut there.
 - An MP3 begins with an ID3v2 tag or a frame, zero bytes before it are skipped. One valid frame at the start is enough, so other data that begins with the same bytes can give a short noise. Layers I and II are refused, with `badMagic` or, behind an ID3 tag, with `badFormat`. ID3 and APE tags are skipped, checksums are not compared.
 - Damage does not refuse an MP3: bytes between frames are skipped, the part of a frame that needs data from before a gap or before the start is silent, and a damaged frame plays what its bits say. A file cut out of a longer one therefore starts with silence. When mono and stereo frames follow each other, the mono ones play on both sides.
 - AIFF: a rate that isn't a whole number, such as the 22254.5 Hz of old Mac sounds, is rounded. If the file ends early, the whole frames that are there are kept, and a damaged chunk behind the sound is ignored. Refused with `badFormat`: IMA 4:1, MACE, QDesign and other compressed types.
@@ -133,7 +135,7 @@ At runtime the package's payloads are the view's `sounds` (`LoomAudioAssetSource
 
 ## Tests and benchmark
 
-- `swift test --filter LoomAudioPayloadTests`: portable import of WAVE, M4A, AAC, CAF, FLAC, MP3 and AIFF, format and sample validation, damaged files, and budget boundaries.
+- `swift test --filter LoomAudioPayloadTests`: portable import of WAVE, M4A, AAC, CAF, FLAC, MP3, Ogg Vorbis and AIFF, format and sample validation, damaged files, and budget boundaries.
 - `swift test --filter LoomTests.Audio`: the portable part on macOS, Linux and Windows: clip validation and reads, the cache (scopes, budgets, eviction order, shared loads), placement, configuration parsing and the built-in sounds.
 - `swift test --filter LoomAudioMixerTests`: the portable mixer rendered offline, and binaural voices against the exact solution for a plane wave around a rigid sphere (from 250 Hz to 2 kHz within 4.2 dB and 50 µs up to 60° to the side, looser straight beside the head and at 4 kHz, where the simple filter is too dark at the far ear).
 - `swift test --filter LoomAudioTests` at the repository root on macOS: payload format and fuzzing, the engine in offline manual rendering (voices, limits, stealing, pan, pitch, 3D attenuation, crossfades, pause and hide, allocation-free updates, sessions created while the engine runs), the plugin (emitters, triggers, trust, listener, pause with the game loop), the compiler and the gallery pages.
