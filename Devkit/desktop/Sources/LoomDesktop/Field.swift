@@ -120,8 +120,8 @@ final class Field {
     static func takesLines(_ e: Element) -> Bool { multiline(e) && !e.style.secure }
     static let margin = 5.0
     static func bare(_ e: Element) -> Bool { e.kind == .textField && [nil, .token("clear"), .rgba(0)].contains(e.style.background) }
-    static func edge(_ e: Element) -> CGFloat { 10 }
-    static func inset(_ e: Element) -> CGFloat { max(edge(e), e.style.logicalPadding.leading) }
+    static func edge(_ e: Element, _ type: Typesetter) -> CGFloat { e.kind == .textField && !multiline(e) ? type.textFieldInset + 2 : 10 }
+    static func inset(_ e: Element, _ type: Typesetter) -> CGFloat { max(edge(e, type), e.style.logicalPadding.leading) }
 
     static func block(_ e: Element, _ type: Typesetter, width: CGFloat, text: String? = nil) -> TextBlock {
         let s = e.style
@@ -222,7 +222,7 @@ struct FieldLayout {
     private let mirrored: Bool
 
     init(_ e: Element, _ type: Typesetter, field: Field?, texts: FieldTexts) {
-        let inset = Field.inset(e), edge = Field.edge(e), multiline = Field.multiline(e)
+        let inset = Field.inset(e, type), edge = Field.edge(e, type), multiline = Field.multiline(e)
         edit = field?.edit ?? LoomTextEdit(texts.text(e))
         let wrapped = Field.wraps(e, empty: edit.text.isEmpty)
         let plain = CGRect(x: e.rightToLeft ? edge : inset, y: 0, width: max(0, e.frame.width - edge - inset), height: e.frame.height)

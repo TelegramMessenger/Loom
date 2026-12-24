@@ -7,6 +7,7 @@ public protocol LoomViewSurface: AnyObject {
     var session: LoomLayoutSession { get }
     var measuresText: Bool { get }
     var inputCaptureHint: String? { get set }
+    var textFieldInset: CGFloat { get set }
     func wear(_ theme: LoomTheme)
     func report(to view: LoomRuntimeDelegate)
     func focusInput(_ element: Element) -> Bool
@@ -28,6 +29,10 @@ public extension LoomViewSurface {
     func conceal(_ element: Element, _ hidden: Bool) {}
     var measuresMedia: LoomNativeControlMeasure? {
         get { nil }
+        set {}
+    }
+    var textFieldInset: CGFloat {
+        get { 8 }
         set {}
     }
     func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { false }
@@ -156,6 +161,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
     }
     public var inputCaptureHint: String? { didSet { surface.inputCaptureHint = inputCaptureHint } }
+    public var textFieldInset: CGFloat = 8 { didSet { surface.textFieldInset = textFieldInset } }
     public private(set) var playbackActive = true
     var eventPassed = false
     private var changesPresentation = false
@@ -326,6 +332,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         dropScrolling()
         adoptHostSettings()
         surface.inputCaptureHint = inputCaptureHint
+        surface.textFieldInset = textFieldInset
         rebuildSlots()
         rebuildHostedLayers()
         if playbackActive { runtime.activateSources() }

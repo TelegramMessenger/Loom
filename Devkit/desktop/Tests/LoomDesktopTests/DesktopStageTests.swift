@@ -513,6 +513,8 @@ final class DesktopStageTests: XCTestCase {
         view.showInputCaptureHint()
         XCTAssertEqual(surface.inputCaptureHint, "Press Esc")
         XCTAssertNotNil(surface.captureHintStart)
+        view.textFieldInset = 0
+        XCTAssertEqual(surface.type.textFieldInset, 0)
     }
 
     private func iconView(_ theme: LoomTheme, _ body: String) throws -> (view: LoomView, screen: Screen) {
