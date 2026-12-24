@@ -4512,7 +4512,7 @@ public final class LoomRuntime {
             self.enqueueAsyncCompletion(id: callId, result: .failure(LoomCallError(value: .string("timeout"))), immediateOnMain: true)
         }
         state.pending[callId] = cont
-        if let cancel = developerAwaitClock?(min(seconds, 3600), expire) {
+        if let cancel = developerAwaitClock?(seconds, expire) {
             cont.cancelTimer = cancel
         } else {
             let timer = DispatchSource.makeTimerSource(queue: .main)
