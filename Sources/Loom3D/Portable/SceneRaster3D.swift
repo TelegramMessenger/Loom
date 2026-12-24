@@ -341,20 +341,21 @@ extension RasterFrame3D {
         (plain.casts, plain.receives) = (node.castShadow, node.receiveShadow)
         (surface.kind, surface.casts, surface.receives, surface.shader) = (RasterSurface3D.unlit, node.castShadow, false, materials.count)
         add(data.indices[...], base: base, surface)
+        let (blocks, shared) = blocks(start..<triangles.count, flat: RasterMaterials3D.isFlat(machine))
         materials.append(RasterMaterial3D(node: ObjectIdentifier(node), slot: slot, arguments: RasterMaterials3D.arguments(shader.args), model: model, eye: view.eye,
                                           localEye: back.0 * offset.x + back.1 * offset.y + back.2 * offset.z, light: -view.lighting.direction,
                                           viewport: half * 2, time: Float(scene.time.truncatingRemainder(dividingBy: 3600)), scale: scene.scale,
-                                          cost: machine.cost, plain: plain, triangles: start..<triangles.count,
-                                          blocks: blocks(start..<triangles.count, flat: RasterMaterials3D.isFlat(machine))))
+                                          cost: machine.cost, plain: plain, triangles: start..<triangles.count, blocks: blocks, shared: shared))
     }
 
-    private func blocks(_ range: Range<Int>, flat: Bool) -> SIMD8<Double> {
-        var sum = SIMD8<Double>.zero
+    private func blocks(_ range: Range<Int>, flat: Bool) -> (count: SIMD8<Double>, shared: Int) {
+        var sum = SIMD8<Double>.zero, flats = 0.0, shared = 8, low = SIMD2(repeating: Int32.max), high = SIMD2(repeating: Int32.min)
         for t in triangles[range] {
             if flat, isFlat(t) {
-                sum += 1
+                flats += 1
                 continue
             }
+            (low, high) = (pointwiseMin(low, SIMD2(t.minX, t.minY)), pointwiseMax(high, SIMD2(t.maxX, t.maxY)))
             let a = vertices[Int(t.a)].screen, b = vertices[Int(t.b)].screen, c = vertices[Int(t.c)].screen
             let area = abs(Double(b.x - a.x) * Double(c.y - a.y) - Double(b.y - a.y) * Double(c.x - a.x)) / 2
             for i in 0..<5 {
@@ -362,7 +363,11 @@ extension RasterFrame3D {
                 sum[i] += min(columns * rows, area / Double(1 << (2 * i)) + 2 * (columns + rows))
             }
         }
-        return sum
+        for i in 1..<5 where low.x <= high.x {
+            let all = Double(high.x >> i - low.x >> i + 1) * Double(high.y >> i - low.y >> i + 1)
+            if shared < i || sum[i] > 2 * all { (sum[i], shared) = (min(sum[i], all), min(shared, i)) }
+        }
+        return (sum + flats, shared)
     }
 
     private func isFlat(_ t: RasterTriangle3D) -> Bool {

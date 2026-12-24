@@ -301,10 +301,25 @@ final class PortableMaterial3DTests: XCTestCase {
             XCTAssertEqual(Double(shown.x), 127.5, accuracy: 35, "\(i)")
             XCTAssertEqual(Double(shown.y), 127.5, accuracy: 35, "\(i)")
         }
-        let ball = "Mesh(.sphere).size(2).color(\"#3377FF\")"
-        let heavy = try draw(.user, Self.material(body(128), ball + ".material(.shader(\"made\"))")), plain = try draw(.user, Self.material(body(1), ball))
-        XCTAssertTrue(heavy.pixels == plain.pixels)
+        func spheres(_ side: Int) -> String {
+            (0 ..< side * side).map { i in
+                let size = 4 / Double(side), x = (Double(i % side) + 0.5) * size - 2, y = (Double(i / side) + 0.5) * size - 2
+                return "Mesh(.sphere).size(\(size)).position([\(x), \(y), 0]).material(.shader(\"made\"))"
+            }.joined(separator: "\n")
+        }
+        func whites(_ side: Int, _ turns: Int) throws -> Int {
+            let green = body(turns).replacingOccurrences(of: "half3((surface.local.xy * 0.5 + 0.5) * sum * 2, 0)", with: "half3(0, sum * 2, surface.local.x * 0)")
+            XCTAssertTrue(green.contains("half3(0, sum"))
+            let driver = try draw(.user, Self.material(green, spheres(side))), step = 100 / side, materials = driver.raster.materials
+            XCTAssertLessThanOrEqual(Double(materials.runs) * materials.machines[0].cost, RasterMaterials3D.work)
+            return (0 ..< side * side).count { pixel(driver, $0 % side * step + step / 2, $0 / side * step + step / 2).x > 0 }
+        }
+        XCTAssertEqual(try whites(5, 24), 0)
+        let lost = try whites(10, 128)
+        XCTAssertGreaterThan(lost, 0)
+        XCTAssertLessThan(lost, 100)
     }
+
 
     func testCustomMaterialReturnsItsOwnColorInMist() throws {
         for shader in [Self.source, Self.source.replacingOccurrences(of: "tint * facing", with: "tint * abs(surface.local.x) * facing")] {

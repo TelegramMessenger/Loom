@@ -16,6 +16,7 @@ struct RasterMaterial3D {
     let plain: RasterSurface3D
     var triangles = 0..<0
     var blocks = SIMD8<Double>.zero
+    var shared = 8
     var step = 1
     var isPlain = false
 
@@ -57,8 +58,8 @@ final class RasterMaterialLane3D {
     private(set) var runs = 0
 
     private struct Block {
-        var triangle = UInt32.max
-        var row = 0
+        var owner = UInt32.max
+        var row = -1
         var color = F4.zero
     }
 
@@ -100,15 +101,16 @@ final class RasterMaterialLane3D {
             if !blocks.isEmpty { blocks.removeAll(keepingCapacity: true) }
         }
         let keeps = step > 1 || clashes || !blocks.isEmpty, row = y / step
+        let owner = step.trailingZeroBitCount < material.shared ? triangle : .max - UInt32(index)
         let a = frame.vertices[Int(t.a)], b = frame.vertices[Int(t.b)], c = frame.vertices[Int(t.c)]
         let p = frame.locals[a.glyph], q = frame.locals[b.glyph], r = frame.locals[c.glyph]
         for i in 0..<4 where seen[i] {
-            let s = shares[i], column = (x + i) / step, key = UInt64(triangle) << 32 | UInt64(column) << 8 | UInt64(y % height / step)
+            let s = shares[i], column = (x + i) / step, key = UInt64(owner) << 32 | UInt64(column) << 8 | UInt64(y % height / step)
             if keeps {
-                if recent[column].triangle != triangle || recent[column].row != row, let color = blocks[key] {
-                    recent[column] = Block(triangle: triangle, row: row, color: color)
+                if recent[column].owner != owner || recent[column].row != row, let color = blocks[key] {
+                    recent[column] = Block(owner: owner, row: row, color: color)
                 }
-                if recent[column].triangle == triangle, recent[column].row == row {
+                if recent[column].owner == owner, recent[column].row == row {
                     let color = recent[column].color
                     (colors.x[i], colors.y[i], colors.z[i]) = (color.x, color.y, color.z)
                     continue
@@ -122,7 +124,7 @@ final class RasterMaterialLane3D {
                                        screen: SIMD2(Float(x + i) + 0.5, Float(y) + 0.5) / material.viewport,
                                        local: mixed(p.point, q.point, r.point), localNormal: mixed(p.normal, q.normal, r.normal))
             if keeps {
-                recent[column] = Block(triangle: triangle, row: row, color: color)
+                recent[column] = Block(owner: owner, row: row, color: color)
                 blocks[key] = color
             }
             (colors.x[i], colors.y[i], colors.z[i]) = (color.x, color.y, color.z)
