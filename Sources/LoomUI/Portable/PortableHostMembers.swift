@@ -60,7 +60,6 @@ public extension LoomView {
     func setAccessibilityHelp(_ help: String?) { accessibility.help = help }
     func setAccessibilitySelected(_ selected: Bool) { accessibility.isSelected = selected }
     func setAccessibilityEnabled(_ enabled: Bool) { accessibility.isEnabled = enabled }
-    var usesAppKitAccessibility: Bool { get { false } set {} }
     func shownOpacity(of element: Element) -> Double? { element.style.opacity }
 }
 

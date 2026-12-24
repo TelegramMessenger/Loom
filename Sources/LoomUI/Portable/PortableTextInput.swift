@@ -3,34 +3,6 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
-public protocol LoomNativeTextInput: LoomNativeControl {
-    var onSubmit: ((String) -> Void)? { get set }
-    func shake()
-    func shake(silent: Bool)
-}
-
-public extension LoomNativeTextInput {
-    func shake(silent: Bool) { shake() }
-}
-
-public protocol LoomSecretInput: LoomNativeTextInput, LoomSecretHolder {}
-
-public extension LoomHost {
-    func shake(beep: Bool = true) {
-        hostView?.shakeSideways(turns: 8)
-        if beep { LoomModalMorph.beep() }
-    }
-}
-
-private extension LoomNavigation.LoomHostView {
-    func shakeSideways(turns: Int) {
-        guard turns > 0 else { return }
-        slide(from: CGPoint(x: turns % 2 == 0 ? -3 : 3, y: 0), .named("easeInEaseOut", 0.04)) { [weak self] finished in
-            if finished { self?.shakeSideways(turns: turns - 1) }
-        }
-    }
-}
-
 public func performSubviewRemoval(_ view: LoomHost, animated: Bool, duration: Double = 0.2, completed: ((Bool) -> Void)? = nil) {
     guard animated, let host = view.hostView else {
         if animated { completed?(true) }

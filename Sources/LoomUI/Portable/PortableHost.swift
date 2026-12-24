@@ -25,11 +25,6 @@ extension LoomNavigation.LoomHostView {
 }
 
 public extension LoomNavigation.LoomHostView {
-    var clipsToBounds: Bool {
-        get { masksToBounds }
-        set { masksToBounds = newValue }
-    }
-
     var background: LoomColor {
         get { backgroundColor }
         set { backgroundColor = newValue }

@@ -43,14 +43,6 @@ final class PortableTextInputTests: XCTestCase {
         XCTAssertEqual(ended, [true])
     }
 
-    func testAShakenViewComesToRest() {
-        host.shake(beep: false)
-        XCTAssertNotEqual(host.shownFrame, host.frame)
-        for _ in 0 ..< 8 { wait(0.05) }
-        XCTAssertEqual(host.shownFrame, host.frame)
-        XCTAssertFalse(LoomHostMotion.isRunning)
-    }
-
     func testAScrollNobodyTakesGoesToTheViewAround() {
         let outer = ScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 50)), inner = ScrollView(frame: CGRect(x: 0, y: 0, width: 100, height: 40))
         let document = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 200))
