@@ -109,6 +109,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var scrollPoint = CGPoint.zero
     private(set) var scrollModifiers: UInt32 = 0
     var passesThroughNonInteractive = false
+    var routesKeys = true
+    var inputCaptureHint: String?
+    var captureHintStart: Double?
     private var publishedSize: CGSize?
     var cancelScrollEnd: () -> Void = {}
     var windowScroll: (() -> Void)?
@@ -3459,7 +3462,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func passEvent() { passed = true }
 
-    private func handles(_ name: String) -> Bool { document.handlers.contains { $0.name == name } }
+    private func handles(_ name: String) -> Bool { (routesKeys || name != "key") && document.handlers.contains { $0.name == name } }
 
     func offers(_ name: String, _ arguments: [Value]) -> Bool {
         let outer = passed
@@ -3578,7 +3581,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #if os(Linux) || os(Windows)
         if let scenes, scenes.takesKeys { return scenes.key(name, isRepeat: modifiers & 32 != 0) }
         #endif
-        return runtime.handle("key", [.string(name), Self.modifiers(modifiers), .bool(modifiers & 32 != 0)]) && !passed
+        return routesKeys && runtime.handle("key", [.string(name), Self.modifiers(modifiers), .bool(modifiers & 32 != 0)]) && !passed
     }
 
     func key(_ name: String, modifiers: UInt32) {

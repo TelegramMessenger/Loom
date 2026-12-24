@@ -141,6 +141,11 @@ public class LoomPhysicsSimulation {
     var arrivals: [String] = []
     var scrollOffsets: [ObjectIdentifier: CGPoint] = [:]
     var heldKeyNames: [UInt16: String] = [:]
+    var deformables: [P2Deformable] = []
+    var deformableTime = 0.0
+    var deformableAlpha: Float = 1
+    var grabbedDeformable: (model: P2Deformable, offset: SIMD3<Float>)?
+    var deformableSeen = Set<ObjectIdentifier>()
     private var shownAlpha: Float = 1
     private var tilemapSeen = Set<ObjectIdentifier>()
     weak var owner: LoomPhysicsSimulation?
@@ -185,8 +190,8 @@ public class LoomPhysicsSimulation {
         return made
     }
 
-    var hasExtras: Bool { false }
-    var extraBodies: Int { 0 }
+    var hasExtras: Bool { deformablesAwake }
+    var extraBodies: Int { deformables.count }
     func admitRun() -> Bool { true }
     func admitsFrame() -> Bool { true }
     func budgetChanged() {}
@@ -199,8 +204,13 @@ public class LoomPhysicsSimulation {
     func loadAtlas(_ key: String, _ image: String, _ pixels: LoomPixelArt?) { game.arts[key] = pixels }
     @discardableResult func showCamera(_ view: P2CameraView?) -> Bool { true }
     func takesExtraBody(_ e: Element, spec: LoomRecord, parent: CGPoint, at origin: CGPoint, changed: inout Bool) -> Bool {
-        P2BodyPlan.isLetters(e.style.body) || spec["type"]?.asString.flatMap(ParticleKind.init(rawValue:)) != nil
+        if P2BodyPlan.isLetters(e.style.body) { return true }
+        guard let kind = spec["type"]?.asString.flatMap(ParticleKind.init(rawValue:)) else { return false }
+        if syncDeformable(e, origin: parent, kind: kind, spec: spec) { changed = true }
+        deformableSeen.insert(ObjectIdentifier(e))
+        return true
     }
+    func drawDeformable(_ model: P2Deformable) -> Bool { true }
     func finishSync() { if cameraView == nil { applyCamera(1) } }
     func restingFrameChanged() { applyCamera(1) }
     func isPlain(_ e: Element) -> Bool { true }
@@ -208,13 +218,17 @@ public class LoomPhysicsSimulation {
     func bodyReleased(_ b: Body) {}
     func bodyPlaced(_ e: Element) {}
     func hideBrokenBody(_ e: Element) {}
-    func willStart() {}
+    func willStart() { deformableTime = 0 }
     func didStop() {}
     func stopExtras() {}
-    func releaseExtras() {}
-    func detachExtras() {}
-    func wakeExtras() {}
-    func advanceExtras(_ elapsed: Double) -> [(String, [Value])] { [] }
+    func releaseExtras() { removeDeformables() }
+    func detachExtras() { removeDeformables() }
+    func wakeExtras() { wakeDeformables() }
+    func advanceExtras(_ elapsed: Double) -> [(String, [Value])] {
+        let deformation = stepDeformables(elapsed)
+        deformableAlpha = deformation.alpha
+        return deformation.events
+    }
     func accountsFrame(_ ms: Double, dt: Double, steps: Int) -> Bool { overBudget(ms, trust: host?.trust ?? .untrusted) }
     func accountsHandlers(_ ms: () -> Double, dt: Double) -> Bool { false }
     func didRest(stopped: Bool) {}
@@ -224,19 +238,28 @@ public class LoomPhysicsSimulation {
         return contentPoint(q)
     }
     func pointerWillPress() {}
-    func grabsExtra(at q: CGPoint) -> Bool { false }
-    func dragExtra(to q: CGPoint) {}
-    func releaseExtra() {}
-    func knowsExtra(_ id: String) -> Bool { game.sprites.contains { $0.element.style.id == id } }
+    func grabsExtra(at q: CGPoint) -> Bool { grabDeformable(at: q) }
+    func dragExtra(to q: CGPoint) { dragDeformable(to: q) }
+    func releaseExtra() { releaseDeformable() }
+    func knowsExtra(_ id: String) -> Bool {
+        deformables.contains { $0.element?.style.id == id } || game.sprites.contains { $0.element.style.id == id }
+    }
     func extraTargets(_ id: String) -> [Int32]? { nil }
-    func performExtra(_ name: String, _ args: [Value]) -> Bool { performGame(name, args) }
-    func queryExtra(_ name: String, _ args: [Value]) -> Value? { queryGame(name, args) }
-    func appendExtraIDs(from a: V2, to b: V2, into result: inout [String]) {}
-    func nearestExtra(from a: V2, to b: V2, mask: UInt32, within fraction: Float) -> (fraction: Float, normal: V2, id: String)? { nil }
+    func performExtra(_ name: String, _ args: [Value]) -> Bool {
+        guard performDeformable(name, args) else { return performGame(name, args) }
+        startIfNeeded()
+        return true
+    }
+    func queryExtra(_ name: String, _ args: [Value]) -> Value? { queryDeformable(name, args) ?? queryGame(name, args) }
+    func appendExtraIDs(from a: V2, to b: V2, into result: inout [String]) { appendDeformableIDs(from: a, to: b, into: &result) }
+    func nearestExtra(from a: V2, to b: V2, mask: UInt32, within fraction: Float) -> (fraction: Float, normal: V2, id: String)? {
+        nearestDeformable(from: a, to: b, mask: mask, within: fraction)
+    }
     func ropeDrawing(_ record: JointRecord) -> P2RopeDrawing? { nil }
     func ropeReleased(_ rope: P2RopeDrawing) {}
 
     func beginSync() {
+        deformableSeen.removeAll(keepingCapacity: true)
         tilemapSeen.removeAll(keepingCapacity: true)
         guard usesGame, let host else { return }
         if owner == nil {
@@ -248,6 +271,9 @@ public class LoomPhysicsSimulation {
 
     func finishElements() {
         if !game.tilemaps.isEmpty { pruneTilemaps(tilemapSeen) }
+        guard !deformables.isEmpty else { return }
+        pruneDeformables()
+        showDeformables(alpha: 1)
     }
 
     func stepExtras(_ h: Double) {
@@ -290,12 +316,15 @@ public class LoomPhysicsSimulation {
     func showBodies(moved: Bool, settling: Bool, alpha: Float) -> Int {
         shownAlpha = settling ? 1 : alpha
         applyCamera(alpha)
-        guard moved || settling else { return 0 }
-        return bodies.reduce(0) { $0 + ($1.dynamic && world.isAwake($1.id) ? 1 : 0) }
+        showDeformables(alpha: deformableAlpha)
+        let awake = deformables.reduce(0) { $0 + ($1.body.sleeping ? 0 : 1) }
+        guard moved || settling else { return awake }
+        return bodies.reduce(awake) { $0 + ($1.dynamic && world.isAwake($1.id) ? 1 : 0) }
     }
 
     public func pose(of element: Element) -> LoomBodyPose? {
         if let i = index[ObjectIdentifier(element)] { return pose(bodies[i], alpha: shownAlpha) }
+        if let model = deformable(for: element) { return LoomBodyPose(dx: model.shift.x, dy: model.shift.y, cos: 1, sin: 0) }
         for w in followers { if let pose = w.pose(of: element) { return pose } }
         return nil
     }

@@ -31,6 +31,15 @@ extension Screen: LoomViewSurface {
 
     var measuresText: Bool { Desktop.drawsFrames }
 
+    func focusInput(_ element: Element) -> Bool { !element.style.disabled && focus(element, selectAll: false) }
+
+    func releasePointerLock() { PointerLock.end(on: self) }
+
+    func showInputCaptureHint() {
+        captureHintStart = clock.now
+        loom_host_redraw()
+    }
+
     func wear(_ theme: LoomTheme) {
         if let palette = try? Palette(theme) { wear(palette) }
     }
@@ -129,7 +138,7 @@ final class DesktopStage {
     }
 
     private var keyScreen: Screen? {
-        if let view = window.focusTarget as? LoomView, view.window === window { return view.surface as? Screen }
+        if let view = window.focusTarget as? LoomView ?? (window.focusTarget as? LoomViewInput)?.view, view.window === window { return view.surface as? Screen }
         return order.last { $0.acceptsFocus && !$0.passesThroughUnpainted && $0.superview?.isHidden == false }?.surface as? Screen
     }
 
@@ -148,7 +157,8 @@ final class DesktopStage {
             if let view = item.view as? LoomView {
                 view.updateIfPending()
                 if view.paintsDocument, let surface = view.surface as? Screen {
-                    surface.passesThroughNonInteractive = view.passesThroughUnpainted
+                    surface.passesThroughNonInteractive = view.passesThroughUnpainted || view.passesThroughNonInteractive
+                    surface.routesKeys = view.routesKeys
                     hosted[id] = surface
                     order.append(view)
                     hosts = true

@@ -52,8 +52,23 @@ extension LoomPhysicsSimulation: ElementBodies {
         chainLines(in: container).map { BodyChain(points: $0.points, width: Double($0.width), color: $0.color.flatMap { ColorRef($0) }) }
     }
 
+    func softBodies(in container: Element) -> [SoftBody] { deformableLooks(in: container).map(SoftBody.init) }
+
+    func softBody(of element: Element) -> SoftBody? { deformableLook(of: element).map(SoftBody.init) }
+
     func camera(of container: Element) -> Affine? {
         camera(of: container).map { Affine.scale(Double($0.zoom), Double($0.zoom)).then(.translation(Double($0.offset.x), Double($0.offset.y))) }
+    }
+}
+
+private extension SoftBody {
+    init(_ look: LoomDeformableLook) {
+        element = look.element
+        switch look.form {
+        case let .body(outline): form = .body(outline)
+        case let .edges(edges, width): form = .edges(edges, width: Double(width))
+        case let .particles(centers, radius): form = .particles(centers, radius: Double(radius))
+        }
     }
 }
 #else

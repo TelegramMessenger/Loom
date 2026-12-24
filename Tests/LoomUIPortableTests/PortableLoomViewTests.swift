@@ -1,0 +1,140 @@
+#if LOOM_PORTABLE
+import Foundation
+import LoomCompiler
+import LoomCore
+@testable import LoomNavigation
+@testable import LoomUI
+import XCTest
+
+final class PortableLoomViewTests: XCTestCase {
+    private final class Measurer: TextMeasurer {
+        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
+        func imageSize(_ element: Element) -> CGSize { .zero }
+    }
+
+    private final class Surface: LoomViewSurface {
+        let session: LoomLayoutSession
+        var inputCaptureHint: String?
+        var events: [String] = []
+
+        init(_ request: LoomViewSurfaceRequest) {
+            session = LoomLayoutSession(document: request.document, state: request.state, measurer: Measurer(), environment: request.environment,
+                                        libraries: request.context.libraries, trust: request.trust)
+        }
+
+        func wear(_ theme: LoomTheme) {}
+        func focusInput(_ element: Element) -> Bool { events.append("focus \(element.style.id)"); return true }
+        func showInputCaptureHint() { events.append("hint") }
+        func releasePointerLock() { events.append("release") }
+    }
+
+    private static let source = """
+    state name = ""
+    state keys = 0
+    on key(name) { keys = keys + 1 }
+    VStack(alignment: .leading, spacing: 0) {
+        Rect().frame(width: 100, height: 20).onTap { emit("tapped") }.id("button")
+        TextField(text: $name).frame(width: 100, height: 20).id("field")
+        Rect().frame(width: 100, height: 20).id("plain")
+    }
+    """
+
+    private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
+    private var view: LoomView!
+    private var surface: Surface { view.surface as! Surface }
+
+    override func setUpWithError() throws {
+        LoomView.makeSurface = { Surface($0) }
+        view = LoomView(document: try LoomCompiler.compile(Self.source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 10, y: 10, width: 100, height: 60), trust: .app)
+        window.root.addSubview(view)
+    }
+
+    override func tearDown() { LoomView.makeSurface = nil }
+
+    private func hit(_ x: CGFloat, _ y: CGFloat) -> LoomHostView? { window.root.hitTest(CGPoint(x: x + 10, y: y + 10)) }
+
+    func testElementsAreFoundWhereTheyAreDrawn() throws {
+        let button = try XCTUnwrap(view.element(id: "button")), field = try XCTUnwrap(view.element(id: "field"))
+        XCTAssertEqual(view.absoluteFrame(field), CGRect(x: 0, y: 20, width: 100, height: 20))
+        XCTAssertEqual(view.renderedFrame(field), view.absoluteFrame(field))
+        XCTAssertIdentical(view.interactiveElement(at: CGPoint(x: 5, y: 5)), button)
+        XCTAssertNil(view.interactiveElement(at: CGPoint(x: 5, y: 50)))
+        XCTAssertEqual(view.elements { !$0.style.id.isEmpty }.map(\.style.id), ["button", "field", "plain"])
+        XCTAssertEqual(view.elements(where: { !$0.style.id.isEmpty }, limit: 1).count, 1)
+        XCTAssertTrue(view.hasControl(at: CGPoint(x: 5, y: 5)))
+        XCTAssertFalse(view.hasControl(at: CGPoint(x: 5, y: 50)))
+        XCTAssertTrue(view.click(at: CGPoint(x: 5, y: 5)))
+        XCTAssertIdentical(view.activeElement, button)
+    }
+
+    func testHitsFollowTheClaimsOfTheHost() {
+        XCTAssertIdentical(hit(5, 50), view)
+        view.passesThroughNonInteractive = true
+        XCTAssertIdentical(hit(5, 5), view)
+        XCTAssertIdentical(hit(5, 50), window.root)
+        view.claimsUnhandledHit = { $0.y > 45 }
+        XCTAssertIdentical(hit(5, 50), view)
+        view.allowsHitTest = { _ in false }
+        XCTAssertIdentical(hit(5, 5), window.root)
+        view.allowsHitTest = nil
+        let child = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 60))
+        view.passesThroughNonInteractive = false
+        view.addSubview(child)
+        XCTAssertIdentical(hit(5, 5), child)
+        view.claimsHitBeforeSubviews = { $0.y < 10 }
+        XCTAssertIdentical(hit(5, 5), view)
+        XCTAssertIdentical(hit(5, 15), child)
+    }
+
+    func testAPassedKeyIsNotTaken() {
+        XCTAssertTrue(view.handleTaking("key", [.string("a")]))
+        XCTAssertFalse(view.handleTaking("missing"))
+        view.passEvent()
+        XCTAssertTrue(view.handleTaking("key", [.string("b")]))
+        XCTAssertEqual(view.runtime.value(of: "keys"), .int(2))
+    }
+
+    func testPresentationChangesUpdateOnce() {
+        var updates = 0
+        view.onUpdate = { XCTAssertGreaterThanOrEqual($0.lastLayout, 0); updates += 1 }
+        view.performPresentationUpdate {
+            view.update(theme: LoomUIContext(theme: .dark, localize: { $0 }))
+            view.updateNow()
+        }
+        XCTAssertEqual(updates, 1)
+        XCTAssertTrue(view.theme.isDark)
+        view.performPresentationUpdate {}
+        XCTAssertEqual(updates, 1)
+        view.needsLayout = true
+        XCTAssertTrue(view.hasPendingUpdate)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(updates, 2)
+        XCTAssertFalse(view.needsLayout)
+    }
+
+    func testFocusReachesTheFieldAndTheHost() throws {
+        var focused: [Bool] = []
+        view.onKeyboardFocus = { focused.append($0) }
+        XCTAssertTrue(window.makeFirstResponder(view))
+        XCTAssertTrue(view.focusField(id: "field"))
+        XCTAssertEqual(focused, [true, false])
+        XCTAssertEqual(surface.events, ["focus field"])
+        XCTAssertFalse(view.focusField(id: "plain"))
+        let input = try XCTUnwrap(view.firstTextInputResponder() as? LoomViewInput)
+        XCTAssertEqual(input.element?.style.id, "field")
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertEqual(focused, [true, false])
+    }
+
+    func testPlaybackAndTheCaptureHintReachTheSurface() {
+        view.inputCaptureHint = "Press Esc"
+        XCTAssertEqual(surface.inputCaptureHint, "Press Esc")
+        view.showInputCaptureHint()
+        view.setPlaybackActive(false)
+        view.setPlaybackActive(false)
+        view.setPlaybackActive(true)
+        XCTAssertEqual(surface.events, ["hint", "release"])
+        XCTAssertTrue(view.playbackActive)
+    }
+}
+#endif

@@ -6,12 +6,19 @@ import LoomNavigation
 public protocol LoomViewSurface: AnyObject {
     var session: LoomLayoutSession { get }
     var measuresText: Bool { get }
+    var inputCaptureHint: String? { get set }
     func wear(_ theme: LoomTheme)
     func report(to view: LoomRuntimeDelegate)
+    func focusInput(_ element: Element) -> Bool
+    func showInputCaptureHint()
+    func releasePointerLock()
 }
 
 public extension LoomViewSurface {
     var measuresText: Bool { true }
+    func focusInput(_ element: Element) -> Bool { false }
+    func showInputCaptureHint() {}
+    func releasePointerLock() {}
     func report(to view: LoomRuntimeDelegate) { session.runtime.delegate = view }
 }
 
@@ -30,6 +37,7 @@ public enum LoomWindowChange {
 
 final class LoomPlainSurface: LoomViewSurface {
     let session: LoomLayoutSession
+    var inputCaptureHint: String?
     #if !canImport(CoreText)
     private let measurer = LoomLabelMeasurer()
     #else
@@ -80,6 +88,21 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var hostHitTest: ((CGPoint, () -> LoomHostView?) -> LoomHostView?)?
     private var slots: LoomNativeSlotRegistry?
     private var mounted: [Element] = []
+    public var allowsHitTest: ((CGPoint) -> Bool)?
+    public var hitTestRegions: [CGRect]?
+    public var claimsHitBeforeSubviews: ((CGPoint) -> Bool)?
+    public var claimsUnhandledHit: ((CGPoint) -> Bool)?
+    public var passesThroughNonInteractive = false
+    public var onUpdate: ((LoomMetrics) -> Void)?
+    public var needsLayout = false { didSet { if needsLayout { enqueue() } } }
+    public private(set) weak var activeElement: Element?
+    public var onKeyboardFocus: ((Bool) -> Void)?
+    public var routesKeys = true
+    public var inputCaptureHint: String? { didSet { surface.inputCaptureHint = inputCaptureHint } }
+    public private(set) var playbackActive = true
+    var eventPassed = false
+    private var changesPresentation = false
+    private var changedPresentation = false
     private(set) var committed = false
     private var updating = false
     private var queued = false
@@ -120,19 +143,47 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
     }
 
+    public func setPlaybackActive(_ active: Bool) {
+        guard playbackActive != active else { return }
+        playbackActive = active
+        if active {
+            runtime.activateSources()
+        } else {
+            surface.releasePointerLock()
+            runtime.suspendSources()
+        }
+    }
+
+    public func performPresentationUpdate(_ changes: () -> Void) {
+        guard !changesPresentation else { return changes() }
+        changesPresentation = true
+        changes()
+        changesPresentation = false
+        guard changedPresentation else { return }
+        changedPresentation = false
+        updateNow()
+    }
+
     public override var shownColor: LoomColor { backgroundColor.alpha > 0 ? backgroundColor : theme.color(ColorRef(string: backgroundToken), default: "clear") }
     public var paintsDocument: Bool { runtime.root.hasChildren || !runtime.root.kind.isTransparent }
-    public var hasPendingUpdate: Bool { runtime.hasPendingChanges || !committed }
+    public var hasPendingUpdate: Bool { runtime.hasPendingChanges || !committed || needsLayout }
 
     public func updateNow() {
+        guard !changesPresentation else { return changedPresentation = true }
         guard !updating, surface.measuresText else { return }
         updating = true
+        needsLayout = false
+        let started = LoomHostClock.now, measured = layoutEngine.measureCount
         _ = surface.session.layout(in: frame.size)
+        var metrics = LoomMetrics()
+        metrics.lastLayout = (LoomHostClock.now - started) * 1000
+        metrics.measures = layoutEngine.measureCount - measured
         committed = true
         mountSlots()
         updating = false
         LoomHostMotion.requestFrame()
         onHostLayout?()
+        onUpdate?(metrics)
         if runtime.hasPendingChanges { enqueue() }
     }
 
@@ -190,8 +241,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface = Self.surface(for: next, context: context, state: state, trust: trust)
         retired.replacement = runtime
         surface.report(to: self)
+        surface.inputCaptureHint = inputCaptureHint
         rebuildSlots()
-        runtime.activateSources()
+        if playbackActive { runtime.activateSources() }
         if committed { updateNow() }
     }
 
@@ -213,6 +265,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public func takesClick(at point: CGPoint) -> Bool { hosted.takesClick(at: point) }
 
     @discardableResult public func click(at point: CGPoint) -> Bool {
+        activeElement = hosted.clickTarget(at: point)
         guard hosted.click(at: point) else { return false }
         updateIfPending()
         return true
@@ -223,7 +276,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return hosted.hit(local) { $0.kind == .hscroll && $0.contentSize.width > $0.frame.width } != nil
     }
 
-    private var hosted: LoomHostedDocument<LoomStillPoses> {
+    var hosted: LoomHostedDocument<LoomStillPoses> {
         LoomHostedDocument(runtime: runtime) { element, _ in !element.style.hidden }
     }
 
@@ -268,21 +321,19 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public override func hitTest(_ point: CGPoint) -> LoomHostView? {
-        guard let hostHitTest else { return paintedHit(point) }
-        return hostHitTest(point) { paintedHit(point) }
+        guard let hostHitTest else { return routedHit(point) }
+        return hostHitTest(point) { routedHit(point) }
     }
 
-    private func paintedHit(_ point: CGPoint) -> LoomHostView? {
-        let hit = super.hitTest(point)
-        guard hit === self, passesThroughUnpainted else { return hit }
-        return takesClick(at: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)) ? self : nil
+    private func routedHit(_ point: CGPoint) -> LoomHostView? {
+        routeHit(at: CGPoint(x: point.x - frame.minX, y: point.y - frame.minY), overflowing: { nil }, native: { super.hitTest(point) })
     }
 
     public func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) { onEmit?(name, args) }
     public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { enqueue() }
 }
 
-private final class LoomStillPoses: LoomHitPoseHost {
+final class LoomStillPoses: LoomHitPoseHost {
     static func localPose(_ e: Element) -> LoomTransform3D? { nil }
 }
 #endif
