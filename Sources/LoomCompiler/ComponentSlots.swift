@@ -57,6 +57,9 @@ extension Codegen {
             }
             return try views(fallback, scope)
         }
+        do { try countExpansion("slot \(name)", binding.loc) } catch let error as CompileError {
+            throw Self.located(error, in: slots.scope.module, of: modules)
+        }
         slots.unused.remove(name)
         if name == "content" { slots.losesContent = false }
         guard binding.parameters.count == arguments.count else {

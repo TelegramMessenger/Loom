@@ -1,12 +1,6 @@
 import Foundation
 import LoomCore
 
-#if canImport(CoreGraphics)
-import CoreGraphics
-
-public typealias LoomDrawingContext = CGContext
-#endif
-
 public final class LoomHostGlyphInk {
     let bounds: CGRect
 

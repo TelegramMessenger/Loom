@@ -1,5 +1,8 @@
 import Foundation
 import LoomCore
+#if os(Linux) || os(Windows)
+import LoomUI
+#endif
 
 struct Spark: Equatable {
     var x = 0.0, y = 0.0, scale = 1.0, turn = 0.0
@@ -50,6 +53,16 @@ final class Particles {
     private(set) var names: [String] = []
     private(set) var sides: [Double] = []
     private(set) var tinted: [Bool] = []
+    #if os(Linux) || os(Windows)
+    private var sprite: LoomSpriteSimulation?
+    private var spriteColors: [(at: Double, ink: Ink)] = []
+    private var spriteID = ""
+    private var previousTurn: Int?
+    private var previousTime: Double?
+    private var spriteTime = 0.0
+    #endif
+    private(set) var isSprite = false
+    private(set) var additive = false
     private var cells: [Cell] = []
     private var runs: [Run] = []
     private var shape = Value.null
@@ -80,8 +93,8 @@ final class Particles {
         e.kind == .particles ? e.style.image : ""
     }
 
-    private static func native(_ e: Element) -> Bool {
-        image(e).hasSuffix(".sks") || field(e.style.particles, "engine")?.text == "spritekit"
+    private static func seed(_ e: Element) -> UInt64 {
+        e.style.id.utf8.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1)) &* 0x0000_0100_0000_01b3 }
     }
 
     private static func shape(_ e: Element) -> Value {
@@ -159,7 +172,7 @@ final class Particles {
         }
         form = Self.field(v, "shape")?.text ?? "point"
         mode = Self.field(v, "mode")?.text ?? "volume"
-        seed = e.style.id.utf8.reduce(0xcbf2_9ce4_8422_2325) { ($0 ^ UInt64($1)) &* 0x0000_0100_0000_01b3 }
+        seed = Self.seed(e)
     }
 
     private func place(_ r: inout Random) -> (x: Double, y: Double) {
@@ -188,15 +201,66 @@ final class Particles {
         }
     }
 
-    func update(_ e: Element, _ palette: Palette, _ time: Double, in size: CGSize) -> Bool {
+    #if os(Linux) || os(Windows)
+    private func updateSprite(_ e: Element, _ palette: Palette, _ time: Double, _ size: CGSize, _ now: Value, limit: Int, active: Bool, turn: Int) -> Bool {
+        let restart = sprite?.limit != limit || now != shape || spriteID != e.style.id || time < since || palette.isDark != dark
+        if restart || palette.colors != paletteColors || foreground != e.style.foreground {
+            let next = LoomSpriteSimulation(e, seed: Self.seed(e), limit: limit)
+            let colors = next.colors.map { palette.ink($0, "white") }
+            if restart || colors != spriteColors.map(\.ink) {
+                sprite = next
+                spriteID = e.style.id
+                shape = now
+                names = [next.texture]
+                sides = [next.size]
+                additive = next.isAdditive
+                spriteColors = Array(zip(next.times, colors))
+                spriteTime = 0
+                previousTime = nil
+            }
+            dark = palette.isDark
+            paletteColors = palette.colors
+            foreground = e.style.foreground
+        }
+        since = time
+        if active, let previousTime, let previousTurn, turn == previousTurn || turn == previousTurn &+ 1 {
+            spriteTime += time - previousTime
+        }
+        previousTime = active ? time : nil
+        previousTurn = turn
+        let more = sprite?.update(e.style.particles, at: spriteTime, in: size) { sample in
+            let ink = Self.sample(spriteColors, sample.progress).faded(sample.alpha)
+            guard ink.a > 0.001 else { return }
+            sparks.append(Spark(x: sample.position.x, y: sample.position.y, scale: sample.scale, turn: sample.rotation, ink: ink))
+        }
+        ranges.append(sparks.indices)
+        tinted.append(spriteColors.contains { $0.ink.opaque(1) != Ink(1, 1, 1) })
+        return active && more == true
+    }
+    #endif
+
+    func update(_ e: Element, _ palette: Palette, _ time: Double, in size: CGSize, limit: Int? = nil, active: Bool = true, turn: Int = 0) -> Bool {
         sparks.removeAll(keepingCapacity: true)
         ranges.removeAll(keepingCapacity: true)
         tinted.removeAll(keepingCapacity: true)
-        guard !Self.native(e) else {
+        let v = e.style.particles, now = Self.shape(e)
+        let requested = Self.field(v, "engine")?.text == "spritekit"
+        let archived = Self.image(e).hasSuffix(".sks") || requested && Self.field(v, "image")?.text.hasSuffix(".sks") == true
+        #if os(Linux) || os(Windows)
+        if e.kind == .particles, requested, !archived {
+            guard time.isFinite else { return false }
+            isSprite = true
+            return updateSprite(e, palette, time, size, now, limit: limit ?? Int(Self.most), active: active, turn: turn)
+        }
+        sprite = nil
+        #endif
+        isSprite = false
+        additive = false
+        guard !archived, !requested else {
             Log.note("particles with SpriteKit")
+            shape = .null
             return false
         }
-        let v = e.style.particles, now = Self.shape(e)
         let restart = now != shape || time < since
         let rebuild = restart || palette.isDark != dark || palette.colors != paletteColors
         if rebuild { build(e, palette) }

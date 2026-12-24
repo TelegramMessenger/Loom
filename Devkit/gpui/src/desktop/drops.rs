@@ -1,4 +1,4 @@
-use super::window::settle;
+use super::{panes, window::settle};
 use gpui::{App, DragMoveEvent, ExternalPaths, FileDropEvent, InteractiveElement, MouseButton, Pixels, Point, Window};
 use safer_ffi::prelude::*;
 use std::{cell::Cell, path::PathBuf};
@@ -16,6 +16,13 @@ const LEFT: u32 = 2;
 thread_local! {
     static HOOKS: Cell<Option<Hooks>> = const { Cell::new(None) };
     static INSIDE: Cell<bool> = const { Cell::new(false) };
+}
+
+#[derive(Default)]
+pub struct Kept(bool);
+
+pub fn swap(kept: &mut Kept) {
+    kept.0 = INSIDE.replace(kept.0);
 }
 
 fn enter_paths(paths: &[PathBuf], hooks: Hooks) {
@@ -45,6 +52,7 @@ fn change(kind: u32, at: Point<Pixels>, window: &mut Window, cx: &mut App) {
 }
 
 fn leave(window: &mut Window, cx: &mut App) {
+    panes::enter(window);
     if INSIDE.replace(false) {
         change(LEFT, Point::default(), window, cx);
     }
@@ -55,12 +63,14 @@ pub fn accept<E: InteractiveElement>(element: E) -> E {
         .on_mouse_up_out(MouseButton::Left, |_, window, cx| leave(window, cx))
         .on_drag_move(|event: &DragMoveEvent<ExternalPaths>, window, cx| {
             if let Some(hooks) = HOOKS.get() {
+                panes::enter(window);
                 enter(event.drag(cx), hooks);
                 change(MOVED, event.event.position, window, cx);
             }
         })
         .on_drop(|paths: &ExternalPaths, window, cx| {
             if let Some(hooks) = HOOKS.get() {
+                panes::enter(window);
                 enter(paths, hooks);
                 INSIDE.set(false);
                 change(DROPPED, window.mouse_position(), window, cx);

@@ -322,6 +322,7 @@ public final class LayoutEngine {
     }
 
     private func answersAsBefore(_ x: Element, _ saved: SavedMeasures) -> Bool {
+        if x.kind == .text, saved.asksWiderSecond, size(x, saved.p1) != saved.a1 || x.widthRange != saved.range1 { return false }
         if size(x, saved.p0) != saved.a0 || x.widthRange != saved.range0 { return false }
         if saved.count > 1, size(x, saved.p1) != saved.a1 || x.widthRange != saved.range1 { return false }
         if saved.count > 2, size(x, saved.p2) != saved.a2 || x.widthRange != saved.range2 { return false }
@@ -2480,6 +2481,8 @@ struct SavedMeasures {
         a2 = m.answer2
         count = 3
     }
+
+    var asksWiderSecond: Bool { count > 1 && p1.height == p0.height && p1.width > p0.width && p1.width.isFinite }
 }
 
 extension Element {

@@ -1,4 +1,4 @@
-use super::window::settle;
+use super::{panes, window::settle};
 use gpui::{
     A11ySubtreeBuilder, AccessibleAction, App, Bounds, Div, Element, ElementId, GlobalElementId,
     InspectorElementId, LayoutId, Pixels, Role, Stateful, Toggled, Window,
@@ -313,6 +313,13 @@ thread_local! {
     static TREE: RefCell<Tree> = RefCell::default();
 }
 
+#[derive(Default)]
+pub struct Kept(Tree);
+
+pub fn swap(kept: &mut Kept) {
+    TREE.with_borrow_mut(|tree| std::mem::swap(tree, &mut kept.0));
+}
+
 pub fn begin(window: &Window, now: f64) {
     let active = window.is_a11y_active();
     let scale = f64::from(window.scale_factor());
@@ -462,6 +469,7 @@ fn listen(window: &mut Window) {
                         Some(ActionData::Value(text)) => (f64::NAN, &**text),
                         _ => (f64::NAN, ""),
                     };
+                    panes::enter(window);
                     perform(key, code, value, text);
                     settle(window, cx);
                 });

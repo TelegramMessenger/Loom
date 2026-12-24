@@ -19,6 +19,7 @@ mod dialogs;
 mod displays;
 mod backdrop;
 mod blend;
+mod drag_out;
 mod drops;
 #[cfg(any(target_os = "windows", test))]
 mod badge;
@@ -46,6 +47,7 @@ mod media;
 mod monitors;
 #[cfg(target_os = "windows")]
 mod network;
+mod panes;
 #[cfg(target_os = "linux")]
 mod parent;
 mod passes;

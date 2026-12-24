@@ -141,8 +141,20 @@ public final class TextSystem: TextMeasurer {
         let lines: [LoomShapedLine]
     }
 
-    private var previousWrap: WrappedText?
-    private var alternateWrap: WrappedText?
+    private struct RecentWraps {
+        var last: WrappedText?
+        var other: WrappedText?
+
+        func at(_ width: CGFloat) -> WrappedText? { last?.width == width ? last : other }
+
+        mutating func keep(_ wrap: WrappedText) {
+            if last?.width != wrap.width { other = last }
+            last = wrap
+        }
+    }
+
+    private var longWraps = RecentWraps()
+    private var shortWraps = RecentWraps()
     private var boxCache = BoxCache()
     private let lock = NSLock()
     private var warmedCount = 0
@@ -265,8 +277,8 @@ public final class TextSystem: TextMeasurer {
         defer { lock.unlock() }
         fonts.removeAll()
         plainEllipses.removeAll()
-        previousWrap = nil
-        alternateWrap = nil
+        longWraps = RecentWraps()
+        shortWraps = RecentWraps()
         typesetters = TypesetterCache()
         var fresh = BoxCache()
         swap(&fresh, &boxCache)
@@ -1209,7 +1221,7 @@ public final class TextSystem: TextMeasurer {
         if needShapeIdeal {
             let minPending = pending.min()
             let preferTypesetter = minPending.map { prepared.limit > 1 && prepared.quoteRanges.isEmpty && CGFloat(prepared.string.length) * base.0.pointSize * 0.5 > $0 && !prepared.string.containsNewline } ?? false
-            let box = shapePrepared(prepared, width: .greatestFiniteMagnitude, natural: nil, preferTypesetter: preferTypesetter, borrowed: &borrowed, previous: nil, revision: revision)
+            let box = shapePrepared(prepared, width: .greatestFiniteMagnitude, natural: nil, preferTypesetter: preferTypesetter, borrowed: &borrowed, revision: revision)
             shapedCount += 1
             ideal = box
             publish(box, for: .greatestFiniteMagnitude)
@@ -1222,15 +1234,7 @@ public final class TextSystem: TextMeasurer {
                 publish(truncated, for: w)
                 continue
             }
-            let previous: WrappedText?
-            if k.spans.isNull {
-                previous = nil
-            } else {
-                lock.lock()
-                previous = previousWrap?.width == w ? previousWrap : alternateWrap
-                lock.unlock()
-            }
-            let box = shapePrepared(prepared, width: w, natural: ideal, preferTypesetter: false, borrowed: &borrowed, previous: previous, revision: revision)
+            let box = shapePrepared(prepared, width: w, natural: ideal, preferTypesetter: false, borrowed: &borrowed, revision: revision)
             shapedCount += 1
             publish(box, for: w)
         }
@@ -1470,7 +1474,7 @@ public final class TextSystem: TextMeasurer {
 
     private func shapePrepared(_ prepared: PreparedLabel, width: CGFloat, natural: TextBox?,
                                preferTypesetter: Bool, borrowed: inout TypesetterCache.Entry?,
-                               previous: WrappedText?, revision: Int) -> TextBox {
+                               revision: Int) -> TextBox {
         let k = prepared.key
         let theme = prepared.theme
         let base = prepared.base
@@ -1533,13 +1537,20 @@ public final class TextSystem: TextMeasurer {
             }
         }
         let length = string.length
-        let reusable = length > 1_024 && length <= 32_768 && !k.spans.isNull && !k.secret && k.host == nil
+        let reusable = length > 256 && length <= 32_768 && !k.spans.isNull && !k.secret && k.host == nil
             && prepared.limit == Int.max && k.truncation != TextKey.balance && firstLineIndent == 0
             && prepared.quoteRanges.isEmpty && prepared.parsedImages.isEmpty && prepared.parsedEmojis.isEmpty
             && string.startsWithLetter
             && string.isSingleParagraph
+        let isLong = length > 1_024
+        var previous: WrappedText?
+        if reusable {
+            lock.lock()
+            if revision == generation { previous = isLong ? longWraps.at(width) : shortWraps.at(width) }
+            lock.unlock()
+        }
         var flow = LoomTextFlow<LoomShapedLine>(grid: prepared.grid, width: width)
-        if reusable, let previous, previous.width == width, previous.palette == theme.identity, previous.lines.count >= 5 {
+        if let previous, previous.width == width, previous.palette == theme.identity, previous.lines.count >= 5 {
             let count = previous.lines.count - 3
             if string.matchesPrefix(of: previous.label, through: previous.lines[count + 1].characterRange.location) {
                 flow.reuse(previous.lines[..<count], next: previous.lines[count].characterRange.location)
@@ -1618,8 +1629,8 @@ public final class TextSystem: TextMeasurer {
             #endif
             lock.lock()
             if revision == generation {
-                if previousWrap?.width != width { alternateWrap = previousWrap }
-                previousWrap = WrappedText(label: string, width: width, palette: theme.identity, lines: lines)
+                let wrap = WrappedText(label: string, width: width, palette: theme.identity, lines: lines)
+                if isLong { longWraps.keep(wrap) } else { shortWraps.keep(wrap) }
             }
             lock.unlock()
         }
@@ -1635,7 +1646,6 @@ public final class TextSystem: TextMeasurer {
         layoutCount += 1
         let theme = current
         let known = fonts[k.font]
-        let previous = k.spans.isNull ? nil : (previousWrap?.width == width ? previousWrap : alternateWrap)
         let revision = generation
         lock.unlock()
         let usesNativeFont = theme.nativeFont(k.font) != nil
@@ -1661,7 +1671,7 @@ public final class TextSystem: TextMeasurer {
                 lock.unlock()
             }
         }
-        return shapePrepared(prepared, width: width, natural: natural, preferTypesetter: false, borrowed: &borrowed, previous: previous, revision: revision)
+        return shapePrepared(prepared, width: width, natural: natural, preferTypesetter: false, borrowed: &borrowed, revision: revision)
     }
 
     static func hasEmoji(_ s: ElementStyle) -> Bool {

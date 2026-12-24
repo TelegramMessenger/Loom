@@ -198,11 +198,11 @@ struct RasterGlossBrush3D {
 }
 
 extension RasterLane3D {
-    static func shade(_ frame: RasterFrame3D, _ gloss: RasterGlossScene3D, top: Int, bottom: Int, _ owner: [SIMD4<UInt32>], _ pixels: inout [UInt8], _ start: Int) {
+    static func shade(_ frame: RasterFrame3D, _ gloss: RasterGlossScene3D, _ columns: Range<Int>, top: Int, bottom: Int, _ owner: [SIMD4<UInt32>], _ pixels: inout [UInt8], _ start: Int) {
         var brush = RasterGlossBrush3D(clear: frame.clear)
         for y in top..<bottom {
             let row = (y - top) * frame.width
-            for x in 0..<frame.width {
+            for x in columns {
                 let ids = owner[row + x]
                 var color = brush.color(frame, gloss, ids.x, x: x, y: y)
                 if ids != SIMD4(repeating: ids.x) {
@@ -216,10 +216,10 @@ extension RasterLane3D {
         }
     }
 
-    static func fill(_ frame: RasterFrame3D, _ gloss: RasterGlossScene3D, top: Int, bottom: Int, _ owner: [SIMD4<UInt32>], _ samples: inout [SIMD4<UInt8>]) {
+    static func fill(_ frame: RasterFrame3D, _ gloss: RasterGlossScene3D, _ columns: Range<Int>, top: Int, bottom: Int, _ owner: [SIMD4<UInt32>], _ samples: inout [SIMD4<UInt8>]) {
         var brush = RasterGlossBrush3D(clear: frame.clear)
         for y in top..<bottom {
-            for x in 0..<frame.width {
+            for x in columns {
                 let i = (y - top) * frame.width + x, ids = owner[i]
                 var color = brush.color(frame, gloss, ids.x, x: x, y: y)
                 samples[i * 4] = color

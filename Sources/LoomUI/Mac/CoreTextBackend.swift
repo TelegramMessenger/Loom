@@ -472,6 +472,12 @@ extension LoomCoreTextBackend {
         private static let directionChanges = CharacterSet.newlines.union(CharacterSet(charactersIn: "\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
 
         private static let blankAttributes: [NSAttributedString.Key: Any] = LoomFont.named("Menlo", size: 1).map { [.font: $0] } ?? [:]
+        private static let blankParagraphEnd = NSAttributedString(string: "\n", attributes: blankAttributes)
+        private static let blanks: NSAttributedString = {
+            let text = NSMutableString(capacity: 32_768)
+            CFStringPad(text, " " as CFString, 32_768, 0)
+            return NSAttributedString(string: text as String, attributes: blankAttributes)
+        }()
 
         var startsWithLetter: Bool {
             guard length > 0 else { return false }
@@ -505,11 +511,9 @@ extension LoomCoreTextBackend {
             while boundary > 0 && !(latin(boundary) && CFStringGetCharacterAtIndex(text, boundary - 1) == 32) {
                 boundary -= 1
             }
-            guard boundary > 0 else { return nil }
-            let blank = NSMutableString(capacity: length)
-            CFStringPad(blank, " " as CFString, boundary - 1, 0)
-            blank.append("\n")
-            let tail = NSMutableAttributedString(string: blank as String, attributes: Self.blankAttributes)
+            guard boundary > 0, boundary <= Self.blanks.length else { return nil }
+            let tail = NSMutableAttributedString(attributedString: Self.blanks.attributedSubstring(from: NSRange(location: 0, length: boundary - 1)))
+            tail.append(Self.blankParagraphEnd)
             tail.append(storage.attributedSubstring(from: NSRange(location: boundary, length: length - boundary)))
             return LoomTypesetter.Breaker(CTTypesetterCreateWithAttributedString(tail), length: length)
         }

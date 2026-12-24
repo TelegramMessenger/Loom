@@ -267,6 +267,8 @@ final class Scope {
     var locals: [String: Int32] = [:]
     var localTypes: [String: LoomType] = [:]
     var params: [String: (ExprAST, Scope)] = [:]
+    var emittedParams: [String: EmittedParam] = [:]
+    var keptInstructions = 0
     var componentSlots: ComponentSlots?
     var componentCall: (name: String, loc: Location, module: Int)?
     var caller: Scope?
@@ -294,12 +296,12 @@ final class Scope {
 
     enum Reference {
         case local(Int32)
-        case parameter(ExprAST, Scope)
+        case parameter(ExprAST, Scope, owner: Scope)
     }
 
     func lookupReference(_ name: String) -> Reference? {
         if let local = locals[name] { return .local(local) }
-        if let (expression, scope) = params[name] { return .parameter(expression, scope) }
+        if let (expression, scope) = params[name] { return .parameter(expression, scope, owner: self) }
         if let parent { return parent.lookupReference(name) }
         return caller?.lookupLocal(name).map(Reference.local)
     }
@@ -366,6 +368,13 @@ final class Scope {
     }
 }
 
+struct EmittedParam {
+    let code: [Instr]
+    let start: Int
+    let unrolled: Bool
+    let depth: Int
+}
+
 struct Codegen {
     let file: FileAST
     private let pureDeclarationIndices: [String: Int]
@@ -376,12 +385,14 @@ struct Codegen {
     var nodes: [Node] = []
     var exprs: [Expr] = []
     private var exprIndex: Set<IndexedExpression> = []
+    private var codeBuffer: [Instr] = []
     var actions: [Action] = []
     private var actionIndices: [Action: Int32] = [:]
     private var indexedActionCount = 0
     var slots: [String: Int32] = [:]
     var focusSlot: Int32?
     var expansionDepth = 0
+    var expansions = 0
     var sourceMap: [Int32: Int]?
     var libraries = LoomLibraries.standard
     var trust: LoomTrust = .app
@@ -464,10 +475,10 @@ struct Codegen {
         recorder.symbols.exprs[index] = LoomSymbol(name: Codegen.displayName(name), kind: .function, site: site(l, module: modules?.origins[name] ?? 0))
     }
 
-    mutating func noteLambda(_ ref: Int32, _ what: String, _ l: Location, module: Int) {
+    mutating func noteLambda(_ ref: Int32, _ what: @autoclosure () -> String, _ l: Location, module: Int) {
         guard recorder.symbols.exprs[ref] == nil else { return }
         let owner = recorder.function.map(Codegen.displayName) ?? "view"
-        recorder.symbols.exprs[ref] = LoomSymbol(name: "\(what) in \(owner)", kind: .lambda, site: site(l, module: module))
+        recorder.symbols.exprs[ref] = LoomSymbol(name: "\(what()) in \(owner)", kind: .lambda, site: site(l, module: module))
     }
 
     mutating func hostFunction(_ name: String, _ argc: Int, kind: LoomFunction.Kind, _ l: Location, module: Int = 0) throws -> Int32 {
@@ -604,7 +615,7 @@ struct Codegen {
             guard let slot = slots[s.slot] else { throw error("unknown state \(s.slot)", s.loc) }
             guard !sources.contains(where: { $0.slot == slot }) else { throw error("state \(s.slot) already has a source", s.loc) }
             let index = try hostFunction(s.call, s.args.count, kind: .source, s.loc)
-            sources.append(Source(slot: slot, function: index, args: try s.args.map { try exprRef($0, global) }))
+            sources.append(Source(slot: slot, function: index, args: try exprRefs(s.args, global)))
         }
         var meta = LoomRecord()
         if !file.shaders.isEmpty { meta["shaders"] = try shaderTable() }
@@ -831,7 +842,7 @@ struct Codegen {
     mutating func lambda(_ op: EachOp, _ fn: ExprAST, element: LoomType?, _ scope: Scope, _ l: Location) throws -> Instr {
         let base = scope.localCount
         guard base + Int32(op.frame) <= Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", l) }
-        let resolved = closure(fn, in: scope)
+        let resolved = Self.closure(fn, in: scope)
         let inner = Scope(parent: resolved?.scope ?? scope)
         inner.localCount = base
         let params: [String]
@@ -890,7 +901,7 @@ struct Codegen {
                     try validateType(declaredType, l)
                     try requireType(e, declaredType, scope: inner, loc: l)
                 }
-                if let closure = closure(e, in: inner) {
+                if let closure = Self.closure(e, in: inner) {
                     if !props.isEmpty { break }
                     guard scope.depth < 128 else { throw error("too many closure bindings", l) }
                     let binding = Scope(parent: inner)
@@ -1474,8 +1485,18 @@ struct Codegen {
         return props
     }
 
+    static let maxNodes = DecodeLimits().maxNodes
+
+    mutating func countExpansion(_ name: @autoclosure () -> String, _ loc: Location) throws {
+        expansions += 1
+        guard max(expansions, nodes.count) <= Self.maxNodes else {
+            throw error("\(name()) expands the document to more than \(Self.maxNodes) views", loc)
+        }
+    }
+
     mutating func expand(_ comp: ComponentAST, args: [Arg], children: [ViewAST]?, modifiers: [Modifier], scope: Scope, loc: Location, module: Int) throws -> [Int32] {
         guard expansionDepth < 32 else { throw error("component \(comp.name) expands too deeply", loc) }
+        try countExpansion("component \(comp.name)", loc)
         expansionDepth += 1
         defer { expansionDepth -= 1 }
         let inner = Scope(parent: nil, module: module, inComponent: true)
@@ -2722,6 +2743,11 @@ struct Codegen {
     private mutating func foldedProperty(_ e: ExprAST, _ scope: Scope) throws -> PropValue? {
         let expressionCount = exprs.count
         var code: [Instr] = []
+        swap(&code, &codeBuffer)
+        defer {
+            code.removeAll(keepingCapacity: true)
+            swap(&code, &codeBuffer)
+        }
         if let value = try constant(e, scope, &code) { return .constant(value) }
         if !foldExceeded, exprs.count == expressionCount, code.count <= 4096 {
             return .expr(internExpr(code))
@@ -2730,8 +2756,26 @@ struct Codegen {
     }
 
     mutating func exprRef(_ e: ExprAST, _ scope: Scope) throws -> Int32 {
-        let code = try expressionCode(e, scope)
+        var code: [Instr] = []
+        swap(&code, &codeBuffer)
+        defer {
+            code.removeAll(keepingCapacity: true)
+            swap(&code, &codeBuffer)
+        }
+        try emitExpressionCode(e, scope, &code)
         return internExpr(code)
+    }
+
+    mutating func exprRef(orNone expression: ExprAST?, _ scope: Scope) throws -> Int32 {
+        guard let expression else { return -1 }
+        return try exprRef(expression, scope)
+    }
+
+    mutating func exprRefs(_ expressions: [ExprAST], _ scope: Scope) throws -> [Int32] {
+        var refs: [Int32] = []
+        refs.reserveCapacity(expressions.count)
+        for expression in expressions { refs.append(try exprRef(expression, scope)) }
+        return refs
     }
 
     mutating func fieldIndexRef(_ index: ExprAST?, _ scope: Scope) throws -> Int32 {
@@ -2745,23 +2789,34 @@ struct Codegen {
 
     private mutating func expressionCode(_ e: ExprAST, _ scope: Scope) throws -> [Instr] {
         var code: [Instr] = []
+        try emitExpressionCode(e, scope, &code)
+        return code
+    }
+
+    private mutating func emitExpressionCode(_ e: ExprAST, _ scope: Scope, _ code: inout [Instr]) throws {
         try emit(e, scope, &code)
         if code.count > 4096 && inlineEnabled {
             inlineEnabled = false
             defer { inlineEnabled = true }
-            code = []
+            code.removeAll(keepingCapacity: true)
             try emit(e, scope, &code)
         }
         guard code.count <= 4096 else { throw error("expression too long", nil) }
-        return code
     }
 
     private struct IndexedExpression: Hashable {
-        let code: [Instr]
+        var code: [Instr]
         let index: Int32
+        private let codeHash: Int
+
+        init(code: [Instr], index: Int32) {
+            self.code = code
+            self.index = index
+            codeHash = code.hashValue
+        }
 
         func hash(into hasher: inout Hasher) {
-            hasher.combine(code)
+            hasher.combine(codeHash)
         }
 
         static func == (lhs: Self, rhs: Self) -> Bool {
@@ -2790,11 +2845,20 @@ struct Codegen {
         }
     }
 
+    private static func copy(_ code: ArraySlice<Instr>) -> [Instr] {
+        var copy: [Instr] = []
+        copy.reserveCapacity(code.count)
+        for instruction in code { copy.append(instruction) }
+        return copy
+    }
+
     mutating func internExpr(_ code: [Instr]) -> Int32 {
-        let entry = IndexedExpression(code: code, index: Int32(exprs.count))
-        let (inserted, expression) = exprIndex.insert(entry)
-        if inserted { exprs.append(Expr(code: code)) }
-        return expression.index
+        var entry = IndexedExpression(code: code, index: Int32(exprs.count))
+        if let known = exprIndex.firstIndex(of: entry) { return exprIndex[known].index }
+        entry.code = Self.copy(code[...])
+        exprIndex.insert(entry)
+        exprs.append(Expr(code: entry.code))
+        return entry.index
     }
 
     static func conversionHint(_ name: String) -> String {
@@ -2938,8 +3002,8 @@ struct Codegen {
         switch scope.lookupReference(name) {
         case let .local(index):
             code.append(.local(index))
-        case let .parameter(expression, origin):
-            try emit(expression, origin, &code)
+        case let .parameter(expression, origin, owner):
+            try emitParameter(name, expression, origin, owner, &code)
         case nil:
             if scope.module == 0, let slot = slots[name] {
                 code.append(.slot(slot))
@@ -2949,6 +3013,28 @@ struct Codegen {
                 throw Self.compileError("unknown name \(name)", l)
             }
         }
+    }
+
+    private mutating func emitParameter(_ name: String, _ expression: ExprAST, _ origin: Scope, _ owner: Scope, _ code: inout [Instr]) throws {
+        let isReused: Bool
+        switch expression {
+        case .literal, .enumCase, .ident, .binding: isReused = false
+        default: isReused = owner.componentCall != nil && inlineEnabled && inlineDepth == 0
+        }
+        guard isReused else { return try emit(expression, origin, &code) }
+        let start = code.count
+        let known = owner.emittedParams[name]
+        if let known, known.unrolled == (unrolling > 0), known.depth >= expansionDepth, start + known.code.count <= 4096 {
+            let offset = Int32(start - known.start)
+            for instruction in known.code { code.append(instruction.movingJumps(by: offset)) }
+            return
+        }
+        let expressionCount = exprs.count
+        try emit(expression, origin, &code)
+        let keptInstructions = owner.keptInstructions - (known?.code.count ?? 0) + code.count - start
+        guard exprs.count == expressionCount, keptInstructions <= 4096 else { return }
+        owner.keptInstructions = keptInstructions
+        owner.emittedParams[name] = EmittedParam(code: Self.copy(code[start...]), start: start, unrolled: unrolling > 0, depth: expansionDepth)
     }
 
     private mutating func emitBinding(_ name: String, _ l: Location, _ scope: Scope, _ code: inout [Instr]) throws {
@@ -3143,13 +3229,13 @@ struct Codegen {
         if name == "cubicBezier" { return .cubicBezier }
         if let (enumeration, member, values) = enumConstructor(name, args, scope) { return .enumConstructor(enumeration, member, values) }
         if name == "match" && userFunctions[name] == nil { return .match }
-        if let target = closure(named: name, in: scope) { return .closure(target.expression, target.scope) }
+        if let target = Self.closure(named: name, in: scope) { return .closure(target.expression, target.scope) }
         let resolvedName = modules?.symbol(name, module: scope.module) ?? name
         if file.functionTypes[resolvedName]?.isHigherOrder == true { return .higherOrder }
         if let f = userFunctions[resolvedName] { return .user(resolvedName, f.index, f.arity) }
         if name.utf8.contains(UInt8(ascii: ".")) { return .host }
         if let af = resolvedActionFunctions[name] { return .action(isAsync: af.isAsync) }
-        if let op = EachOp.named(name), args.contains(where: { closure($0, in: scope) != nil }) || (args.count == 2 && (Builtin.named(name) == nil || Codegen.readsField(op, args[1]))) { return .each(op) }
+        if let op = EachOp.named(name), args.contains(where: { Self.closure($0, in: scope) != nil }) || (args.count == 2 && (Builtin.named(name) == nil || Codegen.readsField(op, args[1]))) { return .each(op) }
         return .builtin
     }
 
@@ -3511,7 +3597,7 @@ struct Codegen {
                     try validateType(declaredType, l)
                     try requireType(e, declaredType, scope: scope, loc: l)
                 }
-                if let target = closure(e, in: scope) {
+                if let target = Self.closure(e, in: scope) {
                     guard !mutable else { throw error("a closure needs an immutable let binding", l) }
                     let inner = Scope(parent: scope)
                     inner.params[name] = (target.expression, target.scope)
@@ -3551,7 +3637,7 @@ struct Codegen {
                 ops.append(.setIndex(slot: try changedSlot(name, l, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
             case let .setField(name, i, f, e, l):
                 ops.append(.setField(slot: try changedSlot(name, l, scope: scope), index: try fieldIndexRef(i, scope), field: f, expr: try exprRef(e, scope)))
-            case let .emit(name, args): ops.append(.emit(name: name, args: try args.map { try exprRef($0, scope) }))
+            case let .emit(name, args): ops.append(.emit(name: name, args: try exprRefs(args, scope)))
             case let .timer(kind, key, delay, binding, body, loc):
                 ops.append(try timerOperation(kind, key: key, delay: delay, binding: binding, body: body, scope: &scope, loc: loc))
             case let .cancelTimer(name, loc):
@@ -3576,11 +3662,22 @@ struct Codegen {
                 }
             case let .host(name, args, l):
                 let index = try hostFunction(name, args.count, kind: .action, l, module: scope.module)
-                ops.append(.host(function: index, args: try args.map { try exprRef($0, scope) }))
+                ops.append(.host(function: index, args: try exprRefs(args, scope)))
             case .awaitStmt, .forEach, .tryCatch, .callAction, .returnStmt:
                 break
             }
         }
         return ops
+    }
+}
+
+extension Instr {
+    fileprivate func movingJumps(by offset: Int32) -> Instr {
+        switch self {
+        case let .jump(target): return .jump(target + offset)
+        case let .jumpIfFalse(target): return .jumpIfFalse(target + offset)
+        case let .shortCircuit(op, target): return .shortCircuit(op, target + offset)
+        default: return self
+        }
     }
 }

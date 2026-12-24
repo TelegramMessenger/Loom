@@ -249,8 +249,7 @@ final class RadialPartLayer: CALayer {
 final class RadialTicker {
     private static var key = 0
     static let viewportMargin: CGFloat = 64
-    private let layers = NSHashTable<RadialProgressLayer>.weakObjects()
-    private var cancel: (() -> Void)?
+    private let registry = LoomRadialTickerRegistry<RadialProgressLayer>()
     private(set) var clock: LoomFrameClock?
     private weak var view: LoomFrameHost?
 
@@ -265,37 +264,31 @@ final class RadialTicker {
             ticker.view = view
             objc_setAssociatedObject(view, &key, ticker, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
-        ticker.layers.add(layer)
-        if ticker.cancel == nil {
+        ticker.registry.add(layer) {
             if let loom = view as? LoomView {
-                ticker.cancel = loom.loomFrames(maxFps: 0) { [weak ticker] _ in ticker?.tick() }
-            } else {
-                let clock = ticker.clock ?? LoomFrameClock(view: view)
-                ticker.clock = clock
-                ticker.cancel = clock.add(maxFps: 0) { [weak ticker] _ in ticker?.tick() }
+                return loom.loomFrames(maxFps: 0) { [weak ticker] _ in ticker?.tick() }
             }
+            let clock = ticker.clock ?? LoomFrameClock(view: view)
+            ticker.clock = clock
+            return clock.add(maxFps: 0) { [weak ticker] _ in ticker?.tick() }
         }
         return ticker
     }
 
     func remove(_ layer: RadialProgressLayer) {
-        layers.remove(layer)
-        if layers.count == 0 {
-            cancel?()
-            cancel = nil
-        }
+        registry.remove(layer)
     }
 
     private func tick() {
         let loom = view as? LoomView
         let viewport = loom?.visibleRect.insetBy(dx: -RadialTicker.viewportMargin, dy: -RadialTicker.viewportMargin)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for l in layers.allObjects where !l.waits(outside: viewport, of: loom?.layer) { l.tick() }
-        CATransaction.commit()
+        registry.tick { layers in
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            for l in layers where !l.waits(outside: viewport, of: loom?.layer) { l.tick() }
+            CATransaction.commit()
+        }
     }
-
-    deinit { cancel?() }
 }
 
 final class RadialProgressLayer: LoomLayer {
@@ -484,11 +477,12 @@ final class RadialProgressLayer: LoomLayer {
 
     func tick(at time: CFTimeInterval? = nil) {
         ticks += 1
-        let t = time ?? now()
-        displayFrame(at: min(t, horizon))
-        if t >= horizon {
+        let plan = RadialProgressPresentationPolicy.tickPlan(time: time ?? now(), horizon: horizon,
+                                                             finiteSpinShown: spin.shown?.duration.isFinite == true)
+        displayFrame(at: plan.displayTime)
+        if plan.shouldStop {
             stopTicking()
-            if spin.shown?.duration.isFinite == true {
+            if plan.clearsFiniteSpin {
                 arc.removeAnimation(forKey: "rotation")
                 cut.removeAnimation(forKey: "rotation")
                 spin = RadialSpinState()
@@ -497,8 +491,11 @@ final class RadialProgressLayer: LoomLayer {
     }
 
     func waits(outside viewport: CGRect?, of root: CALayer?) -> Bool {
-        guard let viewport, let root, now() < horizon, isInside(root) else { return false }
-        return !convert(bounds, to: root).intersects(viewport)
+        guard let viewport, let root else { return false }
+        return RadialProgressPresentationPolicy.waitsOutsideViewport(now: now(), horizon: horizon,
+                                                                     isInsideRoot: isInside(root),
+                                                                     frameInRoot: convert(bounds, to: root),
+                                                                     viewport: viewport)
     }
 
     func startTicking() {

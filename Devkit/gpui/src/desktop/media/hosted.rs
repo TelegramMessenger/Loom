@@ -67,7 +67,7 @@ pub fn loom_image_close(id: u32) {
 fn close_made(s: &mut super::Store, id: u32) {
     let index = id.wrapping_sub(1);
     let Some(media) = s.items.get(index as usize) else { return };
-    if media.handle != 0 || media.pixels.is_none() {
+    if media.handle != 0 || media.derived_ticket != 0 || media.pixels.is_none() {
         return;
     }
     if media.ticket != 0 {

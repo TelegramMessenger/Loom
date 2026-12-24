@@ -1,0 +1,145 @@
+import XCTest
+import LoomCore
+@testable import LoomCompiler
+
+final class ParameterEmissionTests: XCTestCase {
+    private struct Generator {
+        var state: UInt64
+        var usesMatch = false
+
+        mutating func next(_ bound: Int) -> Int {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Int((state >> 33) % UInt64(bound))
+        }
+
+        mutating func expression(_ depth: Int) -> String {
+            guard depth > 0 else { return ["count", "2", "name", "flag", "\"text\"", "item.width", "item", "7.5"][next(8)] }
+            let a = expression(depth - 1), b = expression(depth - 1), c = expression(depth - 1)
+            switch next(usesMatch ? 13 : 12) {
+            case 0: return "(\(a) ? \(b) : \(c))"
+            case 1: return "(\(a) && \(b))"
+            case 2: return "(\(a) ?? \(b))"
+            case 3: return "(\(a) + \(b))"
+            case 4: return "[\(a), \(b)][1]"
+            case 5: return "[\"left\": \(a), \"right\": \(b)].right"
+            case 6: return "twice(\(a))"
+            case 7: return "pick(\(a), \(b))"
+            case 8: return "count(filter([\(a), \(b)], x => x == \(c) || flag))"
+            case 9: return "\"\\(\(a)) and \\(\(b))\""
+            case 10: return "wrap(\(a))"
+            case 11: return "[\(a), \(b)].count"
+            default: return "match(step, Step.busy, x => [x, \(a)], \(b))"
+            }
+        }
+    }
+
+    private static let header = """
+    state count = 3
+    state name = "Ada"
+    state flag = false
+    state item = ["width": 12, "title": "One"]
+    func twice(x) = x == nil ? 0 : [x, x]
+    func pick(a, b) = flag ? a : (b ?? count)
+    func wrap(x) = [x]
+
+    """
+
+    private static let stepHeader = """
+    enum Step { idle, busy(string) }
+    state step: Step = Step.busy("now")
+
+    """
+
+    private static let body = """
+    VStack(spacing: #a) {
+        Text(str(#a)).opacity(flag ? #b : #a).padding(#a)
+        Text("\\(#b), \\(#a)").width((#a ?? 1) + (#b ?? 2))
+        for row in [1, 2] { Text(str([row, #a, #b])).height(row == 1 && #a) }
+        inline for part in [1, 2] { Text(str([part, #a])).hidden(#b == nil) }
+        Text(str(wrap(#a)))
+        if #a { Text(str(twice(#a))) } else { Text(str(#b)) }
+        Button("Add") { count = #a; name = str(#b) }
+    }
+    """
+
+    private static func document(_ a: String, _ b: String, ownParameterForEachUse: Bool) -> String {
+        var parameters: [String] = [], arguments: [String] = [], body = ""
+        for (index, piece) in Self.body.components(separatedBy: "#").enumerated() {
+            guard index > 0, let use = piece.first else { body += piece; continue }
+            let name = ownParameterForEachUse ? "\(use)\(index)" : "\(use)"
+            if !parameters.contains(name) {
+                parameters.append(name)
+                arguments.append("\(name): \(use == "a" ? a : b)")
+            }
+            body += name + piece.dropFirst()
+        }
+        return header + "component Card(\(parameters.joined(separator: ", "))) {\n\(body)\n}\nCard(\(arguments.joined(separator: ", ")))"
+    }
+
+    func testAnArgumentUsedOftenGivesTheSameCodeAsOneArgumentForEachUse() throws {
+        var generator = Generator(state: 41)
+        var compared = 0
+        for round in 0..<300 {
+            generator.usesMatch = round % 2 == 1
+            let types = generator.usesMatch ? Self.stepHeader : ""
+            let a = generator.expression(1 + generator.next(3)), b = generator.expression(1 + generator.next(2))
+            let expected = Result { try LoomCompiler.compile(types + Self.document(a, b, ownParameterForEachUse: true)).encoded() }
+            let shared = Result { try LoomCompiler.compile(types + Self.document(a, b, ownParameterForEachUse: false)).encoded() }
+            XCTAssertEqual(try? shared.get(), try? expected.get(), "\(a), \(b)")
+            if case .success = expected { compared += 1 }
+        }
+        XCTAssertGreaterThan(compared, 250)
+    }
+
+    private let place = Location(line: 1, column: 1)
+
+    private func codegenWithFlag() throws -> Codegen {
+        var lexer = Lexer("state flag = false\nText(\"\")")
+        var parser = Parser(try lexer.tokens())
+        var codegen = Codegen(file: try parser.file(), includesSourceMap: false)
+        codegen.slots["flag"] = 0
+        return codegen
+    }
+
+    private func componentScope() -> Scope {
+        let component = Scope(parent: nil, inComponent: true)
+        component.componentCall = ("Card", place, 0)
+        return component
+    }
+
+    func testAnArgumentIsEmittedOnce() throws {
+        var codegen = try codegenWithFlag()
+        let component = componentScope()
+        component.params["a"] = (.ternary(.ident("flag", place), .literal(.int(1)), .literal(.int(2))), Scope(parent: nil))
+        let argument = ExprAST.ident("a", place)
+
+        _ = try codegen.exprRef(argument, component)
+        XCTAssertEqual(component.emittedParams["a"]?.code, [.slot(0), .jumpIfFalse(4), .push(.int(1)), .jump(5), .push(.int(2))])
+
+        component.params["a"]?.0 = .unary(.not, .ident("missing", place))
+        let twice = try codegen.exprRef(.list([.literal(.int(0)), argument]), component)
+        XCTAssertEqual(codegen.exprs[Int(twice)].code, [.push(.int(0)), .slot(0), .jumpIfFalse(5), .push(.int(1)), .jump(6), .push(.int(2)), .makeList(2)])
+    }
+
+    func testTheKeptCodeOfAllArgumentsOfAComponentHasALimit() throws {
+        var codegen = try codegenWithFlag()
+        let component = componentScope()
+        for index in 0..<40 {
+            component.params["a\(index)"] = (.list(Array(repeating: .ident("flag", place), count: 500)), Scope(parent: nil))
+            for _ in 0..<2 { _ = try codegen.exprRef(.ident("a\(index)", place), component) }
+        }
+        XCTAssertGreaterThan(component.emittedParams.count, 4)
+        XCTAssertLessThanOrEqual(component.emittedParams.values.reduce(0) { $0 + $1.code.count }, 4096)
+        XCTAssertEqual(codegen.exprs.count, 1)
+    }
+
+    func testAStoredExpressionDoesNotKeepTheRoomOfALongerOne() throws {
+        let long = "[" + (0..<60).map { "count + \($0)" }.joined(separator: ", ") + "]"
+        let short = (0..<20).map { "Row(a: flag ? [\($0), name] : [count, \($0)])" }.joined(separator: "\n")
+        let document = try LoomCompiler.compile(Self.header + "component Row(a) { Text(str(a)).opacity(a[0]) }\nVStack {\nText(str(\(long)))\n\(short)\n}")
+        let code = document.exprs.map(\.code)
+        XCTAssertGreaterThan(code.map(\.count).max() ?? 0, 180)
+        XCTAssertGreaterThan(code.count, 40)
+        for expression in code where expression.count < 20 { XCTAssertLessThan(expression.capacity, 40) }
+    }
+}

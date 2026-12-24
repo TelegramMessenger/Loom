@@ -37,7 +37,12 @@ pub fn loom_image_symbol(name: char_p::Ref<'_>, points: f32, weight: f32, scale:
 pub fn loom_image_symbol_close(id: u32) {
     STORE.with_borrow_mut(|s| {
         let index = id.wrapping_sub(1);
-        if s.items.get(index as usize).is_some_and(|media| media.handle == 0 && media.pixels.is_some()) {
+        if s.items.get(index as usize).is_some_and(|media| {
+            media.handle == 0
+                && media.ticket == 0
+                && media.derived_ticket == 0
+                && media.pixels.is_some()
+        }) {
             s.release(index);
         }
     });

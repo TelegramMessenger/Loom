@@ -154,6 +154,12 @@ struct Palette {
         for (key, source) in Self.derived where colors[key] == nil { colors[key] = colors[source] }
     }
 
+    mutating func adopt(_ inks: [String: Ink], fonts styles: [String: (CGFloat, String)]) {
+        colors.merge(inks) { $1 }
+        for (key, source) in Self.derived where inks[key] == nil { colors[key] = colors[source] }
+        fonts = styles
+    }
+
     mutating func apply(tokens layers: [Value?]) {
         let base = self
         for (name, ref) in ColorRef.tokenOverrides(in: layers) {

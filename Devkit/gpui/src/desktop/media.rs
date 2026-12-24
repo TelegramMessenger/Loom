@@ -1,4 +1,4 @@
-use super::stage::{self, corners, rect};
+use super::{panes, stage::{self, corners, rect}};
 use crate::budget::CLOSED_PICTURES_BUDGET;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
@@ -24,6 +24,7 @@ mod symbol;
 pub use hosted::{MAX_SIDE, loom_image_push};
 #[cfg(test)]
 pub use {hosted::{loom_image_close, loom_image_create}, still::loom_image_read};
+pub use pixels::{Cache as PixelCache, swap};
 use soft::{Soft, decoded, reduced};
 
 const WORKERS: usize = 4;
@@ -289,6 +290,7 @@ struct Media {
     handle: u64,
     ticket: u64,
     host_ticket: u64,
+    derived_ticket: u64,
     owners: u32,
     path: String,
     failed: bool,
@@ -301,6 +303,7 @@ struct Media {
     prepared: HashMap<u32, Arc<RenderImage>>,
     used: HashSet<u32>,
     painted: bool,
+    pane: u32,
     idle: u32,
     softens: bool,
     reducing: bool,
@@ -505,6 +508,10 @@ pub fn reset() {
     }
 }
 
+pub fn still(id: u32) -> Option<Arc<RenderImage>> {
+    STORE.with_borrow(|s| prepare(s.items.get(id.wrapping_sub(1) as usize)?.pixels.as_ref()?, 0))
+}
+
 pub fn retire(image: Arc<RenderImage>) {
     STORE.with_borrow_mut(|s| s.retired.push(image));
 }
@@ -576,6 +583,9 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
 
 fn retire_idle(store: &mut Store) {
     for media in &mut store.items {
+        if !media.painted && media.pane != panes::current() && panes::is_open(media.pane) {
+            continue;
+        }
         if media.painted {
             media.idle = 0;
             store.retired.extend(
@@ -702,7 +712,11 @@ pub fn loom_image_close_lottie(image: LottieImage) {
         let index = image.id.wrapping_sub(1);
         if !s.items.get(index as usize).is_some_and(|media| media.ticket == image.ticket) { return }
         if let Some(samples) = s.samples.remove(&index) {
-            for sample in samples { s.release(sample); }
+            for sample in samples {
+                if s.items[sample as usize].ticket == image.ticket {
+                    s.release(sample);
+                }
+            }
         }
         s.release(index);
     });
@@ -787,6 +801,7 @@ pub fn loom_image_paint(
             submit(Job::Frame(media.request(s.generation, index), media.handle, tick, media.softens));
         }
         media.painted = true;
+        media.pane = panes::current();
         media.idle = 0;
         let tint = if tint & 0xff == 0 { 0 } else { tint };
         media.used.insert(tint);
@@ -818,6 +833,7 @@ pub fn loom_image_keep(id: u32) -> u32 {
             return 0;
         }
         media.painted = true;
+        media.pane = panes::current();
         media.idle = 0;
         media.used.extend(media.prepared.keys());
         media.stamp.max(1)

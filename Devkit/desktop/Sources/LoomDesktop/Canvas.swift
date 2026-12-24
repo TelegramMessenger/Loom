@@ -419,8 +419,13 @@ struct Canvas {
     static func ringCount(_ radius: Double, _ inks: [Ink]) -> Int {
         let smooth = max(16, min(96, radius / 3)).rounded(.up)
         guard inks.contains(where: { $0.a < 1 }) else { return Int(smooth) }
-        func change(_ part: (Ink) -> Double) -> Double { zip(inks, inks.dropFirst()).reduce(0) { $0 + abs(part($1.0) - part($1.1)) } }
-        let most = max(change { $0.a }, change { $0.r * $0.a }, change { $0.g * $0.a }, change { $0.b * $0.a })
+        func change(_ part: (Ink) -> Double) -> Double {
+            zip(inks, inks.dropFirst()).reduce(0) { sum, pair in
+                let (from, to) = pair, turn = part(to) - part(from), fade = to.a - from.a
+                return sum + max(abs(turn * from.a + part(from) * fade), abs(turn * to.a + part(to) * fade))
+            }
+        }
+        let most = max(change { _ in 1 }, change { $0.r }, change { $0.g }, change { $0.b })
         return Int(min(smooth, max(8, (most * 255 / 4).rounded(.up))))
     }
 

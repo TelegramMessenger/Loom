@@ -575,16 +575,6 @@ public extension LoomSplitDelegate {
     func splitViewDidEndResize() {}
 }
 
-public final class LoomSplitSlot: LoomHostFramedControl {
-    public let view: NSView
-
-    public init(_ view: NSView) {
-        self.view = view
-    }
-
-    public func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-}
-
 extension LoomSplit {
     final class Host {
         let trailingContainer = NSView(frame: .zero)
