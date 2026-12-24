@@ -114,7 +114,7 @@ public final class WindowsPlatform: PlatformServicing {
         } ?? base.accessibility
         pasteboard = WindowsPasteboard(Clipboard(owner))
         #if os(Windows)
-        devices = WindowsCaptureDevices(microphone: microphone)
+        devices = WindowsCaptureDevices(microphone: microphone ?? HostMicrophone())
         let shell = WindowsWorkspace(shell: HostShell(), events: WindowsSessionEvents(bus: HostSessionEvents(), deliver: Self.onMain),
                                      base: base.workspace, fileIcons: HostFileIcons(), processShell: HostProcessShell(),
                                      thumbnails: WindowsFileThumbnails(shell: HostFileThumbnails()), deliver: Self.onMain)

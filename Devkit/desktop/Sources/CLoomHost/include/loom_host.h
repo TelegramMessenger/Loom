@@ -600,6 +600,15 @@ void loom_speech_close(uint32_t id);
 static inline void loom_speech_samples(uint32_t id, const int16_t *_Nonnull data, size_t length) {
     if (length > 0) { loom_speech_write(id, (LoomSpeechSamples){data, length}); }
 }
+typedef struct { uint32_t rate, end; } LoomMicrophone;
+typedef struct { uint32_t count, end; bool moved; } LoomRecorded;
+typedef struct { int16_t *_Nonnull data; size_t length; } LoomMicrophoneSamples;
+LoomMicrophone loom_microphone_open(uint32_t id, const char *_Nonnull endpoint, void (*_Nonnull ready)(uint32_t id));
+LoomRecorded loom_microphone_read(uint32_t id, LoomMicrophoneSamples samples);
+void loom_microphone_close(uint32_t id);
+static inline LoomRecorded loom_microphone_copy(uint32_t id, int16_t *_Nonnull data, size_t length) {
+    return loom_microphone_read(id, (LoomMicrophoneSamples){data, length});
+}
 typedef struct { int32_t x, y, width, height; } LoomWebArea;
 uint64_t loom_window_handle(uint32_t id);
 bool loom_web_available(void);
