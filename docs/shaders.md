@@ -72,7 +72,9 @@ A document's own `shader` blocks run on the CPU when they are Loom shader: fills
 
 - A fill has at most 1,024 pixels a side. A costly or moving program gets fewer pixels, which GPUI scales up, and is drawn sharper when it stops. Several moving fills share the work of one frame.
 - A program that can't finish in a frame even with few pixels is not drawn, and the view of such an effect stays plain.
-- Textures read as clear. `instances:` with `place:` are drawn by `LoomShaderMachine`, at most 128 pixels a side while they move and 384 when they stand still.
+- A fill reads `textures:` from host images, `noise` and `values`, with each `wrap` and with `nearest` or `linear`. `trilinear` reads as `linear`. An `element`, `glyphs` and the textures of an effect over a view read as clear. All textures of the program together take at most 32 MB, and one that doesn't fit reads as clear.
+- A fill's `passes:` run after it, with the same textures. A custom pass reads the output of the step before it, and `inputs.source` is clear, as in every fill. The whole chain is paid from the budget of its fill, so a costly pass gives every step fewer pixels. Blurs after the last custom pass run like those of a built-in fill. A pass with a full Metal shader is skipped, and `pointer` keeps the argument from the document.
+- `instances:` with `place:` are drawn by `LoomShaderMachine`, at most 128 pixels a side while they move and 384 when they stand still.
 - At most 256 programs are open at once.
 - Branches, loops and calls nest at most 256 levels deep, counted through the functions a program calls. A deeper program is not drawn.
 
