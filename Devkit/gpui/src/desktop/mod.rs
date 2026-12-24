@@ -77,6 +77,8 @@ mod power;
 #[cfg(target_os = "linux")]
 mod previewer;
 #[cfg(target_os = "windows")]
+mod preview;
+#[cfg(target_os = "windows")]
 mod processes;
 #[cfg(target_os = "windows")]
 mod protection;
@@ -87,6 +89,8 @@ mod scroll;
 mod search;
 #[cfg(target_os = "linux")]
 mod secrets;
+#[cfg(target_os = "linux")]
+mod session;
 mod shade;
 mod shader;
 mod shader_code;

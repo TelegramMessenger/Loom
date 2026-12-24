@@ -56,7 +56,7 @@ extension Canvas {
         if dash == nil, stroke.map({ $0.start == 0 && $0.end == 1 }) ?? true {
             let verb = Int(n.verbStart), point = Int(n.pointStart), count = min(Int(n.verbCount), c.verbs.count - verb)
             guard count > 0, point <= c.points.count else { return true }
-            loom_path_trace_part(c.verbs, verb, count, c.points, point, c.points.count - point, LoomPlace(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty))
+            loom_path_trace_part(c.verbs, verb, count, c.points, point, c.points.count - point, LoomPathPlace(a: t.a, b: t.b, c: t.c, d: t.d, tx: t.tx, ty: t.ty))
             return true
         }
         #endif
@@ -98,11 +98,11 @@ extension Canvas {
         for i in Int(n.dashStart)..<Int(n.dashStart + n.dashCount) { loom_path_dash(Float(Double(c.dashes[i]) * t.magnitude)) }
     }
 
-    func strokeBox(_ bounds: CGRect, _ radii: Radii, width: Double, ink: Ink, dash: [Double], phase: Double, trim: StrokeTrim?) {
+    func strokeBox(_ bounds: CGRect, _ radii: Radii, border: Double, width: Double, ink: Ink, dash: [Double], phase: Double, trim: StrokeTrim?) {
         guard bounds.width > 0, bounds.height > 0, width > 0, alpha > 0 else { return }
-        let r = bounds.insetBy(dx: CGFloat(width / 2), dy: CGFloat(width / 2))
+        let r = bounds.insetBy(dx: CGFloat(border / 2), dy: CGFloat(border / 2))
         guard r.width > 0, r.height > 0 else { return }
-        let c = radii.map { max(0, $0 - width / 2) }.clamped(r.size)
+        let c = radii.map { max(0, $0 - border / 2) }.clamped(r.size)
         var content = VectorContent()
         let x0 = Double(r.minX), y0 = Double(r.minY), x1 = Double(r.maxX), y1 = Double(r.maxY), k = 0.5522847498307936
         func put(_ verb: VectorVerb, _ coords: Double...) {
