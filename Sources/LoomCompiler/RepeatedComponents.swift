@@ -16,6 +16,7 @@ struct BuiltComponent {
     let depth: Int
     let replacements: Int
     let callSite: Int?
+    let hasViewNames: Bool
 }
 
 struct RepeatedComponents {
@@ -84,9 +85,12 @@ extension Codegen {
             return out
         }
         let known = repeats.built[use]
-        if case let built?? = known, let copy = copyViews(of: built) { return copy }
+        if case let built?? = known, let copy = copyViews(of: built) {
+            if built.hasViewNames { noteViewNames(ofCopied: component, scope) }
+            return copy
+        }
         let start = nodes.count, firstCall = recorder.symbols.calls.count, firstSite = recorder.nodeSites.count
-        let expansionsBefore = expansions, unique = uniqueCount, hadPanels = panel3D
+        let expansionsBefore = expansions, unique = uniqueCount, hadPanels = panel3D, viewNames = branches.viewNameCount
         let out = try views(component.body, scope)
         noteSize(nodes.count - start, of: place)
         if case .some(.none) = known { return out }
@@ -99,7 +103,8 @@ extension Codegen {
             expansions: expansions - expansionsBefore,
             depth: expansionDepth,
             replacements: repeats.replacements,
-            callSite: recorder.callSites.last
+            callSite: recorder.callSites.last,
+            hasViewNames: viewNames != branches.viewNameCount
         ) : nil)
         return out
     }

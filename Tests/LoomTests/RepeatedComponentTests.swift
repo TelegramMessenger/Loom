@@ -239,4 +239,23 @@ final class RepeatedComponentTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile(rows + "Row18(\"a\")")) { XCTAssertTrue("\($0)".contains("expands the document to more than"), "\($0)") }
         XCTAssertEqual(try LoomCompiler.compile(rows + "Row10(\"a\")").nodes.count, 1024 * 4 + 1023)
     }
+
+    func testACopiedComponentPassesItsNamesOnToTheBranchAroundIt() throws {
+        let components = """
+        component Label(name) { VStack { Text(name).id(name) Text("1") Text("2") Text("3") } }
+        component Quiet(name, shown = false) { VStack { if shown { Text("0").id(name) } else { Text(name) } Text("1") Text("2") Text("3") } }
+        component Inner(name) { VStack { Label(name) Quiet(name) } }
+        component Deep(name) { VStack { Inner(name) } }
+        component Row(name, shown = false) { VStack { if shown { Label(name) } else { Text(name) } } }
+        component Line(name, shown = false) { VStack { if shown { Quiet(name) } else { Text(name) } } }
+        component Page(name, shown = false) { VStack { if shown { Inner(name) } else { Text(name) } } }
+
+        """
+        for use in ["Row", "Line", "Page"] {
+            for first in ["Deep(\"a\")", "Deep(\"a\") Deep(\"b\")", "Deep(\"a\") Label(\"b\") Quiet(\"b\")"] {
+                let document = try LoomCompiler.compile(components + "VStack { \(first) \(use)(\"a\") \(use)(\"b\") \(use)(\"c\") }")
+                XCTAssertEqual(LoomScreenContract(document).ids, ["a", "b", "c"], "\(first) \(use)")
+            }
+        }
+    }
 }

@@ -441,9 +441,7 @@ struct Codegen {
     var focusSlot: Int32?
     var expansionDepth = 0
     var expansions = 0
-    var branchParameters: [ViewBranch: Set<String>] = [:]
-    var branchNames = BranchNames()
-    var checkedNames: Set<SourcePlace> = []
+    @Boxed var branches = BuiltBranches()
     var sourceMap: [Int32: Int]?
     var libraries = LoomLibraries.standard
     var trust: LoomTrust = .app
@@ -491,7 +489,7 @@ struct Codegen {
     var themeVocabulary: LoomThemeVocabulary?
     var lintedTheme: Set<ThemeLintSite> = []
     var recorder = SymbolRecorder()
-    var repeats = RepeatedComponents()
+    @Boxed var repeats = RepeatedComponents()
     var preludeFamilies: [String] = []
 
     mutating func site(_ l: Location, module: Int) -> LoomSourceSite {
@@ -981,7 +979,7 @@ struct Codegen {
                     inner.bindLocal(name)
                 }
                 inner.lets.insert(name)
-                if !branchNames.open.isEmpty { inner.letValues[name] = e }
+                if !branches.open.isEmpty { inner.letValues[name] = e }
                 inner.localTypes[name] = inferred
                 i += 1
             }
