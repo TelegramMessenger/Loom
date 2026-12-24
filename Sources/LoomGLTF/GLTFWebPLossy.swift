@@ -604,7 +604,7 @@ struct GLTFWebPLossy {
     }
 
     func image(opacity: [UInt8], maxDimension: Int) -> GLTFPNG.Image {
-        let lastRow = (height - 1) / 2, opacity = opacity.isEmpty ? [] : opacity + [UInt8](repeating: 0, count: 7)
+        let lastRow = (height - 1) / 2
         var line = GLTFWebPLine(width: width, isOpaque: opacity.isEmpty)
         return GLTFPNG.Image.render(width: width, height: height, maxDimension: maxDimension) { row, pixels, start in
             let near = blue.origin + row / 2 * blue.stride
@@ -681,7 +681,8 @@ private struct GLTFWebPLine {
 
     @inline(never)
     mutating func read(alpha bytes: [UInt8], _ start: Int) {
-        for block in alpha.indices { alpha[block] = Self.row(bytes, start &+ block &* 8) }
+        for block in 0..<(width / 8) { alpha[block] = Self.row(bytes, start &+ block &* 8) }
+        for column in (width / 8 * 8)..<width { alpha[column / 8][column % 8] = UInt16(bytes[start + column]) }
     }
 
     mutating func read(blue blueBytes: [UInt8], red redBytes: [UInt8], _ near: Int, _ far: Int) {

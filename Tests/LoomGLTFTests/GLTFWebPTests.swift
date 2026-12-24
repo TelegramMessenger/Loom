@@ -61,6 +61,23 @@ final class GLTFWebPTests: XCTestCase {
         }
     }
 
+    func testAFrameThatEndsEarlyIsRejected() throws {
+        for sample in samples {
+            let webp = try bytes(sample)
+            guard let tag = (12..<(webp.count - 8)).first(where: { webp[$0..<($0 + 4)].elementsEqual("VP8 ".utf8) }) else { continue }
+            let body = tag + 8, count = GLTFWebP.number(webp, tag + 4, 4), pixels = GLTFWebP.rgba(webp, maxSourcePixels: 4096)?.pixels
+            for length in 0..<count {
+                var cut = Array(webp.prefix(body + length))
+                for (place, size) in [(4, cut.count - 8), (tag + 4, length)] {
+                    for index in 0..<4 { cut[place + index] = UInt8(truncatingIfNeeded: size >> (index * 8)) }
+                }
+                let image = GLTFWebP.rgba(cut, maxSourcePixels: 4096)
+                if length < count - 14 { XCTAssertNil(image, "\(sample.name) \(length)") }
+                if let image { XCTAssertEqual(image.pixels, pixels, "\(sample.name) \(length)") }
+            }
+        }
+    }
+
     func testRejectsAContainerLongerThanTheFile() throws {
         var webp = try bytes(samples[1])
         webp[4] += 2
