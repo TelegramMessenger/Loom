@@ -147,7 +147,7 @@ mod tests {
     }
 
     #[test]
-    fn a_view_with_a_blend_mode_is_drawn_plainly_and_a_faded_one_fades() {
+    fn a_blend_mode_over_nothing_keeps_its_color_and_a_faded_view_fades() {
         let _guard = exclusive();
         reset();
         begin(rect(0., 0., 400., 400.), 1.);

@@ -557,7 +557,7 @@ struct Canvas {
     }
 
     func mixed(_ e: Element, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
-        guard supportsBlendCapture, loom_glass_supported(), t.isStraight, !isFlat, loom_fade_begin() else { return false }
+        guard supportsBlendCapture, loom_fade_begin() else { return false }
         var canvas = self
         (canvas.alpha, canvas.fade, canvas.mixing) = (1, fade * alpha, e)
         return loom_mix_end(blend.mode, blend.linear, body(canvas) ? Float(alpha) : 0)
@@ -596,7 +596,7 @@ struct Canvas {
         let ink = tint?.packed ?? 0, unseen = tint != nil && ink & 0xff == 0
         if c.isSmooth { loom_smooth_corners(true) }
         let drawn = loom_image_paint(id, time, Float(r.left), Float(r.top), Float(r.width), Float(r.height), Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height),
-                                     Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha))
+                                     Float(c.tl), Float(c.tr), Float(c.br), Float(c.bl), ink, Float(unseen ? 0 : alpha), Float(max(1, 1 / t.magnitude)))
         if c.isSmooth { loom_smooth_corners(false) }
         return drawn || unseen
     }
