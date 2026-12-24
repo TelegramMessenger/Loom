@@ -151,4 +151,43 @@ final class MediaPlayerTests: XCTestCase {
         XCTAssertEqual(MediaPlayers().source("gif:wave:tint")?.controlsPlayback, false)
         XCTAssertNotEqual(try shot(wave("")), try shot("ZStack { }"))
     }
+
+    func testTheTintFlagPaintsAPictureInTheColourOfItsElement() throws {
+        func media(_ flags: String, _ look: String = "") -> String { "ZStack { Media(\"gif:wave:paused\(flags)\")\(look).frame(width: 64, height: 48) }" }
+        let own = try shot(media("")), red = try shot(media("", ".tint(\"#FF0000\")"))
+        XCTAssertNotEqual(red, own)
+        XCTAssertEqual(try shot(media(":tint", ".color(\"#FF0000\")")), red)
+        XCTAssertEqual(try shot(media("", ".color(\"#FF0000\")")), own)
+        XCTAssertEqual(try shot(media(":tint")), own)
+        XCTAssertEqual(try shot("ZStack { Media(\"gif:wave:paused:tint\").frame(width: 64, height: 48) }.color(\"#FF0000\")"), own)
+        XCTAssertEqual(try shot(media(":tint", ".color(\"#0000FF\").tint(\"#FF0000\")")), red)
+        XCTAssertEqual(try shot(media(":tint", ".color(\"#FF0000\").opacity(0.5)")), try shot(media("", ".tint(\"#FF0000\").opacity(0.5)")))
+        for theme in ["Day", "Night"] {
+            XCTAssertEqual(try shot(media(":tint", ".color(.accent)"), steps: ["--theme", theme]), try shot(media("", ".tint(.accent)"), steps: ["--theme", theme]))
+        }
+    }
+
+    func testATintChangesWhileItsPicturePlays() throws {
+        func body(_ colour: String, _ tap: String = "") -> String {
+            "state ink = \"\(colour)\"\nHStack(spacing: 0) { Media(\"gif:wave:tint\").color(ink).frame(width: 40, height: 30)\nMedia(\"gif:wave\").frame(width: 40, height: 30) }.id(\"box\")\(tap)"
+        }
+        let steps = ["--tap", "box", "--wait", "0.35"]
+        let red = try shot(body("#FF0000", ".onTap { emit(\"none\") }"), steps: steps), blue = try shot(body("#0000FF", ".onTap { emit(\"none\") }"), steps: steps)
+        XCTAssertNotEqual(red, blue)
+        XCTAssertEqual(try shot(body("#FF0000", ".onTap { ink = \"#0000FF\" }"), steps: steps), blue)
+    }
+
+    func testRegisteredLottieTakesTheTintFlag() throws {
+        let id = UUID().uuidString
+        let source = LoomMediaData.source(id: id)
+        defer { LoomMediaData.remove(id: id) }
+        func picture(_ flags: String, _ look: String) throws -> Data {
+            try shot("ZStack { Media(\"\(source):still\(flags)\")\(look).frame(width: 64, height: 48) }", withManifest: false)
+        }
+        LoomMediaData.register(lottie(color: "#0000FF"), id: id)
+        let blue = try picture("", ""), tinted = try picture(":tint", ".color(\"#FF0000\")")
+        LoomMediaData.register(lottie(color: "#FF0000"), id: id)
+        XCTAssertNotEqual(tinted, blue)
+        XCTAssertEqual(tinted, try picture("", ""))
+    }
 }
