@@ -3751,18 +3751,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return nil
     }
 
-    func frameInRoot(_ e: Element) -> CGRect {
-        var r = e.frame
-        var p = e.parent
-        while let x = p {
-            if !x.kind.isTransparent {
-                r.origin.x += x.frame.minX - (x.kind.isScroll ? x.scrollOffset.x : 0)
-                r.origin.y += x.frame.minY - (x.kind.isScroll ? x.scrollOffset.y : 0)
-            }
-            p = x.parent
-        }
-        return r
-    }
+    func frameInRoot(_ e: Element) -> CGRect { e.layoutFrameInRoot }
 
     @discardableResult
     func openMenu(_ e: Element, event: NSEvent) -> Bool {

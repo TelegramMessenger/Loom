@@ -30,6 +30,7 @@ final class PortableFills {
     private var machines: [String: LoomShaderMachine] = [:]
     private var shown: [ObjectIdentifier: Shown] = [:]
     private var spent = 0.0
+    private(set) var computed = 0
     let shaders: DocumentShaders
 
     init(_ document: Document) {
@@ -67,6 +68,7 @@ final class PortableFills {
         if moving { spent += shader.cost * Double(width * height) }
         held.key = key
         held.bgra = bgra
+        computed += 1
         return (bgra, width)
     }
 
@@ -132,11 +134,12 @@ final class PortableFills {
         }
         held.key = key
         held.bgra = bgra
+        computed += 1
         return (bgra, width)
     }
 
     func finish(turn: Int) {
         spent = 0
-        shown = shown.filter { $0.value.turn == turn }
+        shown = shown.filter { $0.value.turn >= turn }
     }
 }
