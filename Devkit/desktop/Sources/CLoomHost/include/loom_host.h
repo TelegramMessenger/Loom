@@ -510,6 +510,11 @@ bool loom_assistive_screen_reader(void);
 bool loom_assistive_observe(void (*_Nonnull changed)(void));
 void loom_assistive_stop(void);
 bool loom_assistive_announce(uint64_t window, const char *_Nonnull text);
+bool loom_file_preview_observe(void (*_Nonnull changed)(bool visible));
+void loom_file_preview_stop(void);
+bool loom_file_preview_show(uint32_t id, uint64_t owner, const char *_Nonnull path, const char *_Nonnull title,
+                            void (*_Nonnull reply)(uint32_t id, bool shown));
+void loom_file_preview_hide(void);
 void loom_sound_beep(void);
 typedef struct { const int16_t *_Nonnull data; size_t length; } LoomSpeechSamples;
 void loom_speech_engines(void (*_Nonnull attribute)(const char *_Nonnull engine, const char *_Nonnull name, const char *_Nonnull value));

@@ -555,6 +555,10 @@ LoomDesktop installs `WindowsNotificationCenter` as `Platform.current.notificati
 
 Set `LOOM_NOTIFICATION_SMOKE=1` to run `NotificationTests` against real toasts on an unlocked Windows 11 desktop. The test posts them and answers through UI Automation, without keys or the mouse. It also opens the notification center, so leave the desktop alone until it finishes. `LOOM_NOTIFICATION_SHOT` names a PNG file for a picture of the first toast.
 
+## Windows file previews
+
+`Platform.current.filePreviews` installs `WindowsFilePreviews` backed by installed Windows Shell preview handlers (`IPreviewHandler`). The Rust host resolves a file's handler through `AssocQueryStringW` and starts it strictly out-of-process (`CLSCTX_LOCAL_SERVER`, through `prevhost.exe`) on a dedicated STA window thread, refusing directories, reparse points, UNC paths, alternate data streams and non-regular files and opening streams read-only. Escape or closing the preview window unloads the handler and ends the preview. When no preview handler is available, `WindowsFilePreviews` reveals the file in Explorer.
+
 ## Linux file panels and notifications
 
 With the same PlatformServices package, LoomDesktop on Linux installs file panels backed by the FileChooser portal. The Rust host owns the D-Bus connection and checks every reply: the sender must own the portal's name, and a selection holds at most 4,096 `file://` URIs of up to 32 KiB each. Swift receives only the result. Without a session bus the installed panels stay in place.
