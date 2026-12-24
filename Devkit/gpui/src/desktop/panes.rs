@@ -1,4 +1,4 @@
-use super::{access, drops, field, group, media, pinch, pointer, shader, stage, surface, window};
+use super::{access, drops, field, group, held_keys, media, pinch, place, pointer, shader, stage, surface, window};
 use gpui::{AnyWindowHandle, App, Window};
 use safer_ffi::prelude::*;
 use std::{
@@ -13,7 +13,9 @@ struct Kept {
     drops: drops::Kept,
     field: field::Kept,
     group: group::Kept,
+    held_keys: held_keys::Kept,
     pinch: pinch::Kept,
+    place: place::Kept,
     pixels: media::PixelCache,
     pointer: pointer::Pointer,
     shader: shader::Store,
@@ -28,7 +30,9 @@ impl Kept {
         drops::swap(&mut self.drops);
         field::swap(&mut self.field);
         group::swap(&mut self.group);
+        held_keys::swap(&mut self.held_keys);
         pinch::swap(&mut self.pinch);
+        place::swap(&mut self.place);
         media::swap(&mut self.pixels);
         pointer::swap(&mut self.pointer);
         shader::swap(&mut self.shader);
@@ -87,6 +91,8 @@ pub fn windows() -> Vec<AnyWindowHandle> {
 }
 
 pub fn opened(id: u32, window: &Window) {
+    #[cfg(target_os = "windows")]
+    super::window_handle::opened(id, window);
     OPENING.with_borrow_mut(|opening| opening.retain(|opening| *opening != id));
     let pane = Pane { id, window: window.window_handle(), active: false, visible: true, shielded: false };
     let first = OPEN.with_borrow_mut(|open| {
@@ -104,6 +110,8 @@ pub fn opened(id: u32, window: &Window) {
 }
 
 pub fn closed(id: u32) {
+    #[cfg(target_os = "windows")]
+    super::window_handle::closed(id);
     let (shielded, next) = OPEN.with_borrow_mut(|open| {
         let Some(at) = open.iter().position(|pane| pane.id == id) else { return (false, None) };
         let shielded = open.remove(at).shielded;
@@ -254,7 +262,9 @@ pub fn loom_host_select_window(id: u32) -> u32 {
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::*;
-    use gpui::{AppContext, InputHandler, Keystroke, MouseMoveEvent, PlatformInput, TestAppContext, TestDispatcher, point, px, size};
+    use gpui::{
+        AppContext, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseMoveEvent, PlatformInput, TestAppContext, VisualTestContext, point, px, size,
+    };
 
     #[derive(Debug, PartialEq)]
     enum Got {
@@ -262,6 +272,7 @@ mod tests {
         Move(u32, f32),
         Key(u32),
         Text(u32, u32),
+        Up(u32),
         Shown(u32),
         Closed(u32),
     }
@@ -293,6 +304,9 @@ mod tests {
     extern "C" fn edited(_: u32, session: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {
         got(Got::Text(current(), session));
     }
+    extern "C" fn released(_: char_p::Raw) {
+        got(Got::Up(current()));
+    }
     extern "C" fn place(_: u32, _: u32, _: u32) -> field::LoomHostRect {
         field::LoomHostRect::default()
     }
@@ -321,7 +335,7 @@ mod tests {
         window::install_hooks(frame, mouse, scroll, key);
         field::loom_host_text_input(edited, place, index);
         loom_host_on_window(shown, closed);
-        let mut cx = TestAppContext::build_with_text_system(TestDispatcher::new(0), None, gpui_platform::current_text_system());
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
         let first = cx.open_window(size(px(480.), px(320.)), window::screen_view).into();
         let second = cx.open_window(size(px(300.), px(200.)), window::screen_view).into();
         draw(&mut cx, first);
@@ -377,6 +391,23 @@ mod tests {
             let texts = GOT.take().into_iter().filter(|got| matches!(got, Got::Text(..))).collect::<Vec<_>>();
             assert_eq!(texts, [Got::Text(1, 0), Got::Text(0, 4)]);
             assert!(field::active());
+        });
+    }
+
+    #[test]
+    fn a_held_key_is_released_in_its_window() {
+        two(|cx, first, second| {
+            held_keys::loom_host_on_key_up(released);
+            let keystroke = Keystroke::parse("w->w").unwrap();
+            let down = KeyDownEvent { keystroke: keystroke.clone(), is_held: false, prefer_character_input: false };
+            let up = KeyUpEvent { keystroke };
+            let mut send = |window: AnyWindowHandle, event| cx.update_window(window, |_, window, cx| window.dispatch_event(event, cx)).unwrap();
+            send(first, PlatformInput::KeyDown(down));
+            GOT.take();
+            send(second, PlatformInput::KeyUp(up.clone()));
+            assert_eq!(GOT.take(), [Got::Shown(1)]);
+            send(first, PlatformInput::KeyUp(up));
+            assert_eq!(GOT.take(), [Got::Shown(0), Got::Up(0)]);
         });
     }
 
@@ -469,7 +500,7 @@ mod tests {
             cx.run_until_parked();
             assert!(KEPT.with_borrow(|kept| kept.values().all(|kept| !kept.window.waits())));
             assert_eq!(current(), 1);
-            cx.update_window(second, |_, window, cx| window.simulate_next_frame(cx)).unwrap();
+            cx.update_window(second, |_, window, cx| window.run_next_frame_callbacks(cx)).unwrap();
             assert!(GOT.take().contains(&Got::Frame(1, 300.)));
         });
     }
@@ -513,5 +544,107 @@ mod tests {
             cx.run_until_parked();
             assert!(!shield(false));
         });
+    }
+
+    #[test]
+    fn one_accessible_window_stays_active_while_both_draw() {
+        #[cfg(target_os = "windows")]
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[cfg(target_os = "windows")]
+        static CHANGES: AtomicUsize = AtomicUsize::new(0);
+
+        #[cfg(target_os = "windows")]
+        extern "C" fn on_change() {
+            CHANGES.fetch_add(1, Ordering::SeqCst);
+        }
+
+        two(|cx, first, second| {
+            assert!(!access::is_active());
+            #[cfg(target_os = "windows")]
+            {
+                CHANGES.store(0, Ordering::SeqCst);
+                assert!(super::super::assistive::loom_assistive_observe(on_change));
+            }
+            let first_view = VisualTestContext::from_window(first, cx);
+            first_view.simulate_accessibility_activation();
+
+            draw(cx, first);
+            assert!(access::is_active());
+            #[cfg(target_os = "windows")]
+            assert_eq!(CHANGES.load(Ordering::SeqCst), 1);
+
+            draw(cx, second);
+            assert!(access::is_active());
+            #[cfg(target_os = "windows")]
+            assert_eq!(CHANGES.load(Ordering::SeqCst), 1);
+
+            draw(cx, first);
+            draw(cx, second);
+            assert!(access::is_active());
+            #[cfg(target_os = "windows")]
+            assert_eq!(CHANGES.load(Ordering::SeqCst), 1);
+
+            cx.update_window(second, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            assert!(access::is_active());
+            #[cfg(target_os = "windows")]
+            assert_eq!(CHANGES.load(Ordering::SeqCst), 1);
+
+            cx.update_window(first, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            assert!(!access::is_active());
+            #[cfg(target_os = "windows")]
+            {
+                assert_eq!(CHANGES.load(Ordering::SeqCst), 2);
+                super::super::assistive::loom_assistive_stop();
+            }
+        });
+        assert!(!access::is_active());
+    }
+
+    #[test]
+    fn closing_the_only_accessible_window_clears_activity_while_another_stays_open() {
+        #[cfg(target_os = "windows")]
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        #[cfg(target_os = "windows")]
+        static CHANGES: AtomicUsize = AtomicUsize::new(0);
+
+        #[cfg(target_os = "windows")]
+        extern "C" fn on_change() {
+            CHANGES.fetch_add(1, Ordering::SeqCst);
+        }
+
+        two(|cx, first, second| {
+            #[cfg(target_os = "windows")]
+            {
+                CHANGES.store(0, Ordering::SeqCst);
+                assert!(super::super::assistive::loom_assistive_observe(on_change));
+            }
+            let first_view = VisualTestContext::from_window(first, cx);
+            first_view.simulate_accessibility_activation();
+
+            draw(cx, first);
+            draw(cx, second);
+            assert!(access::is_active());
+            #[cfg(target_os = "windows")]
+            assert_eq!(CHANGES.load(Ordering::SeqCst), 1);
+
+            cx.update_window(first, |_, window, _| window.remove_window()).unwrap();
+            cx.run_until_parked();
+            assert!(!access::is_active());
+            #[cfg(target_os = "windows")]
+            assert_eq!(CHANGES.load(Ordering::SeqCst), 2);
+
+            draw(cx, second);
+            assert!(!access::is_active());
+            #[cfg(target_os = "windows")]
+            {
+                assert_eq!(CHANGES.load(Ordering::SeqCst), 2);
+                super::super::assistive::loom_assistive_stop();
+            }
+        });
+        assert!(!access::is_active());
     }
 }

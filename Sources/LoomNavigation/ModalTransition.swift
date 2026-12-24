@@ -563,7 +563,15 @@ public enum LoomGlassLensAnimation {
     }
 
     public func frame(_ layer: CALayer, _ frame: CGRect, boundsOrigin: CGPoint = .zero) {
+        let bounds = CGRect(origin: boundsOrigin, size: frame.size)
+        if case .immediate = self {
+            if layer.position != frame.origin { layer.position = frame.origin }
+            if layer.bounds != bounds { layer.bounds = bounds }
+            layer.removeAnimation(forKey: "position")
+            layer.removeAnimation(forKey: "bounds")
+            return
+        }
         update(layer, key: "position", value: NSValue(point: frame.origin))
-        update(layer, key: "bounds", value: NSValue(rect: CGRect(origin: boundsOrigin, size: frame.size)))
+        update(layer, key: "bounds", value: NSValue(rect: bounds))
     }
 }

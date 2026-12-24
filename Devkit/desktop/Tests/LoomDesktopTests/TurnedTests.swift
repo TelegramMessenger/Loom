@@ -13,9 +13,9 @@ final class TurnedTests: XCTestCase {
     }
 
     func testTextTurnsAndMirrors() throws {
-        for view in ["Text(\"Turned\").font(24)", "HStack { Text(\"A\") Rect().fill(\"red\").frame(width: 30, height: 20) }", "Text(\"Turned\").mask(\"gradient\")"] {
-            let straight = try shot(view), shots = try [".rotation(180)", ".rotation(90)", ".rotation(20)", ".scale(x: -1, y: 1)", ".scale(x: 1, y: -1)"].map { try shot(view + $0) }
-            XCTAssertEqual(Set(shots + [straight]).count, 6, view)
+        for view in ["Text(\"Turned\").font(24)", "Text(\"Hi 👋\").font(24)", "HStack { Text(\"A\") Rect().fill(\"red\").frame(width: 30, height: 20) }", "Text(\"Turned\").mask(\"gradient\")"] {
+            let straight = try shot(view), shots = try [".rotation(180)", ".rotation(90)", ".rotation(20)", ".scale(x: -1, y: 1)", ".scale(x: 1, y: -1)", ".transform(matrix: [1, 0.3, -0.4, 1, 0, 0])", ".transform(matrix: [1.5, 0, 0, 0.8, 0, 0])"].map { try shot(view + $0) }
+            XCTAssertEqual(Set(shots + [straight]).count, 8, view)
             XCTAssertEqual(straight, try shot(view + ".rotation(0)"), view)
         }
     }
@@ -34,6 +34,12 @@ final class TurnedTests: XCTestCase {
         let plate = "Rect().fill(\"red\").frame(width: 80, height: 20).shadow(radius: 6, y: 8)"
         XCTAssertNotEqual(try shot(plate + ".rotation(180)"), try shot(plate))
         XCTAssertNotEqual(try shot("ZStack { \(plate) }.rotation(30)"), try shot("Rect().fill(\"red\").frame(width: 80, height: 20).rotation(30)"))
+    }
+
+    func testATextWithAnEmojiIsBlurredRecoloredAndCastsItsOwnShadow() throws {
+        let text = "Text(\"Hi 👋\").font(24).color(\"white\")"
+        let shots = try [".blur(3)", ".colorEffect(\"tint\", \"#0000FF\")", ".shadow(color: \"black\", radius: 3, opacity: 0.8, path: false)", ""].map { try shot(text + $0) }
+        XCTAssertEqual(Set(shots).count, 4)
     }
 
     private static var draw: () -> Void = {}
@@ -102,8 +108,8 @@ final class TurnedTests: XCTestCase {
     }
 
     func testAViewThatCannotBeTurnedAsAWholeTurnsItsChildren() throws {
-        let label = "Text(\"Turned\").font(24)", emoji = "Text(\"🙂\").opacity(0.01)"
-        XCTAssertNotEqual(try shot("VStack { \(label) \(emoji) }.rotation(180)"), try shot("VStack { \(emoji) \(label) }"))
+        let label = "Text(\"Turned\").font(24)", mixed = "Rect().fill(\"red\").frame(width: 20, height: 20).blend(\"multiply\").opacity(0.01)"
+        XCTAssertNotEqual(try shot("VStack { \(label) \(mixed) }.rotation(180)"), try shot("VStack { \(mixed) \(label) }"))
     }
 
     func testASqueezedViewKeepsItsDetailInFewSizes() {

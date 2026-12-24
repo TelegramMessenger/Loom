@@ -164,7 +164,7 @@ extension Codegen {
     }
 
     func validateDeclarations() throws {
-        for (name, entry) in file.types.sorted(by: { $0.key < $1.key }) {
+        for (name, entry) in (ownDeclarations?.types ?? file.types).sorted(by: { $0.key < $1.key }) {
             let module = name.hasPrefix("@") ? Int(name.dropFirst().prefix { $0 != "." }) ?? 0 : 0
             try locating(in: module) {
                 if case let .record(fields) = entry.shape {
@@ -196,7 +196,7 @@ extension Codegen {
                 if let result = types.result { try validateType(result, function.loc, generics: types.generics) }
             }
         }
-        for (name, component) in file.components {
+        for (name, component) in ownDeclarations?.components ?? file.components {
             try locating(in: modules?.origins[name] ?? 0) {
                 for type in component.paramTypes.values { try validateType(type, component.loc) }
             }

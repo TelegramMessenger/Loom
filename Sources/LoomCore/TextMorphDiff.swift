@@ -40,11 +40,66 @@ package enum TextMorphDiff {
         guard range.length > 0 else { return [] }
         var out: [Grapheme] = []
         out.reserveCapacity(range.length)
-        s.enumerateSubstrings(in: range, options: .byComposedCharacterSequences) { sub, r, _, _ in
-            let text = sub ?? ""
+        clusters(s, in: range) { text, r in
             out.append(Grapheme(location: r.location, text: text, kind: kind(text)))
         }
         return out
+    }
+
+    package static func isPlain(_ u: unichar) -> Bool {
+        switch u {
+        case 0x00...0x7E, 0xA0...0xAC, 0xAE...0x2FF, 0x370...0x3FF, 0x400...0x482, 0x48A...0x52F,
+             0x2010...0x2027, 0x2030...0x205E, 0x20A0...0x20BF, 0x2116: return true
+        default: return false
+        }
+    }
+
+    package static func clusters(_ s: NSString, in range: NSRange, _ body: (String, NSRange) -> Void) {
+        let n = range.length
+        guard n > 0 else { return }
+        var units = [unichar](repeating: 0, count: n)
+        s.getCharacters(&units, range: range)
+        let lead = min(4, range.location)
+        var before = [unichar](repeating: 0, count: lead)
+        s.getCharacters(&before, range: NSRange(location: range.location - lead, length: lead))
+        let open = before.last.map(isPlain) ?? true
+        let close = NSMaxRange(range) == s.length || isPlain(s.character(at: NSMaxRange(range)))
+        func hinted(_ k: Int) -> Bool {
+            for back in 1...4 {
+                let index = k - back
+                guard index >= -lead else { break }
+                let unit = index >= 0 ? units[index] : before[lead + index]
+                if unit >= 0xF860, unit <= 0xF86B { return true }
+            }
+            return false
+        }
+        func boundary(_ k: Int) -> Bool {
+            guard k == 0 ? open && isPlain(units[0]) : k == n ? close && isPlain(units[n - 1]) : isPlain(units[k - 1]) && isPlain(units[k]) else { return false }
+            return !hinted(k)
+        }
+        var i = 0
+        while i < n {
+            if boundary(i), boundary(i + 1), let scalar = Unicode.Scalar(units[i]) {
+                body(String(Character(scalar)), NSRange(location: range.location + i, length: 1))
+                i += 1
+                continue
+            }
+            #if canImport(Darwin)
+            var j = i + 1
+            while j < n, !boundary(j) { j += 1 }
+            withoutActuallyEscaping(body) { body in
+                s.enumerateSubstrings(in: NSRange(location: range.location + i, length: j - i), options: .byComposedCharacterSequences) { sub, r, _, _ in
+                    body(sub ?? "", r)
+                }
+            }
+            i = j
+            #else
+            let j = min(n, max(i + 1, NSMaxRange(s.rangeOfComposedCharacterSequence(at: range.location + i)) - range.location))
+            let r = NSRange(location: range.location + i, length: j - i)
+            body(s.substring(with: r), r)
+            i = j
+            #endif
+        }
     }
 
     package static func kind(_ g: String) -> Kind {
@@ -318,8 +373,8 @@ package enum TextMorphDiff {
         result.reserveCapacity(min(a.length, b.length))
         func pairUnchanged(_ range: NSRange, shift: Int) {
             guard range.length > 0 else { return }
-            a.enumerateSubstrings(in: range, options: .byComposedCharacterSequences) { sub, r, _, _ in
-                guard let sub, kind(sub) != .space else { return }
+            clusters(a, in: range) { sub, r in
+                guard kind(sub) != .space else { return }
                 result[r.location] = r.location + shift
             }
         }

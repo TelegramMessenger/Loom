@@ -11,13 +11,13 @@ struct SearchLayout {
     private let promptSize: CGSize
     private let mirrored: Bool
 
-    init(_ e: Element, block: TextBlock, focused: Bool, hasText: Bool) {
+    init(_ e: Element, block: TextBlock, images: Images, focused: Bool, hasText: Bool) {
         let s = e.style, padding = s.logicalPadding
         promptSize = CGSize(width: block.size.width.rounded(.up), height: block.size.height.rounded(.up))
         mirrored = e.rightToLeft
         model = LoomSearchFieldModel(state: focused ? .focus : .none, hasText: hasText, isLoading: s.loading, isBare: s.stripWheel)
         frames = LoomSearchFieldLayout(size: e.frame.size, placeholderSize: CGSize(width: promptSize.width + Self.promptPadding * 2, height: promptSize.height),
-                                       searchImageSize: LoomSearchFieldIcon.magnifier.size, clearSize: LoomSearchFieldIcon.clear.size, alignsLeft: model.showsText,
+                                       searchImageSize: images.size("icon.searchField", or: .magnifier), clearSize: images.size("icon.searchClear", or: .clear), alignsLeft: model.showsText,
                                        bareInsets: s.stripWheel ? .init(left: padding.leading, right: padding.trailing) : nil)
     }
 
@@ -93,6 +93,10 @@ enum SearchIcon {
         case let .glyph(icon, _): return .glyph(icon, color)
         }
     }
+}
+
+extension Images {
+    func size(_ name: String, or glyph: LoomSearchFieldIcon) -> CGSize { (holds(name) ? size(name) : nil) ?? glyph.size }
 }
 
 extension Painter {

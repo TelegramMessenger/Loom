@@ -60,6 +60,8 @@ public enum LoomFuzz {
         case gltf
         case shader
         case spelling
+        case zstandard
+        case soundFile
 
         public static func list(_ names: String) -> [Target]? {
             let parts = names.split(separator: ",")
@@ -315,6 +317,8 @@ public enum LoomFuzz {
         case .gltf: return mutateGLTF(&rng)
         case .shader: return shaderInput(&rng, iteration: iteration)
         case .spelling: return spellingInput(&rng)
+        case .zstandard: return mutate(rng.pick(zstandardCorpus).frame, &rng)
+        case .soundFile: return soundInput(&rng, iteration: iteration)
         }
     }
 
@@ -365,6 +369,10 @@ public enum LoomFuzz {
             executeShader(data, &rng)
         case .spelling:
             executeSpelling(data, &rng)
+        case .zstandard:
+            executeZstandard(data)
+        case .soundFile:
+            executeSound(data)
         case .audioPayload:
             let bytes = (Data([0, 0, 0]) + data).dropFirst(3)
             for limits in [LoomAudioLimits.untrusted, .plugin, .standard] {

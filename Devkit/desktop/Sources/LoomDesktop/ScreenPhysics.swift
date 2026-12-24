@@ -13,8 +13,58 @@ struct BodySyncStamp: Equatable {
 }
 
 extension Screen: LoomPhysicsHost {
-    var effectBudget: LoomEffectBudget? { nil }
+    var effectBudget: LoomEffectBudget? { hostingView?.effectBudget }
     var pixelsPerPoint: CGFloat { scale }
+    var usesPortableEffects: Bool { true }
+    var physicsTheme: LoomTheme { painter.palette.loomTheme }
+
+    func beginPhysicsLetters(_ element: Element) -> LoomPhysicsLetters? {
+        let key = ObjectIdentifier(element)
+        guard let letters = DesktopPhysicsLetters(element: element, type: type, onEnd: { [weak self] in
+            self?.physicsLetterSets.removeValue(forKey: key)
+        }) else { return nil }
+        physicsLetterSets[key] = WeakPhysicsLetters(value: letters)
+        return letters
+    }
+
+    func activePhysicsLetters(for element: Element) -> DesktopPhysicsLetters? {
+        let key = ObjectIdentifier(element)
+        guard let letters = physicsLetterSets[key]?.value, letters.isActive else {
+            physicsLetterSets.removeValue(forKey: key)
+            return nil
+        }
+        return letters
+    }
+
+    func paintConfetti(in container: Element, _ canvas: Canvas) {
+        guard container.style.physics != .null, let samples = physicsSimulation?.particleSamples(in: container), !samples.isEmpty else { return }
+        for sample in samples {
+            let ink = Ink(rgb: sample.rgb, Double(sample.alpha))
+            let px = Double(sample.px), py = Double(sample.py)
+            let axx = Double(sample.axx), axy = Double(sample.axy)
+            let ayx = Double(sample.ayx), ayy = Double(sample.ayy)
+            let polygon: [CGPoint]
+            if sample.shape == 1 {
+                polygon = (0..<12).map { step in
+                    let angle = 2 * Double.pi * Double(step) / 12
+                    let u = cos(angle), v = sin(angle)
+                    return CGPoint(x: px + u * axx + v * ayx, y: py + u * axy + v * ayy)
+                }
+            } else {
+                polygon = [
+                    CGPoint(x: px - axx - ayx, y: py - axy - ayy),
+                    CGPoint(x: px + axx - ayx, y: py + axy - ayy),
+                    CGPoint(x: px + axx + ayx, y: py + axy + ayy),
+                    CGPoint(x: px - axx + ayx, y: py - axy + ayy),
+                ]
+            }
+            canvas.fill(polygon, ink)
+        }
+    }
+
+    func paintPhysicsLetters(_ element: Element, _ placed: Typesetter.Placed, _ canvas: Canvas, _ visible: Area) -> Bool {
+        activePhysicsLetters(for: element)?.draw(placed, canvas, visible) == true
+    }
 
     func makePhysics() -> LoomPhysicsSimulation? {
         guard LoomPhysicsSimulation.applies(to: document) else { return nil }
@@ -41,6 +91,14 @@ extension Screen: LoomPhysicsHost {
     func cancelBody() { physicsSimulation?.pointerCancelled() }
 }
 
+private extension Palette {
+    var loomTheme: LoomTheme {
+        LoomTheme(colors: colors.mapValues {
+            LoomColor.loomSRGB(red: CGFloat($0.r), green: CGFloat($0.g), blue: CGFloat($0.b), alpha: CGFloat($0.a))
+        }, isDark: isDark)
+    }
+}
+
 extension LoomPhysicsSimulation: ElementBodies {
     func placement(of element: Element) -> BodyPlacement? {
         pose(of: element).map { BodyPlacement(shift: CGPoint(x: $0.dx, y: $0.dy), cos: Double($0.cos), sin: Double($0.sin)) }
@@ -52,8 +110,23 @@ extension LoomPhysicsSimulation: ElementBodies {
         chainLines(in: container).map { BodyChain(points: $0.points, width: Double($0.width), color: $0.color.flatMap { ColorRef($0) }) }
     }
 
+    func softBodies(in container: Element) -> [SoftBody] { deformableLooks(in: container).map(SoftBody.init) }
+
+    func softBody(of element: Element) -> SoftBody? { deformableLook(of: element).map(SoftBody.init) }
+
     func camera(of container: Element) -> Affine? {
         camera(of: container).map { Affine.scale(Double($0.zoom), Double($0.zoom)).then(.translation(Double($0.offset.x), Double($0.offset.y))) }
+    }
+}
+
+private extension SoftBody {
+    init(_ look: LoomDeformableLook) {
+        element = look.element
+        switch look.form {
+        case let .body(outline): form = .body(outline)
+        case let .edges(edges, width): form = .edges(edges, width: Double(width))
+        case let .particles(centers, radius): form = .particles(centers, radius: Double(radius))
+        }
     }
 }
 #else

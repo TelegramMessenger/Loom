@@ -54,16 +54,7 @@ struct GLTFContainer {
         if let minVersion = J.string(asset["minVersion"]), minVersion != "2.0" {
             throw GLTFError.unsupported("glTF minVersion \(minVersion.prefix(16)) is not supported")
         }
-        if let required = J.array(json["extensionsRequired"]) {
-            for case let name as String in required where GLTFContainer.unsupportedRequired.contains(name) {
-                throw GLTFError.unsupported("required extension \(name) is not supported")
-            }
-        }
     }
-
-    static let unsupportedRequired: Set<String> = [
-        "KHR_draco_mesh_compression", "KHR_texture_basisu",
-    ]
 }
 
 enum GLTFComponent: Int {
@@ -169,13 +160,14 @@ final class GLTFStore {
     let buffers: [Data]
     let views: [GLTFBufferView]
     let accessors: [GLTFAccessor]
-    private var budget: Int
+    private var budget: Int, compressedBudget: Int
     private var floatCache: [Int: [Float]] = [:]
+    private var decoded: [Int: (view: Int, id: Int, data: Data)] = [:]
 
     init(json: JObject, bin: Data?, options: GLTFImportOptions) throws {
         let bufferList = try J.list(json, "buffers", max: options.maxBuffers, what: "buffers")
         let viewList = try J.list(json, "bufferViews", max: options.maxBufferViews, what: "bufferViews")
-        let isRequired = J.array(json["extensionsRequired"])?.contains { ($0 as? String).map(GLTFMeshopt.extensions.contains) ?? false } ?? false
+        let isRequired = J.requires(json, GLTFMeshopt.extensions)
         var compressed: [JObject?] = []
         var needed: Set<Int> = [], spare: Set<Int> = []
         for view in viewList {
@@ -278,6 +270,7 @@ final class GLTFStore {
         }
         accessors = accessorsOut
         budget = options.maxReadComponents
+        compressedBudget = max(1 << 16, options.limits.maxPayloadBytes / 4)
     }
 
     private static func decompress(_ source: JObject, from buffers: [Data?], length: Int, what: String) throws -> Data {
@@ -337,6 +330,21 @@ final class GLTFStore {
         return buffers[v.buffer].subdata(in: v.offset ..< v.offset + v.length)
     }
 
+    func hasData(_ index: Int) -> Bool { accessors[index].view != nil || accessors[index].sparse != nil }
+
+    func readDraco(view: Int, indices: Int, attributes: [(id: Int, accessor: Int)], what: String) throws {
+        let wanted = [(id: -1, accessor: indices)] + attributes
+        guard !wanted.allSatisfy({ decoded[$0.accessor].map { $0.view } == view && decoded[$0.accessor]?.id == $0.id }) else { return }
+        guard wanted.allSatisfy({ decoded[$0.accessor] == nil }) else { throw GLTFError.malformed("\(what) shares an accessor between Draco meshes") }
+        guard let points = attributes.first.map({ count($0.accessor) }), attributes.allSatisfy({ count($0.accessor) == points }), count(indices) % 3 == 0 else { throw GLTFDraco.mismatch }
+        try spend(count(indices) + views[view].length / 4)
+        let mesh = try GLTFDraco([UInt8](viewBytes(view)), faces: count(indices) / 3, points: points, maxValues: min(budget, compressedBudget))
+        try spend(mesh.valueCount)
+        compressedBudget -= mesh.valueCount
+        decoded[indices] = (view, -1, try mesh.indexData(as: accessors[indices]))
+        for (id, accessor) in attributes { decoded[accessor] = (view, id, try mesh.data(of: id, as: accessors[accessor])) }
+    }
+
     func floats(_ index: Int, _ allowed: Set<GLTFElement>, what: String) throws -> [Float] {
         let a = accessors[index]
         guard allowed.contains(a.element) else { throw GLTFError.malformed("\(what) accessor has type \(a.element.rawValue)") }
@@ -348,7 +356,7 @@ final class GLTFStore {
         let (n, overflow) = a.count.multipliedReportingOverflow(by: comps)
         guard !overflow else { throw GLTFError.limitExceeded("\(what) accessor is too large") }
         try spend(n)
-        let read = try readRanges(for: a, what: what)
+        let read = try readRanges(for: index, what: what)
         var out: [Float]
         if let dense = read.dense, a.component == .float, dense.stride == 4 * comps {
             out = LoomWireBytes.floats(dense.data, in: dense.range)
@@ -379,7 +387,7 @@ final class GLTFStore {
         let (n, overflow) = a.count.multipliedReportingOverflow(by: comps)
         guard !overflow else { throw GLTFError.limitExceeded("\(what) accessor is too large") }
         try spend(n)
-        let read = try readRanges(for: a, what: what)
+        let read = try readRanges(for: index, what: what)
         var out: [UInt32]
         if let dense = read.dense, dense.stride == a.component.size * comps,
            a.component == .uint {
@@ -403,8 +411,10 @@ final class GLTFStore {
         let stride: Int
     }
 
-    private func readRanges(for accessor: GLTFAccessor, what: String) throws -> (dense: ReadRange?, sparse: (source: ReadRange, targets: [Int])?) {
+    private func readRanges(for index: Int, what: String) throws -> (dense: ReadRange?, sparse: (source: ReadRange, targets: [Int])?) {
+        let accessor = accessors[index]
         let elementBytes = accessor.component.size * accessor.element.components
+        if let data = decoded[index]?.data { return (ReadRange(data: data, range: 0..<data.count, stride: elementBytes), nil) }
         let dense = accessor.view.map { index in
             let view = views[index]
             let stride = view.stride == 0 ? elementBytes : view.stride

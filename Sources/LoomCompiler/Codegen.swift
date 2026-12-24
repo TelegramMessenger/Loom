@@ -160,8 +160,12 @@ public enum LoomCompiler {
         var opaquePreludeScreens: Set<String> = []
         var preludeTypesOnly = false
         var preludeFamilies: [String] = []
+        var preludeValues: [String: Value] = [:]
+        var ownDeclarations: (types: [String: TypeDeclaration], components: [String: ComponentAST])?
         if let prepared = try preparePrelude() {
             let prelude = try prepared.resolved(referencing: referencing)
+            if prelude.typesAreChecked { ownDeclarations = (file.types, file.components) }
+            preludeValues = prelude.constants.values
             preludeFamilies = prepared.familyNames
             graph?.prelude = prelude.components
             if !prelude.components.isEmpty {
@@ -177,7 +181,7 @@ public enum LoomCompiler {
             }
             if !prelude.types.isEmpty {
                 preludeTypesOnly = file.types.isEmpty
-                file.types.merge(prelude.types) { local, _ in local }
+                file.types.fill(from: prelude.types)
             }
             let declared = Set(file.functions.map(\.name)).union(file.actionFunctions.keys)
             for function in prelude.functions(reachableFrom: referencing) {
@@ -195,7 +199,7 @@ public enum LoomCompiler {
                     graph = linked
                 }
             }
-            if !prelude.constants.isEmpty {
+            if !prelude.constants.ordered.isEmpty {
                 var linked = graph ?? ModuleGraph()
                 linked.prelude = prelude.components
                 linked.addPreludeConstants(prelude.constants)
@@ -207,6 +211,8 @@ public enum LoomCompiler {
         gen.preludeFamilies = preludeFamilies
         gen.preludeTypesOnly = preludeTypesOnly
         gen.modules = graph
+        gen.moduleValues = preludeValues
+        gen.ownDeclarations = ownDeclarations
         gen.libraries = libraries ?? LoomLibraries.standard
         gen.trust = trust
         gen.resources = resources
@@ -386,6 +392,8 @@ struct Codegen {
     var exprs: [Expr] = []
     private var exprIndex: Set<IndexedExpression> = []
     private var codeBuffer: [Instr] = []
+    private let foldStack = VMStack()
+    private var checkedLibraries: [Int: Set<String>] = [:]
     var actions: [Action] = []
     private var actionIndices: [Action: Int32] = [:]
     private var indexedActionCount = 0
@@ -400,6 +408,7 @@ struct Codegen {
     var modules: ModuleGraph?
     var constantStack: Set<String> = []
     var moduleValues: [String: Value] = [:]
+    var ownDeclarations: (types: [String: TypeDeclaration], components: [String: ComponentAST])?
     var userFunctions: [String: (index: Int32, arity: Int)] = [:]
     var inlineBodies: [String: InlineBody] = [:]
     var inlining: Set<String> = []
@@ -483,8 +492,12 @@ struct Codegen {
 
     mutating func hostFunction(_ name: String, _ argc: Int, kind: LoomFunction.Kind, _ l: Location, module: Int = 0) throws -> Int32 {
         let library = String(name.prefix { $0 != "." })
-        if let visible = modules?.visible[module], visible.keys.contains(where: { $0.hasPrefix(library + ".") }) {
-            throw error("\(name) is not a function \(library) exports: a module exports pure functions only, whose body is an expression or lets and ifs where every path returns", l)
+        if checkedLibraries[module]?.contains(library) != true {
+            let prefix = library + "."
+            if let visible = modules?.visible[module], visible.keys.contains(where: { $0.hasPrefix(prefix) }) {
+                throw error("\(name) is not a function \(library) exports: a module exports pure functions only, whose body is an expression or lets and ifs where every path returns", l)
+            }
+            checkedLibraries[module, default: []].insert(library)
         }
         guard (modules?.imports[module] ?? file.imports).contains(library) else { throw error("add `import \(library)` to use \(name)", l) }
         guard libraries.libraries[library] != nil else { throw error("unknown library \(library)", l) }
@@ -1516,6 +1529,7 @@ struct Codegen {
         }
         inner.params.reserveCapacity(comp.params.count)
         for (index, (pname, def)) in comp.params.enumerated() {
+            let type = comp.paramTypes[pname]
             var value: ExprAST?
             var valueLoc = loc
             if let argument = named[index] {
@@ -1528,16 +1542,16 @@ struct Codegen {
                 positionalIndex += 1
             }
             if let v = value {
-                if let type = comp.paramTypes[pname] { try requireType(v, type, scope: scope, loc: valueLoc) }
+                if let type { try requireType(v, type, scope: scope, loc: valueLoc) }
                 inner.params[pname] = (v, scope)
             } else if let d = def {
                 let defaults = inner.defaultArgumentScope(for: d)
-                if let type = comp.paramTypes[pname] { try requireType(d, type, scope: defaults, loc: loc) }
+                if let type { try requireType(d, type, scope: defaults, loc: loc) }
                 inner.params[pname] = (d, defaults)
             } else {
                 throw error("missing argument \(pname) for \(comp.name)", loc)
             }
-            inner.localTypes[pname] = comp.paramTypes[pname] ?? (checksTypes ? value.map { typeOf($0, scope) } : nil)
+            if let known = type ?? (checksTypes ? value.map({ typeOf($0, scope) }) : nil) { inner.localTypes[pname] = known }
         }
         if module == 0 { inner.caller = scope }
         guard positionalIndex == positional.count else { throw error("too many arguments for \(comp.name)", positional[positionalIndex].loc ?? loc) }
@@ -2812,7 +2826,9 @@ struct Codegen {
         init(code: [Instr], index: Int32) {
             self.code = code
             self.index = index
-            codeHash = code.hashValue
+            var hasher = Hasher()
+            for i in code.indices { code[i].hash(into: &hasher) }
+            codeHash = hasher.finalize()
         }
 
         func hash(into hasher: inout Hasher) {
@@ -2883,7 +2899,12 @@ struct Codegen {
         return try constant(e, scope, &code)
     }
 
-    private func literalData(_ e: ExprAST, budget: inout Int) -> Value? {
+    static func literalValue(_ e: ExprAST, stack: VMStack) -> Value? {
+        var budget = VM.collectionLimit * 4
+        return literalData(e, budget: &budget, stack: stack)
+    }
+
+    private static func literalData(_ e: ExprAST, budget: inout Int, stack: VMStack) -> Value? {
         budget -= 1
         guard budget >= 0 else { return nil }
         switch e {
@@ -2895,20 +2916,20 @@ struct Codegen {
             var values: [Value] = []
             values.reserveCapacity(items.count)
             for item in items {
-                guard let value = literalData(item, budget: &budget) else { return nil }
+                guard let value = literalData(item, budget: &budget, stack: stack) else { return nil }
                 values.append(value)
             }
             return .list(values)
         case let .record(fields):
-            guard fields.count <= Self.literalChunk * 2, Set(fields.map(\.0)).count == fields.count else { return nil }
+            guard fields.count <= literalChunk * 2, Set(fields.map(\.0)).count == fields.count else { return nil }
             var code: [Instr] = []
             for (_, field) in fields {
-                guard let value = literalData(field, budget: &budget) else { return nil }
+                guard let value = literalData(field, budget: &budget, stack: stack) else { return nil }
                 code.append(.push(value))
             }
             code.append(.makeRecord(fields.map(\.0)))
             var work = 0
-            let value = VM.eval(Expr(code: code), slots: [], locals: [], env: nil, program: exprs, work: &work)
+            let value = VM.fold(Expr(code: code), program: [], work: &work, stack: stack)
             return value.isNull ? nil : value
         default: return nil
         }
@@ -2916,9 +2937,7 @@ struct Codegen {
 
     func foldedLiteral(_ e: ExprAST) -> Value? {
         switch e {
-        case .list, .record:
-            var budget = VM.collectionLimit * 4
-            return literalData(e, budget: &budget)
+        case .list, .record: return Self.literalValue(e, stack: foldStack)
         default: return nil
         }
     }
@@ -2950,7 +2969,7 @@ struct Codegen {
             }
         }
         var work = 0
-        let value = VM.eval(Expr(code: code), slots: [], locals: [], env: nil, program: exprs, work: &work)
+        let value = VM.fold(Expr(code: code), program: exprs, work: &work, stack: foldStack)
         if work > VM.stepLimit, value.isNull {
             foldExceeded = true
             return nil
@@ -2978,7 +2997,7 @@ struct Codegen {
         switch e {
         case let .literal(v): code.append(.push(v))
         case let .enumCase(name, _): code.append(.push(.string(name)))
-        case let .ident(name, l): try emitIdentifier(name, l, scope, &code)
+        case let .ident(name, l): try emitIdentifier(name, l, scope.lookupReference(name), scope, &code)
         case let .binding(name, l): try emitBinding(name, l, scope, &code)
         case let .interpolation(parts): try emitInterpolation(parts, scope, &code)
         case let .list(items): try emitList(items, scope, &code)
@@ -2997,21 +3016,17 @@ struct Codegen {
         if code.count > 4096 { throw Self.compileError("expression too long", nil) }
     }
 
-    private mutating func emitIdentifier(_ name: String, _ l: Location, _ scope: Scope, _ code: inout [Instr]) throws {
+    private mutating func emitIdentifier(_ name: String, _ l: Location, _ reference: Scope.Reference?, _ scope: Scope, _ code: inout [Instr]) throws {
+        if case let .parameter(expression, origin, owner)? = reference { return try emitParameter(name, expression, origin, owner, &code) }
         if try emitPreludeConstant(name, loc: l, scope: scope, code: &code) { return }
-        switch scope.lookupReference(name) {
-        case let .local(index):
+        if case let .local(index)? = reference {
             code.append(.local(index))
-        case let .parameter(expression, origin, owner):
-            try emitParameter(name, expression, origin, owner, &code)
-        case nil:
-            if scope.module == 0, let slot = slots[name] {
-                code.append(.slot(slot))
-            } else if name == Codegen.focusedFieldName {
-                code.append(.slot(focusedFieldSlot()))
-            } else if try !emitModuleConstant(name, scope: scope, code: &code) {
-                throw Self.compileError("unknown name \(name)", l)
-            }
+        } else if scope.module == 0, let slot = slots[name] {
+            code.append(.slot(slot))
+        } else if name == Codegen.focusedFieldName {
+            code.append(.slot(focusedFieldSlot()))
+        } else if try !emitModuleConstant(name, scope: scope, code: &code) {
+            throw Self.compileError("unknown name \(name)", l)
         }
     }
 
@@ -3099,6 +3114,7 @@ struct Codegen {
     private enum FieldRoute {
         case emitted
         case literalField(ExprAST, Scope)
+        case identifier(String, Location, Scope.Reference?)
         case base
     }
 
@@ -3108,6 +3124,9 @@ struct Codegen {
             return
         case let .literalField(value, origin):
             try emit(value, origin, &code)
+        case let .identifier(prefix, site, reference):
+            try emitIdentifier(prefix, site, reference, scope, &code)
+            code.append(.field(name))
         case .base:
             try emitExpression(base, scope, &code)
             code.append(.field(name))
@@ -3115,7 +3134,12 @@ struct Codegen {
     }
 
     private mutating func fieldRoute(_ base: ExprAST, _ name: String, _ loc: Location?, _ scope: Scope, _ code: inout [Instr]) throws -> FieldRoute {
-        if case let .ident(prefix, site) = base, try emitPrefixedField(prefix, site, name, scope, &code) { return .emitted }
+        var known: (prefix: String, site: Location, reference: Scope.Reference?)?
+        if case let .ident(prefix, site) = base {
+            let reference = scope.lookupReference(prefix)
+            if try emitPrefixedField(prefix, site, name, reference, scope, &code) { return .emitted }
+            known = (prefix, site, reference)
+        }
         if name == "allCases", let enumName = enumReference(base, scope), let decl = file.types[enumName] {
             code.append(.push(.list(decl.bareCases.map(Value.string))))
             return .emitted
@@ -3124,14 +3148,20 @@ struct Codegen {
             code.append(.push(.string(value)))
             return .emitted
         }
+        if let known {
+            if case let .parameter(expression, origin, _)? = known.reference, let (fields, origin) = recordLiteral(expression, origin, depth: 1),
+               let field = fields.last(where: { $0.0 == name }) {
+                return .literalField(field.1, origin)
+            }
+            return .identifier(known.prefix, known.site, known.reference)
+        }
         if let (fields, origin) = recordLiteral(base, scope), let field = fields.last(where: { $0.0 == name }) {
             return .literalField(field.1, origin)
         }
         return .base
     }
 
-    private mutating func emitPrefixedField(_ prefix: String, _ site: Location, _ name: String, _ scope: Scope, _ code: inout [Instr]) throws -> Bool {
-        let reference = scope.lookupReference(prefix)
+    private mutating func emitPrefixedField(_ prefix: String, _ site: Location, _ name: String, _ reference: Scope.Reference?, _ scope: Scope, _ code: inout [Instr]) throws -> Bool {
         let slot = reference == nil && scope.module == 0 ? slots[prefix] : nil
         if reference == nil, slot == nil, modules != nil,
            try emitModuleConstant(prefix + "." + name, scope: scope, code: &code) { return true }

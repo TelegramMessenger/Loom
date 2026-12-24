@@ -15,7 +15,7 @@ public struct LoomStageCurve: RawRepresentable, Hashable, LoomTransitionCurve {
         self.rawValue = rawValue
     }
 
-    var kind: LoomAnimationTiming.Kind {
+    package var kind: LoomAnimationTiming.Kind {
         switch self {
         case .spring: return .spring(mass: 3, stiffness: 1000, damping: 500, springDuration: 0.5)
         case .easeInEaseOut: return .timing("easeInOut")
@@ -36,8 +36,7 @@ public struct LoomStageTiming: Hashable {
     }
 
     static func navigation(duration: TimeInterval) -> LoomAnimationTiming.Kind {
-        let plan = NavigationLayout.spring(duration: duration)
-        return .spring(mass: 3, stiffness: Double(plan.stiffness), damping: Double(plan.damping), springDuration: plan.duration)
+        NavigationLayout.timing(duration: duration).kind
     }
 }
 

@@ -8,11 +8,34 @@ enum Desktop {
     static var element: String?
     static var tree: URL?
     static var ahead = 0.0
+    private static let gameFrame = 1.0 / 60
+    private static var shownAt = 0.0
+    private static var nextFrame: Double?
+    private static var playsUntil: Double?
     static var draw: ((Double) -> Void)?
     static var drawsFrames = false
     static var tick: (() -> Double)?
     static var pause: ((Double) -> Void)?
     static var problem: Error?
+
+    static func now(at hostTime: Double) -> Double {
+        if let nextFrame { ahead = nextFrame - hostTime }
+        nextFrame = nil
+        shownAt = hostTime + ahead
+        return shownAt
+    }
+
+    static func wait(_ seconds: Double, at index: Int) {
+        let end = playsUntil ?? shownAt + seconds
+        if screen?.playsGame == true, end - shownAt > gameFrame {
+            (playsUntil, nextFrame) = (end, shownAt + gameFrame)
+            steps.insert(.wait(seconds), at: index + 1)
+        } else if playsUntil != nil {
+            (playsUntil, nextFrame) = (nil, end)
+        } else {
+            ahead += seconds
+        }
+    }
 
     static func run(_ screen: Screen, _ options: Options) throws -> Bool {
         Desktop.screen = screen
@@ -36,7 +59,7 @@ enum Desktop {
                     cutPicture()
                     return false
                 }
-                perform(Desktop.steps[Int(index)])
+                perform(Desktop.steps[Int(index)], at: Int(index))
                 return true
             })
             if let problem { throw problem }
@@ -46,11 +69,18 @@ enum Desktop {
             #endif
         } else {
             let title = screen.title
+            main.start(at: options.place.flatMap(WindowPlace.init(contentsOf:)), minimumSize: options.minimumSize)
+            defer { keepPlace(in: options.place) }
             return running {
                 loom_host_run(title, width, height, { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
                               { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) })
             }
         }
+    }
+
+    private static func keepPlace(in file: URL?) {
+        guard let file, let place = main.place else { return }
+        do { try place.write(to: file) } catch { Log.warn("cannot keep the place of the window: \(error)") }
     }
 }
 
@@ -58,7 +88,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     let size = CGSize(width: Double(width), height: Double(height))
     Desktop.size = size
     if let draw = Desktop.draw { return draw(Double(scale)) }
-    let now = time + Desktop.ahead
+    let now = Desktop.now(at: time)
     Desktop.drawsFrames = true
     PointerLock.frame(scale: Double(scale))
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: now)
@@ -98,7 +128,7 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
     let p = CGPoint(x: Double(x), y: Double(y))
     Desktop.leavePopovers(at: p)
     if precise, Desktop.stage?.takesScroll(p, dx: Double(dx), dy: Double(dy)) == true { return }
-    Desktop.screen?.scroll(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers())
+    Desktop.wheel(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers())
 }
 
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
@@ -144,9 +174,14 @@ func listen() {
     loom_host_access { id, part, action, value, text in
         Desktop.screen?.perform(id, part: part, action: action, value: value, text: String(cString: text))
     }
+    loom_host_on_key_up { Desktop.screen?.keyUp(String(cString: $0)) }
     loom_host_on_glide { Desktop.screen?.glide(CGPoint(x: Double($0), y: Double($1)), dx: Double($2), dy: Double($3)) ?? false }
-    loom_host_on_lift { Desktop.stage?.endScroll(.ended) == true || Desktop.screen?.lift() ?? false }
-    loom_host_on_scroll_cancel { if Desktop.stage?.endScroll(.cancelled) != true { Desktop.screen?.cancelScroll() } }
+    loom_host_on_lift { Desktop.stage?.endScroll(.ended) == true || Desktop.liftScroll() || Desktop.screen?.lift() == true }
+    loom_host_on_scroll_cancel {
+        guard Desktop.stage?.endScroll(.cancelled) != true else { return }
+        _ = Desktop.liftScroll(cancelled: true)
+        Desktop.screen?.cancelScroll()
+    }
     loom_host_on_pinch { kind, x, y, magnification in
         guard let phase = Screen.Pinch(rawValue: kind) else { return }
         if let look = PointerLock.active { return look.pinch(by: Double(magnification), phase) }
@@ -175,7 +210,7 @@ func cutPicture() {
     }
 }
 
-func perform(_ step: Options.Step) {
+func perform(_ step: Options.Step, at index: Int) {
     func press(_ x: Double, _ y: Double, _ secondary: Bool) {
         for kind: UInt32 in 0...2 { loom_host_send_mouse(kind, Float(x), Float(y), secondary, 1) }
     }
@@ -198,18 +233,20 @@ func perform(_ step: Options.Step) {
     case let .scroll(x, y, dx, dy): loom_host_send_scroll(Float(x), Float(y), Float(dx), Float(dy))
     case let .swipe(x, y, dx): loom_host_send_swipe(Float(x), Float(y), Float(dx))
     case let .pinch(x, y, scale): loom_host_send_pinch(Float(x), Float(y), Float(scale))
-    case let .type(text): for character in text { _ = loom_host_send_key(String(character), true) }
+    case let .type(text): for character in text { _ = loom_host_send_key(String(character), true, false) }
     case let .preedit(text, start, end): loom_host_send_text(1, text, start, end)
     case let .commit(text): loom_host_send_text(0, text, .max, .max)
-    case let .key(name): if !loom_host_send_key(HostKeystroke.name(name), false) { Log.warn("unknown key \(name)") }
+    case let .key(name): if !loom_host_send_key(HostKeystroke.name(name), false, false) { Log.warn("unknown key \(name)") }
+    case let .keyDown(name): if !loom_host_send_key(HostKeystroke.name(name), false, true) { Log.warn("unknown key \(name)") }
+    case let .keyUp(name): if !loom_host_send_key_up(HostKeystroke.name(name)) { Log.warn("unknown key \(name)") }
     case let .handle(name, arguments):
-        if Desktop.screen?.runtime.handle(name, arguments) == false { Desktop.problem = Desktop.problem ?? Failure("unknown handler \(name)") }
+        if Desktop.document?.runtime.handle(name, arguments) == false { Desktop.problem = Desktop.problem ?? Failure("unknown handler \(name)") }
     case let .fill(id, text):
-        if Desktop.screen?.fill(id, text) == false { Desktop.problem = Desktop.problem ?? Failure("cannot type into #\(id)") }
-    case let .scrollFirst(distance): Desktop.screen?.scrollFirst(by: distance)
+        if Desktop.document?.fill(id, text) == false { Desktop.problem = Desktop.problem ?? Failure("cannot type into #\(id)") }
+    case let .scrollFirst(distance): Desktop.document?.scrollFirst(by: distance)
     case let .files(x, y, paths, released): loom_host_send_files(Float(x), Float(y), paths.joined(separator: "\n"), released)
     case let .wait(seconds):
-        Desktop.ahead += seconds
+        Desktop.wait(seconds, at: index)
         Desktop.pause?(seconds)
     }
 }

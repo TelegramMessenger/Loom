@@ -12,7 +12,7 @@ final class LoomMetalLens {
     let output = LoomMetalGlassLayer()
     let raised = LoomMetalGlassLayer()
     var sources: [LoomLensSource] = []
-    var ink: LoomTabInk? {
+    var ink: LoomTabInk<CALayer>? {
         didSet { glass.map(share) }
     }
     var restShown = true {
@@ -332,7 +332,7 @@ final class LoomMetalLens {
             }
             if let ink, let selected = made.selected, let neutral = made.neutral {
                 guard let marked = picture(selected, owner: pictures[1]), let plain = picture(neutral, owner: pictures[2]) else { return }
-                let accent = LoomTabInk.components(ink.selected, in: space.cgSpace), text = LoomTabInk.components(ink.neutral, in: space.cgSpace)
+                let accent = ink.components(ink.selected, in: space.cgSpace), text = ink.components(ink.neutral, in: space.cgSpace)
                 let amount = glass != nil ? 1 : tabs.iconOpacity
                 drawn.selected = (marked, GlassTabInk.blend(GlassTabInk.selected(accent, dark: isDark), from: accent, by: amount))
                 drawn.neutral = (plain, GlassTabInk.blend(GlassTabInk.neutral(dark: isDark), from: text, by: amount))

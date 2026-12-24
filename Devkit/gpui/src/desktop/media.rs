@@ -2,7 +2,7 @@ use super::{panes, stage::{self, corners, rect}};
 use crate::budget::CLOSED_PICTURES_BUDGET;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use gpui::{App, BgraImage, Bounds, Corners, ImageFrame, ImageId, Pixels, RenderImage, Window};
-use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_start, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_rest, loom_media_take_frame, loom_media_take_still, loom_media_width};
+use loom_media::{MAX_LOTTIE_JSON_BYTES, STICKER_REST, loom_media_close, loom_media_duration, loom_media_frame_count, loom_media_frame_index, loom_media_frame_start, loom_media_height, loom_media_open_lottie_json, loom_media_open_path, loom_media_rest, loom_media_scales, loom_media_take_frame, loom_media_take_still, loom_media_width};
 use safer_ffi::prelude::*;
 use std::{
     cell::RefCell,
@@ -15,6 +15,7 @@ use std::{
     time::Duration,
 };
 
+mod extent;
 mod hosted;
 mod pattern;
 mod pixels;
@@ -25,6 +26,7 @@ pub use hosted::{MAX_SIDE, loom_image_push};
 #[cfg(test)]
 pub use {hosted::{loom_image_close, loom_image_create}, still::loom_image_read};
 pub use pixels::{Cache as PixelCache, swap};
+use extent::Extent;
 use soft::{Soft, decoded, reduced};
 
 const WORKERS: usize = 4;
@@ -151,7 +153,7 @@ impl OpenInput {
 
 enum Job {
     Open(Request, OpenInput),
-    Frame(Request, u64, i64, bool),
+    Frame(Request, u64, i64, u32, bool),
     Reduce(Request, Weak<RenderImage>, (u32, u32)),
 }
 
@@ -211,8 +213,8 @@ fn work(mut next: impl FnMut() -> Option<Job>) {
                     None
                 }
             }
-            Job::Frame(request, media, tick, softens) => (request.generation == GENERATION.load(Ordering::Acquire))
-                .then(|| Done::Frame(request, tick, decoded(media, tick as f64 * TICK, softens))),
+            Job::Frame(request, media, tick, edge, softens) => (request.generation == GENERATION.load(Ordering::Acquire))
+                .then(|| Done::Frame(request, tick, decoded(media, tick as f64 * TICK, edge, softens))),
             Job::Reduce(request, source, size)
                 if request.generation == GENERATION.load(Ordering::Acquire) =>
             {
@@ -246,12 +248,9 @@ fn work(mut next: impl FnMut() -> Option<Job>) {
     }
 }
 
-fn frame(media: u64, seconds: f64) -> Option<Pixmap> {
-    if let Some((width, height, bytes)) = loom_media_take_still(media) {
-        return Pixmap::from_rgba(width, height, bytes);
-    }
-    let (width, height) = (loom_media_width(media), loom_media_height(media));
-    Pixmap::from_rgba(width, height, loom_media_take_frame(media, seconds)?)
+fn frame(media: u64, seconds: f64, edge: u32) -> Option<Pixmap> {
+    let (width, height, bytes) = loom_media_take_still(media).or_else(|| loom_media_take_frame(media, seconds, edge))?;
+    Pixmap::from_rgba(width, height, bytes)
 }
 
 fn submit(job: Job) {
@@ -297,6 +296,7 @@ struct Media {
     duration: f64,
     frames: u32,
     size: (u32, u32),
+    extent: Extent,
     wanted: Option<i64>,
     tick: i64,
     pixels: Option<Pixmap>,
@@ -331,7 +331,7 @@ impl Media {
     }
 
     fn needs(&self, tick: i64) -> bool {
-        self.handle != hosted::HANDLE && self.wanted.is_none() && !self.failed && (self.pixels.is_none() || !self.shows(tick))
+        self.handle != hosted::HANDLE && self.wanted.is_none() && !self.failed && (self.pixels.is_none() || self.is_coarse() || !self.shows(tick))
     }
 
     fn bytes(&self) -> usize {
@@ -543,6 +543,7 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                     media.duration = loom_media_duration(handle);
                     media.frames = loom_media_frame_count(handle);
                     media.size = (loom_media_width(handle), loom_media_height(handle));
+                    media.extent.scales = loom_media_scales(handle);
                 }
                 Done::Reduced(request, source, reduced) => {
                     if request.generation == s.generation
@@ -566,6 +567,9 @@ fn apply(done: Vec<Done>) -> Vec<Arc<RenderImage>> {
                     media.tick = tick;
                     media.stamp = next_stamp();
                     if let Some(Decoded { pixels, reduced }) = decoded {
+                        if media.pixels.as_ref().is_some_and(|held| (held.width, held.height) != (pixels.width, pixels.height)) {
+                            media.retire(&mut s.retired);
+                        }
                         media.pixels = Some(if media.frames == 1 { s.still_images.intern(pixels) } else { pixels });
                         media.reduced = reduced;
                         media.reducing = false;
@@ -588,6 +592,7 @@ fn retire_idle(store: &mut Store) {
         }
         if media.painted {
             media.idle = 0;
+            media.extent.settle();
             store.retired.extend(
                 media
                     .prepared
@@ -795,11 +800,12 @@ pub fn loom_image_paint(
         if media.handle == 0 && media.pixels.is_none() {
             return None;
         }
+        media.show(iw, ih, stage::scale());
         let tick = playback_tick(time, media.duration);
         if media.needs(tick) {
-            media.wanted = Some(tick);
-            submit(Job::Frame(media.request(s.generation, index), media.handle, tick, media.softens));
+            s.ask(index, tick);
         }
+        let media = &mut s.items[index as usize];
         media.painted = true;
         media.pane = panes::current();
         media.idle = 0;
@@ -854,7 +860,7 @@ pub mod tests {
         TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn fixture(name: &str) -> String {
+    pub fn fixture(name: &str) -> String {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../media/fixtures")
             .join(name)
@@ -1159,7 +1165,7 @@ pub mod tests {
         for (time, expected_tick) in [(0.3, 18), (2.299999, 17), (2.3, 18), (3., 0)] {
             loom_image_paint(id, time, 0., 0., 64., 48., 0., 0., 64., 48., 0., 0., 0., 0., 0, 1.);
             wait_until(|| read(id, |media| media.wanted.is_none()));
-            let expected = frame(handle, loom_media::loom_media_clock(handle, time, true)).unwrap();
+            let expected = frame(handle, loom_media::loom_media_clock(handle, time, true), u32::MAX).unwrap();
             let actual = read(id, |media| {
                 let same_frame = media.pixels.as_ref().map(Pixmap::bytes) == Some(expected.bytes());
                 (media.tick, same_frame)
@@ -1180,7 +1186,7 @@ pub mod tests {
         assert_eq!(loom_image_frame_count(id), 1);
         STORE.with_borrow_mut(|s| {
             let media = &s.items[0];
-            submit(Job::Frame(media.request(s.generation, 0), media.handle, 0, false));
+            submit(Job::Frame(media.request(s.generation, 0), media.handle, 0, u32::MAX, false));
         });
         wait_until(|| STORE.with_borrow(|s| s.items[0].pixels.is_some()));
         let decoded = cpu_bytes();
@@ -1453,7 +1459,7 @@ pub mod tests {
                 wait_until(|| STORE.with_borrow(|s| s.items[0].wanted.is_none()));
                 assert!(paint_at(id, time));
             }
-            let expected = frame(handle, loom_media::loom_media_clock(handle, time, true)).unwrap();
+            let expected = frame(handle, loom_media::loom_media_clock(handle, time, true), u32::MAX).unwrap();
             STORE.with_borrow(|s| assert_eq!(s.items[0].pixels.as_ref().unwrap().bytes(), expected.bytes(), "tick {tick}"));
         }
         assert_eq!(asked, [6, 18, 36, 60, 66, 78, 96]);
@@ -1464,13 +1470,13 @@ pub mod tests {
     fn a_waiting_worker_releases_its_stickers() {
         let handle = loom_media_open_path(fixture("plane.tgs").as_bytes().into());
         for tick in 0..2 {
-            assert!(frame(handle, f64::from(tick) * TICK).is_some());
+            assert!(frame(handle, f64::from(tick) * TICK, u32::MAX).is_some());
         }
         assert!(loom_media_rest());
         let (send, receive) = channel();
         thread::spawn(move || {
             thread::sleep(STICKER_REST * 5 / 2);
-            send.send(Job::Frame(Request { generation: 0, id: 0, ticket: 0 }, handle, 2, false))
+            send.send(Job::Frame(Request { generation: 0, id: 0, ticket: 0 }, handle, 2, u32::MAX, false))
         });
         assert!(next_frame(&receive).is_some());
         assert!(!loom_media_rest());

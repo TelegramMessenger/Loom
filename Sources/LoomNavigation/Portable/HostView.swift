@@ -4,17 +4,30 @@ import LoomCore
 import LoomCoreAnimation
 import LoomGeometry
 
+package protocol LoomHostMotionPlayer: AnyObject {
+    func advance(to time: TimeInterval) -> Bool
+}
+
 public enum LoomHostMotion {
-    static let timeline = LoomAnimationTimeline()
+    package static let timeline = LoomAnimationTimeline()
     public static var now: () -> TimeInterval = { LoomHostClock.now }
     public static var onNeedsFrame: (() -> Void)?
-    public static var isRunning: Bool { timeline.hasAnimations }
+    public static var isRunning: Bool { timeline.hasAnimations || !players.isEmpty }
+    private static var players: [LoomHostMotionPlayer] = []
+
+    package static func play(_ player: LoomHostMotionPlayer) {
+        if !players.contains(where: { $0 === player }) { players.append(player) }
+        requestFrame()
+    }
+
+    package static func stop(_ player: LoomHostMotionPlayer) { players.removeAll { $0 === player } }
 
     package private(set) static var latest = 0.0
 
     public static func advance(to time: TimeInterval) {
         latest = max(latest, time)
         timeline.advance(to: time)
+        for player in players where !player.advance(to: time) { stop(player) }
     }
 
     public static func requestFrame() { onNeedsFrame?() }
@@ -86,7 +99,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public var childHosts: [LoomHost] { subviews }
     package var frameWindow: LoomHostWindow? { window }
 
-    package var isHiddenOrHasHiddenAncestor: Bool {
+    public var isHiddenOrHasHiddenAncestor: Bool {
         sequence(first: self) { $0.superview }.contains { $0.isHidden }
     }
 
@@ -117,6 +130,9 @@ open class LoomHostView: NSObject, LoomFocusHost {
     }
 
     open func layout() {}
+    open var isFlipped: Bool { true }
+    public func setFrameOrigin(_ origin: CGPoint) { frame.origin = origin }
+    public func setFrameSize(_ size: CGSize) { frame.size = size }
     open func viewWillMove(toWindow window: LoomViewWindow?) {}
     open func viewDidMoveToWindow() {}
 
@@ -254,6 +270,7 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public var origin = CGPoint.zero
     public var backingScaleFactor: CGFloat = 1
     public var isVisible = true
+    public var inLiveResize = false
     public private(set) var focusTarget: LoomFocusTarget?
     public var onFocusChange: ((LoomFocusTarget?) -> Void)?
     public var isKeyWindow = true {
@@ -289,7 +306,10 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     @discardableResult
     open func makeFirstResponder(_ target: LoomFocusTarget?) -> Bool {
         guard focusTarget !== target else { return true }
+        let left = focusTarget
         focusTarget = target
+        (left as? LoomFocusObserver)?.focusChanged(false)
+        if focusTarget === target { (target as? LoomFocusObserver)?.focusChanged(true) }
         onFocusChange?(target)
         return true
     }
