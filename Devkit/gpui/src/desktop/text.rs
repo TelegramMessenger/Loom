@@ -899,29 +899,20 @@ impl<'a> Shaper<'a> {
     }
 
     fn clusters(&self, clusters: &mut Vec<LoomTextCluster>) {
-        clusters.clear();
-        let advances = self.shape(0..self.text.len()).glyphs();
-        if self.text.is_ascii() && !self.text.as_bytes().contains(&b'\r') {
-            clusters.reserve(self.text.len());
-            let mut at = 0;
-            for (index, to) in (1..=self.text.len()).enumerate() {
-                let mut glyphs = 0usize;
-                let mut advance = 0.0f32;
-                while at < advances.len() && advances[at].0 < to {
-                    advance += advances[at].1;
-                    glyphs += 1;
-                    at += 1;
-                }
-                match clusters.last_mut().filter(|_| glyphs == 0 && self.text.as_bytes()[index] != b'\t') {
-                    Some(last) => last.length += 1,
-                    None => clusters.push(LoomTextCluster { start: index as u32, length: 1, advance, rtl: false }),
-                }
-            }
-            return;
-        }
-        let mut graphemes = GraphemeClusterSegmenter::new().segment_str(self.text).peekable();
-        let (mut at, mut units) = (0, 0);
-        while let (Some(from), Some(&to)) = (graphemes.next(), graphemes.peek()) {
+        clusters_of(self.text, &self.shape(0..self.text.len()).glyphs(), clusters);
+    }
+}
+
+fn ends_a_line(text: &str) -> bool {
+    text.ends_with(['\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
+}
+
+fn clusters_of(text: &str, advances: &[(usize, f32)], clusters: &mut Vec<LoomTextCluster>) {
+    clusters.clear();
+    if text.is_ascii() && !text.as_bytes().contains(&b'\r') {
+        clusters.reserve(text.len());
+        let mut at = 0;
+        for (index, to) in (1..=text.len()).enumerate() {
             let mut glyphs = 0usize;
             let mut advance = 0.0f32;
             while at < advances.len() && advances[at].0 < to {
@@ -929,14 +920,32 @@ impl<'a> Shaper<'a> {
                 glyphs += 1;
                 at += 1;
             }
-            let piece = &self.text[from..to];
-            let length = piece.encode_utf16().count() as u32;
-            match clusters.last_mut().filter(|_| glyphs == 0 && piece != "\t") {
-                Some(last) => last.length += length,
-                None => clusters.push(LoomTextCluster { start: units, length, advance, rtl: right_to_left(piece) }),
+            let alone = text.as_bytes()[index] == b'\t' || ends_a_line(&text[..index]) || ends_a_line(&text[..to]);
+            match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
+                Some(last) => last.length += 1,
+                None => clusters.push(LoomTextCluster { start: index as u32, length: 1, advance, rtl: false }),
             }
-            units += length;
         }
+        return;
+    }
+    let mut graphemes = GraphemeClusterSegmenter::new().segment_str(text).peekable();
+    let (mut at, mut units) = (0, 0);
+    while let (Some(from), Some(&to)) = (graphemes.next(), graphemes.peek()) {
+        let mut glyphs = 0usize;
+        let mut advance = 0.0f32;
+        while at < advances.len() && advances[at].0 < to {
+            advance += advances[at].1;
+            glyphs += 1;
+            at += 1;
+        }
+        let piece = &text[from..to];
+        let length = piece.encode_utf16().count() as u32;
+        let alone = piece == "\t" || ends_a_line(&text[..from]) || ends_a_line(piece);
+        match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
+            Some(last) => last.length += length,
+            None => clusters.push(LoomTextCluster { start: units, length, advance, rtl: right_to_left(piece) }),
+        }
+        units += length;
     }
 }
 
@@ -2375,6 +2384,24 @@ pub mod tests {
         let mut places: Vec<_> = line.segments.iter().map(|s| (s.start..s.start + s.len, s.x)).collect();
         places.sort_by(|a, b| a.1.total_cmp(&b.1));
         places
+    }
+
+    #[test]
+    fn a_line_break_without_a_glyph_stays_a_break_of_its_own() {
+        for (text, glyphs, expected) in [
+            ("bc\r\n\u{2028}\u{5d0}", &[0, 1, 2, 3, 7][..], &[1, 1, 2, 1, 1][..]),
+            ("ab\u{2028}\u{5d0}", &[0, 1, 5], &[1, 1, 1, 1]),
+            ("\u{5d0}\r\n\u{200f}b", &[0, 2, 3, 7], &[1, 2, 1, 1]),
+            ("a\u{2029}\u{2029}\u{5d0}", &[0, 7], &[1, 1, 1, 1]),
+            ("a\u{b}\u{c}b", &[0, 3], &[1, 1, 1, 1]),
+            ("fi\u{5d0}", &[0, 2], &[2, 1]),
+        ] {
+            let advances: Vec<_> = glyphs.iter().map(|&at| (at, 7.)).collect();
+            let mut clusters = Vec::new();
+            clusters_of(text, &advances, &mut clusters);
+            let lengths: Vec<u32> = clusters.iter().map(|c| c.length).collect();
+            assert_eq!(lengths, expected, "{text:?}");
+        }
     }
 
     #[test]
