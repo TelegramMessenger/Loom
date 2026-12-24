@@ -159,15 +159,19 @@ public extension LoomView {
 
 
     func snapshotImage(scale: CGFloat) -> LoomPixelImage? {
-        updateIfPending()
-        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: scale) else { return nil }
-        return surface.snapshot(scale: pixels.scale)
+        snapshot(scale: scale, region: nil)
     }
 
     func snapshotPicture(in region: CGRect) -> LoomPixelImage? {
-        let scale = window?.backingScaleFactor ?? SimpleLayer.screenScale
-        guard let whole = snapshotImage(scale: scale) else { return nil }
-        guard region != bounds else { return whole }
+        snapshot(scale: window?.backingScaleFactor ?? SimpleLayer.screenScale, region: region)
+    }
+
+    private func snapshot(scale requested: CGFloat, region: CGRect?) -> LoomPixelImage? {
+        updateIfPending()
+        guard let pixels = AutomationSnapshotPlan.viewPixels(size: bounds.size, scale: requested),
+              let whole = surface.snapshot(scale: pixels.scale) else { return nil }
+        guard let region, region != bounds else { return whole }
+        let scale = pixels.scale
         return whole.cropping(to: CGRect(x: region.minX * scale, y: region.minY * scale, width: region.width * scale, height: region.height * scale).integral)
     }
 
