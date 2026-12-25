@@ -559,7 +559,9 @@ LoomDesktop answers `Platform.current.input.idleTime` on Linux and Windows. The 
 
 LoomDesktop reports the connection that Windows uses for the internet as `Platform.current.network`: whether there is one, and whether it is metered, which includes roaming and going over the data limit. In a window, `--verbose` prints the state at startup and after each change, for example after turning on "Metered connection" in the Windows settings.
 
-On Linux the state comes from the NetworkMonitor portal over the connection of the file panels. There the state also holds the local address that the system would use for the internet, so the app notices another network while the system says "connected" the whole time. Asking for the address sends nothing.
+On Linux the state comes from the NetworkMonitor portal over the connection of the file panels. The platform service checks again after a signal because the route can change a little later.
+
+On both systems the state includes the local address the system would use for the internet. This lets the app notice a change of network even when the connection stays up and the cost stays the same. Asking for the address sends nothing.
 
 ## Windows appearance
 

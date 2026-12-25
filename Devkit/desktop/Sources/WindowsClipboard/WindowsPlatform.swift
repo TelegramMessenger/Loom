@@ -226,7 +226,7 @@ public final class WindowsPlatform: PlatformServicing {
     public static func inputReceived() { idle?.inputReceived() }
 
     public static func install(app: String = "org.telegram.loom.desktop", name: String = "LoomDesktop", program: String? = nil,
-                               microphone: WindowsMicrophoneHost? = nil, address: @escaping () -> Data? = { nil }) {
+                               microphone: WindowsMicrophoneHost? = nil, address: @escaping () -> Data? = HostAddress.current) {
         ProcessIsolatedBackend.install()
         let idle = systemIdleTime()
         WindowsPlatform.idle = idle
