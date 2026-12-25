@@ -117,17 +117,17 @@ final class ChartHoverOverlayTests: XCTestCase {
             _ = state.hover(at: CGPoint(x: x, y: 90), plotRect: plot, presentedRange: nil)
             return state
         }
-        let line = state(.line, at: 116), shown = line.overlay(plotRect: plot)
+        let line = state(.line, at: 116), shown = try XCTUnwrap(line.overlay(plotRect: plot))
         XCTAssertEqual(shown.crosshair, CGRect(x: 100, y: 0, width: 1, height: 100))
         XCTAssertEqual(shown.bullets.map(\.seriesIndex), [0])
         XCTAssertEqual(shown.tooltip?.index, 1)
         let half = ChartPlotViewport(range: 0...0.5, left: 0...60, right: nil, leftTicks: [], rightTicks: [])
-        let dragged = line.overlay(plotRect: plot, viewport: half)
+        let dragged = try XCTUnwrap(line.overlay(plotRect: plot, viewport: half))
         XCTAssertEqual(dragged.crosshair?.minX, 200)
         XCTAssertEqual(dragged.bullets.map(\.frame.midY), [75])
-        let pie = state(.pie, at: 100).overlay(plotRect: plot)
+        let pie = try XCTUnwrap(state(.pie, at: 100).overlay(plotRect: plot))
         XCTAssertEqual(pie.tooltip?.index, 0)
         XCTAssertEqual(pie.tooltip?.pieSum, 50)
-        XCTAssertNil(state(.line, at: 400).overlay(plotRect: plot).tooltip)
+        XCTAssertNil(state(.line, at: 400).overlay(plotRect: plot))
     }
 }

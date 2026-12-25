@@ -293,7 +293,7 @@ final class ChartState: ChartDisplaying {
         return plot(size)
     }
 
-    func follow(_ point: CGPoint?, in area: CGRect) -> ChartHoverOverlay {
+    func follow(_ point: CGPoint?, in area: CGRect) -> ChartHoverOverlay? {
         if point != pointed { hover(at: point, in: area) }
         if !animates { interaction.settle() }
         isMoving = interaction.isMoving

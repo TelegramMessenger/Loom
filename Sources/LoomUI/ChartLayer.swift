@@ -657,7 +657,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     private func renderOverlayAndTooltip(plotRect pr: CGRect, viewport displayed: ChartPlotViewport? = nil) {
         let overlay = state.overlay(plotRect: pr, viewport: displayed)
 
-        if let crosshairFrame = overlay.crosshair {
+        if let crosshairFrame = overlay?.crosshair {
             let hoverLineLayer = self.hoverLineLayer ?? makeHoverLine(plotRect: pr)
             hoverLineLayer.isHidden = false
             hoverLineLayer.backgroundColor = palette.hoverLine
@@ -666,10 +666,10 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
             hoverLineLayer?.isHidden = true
         }
 
-        if !overlay.bullets.isEmpty, let overlayLayer {
-            ensureShapePool(&bulletLayers, count: overlay.bullets.count, parent: overlayLayer)
+        if let bullets = overlay?.bullets, !bullets.isEmpty, let overlayLayer {
+            ensureShapePool(&bulletLayers, count: bullets.count, parent: overlayLayer)
             let ellipse = CGRect(origin: .zero, size: CGSize(width: ChartPlotOverlay.bulletDiameter, height: ChartPlotOverlay.bulletDiameter))
-            for (index, bullet) in overlay.bullets.enumerated() {
+            for (index, bullet) in bullets.enumerated() {
                 let b = bulletLayers[index]
                 let s = data.series[bullet.seriesIndex]
                 b.isHidden = false
@@ -683,7 +683,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
             for b in bulletLayers { b.isHidden = true }
         }
 
-        if let target = overlay.tooltip {
+        if let target = overlay?.tooltip {
             renderTooltip(target, plotRect: pr)
         } else {
             tooltipLayer?.isHidden = true

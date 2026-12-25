@@ -82,12 +82,13 @@ extension Painter {
         c.clipping(area.insetBy(dx: -16, dy: -1), Radii()) { c in
             var c = c
             c.t = Affine.translation(Double(area.minX), Double(area.minY)).then(c.t)
-            let highlighting = overlay.tooltip != nil && (plot.plane.type == .bars || plot.plane.type == .stackedBars)
-            for shape in plot.shapes(hovered: overlay.tooltip?.index) { self.paint(shape, plot.plane, state.outlines, c, highlighting: highlighting) }
+            let highlighting = overlay?.tooltip != nil && (plot.plane.type == .bars || plot.plane.type == .stackedBars)
+            for shape in plot.shapes(hovered: overlay?.tooltip?.index) { self.paint(shape, plot.plane, state.outlines, c, highlighting: highlighting) }
             if plot.plane.type == .pie { self.pie(plot, state, c) }
         }
         if plot.plane.type != .pie { axes(plot, state, c) }
         if options.header { header(plot, state, c, bounds) }
+        guard let overlay else { return }
         marks(overlay, state, area, c)
         if let target = overlay.tooltip { tooltip(plot, state, target, c, bounds) }
     }
