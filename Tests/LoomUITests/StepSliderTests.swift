@@ -382,7 +382,10 @@ final class StepSliderTests: XCTestCase {
         XCTAssertEqual(lens.currentProgress, 0)
         XCTAssertEqual(lens.currentFrame, g.thumbRect(at: 2))
         XCTAssertEqual(layer.thumb.opacity, 1)
-        XCTAssertNotNil(layer.thumb.animation(forKey: "stepFade"))
+        let fade = try XCTUnwrap(layer.thumb.animation(forKey: "stepFade") as? CABasicAnimation)
+        XCTAssertEqual(fade.duration, 0.2)
+        XCTAssertEqual(fade.timingFunction, CAMediaTimingFunction(name: .easeOut))
+        XCTAssertEqual(fade.toValue as? Float, 1)
     }
 
     func testReduceMotionNeitherLiftsNorSettles() throws {

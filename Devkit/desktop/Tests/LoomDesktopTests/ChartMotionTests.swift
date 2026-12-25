@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -190,7 +191,7 @@ final class ChartMotionTests: XCTestCase {
         }
     }
 
-    func testAPointerAtRestShowsNothingNewUntilItMoves() throws {
+    func testAPointerAtRestGetsItsTooltipAgainWhenAPieOpensOrTheRangeChanges() throws {
         for (type, extra, change) in [("line", "", "raise"), ("percent", ", zoomToPie: true", "")] {
             let screen = try open(type, chart: extra), state = try chart(screen), point = CGPoint(x: 240, y: 150)
             screen.move(point, held: false)
@@ -204,14 +205,11 @@ final class ChartMotionTests: XCTestCase {
                 _ = screen.runtime.handle(change, [])
             }
             run(screen, frames: 40)
-            XCTAssertNil(state.tooltip, type)
-            screen.move(CGPoint(x: 241, y: 150), held: false)
-            run(screen, frames: 1)
             XCTAssertNotNil(state.tooltip, type)
         }
     }
 
-    func testAPointerThatCameWhileTheChartLoadedWaitsToo() throws {
+    func testAPointerThatCameWhileTheChartLoadedGetsItsTooltipWhenItIsReady() throws {
         let screen = try open(chart: ", loading: range[1] < 1"), state = try chart(screen)
         _ = screen.runtime.handle("narrow", [])
         run(screen, frames: 1)
@@ -219,9 +217,6 @@ final class ChartMotionTests: XCTestCase {
         run(screen, frames: 1)
         _ = screen.runtime.handle("widen", [])
         run(screen, frames: 30)
-        XCTAssertNil(state.tooltip)
-        screen.move(CGPoint(x: 241, y: 150), held: false)
-        run(screen, frames: 1)
         XCTAssertNotNil(state.tooltip)
     }
 

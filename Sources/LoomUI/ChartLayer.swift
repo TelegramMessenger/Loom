@@ -170,12 +170,14 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
         if change.reveal { animateTransition() }
         syncTargets(animate: change.animate)
         autoreleasepool { renderNow() }
+        settleHover()
     }
 
     func updateRange(_ value: Value) {
         guard let animate = state.updateRange(value, reduceMotion: ChartLayer.reduceMotion()) else { return }
         syncTargets(animate: animate)
         renderNow()
+        settleHover()
     }
 
     func applyInteractiveRange(_ newRange: ClosedRange<Double>, dragging: Bool = false) {
@@ -187,6 +189,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
         } else {
             renderNow()
         }
+        settleHover()
     }
 
     func applyInteractiveVisible(_ ids: [String]) {
@@ -204,7 +207,17 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
 
     func hover(at point: CGPoint?) {
         let pr = plotRect()
-        switch state.hover(at: point, plotRect: pr, presentedRange: plot.presentedViewport?.range) {
+        showHover(state.hover(at: point, plotRect: pr, presentedRange: plot.presentedViewport?.range), plotRect: pr)
+    }
+
+    private func settleHover() {
+        let pr = plotRect()
+        guard let update = state.lookAgain(plotRect: pr, presentedRange: plot.presentedViewport?.range) else { return }
+        showHover(update, plotRect: pr)
+    }
+
+    private func showHover(_ update: ChartPointerState.HoverUpdate, plotRect pr: CGRect) {
+        switch update {
         case .unchanged:
             break
         case .cleared:
@@ -261,6 +274,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
         state.showPie(zoom)
         syncTargets(animate: options.animated && !ChartLayer.reduceMotion())
         renderNow()
+        settleHover()
     }
 
     func plotRect() -> CGRect {

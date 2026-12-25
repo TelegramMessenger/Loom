@@ -2,6 +2,7 @@
 import Foundation
 import CLoomHost
 import LoomCore
+import LoomRenderer
 
 private var screen: Screen?
 private var home: Screen?

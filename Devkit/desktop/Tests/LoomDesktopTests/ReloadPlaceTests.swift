@@ -1,5 +1,6 @@
 #if os(Linux) || os(Windows)
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -37,7 +38,7 @@ final class ReloadPlaceTests: XCTestCase {
 
     override func tearDown() {
         (window, stage, view) = (nil, nil, nil)
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
         Desktop.drawsFrames = drew
         LoomHostMotion.now = { LoomHostClock.now }

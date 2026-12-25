@@ -127,11 +127,27 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.dragged, "two ")
         XCTAssertEqual(editor.dropAction(at: CGPoint(x: 1, y: 10), offer: LoomTextDropOffer(copy: true, move: true), fromSelf: true), .move)
         XCTAssertEqual(editor.base.last, .caret(CGRect(x: 0, y: 0, width: 1, height: 20)))
-        XCTAssertTrue(editor.drop(.move, at: CGPoint(x: 1, y: 10)) { nil })
+        XCTAssertTrue(editor.drop(.move, at: CGPoint(x: 1, y: 10), fromSelf: true))
         XCTAssertEqual(editor.string, "two one three")
         XCTAssertEqual(editor.selection, NSRange(0, 4))
         editor.send("undo:")
         XCTAssertEqual(editor.string, "one two three")
+    }
+
+    func testAReplacedSelectionCannotBeDroppedButAnOutsideCopyStillWorks() {
+        let editor = GridEditor("one two")
+        let start = CGPoint(x: 1, y: 10), offer = LoomTextDropOffer(copy: true)
+        editor.select(NSRange(4, 3))
+        editor.pointer(.primaryDown, 55, 10)
+        editor.pointer(.primaryDragged, 25, 10)
+        XCTAssertEqual(editor.dropAction(at: start, offer: offer, fromSelf: true), .copy)
+        editor.setAttributedText(NSAttributedString(string: "changed"))
+        XCTAssertNil(editor.dropCaretIndex)
+        XCTAssertEqual(editor.dropAction(at: start, offer: offer, fromSelf: true), .none)
+        XCTAssertNil(editor.dropCaretIndex)
+        XCTAssertFalse(editor.drop(.copy, at: start, fromSelf: true) { NSAttributedString(string: "two") })
+        XCTAssertTrue(editor.drop(.copy, at: start, fromSelf: false) { NSAttributedString(string: "new ") })
+        XCTAssertEqual(editor.string, "new changed")
     }
 
     func testAReleasedPressInTheSelectionPlacesTheCaret() {

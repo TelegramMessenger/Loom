@@ -13,7 +13,10 @@ extension LoomTextEditor {
         func follow(_ dragged: NSRange) -> NSRange? {
             LoomTextDrop.range(dragged, afterEditing: editedRange, changeInLength: delta)
         }
-        draggedRange = draggedRange.flatMap(follow)
+        if let range = draggedRange {
+            draggedRange = follow(range)
+            if draggedRange == nil { endDrag() }
+        }
         pendingDrag = pendingDrag.flatMap { pending in
             follow(pending.range).map { (pending.event, $0, pending.index + $0.location - pending.range.location) }
         }
@@ -22,7 +25,7 @@ extension LoomTextEditor {
     func beginTextDrag(range: NSRange, event: LoomInputEvent) {
         guard viewport != nil else { return }
         draggedRange = range
-        startDrag(exportedText(in: range), frame: accessibilityRect(for: range), event: event)
+        startDrag(range, event: event)
     }
 
     public func endDrag() {
@@ -33,7 +36,7 @@ extension LoomTextEditor {
 
     func dropAction(at point: CGPoint, offer: LoomTextDropOffer, fromSelf: Bool) -> LoomTextDropAction {
         let index = self.index(at: point)
-        if fromSelf, LoomTextDrop.isInside(index, dragged: draggedRange) {
+        if fromSelf, draggedRange == nil || LoomTextDrop.isInside(index, dragged: draggedRange) {
             endDrag()
             return .none
         }
@@ -44,16 +47,23 @@ extension LoomTextEditor {
         return LoomTextDrop.action(offer: offer, fromSelf: fromSelf)
     }
 
-    func drop(_ action: LoomTextDropAction, at point: CGPoint, text: () -> NSAttributedString?) -> Bool {
+    func drop(_ action: LoomTextDropAction, at point: CGPoint, fromSelf: Bool, text: () -> NSAttributedString? = { nil }) -> Bool {
         endDrag()
         guard action != .none else { return false }
         unmark()
         var index = self.index(at: point)
         let inserted: NSAttributedString
-        let succeeded: Bool
-        if let dragged = LoomTextDrop.movable(draggedRange, action: action, length: length) {
-            inserted = lines.text.attributedSubstring(from: dragged)
+        let source = fromSelf ? draggedRange : nil
+        if fromSelf {
+            guard let source, NSMaxRange(source) <= length else { return false }
+            inserted = lines.text.attributedSubstring(from: source)
             draggedRange = nil
+        } else {
+            guard let text = text() else { return false }
+            inserted = text
+        }
+        let succeeded: Bool
+        if let dragged = LoomTextDrop.movable(source, action: action, length: length) {
             succeeded = editAsOneStep {
                 guard edit(.other, replacing: dragged, with: NSAttributedString(string: ""), checks: true) else { return false }
                 index = LoomTextDrop.index(index, afterRemoving: dragged)
@@ -63,9 +73,7 @@ extension LoomTextEditor {
                 return false
             }
         } else {
-            guard let text = text() else { return false }
-            inserted = text
-            succeeded = edit(.other, replacing: NSRange(location: index, length: 0), with: text, checks: true)
+            succeeded = edit(.other, replacing: NSRange(location: index, length: 0), with: inserted, checks: true)
         }
         guard succeeded else { return false }
         setSelection(NSRange(location: index, length: inserted.length), user: true)

@@ -11,10 +11,14 @@ public protocol LoomWindowPresenter: AnyObject {
     func place(_ window: LoomPresentedWindow, _ frame: CGRect)
     func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool)
     func setTitle(_ window: LoomPresentedWindow, _ title: String)
+    var hasKeyWindow: Bool { get }
+    func becameKey(_ window: LoomViewWindow)
 }
 
 public extension LoomWindowPresenter {
     func activate(_ window: LoomPresentedWindow) {}
+    var hasKeyWindow: Bool { true }
+    func becameKey(_ window: LoomViewWindow) {}
 }
 
 open class LoomPresentedWindow: LoomViewWindow {

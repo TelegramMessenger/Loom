@@ -1,6 +1,7 @@
 import Foundation
 @_spi(LoomDesktop) import LoomCompiler
 import LoomCore
+import LoomRenderer
 #if !os(Android)
 import protocol LoomUI.LoomModelAssetSource
 #endif

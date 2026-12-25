@@ -3,6 +3,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 @testable import LoomDesktop
+@testable import LoomRenderer
 import XCTest
 
 final class ScreenCheckTests: XCTestCase {

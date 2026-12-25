@@ -4,6 +4,7 @@ import LoomUI
 import PlatformServices
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class CameraLayerTests: XCTestCase {
     private func frame(_ luma: UInt8, blue: UInt8 = 128, red: UInt8 = 128, turn: PlatformVideoFrame.Turn = .none) throws -> PlatformVideoFrame {
