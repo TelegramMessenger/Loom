@@ -5,14 +5,6 @@ import LoomCore
 import CoreText
 #endif
 
-extension LoomFontWeight {
-    var name: String {
-        let names: [(LoomFontWeight, String)] = [(.black, "black"), (.heavy, "heavy"), (.bold, "bold"), (.semibold, "semibold"), (.medium, "medium"), (.regular, "regular"),
-                                                 (.light, "light"), (.thin, "thin")]
-        return names.first { self >= $0.0 }?.1 ?? "ultraLight"
-    }
-}
-
 #if canImport(CoreText)
 public struct LoomHostTextStyle {
     public let font: LoomFont
@@ -50,6 +42,7 @@ public extension FontSpec {
     init(_ font: LoomFont) {
         self.init(size: font.pointSize, weight: font.face.weight.name, monospaced: font.face.isMonospaced ? true : nil, digits: font.face.hasFixedDigits ? true : nil,
                   design: Self.designCode(.string(font.face.design)), features: font.face.features.isEmpty ? nil : font.face.features)
+        if font.face.name != LoomFontFace.systemName { family = font.face.name }
     }
 }
 #endif

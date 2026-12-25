@@ -9,6 +9,7 @@ final class SceneMaterialInputTests: XCTestCase {
         let runtime: LoomRuntime
         let driver: SceneDriver3D
         var image: SceneSprite3D?
+        var view: SceneSprite3D?
 
         init(_ nodes: String, trust: LoomTrust = .app) throws {
             let source = #"""
@@ -20,6 +21,9 @@ final class SceneMaterialInputTests: XCTestCase {
                 half4 b = inputs.sample1(float2(0.625, 0.75));
                 return half4(a.r, a.g + b.r, a.b, 1);
             }
+            """
+            shader scaled """
+            LOOM_MATERIAL(scaled) { return half4(u.scale / 4, 0, 0, 1); }
             """
             shader placed """
             LOOM_MATERIAL(placed) {
@@ -46,7 +50,7 @@ final class SceneMaterialInputTests: XCTestCase {
         }
 
         func draw() -> Bool {
-            driver.draw(width: 64, height: 64) { name in
+            driver.draw(width: 64, height: 64, element: { $0 == "label" ? self.view : nil }) { name in
                 XCTAssertEqual(name, "pair")
                 return self.image
             }
@@ -82,6 +86,43 @@ final class SceneMaterialInputTests: XCTestCase {
         XCTAssertTrue(stage.draw())
         XCTAssertEqual(stage.pixel(16), SIMD4(255, 255, 0, 255))
         XCTAssertEqual(stage.pixel(48), SIMD4(191, 0, 64, 255))
+    }
+
+    func testAMaterialKnowsTheScaleOfItsPicture() throws {
+        let stage = try Stage("Mesh(.box).material(.shader(\"scaled\"))")
+        for side in [64, 128] {
+            XCTAssertTrue(stage.driver.draw(width: side, height: side))
+            let at = (side / 2 * side + side / 2) * 4
+            XCTAssertEqual(Int(stage.driver.pixels[at]), side == 64 ? 64 : 128)
+        }
+    }
+
+    func testAViewOfTheDocumentIsReadAndFollowed() throws {
+        let stage = try Stage("""
+        Mesh(.box).material(.shader("channels", textures: [["element": "label"], ["values": [1], "width": 1, "height": 1]]))
+        """)
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(), SIMD4(0, 255, 0, 255))
+        for (color, shown) in [([0, 0, 255, 255], SIMD4(255, 255, 0, 255)), ([255, 0, 0, 255], SIMD4(0, 255, 255, 255))] as [([UInt8], SIMD4<UInt8>)] {
+            stage.view = try XCTUnwrap(SceneSprite3D(width: 1, height: 1, bgra: color))
+            XCTAssertTrue(stage.draw())
+            XCTAssertEqual(stage.pixel(), shown)
+            XCTAssertFalse(stage.draw())
+        }
+        stage.view = nil
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(), SIMD4(0, 255, 0, 255))
+        XCTAssertFalse(stage.draw())
+        var held = (0..<8).compactMap { _ in LoomTextureReservation(width: 1024, height: 1024) }
+        while let extra = LoomTextureReservation(width: 1, height: 1) { held.append(extra) }
+        stage.view = try XCTUnwrap(SceneSprite3D(width: 1, height: 1, bgra: [0, 0, 255, 255]))
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(), SIMD4(0, 255, 0, 255))
+        XCTAssertFalse(stage.draw())
+        held.removeAll()
+        XCTAssertTrue(stage.draw())
+        XCTAssertEqual(stage.pixel(), SIMD4(255, 255, 0, 255))
+        XCTAssertFalse(stage.draw())
     }
 
     private let mesh = """

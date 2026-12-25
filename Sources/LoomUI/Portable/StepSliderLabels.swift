@@ -44,20 +44,3 @@ struct LoomStepSliderInk<Color: Equatable> {
         return true
     }
 }
-
-struct LoomStepSliderLensPose: Equatable {
-    let start: CGRect
-    let frame: CGRect
-    let isLifted: Bool
-
-    var progress: CGFloat { isLifted ? 1 : 0 }
-
-    func thumbOpacity(covered: Bool) -> Float { isLifted && covered ? 0 : 1 }
-}
-
-extension LoomStepSliderState {
-    func lensPose(in geometry: LoomStepSliderGeometry, from previous: CGRect?) -> LoomStepSliderLensPose {
-        let rest = geometry.thumbRect(at: target)
-        return LoomStepSliderLensPose(start: previous ?? rest, frame: lifted ? geometry.liftedRect(around: rest) : rest, isLifted: lifted)
-    }
-}

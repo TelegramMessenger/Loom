@@ -1,4 +1,4 @@
-use super::{access, drops, field, group, held_keys, media, place, pointer, shader, stage, surface, window};
+use super::{access, drops, field, frame, group, held_keys, media, place, pointer, shader, stage, surface, window};
 use gpui::{AnyWindowHandle, App, DisplayId, Window};
 use safer_ffi::prelude::*;
 use std::{
@@ -12,6 +12,7 @@ struct Kept {
     access: access::Kept,
     drops: drops::Kept,
     field: field::Kept,
+    frame: frame::Kept,
     group: group::Kept,
     held_keys: held_keys::Kept,
     place: place::Kept,
@@ -28,6 +29,7 @@ impl Kept {
         access::swap(&mut self.access);
         drops::swap(&mut self.drops);
         field::swap(&mut self.field);
+        frame::swap(&mut self.frame);
         group::swap(&mut self.group);
         held_keys::swap(&mut self.held_keys);
         place::swap(&mut self.place);
@@ -81,6 +83,11 @@ pub fn is_open(id: u32) -> bool {
     OPEN.with_borrow(|open| open.iter().any(|pane| pane.id == id))
 }
 
+#[cfg(target_os = "linux")]
+pub fn is_front(id: u32) -> bool {
+    FRONT.get() == id
+}
+
 pub fn is_opening() -> bool {
     !(OPENING.with_borrow(Vec::is_empty) && ASKED.with_borrow(Vec::is_empty))
 }
@@ -121,6 +128,8 @@ pub fn closed(id: u32) {
     super::stay::closed(id);
     #[cfg(target_os = "windows")]
     super::window_handle::closed(id);
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    super::window_icon::closed(id);
     let (shielded, next) = OPEN.with_borrow_mut(|open| {
         let Some(at) = open.iter().position(|pane| pane.id == id) else { return (false, None) };
         let shielded = open.remove(at).shielded;
@@ -705,7 +714,7 @@ mod tests {
         });
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn a_new_window_opens_on_the_screen_of_the_front_window() {
         two(|cx, first, second| {
@@ -724,6 +733,31 @@ mod tests {
                 loom_host_close_window(7);
                 cx.update(close_asked);
                 cx.run_until_parked();
+            }
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_the_front_window_names_the_main_screen() {
+        use super::super::monitors::{self, LoomArea};
+        two(|cx, first, second| {
+            let screens = [DisplayId::new(1), DisplayId::new(2)];
+            cx.platform().simulate_display_added(screens[1], None);
+            let screen = LoomArea::from(cx.update_window(first, |_, window, cx| window.display(cx).unwrap().bounds()).unwrap());
+            let named = || std::mem::take(&mut *monitors::FRONT.lock().unwrap());
+            for (front, other) in [(first, second), (second, first)] {
+                cx.update_window(front, |_, window, _| window.activate_window()).unwrap();
+                cx.run_until_parked();
+                assert_eq!(monitors::loom_monitors_front(), screen);
+                named();
+                for to in [screens[1], screens[0]] {
+                    for (moved, expected) in [(other, LoomArea::default()), (front, screen)] {
+                        cx.platform().window(moved).unwrap().simulate_move_to_display(to);
+                        cx.run_until_parked();
+                        assert_eq!(named(), expected);
+                    }
+                }
             }
         });
     }

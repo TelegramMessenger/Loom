@@ -1,6 +1,7 @@
 #if LOOM_CAPTURE
 import Foundation
 import LoomCore
+import LoomRenderer
 
 protocol CheckKind: AnyObject {
     static var name: String { get }

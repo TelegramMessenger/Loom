@@ -92,6 +92,10 @@ final class StepSliderStateTests: XCTestCase {
         XCTAssertEqual(state.lens(installed: true, reduceMotion: false, enabled: true), .update)
     }
 
+    func testTheThumbUnderTheLensFadesFastAtFirst() {
+        XCTAssertEqual([0, 0.05, 0.1, 0.15, 0.2].map { (LoomStepSliderMotion.fade.progress(at: $0) * 100).rounded() }, [0, 38, 68, 91, 100])
+    }
+
     func testReducingMotionOnReleaseRemovesTheLensWithoutLosingTheSelection() {
         var state = shown()
         _ = press(&state, step: 2)

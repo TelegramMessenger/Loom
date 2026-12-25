@@ -22,7 +22,7 @@ extension LoomView {
     private func stripScale(_ strip: Element) -> CGFloat { max(1, (strip.renderObject as? LoomMotionLayer)?.contentsScale ?? 2) }
 
     private func paceStrip() {
-        if stripStretch.settling == nil {
+        if !stripStretch.isSettling {
             stopStripFrames?()
             stopStripFrames = nil
         } else if stopStripFrames == nil {
@@ -33,7 +33,7 @@ extension LoomView {
     private func settleStrip() {
         guard let strip = stretchedStrip, strip.rendered, let x = stripStretch.settledOffset(at: LoomHostClock.now) else { return endStripStretch() }
         placeStrip(strip, at: x)
-        if stripStretch.settling == nil { endStripStretch() }
+        if !stripStretch.isSettling { endStripStretch() }
     }
 
     private func placeStrip(_ strip: Element, at x: CGFloat) {

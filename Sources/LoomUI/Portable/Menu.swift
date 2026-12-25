@@ -308,6 +308,7 @@ public final class LoomMenuPresenter {
     private func makeLevel(_ entries: [LoomMenuEntry], screen: LoomMenuScreen, parentRow: Int?, source: AnyObject?) -> Level {
         let content = makeContent(.list(entries.map { $0.data }))
         content.backgroundToken = "clear"
+        content.preservesPointerFocus = { _ in true }
         let size = LoomMenuLayout.measure(content, maxHeight: maxHeight, screenHeight: screen.visibleFrame.height, entries: entries)
         let surface = LoomMenuSurface(content: content, style: (style.backdrop, style.dark, style.fill, style.cornerRadius, style.rim), size: size, scale: screen.scale)
         let panel = surface.panel

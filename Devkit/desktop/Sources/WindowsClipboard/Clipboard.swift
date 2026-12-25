@@ -1,23 +1,26 @@
 import Foundation
 
-enum Format: UInt32 {
-    case text, url, files, png, telegramText, concealed, bitmap
+enum Format: Hashable {
+    case text, files, bitmap
+    case named(String)
+
+    static let url = named("UniformResourceLocatorW")
+    static let png = named("PNG")
+    static let telegramText = named("TelegramTextPboardType")
+    static let concealed = named("ExcludeClipboardContentFromMonitorProcessing")
+    private static let pictures: Set<Format> = [.bitmap, .png, named("JFIF"), named("image/jpeg"), named("image/tiff"), named("Portable Document Format")]
 
     var limit: Int {
-        switch self {
-        case .text, .files, .telegramText: return 4 << 20
-        case .url: return 128 << 10
-        case .png: return 16 << 20
-        case .concealed: return 16
-        case .bitmap: return 64 << 20
-        }
+        if self == .url { return 128 << 10 }
+        return Self.pictures.contains(self) ? 64 << 20 : 4 << 20
     }
 }
 
 protocol ClipboardOwner: AnyObject {
     var sequence: UInt32 { get }
+    var formats: [Format] { get }
     func open(writing: Bool) -> Bool
-    func close() -> UInt32?
+    func close() -> Bool
     func empty() -> Bool
     func size(_ format: Format) -> Int
     func read(_ format: Format, count: Int) -> [UInt8]?
@@ -28,7 +31,6 @@ final class Clipboard {
     private static let patience = 0.1
     private let lock = NSLock()
     private let owner: ClipboardOwner
-    private var published = Set<Format>()
     private let cancelled: () -> Bool
 
     init(_ owner: ClipboardOwner, cancelled: @escaping () -> Bool = { Task.isCancelled }) {
@@ -37,16 +39,16 @@ final class Clipboard {
     }
 
     var changeCount: Int { Int(owner.sequence) }
+    var formats: [Format] { owner.formats }
 
-    private func access<T>(writing: Bool = false, _ body: () -> T?) -> (value: T, revision: Int)? {
+    private func access<T>(writing: Bool = false, _ body: () -> T?) -> T? {
         lock.lock()
         defer { lock.unlock() }
         let deadline = ProcessInfo.processInfo.systemUptime + Self.patience
         while !cancelled() {
             if owner.open(writing: writing) {
                 let value = cancelled() ? nil : body()
-                guard let revision = owner.close(), let value else { return nil }
-                return (value, Int(revision))
+                return owner.close() ? value : nil
             }
             guard ProcessInfo.processInfo.systemUptime < deadline else { return nil }
             Thread.sleep(forTimeInterval: 0.005)
@@ -54,61 +56,25 @@ final class Clipboard {
         return nil
     }
 
-    private func load(_ format: Format) -> [UInt8]? {
-        let count = owner.size(format)
-        guard count > 0, count <= format.limit, !cancelled(),
-              let bytes = owner.read(format, count: count), bytes.count == count else { return nil }
-        return bytes
-    }
-
-    func holds(_ format: Format) -> Bool { (1...format.limit).contains(owner.size(format)) }
-
-    func snapshot<T>(_ body: ((Format) -> [UInt8]?) -> T?) -> T? {
+    func read(_ format: Format) -> [UInt8]? {
         access {
-            let sequence = owner.sequence
-            let result = body(load)
-            return sequence == owner.sequence && !cancelled() ? result : nil
-        }?.value
-    }
-
-    func read(_ format: Format) -> [UInt8]? { snapshot { $0(format) } }
-
-    func replace(_ offers: [Format: [UInt8]]) -> Bool { publish(offers) != nil }
-
-    func publish(_ offers: [Format: [UInt8]]) -> Int? {
-        access(writing: true) { commit(offers) }?.revision
-    }
-
-    func update(_ format: Format, bytes: [UInt8]?, revision: Int?) -> Int? {
-        access(writing: true) { () -> Void? in
-            var offers: [Format: [UInt8]] = [:]
-            if let revision {
-                guard revision == changeCount else { return nil }
-                for existing in published where existing != format {
-                    guard let value = load(existing) else { return nil }
-                    offers[existing] = value
-                }
-                guard revision == changeCount else { return nil }
-            }
-            offers[format] = bytes
-            return commit(offers)
-        }?.revision
-    }
-
-    private func commit(_ offers: [Format: [UInt8]]) -> Void? {
-        guard offers.allSatisfy({ !$1.isEmpty && $1.count <= $0.limit }),
-              !cancelled(), owner.empty() else { return nil }
-        published.removeAll()
-        var payloads = offers
-        if payloads[.text] == nil { payloads[.text] = offers[.url] }
-        for kind: Format in [.concealed, .files, .png, .telegramText, .url, .text] {
-            guard let bytes = payloads[kind] else { continue }
-            guard !cancelled(), owner.publish(kind, bytes: bytes) else {
-                _ = owner.empty()
-                return nil
-            }
+            let sequence = owner.sequence, count = owner.size(format)
+            guard count > 0, count <= format.limit, !cancelled(),
+                  let bytes = owner.read(format, count: count), bytes.count == count,
+                  sequence == owner.sequence, !cancelled() else { return nil }
+            return bytes
         }
-        published = Set(offers.keys)
-        return ()
+    }
+
+    func publish(_ offers: [(format: Format, bytes: [UInt8])], expecting sequence: UInt32? = nil) -> Bool {
+        access(writing: true) {
+            guard sequence == nil || sequence == owner.sequence, offers.allSatisfy({ !$0.bytes.isEmpty && $0.bytes.count <= $0.format.limit }),
+                  !cancelled(), owner.empty() else { return false }
+            for offer in offers where cancelled() || !owner.publish(offer.format, bytes: offer.bytes) {
+                _ = owner.empty()
+                return false
+            }
+            return true
+        } ?? false
     }
 }

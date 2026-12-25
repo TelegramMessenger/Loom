@@ -46,4 +46,22 @@ final class TextRollTests: XCTestCase {
         XCTAssertEqual(found("45", [0..<1]), [[5, 1, 1]])
         XCTAssertEqual(found("٣ x"), [])
     }
+
+    func testPlanBuildsStillSlicesRespectsUnitExclusionsAndTriggerReplaysOnReset() throws {
+        let plan = try XCTUnwrap(TextRollModel.plan(in: "$1\u{fe0f}\u{20e3}23!", outsideUnits: [0..<1], turns: 1))
+        XCTAssertEqual(plan.digits.map { [$0.digit.value, $0.digit.unit, $0.steps] }, [[2, 4, 2], [3, 5, 13]])
+        XCTAssertEqual(plan.still.map(\.units), [0..<4, 6..<7])
+        XCTAssertNil(TextRollModel.plan(in: "1\u{fe0f}\u{20e3}", turns: 1))
+        XCTAssertEqual(TextRollModel.visibleSteps(at: 0.5, steps: 5), 2...3)
+        XCTAssertEqual(TextRollModel.progressSamples(duration: 0.5, curve: .named("linear")).first, 0)
+        XCTAssertEqual(TextRollModel.progressSamples(duration: 0.5, curve: .named("linear")).last, 1)
+        var playback = TextRollPlayback()
+        let active = spec(["at": .double(10), "delay": .double(0.5)])
+        XCTAssertEqual(playback.trigger(spec(["pending": .bool(true)]), media: 10), .pending)
+        XCTAssertEqual(playback.trigger(active, media: 10), .play(start: 10.5))
+        XCTAssertEqual(playback.trigger(active, media: 11), .keep)
+        playback.reset()
+        XCTAssertEqual(playback.trigger(active, media: 11), .play(start: 10.5))
+        XCTAssertEqual(playback.trigger(spec(["at": .double(2)]), media: 11), .text)
+    }
 }

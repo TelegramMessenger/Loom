@@ -10,6 +10,49 @@ public struct LoomSpokenView: Equatable {
     public var isContent = false
 
     public var labelWithValue: String { [label, value ?? ""].filter { !$0.isEmpty }.joined(separator: ", ") }
+
+    public var foldedTextLabel: String { label == value ? value ?? label : labelWithValue }
+
+    public static func inheritedLabel(_ label: String, isButton: Bool, from parent: @autoclosure () -> String) -> String {
+        label.isEmpty && !isButton ? parent() : label
+    }
+
+    public static func prefixed(_ label: String, with prefix: String, isContent: Bool = true) -> String {
+        !prefix.isEmpty && isContent ? "\(prefix), \(label)" : label
+    }
+
+    public func numericRange(for element: Element, step: @autoclosure () -> Int) -> (value: Double, low: Double, high: Double)? {
+        if element.kind == .stepSlider { return (Double(step()), 0, Double(max(0, element.style.stepCount - 1))) }
+        guard let number else { return nil }
+        return element.kind == .slider ? (number, element.style.minValue, element.style.maxValue) : (number, 0, 1)
+    }
+}
+
+public struct LoomSegmentAccessibility: Equatable {
+    public struct Item: Equatable {
+        public let id: String
+        public let title: String
+        public let isSelected: Bool
+
+        public init(id: String, title: String, isSelected: Bool) {
+            self.id = id
+            self.title = title
+            self.isSelected = isSelected
+        }
+    }
+
+    public let groupLabel: String?
+    public let groupValue: String
+    public let items: [Item]
+
+    public init(of element: Element) {
+        let s = element.style
+        let options = LoomSegmentOption.read(s.steps)
+        let picked = LoomSegmentSelection.index(of: s.value, count: options.count, overlapping: s.overlapping)
+        groupLabel = s.accessibilityLabel.isEmpty ? nil : s.accessibilityLabel
+        groupValue = picked.map { options[$0].title } ?? ""
+        items = options.enumerated().map { Item(id: $0.element.id, title: $0.element.title, isSelected: $0.offset == picked) }
+    }
 }
 
 public extension LoomAccessibilityReader {
@@ -38,8 +81,8 @@ public extension LoomAccessibilityReader {
             name(style.placeholder)
             view.value = fieldValue(e)
         case .segments:
-            let titles = LoomSegmentOption.read(style.steps).map(\.title)
-            view.value = LoomSegmentSelection.index(of: style.value, count: titles.count, overlapping: style.overlapping).map { titles[$0] }
+            let groupValue = LoomSegmentAccessibility(of: e).groupValue
+            view.value = groupValue.isEmpty ? nil : groupValue
         case .chart, .chartPreview, .chartLegend:
             let chart = shownChart(e)
             name(chart.label)

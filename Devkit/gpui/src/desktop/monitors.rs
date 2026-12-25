@@ -1,5 +1,6 @@
+use super::panes;
 use futures::{StreamExt, channel::mpsc};
-use gpui::App;
+use gpui::{App, Bounds, Pixels, Window};
 use safer_ffi::prelude::*;
 use std::{
     cell::Cell,
@@ -33,6 +34,12 @@ pub struct LoomMonitor {
     primary: bool,
 }
 
+impl From<Bounds<Pixels>> for LoomArea {
+    fn from(Bounds { origin, size }: Bounds<Pixels>) -> Self {
+        Self { x: origin.x.into(), y: origin.y.into(), width: size.width.into(), height: size.height.into() }
+    }
+}
+
 type Named = (String, LoomMonitor);
 
 enum Session {
@@ -47,6 +54,7 @@ struct Watched {
     changes: Option<mpsc::UnboundedReceiver<()>>,
 }
 
+pub static FRONT: Mutex<LoomArea> = Mutex::new(LoomArea { x: 0., y: 0., width: 0., height: 0. });
 static WATCHED: LazyLock<Mutex<Option<Watched>>> = LazyLock::new(|| Mutex::new(connect()));
 
 thread_local! {
@@ -85,6 +93,19 @@ pub fn watch(cx: &mut App) {
         }
     })
     .detach();
+}
+
+pub fn follow(pane: u32, window: &Window, cx: &App) {
+    if panes::is_front(pane)
+        && let Some(display) = window.display(cx)
+    {
+        *FRONT.lock().unwrap_or_else(PoisonError::into_inner) = display.bounds().into();
+    }
+}
+
+#[ffi_export]
+pub fn loom_monitors_front() -> LoomArea {
+    *FRONT.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[ffi_export]

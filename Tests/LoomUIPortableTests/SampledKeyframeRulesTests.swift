@@ -51,4 +51,38 @@ final class SampledKeyframeRulesTests: XCTestCase {
         XCTAssertTrue(chain[1].timelineAncestor === chain[0])
         XCTAssertNil(chain[0].timelineAncestor)
     }
+
+    func testRetimingAndLetterTrackEvaluateSharedMomentsAndClampedCopies() throws {
+        let owner = Element(node: 0, kind: .zstack, scope: .empty)
+        owner.storedStyle.keyframes = keyframes { $0.timeline = LoomKeyframeTimeline(since: 1, from: 0, to: 1, duration: 2, curve: .named("linear")) }
+        var retiming = LoomKeyframeRetiming(by: owner)
+        XCTAssertTrue(retiming.isRunning)
+        let mid = try XCTUnwrap(retiming.moment(at: 2, duration: 1, ends: false, own: 0.1))
+        XCTAssertEqual(mid.progress, 0.5, accuracy: 1e-9)
+        XCTAssertNil(retiming.moment(at: 3.1, duration: 1, ends: true, own: 0.9))
+        XCTAssertFalse(retiming.isRunning)
+        let text = Element(node: 1, kind: .text, scope: .empty)
+        let value = Value.record([
+            "text": .list([.string("A"), .string("B")]),
+            "y": .list([.double(0), .double(10)]),
+            "duration": .double(1),
+            "copies": .record([
+                "count": .double(2),
+                "spacing": .list([.double(4), .double(8)]),
+                "counts": .list([.double(2), .double(2)]),
+                "alpha": .list([.double(1), .double(1)]),
+                "weights": .list([.list([]), .list([]), .list([.double(1), .double(1.4)])]),
+                "color": .string("accent"),
+            ]),
+        ])
+        let parsed = try XCTUnwrap(LoomKeyframes.parse(value))
+        let track = try XCTUnwrap(LoomLetterTrack(parsed, for: text, isSampled: true, y: LoomKeyframeTrack([0, 10], in: parsed, named: "y")))
+        let shown = track.shown(at: .own(0.75), opacity: 0.8)
+        XCTAssertEqual(shown.text, "B")
+        XCTAssertEqual(shown.opacity, 0.8)
+        XCTAssertEqual(shown.copyColor, .token("accent"))
+        XCTAssertEqual(shown.copies.count, 1)
+        XCTAssertEqual(shown.copies[0].offset, -7, accuracy: 1e-9)
+        XCTAssertEqual(shown.copies[0].opacity, 1, accuracy: 1e-9)
+    }
 }

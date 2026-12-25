@@ -58,4 +58,20 @@ final class TextStreamPlanTests: XCTestCase {
     func testAnInterruptedStreamKeepsItsEdge() {
         XCTAssertEqual(plan(width: 100, start: 50, interrupted: true).opacity(at: 63, elapsed: 0), 0.5, accuracy: 1e-9)
     }
+
+    func testTransitionSharesPrefixInterruptionAndOutgoingSuffixRules() {
+        let size = CGSize(width: 100, height: 20)
+        let fresh = LoomTextStreamPlan.Transition(old: "hello world", new: "hello friend", aligned: true, hasRightToLeft: false,
+                                                  oldSize: size, newSize: size, oldOutset: outset, newOutset: outset, interrupted: nil) { _, prefix in (4, CGFloat(prefix * 6)) }
+        XCTAssertEqual(fresh.plan.start, 40)
+        XCTAssertEqual(fresh.outgoingSuffix, CGRect(x: 40, y: -3, width: 62, height: 26))
+        let interrupted = LoomTextStreamPlan.Transition(old: "hello world", new: "hello friend", aligned: true, hasRightToLeft: false,
+                                                        oldSize: size, newSize: size, oldOutset: outset, newOutset: outset, interrupted: 25) { _, prefix in (4, CGFloat(prefix * 6)) }
+        XCTAssertEqual(interrupted.plan.start, 25)
+        XCTAssertNil(interrupted.outgoingSuffix)
+        let rtl = LoomTextStreamPlan.Transition(old: "hello world", new: "hello friend", aligned: true, hasRightToLeft: true,
+                                                oldSize: size, newSize: size, oldOutset: outset, newOutset: outset, interrupted: nil) { _, prefix in (4, CGFloat(prefix * 6)) }
+        XCTAssertEqual(rtl.plan.start, -2)
+        XCTAssertEqual(rtl.outgoingSuffix, CGRect(x: -2, y: -3, width: 104, height: 26))
+    }
 }

@@ -2,6 +2,11 @@ import Foundation
 
 package struct TextMorphTiming: Equatable {
     package static let defaultDuration = 0.32
+    package static let easeTiming = LoomTiming.bezier(0.22, 1, 0.36, 1)
+    package static let removedOffsetY = -2.0
+    package static let removedScale = 0.82
+    package static let insertedOffsetY = 3.0
+    package static let insertedScale = 0.88
 
     package let duration: Double
     package let settle: Double
@@ -30,12 +35,22 @@ package struct TextMorphTiming: Equatable {
     package func step(lines: Int) -> Double {
         lines > 1 ? min(0.025, fades * 0.4 / Double(lines - 1)) : 0
     }
+
+    package func glyphTotal(for plan: TextMorphGlyphPlan) -> Double {
+        max(settle, plan.insertionEnd, plan.removed.isEmpty ? 0 : plan.removalEnd)
+    }
+
+    package func bandTotal(for bands: TextMorphBandTiming, keepsLines: Bool) -> Double {
+        keepsLines ? max(settle, bands.end) : bands.end
+    }
 }
 
 package struct TextMorphBandTiming: Equatable {
     package static let fadeOut = 0.14
     package static let fadeIn = 0.22
     package static let lead = 0.1
+    package static let removedOffsetY = -3.0
+    package static let insertedOffsetY = 3.0
 
     package let count: Int
     package let step: Double
@@ -66,7 +81,7 @@ package struct TextMorphGlyph: Equatable {
     }
 
     fileprivate func looksLike(_ other: Self) -> Bool {
-        style == other.style && abs(frame.width - other.frame.width) < 0.01 && abs(frame.height - other.frame.height) < 0.01
+        style == other.style && abs(frame.width - other.frame.width) < LoomTextMorph.moveEpsilon && abs(frame.height - other.frame.height) < LoomTextMorph.moveEpsilon
     }
 }
 

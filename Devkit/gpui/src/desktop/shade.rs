@@ -2,6 +2,7 @@ use super::{
     passes,
     shader::{Arguments, Color, mix, number, positive, premultiplied},
     shader_fill,
+    shader_texture::{Inputs, Texture},
     silhouette,
 };
 use std::{array::from_fn, f32::consts::TAU, ops::Range};
@@ -59,6 +60,7 @@ pub struct Shade<'a> {
     pub starts: &'a [f32],
     pub columns: usize,
     pub passes: &'a [f32],
+    pub inputs: Inputs,
 }
 
 pub struct Content<'a> {
@@ -377,6 +379,7 @@ impl Shade<'_> {
         let time = if self.kind == Kind::Noise { self.tick() } else { self.time };
         key.extend([self.kind.index(), time.to_bits(), self.columns as u32, self.starts.len() as u32, self.passes.len() as u32]);
         key.extend(self.size.iter().chain(self.arguments.as_flattened()).chain(self.starts).chain(self.passes).map(|v| v.to_bits()));
+        key.extend(self.inputs.iter().flat_map(|input| input.as_ref().map_or([0; 3], Texture::sign)));
     }
 
     pub fn moves(&self) -> bool {
@@ -832,7 +835,7 @@ mod tests {
     fn draw(kind: Kind, time: f32, given: &[[f32; 4]], starts: &[f32], side: usize, pixel: impl Fn(usize, usize) -> [u8; 4]) -> Vec<[u8; 4]> {
         let pixels: Vec<_> = (0..side * side).map(|i| pixel(i % side, i / side)).collect();
         let content = Content { pixels: &pixels, columns: side, rows: side, origin: [0.; 2], density: [1.; 2] };
-        let shade = Shade { kind, time, size: [side as f32; 2], arguments: arguments(given), starts, columns: starts.len(), passes: &[] };
+        let shade = Shade { kind, time, size: [side as f32; 2], arguments: arguments(given), starts, columns: starts.len(), passes: &[], inputs: Inputs::default() };
         shade.draw(&content).unwrap().as_chunks::<4>().0.to_vec()
     }
 
@@ -908,7 +911,7 @@ mod tests {
                     let content = Content { pixels: &pixels, columns, rows, origin, density };
                     for (height, length, speed, time) in [(4., 40., 2., 0.3), (13., 19., 1.5, 0.8), (-4., -40., -2., 1.5), (1e-38, 1e-38, 1e-38, 1e-38), (1e6, 1e6, 1e6, 1e6)] {
                         let given = [[height, 0., 0., 0.], [length, 0., 0., 0.], [speed, 0., 0., 0.]];
-                        let shade = Shade { kind: Kind::Wave, time, size: [columns as f32, rows as f32], arguments: arguments(&given), starts: &[], columns: 0, passes: &[] };
+                        let shade = Shade { kind: Kind::Wave, time, size: [columns as f32, rows as f32], arguments: arguments(&given), starts: &[], columns: 0, passes: &[], inputs: Inputs::default() };
                         let expected = content.each(|[x, y], _| content.sample([x, y + (x / length * TAU + time * speed).sin() * height]));
                         assert_eq!(shade.draw(&content).unwrap(), expected);
                     }
@@ -932,7 +935,7 @@ mod tests {
                     for step in 0..24 {
                         let time = step as f32 * 0.09;
                         let given = [light, [width, 0., 0., 0.], [period, 0., 0., 0.]];
-                        let shade = Shade { kind: Kind::Shimmer, time, size, arguments: arguments(&given), starts: &[], columns: 0, passes: &[] };
+                        let shade = Shade { kind: Kind::Shimmer, time, size, arguments: arguments(&given), starts: &[], columns: 0, passes: &[], inputs: Inputs::default() };
                         let (ink, width, period) = (premultiplied(shade.arguments[0], WHITE), shade.number(1, 0.35), shade.number(2, 1.6));
                         let span = (size[0] + size[1] * 0.3).max(1.);
                         let turn = time / period;
@@ -981,7 +984,7 @@ mod tests {
                 for origin in [[0., 0.], [0.3, -1.7], [73.25, -8.5], [f32::MAX, -f32::MAX]] {
                     let content = Content { pixels: &pixels, columns, rows, origin, density };
                     for given in [0., 0.25, 1., 2., 3., 6., 7.25, 64., -7., f32::MIN_POSITIVE, f32::MAX, f32::INFINITY, f32::NAN] {
-                        let shade = Shade { kind: Kind::Pixellate, time: 0., size: [columns as f32, rows as f32], arguments: arguments(&[[given, 0., 0., 0.]]), starts: &[], columns: 0, passes: &[] };
+                        let shade = Shade { kind: Kind::Pixellate, time: 0., size: [columns as f32, rows as f32], arguments: arguments(&[[given, 0., 0., 0.]]), starts: &[], columns: 0, passes: &[], inputs: Inputs::default() };
                         let cell = shade.number(0, 6.);
                         let expected = content.each(|position, _| content.sample(position.map(|v| (floor(v / cell) + 0.5) * cell)));
                         assert_eq!(shade.draw(&content).unwrap(), expected, "{columns}x{rows}, {origin:?}, {density:?}, {given}");
@@ -1002,7 +1005,7 @@ mod tests {
         let size = [32., 12.];
         let reference = content.each(|position, _| content.sample(position.map(|v| (floor(v / 6.) + 0.5) * 6.)));
         for given in [&[1.2, 0.8, 0., 0., 0., 0., 0.][..], &[2., 1., 3., 0., 0., 0., 0., 1., 2., 4., 1., 1., 20., 8.][..]] {
-            let shade = Shade { kind: Kind::Pixellate, time: 0., size, arguments: arguments(&[[6., 0., 0., 0.]]), starts: &[], columns: 0, passes: given };
+            let shade = Shade { kind: Kind::Pixellate, time: 0., size, arguments: arguments(&[[6., 0., 0., 0.]]), starts: &[], columns: 0, passes: given, inputs: Inputs::default() };
             let expected = passes::draw(reference.as_chunks().0, columns, content.origin, content.density, size, &passes::read(given));
             assert_eq!(shade.draw(&content).unwrap(), expected);
         }
@@ -1102,7 +1105,7 @@ mod tests {
                     let given = [[block, 9., 0., 0.], [0.8, 0.3, 0.2, 3.], front, [60., 0.5, 0.2, -0.4], [20., -240., 0.8, 1.5], [0.35, 0.75, 0.6, 0.1], [1.2, 0.4, 0.7, 0.5], [0.2, 0.4, 0., 0.]];
                     let starts = [(size[0] / block).ceil(), (size[1] / block).ceil(), block, 0.];
                     for time in [0., 0.2, 0.55, 1.1] {
-                        let shade = Shade { kind: Kind::Scatter, time, size, arguments: arguments(&given), starts: &starts, columns: 0, passes: &[] };
+                        let shade = Shade { kind: Kind::Scatter, time, size, arguments: arguments(&given), starts: &starts, columns: 0, passes: &[], inputs: Inputs::default() };
                         let (shown, expected) = (shade.draw(&content).unwrap(), scatter_block_by_block(&shade, &content));
                         assert!(shown == expected, "{name}, {density:?}, block {block}, {time} s");
                         if time == 0. && block == 1. && density == [1.; 2] {
@@ -1143,7 +1146,7 @@ mod tests {
     #[test]
     fn unusable_content_is_refused() {
         let pixels = [RED; 4];
-        let shade = Shade { kind: Kind::Tint, time: 0., size: [2.; 2], arguments: arguments(&[]), starts: &[], columns: 0, passes: &[] };
+        let shade = Shade { kind: Kind::Tint, time: 0., size: [2.; 2], arguments: arguments(&[]), starts: &[], columns: 0, passes: &[], inputs: Inputs::default() };
         let content = |columns, density: f32, origin: f32| Content { pixels: &pixels, columns, rows: 2, origin: [origin; 2], density: [density; 2] };
         assert!(shade.draw(&content(2, 1., 0.)).is_some());
         for (columns, density, origin) in [(0, 1., 0.), (3, 1., 0.), (2, 0., 0.), (2, f32::NAN, 0.), (2, 1., f32::INFINITY)] {

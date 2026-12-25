@@ -57,13 +57,12 @@ final class LoomSampledKeyframeTrack<Layer: LoomSampledLayer> {
 
     func apply(at now: Double, timeline: (LoomKeyframeTimeline, Double)?, force: Bool) {
         guard let layer else { return }
-        let warp = timeline.flatMap { LoomKeyframeWarp($0.0, since: $0.1, duration: time.duration, at: now) }
-        guard let u = timeline == nil ? time.progress(at: now) : warp?.progress else {
+        guard let moment = LoomKeyframeMoment(timeline: timeline, duration: time.duration, at: now, own: { time.progress(at: now) }) else {
             finished = true
             return
         }
         LoomLayerTransaction.begin(animated: false)
-        func sample(_ c: Channel) -> Double { warp.map { c.track.value(at: $0) } ?? c.track.value(at: u) }
+        func sample(_ c: Channel) -> Double { moment.value(of: c.track) ?? 0 }
         for index in channels.indices {
             let v = sample(channels[index])
             guard force || channels[index].shown != v else { continue }
@@ -90,7 +89,7 @@ final class LoomSampledKeyframeTrack<Layer: LoomSampledLayer> {
             }
         }
         if !frames.isEmpty {
-            let index = frameIndex(at: u)
+            let index = frameIndex(at: moment.progress)
             if force || index != shownFrame {
                 shownFrame = index
                 let frame = frames[index]

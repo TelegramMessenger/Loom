@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -195,16 +196,24 @@ final class InstanceRecordTests: XCTestCase {
         XCTAssertEqual(try shot(source), try shot(##"Rect().fill("#0000ff").frame(width: 16, height: 16)"##))
     }
 
-    func testAShaderWithATextureOfAnotherKindReadsItClear() throws {
-        for textures in ["[[\"element\": \"title\", \"wrap\": \"zero\"]]", "[[\"noise\": 7, \"width\": 4, \"height\": 4]]", "[[\"asset\": \"pair\", \"wrap\": \"repeat\"], [\"asset\": \"pair\"]]"] {
-            let source = """
+    func testAShaderReadsTwoTexturesOfAnyKind() throws {
+        func picture(_ textures: String) throws -> Data {
+            try shot("""
             shader specks \"\"\"
-            LOOM_INSTANCE(specks) { return inputs.sample0(instance.uv) + half4(0, 0, 1, 1); }
+            LOOM_INSTANCE(specks) { return half4(inputs.sample0(instance.uv).r, inputs.sample1(instance.uv).b, 0.0h, 1.0h); }
             \"\"\"
-            MetalView("specks", instances: [["x": 8, "y": 8, "width": 16, "height": 16]], textures: \(textures)).frame(width: 16, height: 16)
-            """
-            XCTAssertEqual(try shot(source), try shot(##"Rect().fill("#0000ff").frame(width: 16, height: 16)"##), textures)
+            MetalView("specks", instances: [["x": 8, "y": 8, "width": 16, "height": 16]], textures: [\(textures)]).frame(width: 16, height: 16)
+            """)
         }
+        func halves(_ left: String, _ right: String) throws -> Data {
+            try shot("HStack(spacing: 0) { Rect().fill(\"\(left)\").frame(width: 8, height: 16) Rect().fill(\"\(right)\").frame(width: 8, height: 16) }")
+        }
+        let values = "[\"values\": [0, 1], \"width\": 2, \"height\": 1]"
+        for pair in ["[\"asset\": \"pair\", \"filter\": \"nearest\"]", "[\"asset\": \"pair\", \"filter\": \"nearest\", \"wrap\": \"repeat\"]"] {
+            XCTAssertEqual(try picture(values + ", " + pair), try halves("#000000", "#FFFF00"), pair)
+            XCTAssertEqual(try picture(pair + ", " + pair), try halves("#FF0000", "#00FF00"), pair)
+        }
+        XCTAssertEqual(try picture("[\"element\": \"title\", \"wrap\": \"zero\"]"), try halves("#000000", "#000000"))
     }
 
     func testAListWithAPlaceShaderIsNotDrawnAsRecords() throws {
@@ -285,7 +294,7 @@ final class InstanceRecordTests: XCTestCase {
     func testListsWithChangingTexturesTakeTurnsAndNeverDisappear() throws {
         let side = 1024, count = 5
         let (fills, elements) = try batches(count, "LOOM_INSTANCE(solid) { return half4(1); }")
-        let arguments = ShaderArguments([], try Palette(file: nil, name: "Day")), asset = try XCTUnwrap(InstanceAsset(["asset": "pair"]))
+        let arguments = ShaderArguments([], try Palette(file: nil, name: "Day")), asset = try XCTUnwrap(ShaderInstances.asset(["asset": "pair"]))
         let items = [try XCTUnwrap(LoomShaderInstanceSpec(["x": 4, "y": 4, "width": 8, "height": 8]))]
         let ids = elements.map { _ in loom_image_create() }
         defer { ids.forEach(loom_image_close) }
@@ -357,7 +366,7 @@ final class InstanceRecordTests: XCTestCase {
         XCTAssertEqual(texture.sample(SIMD2(.nan, 0)), .zero)
         XCTAssertFalse(InstanceTexture.accepts(width: Int.max, height: 1))
         XCTAssertFalse(InstanceTexture.accepts(width: 1024, height: 1025))
-        XCTAssertNil(InstanceAsset(["asset": "pair", "grid": [2, 0]]))
-        XCTAssertNil(InstanceAsset(["asset": "pair", "filter": "trilinear"]))
+        XCTAssertNil(ShaderInstances.asset(["asset": "pair", "grid": [2, 0]]))
+        XCTAssertNil(ShaderInstances.asset(["asset": "pair", "filter": "trilinear"]))
     }
 }

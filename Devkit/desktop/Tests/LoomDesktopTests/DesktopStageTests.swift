@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomAudio
 import LoomCompiler
@@ -13,6 +14,13 @@ import PlatformServices
 import XCTest
 
 final class DesktopStageTests: XCTestCase {
+    func testContentStandsUnderTheBarOfAWindowWithItsOwnFrame() {
+        let size = CGSize(width: 900, height: 640)
+        XCTAssertEqual(DesktopStage.content(of: size, under: 36), CGRect(x: 0, y: 36, width: 900, height: 604))
+        XCTAssertEqual(DesktopStage.content(of: size, under: 0), CGRect(origin: .zero, size: size))
+        XCTAssertEqual(DesktopStage.content(of: CGSize(width: 100, height: 20), under: 36), CGRect(x: 0, y: 36, width: 100, height: 0))
+    }
+
     private final class Page: LoomScreenHost {
         let document: LoomView
         var events: [String] = []
@@ -100,6 +108,48 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "log"), .list([.string("in")]))
         XCTAssertEqual(slot.view.frame, view.rect(of: try XCTUnwrap(view.element(id: "slot"))))
         XCTAssertEqual(slot.view.frame.minY, 80)
+    }
+
+    func testASlotMovesWithTheAnimatedOffsetOfAViewAroundIt() throws {
+        let (stage, view, slot) = try slotted("""
+        state y = 40
+        on go(animated) { if animated { withAnimation(0.2) { y = 0 } } else { y = 40 } }
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) { Media("slot").frame(width: 20, height: 10) }.frame(width: 40, height: 30).cornerRadius(6).clip().offset(y: y)
+        }.fillWidth().fillHeight()
+        """)
+        let clock = LoomHostMotion.now, start = HeldClock.start
+        defer { LoomHostMotion.now = clock }
+        func draw(at time: Double) {
+            LoomHostMotion.now = { start + time }
+            stage.arrange(in: CGSize(width: 100, height: 100), scale: 1, time: time)
+            stage.screen.frame(CGSize(width: 100, height: 100), scale: 1, time: time)
+        }
+        draw(at: 0)
+        XCTAssertEqual(slot.view.shownFrame.minY, 40)
+        XCTAssertNil(slot.view.slid)
+        XCTAssertTrue(view.runtime.handle("go", [.bool(true)]))
+        view.updateNow()
+        draw(at: 0)
+        draw(at: 0.1)
+        let shown = slot.view.shownFrame.minY
+        XCTAssertGreaterThan(shown, 5)
+        XCTAssertLessThan(shown, 35)
+        XCTAssertEqual(slot.view.shownClips.viewport?.minY ?? -1, shown, accuracy: 0.001, "what clips it moves with it")
+        XCTAssertEqual(slot.view.shownClips.rounded.map(\.rect.minY), [shown], "and so do its round corners")
+        draw(at: 0.3)
+        XCTAssertEqual(slot.view.shownFrame.minY, 0)
+        XCTAssertTrue(view.runtime.handle("go", [.bool(false)]))
+        view.updateNow()
+        draw(at: 0.4)
+        XCTAssertEqual(slot.view.shownFrame.minY, 40, "a change without an animation is there at once")
+    }
+
+    func testATimePickerTakesTheFocusOfItsView() throws {
+        let (stage, view, _) = try slotted("TimePicker(time: [\"hours\": 9, \"minutes\": 5]).frame(width: 90, height: 30).id(\"time\")")
+        drawFrames(of: stage)
+        XCTAssertTrue(view.surface.focusInput(try XCTUnwrap(view.element(id: "time"))))
+        XCTAssertNotNil((view.surface as? Screen)?.painter.timeEntry)
     }
 
     func testASlotFollowsAScrollAndWhatTheDocumentDerivesFromIt() throws {
@@ -627,12 +677,13 @@ final class DesktopStageTests: XCTestCase {
     override func setUp() {
         super.setUp()
         DesktopStage.install()
+        HeldClock.catchUp()
     }
 
     override func tearDown() {
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
+        HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
         NavigationBarStyle.skinned = nil
         (window, navigation, stage) = (nil, nil, nil)
@@ -747,7 +798,9 @@ final class DesktopStageTests: XCTestCase {
         var view: LoomPlatformView { document }
         var modalFrame = CGRect(x: 0, y: 0, width: 200, height: 120)
         var modalSize = CGSize(width: 200, height: 120)
-        let modalTraits = LoomDocumentModal.Traits(), modalCornerRadius: CGFloat = 10, modalBackgroundColor: LoomColor? = nil
+        let modalCornerRadius: CGFloat = 10, modalBackgroundColor: LoomColor? = nil
+        var modalTraits = LoomDocumentModal.Traits()
+        weak var filling: LoomDocumentModal?
 
         init(_ document: LoomView, _ chrome: Document) {
             (self.document, self.chrome) = (document, chrome)
@@ -763,7 +816,7 @@ final class DesktopStageTests: XCTestCase {
         func modalDidAppear(_ animated: Bool) {}
         func modalWillDisappear() {}
         func modalDidDisappear() {}
-        func modalMeasure(_ size: CGSize) {}
+        func modalMeasure(_ size: CGSize) { filling?.resize(to: size, animated: false) }
         func modalLayout(_ frame: CGRect, duration: Double?, curve: String) { document.frame = frame }
         func modalDidResize(_ size: CGSize, animated: Bool) {}
         func modalPerform(_ action: String, _ arguments: [Value], in modal: LoomDocumentModal) -> LoomDocumentModal.KeyResult? {
@@ -808,6 +861,25 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertFalse(stage.screen.nestedScreens.contains { $0 === button.surface })
         XCTAssertTrue(modal.isClosing)
         XCTAssertNil(button.window)
+    }
+
+    func testAModalShownBeforeTheFirstFrameFillsTheWindowWithItsContent() throws {
+        _ = try startList()
+        let content = LoomView(document: try LoomCompiler.compile("Text(\"Scan\").id(\"scan\")"), context: context(.standard), trust: .app, rendersInitially: false)
+        let card = Card(content, try LoomCompiler.compile(Self.chrome))
+        card.modalTraits.dynamicSize = true
+        Desktop.drawsFrames = false
+        let modal = LoomDocumentModal(content: card, window: window, animated: false)
+        card.filling = modal
+        content.frame = window.root.bounds
+        modal.show()
+        XCTAssertEqual(content.frame, window.root.bounds)
+        Desktop.drawsFrames = true
+        settle()
+        XCTAssertEqual(content.frame, window.root.bounds)
+        XCTAssertGreaterThan(content.rect(of: try XCTUnwrap(content.element(id: "scan"))).height, 0)
+        XCTAssertEqual(modal.size, window.root.bounds.size)
+        modal.dismiss(.noneDelayed(duration: 0))
     }
 
     private static let growing = """
@@ -4015,6 +4087,55 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertNil(view.selectedText)
     }
 
+    func testAHostReadsItsTextLinksAndOpensThem() throws {
+        prepareDesktopText()
+        let registry = LoomHostText(limit: 2, keepsTextForRegistration: true), font = LoomFont.systemFont(ofSize: 20)
+        let label = LoomCoreTextBackend.Label("read one and two now", font: font, color: .black)
+        let layout = try XCTUnwrap(label.layout(width: 1000))
+            .withLinks([(NSRange(location: 5, length: 3), "loom:one"), (NSRange(location: 13, length: 3), "loom:two")], paletteIdentity: 0).withFixedColors()
+        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
+        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"hosted\") }.onLink { emit(\"open\", url) }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans],
+                            frame: CGRect(x: 0, y: 0, width: 240, height: 100), trust: .app, hostTextRegistry: registry)
+        try show(view)
+        var opened: [String] = []
+        view.onEmit = { name, arguments in if name == "open", let url = arguments.first?.text { opened.append(url) } }
+        let hosted = try XCTUnwrap(view.element(id: "hosted")), screen = try XCTUnwrap(view.surface as? Screen)
+        let nodes = screen.accessNodes(), place = view.rect(of: hosted)
+        XCTAssertEqual(nodes.map(\.role), [.text, .link, .link])
+        XCTAssertEqual(nodes.map(\.label), ["read one and two now", "one", "two"])
+        XCTAssertEqual(nodes.map(\.link), [nil, "loom:one", "loom:two"])
+        XCTAssertEqual(nodes[0].frame, place)
+        for (node, link) in zip(nodes.dropFirst(), screen.type.links(hosted)) {
+            XCTAssertEqual(node.frame.midX, place.minX + link.frame.midX, accuracy: 0.01)
+            XCTAssertEqual(node.frame.width, link.frame.width, accuracy: 0.01)
+            XCTAssertTrue(place.insetBy(dx: -1, dy: -1).contains(node.frame))
+        }
+        XCTAssertLessThan(nodes[1].frame.maxX, nodes[2].frame.minX)
+        screen.perform(nodes[1], .press, value: .nan, text: "")
+        screen.perform(nodes[2], .press, value: .nan, text: "")
+        XCTAssertEqual(opened, ["loom:one", "loom:two"])
+    }
+
+    func testAHostedTextThatIsOneLinkIsReadAsALink() throws {
+        prepareDesktopText()
+        let registry = LoomHostText(limit: 2, keepsTextForRegistration: true)
+        let label = LoomCoreTextBackend.Label("open it", font: .systemFont(ofSize: 20), color: .black)
+        let layout = try XCTUnwrap(label.layout(width: 1000)).withLinks([(NSRange(location: 0, length: 7), "loom:one")], paletteIdentity: 0).withFixedColors()
+        let spans = LoomHostText.spans(id: "label", generation: registry.register("label", layout), text: label.string)
+        let source = "state text = nil\nVStack(spacing: 0) { Text(spans: text).id(\"hosted\") }.onLink { emit(\"open\", url) }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["text": spans],
+                            frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, hostTextRegistry: registry)
+        try show(view)
+        var opened: [String] = []
+        view.onEmit = { name, arguments in if name == "open", let url = arguments.first?.text { opened.append(url) } }
+        let screen = try XCTUnwrap(view.surface as? Screen), nodes = screen.accessNodes()
+        XCTAssertEqual(nodes.map(\.role), [.link])
+        XCTAssertEqual(nodes.map(\.label), ["open it"])
+        screen.perform(try XCTUnwrap(nodes.first), .press, value: .nan, text: "")
+        XCTAssertEqual(opened, ["loom:one"])
+    }
+
     private func withNewDocument(_ set: (LoomView) -> Void) throws -> (view: LoomView, label: Element) {
         let source = "Text(\"words\").selectable().id(\"label\")"
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
@@ -4570,6 +4691,7 @@ final class DesktopStageTests: XCTestCase {
         var screen: Screen? { nil }
         var shown: [Screen] { [] }
         var stage: DesktopStage? { nil }
+        var announcements = Announcements()
 
         func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
         func retitle(_ title: String) {}
@@ -5074,6 +5196,49 @@ final class DesktopStageTests: XCTestCase {
         view.setPointerRoll(0.2, reference: "card")
         rests()
         XCTAssertEqual(heard, last + 1)
+    }
+
+    func testFreezesAndSuspendsPointerTransformsMatchTheHostRules() throws {
+        let source = "ZStack { Rect().fill(\"#ff0000\").frame(width: 200, height: 100).pointerTransform(reference: \"card\", pitch: 6.5, yaw: 6.5, perspective: 800, returnSpring: 0).id(\"face\") }.frame(width: 200, height: 100).id(\"card\")"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 100, y: 100, width: 200, height: 100), trust: .app)
+        try show(view)
+        let card = try XCTUnwrap(view.surface as? Screen)
+        mouse(0, 290, 110, 0, 0, 0)
+        for _ in 0..<12 { draw(after: 1.0 / 60) }
+        let held = try XCTUnwrap(view.pointerState(of: "face"))
+        XCTAssertGreaterThan(held.hover, 0)
+        XCTAssertGreaterThan(held.x, 0)
+        view.freezesPointerTransforms = true
+        draw(after: 1.0 / 60)
+        XCTAssertNil(card.painter.wake)
+        mouse(0, 110, 190, 0, 0, 0)
+        XCTAssertFalse(card.awaitsFrame)
+        for _ in 0..<60 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(view.pointerState(of: "face"), held)
+        view.freezesPointerTransforms = false
+        XCTAssertTrue(card.awaitsFrame)
+        for _ in 0..<240 { draw(after: 1.0 / 60) }
+        let resumed = try XCTUnwrap(view.pointerState(of: "face"))
+        XCTAssertLessThan(resumed.x, 0)
+        XCTAssertGreaterThan(resumed.y, 0)
+        XCTAssertEqual(resumed.hover, 1, accuracy: 0.01)
+        view.suspendsPointerTransforms = true
+        XCTAssertTrue(card.awaitsFrame)
+        for _ in 0..<300 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+        XCTAssertNil(card.painter.wake)
+        mouse(0, 290, 110, 0, 0, 0)
+        XCTAssertFalse(card.awaitsFrame)
+        for _ in 0..<60 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+        view.suspendsPointerTransforms = false
+        for _ in 0..<5 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+        mouse(0, 290, 110, 0, 0, 0)
+        for _ in 0..<120 { draw(after: 1.0 / 60) }
+        XCTAssertGreaterThan(try XCTUnwrap(view.pointerState(of: "face")).hover, 0.5)
+        view.isHidden = true
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
     }
 
     func testAHostedDocumentLeavesThePointerToItsHost() throws {
@@ -5797,6 +5962,33 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(try keeps())
     }
 
+    func testAPressOnAPageThatTakesNoFocusLeavesTheFieldItsKeyboard() throws {
+        let root = LoomHostView(frame: CGRect(origin: .zero, size: size))
+        func page(_ source: String, at y: CGFloat) throws -> LoomView {
+            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: y, width: 200, height: 40), trust: .app)
+            root.addSubview(view)
+            return view
+        }
+        let search = try page("state query = \"\"\nTextField(\"Search\", text: $query).frame(width: 200, height: 30).id(\"query\")", at: 0)
+        let tabs = try page("state chosen = 0\nHStack(spacing: 0) { Rect().fill(.accent).frame(width: 60, height: 30).onTap { chosen = chosen + 1 }.id(\"tab\") Rect().frame(width: 60, height: 30).id(\"gap\") }", at: 50)
+        let name = try page("state name = \"\"\nTextField(\"Name\", text: $name).frame(width: 200, height: 30).id(\"name\")", at: 90)
+        name.acceptsFocus = false
+        try show(root)
+        for (takes, taps) in [(true, 1), (false, 2)] {
+            tabs.acceptsFocus = takes
+            for part in ["gap", "tab"] {
+                try click("query", in: search)
+                XCTAssertEqual(search.focusedFieldId, "query")
+                try click(part, in: tabs)
+                XCTAssertEqual(search.focusedFieldId == "query", !takes, part)
+            }
+            XCTAssertEqual(tabs.runtime.value(of: "chosen"), .int(taps))
+        }
+        try click("name", in: name)
+        XCTAssertEqual(name.focusedFieldId, "name")
+        XCTAssertNotEqual(search.focusedFieldId, "query")
+    }
+
     func testATapMarkedForTheWindowIgnoresWhatCoversItAtTheRelease() throws {
         let source = """
         state taps = 0
@@ -5968,6 +6160,63 @@ final class DesktopStageTests: XCTestCase {
         settle()
         XCTAssertEqual(root.document.frame.width, 700)
         XCTAssertEqual((root.document.surface as? Screen)?.viewport.width, 700)
+    }
+
+    func testAttributedTextHitsOnlyOverLinksAndPassesPlainClicksThrough() throws {
+        typealias Label = LoomCoreTextBackend.Label
+        prepareDesktopText()
+        size = CGSize(width: 300, height: 80)
+
+        let host = LoomHostView(frame: CGRect(origin: .zero, size: size))
+        var underClicks = 0
+        let below = LoomView(document: try LoomCompiler.compile("Rect().onTap { emit(\"below\") }.fillWidth().fillHeight()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: host.bounds, trust: .app)
+        below.onEmit = { _, _ in underClicks += 1 }
+        host.addSubview(below)
+
+        let font = LoomFont.systemFont(ofSize: 13), black = LoomColor(red: 0, green: 0, blue: 0, alpha: 1)
+        let text = LoomAttributedText(frame: .zero, alignment: .natural, usesNativeFontSmoothing: true)
+        host.addSubview(text)
+        let label = Label.markdown("Plain words then [a link](payload)", font: font, boldFont: font, color: black, linkColor: black)
+        text.update(label, width: 280, lineLimit: 1)
+        text.setFrameOrigin(CGPoint(x: 10, y: 20))
+        try show(host)
+        settle()
+
+        let loom = try XCTUnwrap(text.subviews.first as? LoomView)
+        let plainWidth = try XCTUnwrap(Label.markdown("Plain words then ", font: font, boldFont: font, color: black, linkColor: black).layout(width: 280, lineLimit: 1, alignment: .natural)).size.width
+        let linkPoint = CGPoint(x: text.frame.minX + plainWidth + 10, y: text.frame.midY)
+        let plainPoint = CGPoint(x: text.frame.minX + 8, y: text.frame.midY)
+        func press(_ point: CGPoint) {
+            for kind: UInt32 in 0 ... 2 { mouse(kind, Float(point.x), Float(point.y), 0, 1, 0) }
+            draw()
+        }
+
+        XCTAssertTrue(host.hitTest(linkPoint) === below)
+        XCTAssertNil(text.hitTest(linkPoint))
+        press(linkPoint)
+        XCTAssertEqual(underClicks, 1)
+
+        var opened: [String] = []
+        text.onLink = { opened.append("\($0)") }
+        XCTAssertTrue(host.hitTest(linkPoint) === loom)
+        XCTAssertTrue(host.hitTest(plainPoint) === below)
+
+        press(linkPoint)
+        XCTAssertEqual(opened, ["payload"])
+        XCTAssertEqual(underClicks, 1)
+
+        press(plainPoint)
+        XCTAssertEqual(opened, ["payload"])
+        XCTAssertEqual(underClicks, 2)
+
+        text.isHidden = true
+        XCTAssertNil(text.hitTest(linkPoint))
+        text.isHidden = false
+
+        text.update(Label.markdown("No links", font: font, boldFont: font, color: black, linkColor: black), width: 280, lineLimit: 1)
+        settle()
+        XCTAssertNil(text.hitTest(linkPoint))
+        XCTAssertTrue(host.hitTest(linkPoint) === below)
     }
 
     func testTheSettingsScreenOfTelegramOpensThePeerPage() throws {

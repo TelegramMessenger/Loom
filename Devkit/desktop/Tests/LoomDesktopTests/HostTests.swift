@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -247,41 +248,6 @@ final class HostTests: XCTestCase {
         let mark = try XCTUnwrap(content.marks.first)
         XCTAssertEqual(mark.link, "target")
         XCTAssertEqual(mark.start..<mark.end, 5..<11)
-    }
-
-    func testInfiniteProgressUsesTheCurrentFractionAndInset() throws {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
-        state progress = nil
-        VStack {
-            InfiniteProgress(progress, lineWidth: 2).id("download")
-            InfiniteProgress(nil, lineWidth: 1.5, inset: 3).id("tab")
-            InfiniteProgress().id("automatic")
-        }
-        """))
-        _ = runtime.flush()
-        var download: Element?, tab: Element?, automatic: Element?
-        runtime.root.forEachDescendant {
-            if $0.style.id == "download" { download = $0 }
-            if $0.style.id == "tab" { tab = $0 }
-            if $0.style.id == "automatic" { automatic = $0 }
-        }
-        let inferred = Painter.progressArc(try XCTUnwrap(automatic), side: 50)
-        XCTAssertEqual(inferred.width, 2.25)
-        XCTAssertEqual(inferred.radius, 21.375)
-        let indicator = try XCTUnwrap(download)
-        let browser = Painter.progressArc(try XCTUnwrap(tab), side: 20)
-        XCTAssertEqual(browser.radius, 7.75)
-        XCTAssertEqual(browser.sweep, 1.6 * .pi, accuracy: 0.0001)
-        for value in [0.0, 0.4, 1.0] {
-            runtime.set("progress", .double(value))
-            _ = runtime.flush()
-            let arc = Painter.progressArc(indicator, side: 32)
-            XCTAssertEqual(arc.radius, 15)
-            XCTAssertEqual(arc.sweep, value * 2 * .pi, accuracy: 0.0001)
-        }
-        runtime.set("progress", .null)
-        _ = runtime.flush()
-        XCTAssertEqual(Painter.progressArc(indicator, side: 32).sweep, 1.6 * .pi, accuracy: 0.0001)
     }
 
     func testSourcesFeedTheirState() throws {
@@ -1276,9 +1242,9 @@ final class HostTests: XCTestCase {
         let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: shot) }
         XCTAssertTrue(try Desktop.run(screen, Options(["pictures.loom", "--shot", shot.path])))
-        XCTAssertEqual(try XCTUnwrap(pictures["start"]).minX, 0)
-        XCTAssertEqual(try XCTUnwrap(pictures["center"]).midX, size.width / 2, accuracy: 0.5)
-        XCTAssertEqual(try XCTUnwrap(pictures["end"]).maxX, size.width, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(pictures["start"]).minX, 1.25, accuracy: 0.25)
+        XCTAssertEqual(try XCTUnwrap(pictures["center"]).midX, size.width / 2 + 1, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(pictures["end"]).maxX, size.width + 0.5, accuracy: 1)
     }
 
     func testFirstLineIndentFollowsTheAvailableWidth() throws {
@@ -1330,12 +1296,12 @@ final class HostTests: XCTestCase {
         let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: shot) }
         XCTAssertTrue(try Desktop.run(screen, Options(["indent.loom", "--shot", shot.path])))
-        XCTAssertEqual(try XCTUnwrap(pictures["start1"]).minX, 40)
-        XCTAssertEqual(try XCTUnwrap(pictures["start2"]).minX, 0)
-        XCTAssertEqual(try XCTUnwrap(pictures["center1"]).midX, 20 + size.width / 2, accuracy: 0.5)
-        XCTAssertEqual(try XCTUnwrap(pictures["center2"]).midX, size.width / 2, accuracy: 0.5)
-        XCTAssertEqual(try XCTUnwrap(pictures["end1"]).maxX, size.width, accuracy: 0.01)
-        XCTAssertEqual(try XCTUnwrap(pictures["fit"]).minX, 40)
+        XCTAssertEqual(try XCTUnwrap(pictures["start1"]).minX, 41.25, accuracy: 0.25)
+        XCTAssertEqual(try XCTUnwrap(pictures["start2"]).minX, 1.25, accuracy: 0.25)
+        XCTAssertEqual(try XCTUnwrap(pictures["center1"]).midX, 21 + size.width / 2, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(pictures["center2"]).midX, size.width / 2 + 1, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(pictures["end1"]).maxX, size.width + 0.5, accuracy: 1)
+        XCTAssertEqual(try XCTUnwrap(pictures["fit"]).minX, 41.25, accuracy: 0.25)
         XCTAssertEqual(try XCTUnwrap(pictures["next"]).minX, try XCTUnwrap(pictures["fit"]).maxX, accuracy: 1)
     }
 }

@@ -9,13 +9,15 @@ final class HostApplicationTests: XCTestCase {
     private final class Window {
         var report: (Bool, Bool) -> Void = { _, _ in }
         var requests: [String] = []
+        var icons: [PlatformApplicationIcon?] = []
         var control: HostWindowControl {
             HostWindowControl(
                 watch: { self.report = $0 },
                 activate: { self.requests.append("activate") },
                 hide: { self.requests.append("hide") },
                 requestAttention: { self.requests.append("attention") },
-                quit: { self.requests.append("quit") })
+                quit: { self.requests.append("quit") },
+                icon: { self.icons.append($0) })
         }
     }
 
@@ -116,6 +118,21 @@ final class HostApplicationTests: XCTestCase {
             application.activate(ignoringOtherApps: false)
             window.report(false, false)
             XCTAssertFalse(application.isHidden)
+        }
+    }
+
+    func testTheWindowsGetTheIconOfTheApplicationAndItsReset() {
+        final class Icon: PlatformApplicationIcon {
+            let size = CGSize(width: 1, height: 1)
+            func bitmap(pixelSize: CGSize) -> PlatformImage? { nil }
+        }
+        run { [self] application in
+            let icon = Icon()
+            application.icon = icon
+            XCTAssertTrue(application.icon === icon)
+            application.icon = nil
+            XCTAssertNil(application.icon)
+            XCTAssertEqual(window.icons.map { $0 === icon }, [true, false])
         }
     }
 

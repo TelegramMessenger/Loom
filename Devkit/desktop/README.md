@@ -26,7 +26,7 @@ On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default o
 
 ## Live reload
 
-On Linux and Windows `--watch` shows an edit as soon as the file is saved:
+`--watch` shows an edit as soon as the file is saved:
 
 ```sh
 ./LoomDesktop my.loom --watch --mock my.mock.json --prelude prelude.loom
@@ -44,7 +44,7 @@ A document with `presentation = "modal"` or `"popover"` is a card over the scree
 
 `emit("open", "name", arguments)` opens `name.loom` from the same folder. The arguments are its initial `state`. It takes the prelude, theme, icons and strings file of the screen that opened it, but nothing from that screen's mock. What it `requires` can come from the arguments or from its own mock, and an account is assumed. A document without a `presentation` is a page (below). `emit("close")` and Escape go back. Emit `launchFlight` before `open` to let a view [fly](#flights-between-documents) into the opened document.
 
-Cards open and close with the motion of LoomUI: a modal rises and fades in, a popover only fades in, and both fade out. A closing card takes no clicks or keys. `--shot` draws every card at rest. The edge of a modal's header fades without a blur. Tab moves inside the opened document and doesn't reach its close button and primary button. `--fixture` draws the document alone, like `loom shot`.
+A modal is a `LoomDocumentModal` of LoomUI, and a popover is a view of its window. A modal rises and fades in, a popover only fades in, and both fade out. A closing card takes no clicks or keys, and its timers run until it is gone. `--shot` draws every card at rest. The edge of a modal's header fades without a blur. Tab moves inside the opened document and doesn't reach its close button and primary button. `--fixture` draws the document alone, like `loom shot`.
 
 ## Pages
 
@@ -52,7 +52,7 @@ A document without a `presentation` opens as a page over the whole window, by th
 
 `meta search` names a bool slot. While it is truthy, a band of 50 points with a search field and a cancel button slides in below the bar. It covers the top of the page, so the page makes room for it. Each change of the text runs `on search(text)`. The field takes the keyboard, and takes it back after a click on a row or when a modal above the page closes. Escape and the cancel button set the slot to false. The end of a search clears the text and runs `on search("")`. `on key` of the page gets the keys of the field first, for example `search` for Ctrl+F and `return`. If the document doesn't call `ui.pass`, the field keeps the keys that edit its text, Tab and Escape.
 
-The page slides in over the page below, which moves a third of the width, and out again with the spring and the 0.4 s of LoomUI (`LoomPageTurn` in `LoomNavigation`). Only the picture moves: a click goes to what will rest at its place. Escape, the back button and `emit("close")` go back. A two-finger swipe goes back with the fingers, unless a strip, a row with `.reveal` or an earlier page of a `Pager` takes it. On Windows it needs a precision touchpad. With reduced motion a page appears at once and only follows the fingers. A page that rests covers the page below, which isn't drawn and takes no input. With `background = "clear"` a page stands on the background of the window and, as in LoomUI, doesn't show the page below at rest. `--shot` draws pages at rest.
+The pages are screens of LoomUI's `LoomNavigationHost`, which moves them, keeps their order and follows a swipe back. The bar is LoomUI's navigation bar. A click goes to what is under it while a page moves. A page that closes while it still slides in goes at once, and Escape waits for the end of the slide. Escape, the back button and `emit("close")` go back. A two-finger swipe goes back with the fingers, unless a strip, a row with `.reveal` or an earlier page of a `Pager` takes it. On Windows it needs a precision touchpad. With reduced motion a page appears at once and only follows the fingers. A page that rests covers the page below, which isn't drawn and takes no input. With `background = "clear"` a page stands on the background of the window and doesn't show the page below at rest. A page that is opened from a card closes the cards above the current page first. `--shot` draws pages at rest.
 
 A document started by itself or from the list of screens gets the bar, without a back button, only if it has `done`, `rightButton`, `barButtons`, `search` or `sectionScreens`. The title is in the middle of the bar, moves aside for the buttons, and is cut when there is no room left. `--tap navigation.back` and `--tap navigation.action.done` press the buttons; the others are `navigation.action.` with their `id`, or `rightButton`. Not supported: reaching the buttons with Tab. Going back doesn't restore the focused field.
 
@@ -64,9 +64,13 @@ A page with `meta sections = "tabs"` shows a segmented control in the bar in pla
 
 A host calls `Desktop.openWindow(screen)`. Work that changes a screen of another window goes into `HostWindow.perform`, so that its requests for a frame, a title or a cursor reach that window. `--shot` and `--fixture` draw the first window only.
 
-`HostWindow.place` is the frame of a window and whether it is maximized or full screen, and `placeChanged` hears each change. A maximized or full screen window keeps the frame it returns to. `openWindow(screen, at: place, minimumSize: size)` opens a window there, and `Desktop.main.start(at:minimumSize:)` does it for the first window before `Desktop.run`. A frame that no screen shows, or whose top is above the screen, opens in the middle of the main one. Wayland hides the position of a window from programs, so only the size and the state come back there. On X11 the window manager can choose the position of a window that opened maximized or full screen and then left that state. A desktop can ignore a size, a position or a minimum size.
+`HostWindow.place` is the frame of a window and whether it is maximized or full screen, and `placeChanged` hears each change. A maximized or full screen window keeps the frame it returns to. `openWindow(screen, at: place, minimumSize: size)` opens a window there, and `Desktop.main.start(at:minimumSize:)` does it for the first window before `Desktop.run`. A frame that no screen shows, or whose top is above the screen, opens in the middle of the main one. A frame that is larger than the part of its screen without the taskbar is cut to that part, as on macOS, unless the screens beside it hold the rest. Wayland hides the position of a window from programs, so only the size and the state come back there. On X11 the window manager can choose the position of a window that opened maximized or full screen and then left that state. A desktop can ignore a size, a position or a minimum size.
 
 `emit("fullScreen", true)` and `emit("fullScreen", false)` turn full screen on and off for the window of the document, and `emit("fullScreen")` toggles it. It needs `app` trust. A host calls `window.setFullScreen(_:)` on an open window, or opens it with a `fullScreen` place. A host on macOS can pass `buttons:` to `LoomHostProgram.run`: the document then covers the title bar, the buttons of the window stand at that point, and a press on the background moves the window. `--min-size WxH` limits the first window, and `--place file.json` opens it where it was and keeps its place in the file when LoomDesktop ends. `demo/fullscreen.loom` shows both.
+
+A compositor that draws no frame, as GNOME on Wayland does, leaves it to the program. The window of an app then has a bar of 36 points above its content with the title and the buttons that the settings of the desktop name. The bar moves the window, a double click maximizes it and a right click opens the window menu. A band of 5 points inside each free edge resizes it. In full screen there is no bar, and a maximized window has no resize bands. There is no shadow. The bar takes the background color of the window. A program that draws documents without a stage keeps its window as it was.
+
+The tests run on Windows with `windows/test.sh`, from Git Bash. Build `loom_gpui.dll` first (`cargo rustc --release --lib --crate-type cdylib --features capture` in `Devkit/gpui`, then copy `loom_gpui.dll.lib` to `loom_gpui.lib` beside it) and point `LOOM_HOST_LIBRARY` at that folder (the default is `Devkit/gpui/target/release`). The script passes the manifest `windows/Tests.manifest` and a bigger stack to the linker on the command line, because a `linkerSettings` entry of a test target does not reach the test runner programs: `loom_gpui.dll` imports `TaskDialogIndirect`, which only comctl32 version 6 has and a process gets only with a manifest that asks for it, and without it every runner ends with 0xC0000139 before its first test. The Windows-only test files compile only when `LOOM_PLATFORM_SERVICES` names a client's `packages/PlatformServices` (with `PlatformIsolation` and `BoundedInflate` beside it). Tests that need a sound device skip on a machine without one.
 
 ## Dragging selected text
 
@@ -84,7 +88,7 @@ With a private X server, `GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY cargo test --featu
 
 ## Liquid Glass
 
-`.glass(...)`, `glassGroup`, `Segments` and the lenses of `Toggle`, `StepSlider` and a tab group are drawn by GPUI's renderer. `--glass gpui|flat` chooses, `LOOM_GLASS` is the same setting for a host, and the default is `gpui` where the renderer has effects, else the flat panel. The window answers whether it has effects when it draws a frame, so a GPU without compute shaders draws a panel. There the panel shows a blurred picture of what is below it, with the tones of the system's glass but without its lens, except for a glass with its own path. The flat panel stays for `--glass flat`, for reduced transparency and inside a fading or turned view. `--verbose` prints the choice. The demo is `demo/glass.loom`.
+`.glass(...)`, `glassGroup`, `Segments` and the lenses of `Toggle`, `StepSlider` and a tab group are drawn by GPUI's renderer. `--glass gpui|flat` chooses, `LOOM_GLASS` is the same setting for a host, and the default is `gpui` where the renderer has effects, else the flat panel. The window answers whether it has effects when it draws a frame, so a GPU without compute shaders draws a panel. There the panel shows a blurred picture of what is below it, with the tones of the system's glass but without its lens, except for a glass with its own path. The flat panel stays for `--glass flat`, for reduced transparency and inside a fading or turned view. A window that the processor draws, with GPUI's CPU renderer or a software adapter such as llvmpipe or WARP, counts as reduced transparency: panels are opaque, nothing is blurred, and documents read `env.reduceTransparency` as true. `--glass gpui`, `LOOM_GLASS=gpui` and `GPUI_RENDERER=wgpu` keep the glass there. `--verbose` prints the choice. The demo is `demo/glass.loom`.
 
 On Linux and Windows, `.glass(contentLensing: true)` on a single view refracts its children at the rim and clips them to the glass. GPUI keeps their picture separate from the backdrop. A group, a flat panel or a view with children that cannot be captured keeps its usual drawing order. This includes child drawings with continuous corners, another glass, a backdrop or a blend.
 
@@ -157,7 +161,7 @@ All other particles use the emitter, as in LoomUI, also `.particles(engine: "spr
 
 ## 3D scenes
 
-`Scene3D` is drawn on the CPU on every system, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. Moving `cloudShadows` shade the sunlit parts of the scene and `mist` blends low surfaces toward the fog colour. The renderer skips `Particles3D`, tilt-shift and `Panel3D(.layers)`. Shader materials written in Loom shader run for every pixel and read their image, noise and data inputs, those in full Metal draw as `lambert`, `idleFps` is ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second.
+`Scene3D` is drawn on the CPU on every system, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. Moving `cloudShadows` shade the sunlit parts of the scene and `mist` blends low surfaces toward the fog colour. The renderer skips `Particles3D`, tilt-shift and `Panel3D(.layers)`. Shader materials written in Loom shader run for every pixel and read their image, noise, data and `element` inputs, those in full Metal draw as `lambert`, `idleFps` is ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second.
 
 For `.ascii`, LoomDesktop renders a grid of cells with its monospaced font. See the [ASCII farm](../../Sources/LoomGalleryDemos/GalleryAscii.swift) for sky, water, grass and daylight controls. Font metrics and glyph coverage depend on the platform.
 
@@ -221,9 +225,9 @@ Not kept: old children with glass, media, a 3D scene, particles or a text field.
 
 ## Transitions
 
-`.transition(...)` plays every kind, curve and offset with the timing of LoomUI, also with Reduce Motion. A removed view is drawn in its old place, or on its way out, until its exit ends, without taking input or space in the layout.
+`.transition(...)` plays every kind, curve, offset and blur with the timing of LoomUI, also with Reduce Motion, and `below` and `lift` give the order that LoomUI gives. A removed view is drawn in its old place, or on its way out, until its exit ends, without taking input or space in the layout.
 
-Not played: sides with `blur` or `below`, and views in lazy lists. They appear and go at once. An animated update fades views without a transition, as on the Mac.
+Not played: views in lazy lists. They appear and go at once. An animated update fades views without a transition, as on the Mac.
 
 ## Telegram screens
 
@@ -237,7 +241,7 @@ This fills `assets`. With Telegram's `TelegramLibraries.json` beside the prelude
 
 ## Your own components and screens
 
-On Linux and Windows `--overrides folder` shows a screen with the changes in this folder, by the rules in [overrides](../../docs/overrides.md):
+`--overrides folder` shows a screen with the changes in this folder, by the rules in [overrides](../../docs/overrides.md):
 
 ```sh
 swift run LoomDesktop screens/settings.loom --overrides ~/my-loom
@@ -272,6 +276,8 @@ exit(try program.run(window, title: "App") ? 0 : 1)
 
 It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that act on a window, and refuses a screen file.
 
+When the first window can't open, `run` prints the reason and returns `false`. Without a display that is so too, unless `GPUI_HEADLESS` asks for a window that nobody sees. When a later window can't open, the reason is printed too, the app hears that the window closed, and the program goes on as long as another window is open.
+
 While the program runs, every `LoomPresentedWindow` opens in a system window of its own: `makeKeyAndOrderFront` and `orderFront` show it, `orderOut` and `close` take it away, and `title`, `setFrame` and `toggleFullScreen` act on the open window. `minSize` counts from the next time the window is shown. One shown before `run` opens with the first window. The close button of the system asks `closeInterceptor`, and moves and full screen by the user come back to the window. A window that can't become the key window opens as a pop-up without a border and without the focus, and leaves with the window that had the keys when it opened. The other windows stay, and the program ends with the last of them. `ignoresMouseEvents` works on Linux and does nothing on Windows. On Wayland a program neither knows nor sets the place of a window: a pop-up opens at its place in the active window and doesn't move afterwards, and typed text goes to that window even after the pop-up has become the key window, while shortcuts such as Escape then reach neither of them.
 
 Copy the folder `zoneinfo` next to your program to give it newer time zone data than Foundation has. Create `LoomHostProgram` before you use a time zone: ICU reads the folder only once.
@@ -292,7 +298,7 @@ A name whose picture arrives later or changes is announced with `LoomImageNames`
 
 ## Backdrops
 
-`.backdrop(blur:, saturation:, brightness:)`, the materials and `variableBlur` blur what is drawn below the view. `window`, `hudWindow`, `titlebar`, `popover` and `light` use the values in the `effect-metrics` topic. The tones of `dark`, `ultraDark`, `menu` and `selection` come from the system on macOS, so here they are approximate. `variableBlur` fades between the blurred and the sharp picture. `behindWindow` blurs within the window, and `followsWindow` has no inactive look. Where nothing can be blurred, as in a turned view, a material is an opaque plate in its own tone under its `tint`, so `dark` and `ultraDark` stay dark in both themes. The plate also stands in for the materials while the system reduces transparency, as on macOS. A plain `blur` gets a panel in a turned view and keeps blurring with reduced transparency, and `variableBlur` gets nothing in a turned view.
+`.backdrop(blur:, saturation:, brightness:)`, the materials and `variableBlur` blur what is drawn below the view. `window`, `hudWindow`, `titlebar`, `popover` and `light` use the values in the `effect-metrics` topic. The tones of `dark`, `ultraDark`, `menu` and `selection` come from the system on macOS, so here they are approximate. `variableBlur` fades between the blurred and the sharp picture. `behindWindow` blurs within the window, and `followsWindow` has no inactive look. Where nothing can be blurred, as in a turned view, a material is an opaque plate in its own tone under its `tint`, so `dark` and `ultraDark` stay dark in both themes. A plain `blur` gets a panel there, and `variableBlur` gets nothing. The same happens everywhere while the system reduces transparency or while the processor draws the window.
 
 On a renderer without effects the host draws what is below the view into a small bitmap, blurs it and keeps it while nothing in it changes. A larger blur uses a smaller bitmap, as on the GPU.
 
@@ -358,13 +364,15 @@ Inside a view that is drawn into a picture first (a blur, a layer effect, a flig
 
 The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux. It needs Rust, Swift 6.2, Python 3 and, on macOS, Xcode's Metal toolchain. `LOOM_HOST_CAPTURE=0` leaves out `--shot`. In a build with `--shot`, the environment variable `LOOM_HOST_EFFECTS=0` turns the effects of the renderer off when a program runs, so the software path can be tested on every system: `LOOM_HOST_EFFECTS=0 swift test`.
 
+On macOS LoomDesktop draws with the LoomUI of Linux and Windows. `package.sh` chooses it. Set `LOOM_PORTABLE=1` for `swift build`, `swift run` and `swift test` in this folder and use a scratch folder of its own for them, because the package at the root builds LoomUI for Core Animation without it.
+
 The Rust crates are optimized together (thin LTO). After a change in Rust that takes about a minute more, and `CARGO_PROFILE_RELEASE_LTO=false ./package.sh` leaves it out. On Linux with glibc 2.36 or newer the program has packed relocations and needs at least that glibc to run.
 
 On Linux x86_64 the package has the host library twice: for every processor, and in `glibc-hwcaps/x86-64-v3` for those with AVX2, which most have since 2013 (Intel) and 2015 (AMD). glibc 2.33 and newer loads the right one by itself, an older one takes the first. The second one takes as long to build as the first, and `LOOM_HOST_AVX2=0 ./package.sh` leaves it out. To try the first one on a processor with AVX2, start the program with `GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2`.
 
 ## Check
 
-On Linux and Windows, a capture-enabled build can run [document tests](../../Sources/LoomCompiler/Docs/testing.md) without a window. Pass a screen, its test file or a directory. Each test starts with fresh state, a virtual clock and its own screen. The runner reports failures by file, line and test name. A failed test or an empty selection sets exit status 1.
+A capture-enabled build can run [document tests](../../Sources/LoomCompiler/Docs/testing.md) without a window. Pass a screen, its test file or a directory. Each test starts with fresh state, a virtual clock and its own screen. The runner reports failures by file, line and test name. A failed test or an empty selection sets exit status 1.
 
 ```sh
 ./LoomDesktop --test ../../Sources/LoomCompiler/Docs/recipes/chat.recipe.test.loom --filter "opens at the bottom"
@@ -378,6 +386,8 @@ Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.librarie
 ```sh
 ./LoomDesktop demo/welcome.loom --click 60,220 --click 200,220 --type Loom --scroll 200,500,0,-200 --shot out.png
 ```
+
+In a window of `LoomHostProgram`, `--shot` also waits for pictures that the program still makes for its views, up to five seconds after a view asked for them.
 
 `--tap id` clicks the middle of the visible part of the element with this id. If the element is hidden, clipped, outside the window or doesn't respond to taps, LoomDesktop says why and exits with an error, like `tap("id")` in a document test.
 
@@ -538,9 +548,9 @@ powershell -ExecutionPolicy Bypass -File Tests\access\windows.ps1 -App dist\Loom
 
 With the portable PlatformServices package beside Loom in a Telegram checkout, LoomDesktop installs the Windows general pasteboard at startup. For separate checkouts set `LOOM_PLATFORM_SERVICES` to the absolute path of that package. The package must build on Windows. The standalone demo without this dependency retains GPUI's text clipboard. The provider delegates named boards and other services to the installed platform.
 
-Windows publishes Unicode text, UniformResourceLocatorW with a plain text fallback, ordered wide CF_HDROP paths and the registered PNG format. The limits are 4 MiB each for text and file lists, 4,096 paths, 128 KiB for URLs and 16 MiB for PNG. Readers choose the first usable type in their own preference order. A sequence change invalidates an in-progress read or incremental write. Each copy starts a new offer. Use `setData(_:forType: .png)` for encoded bytes. A picture that another program offers only as a bitmap (CF_DIB) is read as PNG. The host cannot render clipboard images without an isolated decoder.
+The pasteboard is `WindowsPasteboard` of PlatformServices, `ClipboardTransport` connects it to the clipboard. Windows publishes Unicode text, HTML Format, Rich Text Format, UniformResourceLocatorW with a plain text fallback, ordered wide CF_HDROP paths and types of the app under their own names. A picture goes out as PNG and as a bitmap (CF_DIB), for programs that read only one of them, and a bitmap of another program is read as PNG. The limits are 64 MiB for each picture format, 128 KiB for URLs and 4 MiB for everything else, with at most 4,096 paths. A larger block isn't copied into memory. Readers choose the first usable type in their own preference order. A link offered without text is read as text too. A sequence change invalidates an in-progress read. Each copy starts a new offer, and a concealed one carries the marks that keep it out of the clipboard history and the cloud. Use `setData(_:forType: .png)` for encoded bytes. The host doesn't decode PNG or other encoded pictures, that is left to the isolated decoder of the app.
 
-Run `swift test` here with the desktop GPUI library on the library search path. On Windows put its directory on PATH as well. The default tests use a fake owner. Set `LOOM_CLIPBOARD_SMOKE=1` for native round trips, fixture comparison and the handle check. Set `LOOM_CLIPBOARD_INTEROP=1` in an unlocked, disposable Windows desktop to also exercise Notepad and Explorer. These tests replace the clipboard and the interactive test sends keyboard input. Keep the desktop idle until it finishes.
+Run `swift test` here with the desktop GPUI library on the library search path. On Windows put its directory on PATH as well. The default tests use a fake owner. Set `LOOM_CLIPBOARD_SMOKE=1` for native round trips and the handle check. Set `LOOM_CLIPBOARD_INTEROP=1` in an unlocked, disposable Windows desktop to also exercise Notepad and Explorer. These tests replace the clipboard and the interactive test sends keyboard input. Keep the desktop idle until it finishes.
 
 ## Windows parser helpers
 
@@ -556,7 +566,7 @@ A view with `.preventsCapture()` keeps the window out of screenshots, recordings
 
 LoomDesktop also installs the Windows monitors as `Platform.current.screens`. The Rust host lists them in physical pixels with their work area, DPI and refresh rate, and `WindowsDisplayLayout` maps them to logical screens. `main` is the screen under the foreground window, or the primary one without such a window. The process must be DPI aware for physical values, which the LoomDesktop manifest declares.
 
-`observeParameters` reports monitors that are connected, disconnected, moved, resized or change their refresh rate. A burst of changes is reported once, after 100 ms without a new one, and only if the screens differ. A change of the work area alone, such as a moved taskbar, is not reported. `--verbose` prints the screens at startup and after each change.
+The list is read again when a monitor is connected, disconnected, moved, resized, or changes its work area or refresh rate, and `observeParameters` reports it. A burst of changes is reported once, after 100 ms without a new one, and only if the screens differ. `--verbose` prints the screens at startup and after each change.
 
 `windowInfo(number:)` describes a window of any program by its handle: the process, its name, the title and the visible frame in the coordinates of these screens. Hidden and minimized windows and those on another virtual desktop have no description. Neither do Start and Search. The window of a Store app belongs to the Application Frame Host, so that is its process, and its name is the title. A program that hangs is not waited for. If Windows doesn't let LoomDesktop open the process, the name is missing.
 
@@ -592,7 +602,7 @@ LoomDesktop installs the system media transport controls as `Platform.current.me
 
 ## Idle time
 
-LoomDesktop answers `Platform.current.input.idleTime` on Linux and Windows. The Rust host asks Mutter's `IdleMonitor` or the X11 screen saver extension on Linux and `GetLastInputInfo` on Windows, and `LinuxIdleTime` and `WindowsIdleTime` turn the readings into seconds. A Wayland session never uses the X11 reading. Without an answer from the system, the time since the last key, click, scroll or pointer move in the window is used.
+LoomDesktop answers `Platform.current.input.idleTime` on Linux and Windows. On Linux the Rust host reads idle time from Mutter's `IdleMonitor`, then from the Wayland `ext-idle-notify-v1` protocol on KDE, Sway, Hyprland and other compositors, and finally from the X11 screen saver extension. On Windows it reads `GetLastInputInfo`. `LinuxIdleTime` and `WindowsIdleTime` turn the readings into seconds. A Wayland session never uses the X11 reading. Without an answer from the system, the time since the last key, click, scroll or pointer move in the window is used.
 
 `LOOM_IDLE_SMOKE` turns on the native test on Windows. It moves the pointer.
 
@@ -603,6 +613,10 @@ LoomDesktop reports the connection that Windows uses for the internet as `Platfo
 On Linux the state comes from the NetworkMonitor portal over the connection of the file panels. The platform service checks again after a signal because the route can change a little later.
 
 On both systems the state includes the local address the system would use for the internet. This lets the app notice a change of network even when the connection stays up and the cost stays the same. Asking for the address sends nothing.
+
+## Windows proxy
+
+`Platform.current.systemProxy` is `WindowsSystemProxy.system` of PlatformServices. It reads the proxy settings of the user, including automatic detection and a configuration script. For an address it answers with a direct connection, a SOCKS5 proxy, or that the proxy can't be used, for example because it is an HTTP proxy. A script has to name a SOCKS5 proxy `SOCKS host:port`: WinHTTP skips `SOCKS5 host:port` without an error, so `SOCKS5 host:port; DIRECT` is answered with a direct connection. A script can take seconds, so ask with a completion handler. LoomDesktop doesn't use the answer itself.
 
 ## Windows appearance
 
@@ -629,6 +643,8 @@ A click and the Enter or Space key activate the icon, the middle button is the s
 ## Windows taskbar button
 
 `Platform.current.application.dockBadgeLabel` shows an unread count on the taskbar button of every window. The number is drawn for the DPI of the window, counts above 99 become `99+`, and a label that is not a number shows nothing. It is set again when Explorer restarts or a window opens. `WindowsPlatform.describeUnread` makes the description for screen readers. `requestUserAttention` flashes the button three times, or until the window is in front when the request is critical, and does nothing while the app is in front.
+
+`Platform.current.application.icon` puts a picture of the app's choice on every window, also on one that opens later, in the sizes for the DPI of the window. `nil` brings back the icon of the program. Set it on the main thread. `LOOM_ICON_SMOKE=1` makes `swift test --filter ApplicationTests` read the icon of a real window back.
 
 ## Windows sounds
 
@@ -807,7 +823,7 @@ GPUI_TEST_ISOLATED_DISPLAY=$WAYLAND_DISPLAY dbus-run-session -- cargo test --fea
 
 ## GNOME Shell search
 
-Ordinary LoomDesktop windows leave search off. An application that wants to share results with GNOME Shell can opt in at startup with a dedicated D-Bus name and object path.
+Ordinary LoomDesktop windows leave search off. An application that wants to share results with GNOME Shell can opt in at startup with a dedicated D-Bus name and object path. A program that is not LoomDesktop itself, such as one that links the `LoomDesktopHost` library, imports `LinuxPortal`, which is a library product of this package on Linux, and calls it after it has made its `LoomHostProgram`.
 
 ```swift
 LinuxPlatform.install(searchProvider: (busName: "org.example.Contacts.Search", objectPath: "/org/example/Contacts/Search"))
@@ -845,11 +861,17 @@ LoomDesktop also shows the current track to the desktop and receives media keys 
 
 `Platform.current.location` uses the Location portal over the connection of the file panels. A request opens a session, waits for permission, takes the first place and closes the session. The host drops a place whose latitude, longitude or accuracy is missing, not finite or out of range. An altitude, speed, heading or time that is unknown or broken is left out.
 
+## Linux proxy
+
+`Platform.current.systemProxy` asks the ProxyResolver portal over the connection of the file panels. The desktop reads its own proxy settings, and a configuration script (PAC) runs outside the app. For an address the answer is a direct connection, a SOCKS5 proxy, or that the proxy can't be used, for example because it is an HTTP proxy. A refused, broken or missing answer also means that the proxy can't be used, never that there is none. Without a portal, or with one that doesn't know the lookup, the proxy variables of the environment count, such as `https_proxy` and `no_proxy`. A script can take seconds, so ask with a completion handler. LoomDesktop only hands the answer to the app and doesn't change its own connections.
+
 ## Linux camera
 
-`Platform.current.capturePermissions` asks for the camera through the Camera portal over the file panel connection. A session from `Platform.current.makeCameraSession(uniqueID:)` waits for permission before resolving the selected camera. A denial or a failed portal request stops the session. Desktop apps on Linux need no permission for the microphone.
+`Platform.current.capturePermissions` asks for the camera through the Camera portal over the file panel connection. A session from `Platform.current.makeCameraSession(uniqueID:)` waits for permission before resolving the selected camera. A denial or a failed portal request stops the session. Desktop apps on Linux need no permission for the microphone, with or without a portal.
 
 `package.sh` enables the PipeWire reader when pkg-config finds PipeWire 1.0 or later. On Ubuntu 24.04 install `libpipewire-0.3-dev` and `libclang-dev`. For a manual Cargo build add `pipewire-camera` to the host features. The host opens the portal's remote on the connection that requested access and selects the video source whose V4L2 path matches the device. It accepts mapped I420, NV12 and YUY2 buffers. A build without PipeWire or a host without a portal can read V4L2 directly only after the installed permission service grants access.
+
+`Platform.current.makeStoryCamera` shows the live picture in a `CameraLayer` and takes upright photos. Films need encoders, and LoomDesktop has none of its own on Linux. The program sets `LoomHostProgram.filmEncoders`, and `cameraVideoRecorder` is nil without them. `videoMessageMovies` also needs the `mediaEditing` of the platform that was installed before the window. `PortableMovieWriter` writes the MP4, and `HostFilmJoin` joins the parts of a round video message and trims them to 1/600 of a second. It encodes them again; one whole part is copied as it is. A cancelled or failed join leaves no file. The camera and the microphone open when the app starts them and close when it stops them.
 
 ## Linux microphone
 
@@ -917,6 +939,12 @@ With `LOOM_KEYBOARD_SMOKE=1`, `swift test --filter GlobalShortcutTests` presses 
 
 `LOOM_LAUNCHER_SMOKE=1` makes `swift test --filter LauncherTests` send a few counts on the session bus.
 
+## Linux window icon
+
+`Platform.current.application.icon` puts a picture of the app's choice on every window, also on one that opens later, and `nil` takes it away again. Set it on the main thread. On X11 the picture goes into `_NET_WM_ICON` in 16, 32, 48, 128 and 256 pixels, as far as one request of the server allows. The window manager, a list of windows or a taskbar may prefer the icon of the desktop file, as GNOME does. A Wayland window keeps the icon of the desktop file, because GPUI doesn't give out its `xdg_toplevel`.
+
+With a private X server, `GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY cargo test --features capture chosen_icon -- --ignored` in `Devkit/gpui` reads the icon of a real window back.
+
 ## Linux file icons, thumbnails and previews
 
 `Platform.current.workspace.iconImage` finds the type of a file by its name in the shared MIME database and draws the icon of the user's theme. The name of the theme comes from the Settings portal, once per launch. Parents of the theme follow, then Adwaita, breeze and hicolor. PNG and SVG icons are read, XPM icons are not, and an SVG icon can't load other files.
@@ -959,6 +987,6 @@ For the native test, set `LOOM_FPRINT_SMOKE` to a program that operates a reader
 
 ## Linux displays
 
-LoomDesktop also installs the monitors of the session as `Platform.current.screens`. The Rust host reads them from `wl_output` and `xdg_output` on Wayland and from RandR 1.5 on X11, and `LinuxDisplayLayout` maps them to screens. A fractional Wayland scale comes from the logical size. X11 has one scale for all monitors, chosen the way GPUI chooses it. Its work areas come from `_GTK_WORKAREAS_D<n>`, or from `_NET_WORKAREA` with a single monitor. Wayland reports no work area and no primary monitor.
+LoomDesktop also installs the monitors of the session as `Platform.current.screens`. The Rust host reads them from `wl_output` and `xdg_output` on Wayland and from RandR 1.5 on X11, and `LinuxDisplayLayout` maps them to screens. A fractional Wayland scale comes from the logical size. X11 has one scale for all monitors, chosen the way GPUI chooses it. Its work areas come from `_GTK_WORKAREAS_D<n>`, or from `_NET_WORKAREA` with a single monitor. Wayland reports no work area and no primary monitor. `main` is the screen that shows the front window of the program, as on [Windows](#windows-displays), where the foreground window of any program counts. Until a window is active it is the first screen. A new window opens on the monitor of the front window in an X11 session too. On Wayland the compositor decides where.
 
 `observeParameters` reports a burst of changes once, after 100 ms, and only if the screens differ. `--verbose` prints the screens at startup and after each change. For the native test, set `LOOM_MONITORS_SMOKE` to the expected monitors, such as `DP-1 0,0 2560x1440 @1.5 60`.

@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -12,7 +13,7 @@ final class ChartTests: XCTestCase {
     }
 
     private func open(type: String = "line", count: Int = 5, range: String = "[0.0, 1.0]", bound: Bool = true,
-                      chart: [String] = [], preview: [String] = ["minRange: 0.1"]) throws -> Screen {
+                      chart: [String] = [], preview: [String] = ["minRange: 0.1"], onTap: String = "") throws -> Screen {
         let days = (0..<count).map { "\(1_704_067_200 + $0 * 86_400).0" }.joined(separator: ", ")
         let joined = (0..<count).map { "\(($0 + 1) * 10).0" }.joined(separator: ", ")
         let left = (0..<count).map { "\(($0 + 1) * 5).0" }.joined(separator: ", ")
@@ -31,7 +32,7 @@ final class ChartTests: XCTestCase {
         VStack(spacing: 0) {
             \(call("Chart", chart)).height(250).fillWidth()
                 .onZoom { emit("zoom", x, index) }
-                .onZoomOut { emit("zoomOut") }
+                .onZoomOut { emit("zoomOut") }\(onTap.isEmpty ? "" : ".onTap { \(onTap) }")
             \(call("ChartPreview", preview)).height(48).fillWidth()
                 .onChange { emit("range", newValue) }
             ChartLegend(series: series\(bound ? ", visible: $visible" : "")).fillWidth()
@@ -192,6 +193,14 @@ final class ChartTests: XCTestCase {
         events = []
         tap(screen, CGPoint(x: 384, y: 100))
         XCTAssertEqual(events, ["zoom 1704412800 4"])
+    }
+
+    func testAClickThatTheChartDoesNotTakeRunsItsTap() throws {
+        for (option, wanted) in [("zoomable: true", "zoom 1704240000 2"), ("zoomable: false", "tapped")] {
+            let screen = try open(chart: [option], onTap: "emit(\"tapped\")")
+            tap(screen, CGPoint(x: 200, y: 100))
+            XCTAssertEqual(events, [wanted])
+        }
     }
 
     func testClickingTheTooltipOpensTheDayItNames() throws {
@@ -375,5 +384,26 @@ final class ChartTests: XCTestCase {
             return .bars([rects[1]])
         })
         XCTAssertEqual(hovered.count, 2)
+    }
+
+    func testAreaFillsSitBelowAllLinesInMacLayerOrder() throws {
+        let source = """
+        let days = [1704067200, 1704153600, 1704240000, 1704326400]
+        let series = [
+            ["id": "a", "name": "A", "color": "#00FF00", "darkColor": "#00FF00", "values": [53, 53, 53, 53]],
+            ["id": "b", "name": "B", "color": "#FF0000", "darkColor": "#FF0000", "values": [100, 100, 100, 100]]
+        ]
+        ZStack {
+            Chart(type: "area", series: series, x: days, header: false, animated: false).frame(width: 240, height: 160)
+        }.frame(width: 240, height: 160)
+        """
+        let picture = try XCTUnwrap(TestPNG.decode(try PaintStage(source, CGSize(width: 240, height: 160)).shot()))
+        let x = picture.width / 2
+        let rows = (0..<picture.height).map { (y: $0, color: picture.rgb(x, $0)) }
+        let greenLine = try XCTUnwrap(rows.max { ($0.color.g - $0.color.r) < ($1.color.g - $1.color.r) })
+        XCTAssertGreaterThanOrEqual(greenLine.color.g, 240, "peak=\(greenLine)")
+        XCTAssertLessThanOrEqual(greenLine.color.r, 10, "peak=\(greenLine)")
+        let below = picture.rgb(x, greenLine.y + 4)
+        XCTAssertGreaterThan(below.g, below.r, "below=\(below)")
     }
 }

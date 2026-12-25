@@ -2,6 +2,7 @@
 import LoomCompiler
 import LoomCore
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomNavigation
 @testable @_spi(LoomDesktop) import LoomUI
 import XCTest
@@ -21,7 +22,7 @@ final class HostedHitPolicyTests: XCTestCase {
     }
 
     override func tearDown() {
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
         (stage, window, hosted, heard) = (nil, nil, [:], [])
         super.tearDown()

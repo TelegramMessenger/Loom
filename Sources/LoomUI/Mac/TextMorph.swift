@@ -2,8 +2,8 @@ import Foundation
 import LoomCore
 
 final class TextMorph {
-    static let maxGlyphs = 600
-    static let timing = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
+    static var maxGlyphs: Int { LoomTextMorph.maxLetters }
+    static let timing = LoomCurve.timingFunction(TextMorphTiming.easeTiming)
     static let easeOut = CAMediaTimingFunction(name: .easeOut)
 
     let container: CALayer
@@ -221,7 +221,7 @@ final class TextMorph {
                 }
             }
             if let a {
-                let shrink = CATransform3DScale(CATransform3DMakeTranslation(0, -2, 0), 0.82, 0.82, 1)
+                let shrink = CATransform3DScale(CATransform3DMakeTranslation(0, TextMorphTiming.removedOffsetY, 0), TextMorphTiming.removedScale, TextMorphTiming.removedScale, 1)
                 for step in plan.removed {
                     let l = glyph(a, step.glyph, outgoing)
                     l.position = CGPoint(x: l.position.x + shift.x, y: l.position.y + shift.y)
@@ -232,7 +232,7 @@ final class TextMorph {
             fills(true, false)
             fills(false, true)
             if let b {
-                let lift = CATransform3DScale(CATransform3DMakeTranslation(0, 3, 0), 0.88, 0.88, 1)
+                let lift = CATransform3DScale(CATransform3DMakeTranslation(0, TextMorphTiming.insertedOffsetY, 0), TextMorphTiming.insertedScale, TextMorphTiming.insertedScale, 1)
                 for step in plan.inserted {
                     let l = glyph(b, step.glyph, incoming)
                     TextMorph.fade(l, from: 0, to: 1, duration: timing.fadeIn, delay: step.delay)
@@ -263,7 +263,7 @@ final class TextMorph {
         }
         let counts = TextMorphCounts(moved: plan.moves.count, removed: plan.removed.count, inserted: plan.inserted.count, lines: lines)
         return TextMorph(container: stage.container, target: new.box.serial, size: new.bounds.size,
-                         total: max(stage.timing.settle, plan.insertionEnd, plan.removalEnd), counts: counts,
+                         total: stage.timing.glyphTotal(for: plan), counts: counts,
                          drawn: Drawn(side: new, ink: new.box.inkVersion, atlas: b, scale: rawScale, space: space))
     }
 
@@ -320,7 +320,7 @@ final class TextMorph {
         let counts = TextMorphCounts(moved: moved + plan.moves.count, removed: plan.removed.count, inserted: plan.inserted.count,
                                      lines: max(old.box.lines.count, new.box.lines.count))
         return TextMorph(container: stage.container, target: new.box.serial, size: new.bounds.size,
-                         total: max(stage.timing.settle, plan.insertionEnd, plan.removed.isEmpty ? 0 : plan.removalEnd), counts: counts)
+                         total: stage.timing.glyphTotal(for: plan), counts: counts)
     }
 
     static func lines(from old: Side, to new: Side, window: TextMorphDiff.Window? = nil, shift: CGPoint, scale rawScale: CGFloat, space: CGColorSpace, curve: LoomCurve? = nil) -> TextMorph? {
@@ -340,14 +340,14 @@ final class TextMorph {
         let moved = stage.keep(bands.kept, of: b, newRaster)
         let timing = TextMorphBandTiming(count: max(bands.old.count, bands.new.count))
         if let a, let oldRaster {
-            let sink = CATransform3DMakeTranslation(0, -3, 0)
+            let sink = CATransform3DMakeTranslation(0, TextMorphBandTiming.removedOffsetY, 0)
             for (i, band) in bands.old.enumerated() {
                 let l = stage.layer(a, oldRaster.contents(band), oldRaster.frame(band).offsetBy(dx: shift.x, dy: shift.y), in: stage.outgoing)
                 fade(l, from: 1, to: 0, duration: TextMorphBandTiming.fadeOut, delay: Double(i) * timing.step)
                 transform(l, from: CATransform3DIdentity, to: sink, duration: TextMorphBandTiming.fadeOut, delay: Double(i) * timing.step)
             }
         }
-        let rise = CATransform3DMakeTranslation(0, 3, 0)
+        let rise = CATransform3DMakeTranslation(0, TextMorphBandTiming.insertedOffsetY, 0)
         for (i, band) in bands.new.enumerated() {
             let l = stage.layer(b, newRaster.contents(band), newRaster.frame(band), in: stage.incoming)
             let delay = TextMorphBandTiming.lead + Double(i) * timing.step
@@ -357,7 +357,7 @@ final class TextMorph {
         let counts = TextMorphCounts(moved: moved, removed: bands.old.count, inserted: bands.new.count,
                                      lines: plan.keepsLines ? max(old.box.lines.count, new.box.lines.count) : timing.count)
         return TextMorph(container: stage.container, target: new.box.serial, size: new.bounds.size,
-                         total: plan.keepsLines ? max(stage.timing.settle, timing.end) : timing.end, counts: counts)
+                         total: stage.timing.bandTotal(for: timing, keepsLines: plan.keepsLines), counts: counts)
     }
 
     func run() {

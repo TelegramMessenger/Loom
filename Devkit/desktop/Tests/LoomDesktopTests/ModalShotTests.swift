@@ -1,5 +1,6 @@
 #if LOOM_CAPTURE && LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -24,7 +25,7 @@ final class ModalShotTests: XCTestCase {
 
     override func tearDown() {
         LoomModalView.closeAll()
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         Desktop.drawsFrames = wasDrawing
         LoomModalView.reduceMotion = wasReduced
         LoomHostMotion.now = { LoomHostClock.now }

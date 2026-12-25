@@ -18,6 +18,7 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
     var movesIn: LoomHostWindow? { layer?.movesIn }
     private(set) var pose = Pose()
     private(set) var moves: Bool
+    private(set) var isOver = false
     private let sample: () -> (pose: Pose, ended: Bool)
     private let mask: LoomLayerKeyframeMask?
     let transitionEnd: Double?
@@ -66,7 +67,7 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
             changed()
         }
         guard next.ended else { return true }
-        moves = false
+        (moves, isOver) = (false, true)
         let done = completion
         completion = nil
         if !holdsLastFrame { ended() }

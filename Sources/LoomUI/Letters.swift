@@ -46,7 +46,7 @@ public final class LoomLetters {
         #endif
     }
 
-    static let maxLetters = 4000
+    static var maxLetters: Int { LoomTextPathLayout.maxPhysicsLetters }
 
     init?(box: TextBox, color: CGColor, bounds: CGRect, scale rawScale: CGFloat, inset: Insets, align: Align, space: CGColorSpace) {
         let hosted = box.key.host != nil

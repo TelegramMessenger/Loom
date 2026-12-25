@@ -96,11 +96,6 @@ final class LoomShaderTextures {
         }
     }
 
-    private static func permits(_ element: Element, consumer: Element?) -> Bool {
-        if element === consumer || element.style.preventsCapture { return false }
-        return element.children.allSatisfy { permits($0, consumer: consumer) }
-    }
-
     private func prepare() {
         guard let state, state.inputs === self, let renderer, renderer.trust == .app, let device = LoomShaders.shared.device else { return }
         let view = renderer.hostView as? LoomView
@@ -154,14 +149,9 @@ final class LoomShaderTextures {
                 image = asset
             case let .element(id):
                 guard let element = view?.element(id: id), let layer = element.renderObject as? CALayer,
-                      Self.permits(element, consumer: state.consumerElement) else { clear(slot); continue }
-                var ancestor: Element? = element
-                while let item = ancestor, !item.style.preventsCapture && !item.style.hidden && item !== state.consumerElement { ancestor = item.parent }
-                guard ancestor == nil else { clear(slot); continue }
-                let w = ceil(layer.bounds.width * renderer.scale), h = ceil(layer.bounds.height * renderer.scale)
-                guard let pw = Int(exactly: w), let ph = Int(exactly: h) else { clear(slot); continue }
-                width = pw
-                height = ph
+                      LoomElementTexture.permits(element, for: state.consumerElement),
+                      let pixels = LoomElementTexture.pixels(layer.bounds.size, scale: renderer.scale) else { clear(slot); continue }
+                (width, height) = pixels
                 var active = false
                 var playing = false
                 Self.hash(layer, into: &signature, active: &active, playing: &playing)

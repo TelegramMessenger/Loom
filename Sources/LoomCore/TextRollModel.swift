@@ -1,4 +1,5 @@
 import Foundation
+import LoomCoreAnimation
 
 public struct TextRollSpec: Equatable, Sendable {
     public var pending = false
@@ -27,22 +28,40 @@ public struct TextRollPlayback {
         case rolling(Double)
     }
 
+    public enum Trigger: Equatable {
+        case text, pending, keep, play(start: Double)
+    }
+
     private var played = 0.0
     private var run: (start: Double, end: Double, duration: Double, curve: LoomTimingCurve)?
 
     public init() {}
-
     public mutating func stop() { run = nil }
+    public mutating func reset() { (played, run) = (0, nil) }
 
-    public mutating func phase(_ spec: TextRollSpec?, at now: Double, media: Double, on clock: (Double) -> Double) -> Phase {
+    public mutating func trigger(_ spec: TextRollSpec?, media: Double) -> Trigger {
         guard let spec, !spec.pending, spec.at > 0 else {
             run = nil
             return spec?.pending == true ? .pending : .text
         }
-        if spec.at != played {
-            let start = clock(spec.at + spec.delay)
-            played = spec.at
-            run = spec.at + spec.delay + spec.duration > media ? (start, start + spec.duration, spec.duration, LoomTimingCurve(spec.curve)) : nil
+        guard spec.at != played else { return .keep }
+        played = spec.at
+        let start = spec.at + spec.delay
+        if start + spec.duration > media { return .play(start: start) }
+        run = nil
+        return .text
+    }
+
+    public mutating func phase(_ spec: TextRollSpec?, at now: Double, media: Double, on clock: (Double) -> Double) -> Phase {
+        switch trigger(spec, media: media) {
+        case .text: return .text
+        case .pending: return .pending
+        case let .play(raw):
+            if let spec {
+                let start = clock(raw)
+                run = (start, start + spec.duration, spec.duration, LoomTimingCurve(spec.curve))
+            }
+        case .keep: break
         }
         guard let run, now < run.end else { return .text }
         return now < run.start ? .waiting : .rolling(run.curve.value(at: (now - run.start) / run.duration))
@@ -54,6 +73,11 @@ public enum TextRollModel {
         public let value: Int
         public let byte: Int
         public let unit: Int
+    }
+
+    public struct Plan {
+        public let digits: [(digit: Digit, steps: Int)]
+        public let still: [(bytes: Range<Int>, units: Range<Int>)]
     }
 
     public struct MorphSample: Equatable, Sendable {
@@ -80,11 +104,12 @@ public enum TextRollModel {
         return MorphSample(offsetY: offset, scale: scale, opacity: Float(1 - amount))
     }
 
-    public static func digits(in text: String, outside pictures: [Range<Int>] = []) -> [Digit] {
+    public static func digits(in text: String, outside pictures: [Range<Int>] = [], outsideUnits: [Range<Int>] = []) -> [Digit] {
         var digits: [Digit] = [], byte = 0, unit = 0
         for character in text {
             let bytes = character.utf8
-            if bytes.count == 1, let code = bytes.first, (48...57).contains(code), !pictures.contains(where: { $0.contains(byte) }) {
+            if bytes.count == 1, let code = bytes.first, (48...57).contains(code),
+               !pictures.contains(where: { $0.contains(byte) }), !outsideUnits.contains(where: { $0.contains(unit) }) {
                 digits.append(Digit(value: Int(code) - 48, byte: byte, unit: unit))
             }
             byte += bytes.count
@@ -94,9 +119,8 @@ public enum TextRollModel {
     }
 
     public static func digitSteps(digits: [Int], turns: Int) -> [Int] {
-        var result: [Int] = []
+        var result: [Int] = [], prefix = 0
         result.reserveCapacity(digits.count)
-        var prefix = 0
         for value in digits {
             prefix = min(prefix * 10 + value, 1_000_000)
             result.append(value + 10 * min(turns, prefix / 10))
@@ -104,24 +128,35 @@ public enum TextRollModel {
         return result
     }
 
+    public static func plan(in text: String, outside pictures: [Range<Int>] = [], outsideUnits: [Range<Int>] = [], turns: Int) -> Plan? {
+        let found = digits(in: text, outside: pictures, outsideUnits: outsideUnits)
+        guard !found.isEmpty, found.count <= maxDigits else { return nil }
+        var still: [(bytes: Range<Int>, units: Range<Int>)] = [], byte = 0, unit = 0
+        for digit in found {
+            if byte < digit.byte { still.append((byte..<digit.byte, unit..<digit.unit)) }
+            (byte, unit) = (digit.byte + 1, digit.unit + 1)
+        }
+        if byte < text.utf8.count { still.append((byte..<text.utf8.count, unit..<text.utf16.count)) }
+        return Plan(digits: Array(zip(found, digitSteps(digits: found.map(\.value), turns: turns))), still: still)
+    }
+
+    @inline(__always)
+    public static func visibleSteps(at progress: Double, steps: Int) -> ClosedRange<Int> {
+        let position = progress * Double(steps)
+        return (Int(position.rounded(.down))...Int(position.rounded(.up))).clamped(to: 0...steps)
+    }
+
     public static func sampleCount(duration: Double) -> Int {
         guard duration.isFinite, duration > 0 else { return 2 }
         return Int(max(2, min(1200, ceil(duration * 120))))
     }
 
+    public static func progressSamples(duration: Double, curve: LoomTiming) -> [Double] {
+        let samples = sampleCount(duration: duration), timing = LoomTimingCurve(curve)
+        return (0...samples).map { timing.value(at: Double($0) / Double(samples)) }
+    }
+
     public static func cubicBezierProgress(_ x: Double, x1: Double, y1: Double, x2: Double, y2: Double) -> Double {
-        func bezier(_ t: Double, _ a: Double, _ b: Double) -> Double {
-            let u = 1 - t
-            return 3 * u * u * t * a + 3 * u * t * t * b + t * t * t
-        }
-        let target = max(0, min(1, x))
-        var low = 0.0, high = 1.0, t = target
-        for _ in 0..<32 {
-            let value = bezier(t, x1, x2)
-            if abs(value - target) < 1e-6 { break }
-            if value < target { low = t } else { high = t }
-            t = (low + high) / 2
-        }
-        return bezier(t, y1, y2)
+        LoomCurve.bezier(x1, y1, x2, y2, max(0, min(1, x)))
     }
 }

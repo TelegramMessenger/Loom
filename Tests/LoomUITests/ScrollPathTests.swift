@@ -145,6 +145,38 @@ final class ScrollPathTests: XCTestCase {
         XCTAssertEqual(host.foreground.position.y, scroll.scrollOffset.y, accuracy: 0.01)
     }
 
+    func testAViewWithAFixedPathRestsAtThePoseOfTheOffsetWithoutTheDocument() throws {
+        let (view, scroll, _) = try page(path, extra: "Rect().frame(width: 40, height: 20).offset(x: 10, y: 100).scrollPath(offset: 0, at: [0, 200], y: [100, 0], scale: [1, 0.5]).id(\"fixed\")")
+        let fixed = try XCTUnwrap(view.element(withId: "fixed")?.renderObject as? CALayer)
+        XCTAssertNil(fixed.animation(forKey: "loom.scrollPath.position"))
+        view.scroll(scroll, by: 100)
+        view.updateNow()
+        let move = try XCTUnwrap(fixed.animation(forKey: "loom.scrollPath.position") as? CAKeyframeAnimation)
+        XCTAssertEqual((move.values as? [NSValue])?.map(\.pointValue), [CGPoint(x: 0, y: -50), CGPoint(x: 0, y: -50)])
+        let grow = try XCTUnwrap(fixed.animation(forKey: "loom.scrollPath.transform") as? CAKeyframeAnimation)
+        XCTAssertEqual((grow.values as? [NSValue])?.first?.caTransform3DValue.m11 ?? 0, 0.75, accuracy: 0.001)
+        view.scroll(scroll, by: -100)
+        view.updateNow()
+        XCTAssertNil(fixed.animation(forKey: "loom.scrollPath.position"))
+    }
+
+    func testAViewInAHostedDocumentRestsAtThePoseOfTheOffset() throws {
+        let host = LoomLayerHost(document: try LoomCompiler.compile("""
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 40, height: 20).offset(x: 10, y: 100).scrollPath(offset: 0, at: [0, 200], y: [100, 0]).id("drop")
+        }.fillWidth().fillHeight()
+        """), trust: .app)
+        let slot = LoomLayerHostSlot(plane: .content, name: "drops")
+        slot.host = host
+        let (view, scroll, _) = try page(path, extra: "Media(\"drops\").fillWidth().fillHeight()", layers: { $0.style.image == "drops" ? slot : nil })
+        host.updateNow()
+        view.scroll(scroll, by: 100)
+        view.updateNow()
+        let drop = try XCTUnwrap(host.element(id: "drop")?.renderObject as? CALayer)
+        let move = try XCTUnwrap(drop.animation(forKey: "loom.scrollPath.position") as? CAKeyframeAnimation)
+        XCTAssertEqual((move.values as? [NSValue])?.last?.pointValue, CGPoint(x: 0, y: -50))
+    }
+
     func testATrackKeepsNoTimesOfAViewAtRest() throws {
         let path = try XCTUnwrap(LoomScrollPath(.record(["offset": .int(0), "at": .list([.int(0), .int(2)]), "y": .list([.int(0), .int(2)])])))
         let track = try XCTUnwrap(path.track(times: [0, 1, 2, 3, 4, 5], offsets: [0, 1, 2, 3, 4, 5], origin: 0, stepped: true))

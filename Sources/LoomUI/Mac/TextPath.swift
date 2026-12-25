@@ -18,11 +18,9 @@ final class TextPathLetters {
     private var state = LoomTextPathLayout.State()
     var placed: LoomTextPathSpec? { state.placed }
     var carried: CGFloat { state.carried }
-    private let layout: (centered: Bool, copies: Int, tracking: CGFloat)
+    private let layout: LoomTextPathSpec
 
-    func builtFor(_ spec: LoomTextPathSpec) -> Bool {
-        layout.centered == spec.centered && layout.copies == spec.copies && layout.tracking == spec.tracking
-    }
+    func builtFor(_ spec: LoomTextPathSpec) -> Bool { layout.sameLayout(as: spec) }
 
     static let maxClusters = LoomTextPathLayout.maxClusters
     static let animationKey = LoomTextPathLayout.animationKey
@@ -66,7 +64,7 @@ final class TextPathLetters {
             container.addSublayer(l)
             clusters.append(Cluster(layer: l, distance: item.distance, copy: item.copy))
         }
-        layout = (spec.centered, spec.copies, spec.tracking)
+        layout = spec
         self.container = container
         self.clusters = clusters
         boxSerial = box.serial
@@ -95,8 +93,7 @@ final class TextPathLetters {
     }
 
     func travelled(_ spec: LoomTextPathSpec) -> CGFloat? {
-        guard placed == spec, spec.speed > 0, state.animatedFrom != nil else { return nil }
-        return state.travelled(spec: spec, now: container.convertTime(CACurrentMediaTime(), from: nil))
+        state.travelled(spec: spec, now: container.convertTime(CACurrentMediaTime(), from: nil))
     }
 
     func place(_ spec: LoomTextPathSpec, bounds: CGRect, animate: Bool, carried: CGFloat = 0) {
@@ -166,18 +163,7 @@ final class TextStream {
             && box.images.isEmpty && box.spoilers.isEmpty && box.quotes.isEmpty
     }
 
-    static func sharedPrefix(_ old: TextBox, _ new: TextBox, aligned: Bool) -> Int {
-        guard aligned, ![old, new].contains(where: { $0.lines.first?.containsRightToLeft == true }) else { return 0 }
-        return LoomStreamedText.sharedPrefix(old.string as String, new.string as String)
-    }
-
-    static func advance(in box: TextBox, to prefix: Int, bounds: CGRect, inset: Insets, align: Align) -> CGFloat {
-        guard prefix > 0, let line = box.lines.first, let origin = box.origins.first else { return -TextLayer.outset.width }
-        let x = TextLayer.origin(box, bounds: bounds, inset: inset, align: align).x + origin.x
-        return LoomTextStreamPlan.advance(line: x, caret: line.caret(at: prefix).primary, width: bounds.width)
-    }
-
-    static func outgoing(_ image: CGImage, in frame: CGRect, prefix: CGFloat, scale: CGFloat, outset: CGSize) -> CALayer {
+    static func outgoing(_ image: CGImage, in frame: CGRect, suffix rect: CGRect, scale: CGFloat) -> CALayer {
         let ghost = CALayer()
         ghost.frame = frame
         ghost.contents = image
@@ -187,17 +173,16 @@ final class TextStream {
         ghost.name = "loom.stream.outgoing"
         let suffix = CALayer()
         suffix.backgroundColor = opaque
-        suffix.frame = LoomTextStreamPlan.suffix(of: frame.size, from: prefix, outset: outset)
+        suffix.frame = rect
         ghost.mask = suffix
         return ghost
     }
 
-    func run(on host: CALayer, in parent: CALayer, outset: CGSize, outgoing: CALayer?, start: CGFloat, interrupted: Bool, completion: @escaping () -> Void) {
+    func run(on host: CALayer, in parent: CALayer, plan: LoomTextStreamPlan, outgoing: CALayer?, interrupted: Bool, completion: @escaping () -> Void) {
         self.host = host
         self.outgoing = outgoing
-        self.start = start
-        let plan = LoomTextStreamPlan(size: host.bounds.size, outset: outset, start: start, interrupted: interrupted)
-        let curve = CAMediaTimingFunction(controlPoints: 0.3, 0.1, 0.4, 1)
+        start = plan.start
+        let curve = LoomCurve.timingFunction(LoomTextStreamPlan.timing)
         let edge = CAGradientLayer()
 
         CATransaction.begin()

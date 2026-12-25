@@ -1,6 +1,6 @@
 use super::{
-    super::{drag_out, field},
-    loom_host_paste, loom_host_run,
+    super::{drag_out, field, window_icon::loom_window_icon_push},
+    loom_host_attend, loom_host_paste, loom_host_run, loom_host_signal,
 };
 use std::{
     env,
@@ -26,6 +26,7 @@ const PATIENCE: Duration = Duration::from_secs(10);
 const CELL: &str = "a cell of a table";
 
 static PASTED: AtomicBool = AtomicBool::new(false);
+static RESETS: AtomicBool = AtomicBool::new(false);
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -34,6 +35,7 @@ x11rb::atom_manager! {
         UTF8_STRING,
         WM_DELETE_WINDOW,
         WM_PROTOCOLS,
+        _NET_WM_ICON,
         _NET_WM_NAME,
         _NET_WM_PING,
         PNG: b"image/png",
@@ -99,6 +101,18 @@ impl Desktop {
 
     fn width(&self, window: Window) -> u16 {
         self.connection.get_geometry(window).unwrap().reply().unwrap().width
+    }
+
+    fn icon(&self, window: Window, shown: bool) -> Vec<u32> {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            let icon = self.connection.get_property(false, window, self.atoms._NET_WM_ICON, AtomEnum::CARDINAL, 0, 3).unwrap().reply().unwrap();
+            let icon: Vec<u32> = icon.value32().into_iter().flatten().collect();
+            if icon.is_empty() != shown || Instant::now() > end {
+                return icon;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     fn set_resources(&self, resources: &str) {
@@ -213,4 +227,23 @@ fn a_copied_cell_is_pasted_as_text_and_not_as_its_picture() {
     });
     assert_eq!(asked, [table.atoms.TARGETS, table.atoms.UTF8_STRING]);
     assert!(PASTED.load(Ordering::Relaxed));
+}
+
+#[test]
+#[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+fn a_window_opens_with_the_chosen_icon_and_gives_it_back() {
+    extern "C" fn reset() {
+        if RESETS.swap(false, Ordering::Relaxed) {
+            loom_window_icon_push(0, 0, (&[][..]).into());
+        }
+    }
+    loom_window_icon_push(1, 1, (&[0, 0, 255, 255][..]).into());
+    loom_host_attend(reset);
+    let icons = run("Icon", |desktop, window| {
+        let chosen = desktop.icon(window, true);
+        RESETS.store(true, Ordering::Relaxed);
+        loom_host_signal();
+        [chosen, desktop.icon(window, false)]
+    });
+    assert_eq!(icons, [vec![16, 16, 0xff00_00ff], Vec::new()]);
 }

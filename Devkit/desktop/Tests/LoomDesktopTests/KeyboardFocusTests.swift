@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -97,6 +98,17 @@ final class KeyboardFocusTests: XCTestCase {
             screen.change(0) { $0.set("off", .bool(true)) }
             screen.frame(size, scale: 1, time: 0)
             XCTAssertEqual(press(screen, "space", "enter"), [], modifier)
+        }
+    }
+
+    func testReturnAndSpaceTapTheFocusedSlider() throws {
+        let sliders = ["Slider(value: $level, min: 0, max: 1)", "StepSlider(value: 1, steps: [\"S\", \"M\", \"L\"]).onChange { }"]
+        for slider in sliders {
+            let screen = try open("state level = 0.5\n\(slider).frame(width: 100, height: 40).onTap { emit(\"tap\") }")
+            XCTAssertEqual(press(screen, "tab"), [], slider)
+            XCTAssertEqual(press(screen, "enter", "space"), ["tap", "tap"], slider)
+            let disabled = try open("state level = 0.5\n\(slider).frame(width: 100, height: 40).onTap { emit(\"tap\") }.disabled(true)")
+            XCTAssertEqual(press(disabled, "tab", "enter").filter { $0 == "tap" }, [], slider)
         }
     }
 

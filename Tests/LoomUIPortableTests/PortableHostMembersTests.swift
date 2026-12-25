@@ -106,6 +106,26 @@ final class PortableHostMembersTests: XCTestCase {
         XCTAssertEqual(answers(), [false, false])
     }
 
+    func testAViewReportsTheWindowAndItsBackingChanges() throws {
+        let view = try view("Rect()")
+        var changes: [String] = []
+        view.onWindowChange = { [weak view] event in
+            switch event {
+            case .attachment(let attached):
+                XCTAssertTrue(attached === view?.window)
+                changes.append(attached == nil ? "detached" : "attached")
+            case .backingProperties(let attached):
+                XCTAssertIdentical(attached, view?.window)
+                changes.append("scale \(attached.backingScaleFactor)")
+            }
+        }
+        view.removeFromSuperview()
+        view.viewDidChangeBackingProperties()
+        window.root.addSubview(view)
+        window.backingScaleFactor = 2
+        XCTAssertEqual(changes, ["detached", "attached", "scale 1.0", "scale 2.0"])
+    }
+
     func testAViewHearsWhenItsWindowIsBeingResized() throws {
         let view = try view("Rect()")
         var heard: [LoomLiveResizeEvent] = []
@@ -327,6 +347,67 @@ final class PortableHostMembersTests: XCTestCase {
         text.setContentFilter(nil)
         text.update(label, width: 95, lineLimit: 3, alignment: .center)
         XCTAssertNil(loom.theme.hostTextContentFilter)
+    }
+
+    func testAttributedTextSyncsSmoothingFilterRoleAndBounds() throws {
+        typealias Label = LoomCoreTextBackend.Label
+        let font = LoomFont.systemFont(ofSize: 13), black = LoomColor(red: 0, green: 0, blue: 0, alpha: 1)
+        let linked = Label.markdown("Get [Premium](premium) now", font: font, boldFont: font, color: black, linkColor: black)
+        let plain = Label.markdown("Plain text only", font: font, boldFont: font, color: black, linkColor: black)
+        let text = LoomAttributedText(frame: .zero, alignment: .natural, usesNativeFontSmoothing: true)
+        let flat = LoomAttributedText(frame: .zero, alignment: .natural, usesNativeFontSmoothing: false)
+        let loom = try XCTUnwrap(text.subviews.first as? LoomView)
+        let flatLoom = try XCTUnwrap(flat.subviews.first as? LoomView)
+        XCTAssertFalse(text.masksToBounds)
+
+        window.backingScaleFactor = 1
+        window.root.addSubview(text)
+        window.root.addSubview(flat)
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.smooth), .bool(true))
+        XCTAssertEqual(flatLoom.runtime.value(of: LoomAttributedTextDocument.Slot.smooth), .bool(false))
+
+        text.update(linked, width: 180, lineLimit: 2, alignment: .trailing)
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.role), .string("none"))
+        XCTAssertEqual(loom.runtime.root.style.accessibilityRole, "none")
+        XCTAssertNil(text.hitTest(CGPoint(x: 10, y: 10)))
+
+        text.onLink = { _ in }
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.role), .string(""))
+        XCTAssertEqual(loom.runtime.root.style.accessibilityRole, "")
+        text.isHidden = true
+        XCTAssertNil(text.hitTest(CGPoint(x: 10, y: 10)))
+        text.isHidden = false
+
+        window.backingScaleFactor = 2
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.smooth), .bool(false))
+        XCTAssertFalse(loom.runtime.root.style.smoothFonts)
+        window.backingScaleFactor = 1
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.smooth), .bool(true))
+        XCTAssertTrue(loom.runtime.root.style.smoothFonts)
+
+        var filterCalls = 0
+        let first = LoomHostTextContentFilter(id: "tint") { _, _, _, _ in filterCalls += 1 }
+        let duplicate = LoomHostTextContentFilter(id: "tint") { _, _, _, _ in filterCalls += 10 }
+        let second = LoomHostTextContentFilter(id: "other") { _, _, _, _ in filterCalls += 100 }
+        text.setContentFilter(first)
+        XCTAssertEqual(loom.theme.hostTextContentFilter?.id, AnyHashable("tint"))
+        text.setContentFilter(duplicate)
+        var bytes: [UInt8] = [0, 0, 0, 0]
+        loom.theme.hostTextContentFilter?.applyBGRA(&bytes, 1, 1, 4)
+        XCTAssertEqual(filterCalls, 1)
+        text.setContentFilter(second)
+        XCTAssertEqual(loom.theme.hostTextContentFilter?.id, AnyHashable("other"))
+        text.setContentFilter(nil)
+        XCTAssertNil(loom.theme.hostTextContentFilter)
+
+        text.update(plain, width: 180, lineLimit: 1)
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.role), .string("none"))
+        XCTAssertNil(text.hitTest(CGPoint(x: 10, y: 10)))
+
+        text.update(Label.markdown("", font: font, boldFont: font, color: black, linkColor: black), width: 180, lineLimit: 1)
+        XCTAssertEqual(loom.runtime.value(of: LoomAttributedTextDocument.Slot.content), .list([]))
+        XCTAssertEqual(text.frame.size, .zero)
+        XCTAssertEqual(loom.frame, .zero)
     }
 
     func testAnArtworkKnowsWhetherThePointerIsOverIt() throws {

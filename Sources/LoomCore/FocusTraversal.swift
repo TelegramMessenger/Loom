@@ -80,13 +80,13 @@ public enum LoomFocusTraversal {
         guard let focused, focused !== row else { return false }
         for e in sequence(first: focused, next: \.parent) {
             if e === row { return true }
-            if e.style.hidden || e.style.accessibilityRole == "none" || e.style.accessibilityRole == "sensitive" && !readsSensitive() { return false }
+            if e.style.hidden || LoomAccessibilityRole.isWithheld(e.style.accessibilityRole, readsSensitive: readsSensitive()) { return false }
         }
         return false
     }
 
     public static func isWithheld(_ e: Element, readsSensitive: Bool) -> Bool {
-        sequence(first: e, next: \.parent).contains { $0.style.hidden || $0.style.accessibilityRole == "none" || $0.style.accessibilityRole == "sensitive" && !readsSensitive }
+        sequence(first: e, next: \.parent).contains { $0.style.hidden || LoomAccessibilityRole.isWithheld($0.style.accessibilityRole, readsSensitive: readsSensitive) }
     }
 
     public static func fieldId(_ e: Element) -> String? {

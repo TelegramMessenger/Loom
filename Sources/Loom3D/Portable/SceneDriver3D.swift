@@ -39,6 +39,7 @@ public final class SceneDriver3D {
         }
     }
     private var sprites: [String: SceneSprite3D] = [:]
+    private var elements: [String: SceneSprite3D] = [:]
     private var imageMaterials: [Node3D] = []
     private let tick: ((Double) -> Void)?
     private var primary = true
@@ -418,6 +419,7 @@ public final class SceneDriver3D {
 
     private func releaseTextures() {
         sprites.removeAll()
+        elements.removeAll()
         imageMaterials.removeAll()
         guard !scene.materialTextures.isEmpty else { return }
         for node in scene.nodes { node.materialInputs = nil }
@@ -425,8 +427,8 @@ public final class SceneDriver3D {
         scene.materialSourcesDirty = true
     }
 
-    private func updateSprites(_ sprite: (String) -> SceneSprite3D?) {
-        guard scene.trust == .app, scene.usesMaterialShaders || !scene.emitterNodes.isEmpty || !sprites.isEmpty else { return }
+    private func updateSprites(_ sprite: (String) -> SceneSprite3D?, element: (String) -> SceneSprite3D?) {
+        guard scene.trust == .app, scene.usesMaterialShaders || !scene.emitterNodes.isEmpty || !sprites.isEmpty || !elements.isEmpty else { return }
         let changed = scene.materialSourcesDirty
         if changed { imageMaterials.removeAll(keepingCapacity: true) }
         scene.syncMaterialInputs(source: { node in
@@ -450,6 +452,13 @@ public final class SceneDriver3D {
             if sprites[name] !== image { needsDraw = true }
             return image
         }
+        var views: [String: SceneSprite3D] = [:]
+        func show(_ id: String) -> SceneSprite3D? {
+            guard let image = views[id] ?? element(id) else { return nil }
+            views[id] = image
+            if elements[id] !== image { needsDraw = true }
+            return image
+        }
         for node in scene.emitterNodes where node.shown {
             guard let emitter = node.emitter, emitter.isActive || !emitter.particles.isEmpty else { continue }
             _ = load(emitter.spec.image)
@@ -461,21 +470,22 @@ public final class SceneDriver3D {
             }
         } else {
             for node in imageMaterials where node.shown {
-                (node.materialInputs as? RasterMaterialInputs3D)?.loadImages(load)
+                (node.materialInputs as? RasterMaterialInputs3D)?.loadImages(load, element: show)
             }
         }
-        if sprites.count != active.count { needsDraw = true }
-        sprites = active
+        if sprites.count != active.count || elements.count != views.count { needsDraw = true }
+        (sprites, elements) = (active, views)
     }
 
     @discardableResult
-    public func draw(width: Int, height: Int, sprite: (String) -> SceneSprite3D? = { _ in nil }) -> Bool {
+    public func draw(width: Int, height: Int, element: (String) -> SceneSprite3D? = { _ in nil }, sprite: (String) -> SceneSprite3D? = { _ in nil }) -> Bool {
         let allowed = 1...SceneRaster3D.maxSide
         guard size.width >= 1, size.height >= 1, allowed.contains(width), allowed.contains(height) else { return false }
         let start = DispatchTime.now().uptimeNanoseconds
+        scene.scale = min(Float(width) / Float(size.width), Float(height) / Float(size.height))
         defer { scene.dispatchModelEvents(parameters: animationEventParameters, to: handle) }
         updateWorld()
-        if asciiConfig != nil && glyphProvider != nil { releaseTextures() } else { updateSprites(sprite) }
+        if asciiConfig != nil && glyphProvider != nil { releaseTextures() } else { updateSprites(sprite, element: element) }
         if width == self.width, height == self.height, !pixels.isEmpty, !needsDraw { return false }
         if scene.hasGrass || !scene.swayNodes.isEmpty || !scene.liveNodes.isEmpty || view.atmosphere.casts {
             view.phases.advance(scene, gust: gust, cloudSpeed: view.atmosphere.cloudSpeed)

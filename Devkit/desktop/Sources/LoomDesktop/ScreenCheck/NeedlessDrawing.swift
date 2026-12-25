@@ -1,5 +1,6 @@
 #if LOOM_CAPTURE
 import LoomCore
+import LoomRenderer
 
 final class NeedlessDrawing: CheckKind {
     static let name = "needless-drawing"
