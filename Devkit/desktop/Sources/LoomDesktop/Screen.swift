@@ -425,6 +425,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         painter.swipes.perform = { [weak runtime = made.runtime] in runtime?.perform(action: $0, on: $1, arguments: $2) }
         painter.swipes.reducesMotion = { [weak self] in self?.reducesMotion ?? false }
+        painter.swipes.busy = { [weak self] in self?.isBusy($0) ?? false }
         painter.follow(made)
         openedSession = made
         if startsSourcesOnOpen { made.runtime.activateSources() }
@@ -1209,14 +1210,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let held = swipes.open?.element.flatMap { e in swipePoint(e, p).map { CGRect(origin: .zero, size: e.frame.size).contains($0) && RowSwipes.claims(e, at: $0.x) } == true ? e : nil }
         let strip = strip(at: p)
         let row = !swipes.mayBeginRow(dx: dx, dy: dy) ? nil : held ?? hit(runtime.root, p) { e, local in
-            RowSwipes.claims(e, at: local.x) && (strip == nil || SwipeOption.fields(e).map(SwipeOption.drags) == false)
+            RowSwipes.claims(e, at: local.x) && (strip == nil || e.swipeFields.map(LoomSwipeOptionLists.drags) == false)
         }?.element
         if let row, !isBusy(row), swipes.begin(row, by: CGFloat(dx)) {
             tooltips.dismiss()
         } else if let view = hit(p, { $0.style.onSwipe != nil })?.element {
             swipes.beginView(view, by: CGFloat(dx))
         } else {
-            let edged = swipes.open?.element.flatMap { e in SwipeOption.fields(e)?["edge"] == nil ? nil : e }
+            let edged = swipes.open?.element.flatMap { e in e.swipeFields?["edge"] == nil ? nil : e }
             guard strip == nil, let owner = row ?? edged, sequence(first: owner, next: \.parent).contains(where: \.isPager) else { return false }
         }
         cancelGlass()
