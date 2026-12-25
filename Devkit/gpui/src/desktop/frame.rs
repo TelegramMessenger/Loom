@@ -358,4 +358,39 @@ mod tests {
         let narrow: Vec<_> = buttons(px(100.), layout).map(|(_, bounds)| f32::from(bounds.right())).collect();
         assert_eq!(narrow, [30., 58., 94.]);
     }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_finger_on_the_frame_is_not_offered_to_the_screen() {
+        use crate::desktop::{media, touch::loom_host_on_finger, window::screen_view};
+        use gpui::{AppContext, PlatformInput, TestAppContext, TouchEvent, TouchPhase};
+        thread_local! {
+            static OFFERED: RefCell<Vec<f32>> = RefCell::default();
+        }
+        extern "C" fn offered(_: u32, _: f32, y: f32) -> bool {
+            OFFERED.with_borrow_mut(|offered| offered.push(y));
+            true
+        }
+        extern "C" fn nothing(_: u32, _: f32, _: f32) -> bool {
+            false
+        }
+        let _guard = media::tests::exclusive();
+        loom_host_on_finger(offered);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let handle = cx.open_window(size(px(480.), px(320.)), screen_view);
+        cx.update_window(handle.into(), |_, window, cx| {
+            window.draw(cx).clear(cx);
+            SHAPE.set(Some(free()));
+            ASKED.set(true);
+            for (y, phase) in [(20., TouchPhase::Started), (20., TouchPhase::Ended), (100., TouchPhase::Started)] {
+                let event = TouchEvent { phase, position: point(px(240.), px(y)), ..Default::default() };
+                window.dispatch_event(PlatformInput::Touch(event), cx);
+            }
+        })
+        .unwrap();
+        loom_host_on_finger(nothing);
+        SHAPE.set(None);
+        ASKED.set(false);
+        assert_eq!(OFFERED.take(), [100.]);
+    }
 }

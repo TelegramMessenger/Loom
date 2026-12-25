@@ -1952,6 +1952,13 @@ public final class DesktopStage: LoomWindowSystem {
         return event
     }
 
+    public func document(at p: CGPoint) -> (screen: Screen, point: CGPoint, isInScroll: Bool)? {
+        let views = window.root.hitTest(p)?.responderChain ?? []
+        let documents = views.compactMap { view in ((view as? LoomView)?.surface as? Screen).map { (screen: $0, point: view.convert(p, from: nil)) } }
+        guard let first = documents.first else { return nil }
+        return (first.screen, first.point, views.contains { $0 is ScrollView } || documents.dropFirst().contains { $0.screen.scrollsContent(at: $0.point) })
+    }
+
     public func drawn(_ p: CGPoint, held: Bool) -> CGPoint {
         if !held {
             pointed = window.root.hitTest(p).map { hit in sequence(first: hit, next: \.superview).first { $0 is LoomView || $0 is LoomPresentationHost } ?? hit }
@@ -2082,6 +2089,7 @@ public final class DesktopStage {
     public func offersPinch(_: LoomEventKind, _: CGPoint, by _: Double, _: Screen.Pinch) -> Bool { false }
     public func takesMouse(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32 = 1, modifiers _: UInt32 = 0) -> Bool { false }
     public func handling(_: UInt32, _: CGPoint, button _: UInt32, clicks _: UInt32, modifiers _: UInt32, _ body: () -> Void) { body() }
+    public func document(at _: CGPoint) -> (screen: Screen, point: CGPoint, isInScroll: Bool)? { nil }
     public func drawn(_ p: CGPoint, held _: Bool) -> CGPoint { p }
     func publishText(on _: Screen) -> Bool { false }
     public func caret(_: UInt32, _: Range<Int>? = nil) -> CGRect? { nil }

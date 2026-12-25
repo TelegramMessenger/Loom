@@ -275,6 +275,35 @@ func listen() {
     loom_host_on_scroll_cancel(cancelHostScroll)
     loom_host_on_pinch { kind, x, y, magnification in pinched(.magnify, kind, x, y, magnification) }
     loom_host_on_turn { kind, x, y, degrees in pinched(.rotate, kind, x, y, degrees) }
+    loom_host_on_finger { finger($0, $1, $2) }
+}
+
+private var fingerDrag = LoomFingerDrag()
+
+func finger(_ kind: UInt32, _ x: Float, _ y: Float) -> Bool {
+    func document(at p: CGPoint) -> (screen: Screen, point: CGPoint, isInScroll: Bool)? {
+        guard PointerLock.active == nil, let screen = Desktop.screen, !screen.showsMenu else { return nil }
+        return Desktop.stage?.document(at: p) ?? (screen, Desktop.stage?.drawn(p, held: false) ?? p, false)
+    }
+    func send(_ kind: UInt32, _ p: CGPoint, button: UInt32 = 0, clicks: UInt32 = 1) { mouse(kind, Float(p.x), Float(p.y), button, clicks, 0) }
+    guard let event = LoomFingerDrag.Event(rawValue: kind) else { return false }
+    if event == .down { Desktop.window.stopGlide() }
+    let steps = fingerDrag.follow(event, at: CGPoint(x: Double(x), y: Double(y))) { document(at: $0).map { $0.screen.fingerReach(at: $0.point, isInScroll: $0.isInScroll) } ?? .scrolls }
+    for step in steps {
+        switch step {
+        case let .press(p, lifts):
+            let pressed = lifts ? document(at: p)?.screen : nil
+            send(1, p)
+            pressed?.liftHeldRow()
+        case let .move(p): send(0, p, button: 1, clicks: 0)
+        case let .menu(p): for kind: UInt32 in 1...2 { send(kind, p, button: 1) }
+        case let .release(p):
+            send(2, p)
+            send(3, CGPoint(x: -1, y: -1), clicks: 0)
+        case .cancel: for kind: UInt32 in [4, 3] { send(kind, CGPoint(x: -1, y: -1), clicks: 0) }
+        }
+    }
+    return fingerDrag.isClaimed
 }
 
 private func pinched(_ gesture: LoomEventKind, _ kind: UInt32, _ x: Float, _ y: Float, _ amount: Float) {

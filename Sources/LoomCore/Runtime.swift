@@ -277,6 +277,9 @@ public final class Element {
         set { if anchorsBottom { scrollState.sticksToBottom = newValue } }
     }
     public var maxScrollOffset: CGFloat { max(0, contentSize.height - frame.height) }
+    public var scrollsContent: Bool {
+        kind == .scroll ? maxScrollOffset > 0 : kind == .hscroll && !(isPager && style.disabled) && contentSize.width > frame.width
+    }
     public var pageDistance: CGFloat { max(1, frame.height - contentInsetTop - contentInsetBottom - 24) }
     public var elasticOffsets: Bool {
         get { scroll?.elastic ?? false }

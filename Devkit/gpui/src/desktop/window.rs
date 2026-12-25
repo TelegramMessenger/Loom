@@ -761,6 +761,7 @@ pub(super) fn close(window: &mut Window) {
 fn listen(window: &mut Window) {
     super::pinch::listen(window);
     super::idle::listen(window);
+    super::touch::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
         if phase.bubble() && !cx.has_active_drag() && !drag_out::takes_moves() {
             panes::enter(window);
@@ -839,15 +840,27 @@ fn listen(window: &mut Window) {
             let normalized = super::scroll::normalize(unit, super::scroll::DEFAULT_LINE_HEIGHT_PX);
             let momentum = MOMENTUM.take();
             let (x, y) = (e.position.x.into(), e.position.y.into());
-            if cfg!(any(target_os = "macos", target_os = "windows")) && normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && momentum.continues(now()) {
+            let is_finger = e.source == gpui::ScrollSource::Touch;
+            if is_finger && e.touch_phase == gpui::TouchPhase::Ended && momentum.continues(now()) {
+                if matches!(momentum, Momentum::Moves(_)) {
+                    if !normalized.is_zero() {
+                        step(x, y, normalized.dx, normalized.dy);
+                    }
+                    step(x, y, 0., 0.);
+                    settle(window, cx);
+                }
+                return;
+            }
+            let momentum_arrives = is_finger || cfg!(any(target_os = "macos", target_os = "windows"));
+            if momentum_arrives && normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && momentum.continues(now()) {
                 let next = momentum.next(normalized.is_zero(), now(), || step(x, y, normalized.dx, normalized.dy));
                 MOMENTUM.set(next);
-                if cfg!(target_os = "windows") && matches!((momentum, next), (Momentum::Waits(_), Momentum::Moves(_))) {
+                if cfg!(target_os = "windows") && !is_finger && matches!((momentum, next), (Momentum::Waits(_), Momentum::Moves(_))) {
                     await_rest(e.position, window);
                 }
                 return settle(window, cx);
             }
-            if cfg!(target_os = "windows") && matches!(momentum, Momentum::Moves(_)) {
+            if (is_finger || cfg!(target_os = "windows")) && matches!(momentum, Momentum::Moves(_)) {
                 step(x, y, 0., 0.);
             }
             let started = normalized.precise && e.touch_phase == gpui::TouchPhase::Started;
@@ -863,7 +876,7 @@ fn listen(window: &mut Window) {
             }
             let lifted = normalized.precise && e.touch_phase == gpui::TouchPhase::Ended;
             if lifted {
-                let taken = LIFT.get().is_some_and(|lift| lift());
+                let taken = LIFT.get().is_some_and(|lift| lift()) || is_finger && cfg!(target_os = "linux");
                 MOMENTUM.set(Momentum::lifted(taken, now()));
                 settle(window, cx);
             }
@@ -1643,6 +1656,8 @@ pub mod x11_tests;
 
 #[cfg(all(test, feature = "capture"))]
 mod step_tests;
+#[cfg(all(test, feature = "capture"))]
+mod touch_tests;
 
 #[cfg(all(test, feature = "capture"))]
 mod tests {

@@ -962,11 +962,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private static func outranksText(_ e: Element) -> Bool { takesPressFirst(e) || e.kind == .textField && !e.style.disabled }
 
-    private static func scrollable(_ e: Element) -> Bool {
-        if e.kind == .scroll { return e.maxScrollOffset > 0 }
-        return e.kind == .hscroll && !(e.isPager && e.style.disabled) && e.contentSize.width > e.frame.width
-    }
-
     private func takesText(_ e: Element) -> Bool {
         Self.enabledText(e) || !e.style.id.isEmpty && e.style.id == document.meta["textInteractionOccluder"]?.asString
     }
@@ -1112,7 +1107,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     public func isBackground(at p: CGPoint) -> Bool {
         if let child = child(p) { return child.isBackground(at: child.local(p)) }
         return top.painter.menu == nil && top.painter.hostMenu == nil && painter.bar.target(at: p, in: self) == nil
-            && hit(p) { Self.interactive($0) || Self.draggable($0) || Self.scrollable($0) || Field.takes($0) } == nil
+            && hit(p) { Self.interactive($0) || Self.draggable($0) || $0.scrollsContent || Field.takes($0) } == nil
     }
 
     private func takesRaised(_ p: CGPoint, in plane: RaisedPlane) -> Bool {
@@ -1352,7 +1347,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     @discardableResult
-    private func liftRow(_ reorder: Reorder) -> Bool {
+    func liftRow(_ reorder: Reorder) -> Bool {
         guard reorder.lift(at: reorder.slot.origin) else {
             painter.reorder = nil
             return false
@@ -2537,7 +2532,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if pressedChild == nil { hoverAround(p) }
         }
         let isPassed = passWheel(HostWheel(dx: dx, dy: dy, precise: precise), at: p) { passed in
-            child(p, stoppingAt: { Self.interactive($0) || Self.draggable($0) || Self.scrollable($0) || $0 === handler?.element }, under: passed)
+            child(p, stoppingAt: { Self.interactive($0) || Self.draggable($0) || $0.scrollsContent || $0 === handler?.element }, under: passed)
                 .flatMap { child in swallower == nil || child.hostElement.map { painter.below(swallower, $0) } == true ? child : nil }
         }
         if isPassed { return true }

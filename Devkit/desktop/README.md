@@ -72,6 +72,10 @@ A compositor that draws no frame, as GNOME on Wayland does, leaves it to the pro
 
 The tests run on Windows with `windows/test.sh`, from Git Bash. Build `loom_gpui.dll` first (`cargo rustc --release --lib --crate-type cdylib --features capture` in `Devkit/gpui`, then copy `loom_gpui.dll.lib` to `loom_gpui.lib` beside it) and point `LOOM_HOST_LIBRARY` at that folder (the default is `Devkit/gpui/target/release`). The script passes the manifest `windows/Tests.manifest` and a bigger stack to the linker on the command line, because a `linkerSettings` entry of a test target does not reach the test runner programs: `loom_gpui.dll` imports `TaskDialogIndirect`, which only comctl32 version 6 has and a process gets only with a manifest that asks for it, and without it every runner ends with 0xC0000139 before its first test. The Windows-only test files compile only when `LOOM_PLATFORM_SERVICES` names a client's `packages/PlatformServices` (with `PlatformIsolation` and `BoundedInflate` beside it). Tests that need a sound device skip on a machine without one.
 
+## Fingers on a touchscreen
+
+A finger taps and scrolls. A slider, a step slider, a colour picker and a `ChartPreview` follow it at once, also inside a list. A view with `onDrag` follows it at once too, unless it stands in a view that scrolls or has an `onMenu`: there it follows after a hold, so the list still scrolls. A row with `onMove` always waits for the hold. A held finger that lifts without a move opens the menu. The rule is `LoomFingerReach` in LoomCore, and the drag goes the way of the mouse, so `dragThreshold`, `onScrub` and the rest work as with a mouse.
+
 ## Dragging selected text
 
 A press on selected text in a text field and a pull of 3 points takes the text along, by the rules of LoomUI's editor on the Mac. A caret shows the place, and Escape cancels. Within its field the text moves as one undo step, and Ctrl (Option on macOS) copies it instead. Another field always gets a copy. A field scrolls while the text is held at its edge.

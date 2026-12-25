@@ -34,3 +34,20 @@ struct DragGesture {
                 .double(Double(side * v.x)), .double(Double(v.y)), .bool(began), modifiers]
     }
 }
+
+extension Screen {
+    public func scrollsContent(at p: CGPoint) -> Bool { hit(p, \.scrollsContent) != nil }
+
+    public func fingerReach(at p: CGPoint, isInScroll: Bool) -> LoomFingerReach {
+        if showsMenu { return .scrolls }
+        if let child = child(p) { return child.fingerReach(at: child.local(p), isInScroll: isInScroll || scrollsContent(at: p)) }
+        return LoomFingerReach(isInScroll: isInScroll, isInteractive: Self.interactive) { hit(p, $0)?.element }
+    }
+
+    public func liftHeldRow() {
+        if let pressedChild { return pressedChild.liftHeldRow() }
+        guard let reorder, reorder.drag.hold, !reorder.drag.isActive, reorder.drag.finishHold() else { return }
+        reorder.cancelHold?()
+        liftRow(reorder)
+    }
+}
