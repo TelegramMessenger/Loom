@@ -968,6 +968,11 @@ static inline bool loom_pasteboard_take(uint8_t *_Nonnull data, size_t length) {
 bool loom_host_drag_file(const char *_Nonnull path);
 bool loom_host_drag_picture(uint32_t image, float x, float y, float w, float h);
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
+void loom_host_on_drop_content(void (*_Nonnull carry)(bool has_text, const char *_Nonnull text, bool has_picture, const char *_Nonnull type, size_t count));
+bool loom_host_drop_picture_read(LoomMaskBuffer bytes);
+static inline bool loom_host_drop_picture(uint8_t *_Nonnull data, size_t length) {
+    return length > 0 && loom_host_drop_picture_read((LoomMaskBuffer){data, length});
+}
 void loom_host_on_key_up(void (*_Nonnull released)(const char *_Nonnull name));
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
 void loom_host_on_turn(void (*_Nonnull change)(uint32_t kind, float x, float y, float degrees));

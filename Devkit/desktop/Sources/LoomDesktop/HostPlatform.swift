@@ -48,11 +48,21 @@ extension Desktop {
         LoomView.readHostAccessibility = { ($0 as? PlatformAccessibilityNode).map(LoomHostAccessibility.init) }
     }
 
-    static func dragBoard(named name: String) -> (name: String, write: ([String]) -> Void) {
+    static func dragBoard(named name: String) -> (name: String, write: ([String], DraggedContent?) -> Void) {
         #if os(macOS)
-        return (name, { _ in })
+        return (name, { _, _ in })
         #else
-        return (name, { Platform.current.pasteboard(named: name).writeFileURLs($0.map { URL(fileURLWithPath: $0) }) })
+        return (name, { files, content in
+            let board = Platform.current.pasteboard(named: name)
+            guard let content else {
+                _ = board.writeFileURLs(files.map { URL(fileURLWithPath: $0) })
+                return
+            }
+            let picture = content.picture.map { (type: PlatformPasteboardType($0.type), data: $0.data) }
+            _ = board.declareTypes([picture?.type, content.text.map { _ in .string }].compactMap { $0 })
+            if let picture, !picture.data.isEmpty { _ = board.setData(picture.data, forType: picture.type) }
+            if let text = content.text, !text.isEmpty { _ = board.setString(text, forType: .string) }
+        })
         #endif
     }
 

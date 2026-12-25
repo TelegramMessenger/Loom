@@ -12,12 +12,7 @@ enum LoomDropPlan {
         boardName: String
     ) -> LoomDropContents {
         let files = fileURLPaths.isEmpty ? legacyFilenames : fileURLPaths
-        var kinds: UInt8 = 0
-        if !files.isEmpty { kinds |= DropKinds.files }
-        if hasImageType { kinds |= DropKinds.image }
-        let text = hasStringType ? (stringValue ?? "") : ""
-        if hasStringType { kinds |= DropKinds.text }
-        return LoomDropContents(kinds: kinds, files: files, text: text, board: boardName)
+        return LoomDropContents(files: files, hasImage: hasImageType, text: hasStringType ? stringValue ?? "" : nil, board: boardName)
     }
 
     static func acceptsKind(_ kinds: UInt8, _ flag: UInt8) -> Bool {

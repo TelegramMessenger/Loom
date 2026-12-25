@@ -11,6 +11,14 @@ public struct LoomDropContents: Equatable {
         self.board = board
     }
 
+    public init(files: [String], hasImage: Bool, text: String?, board: String) {
+        var kinds: UInt8 = 0
+        if !files.isEmpty { kinds |= DropKinds.files }
+        if hasImage { kinds |= DropKinds.image }
+        if text != nil { kinds |= DropKinds.text }
+        self.init(kinds: kinds, files: files, text: text ?? "", board: board)
+    }
+
     public func hoverArguments(revealed: Bool) -> [Value] {
         [DropKinds.list(kinds), .list(revealed ? files.map { .string($0) } : []), .string(revealed ? text : "")]
     }

@@ -2396,11 +2396,78 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(heard, ["cover over", "cover drop", "cover over"])
     }
 
+    func testAPictureAndATextFromAnotherProgramReachThePlacesThatTakeThem() throws {
+        let board = Screen.dragBoard
+        defer { Screen.dragBoard = board }
+        var written: [DraggedContent?] = []
+        Screen.dragBoard = ("drag", { files, content in
+            XCTAssertEqual(files, [])
+            written.append(content)
+        })
+        func place(_ name: String) -> String {
+            "Rect().frame(width: 80, height: 20).dropKinds(\"\(name)\").onDropHover { emit(\"\(name)\", hovering, kinds, text) }.onDrop { emit(\"\(name) drop\", kinds, files, text, pasteboard) }"
+        }
+        var heard: [String] = []
+        func load(_ name: String, _ source: String, _ hosted: LoomView?) throws -> LoomView {
+            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+            view.onEmit = { heard.append(([name, $0] + $1.map(\.text)).joined(separator: " ")) }
+            view.media = { _, _ in hosted.map { LoomViewSlot($0) } }
+            return view
+        }
+        let hosted = try load("hosted", "Rect().fillWidth().fillHeight().dropKinds(\"text\").onDrop { emit(\"drop\", kinds, text) }", nil)
+        try show(try load("page", "VStack(spacing: 0) { \(place("files")); \(place("image")); \(place("text")); Media(\"hosted\").frame(width: 80, height: 20) }", hosted))
+        settle()
+        let screen = stage.screen
+        func hear(_ body: () -> Void) -> [String] {
+            heard = []
+            body()
+            settle()
+            return heard
+        }
+        func drag(_ content: DraggedContent, _ y: CGFloat) -> [String] {
+            hear {
+                screen.carry(content)
+                screen.dragFiles(to: CGPoint(x: 40, y: y))
+            }
+        }
+        func drop(_ content: DraggedContent, _ y: CGFloat, taken: Bool) -> [String] {
+            hear {
+                screen.carry(content)
+                XCTAssertEqual(screen.dropFiles(at: CGPoint(x: 40, y: y)), taken)
+            }
+        }
+        let offered = DraggedContent(text: "", picture: .unread)
+        let read = DraggedContent(text: "a cat", picture: .init(mimeType: "image/png", data: Data([1, 2])))
+        XCTAssertEqual(drag(offered, 10), [])
+        XCTAssertEqual(drag(offered, 30), ["page image true [image, text] "])
+        XCTAssertEqual(drag(offered, 50), ["page image false [image, text] ", "page text true [image, text] "])
+        XCTAssertEqual(hear { screen.dragFiles(to: nil) }, ["page text false [image, text] "])
+        XCTAssertFalse(screen.drops.isTaken)
+        XCTAssertEqual(written.last, .some(nil))
+
+        for (y, name) in [(CGFloat(30), "image"), (50, "text")] {
+            XCTAssertEqual(drag(offered, y), ["page \(name) true [image, text] "])
+            XCTAssertEqual(drop(read, y, taken: true), ["page \(name) drop [image, text] [] a cat drag", "page \(name) false [image, text] a cat"])
+            XCTAssertEqual(written.suffix(2), [read, nil])
+        }
+        XCTAssertEqual(drop(read, 70, taken: true), ["hosted drop [image, text] a cat"])
+        XCTAssertEqual(drop(read, 10, taken: false), [])
+        XCTAssertEqual(drag(offered, 30), ["page image true [image, text] "])
+        XCTAssertEqual(drop(DraggedContent(text: "a cat"), 30, taken: false), ["page image false [text] a cat"])
+        XCTAssertEqual(hear { screen.dragFiles(to: CGPoint(x: 40, y: 30)) }, [])
+        XCTAssertEqual(screen.files, [])
+    }
+
+    func testAPictureHasTheBoardTypeOfItsFormat() {
+        func type(_ name: String) -> String? { DraggedContent.Picture(mimeType: name, data: Data([1]))?.type }
+        XCTAssertEqual(["image/png", "image/jpeg", "image/svg+xml", ""].map(type), ["public.png", "public.jpeg", nil, nil])
+    }
+
     func testADropHandsOverTheBoardThatHoldsItsFilesUntilTheDragIsOver() throws {
         let board = Screen.dragBoard
         defer { Screen.dragBoard = board }
         var written: [[String]] = []
-        Screen.dragBoard = ("drag", { written.append($0) })
+        Screen.dragBoard = ("drag", { files, _ in written.append(files) })
         let page = "ZStack { Media(\"list\").fillWidth().fillHeight(); ZStack {}.fillWidth().fillHeight().aboveNatives().onDrop { emit(\"drop\", pasteboard) } }.fillWidth().fillHeight()"
         let drops = try showDrops(page, over: "Rect()" + Self.dropTarget)
         _ = drops.drag(10, 10)
@@ -2427,14 +2494,25 @@ final class DesktopStageTests: XCTestCase {
         let board = Desktop.dragBoard(named: "drop.test"), files = ["/tmp/a b", "/tmp/c\nd.png"]
         #if os(macOS)
         Platform.current.pasteboard(named: board.name).writeFileURLs(files.map { URL(fileURLWithPath: $0) })
-        board.write([])
+        board.write([], nil)
         XCTAssertEqual(Platform.current.pasteboard(named: board.name).filePaths, files)
         #else
-        board.write(files)
+        board.write(files, nil)
         XCTAssertEqual(Platform.current.pasteboard(named: board.name).filePaths, files)
         XCTAssertEqual(Platform.current.pasteboard(named: board.name).string(forType: .fileURL), "file:///tmp/a%20b")
-        board.write([])
+        board.write([], nil)
         XCTAssertNil(Platform.current.pasteboard(named: board.name).filePaths)
+        let dragged = Platform.current.pasteboard(named: board.name), bytes = Data([1, 2])
+        board.write([], DraggedContent(text: "", picture: .unread))
+        XCTAssertEqual(dragged.types, [.png, .string])
+        XCTAssertNil(dragged.data(forType: .png))
+        board.write([], DraggedContent(text: "a cat", picture: .init(mimeType: "image/png", data: bytes)))
+        XCTAssertEqual(dragged.data(forType: .png), bytes)
+        XCTAssertEqual(dragged.string(forType: .string), "a cat")
+        XCTAssertNil(dragged.filePaths)
+        board.write([], nil)
+        XCTAssertNil(dragged.data(forType: .png))
+        XCTAssertNil(dragged.string(forType: .string))
         #endif
     }
     #endif
