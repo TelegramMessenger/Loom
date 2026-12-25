@@ -1,4 +1,3 @@
-#if os(Linux) || os(Windows)
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
@@ -58,6 +57,22 @@ final class ScenePanelTests: XCTestCase {
         XCTAssertEqual(Int(middle[1]), 128, accuracy: 1)
         XCTAssertEqual(Int(corner[1]), 255, accuracy: 1)
         XCTAssertEqual(Int(try pixel(screen, 124, 100)[1]), 128, accuracy: 1)
+    }
+
+    func testAViewWithDepthIsATrapezoidInAPanel() throws {
+        func heights(_ perspective: Int) throws -> (left: Int, right: Int) {
+            let screen = try open(scene(panel("Rect().fill(\"#ff0000\").frame(width: 80, height: 60).rotation3D(45, axis: \"y\", perspective: \(perspective))")))
+            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+            defer { try? FileManager.default.removeItem(at: file) }
+            XCTAssertTrue(try Desktop.run(screen, Options(["panel.loom", "--size", "200,200", "--scale", "1", "--shot", file.path])))
+            let picture = try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
+            func height(_ x: Int) -> Int { (0..<picture.height).filter { picture.rgb(x, $0).r > 127 }.count }
+            return (height(76), height(116))
+        }
+        let flat = try heights(100_000), deep = try heights(120)
+        XCTAssertEqual(flat.left, 60, accuracy: 1)
+        XCTAssertEqual(flat.right, 60, accuracy: 1)
+        XCTAssertGreaterThan(deep.left, deep.right + 10)
     }
 
     func testAPanelIsDrawnAgainOnlyWhenItsViewsChange() throws {
@@ -380,4 +395,3 @@ final class ScenePanelTests: XCTestCase {
         XCTAssertEqual(try pixel(screen, 100, 100), [0, 0, 0, 255])
     }
 }
-#endif

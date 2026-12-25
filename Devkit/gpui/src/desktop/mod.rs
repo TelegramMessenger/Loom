@@ -1,4 +1,6 @@
 mod access;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod address;
 #[cfg(target_os = "linux")]
 mod activation;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -13,6 +15,8 @@ mod assistive;
 mod capabilities;
 #[cfg(target_os = "windows")]
 mod hello;
+#[cfg(target_os = "windows")]
+mod passkey_creation;
 #[cfg(target_os = "windows")]
 mod clipboard;
 #[cfg(target_os = "windows")]
@@ -50,6 +54,8 @@ mod layouts;
 mod lifecycle;
 mod loom_shader;
 mod media;
+#[cfg(target_os = "linux")]
+mod microphone;
 #[cfg(target_os = "linux")]
 mod monitors;
 #[cfg(target_os = "linux")]
@@ -99,11 +105,14 @@ mod search;
 #[cfg(target_os = "linux")]
 mod secrets;
 #[cfg(target_os = "linux")]
+mod selection;
+#[cfg(target_os = "linux")]
 mod session;
 mod shade;
 mod shader;
 mod shader_code;
 mod shader_fill;
+mod shader_texture;
 #[cfg(target_os = "windows")]
 mod share;
 mod shield;
@@ -113,15 +122,23 @@ mod silhouette;
 #[cfg(target_os = "linux")]
 mod sound_player;
 #[cfg(target_os = "windows")]
+mod sound_rate;
+#[cfg(target_os = "windows")]
 mod sounds;
 #[cfg(target_os = "windows")]
+mod speaker;
+#[cfg(target_os = "windows")]
 mod speech;
+#[cfg(target_os = "windows")]
+mod spelling;
 mod stage;
 mod stages;
 mod surface;
 #[cfg(target_os = "windows")]
 mod taskbar;
 mod text;
+#[cfg(target_os = "windows")]
+mod text_reader;
 #[cfg(target_os = "linux")]
 mod thumbnails;
 #[cfg(target_os = "windows")]
@@ -144,6 +161,8 @@ mod webkit;
 mod window;
 #[cfg(target_os = "windows")]
 mod window_handle;
+#[cfg(target_os = "windows")]
+mod windows_microphone;
 #[cfg(target_os = "windows")]
 mod workspace;
 
