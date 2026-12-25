@@ -5664,6 +5664,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 prefetchPending = true
                 return true
             }
+            let keep = needed.kept(viewports: grid ? min(lazyKeep, lazyGridKeep) : lazyKeep, slack: prefetch ? 0 : 0.5)
+            ahead.clamp(lower: offsets[LoomRowSearch.last(before: keep.lower, in: fe, offsets: offsets)], upper: keep.upper)
             var spread = LoomRowSpread(below: i, above: first - 1)
             while budget > 0, let (row, isBelow) = spread.next(in: fe, offsets: offsets, within: ahead) {
                 if overBudget() { break }
@@ -5673,7 +5675,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 changed = true
                 if isBelow ? offsets[row] <= nearHi || row + 1 < fe.renderedRange.upperBound : offsets[row] >= nearLo { prefetchNear = true }
             }
-            let keep = needed.kept(viewports: grid ? min(lazyKeep, lazyGridKeep) : lazyKeep, slack: prefetch ? 0 : 0.5)
             let retainedIndex = retained.flatMap { $0.list === fe ? $0.index : nil } ?? -1
             let stale = staleRows(fe, offsets, keepLo: keep.lower, keepHi: keep.upper, pinned: pinned, retained: retainedIndex, limit: prefetch ? prefetchBudget * 2 : 1)
             if prefetch {
