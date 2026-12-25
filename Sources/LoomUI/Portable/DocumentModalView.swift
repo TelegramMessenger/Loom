@@ -55,6 +55,10 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
         context = chromeContext
         loomView = LoomView(document: chrome.document, context: chromeContext, initialState: chrome.state, frame: CGRect(origin: .zero, size: frame.size), trust: .app, rendersInitially: false)
         super.init(frame: frame)
+        view.autoresizingMask = [.width, .height]
+        loomView.autoresizingMask = [.width, .height]
+        loomView.nativesFollowPaintOrder = true
+        loomView.usesWindowPointerForPressTarget = { $0.kind == .button }
         configureChrome()
         loomView.backgroundToken = "clear"
         loomView.acceptsFocus = false
@@ -77,7 +81,7 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
     public override func hitTest(_ point: CGPoint) -> LoomHostView? {
         guard !isPassivePreview else { return nil }
         let hit = super.hitTest(point)
-        return LoomDocumentModalViewPolicy.passesThrough(redirectsMouse: redirectsMouse, hitsChrome: hit === self || hit === loomView) ? nil : hit
+        return passesThrough(hit: hit) ? nil : hit
     }
 
     public override func frameSizeDidChange(from previous: CGSize) {
@@ -93,6 +97,10 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
         parentDidResize()
     }
     #endif
+
+    func passesThrough(hit: LoomPlatformView?) -> Bool {
+        LoomDocumentModalViewPolicy.passesThrough(redirectsMouse: redirectsMouse, hitsChrome: hit === view || hit === loomView)
+    }
 
     private func parentDidResize() {
         let newSize = bounds.size
@@ -151,7 +159,7 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
             case .content:
                 return content.map { loomView.mirrorKeyframes(of: id, onto: $0, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end) } ?? false
             case .flight:
-                return flight.map { mirrorFlightKeyframe(of: id, onto: $0, holdsLastFrame: holdsLastFrame, completion: end) } ?? false
+                return flight.map { loomView.mirrorKeyframes(of: id, onto: $0, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end) } ?? false
             }
         }
         loomView.forgetKeyframeMirrors()
@@ -160,7 +168,11 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
     public func play(_ event: String, _ arguments: [Value], onto elements: [String: [String]]) {
         Self.joinRunLoopCommit()
         _ = loomView.handle(event, arguments)
-        mirrorElementKeyframes(onto: elements)
+        for (carrier, ids) in elements {
+            for layer in ids.compactMap({ loomView.element(id: $0)?.appKitLayer }) {
+                _ = loomView.mirrorKeyframes(of: LoomDocumentModalViewPlan.motionKey(for: carrier), onto: layer)
+            }
+        }
         loomView.forgetKeyframeMirrors()
     }
 

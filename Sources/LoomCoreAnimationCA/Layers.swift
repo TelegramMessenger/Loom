@@ -429,15 +429,6 @@ public final class LoomCAGradient: CAGradientLayer {
         }
     }
 
-    public func animateMask(_ rotation: LoomScalarTrack, trim: LoomScalarTrack?, in transaction: LoomAnimationTransaction) {
-        guard let mask else { return }
-        if mask.animation(forKey: "rotation") == nil {
-            transaction.animate(rotation, on: mask, key: "rotation")
-        }
-        if let trim, stroke.animation(forKey: "dash") == nil {
-            transaction.animate(trim, on: stroke, key: "dash")
-        }
-    }
 }
 
 extension LoomAnimationTransaction {

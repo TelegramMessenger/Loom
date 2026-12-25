@@ -1621,14 +1621,14 @@ final class DesktopStage: LoomWindowSystem {
     func offersKey(_ name: String, modifiers: UInt32) -> Bool {
         guard modifiers & 30 == 0, offersInput, let event = key(.keyDown, name, modifiers: modifiers) else { return false }
         offeredKey = event
-        return LoomPortableInput.shared.offer(event)
+        return LoomPortableInput.shared.offer(event) || (window.focusTarget as? LoomView)?.pluginTakesKey(event, down: true) == true
     }
 
     func forgetOfferedKey() { offeredKey = nil }
 
     func offersKeyUp(_ name: String) -> Bool {
-        guard window.focusTarget is LoomView, let event = key(.keyUp, name, modifiers: 0) else { return false }
-        return LoomPortableInput.shared.offer(event)
+        guard let view = window.focusTarget as? LoomView, let event = key(.keyUp, name, modifiers: 0) else { return false }
+        return LoomPortableInput.shared.offer(event) || view.pluginTakesKey(event, down: false)
     }
 
     func offersWheel(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
