@@ -812,14 +812,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         keepElements()
         session.engine.scale = CGFloat(scale)
         let viewport = CGSize(width: room.width, height: shown ? size.height : room.height)
-        var root = layout(in: viewport)
-        let list = topList(root)
-        if let list, !list.hasStyleContentInsets, list.contentInsetTop != inset {
-            list.contentInsetTop = inset
-            list.invalidateLayout()
-            root = layout(in: viewport)
-        }
-        return (root, list)
+        let root = layout(in: viewport)
+        let (list, changed) = session.insetTopLists(by: inset) { window($0).apply(.zero).y < 1 }
+        return (changed && list != nil ? layout(in: viewport) : root, list)
     }
 
     func openMenus(under button: CGRect, _ handler: () -> Void) {
@@ -827,12 +822,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         (menuPoint, menuButton) = (placement.inverse?.apply(corner) ?? corner, button)
         defer { menuButton = nil }
         handler()
-    }
-
-    private func topList(_ e: Element) -> Element? {
-        if e.style.hidden { return nil }
-        if e.kind == .scroll { return window(e).apply(.zero).y < 1 ? e : nil }
-        return e.children.lazy.filter(e.hostsChosenAlternative).compactMap(topList).first
     }
 
     private func keepElements() {

@@ -100,6 +100,39 @@ public final class LoomLayoutSession {
         layoutScale = engine.scale
     }
 
+    public func insetTopLists(by inset: CGFloat, atTop: (Element) -> Bool) -> (list: Element?, changed: Bool) {
+        var changed = Set<ObjectIdentifier>()
+        func fit(_ e: Element, _ top: CGFloat) -> Element? {
+            if e.style.hidden { return nil }
+            if e.isPager {
+                let pages = e.layoutChildren
+                guard !pages.isEmpty else { return nil }
+                let selected = pages[e.selectedPage]
+                let list = fit(selected, top)
+                for page in engine.pagesToShape(in: e) where page !== selected {
+                    _ = fit(page, list == nil ? 0 : top)
+                }
+                return list
+            }
+            if e.kind == .scroll {
+                guard atTop(e) else { return nil }
+                if !e.hasStyleContentInsets, e.contentInsetTop != top {
+                    e.contentInsetTop = top
+                    e.invalidateLayout()
+                    changed.insert(ObjectIdentifier(e))
+                }
+                return e
+            }
+            for child in e.children where e.hostsChosenAlternative(child) {
+                if let list = fit(child, top) { return list }
+            }
+            return nil
+        }
+        let list = fit(runtime.root, inset)
+        if !changed.isEmpty { placedGroups.removeAll { changed.contains(ObjectIdentifier($0.scroll)) } }
+        return (list, !changed.isEmpty)
+    }
+
     public func layout(in viewport: CGSize) -> Element {
         prepareLayout()
         (asked, nextCurve) = (nextCurve, nil)
