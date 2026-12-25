@@ -256,12 +256,7 @@ final class StepSliderLayer: LoomLayer {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         thumb.opacity = opacity
-        let a = CABasicAnimation(keyPath: "opacity")
-        a.fromValue = previous
-        a.toValue = opacity
-        a.duration = LoomStepSliderMotion.fadeDuration
-        a.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        thumb.add(a, forKey: "stepFade")
+        thumb.add(LoomStepSliderMotion.fade.animation(keyPath: "opacity", from: previous, to: opacity), forKey: "stepFade")
         CATransaction.commit()
     }
 

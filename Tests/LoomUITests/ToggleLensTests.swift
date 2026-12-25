@@ -57,6 +57,8 @@ final class ToggleLensTests: XCTestCase {
         let fade = try XCTUnwrap(lift.animations?.compactMap { $0 as? CABasicAnimation }.first { $0.keyPath == "opacity" })
         XCTAssertEqual(fade.fromValue as? NSNumber, 1)
         XCTAssertEqual(fade.toValue as? NSNumber, 0)
+        XCTAssertEqual(fade.duration, 0.2)
+        XCTAssertEqual(fade.timingFunction, CAMediaTimingFunction(name: .easeInEaseOut))
         view.mouseUp(with: mouse(.leftMouseUp, at: toggle, in: view))
         XCTAssertEqual(lens.currentProgress, 0)
         XCTAssertEqual(lens.currentFrame, layer.thumbFrame(lifted: false))

@@ -250,7 +250,6 @@ final class Painter {
     var externalGlassPresses: [ObjectIdentifier: ExternalGlassPress] = [:] { didSet { settle() } }
     var externalGlassPressTime = 0.0
     var segmented: [ObjectIdentifier: SegmentedGlass] = [:]
-    var lenses: [ObjectIdentifier: LensGlass] = [:]
     var grouped: Set<ObjectIdentifier> = []
     var flatPanels = 0
     private(set) var showsGuarded = false
@@ -2481,7 +2480,7 @@ final class Painter {
         let disabled = e.style.disabled
         let slide = look.slide ?? SwitchSlide()
         look.slide = slide
-        slide.update(e, on: on, held: toggleDrag?.element === e && !disabled, offset: Double(drag?.offset ?? 0), turn: turn, at: time, still: reducesMotion || PressFades.areInstant)
+        slide.update(e, on: on, held: toggleDrag?.element === e && !disabled, offset: Double(drag?.offset ?? 0), unit: k, glass: glass.enabled && !reducesMotion, turn: turn, at: time, still: reducesMotion || PressFades.areInstant)
         if slide.isMoving { again(1.0 / 60) }
         let place = CGFloat(slide.place), lift = CGFloat(slide.lift)
         let track = CGRect(x: bounds.midX - 22 * k, y: bounds.midY - 10 * k, width: 44 * k, height: 20 * k)
@@ -2490,10 +2489,7 @@ final class Painter {
         c.fill(track, Radii(Double(track.height) / 2), ink)
         let knob = CGRect(x: track.minX + (2 + 14 * place - 7 * lift) * k + CGFloat(slide.offset), y: track.minY + (2 - 4 * lift) * k, width: (26 + 14 * lift) * k, height: (16 + 8 * lift) * k)
         var c = c
-        if let lens = liveLens(e), drawLens(lens, e, c, around: CGPoint(x: knob.midX, y: knob.midY)) {
-            if lens.lifted { return }
-            c.alpha *= 1 - slide.lift
-        }
+        if let lens = slide.lens.look(at: time), drawsLens(lens, of: e, c, at: lens.glass.frame.offsetBy(dx: knob.midX, dy: knob.midY)) { c.alpha *= lens.thumb }
         let solid = disabled ? 0.6 : 1
         c.shadow(knob, radius: Double(knob.height) / 2, dx: 0, dy: 0.5, blur: 0.5, Ink(0, 0, 0, 0.12 * solid))
         c.fill(knob, Radii(Double(knob.height) / 2), Ink(1, 1, 1, solid))

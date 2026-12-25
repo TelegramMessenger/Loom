@@ -5,15 +5,10 @@ import LoomCore
 extension Screen {
     private static func unit(_ e: Element) -> CGFloat { LoomToggleDrag.unit(e.layerFrame.size) }
 
-    private static func lift(_ lens: LensGlass, _ lifted: Bool, _ k: CGFloat) {
-        lens.lift(lifted, rest: CGSize(width: 26 * k, height: 16 * k), lifted: CGSize(width: 40 * k, height: 24 * k))
-    }
-
     func liftToggle(_ e: Element, _ p: CGPoint) -> Bool {
         let found = e.kind == .toggle ? e : hit(p, { $0.kind == .toggle && !$0.style.disabled })?.element
         guard let toggle = found, !toggle.style.disabled, painter.below(e, toggle), let local = inside(p, of: toggle) else { return false }
         painter.toggleDrag = LoomToggleDrag.Session(element: toggle, at: local, shown: isOn(toggle), value: currentValue(toggle.style) != 0)
-        if painter.glass.enabled, !reducesMotion { Self.lift(lens(toggle), true, Self.unit(toggle)) }
         return true
     }
 
@@ -24,10 +19,8 @@ extension Screen {
 
     @discardableResult
     func dropToggle() -> Bool {
-        guard let e = painter.toggleDrag?.element else { return false }
-        painter.toggleDrag = nil
-        if let lens = painter.lenses[ObjectIdentifier(e)] { Self.lift(lens, false, Self.unit(e)) }
-        return true
+        defer { painter.toggleDrag = nil }
+        return painter.toggleDrag?.element != nil
     }
 
     func cancelToggle() -> Bool {
@@ -38,7 +31,6 @@ extension Screen {
             return cancelled
         }
         painter.toggleDrag = nil
-        painter.lenses[ObjectIdentifier(held)] = nil
         painter.look(held).slide = nil
         painter.pressed = nil
         endPress()

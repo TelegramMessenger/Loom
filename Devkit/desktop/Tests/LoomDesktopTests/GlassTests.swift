@@ -26,8 +26,8 @@ final class GlassTests: XCTestCase {
         GlassClock.override = nil
     }
 
-    private func screen(_ source: String, size: CGSize = CGSize(width: 400, height: 300)) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+    private func screen(_ source: String, size: CGSize = CGSize(width: 400, height: 300), rightToLeft: Bool = false) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
         screen.painter.glass.keyWindow = { true }
         screen.painter.glass.send = { [unowned self] in
             programs.append($0)
@@ -269,6 +269,7 @@ final class GlassTests: XCTestCase {
         let held = try screen(toggle)
         XCTAssertTrue(programs.isEmpty)
         held.down(CGPoint(x: 185, y: 150), button: 0, clicks: 1, modifiers: 0)
+        _ = paint(held, at: 0)
         XCTAssertEqual(paint(held, at: 0.5).count, 1)
         XCTAssertGreaterThan(bounds(programs[0]).height, 24 * 1.5)
     }
@@ -945,6 +946,7 @@ final class GlassTests: XCTestCase {
         Toggle(isOn: $on).frame(width: 44, height: 24).onTap { emit("tap", on) }
         """, size: CGSize(width: 44, height: 24))
         let size = CGSize(width: 44, height: 24)
+        let toggle = try XCTUnwrap(screen.hit(CGPoint(x: 22, y: 12)) { $0.kind == .toggle }?.element)
         XCTAssertTrue(programs.isEmpty)
         screen.down(CGPoint(x: 10, y: 12), button: 0, clicks: 1, modifiers: 0)
         time = 0.3
@@ -957,7 +959,7 @@ final class GlassTests: XCTestCase {
         draw(screen, size)
         draw(screen, size)
         XCTAssertNil(screen.painter.wake)
-        XCTAssertTrue(screen.painter.lenses.isEmpty)
+        XCTAssertEqual(screen.painter.look(toggle).slide?.lens.isInstalled, false)
         var seen = ""
         screen.emitted = {
             seen = $1.map(\.text).joined()
@@ -987,7 +989,7 @@ final class GlassTests: XCTestCase {
         XCTAssertEqual(try lens(at: 2), 81, accuracy: 1)
         XCTAssertTrue(screen.takes("escape", modifiers: 0))
         draw(screen, size)
-        XCTAssertTrue(screen.painter.lenses.isEmpty)
+        XCTAssertEqual(screen.painter.look(toggle).slide?.lens.isInstalled, false)
         XCTAssertEqual(try place(), 0)
         XCTAssertNil(screen.painter.wake)
         screen.up(CGPoint(x: 80, y: 42), button: 0, clicks: 1, modifiers: 0)
@@ -999,7 +1001,7 @@ final class GlassTests: XCTestCase {
         time = 2.1
         draw(screen, size)
         XCTAssertEqual(try place(), 0.5, accuracy: 0.3)
-        XCTAssertTrue(screen.painter.lenses.isEmpty)
+        XCTAssertEqual(screen.painter.look(toggle).slide?.lens.isInstalled, false)
     }
 
     func testTheThumbOfASwitchFadesInUnderItsLens() throws {
@@ -1033,27 +1035,29 @@ final class GlassTests: XCTestCase {
 
     func testAHeldStepSliderMovesItsLensWithThePointer() throws {
         let size = CGSize(width: 400, height: 70)
-        let screen = try screen("""
-        state step = 0
-        StepSlider(value: step, steps: ["1h", "1d", "1w", "Never"]).padding(h: 14, v: 12).fillWidth().onChange { step = newValue }
-        """, size: size)
-        screen.clock.uptime = { 0 }
-        draw(screen, size)
         func lens() throws -> CGRect { bounds(try XCTUnwrap(programs.last)) }
-        XCTAssertTrue(programs.isEmpty)
-        screen.down(CGPoint(x: 200, y: 47), button: 0, clicks: 1, modifiers: 0)
-        time = 0.5
-        draw(screen, size)
-        XCTAssertEqual(try lens().midX, 200, accuracy: 2)
-        XCTAssertGreaterThanOrEqual(try lens().width, LoomStepSliderGeometry.liftedThumbSize.width)
-        screen.move(CGPoint(x: 300, y: 47), held: true)
-        draw(screen, size)
-        XCTAssertEqual(try lens().midX, 300, accuracy: 2)
-        screen.up(CGPoint(x: 300, y: 47), button: 0, clicks: 1, modifiers: 0)
-        time = 5
-        draw(screen, size)
-        draw(screen, size)
-        XCTAssertTrue(screen.painter.lenses.isEmpty)
+        for rightToLeft in [false, true] {
+            (time, programs) = (0, [])
+            let screen = try screen("""
+            state step = 0
+            StepSlider(value: step, steps: ["1h", "1d", "1w", "Never"]).padding(h: 14, v: 12).fillWidth().onChange { step = newValue }
+            """, size: size, rightToLeft: rightToLeft)
+            screen.clock.uptime = { 0 }
+            draw(screen, size)
+            XCTAssertTrue(programs.isEmpty)
+            screen.down(CGPoint(x: 220, y: 47), button: 0, clicks: 1, modifiers: 0)
+            time = 0.5
+            draw(screen, size)
+            XCTAssertEqual(try lens().midX, 220, accuracy: 2)
+            XCTAssertGreaterThanOrEqual(try lens().width, LoomStepSliderGeometry.liftedThumbSize.width)
+            screen.move(CGPoint(x: 300, y: 47), held: true)
+            draw(screen, size)
+            XCTAssertEqual(try lens().midX, 300, accuracy: 2)
+            screen.up(CGPoint(x: 300, y: 47), button: 0, clicks: 1, modifiers: 0)
+            time = 5
+            draw(screen, size)
+            XCTAssertTrue(screen.painter.stepThumbs.isEmpty)
+        }
     }
 
     func testAPressAroundADraggedGlassToggleEnds() throws {

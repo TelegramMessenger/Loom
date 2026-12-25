@@ -20,20 +20,6 @@ extension Screen {
         loom_host_redraw()
     }
 
-    func liftStep(_ e: Element) {
-        guard painter.glass.enabled, e.kind == .stepSlider, !e.style.disabled, !e.style.vertical else { return }
-        lens(e).lift(true, rest: LoomStepSliderGeometry.thumbSize, lifted: LoomStepSliderGeometry.liftedThumbSize)
-        stepping = e
-    }
-
-    func lens(_ e: Element) -> LensGlass {
-        let id = ObjectIdentifier(e)
-        if let held = painter.lenses[id], held.element === e { return held }
-        let made = LensGlass(e)
-        painter.lenses[id] = made
-        return made
-    }
-
     func dragGlass(_ p: CGPoint) -> Bool {
         if let e = segmenting, let control = painter.glassControl(e), let at = local(p, in: e) {
             control.drag(at)
@@ -63,10 +49,6 @@ extension Screen {
             if let index = painter.glassControl(e)?.release(releasePoint(p, on: e)) { pick(e, index) }
             return true
         }
-        if let e = stepping {
-            stepping = nil
-            painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: LoomStepSliderGeometry.thumbSize, lifted: LoomStepSliderGeometry.liftedThumbSize)
-        }
         return releaseToggle(p, modifiers: modifiers)
     }
 
@@ -81,15 +63,12 @@ extension Screen {
             held.press.endPress(at: held.press.pointer, time: GlassClock.now())
         }
         if let e = segmenting { painter.glassControl(e)?.cancel() }
-        if let e = stepping {
-            painter.lenses[ObjectIdentifier(e)]?.lift(false, rest: LoomStepSliderGeometry.thumbSize, lifted: LoomStepSliderGeometry.liftedThumbSize)
-        }
         if painter.toggleDrag?.motion.isDragged == true { painter.pressed = nil }
-        let dropped = dropToggle()
-        if pressingGlass != nil || segmenting != nil || stepping != nil || dropped { loom_host_redraw() }
+        var dropped = dropToggle()
+        for thumb in painter.stepThumbs.values where thumb.state.lifted && thumb.lens.isInstalled { (thumb.lens, dropped) = (ThumbLens(), true) }
+        if pressingGlass != nil || segmenting != nil || dropped { loom_host_redraw() }
         pressingGlass = nil
         segmenting = nil
-        stepping = nil
     }
 
     func hoverSegments(_ p: CGPoint?, _ next: Element?) -> Bool {

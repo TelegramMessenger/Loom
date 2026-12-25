@@ -9,7 +9,6 @@ extension Painter {
         flatPanels = 0
         swells = swells.filter { $0.value.element != nil }
         segmented = segmented.filter { $0.value.element != nil }
-        lenses = lenses.filter { $0.value.element != nil }
         segmentStrips = segmentStrips.filter { $0.value.element != nil }
     }
 
@@ -62,9 +61,7 @@ extension Painter {
 
     static let glassFrame = 1.0 / 120
 
-    func answersWithGlass(_ e: Element) -> Bool {
-        glass.enabled && (lenses[ObjectIdentifier(e)] != nil || LoomGlassTouchPlan.target(e) != nil)
-    }
+    func answersWithGlass(_ e: Element) -> Bool { glass.enabled && LoomGlassTouchPlan.target(e) != nil }
 
     func member(_ e: Element, _ look: GlassLook, _ base: Affine, _ bounds: CGRect, factor: Double, corner: Double?,
                 frame: PathFrame? = nil, inheritedPress: Affine? = nil) -> GlassMember? {
@@ -251,26 +248,9 @@ extension Painter {
         return segmentsLayout(e).slots
     }
 
-    func liveLens(_ e: Element) -> LensGlass? {
-        let id = ObjectIdentifier(e)
-        guard glass.enabled, let lens = lenses[id], lens.element === e else { return nil }
-        if lens.resting(at: GlassClock.now()) {
-            lenses[id] = nil
-            return nil
-        }
-        if lens.moving(at: GlassClock.now()) { again(Painter.glassFrame) }
-        return lens
-    }
-
-    func drawLens(_ lens: LensGlass, _ e: Element, _ c: Canvas, around center: CGPoint) -> Bool {
-        let (progress, size) = lens.shown(at: GlassClock.now())
-        guard let zoom = c.place.zoom, c.alpha > 0.999, lens.lifted || progress > 0.001, size.width >= 2, size.height >= 2 else { return false }
-        let rect = c.t.unzoomed(zoom).bounds(CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height))
-        return glass.lens(e, rect: rect, zoom: zoom, progress: progress, dark: false)
-    }
-
-    func drawGlassStep(_ e: Element, _ c: Canvas, _ knob: CGRect) -> Bool {
-        guard let lens = liveLens(e) else { return false }
-        return drawLens(lens, e, c, around: CGPoint(x: knob.midX, y: knob.midY)) && lens.lifted
+    func drawsLens(_ lens: (glass: TabLens.Look, thumb: Double, moves: Bool), of e: Element, _ c: Canvas, at frame: CGRect) -> Bool {
+        if lens.moves { again(Painter.glassFrame) }
+        guard let zoom = c.place.zoom, c.alpha > 0.999, frame.width >= 2, frame.height >= 2 else { return false }
+        return glass.lens(e, rect: c.place.unzoomed(zoom).bounds(frame), zoom: zoom, progress: lens.glass.lift, dark: false)
     }
 }

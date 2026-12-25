@@ -86,9 +86,6 @@ final class StepSliderTests: XCTestCase {
     }
 
     func testTheThumbFollowsThePointerAndSnapsOnRelease() throws {
-        var time = 0.0
-        GlassClock.override = { time }
-        defer { GlassClock.override = nil }
         let steps = #"[["label": "1h"], ["label": "1d"], ["label": "1w"], ["label": "Never"]]"#
         let screen = try open(steps), first = try shot(screen), second = try shot(open(steps, value: 1))
         screen.down(CGPoint(x: 14, y: 30), button: 0, clicks: 1, modifiers: 0)
@@ -97,7 +94,7 @@ final class StepSliderTests: XCTestCase {
         XCTAssertNotEqual(held, first)
         XCTAssertNotEqual(held, second)
         release(screen, 90)
-        time = 10
+        screen.frame(size, scale: 1, time: screen.clock.now + 2)
         XCTAssertEqual(try shot(screen), second)
     }
 
@@ -114,8 +111,8 @@ final class StepSliderTests: XCTestCase {
     }
 
     func testAClickReportsItsStepOnceTheThumbHasSettled() throws {
-        GlassClock.override = { 0 }
-        defer { GlassClock.override = nil }
+        GlassSetting.requested = .flat
+        defer { GlassSetting.requested = nil }
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
         click(screen, 386)
         XCTAssertEqual(picked, [])
@@ -230,6 +227,8 @@ final class StepSliderTests: XCTestCase {
     }
 
     func testARefusedStepCanBePickedAgain() throws {
+        GlassSetting.requested = .flat
+        defer { GlassSetting.requested = nil }
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#, change: "")
         XCTAssertEqual(press(screen, 386), "3")
         XCTAssertEqual(press(screen, 386), "3")

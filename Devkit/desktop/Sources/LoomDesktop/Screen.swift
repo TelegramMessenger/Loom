@@ -69,7 +69,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var laidOutGlass: GlassBackend?
     var pressingGlass: Element?
     var segmenting: Element?
-    var stepping: Element?
     weak var hoveredSegments: Element?
     private var theme: Palette { didSet { themeIdentity = theme.identity } }
     private(set) lazy var themeIdentity = theme.identity
@@ -1598,6 +1597,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         #endif
         cancelLongPress()
         cancelTextDrag()
+        cancelToggle()
         cancelGlass()
         #if LOOM_PORTABLE
         cancelExternalGlassPresses()
@@ -1614,7 +1614,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         (drag, pressedSpoiler) = (nil, nil)
         (selecting, selectingText, selectionGrew, clearing) = (false, false, false, false)
         cancelReorder()
-        cancelToggle()
         let scrubbing = scrubState.cancel()
         (painter.scrub, painter.leftPress) = (nil, nil)
         if endsScrub, let scrubbing { runtime.perform(action: scrubbing.action, on: scrubbing.element, arguments: [.string("end"), .null]) }
@@ -1847,7 +1846,6 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
             if SeekBar.hasKnob(e) { startScrub(e) }
             slide(e, p)
-            liftStep(e)
             return
         }
         if e.kind == .chartPreview {

@@ -118,37 +118,31 @@ final class PressGlass {
     }
 }
 
-final class LensGlass {
-    weak var element: Element?
-    private(set) var lifted = false
-    private var width = MetalGlassSpringValue(0)
-    private var height = MetalGlassSpringValue(0)
-    private var progress = MetalGlassSpringValue(0)
+struct ThumbLens {
+    private var glass: TabLens?
+    private var opacity = Track(1.0)
 
-    init(_ element: Element) { self.element = element }
+    var isInstalled: Bool { glass != nil }
 
-    func lift(_ value: Bool, rest: CGSize, lifted size: CGSize) {
-        guard value != lifted else { return }
-        lifted = value
-        let t = GlassClock.now(), q = MetalGlassPress.clockStep
-        if value && progress.target == 0 && progress.isSettled(at: t) {
-            width = MetalGlassSpringValue(Double(rest.width))
-            height = MetalGlassSpringValue(Double(rest.height))
+    mutating func aim(_ pose: LoomThumbLensPose, _ fade: LoomCurve?, animated: Bool, at time: Double) {
+        if glass == nil {
+            guard pose.isLifted else { return }
+            glass = TabLens(followsTabs: false)
+            glass?.aim(pose.start, progress: 0, animated: false, at: time)
         }
-        let spring: MetalGlassSpring = value ? .lift : .drop
-        let goal = value ? size : rest
-        width.retarget(Double(goal.width), spring: spring, at: t, quantum: q)
-        height.retarget(Double(goal.height), spring: spring, at: t, quantum: q)
-        progress.retarget(value ? 1 : 0, spring: spring, at: t, quantum: q)
+        glass?.aim(pose.frame, progress: Double(pose.progress), animated: animated, at: time)
+        _ = opacity.aim(Double(pose.thumbOpacity(covered: true)), fade, at: time)
     }
 
-    func shown(at t: Double) -> (progress: Double, size: CGSize) {
-        (min(1, max(0, progress.value(at: t))), CGSize(width: max(0, width.value(at: t)), height: max(0, height.value(at: t))))
+    mutating func look(at time: Double) -> (glass: TabLens.Look, thumb: Double, moves: Bool)? {
+        guard let look = glass?.look(at: time) else { return nil }
+        let moves = look.moves || opacity.moves(at: time)
+        guard moves || look.isRaised else {
+            self = ThumbLens()
+            return nil
+        }
+        return (look, opacity.value(at: time), moves)
     }
-
-    func moving(at t: Double) -> Bool { ![width, height, progress].allSatisfy { $0.isSettled(at: t) } }
-
-    func resting(at t: Double) -> Bool { !lifted && !moving(at: t) && progress.target == 0 }
 }
 
 extension GlassRenderer {
