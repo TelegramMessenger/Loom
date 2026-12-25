@@ -793,6 +793,8 @@ Set `LOOM_NOTIFICATION_SMOKE=1` to run `NotificationTests` against real toasts o
 
 With the same PlatformServices package, LoomDesktop on Linux installs file panels backed by the FileChooser portal. The Rust host owns the D-Bus connection and checks every reply: the sender must own the portal's name, and a selection holds at most 4,096 `file://` URIs of up to 32 KiB each. Swift receives only the result. Without a session bus the installed panels stay in place.
 
+Without a desktop portal that opens links, as under a small window manager without `xdg-desktop-portal`, `Platform.current.workspace` opens `http`, `https`, `mailto` and `tel` links, files and folders with `xdg-open`. It passes one argument without a shell. A file with the execute bit and a `.desktop` entry stay closed, because no dialog asks first. Without `xdg-open` the call returns false. A portal that answers late or refuses is left alone, so nothing opens twice.
+
 System dialogs that don't name a window belong to the app window: file panels, opening links and files, location, shortcuts, keeping the display awake and previews. The host gets the name of the window when it opens, `x11:` with its number on X11 and `wayland:` with a handle from xdg-foreign on Wayland. A compositor without xdg-foreign shows them as separate windows.
 
 `swift test --filter LinuxPortalTests` skips the native test by default. In a disposable X session with a portal, set `LOOM_PORTAL_SMOKE` to a program that operates the dialog. It receives the step name and the folder.

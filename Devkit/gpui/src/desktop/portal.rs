@@ -5,7 +5,9 @@ use settings::LoomPortalAppearance;
 use shortcuts::{Shortcut, Signal};
 use std::{
     collections::HashMap,
+    ffi::OsStr,
     num::NonZeroU32,
+    path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
     thread,
 };
@@ -15,6 +17,9 @@ use zbus::{
     zvariant::{DynamicType, Fd, ObjectPath, OwnedObjectPath, OwnedValue, Value},
 };
 
+mod handler;
+#[cfg(test)]
+mod handler_tests;
 mod location;
 mod network;
 mod settings;
@@ -279,24 +284,26 @@ pub fn loom_portal_connect(event: extern "C" fn(u32, u32, u32, char_p::Raw), loc
             .is_ok()
 }
 
-fn open(member: &str, target: impl serde::Serialize + zbus::zvariant::Type) -> bool {
-    let Some(connection) = portal(|p| p.connection.clone()) else { return false };
+fn open(member: &str, target: impl serde::Serialize + zbus::zvariant::Type, direct: Option<&OsStr>) -> bool {
     let token = activation::token();
+    let fallback = || direct.is_some_and(|direct| handler::open(direct, token.as_deref()));
+    let Some(connection) = portal(|p| p.connection.clone()) else { return fallback() };
     let options: HashMap<&str, Value> = token.iter().map(|token| ("activation_token", Value::from(token.as_str()))).collect();
-    connection
-        .call_method(Some(SERVICE), PATH, Some(OPEN), member, &(parent::or_window(""), target, options))
-        .is_ok_and(|reply| reply.body().deserialize::<OwnedObjectPath>().is_ok())
+    match connection.call_method(Some(SERVICE), PATH, Some(OPEN), member, &(parent::or_window(""), target, options)) {
+        Ok(reply) => reply.body().deserialize::<OwnedObjectPath>().is_ok(),
+        Err(error) => handler::is_missing(&error) && fallback(),
+    }
 }
 
 #[ffi_export]
 pub fn loom_portal_open_uri(uri: char_p::Ref<'_>) -> bool {
-    open("OpenURI", uri.to_str())
+    open("OpenURI", uri.to_str(), handler::link(uri.to_str()))
 }
 
 #[ffi_export]
 pub fn loom_portal_open_file(path: char_p::Ref<'_>, reveal: bool) -> bool {
     let Ok(file) = std::fs::File::open(path.to_str()) else { return false };
-    open(if reveal { "OpenDirectory" } else { "OpenFile" }, Fd::from(&file))
+    open(if reveal { "OpenDirectory" } else { "OpenFile" }, Fd::from(&file), handler::file(Path::new(path.to_str()), reveal))
 }
 
 #[ffi_export]
