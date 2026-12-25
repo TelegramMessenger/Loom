@@ -76,7 +76,7 @@ public struct ChartInteractionState {
     }
 
     public mutating func showPie(_ zoom: ChartPieZoom?) {
-        motion.clearRange()
+        if zoom != nil { motion.clearRange() }
         pieZoom = zoom
         pointer.clear()
     }

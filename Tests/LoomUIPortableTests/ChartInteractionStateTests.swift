@@ -182,6 +182,19 @@ final class ChartInteractionStateTests: XCTestCase {
         XCTAssertFalse(state.clearHover())
     }
 
+    func testClosingAPieLeavesARangeThatStillMovesAlone() throws {
+        var state = ChartInteractionState()
+        show(&state, data(), .percent)
+        XCTAssertEqual(state.updateRange([0, 0.5], reduceMotion: false), true)
+        state.showPie(ChartPieZoom(around: 3, in: state.data))
+        XCTAssertNil(state.motion.range)
+        state.motion.startRange(from: 0.2...0.7)
+        let moving = try XCTUnwrap(state.motion.range)
+        state.showPie(nil)
+        XCTAssertEqual(state.motion.range, moving)
+        XCTAssertNil(state.pieZoom)
+    }
+
     func testTheHoverFollowsTheRangeOnScreen() {
         var state = ChartInteractionState()
         let plot = CGRect(x: 0, y: 0, width: 300, height: 200), left = CGPoint(x: 0, y: 100)
