@@ -453,8 +453,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private(set) weak var hovered: Element?
     private weak var hoveredSegments: SegmentsLayer?
     private let hoverHandler = LoomHoverHandler()
-    private weak var scrubHover: Element?
-    private var scrubHoverValue: Double?
+    private let scrubHover = LoomScrubHover()
     var dropSession: LoomDropSession?
     var dropRegistered = false
     public weak var hostDrop: LoomHostDropTarget? {
@@ -3289,9 +3288,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func unfilteredHit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? {
         if e === runtime.root, pointerHitPoint == p {
-            let hits = pointerHits ?? collectPointerHits(at: p)
-            pointerHits = hits
-            for h in hits where match(h.0) { return h }
+            for h in hits(at: p) where match(h.0) { return h }
             return nil
         }
         let point = e === runtime.root ? projectedPoint(fromView: p) : p
@@ -3359,6 +3356,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         body()
         pointerHitPoint = nil
         pointerHits = nil
+    }
+
+    private func hits(at p: CGPoint) -> [(Element, CGPoint)] {
+        guard pointerHitPoint == p else { return collectPointerHits(at: p) }
+        let hits = pointerHits ?? collectPointerHits(at: p)
+        pointerHits = hits
+        return hits
     }
 
     private func collectPointerHits(at point: CGPoint) -> [(Element, CGPoint)] {
@@ -3477,26 +3481,37 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let e = e { applyStateBackground(e, pressed: pressed === e) }
     }
 
-    private func updateHover(_ p: CGPoint?, scrolled scroll: Element? = nil) {
-        renderer.pointerTransforms?.move(to: suspendsPointerTransforms ? nil : p)
-        if runtime.hoverHandlers { updateHoverHandler(p, scrolled: scroll) }
-        if runtime.scrubHandlers { updateScrubHover(p) }
-        updateStateHover(p)
-        updateSegmentsHover(p)
-        guard let p = p, ((Self.buttonFeedback && Self.buttonHoverFallback) || pointerCensus.contains(.hoverColor)), let (e, _) = hit(runtime.root, p, { !$0.style.disabled && ($0.style.hoverColor != nil || $0.defaultHoverFeedback) }) else {
-            setHovered(nil)
-            return
+    private func hoverTargets(at p: CGPoint?) -> LoomHoverTargets {
+        let stateful = renderer.statefulTargets
+        var found = LoomHoverTargets(.init(in: runtime, color: Self.buttonFeedback && Self.buttonHoverFallback || pointerCensus.contains(.hoverColor),
+                                           content: stateful.count > 0, segments: !renderer.metalGlass.controls.isEmpty))
+        guard let p, !found.isComplete else { return found }
+        for (e, local) in hits(at: p) {
+            found.take(e, at: local, hasFeedback: { $0.defaultHoverFeedback }, changesContent: { stateful.contains($0) },
+                       hasGlass: { ($0.renderObject as? SegmentsLayer)?.native != nil })
+            if found.isComplete { break }
         }
-        setHovered(e)
+        found.drop(where: isBusy)
+        return found
     }
 
-    private func updateSegmentsHover(_ p: CGPoint?) {
-        guard hoveredSegments != nil || !renderer.metalGlass.controls.isEmpty else { return }
-        let found = p.flatMap { hit(runtime.root, $0, { ($0.renderObject as? SegmentsLayer)?.native != nil && !$0.style.disabled }) }
-        let layer = found?.0.renderObject as? SegmentsLayer
-        if let old = hoveredSegments, old !== layer { old.hover(at: nil) }
-        hoveredSegments = layer
-        if let layer, let p { layer.hover(at: layer.convert(p, from: content)) }
+    private func updateHover(_ p: CGPoint?, scrolled scroll: Element? = nil) {
+        renderer.pointerTransforms?.move(to: suspendsPointerTransforms ? nil : p)
+        var found = hoverTargets(at: p)
+        if runtime.hoverHandlers,
+           hoverHandler.update(found.action, cause: scroll == nil ? .move : .content, leavingAt: { old in p.map { hoverLocal(old, $0) } },
+                               perform: performHover, searchAgain: { if let scroll { refreshHover(scrolled: scroll) } }) { found = hoverTargets(at: p) }
+        if runtime.scrubHandlers { scrubHover.move(to: found.scrub, value: { e, local in p.map { scrubValue(e, sliderLocal(e, $0) ?? local) } }, perform: performHover) }
+        setHoverContent(found.content?.element)
+        let segments = found.segments?.element.renderObject as? SegmentsLayer
+        if let old = hoveredSegments, old !== segments { old.hover(at: nil) }
+        hoveredSegments = segments
+        if let segments, let p { segments.hover(at: segments.convert(p, from: content)) }
+        setHovered(found.color?.element)
+    }
+
+    private func performHover(_ action: Int32, on e: Element, arguments: [Value]) {
+        runtime.perform(action: action, on: e, arguments: arguments)
     }
 
     func refreshHover(scrolled scroll: Element) {
@@ -3509,21 +3524,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    private func updateHoverHandler(_ p: CGPoint?, scrolled scroll: Element? = nil) {
-        let found = p.flatMap { hit(runtime.root, $0, { $0.style.onHover != nil && !$0.style.disabled }) }
-        hoverHandler.update(found.map { ($0.0, $0.1) }, cause: scroll == nil ? .move : .content, leavingAt: { old in p.map { hoverLocal(old, $0) } },
-                            perform: { runtime.perform(action: $0, on: $1, arguments: $2) }, searchAgain: { if let scroll { refreshHover(scrolled: scroll) } })
-    }
-
     private func hoverLocal(_ e: Element, _ p: CGPoint) -> CGPoint {
         let frame = absoluteFrame(e)
         return CGPoint(x: p.x - frame.minX, y: p.y - frame.minY)
     }
 
-    private func updateStateHover(_ p: CGPoint?) {
-        let targets = renderer.statefulTargets
-        var target: Element? = nil
-        if let p = p, targets.count > 0, let (e, _) = hit(runtime.root, p, { targets.contains($0) && !$0.style.disabled }) { target = e }
+    private func setHoverContent(_ target: Element?) {
         guard renderer.hoverTarget !== target else { return }
         let old = renderer.hoverTarget
         renderer.hoverTarget = target
@@ -4261,10 +4267,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let bar = layer.linear, bar.scrubbing != nil {
             bar.scrub(nil, bounds: layer.bounds, scale: layer.contentsScale)
         }
-        if scrubHover === e {
-            scrubHover = nil
-            scrubHoverValue = nil
-        }
+        scrubHover.forget(e)
         if e.style.onScrub == started.action {
             runtime.perform(action: started.action, on: e, arguments: [.string("end"), .null])
         }
@@ -4286,30 +4289,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return e.style.minValue + fraction * (e.style.maxValue - e.style.minValue)
     }
 
-    private func updateScrubHover(_ p: CGPoint?) {
-        let target = p.flatMap { hit(runtime.root, $0, { $0.style.onScrub != nil && $0.kind == .slider && !$0.style.disabled }) }
-        if let old = scrubHover, old !== target?.0 {
-            scrubHover = nil
-            scrubHoverValue = nil
-            if let action = old.style.onScrub { runtime.perform(action: action, on: old, arguments: [.string("hover"), .null]) }
-        }
-        guard let p, let (e, local) = target else { return }
-        let v = scrubValue(e, sliderLocal(e, p) ?? local)
-        if scrubHover === e, scrubHoverValue == v { return }
-        scrubHover = e
-        scrubHoverValue = v
-        scrub(e, "hover", v)
-    }
-
     private func slide(_ e: Element, _ local: CGPoint) {
         if let l = e.renderObject as? BarLayer, let bar = l.linear {
             let f = bar.fraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale)
             if e.style.onScrub != nil, dragging === e {
                 let v = scrubValue(e, local)
-                if scrubHover === e, scrubHoverValue != v {
-                    scrubHoverValue = v
-                    scrub(e, "hover", v)
-                }
+                scrubHover.drag(e, to: v, perform: performHover)
                 if !bar.live { scrub(e, "move", v) }
             }
             if !bar.live, dragging === e {

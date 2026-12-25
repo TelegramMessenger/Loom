@@ -55,12 +55,12 @@ extension Painter {
     func chart(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let state = ChartState.of(e)
         guard bounds.width > 1, bounds.height > 1 else { return }
-        guard let fading = state.fading(at: time, still: reducesMotion || PressFades.areInstant) else { return chart(e, state, hovered: hovered, c, bounds) }
+        guard let fading = state.fading(at: time, still: reducesMotion || PressFades.areInstant) else { return chart(e, state, hovered: hoveredChart, c, bounds) }
         var old = c, new = c
         old.alpha *= 1 - fading.progress
         new.alpha *= fading.progress
         chart(e, fading.picture, hovered: nil, old, bounds)
-        chart(e, state, hovered: hovered, new, bounds)
+        chart(e, state, hovered: hoveredChart, new, bounds)
         again(1.0 / 60)
     }
 

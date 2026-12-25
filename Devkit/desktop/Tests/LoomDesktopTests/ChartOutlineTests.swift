@@ -147,7 +147,7 @@ final class ChartOutlineTests: XCTestCase {
         for type in ["line", "bars", "stackedBars"] {
             let changes: [(String, (PaintStage) -> Void)] = [
                 ("pointer", { stage in
-                    stage.painter.hovered = try? self.find("chart", stage)
+                    stage.painter.hoveredChart = try? self.find("chart", stage)
                     stage.painter.chartPointer = CGPoint(x: 150, y: 90)
                 }),
                 ("scale", { $0.painter.scale = 2 }),

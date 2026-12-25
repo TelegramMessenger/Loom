@@ -143,7 +143,7 @@ extension Painter {
     func pieChart(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         guard bounds.width > 1, bounds.height > 1 else { return }
         let chart = PieChart.of(e)
-        chart.update(e, palette, type.generation, size: bounds.size, pointer: hovered === e ? chartPointer : nil, still: reducesMotion || isFixture, at: time)
+        chart.update(e, palette, type.generation, size: bounds.size, pointer: hoveredChart === e ? chartPointer : nil, still: reducesMotion || isFixture, at: time)
         let layout = chart.layout, model = chart.model, moved = c.moved(Double(layout.chartFrame.minX), Double(layout.chartFrame.minY), opacity: 1)
         for sector in chart.sectors { slice(sector, model, layout, moved) }
         let drifts = !reducesMotion && glass.keyWindow() && model.items.contains { $0.particle.flatMap(images.art) != nil }, drifted = reducesMotion ? 0 : chart.drift.time(at: time, runs: drifts)
