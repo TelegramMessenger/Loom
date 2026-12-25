@@ -174,6 +174,7 @@ bool loom_drawing_group_write(LoomDrawingArea area, LoomMaskBuffer bgra) { retur
 bool loom_drawing_paint(uint64_t key, float x, float y, float w, float h, float ix, float iy, float iw, float ih, float tl, float tr, float br, float bl, float opacity) { return 0; }
 void loom_host_field(uint32_t session, const char *_Nonnull text, bool secure, uint32_t anchor, uint32_t caret, uint32_t marked_start, uint32_t marked_end, float x, float y, float w, float h) { }
 void loom_host_copy(const char *_Nonnull text) { }
+bool loom_host_drag_text(const char *_Nonnull text) { return 0; }
 void loom_host_open_url(const char *_Nonnull url) { }
 bool loom_access_active(void) { return 0; }
 uint32_t loom_access_frame(void) { return 0; }
