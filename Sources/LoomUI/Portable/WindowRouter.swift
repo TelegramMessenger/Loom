@@ -101,6 +101,10 @@ extension LoomViewWindow: LoomRoutedWindow {
             if event.eventKind == .primaryUp { dragTarget = nil }
             return held.takesPointer(event)
         }
+        if let modal = modalBlocking(receiver) {
+            modal.deliver(event)
+            return event.eventKind != .exited && (event.eventKind != .scroll || modal.traits.blocksScroll)
+        }
         if event.eventKind == .secondaryDown { return receiver?.responderChain.lazy.compactMap { $0 as? LoomView }.first?.takesOffered(event) == true }
         let hit = chain(from: receiver).first { ($0 as? LoomView)?.takesOffered(event) == true }
         if event.eventKind == .primaryDown { LoomPortableInput.shared.pressedText = (hit as? LoomView).flatMap { $0.documentTextInput == nil ? nil : $0 } }
@@ -108,6 +112,14 @@ extension LoomViewWindow: LoomRoutedWindow {
         let taker = sequence(first: receiver, next: { $0?.superview.map(Optional.some) }).first { ($0 as? LoomMagnifyView)?.takesPointer(event) == true } ?? nil
         if event.eventKind == .primaryDown { dragTarget = taker }
         return taker != nil
+    }
+
+    private func modalBlocking(_ receiver: LoomHostView?) -> LoomModalView? {
+        for view in sequence(first: receiver, next: { $0?.superview }) {
+            if view is LoomView || view is LoomMagnifyView { return nil }
+            if let modal = view as? LoomModalView { return modal }
+        }
+        return nil
     }
 
     private func viewUnder(_ event: LoomInputEvent) -> LoomView? {

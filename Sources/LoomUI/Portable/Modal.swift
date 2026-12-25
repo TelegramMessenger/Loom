@@ -121,7 +121,18 @@ extension LoomModalView {
     }
 
     static var allCorners: LoomPlatformCorners { LoomModalMorph.allCorners }
+    static var reduceMorph: () -> Bool { LoomModalMorph.reduceMotion }
+    static var currentSource: (() -> ModalViewSurface?)? { LoomModalMorphContext.current.map(ModalViewSurface.source) }
+    static func takeOwner() -> ModalViewSurface? { LoomModalMorphContext.consumeOwner().map { ModalViewSurface.of($0) } }
+    static func takeSnapshot() -> (image: LoomPixelImage, screenRect: CGRect)? { LoomModalMorphContext.consumeSnapshot().map { ($0.image, $0.screenRect) } }
     var isComposingText: Bool { window?.isComposing == true }
+    var popover: LoomPopoverAnchor? { style.anchor as? LoomPopoverAnchor }
+    func anchorFrame(for size: CGSize) -> CGRect? { popover?.frame(in: self, size: size) }
+
+    func detachAnchor() {
+        popover?.detach()
+        if let source = popover?.source, source.anchoredPopover === self { source.anchoredPopover = nil }
+    }
 
     public static func hasModals(in window: LoomPlatformWindow) -> Bool { stack.blocksInput(in: window) }
     public static func closeAll(in window: LoomPlatformWindow? = nil) { for modal in stack.closable(in: window) { modal.dismiss() } }
@@ -221,6 +232,7 @@ extension ModalViewSurface {
     var children: [ModalViewSurface] { view?.subviews.map { .of($0) } ?? [] }
     var floatsAboveModals: Bool { view.map { LoomModalView.floatsAboveModals($0) } == true }
     var landsLive: Bool { view is LoomMorphLiveLandingSource }
+    var picture: LoomPixelImage? { view.flatMap { LoomModalMorph.controlImage($0) } }
     var isHiddenOrHasHiddenAncestor: Bool { view?.isHiddenOrHasHiddenAncestor != false }
     var isExternalOverlayRoot: Bool { view.map { LoomModalView.isExternalOverlayRoot?($0) == true } == true }
 
@@ -720,6 +732,8 @@ extension ModalHost {
     }
 
     private func finishClosing() {
+        state.morph?.cancel()
+        state.morph = nil
         state.hold.release()
         if ModalClosing.dropsContent(anchored: traits.anchored, preservesFocus: traits.preservesFocus, isInside: surfaces.content.parent === surfaces.clip) {
             surfaces.content.removeFromSuperview()

@@ -152,6 +152,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
             if fitted != frame { frame = fitted }
             guard frame != oldValue else { return }
             LoomHostMotion.requestFrame(in: window)
+            if frame.origin != oldValue.origin { frameOriginDidChange(from: oldValue.origin) }
             guard frame.size != oldValue.size else { return NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self) }
             frameSizeDidChange(from: oldValue.size)
             if !isSettingSize { announceSize() }
@@ -219,6 +220,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public func isDescendant(of view: LoomHostView) -> Bool { isInside(view) }
 
     package var backing: AnyObject?
+    package var modalSurface: AnyObject?
     package var contextProvider: (() -> AnyObject?)?
     package var windowChanged: (() -> Void)?
     package var sizeChanged: ((CGSize) -> Void)?
@@ -244,6 +246,8 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public var shownContent: CGRect? { pose?()?.content }
 
     public var shownOpacity: Double { pose?()?.opacity ?? (isFading ? motion.presentation.opacity : Double(alphaValue)) }
+
+    open func frameOriginDidChange(from previous: CGPoint) {}
 
     open func frameSizeDidChange(from previous: CGSize) {
         sizeChanged?(previous)

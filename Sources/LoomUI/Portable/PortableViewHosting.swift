@@ -11,7 +11,13 @@ public extension LoomModalMorph {
         return view.picture(in: shown)
     }
 
-    static func controlShape(_ host: LoomHost, coverageRatio: CGFloat = 0.7) -> (radius: CGFloat, corners: LoomPlatformCorners) { (host.hostView?.cornerRadius ?? 0, host.hostView?.maskedCorners ?? .all) }
+    static func controlShape(_ host: LoomHost, coverageRatio: CGFloat = 0.7) -> (radius: CGFloat, corners: LoomPlatformCorners) {
+        guard let view = host.hostView else { return (0, .all) }
+        return LoomModalMorphGeometry.controlShape(root: view, allCorners: .all, boundsSize: { $0.bounds.size }, overrideRadius: { _ in nil }, providedShape: {
+            if let shape = $0 as? LoomMorphCornerProviding { return (shape.morphCornerRadius, shape.morphCorners) }
+            return $0.cornerRadius > 0 ? ($0.cornerRadius, $0.maskedCorners) : nil
+        }, layerCornerRadius: { ($0 as? LoomLayerView)?.hosted.cornerRadius ?? 0 }, children: { $0.subviews })
+    }
 }
 
 extension LoomSpinnerBinding {

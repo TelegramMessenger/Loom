@@ -450,20 +450,7 @@ public final class LoomModalView: LoomPresentationSlot, ModalHost {
 }
 
 extension LoomModalView {
-    static var reduceMorph: () -> Bool { LoomModalMorph.reduceMotion }
-    static var currentSource: (() -> ModalViewSurface?)? { LoomModalMorphContext.current.map(ModalViewSurface.source) }
-    static func takeOwner() -> ModalViewSurface? { LoomModalMorphContext.consumeOwner().map(ModalViewSurface.of) }
-    static func takeSnapshot() -> (image: CGImage, screenRect: CGRect)? { LoomModalMorphContext.consumeSnapshot().map { ($0.image, $0.screenRect) } }
     static func commit() { CATransaction.flush() }
-
-    var popover: LoomPopoverAnchor? { style.anchor as? LoomPopoverAnchor }
-
-    func anchorFrame(for size: CGSize) -> CGRect? { popover?.frame(in: self, size: size) }
-
-    func detachAnchor() {
-        popover?.detach()
-        if let source = popover?.source, source.anchoredPopover === self { source.anchoredPopover = nil }
-    }
 
     func changeBorder(to size: CGSize, duration: Double?) {
         guard let layer = container.border else { return }
@@ -598,7 +585,6 @@ final class ModalViewSurface: ModalSurface {
 
     var bounds: CGRect { view?.bounds ?? .zero }
     var displayedBounds: CGRect { view.map(LoomModalMorph.displayedBounds) ?? .zero }
-    var picture: CGImage? { view.flatMap { LoomModalMorph.controlImage($0) } }
     var outline: (radius: CGFloat, corners: CACornerMask) { view.map(LoomModalView.controlShape) ?? (0, LoomModalMorph.allCorners) }
     var hostsVisualEffect: Bool { view is NSVisualEffectView || children.contains(where: \.hostsVisualEffect) }
 

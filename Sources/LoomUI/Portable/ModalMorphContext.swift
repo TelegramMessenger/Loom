@@ -76,3 +76,7 @@ public enum LoomModalMorphContext {
 
     public static func consumeOwner() -> LoomPlatformView? { takeOwner() as? LoomPlatformView }
 }
+
+extension LoomHost {
+    package var ownsMorphs: Bool { self is LoomAttributedText || self is LoomPresentationHost }
+}

@@ -253,6 +253,7 @@ public extension LoomView {
         element.sticksToBottom = y >= element.maxScrollOffset - 0.5
         needsLayout = true
         LoomHostMotion.requestFrame(in: window)
+        anchoredPopover?.refreshAnchor()
     }
 
     private func advanceMoves() {

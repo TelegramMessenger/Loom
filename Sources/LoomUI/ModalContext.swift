@@ -81,8 +81,6 @@ extension LoomModalMorph {
 }
 
 extension LoomHost {
-    var ownsMorphs: Bool { self is LoomAttributedText || self is LoomPresentationHost }
-
     var attachedBounds: CGRect? {
         guard let view = appKitView, view.window != nil else { return nil }
         return view.bounds

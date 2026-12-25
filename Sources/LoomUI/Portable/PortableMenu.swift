@@ -259,7 +259,6 @@ extension LoomHostWindow {
 
 extension LoomHost {
     package var owningWindow: LoomHostWindow? { hostView?.window }
-    package var ownsMorphs: Bool { false }
     package var attachedBounds: CGRect? { owningWindow == nil ? nil : bounds }
 
     package func windowScreenRect(_ rect: CGRect) -> CGRect {

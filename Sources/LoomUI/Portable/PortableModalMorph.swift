@@ -8,6 +8,8 @@ final class LoomModalBubble: LoomDocumentModalMorphing {
     private let request: LoomDocumentModal.MorphRequest
     private let player: ModalMorphPlayer
     private let content: LoomHostView
+    private weak var realView: LoomHostView?
+    private let hostDim: LoomColor?
     private let bubble = LoomNativeContainerView(nil, takesHits: true)
     private let lens = LoomHostView(frame: .zero)
     private let picture = SimpleLayer()
@@ -15,14 +17,15 @@ final class LoomModalBubble: LoomDocumentModalMorphing {
     private let border: LoomView?
     private let landingPlace: CGPoint?
 
-    init?(_ request: LoomDocumentModal.MorphRequest) {
+    init?(_ request: LoomDocumentModal.MorphRequest, realView: LoomHostView? = nil, reducesMotion: Bool = LoomDocumentModal.host.reduceMotion()) {
         let host = request.host, live = request.liveControl
         let style = ModalMorphStyle(cornerRadius: request.cornerRadius, controlCornerRadius: request.controlCornerRadius, controlCorners: request.controlCorners,
                                     borderWidth: request.borderWidth, backgroundAlpha: request.background?.alpha, hasControl: request.image != nil)
         let viewport = live.map { host.convert($0.host.viewport ?? $0.host.bounds, from: $0.host) }
         guard let player = ModalMorphPlayer(opening: request.opening, control: request.control, modal: request.modal, startingFrame: request.startingFrame, contentSize: request.liveContent.frame.size,
-                                            style: style, landingViewport: viewport, reducesMotion: LoomDocumentModal.host.reduceMotion()) else { return nil }
-        (self.request, self.player, content, landingPlace) = (request, player, request.liveContent, live?.layer.position)
+                                            style: style, landingViewport: viewport, reducesMotion: reducesMotion) else { return nil }
+        (self.request, self.player, content, self.realView, landingPlace) = (request, player, request.liveContent, realView, live?.layer.position)
+        hostDim = live != nil && host.backgroundColor.alpha > 0 ? host.backgroundColor : nil
         shadow = Self.box(over: host)
         border = request.borderWidth > 0 ? Self.box(over: host) : nil
         lens.isEventLess = true
@@ -33,6 +36,7 @@ final class LoomModalBubble: LoomDocumentModalMorphing {
         lens.takeSubview(content)
         content.frame = CGRect(origin: .zero, size: content.frame.size)
         live?.layer.isHidden = false
+        realView?.isHidden = true
         player.play(in: host, show: show, finish: finish, completion: request.completion)
     }
 
@@ -42,7 +46,7 @@ final class LoomModalBubble: LoomDocumentModalMorphing {
     func cancel() { player.cancel() }
 
     func retarget(to modal: CGRect, contentSize: CGSize) {
-        if player.retarget(to: modal, contentSize: contentSize) { content.frame.size = contentSize }
+        if player.retarget(to: modal, contentSize: contentSize) { content.frame = CGRect(origin: .zero, size: contentSize) }
     }
 
     private static func box(over host: LoomHostView) -> LoomView {
@@ -67,6 +71,7 @@ final class LoomModalBubble: LoomDocumentModalMorphing {
         if let layer = request.liveControl?.layer, let landingPlace, let offset = frame.landingOffset {
             layer.position = CGPoint(x: landingPlace.x + offset.x, y: landingPlace.y + offset.y)
         }
+        if let hostDim { request.host.backgroundColor = hostDim.copy(alpha: hostDim.alpha * frame.dimOpacity) ?? .clear }
     }
 
     private func draw(_ frame: ModalMorphFrame, _ corners: [CGFloat], in box: LoomView, shadow: CGFloat, line: CGFloat) {
@@ -77,8 +82,9 @@ final class LoomModalBubble: LoomDocumentModalMorphing {
         box.updateNow()
     }
 
-    private func finish(removesBubble: Bool) {
+    private func finish(showsModal: Bool, removesBubble: Bool) {
         if let landingPlace { request.liveControl?.layer.position = landingPlace }
+        if showsModal { realView?.isHidden = false }
         request.restore(content)
         if removesBubble { views.forEach { $0.removeFromSuperview() } }
     }

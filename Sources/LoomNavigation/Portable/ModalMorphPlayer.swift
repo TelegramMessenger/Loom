@@ -16,7 +16,7 @@ package final class ModalMorphPlayer: LoomHostMotionPlayer {
     private var start: TimeInterval?
     private var shown: CGRect
     private var show: ((ModalMorphFrame) -> Void)?
-    private var finish: ((_ removesBubble: Bool) -> Void)?
+    private var finish: ((_ showsModal: Bool, _ removesBubble: Bool) -> Void)?
     private var completion: (() -> Void)?
 
     package init?(opening: Bool, control: CGRect, modal: CGRect, startingFrame: CGRect?, contentSize: CGSize, style: ModalMorphStyle, landingViewport: CGRect?, reducesMotion: Bool) {
@@ -33,7 +33,7 @@ package final class ModalMorphPlayer: LoomHostMotionPlayer {
     package var isOpening: Bool { run.isOpening }
     package var presentedOpeningFrame: CGRect? { isOpening ? shown : nil }
 
-    package func play(in host: LoomHostView, show: @escaping (ModalMorphFrame) -> Void, finish: @escaping (_ removesBubble: Bool) -> Void, completion: @escaping () -> Void) {
+    package func play(in host: LoomHostView, show: @escaping (ModalMorphFrame) -> Void, finish: @escaping (_ showsModal: Bool, _ removesBubble: Bool) -> Void, completion: @escaping () -> Void) {
         (self.host, self.show, self.finish, self.completion) = (host, show, finish, completion)
         draw(at: 0)
         LoomHostMotion.play(self)
@@ -74,7 +74,7 @@ package final class ModalMorphPlayer: LoomHostMotionPlayer {
     }
 
     private func end(_ ending: ModalMorphRun.Finish?) {
-        if let ending { finish?(ending.removesBubble) }
+        if let ending { finish?(ending.showsModal, ending.removesBubble) }
     }
 
     private func forget() { (show, finish, completion) = (nil, nil, nil) }
