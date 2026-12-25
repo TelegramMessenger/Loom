@@ -479,6 +479,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     var interactionHidden: Set<String> = []
     var backingHides = LoomBackingHides()
     let scrolling = LoomViewScrolling()
+    var heldRows = LoomHeldRows()
+    var scrollIndex = LoomScrollIndex()
     let paging = LoomViewPaging()
     let hostedPace = LoomHostedPace()
     var keyframeMirrors: [LoomKeyframeMirror] = []
@@ -499,7 +501,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onUnconsumedScrollWheel: ((LoomInputEvent) -> Bool)?
     public var onScroll: ((Element) -> Void)? { didSet { followScroll() } }
     private var scrollFollower: Int?
-    private var scrollInsets: (top: CGFloat, bottom: CGFloat)?
+    var scrollInsets: (top: CGFloat, bottom: CGFloat)?
     var footerInset: CGFloat = 0 {
         didSet {
             if footerInset != oldValue, committed, applyScrollInsets(reset: oldValue > 0) { updateNow() }
@@ -744,7 +746,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         let flushed = surface.session.lastUpdate, motion = surface.session.askedMotion
         if placeHeldRows() { _ = surface.session.layout(in: frame.size) }
         settleLayout()
-        scrolling.held.removeAll(where: \.once)
+        heldRows.finishUpdate()
         insetScrollers()
         scrolling.resume(paused, now: LoomHostMotion.now())
         let laidOut = LoomHostClock.now
@@ -807,8 +809,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         updateNow(quietAppears: committed && duration > 0)
     }
 
+    func setAnchoredOffset(_ scroll: Element, _ y: CGFloat) { scroll.settleScroll(at: y) }
+
     public func updateNow(preservingScrollOffsetOf scroll: Element) {
-        scrolling.held.removeAll { $0.scroll === scroll }
+        releaseHeldPositionForNavigation(scroll)
         surface.session.freeScroll = scroll
         updateNow()
     }
@@ -945,18 +949,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public func setScrollInsets(top: CGFloat, bottom: CGFloat) {
         scrollInsets = (top, bottom)
         if committed, applyScrollInsets() { updateNow() }
-    }
-
-    @discardableResult
-    private func applyScrollInsets(reset: Bool = false) -> Bool {
-        func first(_ element: Element) -> Element? { element.kind == .scroll ? element : element.children.lazy.filter { element.hostsChosenAlternative($0) }.compactMap(first).first }
-        guard scrollInsets != nil || footerInset > 0 || reset, let scroll = first(runtime.root), !scroll.hasStyleContentInsets else { return false }
-        let insets = (top: scrollInsets?.top ?? 0, bottom: (scrollInsets?.bottom ?? 0) + footerInset)
-        guard scroll.contentInsetTop != insets.top || scroll.contentInsetBottom != insets.bottom else { return false }
-        (scroll.contentInsetTop, scroll.contentInsetBottom) = insets
-        scroll.invalidateLayout()
-        scroll.forEachDescendant { $0.touched = true }
-        return true
     }
 
     private func handledEvent(_ kinds: Set<LoomEventKind>) -> LoomInputEvent? {

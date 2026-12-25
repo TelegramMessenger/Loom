@@ -40,9 +40,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             tokens.follow(newValue.document)
             renderer.pagers = runtime.hasPagers
             layoutEngine.holdsHiddenPages = runtime.hasPagers && !runtime.hasGeometryBindings
-            firstScrollGeneration = -1
             scrollIndex.reset()
-            heldScrolls.removeAll()
+            heldRows.lists.removeAll()
             loadMore = LoomLoadMoreTracker()
             accessibilityGroupContext = nil
             refreshTooltipDocument()
@@ -246,9 +245,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         set { storedUpdatesNativeContentOnScroll = newValue }
     }
     var scrollObservers: [(id: Int, strips: Bool, observer: (Element) -> Void)] = []
-    private weak var cachedFirstScroll: Element?
-    private var firstScrollGeneration = -1
-    private var scrollIndex = LoomScrollIndex()
+    var scrollIndex = LoomScrollIndex()
     private var rowMotion: Double?
 
     private func captureRowMotion(duration: Double) -> [LoomRowMotionSnapshot] {
@@ -263,7 +260,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let fe = m.list, s = m.scroll
             guard let layer = s.renderObject as? ScrollLayer, let places = m.placesNow else { continue }
             var anchor: Int?
-            if let held = heldScrolls[ObjectIdentifier(s)], held.movesRows {
+            if let held = heldRows.lists[ObjectIdentifier(s)], held.once {
                 anchor = held.row.index ?? runtime.lazyIndex(of: held.row.key, in: fe, hint: nil)
             }
             guard let origin = m.origin(to: places, anchor: anchor) else { continue }
@@ -274,12 +271,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return blocks
     }
 
-    private struct HeldScroll {
-        weak var scroll: Element?
-        var row: LoomHeldRow
-        var movesRows = false
-    }
-    private var heldScrolls: [ObjectIdentifier: HeldScroll] = [:]
+    var heldRows = LoomHeldRows()
     var loadMore = LoomLoadMoreTracker()
     var geometryTargets: [LoomGeometryTarget] = []
     var scrollRequests: [LoomScrollRequest] = []
@@ -353,7 +345,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var revealsHeldLayouts = false
     var paging = LoomPaging()
 
-    private var scrollInsets: (top: CGFloat, bottom: CGFloat)?
+    var scrollInsets: (top: CGFloat, bottom: CGFloat)?
     var footerInset: CGFloat = 0 {
         didSet {
             if footerInset != oldValue, committed, applyScrollInsets(reset: oldValue > 0) { update(force: true) }
@@ -365,18 +357,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if committed, applyScrollInsets() { update(force: true) }
     }
 
-    @discardableResult
-    private func applyScrollInsets(reset: Bool = false) -> Bool {
-        guard scrollInsets != nil || footerInset > 0 || reset, let scroll = firstScroll(), !scroll.hasStyleContentInsets else { return false }
-        let top = scrollInsets?.top ?? 0
-        let bottom = (scrollInsets?.bottom ?? 0) + footerInset
-        guard scroll.contentInsetTop != top || scroll.contentInsetBottom != bottom else { return false }
-        scroll.contentInsetTop = top
-        scroll.contentInsetBottom = bottom
-        scroll.invalidateLayout()
-        scroll.forEachDescendant { $0.touched = true }
-        return true
-    }
     private var scheduled = false
     private var pendingHostTextLayout: [ObjectIdentifier: Element] = [:]
     private var handling = 0
@@ -1955,8 +1935,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             removed += settleLazyRows(excludingAnchors: preservedOffsets)
             settleAnchors.removeAll()
             runtime.endInsertions()
-            if heldPosition != nil { rebaseHeldPosition() }
-            if !heldScrolls.isEmpty { rebaseHeldScrolls() }
+            rebaseHeldRows()
         }
         runtime.mergeLazyRowRemovals(into: &removed)
         if runtime.hasGeometryBindings {
@@ -1974,8 +1953,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                     removed += settleLazyRows(excludingAnchors: preservedOffsets)
                     settleAnchors.removeAll()
                     runtime.endInsertions()
-                    if heldPosition != nil { rebaseHeldPosition() }
-                    if !heldScrolls.isEmpty { rebaseHeldScrolls() }
+                    rebaseHeldRows()
                 }
                 runtime.mergeLazyRowRemovals(into: &removed)
             }
@@ -2020,7 +1998,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 for reason in drawing.reasons(changesElements: !result.changed.isEmpty) { trace(reason.rawValue) }
             }
             #endif
-            renderer.holdsRowPlacement = (heldPositionMoved && !heldScrollsMoveRows) || suppressesRowMotion
+            renderer.holdsRowPlacement = (heldPositionMoved && !heldRows.movesRows) || suppressesRowMotion
             renderer.render(runtime.root, removed: removed, animation: animation, explicit: reorderAnimation == nil && result.animation > 0, flushCurve: reorderAnimation == nil ? result.animationCurve : nil,
                             rootFrame: contentResized ? contentFrame : nil, crossfades: crossfades)
             renderer.holdsRowPlacement = false
@@ -2031,7 +2009,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if textsPlaced, let moved { settleMotionMarks(moved) }
             LoomShaders.refreshElementInputs(after: renderer)
         }
-        if heldScrollsMoveRows { releaseRowMovingHolds() }
+        heldRows.finishUpdate()
         if runtime.dropTargets, !dropRegistered { registerDropTypesIfNeeded() }
         if !interactionHidden.isEmpty { applyInteractionHidden() }
         renderer.slideCurve = nil
@@ -4972,133 +4950,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var prefetchNear = false
     private var layersPending = false
 
-    public struct LoomScrollPosition: Equatable {
-        public var key: Value
-        public var offset: CGFloat
-        public init(key: Value, offset: CGFloat) {
-            self.key = key
-            self.offset = offset
-        }
-    }
-
-    private var heldPosition: LoomHeldRow?
     private var heldPositionMoved = false
 
-    public func scrollPosition() -> LoomScrollPosition? {
-        guard let s = firstScroll() else { return nil }
-        return scrollPosition(of: s)
-    }
-
-    public func scrollPosition(of s: Element) -> LoomScrollPosition? {
-        LoomHeldRow(firstShownIn: s, of: runtime).map { LoomScrollPosition(key: $0.key, offset: $0.offset) }
-    }
-
-    public func scrollPosition(id: String) -> LoomScrollPosition? {
-        scrollElement(id: id).flatMap { scrollPosition(of: $0) }
-    }
-
-    public func setScrollPosition(_ position: LoomScrollPosition?) {
-        setScrollPosition(position, updateImmediately: true)
-    }
-
-    public func setScrollPosition(_ position: LoomScrollPosition?, updateImmediately: Bool) {
-        #if DEBUG
-        if LoomView.anchorLog { NSLog("loom.anchor hold %@ offset %.1f", position.map { "\($0)" } ?? "release", firstScroll()?.scrollOffset.y ?? -1) }
-        #endif
-        heldPosition = position.map { LoomHeldRow(key: $0.key, offset: $0.offset) }
-        guard updateImmediately, position != nil, committed else { return }
-        update(force: false)
-    }
-
-    public func setScrollPosition(_ position: LoomScrollPosition?, in scroll: Element, updateImmediately: Bool = true) {
-        let key = ObjectIdentifier(scroll)
-        if let position {
-            heldScrolls[key] = HeldScroll(scroll: scroll, row: LoomHeldRow(key: position.key, offset: position.offset))
-        } else {
-            heldScrolls[key] = nil
-        }
-        guard updateImmediately, position != nil, committed else { return }
-        update(force: false)
-    }
-
-    @discardableResult
-    public func setScrollPosition(_ position: LoomScrollPosition?, inScrollWithID id: String, updateImmediately: Bool = true) -> Bool {
-        guard let scroll = scrollElement(id: id) else { return false }
-        setScrollPosition(position, in: scroll, updateImmediately: updateImmediately)
-        return true
-    }
-
-    public func anchorNextUpdate(_ position: LoomScrollPosition, in scroll: Element) {
-        heldScrolls[ObjectIdentifier(scroll)] = HeldScroll(scroll: scroll, row: LoomHeldRow(key: position.key, offset: position.offset), movesRows: true)
-    }
-
-    private var heldScrollsMoveRows: Bool {
-        !heldScrolls.isEmpty && heldScrolls.values.contains { $0.movesRows }
-    }
-
-    private func releaseRowMovingHolds() {
-        heldScrolls = heldScrolls.filter { !$0.value.movesRows }
-    }
-
     @inline(__always) func heldBlocksFastPath(_ scroll: Element) -> Bool {
-        (heldPosition != nil && scroll === firstScroll()) || (!heldScrolls.isEmpty && heldScrolls[ObjectIdentifier(scroll)] != nil)
-    }
-
-    func releaseHeldPositionForNavigation(_ scroll: Element? = nil) {
-        if heldPosition != nil, scroll == nil || scroll === firstScroll() { releaseHeldPosition() }
-        guard !heldScrolls.isEmpty else { return }
-        if let scroll { heldScrolls[ObjectIdentifier(scroll)] = nil } else { heldScrolls.removeAll() }
-    }
-
-    private func releaseHeldPosition() {
-        heldPosition = nil
-    }
-
-    private func rebaseHeldPosition() {
-        guard let held = heldPosition, let s = firstScroll(), let offset = held.settledOffset(in: s, of: runtime) else { return }
-        heldPosition?.offset = offset
-    }
-
-    private func rebaseHeldScrolls() {
-        for (key, held) in heldScrolls {
-            guard let s = held.scroll else {
-                heldScrolls[key] = nil
-                continue
-            }
-            if let offset = held.row.settledOffset(in: s, of: runtime) { heldScrolls[key]?.row.offset = offset }
-        }
+        heldRows.holds(scroll, firstScroll: firstScroll())
     }
 
     @discardableResult
     private func applyHeldPosition() -> Bool {
-        var applied = false
-        if let held = heldPosition, let s = firstScroll(), let place = held.place(in: s, of: runtime) {
-            heldPosition?.index = place.index
-            if let target = place.target {
-                setAnchoredOffset(s, target)
-                applied = true
-            }
-        }
-        if !heldScrolls.isEmpty, applyHeldScrolls() { applied = true }
-        if applied { heldPositionMoved = true }
-        return applied
-    }
-
-    private func applyHeldScrolls() -> Bool {
-        var applied = false
-        for (key, held) in heldScrolls {
-            guard let s = held.scroll else {
-                heldScrolls[key] = nil
-                continue
-            }
-            guard let place = held.row.place(in: s, of: runtime) else { continue }
-            heldScrolls[key]?.row.index = place.index
-            if let target = place.target {
-                setAnchoredOffset(s, target)
-                applied = true
-            }
-        }
-        return applied
+        guard placeHeldRows() else { return false }
+        heldPositionMoved = true
+        return true
     }
 
     private var settleAnchors: [ObjectIdentifier: Element] = [:]
@@ -5119,7 +4981,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         guard !renderer.scrolls.isEmpty else { return [] }
         var pins: [LoomScrollPin] = []
         for s in only.map({ [$0] }) ?? Array(renderer.scrolls.values) where s.kind == .scroll && s.rendered && !excluding.contains(ObjectIdentifier(s)) {
-            pins.append(LoomScrollPin(s, held: (heldPosition != nil && s === firstScroll()) || (!heldScrolls.isEmpty && heldScrolls[ObjectIdentifier(s)] != nil)))
+            pins.append(LoomScrollPin(s, held: heldBlocksFastPath(s)))
         }
         guard !pins.isEmpty else { return pins }
         for fe in only.map({ lazyLists(in: $0) }) ?? runtime.lazyForEaches {
@@ -5133,8 +4995,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     #if DEBUG
-    static let anchorLog = ProcessInfo.processInfo.environment["TG_LOOM_ANCHOR_LOG"] == "1"
-
     private func logAnchor(_ phase: String, _ p: LoomScrollPin, row: Element?, old: CGFloat?, new: CGFloat?, target: CGFloat?) {
         let key = row.flatMap { runtime.rowKey(of: $0)?.text } ?? "-"
         let index = row?.locals.last?.asInt.map(String.init) ?? "-"
@@ -5341,8 +5201,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    private func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
-        traceGlideShift(s, y - s.scrollOffset.y, source: heldPosition != nil ? "held" : "anchor")
+    func setAnchoredOffset(_ s: Element, _ y: CGFloat) {
+        traceGlideShift(s, y - s.scrollOffset.y, source: heldRows.first != nil ? "held" : "anchor")
         s.settleScroll(at: y)
         var p: Element? = s
         while let x = p { x.touched = true; p = x.parent }
@@ -5427,9 +5287,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let s = p.scroll
             let d = p.shift
             guard d != 0 else { continue }
-            traceGlideShift(s, d, source: heldPosition == nil && p.staysAtBottom ? "pin.contentResidual" : "pin.rowShift")
+            traceGlideShift(s, d, source: heldRows.first == nil && p.staysAtBottom ? "pin.contentResidual" : "pin.rowShift")
             let id = ObjectIdentifier(s)
-            if heldPosition == nil, p.staysAtBottom {
+            if heldRows.first == nil, p.staysAtBottom {
                 renderer.contentResiduals[id] = d
             } else {
                 renderer.setRowShift(id, d)
@@ -5506,7 +5366,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func releaseOutdatedRows() -> [Element] {
-        guard !isLiveResizing, reorder == nil, pendingReveal == nil, heldPosition == nil, heldScrolls.isEmpty else { return [] }
+        guard !isLiveResizing, reorder == nil, pendingReveal == nil, heldRows.isEmpty else { return [] }
         let lists = runtime.lazyForEaches.filter(OutdatedRows.mayRelease)
         guard !lists.isEmpty else { return [] }
         let retained = retainedAccessibilityRow()
@@ -6006,8 +5866,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
     }
 
-    public func scrollElement(id: String) -> Element? { scrollIndex.scroll(id: id, in: runtime, committed: committed) }
-
     @discardableResult
     public func scroll(id: String, toOffset y: CGFloat, animated: Bool, duration: Double = 0.35, timing: LoomTiming? = nil, completion: ((Bool) -> Void)? = nil) -> Bool {
         guard let scroll = scrollElement(id: id) else { return false }
@@ -6015,22 +5873,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return true
     }
 
-    public func firstScroll() -> Element? {
-        if firstScrollGeneration == runtime.scrollTargetGeneration { return cachedFirstScroll }
-        var followsLayout = false
-        func visit(_ element: Element) -> Element? {
-            if element.kind == .scroll { return element }
-            if element.kind == .fits { followsLayout = true }
-            for child in element.children where element.hostsChosenAlternative(child) {
-                if let scroll = visit(child) { return scroll }
-            }
-            return nil
-        }
-        let scroll = visit(runtime.root)
-        cachedFirstScroll = scroll
-        firstScrollGeneration = followsLayout ? -1 : runtime.scrollTargetGeneration
-        return scroll
-    }
+    public func firstScroll() -> Element? { scrollIndex.first(in: runtime) }
 
     public private(set) var playbackActive = true
 
