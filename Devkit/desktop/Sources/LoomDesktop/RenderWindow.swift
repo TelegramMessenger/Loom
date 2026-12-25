@@ -81,6 +81,13 @@ enum RenderWindows {
     static var current: LoomRenderWindow = Unopened()
     static var drawsFrames = false
     static var ahead = 0.0
+    private static var wasActive = false
+
+    static func followFocus() {
+        let isActive = Desktop.isActive
+        if isActive, !wasActive { all.filter { $0 !== current }.forEach { window in window.perform { window.redraw() } } }
+        wasActive = isActive
+    }
 
     static func holding(_ screen: Screen) -> LoomRenderWindow { all.first { $0.shown.contains { $0 === screen } } ?? current }
 }

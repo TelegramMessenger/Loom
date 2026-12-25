@@ -88,6 +88,8 @@ extension Desktop {
         }
     }
     static var window = main { didSet { RenderWindows.current = window } }
+    static var isAppActive: () -> Bool = loom_app_active
+    static var isActive: Bool { windows.count > 1 ? isAppActive() : Screen.isWindowActive() }
     private static var lastWindow: UInt32 = 0
 
     static var screen: Screen? {

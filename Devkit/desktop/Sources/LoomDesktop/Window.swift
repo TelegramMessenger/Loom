@@ -107,6 +107,7 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     if let draw = Desktop.draw { return draw(Double(scale)) }
     let now = Desktop.now(at: time)
     Desktop.drawsFrames = true
+    RenderWindows.followFocus()
     Desktop.stepFrames()
     PointerLock.frame(scale: Double(scale))
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: now)

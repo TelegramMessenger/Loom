@@ -141,8 +141,6 @@ extension LoomRenderWindow {
 }
 
 extension Desktop {
-    static var isActive: Bool { windows.count > 1 ? loom_app_active() : Screen.isWindowActive() }
-
     static func redraw(_ window: LoomHostWindow) {
         if let host = windows.values.first(where: { $0.stage?.window === window }) {
             loom_host_redraw_window(host.id)
