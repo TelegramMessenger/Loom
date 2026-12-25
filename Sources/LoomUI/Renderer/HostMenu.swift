@@ -337,8 +337,9 @@ public final class HostMenu {
         let inset = LoomMenuPlacement.inset, around = CGFloat(Self.margin) - inset
         func flipped(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height) }
         let placed = LoomMenuPlacement.submenuFrame(item: flipped(item), itemSize: item.size, size: frame.insetBy(dx: -inset, dy: -inset).size, rtl: rightToLeft)
-        let shown = LoomMenuPlacement.adjusted(placed, visible: CGRect(origin: .zero, size: size).insetBy(dx: around, dy: around), fullScreen: false,
+        var shown = LoomMenuPlacement.adjusted(placed, visible: CGRect(origin: .zero, size: size).insetBy(dx: around, dy: around), fullScreen: false,
                                                parent: parent.insetBy(dx: -inset, dy: -inset), rtl: rightToLeft)
+        if shown.minX < around || shown.maxX > size.width - around { shown.origin.x = placed.minX }
         return kept(flipped(shown.insetBy(dx: inset, dy: inset)))
     }
 
@@ -516,9 +517,10 @@ public final class HostMenu {
     }
 
     private func openSoon(_ index: Int, _ row: Int) {
+        let id = levels[index].rows[row].item.id
         opening?()
         opening = clock.schedule(LoomMenuSubtree.openDelay) { [weak self] in
-            guard let self, let pointer, self.level(at: pointer) == index, levels[index].row(at: pointer) == row else { return }
+            guard let self, let pointer, self.level(at: pointer) == index, let row = levels[index].row(at: pointer), levels[index].rows[row].item.id == id else { return }
             present(from: index, row: row)
         }
     }
@@ -663,12 +665,21 @@ public final class HostMenu {
         }
     }
 
+    private func formerRows(of items: [Item], in old: [Item]) -> [Int?] {
+        func key(_ item: Item) -> Value { .list([item.id, .bool(item.children.isEmpty)]) }
+        var alike = Dictionary(grouping: old.indices.reversed()) { key(old[$0]) }
+        var former = items.map { alike[key($0)]?.popLast() }
+        var left = Dictionary(grouping: alike.values.joined().sorted(by: >)) { old[$0].id }
+        for row in items.indices where former[row] == nil { former[row] = left[items[row].id]?.popLast() }
+        return former
+    }
+
     func update(_ items: [Item]) {
         armHover(level: nil, row: nil)
         guard !items.isEmpty else { return finish(nil) }
         var items = items, parentRow: Int?
         for index in levels.indices {
-            let places = Dictionary(levels[index].rows.enumerated().map { ($1.item.id, $0) }, uniquingKeysWith: { first, _ in first }), former = items.map { places[$0.id] }
+            let former = formerRows(of: items, in: levels[index].rows.map(\.item))
             let childRow = levels.dropFirst(index + 1).first.flatMap { former.firstIndex(of: $0.parentRow) }.flatMap { items[$0].entry.enabled && !items[$0].children.isEmpty ? $0 : nil }
             if childRow == nil { dismiss(from: index + 1) }
             let old = levels[index]

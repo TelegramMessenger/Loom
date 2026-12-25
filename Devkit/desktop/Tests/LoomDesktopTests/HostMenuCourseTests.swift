@@ -137,6 +137,40 @@ final class HostMenuCourseTests: HostMenuTestCase {
         XCTAssertEqual(titles(screen), [["Reply", "Move"], ["Work"]])
     }
 
+    func testTheSameListLeavesASubmenuOpenWhenTwoRowsShareAnID() throws {
+        let mute = "[\"title\": \"Mute\", \"id\": 0, \"items\": [\"Hour\"]]", both = "[\"Reply\", \(mute)]"
+        for later in [both, "[\(mute)]", "[\"Reply\", \"Pin\", \(mute)]"] {
+            let screen = try show(both, then: later)
+            try rest(screen, on: 1, until: 0.2)
+            XCTAssertEqual(titles(screen), [["Reply", "Mute"], ["Hour"]])
+            screen.send("later")
+            XCTAssertEqual(titles(screen).last, ["Hour"], later)
+            XCTAssertEqual(selected(screen).first, titles(screen)[0].firstIndex(of: "Mute"), later)
+        }
+    }
+
+    func testASubmenuAboutToOpenFollowsItsRowThatAnUpdateMoves() throws {
+        let mute = "[\"title\": \"Mute\", \"id\": \"mute\", \"items\": [\"Hour\"]]"
+        let screen = try show("[\"Reply\", [\"separator\": true], \(mute)]", then: "[\"Reply\", \(mute)]"), row = try XCTUnwrap(screen.hostMenu?.levels.first).frame(of: 2)
+        screen.move(CGPoint(x: row.midX, y: row.minY + 4), held: false)
+        screen.send("later")
+        XCTAssertEqual(try XCTUnwrap(screen.hostMenu?.levels.first).state.hovered, 1)
+        screen.frame(size, scale: 1, time: 0.2)
+        XCTAssertEqual(titles(screen), [["Reply", "Mute"], ["Hour"]])
+    }
+
+    func testASubmenuWithoutRoomOnEitherSideLeavesItsParentInReach() throws {
+        let screen = try open("on picked(id) {}\nRect().fillWidth().fillHeight().onMenu { ui.menu(\"picked\", \(two)) }"), narrow = CGSize(width: 200, height: 300)
+        screen.frame(narrow, scale: 1, time: 0)
+        click(screen, CGPoint(x: 4, y: 4), button: 1)
+        screen.move(try middle(screen, 0, 0), held: false)
+        screen.frame(narrow, scale: 1, time: 0.2)
+        let levels = try XCTUnwrap(screen.hostMenu).levels
+        XCTAssertEqual(levels.count, 2)
+        XCTAssertGreaterThan(levels[1].frame.minX, levels[0].frame.minX + 20)
+        XCTAssertLessThanOrEqual(levels[1].frame.maxX, narrow.width - 4)
+    }
+
     func testTheLitRowIsTheChosenOneOrTheOneUnderThePointer() throws {
         func picture(_ steps: [String]) throws -> Data {
             let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
