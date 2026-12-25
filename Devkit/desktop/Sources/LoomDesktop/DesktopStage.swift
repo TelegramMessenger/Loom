@@ -1036,8 +1036,17 @@ final class DesktopStage: LoomWindowSystem {
         return order.last { $0.acceptsFocus && !$0.passesThroughUnpainted && $0.superview?.isHidden == false }?.surface as? Screen
     }
 
+    static func content(of size: CGSize, under bar: CGFloat) -> CGRect {
+        CGRect(x: 0, y: bar, width: size.width, height: max(size.height - bar, 0))
+    }
+
+    private var bar: CGFloat {
+        CGFloat(loom_host_frame_inset(window.title, Ink(window.root.backgroundColor)?.packed ?? 0))
+    }
+
     private func follow(_ size: CGSize) {
-        guard window.root.frame.size != size else { return }
+        let content = Self.content(of: size, under: bar)
+        guard window.root.frame != content else { return }
         if arranged {
             window.inLiveResize = true
             resizeEnd?.cancel()
@@ -1045,7 +1054,7 @@ final class DesktopStage: LoomWindowSystem {
             resizeEnd = end
             DispatchQueue.main.asyncAfter(deadline: .now() + Self.resizePause, execute: end)
         }
-        window.root.frame.size = size
+        window.root.frame = content
     }
 
     func arrange(in size: CGSize, scale: Double, time: Double) {

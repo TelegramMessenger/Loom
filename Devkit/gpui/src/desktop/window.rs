@@ -1,4 +1,4 @@
-use super::{access, drag_out, drops, field, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, stages, stay, surface, text};
+use super::{access, drag_out, drops, field, frame, glass, glide::{Glide, Momentum}, held_keys, media, panes, place, shield, stage, stages, stay, surface, text};
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
@@ -194,6 +194,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
         #[cfg(feature = "capture")]
         stages::note(window, cx);
         access::begin(window, time);
+        frame::begin(window);
         hooks(|hooks| (hooks.frame)(w, h, window.scale_factor(), time));
         media::read_asked();
         stage::sweep(cx, window);
@@ -676,7 +677,7 @@ impl Render for Screen {
                         });
                         let Some(shown) = staged else {
                             if !window.is_visible() {
-                                return (SHOWN.with_borrow(Option::clone).filter(matches).map(|s| s.scene).unwrap_or_default(), None);
+                                return (SHOWN.with_borrow(Option::clone).filter(matches).map(|s| s.scene).unwrap_or_default(), None, frame::hitboxes(window, cx));
                             }
                             SHOWN.set(None);
                             return Default::default();
@@ -684,14 +685,15 @@ impl Render for Screen {
                         surface::painted(shown.scene.len());
                         SHOWN.set(Some(shown.clone()));
                         let stills = shown.steps.map(|steps| (steps.prepaint(bounds, window, cx), steps));
-                        (shown.scene, stills)
+                        (shown.scene, stills, frame::hitboxes(window, cx))
                     },
-                    |_, (scene, stills), window, cx| {
+                    |_, (scene, stills, zones), window, cx| {
                         panes::enter(window);
                         match stills {
                             Some((stills, steps)) => steps.paint(&scene, stills, window, cx),
                             None => scene.paint(window, cx),
                         }
+                        frame::paint(&zones, window, cx);
                         listen(window);
                         drops::listen(window);
                         drag_out::listen(window, cx);
@@ -766,12 +768,26 @@ fn step(x: f32, y: f32, dx: f32, dy: f32) -> bool {
     )
 }
 
+pub(super) fn left(window: &mut Window, cx: &mut App) {
+    input(|h| (h.mouse)(3, -1., -1., 0, 0, 0));
+    settle(window, cx);
+}
+
+pub(super) fn close(window: &mut Window) {
+    if !stay::takes_close(panes::current(), window) {
+        window.remove_window();
+    }
+}
+
 fn listen(window: &mut Window) {
     super::pinch::listen(window);
     super::idle::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
         if phase.bubble() && !cx.has_active_drag() && !drag_out::takes_moves() {
             panes::enter(window);
+            if frame::moved(e.position, e.pressed_button.is_some(), window, cx) {
+                return;
+            }
             let held = e.pressed_button.map_or(0, |b| button(b) + 1);
             input(|h| (h.mouse)(0, e.position.x.into(), e.position.y.into(), held, 0, mask(e.modifiers)));
             settle(window, cx);
@@ -780,6 +796,9 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
         if phase.bubble() && !drag_out::replaying() {
             panes::enter(window);
+            if frame::press(e.position, e.button, e.click_count, window, cx) {
+                return window.prevent_default();
+            }
             #[cfg(target_os = "linux")]
             super::pointer_lock::pressed(window);
             if e.button == MouseButton::Left {
@@ -798,6 +817,9 @@ fn listen(window: &mut Window) {
         }
         if phase.bubble() && !cx.has_active_drag() {
             panes::enter(window);
+            if frame::release(e.position, window, cx) {
+                return;
+            }
             let clicks = e.click_count as u32;
             input(|h| (h.mouse)(2, e.position.x.into(), e.position.y.into(), button(e.button), clicks, mask(e.modifiers)));
             settle(window, cx);
@@ -813,6 +835,9 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &ScrollEvent, phase, window, cx| {
         if phase.bubble() {
             panes::enter(window);
+            if frame::covers(e.position, window, cx) {
+                return;
+            }
             if e.touch_phase == gpui::TouchPhase::Cancelled {
                 GLIDE.with_borrow_mut(Glide::stop);
                 GLIDE_FRAME.update(|frame| frame.map(|_| GlideFrame::Cancelled));

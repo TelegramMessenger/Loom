@@ -13,6 +13,13 @@ import PlatformServices
 import XCTest
 
 final class DesktopStageTests: XCTestCase {
+    func testContentStandsUnderTheBarOfAWindowWithItsOwnFrame() {
+        let size = CGSize(width: 900, height: 640)
+        XCTAssertEqual(DesktopStage.content(of: size, under: 36), CGRect(x: 0, y: 36, width: 900, height: 604))
+        XCTAssertEqual(DesktopStage.content(of: size, under: 0), CGRect(origin: .zero, size: size))
+        XCTAssertEqual(DesktopStage.content(of: CGSize(width: 100, height: 20), under: 36), CGRect(x: 0, y: 36, width: 100, height: 0))
+    }
+
     private final class Page: LoomScreenHost {
         let document: LoomView
         var events: [String] = []
