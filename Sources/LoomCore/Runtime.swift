@@ -7129,6 +7129,29 @@ public final class LoomRuntime {
         }
     }
 
+    private struct RowUpdates {
+        private(set) var rows: [Element] = []
+        private var fields: [ObjectIdentifier: [String]?] = [:]
+
+        func contains(_ row: Element) -> Bool { fields[ObjectIdentifier(row)] != nil }
+        func changedFields(_ row: Element) -> [String]? { fields[ObjectIdentifier(row)] ?? nil }
+
+        mutating func record(_ row: Element, fields changed: [String]?) {
+            let id = ObjectIdentifier(row)
+            guard let existing = fields[id] else {
+                fields[id] = .some(changed)
+                rows.append(row)
+                return
+            }
+            guard var merged = existing, let changed else {
+                fields[id] = .some(nil)
+                return
+            }
+            for field in changed where !merged.contains(field) { merged.append(field) }
+            fields[id] = .some(merged)
+        }
+    }
+
     private func applyLazyOps(_ e: Element, node: Node, batch: PendingListOpBatch, changed: SlotSet, localsChanged: Bool) -> Bool {
         guard e.isLazy, e.offsetsValid, e.displayOrder == nil, !localsChanged, !refreshing, !rowKeyNeedsEval(node),
               !batch.rekeyedLists.contains(ObjectIdentifier(e)) else { return false }
@@ -7181,25 +7204,13 @@ public final class LoomRuntime {
                 return true
             }
 
-            var updatedFields: [ObjectIdentifier: [String]?] = [:]
-            var updatedRows: [Element] = []
+            var updates = RowUpdates()
             for op in batch.ops {
                 guard case let .update(idx, item, fields) = op, idx >= 0, idx < oldCount else { continue }
                 if let row = st.lazyRows?[idx] {
                     row.scope.set(itemSlot, item)
                     row.key = rowKey(node, scope: row.scope, item: item)
-                    let id = ObjectIdentifier(row)
-                    if let existing = updatedFields[id] {
-                        if var merged = existing, let fields {
-                            for f in fields where !merged.contains(f) { merged.append(f) }
-                            updatedFields[id] = .some(merged)
-                        } else {
-                            updatedFields[id] = .some(nil)
-                        }
-                    } else {
-                        updatedFields[id] = .some(fields)
-                        updatedRows.append(row)
-                    }
+                    updates.record(row, fields: fields)
                 } else {
                     let oldH = st.rowHeights[idx]
                     let newH = hintedHeight(e, item)
@@ -7215,13 +7226,13 @@ public final class LoomRuntime {
                     }
                 }
             }
-            for row in updatedRows {
-                let fields = updatedFields[ObjectIdentifier(row)] ?? nil
+            for row in updates.rows {
+                let fields = updates.changedFields(row)
                 updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
             }
             if otherChanged {
                 Element.withEach(e.children) { row in
-                    if updatedFields[ObjectIdentifier(row)] == nil && row.subtreeDeps.intersects(changed) {
+                    if !updates.contains(row) && row.subtreeDeps.intersects(changed) {
                         let before = stats.evaluations
                         updateElement(row, changed: changed, localsChanged: false, force: false)
                         if stats.evaluations != before { stats.rowUpdates += 1 }
@@ -7254,23 +7265,7 @@ public final class LoomRuntime {
         var insertedLo = Int.max
         var insertedHi = -1
         var removedStash: [Value: [(row: Element, height: CGFloat)]] = [:]
-        var updatedFields: [ObjectIdentifier: [String]?] = [:]
-        var updatedRows: [Element] = []
-
-        func noteRowUpdate(_ row: Element, fields: [String]?) {
-            let id = ObjectIdentifier(row)
-            if let existing = updatedFields[id] {
-                if var merged = existing, let fields {
-                    for f in fields where !merged.contains(f) { merged.append(f) }
-                    updatedFields[id] = .some(merged)
-                } else {
-                    updatedFields[id] = .some(nil)
-                }
-            } else {
-                updatedFields[id] = .some(fields)
-                updatedRows.append(row)
-            }
-        }
+        var updates = RowUpdates()
 
         func recordRemoval(at idx: Int, row: Element?, height: CGFloat) {
             if let row { removedStash[row.key, default: []].append((row, height)) }
@@ -7303,7 +7298,7 @@ public final class LoomRuntime {
                     match.row.scope.set(itemSlot, item)
                     shiftLo = Swift.min(shiftLo, idx)
                     shiftHi = Int.max
-                    noteRowUpdate(match.row, fields: nil)
+                    updates.record(match.row, fields: nil)
                     if insertedLo <= insertedHi {
                         if idx <= insertedLo { insertedLo += 1 }
                         if idx <= insertedHi { insertedHi += 1 }
@@ -7392,7 +7387,7 @@ public final class LoomRuntime {
                 if let row = rows[idx] {
                     row.scope.set(itemSlot, item)
                     row.key = rowKey(node, scope: row.scope, item: item)
-                    noteRowUpdate(row, fields: fields)
+                    updates.record(row, fields: fields)
                 } else {
                     let oldH = heights[idx]
                     let newH = hintedHeight(e, item)
@@ -7451,8 +7446,8 @@ public final class LoomRuntime {
                 guard row.scope[indexSlot] != .int(idx) else { return }
                 row.scope.set(indexSlot, .int(idx))
                 if readsIndex {
-                    noteRowUpdate(row, fields: nil)
-                } else if actionsReadIndex, updatedFields[ObjectIdentifier(row)] == nil {
+                    updates.record(row, fields: nil)
+                } else if actionsReadIndex, !updates.contains(row) {
                     relocal(row, row.scope)
                 }
             }
@@ -7482,14 +7477,14 @@ public final class LoomRuntime {
             }
         }
 
-        for row in updatedRows {
+        for row in updates.rows {
             guard row.parent === e else { continue }
-            let fields = updatedFields[ObjectIdentifier(row)] ?? nil
+            let fields = updates.changedFields(row)
             updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
         }
         if otherChanged {
             Element.withEach(e.children) { row in
-                if updatedFields[ObjectIdentifier(row)] == nil && row.subtreeDeps.intersects(changed) {
+                if !updates.contains(row) && row.subtreeDeps.intersects(changed) {
                     let before = stats.evaluations
                     updateElement(row, changed: changed, localsChanged: false, force: false)
                     if stats.evaluations != before { stats.rowUpdates += 1 }
@@ -7546,33 +7541,21 @@ public final class LoomRuntime {
                 return true
             }
 
-            var updatedFields: [ObjectIdentifier: [String]?] = [:]
-            var updatedRows: [Element] = []
+            var updates = RowUpdates()
             for op in batch.ops {
                 guard case let .update(idx, item, fields) = op, idx >= 0, idx < e.children.count else { continue }
                 let row = e.children[idx]
                 row.scope.set(itemSlot, item)
                 row.key = rowKey(node, scope: row.scope, item: item)
-                let id = ObjectIdentifier(row)
-                if let existing = updatedFields[id] {
-                    if var merged = existing, let fields {
-                        for f in fields where !merged.contains(f) { merged.append(f) }
-                        updatedFields[id] = .some(merged)
-                    } else {
-                        updatedFields[id] = .some(nil)
-                    }
-                } else {
-                    updatedFields[id] = .some(fields)
-                    updatedRows.append(row)
-                }
+                updates.record(row, fields: fields)
             }
-            for row in updatedRows {
-                let fields = updatedFields[ObjectIdentifier(row)] ?? nil
+            for row in updates.rows {
+                let fields = updates.changedFields(row)
                 updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
             }
             if otherChanged {
                 Element.withEach(e.children) { c in
-                    if updatedFields[ObjectIdentifier(c)] == nil && c.subtreeDeps.intersects(changed) {
+                    if !updates.contains(c) && c.subtreeDeps.intersects(changed) {
                         let before = stats.evaluations
                         updateElement(c, changed: changed, localsChanged: false, force: false)
                         if stats.evaluations != before { stats.rowUpdates += 1 }
@@ -7585,26 +7568,10 @@ public final class LoomRuntime {
 
         var children = e.children
         var removedStash: [Value: [Element]] = [:]
-        var updatedFields: [ObjectIdentifier: [String]?] = [:]
+        var updates = RowUpdates()
         var insertedRows: Set<ObjectIdentifier> = []
-        var updatedRows: [Element] = []
         var shiftLo = Int.max
         var shiftHi = -1
-
-        func noteRowUpdate(_ row: Element, fields: [String]?) {
-            let id = ObjectIdentifier(row)
-            if let existing = updatedFields[id] {
-                if var merged = existing, let fields {
-                    for f in fields where !merged.contains(f) { merged.append(f) }
-                    updatedFields[id] = .some(merged)
-                } else {
-                    updatedFields[id] = .some(nil)
-                }
-            } else {
-                updatedFields[id] = .some(fields)
-                updatedRows.append(row)
-            }
-        }
 
         for op in batch.ops {
             switch op {
@@ -7633,7 +7600,7 @@ public final class LoomRuntime {
                     children.insert(row, at: idx)
                     shiftLo = Swift.min(shiftLo, idx)
                     shiftHi = Int.max
-                    noteRowUpdate(row, fields: nil)
+                    updates.record(row, fields: nil)
                 } else {
                     let savedLocal = localPatchLocal
                     localPatchLocal = -1
@@ -7650,7 +7617,7 @@ public final class LoomRuntime {
                 let row = children[idx]
                 row.scope.set(itemSlot, item)
                 row.key = rowKey(node, scope: row.scope, item: item)
-                noteRowUpdate(row, fields: fields)
+                updates.record(row, fields: fields)
             }
         }
 
@@ -7669,8 +7636,8 @@ public final class LoomRuntime {
                     guard row.scope[indexSlot] != .int(idx) else { continue }
                     row.scope.set(indexSlot, .int(idx))
                     if readsIndex {
-                        noteRowUpdate(row, fields: nil)
-                    } else if actionsReadIndex, updatedFields[ObjectIdentifier(row)] == nil {
+                        updates.record(row, fields: nil)
+                    } else if actionsReadIndex, !updates.contains(row) {
                         relocal(row, row.scope)
                     }
                 }
@@ -7678,17 +7645,17 @@ public final class LoomRuntime {
         }
 
         e.children = children
-        for row in updatedRows {
+        for row in updates.rows {
             guard row.parent === e else { continue }
             let id = ObjectIdentifier(row)
             let earlierValueChanges = valueChanges.count
-            updateRowWithPatch(row, itemSlot: itemSlot, fields: updatedFields[id] ?? nil, changed: changed)
+            updateRowWithPatch(row, itemSlot: itemSlot, fields: updates.changedFields(row), changed: changed)
             if insertedRows.contains(id) { valueChanges.removeSubrange(earlierValueChanges...) }
         }
         if otherChanged {
             Element.withEach(e.children) { row in
                 let id = ObjectIdentifier(row)
-                if updatedFields[id] == nil && row.subtreeDeps.intersects(changed) && !insertedRows.contains(id) {
+                if !updates.contains(row) && row.subtreeDeps.intersects(changed) && !insertedRows.contains(id) {
                     let before = stats.evaluations
                     updateElement(row, changed: changed, localsChanged: false, force: false)
                     if stats.evaluations != before { stats.rowUpdates += 1 }
