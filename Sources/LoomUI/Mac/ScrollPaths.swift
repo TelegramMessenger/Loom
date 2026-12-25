@@ -1,6 +1,19 @@
 import Foundation
 import LoomCore
 
+extension LoomRuntime {
+    func scrollPathElements() -> [(element: Element, path: LoomScrollPath)] {
+        guard document.hasScrollPaths else { return [] }
+        var found: [(element: Element, path: LoomScrollPath)] = []
+        func note(_ element: Element) {
+            if element.rendered, let path = LoomScrollPath(element.style.scrollPath) { found.append((element, path)) }
+        }
+        note(root)
+        root.forEachDescendant(note)
+        return found
+    }
+}
+
 final class LoomScrollPaths: LoomViewPlugin {
     private static let keys = ["position", "transform", "opacity"].map { (path: $0, key: "loom.scrollPath." + $0) }
 
@@ -14,6 +27,7 @@ final class LoomScrollPaths: LoomViewPlugin {
 
     private weak var view: LoomView?
     private var elements: [(element: Element, path: LoomScrollPath)] = []
+    private var contents: [LoomScrollPathContent] = []
     private var installed: [ObjectIdentifier: Installed] = [:]
 
     init(view: LoomView) { self.view = view }
@@ -23,31 +37,36 @@ final class LoomScrollPaths: LoomViewPlugin {
     func detach(_ view: LoomView) { stopAll() }
 
     func didRender(_ view: LoomView) {
-        elements.removeAll(keepingCapacity: true)
-        func note(_ element: Element) {
-            if element.rendered, let path = LoomScrollPath(element.style.scrollPath) { elements.append((element, path)) }
+        elements = view.runtime.scrollPathElements()
+        contents.removeAll(keepingCapacity: true)
+        view.runtime.root.forEachDescendant { element in
+            guard element.kind == .media, let content = (element.renderObject as? LoomLayer)?.hosted as? LoomScrollPathContent else { return }
+            content.onScrollPathsChange = { [weak self] in self?.follow() }
+            contents.append(content)
         }
-        note(view.runtime.root)
-        view.runtime.root.forEachDescendant(note)
+        for content in contents { content.pageDidRender() }
         follow()
     }
 
     func didScroll(_ view: LoomView, _ scroll: Element) { follow() }
 
     func follow() {
-        guard let view, !elements.isEmpty, let scroll = view.firstScroll(), let glide = view.glidePath(of: scroll) else { return stopAll() }
+        guard let view, !elements.isEmpty || !contents.isEmpty, let scroll = view.firstScroll(), let glide = view.glidePath(of: scroll) else { return stopAll() }
         let stepped = (scroll.renderObject as? ScrollLayer)?.glideTrack != nil
         LoomLayerTransaction.still {
             var live: Set<ObjectIdentifier> = []
+            func play(_ path: LoomScrollPath, on layer: CALayer, scales: Bool = true) {
+                guard let track = path.track(times: glide.times, offsets: glide.offsets, origin: scroll.scrollOffset.y, stepped: stepped) else { return }
+                install(track, on: layer, stepped: stepped, content: glide.content, scales: scales)
+                live.insert(ObjectIdentifier(layer))
+            }
             for (element, path) in elements {
-                guard let own = element.renderObject as? CALayer,
-                      let track = path.track(times: glide.times, offsets: glide.offsets, origin: scroll.scrollOffset.y, stepped: stepped) else { continue }
-                install(track, on: own, stepped: stepped, content: glide.content, scales: true)
-                live.insert(ObjectIdentifier(own))
-                for hosted in view.hostedLayers(in: element) {
-                    install(track, on: hosted, stepped: stepped, content: glide.content, scales: false)
-                    live.insert(ObjectIdentifier(hosted))
-                }
+                guard let own = element.renderObject as? CALayer else { continue }
+                play(path, on: own)
+                for hosted in view.hostedLayers(in: element) { play(path, on: hosted, scales: false) }
+            }
+            for content in contents {
+                for (layer, path) in content.scrollPaths { if let layer = layer as? CALayer { play(path, on: layer) } }
             }
             for id in installed.keys where !live.contains(id) { stop(id) }
         }

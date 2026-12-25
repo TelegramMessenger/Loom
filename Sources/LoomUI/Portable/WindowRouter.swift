@@ -74,7 +74,7 @@ extension LoomViewWindow: LoomRoutedWindow {
         guard event.eventKind != .keyDown else { return router.key(event, isKeyWindow: { isKeyWindow }) == .invoked || focusedTextInput?.takesKey(event) == true }
         guard event.eventKind != .keyUp else { return false }
         guard event.eventKind != .modifiersChanged else { return router.pointer(event, blocksSwipe: { false }) }
-        mouseLocationOutsideOfEventStream = event.locationInWindow
+        if event.eventKind == .exited { pointerLeft(at: event.locationInWindow) } else { mouseLocationOutsideOfEventStream = event.locationInWindow }
         let scrolls = event.eventKind == .scroll, swiped = scrolls && router.isSwiping && event.eventPhase != .began
         if event.eventKind == .secondaryDown { router.abortSwipe() }
         if event.eventKind == .primaryDown { dragTarget = nil }
