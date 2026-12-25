@@ -141,7 +141,7 @@ A `clip()` also cuts the view's own drawing or text. The cut follows the corner 
 
 ## Blur
 
-`.blur(radius)` softens text, icons, shapes, paths, pictures and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. A view that contains glass or a backdrop is drawn sharp. A `.blend(...)` inside it mixes with what the view itself draws. A changed radius follows `.animation(...)`.
+`.blur(radius)` softens text, icons, shapes, paths, pictures and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. Once something in it changes, a renderer with effects draws it as it is and blurs it on the graphics card. A view that contains glass or a backdrop is drawn sharp. A `.blend(...)` inside it mixes with what the view itself draws. A changed radius follows `.animation(...)`.
 
 ## Shaders
 

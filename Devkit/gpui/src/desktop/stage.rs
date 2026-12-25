@@ -849,7 +849,7 @@ fn visible_tail(all: &[Item], viewport: Bounds<Pixels>, scale: f32) -> &[Item] {
                 }
                 depth -= 1;
             }
-            Shape::Group(group @ (Group::Over(_) | Group::Cross(_) | Group::Mask), _) => depth += group.reads(),
+            Shape::Group(group @ (Group::Over(_) | Group::Cross(_) | Group::Mask | Group::Blur(_)), _) => depth += group.reads(),
             Shape::Group(Group::Mix(..) | Group::Erase | Group::Outside, _) => {
                 if depth == 0 {
                     break;

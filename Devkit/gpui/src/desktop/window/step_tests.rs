@@ -208,8 +208,10 @@ impl Drop for Stand {
 
 fn fresh(content: Content, scale: f32, time: f64) -> Vec<u8> {
     let mut stand = Stand::new(content, scale);
-    TEST_TIME.set(Some(time));
-    stand.repaint();
+    for time in [time + EVERY, time] {
+        TEST_TIME.set(Some(time));
+        stand.repaint();
+    }
     stand.pixels()
 }
 

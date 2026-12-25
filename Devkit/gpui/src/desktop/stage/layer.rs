@@ -180,6 +180,17 @@ impl Stage {
         self.layers.shift(start);
     }
 
+    pub(super) fn blurs_in_effects(&self) -> bool {
+        loom_glass_supported() && !self.layers.is_open() && !self.layers.is_in_panel() && self.depth() < MAX_DEPTH
+    }
+
+    pub(super) fn soften(&mut self, start: usize, place: Bounds<Pixels>, sigma: f32) -> bool {
+        let Some(region) = self.region(place) else { return false };
+        self.keep(start, true, region);
+        self.frame.items.push(placed(Group::Blur(sigma), region));
+        true
+    }
+
     fn close(&mut self, opacity: f32, group: impl FnOnce(bool) -> Option<Group>) -> bool {
         let Some(start) = self.layering.fades.pop() else { return false };
         let is_valid = opacity > 0. && opacity <= 1.;
@@ -344,6 +355,42 @@ mod tests {
 
     fn square(x: f32, y: f32) {
         loom_quad(x, y, 40., 40., 0., 0., 0., 0., 0xff0000ff, 0., 0);
+    }
+
+    fn softened(gap: f32, sigma: f32) -> Vec<&'static str> {
+        start();
+        square(0., 0.);
+        loom_blur_begin();
+        square(100., 100.);
+        square(100. + gap, 120.);
+        assert!(loom_blur_end(sigma));
+        STAGE.with_borrow(|s| s.frame.items.iter().map(|item| match item.shape {
+            Shape::Group(Group::Keep { clears: true }, _) => "keep",
+            Shape::Group(Group::Blur(_), _) => "blur",
+            Shape::Image(_) => "picture",
+            _ => "content",
+        }).collect())
+    }
+
+    #[test]
+    fn content_that_changed_is_blurred_by_the_graphics_card() {
+        let _guard = exclusive();
+        reset();
+        let (moving, still) = (["content", "keep", "content", "content", "blur"], ["content", "picture"]);
+        assert_eq!(softened(20., 4.), still);
+        assert_eq!(softened(20., 5.), moving);
+        assert_eq!(softened(21., 5.), moving);
+        assert_eq!(softened(21., 5.), moving);
+        start();
+        assert_eq!(softened(21., 5.), still);
+        assert_eq!(softened(21., 5.), still);
+        start();
+        set_window_effects(false);
+        loom_blur_begin();
+        square(130., 100.);
+        assert!(loom_blur_end(4.));
+        assert!(STAGE.with_borrow(|s| matches!(s.frame.items[..], [Item { shape: Shape::Image(_), .. }])));
+        set_window_effects(true);
     }
 
     fn block(x: f32, y: f32) {

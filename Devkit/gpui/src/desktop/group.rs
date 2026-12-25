@@ -1,4 +1,7 @@
-use super::blend::{Blend, MIX, area};
+use super::{
+    backdrop::{MAX_SIGMA, step},
+    blend::{Blend, MIX, area},
+};
 use gpui::{
     BackdropEffect, Bounds, EffectBinding, EffectBlend, EffectContents, EffectFormat, EffectImage,
     EffectShader, EffectStep, EffectTarget, EffectTexture, Pixels, ScaledPixels, Window,
@@ -10,8 +13,14 @@ const SHADER: EffectShader = EffectShader {
     source: include_str!("group.wgsl"),
     half_source: None,
 };
+const SOFTEN: EffectShader = EffectShader {
+    label: "soften",
+    source: include_str!("soften.wgsl"),
+    half_source: None,
+};
 const SIDE_STEP: u32 = 64;
 const IDLE_FRAMES: u8 = 60;
+const MOST_ROOM: u64 = 2;
 pub const MAX_DEPTH: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -23,6 +32,7 @@ pub enum Group {
     Erase,
     Outside,
     Mix(Blend, f32),
+    Blur(f32),
 }
 
 impl Group {
@@ -34,7 +44,7 @@ impl Group {
         match self {
             Self::Keep { .. } => 0,
             Self::Mask | Self::Cross(_) => 2,
-            Self::Over(_) | Self::Erase | Self::Outside | Self::Mix(..) => 1,
+            Self::Over(_) | Self::Erase | Self::Outside | Self::Mix(..) | Self::Blur(_) => 1,
         }
     }
 
@@ -47,6 +57,7 @@ impl Group {
             Self::Erase => "erase_frag",
             Self::Outside => "outside_frag",
             Self::Mix(..) => "mix_frag",
+            Self::Blur(_) => "soften_frag",
         }
     }
 }
@@ -69,8 +80,14 @@ thread_local! {
 
 impl Kept {
     fn take(&mut self, size: [u32; 2]) -> Rc<EffectImage> {
-        if let Some(found) = self.spares.iter().position(|spare| spare.image.texture.size == size) {
-            return self.spares.swap_remove(found).image;
+        let area = |[w, h]: [u32; 2]| u64::from(w) * u64::from(h);
+        let room = |spare: &Spare| {
+            let held = spare.image.texture.size;
+            (held[0] >= size[0] && held[1] >= size[1] && area(held) <= MOST_ROOM * area(size)).then(|| area(held))
+        };
+        let found = self.spares.iter().enumerate().filter_map(|(at, spare)| Some((room(spare)?, at))).min();
+        if let Some((_, at)) = found {
+            return self.spares.swap_remove(at).image;
         }
         let texture = EffectTexture { size, format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
         Rc::new(EffectImage { texture, contents: EffectContents::Kept })
@@ -110,6 +127,36 @@ fn draw((shader, vertex): (EffectShader, &'static str), fragment: &'static str, 
     }
 }
 
+fn soften(sigma: f32, area: Bounds<ScaledPixels>, kept: Rc<EffectImage>) -> (Vec<EffectTexture>, Vec<EffectStep>) {
+    let sigma = sigma.clamp(0.01, MAX_SIGMA);
+    let step = step(sigma);
+    let [x, y, w, h] = [area.origin.x, area.origin.y, area.size.width, area.size.height].map(ScaledPixels::as_f32);
+    let pass = |fragment, source, along: [f32; 2], more: Vec<EffectBinding>, index: Option<usize>| {
+        let params = vec![x, y, w, h, sigma, step, along[0], along[1]];
+        let bindings = [source, EffectBinding::Uniform(params.into())].into_iter().chain(more).collect();
+        let target = index.map_or(EffectTarget::Frame, |index| EffectTarget::Texture { index, mip: 0 });
+        draw((SOFTEN, "soften_vert"), fragment, bindings, target, index.is_none().then_some(area))
+    };
+    let last = vec![EffectBinding::LinearSampler, EffectBinding::Image(kept)];
+    if step == 1. {
+        let texture = EffectTexture { size: [w, h].map(|side| side as u32), format: EffectFormat::Rgba8Unorm, mip_levels: 1 };
+        let steps = vec![
+            pass("soften_across", EffectBinding::Frame, [0., 0.], Vec::new(), Some(0)),
+            pass("soften_down", EffectBinding::Texture(0), [0., 0.], last, None),
+        ];
+        return (vec![texture], steps);
+    }
+    let size = [w, h].map(|side| (side / step).ceil() as u32 + 2);
+    let texture = EffectTexture { size, format: EffectFormat::Rgba16Float, mip_levels: 1 };
+    let steps = vec![
+        pass("soften_shrink", EffectBinding::Frame, [0., 0.], vec![EffectBinding::LinearSampler], Some(0)),
+        pass("soften_blur", EffectBinding::Texture(0), [1., 0.], Vec::new(), Some(1)),
+        pass("soften_blur", EffectBinding::Texture(1), [0., 1.], Vec::new(), Some(0)),
+        pass("soften_frag", EffectBinding::Texture(0), [0., 0.], last, None),
+    ];
+    (vec![texture; 2], steps)
+}
+
 impl Group {
     pub fn paint(self, bounds: Bounds<Pixels>, window: &mut Window) {
         let Some(area) = area(bounds, window.scale_factor()) else { return };
@@ -128,18 +175,45 @@ impl Group {
                 let clear = clears.then(|| draw((shader, vertex), "clear_frag", bindings.clone(), EffectTarget::Frame, Some(area)));
                 bindings.push(EffectBinding::Image(image));
                 let keep = draw((shader, vertex), self.fragment(), bindings, EffectTarget::Kept, None);
-                return Some([keep].into_iter().chain(clear).collect());
+                return Some((Vec::new(), [keep].into_iter().chain(clear).collect()));
             }
             let first = kept.stack.len().checked_sub(self.reads())?;
             let images: Vec<_> = kept.stack.drain(first..).collect();
+            if let (Self::Blur(sigma), [below]) = (self, images.as_slice()) {
+                let below = Rc::clone(below);
+                kept.drawn.extend(images);
+                return Some(soften(sigma * window.scale_factor(), area, below));
+            }
             for image in images {
                 bindings.push(EffectBinding::Image(Rc::clone(&image)));
                 kept.drawn.push(image);
             }
-            Some(vec![draw((shader, vertex), self.fragment(), bindings, EffectTarget::Frame, Some(area))])
+            Some((Vec::new(), vec![draw((shader, vertex), self.fragment(), bindings, EffectTarget::Frame, Some(area))]))
         });
-        if let Some(steps) = steps {
-            window.paint_backdrop_effect(Rc::new(BackdropEffect { bounds: area, textures: Vec::new(), steps }));
+        if let Some((textures, steps)) = steps {
+            window.paint_backdrop_effect(Rc::new(BackdropEffect { bounds: area, textures, steps }));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_kept_picture_serves_smaller_sizes_too() {
+        let mut kept = Kept::default();
+        let sizes = |kept: &Kept| kept.spares.iter().map(|spare| spare.image.texture.size).collect::<Vec<_>>();
+        for size in [[640, 512], [1280, 512], [704, 576]] {
+            let image = kept.take(size);
+            kept.stack.push(image);
+        }
+        let images: Vec<_> = kept.stack.drain(..).collect();
+        kept.spares.extend(images.into_iter().map(|image| Spare { image, idle: 0 }));
+        assert_eq!(kept.take([640, 512]).texture.size, [640, 512]);
+        assert_eq!(kept.take([640, 512]).texture.size, [704, 576]);
+        assert_eq!(kept.take([256, 512]).texture.size, [256, 512]);
+        assert_eq!(kept.take([1024, 512]).texture.size, [1280, 512]);
+        assert!(sizes(&kept).is_empty());
     }
 }
