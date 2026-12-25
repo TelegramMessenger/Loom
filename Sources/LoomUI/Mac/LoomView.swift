@@ -3610,7 +3610,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         LoomView.scheduleLongPressWork(delay, item)
     }
 
-    public static var longPressDelay: Double = 0.35
+    public static var longPressDelay = LoomPointerPress.holdDelay
     static var scheduleLongPressWork: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
