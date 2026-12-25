@@ -596,6 +596,10 @@ On Linux the state comes from the NetworkMonitor portal over the connection of t
 
 On both systems the state includes the local address the system would use for the internet. This lets the app notice a change of network even when the connection stays up and the cost stays the same. Asking for the address sends nothing.
 
+## Windows proxy
+
+`Platform.current.systemProxy` is `WindowsSystemProxy.system` of PlatformServices. It reads the proxy settings of the user, including automatic detection and a configuration script. For an address it answers with a direct connection, a SOCKS5 proxy, or that the proxy can't be used, for example because it is an HTTP proxy. A script has to name a SOCKS5 proxy `SOCKS host:port`: WinHTTP skips `SOCKS5 host:port` without an error, so `SOCKS5 host:port; DIRECT` is answered with a direct connection. A script can take seconds, so ask with a completion handler. LoomDesktop doesn't use the answer itself.
+
 ## Windows appearance
 
 `Platform.current.application` reports the light or dark mode for apps and the accent color of Windows. `Platform.current.accessibility` reports reduced motion when "Animation effects" is off, and reduced transparency when "Transparency effects" is off. The Rust host reads them from `UISettings`, and a change in the Windows settings arrives on the main thread. If Windows doesn't answer, the appearance is light, without an accent color or reduced effects. `voiceOverEnabled` reports a running screen reader from `SPI_GETSCREENREADER`, a running Narrator and active UI Automation access, updates on `WM_SETTINGCHANGE`, when Narrator starts or stops and on access state changes, and `announce(_:)` speaks through `UiaRaiseNotificationEvent` on the app's own window.
