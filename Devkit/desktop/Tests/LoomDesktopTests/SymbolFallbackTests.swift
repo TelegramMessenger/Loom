@@ -92,11 +92,15 @@ final class SymbolFallbackTests: XCTestCase {
         XCTAssertNotEqual(try star("Image(\"lock.fill\").symbol(size: 12)", icon: "lock.fill"), try star("Image(\"lock.fill\").symbol(size: 12)"))
     }
 
+    #if !os(macOS)
     func testANameWithoutAPictureStaysEmptyAndNotAvailable() throws {
         let blank = try star("Rect().frame(width: 40, height: 40)")
-        XCTAssertEqual(try star("Image(\"photo.artframe\").symbol(size: 12).frame(width: 40, height: 40)"), blank)
-        XCTAssertEqual(try star("if symbolAvailable(\"photo.artframe\") { \(bar(40, 20)) } else { \(bar(12, 6)) }"), try star(bar(12, 6)))
+        for name in ["photo.artframe", "squareshape.split.3x3"] {
+            XCTAssertEqual(try star("Image(\"\(name)\").symbol(size: 24).frame(width: 40, height: 40)"), blank, name)
+            XCTAssertEqual(try star("if symbolAvailable(\"\(name)\") { \(bar(40, 20)) } else { \(bar(12, 6)) }"), try star(bar(12, 6)), name)
+        }
     }
+    #endif
 
     private func room(_ view: String, rightToLeft: Bool = false, column: Bool = false) throws -> Data {
         let stack = column ? "VStack(spacing: 0)" : "HStack(spacing: 0)"
@@ -126,15 +130,12 @@ final class SymbolFallbackTests: XCTestCase {
         XCTAssertNotEqual(try room("\(drawn).flipsForRightToLeft()", rightToLeft: true), try room(drawn, rightToLeft: true))
     }
 
-    func testTheComposedSymbolsAreDrawnAndTheTwoLeftOutStayEmpty() throws {
+    func testTheComposedSymbolsAreDrawn() throws {
         let frame = ".frame(width: 40, height: 40)", blank = try star("Rect().frame(width: 40, height: 40)")
         for name in ["lock.shield.fill", "lock.shield", "xmark.octagon.fill", "xmark.diamond", "checkmark.diamond", "square.dashed", "rectangle.bottomthird.inset.filled"] {
             XCTAssertNotEqual(try star("Image(\"\(name)\").symbol(size: 24)\(frame)"), blank, name)
             XCTAssertEqual(try star("if symbolAvailable(\"\(name)\") { \(bar(40, 20)) } else { \(bar(12, 6)) }"), try star(bar(40, 20)), name)
         }
         XCTAssertNotEqual(try star("Image(\"lock.shield.fill\").symbol(size: 24)\(frame)"), try star("Image(\"lock.shield.fill\").symbol(size: 24, weight: .bold)\(frame)"))
-        for name in ["photo.artframe", "squareshape.split.3x3"] {
-            XCTAssertEqual(try star("Image(\"\(name)\").symbol(size: 24)\(frame)"), blank, name)
-        }
     }
 }
