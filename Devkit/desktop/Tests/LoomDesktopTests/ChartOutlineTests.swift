@@ -174,6 +174,17 @@ final class ChartOutlineTests: XCTestCase {
         }
     }
 
+    func testTheCrosshairStandsWithoutATooltipWhenNoSeriesIsShown() throws {
+        let hidden = ["visible": Value.list([.bool(false), .bool(false)])], pointed = try stage("line", hidden)
+        let shot = try picture(pointed, {
+            _ = pointed.frame(0)
+            pointed.painter.hovered = try? self.find("chart", pointed)
+            pointed.painter.chartPointer = CGPoint(x: 150, y: 90)
+        }, last: 1)
+        XCTAssertNil(ChartState.of(try find("chart", pointed)).tooltip)
+        XCTAssertNotEqual(shot, try picture(stage("line", hidden), last: 1))
+    }
+
     func testTheStepsOfATraceArePlacedPointsInOrder() {
         let t = Affine(a: 0.3, b: 1.1, c: -1.2, d: 0.4, tx: 17.13, ty: -4.9), corners = [CGPoint(x: 1.7, y: 2), CGPoint(x: 5, y: 3.3), CGPoint(x: 8.1, y: -1)]
         func placed(_ points: [CGPoint]) -> [Float] { points.flatMap { p in [t.apply(Double(p.x), Double(p.y))].flatMap { [Float($0.x), Float($0.y)] } } }
