@@ -1020,7 +1020,7 @@ const TAB_INTERVAL: f32 = 28.;
 const TAB_STOPS: f32 = 12.;
 
 fn tab_advance(x: f32, word: f32, rtl: bool) -> f32 {
-    let space = (((x / TAB_INTERVAL).floor() + 1.).min(TAB_STOPS) * TAB_INTERVAL - x).max(0.);
+    let space = ((((x + 0.01) / TAB_INTERVAL).floor() + 1.).min(TAB_STOPS) * TAB_INTERVAL - x).max(0.);
     if rtl && word <= space { space - word } else { space }
 }
 
@@ -2333,6 +2333,8 @@ pub mod tests {
         near(parts.x(3), 28.);
         near(parts.x(6), 56.);
 
+        near(tab_advance(27.999998, 0., false), 28.);
+        near(tab_advance(27.999998, 6., true), 22.);
         let far = whole(&"\t".repeat(14));
         near(far.x(12), 336.);
         near(far.x(14), 336.);
