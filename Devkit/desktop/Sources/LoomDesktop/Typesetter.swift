@@ -102,7 +102,7 @@ final class TextLayout {
             size = CGSize(width: ceil(layout.width), height: layout.height)
             boxes = layout.boxes
         }
-        let string = text.string, utf8 = Array(string.utf8), isHardEnd = utf8.last == 0x0A
+        let string = text.string, utf8 = Array(string.utf8), isHardEnd = string.last?.isNewline == true
         let utf16Count = string.utf16.count
         let isASCII = utf8.count == utf16Count
         var utf16ToUtf8: [Int] = []
