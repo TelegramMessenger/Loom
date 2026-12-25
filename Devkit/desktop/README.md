@@ -737,6 +737,14 @@ Each picture keeps the time that `next` gives it, also when the steps differ, an
 
 `Platform.current.callSound` is `WindowsCallSound` of PlatformServices, connected to the platform's WASAPI microphone host (`HostMicrophone`, or the `microphone` passed to `WindowsPlatform.install`). It captures the process's own audio output through Windows process loopback alongside the microphone so live call captions and assistant notes hear both sides when enabled.
 
+## Windows screen sharing
+
+`Platform.current.screenSharing` lists the screens and windows that can be shared and makes small live previews of them. `WindowsScreenSharing` decides what belongs in the list. The host describes the windows and gives each monitor the number of its display device, because the call engine finds a screen by this number.
+
+A running preview has a thread of its own. A window is drawn with `PrintWindow`, a screen is copied from the desktop, and both are scaled to the wanted size, at most 2048 px on the longest side. A window that is minimized or doesn't answer within 50 ms keeps its last picture. The preview ends when its window is closed or its screen is gone.
+
+`cargo test --features capture screen_share -- --ignored` in `Devkit/gpui` opens a window outside the screens and checks the pictures of its preview. It needs a visible desktop.
+
 ## Windows dictation
 
 `Platform.current.speech` turns speech into text with the desktop dictation engines installed in Windows, so the audio stays on the computer. `supportedLocales` lists their languages. Without such an engine dictation is not supported. Dictation does not train the speech profile of the user. Every recognition runs its own SAPI recognizer on a thread of its own. It hears only the samples that the caller appends, and dictation never opens the microphone. Words arrive on the main thread while the audio comes in, and a pause ends the phrase and makes it final. At most 64 MiB of audio wait for the engine, about 11 minutes at 48 kHz. More than that ends the recognition with an error after the words before it.

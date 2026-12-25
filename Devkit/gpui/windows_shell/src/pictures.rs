@@ -21,7 +21,7 @@ pub struct Picture {
 }
 
 impl Picture {
-    fn read(bitmap: HBITMAP) -> Result<Self> {
+    pub(super) fn read(bitmap: HBITMAP) -> Result<Self> {
         let mut details = BITMAP::default();
         unsafe { GetObjectW(bitmap.into(), size_of::<BITMAP>() as i32, Some((&raw mut details).cast())) };
         let (width, height) = (details.bmWidth, details.bmHeight);

@@ -7,6 +7,8 @@ mod layout;
 mod linux;
 #[cfg(all(target_os = "linux", feature = "pipewire-camera"))]
 mod remote;
+#[cfg(target_os = "windows")]
+mod screen_share;
 #[cfg(target_os = "linux")]
 mod v4l;
 #[cfg(target_os = "windows")]

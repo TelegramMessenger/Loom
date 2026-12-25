@@ -20,6 +20,7 @@ public final class WindowsPlatform: HostServices {
     public let notifications: PlatformNotifications
     public let pasteboard: PlatformPasteboard
     public let screens: PlatformScreens
+    public let screenSharing: PlatformScreenSharing?
     public let captureProtection: PlatformCaptureProtection
     public let workspace: PlatformWorkspace
     public let filePanels: PlatformFilePanels
@@ -118,6 +119,10 @@ public final class WindowsPlatform: HostServices {
         shell.linkHandler = links
         workspace = shell
         screens = HostDisplays().makeScreens()
+        screenSharing = WindowsScreenSharing(host: HostScreenShare(), makeSurface: {
+            let layer = CameraRecording.makeLayer()
+            return (layer, layer)
+        }, schedule: HostScreenShare.repeating)
         captureProtection = WindowsCaptureProtection(build: ProcessInfo.processInfo.operatingSystemVersion.patchVersion) { loom_shield_window(UInt64($0), $1) }
         filePanels = WindowsFilePanels(driver: HostFileDialogs(), deliver: Self.onMain)
         let previewBus = filePreviews ?? HostFilePreviews(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 })
@@ -142,6 +147,7 @@ public final class WindowsPlatform: HostServices {
         #else
         workspace = base.workspace
         screens = base.screens
+        screenSharing = base.screenSharing
         captureProtection = base.captureProtection
         filePanels = base.filePanels
         self.filePreviews = filePreviews.map { [workspace] in WindowsFilePreviews(bus: $0, workspace: workspace) } ?? base.filePreviews

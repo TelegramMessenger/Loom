@@ -478,6 +478,14 @@ static inline void loom_window_icon(uint32_t width, uint32_t height, const uint8
 typedef struct { uint32_t width, height, rotation; bool bt601, full; int64_t time; } LoomCameraFrame;
 #ifdef _WIN32
 void loom_camera_start(uint32_t id, const char *_Nonnull link, bool (*_Nonnull active)(uint32_t), void (*_Nonnull frame)(uint32_t, LoomCameraFrame), void (*_Nonnull finish)(uint32_t, uint32_t));
+typedef struct {
+    uint64_t window;
+    uint32_t device, width, height;
+    double frames_per_second;
+    bool cursor;
+} LoomScreenShare;
+bool loom_screen_share_answers(uint64_t window, uint32_t milliseconds);
+bool loom_screen_share_start(uint32_t id, LoomScreenShare share, bool (*_Nonnull active)(uint32_t), void (*_Nonnull frame)(uint32_t, LoomCameraFrame), void (*_Nonnull finish)(uint32_t, uint32_t));
 #else
 bool loom_camera_pipewire(void);
 uint32_t loom_camera_run(uint32_t id, uint32_t node, bool direct, bool (*_Nonnull active)(uint32_t), void (*_Nonnull frame)(uint32_t, LoomCameraFrame));
@@ -545,6 +553,7 @@ typedef struct {
     int32_t left, top, right, bottom;
     int32_t work_left, work_top, work_right, work_bottom;
     uint32_t dpi, refresh;
+    int32_t device;
     bool primary, active;
 } LoomDisplay;
 typedef struct {
@@ -566,7 +575,7 @@ typedef struct {
     uint64_t handle;
     uint32_t process;
     int32_t left, top, right, bottom;
-    bool enabled, visible, cloaked, tool, topmost, top_level, minimized, last_active;
+    bool enabled, visible, cloaked, tool, topmost, top_level, minimized, last_active, owned, app;
 } LoomProcessWindow;
 bool loom_notify_icon_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code));
 void loom_notify_icon_icon(const char *_Nonnull name);
@@ -632,7 +641,9 @@ int64_t loom_process_start(uint32_t process);
 void loom_process_name(uint32_t process, void (*_Nonnull found)(const char *_Nonnull name));
 void loom_process_app(uint32_t process, void (*_Nonnull found)(const char *_Nonnull app));
 uint32_t loom_process_windows(uint32_t process);
+uint32_t loom_process_visible_windows(void);
 LoomProcessWindow loom_process_window(uint32_t index);
+void loom_process_window_class(uint32_t index, void (*_Nonnull found)(const char *_Nonnull name));
 LoomProcessWindow loom_process_find_window(uint64_t window);
 LoomProcessWindow loom_process_foreground(void);
 void loom_process_frame_title(uint64_t window, void (*_Nonnull found)(const char *_Nonnull title));
