@@ -608,7 +608,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !closed.isEmpty, runtime.hasPendingChanges { root = layout(in: size) }
         adjusted = nil
         if let entry = painter.timeEntry {
-            if let e = entry.element, isShown(e), !e.style.disabled { entry.sync(e) } else { focus(nil) }
+            if let e = entry.element, fieldIsVisible(e), !e.style.disabled { entry.sync(e) } else { focus(nil) }
         }
         let tokens = document.meta["tokensState"]?.asString.flatMap { runtime.value(of: $0) }
         if tokens != tokenState {
