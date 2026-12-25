@@ -31,7 +31,7 @@ pub(super) fn decode(data: &[u8]) -> Option<Media> {
     let colors = info
         .icc_profile
         .as_deref()
-        .and_then(|profile| Colors::profile::<4>(profile, gray));
+        .and_then(|profile| Colors::cached::<4>(profile, gray));
     let orientation = info
         .exif_metadata
         .as_deref()

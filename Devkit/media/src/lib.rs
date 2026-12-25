@@ -6,6 +6,7 @@ mod gif;
 mod large;
 mod large_png;
 mod process;
+mod resample;
 mod sound;
 mod stickers;
 mod still;

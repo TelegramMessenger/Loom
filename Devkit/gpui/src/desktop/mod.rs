@@ -1,4 +1,6 @@
 mod access;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod address;
 #[cfg(target_os = "linux")]
 mod activation;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -13,6 +15,8 @@ mod assistive;
 mod capabilities;
 #[cfg(target_os = "windows")]
 mod hello;
+#[cfg(target_os = "windows")]
+mod passkey_creation;
 #[cfg(target_os = "windows")]
 mod clipboard;
 #[cfg(target_os = "windows")]
@@ -153,6 +157,8 @@ mod webkit;
 mod window;
 #[cfg(target_os = "windows")]
 mod window_handle;
+#[cfg(target_os = "windows")]
+mod windows_microphone;
 #[cfg(target_os = "windows")]
 mod workspace;
 

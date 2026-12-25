@@ -899,29 +899,21 @@ impl<'a> Shaper<'a> {
     }
 
     fn clusters(&self, clusters: &mut Vec<LoomTextCluster>) {
-        clusters.clear();
-        let advances = self.shape(0..self.text.len()).glyphs();
-        if self.text.is_ascii() && !self.text.as_bytes().contains(&b'\r') {
-            clusters.reserve(self.text.len());
-            let mut at = 0;
-            for (index, to) in (1..=self.text.len()).enumerate() {
-                let mut glyphs = 0usize;
-                let mut advance = 0.0f32;
-                while at < advances.len() && advances[at].0 < to {
-                    advance += advances[at].1;
-                    glyphs += 1;
-                    at += 1;
-                }
-                match clusters.last_mut().filter(|_| glyphs == 0 && self.text.as_bytes()[index] != b'\t') {
-                    Some(last) => last.length += 1,
-                    None => clusters.push(LoomTextCluster { start: index as u32, length: 1, advance, rtl: false }),
-                }
-            }
-            return;
-        }
-        let mut graphemes = GraphemeClusterSegmenter::new().segment_str(self.text).peekable();
-        let (mut at, mut units) = (0, 0);
-        while let (Some(from), Some(&to)) = (graphemes.next(), graphemes.peek()) {
+        let shaped = self.shape(0..self.text.len());
+        clusters_of(self.text, &shaped.glyphs(), || shaped.colored(), clusters);
+    }
+}
+
+fn never_joins(text: &str) -> bool {
+    text.ends_with(['\t', '\n', '\u{b}', '\u{c}', '\r', '\u{85}', '\u{2028}', '\u{2029}'])
+}
+
+fn clusters_of(text: &str, advances: &[(usize, f32)], colored: impl FnOnce() -> Vec<usize>, clusters: &mut Vec<LoomTextCluster>) {
+    clusters.clear();
+    if text.is_ascii() && !text.as_bytes().contains(&b'\r') {
+        clusters.reserve(text.len());
+        let mut at = 0;
+        for (index, to) in (1..=text.len()).enumerate() {
             let mut glyphs = 0usize;
             let mut advance = 0.0f32;
             while at < advances.len() && advances[at].0 < to {
@@ -929,14 +921,33 @@ impl<'a> Shaper<'a> {
                 glyphs += 1;
                 at += 1;
             }
-            let piece = &self.text[from..to];
-            let length = piece.encode_utf16().count() as u32;
-            match clusters.last_mut().filter(|_| glyphs == 0 && piece != "\t") {
-                Some(last) => last.length += length,
-                None => clusters.push(LoomTextCluster { start: units, length, advance, rtl: right_to_left(piece) }),
+            let alone = never_joins(&text[..index]) || never_joins(&text[..to]);
+            match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
+                Some(last) => last.length += 1,
+                None => clusters.push(LoomTextCluster { start: index as u32, length: 1, advance, rtl: false, color: false }),
             }
-            units += length;
         }
+        return;
+    }
+    let colored = colored();
+    let mut graphemes = GraphemeClusterSegmenter::new().segment_str(text).peekable();
+    let (mut at, mut units) = (0, 0);
+    while let (Some(from), Some(&to)) = (graphemes.next(), graphemes.peek()) {
+        let mut glyphs = 0usize;
+        let mut advance = 0.0f32;
+        while at < advances.len() && advances[at].0 < to {
+            advance += advances[at].1;
+            glyphs += 1;
+            at += 1;
+        }
+        let piece = &text[from..to];
+        let length = piece.encode_utf16().count() as u32;
+        let alone = never_joins(&text[..from]) || never_joins(piece);
+        match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
+            Some(last) => last.length += length,
+            None => clusters.push(LoomTextCluster { start: units, length, advance, rtl: right_to_left(piece), color: colored.iter().any(|at| (from..to).contains(at)) }),
+        }
+        units += length;
     }
 }
 
@@ -1219,6 +1230,11 @@ impl Line {
         }
         advances.sort_by_key(|(i, _)| *i);
         advances
+    }
+
+    fn colored(&self) -> Vec<usize> {
+        let glyphs = |s: &Segment| s.layout.iter().flat_map(|l| &l.runs).flat_map(|r| &r.glyphs).filter(|g| g.is_emoji).map(|g| s.start + g.index).collect::<Vec<_>>();
+        self.segments.iter().flat_map(glyphs).collect()
     }
 
     fn x(&self, index: usize) -> f32 {
@@ -2059,6 +2075,7 @@ pub struct LoomTextCluster {
     pub length: u32,
     pub advance: f32,
     pub rtl: bool,
+    pub color: bool,
 }
 
 #[derive_ReprC]
@@ -2375,6 +2392,25 @@ pub mod tests {
         let mut places: Vec<_> = line.segments.iter().map(|s| (s.start..s.start + s.len, s.x)).collect();
         places.sort_by(|a, b| a.1.total_cmp(&b.1));
         places
+    }
+
+    #[test]
+    fn a_character_without_a_glyph_joins_neither_a_line_break_nor_a_tab() {
+        for (text, glyphs, expected) in [
+            ("bc\r\n\u{2028}\u{5d0}", &[0, 1, 2, 3, 7][..], &[1, 1, 2, 1, 1][..]),
+            ("ab\u{2028}\u{5d0}", &[0, 1, 5], &[1, 1, 1, 1]),
+            ("\u{5d0}\r\n\u{200f}b", &[0, 2, 3, 7], &[1, 2, 1, 1]),
+            ("a\u{2029}\u{2029}\u{5d0}", &[0, 7], &[1, 1, 1, 1]),
+            ("a\u{b}\u{c}b", &[0, 3], &[1, 1, 1, 1]),
+            ("fi\u{5d0}", &[0, 2], &[2, 1]),
+            ("a\t\u{200c}\u{5d0}", &[0, 1, 5], &[1, 1, 1, 1]),
+        ] {
+            let advances: Vec<_> = glyphs.iter().map(|&at| (at, 7.)).collect();
+            let mut clusters = Vec::new();
+            clusters_of(text, &advances, Vec::new, &mut clusters);
+            let lengths: Vec<u32> = clusters.iter().map(|c| c.length).collect();
+            assert_eq!(lengths, expected, "{text:?}");
+        }
     }
 
     #[test]
@@ -2889,6 +2925,10 @@ pub mod tests {
     #[test]
     fn clusters_cover_the_text_and_add_up_to_its_width() {
         let system = system();
+        let has_emoji = system.all_font_names().iter().any(|name| name.ends_with("Color Emoji") || name == "Segoe UI Emoji");
+        if !has_emoji {
+            eprintln!("no color emoji font is installed, the color of 👋 is not checked");
+        }
         for text in ["Résumé fi 👋🏽 e\u{301}", "שלום, one (12:45)", "مرحبا بالعالم لا", "日本語 a\nb"] {
             for kern in [0., 1.5] {
                 let spans = [Span { range: 0..text.len(), style: style(400., kern) }];
@@ -2903,6 +2943,10 @@ pub mod tests {
                 assert_eq!(at as usize, text.encode_utf16().count(), "{text}");
                 let width: f32 = clusters.iter().map(|c| c.advance).sum();
                 assert!((width - shaper.shape(0..text.len()).width).abs() < 0.01, "{text}");
+                if has_emoji || !text.contains('👋') {
+                    let colored: Vec<_> = clusters.iter().filter(|c| c.color).map(|c| c.start).collect();
+                    assert_eq!(colored, text.find('👋').map(|at| text[..at].encode_utf16().count() as u32).into_iter().collect::<Vec<_>>(), "{text}");
+                }
             }
         }
     }
