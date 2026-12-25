@@ -60,7 +60,7 @@ public final class LinuxPlatform: HostServices {
         capturePermissions = portal.map { PortalCapturePermissions(bus: $0) } ?? base.capturePermissions
         camera = HostCamera(portal: portal != nil)
         self.notifications = notifications.map { DesktopNotificationCenter(bus: $0) } ?? base.notifications
-        screens = monitors.map { LinuxScreens(source: $0) } ?? base.screens
+        screens = monitors?.makeScreens() ?? base.screens
         input = HostInput(base: base.input, idle: { idle.current }, languages: keyboard?.languages ?? { nil }, shortcuts: shortcuts)
         mediaControls = media?.makeControls() ?? base.mediaControls
         fallbackSearchIndex = (base as? LinuxPlatform)?.fallbackSearchIndex ?? base.searchIndex

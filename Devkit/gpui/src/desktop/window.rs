@@ -957,6 +957,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
             tell_modifiers(Modifiers::none(), window, cx);
         }
         report_presence(window);
+        #[cfg(target_os = "linux")]
+        super::monitors::follow(pane, window, cx);
         if !window.is_window_active() && held_keys::release_all() {
             settle(window, cx);
         }
@@ -975,6 +977,11 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
         super::web::moved();
     });
     report_presence(window);
+    #[cfg(target_os = "linux")]
+    {
+        super::monitors::follow(pane, window, cx);
+        cx.observe_window_display(window, move |_, window, cx| super::monitors::follow(pane, window, cx)).detach();
+    }
     Screen { pane, focus, _visibility: visibility, _activation: activation, _bounds: bounds }
 }
 
@@ -1040,7 +1047,7 @@ pub(super) fn ask_move(clicks: u32) {
 
 pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
-        let near = if cfg!(target_os = "windows") { panes::front_display(cx) } else { None };
+        let near = if cfg!(target_os = "macos") { None } else { panes::front_display(cx) };
         let options = options(asked.id, asked.title, place::extent(asked.width, asked.height), near, cx);
         let made = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
         cx.spawn(async move |cx| {

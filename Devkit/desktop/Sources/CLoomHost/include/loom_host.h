@@ -885,6 +885,7 @@ typedef struct {
     bool primary;
 } LoomMonitor;
 bool loom_monitors_observe(void (*_Nonnull changed)(void));
+LoomArea loom_monitors_front(void);
 void loom_monitors_list(void (*_Nonnull monitor)(const char *_Nonnull name, LoomMonitor monitor));
 void loom_input_observe(void (*_Nonnull received)(void));
 int64_t loom_idle_mutter(void);
