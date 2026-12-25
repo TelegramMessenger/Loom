@@ -1033,6 +1033,17 @@ final class DesktopStage: LoomWindowSystem {
 
     func takesPaste() -> Bool { takesTyping && editing?.input.performCommand("paste:") == true }
 
+    func openFocusedMenu() -> Bool {
+        guard takesTyping, let (view, input) = editing, let opens = view.onHostSecondaryPointer else { return false }
+        let selection = input.selection, last = selection.length > 0 ? NSRange(location: NSMaxRange(selection) - 1, length: 1) : selection
+        guard let rect = input.rect(for: last)?.rect else { return false }
+        let ends = [rect.minX, rect.maxX].map { CGPoint(x: $0, y: rect.midY) }, shown = view.visibleRect
+        let point = ends.first { NSLocationInRange(input.index(at: $0), selection) } ?? ends[0]
+        let below = CGPoint(x: min(max(point.x, shown.minX), shown.maxX), y: min(max(rect.maxY, shown.minY), shown.maxY))
+        let event = Input(.secondaryDown, in: window, at: view.convert(below, to: nil))
+        return LoomPortableInput.shared.handling(event) { opens(event, point) }
+    }
+
     func yieldTyping(to screen: Screen, selected: String?) {
         if isTyping, let text = screen.selectedText, text != selected { window.makeFirstResponder(order.last { $0.selectedText == text }) }
     }
@@ -1869,6 +1880,7 @@ final class DesktopStage {
     func settlePress() {}
     var isTyping: Bool { false }
     func takesPaste() -> Bool { false }
+    func openFocusedMenu() -> Bool { false }
     var takesTyping: Bool { false }
     func yieldTyping(to _: Screen, selected _: String?) {}
     func takesScroll(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }

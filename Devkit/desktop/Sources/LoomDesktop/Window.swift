@@ -174,7 +174,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         defer { Desktop.stage?.forgetOfferedKey() }
         if PointerLock.takesKey(name, modifiers: modifiers) { return }
         if name == "menu" {
-            if modifiers & 32 == 0 { Desktop.screen?.openFocusedMenu() }
+            if modifiers & 32 == 0, Desktop.stage?.openFocusedMenu() != true { Desktop.screen?.openFocusedMenu() }
             return
         }
         if Desktop.stage?.offersKey(name, modifiers: modifiers) == true { return }
