@@ -982,58 +982,18 @@ extension LoomDocumentModal {
     }
 }
 
-public final class LoomDocumentModalView: LoomPresentationSlot {
-    final class ContentSlot: LoomNativeSlot {
-        let view: NSView
+public typealias LoomDocumentModalBase = LoomPresentationSlot
 
-        init(wrapper: NSView) {
-            view = wrapper
-        }
+extension LoomDocumentModalView {
+    static func makeContentView() -> NSView {
+        let view = LoomLayerSlot(interactive: true).view
+        view.autoresizesSubviews = false
+        view.setAccessibilityElement(false)
+        view.layerContentsRedrawPolicy = .never
+        return view
     }
 
-    public final class HostedControl: LoomNativeControl {
-        public let view: NSView
-
-        public init(view: NSView) {
-            self.view = view
-        }
-
-        public func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-    }
-
-    typealias Carrier = LoomDocumentModalCarrier
-
-    public let loomView: LoomView
-    public let containerHost = LoomPresentationHost(frame: .zero)
-    public let contentView = LoomLayerSlot(interactive: true).view
-    let contentControl: ContentSlot
-    public var isOverlay = false
-    public var redirectsMouse = false
-    var isPassivePreview = false
-    public var isMorphing = false
-    public var onEvent: ((String, [Value]) -> Void)?
-    public var onParentResize: ((NSSize) -> Void)?
-    public var footerView: NSView?
-    private let imageStore = LoomDocumentModalImageStore<CGImage>()
-    var containerBinding = ModalContainerBinding()
-    private var context: LoomUIContext
-
-    public var images: [String: CGImage] {
-        get { imageStore.images }
-        set { imageStore.images = newValue }
-    }
-
-    public init(frame: NSRect, chrome: LoomDocumentModal.Chrome) {
-        contentView.autoresizesSubviews = false
-        contentView.setAccessibilityElement(false)
-        contentView.layerContentsRedrawPolicy = .never
-        contentControl = ContentSlot(wrapper: contentView)
-        imageStore.images = chrome.images
-        footerView = chrome.footerView
-        let chromeContext = imageStore.context(chrome.context)
-        context = chromeContext
-        loomView = LoomView(document: chrome.document, context: chromeContext, initialState: chrome.state, frame: NSRect(origin: .zero, size: frame.size), trust: .app, rendersInitially: false)
-        super.init(frame: frame)
+    func configureChrome() {
         route = { [weak self] hit, _ in
             guard let self else { return hit }
             return LoomDocumentModalViewPolicy.passesThrough(redirectsMouse: redirectsMouse, hitsChrome: hit === view || hit === loomView) ? nil : hit
@@ -1042,211 +1002,27 @@ public final class LoomDocumentModalView: LoomPresentationSlot {
         view.autoresizingMask = [.width, .height]
         cursor = { LoomDocumentModal.host.arrowCursor() }
         loomView.autoresizingMask = [.width, .height]
-        loomView.backgroundToken = "clear"
-        loomView.acceptsFocus = false
-        containerHost.followsElementFrame = true
         loomView.nativesFollowPaintOrder = true
         loomView.usesWindowPointerForPressTarget = { $0.kind == .button }
-        loomView.media = { [weak self] element, _ in
-            self?.makeMedia(element)
-        }
-        loomView.onEmit = { [weak self] event, args in
-            self?.onEvent?(event, args)
-        }
-        loomView.onUpdate = { [weak self] _ in
-            self?.syncContainer()
-        }
-        view.addSubview(loomView)
-        LoomDocumentModalView.joinRunLoopCommit()
-        syncContainer()
-        if LoomDocumentModalViewPlan.shouldUpdateInitially(isPresented: containerBinding.isPresented, hasPendingUpdate: loomView.hasPendingUpdate) { loomView.updateNow() }
-        containerHost.frame = containerFrame
     }
 
-    public override var retainWhilePresented: Bool { true }
-    public override var passive: Bool { isPassivePreview }
-    public override var blocksScroll: Bool { LoomDocumentModalViewPolicy.blocksScroll(redirectsMouse: redirectsMouse) }
-
-    public override func resize(from previous: CGSize) {
-        let newSize = bounds.size
-        LoomDocumentModalView.joinRunLoopCommit()
-        for (name, value) in LoomDocumentModalViewPolicy.resizeStateValues(size: newSize) {
-            loomView.runtime.set(name, value)
-        }
-        loomView.frame = bounds
-        loomView.updateNow()
-        onParentResize?(newSize)
-    }
-
-    func reattachContainer(_ view: LoomHost) {
-        guard view === containerHost else { return }
-        loomView.addSubview(containerHost)
-        containerHost.frame = containerFrame
-    }
-
-    public func set(_ values: [String: Value], animation: (duration: Double, curve: LoomCurve?)? = nil) {
-        guard LoomDocumentModal.apply(values, to: loomView.runtime) else { return }
-        LoomDocumentModalView.joinRunLoopCommit()
-        if let animation { loomView.runtime.animateNextFlush(animation.duration, curve: animation.curve) }
-        loomView.updateNow()
-    }
-
-    public func value(_ key: String) -> Value? {
-        loomView.runtime.value(of: key)
-    }
-
-    public func refreshContent() {
-        if let element = loomView.element(id: LoomDocumentModalViewPlan.contentElementID) { contentControl.applySlot(element) }
-    }
-
-    public func update(context: LoomUIContext) {
-        LoomDocumentModalView.joinRunLoopCommit()
-        let chromeContext = imageStore.context(context)
-        self.context = chromeContext
-        loomView.update(context: chromeContext)
-        refreshContent()
-    }
-
-    #if DEBUG
-    public func reload(_ document: Document) {
-        LoomDocumentModalView.joinRunLoopCommit()
-        loomView.reload(context: context, document: document)
-        refreshContent()
-    }
-    #endif
+    func attachContainerHost() { loomView.addSubview(containerHost) }
+    func prepareContentRefresh() {}
 
     public static func joinRunLoopCommit() {
         CATransaction.setValue(true, forKey: LoomDocumentModalViewPlan.chromeTransactionKey)
     }
 
-    func play(_ event: String, _ arguments: [Value], moving carriers: [Carrier] = [], content: NSView? = nil, flight: CALayer? = nil, holdsLastFrame: Bool = false, completion: (() -> Void)? = nil) {
-        LoomDocumentModalView.joinRunLoopCommit()
-        loomView.handle(event, arguments)
-        LoomDocumentModalMotionPlan.run(carriers: carriers, movesValue: value("moves"), completion: completion) { carrier, id, end in
-            switch carrier {
-            case .chrome:
-                return loomView.mirrorKeyframes(of: id, onto: view, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end)
-            case .box:
-                return loomView.mirrorKeyframes(of: id, onto: containerHost, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end)
-            case .content:
-                return content.map { loomView.mirrorKeyframes(of: id, onto: $0, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end) } ?? false
-            case .flight:
-                return flight.map { loomView.mirrorKeyframes(of: id, onto: $0, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end) } ?? false
-            }
-        }
-        loomView.forgetKeyframeMirrors()
+    func mirrorFlightKeyframe(of id: String, onto flight: CALayer, holdsLastFrame: Bool, completion: (() -> Void)?) -> Bool {
+        loomView.mirrorKeyframes(of: id, onto: flight, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: completion)
     }
 
-    public func play(_ event: String, _ arguments: [Value], onto elements: [String: [String]]) {
-        LoomDocumentModalView.joinRunLoopCommit()
-        loomView.handle(event, arguments)
+    func mirrorElementKeyframes(onto elements: [String: [String]]) {
         for (carrier, ids) in elements {
             for id in ids {
                 guard let layer = loomView.element(id: id)?.renderObject as? CALayer else { continue }
                 loomView.mirrorKeyframes(of: LoomDocumentModalViewPlan.motionKey(for: carrier), onto: layer)
             }
         }
-        loomView.forgetKeyframeMirrors()
-    }
-
-    private func makeMedia(_ element: Element) -> LoomNativeControl? {
-        switch LoomDocumentModal.MediaSlot(element.style.image) {
-        case .content: return contentControl
-        case .footer: return footerView.map { HostedControl(view: $0) }
-        case nil: return nil
-        }
-    }
-}
-
-private extension LoomDocumentModalImageStore where Image == CGImage {
-    func context(_ context: LoomUIContext) -> LoomUIContext {
-        var context = context
-        base = context.theme.images
-        context.theme.images = { [weak self] in self?.image(named: $0) }
-        return context
-    }
-}
-
-public protocol InteractionContentViewProtocol: AnyObject {
-    func contentInteractionView(for stableId: AnyHashable, animateIn: Bool) -> NSView?
-    func contentInteractionAnchor(for stableId: AnyHashable, animateIn: Bool) -> InteractionContentAnchor?
-    func interactionControllerDidFinishAnimation(interactive: Bool, for stableId: AnyHashable)
-    func addAccesoryOnCopiedView(for stableId: AnyHashable, view: NSView)
-}
-
-public extension InteractionContentViewProtocol {
-    func contentInteractionView(for stableId: AnyHashable, animateIn: Bool) -> NSView? { nil }
-    func addAccesoryOnCopiedView(for stableId: AnyHashable, view: NSView) {}
-
-    func contentInteractionAnchor(for stableId: AnyHashable, animateIn: Bool) -> InteractionContentAnchor? {
-        contentInteractionView(for: stableId, animateIn: animateIn).map(InteractionContentAnchor.init(view:))
-    }
-}
-
-public struct InteractionContentAnchor {
-    public struct Region {
-        public let view: NSView
-        public let rect: NSRect
-
-        public init(view: NSView, rect: NSRect) {
-            self.view = view
-            self.rect = rect
-        }
-
-        public init(host: LoomHost, rect: CGRect) { self.init(view: host as! NSView, rect: rect) }
-    }
-
-    public struct Resolved {
-        public let screenFrame: NSRect
-        fileprivate let view: NSView
-        fileprivate let region: NSRect?
-
-        public func frame(in target: NSView) -> NSRect? {
-            InteractionContentAnchor.frame(in: target.window) { window in
-                target.convert(window.convertFromScreen(screenFrame), from: nil)
-            }
-        }
-
-        public func snapshotView() -> NSView? {
-            guard let region else { return view.copy() as? NSView }
-            let snapshot = NSView(frame: NSRect(origin: .zero, size: region.size))
-            snapshot.wantsLayer = true
-            snapshot.layer?.contents = LoomModalMorph.controlImage(view, rect: region)
-            return snapshot
-        }
-
-        public func transitionImage() -> LoomImage? {
-            if let region {
-                return LoomModalMorph.controlImage(view, rect: region).map { LoomImage($0, size: region.size) }
-            }
-            guard let snapshot = snapshotView() else { return nil }
-            return LoomModalMorph.picture(snapshot.layer?.contents).map { LoomImage($0, size: snapshot.frame.size) }
-        }
-    }
-
-    private let source: () -> (view: NSView, region: NSRect?)?
-
-    public init(view: NSView) {
-        source = { [weak view] in view.map { ($0, nil) } }
-    }
-
-    public init(host: LoomHost) { self.init(view: host as! NSView) }
-
-    public func child(_ index: Int) -> InteractionContentAnchor? {
-        source().flatMap { Self.child(index, in: $0.view.subviews) }.map(Self.init(view:))
-    }
-
-    public init(region: @escaping () -> Region?) {
-        source = { region().map { ($0.view, $0.rect) } }
-    }
-
-    public var isAttached: Bool { source()?.view.window != nil }
-
-    public func resolve() -> Resolved? {
-        guard let source = source(),
-              let screenFrame = Self.resolve(in: source.view.window, rect: source.region ?? source.view.bounds, convert: { window, rect in
-                  window.convertToScreen(source.view.convert(rect, to: nil))
-              }) else { return nil }
-        return Resolved(screenFrame: screenFrame, view: source.view, region: source.region)
     }
 }

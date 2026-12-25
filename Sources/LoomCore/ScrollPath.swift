@@ -15,7 +15,7 @@ public struct LoomScrollPath: Equatable {
         public let opacities: [CGFloat]?
     }
 
-    public var offset: CGFloat
+    public let offset: CGFloat
     public let stops: [CGFloat]
     public let poses: [Pose]
 
@@ -50,15 +50,24 @@ public struct LoomScrollPath: Equatable {
     }
 
     public func track(times: [TimeInterval], offsets: [CGFloat], origin: CGFloat, stepped: Bool) -> Track? {
-        let base = pose(at: offset)
         let way = LoomGlideFollow.keyframes(times: times, offsets: offsets, origin: origin, kinks: stepped ? [] : stops, base: 0) { $0 }
         let every = way.values.map { pose(at: $0) }
-        guard way.times.count > 1, every.contains(where: { $0 != base }) else { return nil }
+        guard way.times.count > 1 else { return nil }
         let kept = every.indices.filter { $0 == 0 || $0 == every.count - 1 || every[$0 - 1] != every[$0] || every[$0 + 1] != every[$0] }
-        let shown = kept.map { every[$0] }
+        return track(times: kept.map { way.times[$0] }, poses: kept.map { every[$0] })
+    }
+
+    public func rest(at offset: CGFloat) -> Track? {
+        let shown = pose(at: offset)
+        return track(times: [0, 1], poses: [shown, shown])
+    }
+
+    private func track(times: [TimeInterval], poses shown: [Pose]) -> Track? {
+        let base = pose(at: offset)
+        guard shown.contains(where: { $0 != base }) else { return nil }
         let scales = base.scale > 0 && shown.contains { $0.scale != base.scale }
         let opacities = shown.contains { $0.opacity != base.opacity }
-        return Track(times: kept.map { way.times[$0] }, moves: shown.map { CGPoint(x: $0.x - base.x, y: $0.y - base.y) },
+        return Track(times: times, moves: shown.map { CGPoint(x: $0.x - base.x, y: $0.y - base.y) },
                      scales: scales ? shown.map { $0.scale / base.scale } : nil,
                      opacities: opacities ? shown.map(\.opacity) : nil)
     }

@@ -94,10 +94,6 @@ public extension LoomView {
 
     func isRendered(_ element: Element) -> Bool { committed && element.isShown(in: runtime.root) && element.isOnShownPage }
 
-    func deepestRenderedElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
-        RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, isRendered: isRendered, where: match)
-    }
-
     func elementActivated(_ element: Element) { activeElement = element }
 
     func fieldFocused(_ element: Element?) {
@@ -168,10 +164,6 @@ public extension LoomView {
 
     func renderedFrame(_ element: Element) -> CGRect {
         RenderedInspection.childBounds(element, frame: renderedFrame) ?? rect(of: element)
-    }
-
-    func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
-        RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
     }
 
     func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? { hosted.hit(point, where: match)?.element }
