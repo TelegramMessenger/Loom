@@ -11,11 +11,11 @@ public final class HostNotificationBus: DesktopNotificationBus {
     private let sending = NSLock()
     private var lastID: UInt32 = 0
     private var names: [String] = []
-    private var questions: [UInt32: ([String]?) -> Void] = [:]
-    private var replies: [UInt32: (UInt32?) -> Void] = [:]
-    private var handlers: [UInt32: (DesktopNotificationSignal) -> Void] = [:]
+    var questions: [UInt32: ([String]?) -> Void] = [:]
+    var replies: [UInt32: (UInt32?) -> Void] = [:]
+    var handlers: [UInt32: (DesktopNotificationSignal) -> Void] = [:]
 
-    private init() {}
+    init() {}
 
     public static func connect() -> HostNotificationBus? {
         lock.withLock {
@@ -81,7 +81,7 @@ public final class HostNotificationBus: DesktopNotificationBus {
         lock.withLock { Array(handlers.values) }.forEach { $0(signal) }
     }
 
-    private func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
+    func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
         switch kind {
         case 1:
             lock.withLock { names.append(text) }
@@ -100,6 +100,17 @@ public final class HostNotificationBus: DesktopNotificationBus {
         case 6:
             send(.replied(id, text: text))
         case 7:
+            if id != 0 {
+                let (questions, replies) = lock.withLock {
+                    defer {
+                        self.questions = [:]
+                        self.replies = [:]
+                    }
+                    return (Array(self.questions.values), Array(self.replies.values))
+                }
+                questions.forEach { $0(nil) }
+                replies.forEach { $0(nil) }
+            }
             send(.serverChanged)
         default:
             let (questions, replies) = lock.withLock {

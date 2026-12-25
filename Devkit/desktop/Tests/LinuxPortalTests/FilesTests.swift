@@ -37,6 +37,33 @@ final class FilesTests: XCTestCase {
                        ["/home/me/.icons", "/data/icons", "/a/icons", "/usr/share/pixmaps"])
     }
 
+    func testThumbnailDisconnectResetsConnectionAndReconnects() {
+        var connects = 0
+        var queued: [UInt32] = []
+        let oldConnect = HostThumbnails.connectHook
+        let oldQueue = HostThumbnails.queueHook
+        defer {
+            HostThumbnails.connectHook = oldConnect
+            HostThumbnails.queueHook = oldQueue
+            HostThumbnails.finish(1)
+            HostThumbnails.finish(2)
+            HostThumbnails.finish(0)
+        }
+        HostThumbnails.connectHook = { connects += 1; return true }
+        HostThumbnails.queueHook = { id, _, _, _ in queued.append(id); return true }
+        HostThumbnails.lock.withLock { HostThumbnails.isConnected = false; HostThumbnails.lastID = 0 }
+        _ = HostThumbnails.create(uri: "file:///a", mimeType: "image/png", flavor: .normal) {}
+        XCTAssertEqual(connects, 1)
+        XCTAssertEqual(queued, [1])
+        HostThumbnails.finish(0)
+        XCTAssertFalse(HostThumbnails.lock.withLock { HostThumbnails.isConnected })
+        _ = HostThumbnails.create(uri: "file:///b", mimeType: "image/png", flavor: .normal) {}
+        XCTAssertEqual(connects, 2)
+        XCTAssertEqual(queued, [1, 2])
+        HostThumbnails.lock.withLock { HostThumbnails.lastID = .max }
+        XCTAssertEqual(HostThumbnails.lock.withLock { HostThumbnails.nextID() }, 1)
+    }
+
     func testDataHomeIsASinglePathEvenWhenItContainsAColon() {
         let environment = ["XDG_DATA_HOME": "/data/chat:work", "XDG_DATA_DIRS": "/a:/b"]
         XCTAssertEqual(HostFiles.dataFolders(environment), ["/data/chat:work", "/a", "/b"])

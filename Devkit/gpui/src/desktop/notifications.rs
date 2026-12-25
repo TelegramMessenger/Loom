@@ -53,6 +53,30 @@ fn notifications<T>(f: impl FnOnce(&mut Notifications) -> T) -> Option<T> {
     lock().as_mut().map(f)
 }
 
+fn take_restarted(pending: &mut HashMap<NonZeroU32, Call>, old: &str) -> Vec<Call> {
+    if old.is_empty() { Vec::new() } else { std::mem::take(pending).into_values().collect() }
+}
+
+fn parse_owner_changed(message: &Message) -> Option<(String, String, String)> {
+    let header = message.header();
+    (message.message_type() == Type::Signal
+        && header.sender().is_some_and(|sender| sender.as_str() == "org.freedesktop.DBus")
+        && header.interface().is_some_and(|interface| interface.as_str() == "org.freedesktop.DBus")
+        && header.member().is_some_and(|member| member.as_str() == "NameOwnerChanged"))
+        .then(|| message.body().deserialize().ok())?
+        .filter(|(name, _, _): &(String, String, String)| name == SERVICE)
+}
+
+fn owner_changed(event: Event, pending: Vec<Call>, old: &str) {
+    for call in pending {
+        match call {
+            Call::Capabilities(id) => emit(event, 2, id, 0, ""),
+            Call::Notify(id) => emit(event, 3, id, 0, ""),
+        }
+    }
+    emit(event, 7, u32::from(!old.is_empty()), 0, "");
+}
+
 fn emit(event: Event, kind: u32, id: u32, code: u32, text: &str) {
     if let Ok(text) = char_p::Box::try_from(text.to_owned()) {
         event(kind, id, code, text.as_ref().into());
@@ -130,11 +154,13 @@ fn receive(event: Event, message: &Message) {
                 None => {}
             },
             (Some("org.freedesktop.DBus"), Some("NameOwnerChanged")) if sender == "org.freedesktop.DBus" => {
-                if let Ok((name, _, new)) = message.body().deserialize::<(String, String, String)>()
-                    && name == SERVICE
-                {
-                    notifications(|n| (n.owner, n.alerts) = (new, Alerts::default()));
-                    emit(event, 7, 0, 0, "");
+                if let Some((_, old, new)) = parse_owner_changed(message) {
+                    let changed = notifications(|n| {
+                        n.owner = new;
+                        n.alerts = Alerts::default();
+                        take_restarted(&mut n.pending, &old)
+                    });
+                    if let Some(pending) = changed { owner_changed(event, pending, &old); }
                 }
             }
             _ => {}
@@ -257,5 +283,50 @@ mod tests {
         assert_eq!(capabilities(&message("A", &vec!["body", "actions"])), Some(vec!["body".into(), "actions".into()]));
         assert_eq!(capabilities(&message("A", &vec!["body"; COUNT_LIMIT + 1])), None);
         assert_eq!(capabilities(&message("A", &7u32)), None);
+    }
+
+    #[test]
+    fn notification_activation_keeps_calls_and_restart_takes_them() {
+        let mut pending = HashMap::from([
+            (NonZeroU32::new(1).unwrap(), Call::Capabilities(7)),
+            (NonZeroU32::new(2).unwrap(), Call::Notify(8)),
+        ]);
+        assert_eq!(take_restarted(&mut pending, ":1.2").len(), 2);
+        assert!(pending.is_empty());
+        pending.insert(NonZeroU32::new(3).unwrap(), Call::Notify(9));
+        assert!(take_restarted(&mut pending, "").is_empty());
+        assert_eq!(pending.len(), 1);
+    }
+
+    #[test]
+    fn parses_real_owner_change_messages() {
+        let message = Message::signal(PATH, "org.freedesktop.DBus", "NameOwnerChanged").unwrap()
+            .sender("org.freedesktop.DBus").unwrap().build(&(SERVICE, ":1.1", ":1.2")).unwrap();
+        assert_eq!(parse_owner_changed(&message), Some((SERVICE.into(), ":1.1".into(), ":1.2".into())));
+        let wrong = Message::signal(PATH, "org.freedesktop.DBus", "NameOwnerChanged").unwrap()
+            .sender(":1.1").unwrap().build(&(SERVICE, ":1.1", ":1.2")).unwrap();
+        assert!(parse_owner_changed(&wrong).is_none());
+    }
+
+    #[test]
+    fn owner_change_emits_actual_callback_events_and_preserves_activation() {
+        thread_local! { static EVENTS: std::cell::RefCell<Vec<(u32, u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) }; }
+        extern "C" fn event(kind: u32, id: u32, code: u32, _text: char_p::Raw) { EVENTS.with(|events| events.borrow_mut().push((kind, id, code))); }
+        EVENTS.with(|events| events.borrow_mut().clear());
+        let mut pending = HashMap::from([
+            (NonZeroU32::new(1).unwrap(), Call::Capabilities(7)),
+            (NonZeroU32::new(2).unwrap(), Call::Notify(8)),
+        ]);
+        owner_changed(event, take_restarted(&mut pending, ":1.2"), ":1.2");
+        assert!(pending.is_empty());
+        let mut events = EVENTS.with(|events| events.borrow().clone());
+        events.sort_unstable();
+        assert_eq!(events, [(2, 7, 0), (3, 8, 0), (7, 1, 0)]);
+        pending.insert(NonZeroU32::new(3).unwrap(), Call::Notify(9));
+        owner_changed(event, take_restarted(&mut pending, ""), "");
+        assert_eq!(pending.len(), 1);
+        let mut events = EVENTS.with(|events| events.borrow().clone());
+        events.sort_unstable();
+        assert_eq!(events, [(2, 7, 0), (3, 8, 0), (7, 0, 0), (7, 1, 0)]);
     }
 }

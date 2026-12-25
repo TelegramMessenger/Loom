@@ -1,9 +1,42 @@
 import Foundation
-import LinuxPortal
+@testable import LinuxPortal
 import PlatformServices
 import XCTest
 
 final class NotificationSmokeTests: XCTestCase {
+    func testNotificationOwnerLossPreservesAutoActivation() {
+        let bus = HostNotificationBus()
+        var capabilities: [String]?? = ["old"]
+        var notification: UInt32?? = 7
+        var serverChanged = false
+        bus.questions[1] = { capabilities = $0 }
+        bus.replies[2] = { notification = $0 }
+        bus.handlers[3] = { _ in serverChanged = true }
+        bus.receive(7, id: 1, code: 0, text: "")
+        XCTAssertNil(capabilities ?? nil)
+        XCTAssertNil(notification ?? nil)
+        XCTAssertTrue(serverChanged)
+        capabilities = ["old"]
+        notification = 7
+        bus.questions[4] = { capabilities = $0 }
+        bus.replies[5] = { notification = $0 }
+        bus.receive(7, id: 0, code: 0, text: "")
+        XCTAssertEqual(capabilities ?? nil, ["old"])
+        XCTAssertEqual(notification ?? nil, 7)
+        bus.receive(1, id: 0, code: 0, text: "Capability")
+        bus.receive(2, id: 4, code: 1, text: "")
+        XCTAssertEqual(capabilities ?? nil, ["Capability"])
+        bus.receive(3, id: 5, code: 12, text: "")
+        XCTAssertEqual(notification ?? nil, 12)
+        var clearedCapabilities: [String]? = ["pending"]
+        var clearedNotification: UInt32? = 99
+        bus.questions[6] = { clearedCapabilities = $0 }
+        bus.replies[7] = { clearedNotification = $0 }
+        bus.receive(8, id: 0, code: 0, text: "")
+        XCTAssertNil(clearedCapabilities)
+        XCTAssertNil(clearedNotification)
+    }
+
     func testNotificationsInADesktopSession() throws {
         guard let driver = ProcessInfo.processInfo.environment["LOOM_NOTIFICATION_SMOKE"] else { throw XCTSkip("LOOM_NOTIFICATION_SMOKE is not set") }
         XCTAssertTrue(LinuxPlatform.install())

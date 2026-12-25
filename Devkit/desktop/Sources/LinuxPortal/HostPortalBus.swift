@@ -13,14 +13,14 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     private let sending = NSLock()
     private var name = ""
     private var lastID: UInt32 = 0
-    private var replies: [UInt32: (String?) -> Void] = [:]
+    var replies: [UInt32: (String?) -> Void] = [:]
     private var responses: Listeners<PortalFileChooserResponse> = [:]
     private var answers: Listeners<UInt32> = [:]
     private var places: Listeners<PortalLocationUpdate> = [:]
     private var closures: Listeners<Void> = [:]
-    private var losses: [UInt32: () -> Void] = [:]
-    private var readers: [UInt32: (PortalAppearanceSnapshot?) -> Void] = [:]
-    private var observers: [UInt32: (PortalAppearanceSignal) -> Void] = [:]
+    var losses: [UInt32: () -> Void] = [:]
+    var readers: [UInt32: (PortalAppearanceSnapshot?) -> Void] = [:]
+    var observers: [UInt32: (PortalAppearanceSignal) -> Void] = [:]
     private var networkReaders: [UInt32: (PortalNetworkStatus?) -> Void] = [:]
     private var networkObservers: [UInt32: () -> Void] = [:]
     private var bindings: Listeners<PortalShortcutResponse> = [:]
@@ -29,9 +29,9 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
     private var uris: [String] = []
     private var shortcuts: [PortalBoundShortcut] = []
     private var answer: (session: String?, shortcuts: [PortalBoundShortcut]?)
-    private var isConnected = false
+    var isConnected = false
 
-    private init() {}
+    init() {}
 
     public static func connect() -> HostPortalBus? {
         lock.withLock {
@@ -261,7 +261,7 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         lock.withLock { readers.removeValue(forKey: id) }?(snapshot)
     }
 
-    private func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
+    func receive(_ kind: UInt32, id: UInt32, code: UInt32, text: String) {
         switch kind {
         case 0:
             lock.withLock {
@@ -305,22 +305,21 @@ public final class HostPortalBus: PortalBus, PortalWorkspaceBus, PortalLocationB
         case 13:
             lock.withLock { Array(warnings.values) }.forEach { $0(UInt8(clamping: code)) }
         default:
-            let (handlers, unanswered) = lock.withLock {
-                guard id == 1 else { return (Array(losses.values), [(String?) -> Void]()) }
-                defer { replies = [:] }
-                isConnected = false
-                return (Array(losses.values), Array(replies.values))
+            let (handlers, unanswered, readers, observers) = lock.withLock {
+                let handlers = Array(losses.values)
+                let unanswered = Array(replies.values)
+                let readers = Array(self.readers.values)
+                let observers = id == 1 ? Array(self.observers.values) : []
+                replies = [:]
+                self.readers = [:]
+                if id == 1 { isConnected = false }
+                return (handlers, unanswered, readers, observers)
             }
             handlers.forEach { $0() }
             signal(.serviceLost)
             unanswered.forEach { $0(nil) }
-            guard id == 1 else { return }
-            let (readers, observers) = lock.withLock {
-                defer { self.readers = [:] }
-                return (Array(self.readers.values), Array(self.observers.values))
-            }
             readers.forEach { $0(nil) }
-            observers.forEach { $0(.invalidated) }
+            if id == 1 { observers.forEach { $0(.invalidated) } }
         }
     }
 }

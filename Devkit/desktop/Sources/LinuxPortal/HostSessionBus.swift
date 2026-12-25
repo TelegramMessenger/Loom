@@ -10,9 +10,9 @@ public final class HostSessionBus: LinuxSessionHost {
     private let lock = NSLock()
     private var lastID: UInt64 = 0
     private var observers: [UInt64: (LinuxSessionChange) -> Void] = [:]
-    private var replies: [UInt64: (Int32, Int32) -> Void] = [:]
+    var replies: [UInt64: (Int32, Int32) -> Void] = [:]
 
-    private init() {}
+    init() {}
 
     public func observe(_ handler: @escaping (LinuxSessionChange) -> Void) -> PlatformObservation {
         let id = nextID { observers[$0] = handler }
@@ -61,7 +61,7 @@ public final class HostSessionBus: LinuxSessionHost {
         }
     }
 
-    private func receive(_ kind: UInt32, id: UInt64, _ first: Int32, _ second: Int32) {
+    func receive(_ kind: UInt32, id: UInt64, _ first: Int32, _ second: Int32) {
         let change: LinuxSessionChange
         switch kind {
         case 0: change = .owner(Self.services[Int(id)], isRunning: first == 1)

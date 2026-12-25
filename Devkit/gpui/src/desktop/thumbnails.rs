@@ -119,10 +119,19 @@ fn connect(connection: Connection, finished: Finished) -> zbus::Result<()> {
                 ids.into_iter().for_each(|id| finished(id));
             }
         }
-        let ids = lock().take().map(|mut thumbnails| thumbnails.jobs.receive(&Event::Lost)).unwrap_or_default();
-        ids.into_iter().for_each(|id| finished(id));
+        disconnect(finished);
     })?;
     Ok(())
+}
+
+fn disconnect(finished: Finished) {
+    let ids = lock().take().map(|mut thumbnails| thumbnails.jobs.receive(&Event::Lost)).unwrap_or_default();
+    finish_disconnected(ids, |id| finished(id));
+}
+
+fn finish_disconnected(ids: Vec<u32>, mut finished: impl FnMut(u32)) {
+    ids.into_iter().for_each(&mut finished);
+    finished(0);
 }
 
 fn send(connection: &Connection, member: &str, flags: Option<Flags>, body: &(impl serde::Serialize + zbus::zvariant::DynamicType)) -> zbus::Result<NonZeroU32> {
@@ -202,6 +211,22 @@ mod tests {
         lost.sort_unstable();
         assert_eq!(lost, [2, 3]);
         assert!(jobs.receive(&Event::Lost).is_empty());
+    }
+
+    #[test]
+    fn a_name_owner_loss_finishes_jobs_without_disconnecting_the_live_connection() {
+        let mut jobs = asked(&[(5, 1)]);
+        assert_eq!(jobs.receive(&Event::Lost), [1]);
+        assert!(jobs.asked.is_empty() && jobs.running.is_empty());
+        assert!(jobs.receive(&Event::Lost).is_empty());
+    }
+
+    #[test]
+    fn reader_disconnect_finishes_jobs_then_resets_the_connection() {
+        *lock() = None;
+        let mut seen = Vec::new();
+        finish_disconnected(vec![1, 2], |id| seen.push((id, lock().is_none())));
+        assert_eq!(seen, [(1, true), (2, true), (0, true)]);
     }
 
     #[test]
