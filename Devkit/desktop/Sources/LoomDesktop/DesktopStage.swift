@@ -463,15 +463,29 @@ final class DesktopStage: LoomWindowSystem {
     private static let source = """
     meta background = "clear"
     state views = []
+    component Shown(view, x, y) {
+        ZStack(alignment: .topLeading) {
+            if view.fill != "" { Rect().fill(view.fill).frame(width: view.width, height: view.height).margin(leading: view.left, top: view.top).accessibility(role: "none") }
+            if view.picture != "" { Image(view.picture).tint(view.tint).frame(width: view.pictureWidth, height: view.pictureHeight).margin(leading: view.left + view.pictureX, top: view.top + view.pictureY).accessibility(role: "none") }
+            if view.text != "" { Text(view.text).fontSize(view.fontSize).underline().color(view.ink).lineLimit(1).frame(height: view.textHeight).background(view.paper).margin(leading: view.textX, top: view.textY) }
+            if view.hosts { Media(view.id).frame(width: view.width / view.scaleX, height: view.height / view.scaleY).scale(x: view.scaleX, y: view.scaleY).anchor(.topLeading).margin(leading: view.left, top: view.top) }
+            if view.raises { Media(view.id).frame(width: view.width / view.scaleX, height: view.height / view.scaleY).scale(x: view.scaleX, y: view.scaleY).anchor(.topLeading).margin(leading: view.left, top: view.top).hitThrough().accessibility(role: "none") }
+        }.frame(width: view.clipWidth, height: view.clipHeight).cornerRadius(topLeading: view.radiusTL, topTrailing: view.radiusTR, bottomLeading: view.radiusBL, bottomTrailing: view.radiusBR).clip().scaleX(view.mirrorX).scaleY(view.mirrorY).rotation(view.turn).opacity(view.opacity).margin(leading: x, top: y)
+    }
+    component Rounded(clip, x, y) {
+        ZStack(alignment: .topLeading) { content }.frame(width: clip.width, height: clip.height).cornerRadius(topLeading: clip.radiusTL, topTrailing: clip.radiusTR, bottomLeading: clip.radiusBL, bottomTrailing: clip.radiusBR, curve: clip.curve).clip().margin(leading: clip.x - x, top: clip.y - y)
+    }
     ZStack(alignment: .topLeading) {
         for view in views key view.id {
-            ZStack(alignment: .topLeading) {
-                if view.fill != "" { Rect().fill(view.fill).frame(width: view.width, height: view.height).margin(leading: view.left, top: view.top).accessibility(role: "none") }
-                if view.picture != "" { Image(view.picture).tint(view.tint).frame(width: view.pictureWidth, height: view.pictureHeight).margin(leading: view.left + view.pictureX, top: view.top + view.pictureY).accessibility(role: "none") }
-                if view.text != "" { Text(view.text).fontSize(view.fontSize).underline().color(view.ink).lineLimit(1).frame(height: view.textHeight).background(view.paper).margin(leading: view.textX, top: view.textY) }
-                if view.hosts { Media(view.id).frame(width: view.width / view.scaleX, height: view.height / view.scaleY).scale(x: view.scaleX, y: view.scaleY).anchor(.topLeading).margin(leading: view.left, top: view.top) }
-                if view.raises { Media(view.id).frame(width: view.width / view.scaleX, height: view.height / view.scaleY).scale(x: view.scaleX, y: view.scaleY).anchor(.topLeading).margin(leading: view.left, top: view.top).hitThrough().accessibility(role: "none") }
-            }.frame(width: view.clipWidth, height: view.clipHeight).cornerRadius(topLeading: view.radiusTL, topTrailing: view.radiusTR, bottomLeading: view.radiusBL, bottomTrailing: view.radiusBR).clip().scaleX(view.mirrorX).scaleY(view.mirrorY).rotation(view.turn).opacity(view.opacity).margin(leading: view.x, top: view.y)
+            if count(view.clips) == 0 {
+                Shown(view: view, x: view.x, y: view.y)
+            } else if count(view.clips) == 1 {
+                Rounded(clip: view.clips[0], x: 0, y: 0) { Shown(view: view, x: view.x - view.clips[0].x, y: view.y - view.clips[0].y) }
+            } else {
+                Rounded(clip: view.clips[1], x: 0, y: 0) {
+                    Rounded(clip: view.clips[0], x: view.clips[1].x, y: view.clips[1].y) { Shown(view: view, x: view.x - view.clips[0].x, y: view.y - view.clips[0].y) }
+                }
+            }
         }
     }.fillWidth().fillHeight()
     """
@@ -523,6 +537,7 @@ final class DesktopStage: LoomWindowSystem {
         var turn = 0.0
         var raises = false
         var mirror = CGPoint(x: 1, y: 1)
+        var clips: [LoomRoundedClip] = []
 
         var inset: CGPoint {
             CGPoint(x: mirror.x < 0 ? clip.maxX - frame.maxX : frame.minX - clip.minX, y: mirror.y < 0 ? clip.maxY - frame.maxY : frame.minY - clip.minY)
@@ -536,6 +551,7 @@ final class DesktopStage: LoomWindowSystem {
             }
             (frame, clip) = (DesktopStage.mirrored(frame, in: container, side), DesktopStage.mirrored(clip, in: container, side))
             mirror = CGPoint(x: mirror.x * side.x, y: mirror.y * side.y)
+            clips = clips.map { DesktopStage.mirrored($0, in: container, side) }
         }
     }
 
@@ -749,6 +765,11 @@ final class DesktopStage: LoomWindowSystem {
                 "pictureX": number(pictureFrame.minX), "pictureY": number(pictureFrame.minY), "pictureWidth": number(pictureFrame.width), "pictureHeight": number(pictureFrame.height),
                 "left": number(item.inset.x), "top": number(item.inset.y), "mirrorX": number(item.mirror.x), "mirrorY": number(item.mirror.y), "width": number(item.frame.width), "height": number(item.frame.height),
                 "scaleX": number(item.scale.width), "scaleY": number(item.scale.height),
+                "clips": .list(item.clips.map { clip in
+                    .record(["x": number(clip.rect.minX), "y": number(clip.rect.minY), "width": number(clip.rect.width), "height": number(clip.rect.height),
+                             "radiusTL": number(clip.corners.topLeading), "radiusTR": number(clip.corners.topTrailing), "radiusBL": number(clip.corners.bottomLeading), "radiusBR": number(clip.corners.bottomTrailing),
+                             "curve": .string(clip.isContinuous ? "continuous" : "circular")])
+                }),
             ]
             return .record(fields.merging(writing(over: item)) { field, _ in field })
         }
@@ -796,6 +817,13 @@ final class DesktopStage: LoomWindowSystem {
         if !(view is LoomView) { view.layoutIfNeeded() }
         let corners = view.cornerRadius > 0 ? view.maskedCorners : corners
         let radius = view.cornerRadius > 0 ? view.cornerRadius : radius
+        let first = placed.count
+        defer {
+            if view.masksToBounds { Self.round(&placed[first...], by: frame, radius, corners) }
+            for clip in view.roundedClips.map({ $0.placed(at: origin, scale: outer) }) {
+                for index in first ..< placed.count where clip.cuts(placed[index].clip) { placed[index].clips.append(clip) }
+            }
+        }
         let own = frame.intersection(clip)
         var raisedDocument: Placed?
         defer { raisedDocument.map { placed.append($0) } }
@@ -833,6 +861,21 @@ final class DesktopStage: LoomWindowSystem {
 
     private static func mirrored(_ rect: CGRect, in container: CGRect, _ side: CGPoint) -> CGRect {
         CGRect(x: side.x < 0 ? container.minX + (container.maxX - rect.maxX) : rect.minX, y: side.y < 0 ? container.minY + (container.maxY - rect.maxY) : rect.minY, width: rect.width, height: rect.height)
+    }
+
+    private static func round(_ placed: inout ArraySlice<Placed>, by frame: CGRect, _ radius: CGFloat, _ corners: CACornerMask) {
+        guard radius > 0, !placed.isEmpty else { return }
+        func corner(_ mask: CACornerMask) -> CGFloat { corners.contains(mask) ? radius : 0 }
+        let own = LoomCornerGeometry(topLeading: corner(.layerMinXMinYCorner), topTrailing: corner(.layerMaxXMinYCorner), bottomLeading: corner(.layerMinXMaxYCorner), bottomTrailing: corner(.layerMaxXMaxYCorner))
+        let clip = LoomRoundedClip(frame, corners: own.fitted(to: frame.size))
+        for index in placed.indices where (placed[index].clip != frame || placed[index].radius != radius) && clip.cuts(placed[index].clip) { placed[index].clips.append(clip) }
+    }
+
+    private static func mirrored(_ clip: LoomRoundedClip, in container: CGRect, _ side: CGPoint) -> LoomRoundedClip {
+        var corners = clip.corners
+        if side.x < 0 { corners = LoomCornerGeometry(topLeading: corners.topTrailing, topTrailing: corners.topLeading, bottomLeading: corners.bottomTrailing, bottomTrailing: corners.bottomLeading) }
+        if side.y < 0 { corners = LoomCornerGeometry(topLeading: corners.bottomLeading, topTrailing: corners.bottomTrailing, bottomLeading: corners.topLeading, bottomTrailing: corners.topTrailing) }
+        return LoomRoundedClip(mirrored(clip.rect, in: container, side), corners: corners, isContinuous: clip.isContinuous)
     }
 
     private func collect(contentOf container: LoomNativeContainerView, in frame: CGRect, scale: CGSize, clip: CGRect, radius: CGFloat, corners: CACornerMask, opacity: Double, into placed: inout [Placed]) {
@@ -892,6 +935,7 @@ final class DesktopStage: LoomWindowSystem {
         let scale = CGSize(width: outer.width * layer.shownScale.width, height: outer.height * layer.shownScale.height), picture = layer.paintedPicture.map { (image: $0.image, frame: Self.scaled($0.frame, scale), tint: $0.tint) }
         let corners = layer.shownCornerRadius > 0 ? layer.maskedCorners : corners
         let radius = layer.shownCornerRadius > 0 ? layer.shownCornerRadius : radius, own = frame.intersection(clip)
+        let first = placed.count
         let shown = layer.masksToBounds || picture.map { CGRect(origin: .zero, size: frame.size).insetBy(dx: -0.01, dy: -0.01).contains($0.frame) } != false ? own : clip
         if !shown.isNull, shown.width > 0, shown.height > 0, picture != nil || (layer.paintedFill?.alpha ?? 0) > 0 {
             placed.append(Placed(id: Self.id(layer), fill: layer.paintedFill ?? .clear, document: nil, picture: picture, frame: frame, clip: shown, radius: shown == frame ? radius : 0, corners: corners, opacity: opacity,
@@ -901,6 +945,7 @@ final class DesktopStage: LoomWindowSystem {
         guard !inner.isNull else { return }
         if let host = (layer as? LoomLayerHostRootLayer)?.host { collect(host.view, at: frame.origin, scale: scale, clip: inner, radius: 0, opacity: opacity, into: &placed) }
         for child in layer.paintedSublayers { collect(child, at: frame.origin, scale: scale, clip: inner, radius: 0, opacity: opacity, into: &placed) }
+        if layer.masksToBounds, layer.shownTurn == 0 { Self.round(&placed[first...], by: frame, radius, corners) }
         if !own.isNull, own.width > 0, own.height > 0, let border = layer.paintedBorder {
             let ring = (image: border.image, frame: Self.scaled(border.frame, scale), tint: LoomColor?.none)
             placed.append(Placed(id: Self.id(layer) + "-border", fill: .clear, document: nil, picture: ring, frame: frame, clip: own, radius: 0, opacity: opacity, turn: layer.shownTurn))
