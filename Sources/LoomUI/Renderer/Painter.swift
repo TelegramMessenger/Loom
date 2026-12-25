@@ -352,7 +352,7 @@ public final class Painter {
         skipsContainers = reusesChildren && !holdsContent && !pinsHeaders && transitions.isEmpty && rowMoves.isEmpty && reorder == nil && tabs?.isEmpty != false && bodies == nil && confetti == nil && externalGlassPresses.isEmpty
         startRows()
         turnedSparks = TurnedSparks()
-        mediaPlayers.inActiveWindow = glass.keyWindow()
+        mediaPlayers.begin(at: time, inActiveWindow: glass.keyWindow())
         let bounds = CGRect(origin: .zero, size: size)
         window = canvas.place.bounds(bounds)
         screen = size
