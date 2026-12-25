@@ -180,9 +180,10 @@ final class Renderer {
 
     @inline(__always) private func hostsNative(_ kind: NodeKind) -> Bool { plainViews.hosts(kind) }
 
-    var composer: LoomTransformComposer? {
+    var composer: LoomTransformComposer?
+    var pluginsMoveGlass = false {
         didSet {
-            guard (composer == nil) != (oldValue == nil) else { return }
+            guard pluginsMoveGlass != oldValue else { return }
             for group in liveGlassGroups.values where group.blends { group.membershipDirty = true }
         }
     }
