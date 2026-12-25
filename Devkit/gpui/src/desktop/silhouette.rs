@@ -12,13 +12,11 @@ pub fn finest(arguments: &Arguments) -> f32 {
     FINEST / radius.abs().max(sigma).max(f32::MIN_POSITIVE)
 }
 
-fn spread(content: &Content<'_>, radius: f32, shrink: bool) -> Vec<Vec<u8>> {
+fn spread_planes(content: &Content<'_>, radius: f32, shrink: bool) -> (Vec<Vec<u8>>, Vec<(usize, usize, usize)>) {
     let (columns, rows) = (content.columns, content.pixels.len() / content.columns);
-    let margin = radius.ceil() as usize;
-    let width = columns + 2 * margin;
-    let mut levels = vec![Vec::new(); (2 * margin + 1).ilog2() as usize + 1];
     let mut planes = Vec::new();
-    for reach in radius as usize..=margin {
+    let mut active = Vec::new();
+    for reach in radius as usize..=radius.ceil() as usize {
         let mut plane = vec![if shrink { 255 } else { 0 }; content.pixels.len()];
         let border = if shrink { reach } else { 0 };
         if columns > 2 * border && rows > 2 * border {
@@ -31,15 +29,29 @@ fn spread(content: &Content<'_>, radius: f32, shrink: bool) -> Vec<Vec<u8>> {
                     row[border..columns - border].fill(0);
                 }
             }
-            for down in 0..=reach {
-                let half = (reach * (reach + 1) - down * down).isqrt();
-                levels[(2 * half + 1).ilog2() as usize].push((planes.len(), border, down, half));
-            }
+            active.push((planes.len(), border, reach));
         }
         planes.push(plane);
     }
-    if levels.iter().all(Vec::is_empty) {
-        return planes;
+    (planes, active)
+}
+
+fn spread_scatter(
+    content: &Content<'_>,
+    radius: f32,
+    shrink: bool,
+    mut planes: Vec<Vec<u8>>,
+    active: &[(usize, usize, usize)],
+) -> Vec<Vec<u8>> {
+    let (columns, rows) = (content.columns, content.pixels.len() / content.columns);
+    let margin = radius.ceil() as usize;
+    let width = columns + 2 * margin;
+    let mut levels = vec![Vec::new(); (2 * margin + 1).ilog2() as usize + 1];
+    for &(index, border, reach) in active {
+        for down in 0..=reach {
+            let half = (reach * (reach + 1) - down * down).isqrt();
+            levels[(2 * half + 1).ilog2() as usize].push((index, border, down, half));
+        }
     }
     let mut row = vec![0; width];
     let mut next = vec![0; width];
@@ -83,9 +95,217 @@ fn spread(content: &Content<'_>, radius: f32, shrink: bool) -> Vec<Vec<u8>> {
     planes
 }
 
+const BYTE_MASK: [[u8; 8]; 256] = {
+    let mut table = [[0u8; 8]; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut b = 0;
+        while b < 8 {
+            table[i][b] = if (i & (1 << b)) != 0 { 255 } else { 0 };
+            b += 1;
+        }
+        i += 1;
+    }
+    table
+};
+
+fn or_pair_shifted(dst: &mut [u64], src: &[u64], l_bit: usize, r_bit: usize) {
+    let n = dst.len();
+    let (ls, lb) = (l_bit >> 6, l_bit & 63);
+    let (rs, rb) = (r_bit >> 6, r_bit & 63);
+    let l0 = &src[ls..ls + n];
+    let r0 = &src[rs..rs + n];
+    match (lb, rb) {
+        (0, 0) => {
+            for i in 0..n {
+                dst[i] |= l0[i] | r0[i];
+            }
+        }
+        (_, 0) => {
+            let l1 = &src[ls + 1..ls + 1 + n];
+            let li = 64 - lb;
+            for i in 0..n {
+                dst[i] |= ((l0[i] >> lb) | (l1[i] << li)) | r0[i];
+            }
+        }
+        (0, _) => {
+            let r1 = &src[rs + 1..rs + 1 + n];
+            let ri = 64 - rb;
+            for i in 0..n {
+                dst[i] |= l0[i] | ((r0[i] >> rb) | (r1[i] << ri));
+            }
+        }
+        _ => {
+            let l1 = &src[ls + 1..ls + 1 + n];
+            let r1 = &src[rs + 1..rs + 1 + n];
+            let li = 64 - lb;
+            let ri = 64 - rb;
+            for i in 0..n {
+                dst[i] |= ((l0[i] >> lb) | (l1[i] << li)) | ((r0[i] >> rb) | (r1[i] << ri));
+            }
+        }
+    }
+}
+
+fn try_spread_binary(
+    content: &Content<'_>,
+    radius: f32,
+    shrink: bool,
+    mut planes: Vec<Vec<u8>>,
+    active: &[(usize, usize, usize)],
+) -> Result<Vec<Vec<u8>>, Vec<Vec<u8>>> {
+    let (columns, rows) = (content.columns, content.pixels.len() / content.columns);
+    let margin = radius.ceil() as usize;
+    let pad_words = margin.div_ceil(64) + 1;
+    let data_words = columns.div_ceil(64);
+    let total_words = data_words + 2 * pad_words;
+    let mut levels = vec![Vec::new(); (2 * margin + 1).ilog2() as usize + 1];
+    for &(index, border, reach) in active {
+        for down in 0..=reach {
+            let half = (reach * (reach + 1) - down * down).isqrt();
+            levels[(2 * half + 1).ilog2() as usize].push((index, border, down, half));
+        }
+    }
+    let mut plane_bits: Vec<Vec<u64>> = vec![vec![0; rows * data_words]; planes.len()];
+    let mut row = vec![0u64; total_words];
+    let mut next = vec![0u64; total_words];
+    let mut any_seed = false;
+    let origin = (pad_words * 64) as isize;
+    for (y, pixels) in content.pixels.chunks_exact(columns).enumerate() {
+        row[..pad_words].fill(0);
+        row[pad_words + data_words..].fill(0);
+        let mut row_any = 0u64;
+        for (wi, chunk) in pixels.chunks(64).enumerate() {
+            let mut word = 0u64;
+            for (bi, pixel) in chunk.iter().enumerate() {
+                let a = pixel[3];
+                if a != 0 && a != 255 {
+                    return Err(planes);
+                }
+                let on = if shrink { a == 0 } else { a == 255 };
+                word |= u64::from(on) << bi;
+            }
+            row[pad_words + wi] = word;
+            row_any |= word;
+        }
+        if row_any == 0 {
+            continue;
+        }
+        any_seed = true;
+        for (level, offsets) in levels.iter().enumerate() {
+            let span = 1usize << level;
+            if level > 0 {
+                let k = span / 2;
+                let ws = k >> 6;
+                let bs = k & 63;
+                if bs == 0 {
+                    for i in 0..total_words - ws {
+                        next[i] = row[i] | row[i + ws];
+                    }
+                    next[total_words - ws..].copy_from_slice(&row[total_words - ws..]);
+                } else {
+                    let inv = 64 - bs;
+                    for i in 0..total_words - ws - 1 {
+                        next[i] = row[i] | ((row[i + ws] >> bs) | (row[i + ws + 1] << inv));
+                    }
+                    let last = total_words - ws - 1;
+                    next[last] = row[last] | (row[total_words - 1] >> bs);
+                    next[total_words - ws..].copy_from_slice(&row[total_words - ws..]);
+                }
+                std::mem::swap(&mut row, &mut next);
+            }
+            for &(index, border, down, half) in offsets {
+                let l_bit = (origin - half as isize) as usize;
+                let r_bit = (origin + half as isize + 1 - span as isize) as usize;
+                let to = y + down;
+                if to >= border && to < rows - border {
+                    let dst = &mut plane_bits[index][to * data_words..][..data_words];
+                    or_pair_shifted(dst, &row, l_bit, r_bit);
+                }
+                if down > 0 && down <= y {
+                    let to = y - down;
+                    if to >= border && to < rows - border {
+                        let dst = &mut plane_bits[index][to * data_words..][..data_words];
+                        or_pair_shifted(dst, &row, l_bit, r_bit);
+                    }
+                }
+            }
+        }
+    }
+    if !any_seed {
+        return Ok(planes);
+    }
+    for &(index, border, _) in active {
+        let bits = &plane_bits[index];
+        let plane = &mut planes[index];
+        let lo = border;
+        let hi = columns - border;
+        for (y, bit_row) in bits.chunks_exact(data_words).enumerate() {
+            if y < border || y >= rows - border {
+                continue;
+            }
+            let out_row = &mut plane[y * columns..][..columns];
+            for (wi, &word) in bit_row.iter().enumerate() {
+                if word == 0 {
+                    continue;
+                }
+                let start = wi * 64;
+                let end = start + 64;
+                if end <= lo || start >= hi {
+                    continue;
+                }
+                if word == u64::MAX {
+                    out_row[start.max(lo)..end.min(hi)].fill(255);
+                } else if start >= lo && end <= hi {
+                    let bytes = word.to_le_bytes();
+                    let dst = &mut out_row[start..end];
+                    for bi in 0..8 {
+                        dst[bi * 8..bi * 8 + 8].copy_from_slice(&BYTE_MASK[bytes[bi] as usize]);
+                    }
+                } else {
+                    let mut tmp = [0u8; 64];
+                    let bytes = word.to_le_bytes();
+                    for bi in 0..8 {
+                        tmp[bi * 8..bi * 8 + 8].copy_from_slice(&BYTE_MASK[bytes[bi] as usize]);
+                    }
+                    let c_lo = lo.saturating_sub(start);
+                    let c_hi = hi.min(end) - start;
+                    out_row[start + c_lo..start + c_hi].copy_from_slice(&tmp[c_lo..c_hi]);
+                }
+            }
+        }
+    }
+    Ok(planes)
+}
+
+fn spread(content: &Content<'_>, radius: f32, shrink: bool) -> Vec<Vec<u8>> {
+    let (planes, active) = spread_planes(content, radius, shrink);
+    if active.is_empty() {
+        return planes;
+    }
+    if radius.ceil() as usize >= 8 {
+        match try_spread_binary(content, radius, shrink, planes, &active) {
+            Ok(planes) => return planes,
+            Err(planes) => return spread_scatter(content, radius, shrink, planes, &active),
+        }
+    }
+    spread_scatter(content, radius, shrink, planes, &active)
+}
+
 fn add(sums: &mut [f32], row: &[f32], share: f32) {
-    for (sum, v) in sums.iter_mut().zip(row) {
-        *sum += v * share;
+    let n = sums.len().min(row.len());
+    let sums = &mut sums[..n];
+    let row = &row[..n];
+    for i in 0..n {
+        sums[i] += row[i] * share;
+    }
+}
+
+fn add_pair(sums: &mut [f32], a: &[f32], b: &[f32], share: f32) {
+    let n = sums.len();
+    let (a, b) = (&a[..n], &b[..n]);
+    for i in 0..n {
+        sums[i] += (a[i] + b[i]) * share;
     }
 }
 
@@ -97,15 +317,18 @@ fn soften(
     color: impl Fn(f32) -> [u8; 4],
 ) {
     let reach = (TAILS * sigma).ceil() as usize;
-    let mut weights: Vec<_> = (0..=2 * reach)
-        .map(|i| (-0.5 * ((i as f32 - reach as f32) / sigma).powi(2)).exp())
+    let mut weights: Vec<f32> = (0..=reach)
+        .map(|d| (-0.5 * (d as f32 / sigma).powi(2)).exp())
         .collect();
-    let inv_total = 1. / weights.iter().sum::<f32>();
+    let inv_total = 1. / (weights[0] + 2. * weights[1..].iter().sum::<f32>());
     for weight in &mut weights {
         *weight *= inv_total;
     }
+    let w0 = weights[0];
     let mut sums = vec![0.; columns];
-    let mut bounds = Vec::with_capacity(plane.len() / columns);
+    let mut padded = vec![0.; columns + 2 * reach];
+    let rows = plane.len() / columns;
+    let mut bounds = Vec::with_capacity(rows);
     for row in plane.chunks_exact_mut(columns) {
         let Some(first) = row.iter().position(|&v| v != 0.) else {
             bounds.push(0..0);
@@ -113,32 +336,151 @@ fn soften(
         };
         let end = row.iter().rposition(|&v| v != 0.).unwrap() + 1;
         let range = first.saturating_sub(reach)..(end + reach).min(columns);
-        sums[range.clone()].fill(0.);
-        for (i, &share) in weights.iter().enumerate() {
-            let start = first.max(i.saturating_sub(reach));
-            let skip = start + reach - i;
-            if start < end && skip < columns {
-                add(&mut sums[skip..], &row[start..end], share);
-            }
+        let n = range.len();
+        padded[reach + first..reach + end].copy_from_slice(&row[first..end]);
+        let dst = &mut sums[range.clone()];
+        let center = &padded[reach + range.start..][..n];
+        for i in 0..n {
+            dst[i] = center[i] * w0;
         }
-        row[range.clone()].copy_from_slice(&sums[range.clone()]);
+        let mut d = 1;
+        while d + 3 <= reach {
+            let [w1, w2, w3, w4] = [weights[d], weights[d + 1], weights[d + 2], weights[d + 3]];
+            let l1 = &padded[reach + range.start - d..][..n];
+            let r1 = &padded[reach + range.start + d..][..n];
+            let l2 = &padded[reach + range.start - (d + 1)..][..n];
+            let r2 = &padded[reach + range.start + (d + 1)..][..n];
+            let l3 = &padded[reach + range.start - (d + 2)..][..n];
+            let r3 = &padded[reach + range.start + (d + 2)..][..n];
+            let l4 = &padded[reach + range.start - (d + 3)..][..n];
+            let r4 = &padded[reach + range.start + (d + 3)..][..n];
+            for i in 0..n {
+                dst[i] += (l1[i] + r1[i]) * w1
+                    + (l2[i] + r2[i]) * w2
+                    + (l3[i] + r3[i]) * w3
+                    + (l4[i] + r4[i]) * w4;
+            }
+            d += 4;
+        }
+        while d <= reach {
+            let w = weights[d];
+            let l = &padded[reach + range.start - d..][..n];
+            let r = &padded[reach + range.start + d..][..n];
+            for i in 0..n {
+                dst[i] += (l[i] + r[i]) * w;
+            }
+            d += 1;
+        }
+        row[range.clone()].copy_from_slice(dst);
+        padded[reach + first..reach + end].fill(0.);
         bounds.push(range);
     }
+    let zero_color = color(0.);
+    let mut pairs = Vec::with_capacity(reach);
+    let mut singles = Vec::with_capacity(reach);
     for (y, pixels) in out.chunks_exact_mut(columns).enumerate() {
-        sums.fill(0.);
         let start = y.saturating_sub(reach);
-        let end = (y + reach + 1).min(bounds.len());
-        for (from, range) in (start..end).zip(&bounds[start..end]) {
+        let end = (y + reach + 1).min(rows);
+        let mut lo = columns;
+        let mut hi = 0;
+        for range in &bounds[start..end] {
             if !range.is_empty() {
-                let row = &plane[from * columns..];
-                add(
-                    &mut sums[range.clone()],
-                    &row[range.clone()],
-                    weights[from + reach - y],
-                );
+                lo = lo.min(range.start);
+                hi = hi.max(range.end);
             }
         }
-        for (pixel, &alpha) in pixels.iter_mut().zip(&sums) {
+        if lo >= hi {
+            pixels.fill(zero_color);
+            continue;
+        }
+        pixels[..lo].fill(zero_color);
+        pixels[hi..].fill(zero_color);
+        let n = hi - lo;
+        let dst = &mut sums[lo..hi];
+        if !bounds[y].is_empty() {
+            let center = &plane[y * columns + lo..][..n];
+            for i in 0..n {
+                dst[i] = center[i] * w0;
+            }
+        } else {
+            dst.fill(0.);
+        }
+        pairs.clear();
+        singles.clear();
+        let sym_max = y.min(rows - 1 - y).min(reach);
+        for d in 1..=sym_max {
+            let up = y - d;
+            let dn = y + d;
+            let has_up = !bounds[up].is_empty();
+            let has_dn = !bounds[dn].is_empty();
+            let w = weights[d];
+            if has_up && has_dn {
+                pairs.push((w, up * columns + lo, dn * columns + lo));
+            } else if has_up {
+                singles.push((w, up * columns + lo));
+            } else if has_dn {
+                singles.push((w, dn * columns + lo));
+            }
+        }
+        for d in sym_max + 1..=reach {
+            let w = weights[d];
+            if y >= d {
+                let up = y - d;
+                if !bounds[up].is_empty() {
+                    singles.push((w, up * columns + lo));
+                }
+            }
+            if y + d < rows {
+                let dn = y + d;
+                if !bounds[dn].is_empty() {
+                    singles.push((w, dn * columns + lo));
+                }
+            }
+        }
+        let mut p = 0;
+        while p + 3 < pairs.len() {
+            let (w1, u1, d1) = pairs[p];
+            let (w2, u2, d2) = pairs[p + 1];
+            let (w3, u3, d3) = pairs[p + 2];
+            let (w4, u4, d4) = pairs[p + 3];
+            let (l1, r1) = (&plane[u1..][..n], &plane[d1..][..n]);
+            let (l2, r2) = (&plane[u2..][..n], &plane[d2..][..n]);
+            let (l3, r3) = (&plane[u3..][..n], &plane[d3..][..n]);
+            let (l4, r4) = (&plane[u4..][..n], &plane[d4..][..n]);
+            for i in 0..n {
+                dst[i] += (l1[i] + r1[i]) * w1
+                    + (l2[i] + r2[i]) * w2
+                    + (l3[i] + r3[i]) * w3
+                    + (l4[i] + r4[i]) * w4;
+            }
+            p += 4;
+        }
+        while p < pairs.len() {
+            let (w, u, d) = pairs[p];
+            add_pair(dst, &plane[u..], &plane[d..], w);
+            p += 1;
+        }
+        let mut s = 0;
+        while s + 3 < singles.len() {
+            let (w1, o1) = singles[s];
+            let (w2, o2) = singles[s + 1];
+            let (w3, o3) = singles[s + 2];
+            let (w4, o4) = singles[s + 3];
+            let r1 = &plane[o1..][..n];
+            let r2 = &plane[o2..][..n];
+            let r3 = &plane[o3..][..n];
+            let r4 = &plane[o4..][..n];
+            for i in 0..n {
+                dst[i] += r1[i] * w1 + r2[i] * w2 + r3[i] * w3 + r4[i] * w4;
+            }
+            s += 4;
+        }
+        while s < singles.len() {
+            let (w, o) = singles[s];
+            add(dst, &plane[o..], w);
+            s += 1;
+        }
+        for (pixel, &alpha) in pixels[lo..hi].iter_mut().zip(dst.iter()) {
             *pixel = color(alpha);
         }
     }
@@ -150,11 +492,16 @@ pub fn draw(content: &Content<'_>, arguments: &Arguments) -> Vec<u8> {
     let shrink = radius < 0.;
     let [radius, sigma] = [radius.abs(), sigma].map(|v| (v * density).clamp(0., 2. * FINEST));
     let ([r, g, b, a], inverted, gain) = (arguments[1], arguments[2][0] > 0., positive(gain, 1.));
+    let scale = gain / 255.;
+    let [r255, g255, b255, a255] = [r, g, b, 1.].map(|c| c * a * 255.);
     let color = |alpha: f32| {
-        let cover = (alpha / 255. * gain + bias).clamp(0., 1.);
-        let cover = a * if inverted { 1. - cover } else { cover };
-        let [r, g, b, a]: [u8; 4] = from_fn(|i| ([r, g, b, 1.][i] * cover * 255. + 0.5) as u8);
-        [r.min(a), g.min(a), b.min(a), a]
+        let cover = (alpha * scale + bias).clamp(0., 1.);
+        let cover = if inverted { 1. - cover } else { cover };
+        let a_byte = (a255 * cover + 0.5) as u8;
+        let r_byte = ((r255 * cover + 0.5) as u8).min(a_byte);
+        let g_byte = ((g255 * cover + 0.5) as u8).min(a_byte);
+        let b_byte = ((b255 * cover + 0.5) as u8).min(a_byte);
+        [r_byte, g_byte, b_byte, a_byte]
     };
     let part = radius.fract();
     let blur = sigma > 0.01;
@@ -276,5 +623,151 @@ mod tests {
         let look = |radius: f32, sigma: f32| finest(&[[radius, sigma, 0., 0.], [0.; 4], [0.; 4], [0.; 4], [0.; 4], [0.; 4], [0.; 4], [0.; 4]]);
         assert_eq!((look(-64., 8.), look(2., 64.)), (0.5, 0.5));
         assert!(look(0., 0.) > 1e6);
+    }
+
+    #[test]
+    fn spread_matches_scatter_on_binary_and_fractional_inputs() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        let radii = [0., 1., 2., 3., 5., 7.5, 8., 8.3, 16., 32., 64.];
+        let sizes = [(37, 53), (65, 19), (1, 80), (80, 1), (129, 64), (16, 16)];
+        for &(w, h) in &sizes {
+            let empty = vec![[0u8; 4]; w * h];
+            let full = vec![[0u8, 0, 0, 255]; w * h];
+            let mut single = vec![[0u8; 4]; w * h];
+            single[(h / 2) * w + (w / 2)] = [0, 0, 0, 255];
+            let mut edge = vec![[0u8; 4]; w * h];
+            for x in 0..w {
+                edge[x] = [0, 0, 0, 255];
+                edge[(h - 1) * w + x] = [0, 0, 0, 255];
+            }
+            for y in 0..h {
+                edge[y * w] = [0, 0, 0, 255];
+                edge[y * w + (w - 1)] = [0, 0, 0, 255];
+            }
+            let random_bin: Vec<[u8; 4]> = (0..w * h)
+                .map(|_| if next() & 15 == 0 { [0, 0, 0, 255] } else { [0; 4] })
+                .collect();
+            let random_frac: Vec<[u8; 4]> = (0..w * h)
+                .map(|_| [0, 0, 0, (next() & 255) as u8])
+                .collect();
+            for pixels in [&empty, &full, &single, &edge, &random_bin, &random_frac] {
+                let content = Content { pixels, columns: w, rows: h, origin: [0.; 2], density: [1.; 2] };
+                for &radius in &radii {
+                    for &shrink in &[false, true] {
+                        let (ref_planes, ref_active) = spread_planes(&content, radius, shrink);
+                        let expected = if ref_active.is_empty() {
+                            ref_planes
+                        } else {
+                            spread_scatter(&content, radius, shrink, ref_planes, &ref_active)
+                        };
+                        let actual = spread(&content, radius, shrink);
+                        assert_eq!(actual, expected, "{w}x{h} r={radius} shrink={shrink}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn soften_matches_reference_within_one_step() {
+        fn ref_add(sums: &mut [f32], row: &[f32], share: f32) {
+            for (sum, v) in sums.iter_mut().zip(row) {
+                *sum += v * share;
+            }
+        }
+
+        fn ref_soften(
+            plane: &mut [f32],
+            columns: usize,
+            sigma: f32,
+            out: &mut [[u8; 4]],
+            color: impl Fn(f32) -> [u8; 4],
+        ) {
+            let reach = (TAILS * sigma).ceil() as usize;
+            let mut weights: Vec<_> = (0..=2 * reach)
+                .map(|i| (-0.5 * ((i as f32 - reach as f32) / sigma).powi(2)).exp())
+                .collect();
+            let inv_total = 1. / weights.iter().sum::<f32>();
+            for weight in &mut weights {
+                *weight *= inv_total;
+            }
+            let mut sums = vec![0.; columns];
+            let mut bounds = Vec::with_capacity(plane.len() / columns);
+            for row in plane.chunks_exact_mut(columns) {
+                let Some(first) = row.iter().position(|&v| v != 0.) else {
+                    bounds.push(0..0);
+                    continue;
+                };
+                let end = row.iter().rposition(|&v| v != 0.).unwrap() + 1;
+                let range = first.saturating_sub(reach)..(end + reach).min(columns);
+                sums[range.clone()].fill(0.);
+                for (i, &share) in weights.iter().enumerate() {
+                    let start = first.max(i.saturating_sub(reach));
+                    let skip = start + reach - i;
+                    if start < end && skip < columns {
+                        ref_add(&mut sums[skip..], &row[start..end], share);
+                    }
+                }
+                row[range.clone()].copy_from_slice(&sums[range.clone()]);
+                bounds.push(range);
+            }
+            for (y, pixels) in out.chunks_exact_mut(columns).enumerate() {
+                sums.fill(0.);
+                let start = y.saturating_sub(reach);
+                let end = (y + reach + 1).min(bounds.len());
+                for (from, range) in (start..end).zip(&bounds[start..end]) {
+                    if !range.is_empty() {
+                        let row = &plane[from * columns..];
+                        ref_add(
+                            &mut sums[range.clone()],
+                            &row[range.clone()],
+                            weights[from + reach - y],
+                        );
+                    }
+                }
+                for (pixel, &alpha) in pixels.iter_mut().zip(&sums) {
+                    *pixel = color(alpha);
+                }
+            }
+        }
+
+        let color = |alpha: f32| {
+            let cover = (alpha / 255.).clamp(0., 1.);
+            let a = (cover * 255. + 0.5) as u8;
+            [a, a, a, a]
+        };
+        for &(w, h) in &[(41, 41), (63, 35), (80, 96)] {
+            let mut base = vec![0.0f32; w * h];
+            for y in 0..h {
+                for x in 0..w {
+                    let dx = x as f32 - w as f32 * 0.5;
+                    let dy = y as f32 - h as f32 * 0.5;
+                    if dx * dx + dy * dy <= (w.min(h) as f32 * 0.25).powi(2) {
+                        base[y * w + x] = 255.;
+                    }
+                }
+            }
+            for &sigma in &[1., 4., 12.] {
+                let mut ref_plane = base.clone();
+                let mut opt_plane = base.clone();
+                let mut ref_out = vec![[0u8; 4]; w * h];
+                let mut opt_out = vec![[0u8; 4]; w * h];
+                ref_soften(&mut ref_plane, w, sigma, &mut ref_out, color);
+                soften(&mut opt_plane, w, sigma, &mut opt_out, color);
+                let max_diff = ref_out
+                    .iter()
+                    .zip(&opt_out)
+                    .flat_map(|(a, b)| (0..4).map(move |i| a[i].abs_diff(b[i])))
+                    .max()
+                    .unwrap_or(0);
+                assert!(max_diff <= 1, "{w}x{h} sigma={sigma} max_diff={max_diff}");
+            }
+        }
     }
 }
