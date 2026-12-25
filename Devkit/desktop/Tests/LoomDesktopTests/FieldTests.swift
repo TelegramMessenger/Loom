@@ -1467,8 +1467,20 @@ final class FieldTests: XCTestCase {
         }
     }
 
+    func testSearchSelectsAndDeletesTheLastWordWithoutSpaces() throws {
+        for (prefix, word) in [("", "今天"), ("我们周末去公园", "散步"), ("漢字を", "読む")] {
+            let (screen, field) = try noteScreen(prefix + word, kind: "SearchField")
+            screen.key("end", modifiers: 0)
+            screen.key("left", modifiers: 19)
+            XCTAssertEqual(field.edit.selected, word)
+            screen.key("left", modifiers: 0)
+            screen.key("delete", modifiers: 18)
+            XCTAssertEqual(field.edit.text, prefix)
+        }
+    }
+
     func testWordsOfALanguageWithoutSpacesAreTakenOneByOne() throws {
-        for words in [["เรา", "ไป", "เที่ยว", "ทะเล", "กัน", "ไหม"], ["今", "天", "很", "好"], ["カタカナ", "と", "東", "京"], ["iPhone", "手", "机", "15"], ["漢字를"], ["example.com", "今"]] {
+        for words in [["เรา", "ไป", "เที่ยว", "ทะเล", "กัน", "ไหม"], ["今天", "很好"], ["カタカナ", "と", "東京"], ["iPhone", "手机", "15"], ["漢字", "를"], ["example.com", "今"]] {
             let text = words.joined(), (screen, field) = try noteScreen("go " + text + ", ok")
             let stops = words.indices.map { 3 + words[...$0].joined().utf16.count }
             field.edit.place(3)
