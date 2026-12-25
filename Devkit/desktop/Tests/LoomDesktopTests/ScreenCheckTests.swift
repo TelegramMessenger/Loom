@@ -37,6 +37,14 @@ final class ScreenCheckTests: XCTestCase {
         XCTAssertEqual(try lines("meant"), [])
     }
 
+    func testALoopThatBuildsEveryRowIsGivenFewerRowsBeforeItOpens() throws {
+        let file = file("nested")
+        let report = try ScreenCheck.run(file, options: Options([file.path, "--check", "--data", "many"]))
+        XCTAssertEqual(report.runs.map(\.rows), [200])
+        XCTAssertEqual(report.findings.map(\.line), [])
+        XCTAssertLessThan(report.runs[0].seconds, 10)
+    }
+
     func testARunReportsItsDataStepsAndTheSameFindingsTwice() throws {
         let first = try check("photos"), second = try check("photos")
         XCTAssertEqual(first.runs.map(\.data), ["mock", "none", "one", "many"])

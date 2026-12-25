@@ -51,14 +51,27 @@ enum ScreenCheck {
                 #endif
                 let document = try Screen.compile(file, prelude: prelude, registry: registry)
                 let base = try Scenario(options.mock, name: options.scenario)
+                let size = options.size ?? CGSize(width: base.width ?? 380, height: base.height ?? 720)
                 opened = { name, many in
-                    var values = base, settings = options
-                    let (state, rows) = CheckData.state(name, document: document, mock: base.state, many: many)
-                    values.state = state
-                    settings.size = options.size ?? CGSize(width: values.width ?? 380, height: values.height ?? 720)
-                    let fixture = Screen.Fixture(document: document, scenario: values, registry: registry, libraries: { $0 }, prepare: { _ in })
-                    return (Runner(try Screen(settings, fixture: fixture), size: settings.size!, scale: options.scale, data: name,
-                                   steps: wanted, kinds: chosen.map { $0.init() }), rows)
+                    func screen(_ many: Int) throws -> (screen: Screen, rows: Int) {
+                        var values = base, settings = options
+                        let (state, rows) = CheckData.state(name, document: document, mock: base.state, many: many)
+                        values.state = state
+                        settings.size = size
+                        let fixture = Screen.Fixture(document: document, scenario: values, registry: registry, libraries: { $0 }, prepare: { _ in })
+                        return (try Screen(settings, fixture: fixture), rows)
+                    }
+                    var many = many
+                    if name == "many", many > CheckData.manyBuilt {
+                        let small = try screen(CheckData.manyBuilt / 2)
+                        if small.rows > 0 {
+                            let before = eagerRows(small.screen, size: size, scale: options.scale)
+                            let after = eagerRows(try screen(CheckData.manyBuilt).screen, size: size, scale: options.scale)
+                            if after >= before + max(4, before / 4) { many = CheckData.manyBuilt }
+                        }
+                    }
+                    let made = try screen(many)
+                    return (Runner(made.screen, size: size, scale: options.scale, data: name, steps: wanted, kinds: chosen.map { $0.init() }), made.rows)
                 }
             }
             if let (runner, rows, started) = running, let open = opened {
@@ -81,6 +94,17 @@ enum ScreenCheck {
             return true
         }
         return report
+    }
+
+    private static func eagerRows(_ screen: Screen, size: CGSize, scale: Double) -> Int {
+        screen.frame(size, scale: scale, time: 1)
+        var count = 0
+        func visit(_ e: Element) {
+            if e.kind == .forEach, !e.isLazy { count += e.children.count }
+            e.children.forEach(visit)
+        }
+        if let root = screen.runtime.root { visit(root) }
+        return count
     }
 
     private static func host(scale: Double, _ turn: () throws -> Bool) throws {

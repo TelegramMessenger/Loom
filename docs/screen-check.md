@@ -18,7 +18,7 @@ The document runs once with each kind of data:
 | `mock` | the document's own state and mock file |
 | `none` | every list of records in the state is empty |
 | `one` | every such list has one record |
-| `many` | every such list has 20,000 records, made from its own, with new ids and some longer texts; 200 where the screen builds every row, as a `for` outside a `List` does |
+| `many` | every such list has 20,000 records, made from its own, with new ids and some longer texts; 200 where the screen builds every row, as a `for` outside a `List` does: the screen is first opened with 100 and with 200, and 200 stay when the rows built outside lazy lists grow with them |
 
 The records are made with a fixed seed, so two runs see the same data. Each run plays these steps, one frame every 1/60 s on a clock of its own:
 
