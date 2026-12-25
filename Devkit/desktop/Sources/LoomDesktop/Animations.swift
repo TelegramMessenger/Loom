@@ -70,7 +70,7 @@ struct Turn: Blended {
         angle = Double(s.rotation)
         x = Double(s.offsetX)
         y = Double(s.offsetY)
-        if s.rotation3D != .null, let rotation = LoomRotation3D(s.rotation3D) { spin = rotation }
+        if !s.rotation3D.isNull, let rotation = LoomRotation3D(s.rotation3D) { spin = rotation }
         if !s.transform.isNull { matrix = LoomTransform3D(e) }
         anchor = s.transformAnchor
     }
@@ -683,7 +683,7 @@ private final class DesktopKeyframes {
         if let value = sample("scaleX") ?? scale { look.turn.sx = e.style.flipsForRightToLeft ? -value : value }
         if let value = sample("scaleY") ?? scale { look.turn.sy = value }
         matrices?.apply(to: &look.turn, at: u)
-        look.frame = LoomKeyframeSizes.frame(look.frame, width: sample("width"), height: sample("height"), anchor: e.style.transformAnchor, movesAnchor: e.style.anchor == .null)
+        look.frame = LoomKeyframeSizes.frame(look.frame, width: sample("width"), height: sample("height"), anchor: e.style.transformAnchor, movesAnchor: e.style.anchor.isNull)
         if hasMask, ElementMask.isAbsent(e) {
             look.revealMask = source.revealMask(in: look.frame, value: sample)
         } else {
@@ -1166,7 +1166,7 @@ final class Animations {
         let blur = motion.blur.aim(Look.blur(e), dress, at: time, keeps: keeps, tail: tail)
         if motion.blur.running { out.blur = max(0, blur) }
         out.pathFrame = motion.path.aim(s.pathData, fits: s.contentMode != "original", in: out.frame.size, dress, at: time, keeps: keeps, tail: tail)
-        if s.borderSides != .null || !motion.sides.target.isEmpty {
+        if !s.borderSides.isNull || !motion.sides.target.isEmpty {
             let sides = Insets(borderSides: s.borderSides).borderRects(in: look.frame.size)
             let morphs = LoomPathMorph.start(from: motion.sides.target, to: sides, commands: \.count) != nil
             let moved = motion.sides.aim(sides, morphs ? dress : nil, at: time, keeps: keeps && morphs, tail: tail)
