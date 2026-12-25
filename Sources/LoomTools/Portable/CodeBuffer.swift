@@ -158,7 +158,7 @@ struct CodeBuffer {
     mutating func delete(_ move: Move) {
         if selection.length > 0 { return replace(selection, with: "") }
         if move == .left, let pair = typing.emptyPair(around: head) { return replace(pair, with: "") }
-        let target = destination(move)
+        let place = destination(move), target = boundary(place, forward: place > head)
         guard target != head else { return }
         replace(NSRange(location: min(head, target), length: abs(head - target)), with: "")
     }
