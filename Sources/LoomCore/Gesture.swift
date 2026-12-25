@@ -1,12 +1,47 @@
 import Foundation
 
-package struct LoomDragGesture {
-    var target: LoomGestureTarget
-    var start: CGPoint
-    var grab: CGPoint
-    var active = false
-    var reported = false
-    var samples = LoomDragSamples()
+public enum LoomGestureArguments {
+    public static func dragThreshold(for element: Element, default fallback: CGFloat) -> CGFloat { element.style.dragThreshold ?? fallback }
+    public static func press(pressed: Bool, local: CGPoint) -> [Value] { [.bool(pressed), .double(Double(local.x)), .double(Double(local.y))] }
+    public static func doubleTap(local: CGPoint) -> [Value] { [.double(Double(local.x)), .double(Double(local.y))] }
+}
+
+public struct LoomDragGesture {
+    public var target: LoomGestureTarget
+    public var start: CGPoint
+    public var grab: CGPoint
+    public var active = false
+    public var reported = false
+    public var samples = LoomDragSamples()
+
+    public init(target: LoomGestureTarget, start: CGPoint, grab: CGPoint, time: Double? = nil) {
+        (self.target, self.start, self.grab) = (target, start, grab)
+        if let time { samples.add(start, at: time) }
+    }
+
+    public var element: Element? { target.element }
+    public var last: CGPoint? { samples.last }
+
+    @discardableResult
+    public mutating func follow(in runtime: LoomRuntime) -> Element? { target.follow(in: runtime) }
+    public mutating func sample(_ p: CGPoint, at time: Double) { samples.add(p, at: time) }
+    public func reaches(_ p: CGPoint, threshold: CGFloat) -> Bool { LoomPressTravel.reaches(p, from: start, threshold: threshold) }
+
+    public mutating func activate(to p: CGPoint, threshold: CGFloat) -> Bool {
+        active = active || reaches(p, threshold: threshold)
+        return active
+    }
+
+    public func finishes(at p: CGPoint, threshold: CGFloat) -> Bool { active || (threshold == 0 && reaches(p, threshold: 0)) }
+
+    public mutating func arguments(for e: Element, to p: CGPoint, ended: Bool, time: Double, modifiers: Value) -> [Value] {
+        let v = samples.velocity(at: time), began = !reported, side: CGFloat = e.rightToLeft ? -1 : 1
+        reported = true
+        let grabX = e.rightToLeft ? e.frame.width - grab.x : grab.x
+        return [.double(Double(side * (p.x - start.x))), .double(Double(p.y - start.y)), .bool(ended),
+                .double(Double(grabX)), .double(Double(grab.y)),
+                .double(Double(side * v.x)), .double(Double(v.y)), .bool(began), modifiers]
+    }
 }
 
 package extension LoomGestureHost {
@@ -20,18 +55,8 @@ package extension LoomGestureHost {
         endDrag()
         guard let (e, grab) = hit(runtime.root, p, { $0.style.onDrag != nil && !$0.style.disabled }) else { return }
         if e.style.yieldsToControls, controlAbove(e, at: p, scrollOnly: false) { return }
-        gestures.drag = LoomDragGesture(target: LoomGestureTarget(e, in: runtime), start: p, grab: grab)
-        gestures.drag?.samples.add(p, at: time)
+        gestures.drag = LoomDragGesture(target: LoomGestureTarget(e, in: runtime), start: p, grab: grab, time: time)
         if runtime.pinchHandlers { updatePinchRouting() }
-    }
-
-    func dragArguments(_ e: Element, _ g: inout LoomDragGesture, dx: CGFloat, dy: CGFloat, ended: Bool, time: TimeInterval) -> [Value] {
-        let v = g.samples.velocity(at: time)
-        let began = !g.reported
-        g.reported = true
-        let rtl = e.rightToLeft
-        return [.double(Double(rtl ? -dx : dx)), .double(Double(dy)), .bool(ended), .double(Double(logicalX(g.grab.x, in: e))), .double(Double(g.grab.y)),
-                .double(Double(rtl ? -v.x : v.x)), .double(Double(v.y)), .bool(began), heldModifiers.names]
     }
 
     func armDragAfterLongPress(_ pressed: Element) {
@@ -41,7 +66,7 @@ package extension LoomGestureHost {
     }
 
     func dragThreshold(for e: Element) -> CGFloat {
-        runtime.hasDragThresholds ? e.style.dragThreshold ?? dragThreshold : dragThreshold
+        runtime.hasDragThresholds ? LoomGestureArguments.dragThreshold(for: e, default: dragThreshold) : dragThreshold
     }
 
     var pressSlop: CGFloat {
@@ -61,17 +86,13 @@ package extension LoomGestureHost {
 
     func gestureMouseDragged(_ p: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         guard var g = gestures.drag, let e = g.target.current(in: runtime), let action = e.style.onDrag else { return false }
-        g.samples.add(p, at: time)
+        g.sample(p, at: time)
+        let started = g.activate(to: p, threshold: dragThreshold(for: e))
         gestures.drag = g
-        let dx = p.x - g.start.x, dy = p.y - g.start.y
-        if !g.active {
-            guard LoomPressTravel.reaches(p, from: g.start, threshold: dragThreshold(for: e)) else { return false }
-            g.active = true
-            gestures.drag = g
-        }
+        guard started else { return false }
         tracksPointer = true
         deferOffscreenRows()
-        let arguments = dragArguments(e, &g, dx: dx, dy: dy, ended: false, time: time)
+        let arguments = g.arguments(for: e, to: p, ended: false, time: time, modifiers: heldModifiers.names)
         gestures.drag = g
         runtime.perform(action: action, on: e, arguments: arguments)
         updateIfPending()
@@ -81,15 +102,15 @@ package extension LoomGestureHost {
 
     func doubleTapMouseUp(_ p: CGPoint, clicks: Int) {
         guard clicks == 2, let (e, local) = hit(runtime.root, p, { $0.style.onDoubleTap != nil && !$0.style.disabled }), let action = e.style.onDoubleTap else { return }
-        runtime.perform(action: action, on: e, arguments: [.double(Double(local.x)), .double(Double(local.y))])
+        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.doubleTap(local: local))
     }
 
     func gestureMouseUp(_ p: CGPoint, time: TimeInterval = ProcessInfo.processInfo.systemUptime) -> Bool {
         defer { endDrag() }
         guard var g = gestures.drag, let e = g.target.current(in: runtime), let action = e.style.onDrag else { return false }
-        guard g.active || (dragThreshold(for: e) == 0 && LoomPressTravel.reaches(p, from: g.start, threshold: 0)) else { return false }
-        if g.samples.last != p { g.samples.add(p, at: time) }
-        runtime.perform(action: action, on: e, arguments: dragArguments(e, &g, dx: p.x - g.start.x, dy: p.y - g.start.y, ended: true, time: time))
+        guard g.finishes(at: p, threshold: dragThreshold(for: e)) else { return false }
+        if g.last != p { g.sample(p, at: time) }
+        runtime.perform(action: action, on: e, arguments: g.arguments(for: e, to: p, ended: true, time: time, modifiers: heldModifiers.names))
         return true
     }
 
@@ -141,7 +162,7 @@ package extension LoomGestureHost {
         gestures.press = LoomGestureTarget(e, in: runtime)
         gestures.pressedPoint = p
         if runtime.pinchHandlers { updatePinchRouting() }
-        runtime.perform(action: action, on: e, arguments: [.bool(true), .double(Double(local.x)), .double(Double(local.y))])
+        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.press(pressed: true, local: local))
     }
 
     func pressEnd(at p: CGPoint?) {
@@ -150,7 +171,7 @@ package extension LoomGestureHost {
         guard let action = e.style.onPress else { return }
         let point = p ?? gestures.pressedPoint
         let origin = rect(of: e).origin
-        runtime.perform(action: action, on: e, arguments: [.bool(false), .double(Double(point.x - origin.x)), .double(Double(point.y - origin.y))])
+        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.press(pressed: false, local: CGPoint(x: point.x - origin.x, y: point.y - origin.y)))
     }
 
     func localPoint(_ p: CGPoint, in e: Element) -> CGPoint {

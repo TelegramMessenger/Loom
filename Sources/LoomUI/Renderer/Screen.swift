@@ -84,8 +84,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var adjusted: TimeEntry?
     private var scrubState = LoomScrubState()
     private var knobGrab: CGPoint?
-    var gesture: DragGesture?
-    private var pressing: HeldView?
+    var gesture: LoomDragGesture?
+    private var pressing: LoomGestureTarget?
     private var pressedToken: (hit: TokenList.Hit, keepsFocus: Bool)?
     private var passed = false
     private var selecting = false { didSet { if !selecting { cancelDragScroll() } } }
@@ -1528,14 +1528,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func grab(at p: CGPoint) {
         guard let (e, local) = hit(p, Self.draggable), !yields(e, at: p) else { return }
-        gesture = DragGesture(HeldView(e, in: runtime), at: p, grab: local, time: clock.now)
+        gesture = LoomDragGesture(target: LoomGestureTarget(e, in: runtime), start: p, grab: local, time: clock.now)
     }
 
     private func pull(to p: CGPoint, modifiers: UInt32) {
         guard var g = gesture, let e = g.follow(in: runtime), let action = e.style.onDrag else { return }
         g.sample(p, at: clock.now)
-        g.active = g.active || g.moved(to: p, by: e.style.dragThreshold ?? dragThreshold)
-        let values = g.active ? g.arguments(e, to: p, ended: false, time: clock.now, modifiers: Self.modifiers(modifiers)) : nil
+        let started = g.activate(to: p, threshold: LoomGestureArguments.dragThreshold(for: e, default: dragThreshold))
+        let values = started ? g.arguments(for: e, to: p, ended: false, time: clock.now, modifiers: Self.modifiers(modifiers)) : nil
         gesture = g
         guard let values else { return }
         cancelLongPress()
@@ -1553,10 +1553,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func drop(at p: CGPoint, modifiers: UInt32) -> Bool {
         let held = gesture
         gesture = nil
-        guard var g = held, let e = g.follow(in: runtime), let action = e.style.onDrag, g.active || ((e.style.dragThreshold ?? dragThreshold) == 0 && g.moved(to: p, by: 0)) else { return false }
+        guard var g = held, let e = g.follow(in: runtime), let action = e.style.onDrag,
+              g.finishes(at: p, threshold: LoomGestureArguments.dragThreshold(for: e, default: dragThreshold)) else { return false }
         if g.last != p { g.sample(p, at: clock.now) }
         painter.followsPointer = false
-        runtime.perform(action: action, on: e, arguments: g.arguments(e, to: p, ended: true, time: clock.now, modifiers: Self.modifiers(modifiers)))
+        runtime.perform(action: action, on: e, arguments: g.arguments(for: e, to: p, ended: true, time: clock.now, modifiers: Self.modifiers(modifiers)))
         return true
     }
 
@@ -1956,7 +1957,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return
         }
         if clicks == 2, !dragged, !selectsText, pressed.map(Self.keepsDoubleClick) != true, let (double, doubleLocal) = hit(p, { $0.style.onDoubleTap != nil && !$0.style.disabled }), let action = double.style.onDoubleTap {
-            runtime.perform(action: action, on: double, arguments: [.double(Double(doubleLocal.x)), .double(Double(doubleLocal.y))], directInput: true)
+            runtime.perform(action: action, on: double, arguments: LoomGestureArguments.doubleTap(local: doubleLocal), directInput: true)
         }
         if let e = pressed, e.kind == .tokenField {
             guard let (hit, keepsFocus) = pressedToken, let (_, local) = self.hit(p, { $0 === e }), let over = token(e, at: local), over.token.part == hit.token.part else { return }
@@ -2095,7 +2096,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func press(at p: CGPoint) {
         guard pressing == nil, let e = hit(p, { $0.style.onPress != nil && !$0.style.disabled })?.element, !yields(e, at: p) else { return }
-        pressing = HeldView(e, in: runtime)
+        pressing = LoomGestureTarget(e, in: runtime)
         press(e, true, at: p)
     }
 
@@ -2108,7 +2109,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func press(_ e: Element, _ pressed: Bool, at p: CGPoint) {
         guard let action = e.style.onPress else { return }
         let local = inside(p, of: e) ?? .zero
-        runtime.perform(action: action, on: e, arguments: [.bool(pressed), .double(Double(local.x)), .double(Double(local.y))], directInput: true)
+        runtime.perform(action: action, on: e, arguments: LoomGestureArguments.press(pressed: pressed, local: local), directInput: true)
     }
 
     func currentValue(_ style: ElementStyle) -> Double {
@@ -2779,7 +2780,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard nested.values.contains(where: { $0 === pressedChild }) else { return nil }
             return pressedChild.pointerPinchTarget(kind)
         }
-        for var held in [gesture?.view, pressing].compactMap({ $0 }) {
+        for var held in [gesture?.target, pressing].compactMap({ $0 }) {
             if let e = held.follow(in: runtime), !e.style.disabled, !isBusy(e), LoomPinchRule.action(kind, on: e) != nil { return e }
         }
         return nil

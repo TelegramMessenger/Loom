@@ -3539,18 +3539,6 @@ final class BarLayer: LoomLayer {
         if let place = layout.knob { knob.frame = place }
     }
 
-    func verticalGeometry() -> (knob: CGFloat, top: CGFloat, length: CGFloat, content: CGRect)? {
-        guard let p = verticalPadding else { return nil }
-        let content = CGRect(x: p.leading, y: p.top, width: max(0, bounds.width - p.horizontal), height: max(0, bounds.height - p.vertical))
-        let d = content.width
-        return (d, content.minY + d / 2, max(0, content.height - d), content)
-    }
-
-    private func pixelRound(_ v: CGFloat) -> CGFloat {
-        let s = max(1, contentsScale)
-        return (v * s).rounded() / s
-    }
-
     func knobFraction(atX x: CGFloat) -> CGFloat { LoomSliderLayout.fraction(atX: x, width: bounds.width, knob: knobSize) }
 
     private func resetKnob() {
@@ -3641,11 +3629,12 @@ final class BarLayer: LoomLayer {
     }
 
     private func layoutVertical() {
-        guard let g = verticalGeometry(), let colors = knobColors else { return }
+        guard let p = verticalPadding, let colors = knobColors else { return }
+        let slider = LoomVerticalSlider(size: bounds.size, padding: p)
+        let layout = slider.layout(fraction: fraction, lineWidth: lineWidth, scale: contentsScale)
         plainShape = nil
         linearShape = nil
-        let trackW = lineWidth ?? 4
-        let shape = CGSize(width: g.knob, height: trackW)
+        let shape = CGSize(width: slider.content.width, height: layout.lineWidth)
         if verticalShape != shape {
             verticalShape = shape
             if fill.superlayer !== self { insertSublayer(fill, above: track) }
@@ -3655,11 +3644,11 @@ final class BarLayer: LoomLayer {
                 fill.cornerCurve = .continuous
                 track.cornerCurve = .continuous
             }
-            track.cornerRadius = trackW / 2
-            fill.cornerRadius = trackW / 2
+            track.cornerRadius = layout.lineWidth / 2
+            fill.cornerRadius = layout.lineWidth / 2
             knob.contents = nil
             knobDrawn = nil
-            knob.cornerRadius = g.knob / 2
+            knob.cornerRadius = slider.content.width / 2
             knob.borderWidth = 2
             knob.shadowColor = LoomTheme.rgb(0x000000, 0.3)
             knob.shadowOpacity = 1
@@ -3669,20 +3658,9 @@ final class BarLayer: LoomLayer {
         if knob.backgroundColor != colors.disc { knob.backgroundColor = colors.disc }
         if knob.borderColor != colors.ring { knob.borderColor = colors.ring }
         if knob.contentsScale != contentsScale { knob.contentsScale = contentsScale }
-        let x = pixelFloor(g.content.midX - trackW / 2)
-        let trackFrame = CGRect(x: x, y: g.top, width: trackW, height: g.length)
-        if track.frame != trackFrame { track.frame = trackFrame }
-        let knobY = pixelRound(g.top - g.knob / 2 + (1 - fraction) * g.length)
-        let knobFrame = CGRect(x: pixelFloor(g.content.midX - g.knob / 2), y: knobY, width: g.knob, height: g.knob)
-        if knob.frame != knobFrame { knob.frame = knobFrame }
-        let fillTop = knobY + g.knob / 2
-        let fillFrame = CGRect(x: x, y: fillTop, width: trackW, height: max(0, g.top + g.length - fillTop))
-        if fill.frame != fillFrame { fill.frame = fillFrame }
-    }
-
-    private func pixelFloor(_ v: CGFloat) -> CGFloat {
-        let s = max(1, contentsScale)
-        return floor(v * s) / s
+        if track.frame != layout.track { track.frame = layout.track }
+        if knob.frame != layout.knob { knob.frame = layout.knob }
+        if fill.frame != layout.fill { fill.frame = layout.fill }
     }
 
     private func layoutLinear(_ lineWidth: CGFloat) {

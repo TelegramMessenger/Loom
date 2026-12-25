@@ -1,17 +1,23 @@
 import Foundation
 
-package struct LoomGestureTarget {
-    weak var element: Element?
+public struct LoomGestureTarget {
+    public weak var element: Element?
     private let anchor: LoomLazyAnchor?
 
-    init(_ element: Element, in runtime: LoomRuntime) {
+    public init(_ element: Element, in runtime: LoomRuntime) {
         self.element = element
         anchor = LoomLazyAnchor.capture(for: element, in: runtime)
     }
 
-    mutating func current(in runtime: LoomRuntime) -> Element? {
+    public mutating func current(in runtime: LoomRuntime) -> Element? {
         if let anchor { element = anchor.resolve(current: element, in: runtime) }
         return element
+    }
+
+    @discardableResult
+    public mutating func follow(in runtime: LoomRuntime) -> Element? {
+        if anchor != nil { return current(in: runtime) }
+        return element.flatMap { LoomLazyAnchor.isAttached($0, in: runtime) ? $0 : nil }
     }
 }
 

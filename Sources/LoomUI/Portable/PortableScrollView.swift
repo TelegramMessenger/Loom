@@ -156,7 +156,7 @@ open class ScrollView: LoomHostView {
     }
 
     private func scrolls(_ event: LoomInputEvent) -> Bool {
-        guard applyExternalScroll?(event) != true else { return true }
+        guard LoomMediaScrollInputPolicy.forwardsWheel(in: window, applyExternalScroll: { applyExternalScroll?(event) == true }, isLiveSwiping: { LoomView.isWindowLiveSwiping($0) }) else { return true }
         let before = offset
         offset = CGPoint(x: before.x - event.scrollingDeltaX, y: before.y - event.scrollingDeltaY)
         return offset != before

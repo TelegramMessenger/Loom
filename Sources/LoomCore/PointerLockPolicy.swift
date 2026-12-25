@@ -39,6 +39,10 @@ public enum LoomPointerLockPolicy {
 
     public static let escapeKeyCode: UInt16 = 53
 
+    public static func resolvedCaptureHint(screenHint: String?, fallback: String?) -> String? {
+        (screenHint ?? fallback).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
     public static func canBeginLock(
         lookHandlers: Bool,
         alreadyLocked: Bool,

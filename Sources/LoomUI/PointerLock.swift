@@ -52,7 +52,7 @@ extension LoomView {
     }
 
     public func showInputCaptureHint() {
-        guard let text = inputCaptureHint, !text.isEmpty, window != nil, bounds.width > 40, let root = layer else { return }
+        guard LoomCaptureHintPlan.canShow(text: inputCaptureHint, width: bounds.width), let text = inputCaptureHint, window != nil, let root = layer else { return }
         let pill = captureHintPill ?? LoomCaptureHintPill()
         captureHintPill = pill
         let ink = theme.color(nil, default: "background"), fill = theme.color(nil, default: "text")

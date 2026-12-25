@@ -138,24 +138,26 @@ public final class PointerLock {
 
     static func shownHint(on screen: Screen, at time: Double) -> (text: String, elapsed: Double)? {
         let look = current.flatMap { $0.screen === screen ? $0 : nil }
-        guard let start = look?.startedAt ?? screen.captureHintStart, let hint = screen.inputCaptureHint ?? (look == nil ? nil : hint), !hint.isEmpty else { return nil }
+        guard let start = look?.startedAt ?? screen.captureHintStart,
+              let hint = LoomPointerLockPolicy.resolvedCaptureHint(screenHint: screen.inputCaptureHint, fallback: look == nil ? nil : hint) else { return nil }
         let elapsed = time - start
-        return elapsed <= LoomCaptureHintPlan.fadeIn || LoomCaptureHintPlan.opacity(after: elapsed) > 0 ? (hint, elapsed) : nil
+        return LoomCaptureHintPlan.isVisible(after: elapsed) ? (hint, elapsed) : nil
     }
 
     static func paintHint(on screen: Screen, _ canvas: Canvas, at time: Double) -> Double? {
-        guard let (hint, elapsed) = shownHint(on: screen, at: time) else { return nil }
-        let opacity = LoomCaptureHintPlan.opacity(after: elapsed), end = LoomCaptureHintPlan.visibleDuration
-        screen.painter.paint(hint: hint, opacity: opacity, in: screen.size, on: canvas)
-        return opacity < 1 || elapsed >= end ? 1.0 / 60 : end - elapsed
+        guard let (hint, elapsed) = shownHint(on: screen, at: time), LoomCaptureHintPlan.canShow(text: hint, width: screen.size.width) else { return nil }
+        screen.painter.paint(hint: hint, opacity: LoomCaptureHintPlan.opacity(after: elapsed), in: screen.size, on: canvas)
+        return LoomCaptureHintPlan.nextFrameDelay(after: elapsed)
     }
 }
 
 extension Screen {
     func startsLook(at p: CGPoint, modifiers: UInt32) -> Bool {
+        let hint = LoomPointerLockPolicy.resolvedCaptureHint(screenHint: inputCaptureHint, fallback: PointerLock.hint)
         guard LoomPointerLockPolicy.canBeginLock(
-            lookHandlers: runtime.lookHandlers, alreadyLocked: PointerLock.current != nil, kind: .primaryDown, hasCaptureHint: PointerLock.hint?.isEmpty == false,
-            hasDisallowedModifier: modifiers & 14 != 0, sameWindow: true, isKeyWindow: true, appActive: painter.isActive(), hasModal: false,
+            lookHandlers: runtime.lookHandlers, alreadyLocked: PointerLock.current != nil, kind: .primaryDown, hasCaptureHint: hint != nil,
+            hasDisallowedModifier: modifiers & 14 != 0, sameWindow: true, isKeyWindow: true, appActive: painter.isActive(),
+            hasModal: top.painter.hostMenu != nil || painter.menu != nil,
             playbackActive: true, visible: true, containsPoint: CGRect(origin: .zero, size: size).contains(p)
         ), let e = hit(p, { $0.style.onLook != nil && !$0.style.disabled })?.element,
               !e.isBelowControl(isInteractive: Self.interactive, hit: { hit(p, $0)?.element }) else { return false }

@@ -6,10 +6,6 @@ enum KeyboardFocus {
     static func stops(at e: Element) -> Bool {
         !e.style.disabled && (Field.takes(e) || e.kind == .timePicker || e.isInteractive)
     }
-
-    static func presses(_ e: Element) -> Bool {
-        ![.segments, .chart, .chartPreview, .chartLegend, .pieChart].contains(e.kind) && !(e.kind == .button && e.style.disabled)
-    }
 }
 
 extension Screen {
@@ -27,7 +23,9 @@ extension Screen {
 
     func operate(_ name: String) -> Bool {
         guard let e = focused else { return nestedScreens.contains { $0.operate(name) } }
-        guard let action = LoomFocusedControlKey.action(for: name, on: e) else { return false }
+        guard let action = LoomFocusedControlKey.action(for: name, on: e) else {
+            return LoomFocusedControlKey.consumesWhenBusy(name) && isBusy(e)
+        }
         hideTooltips()
         loom_host_redraw()
         switch action {
@@ -36,7 +34,7 @@ extension Screen {
         case _ where isBusy(e):
             return true
         case .activate:
-            guard KeyboardFocus.presses(e) else { return true }
+            guard LoomFocusedControlKey.canActivate(e) else { return true }
             let center = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2)
             activate(e, center, window(e).apply(center), 0, flipping: e.kind == .toggle ? e : nil)
         case let .adjust(direction):
