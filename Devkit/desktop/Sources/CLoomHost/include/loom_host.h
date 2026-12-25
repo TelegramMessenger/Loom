@@ -30,7 +30,7 @@ typedef struct {
 typedef struct {
     uint32_t start, length;
     float advance;
-    bool rtl;
+    bool rtl, color;
 } LoomTextCluster;
 typedef struct {
     float ascent, descent, cap_height;
@@ -325,6 +325,7 @@ void loom_snapshot_begin(void);
 bool loom_snapshot_end(uint32_t image, float x, float y, float w, float h);
 bool loom_turn_begin(void);
 void loom_turn_clip(float x, float y, float w, float h, float tl, float tr, float br, float bl);
+void loom_turn_depth(float p, float q, float r);
 bool loom_turn_end(float a, float b, float c, float d, float tx, float ty, float opacity);
 typedef struct { uint32_t state, width, height; } LoomPanel;
 void loom_panel_begin(float width, float height);
@@ -407,6 +408,7 @@ void loom_access_character(uint8_t bytes, bool starts_word, float x, float width
 void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint32_t run, uint32_t character);
 void loom_host_redraw(void);
 bool loom_host_active(void);
+bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
 void loom_host_activate(void);
 void loom_host_hide(void);
@@ -602,6 +604,15 @@ void loom_speech_close(uint32_t id);
 static inline void loom_speech_samples(uint32_t id, const int16_t *_Nonnull data, size_t length) {
     if (length > 0) { loom_speech_write(id, (LoomSpeechSamples){data, length}); }
 }
+typedef struct { uint32_t rate, end; } LoomMicrophone;
+typedef struct { uint32_t count, end; bool moved; } LoomRecorded;
+typedef struct { int16_t *_Nonnull data; size_t length; } LoomMicrophoneSamples;
+LoomMicrophone loom_microphone_open(uint32_t id, const char *_Nonnull endpoint, void (*_Nonnull ready)(uint32_t id));
+LoomRecorded loom_microphone_read(uint32_t id, LoomMicrophoneSamples samples);
+void loom_microphone_close(uint32_t id);
+static inline LoomRecorded loom_microphone_copy(uint32_t id, int16_t *_Nonnull data, size_t length) {
+    return loom_microphone_read(id, (LoomMicrophoneSamples){data, length});
+}
 typedef struct { int32_t x, y, width, height; } LoomWebArea;
 uint64_t loom_window_handle(uint32_t id);
 bool loom_web_available(void);
@@ -659,6 +670,24 @@ static inline LoomTextPage loom_text_pixels(uint32_t id, const char *_Nonnull la
 bool loom_hello_state(uint32_t id, void (*_Nonnull reply)(uint32_t id, int32_t availability, uint32_t present, uint32_t enrolled));
 bool loom_hello_verify(uint32_t id, uint64_t window, const char *_Nonnull message, void (*_Nonnull reply)(uint32_t id, int32_t result));
 void loom_hello_cancel(uint32_t id);
+typedef struct { const int32_t *_Nonnull data; size_t length; } LoomPasskeyAlgorithms;
+typedef struct { uint32_t user_verification, attestation, timeout; bool resident_key; } LoomPasskeyOptions;
+typedef void (*LoomPasskeyReply)(uint32_t id, int32_t status, size_t credential, size_t attestation);
+bool loom_passkey_supported(void);
+bool loom_passkey_create(uint32_t id, uint64_t window, const char *_Nonnull relying_party, LoomClipboardBytes user, const char *_Nonnull user_name, const char *_Nonnull client_data,
+                         const char *_Nonnull hash_algorithm, LoomPasskeyAlgorithms algorithms, LoomPasskeyOptions options, LoomPasskeyReply _Nonnull reply);
+bool loom_passkey_take(uint32_t id, LoomClipboardBuffer bytes);
+void loom_passkey_stop(uint32_t id);
+static inline bool loom_passkey_make(uint32_t id, uint64_t window, const char *_Nonnull relying_party, const uint8_t *_Nonnull user, size_t user_length, const char *_Nonnull user_name,
+                                     const char *_Nonnull client_data, const char *_Nonnull hash_algorithm, const int32_t *_Nonnull algorithms, size_t algorithm_count,
+                                     LoomPasskeyOptions options, LoomPasskeyReply _Nonnull reply) {
+    return user_length > 0 && algorithm_count > 0
+        && loom_passkey_create(id, window, relying_party, (LoomClipboardBytes){user, user_length}, user_name, client_data, hash_algorithm,
+                               (LoomPasskeyAlgorithms){algorithms, algorithm_count}, options, reply);
+}
+static inline bool loom_passkey_copy(uint32_t id, uint8_t *_Nonnull data, size_t length) {
+    return length > 0 && loom_passkey_take(id, (LoomClipboardBuffer){data, length});
+}
 typedef struct { uint32_t width, height, rate, rate_base, bit_rate, key_interval; bool hevc; } LoomVideoFormat;
 typedef struct { const uint8_t *_Nonnull ptr; size_t len; } LoomVideoPixels;
 bool loom_video_start(uint32_t id, const char *_Nonnull path, LoomVideoFormat format, void (*_Nonnull wanted)(uint32_t id), void (*_Nonnull finished)(uint32_t id, bool done));
@@ -694,6 +723,17 @@ static inline uint32_t loom_movie_add_sound(uint32_t id, const uint8_t *_Nonnull
 }
 static inline bool loom_movie_still(const uint8_t *_Nonnull planes, size_t count, LoomMovieFormat format, uint8_t *_Nonnull rgba, size_t length) {
     return count > 0 && length > 0 && loom_movie_pixels((LoomVideoPixels){planes, count}, format, (LoomMaskBuffer){rgba, length});
+}
+bool loom_film_open(uint32_t id, const char *_Nonnull path, void (*_Nonnull picture)(uint32_t id, uint32_t width, uint32_t height), void (*_Nonnull event)(uint32_t id, uint32_t kind, int64_t value));
+void loom_film_play(uint32_t id);
+void loom_film_pause(uint32_t id);
+void loom_film_seek(uint32_t id, int64_t time);
+void loom_film_volume(uint32_t id, float volume);
+int64_t loom_film_time(uint32_t id);
+bool loom_film_read(uint32_t id, LoomMaskBuffer planes);
+void loom_film_close(uint32_t id);
+static inline bool loom_film_copy(uint32_t id, uint8_t *_Nonnull planes, size_t length) {
+    return length > 0 && loom_film_read(id, (LoomMaskBuffer){planes, length});
 }
 static inline void loom_video_pixels(uint32_t id, const uint8_t *_Nonnull data, size_t length, int64_t time, int64_t duration) {
     if (length > 0) { loom_video_frame(id, (LoomVideoPixels){data, length}, time, duration); }
