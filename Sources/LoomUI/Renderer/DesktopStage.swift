@@ -1648,8 +1648,9 @@ public final class DesktopStage: LoomWindowSystem {
     public func forgetOfferedKey() { offeredKey = nil }
 
     public func offersKeyUp(_ name: String) -> Bool {
-        guard let view = window.focusTarget as? LoomView, let event = key(.keyUp, name, modifiers: 0) else { return false }
-        return LoomPortableInput.shared.offer(event) || view.pluginTakesKey(event, down: false)
+        guard let event = key(.keyUp, name, modifiers: 0) else { return false }
+        event.eventModifiers = LoomPortableInput.shared.modifiers
+        return LoomPortableInput.shared.offer(event) || (window.focusTarget as? LoomView)?.pluginTakesKey(event, down: false) == true || window.send(event)
     }
 
     public func offersWheel(_ p: CGPoint, dx: Double, dy: Double) -> Bool {

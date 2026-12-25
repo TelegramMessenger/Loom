@@ -101,5 +101,13 @@ final class ViewPluginStageTests: XCTestCase {
         XCTAssertFalse(stage.offersKeyUp("right"))
         XCTAssertEqual(plugin.log, ["down left", "up left", "down right", "up right"])
     }
+
+    func testAPluginHearsTheReleaseOfItsKeyBeforeTheWindow() {
+        window.makeFirstResponder(view)
+        window.router.setPointer(.keyUp, with: self, priority: .modal) { _ in .invoked }
+        XCTAssertTrue(stage.offersKey("left", modifiers: 0))
+        XCTAssertTrue(stage.offersKeyUp("left"))
+        XCTAssertEqual(plugin.log, ["down left", "up left"])
+    }
 }
 #endif
