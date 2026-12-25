@@ -69,7 +69,7 @@ final class TimeEntry {
 extension Access {
     func timeFields(_ e: Element) -> [Node] {
         let s = e.style, time = LoomTimeValue(s.markers), pose = place(e), active = timeEntry?.element === e ? timeEntry?.index : nil
-        let speech = LoomTimePickerSpeech(time, label: s.accessibilityLabel) { strings[$0] }
+        let speech = LoomTimePickerSpeech(time, label: s.accessibilityLabel, localized: screen.localized)
         let picker = Node(element: e, screen: screen, role: .group, frame: pose.bounds(CGRect(origin: .zero, size: e.frame.size)), label: speech.label,
                           value: speech.value, help: s.accessibilityHelp, enabled: !s.disabled, allowed: .reveal)
         return [picker] + TimeLayout(e, type).fields.enumerated().map { index, field in

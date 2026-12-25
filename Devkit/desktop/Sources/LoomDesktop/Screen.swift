@@ -2470,7 +2470,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if e.style.selectable, let range, !range.isEmpty { painter.selection = TextSelection(e, placed.text, range) }
         let p = placement.apply(p)
         top.pressStart = p
-        openMenu = EditMenu(at: p, copying: link?.link ?? range.map { TextSelection.part(placed.text, $0) } ?? placed.text, link: link != nil, in: top.size)
+        openMenu = EditMenu(at: p, copying: link?.link ?? range.map { TextSelection.part(placed.text, $0) } ?? placed.text, link: link != nil, on: self)
         loom_host_redraw()
         return true
     }
@@ -2498,9 +2498,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         top.pressStart = at
         #if LOOM_PORTABLE
         let over = placing && e.kind != .codeField ? character(e, field, under: p) : edit.caret
-        openMenu = spellingMenu(field, over: over, at: at, enabled: enabled) ?? EditMenu(at: at, enabled: enabled, in: top.size)
+        openMenu = spellingMenu(field, over: over, at: at, enabled: enabled) ?? EditMenu(at: at, enabled: enabled, on: self)
         #else
-        openMenu = EditMenu(at: at, enabled: enabled, in: top.size)
+        openMenu = EditMenu(at: at, enabled: enabled, on: self)
         #endif
         publish()
         loom_host_redraw()
