@@ -30,7 +30,7 @@ struct ElasticEdge {
     }
 
     mutating func settledOffset(of e: Element, at time: Double) -> CGFloat? {
-        stretch.follow(.init(e))
+        stretch.follow(.init(e), stretched: e.overscrollY)
         return stretch.settledOffset(at: time)
     }
 
@@ -42,6 +42,7 @@ struct ElasticEdge {
 extension Screen {
     func pullEdge(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
         if nested.values.contains(where: { $0.pullEdge($0.local(p), dx: dx, dy: dy) }) { return true }
+        stepEdge()
         guard var edge = elasticEdge, let e = edge.element, fieldIsVisible(e), edge.isPlaced(in: e),
               edge.isHeld || abs(dy) > abs(dx) && !scrollRouter.isClaimed(at: clock.now) && hit(p, { $0 === e }) != nil else { return false }
         scrollRouter.lockedAxis = .vertical
@@ -95,7 +96,8 @@ extension Screen {
     func stepEdge() {
         guard var edge = elasticEdge else { return }
         guard let e = edge.element, fieldIsVisible(e), edge.isPlaced(in: e) else { return dropEdge() }
-        guard !edge.isHeld, let offset = edge.settledOffset(of: e, at: clock.now) else { return }
+        guard !edge.isHeld else { return }
+        guard let offset = edge.settledOffset(of: e, at: clock.now) else { return dropEdge() }
         e.elasticOffsets = true
         apply(ScrollStep(to: offset, of: e), to: e)
         edge.place(in: e)

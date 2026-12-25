@@ -88,10 +88,9 @@ public struct LoomScrollStretch {
         settling = track.glide(at: now, from: offset, velocity: velocity, scale: scale)
     }
 
-    public mutating func follow(_ track: Track) {
+    public mutating func follow(_ track: Track, stretched: CGFloat) {
         guard let plan = settling, track.furthest != plan.maxY else { return }
-        let atEnd = plan.anchor == 0 ? plan.momentum.initialVelocity > 0 : plan.anchor > 0
-        settling = plan.translated(by: atEnd ? track.furthest - plan.maxY : 0, maxY: track.furthest)
+        settling = stretched == 0 ? nil : plan.translated(by: stretched > 0 ? track.furthest - plan.maxY : 0, maxY: track.furthest)
     }
 
     public mutating func settledOffset(at now: Double) -> CGFloat? {

@@ -221,7 +221,7 @@ final class GlideTests: XCTestCase {
         let screen = try open("""
         state rows = 20
         on more() { rows = 60 }
-        ScrollView { List(spacing: 0) { for row in range(rows) key row { Rect().frame(width: 200, height: 40) } } }.id("list")
+        ScrollView { VStack(spacing: 0) { for row in range(rows) { Rect().frame(width: 200, height: 40) } } }.id("list")
         """)
         let host = fling(screen, dy: -32)
         run(host, frames: 3)

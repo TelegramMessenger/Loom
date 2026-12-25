@@ -68,14 +68,20 @@ final class ScrollStretchTests: XCTestCase {
 
     func testAStretchedEdgeFollowsContentThatGrows() throws {
         let longer = Track(furthest: 1300, length: 400, start: true, end: true)
-        for (offset, velocity, moved) in [(1040.0, 0.0, 300.0), (1000, 2000, 300), (-40, 0, 0), (0, -2000, 0)] {
+        for (offset, velocity, moved) in [(1040.0, 0.0, 300.0), (1010, 2000, 300), (-40, 0, 0), (-10, -2000, 0)] {
             var stretch = LoomScrollStretch()
             stretch.settle(from: offset, velocity: velocity, along: track, scale: 1, at: 0)
+            stretch.follow(track, stretched: 0)
+            XCTAssertTrue(stretch.isSettling)
             var same = stretch
-            stretch.follow(longer)
+            stretch.follow(longer, stretched: offset > 0 ? offset - 1000 : offset)
             XCTAssertEqual(try XCTUnwrap(stretch.settledOffset(at: 0.05)), try XCTUnwrap(same.settledOffset(at: 0.05)) + moved, accuracy: 1)
             XCTAssertEqual(stretch.settledOffset(at: 3), offset > 500 ? 1300 : 0)
         }
+        var stretch = LoomScrollStretch()
+        stretch.settle(from: 1000, velocity: 2000, along: track, scale: 1, at: 0)
+        stretch.follow(longer, stretched: 0)
+        XCTAssertFalse(stretch.isSettling)
     }
 
     func testAViewTellsWhereItStretches() {

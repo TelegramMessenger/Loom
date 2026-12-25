@@ -174,16 +174,16 @@ final class ElasticEdgeTests: XCTestCase {
         XCTAssertEqual(try offset(screen), 0)
     }
 
-    func testARestTooSmallToSeeLeavesTheOtherEdgeAlone() throws {
+    func testAnEdgeThatCameBackLeavesTheOtherEdgeAlone() throws {
         Screen.endsScrollAtRest = true
         let screen = try open(page(500))
         pull(screen, -400)
         XCTAssertEqual(try offset(screen), 400, accuracy: 0.01)
         frame(screen, after: 1)
-        frame(screen, after: 0.4)
-        XCTAssertEqual(try offset(screen), 300, accuracy: 1)
+        frame(screen, after: 0.6)
+        XCTAssertEqual(try offset(screen), 300)
         now += 0.0005
-        screen.scroll(point, dx: 0, dy: 400, precise: true)
+        screen.scroll(point, dx: 0, dy: 300, precise: true)
         XCTAssertEqual(try offset(screen), 0)
         pull(screen, 100)
         XCTAssertEqual(try offset(screen), -stretch(100), accuracy: 0.001)
@@ -192,7 +192,7 @@ final class ElasticEdgeTests: XCTestCase {
     func testFingersThatLiftWhileTheyPullSendTheEdgeFurther() throws {
         let (still, moving) = (try open(page(1000)), try open(page(1000)))
         var furthest: [CGFloat] = []
-        for (screen, velocity) in [(still, 0.0), (moving, -2000)] {
+        for (screen, velocity) in [(still, 0.0), (moving, -6000)] {
             now = 0
             for _ in 0..<10 { pull(screen, 60) }
             XCTAssertTrue(screen.lift(velocity: velocity))
