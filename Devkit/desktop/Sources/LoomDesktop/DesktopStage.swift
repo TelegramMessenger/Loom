@@ -54,14 +54,13 @@ struct PinchedView {
 
 private extension Face {
     func font(italic: Bool) -> LoomFont {
-        let weights = ["thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"], isMonospaced = family == Palette.monospaced
-        let name = weights.last { Palette.weight($0) <= weight } ?? "ultraLight"
+        let isMonospaced = family == Palette.monospaced, weight = LoomFontWeight(number: self.weight)
         #if canImport(CoreText)
         let font = (isMonospaced || family == Palette.system ? nil : LoomFont.named(family, size: CGFloat(size)))
-            ?? LoomTheme.light.font(FontSpec(size: CGFloat(size), weight: name, monospaced: isMonospaced ? true : nil, digits: tabular ? true : nil))
+            ?? LoomTheme.light.font(FontSpec(size: CGFloat(size), weight: weight.name, monospaced: isMonospaced ? true : nil, digits: tabular ? true : nil))
         return italic ? font.italicized() : font
         #else
-        var face = LoomFontFace(name: isMonospaced || family == Palette.system ? LoomFontFace.systemName : family, weight: LoomFontWeight(named: name))
+        var face = LoomFontFace(name: isMonospaced || family == Palette.system ? LoomFontFace.systemName : family, weight: weight)
         (face.isItalic, face.isMonospaced, face.hasFixedDigits, face.design) = (italic, isMonospaced, tabular, isMonospaced ? "monospaced" : "")
         return LoomFont(face: face, size: CGFloat(size))
         #endif

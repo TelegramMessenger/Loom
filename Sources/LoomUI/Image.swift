@@ -14,6 +14,13 @@ public extension LoomImage {
     }
 }
 
+extension LoomImage {
+    static func iconFactory() -> (LoomVector) -> LoomImage? {
+        let raster = LoomIconRaster(byteLimit: 4 << 20, countLimit: 1024)
+        return { LoomImage(vector: $0, raster: raster) }
+    }
+}
+
 extension LoomCaptureMask {
     static func make(_ done: @escaping (LoomCaptureMask) -> Void) {
         make(deliver: LoomImagePipeline.onMain, done)
