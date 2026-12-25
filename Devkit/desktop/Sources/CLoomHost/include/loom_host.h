@@ -458,6 +458,10 @@ bool loom_assistive_observe(void (*_Nonnull changed)(void));
 void loom_assistive_stop(void);
 typedef struct { uint8_t bytes[16]; } LoomLocalAddress;
 LoomLocalAddress loom_local_address(void);
+void loom_window_icon_push(uint32_t width, uint32_t height, LoomImageBytes rgba);
+static inline void loom_window_icon(uint32_t width, uint32_t height, const uint8_t *_Nonnull rgba, size_t length) {
+    loom_window_icon_push(width, height, (LoomImageBytes){rgba, length});
+}
 typedef struct { uint32_t width, height, rotation; bool bt601, full; int64_t time; } LoomCameraFrame;
 #ifdef _WIN32
 void loom_camera_start(uint32_t id, const char *_Nonnull link, bool (*_Nonnull active)(uint32_t), void (*_Nonnull frame)(uint32_t, LoomCameraFrame), void (*_Nonnull finish)(uint32_t, uint32_t));
@@ -560,6 +564,7 @@ bool loom_notify_icon_modify(uint32_t id);
 void loom_notify_icon_remove(uint32_t id);
 bool loom_taskbar_badge(const char *_Nonnull text, const char *_Nonnull description);
 void loom_taskbar_flash(uint32_t times);
+void loom_window_icon_sender(void (*_Nonnull send)(uint64_t window, uint32_t size, uint64_t icon));
 void loom_window_observe(void (*_Nonnull changed)(uint64_t window), void (*_Nonnull ending)(void));
 void loom_workspace_observe(void (*_Nonnull sleeping)(bool sleeping));
 void loom_session_observe(uint32_t id, void (*_Nonnull event)(uint32_t id, uint32_t kind, uint32_t value));

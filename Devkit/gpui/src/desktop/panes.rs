@@ -123,6 +123,8 @@ pub fn closed(id: u32) {
     super::stay::closed(id);
     #[cfg(target_os = "windows")]
     super::window_handle::closed(id);
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    super::window_icon::closed(id);
     let (shielded, next) = OPEN.with_borrow_mut(|open| {
         let Some(at) = open.iter().position(|pane| pane.id == id) else { return (false, None) };
         let shielded = open.remove(at).shielded;

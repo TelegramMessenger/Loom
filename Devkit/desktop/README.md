@@ -640,6 +640,8 @@ A click and the Enter or Space key activate the icon, the middle button is the s
 
 `Platform.current.application.dockBadgeLabel` shows an unread count on the taskbar button of every window. The number is drawn for the DPI of the window, counts above 99 become `99+`, and a label that is not a number shows nothing. It is set again when Explorer restarts or a window opens. `WindowsPlatform.describeUnread` makes the description for screen readers. `requestUserAttention` flashes the button three times, or until the window is in front when the request is critical, and does nothing while the app is in front.
 
+`Platform.current.application.icon` puts a picture of the app's choice on every window, also on one that opens later, in the sizes for the DPI of the window. `nil` brings back the icon of the program. Set it on the main thread. `LOOM_ICON_SMOKE=1` makes `swift test --filter ApplicationTests` read the icon of a real window back.
+
 ## Windows sounds
 
 `Platform.current.sounds` plays files, data and the sounds in `Windows\Media` by name, each up to 16 MiB. A sound of up to ten seconds that [`LoomAudioPayload.decodeFile`](../../docs/audio.md) reads, such as WAV, MP3, FLAC, M4A and AAC, is decoded in the background and mixed into one output stream, at the sample rate of the device. The last sounds stay decoded, 3.84 MB in all, so a sound that plays again starts at once. At most 32 sounds and 96 MB of samples are decoded here at a time: `play()` returns false for one more sound, and one that would exceed the 96 MB stays silent. When another device becomes the default, the sounds go on there where they were. The stream closes one to two seconds after the last sound. `MediaPlayer` plays everything else: longer files, compressed files over 512 KiB, WAV over 4 MiB, more than two channels and formats that only Windows reads. CAF stays silent in `MediaPlayer`, so it is always decoded here, up to three minutes. A repeating sound, such as the tone of a call, goes on without a gap. It is always decoded here too, up to three minutes long, and stays silent if it can't be.
@@ -932,6 +934,12 @@ With `LOOM_KEYBOARD_SMOKE=1`, `swift test --filter GlobalShortcutTests` presses 
 `Platform.current.application.dockBadgeLabel` sends an unread count to the launcher with `com.canonical.Unity.LauncherEntry`, which Ubuntu Dock, Dash to Dock and KDE Plasma read. A label that is not a number hides the count, and the count is sent again when the launcher restarts. The launcher finds the app by its desktop file: the one of the Flatpak, the one the process was started from, or `telegram.desktop`. The window has the same name as its `WM_CLASS` or `app_id`, so its icon and the count belong together.
 
 `LOOM_LAUNCHER_SMOKE=1` makes `swift test --filter LauncherTests` send a few counts on the session bus.
+
+## Linux window icon
+
+`Platform.current.application.icon` puts a picture of the app's choice on every window, also on one that opens later, and `nil` takes it away again. Set it on the main thread. On X11 the picture goes into `_NET_WM_ICON` in 16, 32, 48, 128 and 256 pixels, as far as one request of the server allows. The window manager, a list of windows or a taskbar may prefer the icon of the desktop file, as GNOME does. A Wayland window keeps the icon of the desktop file, because GPUI doesn't give out its `xdg_toplevel`.
+
+With a private X server, `GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY cargo test --features capture chosen_icon -- --ignored` in `Devkit/gpui` reads the icon of a real window back.
 
 ## Linux file icons, thumbnails and previews
 
