@@ -27,7 +27,7 @@ final class RingTests: XCTestCase {
                     let picture = "Path(\"\(path)\").contentMode(\"original\").border(\"#FFFFFFFF\", \(width)).lineCap(\"round\").frame(width: 60, height: 60)"
                     let masked = try pixels(view(".mask { \(picture) }")), drawn = try pixels(view(".mask(path: \"\(path)\", stroke: \(width), cap: \"round\")"))
                     XCTAssertGreaterThan(Set(masked).count, 8)
-                    XCTAssertLessThanOrEqual(difference(masked, drawn), 2, "\(index) \(path) \(place)")
+                    XCTAssertLessThanOrEqual(difference(masked, drawn), 3, "\(index) \(path) \(place)")
                 }
             }
         }

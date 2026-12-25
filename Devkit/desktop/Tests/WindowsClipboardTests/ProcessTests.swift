@@ -9,6 +9,12 @@ import XCTest
 final class ProcessTests: XCTestCase {
     private let shell = HostProcessShell()
 
+    override func setUp() {
+        super.setUp()
+        let before = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT(bitPattern: -4))
+        addTeardownBlock { SetThreadDpiAwarenessContext(before) }
+    }
+
     private func open(style: Int32, extended: Int32 = 0) throws -> HWND {
         let name = Array("STATIC".utf16) + [0]
         let window = CreateWindowExW(DWORD(extended | WS_EX_NOACTIVATE), name, name, DWORD(bitPattern: style), -4000, -4000, 80, 80, nil, nil, nil, nil)
@@ -44,7 +50,8 @@ final class ProcessTests: XCTestCase {
         ShowWindow(plain, SW_SHOWMINNOACTIVE)
         XCTAssertTrue(try record(plain).isMinimized)
         XCTAssertTrue(shell.restore(UInt(bitPattern: plain)))
-        WindowsPlatform.drain()
+        let end = Date(timeIntervalSinceNow: 5)
+        while try record(plain).isMinimized, Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
         XCTAssertFalse(try record(plain).isMinimized)
         XCTAssertTrue(try record(open(style: Int32(bitPattern: UInt32(WS_POPUP)), extended: WS_EX_TOOLWINDOW)).isToolWindow)
     }

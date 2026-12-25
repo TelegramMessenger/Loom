@@ -61,7 +61,8 @@ final class TextReaderTests: XCTestCase {
         XCTAssertEqual(found, words)
     }
 
-    func testWindowsDescribesItsReader() {
+    func testWindowsDescribesItsReader() throws {
+        try XCTSkipIf(host.languages.isEmpty, "needs the text recognition of Windows")
         XCTAssertEqual(Set(host.languages).count, host.languages.count)
         XCTAssertGreaterThanOrEqual(host.maximumSide, 1000)
     }

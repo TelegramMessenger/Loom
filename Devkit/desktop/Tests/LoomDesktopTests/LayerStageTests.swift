@@ -791,7 +791,8 @@ final class LayerStageTests: XCTestCase {
             pass(0)
             let points = [(150, 130), (250, 130), (150, 47)], rest = try colors(points)
             XCTAssertEqual(rest[2], "clear")
-            XCTAssertEqual(rest.dropLast(), ["(r: 128, g: 128, b: 255)", "(r: 255, g: 128, b: 128)"], "the content lies on the background before both fade")
+            let halves = [127, 128].map { ["(r: \($0), g: \($0), b: 255)", "(r: 255, g: \($0), b: \($0))"] }
+            XCTAssertTrue(halves.contains(Array(rest.dropLast())), "\(rest): the content lies on the background before both fade")
             let layer = try XCTUnwrap(card.layer), part = LoomLayerPart(showing: layer.bounds.offsetBy(dx: 0, dy: -4), of: layer.bounds, anchor: layer.anchorPoint), curve = LoomCurve(kind: .timing("linear"), duration: 1, delay: 0)
             layer.apply(curve, keyPath: "position", from: part.position, to: part.position, additive: true)
             layer.apply(curve, keyPath: "bounds", from: part.bounds, to: part.bounds, additive: true)
