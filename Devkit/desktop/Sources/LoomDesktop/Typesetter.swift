@@ -891,11 +891,6 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return CGSize(width: w ?? h ?? side + 4, height: h ?? w ?? side + 4)
     }
 
-    func segmentWidths(_ options: [LoomSegmentOption], _ element: Element) -> [CGFloat] {
-        let face = palette.face(element.effectiveFont)
-        return options.map { line($0.title, face, Ink(0, 0, 0)).size.width + $0.iconsWidth + 32 }
-    }
-
     func mediaSize(_ element: Element, offered: CGSize) -> CGSize? { measureChild?(element, offered) }
 
     func measureControl(_ element: Element, maxWidth: CGFloat) -> CGSize? {
@@ -923,8 +918,4 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
             return nil
         }
     }
-}
-
-extension LoomSegmentOption {
-    var iconsWidth: CGFloat { icons.isEmpty ? 0 : CGFloat(icons.count) * 19 + 1 }
 }

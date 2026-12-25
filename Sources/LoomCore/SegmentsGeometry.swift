@@ -25,11 +25,31 @@ public enum LoomSegmentsGeometry {
         return CGSize(width: text.width + iconsExtent(iconCount), height: max(text.height, iconSize))
     }
 
-    public static func contentSize(labelWidths: [CGFloat], fits: Bool, compact: Bool, maxWidth: CGFloat) -> CGSize? {
+    static func contentSize(labelWidths: [CGFloat], fits: Bool, compact: Bool, maxWidth: CGFloat) -> CGSize? {
         let needed = labelWidths.reduce(lensInset * 2) { $0 + ceil($1) + itemInset * 2 }
         let standard = CGFloat(max(1, labelWidths.count)) * 68 + 6
         guard needed > standard || fits else { return nil }
         return CGSize(width: maxWidth.isFinite ? min(needed, fits ? maxWidth : max(standard, maxWidth)) : needed, height: compact ? compactHeight : height)
+    }
+
+    public static func size(_ style: ElementStyle, labelWidths: [CGFloat], hasIcons: Bool, maxWidth: CGFloat) -> CGSize? {
+        if style.overlapping {
+            let height = style.compact ? compactHeight : height
+            return CGSize(width: overlappingFrames(labelWidths: labelWidths, height: height).last?.maxX ?? 0, height: height)
+        }
+        guard style.width == nil, style.maxWidth != .infinity, style.widthPercent == nil else { return nil }
+        return contentSize(labelWidths: labelWidths, fits: style.fit || hasIcons, compact: style.compact, maxWidth: maxWidth)
+    }
+
+    public static func titleFont(_ base: FontSpec, compact: Bool, style: LoomCompactSegmentStyle? = nil) -> FontSpec {
+        var font = base
+        font.style = nil
+        font.monospaced = nil
+        font.digits = nil
+        font.lineHeightBits = 0
+        font.size = style?.fontSize ?? (compact ? 13 : 14)
+        font.weight = "medium"
+        return font
     }
 
     public static func overlappingFrames(labelWidths: [CGFloat], height: CGFloat) -> [CGRect] {
@@ -40,6 +60,8 @@ public enum LoomSegmentsGeometry {
             return frame
         }
     }
+
+    public static func slot(at x: CGFloat, frames: [CGRect]) -> Int? { frames.firstIndex { x >= $0.minX && x < $0.maxX } }
 
     public static func nearestSlot(to x: CGFloat, frames: [CGRect]) -> Int? {
         frames.indices.min { abs(frames[$0].midX - x) < abs(frames[$1].midX - x) }

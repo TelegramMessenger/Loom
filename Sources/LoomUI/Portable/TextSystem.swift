@@ -259,12 +259,9 @@ public final class TextSystem: TextMeasurer {
             let c = LoomGlassSegmentedText.layout(titles, size: size).controlSize
             return CGSize(width: ceil(c.width * 2) / 2, height: c.height)
         }
-        if element.kind == .segments {
-            let segments = segmentsBox(element)
-            if element.style.overlapping {
-                let height = element.style.compact ? LoomSegmentsGeometry.compactHeight : LoomSegmentsGeometry.height
-                return CGSize(width: segments.overlappingFrames.last?.maxX ?? 0, height: height)
-            }
+        let segments = element.kind == .segments ? segmentsBox(element) : nil
+        if let segments {
+            if element.style.overlapping { return segments.size(element.style, maxWidth: maxWidth) }
             if let style = segments.key.compactStyle {
                 return CGSize(width: min(maxWidth, style.slotWidths(segments.sizes).reduce(0, +)), height: style.height)
             }
@@ -273,11 +270,7 @@ public final class TextSystem: TextMeasurer {
             return Self.controlSize(element, maxWidth: maxWidth, theme: current)
         }
         if let m = measureNativeControl?(element, maxWidth) { return m }
-        if element.kind == .segments, !element.style.overlapping, element.style.width == nil, element.style.maxWidth != .infinity, element.style.widthPercent == nil {
-            let segments = segmentsBox(element)
-            if let size = LoomSegmentsGeometry.contentSize(labelWidths: segments.sizes.map(\.width), fits: segments.hasIcons || element.style.fit,
-                                                           compact: element.style.compact, maxWidth: maxWidth) { return size }
-        }
+        if let size = segments?.size(element.style, maxWidth: maxWidth) { return size }
         if element.kind == .textField, LoomMultilineField.applies(element) {
             return LoomMultilineField.size(element, font: cachedFont(element.effectiveFont), maxWidth: maxWidth)
         }

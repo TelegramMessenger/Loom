@@ -83,7 +83,7 @@ extension LoomView {
             LoomAccessibilityAction(name: options[index].title) { [weak self, weak e] in
                 guard let self, let e, !e.style.disabled, !e.style.hidden,
                       let titles = e.style.steps.asList, titles.indices.contains(index), titles[index] == title else { return false }
-                self.pickSegment(e, index, changed: Double(index) != e.style.value.rounded(.towardZero))
+                self.pickSegment(e, index, changed: index != LoomSegmentSelection.index(of: e.style.value, count: options.count, overlapping: e.style.overlapping))
                 return true
             }
         }

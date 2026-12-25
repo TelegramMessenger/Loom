@@ -222,7 +222,10 @@ extension Painter {
             return false
         }
         let titles = LoomSegmentOption.read(e.style.steps).map(\.title)
-        guard !titles.isEmpty else { return false }
+        guard !titles.isEmpty else {
+            segmented[id] = nil
+            return false
+        }
         let scale = GlassHost.scale
         let layout = { MetalGlassSegmentedLayout(labels: titles, advances: titles.map { self.glassLabels.advance($0, scale: scale) }, size: size) }
         let selected = LoomSegmentSelection.nearestIndex(of: e.style.value, count: titles.count)
