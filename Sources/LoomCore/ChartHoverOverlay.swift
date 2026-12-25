@@ -51,7 +51,7 @@ public struct ChartTooltipTarget: Equatable {
 
 extension ChartInteractionState {
     public func overlay(plotRect: CGRect, viewport shown: ChartPlotViewport? = nil) -> ChartHoverOverlay? {
-        guard pointer.index != nil || pointer.pieSlice != nil else { return nil }
+        guard pointer.isOnChart else { return nil }
         return ChartHoverOverlay(data: data, type: type, dualAxis: options.dualAxis, visibleMask: visibleMask, hoveredIndex: pointer.index,
                                  hoveredSlice: pointer.pieSlice, slices: pieSlices, plotRect: plotRect, viewport: shown ?? viewport)
     }

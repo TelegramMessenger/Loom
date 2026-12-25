@@ -297,12 +297,12 @@ final class ChartState: ChartDisplaying {
         if point != pointed { hover(at: point, in: area) }
         if !animates { interaction.settle() }
         isMoving = interaction.isMoving
-        return interaction.overlay(plotRect: area)
+        return interaction.pointer.isOnChart ? interaction.overlay(plotRect: area) : nil
     }
 
     func hover(at point: CGPoint?, in area: CGRect) {
         pointed = point
-        _ = interaction.hover(at: point, plotRect: area, presentedRange: shownRange)
+        _ = interaction.hover(at: point, plotRect: area, presentedRange: nil)
     }
 
     func click(at point: CGPoint, in size: CGSize) -> ChartClick {
