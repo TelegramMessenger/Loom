@@ -7,7 +7,7 @@ public struct StreamedText {
     private let start: Double
 
     init?(from old: (placed: Typesetter.Placed, frame: CGRect, origin: CGPoint), to new: Typesetter.Placed, size: CGSize, interrupting running: StreamedText?, _ type: Typesetter, at time: Double) {
-        guard [old.placed, new].allSatisfy({ $0.block.lines <= 1 && $0.content.splits }) else { return nil }
+        guard [old.placed, new].allSatisfy({ $0.block.lines <= 1 && $0.content.streams }) else { return nil }
         let transition = LoomTextStreamPlan.Transition(
             old: old.placed.string, new: new.string,
             aligned: old.placed.align == .start && new.align == .start,

@@ -528,8 +528,10 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         var base: Face?
         var secret = false
 
-        var splits: Bool {
-            backgrounds.isEmpty && quotes.isEmpty && !marks.contains { $0.spoiler || $0.image != nil } && !spans.contains { $0.attachment != nil }
+        var splits: Bool { backgrounds.isEmpty && streams }
+
+        var streams: Bool {
+            quotes.isEmpty && !marks.contains { $0.spoiler || $0.image != nil } && !spans.contains { $0.attachment != nil }
         }
     }
 
