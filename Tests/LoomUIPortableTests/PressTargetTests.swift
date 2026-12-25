@@ -23,9 +23,6 @@ final class PressTargetTests: XCTestCase {
         }
 
         func wear(_ theme: LoomTheme) {}
-        func hit(_ point: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
-            LoomHostedDocument<LoomStillPoses>(runtime: session.runtime) { _, _ in true }.hit(point, where: match)
-        }
         func pulse(_ element: Element, since: TimeInterval) { pulses.append("\(element.style.id) \(since)") }
     }
 

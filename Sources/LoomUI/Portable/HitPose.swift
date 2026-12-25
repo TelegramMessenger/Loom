@@ -8,7 +8,7 @@ extension CGRect {
     }
 }
 
-protocol LoomHitPoseHost: AnyObject {
+protocol LoomHitPoseHost {
     static func localPose(_ e: Element) -> LoomTransform3D?
     static func isPosed(_ e: Element) -> Bool
     static func escapesFrame(_ e: Element) -> Bool

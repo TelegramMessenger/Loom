@@ -298,7 +298,9 @@ public extension LoomViewSurface {
         set {}
     }
     func isLifted(_ element: Element) -> Bool { false }
-    func hit(_ point: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? { nil }
+    func hit(_ point: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
+        LoomStillPoses(surface: self).walkPosingHit(session.runtime.root, point, true) { e, _ in match(e) }
+    }
     func pulse(_ element: Element, since: TimeInterval) {}
 }
 
@@ -780,8 +782,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public override var shownColor: LoomColor {
         let own = (backing as? LoomViewLayer)?.shownBackground ?? backgroundColor
-        return own.alpha > 0 ? own : theme.color(ColorRef(string: backgroundToken), default: "clear")
+        return own.alpha > 0 ? own : documentColor
     }
+    private var documentColor: LoomColor { theme.color(ColorRef(string: backgroundToken), default: "clear") }
+    var paintsBackground: Bool { documentColor.alpha > 0 }
     public var paintsDocument: Bool { runtime.root.hasChildren || !runtime.root.kind.isTransparent }
     private var imageSourceChanged = false
     private var measuredImageScale: CGFloat?
@@ -1064,8 +1068,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return presentation(of: element)?.host.map { convert(place, from: $0) } ?? place
     }
 
-    public func takesClick(at point: CGPoint) -> Bool { hosted.takesClick(at: point) }
-
     @discardableResult public func click(at point: CGPoint) -> Bool {
         activeElement = hosted.clickTarget(at: point)
         guard hosted.click(at: point) else { return false }
@@ -1079,9 +1081,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return hosted.hit(local) { $0.kind == .hscroll && $0.contentSize.width > $0.frame.width } != nil
     }
 
-    var hosted: LoomHostedDocument<LoomStillPoses> {
-        LoomHostedDocument(runtime: runtime) { element, _ in !element.style.hidden }
-    }
+    var hosted: LoomHostedDocument<LoomStillPoses> { LoomHostedDocument(runtime: runtime, host: LoomStillPoses(surface: surface)) }
 
     private func rebuildSlots() {
         makeSlots()
@@ -1743,7 +1743,11 @@ private extension LoomView {
     }
 }
 
-final class LoomStillPoses: LoomPaintedHitHost {
+struct LoomStillPoses: LoomHitWalkHost, LoomPaintedHitHost {
+    let surface: LoomViewSurface
+
+    func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? { surface.hit(p, match) }
+
     static func inHitShape(_ e: Element, _ p: CGPoint) -> Bool { !e.style.roundHit || inHitCircle(e.frame.size, p) }
 
     static func isPosed(_ e: Element) -> Bool {
@@ -1752,6 +1756,9 @@ final class LoomStillPoses: LoomPaintedHitHost {
     }
 
     static func escapesFrame(_ e: Element) -> Bool { !e.kind.isScroll && !e.style.clip }
+    func hasMovedChild(_ e: Element) -> Bool { true }
+    static func pinnedRow(of rows: Element) -> (row: Element, dy: CGFloat)? { rows.pinnedHeader }
+    static func pinnedShift(of child: Element, in parent: Element) -> CGFloat? { parent.headerShift(of: child) }
 
     static func localPose(_ e: Element) -> LoomTransform3D? {
         let s = e.style, angle = s.rotation * .pi / 180, x = s.scale * s.scaleX, y = s.scale * s.scaleY

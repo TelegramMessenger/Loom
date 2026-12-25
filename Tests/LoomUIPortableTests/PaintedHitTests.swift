@@ -150,11 +150,11 @@ final class PaintedHitTests: XCTestCase {
         ScrollView { VStack { } }.id("scroll")
         ZStack { Rect().id("through") }.hitThrough()
         """)
-        XCTAssertFalse(Host.stopsClick(try element("plain")) { _ in false })
-        XCTAssertTrue(Host.stopsClick(try element("plain")) { _ in true })
-        XCTAssertTrue(Host.stopsClick(try element("rect")) { _ in false })
-        XCTAssertFalse(Host.stopsClick(try element("clear")) { _ in true })
-        XCTAssertTrue(Host.stopsClick(try element("scroll")) { _ in false })
-        XCTAssertFalse(Host.stopsClick(try element("through")) { _ in true })
+        XCTAssertFalse(try element("plain").stopsClick { _ in false })
+        XCTAssertTrue(try element("plain").stopsClick { _ in true })
+        XCTAssertTrue(try element("rect").stopsClick { _ in false })
+        XCTAssertFalse(try element("clear").stopsClick { _ in true })
+        XCTAssertTrue(try element("scroll").stopsClick { _ in false })
+        XCTAssertFalse(try element("through").stopsClick { _ in true })
     }
 }

@@ -38,18 +38,20 @@ extension LoomPaintedHitHost {
         guard f.contains(p), inHitShape(e, inner) else { return false }
         return e.paintsItself
     }
+}
 
-    static func stopsClick(_ e: Element, interactive: (Element) -> Bool) -> Bool {
-        let s = e.style
+extension Element {
+    func stopsClick(interactive: (Element) -> Bool) -> Bool {
+        let s = style
         guard s.opacity > 0 else { return false }
-        var ancestor: Element? = e
+        var ancestor: Element? = self
         while let current = ancestor {
             if current.style.hitThrough { return false }
             ancestor = current.parent
         }
-        if interactive(e) || s.onDrag != nil || s.onPress != nil || s.onScroll != nil || s.onMagnify != nil || s.onRotate != nil || s.onDoubleTap != nil || s.onMenu != nil || s.onDrop != nil || s.onDropHover != nil { return true }
-        if e.kind.isScroll || e.kind == .list || e.kind == .hlist { return true }
-        if e.kind == .media { return false }
-        return e.paintsItself
+        if interactive(self) || s.onDrag != nil || s.onPress != nil || s.onScroll != nil || s.onMagnify != nil || s.onRotate != nil || s.onDoubleTap != nil || s.onMenu != nil || s.onDrop != nil || s.onDropHover != nil { return true }
+        if kind.isScroll || kind == .list || kind == .hlist { return true }
+        if kind == .media { return false }
+        return paintsItself
     }
 }

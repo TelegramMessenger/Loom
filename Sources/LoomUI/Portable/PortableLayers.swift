@@ -699,7 +699,7 @@ public final class LoomLayerHost {
     public func shownShaderFrames(id: String) -> Int { element(id: id).map(view.surface.shownShaderFrames) ?? 0 }
     public func frame(of element: Element) -> CGRect { view.rect(of: element) }
     public func element(at point: CGPoint, where match: (Element) -> Bool = { _ in true }) -> Element? { view.deepestElement(at: point, where: match) }
-    public func takesClick(at point: CGPoint) -> Bool { view.takesClick(at: point) }
+    public func takesClick(at point: CGPoint) -> Bool { view.hosted.takesClick(at: point) }
 
     @discardableResult
     public func click(at point: CGPoint) -> Bool { view.click(at: point) }

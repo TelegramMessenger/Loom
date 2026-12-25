@@ -5242,6 +5242,62 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual([feed.scrollOffset.y, CGFloat(taps)], [30, 1])
     }
 
+    func testAViewThatLetsUnpaintedPointsThroughKeepsPressAndWheelOverWhatItShows() throws {
+        func hosted(_ source: String) throws -> LoomView {
+            LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
+        }
+        let list = try hosted(#"Scroll { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50).onTap { emit("tap", i) } } } }.id("feed").fillWidth().fillHeight()"#)
+        let cover = try hosted("""
+        state name = ""
+        ZStack(alignment: .topLeading) {
+            TextField(text: $name).frame(width: 100, height: 40).id("field")
+            Rect().frame(width: 100, height: 40).margin(top: 50)
+            Spacer().frame(width: 100, height: 40).margin(top: 100).onPress { if pressed { emit("press") } }
+            Scroll { Spacer().frame(height: 200) }.id("pane").frame(width: 100, height: 40).margin(top: 150)
+        }.frame(width: \(Int(size.width)), height: \(Int(size.height)))
+        """)
+        let holder = LoomHostView(frame: CGRect(origin: .zero, size: size))
+        var taps = 0, presses = 0
+        list.onEmit = { _, _ in taps += 1 }
+        cover.onEmit = { _, _ in presses += 1 }
+        (cover.passesThroughUnpainted, cover.backgroundToken) = (true, "clear")
+        [list, cover].forEach(holder.addSubview)
+        try show(holder)
+        let feed = try XCTUnwrap(list.scrollElement(id: "feed")), pane = try XCTUnwrap(cover.scrollElement(id: "pane"))
+        func use(_ y: CGFloat) -> [CGFloat] {
+            let p = CGPoint(x: 50, y: y)
+            stage.screen.scroll(p, dx: 0, dy: -30, precise: true)
+            stage.screen.down(p, button: 0, clicks: 1, modifiers: 0)
+            stage.screen.up(p, button: 0, clicks: 1, modifiers: 0)
+            return [feed.scrollOffset.y, pane.scrollOffset.y, CGFloat(taps), CGFloat(presses)]
+        }
+        XCTAssertEqual(use(20), [0, 0, 0, 0])
+        XCTAssertEqual((cover.surface as? Screen)?.painter.field?.element?.style.id, "field")
+        XCTAssertEqual(use(70), [0, 0, 0, 0])
+        XCTAssertEqual(use(120), [0, 0, 0, 1])
+        XCTAssertEqual(use(170), [0, 30, 0, 1])
+        XCTAssertEqual(use(300), [30, 30, 1, 1])
+    }
+
+    func testAHostFindsAnElementWhereAPressReachesIt() throws {
+        let view = LoomView(document: try LoomCompiler.compile("""
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 40, height: 40).transform(matrix: [1, 0, 0, 1, 200, 0]).onTap { emit("tap") }
+        }.frame(width: 400, height: 600)
+        """), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
+        var taps = 0
+        view.onEmit = { _, _ in taps += 1 }
+        try show(view)
+        for (x, reached) in [(20, false), (220, true)] as [(CGFloat, Bool)] {
+            let p = CGPoint(x: x, y: 20)
+            XCTAssertEqual(view.interactiveElement(at: p) != nil, reached)
+            XCTAssertEqual(view.click(at: p), reached)
+            stage.screen.down(p, button: 0, clicks: 1, modifiers: 0)
+            stage.screen.up(p, button: 0, clicks: 1, modifiers: 0)
+            XCTAssertEqual(taps, reached ? 2 : 0)
+        }
+    }
+
     func testOnlyTheBackgroundOfAWindowMovesIt() throws {
         let source = #"VStack(spacing: 0) { Rect().frame(width: 400, height: 50); Text("Tap").frame(width: 400, height: 50).onTap { emit("tap") }; Scroll { Rect().frame(width: 100, height: 900) }.frame(width: 400, height: 100) }.frame(width: 400, height: 600)"#
         try show(LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app))

@@ -160,10 +160,6 @@ public extension LoomView {
         RenderedInspection.childBounds(element, frame: renderedFrame) ?? rect(of: element)
     }
 
-    func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? { hosted.hit(point, where: match)?.element }
-
-    func interactiveElement(at point: CGPoint) -> Element? { deepestElement(at: point, where: isInteractive) }
-
     func hasControl(at point: CGPoint) -> Bool {
         guard !isHidden, bounds.contains(point) else { return false }
         if interactiveElement(at: point) != nil { return true }
