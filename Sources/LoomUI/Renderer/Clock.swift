@@ -49,12 +49,14 @@ public final class Clock {
         return entry
     }
 
+    func join(at time: Double) {
+        if advancedAt == nil { entries.forEach { $0.due += time - advanced } }
+    }
+
     func advance(to time: Double, resumingFrames: Bool = false, with root: Clock? = nil) {
         let time = max(advanced, time)
         if resumingFrames { frames.pause(for: time - advanced) }
-        if advancedAt == nil, let root, root !== self {
-            for entry in entries { entry.due += time - advanced }
-        }
+        if let root, root !== self { join(at: time) }
         advanced = time
         advancedAt = uptime()
         if let root, root !== self { origin = root.mediaOffset } else if origin == nil { origin = started }

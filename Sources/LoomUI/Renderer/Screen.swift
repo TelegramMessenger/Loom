@@ -782,14 +782,16 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public func measure(width: CGFloat, limit: CGFloat, inset: CGFloat, scale: Double, time: Double) -> (height: CGFloat, list: Element?) {
-        if !shown { clock.advance(to: time, resumingFrames: true) }
         session.engine.holdsHiddenPages = false
         let (root, list) = fitList(in: CGSize(width: width, height: limit), inset: inset, scale: scale, time: time)
         return (session.engine.size(root, CGSize(width: width, height: .infinity)).height, list)
     }
 
     public func fitList(in room: CGSize, inset: CGFloat, scale: Double, time: Double) -> (root: Element, list: Element?) {
-        if !shown { clock.advance(to: time, resumingFrames: true) }
+        if !shown {
+            clock.join(at: time)
+            clock.advance(to: time, resumingFrames: true)
+        }
         takeUpdates()
         keepElements()
         session.engine.scale = CGFloat(scale)

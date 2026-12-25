@@ -12,9 +12,11 @@ final class MediaClockTests: XCTestCase {
         let screen = try Screen(document: LoomCompiler.compile("""
         import time
         state startedAt = 0.0
+        state closed = false
         \(state)
         ZStack(alignment: .topLeading) { \(body) }.fillWidth().fillHeight()
         on play() { startedAt = time.media() }
+        on wait() { after(5) { closed = true } }
         """), title: "", size: size, state: [:])
         screen.clock.uptime = { [unowned self] in uptime }
         return screen
@@ -108,5 +110,26 @@ final class MediaClockTests: XCTestCase {
         window.frame(size, scale: 1, time: 12)
         XCTAssertEqual(late.clock.media, window.clock.media)
         XCTAssertEqual(late.clock.media, 5012)
+    }
+
+    private func notice() throws -> Screen {
+        let screen = try open("Text(\"\")")
+        XCTAssertTrue(screen.runtime.handle("wait", []))
+        return screen
+    }
+
+    func testATimerOfAScreenThatOpensLaterRunsForItsWholeDelay() throws {
+        let window = try open("Media(\"screen:child\").frame(width: 100, height: 80)")
+        for measuredFirst in [false, true] {
+            let child = try notice()
+            window.embedded = { _ in child }
+            if measuredFirst { _ = child.measure(width: 100, limit: 80, inset: 0, scale: 1, time: window.clock.advanced + 60) }
+            let start = window.clock.advanced + 60
+            for (delay, closed) in [(0.0, false), (4.9, false), (5.1, true)] {
+                uptime = 5000 + start + delay
+                window.frame(size, scale: 1, time: start + delay)
+                XCTAssertEqual(child.runtime.value(of: "closed"), .bool(closed), "\(measuredFirst) \(delay)")
+            }
+        }
     }
 }
