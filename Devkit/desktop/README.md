@@ -64,9 +64,11 @@ A page with `meta sections = "tabs"` shows a segmented control in the bar in pla
 
 A host calls `Desktop.openWindow(screen)`. Work that changes a screen of another window goes into `HostWindow.perform`, so that its requests for a frame, a title or a cursor reach that window. `--shot` and `--fixture` draw the first window only.
 
-`HostWindow.place` is the frame of a window and whether it is maximized or full screen, and `placeChanged` hears each change. A maximized or full screen window keeps the frame it returns to. `openWindow(screen, at: place, minimumSize: size)` opens a window there, and `Desktop.main.start(at:minimumSize:)` does it for the first window before `Desktop.run`. A frame that no screen shows, or whose top is above the screen, opens in the middle of the main one. Wayland hides the position of a window from programs, so only the size and the state come back there. On X11 the window manager can choose the position of a window that opened maximized or full screen and then left that state. A desktop can ignore a size, a position or a minimum size.
+`HostWindow.place` is the frame of a window and whether it is maximized or full screen, and `placeChanged` hears each change. A maximized or full screen window keeps the frame it returns to. `openWindow(screen, at: place, minimumSize: size)` opens a window there, and `Desktop.main.start(at:minimumSize:)` does it for the first window before `Desktop.run`. A frame that no screen shows, or whose top is above the screen, opens in the middle of the main one. A frame that is larger than the part of its screen without the taskbar is cut to that part, as on macOS, unless the screens beside it hold the rest. Wayland hides the position of a window from programs, so only the size and the state come back there. On X11 the window manager can choose the position of a window that opened maximized or full screen and then left that state. A desktop can ignore a size, a position or a minimum size.
 
 `emit("fullScreen", true)` and `emit("fullScreen", false)` turn full screen on and off for the window of the document, and `emit("fullScreen")` toggles it. It needs `app` trust. A host calls `window.setFullScreen(_:)` on an open window, or opens it with a `fullScreen` place. A host on macOS can pass `buttons:` to `LoomHostProgram.run`: the document then covers the title bar, the buttons of the window stand at that point, and a press on the background moves the window. `--min-size WxH` limits the first window, and `--place file.json` opens it where it was and keeps its place in the file when LoomDesktop ends. `demo/fullscreen.loom` shows both.
+
+A compositor that draws no frame, as GNOME on Wayland does, leaves it to the program. The window of an app then has a bar of 36 points above its content with the title and the buttons that the settings of the desktop name. The bar moves the window, a double click maximizes it and a right click opens the window menu. A band of 5 points inside each free edge resizes it. In full screen there is no bar, and a maximized window has no resize bands. There is no shadow. The bar takes the background color of the window. A program that draws documents without a stage keeps its window as it was.
 
 ## Dragging selected text
 
@@ -221,9 +223,9 @@ Not kept: old children with glass, media, a 3D scene, particles or a text field.
 
 ## Transitions
 
-`.transition(...)` plays every kind, curve and offset with the timing of LoomUI, also with Reduce Motion. A removed view is drawn in its old place, or on its way out, until its exit ends, without taking input or space in the layout.
+`.transition(...)` plays every kind, curve, offset and blur with the timing of LoomUI, also with Reduce Motion, and `below` and `lift` give the order that LoomUI gives. A removed view is drawn in its old place, or on its way out, until its exit ends, without taking input or space in the layout.
 
-Not played: sides with `blur` or `below`, and views in lazy lists. They appear and go at once. An animated update fades views without a transition, as on the Mac.
+Not played: views in lazy lists. They appear and go at once. An animated update fades views without a transition, as on the Mac.
 
 ## Telegram screens
 
@@ -272,9 +274,17 @@ exit(try program.run(window, title: "App") ? 0 : 1)
 
 It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that act on a window, and refuses a screen file.
 
+When the first window can't open, `run` prints the reason and returns `false`. Without a display that is so too, unless `GPUI_HEADLESS` asks for a window that nobody sees. When a later window can't open, the reason is printed too, the app hears that the window closed, and the program goes on as long as another window is open.
+
 While the program runs, every `LoomPresentedWindow` opens in a system window of its own: `makeKeyAndOrderFront` and `orderFront` show it, `orderOut` and `close` take it away, and `title`, `setFrame` and `toggleFullScreen` act on the open window. `minSize` counts from the next time the window is shown. One shown before `run` opens with the first window. The close button of the system asks `closeInterceptor`, and moves and full screen by the user come back to the window. A window that can't become the key window opens as a pop-up without a border and without the focus, and leaves with the window that had the keys when it opened. The other windows stay, and the program ends with the last of them. `ignoresMouseEvents` works on Linux and does nothing on Windows. On Wayland a program neither knows nor sets the place of a window: a pop-up opens at its place in the active window and doesn't move afterwards, and typed text goes to that window even after the pop-up has become the key window, while shortcuts such as Escape then reach neither of them.
 
 Copy the folder `zoneinfo` next to your program to give it newer time zone data than Foundation has. Create `LoomHostProgram` before you use a time zone: ICU reads the folder only once.
+
+On Windows the program needs a manifest that declares it DPI aware. Without one Windows stretches the finished window on a display above 100 %. Embed `windows/LoomDesktop.exe.manifest` or your own, here with its path in `manifest`, and give the main thread the 8 MB stack that LoomDesktop has. Without `/MANIFESTUAC:NO` Swift's linker merges its own `trustInfo` into the manifest in a form that Windows refuses, and the program doesn't start:
+
+```swift
+linkerSettings: [.unsafeFlags(["-Xlinker", "/STACK:8388608", "-Xlinker", "/MANIFEST:EMBED", "-Xlinker", "/MANIFESTUAC:NO", "-Xlinker", "/MANIFESTINPUT:" + manifest])]
+```
 
 With `program.staysInTray = true` the close button hides the first window while the program has an icon in the tray, and the program goes on. Everything that activates the program brings the window back at its place: a click on the icon, its menu, a second start. Without an icon, or when the panel that shows it is gone, closing ends the program as before, and a window hidden earlier comes back. Other windows close as usual, and the application's `quit` ends the program. On Wayland, where a program can't take its window away, the window is minimized instead. If the desktop can't do that, or the window is asked to close once more, it closes. On macOS the setting does nothing.
 
@@ -372,6 +382,8 @@ Keep each screen’s `name.mock.json` or `name.mock.loom` and any `name.librarie
 ```sh
 ./LoomDesktop demo/welcome.loom --click 60,220 --click 200,220 --type Loom --scroll 200,500,0,-200 --shot out.png
 ```
+
+In a window of `LoomHostProgram`, `--shot` also waits for pictures that the program still makes for its views, up to five seconds after a view asked for them.
 
 `--tap id` clicks the middle of the visible part of the element with this id. If the element is hidden, clipped, outside the window or doesn't respond to taps, LoomDesktop says why and exits with an error, like `tap("id")` in a document test.
 
@@ -586,7 +598,7 @@ LoomDesktop installs the system media transport controls as `Platform.current.me
 
 ## Idle time
 
-LoomDesktop answers `Platform.current.input.idleTime` on Linux and Windows. The Rust host asks Mutter's `IdleMonitor` or the X11 screen saver extension on Linux and `GetLastInputInfo` on Windows, and `LinuxIdleTime` and `WindowsIdleTime` turn the readings into seconds. A Wayland session never uses the X11 reading. Without an answer from the system, the time since the last key, click, scroll or pointer move in the window is used.
+LoomDesktop answers `Platform.current.input.idleTime` on Linux and Windows. On Linux the Rust host reads idle time from Mutter's `IdleMonitor`, then from the Wayland `ext-idle-notify-v1` protocol on KDE, Sway, Hyprland and other compositors, and finally from the X11 screen saver extension. On Windows it reads `GetLastInputInfo`. `LinuxIdleTime` and `WindowsIdleTime` turn the readings into seconds. A Wayland session never uses the X11 reading. Without an answer from the system, the time since the last key, click, scroll or pointer move in the window is used.
 
 `LOOM_IDLE_SMOKE` turns on the native test on Windows. It moves the pointer.
 
@@ -597,6 +609,10 @@ LoomDesktop reports the connection that Windows uses for the internet as `Platfo
 On Linux the state comes from the NetworkMonitor portal over the connection of the file panels. The platform service checks again after a signal because the route can change a little later.
 
 On both systems the state includes the local address the system would use for the internet. This lets the app notice a change of network even when the connection stays up and the cost stays the same. Asking for the address sends nothing.
+
+## Windows proxy
+
+`Platform.current.systemProxy` is `WindowsSystemProxy.system` of PlatformServices. It reads the proxy settings of the user, including automatic detection and a configuration script. For an address it answers with a direct connection, a SOCKS5 proxy, or that the proxy can't be used, for example because it is an HTTP proxy. A script has to name a SOCKS5 proxy `SOCKS host:port`: WinHTTP skips `SOCKS5 host:port` without an error, so `SOCKS5 host:port; DIRECT` is answered with a direct connection. A script can take seconds, so ask with a completion handler. LoomDesktop doesn't use the answer itself.
 
 ## Windows appearance
 
@@ -801,7 +817,7 @@ GPUI_TEST_ISOLATED_DISPLAY=$WAYLAND_DISPLAY dbus-run-session -- cargo test --fea
 
 ## GNOME Shell search
 
-Ordinary LoomDesktop windows leave search off. An application that wants to share results with GNOME Shell can opt in at startup with a dedicated D-Bus name and object path.
+Ordinary LoomDesktop windows leave search off. An application that wants to share results with GNOME Shell can opt in at startup with a dedicated D-Bus name and object path. A program that is not LoomDesktop itself, such as one that links the `LoomDesktopHost` library, imports `LinuxPortal`, which is a library product of this package on Linux, and calls it after it has made its `LoomHostProgram`.
 
 ```swift
 LinuxPlatform.install(searchProvider: (busName: "org.example.Contacts.Search", objectPath: "/org/example/Contacts/Search"))
@@ -839,11 +855,17 @@ LoomDesktop also shows the current track to the desktop and receives media keys 
 
 `Platform.current.location` uses the Location portal over the connection of the file panels. A request opens a session, waits for permission, takes the first place and closes the session. The host drops a place whose latitude, longitude or accuracy is missing, not finite or out of range. An altitude, speed, heading or time that is unknown or broken is left out.
 
+## Linux proxy
+
+`Platform.current.systemProxy` asks the ProxyResolver portal over the connection of the file panels. The desktop reads its own proxy settings, and a configuration script (PAC) runs outside the app. For an address the answer is a direct connection, a SOCKS5 proxy, or that the proxy can't be used, for example because it is an HTTP proxy. A refused, broken or missing answer also means that the proxy can't be used, never that there is none. Without a portal, or with one that doesn't know the lookup, the proxy variables of the environment count, such as `https_proxy` and `no_proxy`. A script can take seconds, so ask with a completion handler. LoomDesktop only hands the answer to the app and doesn't change its own connections.
+
 ## Linux camera
 
 `Platform.current.capturePermissions` asks for the camera through the Camera portal over the file panel connection. A session from `Platform.current.makeCameraSession(uniqueID:)` waits for permission before resolving the selected camera. A denial or a failed portal request stops the session. Desktop apps on Linux need no permission for the microphone.
 
 `package.sh` enables the PipeWire reader when pkg-config finds PipeWire 1.0 or later. On Ubuntu 24.04 install `libpipewire-0.3-dev` and `libclang-dev`. For a manual Cargo build add `pipewire-camera` to the host features. The host opens the portal's remote on the connection that requested access and selects the video source whose V4L2 path matches the device. It accepts mapped I420, NV12 and YUY2 buffers. A build without PipeWire or a host without a portal can read V4L2 directly only after the installed permission service grants access.
+
+`Platform.current.makeStoryCamera` shows the live picture in a `CameraLayer` and takes upright photos. Films need encoders, and LoomDesktop has none of its own on Linux. The program sets `LoomHostProgram.filmEncoders`, and `cameraVideoRecorder` is nil without them. `videoMessageMovies` also needs the `mediaEditing` of the platform that was installed before the window. `PortableMovieWriter` writes the MP4, and `HostFilmJoin` joins the parts of a round video message and trims them to 1/600 of a second. It encodes them again; one whole part is copied as it is. A cancelled or failed join leaves no file. The camera and the microphone open when the app starts them and close when it stops them.
 
 ## Linux microphone
 

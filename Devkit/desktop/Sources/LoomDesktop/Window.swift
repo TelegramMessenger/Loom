@@ -25,6 +25,7 @@ enum Desktop {
     }
     static var tick: (() -> Double)?
     static var pause: ((Double) -> Void)?
+    static var picturePatience = 5.0
     static var problem: Error?
 
     static func now(at hostTime: Double) -> Double {
@@ -63,7 +64,8 @@ enum Desktop {
                                          { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) }, { index in
                 deliverReplies()
                 guard Int(index) < Desktop.steps.count else {
-                    if Int(index) == Desktop.steps.count, index > 0 { return true }
+                    let extra = Int(index) - Desktop.steps.count
+                    if extra < 16, Desktop.stage?.awaitsPictures() == true || extra == 0 && index > 0 { return true }
                     saveTree()
                     cutPicture()
                     return false
@@ -126,6 +128,13 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
         return
     }
     var p = CGPoint(x: Double(x), y: Double(y))
+    if kind == 5 {
+        Desktop.leavePopovers(at: p)
+        for open in [Desktop.screen].compactMap({ $0 }) + (Desktop.stage?.embeddedScreens ?? []) where open.showsMenu {
+            open.down(p, button: 0, clicks: 1, modifiers: 0)
+        }
+        return
+    }
     if let look = PointerLock.active {
         guard let spot = look.route(kind, p, button: button) else { return }
         p = spot
@@ -174,7 +183,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         defer { Desktop.stage?.forgetOfferedKey() }
         if PointerLock.takesKey(name, modifiers: modifiers) { return }
         if name == "menu" {
-            if modifiers & 32 == 0 { Desktop.screen?.openFocusedMenu() }
+            if modifiers & 32 == 0, Desktop.stage?.openFocusedMenu() != true { Desktop.screen?.openFocusedMenu() }
             return
         }
         if Desktop.stage?.offersKey(name, modifiers: modifiers) == true { return }
@@ -199,6 +208,13 @@ func letterOffered(_ kind: UInt32, _ text: String) -> Bool {
     return Desktop.stage?.offersKey(text.lowercased(), modifiers: (letter.isUppercase ? 1 : 0) | (kind == 0 ? 0 : 32)) == true
 }
 
+func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) {
+    defer { RunLoopAlarm.follow() }
+    if letterOffered(kind, text) { return }
+    if Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected) == true { return }
+    Desktop.screen?.edit(kind, session: session, range: range, text: text, selected: selected)
+}
+
 func keyUp(_ name: String) {
     if Desktop.stage?.offersKeyUp(name.count == 1 ? name.lowercased() : name) != true { Desktop.screen?.keyUp(name) }
 }
@@ -214,11 +230,7 @@ private func cancelHostScroll() {
 func listen() {
     Desktop.followWindows()
     loom_host_text_input({ kind, session, start, end, text, from, to in
-        defer { RunLoopAlarm.follow() }
-        let range = span(start, end), text = String(cString: text), selected = span(from, to)
-        if letterOffered(kind, text) { return }
-        if Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected) == true { return }
-        Desktop.screen?.edit(kind, session: session, range: range, text: text, selected: selected)
+        typeText(kind, session: session, range: span(start, end), text: String(cString: text), selected: span(from, to))
     }, { session, start, end in
         let range = span(start, end), rect = Desktop.stage?.caret(session, range) ?? range.flatMap { Desktop.screen?.caret(session, $0) }
         return LoomHostRect(x: Float(rect?.minX ?? 0), y: Float(rect?.minY ?? 0), w: Float(rect?.width ?? 0), h: Float(rect?.height ?? 0), found: rect != nil)

@@ -52,6 +52,7 @@ public protocol LoomViewSurface: AnyObject {
     func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector?
     func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage?
     func wantShake(_ id: String, silent: Bool)
+    func wantShakeWhole(_ id: String, silent: Bool)
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool
     func opensMenu(at point: CGPoint) -> Bool?
     func bindSecretField(_ name: String, _ field: LoomSecretField)
@@ -223,6 +224,7 @@ public extension LoomViewSurface {
     func elementInspector(in bounds: CGRect, isInteractive: @escaping (Element) -> Bool) -> LoomElementInspector? { nil }
     func picture(of element: Element, in frame: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
     func wantShake(_ id: String, silent: Bool) {}
+    func wantShakeWhole(_ id: String, silent: Bool) {}
     func deliver(_ event: LoomInputEvent, at point: CGPoint) -> Bool { event.eventKind == .scroll && scroll(event, at: point) }
     func bindSecretField(_ name: String, _ field: LoomSecretField) {}
     func search(in element: Element) -> LoomSurfaceSearch? { nil }
@@ -421,6 +423,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
     private var keyframeStarts = LoomKeyframeStarts()
     private var followsKeyframes = false
+    var cubeProgress: [ObjectIdentifier: CubeStateRecord] = [:]
+    var cubeFollowers: [ObjectIdentifier: CubeFollower] = [:]
     var controlTimelines: [ObjectIdentifier: LoomControlTimeline] = [:]
     var controlTimelineStop: (() -> Void)?
     public var allowsHitTest: ((CGPoint) -> Bool)?
@@ -513,6 +517,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private(set) var secretFields: [String: LoomSecretField] = [:]
     var overlayState: LoomOverlayEffects?
     var plugins: [LoomViewPlugin] = []
+    var pluginScrolls: Int?
     var pointerObservers: [Int: () -> Void] = [:]
     var nextPointerObserver = 0
     public static var buttonPointer = false
@@ -821,6 +826,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         metrics.elements = runtime.liveElements
         metrics.measures = layoutEngine.measureCount - measured
         committed = true
+        if !scrolling.observers.isEmpty { watchScrolls() }
         syncPresentationHostFrames(animation: motion.duration, curve: motion.curve)
         mountMedia()
         applyInteractionHidden()
@@ -992,19 +998,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if committed { updateNow() }
     }
 
-    public func element(id: String) -> Element? { element(id: id, within: runtime.root) }
     public func textLink(at point: CGPoint) -> (element: Element, target: String)? { surface.textLink(at: point) }
-
-    public func element(id: String, within root: Element) -> Element? {
-        func visit(_ element: Element) -> Element? {
-            if element.style.id == id { return element }
-            for child in element.children where element.hostsChosenAlternative(child) {
-                if let found = visit(child) { return found }
-            }
-            return nil
-        }
-        return visit(root)
-    }
 
     public func hostTooltips(_ rects: [CGRect], _ text: @escaping () -> String) -> AnyObject {
         let tips = LoomHostTooltips(rects, text)
@@ -1101,6 +1095,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     private func makeSlots() {
         for element in mounted { slots?.host(of: element)?.hostView.map { round($0, 0); resetOpacity(of: $0) } }
+        endCubeFollows()
         slots = nil
         mounted = []
         (quietSlots, nativeExits) = (true, [:])
@@ -1143,7 +1138,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func unmount(_ element: Element) {
-        slots?.host(of: element)?.hostView.map { round($0, 0); resetOpacity(of: $0) }
+        let host = slots?.host(of: element)?.hostView
+        host.map { round($0, 0); resetOpacity(of: $0) }
+        endCubeFollow(for: element, view: host)
         slots?.unmount(element)
         controlTimelines[ObjectIdentifier(element)] = nil
         housed.remove(ObjectIdentifier(element))
@@ -1230,6 +1227,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         mounted.removeAll { $0 === element }
         host.hostView?.viewport = nil
         host.hostView?.stopFollowing()
+        endCubeFollow(for: element, view: host.hostView)
         return host.hostView
     }
 
@@ -1327,7 +1325,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     private var holdsSlots: Bool { isLiveResizing || Self.isReplacingAppearance }
 
-    private func isScrolled(_ element: Element) -> Bool {
+    func isScrolled(_ element: Element) -> Bool {
         LoomMediaScrollPolicy.container(for: element, mediaFollowsScroll: mediaFollowsScroll, hostedViewsFollowScroll: hostedViewsFollowScroll) { _ in ((), false, true) } != nil
     }
 
@@ -1366,7 +1364,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
         mounted = live
         for element in live {
-            let control = slots.mount(element, frame: place(of: element), theme: theme)
+            let control = slots.mount(element, frame: slotPlace(of: element), theme: theme)
             slots.host(of: element)?.hostView.map { _ = house($0, of: element) }
             clipSlot(element)
             if control?.followsAncestorOpacity == true { slots.host(of: element)?.hostView.map { followOpacity($0, of: element) } }
@@ -1374,6 +1372,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
                   let animated = control as? LoomNativeAnimatedControl else { continue }
             syncControlTimeline(animated, element, id: ObjectIdentifier(element))
         }
+        followCubes()
     }
 
     private func followKeyframes() {
@@ -1460,7 +1459,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public var slotsLag: Bool {
         guard committed, slots != nil || hostedLayers != nil else { return false }
-        return mountedHierarchy != hierarchy || mounted.contains { slots?.isPlaced($0, at: place(of: $0)) == false }
+        return mountedHierarchy != hierarchy || mounted.contains { slots?.isPlaced($0, at: slotPlace(of: $0)) == false }
             || mountedLayers.contains { $0.isCurrent && $0.posed != posedLayer(of: $0.element) }
     }
 
@@ -1479,9 +1478,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             return
         }
         for element in mounted {
-            slots?.move(element, to: place(of: element))
+            slots?.move(element, to: slotPlace(of: element))
             clipSlot(element)
         }
+        if !cubeFollowers.isEmpty { followCubes() }
         moveHostedLayers()
         followKeyframes()
         if hostedLayers != nil { syncHostedPlayback() } else { syncNativePlayback() }
@@ -1657,7 +1657,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private weak var declinedEvent: LoomInputEvent?
     private weak var offeredEvent: LoomInputEvent?
 
-    @_spi(LoomDesktop) public func hostTakesWheel(_ event: LoomInputEvent) -> Bool { offeredEvent !== event && onHostScrollWheel?(event) == true }
+    @_spi(LoomDesktop) public func hostTakesWheel(_ event: LoomInputEvent) -> Bool { offeredEvent !== event && takesWheel(event) }
+    func takesWheel(_ event: LoomInputEvent) -> Bool { onHostScrollWheel?(event) == true || pluginTakes(event) }
     @_spi(LoomDesktop) public func refusesWheel(_ event: LoomInputEvent) -> Bool { offeredEvent !== event && shouldScroll?(event) == false }
 
     @_spi(LoomDesktop) public func endWheel(_ event: LoomInputEvent, hearsFallback: Bool) {

@@ -8,9 +8,10 @@ import PlatformWindows
 final class HostDisplays: WindowsDisplaySource {
     typealias Listed = (monitor: WindowsMonitor, isActive: Bool)
 
-    static let changes: HostObservers = HostObservers(start: { loom_displays_observe { HostDisplays.changes.notify() } })
+    static let changes: HostObservers = HostObservers(start: { loom_displays_observe { HostDisplays.changed() } })
     private static let lock = NSLock()
     private static var listed: [Listed] = []
+    private static weak var followed: HostDisplays?
 
     private let list: () -> [Listed]
 
@@ -23,6 +24,30 @@ final class HostDisplays: WindowsDisplaySource {
 
     func currentMonitors() -> [WindowsMonitor] { list().map(\.monitor) }
     func observeDisplayChanges(_ handler: @escaping () -> Void) -> PlatformObservation { Self.changes.add(handler) }
+
+    func follow() {
+        Self.followed = self
+        updateLayout()
+    }
+
+    static func changed() {
+        followed?.updateLayout()
+        changes.notify()
+    }
+
+    private func updateLayout() {
+        let monitors = currentMonitors()
+        let layout = WindowsDisplayLayout(monitors)
+        loom_displays_reset()
+        guard Set(layout.screens.map(\.backingScaleFactor)).count > 1, let top = layout.screens.first?.frame.maxY else { return }
+        func place(_ frame: CGRect) -> LoomWindowPlace {
+            LoomWindowPlace(state: 0, x: Float(frame.minX), y: Float(top - frame.maxY), width: Float(frame.width), height: Float(frame.height))
+        }
+        for screen in layout.screens {
+            guard let bounds = monitors.map(\.bounds).first(where: { layout.screen(for: $0) == screen }) else { continue }
+            loom_displays_place(Int32(bounds.left), Int32(bounds.top), Float(screen.backingScaleFactor), place(screen.frame), place(screen.visibleFrame))
+        }
+    }
 
     static func monitors() -> [Listed] {
         lock.withLock {

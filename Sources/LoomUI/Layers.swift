@@ -2807,7 +2807,7 @@ final class ImageLayer: LoomLayer {
             let loading = LoomImageLoad.loading === self
             if loading {
                 self.deliveredNow = true
-                if let image, image === LoomImageLoad.offered { return }
+                if LoomImageLoad.isOffered(image, by: self) { return }
             }
             let shade = k.gray && tint == nil ? image.map(LoomLinearGray.image) : image
             let drawn = space.flatMap { space in shade.map { LoomRasterSpace.drawn($0, space: space) } } ?? shade
@@ -2821,11 +2821,9 @@ final class ImageLayer: LoomLayer {
                 self.applyLoaded(image, animated: animated)
             }
         }
-        let outer = (LoomImageLoad.loading, LoomImageLoad.offered)
-        LoomImageLoad.loading = self
-        LoomImageLoad.offered = nil
-        request = transforms ? source.loadImage(name, size: size, scale: scale, options: options, update: deliver) : source.loadImage(name, size: size, scale: scale, update: deliver)
-        (LoomImageLoad.loading, LoomImageLoad.offered) = outer
+        request = LoomImageLoad.withLoading(self) {
+            transforms ? source.loadImage(name, size: size, scale: scale, options: options, update: deliver) : source.loadImage(name, size: size, scale: scale, update: deliver)
+        }
         if request?.tracksViewportPriority == true { imageRenderer?.trackImagePriority(self) }
         if !deliveredNow, handedOff == nil, change.clearsWhilePending, generation == g, contents != nil { contents = nil }
     }
@@ -4189,6 +4187,19 @@ final class ScrollLayer: LoomLayer {
         return (y + min(0, glideReach, glideBehind))...(y + max(0, glideReach, glideBehind))
     }
 
+    func reachGlide(_ reach: CGFloat, behind: CGFloat, from y: CGFloat) {
+        glideReach = reach
+        glideBehind = behind
+        guard let mirrorDocument, let ahead = glideAhead(at: y) else { return }
+        mirrorDocument.cover(ahead.lowerBound...ahead.upperBound + bounds.height)
+    }
+
+    func clearGlideReach() {
+        glideReach = 0
+        glideBehind = 0
+        mirrorDocument?.cover(nil)
+    }
+
     func clearGlideLead() {
         guard glideLead != 0 else { return }
         glideLead = 0
@@ -4212,8 +4223,7 @@ final class ScrollLayer: LoomLayer {
         dropTrackingBlend()
         glideTrack = nil
         glidePins = []
-        glideReach = 0
-        glideBehind = 0
+        clearGlideReach()
         clearGlideLead()
         dropIndicatorGlide()
         for key in content.animationKeys() ?? [] where key.hasPrefix(ScrollLayer.residualPrefix) || key.hasPrefix(LoomRevealMotion.key) {
