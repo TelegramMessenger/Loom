@@ -240,6 +240,7 @@ pub struct Stage {
     layering: layer::Open,
     text_scales: [Vec<f32>; 2],
     is_single: bool,
+    is_painting: bool,
     replay: replay::Replay,
     lingering: Vec<Arc<RenderImage>>,
 }
@@ -297,6 +298,7 @@ fn oversized_stops(capacity: usize) -> bool {
 pub fn begin(viewport: Bounds<Pixels>, scale: f32) {
     shader::begin();
     STAGE.with_borrow_mut(|s| {
+        s.is_painting = true;
         s.scale = scale;
         s.layers.begin();
         s.frame.items.clear();
@@ -340,7 +342,7 @@ pub fn expect_single_frame() {
 
 pub fn end() -> Scene {
     let (scene, moves) = STAGE.with_borrow_mut(|s| {
-        s.is_single = false;
+        (s.is_single, s.is_painting) = (false, false);
         let cap = s.frame.items.capacity();
         let used = s.frame.items.len();
         let stops_used = s.frame.stops.len();
@@ -483,12 +485,16 @@ impl Stage {
     }
 
     fn zooms(&mut self, scale: f32) -> bool {
-        if scale == 1. {
+        if scale == 1. || !self.is_painting {
             return false;
         }
         let [now, before] = &mut self.text_scales;
         now.push(scale);
-        !self.is_single && before.get(now.len() - 1) != Some(&scale)
+        let zooms = !self.is_single && before.get(now.len() - 1) != Some(&scale);
+        if zooms && !loom_glass_supported() && self.is_layered() {
+            self.replay.lose();
+        }
+        zooms
     }
 
     fn push(&mut self, bounds: Option<Bounds<Pixels>>, shape: Shape) {
@@ -2523,10 +2529,12 @@ mod speck_tests {
     }
 
     fn shot(stage: impl FnOnce() -> Scene) -> Vec<u8> {
-        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
+        let system = gpui_platform::current_text_system();
+        let mut cx = TestAppContext::builder().with_text_system(system.clone()).with_renderer_factory(gpui_platform::current_headless_renderer).build();
         let window = cx
             .open_headless_window(size(px(80.), px(60.)), |window, cx| {
                 text::install(window.text_system().clone());
+                text::install_platform(system);
                 let scene = stage();
                 cx.new(|_| Shown(scene))
             })
@@ -2579,6 +2587,58 @@ mod speck_tests {
         let exact = last(&[0.9345], true);
         assert!(last(&[0.9, 0.9345], false) != exact);
         assert!(last(&[0.9, 0.9345, 0.9345], false) == exact);
+        text::reset();
+    }
+
+    #[test]
+    fn a_zooming_text_looks_the_same_in_a_view_that_is_cut_or_fades() {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum View {
+            Open,
+            Cut,
+            Fading,
+        }
+        let last = |scales: &[f32], view: View| {
+            shot(|| {
+                text::reset();
+                reset();
+                crate::desktop::glass::set_window_effects(false);
+                text::loom_text_begin();
+                text::loom_text_span(c"Zo\u{1f44b}".into(), c".SystemUIFont".into(), 20., 400., 0, 0xffffffff, 0., 0.);
+                text::loom_text_line(0, u32::MAX, false, 0, 0);
+                let id = text::loom_text_end();
+                let mut scene = Scene::default();
+                for &scale in scales {
+                    begin(rect(0., 0., 80., 60.), 2.);
+                    loom_quad(0., 0., 80., 60., 0., 0., 0., 0., 0x1c2733ff, 0., 0);
+                    loom_quad(0., 0., 36., 60., 0., 0., 0., 0., 0x203a50ff, 0., 0);
+                    match view {
+                        View::Open => {}
+                        View::Cut => layer::loom_round_begin(),
+                        View::Fading => assert!(layer::loom_fade_begin()),
+                    }
+                    loom_quad(20., 34., 40., 18., 0., 0., 0., 0., 0x3390ecff, 0., 0);
+                    loom_text_paint(id, 0, 20., 50., scale, 1., false, 0);
+                    match view {
+                        View::Open => {}
+                        View::Cut => layer::loom_round_end(0., 0., 80., 60., 28., 28., 28., 28., true),
+                        View::Fading => assert!(layer::loom_fade_end(0.998)),
+                    }
+                    scene = end();
+                }
+                assert_eq!(scene.items().iter().any(|item| matches!(item.shape, Shape::Image(_))), view != View::Open);
+                scene
+            })
+        };
+        let gap = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        for scales in [&[0.8, 0.82][..], &[0.8, 0.9345], &[0.8, 0.9345, 0.9345], &[1., 1.11], &[1.2, 1.1723]] {
+            let open = last(scales, View::Open);
+            for view in [View::Cut, View::Fading] {
+                let gap = gap(&last(scales, view), &open);
+                assert!(gap <= 3, "{view:?} at {scales:?}: {gap}");
+            }
+        }
+        assert!(gap(&last(&[0.8, 0.9345], View::Open), &last(&[0.8, 0.9345, 0.9345], View::Open)) > 3);
         text::reset();
     }
 
