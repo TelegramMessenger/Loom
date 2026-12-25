@@ -92,46 +92,6 @@ struct HoveredElement {
     }
 }
 
-public final class LoomScrubHover {
-    public typealias Perform = (Int32, Element, [Value]) -> Void
-
-    private var hovered: HoveredElement
-    private var shown: Double?
-
-    public init(keepsElement: Bool = false) { hovered = HoveredElement(isKept: keepsElement) }
-
-    public var element: Element? { hovered.element }
-
-    @discardableResult
-    public func move(to found: LoomHoverTargets.Target?, value: (Element, CGPoint) -> Double?, perform: Perform) -> Bool {
-        var left = false
-        if let old = element, old !== found?.element {
-            forget(old)
-            send(nil, to: old, perform)
-            left = true
-        }
-        guard let (e, local) = found, let value = value(e, local), element !== e || shown != value else { return left }
-        (hovered.element, shown) = (e, value)
-        send(value, to: e, perform)
-        return true
-    }
-
-    public func drag(_ e: Element, to value: Double, perform: Perform) {
-        guard element === e, shown != value else { return }
-        shown = value
-        if !e.style.disabled { send(value, to: e, perform) }
-    }
-
-    public func forget(_ e: Element) {
-        if element === e { (hovered.element, shown) = (nil, nil) }
-    }
-
-    private func send(_ value: Double?, to e: Element, _ perform: Perform) {
-        guard let action = e.style.onScrub else { return }
-        perform(action, e, [.string("hover"), value.map { .double($0) } ?? .null])
-    }
-}
-
 public enum LoomPointerShape {
     public static let hand = "pointingHand"
     public static let beam = "iBeam"

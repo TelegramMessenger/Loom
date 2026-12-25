@@ -70,67 +70,6 @@ final class PointerHoverTests: XCTestCase {
         XCTAssertTrue(LoomHoverTargets().isComplete)
     }
 
-    private final class Bar {
-        let runtime: LoomRuntime
-        let bars: [Element]
-        let hover = LoomScrubHover()
-        var events: [String] = []
-
-        init(_ runtime: LoomRuntime, _ bars: [Element]) { (self.runtime, self.bars) = (runtime, bars) }
-
-        @discardableResult
-        func move(_ index: Int?, _ value: Double? = 0) -> Bool {
-            hover.move(to: index.map { (bars[$0], .zero) }, value: { _, _ in value }, perform: note)
-        }
-
-        func note(_ action: Int32, _ e: Element, _ arguments: [Value]) {
-            events.append(([e.style.id] + arguments.map { $0 == .null ? "null" : $0.text }).joined(separator: " "))
-        }
-    }
-
-    private func bars() throws -> Bar {
-        let runtime = try runtime("state off = false\nVStack { Slider(0).id(\"a\").onScrub { emit(\"s\") }.disabled(off); Slider(0).id(\"b\").onScrub { emit(\"s\") } }")
-        return Bar(runtime, elements(runtime))
-    }
-
-    func testAHoveredBarTellsEachValueOnceAndThatThePointerLeft() throws {
-        let bar = try bars()
-        XCTAssertTrue(bar.move(0, 1))
-        XCTAssertFalse(bar.move(0, 1))
-        XCTAssertTrue(bar.move(0, 2))
-        XCTAssertTrue(bar.move(1, 2))
-        XCTAssertTrue(bar.move(nil))
-        XCTAssertFalse(bar.move(nil))
-        XCTAssertFalse(bar.move(0, nil))
-        XCTAssertEqual(bar.events, ["a hover 1", "a hover 2", "a hover null", "b hover 2", "b hover null"])
-    }
-
-    func testADragTellsTheHoveredBarOnly() throws {
-        let bar = try bars()
-        bar.hover.drag(bar.bars[0], to: 3, perform: bar.note)
-        bar.move(0, 1)
-        bar.hover.drag(bar.bars[1], to: 3, perform: bar.note)
-        bar.hover.drag(bar.bars[0], to: 1, perform: bar.note)
-        bar.hover.drag(bar.bars[0], to: 3, perform: bar.note)
-        XCTAssertFalse(bar.move(0, 3))
-        XCTAssertEqual(bar.events, ["a hover 1", "a hover 3"])
-        bar.runtime.set("off", .bool(true))
-        _ = bar.runtime.flush()
-        bar.hover.drag(bar.bars[0], to: 4, perform: bar.note)
-        bar.move(nil)
-        XCTAssertEqual(bar.events, ["a hover 1", "a hover 3", "a hover null"])
-    }
-
-    func testAForgottenBarTellsNothing() throws {
-        let bar = try bars()
-        bar.move(0, 1)
-        bar.hover.forget(bar.bars[1])
-        XCTAssertNotNil(bar.hover.element)
-        bar.hover.forget(bar.bars[0])
-        XCTAssertFalse(bar.move(nil))
-        XCTAssertEqual(bar.events, ["a hover 1"])
-    }
-
     func testTheShapeOverTextFollowsItsOrder() {
         func shape(_ concealed: Bool, _ action: String?, _ link: Bool, _ field: Bool, _ selectable: Bool) -> String? {
             LoomPointerShape.overText(isConcealed: concealed, action: action, isLink: link, isField: field, isSelectable: selectable)

@@ -170,6 +170,12 @@ class LoomLayer: LoomMotionLayer {
     final var colorCurve: LoomCurve? { didSet { hasColorCurve = colorCurve != nil } }
     final var pixelSteps = false
     final var zIndexed = false
+    final var isDisplacementMap = false {
+        didSet {
+            name = isDisplacementMap ? LoomBackdropDisplacement.mapName : nil
+            zPosition = isDisplacementMap ? -1 : 0
+        }
+    }
     final private(set) var hasKeyframes = false
     final var keyframes: LoomKeyframes? { didSet { hasKeyframes = keyframes != nil } }
     final var sampledTrack: LoomSampledTrack?
@@ -456,7 +462,7 @@ final class StreamedText {
         for (index, top) in stride(from: 0, to: canvas.height, by: Self.bandHeight).enumerated() {
             let height = min(Self.bandHeight, canvas.height - top)
             let old = index < bands.count ? bands[index] : nil
-            if let old, old.image.height == height, top + height <= keptRows {
+            if let old, old.image.width == canvas.width, old.image.height == height, top + height <= keptRows {
                 drawn.append(old)
                 continue
             }
@@ -508,19 +514,22 @@ final class StreamedText {
     }
 
     private static func copy(_ image: CGImage, rows: Int, in ctx: CGContext, width: Int, height: Int) {
+        let copyWidth = min(image.width, width)
         ctx.saveGState()
-        ctx.clip(to: CGRect(x: 0, y: height - rows, width: width, height: rows))
+        ctx.clip(to: CGRect(x: 0, y: height - rows, width: copyWidth, height: rows))
         ctx.setBlendMode(.copy)
         ctx.interpolationQuality = .none
-        ctx.draw(image, in: CGRect(x: 0, y: height - image.height, width: width, height: image.height))
+        ctx.draw(image, in: CGRect(x: 0, y: height - image.height, width: image.width, height: image.height))
         ctx.restoreGState()
         ctx.clip(to: CGRect(x: 0, y: 0, width: width, height: height - rows))
     }
 
     private func keptRows(_ next: TextBox, _ canvas: Canvas) -> (top: CGFloat, rows: Int)? {
         let new = canvas.plan.key
-        guard let old = key, let box, box.outset == canvas.outset, pixels.width == canvas.width, old.ink == box.inkVersion, old.mode == new.mode,
-              pixels.height == canvas.height || !box.backgrounds.contains(where: { $0.shape == .pill || $0.shape == .block }) && !next.backgrounds.contains(where: { $0.shape == .pill || $0.shape == .block }),
+        guard let old = key, let box, box.outset == canvas.outset,
+              pixels.width == canvas.width || (pixels.width < canvas.width && new.mode == 0 && old.align == .start && new.align == .start && !box.key.naturalAlignment && !next.key.naturalAlignment),
+              old.ink == box.inkVersion, old.mode == new.mode,
+              (pixels.width == canvas.width && pixels.height == canvas.height) || !box.backgrounds.contains(where: { $0.shape == .pill || $0.shape == .block }) && !next.backgrounds.contains(where: { $0.shape == .pill || $0.shape == .block }),
               old.scale == new.scale, old.color == new.color, old.space == new.space, old.inset == new.inset,
               canvas.origin == TextLayer.origin(box, bounds: CGRect(origin: .zero, size: old.size), inset: old.inset, align: old.align),
               let top = next.unchangedHeight(since: box) else { return nil }
@@ -891,6 +900,13 @@ final class TextRasterizer {
         swap(&taken, &syncJobs)
         var live: [LiveJob] = []
         swap(&live, &liveJobs)
+        if taken.count == 1, live.isEmpty {
+            let job = taken[0]
+            let drawing = LoomParallel.mapOffMain(1, queue: queue) { _ in job.draw() }[0]
+            keep(drawing, job.plan.key, box: job.box)
+            job.completion(drawing)
+            return
+        }
         let jobs = taken
         var unique: [Key: Int] = [:]
         unique.reserveCapacity(jobs.count)
@@ -1028,7 +1044,7 @@ final class TextLayer: LoomLayer {
         box?.usesRectangularSelection == true ? nil : selection
     }
 
-    static let outset = TextRasterOutset.standard
+    static let outset = LoomTextOutset.standard
     var rasterOutset: CGSize { box?.outset ?? Self.outset }
 
     private(set) var revealed = false
@@ -2592,6 +2608,15 @@ final class ImageLayer: LoomLayer {
         request?.setViewportPriority(visible) == true
     }
 
+    var isReady: Bool {
+        guard let key = postponed?.key, let source else { return false }
+        return ImageLayer.isReady(key, in: source)
+    }
+
+    private static func isReady(_ k: LoomSourceImageKey, in source: LoomImageSource) -> Bool {
+        source.hasReadyImage(k.name, size: CGSize(width: k.width, height: k.height), scale: k.scale, options: k.options ?? LoomImageOptions())
+    }
+
     struct RenderKey: Hashable {
         let name: String
         let width: CGFloat
@@ -2648,6 +2673,7 @@ final class ImageLayer: LoomLayer {
     private var request: LoomImageRequest?
     private var generation = 0
     private var deliveredNow = false
+    private var notedName: String?
     private(set) var offersShown = true
     var released: Bool { picture.released }
     var swapFade: Double { picture.swapFade }
@@ -2811,6 +2837,10 @@ final class ImageLayer: LoomLayer {
         deliveredNow = false
         let deliver: (CGImage?, Bool) -> Void = { [weak self] image, animated in
             guard let self = self, self.generation == g, let animated = self.picture.accept(hasImage: image != nil, animated: animated) else { return }
+            if image != nil, self.notedName != name {
+                self.notedName = name
+                self.imageRenderer?.noteShown(imageNamed: name)
+            }
             let loading = LoomImageLoad.loading === self
             if loading {
                 self.deliveredNow = true
@@ -2848,7 +2878,7 @@ final class ImageLayer: LoomLayer {
                 picture.borrow(previous.key, for: k)
                 sourceTint = tint
             } else {
-                guard renderer.distantImagesResize, renderer.handedOffImage(for: k, source: source) == nil else { return false }
+                guard renderer.distantImagesResize || renderer.fliesPastImages(named: k.name) && !ImageLayer.isReady(k, in: source), renderer.handedOffImage(for: k, source: source) == nil else { return false }
             }
         }
         if picture.wait(for: k) { renderer.postpone(self) }
@@ -3929,12 +3959,11 @@ final class ScrollLayer: LoomLayer {
         if indicator.frame != knob { indicator.frame = knob }
     }
 
-    static let scrollerHitWidth: CGFloat = 12
-    static let knobWidth: CGFloat = 3
-    static let expandedKnobWidth: CGFloat = 7
-    static let knobInset: CGFloat = 2
-    static let minimumKnob: CGFloat = 24
-    static let squeezedKnob: CGFloat = 8
+    static let scrollerHitWidth = LoomScroller.reach
+    static let knobWidth = LoomScroller.width
+    static let expandedKnobWidth = LoomScroller.hoverWidth
+    static let knobInset = LoomScroller.inset
+    static let squeezedKnob = LoomScroller.squeezed
 
     private(set) var indicatorExpanded = false
 
@@ -3974,17 +4003,17 @@ final class ScrollLayer: LoomLayer {
                 style?.bottom.map { max(scrollerInsets.bottom, chromeInsets.bottom) + $0 } ?? scrollerInsets.bottom)
     }
 
+    func scroller(contentSize: CGSize) -> LoomScroller {
+        let insets = trackInsets, h = bounds.height
+        return LoomScroller(start: insets.top, track: max(LoomScroller.shortest, h - insets.top - insets.bottom), visible: h, content: contentSize.height)
+    }
+
     func knobRect(offset: CGFloat, contentSize: CGSize, rounded: Bool = true) -> CGRect {
         let s = rounded ? max(1, contentsScale) : 1024
-        let h = bounds.height
-        guard contentSize.height > h else { return .zero }
-        let maxY = contentSize.height - h
-        let insets = trackInsets
-        let track = max(ScrollLayer.minimumKnob, h - insets.top - insets.bottom)
-        let over = offset < 0 ? -offset : max(0, offset - maxY)
-        let full = max(ScrollLayer.minimumKnob, track * h / contentSize.height)
-        let ih = (max(ScrollLayer.squeezedKnob, full - over) * s).rounded() / s
-        let y = ((insets.top + (track - ih) * min(1, max(0, offset / maxY))) * s).rounded() / s
+        guard contentSize.height > bounds.height else { return .zero }
+        let scroller = scroller(contentSize: contentSize)
+        let ih = (scroller.length(at: offset) * s).rounded() / s
+        let y = (scroller.position(at: offset, length: ih) * s).rounded() / s
         let style = LoomScrollIndicator.style
         let w = indicatorExpanded ? style?.hoverWidth ?? max(ScrollLayer.expandedKnobWidth, style?.width ?? 0) : style?.width ?? ScrollLayer.knobWidth
         return CGRect(x: bounds.width - (style?.inset ?? ScrollLayer.knobInset) - w, y: y, width: w, height: ih)
@@ -4240,7 +4269,7 @@ final class ScrollLayer: LoomLayer {
         if glided { glideChanged?() }
     }
 
-    var indicatorScrollable: Bool { !horizontal && showsIndicator && lastContentSize.height > bounds.height + 1 }
+    var indicatorScrollable: Bool { !horizontal && showsIndicator && scroller(contentSize: lastContentSize).isNeeded }
 
     static var indicatorClock: () -> CFTimeInterval = CACurrentMediaTime
     static var scheduleIndicatorWork: (CFTimeInterval, @escaping () -> Void) -> Void = { delay, work in
@@ -4313,8 +4342,8 @@ final class ScrollLayer: LoomLayer {
         indicatorFading = true
     }
 
-    static let indicatorHold: CFTimeInterval = 1.0
-    static let indicatorFade: CFTimeInterval = 0.3
+    static let indicatorHold: CFTimeInterval = LoomScroller.hold
+    static let indicatorFade: CFTimeInterval = LoomScroller.fade
 }
 
 public enum LoomScrollIndicator {

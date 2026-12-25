@@ -364,6 +364,47 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertNil(view.accessibilityParent())
     }
 
+    func testAnEqualAccessibilityValueAsksForNoFrame() {
+        view.setAccessibilityValue("half")
+        view.setAccessibilityLabel("Upload")
+        let needs = LoomHostMotion.onNeedsFrame
+        defer { LoomHostMotion.onNeedsFrame = needs }
+        var asked = 0
+        LoomHostMotion.onNeedsFrame = { asked += 1 }
+        view.setAccessibilityValue("half")
+        view.setAccessibilityLabel("Upload")
+        XCTAssertEqual(asked, 0)
+        view.setAccessibilityValue(nil)
+        XCTAssertGreaterThan(asked, 0)
+    }
+
+    func testAHostChoosesWhatIsReadInsideADocument() {
+        let inner = LoomHostView(frame: .zero), button = LoomHostView(frame: .zero)
+        view.addSubview(inner)
+        func read() -> [String]? { view.hostedAccessibilityChildren(of: ["document"])?.map { $0 as? String ?? ($0 as? LoomHostView === inner ? "inner" : $0 as? LoomHostView === button ? "button" : "?") } }
+        XCTAssertNil(read())
+        view.hostAccessibilityChildren = { defaults in (defaults() ?? []) + ["link"] }
+        XCTAssertEqual(read(), ["document", "link"])
+        var isEnabled = true
+        view.hostedAccessibilityList = LoomHostedAccessibilityList(isEnabled: { isEnabled }, rows: { ["row"] }, supplementaryViews: { [button] })
+        XCTAssertEqual(read(), ["row", "button", "link"])
+        view.hostAccessibilityChildren = nil
+        XCTAssertEqual(read(), ["row", "button"])
+        view.usesAppKitAccessibility = true
+        XCTAssertNil(read())
+        view.usesAppKitAccessibility = false
+        isEnabled = false
+        XCTAssertNil(read())
+        view.hostAccessibilityChildren = { _ in nil }
+        XCTAssertEqual(read(), [])
+        view.hostAccessibilityChildren = nil
+        view.exposeSubviewsToAccessibility()
+        XCTAssertEqual(read(), ["inner"])
+        view.hideFromAccessibility()
+        XCTAssertEqual(read(), [])
+        XCTAssertFalse(view.isAccessibilityElement())
+    }
+
     func testAHostAnswersAnAccessibilityHitInsteadOfItsDocument() {
         window.origin = CGPoint(x: 1000, y: 500)
         let point = CGPoint(x: 1015, y: 515), body = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 20)), other = LoomHostView(frame: .zero)
@@ -626,11 +667,35 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertTrue(try rect("turned").insetBy(dx: 0.01, dy: 0.01).contains(CGRect(x: 5.1, y: -4.9, width: 9.8, height: 19.8)))
         XCTAssertEqual(try rect("turned").width, 10, accuracy: 0.001)
         let moved = try XCTUnwrap(view.element(id: "moved"))
-        moved.rendered = true
         XCTAssertTrue(view.deepestRenderedElement(at: CGPoint(x: 40, y: 50)) { $0 === moved } === moved)
         XCTAssertNil(view.deepestRenderedElement(at: CGPoint(x: 5, y: 5)) { $0 === moved })
         XCTAssertTrue(view.takesClick(at: CGPoint(x: 40, y: 50)))
         XCTAssertFalse(view.takesClick(at: CGPoint(x: 5, y: 5)))
+    }
+
+    func testAnElementIsRenderedWhileItIsShown() throws {
+        let view = LoomView(document: try LoomCompiler.compile("""
+        state isHidden = false
+        state wide = true
+        state rows = [1, 2, 3]
+        VStack(spacing: 0) {
+            VStack { Rect().frame(width: 10, height: 10).id("inner") }.hidden(isHidden)
+            if wide { Rect().frame(width: 10, height: 10).id("wide") }
+            for row in rows key row { Rect().frame(width: 10, height: 10).id("row" + str(row)) }
+        }
+        """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app, rendersInitially: false)
+        XCTAssertFalse(view.isRendered(view.runtime.root))
+        view.updateNow()
+        let inner = try XCTUnwrap(view.element(id: "inner")), wide = try XCTUnwrap(view.element(id: "wide")), row = try XCTUnwrap(view.element(id: "row2"))
+        for element in [view.runtime.root!, inner, wide, row] { XCTAssertTrue(view.isRendered(element), element.style.id) }
+        view.runtime.set("isHidden", true)
+        view.runtime.set("wide", false)
+        view.runtime.set("rows", [1, 3])
+        view.updateNow()
+        for element in [inner, wide, row] { XCTAssertFalse(view.isRendered(element), element.style.id) }
+        view.runtime.set("isHidden", false)
+        view.updateNow()
+        XCTAssertTrue(view.isRendered(inner))
     }
 
     func testLanguageRefreshKeepsTheLiveDocument() throws {
