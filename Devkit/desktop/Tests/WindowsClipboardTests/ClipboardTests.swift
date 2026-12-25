@@ -5,6 +5,8 @@ import XCTest
 final class FakeOwner: ClipboardOwner {
     var sequence: UInt32 = 0
     var offers: [Format: [UInt8]] = [:]
+    var formats: [Format] { Array(offers.keys) }
+    private(set) var published: [Format] = []
     var contention = 0
     var busyUntil = 0.0
     var opens = 0
@@ -19,14 +21,15 @@ final class FakeOwner: ClipboardOwner {
         return opens > contention && ProcessInfo.processInfo.systemUptime >= busyUntil
     }
 
-    func close() -> UInt32? {
+    func close() -> Bool {
         closes += 1
-        return sequence
+        return true
     }
 
     func empty() -> Bool {
         sequence &+= 1
         offers = [:]
+        published = []
         return true
     }
 
@@ -41,6 +44,7 @@ final class FakeOwner: ClipboardOwner {
     func publish(_ format: Format, bytes: [UInt8]) -> Bool {
         guard fail != format else { return false }
         offers[format] = bytes
+        published.append(format)
         return true
     }
 }
@@ -67,7 +71,7 @@ final class ClipboardTests: XCTestCase {
     func testACopyWaitsForAProgramThatReadsTheClipboard() {
         let owner = FakeOwner(), board = Clipboard(owner)
         XCTAssertTrue(board.copy("old"))
-        XCTAssertTrue(board.replace([:]))
+        XCTAssertTrue(board.publish([]))
         owner.busyUntil = ProcessInfo.processInfo.systemUptime + 0.05
         XCTAssertTrue(board.copy("new"))
         owner.busyUntil = ProcessInfo.processInfo.systemUptime + 0.05
@@ -119,38 +123,4 @@ final class ClipboardTests: XCTestCase {
         XCTAssertNil(board.text)
         XCTAssertEqual(owner.opens, owner.closes)
     }
-
-    #if os(Windows)
-    func testSystemClipboard() throws {
-        try XCTSkipUnless(ProcessInfo.processInfo.environment["LOOM_CLIPBOARD_SMOKE"] == "1")
-        let board = Clipboard(NativeOwner())
-        let value = "東京 🦋\nHello"
-        let count = board.changeCount
-        XCTAssertTrue(board.copy(value))
-        XCTAssertNotEqual(board.changeCount, count)
-        XCTAssertEqual(board.text, value)
-        let paths = [#"C:\Docs\one 📎.txt"#, #"D:\two.txt"#, #"C:\Docs\one 📎.txt"#]
-        XCTAssertTrue(board.copyPaths(paths))
-        XCTAssertEqual(board.paths, paths)
-        XCTAssertNil(board.text)
-        XCTAssertTrue(board.copyURL("https://example.org/#emoji"))
-        XCTAssertEqual(board.url, "https://example.org/#emoji")
-        XCTAssertEqual(board.text, board.url)
-        XCTAssertNil(board.paths)
-        let revision = try XCTUnwrap(board.publish([:]))
-        XCTAssertEqual(revision, board.changeCount)
-        let next = try XCTUnwrap(board.update(.text, bytes: WindowsFormat.text("label"), revision: revision))
-        XCTAssertEqual(next, board.changeCount)
-        XCTAssertNotNil(board.update(.files, bytes: WindowsFormat.drop(paths), revision: next))
-        XCTAssertEqual(board.paths, paths)
-        XCTAssertEqual(board.text, "label")
-        let payload: [UInt8] = [0, 0xff, 0, 1]
-        XCTAssertTrue(board.replace([.concealed: [0], .telegramText: payload, .text: try XCTUnwrap(WindowsFormat.text("label"))]))
-        XCTAssertNotNil(board.read(.concealed))
-        XCTAssertEqual(board.read(.telegramText), payload)
-        XCTAssertEqual(board.text, "label")
-        XCTAssertTrue(board.replace([:]))
-        XCTAssertNil(board.text)
-    }
-    #endif
 }

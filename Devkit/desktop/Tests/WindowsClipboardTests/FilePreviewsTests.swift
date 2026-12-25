@@ -110,7 +110,7 @@ final class FilePreviewsTests: XCTestCase {
         let workspace = RecordingWorkspace()
         let previews = WindowsFilePreviews(bus: bus, workspace: workspace, deliver: { $0() })
 
-        let firstURL = try XCTUnwrap(WindowsFormat.fileURL(#"C:\docs\report.rtf"#))
+        let firstURL = try XCTUnwrap(URL(string: "file:///C:/docs/report.rtf"))
         var firstClosed = 0
         previews.show { PlatformFilePreview(file: firstURL, title: "  Q1\nReport ", closed: { firstClosed += 1 }) }
         XCTAssertEqual(shown.count, 1)
@@ -123,7 +123,7 @@ final class FilePreviewsTests: XCTestCase {
         XCTAssertEqual(firstClosed, 1)
 
         acceptNext = false
-        let secondURL = try XCTUnwrap(WindowsFormat.fileURL(#"C:\docs\unknown.bin"#))
+        let secondURL = try XCTUnwrap(URL(string: "file:///C:/docs/unknown.bin"))
         previews.show { PlatformFilePreview(file: secondURL, title: "Binary", closed: {}) }
         XCTAssertEqual(workspace.revealed, [[secondURL]])
 
@@ -149,7 +149,7 @@ final class FilePreviewsTests: XCTestCase {
         let platform = WindowsPlatform(FakeOwner(), filePreviews: bus)
         let previews = try XCTUnwrap(platform.filePreviews)
         XCTAssertTrue(previews is WindowsFilePreviews)
-        let file = try XCTUnwrap(WindowsFormat.fileURL(#"C:\docs\wire.rtf"#))
+        let file = try XCTUnwrap(URL(string: "file:///C:/docs/wire.rtf"))
         let done = expectation(description: "preview dispatched")
         previews.show {
             done.fulfill()

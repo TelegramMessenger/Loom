@@ -751,11 +751,11 @@ bool loom_toasts_show(const char *_Nonnull xml, const char *_Nonnull tag, const 
 bool loom_toasts_list(const char *_Nonnull group, void (*_Nonnull shown)(const char *_Nonnull tag));
 void loom_toasts_remove(const char *_Nonnull tag, const char *_Nonnull group);
 void loom_toasts_clear(void);
-size_t loom_clipboard_size(uint32_t kind);
-bool loom_clipboard_read(uint32_t kind, LoomClipboardBuffer bytes);
-bool loom_clipboard_write(uint32_t kind, LoomClipboardBytes bytes);
-static inline bool loom_read_bytes(uint32_t kind, uint8_t *_Nonnull data, size_t length) {
-    return loom_clipboard_read(kind, (LoomClipboardBuffer){data, length});
+size_t loom_clipboard_size(uint32_t format);
+bool loom_clipboard_read(uint32_t format, LoomClipboardBuffer bytes);
+bool loom_clipboard_write(uint32_t format, LoomClipboardBytes bytes);
+static inline bool loom_read_bytes(uint32_t format, uint8_t *_Nonnull data, size_t length) {
+    return loom_clipboard_read(format, (LoomClipboardBuffer){data, length});
 }
 static inline int64_t loom_protect_bytes(bool opens, const uint8_t *_Nonnull data, size_t length, const uint8_t *_Nonnull entropy, size_t entropy_length) {
     return loom_protection_run(opens, (LoomClipboardBytes){data, length}, (LoomClipboardBytes){entropy, entropy_length});
@@ -763,8 +763,8 @@ static inline int64_t loom_protect_bytes(bool opens, const uint8_t *_Nonnull dat
 static inline bool loom_take_protected(uint8_t *_Nonnull data, size_t length) {
     return loom_protection_take((LoomClipboardBuffer){data, length});
 }
-static inline bool loom_write_bytes(uint32_t kind, const uint8_t *_Nonnull data, size_t length) {
-    return loom_clipboard_write(kind, (LoomClipboardBytes){data, length});
+static inline bool loom_write_bytes(uint32_t format, const uint8_t *_Nonnull data, size_t length) {
+    return loom_clipboard_write(format, (LoomClipboardBytes){data, length});
 }
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)

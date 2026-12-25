@@ -15,6 +15,7 @@ public final class WindowsPlatform: PlatformServicing {
     #endif
     private let base: PlatformServicing
     private let host: WindowsHostApplication?
+    private let clipboard: Clipboard
     public let notifications: PlatformNotifications
     public let pasteboard: PlatformPasteboard
     public let screens: PlatformScreens
@@ -110,7 +111,8 @@ public final class WindowsPlatform: PlatformServicing {
             return WindowsAccessibility(appearance: $0, assistive: source)
             #endif
         } ?? base.accessibility
-        pasteboard = WindowsPasteboard(Clipboard(owner))
+        clipboard = Clipboard(owner)
+        pasteboard = WindowsPasteboard(transport: ClipboardTransport(clipboard))
         #if os(Windows)
         devices = WindowsCaptureDevices(microphone: microphone ?? HostMicrophone())
         let shell = WindowsWorkspace(shell: HostShell(), events: WindowsSessionEvents(bus: HostSessionEvents(), deliver: Self.onMain),
@@ -192,9 +194,7 @@ public final class WindowsPlatform: PlatformServicing {
     public func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { base.isolatedService(helper) }
 
     public static func copy(_ text: String) -> Bool {
-        let board = Platform.current.pasteboard
-        if let native = board as? WindowsPasteboard { return native.copyText(text) }
-        return board.copy(text)
+        (Platform.current as? WindowsPlatform)?.clipboard.copy(text) ?? Platform.current.pasteboard.copy(text)
     }
 
     #if os(Windows)

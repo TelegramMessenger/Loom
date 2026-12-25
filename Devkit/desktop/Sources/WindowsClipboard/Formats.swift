@@ -35,7 +35,7 @@ enum WindowsFormat {
 extension Clipboard {
     func copy(_ string: String) -> Bool {
         guard let text = WindowsFormat.text(string) else { return false }
-        return replace([.text: text])
+        return publish([(.text, text)])
     }
 
     var text: String? {
