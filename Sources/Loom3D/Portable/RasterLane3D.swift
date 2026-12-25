@@ -1,3 +1,4 @@
+import LoomModelPayload
 import LoomSIMD
 
 struct RasterVertex3D {
@@ -642,13 +643,15 @@ final class RasterLane3D {
             }
             let normal = RasterQuad3D(a.normal, b.normal, c.normal, shares: shares)
             if frame.asciiSets != nil { infos = AsciiBuffer3D.sample(surface, eye: frame.light.eye, world: world, normal: normal) }
-            let occlusion = finish?.readsAlpha == true ? F4(repeating: 1) : shares.mixed(a.color.w, b.color.w, c.color.w)
+            var occlusion = finish?.readsAlpha == true ? F4(repeating: 1) : shares.mixed(a.color.w, b.color.w, c.color.w)
             if surface.glyph >= 0, let glyph = frame.glyphTriangle(Int(t.a), Int(t.b), Int(t.c), surface) {
                 if glyph.g.isWater { return Self.bytes(glyph.water(base, t, sum, world: world, light: frame.light, seen: seen)) }
                 let marks = glyph.sample(shares, t, sum, world: world, normal: normal, light: frame.light, seen: seen)
                 return Self.bytes(glyph.color(marks, frame.light, surface, base: base, occlusion: occlusion, world: world, normal: normal, turned: t.turned, seen: seen))
             }
-            var lit = frame.light.color(surface, base: base, occlusion: occlusion, world: world, normal: t.turned ? -normal : normal, seen: seen)
+            var lit = surface.normalMap >= 0 || surface.finishMap >= 0
+                ? mapped(frame, surface, (a, b, c), shares, turned: t.turned, base: base, occlusion: &occlusion, world: world, normal: normal, wrap: finish?.wrap ?? .init(), seen)
+                : frame.light.color(surface, base: base, occlusion: occlusion, world: world, normal: t.turned ? -normal : normal, seen: seen)
             if let finish, finish.emission != .zero {
                 var glow = RasterQuad3D(finish.emission)
                 if finish.emissionTexture >= 0 {
@@ -663,6 +666,23 @@ final class RasterLane3D {
                 lit = lit + glow
             }
             return Self.bytes(frame.light.fogged(lit, at: world))
+        }
+
+        @inline(never)
+        private func mapped(_ frame: RasterFrame3D, _ surface: RasterSurface3D, _ corners: (RasterVertex3D, RasterVertex3D, RasterVertex3D), _ shares: RasterQuad3D, turned: Bool,
+                            base: RasterQuad3D, occlusion: inout F4, world: RasterQuad3D, normal: RasterQuad3D, wrap: ModelPreviewPayload.Wrap, _ seen: SIMDMask<SIMD4<Int32>>) -> RasterQuad3D {
+            let (a, b, c) = corners
+            let u = shares.mixed(a.uv.x, b.uv.x, c.uv.x), v = shares.mixed(a.uv.y, b.uv.y, c.uv.y)
+            var normal = normal, polish = RasterPolish3D(surface)
+            if surface.normalMap >= 0 {
+                normal = RasterRelief3D(a, b, c).normal(normal, frame.textures[surface.normalMap].sample(u, v, seen, wrap), scale: surface.normalScale)
+            }
+            if surface.finishMap >= 0 {
+                let texel = frame.textures[surface.finishMap].sample(u, v, seen, wrap)
+                occlusion *= texel.x
+                polish = RasterPolish3D(surface, roughness: texel.y, metalness: texel.z)
+            }
+            return frame.light.color(surface, polish, base: base, occlusion: occlusion, world: world, normal: turned ? -normal : normal, seen: seen)
         }
     }
 
