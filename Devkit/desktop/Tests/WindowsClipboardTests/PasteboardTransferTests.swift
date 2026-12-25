@@ -36,6 +36,27 @@ final class PasteboardTransferTests: XCTestCase {
         XCTAssertNil(writer.data(forType: telegramText))
     }
 
+    func testACopyMadeWhileOursWaitsForTheClipboardIsKept() {
+        let owner = FakeOwner(), board = WindowsPlatform(owner).pasteboard, theirs = FakeOwner()
+        XCTAssertTrue(Clipboard(theirs).copy("theirs"))
+        XCTAssertTrue(board.copy("ours"))
+        for part in [PlatformPasteboardType.html, .concealed] {
+            let closes = owner.closes
+            owner.contention = owner.opens + 1
+            owner.onOpen = {
+                owner.onOpen = nil
+                owner.offers = theirs.offers
+                owner.sequence &+= 1
+            }
+            XCTAssertFalse(board.setString("ours", forType: part))
+            XCTAssertEqual(owner.closes, closes + 1)
+            XCTAssertEqual(board.types, [.string])
+            XCTAssertEqual(board.string(forType: .string), "theirs")
+            XCTAssertTrue(board.copy("ours"))
+        }
+        XCTAssertEqual(board.string(forType: .string), "ours")
+    }
+
     func testAConcealedCopyCarriesItsMarksBeforeTheText() {
         for text in ["private", ""] {
             let owner = FakeOwner(), writer = board(owner)

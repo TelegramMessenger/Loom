@@ -27,7 +27,7 @@ final class ClipboardTransport: WindowsClipboardTransport {
         return Data(bytes)
     }
 
-    func write(_ entries: [WindowsClipboardEntry]) -> Bool {
+    func write(_ entries: [WindowsClipboardEntry], expecting sequence: UInt32?) -> Bool {
         var marks: [(format: Format, bytes: [UInt8])] = [], offers = marks
         for entry in entries {
             guard let format = Self.format(entry.format) else { return false }
@@ -37,7 +37,7 @@ final class ClipboardTransport: WindowsClipboardTransport {
         if Self.isLinkAlone(offers.map(\.format)), let link = offers.first(where: { $0.format == .url }) {
             offers.append((.text, link.bytes))
         }
-        return board.publish(marks + offers)
+        return board.publish(marks + offers, expecting: sequence)
     }
 
     private static func isLinkAlone(_ formats: [Format]) -> Bool { formats.contains(.url) && !formats.contains(.text) }

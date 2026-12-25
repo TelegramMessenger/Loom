@@ -66,9 +66,9 @@ final class Clipboard {
         }
     }
 
-    func publish(_ offers: [(format: Format, bytes: [UInt8])]) -> Bool {
+    func publish(_ offers: [(format: Format, bytes: [UInt8])], expecting sequence: UInt32? = nil) -> Bool {
         access(writing: true) {
-            guard offers.allSatisfy({ !$0.bytes.isEmpty && $0.bytes.count <= $0.format.limit }),
+            guard sequence == nil || sequence == owner.sequence, offers.allSatisfy({ !$0.bytes.isEmpty && $0.bytes.count <= $0.format.limit }),
                   !cancelled(), owner.empty() else { return false }
             for offer in offers where cancelled() || !owner.publish(offer.format, bytes: offer.bytes) {
                 _ = owner.empty()

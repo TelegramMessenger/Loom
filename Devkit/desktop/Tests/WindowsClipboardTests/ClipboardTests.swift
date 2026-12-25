@@ -14,10 +14,12 @@ final class FakeOwner: ClipboardOwner {
     var reads = 0
     var reportedSize: Int?
     var fail: Format?
+    var onOpen: (() -> Void)?
     var onRead: (() -> Void)?
 
     func open(writing: Bool) -> Bool {
         opens += 1
+        onOpen?()
         return opens > contention && ProcessInfo.processInfo.systemUptime >= busyUntil
     }
 
