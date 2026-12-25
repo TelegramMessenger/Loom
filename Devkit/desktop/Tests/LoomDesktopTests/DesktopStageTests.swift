@@ -1066,6 +1066,53 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(editor.text.hasPrefix("Rect(\"a\")"), editor.text)
     }
 
+    func testEscapeReachesTheNewestModalHandlerBeforeThePage() throws {
+        let source = """
+        state count = 0
+        on key(name) { if name == "escape" { count = count + 1 } }
+        Rect().fillWidth().fillHeight()
+        """
+        let page = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(origin: .zero, size: size), trust: .app)
+        try show(page)
+        XCTAssertTrue(window.makeFirstResponder(page))
+        let escape = try XCTUnwrap(LoomKeyNames.code(of: "escape"))
+        let code = UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "escape")))
+        let calendar = NSObject()
+        var heard: [String] = []
+        window.router.setKey(escape, with: self, priority: .modal) { _ in heard.append("sheet"); return .rejected }
+        window.router.setKey(escape, with: calendar, priority: .modal) { _ in heard.append("calendar"); return .invoked }
+        key(0, code, 0)
+        XCTAssertEqual(heard, ["calendar"])
+        XCTAssertEqual(page.runtime.value(of: "count"), .int(0))
+        window.router.removeKey(escape, of: calendar)
+        key(0, code, 0)
+        XCTAssertEqual(heard, ["calendar", "sheet"])
+        XCTAssertEqual(page.runtime.value(of: "count"), .int(1))
+        page.routesKeys = false
+        draw()
+        key(0, code, 0)
+        XCTAssertEqual(heard, ["calendar", "sheet", "sheet"])
+    }
+
+    func testEscapeCancelsMarkedTextBeforeTheModalHandler() throws {
+        prepareDesktopText()
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), frame: CGRect(origin: .zero, size: size), trust: .app)
+        let editor = LoomTypesetEditor()
+        editor.attach(to: view)
+        try show(view)
+        XCTAssertTrue(window.makeFirstResponder(view))
+        editor.mark("ni", selecting: NSRange(location: 2, length: 0), replacing: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(view.isComposingText)
+        var heard = 0
+        window.router.setKey(try XCTUnwrap(LoomKeyNames.code(of: "escape")), with: self, priority: .modal) { _ in heard += 1; return .invoked }
+        let code = UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "escape")))
+        key(0, code, 0)
+        XCTAssertFalse(view.isComposingText)
+        XCTAssertEqual(heard, 0)
+        key(0, code, 0)
+        XCTAssertEqual(heard, 1)
+    }
+
     func testEscapeAndASwipeGoBackAndAShortSwipeDoesNot() throws {
         let root = try startList()
         try click("first", in: root.document)

@@ -196,13 +196,17 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         if name == "tab", Desktop.documents?.takesTab(modifiers) == true { return }
         let isTyping = Desktop.stage?.takesTyping == true
         if !isTyping || !["a", "c", "x", "z"].contains(name), Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
-        if modifiers & 14 != 0 || isTyping || (name == "escape" && Desktop.screen?.editing == true), Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+        if name == "escape" {
+            if let screen = Desktop.screen, screen.keepsShortcuts { return screen.key(name, modifiers: modifiers) }
+            if Desktop.documents?.takesEscape(modifiers) == true { return }
+        }
+        if modifiers & 14 != 0 || isTyping || name == "escape", Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
         if Int(code) >= Screen.editKeys.count { return }
-        if name == "escape", Desktop.documents?.takesEscape(modifiers) == true { return }
         if Desktop.screen?.editing != true {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }
-            if name == "escape", Desktop.back?() == true { return }
-            if Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+            if name == "escape" {
+                if Desktop.stage == nil, Desktop.back?() == true { return }
+            } else if Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
             if name == "enter", Desktop.documents?.reader?.takesReturn() == true { return }
         }
         Desktop.screen?.key(name, modifiers: modifiers)

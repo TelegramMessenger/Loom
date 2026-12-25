@@ -81,7 +81,10 @@ extension LoomViewWindow: LoomRoutedWindow {
 
     private func route(_ event: LoomInputEvent) -> Bool {
         if event.eventKind == .keyDown {
-            if LoomKeyNames.navigation(event.keyCode) == "escape", cancelTextDrag() { return true }
+            if LoomKeyNames.navigation(event.keyCode) == "escape" {
+                if cancelTextDrag() { return true }
+                if let input = focusedTextInput, input.isComposingText { return input.takesKey(event) }
+            }
             return router.key(event, isKeyWindow: { isKeyWindow }) == .invoked || focusedTextInput?.takesKey(event) == true
         }
         guard event.eventKind != .keyUp else { return false }
