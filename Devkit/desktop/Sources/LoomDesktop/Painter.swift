@@ -673,7 +673,8 @@ final class Painter {
         let outer = (isCalm, replays, swapSide)
         (isCalm, replays) = (false, false)
         defer { (isCalm, replays, swapSide) = outer }
-        var old = swap.old
+        var old = swap.old, size = (animated(e, deferringWake: true).look?.frame ?? e.layerFrame).size
+        if look.changes?.isEmptied == true { size.height = 0 }
         let lead = e.leadInLayer
         old.frame = old.frame.offsetBy(dx: -lead.x, dy: -lead.y)
         func paint(_ old: Shown?) -> (Canvas) -> Void {
@@ -682,7 +683,7 @@ final class Painter {
                 self.drawAfresh(e, look, $0, visible, raised: raised)
             }
         }
-        cross(swap.move, swap.progress, by: (animated(e, deferringWake: true).look?.frame ?? e.layerFrame).size, on: canvas, from: paint(old), to: paint(nil))
+        cross(swap.move, swap.progress, by: size, on: canvas, from: paint(old), to: paint(nil))
     }
 
     private func cross(_ move: LoomSwapMove, _ progress: Double, by size: CGSize, on canvas: Canvas, from old: (Canvas) -> Void, to new: (Canvas) -> Void) {

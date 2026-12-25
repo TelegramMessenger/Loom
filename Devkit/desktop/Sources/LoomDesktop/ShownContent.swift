@@ -32,6 +32,8 @@ final class ShownContent {
 
     var frame: CGRect { (text?.frame ?? .zero).offsetBy(dx: -carried.x, dy: -carried.y) }
 
+    var isEmptied: Bool { text?.placed.string.isEmpty == true }
+
     func keep(turn: Int) { self.turn = turn }
 
     func forgetUndrawnText(turn: Int) -> Bool {

@@ -193,6 +193,21 @@ final class ContentTransitionTests: XCTestCase {
         }
     }
 
+    func testAChangedTextLeavesFromItsOldPlaceInARowThatGrows() throws {
+        prepareDesktopText()
+        for name in ["push", "pushUp"] {
+            let transition = try XCTUnwrap(LoomContentTransition.text(name, from: "One", to: "Two", reducesMotion: false))
+            let row = "HStack(spacing: 0) { Text(on ? \"Two\" : \"One\").fontSize(16).frame(width: 40, height: 24).contentTransition(\"\(name)\") Rect().fill(\"#ffffff00\").frame(width: on ? 50 : 10, height: 10) }"
+            try SwapPicture.assertMoves(row, transition, by: CGSize(width: 40, height: 24), at: 0.75)
+        }
+    }
+
+    func testAnEmptiedTextFadesInItsPlace() throws {
+        prepareDesktopText()
+        let transition = try XCTUnwrap(LoomContentTransition.text("push", from: "One", to: "", reducesMotion: false))
+        try SwapPicture.assertMoves(#"Text(on ? "" : "One").fontSize(16).frame(width: 40, height: 24).contentTransition("push")"#, transition, by: CGSize(width: 40, height: 0), at: 0.75)
+    }
+
     func testAFadeMixesBothPictures() throws {
         prepareDesktopText()
         let fade = try XCTUnwrap(LoomContentTransition.text("fade", from: "a", to: "b", reducesMotion: false))
