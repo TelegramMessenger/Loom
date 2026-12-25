@@ -40,11 +40,27 @@ public struct LoomCheckReport {
     public let skipped: Int
     public let issues: [LoomCheckIssue]
     public let message: String
+    public let costs: [String: LoomScreenCost]
+    public let costLimits: [String: [String: Double]]
+    public let costLimitSources: [String: String]
+    public let costRegressions: [String: [String]]
 
     public var ok: Bool { errors == 0 }
 
     public var payload: [String: Any] {
-        ["files": files, "checked": checked, "nodes": nodes, "issues": issues.map(\.dictionary)]
+        var result: [String: Any] = ["files": files, "checked": checked, "nodes": nodes, "issues": issues.map(\.dictionary)]
+        if costs.count == 1, let record = costs.values.first { result["cost"] = record.dictionary }
+        if costs.count > 1 { result["cost"] = costs.mapValues(\.dictionary) }
+        if costs.count == 1, let limits = costLimits.values.first { result["costLimit"] = limits }
+        if costs.count > 1, !costLimits.isEmpty { result["costLimit"] = costLimits }
+        if costs.count == 1, let source = costLimitSources.values.first { result["costLimitSource"] = source }
+        if costs.count > 1, !costLimitSources.isEmpty { result["costLimitSource"] = costLimitSources }
+        if costs.count == 1, let regressions = costRegressions.values.first {
+            result["costRegressions"] = regressions
+        } else if costs.count > 1, !costRegressions.isEmpty {
+            result["costRegressions"] = costRegressions
+        }
+        return result
     }
 
     public var json: Data {
@@ -305,6 +321,10 @@ public enum LoomPortableCheck {
         var checked = 0
         var skipped = 0
         var previousScreen: (url: URL, document: Document)?
+        var costs: [String: LoomScreenCost] = [:]
+        var costLimits: [String: [String: Double]] = [:]
+        var costLimitSources: [String: String] = [:]
+        var costRegressions: [String: [String]] = [:]
         for file in files {
             do {
                 if file.lastPathComponent.hasSuffix(".test.loom") {
@@ -357,6 +377,24 @@ public enum LoomPortableCheck {
                         }
                         previousScreen = (file.standardizedFile, doc)
                         nodes += doc.nodes.count
+                        let cost = LoomScreenCost.estimate(doc)
+                        let budget = try LoomScreenBudget(doc, file: file)
+                        costs[file.path] = cost
+                        if !budget.costLimits.isEmpty {
+                            costLimits[file.path] = budget.costLimits
+                            if let source = budget.costSource { costLimitSources[file.path] = source }
+                            let regressions = budget.costLimits.keys.sorted().compactMap { key -> String? in
+                                let value: Int
+                                switch key { case "views": value = cost.views; case "layers": value = cost.layers; case "blurs": value = cost.blurs; case "workPerRow": value = cost.workPerRow; case "workPerFrame": value = cost.workPerFrame; default: return nil }
+                                guard Double(value) > budget.costLimits[key, default: 0] else { return nil }
+                                let limit = String(format: "%.3f", budget.costLimits[key, default: 0])
+                                return key + " " + String(value) + " > " + limit
+                            }
+                            if !regressions.isEmpty {
+                                costRegressions[file.path] = regressions
+                                issues += regressions.map { LoomCheckIssue(file: file.path, severity: "warning", message: "screen cost budget: \($0)") }
+                            }
+                        }
                     } catch let error as CompileError where error.isViewlessModule {}
                 }
                 checked += 1
@@ -381,6 +419,11 @@ public enum LoomPortableCheck {
         let sidecars = files.filter { file in [".test.loom", ".mock.loom", ".mock.json"].contains { file.lastPathComponent.hasSuffix($0) } }.count
         let counts = sidecars > 0 ? " (\(files.count - sidecars) screens, \(sidecars) sidecars)" : ""
         let summary = "Checked \(checked)/\(files.count) files\(counts), \(errors) errors, \(warnings) warnings" + (skipped > 0 ? ", \(skipped) skipped" : "")
+        let costLines = costs.keys.sorted().flatMap { file -> [String] in
+            guard let cost = costs[file] else { return [] }
+            let header = "Cost \(file): views=\(cost.views), layers=\(cost.layers), blurs=\(cost.blurs), workPerRow=\(cost.workPerRow), workPerFrame=\(cost.workPerFrame)"
+            return [header] + cost.top.map(\.text)
+        }
         return LoomCheckReport(
             files: files.count,
             checked: checked,
@@ -389,7 +432,11 @@ public enum LoomPortableCheck {
             warnings: warnings,
             skipped: skipped,
             issues: issues,
-            message: ([summary] + lines).joined(separator: "\n")
+            message: ([summary] + lines + costLines).joined(separator: "\n"),
+            costs: costs,
+            costLimits: costLimits,
+            costLimitSources: costLimitSources,
+            costRegressions: costRegressions
         )
     }
 
