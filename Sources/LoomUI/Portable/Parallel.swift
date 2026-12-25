@@ -1,5 +1,23 @@
 import Foundation
 
+final class LoomAfterFrameWork {
+    private let queue: DispatchQueue
+    private var held: [() -> Void] = []
+
+    init(queue: DispatchQueue) { self.queue = queue }
+
+    func add(_ work: @escaping () -> Void) {
+        held.append(work)
+        if held.count == 1 { DispatchQueue.main.async { self.start() } }
+    }
+
+    func start() {
+        var taken: [() -> Void] = []
+        swap(&taken, &held)
+        for work in taken { queue.async(execute: work) }
+    }
+}
+
 enum LoomParallel {
     private final class Slot<T> {
         var value: T?
