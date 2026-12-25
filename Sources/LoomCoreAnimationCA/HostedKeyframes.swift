@@ -66,19 +66,14 @@ public enum LoomHostedKeyframes {
             let values = objects(channel.samples, color: color)
             let animation = CAKeyframeAnimation(keyPath: channel.keyPath)
             animation.values = values
-            if let times = plan.times(for: values.count) { animation.keyTimes = locations(times) }
+            if let times = plan.frames.times(for: values.count) { animation.keyTimes = locations(times) }
             animation.calculationMode = .linear
             animation.timingFunction = timeline
             if timeline == nil { animation.timingFunctions = curves.functions(for: channel.track, values: values.count) }
             animation.isAdditive = channel.additive
             animation.duration = plan.frames.duration
             if plan.startsLater { animation.beginTime = host.convertTime(plan.frames.since ?? now, from: nil) + plan.frames.delay }
-            switch plan.fill {
-            case .removed: break
-            case .backwards: animation.fillMode = .backwards
-            case .forwards: animation.fillMode = .forwards
-            case .both: animation.fillMode = .both
-            }
+            animation.fillMode = CAMediaTimingFillMode(before: plan.startsLater, after: plan.keeps)
             if plan.keeps { animation.isRemovedOnCompletion = false }
             if index == plan.channels.count - 1, let completion { animation.delegate = LoomAnimationCompletion { _ in completion() } }
             host.add(animation, forKey: plan.name(of: channel, key: key))

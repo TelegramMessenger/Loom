@@ -77,6 +77,7 @@ final class PortableKeyframeMaskTests: XCTestCase {
         XCTAssertTrue(motion.mirrorKeyframes(of: "reveal", onto: view) { ends += 1 })
         assert(view.shownMask, CGRect(x: 10, y: 55, width: 20, height: 10), radius: 4)
         XCTAssertEqual(view.layer?.mask?.cornerCurve, .continuous)
+        XCTAssertEqual(view.shownMask?.isContinuous, true)
         pass(0.5)
         assert(view.shownMask, CGRect(x: 5, y: 27.5, width: 60, height: 45), radius: 8)
         XCTAssertEqual(ends, 0)
@@ -87,6 +88,20 @@ final class PortableKeyframeMaskTests: XCTestCase {
         motion.stopMirroringKeyframes(onto: view)
         XCTAssertNil(view.shownMask)
         XCTAssertNil(view.layer?.mask)
+    }
+
+    func testTheCornersOfAMaskFollowItsOwnCurveBeforeTheOneOfTheView() {
+        XCTAssertEqual([SimpleLayer().cornerCurve, page().layer?.cornerCurve], [.circular, .continuous])
+        for (curve, expected) in [(SimpleLayer.CornerCurve.circular, false), (.continuous, true)] {
+            let view = page()
+            view.layer?.cornerCurve = curve
+            view.applyKeyframes(frames(reveal), options(), completion: nil)
+            XCTAssertEqual(view.shownMask?.isContinuous, expected, "\(curve)")
+            var round = frames(reveal)
+            round.maskCircular = true
+            view.applyKeyframes(round, options(), completion: nil)
+            XCTAssertEqual(view.shownMask?.isContinuous, false, "\(curve)")
+        }
     }
 
     func testAnInvertedMaskKeepsWhatIsOutside() throws {

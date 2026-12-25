@@ -879,7 +879,7 @@ mod tests {
 mod shots {
     use super::*;
     use super::super::{STAGE, loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, loom_smooth_corners, loom_text_paint};
-    use super::super::soft::{loom_turn_begin, loom_turn_end};
+    use super::super::soft::{loom_reveal_begin, loom_reveal_end, loom_turn_begin, loom_turn_end};
     use crate::desktop::{blend::capture::{near, quad, shot, shot_at}, glass::loom_glass, text::{loom_text_begin, loom_text_end, loom_text_line, loom_text_span}};
     use std::cell::Cell;
 
@@ -1062,6 +1062,31 @@ mod shots {
         loom_quad(x, y, w, h, a, b, c, d, 0x000000ff, 0., 0);
         loom_group_end(0, 1.);
         quad(70., 5., 30., 0x8000ff80);
+    }
+
+    #[test]
+    fn a_mask_with_continuous_corners_has_the_outline_of_such_a_view() {
+        fn view(w: f32, h: f32, radius: f32) {
+            quad(0., 0., 80., 0xffffffff);
+            loom_smooth_corners(true);
+            loom_quad(10., 10., w, h, radius, radius, radius, radius, 0x000000ff, 0., 0);
+        }
+        fn mask(w: f32, h: f32, radius: f32, smooth: bool) {
+            quad(0., 0., 80., 0xffffffff);
+            loom_reveal_begin();
+            quad(0., 0., 80., 0x000000ff);
+            loom_smooth_corners(smooth);
+            assert!(loom_reveal_end(w, h, radius, false, 1., 0., 0., 1., 10., 10.));
+        }
+        let shots = [
+            (shot("smooth", 80., || view(60., 60., 16.)), shot("masked", 80., || mask(60., 60., 16., true)), shot("round", 80., || mask(60., 60., 16., false))),
+            (shot("smooth-low", 80., || view(60., 40., 16.)), shot("masked-low", 80., || mask(60., 40., 16., true)), shot("round-low", 80., || mask(60., 40., 16., false))),
+            (shot("smooth-tight", 80., || view(60., 50., 20.)), shot("masked-tight", 80., || mask(60., 50., 20., true)), shot("round-tight", 80., || mask(60., 50., 20., false))),
+        ];
+        for (view, mask, round) in shots {
+            let far = |other: &image::RgbaImage| view.pixels().zip(other.pixels()).map(|(a, b)| a.0[0].abs_diff(b.0[0])).max().unwrap();
+            assert!(far(&mask) < 60 && far(&round) > 90, "{} {}", far(&mask), far(&round));
+        }
     }
 
     #[test]

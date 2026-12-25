@@ -412,10 +412,11 @@ extension Renderer {
         }
         let anchored = e.style.anchor != .null
         var shapes: [CAShapeLayer]?
-        for (track, values) in k.values {
+        for track in k.values.keys {
+            guard let values = k.played(track, maximumBlur: Double(limits.blur)) else { continue }
             if track == "reveal" {
                 if let text = l as? TextLayer, let box = text.box, l.mask == nil || l.mask is LoomRevealMask {
-                    let counts = LoomKeyframeSamples.revealCounts(from: values.first, to: values.last, total: box.string.length)
+                    let counts = LoomRevealSteps.counts(from: values.first, to: values.last, total: box.string.length)
                     let origin = TextLayer.origin(box, bounds: l.bounds, inset: text.inset, align: text.align)
                     let paths = box.revealPaths(counts, origin: origin, bounds: l.bounds)
                     let mask = (l.mask as? LoomRevealMask) ?? LoomRevealMask()
@@ -429,7 +430,7 @@ extension Renderer {
             }
             if LoomKeyframes.shapeTracks.contains(track) {
                 if shapes == nil { shapes = Renderer.strokeShapes(l) }
-                let numbers = values.map { NSNumber(value: LoomKeyframeSamples.stroke(track, $0)) }
+                let numbers = values.map { NSNumber(value: $0) }
                 for shape in shapes ?? [] { shape.add(make(track, numbers, track: track), forKey: "loom.kf." + track) }
                 continue
             }
@@ -443,10 +444,9 @@ extension Renderer {
             }
             if LoomKeyframes.maskTracks.contains(track) { continue }
             guard let path = Renderer.keyframePaths[track] else { continue }
-            if LoomKeyframeGeometry.foldsOffset(k, track) { continue }
             if track == "blur" {
                 if !l.hasFilters { LoomBlur.install(l, radius: 0) }
-                LoomBlur.animate(l, make(path, values.map { NSNumber(value: min(Double(limits.blur), max(0, $0))) }, track: track), key: LoomBlur.keyframeKey)
+                LoomBlur.animate(l, make(path, values.map { NSNumber(value: $0) }, track: track), key: LoomBlur.keyframeKey)
                 continue
             }
             let sign = track == "x" && e.mirroredInParent ? -1 : Renderer.mirrorSign(track, e.style, on: l)
@@ -467,9 +467,7 @@ extension Renderer {
         if l.shadowPath != nil, let paths = Renderer.roundedRectFrames(k.values["width"], k.values["height"], k.values["cornerRadius"], bounds: l.bounds, radius: l.cornerRadius) {
             l.add(make("shadowPath", paths, track: k.values["width"] != nil ? "width" : (k.values["height"] != nil ? "height" : "cornerRadius")), forKey: "loom.kf.shadowPath")
         }
-        if k.values.keys.contains(where: LoomKeyframes.maskTracks.contains) {
-            LoomKeyframeMaskPlan(k, bounds: l.bounds).apply(to: l, make: { make($0, $1, additive: $2, track: $3) })
-        }
+        LoomKeyframeMaskPlan(k, bounds: l.bounds)?.apply(to: l, make: { make($0, $1, additive: $2, track: $3) })
         for (track, values) in k.colors {
             let colors = values.map { ColorRef($0).map { theme.color($0, default: "text") } ?? CGColor.clear }
             if track == "foreground", let shape = l.sublayers?.first(where: { $0 is LoomPathLayer }) {

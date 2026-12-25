@@ -12,6 +12,7 @@ public final class LoomViewLayer: SimpleLayer {
         self.view = view
         super.init()
         keeper = view
+        cornerCurve = .continuous
         view.pose = { [weak self] in
             guard let self, self.runs != nil || self.keyframes != nil || self.press != nil || self.isConcealed || self.isBackfaceHidden || !self.placedTransform.isIdentity else { return nil }
             let transforms = self.cullsBackface || self.runs?.pose.shows("transform") == true

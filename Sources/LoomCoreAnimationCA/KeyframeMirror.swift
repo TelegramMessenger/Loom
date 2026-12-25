@@ -5,19 +5,18 @@ public extension CALayer {
     var loomPosition: CGPoint { CGPoint(x: position.x + transform.m41, y: position.y + transform.m42) }
 
     func stopLoomMotion() {
-        for key in animationKeys() ?? [] where key.hasPrefix(LoomKeyframeMirroring.keyPrefix) { removeAnimation(forKey: key) }
+        for key in animationKeys() ?? [] where key.hasPrefix(LoomKeyframeMirrorSampling.keyPrefix) { removeAnimation(forKey: key) }
     }
 }
 
-public enum LoomKeyframeMirroring {
-    public static let keyPrefix = LoomKeyframeMirrorSampling.keyPrefix
-    public static let maskName = LoomKeyframeMirrorSampling.maskName
-    public static let transformTracks = LoomKeyframeMirrorSampling.transformTracks
-    public static let keys = LoomKeyframeMirrorSampling.keys
+extension CAMediaTimingFillMode {
+    init(before: Bool, after: Bool) { self = before ? after ? .both : .backwards : after ? .forwards : .removed }
+}
 
+public enum LoomKeyframeMirroring {
     public static func remove(from layer: CALayer) {
-        for key in keys { layer.removeAnimation(forKey: key) }
-        if layer.mask?.name == maskName { layer.mask = nil }
+        for key in LoomKeyframeMirrorSampling.keys { layer.removeAnimation(forKey: key) }
+        if layer.mask?.name == LoomKeyframeMirrorSampling.maskName { layer.mask = nil }
     }
 
     public static func hasBlurFilter(_ layer: CALayer) -> Bool {
@@ -42,8 +41,8 @@ public enum LoomKeyframeMirroring {
             a.duration = plan.duration
             a.repeatCount = plan.repeatCount
             a.autoreverses = plan.autoreverses
-            a.isRemovedOnCompletion = plan.removedWhenDone
-            a.fillMode = fillMode(plan.fill)
+            a.isRemovedOnCompletion = plan.repeatCount != .infinity && !plan.holds
+            a.fillMode = CAMediaTimingFillMode(before: plan.begin != nil, after: plan.holds)
             if let begin = plan.begin { a.beginTime = layer.convertTime(begin.since ?? CACurrentMediaTime(), from: nil) + begin.delay }
             if let delegate = end {
                 a.delegate = delegate
@@ -56,24 +55,15 @@ public enum LoomKeyframeMirroring {
             let path = track.property == .blur ? LoomBlurFilter.keyPath : track.property.rawValue
             layer.add(make(path, values(track.samples, on: layer), additive: false, track: track.curveTrack, times: track.times), forKey: track.property.key)
         }
-        if plan.animatesMask {
+        if k.hasMask {
             let down = layer.superlayer.map { layer.convert(CGPoint(x: 0, y: 1), to: $0).y - layer.convert(CGPoint.zero, to: $0).y } ?? (flipped == flippedSuperview ? 1 : -1)
             let maskYSign = LoomKeyframeMirrorSampling.maskYSign(flippedSuperview: flippedSuperview, down: Double(down))
-            LoomKeyframeMaskPlan(k, bounds: layer.bounds, ySign: maskYSign).apply(to: layer, name: maskName, keyPrefix: keyPrefix) { path, values, additive, track in
-                make(path, values, additive: additive, track: track, times: plan.maskTimes(count: values.count))
+            LoomKeyframeMaskPlan(k, bounds: layer.bounds, ySign: maskYSign)?.apply(to: layer, name: LoomKeyframeMirrorSampling.maskName, keyPrefix: LoomKeyframeMirrorSampling.keyPrefix) { path, values, additive, track in
+                make(path, values, additive: additive, track: track, times: k.times(for: values.count))
             }
         }
         if let end {
             DispatchQueue.main.async { end.animationDidStop(CAAnimation(), finished: true) }
-        }
-    }
-
-    private static func fillMode(_ fill: LoomKeyframeMirrorPlan.Fill) -> CAMediaTimingFillMode {
-        switch fill {
-        case .none: return .removed
-        case .before: return .backwards
-        case .after: return .forwards
-        case .both: return .both
         }
     }
 
@@ -101,7 +91,7 @@ public extension LoomKeyframeMaskPlan {
         let black = CGColor(gray: 0, alpha: 1)
         mask.name = name
         mask.actions = ["position": NSNull(), "bounds": NSNull(), "backgroundColor": NSNull(), "cornerRadius": NSNull(), "onOrderIn": NSNull(), "onOrderOut": NSNull()]
-        if #available(macOS 10.15, *) { mask.cornerCurve = corner == .continuous ? .continuous : corner == .circular ? .circular : layer.cornerCurve }
+        if #available(macOS 10.15, *) { mask.cornerCurve = isContinuous(on: layer.cornerCurve == .continuous) ? .continuous : .circular }
         mask.backgroundColor = inverted ? nil : black
         mask.borderColor = inverted ? black : nil
         mask.borderWidth = CGFloat(ring)

@@ -98,6 +98,33 @@ final class KeyframeSamplerTests: XCTestCase {
         }
     }
 
+    func testATrackStartsAtTheMomentThatTheDocumentKnowsOrNow() {
+        func progress(_ mediaOffset: Double = 0, _ change: (inout LoomKeyframes) -> Void = { _ in }) -> Double? {
+            var k = keyframes(duration: 2)
+            change(&k)
+            return LoomKeyframeClock(k, from: 101, mediaOffset: mediaOffset) { $0 - 1 }.progress(at: 101)
+        }
+        assertEqual([progress(), progress { $0.delay = 0.5 }, progress { $0.offset = 0.5 }], [0.5, 0.25, 0.75])
+        assertEqual([progress { $0.since = 101.5 }, progress(50) { ($0.since, $0.delay) = (150.5, 0.5) }], [0.25, 0.5])
+        assertEqual([progress { $0.globalPhase = true }, progress { ($0.globalPhase, $0.delay) = (true, 1.5) }], [nil, 0])
+        assertEqual([progress { ($0.globalPhase, $0.repeatCount, $0.delay) = (true, 3, 0.5) }, progress { ($0.globalPhase, $0.autoreverse, $0.repeatCount) = (true, true, 3) }], [0, 1])
+        XCTAssertEqual(LoomKeyframeClock(keyframes(), from: 5).end, 6)
+    }
+
+    func testATrackPlaysTheValuesThatTheMacPlays() {
+        var k = keyframes()
+        k.values = ["x": [0, 4], "y": [1, 2, 3], "blur": [-4, 900], "lineWidth": [-2, 7], "strokeEnd": [-2, 7], "lineDashPhase": [-2, 7], "opacity": []]
+        XCTAssertEqual(["x", "y", "blur", "lineWidth", "strokeEnd", "lineDashPhase"].map { k.played($0) }, [[0, 4], [1, 2, 3], [0, 200], [0, 7], [0, 1], [-2, 7]])
+        XCTAssertNil(k.played("opacity") ?? k.played("scale"))
+        k.trackCurves = ["x": .named("easeIn")]
+        XCTAssertLessThan(k.track("x")?.value(at: 0.5) ?? 9, 1.5)
+        XCTAssertEqual(k.track("blur")?.value(at: 0.5), 100)
+        XCTAssertEqual(k.played("blur", maximumBlur: 30), [0, 30])
+        k.lists["matrix"] = [.list([]), .list([])]
+        XCTAssertNil(k.track("x"))
+        XCTAssertNotNil(k.track("y"))
+    }
+
     func testWarpPlaysAPartOfTheTrackOnItsOwnCurve() {
         let track = LoomKeyframeTrack([0, 12, -6, 3], in: keyframes(times: [0, 0.3, 0.6, 1], curves: [.named("easeIn"), overshoot]))
         let expected: [(LoomTiming, [Double])] = [

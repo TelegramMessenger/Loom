@@ -9,11 +9,40 @@ final class PortableViewScaleTests: XCTestCase {
     func testAViewPlaysMirroredScaleTracksAroundItsMiddle() {
         let window = LoomViewWindow(size: CGSize(width: 200, height: 200)), view = LoomHostView(frame: CGRect(x: 20, y: 10, width: 100, height: 80))
         window.root.addSubview(view)
-        view.applyKeyframes(LoomKeyframes(values: ["scale": [0.5, 0.5], "scaleY": [0.5, 0.5]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear")),
-                            LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)
-        XCTAssertEqual(view.shownFrame, CGRect(x: 45, y: 40, width: 50, height: 20))
+        for anchor in [CGPoint(x: 0.5, y: 0.5), .zero] {
+            view.layer?.anchorPoint = anchor
+            view.applyKeyframes(LoomKeyframes(values: ["scale": [0.5, 0.5], "scaleY": [0.5, 0.5]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear")),
+                                LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)
+            XCTAssertEqual(view.shownFrame, CGRect(x: 45, y: 40, width: 50, height: 20), "\(anchor)")
+        }
         view.removeKeyframes()
         XCTAssertEqual(view.shownFrame, view.frame)
+    }
+
+    func testALayerPlaysKeyframesOverItsOwnPlaceAsOnTheMac() {
+        var time = LoomHostMotion.latest + 1
+        LoomHostMotion.now = { time }
+        defer { LoomHostMotion.now = { LoomHostClock.now } }
+        let layer = SimpleLayer()
+        layer.anchorPoint = .zero
+        layer.frame = CGRect(x: 20, y: 10, width: 100, height: 80)
+        layer.opacity = 0.5
+        func play(_ values: [String: [Double]], curves: [String: LoomTiming] = [:]) {
+            var frames = LoomKeyframes(values: values, duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear"))
+            frames.trackCurves = curves
+            layer.applyKeyframes(frames, LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)
+        }
+        play(["scaleX": [0.5, 0.5], "scale": [0.5, 0.5], "x": [4, 4], "opacity": [0.5, 2]])
+        XCTAssertEqual(layer.shownFrame, CGRect(x: 61.5, y: 30, width: 25, height: 40), "around its middle, wherever its anchor is")
+        XCTAssertEqual(layer.shownOpacity, 0.25, accuracy: 1e-9, "times its own opacity")
+        play(["x": [0, 100], "y": [0, 40]], curves: ["x": .named("easeIn")])
+        time += 0.5
+        LoomHostMotion.advance(to: time)
+        XCTAssertEqual(layer.shownFrame.minX, 70, accuracy: 1e-6, "one curve for the whole pose")
+        XCTAssertEqual(layer.shownFrame.minY, 30, accuracy: 1e-6)
+        play(["scale": [.nan, .nan], "x": [.infinity, .infinity], "opacity": [.nan, .nan]])
+        XCTAssertEqual(layer.shownFrame, CGRect(x: 20, y: 10, width: 100, height: 80))
+        layer.removeKeyframes()
     }
 
     func testAPressedHostScalesWithTheSpringOfTheMacAndComesBack() throws {

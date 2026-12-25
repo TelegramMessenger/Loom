@@ -147,6 +147,7 @@ final class AnimationTests: XCTestCase {
     func testEffectKeyframesClampAndRespectReducedMotion() throws {
         let stage = try box(#".shadow(radius: 3).keyframes(blur: [-10, 300], shadowOpacity: [0, 3], width: [40, -60], duration: 1, curve: "linear").scrub(by: 0.5)"#)
         let sample = try stage.paint(2)
+        XCTAssertEqual(try box(".keyframes(blur: [12, 0], duration: 1, curve: [0.3, 4, 0.7, 1]).scrub(by: 0.5)").paint(2).look.blur, 0)
         XCTAssertEqual(sample.look.blur, 100)
         XCTAssertEqual(sample.look.shadowOpacity, 1)
         XCTAssertEqual(sample.look.frame.width, 0)
@@ -187,6 +188,29 @@ final class AnimationTests: XCTestCase {
         XCTAssertNil(try toggled.paint(2.6).wake)
         let cleared = try toggled.paint(3.0, ["on": .bool(false)])
         XCTAssertNil(cleared.look.revealMask)
+    }
+
+    func testTheCornersOfAKeyframeMaskHaveTheCurveOfTheDocument() throws {
+        let plain = "", smooth = #".cornerRadius(8, curve: "continuous")"#
+        let curves = [(plain, "", false), (plain, #", maskCurve: "continuous""#, true), (smooth, "", true), (smooth, #", maskCurve: "circular""#, false)]
+        for (corners, curve, expected) in curves {
+            let stage = try box("\(corners).keyframes(maskWidth: [40, 10], maskRadius: [4, 4], duration: 1\(curve))")
+            for time in [2.0, 2.5, 4] {
+                XCTAssertEqual(try stage.paint(time).look.revealMask?.isContinuous, expected, "\(corners)\(curve) \(time)")
+            }
+            stage.painter.reducesMotion = true
+            XCTAssertEqual(try stage.paint(5).look.revealMask?.isContinuous, expected, "\(corners)\(curve) reduced")
+        }
+    }
+
+    func testCornersThatMoveKeepTheirCurve() throws {
+        for (curve, expected) in [("continuous", true), ("circular", false)] {
+            let stage = try box(".cornerRadius(8, curve: \"\(curve)\").keyframes(cornerRadius: [0, 16], duration: 1, curve: \"linear\")")
+            _ = try stage.paint(2)
+            let moving = try stage.paint(2.5).look.radii, rest = try stage.paint(4).look.radii
+            XCTAssertEqual([moving.tl, rest.tl], [8, 8])
+            XCTAssertEqual([moving.isSmooth, rest.isSmooth], [expected, expected], curve)
+        }
     }
 
     func testTheLastKeyframeMaskStaysWithReducedMotion() throws {

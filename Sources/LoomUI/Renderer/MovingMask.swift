@@ -36,11 +36,7 @@ extension Painter {
     }
 }
 
-struct KeyframeMask {
-    let rect: CGRect
-    let radius: Double
-    let inverted: Bool
-
+extension LoomKeyframeMask {
     func draw(_ c: Canvas, visible: Area, _ body: (Canvas, Area) -> Void) {
         let area = c.t.area(rect)
         if rect.isEmpty || !area.touches(visible) {
@@ -54,6 +50,7 @@ struct KeyframeMask {
         let t = c.t, origin = t.apply(rect.origin)
         loom_reveal_begin()
         body(c, visible)
+        if isContinuous { loom_smooth_corners(true) }
         _ = loom_reveal_end(Float(rect.width), Float(rect.height), Float(radius), inverted, Float(t.a), Float(t.b), Float(t.c), Float(t.d), Float(origin.x), Float(origin.y))
     }
 }
@@ -92,9 +89,9 @@ extension Typesetter.Placed {
 }
 
 extension Painter {
-    func keyframeMasks(_ e: Element, _ shown: Moving?, _ bounds: CGRect) -> [KeyframeMask]? {
+    func keyframeMasks(_ e: Element, _ shown: Moving?, _ bounds: CGRect) -> [LoomKeyframeMask]? {
         if let mask = shown?.revealMask { return [mask] }
         guard let reveal = shown?.reveal else { return nil }
-        return type.placed(e).bands(reveal, at: contentBounds(e, bounds).origin, in: bounds.size)?.map { KeyframeMask(rect: $0, radius: 0, inverted: false) }
+        return type.placed(e).bands(reveal, at: contentBounds(e, bounds).origin, in: bounds.size)?.map { LoomKeyframeMask(rect: $0) }
     }
 }

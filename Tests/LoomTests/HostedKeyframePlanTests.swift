@@ -110,22 +110,23 @@ final class HostedKeyframePlanTests: XCTestCase {
 
     func testTimesApplyOnlyToATrackOfTheSameLength() throws {
         let plan = try XCTUnwrap(plan(["opacity": [0, 1, 0], "x": [0, 1], "times": [0, 0.3, 1], "duration": 1]))
-        XCTAssertEqual(plan.times(for: 3), [0, 0.3, 1])
-        XCTAssertNil(plan.times(for: 2))
+        XCTAssertEqual(plan.frames.times(for: 3), [0, 0.3, 1])
+        XCTAssertNil(plan.frames.times(for: 2))
     }
 
     func testATrackIsShownBeforeItStartsAndAfterItEndsOnlyWhenAsked() throws {
-        func fill(_ extra: LoomRecord) throws -> LoomHostedKeyframePlan.Fill {
+        func shown(_ extra: LoomRecord) throws -> [Bool] {
             var record: LoomRecord = ["opacity": [0, 1], "duration": 1]
             for (key, value) in extra { record[key] = value }
-            return try XCTUnwrap(plan(.record(record))).fill
+            let plan = try XCTUnwrap(plan(.record(record)))
+            return [plan.startsLater, plan.keeps]
         }
-        XCTAssertEqual(try fill([:]), .removed)
-        XCTAssertEqual(try fill(["delay": 0.1]), .backwards)
-        XCTAssertEqual(try fill(["since": 12]), .backwards)
-        XCTAssertEqual(try fill(["keep": true]), .forwards)
-        XCTAssertEqual(try fill(["keep": true, "delay": 0.1]), .both)
-        XCTAssertEqual(try fill(["keep": true, "since": 12]), .both)
+        XCTAssertEqual(try shown([:]), [false, false])
+        XCTAssertEqual(try shown(["delay": 0.1]), [true, false])
+        XCTAssertEqual(try shown(["since": 12]), [true, false])
+        XCTAssertEqual(try shown(["keep": true]), [false, true])
+        XCTAssertEqual(try shown(["keep": true, "delay": 0.1]), [true, true])
+        XCTAssertEqual(try shown(["keep": true, "since": 12]), [true, true])
     }
 
     func testOneCurveCanCoverTheWholeTimeline() {

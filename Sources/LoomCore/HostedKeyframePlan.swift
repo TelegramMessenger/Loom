@@ -33,13 +33,6 @@ package struct LoomHostedKeyframePlan {
         }
     }
 
-    package enum Fill: Equatable {
-        case removed
-        case backwards
-        case forwards
-        case both
-    }
-
     package static let tracks = ["x", "y", "width", "height", "cornerRadius", "opacity", "strokeEnd"]
     private static let geometry: Set<String> = ["x", "y", "width", "height"]
 
@@ -128,20 +121,11 @@ package struct LoomHostedKeyframePlan {
         channels.first { $0.track == track }?.samples
     }
 
-    package func times(for count: Int) -> [Double]? {
-        frames.times.flatMap { $0.count == count ? $0 : nil }
-    }
-
     package func name(of channel: Channel, key: String) -> String {
         !absolute && channels.count == 1 ? key : key + "." + channel.track
     }
 
     package var startsLater: Bool { frames.delay > 0 || frames.since != nil }
-
-    package var fill: Fill {
-        if keeps { return startsLater ? .both : .forwards }
-        return startsLater ? .backwards : .removed
-    }
 
     package var strokeMaskLifetime: Double? {
         if keeps, let last = frames.values["strokeEnd"]?.last, last < 1 { return nil }

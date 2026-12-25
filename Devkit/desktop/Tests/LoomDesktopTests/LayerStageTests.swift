@@ -689,6 +689,21 @@ final class LayerStageTests: XCTestCase {
         }
     }
 
+    func testAMirroredMaskShowsTheCurveOfItsCorners() throws {
+        func mask(_ e: Element) -> LoomKeyframes? {
+            if let frames = e.style.keyframes, frames.values["maskRadius"] != nil { return frames }
+            return e.children.lazy.compactMap(mask).first
+        }
+        for isContinuous in [false, true] {
+            var frames = still(["maskWidth": 120, "maskHeight": 120, "maskRadius": 40])
+            (frames.maskContinuous, frames.maskCircular) = (isContinuous, !isContinuous)
+            try playing(page(), frames) { pass in
+                pass(0)
+                XCTAssertEqual(mask(stage.screen.runtime.root).map { [$0.maskContinuous, $0.maskCircular] }, [isContinuous, !isContinuous])
+            }
+        }
+    }
+
     func testAPopoverGrowsOrIsUncoveredFromItsSource() throws {
         let points = [(50, 200), (72, 206), (84, 200), (110, 120), (290, 60)]
         for (motion, start) in [(LoomPopoverSurface.Motion.classic, "clear"), (.reveal, "red")] {

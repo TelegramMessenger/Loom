@@ -32,11 +32,12 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
         let frames = LoomMotionLimits(duration: options.maximumDuration, repeats: options.maximumRepeats).limited(frames)
         let clock = LoomKeyframeClock(frames, start: (frames.since ?? LoomHostMotion.now()) + frames.delay)
         let tracks = Dictionary(uniqueKeysWithValues: frames.values.map { ($0.key, LoomKeyframeTrack($0.value, in: frames, named: $0.key)) })
+        let transform = LoomKeyframeMirrorSampling.transformPlan(for: frames, flippedSuperview: true), opacity = Double(layer.opacity)
         let mask = LoomLayerKeyframeMask(frames, on: layer), end = options.holdsLastFrame && frames.autoreverse ? 0.0 : 1.0
         sample = {
             let progress = clock.progress(at: LoomHostMotion.now())
             mask?.show(at: progress ?? end)
-            return (Self.pose(tracks, at: progress ?? end), progress == nil)
+            return (Self.pose(tracks, transform, over: opacity, at: progress ?? end), progress == nil)
         }
         self.mask = mask
         transitionEnd = frames.repeatCount == 0 && !frames.autoreverse ? LoomHostMotion.now() + clock.duration - clock.elapsed(at: LoomHostMotion.now()) : nil
@@ -82,13 +83,14 @@ final class LoomLayerKeyframes: LoomHostMotionPlayer {
         if completesWhenCut { done?(false) }
     }
 
-    func restMask() { mask?.rest() }
+    func restMask() { mask?.show(at: .infinity) }
 
-    private static func pose(_ tracks: [String: LoomKeyframeTrack], at progress: Double) -> Pose {
-        func value(_ name: String) -> Double? { tracks[name].map { $0.value(at: progress) }.flatMap { $0.isFinite ? LoomLayerKeyframeMask.bounded($0) : nil } }
-        let scale = value("scale") ?? 1
-        return Pose(opacity: value("opacity").map { min(1, max(0, $0)) }, offset: CGPoint(x: value("x") ?? 0, y: value("y") ?? 0),
-                    scale: CGSize(width: scale * (value("scaleX") ?? 1), height: scale * (value("scaleY") ?? 1)), cornerRadius: value("cornerRadius").map { max(0, $0) })
+    private static func pose(_ tracks: [String: LoomKeyframeTrack], _ transform: LoomKeyframeMirrorSampling.TransformPlan?, over opacity: Double, at progress: Double) -> Pose {
+        func value(_ name: String) -> Double? { tracks[name].map { $0.value(at: progress) }.flatMap { $0.isFinite ? LoomKeyframes.bounded($0) : nil } }
+        let shown = transform?.sample(at: progress)
+        let scale = CGSize(width: LoomKeyframes.bounded(shown?.scaleX ?? 1, else: 1), height: LoomKeyframes.bounded(shown?.scaleY ?? 1, else: 1))
+        let offset = CGPoint(x: LoomKeyframes.bounded(shown?.x ?? 0), y: LoomKeyframes.bounded(shown?.y ?? 0))
+        return Pose(opacity: value("opacity").map { min(1, max(0, $0)) * opacity }, offset: offset, scale: scale, cornerRadius: value("cornerRadius").map { max(0, $0) })
     }
 }
 

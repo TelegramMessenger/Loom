@@ -25,17 +25,21 @@ public enum LoomKeyframeMirrorSampling {
             self.scaleY = scaleY
             self.angleRadians = angleRadians
         }
+
+        func blended(_ to: TransformSample, _ t: Double) -> TransformSample {
+            func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * t }
+            return TransformSample(x: mix(x, to.x), y: mix(y, to.y), scaleX: mix(scaleX, to.scaleX), scaleY: mix(scaleY, to.scaleY), angleRadians: mix(angleRadians, to.angleRadians))
+        }
     }
 
     public struct TransformPlan: Equatable {
         public let samples: [TransformSample]
         public let track: String?
         public let times: [Double]?
+        fileprivate let segments: LoomKeyframeSegments
 
-        public init(samples: [TransformSample], track: String?, times: [Double]?) {
-            self.samples = samples
-            self.track = track
-            self.times = times
+        public func sample(at progress: Double) -> TransformSample? {
+            segments.sample(at: progress).map { samples[$0.from].blended(samples[$0.to], $0.fraction) }
         }
     }
 
@@ -63,18 +67,6 @@ public enum LoomKeyframeMirrorSampling {
         min(delay, maximum)
     }
 
-    public static func clampedOpacities(_ opacities: [Double], modelOpacity: Double) -> [Double] {
-        opacities.map { min(1, max(0, $0)) * modelOpacity }
-    }
-
-    public static func clampedCornerRadii(_ radii: [Double]) -> [Double] {
-        radii.map { max(0, $0) }
-    }
-
-    public static func clampedBlurRadii(_ radii: [Double], maximumBlur: Double) -> [Double] {
-        radii.map { min(maximumBlur, max(0, $0)) }
-    }
-
     public static func transformPlan(for k: LoomKeyframes, flippedSuperview: Bool) -> TransformPlan? {
         let present = transformTracks.filter { k.values[$0] != nil }
         guard !present.isEmpty else { return nil }
@@ -82,11 +74,11 @@ public enum LoomKeyframeMirrorSampling {
         let counts = present.compactMap { k.values[$0]?.count }
         let count = counts.max() ?? 2
         let uniform = counts.allSatisfy { $0 == count }
-        let times = uniform && k.times?.count == count ? k.times : nil
+        let times = uniform ? k.times(for: count) : nil
         let fractions = (0..<count).map { times?[$0] ?? Double($0) / Double(max(1, count - 1)) }
         func value(_ track: String, _ i: Int, _ fallback: Double) -> Double {
             guard let values = k.values[track] else { return fallback }
-            return uniform ? values[i] : sample(values, times: k.times?.count == values.count ? k.times : nil, at: fractions[i])
+            return uniform ? values[i] : sample(values, times: k.times(for: values.count), at: fractions[i])
         }
         let samples: [TransformSample] = (0..<count).map { i in
             let scale = value("scale", i, 1)
@@ -101,7 +93,10 @@ public enum LoomKeyframeMirrorSampling {
                 angleRadians: angle
             )
         }
-        return TransformPlan(samples: samples, track: present.count == 1 ? present[0] : nil, times: times)
+        let track = present.count == 1 ? present[0] : nil
+        var paced = k
+        paced.times = times
+        return TransformPlan(samples: samples, track: track, times: times, segments: LoomKeyframeSegments(count: count, in: paced, named: track))
     }
 
     public static func maskYSign(flippedSuperview: Bool, down: Double) -> Double {

@@ -30,9 +30,7 @@ public enum LoomHostedKeyframes {
             var run = LoomLayerRun(channel.keyPath, values: values, begin: begin, duration: plan.frames.duration,
                                    sample: LoomRunCurves.samples(plan.frames, count: values.count, track: channel.track, timeline: timeline))
             run.additive = channel.additive
-            run.fillsBefore = plan.fill == .backwards || plan.fill == .both
-            run.fillsAfter = plan.fill == .forwards || plan.fill == .both
-            run.removes = !plan.keeps
+            (run.fillsBefore, run.fillsAfter, run.removes) = (plan.startsLater, plan.keeps, !plan.keeps)
             if index == plan.channels.count - 1, let completion { run.completion = { _ in completion() } }
             LoomLayerRuns.of(host).add(run, forKey: plan.name(of: channel, key: key))
         }

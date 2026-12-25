@@ -23,7 +23,7 @@ use crate::desktop::{
     turn::{MAX_CLIPS, Placement, Turned},
     window::loom_host_redraw,
 };
-use gpui::{BgraImage, Bounds, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, UNSMOOTHED_GLYPH, point, px, rgba};
+use gpui::{BgraImage, Bounds, CornerCurve, Corners, DevicePixels, Edges, EffectContents, EffectFormat, EffectImage, EffectTexture, GlyphCorrection, Hsla, ImageFrame, Pixels, RenderGlyphParams, RenderImage, Rgba, UNSMOOTHED_GLYPH, point, px, rgba};
 use safer_ffi::prelude::*;
 use std::{
     array::from_fn,
@@ -783,10 +783,10 @@ impl Group {
                             Part::Quad(qbounds, qradii, Ink::Solid(qcolor), qborder, _) if qcolor.a >= 1. => {
                                 let qb = place(qbounds);
                                 let qb_border = if is_sharp && *qborder > 0. { ((*qborder * resolution - 0.5).ceil().max(1.)) / resolution } else { *qborder };
-                                hidden::inside_exact(&qb.dilate(-px(qb_border)), qradii, gpui::CornerCurve::Circular, &shared, resolution, qb_border == 0.)
+                                hidden::inside_exact(&qb.dilate(-px(qb_border)), qradii, CornerCurve::Circular, &shared, resolution, qb_border == 0.)
                             }
                             Part::Picture(pbounds, pimage, pradii, popacity, pdata) if *popacity >= 1. && media::is_opaque(pdata) => {
-                                hidden::inside_exact(&pbounds.intersect(pimage), pradii, gpui::CornerCurve::Circular, &shared, resolution, true)
+                                hidden::inside_exact(&pbounds.intersect(pimage), pradii, CornerCurve::Circular, &shared, resolution, true)
                             }
                             _ => None,
                         }
@@ -1582,28 +1582,54 @@ impl Bend<'_> {
     }
 }
 
+const CURVE_REACH: f32 = 0.528665;
+
+fn corner_inset(curve: CornerCurve, radius: f32, side: f32, share: f32) -> f32 {
+    let blend = match curve {
+        CornerCurve::Circular => 0.,
+        CornerCurve::Continuous => ((side / 2. / radius - 1.) / CURVE_REACH).clamp(0., 1.),
+    };
+    let [mut low, mut high] = [0., 1. + CURVE_REACH];
+    for _ in 0..20 {
+        let inset = (low + high) / 2.;
+        let bend = ((0.14 - CURVE_REACH + inset) / 1.14).clamp(0., 1.);
+        let square = bend * bend;
+        let smooth = 1. - inset + square * (0.28182 + bend * (0.672913 - 0.426068 * square));
+        let [arc, smooth] = [1. - inset, smooth].map(|v| v.max(0.).powi(2));
+        if mix(arc, smooth, blend) > share { low = inset } else { high = inset }
+    }
+    radius * low
+}
+
 #[derive(Clone, Copy)]
 struct Reveal {
     size: [f32; 2],
     radius: f32,
+    curve: CornerCurve,
     inverted: bool,
     matrix: [f32; 6],
 }
 
 impl Reveal {
+    fn corners<const N: usize>(&self) -> [[[f32; 2]; N]; 4] {
+        let [w, h] = self.size;
+        let r = self.radius.clamp(0., w.min(h) / 2.);
+        let [x, y]: [[f32; N]; 2] = [w, h].map(|side| {
+            from_fn(|i| corner_inset(self.curve, r, side, (i as f32 / (N - 1) as f32 * std::f32::consts::FRAC_PI_2).cos().powi(2)))
+        });
+        [
+            from_fn(|i| [w - x[i], h - y[N - 1 - i]]),
+            from_fn(|i| [x[N - 1 - i], h - y[i]]),
+            from_fn(|i| [x[i], y[N - 1 - i]]),
+            from_fn(|i| [w - x[N - 1 - i], y[i]]),
+        ]
+    }
+
     fn bands(&self, clip: Bounds<Pixels>) -> Vec<Bounds<Pixels>> {
         let [left, top, right, bottom] = edges(&clip);
-        let [w, h] = self.size;
         let [a, b, c, d, x, y] = self.matrix;
-        let r = self.radius.clamp(0., w.min(h) / 2.);
         let mut polygon = Vec::with_capacity(37);
-        for (corner, (cx, cy)) in [(w - r, h - r), (r, h - r), (r, r), (w - r, r)].into_iter().enumerate() {
-            for i in 0..=8 {
-                let angle = (corner * 8 + i) as f32 * std::f32::consts::PI / 16.;
-                let (u, v) = (cx + r * angle.cos(), cy + r * angle.sin());
-                polygon.push((x + a * u + c * v, y + b * u + d * v));
-            }
-        }
+        polygon.extend(self.corners::<9>().iter().flatten().map(|[u, v]| (x + a * u + c * v, y + b * u + d * v)));
         polygon.push(polygon[0]);
         let mut ys = vec![top, bottom];
         ys.extend(polygon.iter().map(|p| p.1).filter(|v| top < *v && *v < bottom));
@@ -1663,7 +1689,14 @@ impl Reveal {
     fn draw(&self, mut map: Pixmap, scale: f32) -> Option<Arc<RenderImage>> {
         let [a, b, c, d, x, y] = self.matrix.map(|v| v * scale);
         let mut path = PathBuilder::new();
-        rounded(&mut path, [0., 0., self.size[0], self.size[1]], [self.radius; 4]);
+        if self.curve == CornerCurve::Circular {
+            rounded(&mut path, [0., 0., self.size[0], self.size[1]], [self.radius; 4]);
+        } else {
+            for [x, y] in self.corners::<33>().into_iter().flatten() {
+                if path.is_empty() { path.move_to(x, y) } else { path.line_to(x, y) }
+            }
+            path.close();
+        }
         let mut mask = Mask::new(map.width(), map.height())?;
         mask.fill_path(&path.finish()?, FillRule::Winding, true, Transform::from_row(a, b, c, d, x, y));
         if self.inverted {
@@ -1855,7 +1888,7 @@ fn paint_layer(s: &mut super::Stage, start: usize, mut effect: Effect<'_>) -> bo
         }
         Effect::Bend(bend) => bend.sign(&mut key),
         Effect::Reveal(reveal) => {
-            key.extend([u32::MAX, reveal.inverted as u32, reveal.radius.to_bits()]);
+            key.extend([u32::MAX, reveal.inverted as u32 | (reveal.curve as u32) << 1, reveal.radius.to_bits()]);
             key.extend(reveal.size.map(f32::to_bits));
             key.extend(reveal.matrix.map(f32::to_bits));
         }
@@ -2267,13 +2300,14 @@ pub fn loom_reveal_begin() {
 #[ffi_export]
 pub fn loom_reveal_end(w: f32, h: f32, radius: f32, inverted: bool, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) -> bool {
     stage(|s| {
+        let curve = std::mem::take(&mut s.curve);
         let Some(Capture { start, outer: None }) = s.layers.open.last() else { return false };
         let start = *start;
         s.layers.open.pop();
         if start == s.frame.items.len() {
             return true;
         }
-        let reveal = Reveal { size: [w, h], radius, inverted, matrix: [a, b, c, d, x, y] };
+        let reveal = Reveal { size: [w, h], radius, curve, inverted, matrix: [a, b, c, d, x, y] };
         if w > 0. && h > 0. && [w, h, radius, a, b, c, d, x, y].into_iter().all(f32::is_finite) {
             if !paint_layer(s, start, Effect::Reveal(reveal)) {
                 unmix(s, start);
@@ -2397,7 +2431,7 @@ pub fn loom_effect_end(kind: u32, time: f32, x: f32, y: f32, w: f32, h: f32, acr
 mod tests {
     use super::super::{
         STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_gradient, loom_gradient_stop, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move,
-        loom_path_stroke, loom_quad, loom_shadow, replay::{loom_record_begin, loom_record_end}, reset,
+        loom_path_stroke, loom_quad, loom_shadow, loom_smooth_corners, replay::{loom_record_begin, loom_record_end}, reset,
     };
     use super::*;
     use crate::desktop::{glass::set_window_effects, media::tests::exclusive};
@@ -2490,6 +2524,52 @@ mod tests {
     }
 
     #[test]
+    fn a_continuous_mask_leaves_its_edges_earlier_than_a_circle_and_keeps_the_diagonal() {
+        let mask = |curve, side: f32| {
+            let reveal = Reveal { size: [side, 60.], radius: 20., curve, inverted: false, matrix: [1., 0., 0., 1., 0., 0.] };
+            let mut map = Pixmap::new(side as u32 * 2, 120).unwrap();
+            map.fill(Color::WHITE);
+            let (image, bands) = (reveal.draw(map, 2.).unwrap(), reveal.bands(rect(0., 0., side, 60.)));
+            let cover = move |x: f32, y: f32| at(&image, x / side, y / 60.)[3];
+            let same = (0..side as i32).flat_map(|x| (0..60).map(move |y| (x as f32 + 0.5, y as f32 + 0.5)));
+            let same = same.filter(|(x, y)| (cover(*x, *y) > 127) == bands.iter().any(|b| b.contains(&point(px(*x), px(*y))))).count();
+            assert!(same as f32 > side * 60. * 0.97, "{side} {same}");
+            cover
+        };
+        let (arc, smooth, narrow) = (mask(CornerCurve::Circular, 100.), mask(CornerCurve::Continuous, 100.), mask(CornerCurve::Continuous, 40.));
+        assert_eq!([arc(21., 0.), arc(7.5, 7.5), smooth(32., 0.), smooth(7.5, 7.5), smooth(4.5, 4.5)], [255, 255, 255, 255, 0]);
+        assert!((100..200).contains(&smooth(20., 0.)), "{}", smooth(20., 0.));
+        for (x, y) in [(79.5, 0.), (79.5, 59.5), (20., 59.5)] {
+            assert!(smooth(x, y).abs_diff(smooth(20., 0.)) < 16, "{x} {y} {}", smooth(x, y));
+        }
+        assert!(narrow(20., 0.) > 240, "{}", narrow(20., 0.));
+    }
+
+    #[test]
+    fn the_curve_of_a_mask_holds_for_one_mask() {
+        let _guard = exclusive();
+        reset();
+        let corner = |smooth: bool| {
+            start();
+            loom_reveal_begin();
+            square(0., 0.);
+            if smooth {
+                loom_smooth_corners(true);
+            }
+            assert!(loom_reveal_end(40., 40., 12., false, 1., 0., 0., 1., 0., 0.));
+            images().pop().unwrap().1.as_bytes(0).unwrap().as_chunks::<4>().0.iter().map(|p| p[3] as u32).sum::<u32>()
+        };
+        let [round, smooth] = [false, true].map(corner);
+        assert!(smooth < round, "{smooth} {round}");
+        loom_reveal_begin();
+        loom_smooth_corners(true);
+        assert!(loom_reveal_end(40., 40., 12., false, 1., 0., 0., 1., 0., 0.));
+        square(0., 0.);
+        STAGE.with_borrow(|s| assert_eq!(s.frame.items.last().unwrap().curve, CornerCurve::Circular));
+        reset();
+    }
+
+    #[test]
     fn nested_reveals_clip_an_unsupported_shadow_without_replaying_it() {
         let _guard = exclusive();
         reset();
@@ -2515,7 +2595,7 @@ mod tests {
 
     #[test]
     fn fallback_bands_follow_a_rotated_diamond() {
-        let reveal = Reveal { size: [10., 10.], radius: 0., inverted: false, matrix: [1., 1., -1., 1., 20., 10.] };
+        let reveal = Reveal { size: [10., 10.], radius: 0., curve: CornerCurve::Circular, inverted: false, matrix: [1., 1., -1., 1., 20., 10.] };
         let bands = reveal.bands(rect(0., 0., 40., 40.));
         let inside = |x, y| bands.iter().any(|b| b.contains(&point(px(x), px(y))));
         assert!(inside(20., 12.));

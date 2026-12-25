@@ -8,11 +8,9 @@ public struct Radii: Equatable {
 
     init() {}
 
-    init(_ all: Double) {
-        tl = all
-        tr = all
-        br = all
-        bl = all
+    init(_ all: Double, isSmooth: Bool = false) {
+        (tl, tr, br, bl) = (all, all, all, all)
+        self.isSmooth = isSmooth
     }
 
     init(_ corners: LoomCornerGeometry, isSmooth: Bool = false) {
