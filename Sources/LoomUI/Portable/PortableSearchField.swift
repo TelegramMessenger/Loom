@@ -133,7 +133,7 @@ public class LoomSearchField {
         focusObservation.map(NotificationCenter.default.removeObserver)
         focusObservation = nil
         guard let window else { return }
-        focusObservation = NotificationCenter.default.addObserver(forName: LoomViewWindow.didChangeFocusNotification, object: window, queue: nil) { [weak self, weak window] _ in
+        focusObservation = NotificationCenter.default.observe(LoomViewWindow.didChangeFocusNotification, of: window) { [weak self, weak window] in
             guard let self else { return }
             let focused = (window?.focusTarget as? LoomViewInput)?.view === editor.view
             guard focused != isResponder else { return }
