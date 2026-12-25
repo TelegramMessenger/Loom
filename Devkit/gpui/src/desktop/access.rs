@@ -31,6 +31,7 @@ const LIVE: u32 = 1 << 14;
 const SECRET: u32 = 1 << 15;
 
 const VALUES_ARE_LOST: bool = cfg!(all(unix, not(target_os = "macos")));
+const ACTIONS_ARE_LOST: bool = cfg!(not(target_os = "macos"));
 
 const SHRINK_BYTES: usize = 16 * 1024;
 const SHRINK_LOW_FRAMES: u8 = 64;
@@ -251,6 +252,7 @@ struct Tree {
     shown: Snapshot,
     ids: Vec<NodeId>,
     run_ids: Vec<text::RunId>,
+    stand_ins: Vec<StandIn>,
     peak_bytes: usize,
     low_frames: u8,
     frame_open: bool,
@@ -281,6 +283,7 @@ impl Tree {
         self.shown.clear();
         self.ids.clear();
         self.run_ids.clear();
+        self.stand_ins.clear();
     }
 
     fn next_update(&self, now: f64) -> Option<f64> {
@@ -314,6 +317,7 @@ impl Tree {
             self.shown.clear();
             self.ids.clear();
             self.run_ids.clear();
+            self.stand_ins.clear();
         }
         self.frame_open = true;
     }
@@ -455,6 +459,56 @@ fn supported_actions(flags: u32, named: bool) -> impl Iterator<Item = (u32, Acce
         })
 }
 
+fn menu_click(flags: u32, lost: bool) -> Option<(u32, AccessibleAction)> {
+    let only_a_menu = flags & MENU != 0 && flags & (PRESS | FOCUS | DISABLED) == 0;
+    (lost && only_a_menu).then_some((1, AccessibleAction::Click))
+}
+
+fn offered_actions(flags: u32, named: bool) -> impl Iterator<Item = (u32, AccessibleAction)> {
+    supported_actions(flags, named).chain(menu_click(flags, ACTIONS_ARE_LOST))
+}
+
+#[derive(Clone, Copy)]
+struct StandIn {
+    id: NodeId,
+    key: (u64, u32),
+    code: u32,
+    value: f64,
+}
+
+fn stand_ins<'a>(
+    snapshot: &'a Snapshot,
+    entry: &Entry,
+    lost: bool,
+) -> impl Iterator<Item = (u32, f64, &'a str)> {
+    let flags = entry.info.flags;
+    let offered = lost && flags & DISABLED == 0;
+    let steps = offered && flags & ADJUST != 0 && flags & (EDIT | RANGE) != EDIT | RANGE;
+    let named = if offered {
+        snapshot.action_spans(entry.actions)
+    } else {
+        &[]
+    };
+    named
+        .iter()
+        .enumerate()
+        .map(|(index, &span)| (7, index as f64, snapshot.str(span)))
+        .chain(
+            [(3, f64::NAN, "\u{2212}"), (2, f64::NAN, "+")]
+                .into_iter()
+                .filter(move |_| steps),
+        )
+}
+
+fn stand_in_node(name: &str, row: &LoomAccessNode, scale: f64) -> Node {
+    let mut node = Node::new(Role::Button);
+    let (x, y) = (f64::from(row.x) * scale, f64::from(row.y) * scale);
+    node.set_bounds(Rect::new(x, y, x, y));
+    node.set_label(name);
+    node.add_action(AccessibleAction::Click);
+    node
+}
+
 fn name_and_value<'a>(role: u32, label: &'a str, value: &'a str, values_are_lost: bool) -> (Cow<'a, str>, &'a str) {
     let is_field = matches!(
         ROLES.get(role as usize),
@@ -524,7 +578,7 @@ fn platform_node(snapshot: &Snapshot, entry: &Entry, scale: f64, values_are_lost
         node.set_max_numeric_value(info.high);
     }
     let actions = snapshot.action_spans(entry.actions);
-    for (_, action) in supported_actions(info.flags, !actions.is_empty()) {
+    for (_, action) in offered_actions(info.flags, !actions.is_empty()) {
         node.add_action(action);
         if action == AccessibleAction::CustomAction {
             node.set_custom_actions(
@@ -546,6 +600,7 @@ fn describe(builder: &mut A11ySubtreeBuilder) {
     TREE.with_borrow_mut(|tree| {
         tree.ids.clear();
         tree.run_ids.clear();
+        tree.stand_ins.clear();
         let mut runs = vec![];
         for (index, entry) in tree.current.nodes.iter().enumerate() {
             let id = builder.synthetic_node_id(entry.key);
@@ -553,7 +608,22 @@ fn describe(builder: &mut A11ySubtreeBuilder) {
             let lines = tree.current.add_runs(index, &mut made, tree.scale, |run| {
                 builder.synthetic_node_id((entry.key, run))
             });
+            let mut buttons = vec![];
+            for (n, (code, value, name)) in
+                stand_ins(&tree.current, entry, ACTIONS_ARE_LOST).enumerate()
+            {
+                let button = builder.synthetic_node_id((entry.key, "action", n));
+                made.push_child(button);
+                buttons.push((button, stand_in_node(name, &entry.info, tree.scale)));
+                tree.stand_ins.push(StandIn {
+                    id: button,
+                    key: entry.key,
+                    code,
+                    value,
+                });
+            }
             if builder.push_child(id, made) {
+                runs.extend(buttons);
                 let ids = lines.iter().enumerate();
                 tree.run_ids
                     .extend(ids.map(|(run, &(id, _))| text::RunId { id, node: index, run }));
@@ -599,7 +669,7 @@ fn listen(window: &mut Window) {
         }
         for (index, (&id, entry)) in tree.ids.iter().zip(&tree.shown.nodes).enumerate() {
             let key = entry.key;
-            for (code, action) in supported_actions(entry.info.flags, !entry.actions.is_empty()) {
+            for (code, action) in offered_actions(entry.info.flags, !entry.actions.is_empty()) {
                 window.on_a11y_action(id, action, move |data, window, cx| {
                     panes::enter(window);
                     let chosen;
@@ -617,6 +687,13 @@ fn listen(window: &mut Window) {
                     settle(window, cx);
                 });
             }
+        }
+        for &StandIn { id, key, code, value } in &tree.stand_ins {
+            window.on_a11y_action(id, AccessibleAction::Click, move |_, window, cx| {
+                panes::enter(window);
+                perform(key, code, value, "");
+                settle(window, cx);
+            });
         }
     });
 }
@@ -775,6 +852,48 @@ mod tests {
                 tree.finish_frame();
             }
         });
+    }
+
+    #[test]
+    fn a_row_with_only_a_menu_opens_it_by_a_click_where_the_menu_action_is_lost() {
+        let message = MENU | REVEAL;
+        assert_eq!(menu_click(message, true), Some((1, AccessibleAction::Click)));
+        assert_eq!(menu_click(message, false), None);
+        for other in [PRESS, FOCUS, DISABLED] {
+            assert_eq!(menu_click(message | other, true), None);
+        }
+        assert_eq!(menu_click(REVEAL, true), None);
+        let row = single_snapshot((7, 0), sample_info(0, message), "Hello", "", "", &[]);
+        let node = node(&row, &row.nodes[0], 1.);
+        assert_eq!(node.supports_action(AccessibleAction::Click), ACTIONS_ARE_LOST);
+    }
+
+    #[test]
+    fn lost_actions_become_buttons_that_run_the_same_commands() {
+        let made = |flags: u32, names: &[&str], lost: bool| {
+            let row = single_snapshot((7, 0), sample_info(0, flags), "Hello", "", "", names);
+            stand_ins(&row, &row.nodes[0], lost)
+                .map(|(code, value, name)| (code, value.to_bits(), name.to_owned()))
+                .collect::<Vec<_>>()
+        };
+        let named = |index: f64, name: &str| (7, index.to_bits(), name.to_owned());
+        let step = |code: u32, name: &str| (code, f64::NAN.to_bits(), name.to_owned());
+        assert_eq!(made(PRESS, &["Expand", "Remove"], true), [named(0., "Expand"), named(1., "Remove")]);
+        assert_eq!(made(ADJUST, &[], true), [step(3, "\u{2212}"), step(2, "+")]);
+        assert_eq!(made(ADJUST | EDIT, &[], true), [step(3, "\u{2212}"), step(2, "+")]);
+        assert_eq!(made(ADJUST | EDIT | RANGE, &[], true), []);
+        assert_eq!(made(ADJUST | DISABLED, &["Expand"], true), []);
+        assert_eq!(made(ADJUST, &["Expand"], false), []);
+    }
+
+    #[test]
+    fn a_button_for_a_lost_action_stands_on_its_row_without_covering_it() {
+        let button = stand_in_node("Expand", &sample_info(0, 0), 2.);
+        assert_eq!(button.role(), Role::Button);
+        assert_eq!(button.label(), Some("Expand"));
+        assert_eq!(button.bounds(), Some(Rect::new(20., 40., 20., 40.)));
+        assert!(button.supports_action(AccessibleAction::Click));
+        assert!(!button.supports_action(AccessibleAction::Focus));
     }
 
     #[test]
@@ -1033,6 +1152,7 @@ mod tests {
                 tree.current.push_node((9, 1), sample_info(1, PRESS | FOCUS), "Send", "", "");
                 tree.current.push_action("Schedule");
                 tree.ids = vec![NodeId(77)];
+                tree.stand_ins = vec![StandIn { id: NodeId(78), key: (9, 1), code: 7, value: 0. }];
                 tree.shown.copy_from(&tree.current);
             });
             listen(window);
