@@ -2192,55 +2192,13 @@ struct PathSink {
     }
 
     mutating func arc(_ rx0: Double, _ ry0: Double, _ angle: Double, _ large: Bool, _ sweep: Bool, _ x2: Double, _ y2: Double) {
-        let x1 = x, y1 = y
-        if x1 == x2 && y1 == y2 { return }
-        var rx = abs(rx0), ry = abs(ry0)
-        if rx == 0 || ry == 0 { line(x2, y2); return }
-        let phi = angle * .pi / 180
-        let cphi = cos(phi), sphi = sin(phi)
-        let dx2 = (x1 - x2) / 2, dy2 = (y1 - y2) / 2
-        let x1p = cphi * dx2 + sphi * dy2
-        let y1p = -sphi * dx2 + cphi * dy2
-        let lambda = (x1p * x1p) / (rx * rx) + (y1p * y1p) / (ry * ry)
-        if lambda > 1 {
-            let k = lambda.squareRoot()
-            rx *= k
-            ry *= k
-        }
-        let num = rx * rx * ry * ry - rx * rx * y1p * y1p - ry * ry * x1p * x1p
-        let den = rx * rx * y1p * y1p + ry * ry * x1p * x1p
-        var coef = den > 0 ? max(0, num / den).squareRoot() : 0
-        if large == sweep { coef = -coef }
-        let cxp = coef * rx * y1p / ry
-        let cyp = -coef * ry * x1p / rx
-        let cx = cphi * cxp - sphi * cyp + (x1 + x2) / 2
-        let cy = sphi * cxp + cphi * cyp + (y1 + y2) / 2
-        func angleBetween(_ ux: Double, _ uy: Double, _ vx: Double, _ vy: Double) -> Double {
-            atan2(ux * vy - uy * vx, ux * vx + uy * vy)
-        }
-        let ux = (x1p - cxp) / rx, uy = (y1p - cyp) / ry
-        let vx = (-x1p - cxp) / rx, vy = (-y1p - cyp) / ry
-        let theta1 = angleBetween(1, 0, ux, uy)
-        var delta = angleBetween(ux, uy, vx, vy)
-        if !sweep && delta > 0 { delta -= 2 * .pi }
-        if sweep && delta < 0 { delta += 2 * .pi }
-        guard delta.isFinite else { line(x2, y2); return }
-        let segments = max(1, Int((abs(delta) / (.pi / 2)).rounded(.up)))
-        let step = delta / Double(segments)
-        let t = 4.0 / 3 * tan(step / 4)
-        func map(_ px: Double, _ py: Double) -> (Double, Double) {
-            (cx + rx * px * cphi - ry * py * sphi, cy + rx * px * sphi + ry * py * cphi)
-        }
-        var a = theta1
-        for k in 0..<segments {
-            let b = a + step
-            let (ca, sa, cb, sb) = (cos(a), sin(a), cos(b), sin(b))
-            let c1 = map(ca - t * sa, sa + t * ca)
-            let c2 = map(cb + t * sb, sb - t * cb)
-            let end = k == segments - 1 ? (x2, y2) : map(cb, sb)
-            cubic(c1.0, c1.1, c2.0, c2.1, end.0, end.1)
-            if k + 1 < segments { joins?.insert(verbs.count - 1) }
-            a = b
+        LoomPathData.emitArc(from: (x, y), radii: (rx0, ry0), rotation: angle, large: large, sweep: sweep, to: (x2, y2)) { segment in
+            switch segment {
+            case let .line(ex, ey): line(ex, ey)
+            case let .cubic(c1x, c1y, c2x, c2y, ex, ey, continues):
+                cubic(c1x, c1y, c2x, c2y, ex, ey)
+                if continues { joins?.insert(verbs.count - 1) }
+            }
         }
     }
 }

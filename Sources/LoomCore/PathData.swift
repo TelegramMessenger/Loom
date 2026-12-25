@@ -10,6 +10,11 @@ public protocol LoomPathSink: AnyObject {
 }
 
 public enum LoomPathData {
+    public enum ArcSegment {
+        case line(Double, Double)
+        case cubic(Double, Double, Double, Double, Double, Double, continues: Bool)
+    }
+
     public static func parse(_ data: String, into path: LoomPathSink) -> Bool {
         guard data.utf8.count <= 64 << 10 else { return false }
         var scanner = SVGPathScanner(Array(data.utf8))
@@ -98,7 +103,13 @@ public enum LoomPathData {
             case UInt8(ascii: "A"):
                 guard let rx = scanner.number(), let ry = scanner.number(), let rotation = scanner.number(),
                       let large = scanner.flag(), let sweep = scanner.flag(), let p = pair() else { return false }
-                addArc(to: path, from: point, radii: CGSize(width: rx, height: ry), rotation: rotation, large: large, sweep: sweep, end: p)
+                emitArc(from: (Double(point.x), Double(point.y)), radii: (Double(rx), Double(ry)), rotation: Double(rotation), large: large, sweep: sweep, to: (Double(p.x), Double(p.y))) { segment in
+                    switch segment {
+                    case let .line(x, y): path.pathLine(CGPoint(x: x, y: y))
+                    case let .cubic(c1x, c1y, c2x, c2y, ex, ey, _):
+                        path.pathCurve(CGPoint(x: ex, y: ey), control1: CGPoint(x: c1x, y: c1y), control2: CGPoint(x: c2x, y: c2y))
+                    }
+                }
                 point = p
             default:
                 return false
@@ -109,16 +120,16 @@ public enum LoomPathData {
         return !isEmpty
     }
 
-    private static func addArc(to path: LoomPathSink, from p0: CGPoint, radii: CGSize, rotation: CGFloat, large: Bool, sweep: Bool, end p1: CGPoint) {
-        guard p0 != p1 else { return }
-        var rx = abs(radii.width), ry = abs(radii.height)
+    public static func emitArc(from start: (x: Double, y: Double), radii: (x: Double, y: Double), rotation: Double, large: Bool, sweep: Bool, to end: (x: Double, y: Double), emit: (ArcSegment) -> Void) {
+        guard start.x != end.x || start.y != end.y else { return }
+        var rx = abs(radii.x), ry = abs(radii.y)
         guard rx > 0, ry > 0 else {
-            path.pathLine(p1)
+            emit(.line(end.x, end.y))
             return
         }
         let phi = rotation * .pi / 180
         let cosPhi = cos(phi), sinPhi = sin(phi)
-        let dx = (p0.x - p1.x) / 2, dy = (p0.y - p1.y) / 2
+        let dx = (start.x - end.x) / 2, dy = (start.y - end.y) / 2
         let x1 = cosPhi * dx + sinPhi * dy
         let y1 = -sinPhi * dx + cosPhi * dy
         let lambda = (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry)
@@ -133,9 +144,9 @@ public enum LoomPathData {
         if large == sweep { coefficient = -coefficient }
         let cx1 = coefficient * rx * y1 / ry
         let cy1 = -coefficient * ry * x1 / rx
-        let cx = cosPhi * cx1 - sinPhi * cy1 + (p0.x + p1.x) / 2
-        let cy = sinPhi * cx1 + cosPhi * cy1 + (p0.y + p1.y) / 2
-        func angle(_ ux: CGFloat, _ uy: CGFloat, _ vx: CGFloat, _ vy: CGFloat) -> CGFloat {
+        let cx = cosPhi * cx1 - sinPhi * cy1 + (start.x + end.x) / 2
+        let cy = sinPhi * cx1 + cosPhi * cy1 + (start.y + end.y) / 2
+        func angle(_ ux: Double, _ uy: Double, _ vx: Double, _ vy: Double) -> Double {
             atan2(ux * vy - uy * vx, ux * vx + uy * vy)
         }
         let ux = (x1 - cx1) / rx, uy = (y1 - cy1) / ry
@@ -145,22 +156,27 @@ public enum LoomPathData {
         if !sweep, delta > 0 { delta -= 2 * .pi }
         if sweep, delta < 0 { delta += 2 * .pi }
         guard delta.isFinite else {
-            path.pathLine(p1)
+            emit(.line(end.x, end.y))
             return
         }
         let segments = max(1, Int((abs(delta) / (.pi / 2)).rounded(.up)))
-        let step = delta / CGFloat(segments)
-        let t = 4 / 3 * tan(step / 4)
-        func map(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-            CGPoint(x: cx + rx * cosPhi * x - ry * sinPhi * y, y: cy + rx * sinPhi * x + ry * cosPhi * y)
+        let step = delta / Double(segments)
+        let t = 4.0 / 3 * tan(step / 4)
+        func map(_ px: Double, _ py: Double) -> (Double, Double) {
+            (cx + rx * cosPhi * px - ry * sinPhi * py, cy + rx * sinPhi * px + ry * cosPhi * py)
         }
+        var a = theta
+        var (ca, sa) = (cos(a), sin(a))
         for index in 0..<segments {
-            let a1 = theta + CGFloat(index) * step
-            let a2 = a1 + step
-            let c1 = map(cos(a1) - t * sin(a1), sin(a1) + t * cos(a1))
-            let c2 = map(cos(a2) + t * sin(a2), sin(a2) - t * cos(a2))
-            let to = index == segments - 1 ? p1 : map(cos(a2), sin(a2))
-            path.pathCurve(to, control1: c1, control2: c2)
+            let b = a + step
+            let (cb, sb) = (cos(b), sin(b))
+            let c1 = map(ca - t * sa, sa + t * ca)
+            let c2 = map(cb + t * sb, sb - t * cb)
+            let continues = index + 1 < segments
+            let target = continues ? map(cb, sb) : end
+            emit(.cubic(c1.0, c1.1, c2.0, c2.1, target.0, target.1, continues: continues))
+            a = b
+            (ca, sa) = (cb, sb)
         }
     }
 }
