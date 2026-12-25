@@ -1,4 +1,5 @@
 import XCTest
+import LoomCompiler
 import LoomCore
 @testable import LoomUI
 
@@ -23,6 +24,26 @@ final class KeyframeMirrorRegistryTests: XCTestCase {
             "opacity": .list([.double(from), .double(to)]),
             "duration": .double(0.3),
         ])))
+    }
+
+    func testMirroringPassesViewTrustLimitsAndCallerOptionsToTheTarget() throws {
+        let document = try LoomCompiler.compile("Rect().id(\"box\").keyframes(opacity: [1, 0], duration: 1)")
+        let view = LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }),
+                            frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        let target = MockTarget()
+        for trust in [LoomTrust.untrusted, .app] {
+            view.trust = trust
+            XCTAssertTrue(view.mirrorKeyframes(of: "box", onto: target, flipped: false, holdsLastFrame: true, completesWhenCut: true))
+            let options = try XCTUnwrap(target.applied.last?.options), limits = LoomLimits.of(trust)
+            XCTAssertEqual(options.maximumDuration, limits.duration)
+            XCTAssertEqual(options.maximumRepeats, limits.repeats)
+            XCTAssertEqual(options.maximumBlur, Double(limits.blur))
+            XCTAssertFalse(options.flipped)
+            XCTAssertTrue(options.holdsLastFrame)
+            XCTAssertTrue(options.completesWhenCut)
+            view.stopMirroringKeyframes(onto: target)
+            XCTAssertEqual(target.removedCount, trust == .untrusted ? 1 : 2)
+        }
     }
 
     func testMirrorAppliesDeduplicatesReappliesAndConsumesCompletionOnce() throws {

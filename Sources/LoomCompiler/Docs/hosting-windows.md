@@ -85,7 +85,8 @@ as a full-height panel at the leading edge (trailing in right-to-left) above ano
   and the `mask` tracks clip it to a centred rounded rect in its own points.
   It replays when the element's keyframes change, `completion` runs once when the first run ends (not when it is stopped; with `completesWhenCut: true` also when Core Animation cuts it short, for a host whose teardown must not hang on it, such as a modal that removes itself at the end of its close),
   and `stopMirroringKeyframes(onto:)` removes every animation and the mask, so the view shows its own transform and opacity again. With `holdsLastFrame: true` the view keeps the last frame after the run until it is stopped (a borrowed view that is handed back later).
-  The view's model values are never changed.
+  The view's model values are never changed. LoomView uses the same mirror registration and stop operations on macOS, Linux and Windows.
+  Each layer target applies the tracks with its platform renderer.
   `view.mirrorKeyframes(of:, onto: layer, flipped:)` plays them on a bare `CALayer` the same way (a sticker layer carried into a grid slot); `flipped` (default `true`) says the layer's superlayer y axis points down, as in a Loom document or a flipped view, and `stopMirroringKeyframes(onto: layer)` stops it.
   Give the tracks of a mirrored `keyframes` the same count; tracks with other counts are resampled linearly. Nothing is checked while no view is mirrored.
   A native layer's motion that has no document of its own lives in a small motion document (zero-size carriers with ids and `keyframes`, set by events): `LoomKeyframePlayer(bundled: "rows.motion", bundle: .module).play("focusPulse", [from], [.hold("focus", on: layer)], completion:)`
