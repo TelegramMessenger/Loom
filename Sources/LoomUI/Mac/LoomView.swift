@@ -2196,9 +2196,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         func collect(_ e: Element) {
             guard e.touched, !e.style.hidden else { return }
             if e.kind == .text, let k = textSystem.needsShaping(e), canShapeInBackground(k) {
-                let widths = textSystem.learnedWidths(e.node)
-                if !isLiveResizing, widths.count == 1, !layoutEngine.asksNaturalWidth(e) { exact.insert(jobs.count) }
-                jobs.append((k, widths))
+                if !e.awaitsMeasure, let old = e.textLayout as? TextBox {
+                    if old.width < .greatestFiniteMagnitude {
+                        exact.insert(jobs.count)
+                        jobs.append((k, [old.width]))
+                    } else {
+                        jobs.append((k, []))
+                    }
+                } else {
+                    let widths = textSystem.learnedWidths(e.node)
+                    if !isLiveResizing, widths.count == 1, !layoutEngine.asksNaturalWidth(e) { exact.insert(jobs.count) }
+                    jobs.append((k, widths))
+                }
                 owners.append(e)
             }
             (e.isPager ? layoutEngine.pagesToShape(in: e) : e.children).forEach(collect)
@@ -2224,6 +2233,41 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             m.element.invalidateLayout()
         }
         layoutEngine.layout(runtime.root, in: size)
+    }
+
+    private func shapeRowsInParallel(_ rows: [Element], minimum: Int = TextSystem.parallelMinimum) {
+        var jobs: [(key: TextKey, widths: [CGFloat])] = []
+        var exact: Set<Int> = []
+        var owners: [Element] = []
+        func collect(_ e: Element) {
+            guard e.touched, !e.style.hidden else { return }
+            if e.kind == .text, let k = textSystem.needsShaping(e), canShapeInBackground(k) {
+                if !e.awaitsMeasure, let old = e.textLayout as? TextBox {
+                    if old.width < .greatestFiniteMagnitude {
+                        exact.insert(jobs.count)
+                        jobs.append((k, [old.width]))
+                    } else {
+                        jobs.append((k, []))
+                    }
+                    owners.append(e)
+                } else if !layoutEngine.asksNaturalWidth(e) {
+                    let widths = textSystem.learnedWidths(e.node)
+                    if !isLiveResizing, widths.count == 1 {
+                        exact.insert(jobs.count)
+                        jobs.append((k, widths))
+                        owners.append(e)
+                    } else if widths.isEmpty {
+                        jobs.append((k, widths))
+                        owners.append(e)
+                    }
+                }
+            }
+            for c in e.children { collect(c) }
+        }
+        for row in rows { collect(row) }
+        if jobs.count >= minimum {
+            textSystem.prepare(jobs, exact: exact, attach: owners)
+        }
     }
 
     func syncNativesAfterPluginMove() {
@@ -5508,15 +5552,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 break
             }
             let t0 = CACurrentMediaTime()
-            guard realizeVisible(prefetch: prefetch, deadline: deadline, speculative: &speculative) else { break }
+            var newlyRealized: [Element] = []
+            guard realizeVisible(prefetch: prefetch, deadline: deadline, speculative: &speculative, newlyRealized: &newlyRealized) else { break }
             let r = flushRuntime()
             removed += r.removed
             let t1 = CACurrentMediaTime()
             let anchors = lazyAnchors()
             let pins = alignment == nil ? capturePins(limit: 1, only: only, excluding: excludingAnchors) : []
-            if !committed, startsWithColdTextCache {
+            if !committed && startsWithColdTextCache {
                 layoutShapingInParallel(bounds.size, minimum: 8)
             } else {
+                if newlyRealized.count >= 3 {
+                    shapeRowsInParallel(newlyRealized, minimum: 4)
+                }
                 layoutEngine.layout(runtime.root, in: bounds.size)
             }
             if keepAnchors(anchors) { prefetchNear = true }
@@ -5564,7 +5612,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return released ? flushRuntime().removed : []
     }
 
-    private func realizeVisible(prefetch: Bool, deadline: CFTimeInterval?, speculative: inout Int) -> Bool {
+    private func realizeVisible(prefetch: Bool, deadline: CFTimeInterval?, speculative: inout Int, newlyRealized: inout [Element]) -> Bool {
         let retained = retainedAccessibilityRow()
         var changed = retained?.created == true
         let lists = runtime.lazyForEaches
@@ -5600,14 +5648,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let grid = fe.isLazyGrid
             let visibleTop = horizontal ? top : scroller.map { visibleOffsetY($0) - offsetY } ?? top
             if !horizontal, layoutEngine.visibleReflowOnly, layoutEngine.revisitRows(of: fe, from: min(top, visibleTop), to: max(top, visibleTop) + viewport) { changed = true }
-            if committed, prewarmsListText, !isLiveResizing, !layoutEngine.visibleReflowOnly, let first = LoomRowSearch.nearest(atOrAfter: visibleTop, in: offsets) {
+            if committed, prewarmsListText, !isLiveResizing, !layoutEngine.visibleReflowOnly,
+               visibleTop + viewport * 2 >= 0, visibleTop <= (offsets.last ?? 0) + fe.rowHeightEstimate + viewport * 2,
+               let first = LoomRowSearch.nearest(atOrAfter: visibleTop, in: offsets) {
                 let rowsPerViewport = max(4, Int(viewport / max(1, fe.rowHeightEstimate)) * (fe.gridGeometry?.columns ?? 1))
                 warmTexts(fe, around: first, viewportRows: rowsPerViewport)
             }
             var pinned = -1
             if !horizontal, fe.stickyRows != nil, let (r, _) = fe.stickyHeader(top: top + fe.stickyTopInset) {
                 pinned = r
-                if !fe.isLazyRowRealized(r), runtime.realize(fe, row: r) != nil { changed = true; prefetchNear = true }
+                if !fe.isLazyRowRealized(r), let created = runtime.realize(fe, row: r) { changed = true; prefetchNear = true; newlyRealized.append(created) }
             }
             var needed = LoomRowWindow(top: top, viewport: viewport, padding: lazyViewportPadding)
             if !horizontal, let scroller, let reach = (scroller.renderObject as? ScrollLayer)?.glideAhead(at: scroller.scrollOffset.y) {
@@ -5631,7 +5681,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             var i = first
             while needed.findMissing(&i, in: fe, offsets: offsets) {
                 if probe == nil { probe = !fe.rowHeightList.contains(where: LayoutEngine.measured) }
-                runtime.realize(fe, row: i)
+                if let created = runtime.realize(fe, row: i) { newlyRealized.append(created) }
                 changed = true
                 prefetchNear = true
                 if probe == true {
@@ -5661,7 +5711,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             var spread = LoomRowSpread(below: i, above: first - 1)
             while budget > 0, let (row, isBelow) = spread.next(in: fe, offsets: offsets, within: ahead) {
                 if overBudget() { break }
-                runtime.realize(fe, row: row)
+                if let created = runtime.realize(fe, row: row) { newlyRealized.append(created) }
                 budget -= 1
                 speculative += 1
                 changed = true

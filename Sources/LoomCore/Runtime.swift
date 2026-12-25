@@ -5826,6 +5826,15 @@ public final class LoomRuntime {
                 let index = v.asInt ?? -1
                 e.updateStyle { $0.vector = index >= 0 && index < document.vectors.count ? document.vectors[index] : nil }
                 dirty.formUnion(.paintLayout)
+            case .spans where !initial && e.kind == .text && e.bit(Element.measuredBit)
+                && e.storedStyle.markdown.isEmpty && e.storedStyle.kerning == 0
+                && !e.storedStyle.strikethrough && !e.storedStyle.underline
+                && e.storedStyle.truncation != 1 && e.storedStyle.truncation != 2
+                && e.storedStyle.secretText.isEmpty && e.storedStyle.counter.isEmpty
+                && e.storedStyle.contentTransition.isEmpty && e.storedStyle.roll == .null && e.storedStyle.alongPath == .null
+                && LoomSpans.isPaintOnlyHighlightChange(from: e.storedStyle.spans, to: v):
+                e.updateStyle { $0.apply(.spans, v) }
+                dirty.formUnion(.paint)
             case .opacity:
                 e.updateOpacity(v)
                 if !initial { dirty.formUnion(.opacity) }
@@ -6118,6 +6127,15 @@ public final class LoomRuntime {
                 let index = v.asInt ?? -1
                 e.updateStyle { $0.vector = index >= 0 && index < document.vectors.count ? document.vectors[index] : nil }
                 dirty.formUnion(.paintLayout)
+            case .spans where !initial && e.kind == .text && e.bit(Element.measuredBit)
+                && e.storedStyle.markdown.isEmpty && e.storedStyle.kerning == 0
+                && !e.storedStyle.strikethrough && !e.storedStyle.underline
+                && e.storedStyle.truncation != 1 && e.storedStyle.truncation != 2
+                && e.storedStyle.secretText.isEmpty && e.storedStyle.counter.isEmpty
+                && e.storedStyle.contentTransition.isEmpty && e.storedStyle.roll == .null && e.storedStyle.alongPath == .null
+                && LoomSpans.isPaintOnlyHighlightChange(from: e.storedStyle.spans, to: v):
+                e.updateStyle { $0.apply(.spans, v) }
+                dirty.formUnion(.paint)
             case .opacity:
                 e.updateStyle { $0.apply(p.key, v) }
                 if !initial { dirty.formUnion(.opacity) }
@@ -7552,14 +7570,43 @@ public final class LoomRuntime {
             let itemSlot = locals.count - 2
             var outer = OuterLocalChanges(locals.prefix(itemSlot))
             var template: RowTemplate?
+            var prefixFilter: (prefix: String, site: LoomFieldSite, ints: Set<Int>)?
+            if trust >= .app, profiler == nil, case let .expr(x)? = node.prop(.key), x >= 0, Int(x) < exprs.count,
+               case .none = exprs[Int(x)].fast {
+                let code = exprs[Int(x)].code
+                if code.count == 4, case let .push(.string(prefix)) = code[0],
+                   case let .local(slot) = code[1], Int(slot) == Int(node.locals),
+                   case let .field(site) = code[2], case .concat(2) = code[3] {
+                    var ints = Set<Int>()
+                    ints.reserveCapacity(reusableCount)
+                    for row in e.children {
+                        if case let .string(k) = row.key, k.hasPrefix(prefix) {
+                            let suffix = k.dropFirst(prefix.count)
+                            if let parsed = Int(suffix), String(parsed) == suffix { ints.insert(parsed) }
+                        }
+                    }
+                    prefixFilter = (prefix, site, ints)
+                }
+            }
             for (i, item) in items.enumerated() {
-                locals[itemSlot] = item
-                locals[itemSlot + 1] = .int(i)
-                let key = rowKey(node, locals: locals, item: item)
+                let key: Value
+                if let pf = prefixFilter, case let .int(id) = rowFieldValue(item, pf.site) {
+                    guard pf.ints.contains(id) else {
+                        inserted = true
+                        continue
+                    }
+                    key = VM.joined(pf.prefix, String(id))
+                } else {
+                    locals[itemSlot] = item
+                    locals[itemSlot + 1] = .int(i)
+                    key = rowKey(node, locals: locals, item: item)
+                }
                 guard let index = old.popFirst(key) else {
                     inserted = true
                     continue
                 }
+                locals[itemSlot] = item
+                locals[itemSlot + 1] = .int(i)
                 let (row, h) = old.payloads[index]
                 let before = stats.evaluations
                 let rowChanged = updateMatchedRow(row, of: e.node, template: &template, locals: locals, outer: &outer, changed: changed)

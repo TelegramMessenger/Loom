@@ -711,7 +711,7 @@ final class TextRasterizer {
     static func draw(_ box: TextBox, color: CGColor, size: CGSize, scale: CGFloat, inset: Insets, align: Align, space: CGColorSpace, selection: (range: NSRange, color: CGColor)? = nil, spoiler: TextBox.SpoilerMode = .hidden) -> CGImage? {
         let o = box.outset
         guard let (pw, ph) = bitmapSize(size, scale: scale, outset: o) else { return nil }
-        return LoomBitmap.draw(width: pw, height: ph, space: space) { ctx in
+        return LoomBitmap.draw(width: pw, height: ph, space: space, shareStride: true) { ctx in
             ctx.translateBy(x: 0, y: CGFloat(ph))
             ctx.scaleBy(x: scale, y: -scale)
             ctx.translateBy(x: o.width, y: o.height)
@@ -779,7 +779,7 @@ final class TextRasterizer {
         guard let c = crop(box, size: size, scale: scale, inset: inset, align: align, pw: pw, ph: ph) else {
             return draw(box, color: color, size: size, scale: scale, inset: inset, align: align, space: space)
         }
-        return LoomBitmap.draw(width: pw - 2 * c.x, height: ph - 2 * c.y, space: space) { ctx in
+        return LoomBitmap.draw(width: pw - 2 * c.x, height: ph - 2 * c.y, space: space, shareStride: true) { ctx in
             ctx.translateBy(x: CGFloat(-c.x), y: CGFloat(ph - c.y))
             ctx.scaleBy(x: scale, y: -scale)
             ctx.translateBy(x: o.width, y: o.height)
@@ -802,7 +802,7 @@ final class TextRasterizer {
             let pad = box.smoothFonts(at: scale) ? TextBox.inkPad + 1 : TextBox.inkPad
             my = InkPixelSpan(from: (ink.minY + at.y + o.height) * scale, to: (ink.maxY + at.y + o.height) * scale, pad: pad).margin(in: ph) ?? 0
         }
-        return LoomBitmap.draw(width: pw, height: ph - 2 * my, space: plan.key.space) { ctx in
+        return LoomBitmap.draw(width: pw, height: ph - 2 * my, space: plan.key.space, shareStride: true) { ctx in
             ctx.translateBy(x: 0, y: CGFloat(ph - my))
             ctx.scaleBy(x: scale, y: -scale)
             ctx.translateBy(x: 0, y: o.height)
@@ -906,17 +906,36 @@ final class TextRasterizer {
             }
         }
         let shared = first.count
-        let count = shared + live.count
-        let draw: (Int) -> Drawing? = { [first, live] k in
-            k < shared ? jobs[first[k]].draw() : live[k - shared].raster.draw().map(Drawing.image)
+        var uniqueLive: [LiveTextLayer.Key: Int] = [:]
+        uniqueLive.reserveCapacity(live.count)
+        var firstLive: [Int] = []
+        var liveSlot: [Int] = []
+        for (i, l) in live.enumerated() {
+            if l.raster.box.key.host == nil, let key = l.layer.key {
+                if let k = uniqueLive[key] {
+                    liveSlot.append(k)
+                } else {
+                    uniqueLive[key] = firstLive.count
+                    liveSlot.append(firstLive.count)
+                    firstLive.append(i)
+                }
+            } else {
+                liveSlot.append(firstLive.count)
+                firstLive.append(i)
+            }
+        }
+        let sharedLive = firstLive.count
+        let count = shared + sharedLive
+        let draw: (Int) -> Drawing? = { [first, live, firstLive] k in
+            k < shared ? jobs[first[k]].draw() : live[firstLive[k - shared]].raster.draw().map(Drawing.image)
         }
         let drawings = LoomParallel.mapOffMain(count, queue: queue, draw)
         for (k, i) in first.enumerated() {
             keep(drawings[k], jobs[i].plan.key, box: jobs[i].box)
         }
         for (i, j) in jobs.enumerated() { j.completion(drawings[slot[i]]) }
-        for (k, l) in live.enumerated() {
-            guard case .image(let image) = drawings[shared + k] else {
+        for (i, l) in live.enumerated() {
+            guard case .image(let image) = drawings[shared + liveSlot[i]] else {
                 l.layer.finishContents(nil, version: l.version)
                 continue
             }
@@ -983,14 +1002,28 @@ final class TextRasterizer {
         var taken: [Job] = []
         swap(&taken, &batch)
         let jobs = taken
+        var unique: [Key: Int] = [:]
+        unique.reserveCapacity(jobs.count)
+        var first: [Int] = []
+        var slot: [Int] = []
+        for (i, j) in jobs.enumerated() {
+            if !j.banded, let k = unique[j.plan.key] {
+                slot.append(k)
+            } else {
+                if !j.banded { unique[j.plan.key] = first.count }
+                slot.append(first.count)
+                first.append(i)
+            }
+        }
+        let shared = first.count
         queue.async {
-            let drawings = LoomParallel.map(jobs.count) { jobs[$0].draw() }
+            let drawings = LoomParallel.map(shared) { jobs[first[$0]].draw() }
             DispatchQueue.main.async {
-                for (j, drawing) in zip(jobs, drawings) {
-                    self.keep(drawing, j.plan.key, box: j.box)
+                for (k, i) in first.enumerated() {
+                    self.keep(drawings[k], jobs[i].plan.key, box: jobs[i].box)
                 }
                 LoomFrameCommit.deliver(refreshingShaders: true) {
-                    for (j, drawing) in zip(jobs, drawings) { j.completion(drawing) }
+                    for (i, j) in jobs.enumerated() { j.completion(drawings[slot[i]]) }
                 }
             }
         }
@@ -1174,7 +1207,7 @@ final class TextLayer: LoomLayer {
     private func boxInk(_ box: TextBox) -> CGRect? {
         let id = box.serial
         if cachedInkBox == id { return cachedInk }
-        let r = box.ink()
+        let r = box.planInk()
         cachedInkBox = id
         cachedInk = r
         return r
@@ -2425,7 +2458,7 @@ final class TextLayer: LoomLayer {
 }
 
 final class LiveTextLayer: LoomMotionLayer {
-    struct Key: Equatable {
+    struct Key: Hashable {
         let box: UInt64
         let ink: Int
         let color: CGColor
@@ -2433,6 +2466,14 @@ final class LiveTextLayer: LoomMotionLayer {
         let scale: CGFloat
         let offset: CGPoint
         let space: CGColorSpace
+
+        func hash(into h: inout Hasher) {
+            h.combine(box)
+            h.combine(size.width)
+            h.combine(size.height)
+            h.combine(offset.x)
+            h.combine(offset.y)
+        }
 
         static func == (l: Key, r: Key) -> Bool {
             l.box == r.box && l.ink == r.ink && l.size == r.size && l.scale == r.scale && l.offset == r.offset
