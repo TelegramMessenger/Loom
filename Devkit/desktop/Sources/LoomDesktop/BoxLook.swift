@@ -21,21 +21,6 @@ enum BoxEdge {
     case sides(Insets, clipped: Bool)
     case moving([CGRect], clipped: Bool)
 
-    static func hasStrokeBorder(_ e: Element) -> Bool {
-        let s = e.style
-        guard e.kind != .segments, s.pathData.isEmpty, s.borderSides.isNull, s.borderWidth > 0 else { return false }
-        if LoomStrokeDash(s.dash) != nil { return true }
-        guard e.kind != .circle, let corners = LoomCornerGeometry(s.corners, fallback: s.cornerRadius) else { return false }
-        let curve = s.corners.fields?["curve"]?.asString
-        if curve == "drawn" { return true }
-        var uniform: CGFloat = 0
-        for r in [corners.topLeading, corners.topTrailing, corners.bottomLeading, corners.bottomTrailing] where r > 0 {
-            if uniform > 0 && r != uniform { return true }
-            uniform = r
-        }
-        return curve == "path" && uniform > 0
-    }
-
     init?(_ e: Element, _ shown: Moving? = nil) {
         let s = e.style
         if s.borderSides.fields != nil {
@@ -44,8 +29,8 @@ enum BoxEdge {
         }
         let width = shown?.border ?? Double(s.borderWidth)
         let strokeDash = LoomStrokeDash(s.dash)
-        guard e.kind != .segments, width > 0, let dash = Painter.borderIntervals(strokeDash?.pattern ?? []) else { return nil }
-        let strokes = Self.hasStrokeBorder(e)
+        guard e.kind != .segments, width > 0, let dash = LoomStrokeDash.borderIntervals(strokeDash?.pattern ?? []) else { return nil }
+        let strokes = LoomBoxBorder.usesStroke(e)
         let phase = (strokes ? shown?.dashPhase : nil) ?? strokeDash?.phase ?? 0
         let trim = strokes ? shown?.pathStroke : nil
         self = .line(width, stroke: strokes ? shown?.strokeWidth : nil, clipped: s.clip, dash: dash, phase: phase, trim: trim)
@@ -65,10 +50,8 @@ enum BoxEdge {
                 c.fill(bounds, radii, nil, border: width, borderInk: ink, dash: dash)
             }
         case let .sides(sides, clipped):
-            let top = min(bounds.height, sides.top), leading = min(bounds.width, sides.leading)
-            let fitted = Insets(top: top, leading: leading, bottom: min(bounds.height - top, sides.bottom), trailing: min(bounds.width - leading, sides.trailing))
             inside(clipped) { canvas in
-                for rect in fitted.borderRects(in: bounds.size) { canvas.fill(rect, ink) }
+                for rect in sides.fittedBorderRects(in: bounds.size) { canvas.fill(rect, ink) }
             }
         case let .moving(rects, clipped):
             inside(clipped) { $0.fill(rects.map { $0.intersection(bounds) }, ink) }

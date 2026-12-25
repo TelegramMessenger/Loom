@@ -1749,26 +1749,6 @@ final class Painter {
 
     private func liftedBackdrop(_ e: Element) -> Ink? { rowMoves.isLifted(e) && animations.slides(e) ? moveBackdrop : nil }
 
-    static func borderIntervals(_ pattern: [Double]) -> [Double]? {
-        guard pattern.contains(0) else { return pattern }
-        var intervals: [Double] = []
-        for _ in 0..<(pattern.count.isMultiple(of: 2) ? 1 : 2) {
-            for length in pattern {
-                if intervals.count >= 2, intervals.last == 0 {
-                    intervals.removeLast()
-                    intervals[intervals.count - 1] += length
-                } else {
-                    intervals.append(length)
-                }
-            }
-        }
-        if intervals.count == 2 {
-            if intervals[1] == 0 { return [] }
-            if intervals[0] == 0 { return nil }
-        }
-        return intervals
-    }
-
     private static func mixesFill(_ style: ElementStyle) -> Bool {
         guard style.shader.isNull else { return false }
         guard let fields = style.gradient.fields else { return true }
@@ -1785,53 +1765,29 @@ final class Painter {
 
     static func gradient(_ value: Value, _ bounds: CGRect, _ palette: Palette, shown: Moving? = nil) -> Gradient? {
         guard case let .record(g) = value, case let .list(items)? = g["colors"], !items.isEmpty else { return nil }
-        var inks = shown?.gradientColors ?? items.map { palette.ink(ColorRef($0), "clear") }
-        if inks.count == 1 { inks.append(inks[0]) }
-        var places = shown?.gradientStops ?? (g["stops"] ?? g["locations"])?.asList?.compactMap(\.asDouble) ?? []
-        if places.count != inks.count { places = inks.indices.map { Double($0) / Double(inks.count - 1) } }
-        if zip(places, places.dropFirst()).contains(where: { $0 > $1 }) {
-            let order = places.indices.sorted { (places[$0], $0) < (places[$1], $1) }
-            (places, inks) = (order.map { places[$0] }, order.map { inks[$0] })
-        }
+        let plan = LoomGradientPlan(g, colorCount: items.count)
+        let rawInks = shown?.gradientColors ?? items.map { palette.ink(ColorRef($0), "clear") }
+        let ordered = LoomGradientPlan.orderedStops(stops: shown?.gradientStops ?? plan.locations, colors: rawInks)
+        let places = ordered.stops
         #if !os(Android)
-        if g["type"]?.asString == "conic" {
-            func unit(_ name: String) -> CGPoint? {
-                guard let xy = g[name]?.asList, xy.count == 2, let x = xy[0].asDouble, let y = xy[1].asDouble,
-                      Float(x).isFinite, Float(y).isFinite else { return nil }
-                return CGPoint(x: x, y: y)
-            }
-            let center = unit("center") ?? unit("start") ?? CGPoint(x: 0.5, y: 0.5)
-            let angle: Double
-            if shown?.gradientAngle == nil, g["startAngle"] == nil, let end = unit("end") {
-                angle = atan2(Double(end.y - center.y), Double(end.x - center.x))
-            } else {
-                let a = shown?.gradientAngle ?? g["startAngle"]?.asDouble ?? 0
-                angle = a.isFinite && a.truncatingRemainder(dividingBy: 2 * .pi) != 0 ? atan2(sin(a), cos(a)) : 0
-            }
-            return Gradient(stops: zip(places, inks).map { ($0, $1) }, angle: angle, conic: center)
+        let inks = ordered.colors
+        if plan.kind == .conic {
+            let angle = shown?.gradientAngle.map(LoomGradientPlan.normalizedConicAngle) ?? plan.conicAngle
+            return Gradient(stops: zip(places, inks).map { ($0, $1) }, angle: angle, conic: plan.startPoint)
         }
         #else
-        for i in inks.indices where inks.count > 2 && inks[i].a == 0 && g["type"]?.asString != "radial" {
+        var inks = ordered.colors
+        for i in inks.indices where inks.count > 2 && inks[i].a == 0 && plan.kind != .radial {
             let near = inks.indices.contains(i - 1) && inks[i - 1].a > 0 ? inks[i - 1] : inks.indices.contains(i + 1) ? inks[i + 1] : inks[i]
             inks[i] = near.opaque(0)
         }
         #endif
-        func point(_ name: String) -> CGPoint? {
-            guard let xy = g[name]?.asList, xy.count == 2, let x = xy[0].asDouble, let y = xy[1].asDouble else { return nil }
-            return CGPoint(x: x * Double(bounds.width), y: y * Double(bounds.height))
-        }
         let w = Double(bounds.width), h = Double(bounds.height)
-        if g["type"]?.asString == "radial" {
-            let center = point("start") ?? CGPoint(x: w / 2, y: h / 2), end = point("end") ?? CGPoint(x: w, y: h)
-            return Gradient(stops: zip(places, inks).map { ($0, $1) }, angle: 0, radial: (center, CGSize(width: abs(end.x - center.x), height: abs(end.y - center.y))))
+        let from = CGPoint(x: Double(plan.startPoint.x) * w, y: Double(plan.startPoint.y) * h)
+        let to = CGPoint(x: Double(plan.endPoint.x) * w, y: Double(plan.endPoint.y) * h)
+        if plan.kind == .radial {
+            return Gradient(stops: zip(places, inks).map { ($0, $1) }, angle: 0, radial: (from, CGSize(width: abs(to.x - from.x), height: abs(to.y - from.y))))
         }
-        var from = point("start"), to = point("end")
-        if from == nil || to == nil {
-            let angle = (g["angle"]?.asDouble ?? 90) * .pi / 180
-            from = CGPoint(x: (0.5 - cos(angle) / 2) * w, y: (0.5 - sin(angle) / 2) * h)
-            to = CGPoint(x: (0.5 + cos(angle) / 2) * w, y: (0.5 + sin(angle) / 2) * h)
-        }
-        guard let from, let to else { return nil }
         return linear(from, stretched(from, to, bounds.size), zip(places, inks).map { ($0, $1) }, bounds.size)
     }
 

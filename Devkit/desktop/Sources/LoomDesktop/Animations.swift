@@ -330,10 +330,8 @@ struct PathFrame: Blended {
     }
 
     static func fit(_ box: CGRect, in size: CGSize) -> Affine {
-        guard box.width > 0 || box.height > 0 else { return Affine() }
-        let k = min(box.width > 0 ? Double(size.width / box.width) : .infinity, box.height > 0 ? Double(size.height / box.height) : .infinity)
-        let dx = (Double(size.width) - Double(box.width) * k) / 2, dy = (Double(size.height) - Double(box.height) * k) / 2
-        return Affine.translation(-Double(box.minX), -Double(box.minY)).then(.scale(k, k)).then(.translation(dx, dy))
+        let t = LoomPathPlacement.fit(box, in: size)
+        return Affine(a: Double(t.a), b: Double(t.b), c: Double(t.c), d: Double(t.d), tx: Double(t.tx), ty: Double(t.ty))
     }
 
     fileprivate func refitted(from old: PathFrame, to new: PathFrame, in size: CGSize) -> PathFrame {
@@ -603,7 +601,7 @@ private final class DesktopKeyframes {
         }
         let isPath = !element.style.pathData.isEmpty
         let isSvg = element.kind == .svg && element.style.vector != nil
-        let isBorder = BoxEdge.hasStrokeBorder(element)
+        let isBorder = LoomBoxBorder.usesStroke(element)
         if movesMask || isPath || isSvg || isBorder {
             let hasDash = !element.style.dash.isNull || (isSvg && element.style.vector?.content.nodes.contains { $0.dashCount > 0 } == true)
             for name in LoomKeyframes.shapeTracks {
@@ -686,7 +684,7 @@ private final class DesktopKeyframes {
         }
         let isPath = !e.style.pathData.isEmpty
         let isSvg = e.kind == .svg && e.style.vector != nil
-        let isBorder = BoxEdge.hasStrokeBorder(e)
+        let isBorder = LoomBoxBorder.usesStroke(e)
         if isPath || isSvg || isBorder {
             if let value = sample("lineWidth") {
                 if isPath { look.border = max(0, value) } else { look.strokeWidth = max(0, value) }

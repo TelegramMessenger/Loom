@@ -67,11 +67,11 @@ extension Painter {
             return .content(mask)
         }
         let fields = value.fields
-        if let fields, let data = fields["path"]?.asString {
+        if case let .record(record) = value, let data = record["path"]?.asString {
             guard let content = frame?.path?.content ?? images.path(data)?.content, let node = content.nodes.first(where: { !$0.group && $0.verbCount > 0 }), let box = content.box(node) else {
                 return .shape(CGRect(origin: bounds.origin, size: .zero), radius: 0)
             }
-            return .path(content, node, box: box, strokes: Self.strokes(fields, frame), evenOdd: fields["fillRule"]?.asString == "evenOdd")
+            return .path(content, node, box: box, strokes: Self.strokes(record, frame), evenOdd: record["fillRule"]?.asString == "evenOdd")
         }
         if fields?["image"]?.asString != nil {
             let image = imageMask(fields)
@@ -79,13 +79,9 @@ extension Painter {
             if image?.isAnimated != false { spoil() }
             if let image { return image }
         }
-        switch value.asString ?? fields?["value"]?.asString {
-        case "circle":
-            let side = min(bounds.width, bounds.height)
-            return .shape(CGRect(x: bounds.midX - side / 2, y: bounds.midY - side / 2, width: side, height: side), radius: Double(side) / 2)
-        case "capsule": return .shape(bounds, radius: Double(min(bounds.width, bounds.height)) / 2)
-        default: return nil
-        }
+        guard let shape = value.asString ?? fields?["value"]?.asString, shape == "circle" || shape == "capsule" else { return nil }
+        let outline = LoomShapeMaskGeometry(circle: shape == "circle", bounds: bounds)
+        return .shape(outline.frame, radius: Double(outline.radius))
     }
 
     func imageMask(_ fields: [String: Value]?) -> ElementMask? {
@@ -103,12 +99,13 @@ extension Painter {
         }
     }
 
-    private static func strokes(_ fields: [String: Value], _ frame: PathMaskFrame?) -> [ElementMask.Stroke] {
-        let caps: [String: UInt32] = ["round": 1, "square": 2], joins: [String: UInt32] = ["round": 1, "bevel": 2]
-        let cap = caps[fields["cap"]?.asString ?? ""] ?? 0, join = joins[fields["join"]?.asString ?? ""] ?? 0
-        let outline = fields["outline"].map { ($0.asList ?? [$0]).compactMap(\.asDouble).filter { $0.isFinite && $0 > 0 }.prefix(8) } ?? []
-        guard outline.isEmpty else { return outline.map { ElementMask.Stroke(width: $0, cap: cap, join: join, trim: nil) } }
-        guard let width = fields["stroke"]?.asDouble, width > 0 else { return [] }
+    private static func strokes(_ record: LoomRecord, _ frame: PathMaskFrame?) -> [ElementMask.Stroke] {
+        if let outline = LoomPathOutlineSpec(record) {
+            let cap = UInt32(outline.cap.rawValue), join = UInt32(outline.join.rawValue)
+            return outline.widths.map { ElementMask.Stroke(width: Double($0), cap: cap, join: join, trim: nil) }
+        }
+        guard let width = record["stroke"]?.asDouble, width > 0 else { return [] }
+        let cap = UInt32(LoomStrokeCap(named: record["cap"]?.asString ?? "").rawValue), join = UInt32(LoomStrokeJoin(named: record["join"]?.asString ?? "").rawValue)
         return [ElementMask.Stroke(width: frame?.width ?? width, cap: cap, join: join, trim: frame?.trim)]
     }
 
