@@ -3544,58 +3544,6 @@ public final class LoomRuntime {
     }
 
     @discardableResult
-    public func setListSnapshot(_ slotName: String, previous: [Value], next: [Value], changedRows: Range<Int>) -> Bool {
-        guard !isPreparingLazyRowResource, let slot = document.slot(named: slotName) else { return false }
-        let value = Value.list(next)
-        let target = ListTarget(slot: slot, field: nil)
-        guard trust == .app, LoomListOps.enabled, !changedSlots.contains(slot),
-              case let .list(current) = slots[slot], LazyEdit.sameListStorage(current, previous),
-              current.count == next.count, changedRows.lowerBound >= 0, changedRows.upperBound <= next.count,
-              let lists = boundLists[target], !lists.isEmpty, lazyRowResources == nil else {
-            return set(slot: slot, value)
-        }
-
-        var ops: [ResolvedListOp] = []
-        for index in changedRows {
-            let old = current[index], new = next[index]
-            if LazyEdit.same(old, new) { continue }
-            for list in lists.values {
-                let node = nodes[Int(list.node)]
-                guard !rowKeyNeedsEval(node) else { return set(slot: slot, value) }
-                var locals = rowLocals(list, node: node, item: old, index: index)
-                let key = rowKey(node, locals: locals, item: old)
-                locals[locals.count - 2] = new
-                if key != rowKey(node, locals: locals, item: new) { return set(slot: slot, value) }
-            }
-            let fields: [String]?
-            if case let .record(a) = old, case let .record(b) = new {
-                let keys = Self.changedKeys(a, b)
-                if keys.isEmpty { continue }
-                fields = keys
-            } else {
-                if old == new { continue }
-                fields = nil
-            }
-            ops.append(.update(at: index, item: new, changedFields: fields))
-        }
-        guard !ops.isEmpty else { return false }
-
-        let wasClean = changedSlots.isEmpty
-        if let mainState = offMainMain, !mainState.suppressInvalidation { invalidateOffMainSlot(slot, mainState) }
-        #if DEBUG || LOOM_DIAGNOSTICS
-        if diagnostics != nil { observeState(slot, value, replacing: slots[slot]) }
-        #endif
-        slots[slot] = value
-        keyIndices.removeValue(forKey: target)
-        setBoundListValues(for: target, to: value)
-        pendingListOps[target] = PendingListOpBatch(oldCount: current.count, ops: ops, structural: false, rekeyedLists: [])
-        noteChangedSlot(slot)
-        if current.count >= LazyEdit.discardMinimum { LazyEdit.discard(current) }
-        if wasClean { delegate?.loomRuntimeNeedsFlush(self) }
-        return true
-    }
-
-    @discardableResult
     public func applyListOps(_ slotName: String, _ ops: [LoomListOp]) -> Bool {
         guard let s = document.slot(named: slotName) else { return false }
         return applyListOps(slot: s, field: nil, ops)
