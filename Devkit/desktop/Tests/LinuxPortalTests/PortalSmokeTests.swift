@@ -1,9 +1,35 @@
 import Foundation
-import LinuxPortal
+@testable import LinuxPortal
 import PlatformServices
 import XCTest
 
 final class PortalSmokeTests: XCTestCase {
+    func testPortalOwnerLossCompletesPendingCallbacks() {
+        let bus = HostPortalBus()
+        bus.isConnected = true
+        var reply: String?? = "value"
+        var readerCalled = false
+        var losses = 0
+        var invalidated = false
+        bus.replies[1] = { reply = $0 }
+        bus.readers[2] = { _ in readerCalled = true }
+        bus.losses[3] = { losses += 1 }
+        bus.observers[4] = { _ in invalidated = true }
+        bus.receive(4, id: 0, code: 0, text: "")
+        XCTAssertNil(reply ?? nil)
+        XCTAssertTrue(readerCalled)
+        XCTAssertEqual(losses, 1)
+        XCTAssertTrue(bus.isConnected)
+        XCTAssertFalse(invalidated)
+        var second: String?? = "value"
+        bus.replies[5] = { second = $0 }
+        XCTAssertEqual(bus.replies.count, 1)
+        bus.receive(4, id: 1, code: 0, text: "")
+        XCTAssertNil(second ?? nil)
+        XCTAssertFalse(bus.isConnected)
+        XCTAssertTrue(invalidated)
+    }
+
     func testFilePanelsInADesktopSession() throws {
         let driver = try setting("LOOM_PORTAL_SMOKE")
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("portal-" + UUID().uuidString, isDirectory: true)

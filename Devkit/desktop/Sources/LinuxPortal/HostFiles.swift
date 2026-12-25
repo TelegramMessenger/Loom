@@ -52,31 +52,42 @@ final class HostFiles {
 }
 
 final class HostThumbnails {
-    private static let lock = NSLock()
-    private static var isConnected = false
-    private static var lastID: UInt32 = 0
+    static let lock = NSLock()
+    static var isConnected = false
+    static var lastID: UInt32 = 0
     private static var waiting: [UInt32: () -> Void] = [:]
+    static var connectHook: () -> Bool = { loom_thumbnails_connect { HostThumbnails.finish($0) } }
+    static var queueHook: (UInt32, String, String, String) -> Bool = { loom_thumbnails_queue($0, $1, $2, $3) }
 
-    static func create(_ request: LinuxThumbnailRequest, finished: @escaping () -> Void) -> PlatformObservation {
+    static func create(uri: String, mimeType: String, flavor: LinuxThumbnailFlavor, finished: @escaping () -> Void) -> PlatformObservation {
         let id = lock.withLock { () -> UInt32? in
-            if !isConnected { isConnected = loom_thumbnails_connect { HostThumbnails.finish($0) } }
+            if !isConnected { isConnected = connectHook() }
             guard isConnected else { return nil }
-            lastID &+= 1
-            waiting[lastID] = finished
-            return lastID
+            let id = nextID()
+            waiting[id] = finished
+            return id
         }
         guard let id else {
             finished()
             return PlatformBlockObservation {}
         }
-        if !loom_thumbnails_queue(id, request.uri, request.mimeType, request.flavor.rawValue) { finish(id) }
+        if !queueHook(id, uri, mimeType, flavor.rawValue) { finish(id) }
         return PlatformBlockObservation {
             if lock.withLock({ waiting.removeValue(forKey: id) }) != nil { loom_thumbnails_cancel(id) }
         }
     }
 
-    private static func finish(_ id: UInt32) {
+    static func finish(_ id: UInt32) {
+        if id == 0 {
+            lock.withLock { isConnected = false }
+            return
+        }
         lock.withLock { waiting.removeValue(forKey: id) }?()
+    }
+
+    static func nextID() -> UInt32 {
+        lastID = lastID == .max ? 1 : lastID + 1
+        return lastID
     }
 }
 
@@ -85,5 +96,5 @@ extension HostPortalBus: LinuxFileIconBus, LinuxThumbnailBus {
     public func icons(named name: String) -> [LinuxThemeIcon] { HostFiles.shared.icons(named: name) }
     public func loadIcon(_ icon: LinuxThemeIcon, pixels: Int) -> PlatformImage? { HostFiles.picture(at: icon.identifier, pixels: icon.identifier.hasSuffix(".svg") ? pixels : 1024)?.image }
     public func decodeThumbnail(at path: String, maximumPixels: Int) -> LinuxThumbnailPicture? { HostFiles.picture(at: path, pixels: maximumPixels) }
-    public func createThumbnail(_ request: LinuxThumbnailRequest, finished: @escaping () -> Void) -> PlatformObservation { HostThumbnails.create(request, finished: finished) }
+    public func createThumbnail(_ request: LinuxThumbnailRequest, finished: @escaping () -> Void) -> PlatformObservation { HostThumbnails.create(uri: request.uri, mimeType: request.mimeType, flavor: request.flavor, finished: finished) }
 }

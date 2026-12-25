@@ -5,6 +5,18 @@ import XCTest
 @testable import LinuxPortal
 
 final class SessionTests: XCTestCase {
+    func testSessionOwnerLossCompletesAllPendingCallbacks() {
+        let bus = HostSessionBus()
+        var results: [String] = []
+        for id in 1 ... 4 { bus.replies[UInt64(id)] = { results.append("\($0),\($1)") } }
+        bus.receive(4, id: 1, -1, -1)
+        bus.receive(4, id: 2, -1, -1)
+        bus.receive(4, id: 3, -1, -1)
+        bus.receive(4, id: 4, -1, -1)
+        XCTAssertEqual(results, ["-1,-1", "-1,-1", "-1,-1", "-1,-1"])
+        XCTAssertTrue(bus.replies.isEmpty)
+    }
+
     func testTheSessionOnPrivateBuses() throws {
         guard ProcessInfo.processInfo.environment["LOOM_SESSION_SMOKE"] != nil else { throw XCTSkip("LOOM_SESSION_SMOKE is not set") }
         var answers = 0

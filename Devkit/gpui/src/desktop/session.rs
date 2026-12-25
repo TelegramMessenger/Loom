@@ -207,17 +207,28 @@ impl State {
     }
 
     fn owner_changed(&mut self, signal: &Message) -> Vec<Outcome> {
-        let Ok((name, _, owner)) = signal.body().deserialize::<(String, String, String)>() else { return Vec::new() };
+        let Ok((name, old, owner)) = signal.body().deserialize::<(String, String, String)>() else { return Vec::new() };
         let Some(service) = Service::ALL.into_iter().find(|service| service.names().contains(&name.as_str())) else { return Vec::new() };
         let provider = |state: &Self| state.provider(service).map(|(name, owner)| (name, owner.to_owned()));
         let before = provider(self);
+        let lost = if old.is_empty() { self.owners.get(&name).filter(|owner| !owner.is_empty()).cloned() } else { Some(old) };
+        let mut outcomes = Vec::new();
+        if lost.as_deref().is_some_and(|lost| lost != owner) {
+            self.pending.retain(|_, call| {
+                let remove = call.request.service() == service && Some(call.owner.as_str()) == lost.as_deref();
+                if remove { outcomes.push(Outcome::Answered(call.id, UNKNOWN, UNKNOWN)); }
+                !remove
+            });
+            outcomes.sort_by_key(|outcome| match outcome { Outcome::Answered(id, _, _) => *id, _ => 0 });
+        }
         self.owners.insert(name, owner);
         let after = provider(self);
         if before == after {
-            return Vec::new();
+            return outcomes;
         }
         let (stopped, started) = (before.map(|_| Outcome::Running(service, false)), after.map(|_| Outcome::Running(service, true)));
-        stopped.into_iter().chain(started).collect()
+        outcomes.extend(stopped.into_iter().chain(started));
+        outcomes
     }
 
     fn lost(self) -> Vec<Outcome> {
@@ -278,7 +289,12 @@ fn follow(link: usize, event: Event) {
 fn ask(id: u64, request: Request) -> bool {
     let mut links = lock();
     let Some(link) = &mut links[request.service().link()] else { return false };
-    link.state.begin(id, request).is_some_and(|message| link.connection.send(&message).is_ok())
+    let Some(message) = link.state.begin(id, request) else { return false };
+    let serial = message.primary_header().serial_num();
+    if link.connection.send(&message).is_ok() { true } else {
+        link.state.pending.remove(&serial);
+        false
+    }
 }
 
 #[ffi_export]
@@ -504,6 +520,19 @@ mod tests {
         assert_eq!(change_owner(&mut state, BUS, LOGIND, STRANGER), [Outcome::Running(Service::Login, true)]);
         assert_eq!(change_owner(&mut state, BUS, LOGIND, OWNER), [Outcome::Running(Service::Login, false), Outcome::Running(Service::Login, true)]);
         assert_eq!(change_owner(&mut state, BUS, "org.example", STRANGER), []);
+    }
+
+    #[test]
+    fn a_restart_answers_only_calls_for_the_lost_service() {
+        let mut state = connected();
+        let login = state.begin(11, Request::Read(Service::Login)).unwrap();
+        let display = state.begin(12, Request::Read(Service::Display)).unwrap();
+        let delay = state.begin(13, Request::DelaySleep).unwrap();
+        let outcomes = signal(&mut state, BUS, BUS, "NameOwnerChanged", &(LOGIND, OWNER, STRANGER));
+        assert_eq!(outcomes, [Outcome::Answered(11, UNKNOWN, UNKNOWN), Outcome::Answered(13, UNKNOWN, UNKNOWN), Outcome::Running(Service::Login, false), Outcome::Running(Service::Login, true)]);
+        assert_eq!(reply(&mut state, OWNER, &login, &true), []);
+        assert_eq!(reply(&mut state, OWNER, &delay, &true), []);
+        assert_eq!(reply(&mut state, OWNER, &display, &Value::I32(1)), [Outcome::Answered(12, 1, UNKNOWN)]);
     }
 
     #[test]

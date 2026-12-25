@@ -88,6 +88,26 @@ fn portal<T>(f: impl FnOnce(&mut Portal) -> T) -> Option<T> {
     lock().as_mut().map(f)
 }
 
+fn take_restarted(pending: &mut HashMap<NonZeroU32, Reply>, old: &str) -> Vec<Reply> {
+    if old.is_empty() { Vec::new() } else { std::mem::take(pending).into_values().collect() }
+}
+
+fn parse_owner_changed(message: &Message) -> Option<(String, String, String)> {
+    let header = message.header();
+    (message.message_type() == Type::Signal
+        && header.sender().is_some_and(|sender| sender.as_str() == BUS)
+        && header.interface().is_some_and(|interface| interface.as_str() == BUS)
+        && header.member().is_some_and(|member| member.as_str() == "NameOwnerChanged"))
+        .then(|| message.body().deserialize().ok())?
+        .filter(|(name, _, _): &(String, String, String)| name == SERVICE)
+}
+
+fn owner_changed(event: Event, pending: Vec<Reply>, old: &str, started: bool) {
+    for reply in pending { reply.finish(event, None); }
+    if !old.is_empty() { emit(event, 4, 0, 0, ""); }
+    if started { emit(event, 7, 0, 0, ""); }
+}
+
 fn emit(event: Event, kind: u32, id: u32, code: u32, text: &str) {
     if let Ok(text) = char_p::Box::try_from(text.to_owned()) {
         event(kind, id, code, text.as_ref().into());
@@ -200,24 +220,17 @@ fn receive(event: Event, located: Located, message: &Message) {
                 network_changed();
             }
             (Some(BUS), Some("NameOwnerChanged")) if sender == BUS => {
-                let Ok((name, old, new)) = message.body().deserialize::<(String, String, String)>() else {
-                    return;
-                };
-                if name == SERVICE {
-                    let started = !new.is_empty();
-                    portal(|p| {
-                        if !old.is_empty() {
-                            p.owner_generation = p.owner_generation.wrapping_add(1);
-                        }
+                if let Some((_, old, new)) = parse_owner_changed(message) {
+                    let changed = portal(|p| {
+                        if !old.is_empty() { p.owner_generation = p.owner_generation.wrapping_add(1); }
+                        let started = !new.is_empty();
                         p.owner = new;
+                        (take_restarted(&mut p.pending, &old), old, started)
                     });
-                    if !old.is_empty() {
-                        emit(event, 4, 0, 0, "");
+                    if let Some((pending, old, started)) = changed {
+                        owner_changed(event, pending, &old, started);
+                        network_changed();
                     }
-                    if started {
-                        emit(event, 7, 0, 0, "");
-                    }
-                    network_changed();
                 }
             }
             _ => {}
@@ -521,6 +534,55 @@ mod tests {
             assert!(!is_genuine(kind, "", ""));
             assert_eq!(is_genuine(kind, BUS, ":1.7"), kind == Type::Error);
         }
+    }
+
+    #[test]
+    fn a_portal_restart_takes_pending_replies_but_activation_keeps_them() {
+        let mut pending = HashMap::from([
+            (NonZeroU32::new(1).unwrap(), Reply::Handle(1)),
+            (NonZeroU32::new(2).unwrap(), Reply::Handle(2)),
+        ]);
+        assert_eq!(take_restarted(&mut pending, ":1.2").len(), 2);
+        assert!(pending.is_empty());
+        pending.insert(NonZeroU32::new(3).unwrap(), Reply::Handle(3));
+        assert!(take_restarted(&mut pending, "").is_empty());
+        assert_eq!(pending.len(), 1);
+    }
+
+    #[test]
+    fn owner_change_finishes_actual_replies_and_emits_service_events() {
+        thread_local! { static EVENTS: std::cell::RefCell<Vec<(u32, u32, u32)>> = const { std::cell::RefCell::new(Vec::new()) }; }
+        thread_local! { static APPEARED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+        extern "C" fn event(kind: u32, id: u32, code: u32, _text: char_p::Raw) {
+            assert!(PORTAL.try_lock().is_ok());
+            EVENTS.with(|events| events.borrow_mut().push((kind, id, code))); }
+        extern "C" fn appeared(_id: u32, _known: bool, _appearance: LoomPortalAppearance) { APPEARED.with(|count| count.set(count.get() + 1)); }
+        EVENTS.with(|events| events.borrow_mut().clear());
+        APPEARED.with(|count| count.set(0));
+        let mut pending = HashMap::from([
+            (NonZeroU32::new(1).unwrap(), Reply::Handle(1)),
+            (NonZeroU32::new(2).unwrap(), Reply::Appearance(2, appeared)),
+        ]);
+        owner_changed(event, take_restarted(&mut pending, ":1.2"), ":1.2", true);
+        assert!(pending.is_empty());
+        let mut events = EVENTS.with(|events| events.borrow().clone());
+        events.sort_unstable();
+        assert_eq!(events, [(1, 1, 0), (4, 0, 0), (7, 0, 0)]);
+        assert_eq!(APPEARED.with(|count| count.get()), 1);
+        owner_changed(event, take_restarted(&mut pending, ""), "", true);
+        let mut events = EVENTS.with(|events| events.borrow().clone());
+        events.sort_unstable();
+        assert_eq!(events, [(1, 1, 0), (4, 0, 0), (7, 0, 0), (7, 0, 0)]);
+    }
+
+    #[test]
+    fn parses_real_owner_change_messages() {
+        let message = Message::signal(PATH, BUS, "NameOwnerChanged").unwrap().sender(BUS).unwrap()
+            .build(&(SERVICE, ":1.1", ":1.2")).unwrap();
+        assert_eq!(parse_owner_changed(&message), Some((SERVICE.into(), ":1.1".into(), ":1.2".into())));
+        let wrong = Message::signal(PATH, BUS, "NameOwnerChanged").unwrap().sender(":1.1").unwrap()
+            .build(&(SERVICE, ":1.1", ":1.2")).unwrap();
+        assert!(parse_owner_changed(&wrong).is_none());
     }
 
     #[test]
