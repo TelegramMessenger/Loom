@@ -1,6 +1,6 @@
 use super::stages;
 use gpui::{
-    App, Bounds, DecorationRun, Font, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString,
+    App, Bounds, DecorationRun, Font, FontFallbacks, FontFeatures, FontId, FontStyle, FontWeight, GlyphId, Hsla, LineLayout, Pixels, PlatformTextSystem, Point, ShapedGlyph, ShapedGlyphs, ShapedRun, SharedString,
     SUBPIXEL_VARIANTS_X, TextAlign, TextRun, TextSystem, Window, WindowTextSystem, fill, font, point, px, rgba, size,
 };
 use icu_properties::{
@@ -1966,7 +1966,14 @@ pub fn loom_text_begin() {
     });
 }
 
-fn push(text: &str, style: Style) {
+pub(super) fn add_flags(face: &mut Font, text: &str) {
+    if cfg!(target_os = "windows") && text.contains(|c| matches!(c, '\u{1F1E6}'..='\u{1F1FF}')) {
+        face.fallbacks = Some(FontFallbacks::from_fonts(vec!["Loom Flags".into()]));
+    }
+}
+
+fn push(text: &str, mut style: Style) {
+    add_flags(&mut style.font, text);
     STATE.with_borrow_mut(|s| {
         if text.is_empty() || s.text.len() + text.len() > MAX_TEXT {
             return;
@@ -2219,7 +2226,9 @@ pub fn loom_text_shape(text: char_p::Ref<'_>, family: char_p::Ref<'_>, size: f32
     if text.is_empty() || text.len() > MAX_TEXT {
         return 0;
     }
-    let spans = [Span { range: 0..text.len(), style: text_style(family, size, weight, flags, 0, 0., kern) }];
+    let mut style = text_style(family, size, weight, flags, 0, 0., kern);
+    add_flags(&mut style.font, text);
+    let spans = [Span { range: 0..text.len(), style }];
     let shaper = Shaper::new(&system, text, &spans);
     STATE.with_borrow_mut(|s| {
         shaper.clusters(&mut s.clusters);
@@ -2811,6 +2820,15 @@ pub mod tests {
                 assert_eq!((left, right), if c.is_ascii() { (index, next) } else { (next, index) }, "{text:?} {c:?}");
             }
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn a_pair_of_country_letters_is_one_flag_in_color() {
+        install(bundled());
+        let count = loom_text_shape(c"a🇩🇪🇧🇷 b".into(), c"Segoe UI".into(), 20., 400., 0, 0.);
+        let flags: Vec<_> = (0..count).map(|index| loom_text_cluster(index)).filter(|c| c.color && c.advance > 0.).map(|c| (c.start, c.length)).collect();
+        assert_eq!(flags, [(1, 4), (5, 4)]);
     }
 
     #[test]

@@ -947,12 +947,14 @@ pub(super) fn bundled_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
         include_bytes!("../../fonts/IBMPlexSans-SemiBold.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-SemiBoldItalic.ttf"),
     ];
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    let fonts: &[&'static [u8]] = &[include_bytes!("../../fonts/LoomFlags.ttf")];
+    #[cfg(target_os = "macos")]
     let fonts: &[&'static [u8]] = &[];
     fonts.iter().copied().map(Into::into).collect()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub fn load_fonts(cx: &mut App) {
     if let Err(e) = cx.text_system().add_fonts(bundled_fonts()) {
         eprintln!("Loom fonts: {e}");
@@ -963,9 +965,6 @@ pub fn load_fonts(cx: &mut App) {
 pub fn load_fonts(cx: &mut App) {
     cx.set_font_smoothing(false);
 }
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub fn load_fonts(_: &mut App) {}
 
 fn report_presence(window: &Window) {
     let (active, visible) = panes::report(window);
