@@ -3871,12 +3871,11 @@ final class ScrollLayer: LoomLayer {
         if indicator.frame != knob { indicator.frame = knob }
     }
 
-    static let scrollerHitWidth: CGFloat = 12
-    static let knobWidth: CGFloat = 3
-    static let expandedKnobWidth: CGFloat = 7
-    static let knobInset: CGFloat = 2
-    static let minimumKnob: CGFloat = 24
-    static let squeezedKnob: CGFloat = 8
+    static let scrollerHitWidth = LoomScroller.reach
+    static let knobWidth = LoomScroller.width
+    static let expandedKnobWidth = LoomScroller.hoverWidth
+    static let knobInset = LoomScroller.inset
+    static let squeezedKnob = LoomScroller.squeezed
 
     private(set) var indicatorExpanded = false
 
@@ -3916,17 +3915,17 @@ final class ScrollLayer: LoomLayer {
                 style?.bottom.map { max(scrollerInsets.bottom, chromeInsets.bottom) + $0 } ?? scrollerInsets.bottom)
     }
 
+    func scroller(contentSize: CGSize) -> LoomScroller {
+        let insets = trackInsets, h = bounds.height
+        return LoomScroller(start: insets.top, track: max(LoomScroller.shortest, h - insets.top - insets.bottom), visible: h, content: contentSize.height)
+    }
+
     func knobRect(offset: CGFloat, contentSize: CGSize, rounded: Bool = true) -> CGRect {
         let s = rounded ? max(1, contentsScale) : 1024
-        let h = bounds.height
-        guard contentSize.height > h else { return .zero }
-        let maxY = contentSize.height - h
-        let insets = trackInsets
-        let track = max(ScrollLayer.minimumKnob, h - insets.top - insets.bottom)
-        let over = offset < 0 ? -offset : max(0, offset - maxY)
-        let full = max(ScrollLayer.minimumKnob, track * h / contentSize.height)
-        let ih = (max(ScrollLayer.squeezedKnob, full - over) * s).rounded() / s
-        let y = ((insets.top + (track - ih) * min(1, max(0, offset / maxY))) * s).rounded() / s
+        guard contentSize.height > bounds.height else { return .zero }
+        let scroller = scroller(contentSize: contentSize)
+        let ih = (scroller.length(at: offset) * s).rounded() / s
+        let y = (scroller.position(at: offset, length: ih) * s).rounded() / s
         let style = LoomScrollIndicator.style
         let w = indicatorExpanded ? style?.hoverWidth ?? max(ScrollLayer.expandedKnobWidth, style?.width ?? 0) : style?.width ?? ScrollLayer.knobWidth
         return CGRect(x: bounds.width - (style?.inset ?? ScrollLayer.knobInset) - w, y: y, width: w, height: ih)
@@ -4182,7 +4181,7 @@ final class ScrollLayer: LoomLayer {
         if glided { glideChanged?() }
     }
 
-    var indicatorScrollable: Bool { !horizontal && showsIndicator && lastContentSize.height > bounds.height + 1 }
+    var indicatorScrollable: Bool { !horizontal && showsIndicator && scroller(contentSize: lastContentSize).isNeeded }
 
     static var indicatorClock: () -> CFTimeInterval = CACurrentMediaTime
     static var scheduleIndicatorWork: (CFTimeInterval, @escaping () -> Void) -> Void = { delay, work in
@@ -4255,8 +4254,8 @@ final class ScrollLayer: LoomLayer {
         indicatorFading = true
     }
 
-    static let indicatorHold: CFTimeInterval = 1.0
-    static let indicatorFade: CFTimeInterval = 0.3
+    static let indicatorHold: CFTimeInterval = LoomScroller.hold
+    static let indicatorFade: CFTimeInterval = LoomScroller.fade
 }
 
 public enum LoomScrollIndicator {

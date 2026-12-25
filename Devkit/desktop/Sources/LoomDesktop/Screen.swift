@@ -2831,7 +2831,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if step.axis == .vertical {
             e.scrollOffset.y = CGFloat(step.newOffset)
             e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
-            painter.scrolled = (e, clock.now)
+            if !fromAction { painter.scrolled = (e, clock.now) }
         } else if e.isPager {
             swipe(e, to: CGFloat(step.newOffset))
         } else {

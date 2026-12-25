@@ -2210,7 +2210,7 @@ final class Painter {
     func indicator(_ e: Element) -> Double {
         if bar.shown === e { return 1 }
         guard let scrolled, scrolled.element === e else { return 0 }
-        return max(0, min(1, (1.2 - (time - scrolled.at)) / 0.3))
+        return LoomScroller.strength(after: time - scrolled.at)
     }
 
     private func scroller(_ e: Element, _ c: Canvas) {
@@ -2218,10 +2218,11 @@ final class Painter {
         guard strength > 0, var knob = Self.scrollIndicator(e) else { return }
         let ink = palette.ink(.token("text"), "text").faded(0.35 * strength)
         if bar.shown === e {
-            knob = CGRect(x: knob.minX - 2, y: knob.minY, width: knob.width + 2, height: knob.height)
+            let wider = e.kind == .tokenField ? 2 : LoomScroller.hoverWidth - LoomScroller.width
+            knob = CGRect(x: knob.minX - wider, y: knob.minY, width: knob.width + wider, height: knob.height)
         } else if let scrolled {
             let age = time - scrolled.at
-            again(age < 0.9 ? 0.9 - age : 1.0 / 60)
+            again(age < LoomScroller.hold ? LoomScroller.hold - age : 1.0 / 60)
         }
         c.fill(knob, Radii(Double(knob.width) / 2), ink)
     }

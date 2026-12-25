@@ -398,32 +398,23 @@ final class LoomLayerScrollMotion {
         }
         l.setIndicatorExpanded(true)
         let knob = l.knobRect(offset: e.scrollOffset.y, contentSize: e.contentSize).offsetBy(dx: r.minX, dy: r.minY)
-        if knob.height > 0, p.y >= knob.minY && p.y <= knob.maxY {
-            knobDrag = (e, (p.y - knob.minY) / knob.height)
+        switch LoomScrollerPress(at: p.y, knob: knob.minY, length: knob.height, jumps: LoomView.input.modifiers.contains(.option), page: e.pageDistance) {
+        case let .holds(grab, moves):
+            knobDrag = (e, grab)
+            return !moves || scrollerMouseDragged(at: p)
+        case let .pages(distance):
+            view.scroll(e, toOffset: e.scrollOffset.y + distance, animated: true)
             return true
         }
-        if LoomView.input.modifiers.contains(.option) {
-            knobDrag = (e, 0.5)
-            return scrollerMouseDragged(at: p)
-        } else {
-            let page = e.pageDistance
-            view.scroll(e, toOffset: e.scrollOffset.y + (p.y < knob.minY ? -page : page), animated: true)
-        }
-        return true
     }
 
     func scrollerMouseDragged(at p: CGPoint) -> Bool {
         guard let view, let drag = knobDrag else { return false }
         let e = drag.element
         guard let l = e.renderObject as? ScrollLayer else { knobDrag = nil; return false }
-        let r = view.rect(of: e)
-        let insets = l.trackInsets
-        let trackTop = r.minY + insets.top
-        let trackHeight = r.height - insets.top - insets.bottom
         let knob = l.knobRect(offset: e.scrollOffset.y, contentSize: e.contentSize)
-        let travel = max(1, trackHeight - knob.height)
-        let fraction = (p.y - trackTop - knob.height * drag.grabFraction) / travel
-        view.scroll(e, toOffset: fraction * e.maxScrollOffset, animated: false)
+        let offset = l.scroller(contentSize: e.contentSize).offset(dragging: p.y - view.rect(of: e).minY, grab: drag.grabFraction, length: knob.height)
+        view.scroll(e, toOffset: offset, animated: false)
         l.showIndicator()
         return true
     }
