@@ -21,6 +21,14 @@ final class PicturePixels: LoomPictureBackend {
     }
 }
 
+extension LoomPixelImage {
+    static func of(rgba: [UInt8], width: Int, height: Int) -> LoomPixelImage? {
+        var pixels = rgba
+        for start in stride(from: 0, to: pixels.count - 3, by: 4) { pixels.swapAt(start, start + 2) }
+        return LoomPixelImage(width: width, height: height, bytesPerRow: width * 4, pixels: pixels)
+    }
+}
+
 extension PicturePixels: LoomTextPictureBackend {
     func image(of texts: [LoomPlacedText], width: Int, height: Int, scale: CGFloat) -> LoomPixelImage? {
         guard Thread.isMainThread, let palette, let type = try? Typesetter(palette: palette, images: Images(icons: nil, media: nil)) else { return nil }
