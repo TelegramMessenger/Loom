@@ -35,11 +35,11 @@ final class PointerPressTests: XCTestCase {
         XCTAssertNil(press.hold(held, isBusy: false))
     }
 
-    func testABusyOrDisabledViewIsNotHeld() throws {
-        for (modifiers, isBusy) in [(".onLongPress {}", true), (".onLongPress {}.disabled(true)", false), (".onTap {}", false)] {
+    func testABusyDisabledOrHiddenViewIsNotHeld() throws {
+        for (modifiers, isBusy, isShown) in [(".onLongPress {}", true, true), (".onLongPress {}", false, false), (".onLongPress {}.disabled(true)", false, true), (".onTap {}", false, true)] {
             let held = try element(modifiers)
             var press = press(on: held)
-            XCTAssertNil(press.hold(held, isBusy: isBusy), modifiers)
+            XCTAssertNil(press.hold(held, isBusy: isBusy, isShown: isShown), modifiers)
             XCTAssertFalse(press.isHeld, modifiers)
         }
     }

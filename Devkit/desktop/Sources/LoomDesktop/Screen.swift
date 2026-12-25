@@ -1986,9 +1986,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if pressedLink == nil, let delay = LoomPointerPress.holdDelay(of: e) {
             longPress = clock.schedule(delay) { [weak self, weak e] in
-                guard let self, let e, self.painter.pressed === e, self.fieldIsVisible(e), let press = self.pointerPress, press.allowsHold(at: self.pressedPoint),
+                guard let self, let e, self.painter.pressed === e, let press = self.pointerPress, press.allowsHold(at: self.pressedPoint),
                       !press.checksWindowHit || self.windowPointerHit(e, at: self.pressedPoint) != nil,
-                      let action = self.pointerPress?.hold(e, isBusy: self.isBusy(e)) else { return }
+                      let action = self.pointerPress?.hold(e, isBusy: self.isBusy(e), isShown: self.fieldIsVisible(e)) else { return }
                 if e.style.longPressDelay != nil, self.painter.below(self.gesture?.element, e) { self.gesture?.active = true }
                 self.runtime.perform(action: action, on: e, directInput: true)
             }

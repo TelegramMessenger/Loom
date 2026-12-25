@@ -110,16 +110,20 @@ final class PressRuleTests: XCTestCase {
         let screen = try open("VStack { Rect().frame(width: 100, height: 100).onTap { emit(\"tap\") }.onLongPress { emit(\"hold\") } }")
         screen.down(start, button: 0, clicks: 1, modifiers: 0)
         screen.frame(size, scale: 1, time: 1)
-        XCTAssertEqual(events, ["hold"])
         XCTAssertNotNil(screen.painter.pressLook)
         XCTAssertNil(screen.heldElement)
+        screen.up(start, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertNil(screen.painter.pressLook)
+        XCTAssertEqual(events, ["hold"])
+        screen.down(start, button: 0, clicks: 1, modifiers: 0)
+        screen.frame(size, scale: 1, time: 2)
         screen.move(CGPoint(x: 199, y: 199), held: true)
         XCTAssertNil(screen.painter.pressLook)
         screen.move(start, held: true)
         XCTAssertNotNil(screen.painter.pressLook)
         screen.up(start, button: 0, clicks: 1, modifiers: 0)
         XCTAssertNil(screen.painter.pressLook)
-        XCTAssertEqual(events, ["hold"])
+        XCTAssertEqual(events, ["hold", "hold"])
     }
 
     func testAViewWithOnPressTakesTheGesturesOfTheViewBelow() throws {

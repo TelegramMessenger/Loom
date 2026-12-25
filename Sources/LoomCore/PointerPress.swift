@@ -28,8 +28,8 @@ public struct LoomPointerPress {
         travel.allowsLongPress(at: point)
     }
 
-    public mutating func hold(_ element: Element, isBusy: Bool) -> Int32? {
-        guard !isHeld, !isDrag, !isBusy, !element.style.disabled, let action = element.style.onLongPress else { return nil }
+    public mutating func hold(_ element: Element, isBusy: Bool, isShown: Bool = true) -> Int32? {
+        guard !isHeld, !isDrag, isShown, !isBusy, !element.style.disabled, let action = element.style.onLongPress else { return nil }
         isHeld = true
         return action
     }
