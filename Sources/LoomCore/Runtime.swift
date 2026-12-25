@@ -8414,11 +8414,11 @@ public final class LoomRuntime {
         var structural = items.count != current.count
         var waiting = RowKeyQueues<Element>(capacity: 0)
         var inOrder = true
+        var laterKeys: ArraySlice<Value> = []
         var locals = rowLocals(e, node: node, item: .null, index: 0)
         let itemSlot = locals.count - 2
         var outer = OuterLocalChanges(locals.prefix(itemSlot))
         let template = rowTemplate(e.node, node)
-        var laterKeys: ArraySlice<Value> = []
         for (i, item) in items.enumerated() {
             locals[itemSlot] = item
             locals[itemSlot + 1] = .int(i)
