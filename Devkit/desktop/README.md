@@ -219,6 +219,12 @@ Empty ranges draw nothing. Bounds that are not whole numbers or lie outside ±1,
 
 Not played: sides with `blur` or `below`, and views in lazy lists. They appear and go at once. An animated update doesn't fade views without a transition.
 
+## Changed content
+
+`contentTransition(...)` on a text or a container and `crossfade(...)` on a picture play as in LoomUI. `LoomSwapMove` in LoomCore gives the places and opacities of the old and the new picture. LoomUI makes its `CATransition` from it, LoomDesktop draws the view twice, once with its old look. A fade is the exact mix of both pictures, so what is opaque in both stays opaque. On a renderer without effects it is mixed in software up to 524,288 pixels. A larger one, and one with glass, a backdrop, a pattern or a mask in it, is drawn as two fades over each other.
+
+Not kept: old children with glass, media, a 3D scene, particles or a text field. They go at once.
+
 ## Telegram screens
 
 `fixtures` has the screens and mock data. The prelude, contracts, icons, theme and strings are private, so they are not in this repository and public packages don't have them. Make them from a Telegram for macOS checkout:
