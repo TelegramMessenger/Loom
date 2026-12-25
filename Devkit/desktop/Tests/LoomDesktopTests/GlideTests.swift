@@ -217,6 +217,19 @@ final class GlideTests: XCTestCase {
         XCTAssertLessThan(offset(screen, "list"), turned - 24 - 50)
     }
 
+    func testAScrollOfTheDocumentEndsAGlide() throws {
+        let screen = try open("""
+        import scroll
+        on top() { scroll.toOffset("list", 50, false) }
+        \(long)
+        """), host = fling(screen, dy: -32)
+        run(host, frames: 6)
+        XCTAssertGreaterThan(offset(screen, "list"), 600)
+        screen.send("top")
+        run(host)
+        XCTAssertEqual(offset(screen, "list"), 50)
+    }
+
     func testAGlideRunsIntoRowsThatArrive() throws {
         let screen = try open("""
         state rows = 20
