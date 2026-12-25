@@ -132,7 +132,7 @@ final class Reorder: RowDrag {
 
 extension Screen {
     func rowMoves(_ e: Element) -> [ReorderMove.Action] {
-        guard reorder == nil, !e.style.disabled, let (loop, row) = e.reorderableRow, let index = loop.reorderIndex(of: row), let range = loop.movableRange(around: index, reach: 1) else { return [] }
+        guard reorder == nil, let (loop, row) = e.reorderableRow, let index = loop.reorderIndex(of: row), let range = loop.movableRange(around: index, reach: 1) else { return [] }
         return ReorderMove.actions(from: index, in: range, horizontal: row.layoutChildren.first?.layoutParent?.rowLineIsHorizontal == true) { runtime.environment?.localized($0) }
     }
 
