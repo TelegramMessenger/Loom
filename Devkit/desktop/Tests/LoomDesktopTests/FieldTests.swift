@@ -994,6 +994,18 @@ final class FieldTests: XCTestCase {
         return strayed
     }
 
+    func testPageSelectionCoversVisibleLinesAndKeepsTheColumn() throws {
+        let (screen, field) = try directionScreen(String(repeating: "abcd\n", count: 20), "TextField", ".lineLimit(5)")
+        field.edit.place(2)
+        screen.key("pagedown", modifiers: 1)
+        XCTAssertGreaterThan(field.edit.caret, 7)
+        XCTAssertLessThan(field.edit.caret, 27)
+        XCTAssertEqual(field.edit.caret % 5, 2)
+        XCTAssertEqual(field.edit.anchor, 2)
+        screen.key("pageup", modifiers: 1)
+        XCTAssertEqual(field.edit.selection, 2..<2)
+    }
+
     func testTheArrowsStayInLinesThatEndWithReturn() throws {
         let (screen, field) = try directionScreen("שלום לכולם\nab שלום cd\r\nworld שלום\u{2028}a\tשלום\tb\n\nשלום", "TextField", ".lineLimit(8)")
         XCTAssertEqual(try stepsStrayingFromWhatIsSeen(screen, field), [])

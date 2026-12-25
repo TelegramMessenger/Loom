@@ -88,7 +88,7 @@ public class LoomTextEditor: NSObject {
     let history: TextEditorHistory
     var anchor = 0
     var head = 0
-    var goalX: CGFloat?
+    var verticalGoal: CGPoint?
     var openGroup: EditKind?
     var lastEditLocation: Int?
     var composition: Composition?
@@ -411,7 +411,7 @@ public class LoomTextEditor: NSObject {
         if kind == .other, !groupsEdits { closeUndoGroup() }
         anchor = range.location + text.length
         head = anchor
-        goalX = nil
+        verticalGoal = nil
         if kind == .other { updateTypingAttributes() }
         textDidChange()
         selectionDidChange()
@@ -438,7 +438,7 @@ public class LoomTextEditor: NSObject {
         lastEditLocation = nil
         anchor = selection.location
         head = NSMaxRange(selection)
-        goalX = nil
+        verticalGoal = nil
         updateTypingAttributes()
         textDidChange()
         selectionDidChange()

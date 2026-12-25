@@ -82,7 +82,7 @@ extension LoomTextEditor {
         let end = max(NSMaxRange(origin), NSMaxRange(target))
         (anchor, head) = target.location < origin.location ? (end, start) : (start, end)
         applySelectionFilter(from: origin)
-        goalX = nil
+        verticalGoal = nil
         closeUndoGroup()
         updateTypingAttributes()
         selectionDidChange()

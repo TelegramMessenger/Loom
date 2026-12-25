@@ -83,6 +83,68 @@ final class TextEditorTests: XCTestCase {
         XCTAssertEqual(editor.selection, NSRange(0))
     }
 
+    func testPageMovementKeepsOneLineInViewAndRemembersTheColumnPastAShortLine() {
+        let editor = GridEditor("abcd\n1234\nx\n1234\nabcd\n1234")
+        editor.size.height = 65
+        editor.select(NSRange(3))
+        editor.send("pageDown:")
+        XCTAssertEqual(editor.selection, NSRange(11))
+        editor.send("pageDown:")
+        XCTAssertEqual(editor.selection, NSRange(20))
+        editor.send("pageUpAndModifySelection:")
+        XCTAssertEqual(editor.selection, NSRange(11, 9))
+        editor.send("pageUpAndModifySelection:")
+        XCTAssertEqual(editor.selection, NSRange(3, 17))
+        editor.send("pageDownAndModifySelection:", "pageDownAndModifySelection:")
+        XCTAssertEqual(editor.selection, NSRange(20))
+        editor.send("moveToEndOfDocument:")
+        XCTAssertEqual(editor.selection, NSRange(26))
+        editor.send("moveToBeginningOfDocument:")
+        XCTAssertEqual(editor.selection, NSRange(0))
+    }
+
+    func testPagingWithoutShiftStartsAtTheNearEdgeOfASelection() {
+        let editor = GridEditor(String(repeating: "abc\n", count: 12))
+        editor.select(NSRange(21))
+        editor.send("pageDownAndModifySelection:", "pageUp:")
+        XCTAssertEqual(editor.selection, NSRange(5))
+        editor.select(NSRange(21))
+        editor.send("pageUpAndModifySelection:", "pageDown:")
+        XCTAssertEqual(editor.selection, NSRange(37))
+    }
+
+    func testPageMovementCountsWrappedLinesAndCanReachATrailingEmptyLine() {
+        let editor = GridEditor("abcdefghijklmnopqr\n", columns: 3)
+        editor.size.height = 80
+        editor.select(NSRange(2))
+        editor.send("pageDown:")
+        XCTAssertEqual(editor.selection, NSRange(11))
+        editor.send("pageDown:")
+        XCTAssertEqual(editor.selection, NSRange(19))
+        editor.send("pageUp:")
+        XCTAssertEqual(editor.selection, NSRange(11))
+        editor.size.height = 9
+        editor.send("pageUp:")
+        XCTAssertEqual(editor.selection, NSRange(8))
+        editor.size.height = 200
+        editor.send("pageUp:")
+        XCTAssertEqual(editor.selection, NSRange(2))
+        editor.send("pageUp:")
+        XCTAssertEqual(editor.selection, NSRange(0))
+    }
+
+    func testPageSelectionReturnsToTheSameSideOfAWrap() {
+        let editor = GridEditor("abcdefghijklmnopqrst", columns: 4)
+        editor.size.height = 60
+        editor.select(NSRange(1))
+        editor.send("moveToEndOfLine:", "pageDownAndModifySelection:")
+        XCTAssertEqual(editor.selection, NSRange(4, 8))
+        XCTAssertEqual(editor.caretRect(at: 12).minY, 40)
+        editor.send("pageUpAndModifySelection:")
+        XCTAssertEqual(editor.selection, NSRange(4))
+        XCTAssertTrue(editor.caretIsUpstream)
+    }
+
     func testTheEndOfAWrappedLineIsUpstream() {
         let editor = GridEditor("abcdefgh", columns: 4)
         editor.select(NSRange(1))

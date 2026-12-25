@@ -77,6 +77,38 @@ final class PortableTextEditorScrollTests: XCTestCase {
         XCTAssertTrue(shows(end))
     }
 
+    func testPageKeysUseTheScrollWindowInsteadOfTheWholeDocument() {
+        type(lines())
+        XCTAssertGreaterThan(view.bounds.height, scroll.bounds.height * 2)
+        key("pageup", .shift)
+        let first = editor.selection.location
+        XCTAssertGreaterThan(first, end / 2)
+        XCTAssertLessThan(first, end)
+        XCTAssertTrue(shows(first))
+        key("pageup", .shift)
+        XCTAssertLessThan(editor.selection.location, first)
+        XCTAssertTrue(shows(editor.selection.location))
+        key("pagedown", .shift)
+        XCTAssertEqual(editor.selection, NSRange(location: first, length: end - first))
+        key("pagedown", .shift)
+        XCTAssertEqual(editor.selection, NSRange(location: end, length: 0))
+        XCTAssertTrue(shows(end))
+    }
+
+    func testReversingPageSelectionFromATallLineReturnsToItsAnchor() {
+        let text = NSMutableAttributedString(string: String(repeating: "a\n", count: 12), attributes: editor.defaultAttributes)
+        text.addAttribute(.font, value: LoomFont.systemFont(ofSize: 36), range: NSRange(location: 8, length: 1))
+        editor.setAttributedText(text)
+        let row = editor.caretRect(at: 0).height
+        XCTAssertGreaterThan(editor.caretRect(at: 8).height, row)
+        scroll.setFrameSize(CGSize(width: 200, height: 5 * row))
+        editor.select(NSRange(location: 0, length: 0))
+        key("pagedown", .shift)
+        XCTAssertEqual(editor.selection, NSRange(location: 0, length: 8))
+        key("pageup", .shift)
+        XCTAssertEqual(editor.selection, NSRange(location: 0, length: 0))
+    }
+
     func testASelectionDraggedPastAnEdgeScrollsUntilItsEnd() {
         type(lines())
         editor.select(NSRange(location: 0, length: 0))

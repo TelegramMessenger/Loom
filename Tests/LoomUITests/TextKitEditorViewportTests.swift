@@ -49,6 +49,21 @@ final class TextKitEditorViewportTests: XCTestCase {
         }
     }
 
+    func testPageSelectionUsesTheVisibleLinesAndCanBeReversed() {
+        let (editor, view, _, window) = makeEditor(height: 70)
+        defer { window.orderOut(nil) }
+        type(lines: 20, into: view)
+        let end = editor.textStorage.length
+        view.doCommand(by: NSSelectorFromString("pageUpAndModifySelection:"))
+        XCTAssertGreaterThan(editor.selection.location, end / 2, "\(view.bounds) in \(view.visibleRect)")
+        XCTAssertLessThan(editor.selection.location, end)
+        let selected = (editor.string as NSString).substring(with: editor.selection)
+        XCTAssertTrue((2...4).contains(selected.filter { $0 == "\n" }.count), selected)
+        XCTAssertEqual(NSMaxRange(editor.selection), end)
+        view.doCommand(by: NSSelectorFromString("pageDownAndModifySelection:"))
+        XCTAssertEqual(editor.selection, NSRange(location: end, length: 0))
+    }
+
     func testTypingPastTheBottomKeepsTheCaretVisibleAndShrinkingReanchors() {
         let (editor, view, _, _) = makeEditor()
         type(lines: 8, into: view)
