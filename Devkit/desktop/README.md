@@ -525,9 +525,11 @@ LoomDesktop answers `Platform.current.input.idleTime` on Linux and Windows. The 
 
 `LOOM_IDLE_SMOKE` turns on the native test on Windows. It moves the pointer.
 
-## Windows network state
+## Network state
 
 LoomDesktop reports the connection that Windows uses for the internet as `Platform.current.network`: whether there is one, and whether it is metered, which includes roaming and going over the data limit. In a window, `--verbose` prints the state at startup and after each change, for example after turning on "Metered connection" in the Windows settings.
+
+On Linux the state comes from the NetworkMonitor portal over the connection of the file panels. There the state also holds the local address that the system would use for the internet, so the app notices another network while the system says "connected" the whole time. Asking for the address sends nothing.
 
 ## Windows appearance
 
