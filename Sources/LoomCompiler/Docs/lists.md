@@ -200,6 +200,48 @@ The cost of some effects grows with the number of visible rows. `loomc check` wa
 | A shader with `animated: true` | Each row is drawn on every frame, even at rest | Animate only the row that needs it |
 
 There is no warning for an effect that a row shows only at times (in an `if`, or with a condition in `opacity`, `hidden` or its own value), a loop with a fixed number of rows, `.backdrop(material:)`, a plain `.shadow`, a gradient or a still shader.
+### Reserve space before a row's request returns
+
+`loomc check` warns when a vertical list row explicitly starts at one fixed height, then a request made by its appearance handler writes the initially nil value (or its row's missing entry in an initially empty record) that switches the row to another fixed height. The surrounding rows can move when the result arrives. A height hint is not a reservation: the measured row still replaces it. Use the same fixed outer height and place the loading and loaded content inside it. A statically bounded loop points to the loading view itself; a dynamic loop points to its loop line. Changes whose size or loading behavior the compiler cannot establish are not diagnosed. This performance check runs in `loomc check` and Loom's in-process editor validation, not during ordinary compilation or the existing compile-service path. A host-provided compiler can pass `performanceChecks: true` when it specifically validates editor source.
+
+These examples use `time.sleep` as a stand-in for a delayed host response, so they also run without a host. The first changes the row after the await; the second keeps its space.
+
+<!-- fragment -->
+```loom
+import time
+state rows = [1, 2]
+state details = [:]
+ScrollView {
+    List {
+        for row in rows key row {
+            if details[row] == nil {
+                Rect().frame(height: 24).onAppear { details[row] = await time.sleep(250) }
+            } else {
+                Text("Ready").frame(height: 64)
+            }
+        }
+    }
+}.frame(height: 200)
+```
+
+```loom
+import time
+state rows = [1, 2]
+state details = [:]
+ScrollView {
+    List {
+        for row in rows key row {
+            ZStack {
+                if details[row] == nil {
+                    Rect().frame(height: 24).onAppear { details[row] = await time.sleep(250) }
+                } else {
+                    Text("Ready").frame(height: 64)
+                }
+            }.frame(height: 64)
+        }
+    }
+}.frame(height: 200)
+```
 
 ## Sections and sticky headers
 

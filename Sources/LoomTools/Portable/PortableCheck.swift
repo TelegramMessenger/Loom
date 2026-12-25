@@ -253,6 +253,7 @@ public enum LoomPortableCheck {
             modules: LoomModules.fileResolver(root: LoomScreenBuild.moduleRoot(from: resolvedFolder)),
             sourceID: resolvedFolder.appendingPathComponent(file.lastPathComponent).path,
             theme: theme,
+            performanceChecks: true,
             warnings: warnings,
             localizationReferences: localizationReferences
         )
