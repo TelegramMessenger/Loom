@@ -296,6 +296,19 @@ package enum LoomRegex {
             if let lit = literalByte { return b == lit }
             return mask.contains(b)
         }
+
+        @inline(__always)
+        func advance(_ position: inout String.Index, in utf8: String.UTF8View, scalars: String.UnicodeScalarView?) -> Bool {
+            let byte = utf8[position]
+            if byte < 128 {
+                guard acceptsByte(byte) else { return false }
+                position = utf8.index(after: position)
+            } else {
+                guard let scalars, canAcceptNonAscii, predicate.accepts(scalars[position].value) else { return false }
+                position = scalars.index(after: position)
+            }
+            return true
+        }
     }
 
     struct AtomGroup {
@@ -509,23 +522,8 @@ package enum LoomRegex {
                     if budget <= 0 { return .fallback }
                     if canSkipRun {
                         var runEnd = nextScan
-                        if let sc = scalars {
-                            while runEnd < endIdx {
-                                let rb = utf8[runEnd]
-                                if rb < 128 {
-                                    if !a0.acceptsByte(rb) { break }
-                                    runEnd = utf8.index(after: runEnd)
-                                } else {
-                                    if !a0.canAcceptNonAscii || !a0.predicate.accepts(sc[runEnd].value) { break }
-                                    runEnd = sc.index(after: runEnd)
-                                }
-                            }
-                        } else {
-                            while runEnd < endIdx {
-                                let rb = utf8[runEnd]
-                                if rb >= 128 || !a0.acceptsByte(rb) { break }
-                                runEnd = utf8.index(after: runEnd)
-                            }
+                        while runEnd < endIdx {
+                            if !a0.advance(&runEnd, in: utf8, scalars: scalars) { break }
                         }
                         scan = runEnd > scan ? runEnd : nextScan
                         continue
@@ -559,58 +557,18 @@ package enum LoomRegex {
                 let minC = a.min
                 let maxC = a.max
                 if minC == 1 && maxC == 1 {
-                    if pos >= endIdx { return nil }
-                    let b = utf8[pos]
-                    if b < 128 {
-                        if !a.acceptsByte(b) { return nil }
-                        pos = utf8.index(after: pos)
-                    } else if let sc = scalars, a.canAcceptNonAscii {
-                        if !a.predicate.accepts(sc[pos].value) { return nil }
-                        pos = sc.index(after: pos)
-                    } else {
-                        return nil
-                    }
-                    i += 1
-                    if i == targetEnd { gEnd = pos }
-                    continue
-                }
-                var c = 0
-                var scan = pos
-                if let mx = maxC {
-                    while c < mx && scan < endIdx {
-                        budget -= 1
-                        if budget <= 0 { return nil }
-                        let b = utf8[scan]
-                        if b < 128 {
-                            if !a.acceptsByte(b) { break }
-                            scan = utf8.index(after: scan)
-                        } else if let sc = scalars, a.canAcceptNonAscii {
-                            if !a.predicate.accepts(sc[scan].value) { break }
-                            scan = sc.index(after: scan)
-                        } else {
-                            break
-                        }
-                        c += 1
-                    }
+                    guard pos < endIdx, a.advance(&pos, in: utf8, scalars: scalars) else { return nil }
                 } else {
-                    while scan < endIdx {
+                    let limit = maxC ?? Int.max
+                    var count = 0
+                    while count < limit && pos < endIdx {
                         budget -= 1
                         if budget <= 0 { return nil }
-                        let b = utf8[scan]
-                        if b < 128 {
-                            if !a.acceptsByte(b) { break }
-                            scan = utf8.index(after: scan)
-                        } else if let sc = scalars, a.canAcceptNonAscii {
-                            if !a.predicate.accepts(sc[scan].value) { break }
-                            scan = sc.index(after: scan)
-                        } else {
-                            break
-                        }
-                        c += 1
+                        if !a.advance(&pos, in: utf8, scalars: scalars) { break }
+                        count += 1
                     }
+                    if count < minC { return nil }
                 }
-                if c < minC { return nil }
-                pos = scan
                 i += 1
                 if i == targetEnd { gEnd = pos }
             }
