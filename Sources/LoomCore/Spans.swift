@@ -596,6 +596,14 @@ public enum LoomSpans {
         return out
     }
 
+    public static func plainUTF16Count(_ v: Value) -> Int {
+        if case let .spans(s) = v { return s.string.utf16.count }
+        guard case let .list(items) = v else { return 0 }
+        var total = 0
+        for item in items.prefix(maxSpans) { total += text(item).utf16.count }
+        return total
+    }
+
     static func text(_ item: Value) -> String {
         switch item {
         case let .record(r): return r["text"]?.text ?? ""

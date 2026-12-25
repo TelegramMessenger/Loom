@@ -21,6 +21,7 @@ public final class LoomLayoutSession {
     private lazy var appearances = runtime.document.hasAppearanceHandlers ? LoomAppearanceTracker() : nil
     private var layoutScale: CGFloat?
     private var placedGroups: [PlacedRowGroup] = []
+    private var placedStamp: (arrange: Int, place: Int, rows: Int, viewport: CGSize, lazyCount: Int)?
 
     public init(document: Document, state: [String: Value] = [:], measurer: TextMeasurer,
                 environment: LoomEnvironment? = nil, libraries: LoomLibraries? = nil,
@@ -96,7 +97,15 @@ public final class LoomLayoutSession {
         let anchors = stableAnchors(among: visible, in: viewport).filter { restore($0, in: viewport, keepsNewOffset: true) }
         if visibleRowsOnly {
             settleVisibleRows(in: viewport, holding: anchors, except: kept)
-            recordPlacedRows(in: viewport)
+            let stamp = (arrange: engine.arrangeCount, place: engine.placeCount, rows: rowGeneration, viewport: viewport, lazyCount: runtime.lazyForEaches.count)
+            let keepsPlaced = result.changed.isEmpty && result.removed.isEmpty && !result.needsLayout && !result.changesChildren
+                && keptElements.isEmpty && kept.isEmpty && anchors.isEmpty && placedStamp.map {
+                $0.arrange == stamp.arrange && $0.place == stamp.place && $0.rows == stamp.rows && $0.viewport == stamp.viewport && $0.lazyCount == stamp.lazyCount
+            } == true
+            if !keepsPlaced {
+                recordPlacedRows(in: viewport)
+                placedStamp = keptElements.isEmpty ? stamp : nil
+            }
         }
         announce(result, rowsChanged: rowsChanged, since: before)
         return runtime.root
@@ -164,6 +173,7 @@ public final class LoomLayoutSession {
             for rows in pending where template(rows, contains: kinds) {
                 for index in 0..<rows.rowCount { runtime.realize(rows, row: index) }
                 rows.orderRealizedRows()
+                rowGeneration &+= 1
             }
         }
     }

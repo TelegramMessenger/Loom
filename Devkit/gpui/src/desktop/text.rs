@@ -1975,19 +1975,25 @@ pub fn loom_text_end() -> u32 {
         }
         let shaper = Shaper::new(&system, &s.text, &s.spans);
         let first_end = s.rows.first().map(|r| r.range.end).filter(|&end| end < s.text.len());
+        let last_start = s.rows.last().map(|r| r.range.start).unwrap_or(0);
         let best = first_end.zip(source_key(&s.text, &base)).and_then(|(first_end, key)| {
             let ids = s.sources.get(&key)?;
-            ids.iter()
-                .filter_map(|id| s.blocks.get(id))
-                .filter_map(|candidate| {
-                    let source = candidate.source.as_ref()?;
-                    if source.base != base || source.text.len() <= first_end {
-                        return None;
+            let mut found: Option<(&Rc<Block>, usize)> = None;
+            for id in ids.iter().rev() {
+                let Some(candidate) = s.blocks.get(id) else { continue };
+                let Some(source) = candidate.source.as_ref() else { continue };
+                if source.base != base || source.text.len() <= first_end {
+                    continue;
+                }
+                let unchanged = shaper.unchanged(source);
+                if unchanged > first_end && found.is_none_or(|(_, best)| unchanged > best) {
+                    found = Some((candidate, unchanged));
+                    if unchanged >= last_start {
+                        break;
                     }
-                    let unchanged = shaper.unchanged(source);
-                    (unchanged > first_end).then_some((candidate, unchanged))
-                })
-                .max_by_key(|(_, unchanged)| *unchanged)
+                }
+            }
+            found
         });
         let (known, kept) = best.map_or((None, 0), |(candidate, unchanged)| (Some(&**candidate), unchanged));
         let mut block = shaper.block_with_kept(&s.rows, &base, known, kept);

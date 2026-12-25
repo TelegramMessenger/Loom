@@ -990,7 +990,7 @@ public final class TextSystem: TextMeasurer {
     static func ink(_ text: String, _ e: Element) -> ColorRef? { ink(text, e, e.style) }
 
     static func cacheUnits(_ key: TextKey) -> Int {
-        max(1, key.text.utf16.count + LoomSpans.plainText(key.spans).utf16.count + key.markdown.utf16.count)
+        max(1, key.text.utf16.count + LoomSpans.plainUTF16Count(key.spans) + key.markdown.utf16.count)
     }
 
     static func ink(_ text: String, _ e: Element, _ s: ElementStyle) -> ColorRef? {
@@ -1386,6 +1386,7 @@ public final class TextSystem: TextMeasurer {
         let quoteRanges: [(range: NSRange, quote: LoomQuote)]
         let strikes: Bool
         let legacyStrikes: [LoomLegacyStrike]
+        let usedInks: [Int]?
         let grid: LoomLineGrid
         let limit: Int
         let hasImages: Bool
@@ -1521,6 +1522,8 @@ public final class TextSystem: TextMeasurer {
         var hiddenBackground = false
         var hasImages = false
         var quoteRanges: [(range: NSRange, quote: LoomQuote)] = []
+        var richHasStrike: Bool?
+        var richUsedInks: [Int]?
         var string: LoomCoreTextBackend.Label
         if case let .spans(parsed) = k.spans, parsed.isPlain, k.markdown.isEmpty {
             string = attrs.label(parsed.string)
@@ -1542,6 +1545,8 @@ public final class TextSystem: TextMeasurer {
             backgroundInks = built.backgroundInks
             inks = built.inks
             hiddenBackground = built.hiddenBackground
+            richHasStrike = built.hasStrike
+            richUsedInks = built.usedInks
             quoteRanges = rich.quotes
         } else if !k.markdown.isEmpty, LoomMarkdown.needsParsing(k.text, bold: k.markdown != LoomMarkdown.linksOnly) {
             let md = LoomMarkdown.parse(k.text, bold: k.markdown != LoomMarkdown.linksOnly)
@@ -1550,16 +1555,19 @@ public final class TextSystem: TextMeasurer {
         } else {
             string = attrs.label(k.text)
         }
-        let strikes = !inks.isEmpty && (k.strike || string.length > 0 && string.hasStrike)
+        let strikes = !inks.isEmpty && (k.strike || (richHasStrike ?? (string.length > 0 && string.hasStrike)))
         var legacyStrikes: [LoomLegacyStrike] = []
-        if k.legacyStrike, string.length > 0 { (string, legacyStrikes) = string.extractingStrikes(base: base.0) }
+        if k.legacyStrike, string.length > 0 {
+            (string, legacyStrikes) = string.extractingStrikes(base: base.0)
+            richUsedInks = nil
+        }
         let limit = k.lineLimit > 0 ? k.lineLimit : (k.truncates ? 1 : Int.max)
         return PreparedLabel(key: k, theme: theme, base: base, attrs: attrs, usesNativeFont: usesNativeFont,
                              nativeTruncationInk: nativeTruncationInk, string: string, parsedLinks: parsedLinks,
                              parsedSpoilers: parsedSpoilers, parsedEmojis: parsedEmojis, parsedImages: parsedImages,
                              backgrounds: backgrounds, inks: inks, backgroundInks: backgroundInks,
                              imageNames: imageNames, hiddenBackground: hiddenBackground, quoteRanges: quoteRanges,
-                             strikes: strikes, legacyStrikes: legacyStrikes, grid: Self.grid(k, base), limit: limit, hasImages: hasImages)
+                             strikes: strikes, legacyStrikes: legacyStrikes, usedInks: richUsedInks, grid: Self.grid(k, base), limit: limit, hasImages: hasImages)
     }
 
     private func shapePrepared(_ prepared: PreparedLabel, width: CGFloat, natural: TextBox?,
@@ -1622,27 +1630,37 @@ public final class TextSystem: TextMeasurer {
                 box.paletteIdentity = theme.identity
                 box.string = string.string as NSString
                 box.lineHeight = prepared.grid.lineHeight
-                box.noteColors(string, theme)
+                box.noteColors(string, theme, knownInks: prepared.usedInks)
                 return box
             }
         }
         let length = string.length
-        let reusable = length > 256 && length <= 32_768 && !k.spans.isNull && !k.secret && k.host == nil
+        let reusable = length > 192 && length <= 32_768 && !k.spans.isNull && !k.secret && k.host == nil
             && prepared.limit == Int.max && k.truncation != TextKey.balance && firstLineIndent == 0
             && prepared.quoteRanges.isEmpty && prepared.parsedImages.isEmpty && prepared.parsedEmojis.isEmpty
             && string.startsWithLetter
             && string.isSingleParagraph
         let isLong = length > 1_024
         var previous: WrappedText?
+        var fallbackPrevious: WrappedText?
         if reusable {
             lock.lock()
-            if revision == generation { previous = isLong ? longWraps.at(width) : shortWraps.at(width) }
+            if revision == generation {
+                previous = isLong ? longWraps.at(width) : shortWraps.at(width)
+                if isLong { fallbackPrevious = shortWraps.at(width) }
+            }
             lock.unlock()
         }
         var flow = LoomTextFlow<LoomShapedLine>(grid: prepared.grid, width: width)
-        if let previous, previous.width == width, previous.palette == theme.identity, previous.lines.count >= 5 {
-            let count = previous.keptLines(for: string)
-            if count > 0 { flow.reuse(previous.lines[..<count], widths: previous.widths, next: previous.lines[count].characterRange.location) }
+        func reuseLines(from candidate: WrappedText?) -> Bool {
+            guard let candidate, candidate.width == width, candidate.palette == theme.identity, candidate.lines.count >= 4 else { return false }
+            let count = candidate.keptLines(for: string)
+            guard count > 0 else { return false }
+            flow.reuse(candidate.lines[..<count], widths: candidate.widths, next: candidate.lines[count].characterRange.location)
+            return true
+        }
+        if !reuseLines(from: previous) {
+            _ = reuseLines(from: fallbackPrevious)
         }
         let breaker = sharedBreaker(from: flow.start)
         let before = prepared.quoteRanges.isEmpty && !prepared.hasImages && before?.string.isEqual(to: string.string) == true ? before : nil
@@ -1722,7 +1740,7 @@ public final class TextSystem: TextMeasurer {
         box.lineHeight = prepared.grid.lineHeight
         box.wrapped = true
         box.truncated = truncated
-        box.noteColors(string, theme)
+        box.noteColors(string, theme, knownInks: prepared.usedInks)
         box.truncationSource = truncationSource
         box.quotes = quoteBoxes
         #if (DEBUG || LOOM_BENCH) && os(macOS) && !LOOM_PORTABLE
