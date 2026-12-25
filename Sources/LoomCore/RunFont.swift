@@ -1,9 +1,6 @@
 import Foundation
 
 public extension FontSpec {
-    /// The font that a run asks for on top of this one: its weight, the monospaced face, its own size, or one point less than the font for code.
-    /// Every renderer takes the run's font from here and only makes the face of it. `pointSize` tells how big this font is once the theme has
-    /// resolved it; it is asked only for code that has no size of its own. What a run names by `fontName` is a family: see `family`.
     func applying(_ run: LoomRun, pointSize: (FontSpec) -> CGFloat) -> FontSpec {
         var font = self
         if let weight = run.weight { font.weight = weight }
@@ -17,9 +14,6 @@ public extension FontSpec {
     }
 }
 
-/// The font families that texts and themes name, as small indices for `FontSpec.familyIndex`. At most 255 different names are kept for the life of
-/// the process (a name is at most 128 bytes); a name that finds the table full gets index 0, the font that was chosen without it. Both calls
-/// take a lock, but a font that names no family (index 0) never reaches them.
 public enum LoomFontFamilies {
     static let shared = Table(limit: 255)
 
