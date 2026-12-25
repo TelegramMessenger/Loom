@@ -55,25 +55,37 @@ public final class LoomMenuPresenter {
     }
 
     final class Level {
-        var entries: [LoomMenuEntry]
+        var state: LoomMenuLevel { didSet { show(oldValue) } }
         let window: LoomMenuWindow
         let surface: LoomMenuSurface
         let content: LoomView
         let parentRow: Int?
         var source: AnyObject?
         var loading: LoomMenuSubtree.SubmenuLoad?
-        var selected: Int?
-        var hovered: Int?
         var submenuTimer: Timer?
         var hoverArmed: Int?
         var hoverTimer: Timer?
 
         init(entries: [LoomMenuEntry], window: LoomMenuWindow, surface: LoomMenuSurface, content: LoomView, parentRow: Int?) {
-            self.entries = entries
+            state = LoomMenuLevel(entries)
             self.window = window
             self.surface = surface
             self.content = content
             self.parentRow = parentRow
+        }
+
+        var entries: [LoomMenuEntry] {
+            get { state.entries }
+            set { state.entries = newValue }
+        }
+        var selected: Int? { state.selected }
+        var hovered: Int? { state.hovered }
+
+        private func show(_ old: LoomMenuLevel) {
+            if hovered != old.hovered { content.runtime.set("hovered", .int(hovered ?? -1)) }
+            guard selected != old.selected else { return }
+            content.runtime.set("selected", .int(selected ?? -1))
+            if let selected { content.reveal(id: "menu.\(selected)", animated: true, flash: false) }
         }
 
         var frame: CGRect {
@@ -346,27 +358,27 @@ public final class LoomMenuPresenter {
         guard !isClosed else { return }
         let entries = LoomMenuEntry.purify(entries)
         for (index, level) in levels.enumerated() where level.source === source {
-            let plan = LoomMenuSubtree.update(entries: entries, previous: level.entries, index: index,
-                childRow: levels.dropFirst(index + 1).first?.parentRow, selected: level.selected, hovered: level.hovered)
-            if let start = plan.dismissFrom {
-                dismiss(from: start)
-                if start == index { return }
-            }
+            if entries.isEmpty, index > 0 { return dismiss(from: index) }
+            if let row = levels.dropFirst(index + 1).first?.parentRow,
+               !entries.indices.contains(row) || !entries[row].opensSubmenu(titled: level.entries[row].title, from: level.entries[row].source) { dismiss(from: index + 1) }
             entriesRevision &+= 1
             for affected in levels.dropFirst(index) where affected.hoverTimer != nil { arm(affected, nil) }
-            level.entries = entries
-            if plan.clearSelection { select(level, nil) }
-            if plan.clearHover { hover(level, nil) }
+            let opening = level.state.update(entries, former: entries.indices.map { level.entries.indices.contains($0) ? $0 : nil },
+                                             hovered: level.hovered.flatMap { entries.indices.contains($0) ? $0 : nil })
             level.content.runtime.set("items", .list(entries.map { $0.data }))
             resize(level, at: index)
-            if let row = plan.gainedSelected, level.selected == row {
-                presentSubmenu(from: level, row: row)
-            } else if let row = plan.gainedHovered, level.submenuTimer == nil {
-                level.submenuTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.submenuDelay, repeats: false) { [weak self, weak level] _ in
-                    guard let self, let level, !self.isClosed, self.row(in: level, at: LoomMenuScreen.pointer) == row else { return }
-                    self.presentSubmenu(from: level, row: row)
-                }
+            switch opening {
+            case let .now(row): presentSubmenu(from: level, row: row)
+            case let .afterDelay(row) where level.submenuTimer == nil: openSoon(level, row)
+            default: break
             }
+        }
+    }
+
+    private func openSoon(_ level: Level, _ row: Int) {
+        level.submenuTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.submenuDelay, repeats: false) { [weak self, weak level] _ in
+            guard let self, let level, !self.isClosed, self.row(in: level, at: LoomMenuScreen.pointer) == row else { return }
+            self.presentSubmenu(from: level, row: row)
         }
     }
 
@@ -541,10 +553,7 @@ public final class LoomMenuPresenter {
     }
 
     func select(_ level: Level, _ row: Int?) {
-        guard level.selected != row else { return }
-        level.selected = row
-        level.content.runtime.set("selected", .int(row ?? -1))
-        if let row { level.content.reveal(id: "menu.\(row)", animated: true, flash: false) }
+        if level.selected != row { level.state.selected = row }
     }
 
     func activate(_ level: Level, row: Int, byMouse: Bool) {
@@ -612,29 +621,16 @@ public final class LoomMenuPresenter {
         let mouse = LoomMenuScreen.pointer
         guard let index = levels.firstIndex(where: { $0 === level }) else { return }
         let child = levels.dropFirst(index + 1).first
-        let move = LoomMenuSubtree.pointerMove(over: pointerRows(in: level, at: mouse, includingHighlight: true), entries: level.entries,
-                                               selected: level.selected, childRow: child?.parentRow)
-        hover(level, move.highlighted)
-        arm(level, move.highlighted)
-        if move.clearsSelection { select(level, nil) }
+        let move = level.state.move(over: pointerRows(in: level, at: mouse, includingHighlight: true), childRow: child?.parentRow)
+        arm(level, level.hovered)
         if move.leavesSubmenu, let child { scheduleCancel(child) }
         level.submenuTimer?.invalidate()
         level.submenuTimer = nil
-        guard let hovered = move.opening else { return }
-        level.submenuTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.submenuDelay, repeats: false) { [weak self, weak level] _ in
-            guard let self, let level, !self.isClosed, self.row(in: level, at: LoomMenuScreen.pointer) == hovered else { return }
-            self.presentSubmenu(from: level, row: hovered)
-        }
-    }
-
-    func hover(_ level: Level, _ row: Int?) {
-        guard level.hovered != row else { return }
-        level.hovered = row
-        level.content.runtime.set("hovered", .int(row ?? -1))
+        if let row = move.opening { openSoon(level, row) }
     }
 
     private func pointerExited(_ level: Level) {
-        hover(level, nil)
+        if level.hovered != nil { level.state.hovered = nil }
         arm(level, nil)
         level.submenuTimer?.invalidate()
         level.submenuTimer = nil

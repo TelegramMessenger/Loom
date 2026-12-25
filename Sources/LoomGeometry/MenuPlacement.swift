@@ -1,7 +1,7 @@
 import Foundation
 
-package enum LoomMenuPlacement {
-    package static let inset: CGFloat = 20
+public enum LoomMenuPlacement {
+    public static let inset: CGFloat = 20
     package static let topPanelOverlap: CGFloat = 40
     package static let topPanelDrop: CGFloat = 25
 
@@ -13,13 +13,13 @@ package enum LoomMenuPlacement {
         return CGRect(x: x, y: y, width: size.width, height: size.height)
     }
 
-    package static func submenuFrame(item: CGRect, itemSize: CGSize, size: CGSize, rtl: Bool) -> CGRect {
+    public static func submenuFrame(item: CGRect, itemSize: CGSize, size: CGSize, rtl: Bool) -> CGRect {
         let x = rtl ? item.minX + 25 - size.width : item.minX + itemSize.width - 5 - inset
         let y = item.maxY + itemSize.height - size.height
         return CGRect(x: x, y: y, width: size.width, height: size.height)
     }
 
-    package static func adjusted(_ rect: CGRect, visible: CGRect, fullScreen: Bool, parent: CGRect?, rtl: Bool) -> CGRect {
+    public static func adjusted(_ rect: CGRect, visible: CGRect, fullScreen: Bool, parent: CGRect?, rtl: Bool) -> CGRect {
         var rect = rect
         if rect.minY < visible.minY {
             rect.origin.y = visible.minY
@@ -76,7 +76,7 @@ package enum LoomMenuPlacement {
                width: content.width + inset * 2, height: content.height + inset * 2)
     }
 
-    package static func constrained(_ rect: CGRect, to visible: CGRect, topPanel: Bool) -> CGRect {
+    public static func constrained(_ rect: CGRect, to visible: CGRect, topPanel: Bool) -> CGRect {
         var rect = rect
         if rect.maxX > visible.maxX { rect.origin.x = visible.maxX - rect.width }
         if rect.minX < visible.minX { rect.origin.x = visible.minX }

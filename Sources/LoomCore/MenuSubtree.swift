@@ -67,31 +67,6 @@ public enum LoomMenuSubtree {
         return found
     }
 
-    package struct Update {
-        package var dismissFrom: Int?
-        package var gainedSelected: Int?
-        package var gainedHovered: Int?
-        package var clearSelection = false
-        package var clearHover = false
-    }
-
-    package static func update(entries: [LoomMenuEntry], previous: [LoomMenuEntry], index: Int, childRow: Int?, selected: Int?, hovered: Int?) -> Update {
-        if entries.isEmpty, index > 0 { return Update(dismissFrom: index) }
-        var plan = Update()
-        if let row = childRow, row >= entries.count || !entries[row].opensSubmenu(titled: previous[row].title, from: previous[row].source) {
-            plan.dismissFrom = index + 1
-        }
-        func gained(_ row: Int?) -> Int? {
-            guard let row, row < entries.count, entries[row].hasSubmenu, entries[row].enabled else { return nil }
-            return row < previous.count && previous[row].hasSubmenu ? nil : row
-        }
-        plan.gainedSelected = gained(selected)
-        plan.gainedHovered = gained(hovered)
-        if let selected { plan.clearSelection = selected >= entries.count || !entries[selected].selectable }
-        if let hovered { plan.clearHover = hovered >= entries.count }
-        return plan
-    }
-
     package static func path(levels: some BidirectionalCollection<Int?>, row: Int) -> [Int] {
         var path = [row]
         for parent in levels.reversed() {
@@ -109,7 +84,7 @@ public enum LoomMenuSubtree {
         return .schedule(row)
     }
 
-    package static func dismiss(from index: Int, count: Int, parentSelection: @autoclosure () -> Int?, parentRow: @autoclosure () -> Int?) -> Bool? {
+    public static func dismiss(from index: Int, count: Int, parentSelection: @autoclosure () -> Int?, parentRow: @autoclosure () -> Int?) -> Bool? {
         guard index > 0, index < count else { return nil }
         guard let row = parentRow() else { return false }
         return parentSelection() == row

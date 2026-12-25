@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomGeometry
 
 public final class HostMenu {
     public struct Slider: Equatable {
@@ -193,16 +194,17 @@ public final class HostMenu {
     final class Panel: Sendable {}
 
     struct Level {
-        let panel = Panel()
+        var panel = Panel()
         let rows: [Row]
-        let entries: [LoomMenuEntry]
+        var state: LoomMenuLevel
         let height: Double
         let parentRow: Int?
         var frame: CGRect
         var scroll = 0.0
-        var selected: Int?
         var loadedMoreCount: Int?
 
+        var entries: [LoomMenuEntry] { state.entries }
+        var selected: Int? { state.selected }
         var overflow: Double { max(0, height - Double(frame.height)) }
 
         func frame(of row: Int) -> CGRect { CGRect(x: frame.minX, y: frame.minY + CGFloat(rows[row].y - scroll), width: frame.width, height: CGFloat(rows[row].height)) }
@@ -306,28 +308,38 @@ public final class HostMenu {
         (self.onHover, self.onSlide, self.onMore, self.done) = (hover, slide, more, done)
         var level = measure(items, parentRow: nil)
         if let covered { level.frame.size.width = max(level.frame.width, min(covered.width, size.width - CGFloat(Self.margin) * 2)) }
-        let width = Double(level.frame.width), height = Double(level.frame.height)
-        func fit(_ at: Double, _ length: Double, _ limit: Double) -> Double {
-            max(Self.margin, at + length <= limit - Self.margin ? at : at - length >= Self.margin ? at - length : limit - length - Self.margin)
-        }
+        let width = Double(level.frame.width)
         let x: Double, y: Double
         if let covered {
             let row = items.firstIndex(where: \.checked) ?? 0
             level.reveal(row)
-            level.selected = level.entries[row].selectable && level.entries[row].enabled ? row : nil
-            x = max(Self.margin, min(Double(size.width) - width - Self.margin, Double(rightToLeft ? covered.maxX : covered.minX) - (rightToLeft ? width : 0)))
-            y = max(Self.margin, min(Double(size.height) - height - Self.margin, Double(covered.midY - level.frame(of: row).midY + level.frame.minY)))
+            level.state.selected = level.entries[row].selectable && level.entries[row].enabled ? row : nil
+            x = Double(rightToLeft ? covered.maxX : covered.minX) - (rightToLeft ? width : 0)
+            y = Double(covered.midY - level.frame(of: row).midY + level.frame.minY)
         } else if let anchor, let placement {
-            let rawX = rightToLeft ? Double(anchor.maxX) - placement.anchorX : Double(anchor.minX) + placement.anchorX - width
-            let rawY = Double(anchor.minY) + placement.anchorY
-            x = max(Self.margin, min(Double(size.width) - width - Self.margin, rawX))
-            y = max(Self.margin, min(Double(size.height) - height - Self.margin, rawY))
+            x = rightToLeft ? Double(anchor.maxX) - placement.anchorX : Double(anchor.minX) + placement.anchorX - width
+            y = Double(anchor.minY) + placement.anchorY
         } else {
-            x = rightToLeft && Double(p.x) - width >= Self.margin ? Double(p.x) - width : fit(Double(p.x), width, Double(size.width))
-            y = fit(Double(p.y), height, Double(size.height))
+            let before = Double(p.x) - width, fitsBefore = before >= Self.margin
+            x = fitsBefore && (rightToLeft || Double(p.x) + width > Double(size.width) - Self.margin) ? before : Double(p.x)
+            y = Double(p.y)
         }
         level.frame.origin = CGPoint(x: x, y: y)
+        level.frame = kept(level.frame)
         levels = [level]
+    }
+
+    private func kept(_ frame: CGRect) -> CGRect {
+        LoomMenuPlacement.constrained(frame, to: CGRect(origin: .zero, size: size).insetBy(dx: CGFloat(Self.margin), dy: CGFloat(Self.margin)), topPanel: false)
+    }
+
+    private func submenuFrame(_ frame: CGRect, beside item: CGRect, of parent: CGRect) -> CGRect {
+        let inset = LoomMenuPlacement.inset, around = CGFloat(Self.margin) - inset
+        func flipped(_ r: CGRect) -> CGRect { CGRect(x: r.minX, y: size.height - r.maxY, width: r.width, height: r.height) }
+        let placed = LoomMenuPlacement.submenuFrame(item: flipped(item), itemSize: item.size, size: frame.insetBy(dx: -inset, dy: -inset).size, rtl: rightToLeft)
+        let shown = LoomMenuPlacement.adjusted(placed, visible: CGRect(origin: .zero, size: size).insetBy(dx: around, dy: around), fullScreen: false,
+                                               parent: parent.insetBy(dx: -inset, dy: -inset), rtl: rightToLeft)
+        return kept(flipped(shown.insetBy(dx: inset, dy: inset)))
     }
 
     func sliderValue(for item: Item, slider: Slider) -> Double {
@@ -416,7 +428,7 @@ public final class HostMenu {
             y += height
         }
         let height = y + Self.inset, page = max(Self.row, min(Self.maxHeight, Double(size.height) - Self.margin * 2))
-        return Level(rows: rows, entries: items.map(\.entry), height: height, parentRow: parentRow,
+        return Level(rows: rows, state: LoomMenuLevel(items.map(\.entry)), height: height, parentRow: parentRow,
                      frame: CGRect(x: 0, y: 0, width: min(width, Double(size.width) - Self.margin * 2), height: min(height, page)))
     }
 
@@ -428,14 +440,9 @@ public final class HostMenu {
             levels.removeSubrange((index + 1)...)
         }
         var level = measure(parent.rows[row].item.children, parentRow: row)
-        let item = parent.frame(of: row), width = level.frame.width, overlap = CGFloat(Self.inset), margin = CGFloat(Self.margin)
-        let after = item.maxX - overlap, before = item.minX + overlap - width
-        let fitsAfter = after + width <= size.width - margin, fitsBefore = before >= margin
-        let x = rightToLeft ? (fitsBefore || !fitsAfter ? before : after) : (fitsAfter || !fitsBefore ? after : before)
-        level.frame.origin = CGPoint(x: max(margin, min(size.width - width - margin, x)),
-                                     y: max(margin, min(size.height - level.frame.height - margin, item.minY - 8)))
+        level.frame = submenuFrame(level.frame, beside: parent.frame(of: row), of: parent.frame)
         levels.append(level)
-        levels[index].selected = row
+        levels[index].state.selected = row
     }
 
     private func level(at p: CGPoint) -> Int? { levels.lastIndex { $0.frame.contains(p) } }
@@ -480,51 +487,46 @@ public final class HostMenu {
             return
         }
         guard pointer != p else { return }
+        rest(at: p)
+        guard let index = level(at: p) else { return armHover(level: nil, row: nil) }
+        if let hit = levels[index].stripTile(at: p, rightToLeft: rightToLeft) {
+            hoveredStrip = (index, hit.row, hit.tile)
+        } else if let hit = levels[index].sliderRow(at: p) {
+            hoveredSlider = (index, hit.row)
+        }
+        let child = levels.indices.contains(index + 1) ? levels[index + 1] : nil
+        let move = levels[index].state.move(over: levels[index].pointerRows(at: p, includingHighlight: true), childRow: child?.parentRow)
+        armHover(level: index, row: levels[index].state.hovered)
+        if move.leavesSubmenu, let child { close(child.panel) }
+        if let row = move.opening { openSoon(index, row) }
+    }
+
+    func leave() {
+        rest(at: nil)
+        armHover(level: nil, row: nil)
+    }
+
+    private func rest(at p: CGPoint?) {
         pointer = p
         opening?()
         opening = nil
         hoveredStrip = nil
         hoveredSlider = nil
-        guard let index = level(at: p) else {
-            levels[levels.count - 1].selected = nil
-            armHover(level: nil, row: nil)
-            return
-        }
-        if let hit = levels[index].stripTile(at: p, rightToLeft: rightToLeft) {
-            hoveredStrip = (index, hit.row, hit.tile)
-            levels[index].selected = nil
-            armHover(level: nil, row: nil)
-            if index + 1 < levels.count { close(levels[index + 1].panel) }
-            return
-        }
-        if let hit = levels[index].sliderRow(at: p) {
-            hoveredSlider = (index, hit.row)
-            levels[index].selected = nil
-            armHover(level: nil, row: nil)
-            if index + 1 < levels.count { close(levels[index + 1].panel) }
-            return
-        }
-        let child = levels.indices.contains(index + 1) ? levels[index + 1] : nil
-        let rows = levels[index].pointerRows(at: p, includingHighlight: true)
-        let move = LoomMenuSubtree.pointerMove(over: rows, entries: levels[index].entries, selected: levels[index].selected, childRow: child?.parentRow)
-        levels[index].selected = move.highlighted ?? (child?.parentRow == rows.hovered ? rows.hovered : nil)
-        armHover(level: index, row: move.highlighted)
-        if move.leavesSubmenu, let child { close(child.panel) }
-        guard let row = move.opening else { return }
+        for index in levels.indices { levels[index].state.hovered = nil }
+    }
+
+    private func openSoon(_ index: Int, _ row: Int) {
+        opening?()
         opening = clock.schedule(LoomMenuSubtree.openDelay) { [weak self] in
             guard let self, let pointer, self.level(at: pointer) == index, levels[index].row(at: pointer) == row else { return }
             present(from: index, row: row)
         }
     }
 
-    func leave() {
-        pointer = nil
-        opening?()
-        opening = nil
-        armHover(level: nil, row: nil)
-        hoveredStrip = nil
-        hoveredSlider = nil
-        if !levels.isEmpty { levels[levels.count - 1].selected = nil }
+    private func dismiss(from index: Int) {
+        guard let clearsSelection = LoomMenuSubtree.dismiss(from: index, count: levels.count, parentSelection: levels[index - 1].selected, parentRow: levels[index].parentRow) else { return }
+        levels.removeSubrange(index...)
+        if clearsSelection { levels[index - 1].state.selected = nil }
     }
 
     private func close(_ panel: Panel) {
@@ -533,9 +535,9 @@ public final class HostMenu {
         closing = (panel, clock.schedule(LoomMenuSubtree.closeDelay) { [weak self] in
             guard let self else { return }
             closing = nil
-            guard let pointer, let index = levels.firstIndex(where: { $0.panel === panel }), index > 0,
-                  (level(at: pointer) ?? 0) < index, levels[index - 1].row(at: pointer) != levels[index].parentRow else { return }
-            levels.removeSubrange(index...)
+            guard let index = levels.firstIndex(where: { $0.panel === panel }), index > 0 else { return }
+            if let pointer, (level(at: pointer) ?? 0) >= index || levels[index - 1].row(at: pointer) == levels[index].parentRow { return }
+            dismiss(from: index)
         })
     }
 
@@ -603,19 +605,18 @@ public final class HostMenu {
     }
 
     private func action(_ press: LoomMenuKeyPress, on level: Level) -> LoomMenuKeyboard.Action {
-        keyboard.press(press, entries: level.entries, selected: level.selected, parentRow: level.parentRow, rtl: rightToLeft)
+        keyboard.press(press, entries: level.entries, selected: level.selected, hovered: level.state.hovered, parentRow: level.parentRow, rtl: rightToLeft)
     }
 
     func scroll(_ p: CGPoint, dy: Double) {
         guard let index = level(at: p) else { return }
         armHover(level: nil, row: nil)
         levels[index].scroll = max(0, min(levels[index].overflow, levels[index].scroll - dy))
-        levels[index].selected = levels[index].row(at: p).flatMap { levels[index].entries[$0].enabled ? $0 : nil }
+        levels[index].state.hovered = levels[index].row(at: p).flatMap { levels[index].entries[$0].enabled ? $0 : nil }
         scrolled(index)
     }
 
     private func scrolled(_ index: Int) {
-        if index + 1 < levels.count { levels.removeSubrange((index + 1)...) }
         if let onMore, levels[index].overflow > 0, levels[index].overflow - levels[index].scroll <= Self.loadMoreThreshold,
            levels[index].loadedMoreCount != levels[index].rows.count {
             levels[index].loadedMoreCount = levels[index].rows.count
@@ -632,7 +633,7 @@ public final class HostMenu {
     }
 
     private func select(_ row: Int?) {
-        levels[levels.count - 1].selected = row
+        levels[levels.count - 1].state.selected = row
         if let row { levels[levels.count - 1].reveal(row) }
     }
 
@@ -663,28 +664,31 @@ public final class HostMenu {
     }
 
     func update(_ items: [Item]) {
-        cancelTimers()
-        pointer = nil
+        armHover(level: nil, row: nil)
         guard !items.isEmpty else { return finish(nil) }
-        var items = items, updated: [Level] = []
-        for (index, old) in levels.enumerated() {
-            var parentRow: Int?
-            if index > 0 {
-                guard let parent = old.parentRow, levels[index - 1].rows.indices.contains(parent) else { break }
-                let id = levels[index - 1].rows[parent].item.id
-                guard let row = items.firstIndex(where: { $0.id == id && !$0.children.isEmpty }) else { break }
-                parentRow = row
-                items = items[row].children
-            }
+        var items = items, parentRow: Int?
+        for index in levels.indices {
+            let places = Dictionary(levels[index].rows.enumerated().map { ($1.item.id, $0) }, uniquingKeysWith: { first, _ in first }), former = items.map { places[$0.id] }
+            let childRow = levels.dropFirst(index + 1).first.flatMap { former.firstIndex(of: $0.parentRow) }.flatMap { items[$0].children.isEmpty ? nil : $0 }
+            if childRow == nil { dismiss(from: index + 1) }
+            let old = levels[index]
             var level = measure(items, parentRow: parentRow)
-            let x = max(CGFloat(Self.margin), min(size.width - level.frame.width - CGFloat(Self.margin), rightToLeft ? old.frame.maxX - level.frame.width : old.frame.minX))
-            level.frame.origin = CGPoint(x: x, y: max(CGFloat(Self.margin), min(size.height - level.frame.height - CGFloat(Self.margin), old.frame.minY)))
+            level.frame = kept(CGRect(x: rightToLeft ? old.frame.maxX - level.frame.width : old.frame.minX, y: old.frame.minY, width: level.frame.width, height: level.frame.height))
             level.scroll = min(old.scroll, level.overflow)
-            level.selected = old.selected.flatMap { row in old.rows.indices.contains(row) ? items.firstIndex { $0.id == old.rows[row].item.id && $0.entry.selectable && $0.entry.enabled } : nil }
             level.loadedMoreCount = old.rows.count == level.rows.count ? old.loadedMoreCount : nil
-            updated.append(level)
+            let resting = pointer.flatMap { self.level(at: $0) == index ? level.pointerRows(at: $0, includingHighlight: true).highlighted : nil }
+            (level.panel, level.state) = (old.panel, old.state)
+            let opens = level.state.update(items.map(\.entry), former: former, hovered: resting.flatMap { items[$0].entry.enabled ? $0 : nil })
+            level.state.selected = level.selected.flatMap { items[$0].entry.enabled ? $0 : nil }
+            levels[index] = level
+            switch opens {
+            case let .now(row): present(from: index, row: row)
+            case let .afterDelay(row): openSoon(index, row)
+            case nil: break
+            }
+            guard let childRow else { break }
+            (parentRow, items) = (childRow, items[childRow].children)
         }
-        levels = updated
         if let active = activeSlider {
             if levels.indices.contains(active.level),
                let row = levels[active.level].rows.firstIndex(where: { $0.item.id == active.id && $0.item.slider != nil }),
@@ -748,7 +752,7 @@ public final class HostMenu {
         var command = node(.menuItem, entry.title, entry.picksWithSubmenu ? [.press, .menu] : .press)
         (command.value, command.help, command.enabled) = (item.detail, LoomKeyNames.label(entry.key), entry.enabled)
         command.on = isChecked(item) ? true : nil
-        command.focused = index == levels.count - 1 && level.selected == row
+        command.focused = index == levels.count - 1 && level.state.lit == row
         return [command]
     }
 
@@ -808,7 +812,7 @@ extension Painter {
                         continue
                     }
                     guard let title = row.title else { continue }
-                    if level.selected == index { canvas.fill(place.insetBy(dx: CGFloat(HostMenu.inset), dy: 1), Radii(7), text.faded(0.1)) }
+                    if level.state.lit == index { canvas.fill(place.insetBy(dx: CGFloat(HostMenu.inset), dy: 1), Radii(7), text.faded(0.1)) }
                     func x(_ from: Double, _ width: CGFloat) -> Double {
                         menu.rightToLeft ? Double(place.maxX) - from - Double(width) : Double(place.minX) + from
                     }
