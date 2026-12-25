@@ -16,16 +16,6 @@ public struct LoomRenderCounters: Equatable {
     public init() {}
 }
 
-public enum LoomWindowChange {
-    case attachment(NSWindow?)
-    case backingProperties(NSWindow)
-}
-
-public enum LoomLiveResizeEvent {
-    case began
-    case ended
-}
-
 extension LoomView: LoomHitWalkHost {}
 extension LoomView: LoomScaledDocument {}
 extension LoomView: LoomSecretFieldHost {}
@@ -1463,7 +1453,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if rescales { update(force: true) }
         if respaces { renderer.respace(runtime.root) }
         if rescales { notifyThemeListeners() }
-        if let window { onWindowChange?(.backingProperties(window)) }
+        notifyWindowBackingChange()
     }
 
     @_spi(LoomTools) public func setDeveloperRasterScale(_ factor: CGFloat?) {
@@ -1497,13 +1487,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         layoutEngine.visibleResizeOnly = true
         layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.createMargin)
         textSystem.setLiveResizing(true)
-        onLiveResize?(.began)
+        notifyLiveResize(true)
     }
 
     public override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         endLiveResizeState(relayout: true)
-        onLiveResize?(.ended)
+        notifyLiveResize(false)
     }
 
     package func deferOffscreenRows() {
@@ -5986,7 +5976,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             refreshFireTimers()
         }
         if window == nil { anchoredPopover?.close(.noneDelayed(0)) }
-        onWindowChange?(.attachment(window))
+        notifyWindowAttachment()
         observeVisibleRect()
     }
 

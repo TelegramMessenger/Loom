@@ -4,11 +4,6 @@ import LoomCore
 import LoomGeometry
 import LoomNavigation
 
-public enum LoomLiveResizeEvent {
-    case began
-    case ended
-}
-
 public typealias LoomAccessibilitySubrole = LoomNavigation.LoomAccessibilitySubrole
 
 public struct LoomHostAccessibility {
