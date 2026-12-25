@@ -42,7 +42,7 @@ public final class HostToastBus: WindowsToastBus {
         }
     }
 
-    public var isQuiet: Bool { loom_toasts_quiet() }
+    public var isUnrestricted: Bool { loom_toasts_unrestricted() }
 
     public func observe(_ activated: @escaping (_ arguments: String, _ input: String?) -> Void) -> PlatformObservation {
         let id = lock.withLock {

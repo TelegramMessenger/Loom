@@ -803,7 +803,7 @@ static inline void loom_video_pixels(uint32_t id, const uint8_t *_Nonnull data, 
 }
 bool loom_toasts_connect(const char *_Nonnull app, const char *_Nonnull name, const char *_Nonnull input, void (*_Nonnull activated)(const char *_Nonnull arguments, const char *_Nonnull typed));
 uint32_t loom_toasts_setting(void);
-bool loom_toasts_quiet(void);
+bool loom_toasts_unrestricted(void);
 bool loom_toasts_show(const char *_Nonnull xml, const char *_Nonnull tag, const char *_Nonnull group);
 bool loom_toasts_list(const char *_Nonnull group, void (*_Nonnull shown)(const char *_Nonnull tag));
 void loom_toasts_remove(const char *_Nonnull tag, const char *_Nonnull group);

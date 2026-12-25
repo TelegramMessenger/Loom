@@ -118,8 +118,8 @@ pub fn loom_toasts_setting() -> u32 {
 }
 
 #[ffi_export]
-pub fn loom_toasts_quiet() -> bool {
-    loom_win32_shell::wants_quiet()
+pub fn loom_toasts_unrestricted() -> bool {
+    loom_win32_shell::toasts_unrestricted()
 }
 
 #[ffi_export]

@@ -34,8 +34,8 @@ use windows::Win32::{
     UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL},
     UI::Shell::{
         ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_IS_PROTOCOL, ASSOCSTR_PROGID, AssocQueryStringW, BHID_Transfer, FOLDERID_RecycleBinFolder, IDataTransferManagerInterop, IShellItem,
-        ITransferSource, KF_FLAG_DEFAULT, PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, QUERY_USER_NOTIFICATION_STATE, QUNS_BUSY, QUNS_PRESENTATION_MODE,
-        QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject,
+        ITransferSource, KF_FLAG_DEFAULT, PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, QUERY_USER_NOTIFICATION_STATE, QUNS_ACCEPTS_NOTIFICATIONS,
+        SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject,
         SHGetKnownFolderItem, SHQueryUserNotificationState, SIGDN_FILESYSPATH, ShellExecuteExW, TSF_NORMAL,
     },
     UI::WindowsAndMessaging::InternalGetWindowText,
@@ -125,17 +125,13 @@ pub fn audible() -> Result<bool> {
     }
 }
 
-fn quiet(mode: Result<ToastNotificationMode>, state: Result<QUERY_USER_NOTIFICATION_STATE>) -> bool {
-    match (mode, state) {
-        (_, Ok(QUNS_PRESENTATION_MODE)) => true,
-        (Ok(mode), _) => mode != ToastNotificationMode::Unrestricted,
-        (Err(_), state) => matches!(state, Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_QUIET_TIME)),
-    }
+fn unrestricted(mode: Result<ToastNotificationMode>, state: Result<QUERY_USER_NOTIFICATION_STATE>) -> bool {
+    matches!((mode, state), (Ok(ToastNotificationMode::Unrestricted), Ok(QUNS_ACCEPTS_NOTIFICATIONS)))
 }
 
-pub fn wants_quiet() -> bool {
+pub fn toasts_unrestricted() -> bool {
     let mode = ToastNotificationManager::GetDefault().and_then(|manager| manager.NotificationMode());
-    quiet(mode, unsafe { SHQueryUserNotificationState() })
+    unrestricted(mode, unsafe { SHQueryUserNotificationState() })
 }
 
 fn item(path: &str) -> Result<IShellItem> {
@@ -226,33 +222,13 @@ pub fn show_share(window: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use windows::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_NOT_PRESENT};
-
-    fn unknown<T>() -> Result<T> {
-        Err(windows::core::Error::empty())
-    }
 
     #[test]
-    fn the_mode_decides_and_a_windows_without_one_asks_what_runs() {
-        for state in [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_QUIET_TIME] {
-            assert!(!quiet(Ok(ToastNotificationMode::Unrestricted), Ok(state)), "{state:?}");
-            assert!(quiet(unknown(), Ok(state)), "{state:?}");
-        }
-        for state in [QUNS_NOT_PRESENT, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUERY_USER_NOTIFICATION_STATE(8)] {
-            assert!(!quiet(Ok(ToastNotificationMode::Unrestricted), Ok(state)), "{state:?}");
-            assert!(!quiet(unknown(), Ok(state)), "{state:?}");
-        }
-        for mode in [ToastNotificationMode::PriorityOnly, ToastNotificationMode::AlarmsOnly] {
-            assert!(quiet(Ok(mode), Ok(QUNS_ACCEPTS_NOTIFICATIONS)), "{mode:?}");
-            assert!(quiet(Ok(mode), unknown()), "{mode:?}");
-        }
-        assert!(!quiet(Ok(ToastNotificationMode::Unrestricted), unknown()));
-        assert!(!quiet(unknown(), unknown()));
-    }
-
-    #[test]
-    fn a_presentation_is_quiet_in_every_mode() {
-        assert!(quiet(Ok(ToastNotificationMode::Unrestricted), Ok(QUNS_PRESENTATION_MODE)));
-        assert!(quiet(unknown(), Ok(QUNS_PRESENTATION_MODE)));
+    fn toasts_are_unrestricted_only_when_the_mode_and_the_shell_both_say_so() {
+        let modes: Vec<_> = (0..4).map(|mode| Ok(ToastNotificationMode(mode))).chain([Err(E_INVALIDARG.into())]).collect();
+        let states: Vec<_> = (0..9).map(|state| Ok(QUERY_USER_NOTIFICATION_STATE(state))).chain([Err(E_INVALIDARG.into())]).collect();
+        let pairs = modes.iter().flat_map(|mode| states.iter().map(move |state| (mode.clone(), state.clone())));
+        let free: Vec<_> = pairs.filter(|(mode, state)| unrestricted(mode.clone(), state.clone())).collect();
+        assert_eq!(free, [(Ok(ToastNotificationMode::Unrestricted), Ok(QUNS_ACCEPTS_NOTIFICATIONS))]);
     }
 }
