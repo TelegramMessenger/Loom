@@ -2,6 +2,7 @@
 import CLoomHost
 import LoomCompiler
 import LoomCore
+@_spi(LoomDesktop) import LoomUI
 import XCTest
 
 final class InstanceRecordTests: XCTestCase {
@@ -98,10 +99,8 @@ final class InstanceRecordTests: XCTestCase {
         let texture = try XCTUnwrap(InstanceTexture(width: 2, height: 1, bgra: [0, 0, 128, 128, 255, 0, 0, 255], columns: 2, linear: false))
         func picture(_ arguments: [SIMD4<Float>], _ records: [Value]) throws -> [UInt8] {
             let raster = InstanceRaster(width: 2, height: 1, size: CGSize(width: 2, height: 1), fragment: nil, texture: texture, arguments: arguments, time: 0)
-            for (i, record) in records.enumerated() {
-                let item = try XCTUnwrap(LoomShaderInstanceSpec(record))
-                raster.draw(try XCTUnwrap(InstanceQuad(item, values: item.values, index: i, grid: texture.grid)))
-            }
+            let packed = LoomShaderInstanceSpec.pack(try records.map { try XCTUnwrap(LoomShaderInstanceSpec($0)) }, shown: [], atlas: LoomShaderAtlas(texture.grid))
+            for i in records.indices { raster.draw(try XCTUnwrap(InstanceQuad(packed, at: i))) }
             return InstanceRaster.bgra(raster.color)
         }
         let one: Value = ["x": 0.5, "y": 0.5, "width": 1, "height": 1, "cell": 1], both: Value = ["x": 1, "y": 0.5, "width": 2, "height": 1, "opacity": 0.5]

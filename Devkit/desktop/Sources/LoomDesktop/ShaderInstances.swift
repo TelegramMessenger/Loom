@@ -77,12 +77,13 @@ final class ShaderInstances {
         if let textures = fields["textures"] {
             guard trusted, let inputs = textures.asList, inputs.count <= (own ? 2 : 1) else { return [] }
             if own {
-                if case let .record(input)? = inputs.first { asset = InstanceAsset(input) }
+                if case let .record(input)? = inputs.first {
+                    if input["glyphs"] == nil { asset = InstanceAsset(input) } else { glyphs = Self.glyphs(input) }
+                }
             } else if let value = inputs.first {
                 guard name != "quad", case let .record(input) = value else { return [] }
                 if name == "atlas", input["glyphs"] != nil {
-                    guard input["filter"] ?? "linear" == "linear", input["wrap"] ?? "clamp" == "clamp",
-                          let spec = LoomGlyphAtlasSpec(input), !spec.outline else { return [] }
+                    guard let spec = Self.glyphs(input) else { return [] }
                     glyphs = spec
                     names = Set(spec.glyphs)
                 } else {
@@ -94,6 +95,11 @@ final class ShaderInstances {
         if name == "atlas", asset == nil, glyphs == nil { return [] }
         let limit = trusted ? LoomShaderCode.maxAppInstances : LoomShaderCode.maxInstances
         return LoomShaderInstanceSpec.list(fields["instances"] ?? .null, limit: limit) ?? []
+    }
+
+    private static func glyphs(_ input: LoomRecord) -> LoomGlyphAtlasSpec? {
+        guard input["filter"] ?? "linear" == "linear", input["wrap"] ?? "clamp" == "clamp" else { return nil }
+        return LoomGlyphAtlasSpec(input)
     }
 
     private func update(_ e: Element, _ fields: LoomRecord, _ painter: Painter) {
@@ -130,7 +136,7 @@ final class ShaderInstances {
         update(e, fields, painter)
         guard !targets.isEmpty, let name = fields["value"]?.asString else { return false }
         let arguments = ShaderArguments(fields["args"]?.asList ?? [], painter.palette, limit: painter.trusted ? 1e6 : Double(LoomShaderCode.maxUntrustedArgument))
-        if own || name != "quad" && glyphs == nil {
+        if own || name != "quad" && glyphs?.outline != false {
             let running = own && !painter.reducesMotion && fields["animated"]?.isTruthy == true
             let ticking = clock.sample(fields["clock"] ?? .null, running: running, in: painter)
             let seconds = Float(clock.seconds.truncatingRemainder(dividingBy: 3600))
@@ -140,8 +146,9 @@ final class ShaderInstances {
                 else { painter.spoil() }
             }
             if let next = host?.next { painter.pace(next) }
+            let atlas = glyphs.flatMap { painter.portableFills.atlases.atlas($0, scale: CGFloat(c.scale), in: painter) }
             let image = host?.id ?? asset.flatMap { painter.images.picture($0.name) }
-            let drawn = painter.portableFills.records(name, targets: targets, positions: motion.shown, asset: asset, image: image.map(InstanceImage.init),
+            let drawn = painter.portableFills.records(name, targets: targets, positions: motion.shown, asset: asset, image: image.map(InstanceImage.init), atlas: atlas,
                                                       for: e, size: bounds.size, magnitude: Double(c.t.magnitude * c.scale), arguments: arguments,
                                                       time: seconds, moving: ticking || motion.isMoving || host?.next != nil, turn: turn)
             if let picture = drawn.picture { c.pixels(picture.bgra, width: picture.width, bounds, picture: bounds, radii) }
