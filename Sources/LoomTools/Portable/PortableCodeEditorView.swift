@@ -28,7 +28,6 @@ public final class LoomCodeEditorView: LoomHostView {
     private static let overscan = 24
     private static let hoverDelay = 0.22
     private static let maximumCompletions = 300
-    private static let maximumMatches = 5000
 
     public var onChange: ((String) -> Void)?
     public var onSave: (() -> Void)?
@@ -53,7 +52,7 @@ public final class LoomCodeEditorView: LoomHostView {
     var completionSource = CodeCompletionSource()
     private var popup: Popup?
     private var helpAnchor: (offset: Int, isSignature: Bool)?
-    private var matches: [NSRange]?
+    private var matches: CodeMatches?
     private var goal: CGFloat?
     private var dragUnit: (range: NSRange, clicks: Int)?
     private var drawnRows = 0..<0
@@ -192,7 +191,7 @@ public final class LoomCodeEditorView: LoomHostView {
             (diagnostics, marks) = ([], CodeDiagnosticMarks([], in: ""))
             layoutPlan.replace(edit, in: buffer)
             highlighted.replace(NSRange(location: edit.location, length: edit.removed), with: edit.inserted, in: buffer.text)
-            if matches != nil { findMatches(view.runtime.value(of: "query")?.asString ?? "") }
+            matches?.replace(edit, in: buffer)
         }
         matchBrackets()
         if !refreshes && !helps || !showsCaret { revealCaret() }
@@ -379,19 +378,11 @@ public final class LoomCodeEditorView: LoomHostView {
     }
 
     private func findMatches(_ query: String) {
-        let text = buffer.text as NSString
-        var found: [NSRange] = [], start = 0
-        while !query.isEmpty, found.count < Self.maximumMatches {
-            let range = text.range(of: query, options: .caseInsensitive, range: NSRange(location: start, length: text.length - start))
-            guard range.location != NSNotFound, range.length > 0 else { break }
-            found.append(range)
-            start = NSMaxRange(range)
-        }
-        matches = found
+        matches = CodeMatches(query, in: buffer)
     }
 
     private func find(forward: Bool, from offset: Int) {
-        guard let matches, !matches.isEmpty else { return publish() }
+        guard let matches = matches?.ranges, !matches.isEmpty else { return publish() }
         let match = forward ? matches.first { $0.location >= offset } ?? matches[0] : matches.last { $0.location < offset } ?? matches[matches.count - 1]
         select { $0.select(match) }
     }
@@ -545,8 +536,8 @@ public final class LoomCodeEditorView: LoomHostView {
         let characters = buffer.selectedCharacters
         state.set("text", .string(buffer.text))
         state.set("selection", [.int(characters.lowerBound), .int(characters.upperBound)])
-        let current = matches?.firstIndex(of: buffer.selection).map { $0 + 1 } ?? 0
-        state.set("found", .string(matches.map { $0.isEmpty ? "No matches" : "\(current) of \($0.count)" } ?? ""))
+        let current = matches?.ranges.firstIndex(of: buffer.selection).map { $0 + 1 } ?? 0
+        state.set("found", .string(matches.map { $0.ranges.isEmpty ? "No matches" : "\(current) of \($0.ranges.count)" } ?? ""))
         publishCompletion()
         publishHelp()
         view.updateNow()
@@ -609,7 +600,7 @@ public final class LoomCodeEditorView: LoomHostView {
         }
         guard !drawnRows.isEmpty else { return fills }
         let shown = layoutPlan.rows[drawnRows.lowerBound].range.lowerBound..<layoutPlan.rows[drawnRows.upperBound - 1].range.upperBound
-        for match in matches ?? [] where match.location < shown.upperBound && NSMaxRange(match) > shown.lowerBound {
+        for match in matches?.ranges ?? [] where match.location < shown.upperBound && NSMaxRange(match) > shown.lowerBound {
             for frame in layoutPlan.frames(of: match, from: drawnRows.lowerBound, to: drawnRows.upperBound - 1, spansBreaks: false) {
                 add(frame.offsetBy(dx: origin.x, dy: origin.y), CodeEditorInk.hex(0xFFB020, alpha: 0.35), radius: 2)
             }

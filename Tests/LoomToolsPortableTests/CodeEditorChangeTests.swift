@@ -100,6 +100,24 @@ final class CodeEditorChangeTests: XCTestCase {
         for seed in 1...3 { checkChanges(Self.json, .json, Self.jsonParts, seed: UInt64(seed), count: 400) }
     }
 
+    func testChangesKeepTheMatchesOfAWholeSearch() {
+        for (seed, query) in ["total", "T", "e", "\"", "漢", "\n", "5%"].enumerated() {
+            var dice = Dice(state: UInt64(seed)), code = CodeBuffer(String(repeating: Self.loom, count: 4)), matches = CodeMatches(query, in: code)
+            for step in 0..<150 {
+                change(&code, Self.loomParts, &dice)
+                if let change = code.takeChange() { matches.replace(change, in: code) }
+                XCTAssertEqual(matches.ranges, CodeMatches(query, in: code).ranges)
+                if hasFailed { return XCTFail("\(query), step \(step)") }
+            }
+        }
+        var code = CodeBuffer(String(repeating: "a", count: CodeMatches.limit - 1)), matches = CodeMatches("a", in: code)
+        for (range, text) in [(NSRange(location: 0, length: 0), "aaa"), (NSRange(location: 3, length: 1), ""), (NSRange(location: 9, length: 7), "b")] {
+            code.insert(text, replacing: range)
+            if let change = code.takeChange() { matches.replace(change, in: code) }
+            XCTAssertEqual(matches.ranges, CodeMatches("a", in: code).ranges)
+        }
+    }
+
     func testAWholePassFollowsTheTokensOfTheLanguage() {
         var dice = Dice(state: 7), code = CodeBuffer(String(repeating: Self.loom, count: 4))
         for _ in 0..<300 {
