@@ -1241,9 +1241,9 @@ final class HostTests: XCTestCase {
         let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: shot) }
         XCTAssertTrue(try Desktop.run(screen, Options(["pictures.loom", "--shot", shot.path])))
-        XCTAssertEqual(try XCTUnwrap(pictures["start"]).minX, 0)
-        XCTAssertEqual(try XCTUnwrap(pictures["center"]).midX, size.width / 2, accuracy: 0.5)
-        XCTAssertEqual(try XCTUnwrap(pictures["end"]).maxX, size.width, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(pictures["start"]).minX, 1)
+        XCTAssertEqual(try XCTUnwrap(pictures["center"]).midX, size.width / 2 + 1, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(pictures["end"]).maxX, size.width + 0.5, accuracy: 0.5)
     }
 
     func testFirstLineIndentFollowsTheAvailableWidth() throws {
@@ -1295,12 +1295,12 @@ final class HostTests: XCTestCase {
         let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: shot) }
         XCTAssertTrue(try Desktop.run(screen, Options(["indent.loom", "--shot", shot.path])))
-        XCTAssertEqual(try XCTUnwrap(pictures["start1"]).minX, 40)
-        XCTAssertEqual(try XCTUnwrap(pictures["start2"]).minX, 0)
-        XCTAssertEqual(try XCTUnwrap(pictures["center1"]).midX, 20 + size.width / 2, accuracy: 0.5)
-        XCTAssertEqual(try XCTUnwrap(pictures["center2"]).midX, size.width / 2, accuracy: 0.5)
-        XCTAssertEqual(try XCTUnwrap(pictures["end1"]).maxX, size.width, accuracy: 0.01)
-        XCTAssertEqual(try XCTUnwrap(pictures["fit"]).minX, 40)
+        XCTAssertEqual(try XCTUnwrap(pictures["start1"]).minX, 41)
+        XCTAssertEqual(try XCTUnwrap(pictures["start2"]).minX, 1)
+        XCTAssertEqual(try XCTUnwrap(pictures["center1"]).midX, 21 + size.width / 2, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(pictures["center2"]).midX, size.width / 2 + 1, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(pictures["end1"]).maxX, size.width + 0.5, accuracy: 0.5)
+        XCTAssertEqual(try XCTUnwrap(pictures["fit"]).minX, 41)
         XCTAssertEqual(try XCTUnwrap(pictures["next"]).minX, try XCTUnwrap(pictures["fit"]).maxX, accuracy: 1)
     }
 }

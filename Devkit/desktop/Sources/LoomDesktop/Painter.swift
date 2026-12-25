@@ -2158,9 +2158,8 @@ final class Painter {
     private func drawAttachments(_ placed: Typesetter.Placed, on c: Canvas, picture: (String, Mark, Canvas, CGRect) -> Void) {
         let x = placed.origin.x, y = placed.origin.y
         placed.forEachImage(placed.content.marks) { name, rect, mark in
-            if mark.isEmoji { return picture(name, mark, c.forInlineImage(mark), rect.offsetBy(dx: x, dy: y)) }
-            let height: Double = mark.height ?? min(rect.width, rect.height * 1.25)
-            picture(name, mark, c.forInlineImage(mark), CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height))
+            let place = mark.isEmoji ? rect : LoomInlineMediaFrame.onPixels(rect, scale: max(1, c.scale))
+            picture(name, mark, c.forInlineImage(mark), place.offsetBy(dx: x, dy: y))
         }
     }
 

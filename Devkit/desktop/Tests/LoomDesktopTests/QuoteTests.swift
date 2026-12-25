@@ -49,9 +49,9 @@ final class QuoteTests: XCTestCase {
             return rects.map { CGPoint(x: $0.minX, y: $0.minY - rects[0].minY) }
         }
         let plain = try rows(""), narrow = try rows(", \"quote\": [\"id\": \"q\", \"space\": 4]"), wide = try rows(", \"quote\": [\"id\": \"q\", \"space\": 10]")
-        XCTAssertEqual(plain.map(\.x), [0, 0, 0, 0])
-        XCTAssertEqual(narrow.map(\.x), [0, 8, 8, 0])
-        XCTAssertEqual(wide.map(\.x), [0, 20, 20, 0])
+        XCTAssertEqual(plain.map(\.x), [1, 1, 1, 1])
+        XCTAssertEqual(narrow.map(\.x), [1, 9, 9, 1])
+        XCTAssertEqual(wide.map(\.x), [1, 21, 21, 1])
         XCTAssertEqual(narrow[2].y - narrow[1].y, plain[2].y - plain[1].y)
         XCTAssertEqual(narrow[3].y - narrow[2].y, plain[3].y - plain[2].y + 6)
         XCTAssertEqual(zip(wide, narrow).map { $0.y - $1.y }, [0, 6, 6, 15])

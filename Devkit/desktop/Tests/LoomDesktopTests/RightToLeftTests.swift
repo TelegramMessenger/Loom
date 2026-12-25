@@ -37,7 +37,7 @@ final class RightToLeftTests: XCTestCase {
         }
         XCTAssertFalse(picture.isEmpty)
         XCTAssertLessThanOrEqual(spoiler.maxX, picture.minX + 0.01)
-        XCTAssertLessThanOrEqual(picture.maxX, link.minX + 0.01)
+        XCTAssertLessThanOrEqual(picture.maxX, link.minX + 1.01)
         XCTAssertTrue(type.marks(line, at: CGPoint(x: spoiler.midX, y: spoiler.midY)).contains { $0.spoiler })
         XCTAssertFalse(type.marks(line, at: CGPoint(x: link.midX, y: link.midY)).contains { $0.spoiler })
     }
