@@ -4147,8 +4147,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         case .increment, .decrement:
             let up = action == .increment
             if let adjust = s.onAccessibilityAdjust { return runtime.perform(action: adjust, on: e, arguments: [.bool(up)], directInput: true) }
-            if e.kind == .stepSlider { return step(e, to: Double(shownStep(e) + (up ? 1 : -1))) }
-            step(e, to: currentValue(s) + (up ? 1 : -1) * (s.step.flatMap { $0 > 0 ? $0 : nil } ?? (s.maxValue - s.minValue) / 20))
+            step(e, by: up ? 1 : -1)
         case .focus:
             if Field.takes(e) { focus(e) }
             if e.kind == .tokenField, let field = painter.field, field.element === e {
@@ -4199,14 +4198,30 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let time = entry.adjust(index, action, to: value) { change(e, time) }
     }
 
-    func step(_ e: Element, to value: Double) {
+    func step(_ e: Element, by direction: Int) {
+        if e.kind == .stepSlider { return chooseStep(Double(shownStep(e) + direction), in: e) }
+        let s = e.style
+        let increment = s.step.flatMap { $0 > 0 ? $0 : nil } ?? (s.maxValue - s.minValue) / 20
+        step(e, to: currentValue(s) + Double(direction) * increment, relative: true)
+    }
+
+    private func step(_ e: Element, to value: Double, relative: Bool = false) {
         let s = e.style
         if e.kind == .stepSlider {
             chooseStep(value, in: e)
         } else if e.kind == .slider {
+            let current = currentValue(s)
             var next = max(s.minValue, min(s.maxValue, value))
-            if let step = s.step, step > 0 { next = min(s.maxValue, s.minValue + ((next - s.minValue) / step).rounded() * step) }
-            if next != currentValue(s) { change(e, .double(next)) }
+            if next > s.minValue, next < s.maxValue, let step = s.step, step > 0 {
+                let snapped = s.minValue + ((next - s.minValue) / step).rounded() * step
+                let tolerance = min(step, s.maxValue - s.minValue) * 1e-9
+                if s.maxValue - next <= tolerance {
+                    next = s.maxValue
+                } else if !relative || abs(snapped - next) <= tolerance {
+                    next = min(s.maxValue, snapped)
+                }
+            }
+            if next != current { change(e, .double(next)) }
         }
     }
 
