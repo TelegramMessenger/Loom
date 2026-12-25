@@ -1996,7 +1996,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if let e = pressed, e.kind == .tokenField {
             guard let (hit, keepsFocus) = pressedToken, let (_, local) = self.hit(p, { $0 === e }), let over = token(e, at: local), over.token.part == hit.token.part else { return }
-            if hit.clears, over.clears { return remove(hit.token, from: e) }
+            if hit.onClear, over.onClear { return remove(hit.token, from: e) }
             return keepsFocus ? () : choose(hit.token.part, of: e)
         }
         guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider, e.kind != .chartPreview else { return }
