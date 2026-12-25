@@ -399,7 +399,7 @@ enum DesktopDocumentTests {
             func restoreScroll(_ saved: DesktopScrollState, in session: DesktopTestScreen) {
                 let target: Element?
                 if !saved.targetID.isEmpty {
-                    target = findElement(id: saved.targetID, in: session.runtime.root)
+                    target = LoomInputLookup.element(id: saved.targetID, in: session.runtime.root)
                 } else {
                     target = firstScrollable(in: session, includeHorizontal: saved.horizontal)
                 }
@@ -653,14 +653,6 @@ enum DesktopDocumentTests {
         }
         let reports = LoomPreviewSheet.variantReports(for: capturedTiles.map { ($0.label, $0.rows) })
         return try LoomPreviewSheet.reply(reports: reports, layout: layout, output: options.out, pngData: pngData)
-    }
-
-    private static func findElement(id: String, in element: Element) -> Element? {
-        if element.style.id == id { return element }
-        for child in element.children where element.hostsChosenAlternative(child) {
-            if let match = findElement(id: id, in: child) { return match }
-        }
-        return nil
     }
 
     private static func firstScrollable(in session: DesktopTestScreen, includeHorizontal: Bool) -> Element? {
