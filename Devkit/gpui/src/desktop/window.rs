@@ -797,6 +797,8 @@ fn listen(window: &mut Window) {
         if phase.bubble() && !drag_out::replaying() {
             panes::enter(window);
             if frame::press(e.position, e.button, e.click_count, window, cx) {
+                input(|h| (h.mouse)(5, -1., -1., button(e.button), 1, mask(e.modifiers)));
+                settle(window, cx);
                 return window.prevent_default();
             }
             #[cfg(target_os = "linux")]
@@ -828,6 +830,7 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseExitEvent, phase, window, cx| {
         if phase.bubble() {
             panes::enter(window);
+            frame::exited(window);
             input(|h| (h.mouse)(3, e.position.x.into(), e.position.y.into(), 0, 0, 0));
             settle(window, cx);
         }

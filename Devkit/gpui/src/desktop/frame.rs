@@ -1,7 +1,7 @@
 use super::window;
 use gpui::{
     App, BorderStyle, Bounds, CursorStyle, Decorations, Hitbox, HitboxBehavior, Hsla, MouseButton, PathBuilder, Pixels, Point, ResizeEdge, Rgba, SharedString,
-    TextAlign, TextRun, Tiling, Window, WindowButton, WindowButtonLayout, fill, font, outline, point, px, rgba, size,
+    TextAlign, TextRun, Tiling, TruncateFrom, Window, WindowButton, WindowButtonLayout, fill, font, outline, point, px, rgba, size,
 };
 use safer_ffi::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -182,6 +182,12 @@ pub fn release(position: Point<Pixels>, window: &mut Window, cx: &App) -> bool {
     true
 }
 
+pub fn exited(window: &mut Window) {
+    if HOVER.take().is_some() {
+        window.refresh();
+    }
+}
+
 fn cursor(edge: ResizeEdge) -> CursorStyle {
     match edge {
         ResizeEdge::Left | ResizeEdge::Right => CursorStyle::ResizeLeftRight,
@@ -241,16 +247,16 @@ pub fn paint(hitboxes: &[(Hitbox, CursorStyle)], window: &mut Window, cx: &mut A
     let reserved = |side: [Option<WindowButton>; 3]| MARGIN + STEP * side.iter().flatten().count() as f32;
     let side = reserved(layout.left).max(reserved(layout.right));
     let title = TITLE_TEXT.with_borrow(Clone::clone);
-    if !title.is_empty() {
+    let room = px(f32::from(extent.width) - 2. * side);
+    if !title.is_empty() && room >= px(2. * TITLE) {
         let mut face = font(".SystemUIFont");
         face.weight = gpui::FontWeight::BOLD;
-        let run = TextRun { len: title.len(), font: face, color: ink, background_color: None, underline: None, strikethrough: None };
-        let line = window.text_system().shape_line(title, px(TITLE), &[run], None);
-        let room = f32::from(extent.width) - 2. * side;
-        if f32::from(line.width) <= room {
-            let origin = point((extent.width - line.width) / 2., px((BAR - 20.) / 2.));
-            line.paint(origin, px(20.), TextAlign::Left, None, window, cx).ok();
-        }
+        let run = TextRun { len: title.len(), font: face.clone(), color: ink, background_color: None, underline: None, strikethrough: None };
+        let mut wrapper = window.text_system().line_wrapper(face, px(TITLE));
+        let (title, runs) = wrapper.truncate_line(title, room, "\u{2026}", std::slice::from_ref(&run), TruncateFrom::End);
+        let line = window.text_system().shape_line(title, px(TITLE), &runs, None);
+        let origin = point((extent.width - line.width) / 2., px((BAR - 20.) / 2.));
+        line.paint(origin, px(20.), TextAlign::Left, None, window, cx).ok();
     }
     let hover = HOVER.get();
     for (button, bounds) in buttons(extent.width, layout) {
