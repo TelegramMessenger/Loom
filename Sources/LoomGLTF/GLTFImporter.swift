@@ -22,6 +22,7 @@ public struct GLTFImportOptions {
     public var maxChannels: Int
     public var maxNodeDepth: Int
     public var maxMorphTargets: Int
+    public var maxMorphBytes: Int
     public var maxBufferBytes: Int
     public var maxImageBytes: Int
     public var maxSourceImagePixels: Int
@@ -42,6 +43,7 @@ public struct GLTFImportOptions {
         maxChannels = min(65_536, max(256, limits.maxJoints * limits.maxAnimationClips * 3))
         maxNodeDepth = 256
         maxMorphTargets = 64
+        maxMorphBytes = limits.maxPayloadBytes / 2
         maxBufferBytes = max(4096, file * 2)
         maxImageBytes = max(4096, file)
         maxSourceImagePixels = 64 << 20
