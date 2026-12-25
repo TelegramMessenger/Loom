@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import PlatformLinux
+import PlatformServices
 
 enum HostMainQueue {
     static var wake: () -> Void = { loom_host_signal() }
