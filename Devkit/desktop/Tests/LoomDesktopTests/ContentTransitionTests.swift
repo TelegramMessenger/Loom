@@ -202,6 +202,28 @@ final class ContentTransitionTests: XCTestCase {
         }
     }
 
+    func testAChangedTextLeavesAsItLookedLast() throws {
+        let source = """
+        state text = "one"
+        state lead = 0
+        state tone = 1.0
+        state ink = "#ff0000"
+        VStack(align: .start) { HStack(spacing: 0) { Rect().frame(width: lead, height: 10) HStack { Text(text).foreground(ink).opacity(tone).contentTransition("push") } } }.fillWidth()
+        """
+        for (name, value, lead, tone, ink) in [("lead", 30, 30, 1, 0xff0000), ("tone", 0.5, 0, 0.5, 0xff0000), ("ink", "#00ff00", 0, 1, 0x00ff00)] as [(String, Value, CGFloat, Double, UInt32)] {
+            let stage = try Stage(source)
+            XCTAssertNil(stage.paint(at: 0))
+            stage.set(name, value)
+            XCTAssertNil(stage.paint(at: 1))
+            for (name, value) in ["text": "two", "lead": 60, "tone": 0.25, "ink": "#0000ff"] as [String: Value] { stage.set(name, value) }
+            XCTAssertNotNil(stage.paint(at: 2))
+            let old = try XCTUnwrap(stage.shown().swap).old, look = old.look.moving(below: .zero)
+            XCTAssertEqual(look.frame.minX, lead, name)
+            XCTAssertEqual(look.opacity, tone, name)
+            XCTAssertEqual(old.placed.content.tint, Ink(rgb: ink), name)
+        }
+    }
+
     func testAnEmptiedTextFadesInItsPlace() throws {
         prepareDesktopText()
         let transition = try XCTUnwrap(LoomContentTransition.text("push", from: "One", to: "", reducesMotion: false))
@@ -249,6 +271,16 @@ final class ContentTransitionTests: XCTestCase {
         stage.set("n", 127)
         XCTAssertNotNil(stage.paint(at: 1.1))
         XCTAssertEqual(try XCTUnwrap(stage.shown().roll).glyphs(at: 1.1).first { $0.text == "1" }?.x, 0)
+    }
+
+    func testACounterThatMovedRollsInItsNewPlace() throws {
+        let stage = try Stage("state n = 128\nstate lead = 0\nHStack(spacing: 0) { Rect().frame(width: lead, height: 10) Text(\"\\(n)\").counter() }")
+        XCTAssertNil(stage.paint(at: 0))
+        stage.set("lead", 30)
+        XCTAssertNil(stage.paint(at: 1))
+        stage.set("n", 129)
+        XCTAssertNotNil(stage.paint(at: 2))
+        XCTAssertEqual(try XCTUnwrap(stage.shown().roll).glyphs(at: 2).first { $0.text == "1" }?.x, 0)
     }
 
     func testTextThatWasNotOnTheScreenDoesNotAnimate() throws {

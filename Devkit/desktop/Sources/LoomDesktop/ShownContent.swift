@@ -7,18 +7,20 @@ final class ShownContent {
         var tint: Ink?
     }
 
-    private struct Text {
-        let placed: Typesetter.Placed
+    private final class Text {
+        var placed: Typesetter.Placed
         let count: String?
-        let frame: CGRect
-        let look: Shown
+        var frame: CGRect
+        var look: LaidLook
+
+        init(_ placed: Typesetter.Placed, _ count: String?, _ frame: CGRect, _ look: LaidLook) { (self.placed, self.count, self.frame, self.look) = (placed, count, frame, look) }
     }
 
     private var link: ElementLink
     private var turn = 0
     private var text: Text?
     private(set) var face: Face?
-    private(set) var swap: LoomContentSwap<(placed: Typesetter.Placed, look: Shown)>?
+    private(set) var swap: LoomContentSwap<(placed: Typesetter.Placed, look: LaidLook)>?
     private(set) var morph: (letters: LoomTextMorph, old: Typesetter.Placed)?
     private(set) var stream: StreamedText?
     private(set) var fade: LoomContentSwap<Face?>?
@@ -31,6 +33,8 @@ final class ShownContent {
     init(_ e: Element) { link = e.link }
 
     var frame: CGRect { (text?.frame ?? .zero).offsetBy(dx: -carried.x, dy: -carried.y) }
+
+    var look: LaidLook? { text?.look }
 
     var isEmptied: Bool { text?.placed.string.isEmpty == true }
 
@@ -48,12 +52,16 @@ final class ShownContent {
         return follows
     }
 
-    func show(_ next: Typesetter.Placed, _ look: Shown, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: Bool, splits: Bool, at time: Double) -> Bool {
+    func show(_ next: Typesetter.Placed, _ look: LaidLook, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: Bool, splits: Bool, at time: Double) -> Bool {
         guard turn != self.turn || link !== e.link || text?.placed.isLaid(like: next) != true else { return false }
-        let s = e.style, follows = follows(e, turn), before = text
+        let s = e.style, follows = follows(e, turn), before = text, frame = e.frame.offsetBy(dx: s.offsetX, dy: s.offsetY)
+        if let text, text.placed.isLaid(like: next), swap == nil, morph == nil, roll == nil, stream == nil {
+            (text.placed, text.frame, text.look) = (next, frame, look)
+            return false
+        }
         let count = before?.placed.isLaid(like: next) == true ? before?.count : s.counterCount
-        let shown = Text(placed: next, count: count, frame: e.frame.offsetBy(dx: s.offsetX, dy: s.offsetY), look: look)
-        let old = moves ? before.map { Text(placed: $0.placed, count: $0.count, frame: shown.frame, look: $0.look) } : before
+        let shown = Text(next, count, frame, look)
+        let old = moves ? before.map { Text($0.placed, $0.count, shown.frame, $0.look) } : before
         text = shown
         if !follows || swap?.isRunning(at: time) == false { swap = nil }
         if !follows || morph?.letters.isRunning(at: time) == false { morph = nil }

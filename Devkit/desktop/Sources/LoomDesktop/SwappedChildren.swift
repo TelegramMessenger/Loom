@@ -10,14 +10,14 @@ final class SwappedChildren {
 
     private var link: ElementLink
     private var turn = 0
-    private var shown: (children: [(element: Element, origin: CGPoint)], look: Shown)?
+    private(set) var shown: (children: [(element: Element, origin: CGPoint)], look: LaidLook)?
     private(set) var old: [Old] = []
-    private(set) var look: Shown?
+    private(set) var look: LaidLook?
     private(set) var swap: LoomChildSwap?
 
     init(_ e: Element) { link = e.link }
 
-    func follow(_ e: Element, _ look: Shown, turn: Int, at time: Double) {
+    func follow(_ e: Element, _ look: LaidLook, turn: Int, at time: Double) {
         guard turn != self.turn || link !== e.link else { return }
         let follows = turn == self.turn + 1 && link === e.link
         self.turn = turn

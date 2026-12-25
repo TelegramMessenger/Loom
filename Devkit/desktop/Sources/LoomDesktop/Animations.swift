@@ -243,6 +243,16 @@ final class KeptLook {
     init(_ shown: Shown) { self.shown = shown }
 }
 
+final class LaidLook {
+    let rest: Animations.Rest
+    let lead: CGPoint
+    private let shown: Shown
+
+    init(_ rest: Animations.Rest, _ lead: CGPoint, _ shown: Shown) { (self.rest, self.lead, self.shown) = (rest, lead, shown) }
+
+    func moving(below lead: CGPoint) -> Moving { Moving(KeptLook(shown), shown.frame.offsetBy(dx: self.lead.x - lead.x, dy: self.lead.y - lead.y)) }
+}
+
 @dynamicMemberLookup
 final class Moving {
     let frame: CGRect

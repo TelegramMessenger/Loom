@@ -622,7 +622,7 @@ final class Painter {
 
     private var goneForeground: ColorRef?
     private var drawsGone = false
-    private var swapSide: (element: Element, old: Shown?)?
+    private var swapSide: (element: Element, old: Moving?)?
     private var isBetweenFrames = false
 
     private func foreground(_ e: Element) -> ColorRef? { e.effectiveForeground ?? goneForeground }
@@ -642,11 +642,11 @@ final class Painter {
         if oldSide(e) != nil { drawOld(children, of: e, canvas, visible) } else { drawChildren(e, canvas, visible) }
     }
 
-    private func oldSide(_ e: Element) -> Shown? { swapSide?.element === e ? swapSide?.old : nil }
+    private func oldSide(_ e: Element) -> Moving? { swapSide?.element === e ? swapSide?.old : nil }
 
-    private func swap(_ e: Element, _ look: Look) -> (move: LoomSwapMove, progress: Double, old: Shown)? {
+    private func swap(_ e: Element, _ look: Look) -> (move: LoomSwapMove, progress: Double, old: LaidLook)? {
         if let children = look.children {
-            children.follow(e, inLayer(e), turn: turn, at: time)
+            children.follow(e, laid(e, children.shown?.look), turn: turn, at: time)
             guard let swap = children.swap, !swap.flips, let old = children.look else { return nil }
             return (swap.move, swap.progress(at: time), old)
         }
@@ -658,26 +658,24 @@ final class Painter {
         return (swap.transition.move, swap.progress(at: time), swap.old.look)
     }
 
-    private func inLayer(_ e: Element) -> Shown {
-        var shown = model(e)
-        let lead = e.leadInLayer
-        shown.frame = shown.frame.offsetBy(dx: lead.x, dy: lead.y)
-        return shown
+    private func laid(_ e: Element, _ last: LaidLook?) -> LaidLook {
+        let rest = rest(of: e), lead = e.leadInLayer
+        if let last, last.rest == rest, last.lead == lead { return last }
+        return LaidLook(rest, lead, model(e))
     }
 
     private func follow(_ placed: Typesetter.Placed, _ e: Element, _ shown: ShownContent) {
-        if shown.show(placed, inLayer(e), e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: e.style.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
+        if shown.show(placed, laid(e, shown.look), e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: e.style.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
     }
 
-    private func drawSides(_ e: Element, _ look: Look, _ swap: (move: LoomSwapMove, progress: Double, old: Shown), _ canvas: Canvas, _ visible: Area, raised: Bool) {
+    private func drawSides(_ e: Element, _ look: Look, _ swap: (move: LoomSwapMove, progress: Double, old: LaidLook), _ canvas: Canvas, _ visible: Area, raised: Bool) {
         let outer = (isCalm, replays, swapSide)
         (isCalm, replays) = (false, false)
         defer { (isCalm, replays, swapSide) = outer }
-        var old = swap.old, size = (animated(e, deferringWake: true).look?.frame ?? e.layerFrame).size
+        let old = swap.old.moving(below: e.leadInLayer)
+        var size = (animated(e, deferringWake: true).look?.frame ?? e.layerFrame).size
         if look.changes?.isEmptied == true { size.height = 0 }
-        let lead = e.leadInLayer
-        old.frame = old.frame.offsetBy(dx: -lead.x, dy: -lead.y)
-        func paint(_ old: Shown?) -> (Canvas) -> Void {
+        func paint(_ old: Moving?) -> (Canvas) -> Void {
             {
                 self.swapSide = (e, old)
                 self.drawAfresh(e, look, $0, visible, raised: raised)
@@ -947,7 +945,7 @@ final class Painter {
         if let offset = moving?.offset { canvas.t = canvas.t.moved(Double(offset.x), Double(offset.y)) }
         if raisedTabs == nil, let tabs, e === tabs.container, e !== tabs.group { drawMarker(tabs, canvas.moved(Double(e.frame.minX), Double(e.frame.minY), opacity: 1)) }
         let leaf = !e.hasChildren
-        let (shown, wakesUnlessCulled) = oldSide(e).map { (Moving($0), false) } ?? animated(e, deferringWake: leaf)
+        let (shown, wakesUnlessCulled) = oldSide(e).map { ($0, false) } ?? animated(e, deferringWake: leaf)
         var culled = false
         defer { if wakesUnlessCulled, !culled { again(1.0 / 60) } }
         let swipe = swipes.swipe(e), tab = tabs?.pose(of: e, at: time), pin = rowPins?.pose(of: e, at: time)
