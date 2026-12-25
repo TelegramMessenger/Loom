@@ -3319,12 +3319,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if e.kind.isTransparent {
             let pin = e.isLazy ? e.pinnedRow : nil
-            if let pin = pin, let r = walkHitMapped(pin.row, CGPoint(x: p.x, y: p.y - pin.dy), match) { return r }
+            if let pin {
+                for view in e.pinnedViews.reversed() { if let r = walkHitMapped(view, CGPoint(x: p.x, y: p.y - pin.dy), match) { return r } }
+            }
             if e.isLazy, let window = LoomView.lazyHitWindow(e, p), let rows = e.lazyRows {
-                for i in window.reversed() { if let c = rows[i], c !== pin?.row, let r = walkHitMapped(c, p, match) { return r } }
+                for i in window.reversed() { if let c = rows[i], pin == nil || e.pinnedShift(of: c) == nil, let r = walkHitMapped(c, p, match) { return r } }
                 return nil
             }
-            for c in e.children.reversed() where c !== pin?.row { if let r = walkHitMapped(c, p, match) { return r } }
+            for c in e.children.reversed() where e.pinnedShift(of: c) == nil { if let r = walkHitMapped(c, p, match) { return r } }
             return nil
         }
         let inside = e.frame.contains(p)

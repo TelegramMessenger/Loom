@@ -118,7 +118,7 @@ extension LoomView {
         var child = element
         var parent = element.parent
         while let x = parent {
-            if let pin = x.pinnedRow, pin.row === child { shifts.append(pin.dy) }
+            if let shift = x.pinnedShift(of: child) { shifts.append(shift) }
             child = x
             parent = x.parent
         }

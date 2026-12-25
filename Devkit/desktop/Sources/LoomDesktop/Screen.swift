@@ -1004,8 +1004,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         for pin in painter.pins(in: e).reversed() {
             let under = pin.content(p)
-            if let found = hit(pin.row, under, match) { return found }
-            if hit(pin.row, under, { painter.paints($0, at: $1, in: pin.row) }) != nil { return nil }
+            for view in pin.views.reversed() {
+                if let found = hit(view, under, match) { return found }
+                if hit(view, under, { painter.paints($0, at: $1, in: view) }) != nil { return nil }
+            }
         }
         for (child, look) in painter.shownChildren(e, backwards: true) {
             if let found = hit(child, look, p, match) { return found }

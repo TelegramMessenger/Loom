@@ -186,7 +186,7 @@ extension Painter {
                 collect(child, resting, factor, inheritedPress: shownPress)
             }
             for pin in pins(in: e) {
-                collect(pin.row, t.moved(0, Double(pin.dy + animations.scrolled.slide.y)), factor, inheritedPress: inheritedPress)
+                for view in pin.views { collect(view, t.moved(0, Double(pin.dy + animations.scrolled.slide.y)), factor, inheritedPress: inheritedPress) }
             }
         }
         if container.kind.isScroll {

@@ -13,7 +13,7 @@ struct ShownChildren: Sequence, IteratorProtocol {
     private let isSorted: Bool
     private let chooses: Bool
     private let cutting: Bool
-    private let pinned: Element?
+    private let pinned: PinnedRow?
     private let step: Int
     private var index: Int
 
@@ -23,7 +23,7 @@ struct ShownChildren: Sequence, IteratorProtocol {
         self.parent = parent
         self.children = children
         self.isSorted = isSorted
-        pinned = isSorted ? nil : painter.pin(of: parent)?.row
+        pinned = isSorted ? nil : painter.pin(around: parent)
         chooses = !isSorted && (parent.kind == .fits || parent.kind.isTransparent && parent.layoutParentKind == .fits)
         step = backwards ? -1 : 1
         index = backwards ? children.count - 1 : 0
@@ -33,7 +33,7 @@ struct ShownChildren: Sequence, IteratorProtocol {
         while index >= 0, index < children.count {
             let child = children[index], look = painter.look(child)
             index += step
-            if isSorted || child !== pinned && !(look.skipped && !(cutting && look.cuts)) && (!chooses || parent.hostsChosenAlternative(child)) { return (child, look) }
+            if isSorted || pinned?.moves(child) != true && !(look.skipped && !(cutting && look.cuts)) && (!chooses || parent.hostsChosenAlternative(child)) { return (child, look) }
         }
         return nil
     }
@@ -513,8 +513,7 @@ final class Painter {
     func showsAll(_ e: Element) -> Bool {
         switch e.kind {
         case .fits, .hscroll: return false
-        case .forEach: return e.layoutParentKind != .fits && pin(of: e) == nil
-        case .conditional, .group, .bind: return e.layoutParentKind != .fits
+        case .forEach, .conditional, .group, .bind: return e.layoutParentKind != .fits && pin(around: e) == nil
         default: return !headers.mayPin(in: e)
         }
     }
@@ -586,8 +585,8 @@ final class Painter {
     }
 
     private func gather(_ e: Element, into siblings: inout [Element]) {
-        let lifted = reorder.flatMap { $0.drag.isActive ? $0.loop : nil }, pinned = pin(of: e)?.row
-        for c in e.children where c !== pinned && !look(c).skipped && e.hostsChosenAlternative(c) {
+        let lifted = reorder.flatMap { $0.drag.isActive ? $0.loop : nil }, pinned = pin(around: e)
+        for c in e.children where pinned?.moves(c) != true && !look(c).skipped && e.hostsChosenAlternative(c) {
             if !c.kind.isTransparent || c.style.zIndex != 0 || c === lifted || e === lifted { siblings.append(c) } else { gather(c, into: &siblings) }
         }
     }
@@ -720,7 +719,9 @@ final class Painter {
             if e === reorder.loop { return drawRows(reorder, canvas, visible) }
         }
         defer {
-            for pin in pins(in: e) { draw(pin.row, look(pin.row), pin.canvas(canvas, slid: animations.scrolled.slide.y), visible) }
+            for pin in pins(in: e) {
+                for view in pin.views { draw(view, look(view), pin.canvas(canvas, slid: animations.scrolled.slide.y), visible) }
+            }
             if raisedTabs == nil, let tab = tabs?.pickup, tab.layoutParent === e { draw(tab, look(tab), canvas, visible, raised: true) }
         }
         defer { drawLeaving(transitions.leaving(lastIn: e), of: e, canvas, visible) }
