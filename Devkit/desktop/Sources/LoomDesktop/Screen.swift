@@ -457,10 +457,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas = Canvas()) {
         placement = Affine()
         painter.drift = .zero
-        frame(size, scale: scale, time: time, on: canvas, rootScreen: self, number: frameNumber &+ 1)
+        frame(size, scale: scale, time: time, on: canvas, visible: .everywhere, rootScreen: self, number: frameNumber &+ 1)
     }
 
-    private func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas, rootScreen: Screen, number: UInt64) {
+    private func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas, visible: Area, rootScreen: Screen, number: UInt64) {
         let resumingFrames = frameRoot !== rootScreen || number &- frameNumber > 1
         frameRoot = rootScreen
         frameNumber = number
@@ -477,7 +477,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         drawing = true
         defer { drawing = false }
         follow(scale: scale)
-        painter.embed = embedded.map { find in { [weak self, weak rootScreen] name, element, canvas, rect, radii in
+        painter.embed = embedded.map { find in { [weak self, weak rootScreen] name, element, canvas, rect, radii, visible in
             if let self, let layer = self.raised[name] {
                 if layer.presented != nil, let rootScreen { layer.screen.beginAhead(of: rootScreen, at: time) }
                 self.paint(layer, in: rect, radii, on: canvas, betweenFrames: false)
@@ -499,7 +499,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             canvas.clipping(rect, radii) { inner in
                 var inner = inner
                 inner.t = shift.then(canvas.t)
-                child.frame(rect.size, scale: scale, time: time, on: inner, rootScreen: rootScreen, number: number)
+                child.frame(rect.size, scale: scale, time: time, on: inner, visible: visible, rootScreen: rootScreen, number: number)
             }
             return true
         } }
@@ -672,7 +672,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         awaitsFrame = false
         painter.transitions.awaitsRows = session.awaitsRows
         painter.transitions.laterRows = session.takeLaterRows()
-        let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) }
+        let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas, visible: visible) }
         lifted.values.forEach { $0.painter.finishLifted() }
         raised.values.forEach { $0.screen.painter.finishRaised() }
         for child in nested.values {
