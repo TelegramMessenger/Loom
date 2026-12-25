@@ -92,7 +92,7 @@ public extension LoomView {
         return handleTaking("fieldKey", [.string(name), .string(id), .bool(send)])
     }
 
-    func isRendered(_ element: Element) -> Bool { committed && element.isShown(in: runtime.root) && element.isOnShownPage }
+    func isRendered(_ element: Element) -> Bool { committed && element.isShown(in: runtime.root) && element.isOnShownPage && !element.isOutsideRenderedRows }
 
     func elementActivated(_ element: Element) { activeElement = element }
 
@@ -324,6 +324,18 @@ extension LoomView: LoomInteractionHost {
 
     func attachInteractionProxy(_ proxy: LoomInteractionView) {
         if proxy.superview !== self { addSubview(proxy, positioned: .below, relativeTo: nil) }
+    }
+}
+
+extension Element {
+    /// A row of a virtualised list that lies outside the rows the session shows is built, but not drawn: so are the elements in it.
+    var isOutsideRenderedRows: Bool {
+        var node = self
+        while let list = node.parent {
+            if list.isLazy, !list.renderedRange.isEmpty, let index = node.locals.last?.asInt, !list.renderedRange.contains(index) { return true }
+            node = list
+        }
+        return false
     }
 }
 #endif
