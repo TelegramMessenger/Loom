@@ -307,7 +307,6 @@ extension LoomView: LoomInteractionHost {
 }
 
 extension Element {
-    /// A row of a virtualised list that lies outside the rows the session shows is built, but not drawn: so are the elements in it.
     var isOutsideRenderedRows: Bool {
         var node = self
         while let list = node.parent {

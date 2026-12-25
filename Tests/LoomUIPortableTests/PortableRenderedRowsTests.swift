@@ -6,7 +6,6 @@ import LoomNavigation
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
-/// A row that a virtualised list keeps built above the viewport is not drawn: the view must not call it rendered, as on the Mac.
 final class PortableRenderedRowsTests: XCTestCase {
     private let window = LoomViewWindow(size: CGSize(width: 100, height: 100))
 
