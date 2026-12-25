@@ -51,6 +51,21 @@ final class ScrollActions {
         requests.append((LoomScrollRequest(id: scroll.style.id, target: target, animated: true), scroll))
     }
 
+    func turn(_ e: Element, _ action: Access.Action, toPercent percent: Double, in screen: Screen) {
+        let horizontal = e.kind == .hscroll
+        let current = destination(of: e) ?? (horizontal ? e.scrollOffset.x : e.scrollOffset.y)
+        let target: CGFloat?
+        switch action {
+        case .increment: target = e.scrollOffset(turning: horizontal ? .right : .down, from: current)
+        case .decrement: target = e.scrollOffset(turning: horizontal ? .left : .up, from: current)
+        case .edit: target = percent.isFinite ? e.scrollOffset(atPercent: percent) : nil
+        default: target = nil
+        }
+        guard let target else { return }
+        screen.painter.scrolled = (e, screen.clock.now)
+        glide(e, to: .offset(e.clampedScrollOffset(target)))
+    }
+
     func destination(of scroll: Element) -> CGFloat? {
         if let pending = requests.last(where: { $0.scroll === scroll }) { return pending.request.destination(from: scroll)?.offset }
         return motions[ObjectIdentifier(scroll)]?.to

@@ -4053,7 +4053,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             let links = node.role == .link && node.part > 0 ? type.links(e).map(\.frame) : [], index = Int(node.part) - 1
             return reveal(e, links.indices.contains(index) ? links[index] : nil)
         }
-        if node.part == Access.scrollPart { return s.disabled ? () : turn(e, action, toPercent: value) }
+        if node.part == Access.scrollPart { return s.disabled ? () : scrollActions.turn(e, action, toPercent: value, in: self) }
         if action == .press || action == .menu, node.enabled, !s.disabled, !hostShows(e) { return }
         if let link = node.link, action == .press {
             guard node.enabled, !s.disabled else { return }
@@ -4123,21 +4123,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
         case .reveal: break
         }
-    }
-
-    private func turn(_ e: Element, _ action: Access.Action, toPercent percent: Double) {
-        let horizontal = e.kind == .hscroll
-        let current = scrollActions.destination(of: e) ?? (horizontal ? e.scrollOffset.x : e.scrollOffset.y)
-        let target: CGFloat?
-        switch action {
-        case .increment: target = e.scrollOffset(turning: horizontal ? .right : .down, from: current)
-        case .decrement: target = e.scrollOffset(turning: horizontal ? .left : .up, from: current)
-        case .edit: target = percent.isFinite ? e.scrollOffset(atPercent: percent) : nil
-        default: target = nil
-        }
-        guard let target else { return }
-        painter.scrolled = (e, clock.now)
-        scrollActions.glide(e, to: .offset(e.clampedScrollOffset(target)))
     }
 
     private func adjust(_ e: Element, _ index: Int, _ action: Access.Action, to value: Double) {
