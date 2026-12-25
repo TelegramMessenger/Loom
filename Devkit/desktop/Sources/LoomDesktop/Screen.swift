@@ -21,6 +21,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         var diagnostics: LoomDiagnostics?
         var profiler: LoomProfiler?
         var keepsSizeSlots = false
+        var moves = false
     }
 
     struct Parts {
@@ -1907,7 +1908,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if e.style.tapOnPress, painter.pressed === e { activate(e, local, p, modifiers) }
     }
 
-    var reducesMotion: Bool { probe != nil || runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion }
+    var reducesMotion: Bool { probe.map { !$0.moves } ?? (runtime.value(of: "env.reduceMotion")?.isTruthy == true || LoomStandardLibrary.reduceMotion) }
 
     func up(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32) {
         let actionOnPress = pressedTextAction

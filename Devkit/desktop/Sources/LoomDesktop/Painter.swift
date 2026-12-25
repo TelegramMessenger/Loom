@@ -165,6 +165,7 @@ final class Painter {
     var spoils = 0
     var culls = 0
     var replayed = 0
+    var watch: DrawingWatch?
     var lively: Set<ObjectIdentifier> = []
     var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart])] = [:]
     var rowsShown = 0
@@ -280,6 +281,7 @@ final class Painter {
 
     func again(_ seconds: Double) {
         spoil()
+        watch?.ask(in: seconds)
         wake = min(wake ?? seconds, seconds)
     }
 
@@ -289,6 +291,7 @@ final class Painter {
     }
 
     func expect(_ seconds: Double) {
+        watch?.ask(in: seconds)
         if seconds > 0.05 { wake = min(wake ?? seconds, seconds) } else { paced = min(paced ?? seconds, seconds) }
     }
 
@@ -317,6 +320,8 @@ final class Painter {
         let exact = followed?.hostRules.fractionalFrameIDs ?? []
         if exact != exactFrames { rows.removeAll() }
         exactFrames = exact
+        watch?.begin(at: time)
+        defer { watch?.end() }
         raisedTabs = tabs?.hasLens == true ? tabs : nil
         isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && tabs?.isEmpty != false && rowPins?.isFollowing != true && poses.isEmpty && rowMoves.isEmpty && pulses.isEmpty
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, order: { self.ordered($0) })
@@ -834,6 +839,8 @@ final class Painter {
             return drawChildren(e, canvas, visible)
         }
         if !raised { drawLeaving(transitions.leaving(before: e), of: e.layoutParent, canvas, visible) }
+        watch?.enter(e)
+        defer { watch?.leave() }
         isListing = false
         guard isListed, e.hasChildren, takesRows, canvas.t.isEven, let row = row(e) else { return drawAfresh(e, look, canvas, visible, raised: raised) }
         if isAway(row, on: canvas, visible) { return }
