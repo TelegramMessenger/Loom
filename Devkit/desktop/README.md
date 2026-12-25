@@ -78,7 +78,7 @@ Secure, secret and disabled fields, `CodeField` and `KeyEntry` neither give nor 
 
 `emit("dragFiles", paths)` in `onDrag` lets the pointer take files out of the window, to a folder or another program. `paths` is one path or a list. Missing files are left out, and only a document with `app` trust may do it. The press ends without a tap, and a picture of the pressed view follows the pointer until it leaves the window. A view that prevents capture has no picture. Letting go inside the window drops nothing, except on X11 after the pointer was outside: then a view with `dropKinds("files")` in the window gets the files. `demo/shelf.loom` shows it.
 
-A host calls `Desktop.dragFiles(paths)`, also a moment after the press, when a file is ready. It returns false once the button is up, and it shows no picture. Works on Wayland, X11, Windows and macOS. On X11 the host speaks XDND itself once the pointer leaves the window. Escape cancels the drag there while the window has the keyboard, and the desktop shows no sign of a refused place because GPUI can't change the pointer outside its windows.
+A host calls `Desktop.dragFiles(paths)`, also a moment after the press, when a file is ready. It returns false once the button is up, and it shows no picture. A `LoomView` in a window calls `dragFiles(paths, picture:)` in the same way: the picture is an image with its place in the view, for example from `LoomModalMorph.controlImage`, and without one the pressed view is shown. Works on Wayland, X11, Windows and macOS. On X11 the host speaks XDND itself once the pointer leaves the window. Escape cancels the drag there while the window has the keyboard, and the desktop shows no sign of a refused place because GPUI can't change the pointer outside its windows.
 
 With a private X server, `GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY cargo test --features capture drag_out -- --ignored` in `Devkit/gpui` drags files over windows that answer late, refuse them or go away, and over two windows of the same program.
 
@@ -157,7 +157,7 @@ All other particles use the emitter, as in LoomUI, also `.particles(engine: "spr
 
 ## 3D scenes
 
-`Scene3D` is drawn on the CPU on every system, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. Moving `cloudShadows` shade the sunlit parts of the scene and `mist` blends low surfaces toward the fog colour. The renderer skips `Particles3D`, tilt-shift and `Panel3D(.layers)`. Shader materials written in Loom shader run for every pixel, those in full Metal draw as `lambert`, `idleFps` is ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second.
+`Scene3D` is drawn on the CPU on every system, with four samples per pixel and the camera, light and fog formulas of the Metal renderer. `Mesh`, `Voxels`, `Model` and `Terrain` cast and receive [directional shadows](../../docs/loom3d.md#loomdesktop). Skinned models also cast contact shadows under ambient and point lights. Moving `cloudShadows` shade the sunlit parts of the scene and `mist` blends low surfaces toward the fog colour. The renderer skips `Particles3D`, tilt-shift and `Panel3D(.layers)`. Shader materials written in Loom shader run for every pixel and read their image, noise and data inputs, those in full Metal draw as `lambert`, `idleFps` is ignored, and a picture is at most 2048 px on its longest side. Ordinary non-linear scenes support `vignette`: a corner-darkening multiply that preserves alpha and does not request frames at rest. A scene at rest asks for no frames, a removed or hidden one gives back its buffers, and a scene that takes long to draw runs at 30, 20, 10 or fewer frames a second.
 
 For `.ascii`, LoomDesktop renders a grid of cells with its monospaced font. See the [ASCII farm](../../Sources/LoomGalleryDemos/GalleryAscii.swift) for sky, water, grass and daylight controls. Font metrics and glyph coverage depend on the platform.
 
@@ -213,6 +213,12 @@ Empty ranges draw nothing. Bounds that are not whole numbers or lie outside ±1,
 
 `.keyframes(text:)` draws each string in the laid-out box of the `Text`, without a new layout, and the text itself again when the timeline ends. `sampled: true` with a `timeline:` above it, `copies:` and `fall:` show the strings, offsets and opacities LoomUI shows. With Reduce Motion the text stands still.
 
+## Changed content
+
+`contentTransition(...)` on a text or a container and `crossfade(...)` on a picture play as in LoomUI. `LoomSwapMove` in LoomCore gives the places and opacities of the old and the new picture. LoomUI makes its `CATransition` from it, LoomDesktop draws the view twice, once with its old look. A fade is the exact mix of both pictures, so what is opaque in both stays opaque. On a renderer without effects it is mixed in software up to 524,288 pixels. A larger one, and one with glass, a backdrop, a pattern or a mask in it, is drawn as two fades over each other.
+
+Not kept: old children with glass, media, a 3D scene, particles or a text field. They go at once.
+
 ## Transitions
 
 `.transition(...)` plays every kind, curve and offset with the timing of LoomUI, also with Reduce Motion. A removed view is drawn in its old place, or on its way out, until its exit ends, without taking input or space in the layout.
@@ -266,11 +272,21 @@ exit(try program.run(window, title: "App") ? 0 : 1)
 
 It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that act on a window, and refuses a screen file.
 
+While the program runs, every `LoomPresentedWindow` opens in a system window of its own: `makeKeyAndOrderFront` and `orderFront` show it, `orderOut` and `close` take it away, and `title`, `setFrame` and `toggleFullScreen` act on the open window. `minSize` counts from the next time the window is shown. One shown before `run` opens with the first window. The close button of the system asks `closeInterceptor`, and moves and full screen by the user come back to the window. A window that can't become the key window opens as a pop-up without a border and without the focus, and leaves with the window that had the keys when it opened. The other windows stay, and the program ends with the last of them. `ignoresMouseEvents` works on Linux and does nothing on Windows. On Wayland a program neither knows nor sets the place of a window: a pop-up opens at its place in the active window and doesn't move afterwards, and typed text goes to that window even after the pop-up has become the key window, while shortcuts such as Escape then reach neither of them.
+
 Copy the folder `zoneinfo` next to your program to give it newer time zone data than Foundation has. Create `LoomHostProgram` before you use a time zone: ICU reads the folder only once.
+
+On Windows the program needs a manifest that declares it DPI aware. Without one Windows stretches the finished window on a display above 100 %. Embed `windows/LoomDesktop.exe.manifest` or your own, here with its path in `manifest`, and give the main thread the 8 MB stack that LoomDesktop has. Without `/MANIFESTUAC:NO` Swift's linker merges its own `trustInfo` into the manifest in a form that Windows refuses, and the program doesn't start:
+
+```swift
+linkerSettings: [.unsafeFlags(["-Xlinker", "/STACK:8388608", "-Xlinker", "/MANIFEST:EMBED", "-Xlinker", "/MANIFESTUAC:NO", "-Xlinker", "/MANIFESTINPUT:" + manifest])]
+```
 
 With `program.staysInTray = true` the close button hides the first window while the program has an icon in the tray, and the program goes on. Everything that activates the program brings the window back at its place: a click on the icon, its menu, a second start. Without an icon, or when the panel that shows it is gone, closing ends the program as before, and a window hidden earlier comes back. Other windows close as usual, and the application's `quit` ends the program. On Wayland, where a program can't take its window away, the window is minimized instead. If the desktop can't do that, or the window is asked to close once more, it closes. On macOS the setting does nothing.
 
-Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. A pinch that no `onMagnify` takes goes to `LoomView.onHostMagnify`, and from there to the views around it. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
+Services that the program put into `Platform.current` before `LoomHostProgram` stay in use. The window adds those that it has itself, such as the clipboard, dialogs and notifications, and takes the others from the program: the sound of `PlatformAudio`, speech, encoders, film editing or protection from screen capture. `HostServices` lists them. On Windows the helper programs beside the `.exe` always answer `isolatedService`.
+
+Every `LoomView` is a LoomDesktop screen, so it draws and takes input like a document opened on its own. Escape and a horizontal trackpad swipe go back. A pinch that no `onMagnify` takes goes to `LoomView.onHostMagnify`, and from there to the views around it. A turn of two fingers runs `.onRotate`. It is heard on Wayland only: not on X11 and not on Windows. Names handled by `LoomView.images` use that source for drawing and measurement, even while a picture is pending. Other names use `theme.images` and then `theme.icons`, as on macOS. Native controls that are not Loom views are not drawn yet.
 
 A name whose picture arrives later or changes is announced with `LoomImageNames`, as on macOS ([architecture.md](../../docs/architecture.md#images)).
 
@@ -584,7 +600,9 @@ LoomDesktop answers `Platform.current.input.idleTime` on Linux and Windows. The 
 
 LoomDesktop reports the connection that Windows uses for the internet as `Platform.current.network`: whether there is one, and whether it is metered, which includes roaming and going over the data limit. In a window, `--verbose` prints the state at startup and after each change, for example after turning on "Metered connection" in the Windows settings.
 
-On Linux the state comes from the NetworkMonitor portal over the connection of the file panels. There the state also holds the local address that the system would use for the internet, so the app notices another network while the system says "connected" the whole time. Asking for the address sends nothing.
+On Linux the state comes from the NetworkMonitor portal over the connection of the file panels. The platform service checks again after a signal because the route can change a little later.
+
+On both systems the state includes the local address the system would use for the internet. This lets the app notice a change of network even when the connection stays up and the cost stays the same. Asking for the address sends nothing.
 
 ## Windows appearance
 
@@ -617,6 +635,8 @@ A click and the Enter or Space key activate the icon, the middle button is the s
 `Platform.current.sounds` plays files, data and the sounds in `Windows\Media` by name, each up to 16 MiB. A sound of up to ten seconds that [`LoomAudioPayload.decodeFile`](../../docs/audio.md) reads, such as WAV, MP3, FLAC, M4A and AAC, is decoded in the background and mixed into one output stream, at the sample rate of the device. The last sounds stay decoded, 3.84 MB in all, so a sound that plays again starts at once. At most 32 sounds and 96 MB of samples are decoded here at a time: `play()` returns false for one more sound, and one that would exceed the 96 MB stays silent. When another device becomes the default, the sounds go on there where they were. The stream closes one to two seconds after the last sound. `MediaPlayer` plays everything else: longer files, compressed files over 512 KiB, WAV over 4 MiB, more than two channels and formats that only Windows reads. CAF stays silent in `MediaPlayer`, so it is always decoded here, up to three minutes. A repeating sound, such as the tone of a call, goes on without a gap. It is always decoded here too, up to three minutes long, and stays silent if it can't be.
 
 A sound plays to its end even if the caller releases it. The Mac name `Glass` maps to the default Windows notification sound. `isAudible` is false when there is no output device, when it is muted or when its volume is zero, and Windows has one such device for both kinds of output.
+
+`Platform.current.audio` plays the samples of the app's player, such as a voice message, music or the sound of a video, through `WindowsAudio` of PlatformServices, or through the service that the program installed before the window. `makeOutput` returns `nil` when there is no output device, and `observeDefaultOutput` tells when another one becomes the default.
 
 `cargo test --features capture --lib sound -- --ignored` in `Devkit/gpui` plays silent sounds on the default audio device.
 
@@ -672,6 +692,10 @@ Each picture keeps the time that `next` gives it, also when the steps differ, an
 
 `Platform.current.secrets` keeps each secret in a file of its own under `%LOCALAPPDATA%\<app>\Secrets`, where `<app>` is the ID given to `WindowsPlatform.install(app:name:)`. Windows encrypts it for the signed-in user through `DataProtectionProvider`. A file copied to another user or renamed to another service or account doesn't open. The names of services and accounts are not encrypted.
 
+## Windows signatures
+
+`Platform.current.codeSigning` is `WindowsCodeSigning` of PlatformServices. It checks an RSA or ECDSA signature over SHA-256 with the certificate that the caller gives, and reads the signer of a program from its embedded Authenticode signature. LoomDesktop starts no helpers from signed folders, so `service` returns `nil`.
+
 ## Windows location, camera and microphone
 
 `Platform.current.location` finds one place through `Geolocator`. A request asks Windows for access first, and cancelling it stops the search. An altitude, heading or speed that Windows doesn't know is left out. `Platform.current.capturePermissions` reads and asks for access to the camera and the microphone through `AppCapability`. When this Windows can't answer, the access counts as granted, as `WindowsCapturePermissions` decides. LoomDesktop doesn't open the camera itself.
@@ -681,6 +705,10 @@ Each picture keeps the time that `next` gives it, also when the steps differ, an
 `Platform.current.captureDevices.startMicrophone` records the chosen device, or the default one, through WASAPI in shared mode. The sound arrives as 16-bit mono samples at the rate of the first device, on the queue of the caller. Without a chosen device the recording follows the default one: `routeChanged` comes before the first sound of the new device, and its sound is converted to the first rate. A chosen device is never replaced by another. An unplugged device has two seconds to come back or, if it was the default one, to be replaced. After that, or when Windows takes the access away, `lost` comes once, after the last sound. Two devices with the same name can't be told apart, so choosing one of them fails. At most eight recordings run at once, and one more throws `unavailable`. A recording keeps up to 30 seconds of sound that the queue of the caller has not taken yet, less above 96 kHz, and more than that ends it with `lost`. An app that passes its own `microphone` to `WindowsPlatform.install` records through that one instead.
 
 `cargo test --features capture microphone -- --ignored` in `Devkit/gpui` records ten seconds of a quiet tone on the default output and ten seconds of the default microphone. `LOOM_MICROPHONE_SMOKE=1` lets `MicrophoneTests` record ten seconds through the whole platform. All of them keep only the length and the loudness.
+
+## Windows call sound
+
+`Platform.current.callSound` is `WindowsCallSound` of PlatformServices, connected to the platform's WASAPI microphone host (`HostMicrophone`, or the `microphone` passed to `WindowsPlatform.install`). It captures the process's own audio output through Windows process loopback alongside the microphone so live call captions and assistant notes hear both sides when enabled.
 
 ## Windows dictation
 

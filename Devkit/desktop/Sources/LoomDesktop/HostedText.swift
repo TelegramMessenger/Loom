@@ -145,28 +145,18 @@ extension Painter {
 @_spi(LoomDesktop) import LoomUI
 
 final class LabelShaper: LoomTextShaper {
-    private static let pictureKey = "LoomDesktop.LabelShaper.picture"
     private let shaper = HostTextShaper()
-    private let estimate = LoomEstimatedTextShaper()
+    private let backgroundShaper = HostTextShaper()
+    private let backgroundLock = NSLock()
     private let palette: Palette
 
     init(_ palette: Palette) { self.palette = palette }
 
-    static func pictureLayout(_ label: LoomCoreTextBackend.Label, using shaper: HostTextShaper) -> LoomHostTextLayout? {
-        let dictionary = Thread.isMainThread ? nil : Thread.current.threadDictionary
-        let previous = dictionary?[pictureKey]
-        dictionary?[pictureKey] = shaper
-        defer { dictionary?[pictureKey] = previous }
-        return label.layout(width: .greatestFiniteMagnitude)
-    }
-
-    private var current: HostTextShaper? {
-        Thread.isMainThread ? shaper : Thread.current.threadDictionary[Self.pictureKey] as? HostTextShaper
-    }
-
     func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-        guard let shaper = current else { return estimate.clusters(of: text, style: style) }
-        return shaper.clusters(of: text, style: shaper.style(palette.face(FontSpec(style.font)), italic: style.font.isItalic, kern: Double(style.kern)))
+        func shaped(by shaper: HostTextShaper) -> [LoomGlyphCluster] {
+            shaper.clusters(of: text, style: shaper.style(palette.face(FontSpec(style.font)), italic: style.font.isItalic, kern: Double(style.kern)))
+        }
+        return Thread.isMainThread ? shaped(by: shaper) : backgroundLock.withLock { shaped(by: backgroundShaper) }
     }
 
     func lineBreaks(in text: String) -> [Int]? { shaper.lineBreaks(in: text) }

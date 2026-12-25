@@ -67,6 +67,8 @@ extension LoomView {
         presentation(of: element)?.element.map { hosted.posedLayerFrame(of: element, in: $0) } ?? hosted.posedLayerFrame(of: element)
     }
 
+    func posedLayer(of element: Element) -> LoomPosedLayer { hosted.posedLayer(of: element, in: presentation(of: element)?.element) }
+
     func hostedPath(of element: Element) -> [Element] {
         let root = presentation(of: element)?.element
         var path = [element]
@@ -80,7 +82,7 @@ extension LoomView {
 
     func showsPresented(_ view: LoomHostView) -> Bool {
         guard let host = view.superview as? LoomPresentationHost, host.owner === self else { return false }
-        return host.window?.isVisible == true && !host.isHiddenOrHasHiddenAncestor
+        return host.window != nil && windowIsVisible(ignoringOcclusion: LoomFrameClock.assumeVisible) && !host.isHiddenOrHasHiddenAncestor
     }
 
     func house(_ view: LoomHostView, of element: Element) -> Bool {
