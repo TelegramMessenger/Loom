@@ -199,6 +199,28 @@ final class KeyboardFocusTests: XCTestCase {
         XCTAssertEqual(press(screen, "space"), ["tap"])
     }
 
+    func testTheFocusedControlIsBroughtIntoSightWithTheMarginOfTheMac() throws {
+        let screen = try open("""
+        ScrollView { VStack(spacing: 0) { for i in range(10) { Rect().frame(width: 100, height: 40).onTap { } } } }.frame(width: 200, height: 100)
+        """)
+        func offset() -> CGFloat {
+            var found: CGFloat = -1
+            screen.change(0) { runtime in
+                if runtime.root.kind == .scroll { found = runtime.root.scrollOffset.y }
+                runtime.root.forEachDescendant { if $0.kind == .scroll { found = $0.scrollOffset.y } }
+            }
+            return found
+        }
+        _ = press(screen, "tab", "tab")
+        XCTAssertEqual(offset(), 0)
+        _ = press(screen, "tab")
+        XCTAssertEqual(offset(), 28)
+        _ = press(screen, "tab", "tab", "tab")
+        XCTAssertEqual(offset(), 148)
+        _ = press(screen, "shift+tab", "shift+tab")
+        XCTAssertEqual(offset(), 112)
+    }
+
     func testAScreenReaderSeesTheFocusedControl() throws {
         let screen = try open("VStack { Button(\"One\") { }; Button(\"Two\") { } }")
         _ = press(screen, "tab", "tab")

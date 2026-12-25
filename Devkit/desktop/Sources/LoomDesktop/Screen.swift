@@ -649,7 +649,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let e = unrevealed {
             unrevealed = nil
             if e === painter.field?.element || e === painter.timeEntry?.element || e === focused {
-                reveal(e, pages: false)
+                reveal(e, pages: false, margin: LoomFocusTraversal.revealMargin)
                 root = layout(in: size)
             }
         }
@@ -4324,7 +4324,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
     }
 
-    func reveal(_ e: Element, _ part: CGRect? = nil, pages: Bool = true) {
+    func reveal(_ e: Element, _ part: CGRect? = nil, pages: Bool = true, margin: CGFloat = 0) {
         var parent = e.parent
         while let scroll = parent {
             defer { parent = scroll.parent }
@@ -4334,7 +4334,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             let frame = part.map(layer(e).then(back).bounds) ?? window(e).then(back).bounds(CGRect(origin: .zero, size: e.frame.size)), size = scroll.frame.size
             let top = max(0, scroll.contentInsetTop), bottom = size.height - max(0, scroll.contentInsetBottom)
             let room = top < bottom ? (top: top, bottom: bottom) : (top: 0, bottom: size.height)
-            func step(_ low: CGFloat, _ high: CGFloat, _ from: CGFloat, _ to: CGFloat) -> CGFloat { low < from ? low - from : high > to ? min(high - to, low - from) : 0 }
+            func step(_ low: CGFloat, _ high: CGFloat, _ from: CGFloat, _ to: CGFloat) -> CGFloat { low < from ? low - from - margin : high > to ? min(high - to + margin, low - from) : 0 }
             if scroll.kind == .hscroll {
                 scroll.scrollOffset.x = max(0, min(scroll.contentSize.width - size.width, scroll.scrollOffset.x + step(frame.minX, frame.maxX, 0, size.width)))
             } else {
