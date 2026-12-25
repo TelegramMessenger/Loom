@@ -44,6 +44,7 @@ struct GLTFAnimationDef {
     let name: String
     let samplers: [GLTFSamplerDef]
     let channels: [GLTFChannelDef]
+    let weights: [Int: Int]
 }
 
 struct GLTFAnimationSet {
@@ -51,6 +52,7 @@ struct GLTFAnimationSet {
     let options: GLTFImportOptions
     var animations: [GLTFAnimationDef] = []
     var animatedNodes = Set<Int>()
+    var morphedNodes = Set<Int>()
 
     init(json: JObject, nodeCount: Int, store: GLTFStore, options: GLTFImportOptions) throws {
         self.store = store
@@ -79,6 +81,7 @@ struct GLTFAnimationSet {
             guard channelTotal <= options.maxChannels else { throw GLTFError.limitExceeded("more than \(options.maxChannels) animation channels") }
             var channels: [GLTFChannelDef] = []
             channels.reserveCapacity(channelList.count)
+            var weights: [Int: Int] = [:]
             for (ci, c) in channelList.enumerated() {
                 var what: String { "animation \(ai) channel \(ci)" }
                 let sampler = try J.requiredIndex(c, "sampler", below: samplers.count, what: what)
@@ -89,17 +92,20 @@ struct GLTFAnimationSet {
                 case "translation": path = .translation
                 case "rotation": path = .rotation
                 case "scale": path = .scale
-                case "weights": continue
+                case "weights":
+                    weights[node] = sampler
+                    morphedNodes.insert(node)
+                    continue
                 default: throw GLTFError.malformed("\(what) path is invalid")
                 }
                 channels.append(GLTFChannelDef(node: node, path: path, sampler: sampler))
                 animatedNodes.insert(node)
             }
-            animations.append(GLTFAnimationDef(name: GLTFNames.sanitize(J.string(a["name"]), fallback: "animation\(ai)", maxBytes: options.limits.maxNameBytes), samplers: samplers, channels: channels))
+            animations.append(GLTFAnimationDef(name: GLTFNames.sanitize(J.string(a["name"]), fallback: "animation\(ai)", maxBytes: options.limits.maxNameBytes), samplers: samplers, channels: channels, weights: weights))
         }
     }
 
-    private func data(_ def: GLTFSamplerDef, path: GLTFPath, what: @autoclosure () -> String) throws -> GLTFSamplerData {
+    func keyTimes(_ def: GLTFSamplerDef, what: @autoclosure () -> String) throws -> [Float] {
         guard store.element(def.input) == .scalar else { throw GLTFError.malformed("\(what()) input is not scalar") }
         let times = try store.floats(def.input, [.scalar], what: "\(what()) input")
         var prev: Float = 0
@@ -108,6 +114,11 @@ struct GLTFAnimationSet {
             prev = t
         }
         guard times.count <= options.limits.maxKeyframesPerTrack * 4 else { throw GLTFError.limitExceeded("\(what()) has too many keyframes") }
+        return times
+    }
+
+    private func data(_ def: GLTFSamplerDef, path: GLTFPath, what: @autoclosure () -> String) throws -> GLTFSamplerData {
+        let times = try keyTimes(def, what: what())
         let comps = path == .rotation ? 4 : 3
         let values = try store.floats(def.output, path == .rotation ? [.vec4] : [.vec3], what: "\(what()) output")
         let expected = times.count * comps * (def.interpolation == .cubic ? 3 : 1)
@@ -115,7 +126,18 @@ struct GLTFAnimationSet {
         return GLTFSamplerData(times: times, values: values, interpolation: def.interpolation, comps: comps)
     }
 
-    func clips(nodeJoints: [[Int]]) throws -> [ModelPreviewPayload.AnimationClip] {
+    func uniqueName(_ raw: String, index: Int, taken: inout Set<String>) -> String {
+        var name = raw
+        var suffix = 2
+        while taken.contains(name) {
+            name = GLTFNames.sanitize(raw, fallback: "animation\(index)", maxBytes: max(1, options.limits.maxNameBytes - 8)) + "_\(suffix)"
+            suffix += 1
+        }
+        taken.insert(name)
+        return name
+    }
+
+    func clips(nodeJoints: [[Int]], clipNames: inout [Int: String]) throws -> [ModelPreviewPayload.AnimationClip] {
         let limits = options.limits
         var clips: [ModelPreviewPayload.AnimationClip] = []
         var names = Set<String>()
@@ -176,13 +198,8 @@ struct GLTFAnimationSet {
             }
             guard !tracks.isEmpty else { continue }
             guard duration <= limits.maxAnimationDuration else { throw GLTFError.limitExceeded("animation \(ai) is longer than \(limits.maxAnimationDuration) s") }
-            var name = anim.name
-            var suffix = 2
-            while names.contains(name) {
-                name = GLTFNames.sanitize(anim.name, fallback: "animation\(ai)", maxBytes: max(1, limits.maxNameBytes - 8)) + "_\(suffix)"
-                suffix += 1
-            }
-            names.insert(name)
+            let name = uniqueName(anim.name, index: ai, taken: &names)
+            clipNames[ai] = name
             tracks.sort { $0.jointIndex < $1.jointIndex }
             clips.append(ModelPreviewPayload.AnimationClip(name: name, duration: duration, tracks: tracks))
             guard clips.count <= limits.maxAnimationClips else { throw GLTFError.limitExceeded("more than \(limits.maxAnimationClips) animations") }
