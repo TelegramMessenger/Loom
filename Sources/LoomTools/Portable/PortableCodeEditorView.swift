@@ -102,7 +102,7 @@ public final class LoomCodeEditorView: LoomHostView {
         return width > 0 ? width : 7.5
     }
 
-    private var viewport: CGRect { CGRect(origin: CGPoint(x: 0, y: view.element(id: "scroll")?.scrollOffset.y ?? 0), size: bounds.size) }
+    private var shownRect: CGRect { CGRect(origin: CGPoint(x: 0, y: view.element(id: "scroll")?.scrollOffset.y ?? 0), size: bounds.size) }
     private var contentHeight: CGFloat { max(bounds.height, layoutPlan.height + Self.inset.height * 2) }
     private var origin: CGPoint { CGPoint(x: Self.gutter + Self.inset.width, y: Self.inset.height) }
 
@@ -448,7 +448,7 @@ public final class LoomCodeEditorView: LoomHostView {
 
     private func revealCaret() {
         publish()
-        let caret = caretFrame.offsetBy(dx: 0, dy: Self.inset.height), shown = viewport
+        let caret = caretFrame.offsetBy(dx: 0, dy: Self.inset.height), shown = shownRect
         if caret.minY - Self.inset.height < shown.minY {
             scroll(to: caret.minY - Self.inset.height)
         } else if caret.maxY + Self.inset.height > shown.maxY {
@@ -463,15 +463,15 @@ public final class LoomCodeEditorView: LoomHostView {
     }
 
     private func scrolled() {
-        guard viewport.minY != shownOffset else { return }
-        shownOffset = viewport.minY
+        guard shownRect.minY != shownOffset else { return }
+        shownOffset = shownRect.minY
         let hadPopup = popup != nil || helpAnchor != nil
         hidePopups()
         if hadPopup || !drawnRows.contains(visibleRows) { publish() }
     }
 
     private var visibleRows: Range<Int> {
-        let shown = viewport, count = layoutPlan.rows.count
+        let shown = shownRect, count = layoutPlan.rows.count
         let first = min(count, max(0, Int((shown.minY - Self.inset.height) / CodeLayout.rowHeight)))
         return first..<min(count, max(first, Int((shown.maxY / CodeLayout.rowHeight).rounded(.up))))
     }
@@ -704,7 +704,7 @@ public final class LoomCodeEditorView: LoomHostView {
     }
 
     private func place(_ popup: EditorPopupLayout, size: CGSize, at offset: Int) -> CGRect {
-        let anchor = layoutPlan.caret(at: offset, line: buffer.lines.line(forOffset: offset)).offsetBy(dx: origin.x, dy: origin.y - viewport.minY)
+        let anchor = layoutPlan.caret(at: offset, line: buffer.lines.line(forOffset: offset)).offsetBy(dx: origin.x, dy: origin.y - shownRect.minY)
         func flipped(_ rect: CGRect) -> CGRect { CGRect(x: rect.minX, y: bounds.height - rect.maxY, width: rect.width, height: rect.height) }
         return flipped(popup.frame(size: size, anchor: flipped(anchor), screen: bounds, parent: bounds))
     }
