@@ -420,12 +420,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return l
     }()
     private var dragging: Element?
-    private struct SliderScrub {
-        weak var layer: BarLayer?
-        let action: Int32
-        let rowKey: Value?
-    }
-    private var sliderScrub: SliderScrub?
+    private weak var sliderScrubLayer: BarLayer?
+    private var scrubState = LoomScrubState()
     private var sliderTrack: (start: CGPoint, span: CGFloat, scale: CGFloat)?
 
     private func sliderPoint(_ point: CGPoint, in layer: CALayer) -> CGPoint {
@@ -450,12 +446,9 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var chartScrubTracking: (element: Element, dragged: Bool)?
     private var chartLegendPressed: ChartLegendPress?
     private weak var hoveredNativeChart: Element?
-    private var firedOnPress = false
     private(set) weak var hovered: Element?
     private weak var hoveredSegments: SegmentsLayer?
     private let hoverHandler = LoomHoverHandler()
-    private weak var scrubHover: Element?
-    private var scrubHoverValue: Double?
     var dropSession: LoomDropSession?
     var dropRegistered = false
     public weak var hostDrop: LoomHostDropTarget? {
@@ -473,16 +466,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private final class WindowPointerPress {
         weak var window: NSWindow?
-        let checksWindowHit: Bool
+        var press: LoomPointerPress
         private let windowOrigin: CGPoint?
-        private var travel: LoomPressTravel
         private var windowMoved = false
         private var moveObserver: NSObjectProtocol?
 
-        init(window: NSWindow?, start: CGPoint, checksWindowHit: Bool) {
+        init(window: NSWindow?, press: LoomPointerPress) {
             self.window = window
-            travel = LoomPressTravel(from: start)
-            self.checksWindowHit = checksWindowHit
+            self.press = press
             windowOrigin = window?.frame.origin
             if let window {
                 moveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main) { [weak self] _ in
@@ -497,17 +488,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
 
         var hasDragged: Bool {
-            travel.isDrag || windowMoved || window?.frame.origin != windowOrigin
-        }
-
-        func trackDrag(to point: CGPoint, threshold: CGFloat) {
-            travel.move(to: point, threshold: threshold)
+            press.isDrag || windowMoved || window?.frame.origin != windowOrigin
         }
     }
 
     private var windowPointerPress: WindowPointerPress?
     private var longPress: DispatchWorkItem?
-    private var firedLongPress = false
     public internal(set) weak var activeElement: Element?
     public private(set) var activationEvent: NSEvent?
     public static var buttonPointer = false
@@ -1016,7 +1002,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func nativeChanged(_ e: Element, _ value: Value) {
-        if e.kind == .searchField || e.kind == .keyEntry {
+        if LoomNativeControlChange.flushes(e) {
             flushingNow { applyNative(e, value) }
         } else {
             applyNative(e, value)
@@ -1024,50 +1010,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func applyNative(_ e: Element, _ value: Value) {
-        if !e.style.secretField.isEmpty {
-            performSecretEdit(e, value)
-            return
-        }
-        if e.kind == .tokenField, case let .record(fields) = value, let removed = fields["removed"] {
-            if let a = e.style.onRemove { runtime.perform(action: a, on: e, arguments: [removed]) }
-            return
-        }
-        if e.kind == .codeField, case let .record(fields) = value, let code = fields["code"] {
-            if e.style.binding != nil {
-                runtime.writeBinding(e, code, newValue: value)
-            } else if let a = e.style.onChange {
-                runtime.perform(action: a, on: e, arguments: [value])
-            }
-            return
-        }
-        if e.kind == .textField, case let .record(fields) = value, let text = fields["text"] {
-            if e.style.binding != nil {
-                runtime.writeBinding(e, text, newValue: value)
-            } else if let a = e.style.onChange {
-                runtime.perform(action: a, on: e, arguments: [value])
-            }
-            return
-        }
-        if e.style.binding != nil {
-            runtime.writeBinding(e, value)
-            return
-        }
-        if let a = e.style.onChange {
-            runtime.perform(action: a, on: e, arguments: [value])
-            return
-        }
-        if e.kind == .toggle || e.kind == .segments, let a = e.style.onTap {
-            runtime.perform(action: a, on: e, arguments: e.kind == .toggle ? tapPointArguments(e, nil) : [value])
-            return
-        }
-        var p = e.parent
-        while let x = p {
-            if let a = x.style.onTap {
-                runtime.perform(action: a, on: x, arguments: tapPointArguments(x, nil))
-                return
-            }
-            p = x.parent
-        }
+        LoomNativeControlChange.apply(value, to: e, in: runtime) { tapPointArguments($0, nil) }
     }
 
     @discardableResult
@@ -1207,7 +1150,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         hitDepthOrder = LoomHitDepthOrder()
         textInteractionOccluderID = runtime.document.meta["textInteractionOccluder"]?.asString
         adoptHostOptions(runtime.document.meta)
-        layoutEngine.fractionalFrames = runtime.document.meta["pixelSnap"] != nil
+        layoutEngine.fractionalFrames = runtime.document.usesFractionalFrames
         renderer.fractionalFrames = layoutEngine.fractionalFrames
         retired.replacement = runtime
         forgetWarmRanges()
@@ -2779,13 +2722,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             (n as? LoomSearchFieldControl)?.onCommand = takesCommand
             input.onSubmit = { [weak self, weak e] text in
                 guard let self = self, let e = e else { return }
-                if !e.style.secretField.isEmpty {
-                    self.performSecretSubmit(e, text)
-                    return
-                }
-                guard let a = e.style.onTap else { return }
-                self.onFieldSubmit?(e)
-                self.runtime.perform(action: a, on: e, arguments: [.string(text)])
+                LoomNativeControlChange.submit(text, of: e, in: self.runtime, field: self.secretFields[e.style.secretField]) { self.onFieldSubmit?(e) }
             }
             attachSecretField(e, n)
         }
@@ -3319,12 +3256,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if e.kind.isTransparent {
             let pin = e.isLazy ? e.pinnedRow : nil
-            if let pin = pin, let r = walkHitMapped(pin.row, CGPoint(x: p.x, y: p.y - pin.dy), match) { return r }
+            if let pin {
+                for view in e.pinnedViews.reversed() { if let r = walkHitMapped(view, CGPoint(x: p.x, y: p.y - pin.dy), match) { return r } }
+            }
             if e.isLazy, let window = LoomView.lazyHitWindow(e, p), let rows = e.lazyRows {
-                for i in window.reversed() { if let c = rows[i], c !== pin?.row, let r = walkHitMapped(c, p, match) { return r } }
+                for i in window.reversed() { if let c = rows[i], pin == nil || e.pinnedShift(of: c) == nil, let r = walkHitMapped(c, p, match) { return r } }
                 return nil
             }
-            for c in e.children.reversed() where c !== pin?.row { if let r = walkHitMapped(c, p, match) { return r } }
+            for c in e.children.reversed() where e.pinnedShift(of: c) == nil { if let r = walkHitMapped(c, p, match) { return r } }
             return nil
         }
         let inside = e.frame.contains(p)
@@ -3437,7 +3376,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         longPress = nil
         if let e = pressed {
             pressed = nil
-            firedOnPress = false
             setPressed(e, false)
         }
         return true
@@ -3594,15 +3532,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func scheduleLongPress(_ e: Element, at p: CGPoint, windowPoint: CGPoint) {
         longPress?.cancel()
-        firedLongPress = false
-        guard e.style.onLongPress != nil, !e.style.disabled else { longPress = nil; return }
+        guard let delay = LoomPointerPress.holdDelay(of: e, otherwise: LoomView.longPressDelay) else { longPress = nil; return }
         pressPoint = p
         pointer = p
         let windowPress = windowPointerPress
         let item = DispatchWorkItem { [weak self, weak e, weak windowPress] in
-            guard let self, let e, self.pressed === e, let action = e.style.onLongPress, !e.style.disabled, !self.isBusy(e),
-                  let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
-            if windowPress.checksWindowHit {
+            guard let self, let e, self.pressed === e, let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
+            if windowPress.press.checksWindowHit {
                 guard let hit = self.windowPointerHit(e, in: windowPress.window) else { return }
                 let radius = LoomPressTravel.longPressTolerance * self.renderer.interfaceScale
                 let tolerance = CGRect(x: hit.cursor.x - radius, y: hit.cursor.y - radius, width: 2 * radius, height: 2 * radius)
@@ -3610,15 +3546,15 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             } else {
                 guard LoomPressTravel.isStill(self.pointer, from: self.pressPoint) else { return }
             }
-            self.firedLongPress = true
+            guard let action = windowPress.press.hold(e, isBusy: self.isBusy(e)) else { return }
             self.armDragAfterLongPress(e)
             self.runtime.perform(action: action, on: e)
         }
         longPress = item
-        LoomView.scheduleLongPressWork(e.style.longPressDelay ?? LoomView.longPressDelay, item)
+        LoomView.scheduleLongPressWork(delay, item)
     }
 
-    public static var longPressDelay: Double = 0.35
+    public static var longPressDelay = LoomPointerPress.holdDelay
     static var scheduleLongPressWork: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
@@ -3629,7 +3565,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         longPress = nil
         guard let e = pressed else { return }
         pressed = nil
-        firedOnPress = false
         setPressed(e, false)
     }
     private var glassPress: LoomGlassTouch?
@@ -3797,7 +3732,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             setPressed(stale, false)
         }
         dropToggle()
-        firedOnPress = false
         if pointerLockState == nil, runtime.lookHandlers {
             pointerLockMouseDown(event, at: p)
             if pointerLockState != nil { return }
@@ -3860,15 +3794,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         takeFocus(at: p)
         if e.kind == .slider {
             let local = sliderLocal(e, p) ?? local
-            sliderScrub = nil
-            if e.style.knob != nil, e.style.lineWidth == nil, !e.style.vertical {
-                if event.clickCount == 2 {
-                    setSlider(e, e.style.origin ?? e.style.minValue)
-                    return
-                }
-                dragging = e
-                scrub(e, "start", nil)
-                slide(e, local)
+            scrubState.clearActive()
+            sliderScrubLayer = nil
+            if LoomSliderStep.isResetClick(clicks: event.clickCount, style: e.style) {
+                setSlider(e, LoomSliderStep.resetValue(for: e.style))
                 return
             }
             dragging = e
@@ -3876,7 +3805,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 knobGrab = verticalKnobHit(e, local) ? p : nil
                 return
             }
-            if e.style.lineWidth != nil {
+            if LoomSeekBar.hasKnob(e) {
+                scrub(e, .start, nil)
+                slide(e, local)
+                return
+            }
+            if LoomSeekBar.takes(e) {
                 if let window, let layer = e.renderObject as? BarLayer {
                     func screenPoint(_ x: CGFloat) -> CGPoint {
                         let local = layer.convert(CGPoint(x: x, y: layer.bounds.midY), to: content)
@@ -3885,14 +3819,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                     let start = screenPoint(layer.bounds.minX)
                     sliderTrack = (start, screenPoint(layer.bounds.maxX).x - start.x, renderer.interfaceScale)
                 }
-                scrub(e, "start", nil)
+                scrub(e, .start, nil)
+                if let l = e.renderObject as? BarLayer, let bar = l.linear, !bar.live {
+                    bar.scrub(bar.fraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale), bounds: l.bounds, scale: l.contentsScale)
+                    scrub(e, .move, nil)
+                }
+                return
             }
-            if e.style.lineWidth == nil {
-                slide(e, local)
-            } else if let l = e.renderObject as? BarLayer, let bar = l.linear, !bar.live {
-                bar.scrub(bar.fraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale), bounds: l.bounds, scale: l.contentsScale)
-                scrub(e, "move", nil)
-            }
+            slide(e, local)
             return
         }
         if e.kind == .segments, let l = e.renderObject as? SegmentsLayer {
@@ -3927,14 +3861,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         pressed = e
-        windowPointerPress = WindowPointerPress(window: window, start: event.locationInWindow, checksWindowHit: checksWindowPointer(e))
+        windowPointerPress = WindowPointerPress(window: window, press: LoomPointerPress(on: e, from: event.locationInWindow, checksWindowHit: checksWindowPointer(e)))
         setPressed(e, true)
         beginRipple(e, at: p)
         beginGlassPress(e, p)
         liftToggle(at: p)
         scheduleLongPress(e, at: p, windowPoint: event.locationInWindow)
         if e.style.tapOnPress {
-            firedOnPress = true
             LoomOpeningPress.dispatch(event, from: self) {
                 activate(e, at: hit(runtime.root, p, { $0 === e })?.1)
             }
@@ -3978,7 +3911,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if pointerLockState != nil, routeCapturedPointer(event) { return }
         if LoomOpeningPress.consume(event, from: self) { return }
-        windowPointerPress?.trackDrag(to: event.locationInWindow, threshold: pressSlop * renderer.interfaceScale)
+        windowPointerPress?.press.move(to: event.locationInWindow, threshold: pressSlop * renderer.interfaceScale)
         if gestures.press != nil { gestures.pressedPoint = convert(event.locationInWindow, from: nil) }
         if selectionMouseDragged(event) {
             if textSelection.hasSelection {
@@ -4028,11 +3961,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if dragToggle(to: p) { return }
         if gestureMouseDragged(p, time: event.timestamp) {
             dropToggle()
-            if let e = pressed { pressed = nil; firedOnPress = false; setPressed(e, false) }
+            if let e = pressed { pressed = nil; setPressed(e, false) }
             return
         }
         if reorderMouseDragged(p) {
-            if let e = pressed { pressed = nil; firedOnPress = false; setPressed(e, false) }
+            if let e = pressed { pressed = nil; setPressed(e, false) }
             return
         }
         glassPress?.update(p, tracking: true, animated: false)
@@ -4110,36 +4043,46 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             legend.release(at: event.locationInWindow)
             return
         }
-        let started = sliderScrub
-        sliderScrub = nil
-        if let e = dragging, e.style.disabled, let started {
-            dragging = nil
-            sliderTrack = nil
-            endDisabledScrub(e, started)
-        } else if let e = dragging, e.style.vertical {
-            let grabbed = knobGrab != nil
-            knobGrab = nil
-            if !grabbed, let l = e.renderObject as? CALayer {
-                let local = l.convert(convert(event.locationInWindow, from: nil), from: content)
-                if l.bounds.contains(local) { clickVertical(e, local) }
-            }
-        } else if let e = dragging, e.style.lineWidth != nil, let l = e.renderObject as? CALayer {
-            let local = sliderPoint(event.locationInWindow, in: l)
-            scrub(e, "end", nil)
-            if let b = l as? BarLayer, let bar = b.linear {
-                let f = bar.fraction(atX: local.x, bounds: b.bounds, scale: b.contentsScale)
-                if bar.scrubbing != nil { bar.scrub(nil, bounds: b.bounds, scale: b.contentsScale) }
-                setSlider(e, e.style.minValue + Double(Float(f)) * (e.style.maxValue - e.style.minValue))
-                scrub(e, "move", nil)
-            } else {
-                slide(e, local)
-            }
-        } else if let e = dragging, e.style.knob != nil, let l = e.renderObject as? CALayer {
-            slide(e, l.convert(convert(event.locationInWindow, from: nil), from: content))
-            scrub(e, "end", nil)
-        }
+        let heldSlider = dragging
+        let heldLayer = sliderScrubLayer
+        let grabbed = knobGrab != nil
+        knobGrab = nil
         dragging = nil
         sliderTrack = nil
+        sliderScrubLayer = nil
+        switch scrubState.finish(element: heldSlider, isBusy: isBusy, isAttached: isAttached, sameRow: { self.lazyRowKey(above: $0) == $1 }) {
+        case .none: break
+        case let .endOnly(target, action):
+            if let layer = heldLayer, layer === target.renderObject, layer.owner === target {
+                if let bar = layer.linear, bar.scrubbing != nil { bar.scrub(nil, bounds: layer.bounds, scale: layer.contentsScale) }
+                runtime.perform(action: action, on: target, arguments: [.string("end"), .null])
+            }
+        case .finish:
+            if let e = heldSlider, let l = e.renderObject as? CALayer {
+                switch LoomSeekBar.releaseStep(for: e) {
+                case .vertical:
+                    if !grabbed {
+                        let local = l.convert(convert(event.locationInWindow, from: nil), from: content)
+                        if l.bounds.contains(local) { clickVertical(e, local) }
+                    }
+                case let .track(emitsMove):
+                    let local = sliderPoint(event.locationInWindow, in: l)
+                    scrub(e, .end, nil)
+                    if let b = l as? BarLayer, let bar = b.linear {
+                        let f = Double(bar.fraction(atX: local.x, bounds: b.bounds, scale: b.contentsScale))
+                        if bar.scrubbing != nil { bar.scrub(nil, bounds: b.bounds, scale: b.contentsScale) }
+                        setSlider(e, LoomSeekBar.value(for: e.style, fraction: f))
+                        if emitsMove { scrub(e, .move, nil) }
+                    } else {
+                        slide(e, local)
+                    }
+                case .knob:
+                    slide(e, l.convert(convert(event.locationInWindow, from: nil), from: content))
+                    scrub(e, .end, nil)
+                case .none: break
+                }
+            }
+        }
         let toggleMotion = toggleDrag?.motion
         let toggleDragged = toggleMotion?.isDragged == true ? liftedToggle : nil
         let draggedToggle = toggleDragged == nil ? nil : toggleDrag?.element
@@ -4184,25 +4127,17 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         longPress = nil
         guard let e = pressed else { return }
         pressed = nil
-        let releasesAfterActivation = Self.allowsPressScaling && scalesHostLayerOnPress && e.style.pressScale != 1
+        let releasesAfterActivation = LoomPressFeedback.releasesAfterActivation(e, allowed: Self.allowsPressScaling, scalesHost: scalesHostLayerOnPress)
         if !releasesAfterActivation { setPressed(e, false) }
         defer { if releasesAfterActivation { setPressed(e, false) } }
-        if dragged {
-            firedOnPress = false
-            firedLongPress = false
-            return
-        }
-        if firedLongPress {
-            firedLongPress = false
-            return
-        }
-        let activatesOnRelease = usesTableRowPointerActivation ? !e.style.tapOnPress : !firedOnPress
-        firedOnPress = false
-        guard activatesOnRelease else { return }
+        guard !dragged, windowPress?.press.isHeld != true else { return }
+        guard usesTableRowPointerActivation ? !e.style.tapOnPress : windowPress?.press.activatesOnPress != true else { return }
         let disabledButton = e.kind == .button && e.style.disabled
         if let toggleMotion, let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
-            if !disabledButton, toggleMotion.turns(to: l.isOn, from: t.style.value != 0) {
-                activate(e, directInput: true, turning: l.isOn)
+            if case let .turn(side) = toggleMotion.release(toggle: t, in: e, shown: l.isOn, value: t.style.value != 0,
+                                                           isBusy: isBusy(e) || isBusy(t),
+                                                           isAttached: isAttached(e) && isAttached(t), isBelow: true) {
+                activate(e, directInput: true, turning: side)
                 updateNow()
             }
             if !LoomToggleChoice.isKept(by: t, in: e), l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
@@ -4210,7 +4145,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         guard !disabledButton, windowPress?.hasDragged != true else { return }
         let point: CGPoint?
-        if let windowPress, windowPress.checksWindowHit {
+        if let windowPress, windowPress.press.checksWindowHit {
             guard !event.modifierFlags.contains(.control) else { return }
             point = windowPointerHit(e, in: windowPress.window, at: event.locationInWindow)?.local
         } else {
@@ -4271,27 +4206,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return (e.renderObject as? SegmentsLayer)?.slotFrames ?? []
     }
 
-    private func scrub(_ e: Element, _ phase: String, _ value: Double?) {
-        guard let a = e.style.onScrub, !e.style.disabled else { return }
-        if phase == "start" {
-            sliderScrub = SliderScrub(layer: e.renderObject as? BarLayer, action: a, rowKey: lazyRowKey(above: e))
+    private func scrub(_ e: Element, _ phase: LoomSeekBar.Phase, _ value: Double?) {
+        if phase == .start {
+            guard let action = scrubState.start(e, rowKey: lazyRowKey(above: e)) else { return }
+            sliderScrubLayer = e.renderObject as? BarLayer
+            runtime.perform(action: action, on: e, arguments: [.string(phase.rawValue), value.map { .double($0) } ?? .null])
+            return
         }
-        runtime.perform(action: a, on: e, arguments: [.string(phase), value.map { .double($0) } ?? .null])
+        guard let a = e.style.onScrub, !e.style.disabled else { return }
+        runtime.perform(action: a, on: e, arguments: [.string(phase.rawValue), value.map { .double($0) } ?? .null])
     }
 
-    private func endDisabledScrub(_ e: Element, _ started: SliderScrub) {
-        guard let layer = started.layer, layer === e.renderObject, layer.owner === e,
-              isAttached(e), lazyRowKey(above: e) == started.rowKey else { return }
-        if let bar = layer.linear, bar.scrubbing != nil {
-            bar.scrub(nil, bounds: layer.bounds, scale: layer.contentsScale)
-        }
-        if scrubHover === e {
-            scrubHover = nil
-            scrubHoverValue = nil
-        }
-        if e.style.onScrub == started.action {
-            runtime.perform(action: started.action, on: e, arguments: [.string("end"), .null])
-        }
+    private func emitHover(_ event: LoomScrubState.HoverEvent) {
+        runtime.perform(action: event.action, on: event.element, arguments: [.string("hover"), event.value.map { .double($0) } ?? .null])
     }
 
     private func sliderLocal(_ e: Element, _ p: CGPoint) -> CGPoint? {
@@ -4299,58 +4226,59 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func scrubValue(_ e: Element, _ local: CGPoint) -> Double {
-        let fraction: Double
+        let track: Double
+        let width: CGFloat
         if let l = e.renderObject as? BarLayer, let bar = l.linear {
-            fraction = bar.scrubFraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale)
+            track = Double(bar.fraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale))
+            width = l.bounds.width
         } else if let l = e.renderObject as? BarLayer {
-            fraction = Double(Float(l.knobFraction(atX: local.x)))
+            track = Double(l.knobFraction(atX: local.x))
+            width = l.bounds.width
         } else {
-            fraction = Double(Float(max(0, min(1, local.x / max(1, e.frame.width)))))
+            width = max(1, e.frame.width)
+            track = Double(max(0, min(1, local.x / width)))
         }
-        return e.style.minValue + fraction * (e.style.maxValue - e.style.minValue)
+        return LoomSeekBar.scrubValue(e, atX: local.x, width: width, trackFraction: track)
     }
 
     private func updateScrubHover(_ p: CGPoint?) {
         let target = p.flatMap { hit(runtime.root, $0, { $0.style.onScrub != nil && $0.kind == .slider && !$0.style.disabled }) }
-        if let old = scrubHover, old !== target?.0 {
-            scrubHover = nil
-            scrubHoverValue = nil
-            if let action = old.style.onScrub { runtime.perform(action: action, on: old, arguments: [.string("hover"), .null]) }
-        }
-        guard let p, let (e, local) = target else { return }
-        let v = scrubValue(e, sliderLocal(e, p) ?? local)
-        if scrubHover === e, scrubHoverValue == v { return }
-        scrubHover = e
-        scrubHoverValue = v
-        scrub(e, "hover", v)
+        let value = target.flatMap { e, local in p.map { scrubValue(e, sliderLocal(e, $0) ?? local) } }
+        for event in scrubState.moveHover(to: target?.0, value: value) { emitHover(event) }
     }
 
     private func slide(_ e: Element, _ local: CGPoint) {
+        guard !e.style.disabled else { return }
         if let l = e.renderObject as? BarLayer, let bar = l.linear {
-            let f = bar.fraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale)
-            if e.style.onScrub != nil, dragging === e {
-                let v = scrubValue(e, local)
-                if scrubHover === e, scrubHoverValue != v {
-                    scrubHoverValue = v
-                    scrub(e, "hover", v)
-                }
-                if !bar.live { scrub(e, "move", v) }
+            let f = Double(bar.fraction(atX: local.x, bounds: l.bounds, scale: l.contentsScale))
+            let preview = scrubValue(e, local)
+            switch LoomSeekBar.dragStep(for: e, fraction: f, preview: preview) {
+            case .none: return
+            case let .seekPreview(fraction, value):
+                guard dragging === e else { return }
+                if let event = scrubState.updateHoverValue(on: e, to: value) { emitHover(event) }
+                if e.style.onScrub != nil { scrub(e, .move, value) }
+                bar.scrub(CGFloat(fraction), bounds: l.bounds, scale: l.contentsScale)
+            case let .seekLive(value):
+                if dragging === e, let event = scrubState.updateHoverValue(on: e, to: preview) { emitHover(event) }
+                setSlider(e, value)
+            case .knob, .step: break
             }
-            if !bar.live, dragging === e {
-                bar.scrub(f, bounds: l.bounds, scale: l.contentsScale)
-                return
-            }
-            setSlider(e, e.style.minValue + Double(Float(f)) * (e.style.maxValue - e.style.minValue))
             return
         }
+        let f: Double
         if e.style.knob != nil, let l = e.renderObject as? BarLayer, l.knobSize != nil {
-            setSlider(e, e.style.minValue + Double(l.knobFraction(atX: local.x)) * (e.style.maxValue - e.style.minValue))
-            return
+            f = Double(l.knobFraction(atX: local.x))
+        } else {
+            let w = max(1, (e.renderObject as? CALayer)?.bounds.width ?? e.frame.width)
+            f = Double(max(0, min(1, local.x / w)))
         }
-        let w = max(1, (e.renderObject as? CALayer)?.bounds.width ?? e.frame.width)
-        var f = Double(max(0, min(1, local.x / w)))
-        if e.style.lineWidth != nil { f = Double(Float(f)) }
-        setSlider(e, e.style.minValue + f * (e.style.maxValue - e.style.minValue))
+        let preview = LoomSeekBar.value(for: e.style, fraction: f)
+        switch LoomSeekBar.dragStep(for: e, fraction: f, preview: preview) {
+        case .none: return
+        case let .seekLive(value), let .knob(value), let .step(value): setSlider(e, value)
+        case let .seekPreview(_, value): if e.style.onScrub != nil { scrub(e, .move, value) }
+        }
     }
 
     private func verticalKnobHit(_ e: Element, _ local: CGPoint) -> Bool {
@@ -4359,30 +4287,26 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func nudgeVertical(_ e: Element, by points: CGFloat) {
-        guard points != 0, let g = (e.renderObject as? BarLayer)?.verticalGeometry(), g.length > 0 else { return }
+        guard !e.style.disabled, !isBusy(e), let l = e.renderObject as? BarLayer, let g = LoomVerticalSlider(e, size: l.bounds.size) else { return }
         let span = e.style.maxValue - e.style.minValue
         guard span > 0 else { return }
         let id = ObjectIdentifier(e)
         let current = sliderPending.flatMap { $0.id == id && runtime.hasPendingChanges ? $0.fraction : nil } ?? (e.style.value - e.style.minValue) / span
-        let f = max(0, min(1, current + Double(points / g.length)))
+        guard let f = g.nudged(current, by: points) else { return }
         sliderPending = (id, f)
         setSlider(e, e.style.minValue + f * span)
     }
 
     private func clickVertical(_ e: Element, _ local: CGPoint) {
-        guard let g = (e.renderObject as? BarLayer)?.verticalGeometry(), g.length > 0 else { return }
         let span = e.style.maxValue - e.style.minValue
-        var fromTop = Double((local.y - g.top) / g.length)
-        if let step = e.style.step, step > 0, span > 0 {
-            let unit = step / span
-            fromTop = (fromTop / unit).rounded() * unit
-        }
-        setSlider(e, e.style.minValue + max(0, min(1, 1 - fromTop)) * span)
+        guard let l = e.renderObject as? BarLayer, let g = LoomVerticalSlider(e, size: l.bounds.size),
+              let f = g.clicked(at: local.y, step: e.style.step, span: span) else { return }
+        setSlider(e, e.style.minValue + f * span)
     }
 
     private func verticalSliderWheel(_ event: NSEvent, at p: CGPoint) -> Bool {
         guard renderer.hasVerticalSlider, let (e, _) = hit(runtime.root, p, { $0.kind == .slider && $0.style.vertical && self.isInteractive($0) }) else { return false }
-        if !e.style.disabled { nudgeVertical(e, by: event.scrollingDeltaY) }
+        nudgeVertical(e, by: event.scrollingDeltaY)
         return true
     }
 
@@ -4393,10 +4317,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         } else if let a = e.style.onChange {
             runtime.perform(action: a, on: e, arguments: [.double(value)])
         }
-    }
-
-    func sliderStep(_ e: Element) -> Double {
-        e.style.step ?? (e.style.maxValue - e.style.minValue) / 20
     }
 
     public override func scrollWheel(with event: NSEvent) {
@@ -4456,9 +4376,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 if isBusy(e) { return }
                 if e.kind == .stepSlider {
                     stepSlider(e, by: direction)
-                } else {
-                    let value = e.style.value + Double(direction) * sliderStep(e)
-                    setSlider(e, max(e.style.minValue, min(e.style.maxValue, value)))
+                } else if let next = LoomSliderStep.value(from: e.style.value, by: direction, style: e.style) {
+                    setSlider(e, next)
                 }
                 return
             case .clear:
@@ -6368,7 +6287,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if pointerLockState != nil, routeCapturedPointer(event) { return }
         if let stale = pressed, !LoomView.primaryButtonDown() {
             pressed = nil
-            firedOnPress = false
             setPressed(stale, false)
         }
         guard !isRepeatedPointerMove(event) else { return }

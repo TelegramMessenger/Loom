@@ -51,6 +51,41 @@ enum LoomScrollPage {
     var isHorizontal: Bool { self == .left || self == .right }
 }
 
+enum LoomScrollCourse {
+    case drag(from: CGFloat, velocity: CGFloat)
+    case glide(LoomGlidePlan)
+
+    func speed(at now: TimeInterval) -> CGFloat {
+        switch self {
+        case let .drag(_, velocity): return abs(velocity)
+        case let .glide(plan): return plan.speed(at: now)
+        }
+    }
+
+    func stay(from top: CGFloat, to bottom: CGFloat, in clipHeight: CGFloat, at now: TimeInterval) -> TimeInterval {
+        let above = top - clipHeight
+        let enters = max(now, time(reaching: isForward ? above : bottom, at: now)), leaves = max(now, time(reaching: isForward ? bottom : above, at: now))
+        return leaves.isFinite ? leaves - enters : .infinity
+    }
+
+    private var isForward: Bool {
+        switch self {
+        case let .drag(_, velocity): return velocity >= 0
+        case let .glide(plan): return plan.rest >= plan.anchor
+        }
+    }
+
+    private func time(reaching offset: CGFloat, at now: TimeInterval) -> TimeInterval {
+        switch self {
+        case let .drag(from, velocity):
+            let distance = isForward ? offset - from : from - offset
+            return distance <= 0 ? now : velocity == 0 ? .infinity : now + Double(distance / abs(velocity))
+        case let .glide(plan):
+            return plan.time(reaching: offset)
+        }
+    }
+}
+
 @_spi(LoomBench) public struct LoomGlidePlanProbe {
     let plan: LoomGlidePlan
     public let shifted: CGFloat

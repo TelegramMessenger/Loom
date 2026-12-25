@@ -95,7 +95,15 @@ package struct LoomGlidePlan {
         return momentum.freeFlightDuration - pow(remaining, 0.25)
     }
 
-    var anchor: CGFloat { CGFloat(momentum.initialOrigin) }
+    package var anchor: CGFloat { CGFloat(momentum.initialOrigin) }
+
+    package func time(reaching offset: CGFloat) -> TimeInterval {
+        let direction: CGFloat = rest >= anchor ? 1 : -1
+        let distance = Double((offset - anchor) * direction)
+        guard distance > 0 else { return anchorTime }
+        guard (rest - offset) * direction > 0, distance < momentum.freeFlightDisplacement else { return .infinity }
+        return anchorTime + momentum.freeFlightDuration - pow((momentum.freeFlightDisplacement - distance) / momentum.momentumConstant, 0.25)
+    }
 
     package func translated(by moved: CGFloat, maxY newMaxY: CGFloat) -> LoomGlidePlan {
         let geometry = LoomScrollStretch.Track(furthest: newMaxY, length: clipHeight, start: bounceTop, end: bounceBottom).geometry

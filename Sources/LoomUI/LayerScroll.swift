@@ -34,6 +34,7 @@ final class LoomLayerScrollMotion {
     private var tracking = false
     var gliding = false
     var lastInput: TimeInterval = 0
+    private var lastTouch: TimeInterval = 0
     let glide = LoomLayerGlide()
     var trackpad: ScrollTrackpadGestureModel?
     weak var trackpadElement: Element?
@@ -63,6 +64,13 @@ final class LoomLayerScrollMotion {
     var holdsRate: Bool { rateHold?.holdsRate == true }
 
     private var framesTicking: Bool { stopFrames != nil && framesPrimed }
+
+    var course: (scroll: Element, path: LoomScrollCourse)? {
+        if glide.owned, let e = glide.element, let plan = glide.plan { return glideTime < plan.finish ? (e, .glide(plan)) : nil }
+        guard tracking, !trackpadGestureEnded, let e = trackpadElement, let velocity = trackpad?.releaseVelocity,
+              glideTime - lastTouch < LoomLayerScrolling.liveEndDelay else { return nil }
+        return (e, .drag(from: e.scrollOffset.y, velocity: CGFloat(velocity)))
+    }
 
     func state(_ e: Element) -> State {
         let id = ObjectIdentifier(e)
@@ -152,6 +160,7 @@ final class LoomLayerScrollMotion {
         if glide.owned { stopGlide(touching: true, reason: "gesture phase=\(phase.rawValue)") }
         let s = state(e)
         lastInput = LoomHostClock.now
+        lastTouch = glideTime
         let sample = event.loomTrackpadSample
         if phase.contains(.mayBegin) {
             beginTrackpad(e, sample)
