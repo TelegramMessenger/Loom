@@ -28,7 +28,7 @@ public struct LoomSpokenContent {
     private mutating func gather(_ e: Element, _ readsSensitive: () -> Bool, _ text: (Element) -> String) {
         for child in e.children where !child.style.hidden && LoomFocusTraversal.speaksChild(child, in: e) {
             let s = child.style
-            if s.accessibilityRole == "none" || (s.accessibilityRole == "sensitive" && !readsSensitive()) { continue }
+            if LoomAccessibilityRole.isWithheld(s.accessibilityRole, readsSensitive: readsSensitive()) { continue }
             if state == nil {
                 if let kind = State(role: s.accessibilityRole) {
                     state = (kind, s.accessibilityValue == .null && !s.checkmark.isEmpty ? s.value != 0 : s.accessibilityValue.isTruthy)

@@ -1,9 +1,28 @@
 import Foundation
 
-public struct LoomTextStreamPlan {
+public struct LoomTextStreamPlan: Equatable {
+    public struct Transition: Equatable {
+        public let plan: LoomTextStreamPlan
+        public let outgoingSuffix: CGRect?
+
+        public init(old: String, new: String, aligned: Bool, hasRightToLeft: Bool,
+                    oldSize: CGSize, newSize: CGSize, oldOutset: CGSize, newOutset: CGSize, interrupted: CGFloat?,
+                    advance: (_ isOld: Bool, _ prefixUnits: Int) -> (line: CGFloat, caret: CGFloat)?) {
+            let prefix = aligned && !hasRightToLeft ? LoomStreamedText.sharedPrefix(old, new) : 0
+            func edge(_ isOld: Bool, _ width: CGFloat, _ outset: CGSize) -> CGFloat {
+                guard prefix > 0, let measured = advance(isOld, prefix) else { return -outset.width }
+                return LoomTextStreamPlan.advance(line: measured.line, caret: measured.caret, width: width)
+            }
+            let newPrefix = edge(false, newSize.width, newOutset)
+            plan = LoomTextStreamPlan(size: newSize, outset: newOutset, start: min(newPrefix, interrupted ?? newPrefix), interrupted: interrupted != nil)
+            outgoingSuffix = interrupted == nil && prefix < old.utf16.count ? LoomTextStreamPlan.suffix(of: oldSize, from: edge(true, oldSize.width, oldOutset), outset: oldOutset) : nil
+        }
+    }
+
     public static let edgeWidth: CGFloat = 26
     public static let fadeOut = 0.12
     public static let fadeIn = 0.06
+    public static let timing = LoomTiming.bezier(0.3, 0.1, 0.4, 1)
     private static let leaving = LoomCurve(kind: .timing("easeOut"), duration: fadeOut, delay: 0)
 
     public let start: CGFloat

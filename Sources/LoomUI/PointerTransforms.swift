@@ -13,8 +13,12 @@ final class LoomViewPointerHost: LoomPointerTransformHost {
     }
 
     var isAttached: Bool { view != nil }
-    var input: LoomInputHost { LoomView.input }
+    var reducesMotion: Bool { LoomView.input.reducesMotion }
     var framePeriod: Double { view?.frameClock?.framePeriod ?? 0 }
+
+    func onAccessibilityChange(_ action: @escaping () -> Void) -> LoomEventMonitor? {
+        LoomView.input.onAccessibilityChange(action)
+    }
 
     func startFrames(_ tick: @escaping (Double) -> Void) -> () -> Void {
         guard let view else { return {} }
@@ -63,7 +67,7 @@ final class LoomViewPointerHost: LoomPointerTransformHost {
 
 extension LoomPointerTransformDriver where Host == LoomViewPointerHost {
     convenience init(view: LoomView) {
-        self.init(host: LoomViewPointerHost(view: view), frozen: view.freezesPointerTransforms)
+        self.init(host: LoomViewPointerHost(view: view), frozen: view.freezesPointerTransforms, suspended: view.suspendsPointerTransforms)
     }
 
     func state(of layer: LoomLayer) -> LoomPointerState? {

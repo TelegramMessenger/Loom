@@ -113,16 +113,6 @@ public extension NSView {
         return image
     }
 
-    func snapshotLayers() -> CGImage? {
-        guard let layer else { return nil }
-        let scale = backingScaleFactor
-        let size = CGSize(width: (bounds.width * scale).rounded() / scale, height: (bounds.height * scale).rounded() / scale)
-        return LoomRaster.image(in: CGRect(origin: .zero, size: size), scale: scale) { context in
-            displayLayersForSnapshot()
-            layer.render(in: context)
-        }
-    }
-
     private func displayLayersForSnapshot() {
         layer?.setNeedsDisplay()
         layer?.displayIfNeeded()

@@ -141,4 +141,21 @@ final class TextMorphStepsTests: XCTestCase {
         XCTAssertFalse(morph.isRunning(at: 0.45))
         XCTAssertTrue(morph.steps(at: 0.45).allSatisfy { $0.isNew && $0.pose == .rest })
     }
+
+    func testSharedLineWindowCoalescingBandsAndUnicodeSpaceTrimming() {
+        let changed = LoomTextMorph.changedLines(old: [0..<4, 4..<8, 8..<12], new: [0..<4, 4..<10, 10..<14], window: (5..<7, 5..<9))
+        XCTAssertEqual(changed.old, 1..<2)
+        XCTAssertEqual(changed.new, 1..<2)
+        let runs = LoomTextMorph.coalescedRuns(in: 0..<4) { $0 < 2 ? CGPoint(x: 0, y: 10) : CGPoint(x: 5, y: 10) }
+        XCTAssertEqual(runs.map(\.lines), [0..<2, 2..<4])
+        XCTAssertEqual(runs.map(\.move), [CGPoint(x: 0, y: 10), CGPoint(x: 5, y: 10)])
+        XCTAssertEqual(LoomTextMorph.lineCut(baseline: 15, descent: 3, nextBaseline: 35, nextAscent: 11), 21)
+        XCTAssertEqual(LoomTextMorph.bandGroups(in: 0..<320).count, LoomTextMorph.maxBands)
+        XCTAssertTrue(LoomTextMorph.bandGroups(in: 2..<2).isEmpty)
+        let spaced = "\u{00a0} hi \u{2003}"
+        let trimmed = LoomTextMorph.trimSpaces(in: spaced, bytes: 0..<spaced.utf8.count)
+        XCTAssertEqual(String(decoding: Array(spaced.utf8)[trimmed], as: UTF8.self), "hi")
+        let control = "\u{0001}x\u{0002}"
+        XCTAssertEqual(LoomTextMorph.trimSpaces(in: control, bytes: 0..<control.utf8.count), 0..<3)
+    }
 }

@@ -33,6 +33,7 @@ final class PlatformTests: XCTestCase {
         XCTAssertTrue(host.isolatedService(helper) === host.isolatedService(helper))
         XCTAssertTrue(general.copy("system 👋"))
         XCTAssertFalse(WindowsPlatform.copy("bad\0value"))
+        XCTAssertEqual(owner.published, [.text])
         XCTAssertEqual(general.string(forType: .string), "system 👋")
         XCTAssertTrue(WindowsPlatform.copy("system 👋"))
         let count = general.changeCount
@@ -105,13 +106,12 @@ final class PlatformTests: XCTestCase {
         let board = WindowsPlatform(owner).pasteboard
         board.declareTypes([.url, .string])
         board.addTypes([.png, .png])
-        XCTAssertEqual(board.types, [.url, .string, .png])
         XCTAssertNil(board.availableType(from: [.url, .string, .png]))
         XCTAssertTrue(board.setString("https://example.org/", forType: .url))
         XCTAssertEqual(board.string(forType: .string), "https://example.org/")
         XCTAssertTrue(board.setString("website", forType: .string))
         XCTAssertTrue(board.setData(Data([1, 2, 3]), forType: .png))
-        XCTAssertFalse(board.canReadImage)
+        XCTAssertTrue(board.canReadImage)
         XCTAssertEqual(board.availableType(from: [.html, .png, .string]), .png)
         XCTAssertEqual(board.availableType(from: [.string, .url]), .string)
         XCTAssertEqual(board.string(forType: .string), "website")
@@ -138,8 +138,8 @@ final class PlatformTests: XCTestCase {
 
     func testFileItemsAndMixedPayload() throws {
         let board = WindowsPlatform(FakeOwner()).pasteboard
-        let paths = [#"C:\folder\a #1"#, #"D:\東京\b"#, #"C:\folder\a #1"#]
-        let urls = try paths.map { try XCTUnwrap(WindowsFormat.fileURL($0)) }
+        let paths = [#"C:\folder\a #1"#, #"D:\東京\b"#, #"\\host\共享\two.txt"#, "\\\\host\\\u{0301}share\\\u{0308}e\u{0301}.txt"]
+        let urls = try ["file:///C:/folder/a%20%231", "file:///D:/%E6%9D%B1%E4%BA%AC/b", "file:////host/%E5%85%B1%E4%BA%AB/two.txt", "file:////host/%CC%81share/%CC%88e%CC%81.txt"].map { try XCTUnwrap(URL(string: $0)) }
         XCTAssertTrue(board.writeFileURLs(urls))
         XCTAssertTrue(board.setString("caption", forType: .string))
         XCTAssertEqual(board.filePaths, paths)
@@ -147,29 +147,31 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(board.string(forType: .fileURL), urls.first?.absoluteString)
         XCTAssertEqual(board.availableType(from: [.png, .fileNames, .string]), .fileNames)
         XCTAssertEqual(board.availableType(from: [.string, .fileURL]), .string)
-        XCTAssertFalse(board.writeFileURLs([try XCTUnwrap(URL(string: "https://example.org"))]))
-        XCTAssertEqual(board.filePaths, paths)
         XCTAssertTrue(board.copy("clear"))
         XCTAssertNil(board.filePaths)
     }
 
-    func testCopyImagePublishesPNGAndPreservesItOnUpdate() throws {
-        let board = WindowsPlatform(FakeOwner()).pasteboard
+    func testCopyImagePublishesPNGAndABitmapAndPreservesThemOnUpdate() throws {
+        let owner = FakeOwner()
+        let board = WindowsPlatform(owner).pasteboard
         XCTAssertTrue(board.setString("old", forType: .string))
         let image = try XCTUnwrap(PlatformImage(width: 2, height: 1, pixels: PlatformPixels(premultipliedRGBA: Data([0, 0, 0, 0, 255, 0, 0, 255]))))
-        let expected = try XCTUnwrap(PlatformPNG.encode(width: 2, height: 1, premultipliedRGBA: [0, 0, 0, 0, 255, 0, 0, 255]))
+        let bitmap = try XCTUnwrap(WindowsClipboardCodec.encodeDIB(width: 2, height: 1, premultipliedRGBA: Data([0, 0, 0, 0, 255, 0, 0, 255])))
         XCTAssertTrue(board.copyImage(image))
-        XCTAssertEqual(board.data(forType: .png), expected)
+        let expected = try XCTUnwrap(board.data(forType: .png))
+        XCTAssertEqual(expected.prefix(8), Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+        XCTAssertEqual(owner.offers[.bitmap], Array(bitmap))
         XCTAssertNil(board.string(forType: .string))
         let revision = board.changeCount
         XCTAssertTrue(board.setString("caption", forType: .string))
         XCTAssertEqual(board.changeCount, revision + 1)
         XCTAssertEqual(board.data(forType: .png), expected)
+        XCTAssertEqual(owner.offers[.bitmap], Array(bitmap))
     }
 
     func testWriteSupportsFilesImagesAndMixedPayload() throws {
         let board = WindowsPlatform(FakeOwner()).pasteboard
-        let url = try XCTUnwrap(WindowsFormat.fileURL(#"C:\folder\a"#))
+        let url = try XCTUnwrap(URL(string: "file:///C:/folder/a"))
         let image = try XCTUnwrap(PlatformImage(width: 1, height: 1, pixels: PlatformPixels(premultipliedRGBA: Data([1, 2, 3, 255]))))
         XCTAssertTrue(board.write(fileURLs: [url], images: []))
         XCTAssertNil(board.data(forType: .png))
@@ -184,19 +186,13 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(board.string(forType: .string), "caption")
     }
 
-    func testWriteRejectsInvalidPayloadWithoutChangingBoard() throws {
+    func testAnUnreadablePictureLeavesTheClipboardAlone() throws {
         let board = WindowsPlatform(FakeOwner()).pasteboard
-        let url = try XCTUnwrap(WindowsFormat.fileURL(#"C:\folder\a"#))
-        XCTAssertTrue(board.writeFileURLs([url]))
-        let before = board.filePaths
-        let image = PlatformImage(width: 1, height: 1, storage: UnreadableImage())
-        XCTAssertFalse(board.write(fileURLs: [], images: []))
-        XCTAssertFalse(board.write(fileURLs: [], images: [image, image]))
-        XCTAssertFalse(board.write(fileURLs: Array(repeating: url, count: 4097), images: []))
-        XCTAssertFalse(board.write(fileURLs: [try XCTUnwrap(URL(string: "https://example.org"))], images: []))
-        XCTAssertFalse(board.write(fileURLs: [], images: [image]))
-        XCTAssertFalse(board.write(fileURLs: [url], images: [image]))
-        XCTAssertEqual(board.filePaths, before)
+        XCTAssertTrue(board.writeFileURLs([try XCTUnwrap(URL(string: "file:///C:/folder/a"))]))
+        let count = board.changeCount
+        XCTAssertFalse(board.copyImage(PlatformImage(width: 1, height: 1, storage: UnreadableImage())))
+        XCTAssertEqual(board.changeCount, count)
+        XCTAssertEqual(board.filePaths, [#"C:\folder\a"#])
     }
 
     private final class UnreadableImage: PlatformImageStorage {

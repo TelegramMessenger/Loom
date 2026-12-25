@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -13,6 +14,7 @@ final class OpeningPressStageTests: XCTestCase {
         var screen: Screen? { nil }
         var shown: [Screen] { [] }
         var stage: DesktopStage? { nil }
+        var announcements = Announcements()
         var redraws = 0
 
         func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
@@ -63,7 +65,7 @@ final class OpeningPressStageTests: XCTestCase {
     override func tearDown() {
         for active in [true, false, true] { LoomPortableInput.shared.isActive = active }
         LoomMenuPresenter.closeAll()
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         Screen.isWindowActive = loom_host_active
         LoomView.makeSurface = nil
         LoomHostMotion.onNeedsFrame = nil
@@ -172,6 +174,46 @@ final class OpeningPressStageTests: XCTestCase {
         click(try row(2))
         XCTAssertEqual(picked, [[2]])
         XCTAssertTrue(menu.isClosed)
+    }
+
+    private func typeAndChooseAboveAField(throughWindow: Bool) throws {
+        try open()
+        let field = LoomView(document: try LoomCompiler.compile("Rect()"), frame: CGRect(x: 20, y: 350, width: 300, height: 40), trust: .app), editor = LoomTypesetEditor()
+        window.root.addSubview(field)
+        editor.attach(to: field)
+        defer { editor.detach() }
+        up(try pressOpener())
+        settle()
+        if throughWindow {
+            menu.usesWindowKeyboardRouting = true
+            window.router.setKey(LoomWindowRouter.anyKey, with: self, priority: .modal) { [unowned self] in menu.isClosed ? .rejected : menu.handleKeyDown($0) ? .invoked : .rejected }
+        }
+        XCTAssertTrue(window.makeFirstResponder(field))
+        settle()
+        typeText(0, session: 0, text: "d")
+        XCTAssertEqual(menu.levels.first?.selected, 2)
+        XCTAssertEqual(editor.string, "")
+        click(try row(1))
+        XCTAssertEqual(picked, [[1]])
+        settle()
+        XCTAssertTrue(window.firstResponder === field)
+        typeText(0, session: 0, text: "d")
+        XCTAssertEqual(editor.string, "d")
+    }
+
+    func testAnOpenMenuTakesTheLettersAndAClickInItLeavesTheKeyboardInTheField() throws { try typeAndChooseAboveAField(throughWindow: false) }
+    func testAMenuThatHearsTheKeysOfTheWindowTakesTheLettersToo() throws { try typeAndChooseAboveAField(throughWindow: true) }
+
+    func testAPageBelowHearsNoKeysWhileAMenuIsOpenAndNothingHasTheKeyboard() throws {
+        try open("on key(name) { emit(\"page\", name) }\n" + Self.page)
+        up(try pressOpener())
+        settle()
+        window.makeFirstResponder(nil)
+        events = []
+        for name in ["down", "down", "enter"] { LoomDesktop.key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), 0) }
+        settle()
+        XCTAssertEqual(picked, [[1]])
+        XCTAssertEqual(events, [])
     }
 
     func testAReleaseBesideTheMenuKeepsItOpenAndEndsThePressedLook() throws {

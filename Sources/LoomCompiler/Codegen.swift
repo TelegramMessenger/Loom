@@ -1387,14 +1387,15 @@ struct Codegen {
         var kind = named
         var args = args
         if kind == .list {
-            kind = try listAxis(&args, loc)
+            kind = try horizontalAxis(&args, loc, view: "List") ? .hlist : .list
             if name == "LazyGrid" || name == "LazyVGrid" {
                 if let first = args.indices.first(where: { args[$0].label == nil }), case .expr = args[first].value { args[first].label = "columns" }
                 guard kind == .list, args.contains(where: { $0.label == "columns" || $0.label == "minCellWidth" }) else { throw error("\(name) needs columns: or minCellWidth:", loc) }
             }
         }
         if kind == .scroll {
-            kind = try scrollAxis(&args, loc)
+            kind = try horizontalAxis(&args, loc, view: "ScrollView") ? .hscroll : .scroll
+            if kind == .scroll, args.contains(where: { $0.label == "reveal" }) { throw error("reveal: needs ScrollView(.horizontal)", loc) }
         }
         var modifiers = modifiers
         if kind == .scene3D, let at = modifiers.firstIndex(where: { $0.name == "hoverPaused" }) {
@@ -1819,8 +1820,8 @@ struct Codegen {
         return split < rest.endIndex ? try masked(wrapper, Array(rest[split...]), scope: scope) : wrapper
     }
 
-    func listAxis(_ args: inout [Arg], _ loc: Location) throws -> NodeKind {
-        var kind = NodeKind.list
+    func horizontalAxis(_ args: inout [Arg], _ loc: Location, view: String) throws -> Bool {
+        var horizontal = false
         var kept: [Arg] = []
         for a in args {
             guard a.label == nil || a.label == "axis", case let .expr(e) = a.value else { kept.append(a); continue }
@@ -1829,43 +1830,18 @@ struct Codegen {
             case let .enumCase(v, _): axis = v
             case let .literal(.string(v)) where a.label == "axis": axis = v
             default:
-                if a.label == "axis" { throw error("List axis must be .horizontal or .vertical", a.loc ?? loc) }
+                if a.label == "axis" { throw error("\(view) axis must be .horizontal or .vertical", a.loc ?? loc) }
                 kept.append(a)
                 continue
             }
             switch axis {
-            case "horizontal": kind = .hlist
-            case "vertical": kind = .list
-            default: throw error("List axis must be .horizontal or .vertical", a.loc ?? loc)
+            case "horizontal": horizontal = true
+            case "vertical": horizontal = false
+            default: throw error("\(view) axis must be .horizontal or .vertical", a.loc ?? loc)
             }
         }
         args = kept
-        return kind
-    }
-
-    func scrollAxis(_ args: inout [Arg], _ loc: Location) throws -> NodeKind {
-        var kind = NodeKind.scroll
-        var kept: [Arg] = []
-        for a in args {
-            guard a.label == nil || a.label == "axis", case let .expr(e) = a.value else { kept.append(a); continue }
-            let axis: String
-            switch e {
-            case let .enumCase(v, _): axis = v
-            case let .literal(.string(v)) where a.label == "axis": axis = v
-            default:
-                if a.label == "axis" { throw error("ScrollView axis must be .horizontal or .vertical", a.loc ?? loc) }
-                kept.append(a)
-                continue
-            }
-            switch axis {
-            case "horizontal": kind = .hscroll
-            case "vertical": kind = .scroll
-            default: throw error("ScrollView axis must be .horizontal or .vertical", a.loc ?? loc)
-            }
-        }
-        if kind == .scroll, kept.contains(where: { $0.label == "reveal" }) { throw error("reveal: needs ScrollView(.horizontal)", loc) }
-        args = kept
-        return kind
+        return horizontal
     }
 
     mutating func positional(kind: NodeKind, index: Int, arg: Arg, props: inout [Prop], children: inout [Int32], scope: Scope, loc: Location, exclusive: Bool = false) throws {

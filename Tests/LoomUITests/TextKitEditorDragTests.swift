@@ -81,6 +81,24 @@ final class TextKitEditorDragTests: XCTestCase {
         XCTAssertEqual(editor.string, "one two three")
     }
 
+    func testCopyWithinTheEditorKeepsTheOriginalAttributes() {
+        let (editor, view, window) = makeEditor()
+        window.contentView?.addSubview(view)
+        let tag = NSAttributedString.Key("tag")
+        editor.setAttributedText(NSAttributedString(string: "one two", attributes: [.font: NSFont.systemFont(ofSize: 15), tag: "value"]))
+        editor.select(NSRange(location: 0, length: 4))
+        editor.draggedRange = editor.selection
+        let board = pasteboard("one ")
+        defer { board.releaseGlobally() }
+        XCTAssertEqual(editor.performDrop(pasteboard: board, at: point(editor, 7), fromSelf: true, allowed: .copy), true)
+        editor.finishTextDrag(operation: .copy)
+        XCTAssertEqual(editor.string, "one twoone ")
+        XCTAssertEqual(editor.selection, NSRange(location: 7, length: 4))
+        XCTAssertEqual(editor.attributedText.attribute(tag, at: 7, effectiveRange: nil) as? String, "value")
+        view.undo(nil)
+        XCTAssertEqual(editor.string, "one two")
+    }
+
     func testAMoveTheHostRefusesKeepsTheDraggedText() {
         let (editor, view, window) = makeEditor()
         window.contentView?.addSubview(view)

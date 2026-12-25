@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -129,8 +130,9 @@ final class ToggleMotionTests: XCTestCase {
         XCTAssertFalse(turned.wakes)
         screen.down(CGPoint(x: 10, y: 12), button: 0, clicks: 1, modifiers: 0)
         _ = try draw(screen, at: 2)
-        XCTAssertEqual(try draw(screen, at: 2.1).slide.lift, 0)
-        XCTAssertTrue(screen.painter.lenses.isEmpty)
+        let held = try draw(screen, at: 2.1).slide
+        XCTAssertEqual(held.lift, 0)
+        XCTAssertFalse(held.lens.isInstalled)
     }
 
     private func shot(_ screen: Screen) throws -> Data {

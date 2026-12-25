@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomAudio
 import LoomCompiler
@@ -107,6 +108,48 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "log"), .list([.string("in")]))
         XCTAssertEqual(slot.view.frame, view.rect(of: try XCTUnwrap(view.element(id: "slot"))))
         XCTAssertEqual(slot.view.frame.minY, 80)
+    }
+
+    func testASlotMovesWithTheAnimatedOffsetOfAViewAroundIt() throws {
+        let (stage, view, slot) = try slotted("""
+        state y = 40
+        on go(animated) { if animated { withAnimation(0.2) { y = 0 } } else { y = 40 } }
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) { Media("slot").frame(width: 20, height: 10) }.frame(width: 40, height: 30).cornerRadius(6).clip().offset(y: y)
+        }.fillWidth().fillHeight()
+        """)
+        let clock = LoomHostMotion.now, start = HeldClock.start
+        defer { LoomHostMotion.now = clock }
+        func draw(at time: Double) {
+            LoomHostMotion.now = { start + time }
+            stage.arrange(in: CGSize(width: 100, height: 100), scale: 1, time: time)
+            stage.screen.frame(CGSize(width: 100, height: 100), scale: 1, time: time)
+        }
+        draw(at: 0)
+        XCTAssertEqual(slot.view.shownFrame.minY, 40)
+        XCTAssertNil(slot.view.slid)
+        XCTAssertTrue(view.runtime.handle("go", [.bool(true)]))
+        view.updateNow()
+        draw(at: 0)
+        draw(at: 0.1)
+        let shown = slot.view.shownFrame.minY
+        XCTAssertGreaterThan(shown, 5)
+        XCTAssertLessThan(shown, 35)
+        XCTAssertEqual(slot.view.shownClips.viewport?.minY ?? -1, shown, accuracy: 0.001, "what clips it moves with it")
+        XCTAssertEqual(slot.view.shownClips.rounded.map(\.rect.minY), [shown], "and so do its round corners")
+        draw(at: 0.3)
+        XCTAssertEqual(slot.view.shownFrame.minY, 0)
+        XCTAssertTrue(view.runtime.handle("go", [.bool(false)]))
+        view.updateNow()
+        draw(at: 0.4)
+        XCTAssertEqual(slot.view.shownFrame.minY, 40, "a change without an animation is there at once")
+    }
+
+    func testATimePickerTakesTheFocusOfItsView() throws {
+        let (stage, view, _) = try slotted("TimePicker(time: [\"hours\": 9, \"minutes\": 5]).frame(width: 90, height: 30).id(\"time\")")
+        drawFrames(of: stage)
+        XCTAssertTrue(view.surface.focusInput(try XCTUnwrap(view.element(id: "time"))))
+        XCTAssertNotNil((view.surface as? Screen)?.painter.timeEntry)
     }
 
     func testASlotFollowsAScrollAndWhatTheDocumentDerivesFromIt() throws {
@@ -634,12 +677,13 @@ final class DesktopStageTests: XCTestCase {
     override func setUp() {
         super.setUp()
         DesktopStage.install()
+        HeldClock.catchUp()
     }
 
     override func tearDown() {
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
+        HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
         NavigationBarStyle.skinned = nil
         (window, navigation, stage) = (nil, nil, nil)
@@ -4647,6 +4691,7 @@ final class DesktopStageTests: XCTestCase {
         var screen: Screen? { nil }
         var shown: [Screen] { [] }
         var stage: DesktopStage? { nil }
+        var announcements = Announcements()
 
         func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
         func retitle(_ title: String) {}
@@ -5151,6 +5196,49 @@ final class DesktopStageTests: XCTestCase {
         view.setPointerRoll(0.2, reference: "card")
         rests()
         XCTAssertEqual(heard, last + 1)
+    }
+
+    func testFreezesAndSuspendsPointerTransformsMatchTheHostRules() throws {
+        let source = "ZStack { Rect().fill(\"#ff0000\").frame(width: 200, height: 100).pointerTransform(reference: \"card\", pitch: 6.5, yaw: 6.5, perspective: 800, returnSpring: 0).id(\"face\") }.frame(width: 200, height: 100).id(\"card\")"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 100, y: 100, width: 200, height: 100), trust: .app)
+        try show(view)
+        let card = try XCTUnwrap(view.surface as? Screen)
+        mouse(0, 290, 110, 0, 0, 0)
+        for _ in 0..<12 { draw(after: 1.0 / 60) }
+        let held = try XCTUnwrap(view.pointerState(of: "face"))
+        XCTAssertGreaterThan(held.hover, 0)
+        XCTAssertGreaterThan(held.x, 0)
+        view.freezesPointerTransforms = true
+        draw(after: 1.0 / 60)
+        XCTAssertNil(card.painter.wake)
+        mouse(0, 110, 190, 0, 0, 0)
+        XCTAssertFalse(card.awaitsFrame)
+        for _ in 0..<60 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(view.pointerState(of: "face"), held)
+        view.freezesPointerTransforms = false
+        XCTAssertTrue(card.awaitsFrame)
+        for _ in 0..<240 { draw(after: 1.0 / 60) }
+        let resumed = try XCTUnwrap(view.pointerState(of: "face"))
+        XCTAssertLessThan(resumed.x, 0)
+        XCTAssertGreaterThan(resumed.y, 0)
+        XCTAssertEqual(resumed.hover, 1, accuracy: 0.01)
+        view.suspendsPointerTransforms = true
+        XCTAssertTrue(card.awaitsFrame)
+        for _ in 0..<300 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+        XCTAssertNil(card.painter.wake)
+        mouse(0, 290, 110, 0, 0, 0)
+        XCTAssertFalse(card.awaitsFrame)
+        for _ in 0..<60 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+        view.suspendsPointerTransforms = false
+        for _ in 0..<5 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+        mouse(0, 290, 110, 0, 0, 0)
+        for _ in 0..<120 { draw(after: 1.0 / 60) }
+        XCTAssertGreaterThan(try XCTUnwrap(view.pointerState(of: "face")).hover, 0.5)
+        view.isHidden = true
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
     }
 
     func testAHostedDocumentLeavesThePointerToItsHost() throws {
@@ -5872,6 +5960,33 @@ final class DesktopStageTests: XCTestCase {
         view.update(context: context(.standard), document: try LoomCompiler.compile("state next = 1\n" + source))
         settle()
         XCTAssertTrue(try keeps())
+    }
+
+    func testAPressOnAPageThatTakesNoFocusLeavesTheFieldItsKeyboard() throws {
+        let root = LoomHostView(frame: CGRect(origin: .zero, size: size))
+        func page(_ source: String, at y: CGFloat) throws -> LoomView {
+            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: y, width: 200, height: 40), trust: .app)
+            root.addSubview(view)
+            return view
+        }
+        let search = try page("state query = \"\"\nTextField(\"Search\", text: $query).frame(width: 200, height: 30).id(\"query\")", at: 0)
+        let tabs = try page("state chosen = 0\nHStack(spacing: 0) { Rect().fill(.accent).frame(width: 60, height: 30).onTap { chosen = chosen + 1 }.id(\"tab\") Rect().frame(width: 60, height: 30).id(\"gap\") }", at: 50)
+        let name = try page("state name = \"\"\nTextField(\"Name\", text: $name).frame(width: 200, height: 30).id(\"name\")", at: 90)
+        name.acceptsFocus = false
+        try show(root)
+        for (takes, taps) in [(true, 1), (false, 2)] {
+            tabs.acceptsFocus = takes
+            for part in ["gap", "tab"] {
+                try click("query", in: search)
+                XCTAssertEqual(search.focusedFieldId, "query")
+                try click(part, in: tabs)
+                XCTAssertEqual(search.focusedFieldId == "query", !takes, part)
+            }
+            XCTAssertEqual(tabs.runtime.value(of: "chosen"), .int(taps))
+        }
+        try click("name", in: name)
+        XCTAssertEqual(name.focusedFieldId, "name")
+        XCTAssertNotEqual(search.focusedFieldId, "query")
     }
 
     func testATapMarkedForTheWindowIgnoresWhatCoversItAtTheRelease() throws {

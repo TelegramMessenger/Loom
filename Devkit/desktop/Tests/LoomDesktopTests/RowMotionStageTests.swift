@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -24,7 +25,8 @@ final class RowMotionStageTests: XCTestCase {
     }
 
     override func tearDown() {
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage, Desktop.draw) = ([], nil, nil, nil, nil)
+        Desktop.endDocuments()
+        Desktop.draw = nil
         LoomView.makeSurface = nil
         Desktop.ahead += 2
         LoomHostMotion.now = { LoomHostClock.now }

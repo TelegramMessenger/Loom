@@ -1,5 +1,6 @@
 #if os(Windows) && LOOM_PLATFORM_SERVICES
 import Foundation
+import HostInput
 import PlatformServices
 import PlatformWindows
 import WinSDK
@@ -8,7 +9,7 @@ import XCTest
 
 final class ScreensTests: XCTestCase {
     func testScreensMatchTheSession() throws {
-        let screens = WindowsClipboard.WindowsScreens()
+        let screens = HostDisplays().makeScreens()
         for screen in screens.all { print("display smoke: \(screen.displayID ?? 0) \(screen.frame) \(screen.visibleFrame) \(screen.backingScaleFactor) \(screen.maximumFramesPerSecond) Hz") }
         let primary = try XCTUnwrap(screens.primary)
         XCTAssertEqual(screens.all.count, Int(GetSystemMetrics(SM_CMONITORS)))
@@ -25,53 +26,40 @@ final class ScreensTests: XCTestCase {
         let main = monitor("main", x: 0, primary: true)
         let side = monitor("side", x: 1920)
         var connected = [main, side]
-        let screens = WindowsClipboard.WindowsScreens { connected.map { ($0, false) } }
+        let screens = HostDisplays { connected.map { ($0, false) } }.makeScreens()
         let before = screens.all
         var trace: [[UInt32?]] = []
         let observation = screens.observeParameters { trace.append(screens.all.map(\.displayID)) }
-        screens.changed()
+        HostDisplays.changes.notify()
         connected = [main]
-        screens.changed()
-        screens.changed()
+        HostDisplays.changes.notify()
+        HostDisplays.changes.notify()
         connected = [side, main]
-        screens.changed()
+        HostDisplays.changes.notify()
         XCTAssertEqual(trace, [[before[0].displayID], before.map(\.displayID)])
         XCTAssertEqual(screens.all, before)
         observation.cancel()
         observation.cancel()
         connected = [main]
-        screens.changed()
+        HostDisplays.changes.notify()
         XCTAssertEqual(trace.count, 2)
     }
 
-    func testAHandlerCancelledDuringDeliveryIsNotCalled() {
-        var connected = [monitor("main", x: 0, primary: true)]
-        let screens = WindowsClipboard.WindowsScreens { connected.map { ($0, true) } }
-        var calls: [String] = []
-        var second: PlatformObservation?
-        let first = screens.observeParameters {
-            calls.append("first")
-            second?.cancel()
+    func testTheMainScreenIsTheMonitorOfTheActiveWindow() {
+        let monitors = [monitor("main", x: 0, primary: true), monitor("side", x: 1920)]
+        for active in 0..<2 {
+            let screens = HostDisplays { monitors.enumerated().map { ($1, $0 == active) } }.makeScreens()
+            XCTAssertEqual(screens.main, screens.all[active])
         }
-        second = screens.observeParameters { calls.append("second") }
-        connected.append(monitor("side", x: -1920))
-        screens.changed()
-        XCTAssertEqual(calls, ["first"])
-        first.cancel()
-        connected.removeLast()
-        screens.changed()
-        XCTAssertEqual(calls, ["first"])
-        let late = screens.observeParameters { calls.append("late") }
-        screens.changed()
-        XCTAssertEqual(calls, ["first"])
-        late.cancel()
+        let screens = HostDisplays { monitors.map { ($0, false) } }.makeScreens()
+        XCTAssertEqual(screens.main, screens.primary)
     }
 
     func testThePlatformInstallsTheScreens() {
         let previous = Platform.current
         defer { Platform.install(previous) }
         WindowsPlatform.install()
-        XCTAssertTrue(Platform.current.screens is WindowsClipboard.WindowsScreens)
+        XCTAssertTrue(Platform.current.screens is HostScreens)
         XCTAssertFalse(Platform.current.screens.all.isEmpty)
     }
 

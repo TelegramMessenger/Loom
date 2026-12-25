@@ -443,12 +443,18 @@ public enum LoomFontFeatures {
 public struct FontSpec: Hashable {
     public var style: String? = nil
     public var size: CGFloat? = nil
+    public var familyIndex: UInt8 = 0
     public var featureSet: UInt16 = 0
     public var weight: String? = nil
     public var monospaced: Bool? = nil
     public var digits: Bool? = nil
     public var lineHeightBits: UInt16 = 0
     public var design: UInt8 = 0
+
+    public var family: String? {
+        get { LoomFontFamilies.name(of: familyIndex) }
+        set { familyIndex = newValue.map { LoomFontFamilies.index(of: $0) } ?? 0 }
+    }
 
     public init(style: String? = nil, size: CGFloat? = nil, weight: String? = nil, monospaced: Bool? = nil, digits: Bool? = nil, lineHeightBits: UInt16 = 0, design: UInt8 = 0, features: String? = nil) {
         self.style = style
@@ -464,6 +470,7 @@ public struct FontSpec: Hashable {
     public func merged(with parent: FontSpec) -> FontSpec {
         var merged = FontSpec(style: style ?? parent.style, size: size ?? (style == nil ? parent.size : nil), weight: weight ?? (style == nil ? parent.weight : nil), monospaced: monospaced ?? parent.monospaced, digits: monospaced == nil ? digits ?? parent.digits : digits, lineHeightBits: lineHeightBits != 0 ? lineHeightBits : parent.lineHeightBits, design: design != 0 ? design : parent.design)
         merged.featureSet = featureSet != 0 ? featureSet : parent.featureSet
+        merged.familyIndex = familyIndex != 0 || monospaced == true ? familyIndex : parent.familyIndex
         return merged
     }
 

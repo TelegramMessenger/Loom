@@ -2,6 +2,7 @@
 import CLoomHost
 import Foundation
 import LoomNavigation
+import LoomRenderer
 import LoomUI
 #if LOOM_PLATFORM_SERVICES && os(Linux)
 import LinuxPortal
@@ -41,7 +42,7 @@ extension Desktop {
 extension DesktopStage {
     func show() {
         Desktop.stage = self
-        Desktop.begin(with: Desktop.Layer(document: screen, card: nil))
+        Desktop.screen = screen
         Desktop.back = { [weak self] in self?.takesKey("escape", modifiers: 0) ?? false }
     }
 }
@@ -79,7 +80,7 @@ public final class LoomHostProgram {
             Desktop.installSpeller(Speller.make())
         }
         Desktop.followMainQueue()
-        DesktopStage.install()
+        DesktopStage.install(presenter: PresentedWindows.shared)
     }
 
     public func run(_ window: LoomViewWindow, title: String, buttons: CGPoint? = nil) throws -> Bool {

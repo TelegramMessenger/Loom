@@ -12,6 +12,7 @@ import WindowsClipboard
 import WinSDK
 #endif
 import Foundation
+import LoomRenderer
 
 enum RunLoopAlarm {
     static var ring: () -> Void = { loom_host_signal() }

@@ -133,6 +133,8 @@ public extension LoomHostView {
 
     var isAnimatingKeyframes: Bool { (backing as? LoomViewLayer)?.keyframes != nil }
 
+    var isAppearing: Bool { alphaValue > 0 && (isFading || (backing as? LoomViewLayer)?.keyframes?.isOver == false) }
+
     var shownClips: (viewport: CGRect?, rounded: [LoomRoundedClip]) {
         let followed = (backing as? LoomViewLayer)?.runs?.pose.followed
         if followed == nil, clipLag == nil, let slid, let clips = (superview as? LoomView)?.clips(of: self, slid: slid) { return clips }

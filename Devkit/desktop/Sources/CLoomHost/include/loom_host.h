@@ -203,6 +203,7 @@ typedef struct {
     float advance;
 } LoomLabelMask;
 bool loom_glass_supported(void);
+bool loom_renderer_is_software(void);
 bool loom_glass(LoomGlassProgram program);
 bool loom_glass_content_begin(void);
 bool loom_glass_content_end(float x, float y, uint32_t width, uint32_t height);
@@ -248,11 +249,13 @@ bool loom_program_blur(float across, float down, LoomTextureNumbers pass, uint32
 static inline bool loom_program_soften(float across, float down, const float *_Nonnull pass, size_t count, uint32_t columns, const uint8_t *_Nonnull before, size_t before_length, uint32_t before_columns, uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_program_blur(across, down, (LoomTextureNumbers){pass, count}, columns, (LoomTextureBytes){before, before_length}, before_columns, (LoomMaskBuffer){data, length});
 }
-uint32_t loom_texture_open(uint32_t columns, uint32_t rows, LoomTextureBytes bgra, LoomTextureNumbers numbers);
-static inline uint32_t loom_texture_load(uint32_t columns, uint32_t rows, const uint8_t *_Nonnull bgra, size_t length, const float *_Nonnull numbers, size_t count) {
-    return loom_texture_open(columns, rows, (LoomTextureBytes){bgra, length}, (LoomTextureNumbers){numbers, count});
+uint32_t loom_texture_open(uint32_t columns, uint32_t rows, LoomTextureBytes bgra, LoomTextureNumbers numbers, bool is_reduced);
+static inline uint32_t loom_texture_load(uint32_t columns, uint32_t rows, const uint8_t *_Nonnull bgra, size_t length, const float *_Nonnull numbers, size_t count, bool is_reduced) {
+    return loom_texture_open(columns, rows, (LoomTextureBytes){bgra, length}, (LoomTextureNumbers){numbers, count}, is_reduced);
 }
 void loom_texture_close(uint32_t texture);
+typedef struct { float r, g, b, a; } LoomTexel;
+LoomTexel loom_texture_sample(uint32_t texture, uint32_t wrap, bool linear, float x, float y, float level);
 
 uint32_t loom_image_open(const char *_Nonnull path);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomImageBytes;
@@ -458,6 +461,10 @@ bool loom_assistive_observe(void (*_Nonnull changed)(void));
 void loom_assistive_stop(void);
 typedef struct { uint8_t bytes[16]; } LoomLocalAddress;
 LoomLocalAddress loom_local_address(void);
+void loom_window_icon_push(uint32_t width, uint32_t height, LoomImageBytes rgba);
+static inline void loom_window_icon(uint32_t width, uint32_t height, const uint8_t *_Nonnull rgba, size_t length) {
+    loom_window_icon_push(width, height, (LoomImageBytes){rgba, length});
+}
 typedef struct { uint32_t width, height, rotation; bool bt601, full; int64_t time; } LoomCameraFrame;
 #ifdef _WIN32
 void loom_camera_start(uint32_t id, const char *_Nonnull link, bool (*_Nonnull active)(uint32_t), void (*_Nonnull frame)(uint32_t, LoomCameraFrame), void (*_Nonnull finish)(uint32_t, uint32_t));
@@ -560,6 +567,7 @@ bool loom_notify_icon_modify(uint32_t id);
 void loom_notify_icon_remove(uint32_t id);
 bool loom_taskbar_badge(const char *_Nonnull text, const char *_Nonnull description);
 void loom_taskbar_flash(uint32_t times);
+void loom_window_icon_sender(void (*_Nonnull send)(uint64_t window, uint32_t size, uint64_t icon));
 void loom_window_observe(void (*_Nonnull changed)(uint64_t window), void (*_Nonnull ending)(void));
 void loom_workspace_observe(void (*_Nonnull sleeping)(bool sleeping));
 void loom_session_observe(uint32_t id, void (*_Nonnull event)(uint32_t id, uint32_t kind, uint32_t value));
@@ -774,11 +782,11 @@ bool loom_toasts_show(const char *_Nonnull xml, const char *_Nonnull tag, const 
 bool loom_toasts_list(const char *_Nonnull group, void (*_Nonnull shown)(const char *_Nonnull tag));
 void loom_toasts_remove(const char *_Nonnull tag, const char *_Nonnull group);
 void loom_toasts_clear(void);
-size_t loom_clipboard_size(uint32_t kind);
-bool loom_clipboard_read(uint32_t kind, LoomClipboardBuffer bytes);
-bool loom_clipboard_write(uint32_t kind, LoomClipboardBytes bytes);
-static inline bool loom_read_bytes(uint32_t kind, uint8_t *_Nonnull data, size_t length) {
-    return loom_clipboard_read(kind, (LoomClipboardBuffer){data, length});
+size_t loom_clipboard_size(uint32_t format);
+bool loom_clipboard_read(uint32_t format, LoomClipboardBuffer bytes);
+bool loom_clipboard_write(uint32_t format, LoomClipboardBytes bytes);
+static inline bool loom_read_bytes(uint32_t format, uint8_t *_Nonnull data, size_t length) {
+    return loom_clipboard_read(format, (LoomClipboardBuffer){data, length});
 }
 static inline int64_t loom_protect_bytes(bool opens, const uint8_t *_Nonnull data, size_t length, const uint8_t *_Nonnull entropy, size_t entropy_length) {
     return loom_protection_run(opens, (LoomClipboardBytes){data, length}, (LoomClipboardBytes){entropy, entropy_length});
@@ -786,8 +794,8 @@ static inline int64_t loom_protect_bytes(bool opens, const uint8_t *_Nonnull dat
 static inline bool loom_take_protected(uint8_t *_Nonnull data, size_t length) {
     return loom_protection_take((LoomClipboardBuffer){data, length});
 }
-static inline bool loom_write_bytes(uint32_t kind, const uint8_t *_Nonnull data, size_t length) {
-    return loom_clipboard_write(kind, (LoomClipboardBytes){data, length});
+static inline bool loom_write_bytes(uint32_t format, const uint8_t *_Nonnull data, size_t length) {
+    return loom_clipboard_write(format, (LoomClipboardBytes){data, length});
 }
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
@@ -897,6 +905,7 @@ typedef struct {
     bool primary;
 } LoomMonitor;
 bool loom_monitors_observe(void (*_Nonnull changed)(void));
+LoomArea loom_monitors_front(void);
 void loom_monitors_list(void (*_Nonnull monitor)(const char *_Nonnull name, LoomMonitor monitor));
 void loom_input_observe(void (*_Nonnull received)(void));
 int64_t loom_idle_mutter(void);

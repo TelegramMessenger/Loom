@@ -105,6 +105,9 @@ public protocol LoomViewSurface: AnyObject {
     func highlight(_ highlights: [LoomTextHighlight])
     func pointerState(of element: Element) -> LoomPointerState?
     func setPointerRoll(_ roll: Double, reference: String)
+    var freezesPointerTransforms: Bool { get set }
+    var suspendsPointerTransforms: Bool { get set }
+    func resetPointerTransforms()
     func hit(_ point: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)?
     func pulse(_ element: Element, since: TimeInterval)
 }
@@ -293,6 +296,15 @@ public extension LoomViewSurface {
     func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
     func pointerState(of element: Element) -> LoomPointerState? { nil }
     func setPointerRoll(_ roll: Double, reference: String) {}
+    var freezesPointerTransforms: Bool {
+        get { false }
+        set {}
+    }
+    var suspendsPointerTransforms: Bool {
+        get { false }
+        set {}
+    }
+    func resetPointerTransforms() {}
     var pointerCursor: ((CGPoint) -> String?)? {
         get { nil }
         set {}
@@ -309,11 +321,6 @@ public struct LoomViewSurfaceRequest {
     public let trust: LoomTrust
     public let environment: LoomEnvironment
     public let gradientSpaces: LoomSurfaceGradientSpaces
-}
-
-public enum LoomWindowChange {
-    case attachment(LoomPlatformWindow?)
-    case backingProperties(LoomPlatformWindow)
 }
 
 final class LoomPlainSurface: LoomViewSurface {
@@ -385,6 +392,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var acceptsFocus = true
     public var passesThroughUnpainted = false
     public var onEmit: ((String, [Value]) -> Void)?
+    public var suspendsPointerTransforms = false { didSet { if suspendsPointerTransforms != oldValue { surface.suspendsPointerTransforms = suspendsPointerTransforms } } }
+    public var freezesPointerTransforms = false { didSet { if freezesPointerTransforms != oldValue { surface.freezesPointerTransforms = freezesPointerTransforms } } }
     public var onFrameSizeChange: ((_ previous: CGSize, _ current: CGSize) -> Void)?
     public var onHostLayout: (() -> Void)?
     public var onWindowChange: ((LoomWindowChange) -> Void)?
@@ -696,6 +705,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public override func viewDidHide() {
         onHostHide?()
+        surface.resetPointerTransforms()
         syncHostedPlayback()
     }
 
@@ -986,6 +996,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.textFieldInset = textFieldInset
         surface.allowsSwipe = swipe
         surface.dragThreshold = dragThreshold
+        surface.freezesPointerTransforms = freezesPointerTransforms
+        surface.suspendsPointerTransforms = suspendsPointerTransforms
         adoptSwipeHooks()
         surface.textRules = textRules
         attachPlugins()
@@ -1604,20 +1616,23 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public override func viewWillMove(toWindow window: LoomViewWindow?) {
         super.viewWillMove(toWindow: window)
-        if self.window != nil, self.window !== window { (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses() }
+        if self.window !== window {
+            if self.window != nil { (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses() }
+            surface.resetPointerTransforms()
+        }
         isPointerInside = false
         onWindowWillChange?(window)
     }
 
     public override func liveResizeChanged(_ resizing: Bool) {
-        onLiveResize?(resizing ? .began : .ended)
+        notifyLiveResize(resizing)
         super.liveResizeChanged(resizing)
     }
 
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         rescaleHostedLayers()
-        window.map { onWindowChange?(.backingProperties($0)) }
+        notifyWindowBackingChange()
     }
 
     public override func viewDidMoveToWindow() {
@@ -1638,7 +1653,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         observeControlFocus()
         observeVisibleRect()
         plugins.forEach { $0.windowChanged(self) }
-        onWindowChange?(.attachment(window))
+        notifyWindowAttachment()
     }
 
     public override var nextResponder: LoomHostView? {

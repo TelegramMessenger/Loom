@@ -574,7 +574,8 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
         growth.map(rest)
     }
 
-    package var slid: CGPoint? { isSliding ? CGPoint(x: motion.presentation.positionX, y: motion.presentation.positionY) : nil }
+    public var comingSlide: CGPoint?
+    public var slid: CGPoint? { isSliding ? CGPoint(x: motion.presentation.positionX, y: motion.presentation.positionY) : nil }
 
     package var travel: [CGFloat]? {
         guard isSliding || isGrowing else { return nil }

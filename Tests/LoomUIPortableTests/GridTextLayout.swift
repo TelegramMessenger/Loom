@@ -164,7 +164,7 @@ final class GridEditor: LoomTextEditor {
     }
 
     override func pastedText(rich: Bool) -> NSAttributedString? { clipboard }
-    override func startDrag(_ text: NSAttributedString, frame: CGRect, event: LoomInputEvent) { dragged = text.string }
+    override func startDrag(_ range: NSRange, event: LoomInputEvent) { dragged = exportedText(in: range).string }
     override func revealInEnclosingView(_ rect: CGRect) { revealed = rect }
 
     override func checkingResults(in range: NSRange, spelling: Bool, grammar: Bool, typingAt _: Int?) -> [LoomTextCheckingSession.CheckResult] {

@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -48,6 +49,19 @@ final class ChildScreenTests: XCTestCase {
             } else {
                 XCTAssertEqual(screen.meta("width"), .int(200))
             }
+        }
+    }
+
+    func testANoticeStaysForItsTimeInAWindowThatHasBeenOpenForLonger() throws {
+        let window = try open("state shown = false\nVStack { if shown { Media(\"screen:notice\").frame(width: 200, height: 100) } }")
+        let notice = try open("state closed = false\non appear() { after(5) { closed = true } }\nText(\"Copied\")")
+        window.embedded = { $0 == "screen:notice" ? notice : nil }
+        for time in [0.0, 60] { window.frame(size, scale: 1, time: time) }
+        notice.send("appear")
+        window.show(["shown": .bool(true)])
+        for (time, closed) in [(60.0, false), (64.9, false), (65.1, true)] {
+            window.frame(size, scale: 1, time: time)
+            XCTAssertEqual(notice.runtime.value(of: "closed"), .bool(closed), "\(time)")
         }
     }
 
