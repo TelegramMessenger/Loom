@@ -107,7 +107,7 @@ enum ScreenCheck {
         return count
     }
 
-    private static func host(scale: Double, _ turn: () throws -> Bool) throws {
+    static func host(scale: Double, _ turn: () throws -> Bool) throws {
         let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: image) }
         var failure: Error?
