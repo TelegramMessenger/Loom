@@ -159,7 +159,7 @@ final class ShaderTextures {
     }
 
     func finish(turn: Int) -> Bool {
-        guard !parsed.isEmpty || !held.isEmpty else { return false }
+        guard !parsed.isEmpty || !held.isEmpty || elements.openCount > 0 else { return false }
         let oldest = turn - PortableFills.keptTurns
         if parsed.values.contains(where: { $0.turn < oldest }) { parsed = parsed.filter { $0.value.turn >= oldest } }
         let used = Set(parsed.values.flatMap { $0.inputs.map(\.number) })

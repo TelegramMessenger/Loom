@@ -41,10 +41,12 @@ final class Scenes {
             (cancelFrames, rate) = (nil, 0)
         }
 
-        func draw(width: Int, height: Int, screen: Screen, size: CGSize) -> Bool {
+        func draw(width: Int, height: Int, screen: Screen, size: CGSize, scale: Double) -> Bool {
             let images = screen.images
             var remaining = Scenes.spritePixelLimit
-            let changed = driver.draw(width: width, height: height, sprite: { [self] name in
+            let changed = driver.draw(width: width, height: height, element: { [self] id in
+                element.flatMap { screen.painter.portableFills.textures.elements.sheet(id, for: $0, scale: scale, in: screen.painter) }
+            }, sprite: { [self] name in
                 let host = images.host?(name, size)
                 if let next = host?.next { screen.painter.pace(next) }
                 guard let id = host?.id ?? images.bitmap(name) else { return nil }
@@ -181,7 +183,7 @@ final class Scenes {
         let fit = min(1, Self.longestSide / max(width, height))
         panels?.paint(in: scene.driver, backing: canvas.scale)
         if GlassHost.capturing { scene.driver.finishTerrain(within: Self.terrainPatience) }
-        if scene.draw(width: max(1, Int((width * fit).rounded())), height: max(1, Int((height * fit).rounded())), screen: screen, size: bounds.size) {
+        if scene.draw(width: max(1, Int((width * fit).rounded())), height: max(1, Int((height * fit).rounded())), screen: screen, size: bounds.size, scale: canvas.scale) {
             let image = scene.image ?? loom_image_create()
             scene.image = image
             let pixels = scene.driver.pixels

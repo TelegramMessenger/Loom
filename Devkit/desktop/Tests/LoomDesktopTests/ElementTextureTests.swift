@@ -26,6 +26,9 @@ final class ElementTextureTests: XCTestCase {
     shader over \"\"\"
     LOOM_LAYER_EFFECT(over) { return half4(inputs.sample0(position / u.size)) * layer.sample(position).a; }
     \"\"\"
+    shader glaze \"\"\"
+    LOOM_MATERIAL(glaze) { return half4(inputs.sample0(float2(0.75, 0.5)).rgb, 1); }
+    \"\"\"
     shader stamp \"\"\"
     LOOM_INSTANCE(stamp) { return half4(inputs.sample0(instance.uv)); }
     \"\"\"
@@ -61,6 +64,12 @@ final class ElementTextureTests: XCTestCase {
         XCTAssertEqual(try pixels(plate + ".layerEffect(\"over\", \(input))"), [Self.red, Self.blue])
         XCTAssertEqual(try pixels("MetalView(\"green\", passes: [[\"shader\": \"tint\"]], \(input)).frame(width: 20, height: 20)"), [Self.red, Self.blue])
         XCTAssertEqual(try pixels("MetalView(\"stamp\", instances: [[\"x\": 10, \"y\": 10, \"width\": 20, \"height\": 20]], \(input)).frame(width: 20, height: 20)"), [Self.red, Self.blue])
+    }
+
+    func testAMaterialOfASceneReadsAView() throws {
+        let scene = "Scene3D(camera: [\"position\": [0, 0, 3], \"target\": [0, 0, 0]]) { Mesh(.box).size([9, 9, 1]).material(.shader(\"glaze\", textures: [[\"element\": \"art\", \"wrap\": \"zero\"]])) }.frame(width: 20, height: 20)"
+        XCTAssertEqual(try pixels(scene), [Self.blue, Self.blue])
+        XCTAssertEqual(try pixels(scene, of: Self.halves + ".hidden(true)"), [Self.black, Self.black])
     }
 
     func testAReducedPictureIsReadAtItsLevel() throws {

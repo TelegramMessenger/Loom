@@ -1,30 +1,48 @@
 import CLoomHost
 import Foundation
+import Loom3D
 import LoomCore
 @_spi(LoomDesktop) import LoomUI
 
 final class ElementPictures {
+    private enum Form: Hashable {
+        case texture(isReduced: Bool)
+        case sheet
+    }
+
     private struct Key: Hashable {
         let element: ObjectIdentifier
-        let isReduced: Bool
+        let form: Form
     }
 
     private final class Held {
         let link: ElementLink
-        var sheet = PictureSheet()
+        let form: Form
+        var picture = PictureSheet()
         var texture: UInt32 = 0
+        var sheet: SceneSprite3D?
         var turn = Int.min
         var changed = Int.min
         var isRefused = false
 
-        init(_ link: ElementLink) { self.link = link }
+        init(_ link: ElementLink, _ form: Form) { (self.link, self.form) = (link, form) }
 
-        func show(_ next: UInt32) {
+        func clear() {
             if texture > 0 { loom_texture_close(texture) }
-            texture = next
+            (texture, sheet, isRefused) = (0, nil, false)
         }
 
-        deinit { show(0) }
+        func show(_ width: Int, _ height: Int, _ bgra: [UInt8]) {
+            clear()
+            switch form {
+            case let .texture(isReduced):
+                texture = loom_texture_load(UInt32(width), UInt32(height), bgra, bgra.count, [], 0, isReduced)
+                isRefused = texture == 0
+            case .sheet: sheet = SceneSprite3D(width: width, height: height, bgra: bgra)
+            }
+        }
+
+        deinit { clear() }
     }
 
     private var pictures: [Key: Held] = [:]
@@ -32,22 +50,31 @@ final class ElementPictures {
     var openCount: Int { pictures.count }
 
     func texture(_ id: String, isReduced: Bool, for consumer: Element, scale: Double, in painter: Painter) -> (texture: UInt32, moves: Bool, isRefused: Bool) {
+        guard let made = picture(id, .texture(isReduced: isReduced), for: consumer, scale: scale, in: painter) else { return (0, false, false) }
+        return (made.held.texture, made.moves, made.held.isRefused)
+    }
+
+    func sheet(_ id: String, for consumer: Element, scale: Double, in painter: Painter) -> SceneSprite3D? {
+        picture(id, .sheet, for: consumer, scale: scale, in: painter)?.held.sheet
+    }
+
+    private func picture(_ id: String, _ form: Form, for consumer: Element, scale: Double, in painter: Painter) -> (held: Held, moves: Bool)? {
         painter.spoil()
         var root = consumer
         while let parent = root.parent { root = parent }
         guard let source = LoomElementTexture.source(id, for: consumer, in: root), !source.kind.isTransparent,
-              let pixels = LoomElementTexture.pixels(source.layerFrame.size, scale: scale) else { return (0, false, false) }
-        let key = Key(element: ObjectIdentifier(source), isReduced: isReduced), known = pictures[key].flatMap { $0.link === source.link ? $0 : nil }
-        let held = known ?? Held(source.link)
+              let pixels = LoomElementTexture.pixels(source.layerFrame.size, scale: scale) else { return nil }
+        let key = Key(element: ObjectIdentifier(source), form: form), known = pictures[key].flatMap { $0.link === source.link ? $0 : nil }
+        let held = known ?? Held(source.link, form)
         pictures[key] = held
-        guard held.turn != painter.turn else { return (held.texture, false, held.isRefused) }
+        guard held.turn != painter.turn else { return (held, false) }
         held.turn = painter.turn
         let size = CGSize(width: Double(pixels.width) / scale, height: Double(pixels.height) / scale)
-        switch held.sheet.draw(size, scale: scale, with: painter, { painter.picture(source, on: $0) }) {
-        case .unchanged: break
+        switch held.picture.draw(size, scale: scale, with: painter, { painter.picture(source, on: $0) }) {
+        case .unchanged: return (held, false)
         case .failed:
-            held.show(0)
-            held.isRefused = false
+            held.clear()
+            return (held, false)
         case let .drawn(width, height, texels):
             drawn += 1
             var bgra: [UInt8] = []
@@ -58,17 +85,15 @@ final class ElementPictures {
                 bgra.append(texel.x)
                 bgra.append(texel.w)
             }
-            held.show(loom_texture_load(UInt32(width), UInt32(height), bgra, bgra.count, [], 0, isReduced))
-            held.isRefused = held.texture == 0
+            held.show(width, height, bgra)
             let moves = known != nil && held.changed >= painter.turn - 1
             held.changed = painter.turn
-            return (held.texture, moves, held.isRefused)
+            return (held, moves)
         }
-        return (held.texture, false, held.isRefused)
     }
 
     func retry() {
-        for held in pictures.values where held.isRefused { (held.sheet, held.isRefused) = (PictureSheet(), false) }
+        for held in pictures.values where held.isRefused { (held.picture, held.isRefused) = (PictureSheet(), false) }
     }
 
     func close(before turn: Int) -> Bool {
