@@ -84,6 +84,59 @@ public struct LoomTextMorph {
 
     public static var maxLetters: Int { 600 }
     public static var maxBands: Int { 160 }
+    public static let moveEpsilon: CGFloat = 0.01
+
+    @inline(__always)
+    public static func isSameOffset(_ a: CGPoint, _ b: CGPoint) -> Bool {
+        abs(a.x - b.x) < moveEpsilon && abs(a.y - b.y) < moveEpsilon
+    }
+
+    @inline(__always)
+    public static func lineCut(baseline: CGFloat, descent: CGFloat, nextBaseline: CGFloat, nextAscent: CGFloat) -> CGFloat {
+        (baseline + descent + nextBaseline - nextAscent) / 2
+    }
+
+    public static func bandGroups(in range: Range<Int>) -> [Range<Int>] {
+        guard !range.isEmpty else { return [] }
+        let group = max(1, (range.count + maxBands - 1) / maxBands)
+        return stride(from: range.lowerBound, to: range.upperBound, by: group).map { $0..<min(range.upperBound, $0 + group) }
+    }
+
+    public static func changedLines(old: [Range<Int>], new: [Range<Int>], window: (old: Range<Int>, new: Range<Int>)) -> (old: Range<Int>, new: Range<Int>) {
+        let delta = window.new.upperBound - window.old.upperBound
+        var head = 0
+        while head < old.count, head < new.count, old[head] == new[head], old[head].upperBound <= window.old.lowerBound { head += 1 }
+        var tail = 0
+        while tail < old.count - head, tail < new.count - head {
+            let a = old[old.count - 1 - tail], b = new[new.count - 1 - tail]
+            guard a.lowerBound >= window.old.upperBound, b.lowerBound == a.lowerBound + delta, b.upperBound == a.upperBound + delta else { break }
+            tail += 1
+        }
+        return (head..<(old.count - tail), head..<(new.count - tail))
+    }
+
+    public static func coalescedRuns(in range: Range<Int>, move: (Int) -> CGPoint) -> [(lines: Range<Int>, move: CGPoint)] {
+        var runs: [(Range<Int>, CGPoint)] = [], first = range.lowerBound
+        while first < range.upperBound {
+            let offset = move(first)
+            var end = first + 1
+            while end < range.upperBound, isSameOffset(move(end), offset) { end += 1 }
+            runs.append((first..<end, offset))
+            first = end
+        }
+        return runs
+    }
+
+    public static func trimSpaces(in string: String, bytes range: Range<Int>) -> Range<Int> {
+        let utf8 = string.utf8, scalars = string.unicodeScalars
+        guard range.lowerBound < range.upperBound, range.lowerBound >= 0, range.upperBound <= utf8.count else { return range.lowerBound..<range.lowerBound }
+        var low = utf8.index(utf8.startIndex, offsetBy: range.lowerBound), high = utf8.index(utf8.startIndex, offsetBy: range.upperBound)
+        while low < high, let i = low.samePosition(in: scalars), TextMorphDiff.kind(scalars[i]) == .space { low = scalars.index(after: i).samePosition(in: utf8) ?? high }
+        while low < high, let end = high.samePosition(in: scalars), end > scalars.startIndex, case let prev = scalars.index(before: end), TextMorphDiff.kind(scalars[prev]) == .space {
+            high = prev.samePosition(in: utf8) ?? low
+        }
+        return utf8.distance(from: utf8.startIndex, to: low)..<utf8.distance(from: utf8.startIndex, to: high)
+    }
 
     public let old: Text
     public let new: Text
@@ -127,28 +180,28 @@ public struct LoomTextMorph {
             var from = shown[step.glyph]
             from.x += Double(shift.x)
             from.y += Double(shift.y)
-            leaving.append(Track(letter: step.glyph, isNew: false, from: from, to: Pose(x: from.x, y: from.y - 2, scale: 0.82, opacity: 0),
+            leaving.append(Track(letter: step.glyph, isNew: false, from: from, to: Pose(x: from.x, y: from.y + TextMorphTiming.removedOffsetY, scale: TextMorphTiming.removedScale, opacity: 0),
                                  move: Self.ease(timing.fadeOut, step.delay), fade: Self.fade(timing.fadeOut, step.delay)))
         }
         for step in plan.inserted {
-            entering.append(Track(letter: step.glyph, isNew: true, from: Pose(y: 3, scale: 0.88, opacity: 0), to: .rest,
+            entering.append(Track(letter: step.glyph, isNew: true, from: Pose(y: TextMorphTiming.insertedOffsetY, scale: TextMorphTiming.insertedScale, opacity: 0), to: .rest,
                                   move: Self.ease(timing.fadeIn, step.delay), fade: Self.fade(timing.fadeIn, step.delay)))
         }
-        self.init(old, text, leaving + ghosts + moved + entering, start: time, duration: max(timing.settle, plan.insertionEnd, plan.removed.isEmpty ? 0 : plan.removalEnd))
+        self.init(old, text, leaving + ghosts + moved + entering, start: time, duration: timing.glyphTotal(for: plan))
     }
 
     public init(linesFrom old: Text, to new: Text, keeping parts: [Part], shift: CGPoint, curve: LoomCurve?, at time: Double) {
         let timing = TextMorphTiming(curve: curve), bands = TextMorphBandTiming(count: max(old.glyphs.count, new.glyphs.count))
         let (text, moved) = Self.keep(parts, in: new, curve ?? Self.ease(timing.duration))
         let leaving = old.glyphs.indices.map { band in
-            Track(letter: band, isNew: false, from: Pose(x: Double(shift.x), y: Double(shift.y)), to: Pose(x: Double(shift.x), y: Double(shift.y) - 3, opacity: 0),
+            Track(letter: band, isNew: false, from: Pose(x: Double(shift.x), y: Double(shift.y)), to: Pose(x: Double(shift.x), y: Double(shift.y) + TextMorphBandTiming.removedOffsetY, opacity: 0),
                   move: Self.ease(TextMorphBandTiming.fadeOut, Double(band) * bands.step), fade: Self.fade(TextMorphBandTiming.fadeOut, Double(band) * bands.step))
         }
         let entering = new.glyphs.indices.map { band in
             let delay = TextMorphBandTiming.lead + Double(band) * bands.step
-            return Track(letter: band, isNew: true, from: Pose(y: 3, opacity: 0), to: .rest, move: Self.ease(TextMorphBandTiming.fadeIn, delay), fade: Self.fade(TextMorphBandTiming.fadeIn, delay))
+            return Track(letter: band, isNew: true, from: Pose(y: TextMorphBandTiming.insertedOffsetY, opacity: 0), to: .rest, move: Self.ease(TextMorphBandTiming.fadeIn, delay), fade: Self.fade(TextMorphBandTiming.fadeIn, delay))
         }
-        self.init(old, text, leaving + moved + entering, start: time, duration: parts.isEmpty ? bands.end : max(timing.settle, bands.end))
+        self.init(old, text, leaving + moved + entering, start: time, duration: timing.bandTotal(for: bands, keepsLines: !parts.isEmpty))
     }
 
     private init(_ old: Text, _ new: Text, _ tracks: [Track], start: Double, duration: Double) {

@@ -2,6 +2,38 @@ import CLoomHost
 import LoomCore
 import LoomGeometry
 
+extension Typesetter.Placed {
+    func forEachLetterPiece(text: String, includeSpaces: Bool, _ body: (Int, Int, Int, Double, LoomTextPiece) -> Bool) {
+        let bytes = text.utf8
+        var lineStart = 0.0
+        for line in 0..<block.lines {
+            let cut = block.truncated && line == block.lines - 1, start = min(block.start(line), bytes.count), end = cut ? bytes.count : min(block.end(line), bytes.count)
+            var from = start
+            for character in text[bytes.index(bytes.startIndex, offsetBy: start)..<bytes.index(bytes.startIndex, offsetBy: max(start, end))] {
+                let next = from + character.utf8.count
+                var piece = LoomTextPiece(id: 0, count: 0)
+                if !character.isWhitespace {
+                    piece = loom_text_piece(block.id, UInt32(from), UInt32(next), false)
+                    if piece.id == 0, cut { piece = loom_text_piece(block.id, UInt32(from), UInt32(next), true) }
+                } else if !includeSpaces { from = next; continue }
+                if !body(line, from, next, lineStart, piece) { return }
+                from = next
+            }
+            lineStart += block.widths[line]
+        }
+    }
+}
+
+extension Canvas {
+    func drawTurnedPiece(_ piece: LoomTextPiece, of placed: Typesetter.Placed, away: Affine, turn: Affine, back: Affine, visible: Area) {
+        var canvas = self
+        canvas.t = away.then(turn).then(back).then(t)
+        if canvas.turned(visible, { inner, _ in inner.textPiece(piece, of: placed) }) { return }
+        if !canvas.t.isStraight { canvas.t = away.then(back).then(t) }
+        canvas.textPiece(piece, of: placed)
+    }
+}
+
 final class TextAlongPath {
     private struct Letter {
         let piece: LoomTextPiece
@@ -38,10 +70,6 @@ final class TextAlongPath {
         letters = []
     }
 
-    static func takes(_ content: Typesetter.Content) -> Bool {
-        content.backgrounds.isEmpty && content.quotes.isEmpty && !content.marks.contains { $0.spoiler || $0.image != nil } && !content.spans.contains { $0.attachment != nil }
-    }
-
     func advance(_ spec: LoomTextPathSpec, at time: Double, moves: Bool) {
         if spec != self.spec { (self.spec, last, travelled) = (spec, nil, 0) }
         if moves, let last { travelled += CGFloat(max(0, time - last)) * spec.speed }
@@ -74,32 +102,19 @@ final class TextAlongPath {
     }
 
     private static func letters(of placed: Typesetter.Placed) -> [Letter] {
-        let block = placed.block, text = placed.text, bytes = text.utf8
-        var letters: [Letter] = [], lineStart = 0.0
-        for line in 0..<block.lines {
-            let cut = block.truncated && line == block.lines - 1
-            let start = min(block.start(line), bytes.count), end = cut ? bytes.count : min(block.end(line), bytes.count)
-            var from = start
-            for letter in text[bytes.index(bytes.startIndex, offsetBy: start)..<bytes.index(bytes.startIndex, offsetBy: max(start, end))] {
-                guard letters.count < LoomTextPathLayout.maxClusters else { return letters }
-                let next = from + letter.utf8.count, extent = block.extent(line, from..<next)
-                if extent.left < extent.right {
-                    var piece = LoomTextPiece(id: 0, count: 0)
-                    if !letter.isWhitespace {
-                        piece = loom_text_piece(block.id, UInt32(from), UInt32(next), false)
-                        if piece.id == 0, cut { piece = loom_text_piece(block.id, UInt32(from), UInt32(next), true) }
-                    }
-                    letters.append(Letter(piece: piece, line: line, extent: extent.left..<extent.right, lineStart: lineStart, location: from))
-                }
-                from = next
-            }
-            lineStart += block.widths[line]
+        var letters: [Letter] = []
+        placed.forEachLetterPiece(text: placed.text, includeSpaces: true) { line, from, next, lineStart, piece in
+            guard letters.count < LoomTextPathLayout.maxClusters else { if piece.id != 0 { loom_text_free(piece.id) }; return false }
+            let extent = placed.block.extent(line, from..<next)
+            if extent.left < extent.right { letters.append(Letter(piece: piece, line: line, extent: extent.left..<extent.right, lineStart: lineStart, location: from)) }
+            else if piece.id != 0 { loom_text_free(piece.id) }
+            return true
         }
         return letters
     }
 
     func draw(_ placed: Typesetter.Placed, along spec: LoomTextPathSpec, in bounds: CGRect, _ c: Canvas, _ visible: Area, at time: Double, lag: Double, turn: Int, moves: Bool) -> Bool {
-        guard Self.takes(placed.content) else { return false }
+        guard placed.content.splits else { return false }
         if turn != self.turn {
             self.turn = turn
             advance(spec, at: time, moves: moves)
@@ -107,19 +122,15 @@ final class TextAlongPath {
         shape(placed, spec)
         isMoving = false
         let path = LoomRoundedRectPath(rect: spec.rect ?? bounds, radius: spec.radius), spacing = path.length / CGFloat(spec.copies)
-        let passed = max(0, travelled - CGFloat(lag) * spec.speed), ascent = placed.block.ascent, descent = placed.block.descent
+        let passed = max(0, travelled - CGFloat(lag) * spec.speed), height = placed.block.ascent + placed.block.descent
         for place in places {
             let letter = letters[place.glyphIndex], at = path.point(at: place.distance + spec.offset + passed + CGFloat(place.copy) * spacing, inset: spec.inset)
-            let away = Affine.translation(-Double(place.center.x), -Double(place.center.y)), back = Affine.translation(Double(at.point.x), Double(at.point.y))
-            var turned = c
-            turned.t = away.then(.rotation(Double(at.angle))).then(back).then(c.t)
-            let width = letter.extent.upperBound - letter.extent.lowerBound, height = ascent + descent
+            let away = Affine.translation(-Double(place.center.x), -Double(place.center.y)), turn = Affine.rotation(Double(at.angle)), back = Affine.translation(Double(at.point.x), Double(at.point.y))
+            let width = letter.extent.upperBound - letter.extent.lowerBound
             let reach = CGRect(x: Double(place.center.x) - width / 2 - height, y: Double(place.center.y) - height * 2, width: width + height * 2, height: height * 4)
-            guard turned.t.area(reach).touches(visible) else { continue }
+            guard away.then(turn).then(back).then(c.t).area(reach).touches(visible) else { continue }
             isMoving = isMoving || moves && spec.speed > 0 && path.length > 0
-            if turned.turned(visible, { inner, _ in inner.textPiece(letter.piece, of: placed) }) { continue }
-            if !turned.t.isStraight { turned.t = away.then(back).then(c.t) }
-            turned.textPiece(letter.piece, of: placed)
+            c.drawTurnedPiece(letter.piece, of: placed, away: away, turn: turn, back: back, visible: visible)
         }
         return true
     }

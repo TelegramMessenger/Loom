@@ -9,7 +9,7 @@ struct WeakPhysicsLetters {
 }
 
 final class DesktopPhysicsLetters: LoomPhysicsLetters {
-    static let maxLetters = 4000
+    static var maxLetters: Int { LoomTextPathLayout.maxPhysicsLetters }
 
     private struct Entry {
         let piece: LoomTextPiece
@@ -37,43 +37,29 @@ final class DesktopPhysicsLetters: LoomPhysicsLetters {
 
     init?(element: Element, type: Typesetter, onEnd: (() -> Void)? = nil) {
         guard element.kind == .text else { return nil }
-        let placed = type.placed(element)
-        let block = placed.block
-        let string = placed.string
-        let bytes = string.utf8
-        var entries: [Entry] = []
-        var frames: [CGRect] = []
-        for line in 0..<block.lines {
-            let cut = block.truncated && line == block.lines - 1
-            let start = min(block.start(line), bytes.count)
-            let end = cut ? bytes.count : min(block.end(line), bytes.count)
-            guard start <= end else { continue }
-            var from = start
-            let startIndex = bytes.index(bytes.startIndex, offsetBy: start)
-            let endIndex = bytes.index(bytes.startIndex, offsetBy: end)
-            for character in string[startIndex..<endIndex] {
-                let next = from + character.utf8.count
-                defer { from = next }
-                guard !character.isWhitespace else { continue }
-                guard entries.count < Self.maxLetters else {
-                    for entry in entries where entry.piece.id != 0 { loom_text_free(entry.piece.id) }
-                    return nil
-                }
-                var piece = loom_text_piece(block.id, UInt32(from), UInt32(next), false)
-                if piece.id == 0, cut { piece = loom_text_piece(block.id, UInt32(from), UInt32(next), true) }
-                guard piece.id != 0, piece.count > 0 else {
-                    if piece.id != 0 { loom_text_free(piece.id) }
-                    continue
-                }
-                let extent = block.extent(line, from..<next)
-                let baseline = Double(placed.origin.y) + block.baselines[line]
-                let left = Double(placed.origin.x) + block.lead(line, width: placed.width, align: placed.align) + extent.left
-                let frame = CGRect(x: left, y: baseline - block.ascent, width: extent.right - extent.left, height: block.ascent + block.descent)
-                entries.append(Entry(piece: piece, frame: frame))
-                frames.append(frame)
+        let placed = type.placed(element), block = placed.block, string = placed.string
+        var entries: [Entry] = [], frames: [CGRect] = [], overflowed = false
+        placed.forEachLetterPiece(text: string, includeSpaces: false) { line, from, next, _, piece in
+            guard entries.count < Self.maxLetters else {
+                if piece.id != 0 { loom_text_free(piece.id) }
+                overflowed = true
+                return false
             }
+            guard piece.id != 0, piece.count > 0 else {
+                if piece.id != 0 { loom_text_free(piece.id) }
+                return true
+            }
+            let extent = block.extent(line, from..<next), baseline = Double(placed.origin.y) + block.baselines[line]
+            let left = Double(placed.origin.x) + block.lead(line, width: placed.width, align: placed.align) + extent.left
+            let frame = CGRect(x: left, y: baseline - block.ascent, width: extent.right - extent.left, height: block.ascent + block.descent)
+            entries.append(Entry(piece: piece, frame: frame))
+            frames.append(frame)
+            return true
         }
-        guard !entries.isEmpty else { return nil }
+        guard !overflowed, !entries.isEmpty else {
+            for entry in entries where entry.piece.id != 0 { loom_text_free(entry.piece.id) }
+            return nil
+        }
         self.element = element
         self.type = type
         self.block = block
@@ -108,18 +94,10 @@ final class DesktopPhysicsLetters: LoomPhysicsLetters {
         guard isActive else { return false }
         c.backgrounds(of: placed)
         for i in entries.indices {
-            let entry = entries[i]
-            let tf = transforms[i]
-            let cx = Double(entry.frame.midX)
-            let cy = Double(entry.frame.midY)
-            let away = Affine.translation(-cx, -cy)
-            let back = Affine.translation(cx + Double(tf.dx), cy + Double(tf.dy))
-            let turn = Affine(a: Double(tf.cos), b: Double(tf.sin), c: -Double(tf.sin), d: Double(tf.cos))
-            var pieceCanvas = c
-            pieceCanvas.t = away.then(turn).then(back).then(c.t)
-            if pieceCanvas.turned(visible, { inner, _ in inner.textPiece(entry.piece, of: placed) }) { continue }
-            if !pieceCanvas.t.isStraight { pieceCanvas.t = away.then(back).then(c.t) }
-            pieceCanvas.textPiece(entry.piece, of: placed)
+            let entry = entries[i], tf = transforms[i], cx = Double(entry.frame.midX), cy = Double(entry.frame.midY)
+            c.drawTurnedPiece(entry.piece, of: placed, away: .translation(-cx, -cy),
+                              turn: Affine(a: Double(tf.cos), b: Double(tf.sin), c: -Double(tf.sin), d: Double(tf.cos)),
+                              back: .translation(cx + Double(tf.dx), cy + Double(tf.dy)), visible: visible)
         }
         return true
     }

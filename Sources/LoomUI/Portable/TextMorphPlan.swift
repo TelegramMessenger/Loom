@@ -66,7 +66,7 @@ struct TextMorphSlice: Equatable {
     let bottom: Int
     let offset: CGPoint
 
-    var moves: Bool { abs(offset.x) >= 0.01 || abs(offset.y) >= 0.01 }
+    var moves: Bool { !LoomTextMorph.isSameOffset(offset, .zero) }
 }
 
 struct TextMorphText<Line: LoomLineGeometry> {
@@ -97,9 +97,8 @@ struct TextMorphText<Line: LoomLineGeometry> {
     }
 
     private func cut(after line: Int, in raster: TextMorphRaster) -> Int {
-        let bottom = start(line).y + raster.outset.height + lines[line].metrics.descent
-        let top = start(line + 1).y + raster.outset.height - lines[line + 1].metrics.ascent
-        return raster.pixel(y: (bottom + top) / 2)
+        raster.pixel(y: LoomTextMorph.lineCut(baseline: start(line).y + raster.outset.height, descent: lines[line].metrics.descent,
+                                              nextBaseline: start(line + 1).y + raster.outset.height, nextAscent: lines[line + 1].metrics.ascent))
     }
 
     func bands(_ range: Range<Int>, in raster: TextMorphRaster) -> [TextMorphSlice] {
@@ -111,10 +110,7 @@ struct TextMorphText<Line: LoomLineGeometry> {
         }
         let end = bottom(of: range.upperBound - 1, below: edges[edges.count - 1], in: raster)
         if end > edges[edges.count - 1] { edges.append(end) }
-        let group = max(1, (edges.count - 1 + Self.maxBands - 1) / Self.maxBands)
-        return stride(from: 0, to: edges.count - 1, by: group).map {
-            raster.band(top: edges[$0], bottom: edges[min(edges.count - 1, $0 + group)])
-        }
+        return LoomTextMorph.bandGroups(in: 0..<(edges.count - 1)).map { raster.band(top: edges[$0.lowerBound], bottom: edges[$0.upperBound]) }
     }
 
     fileprivate func inked(from start: Int, to end: Int) -> Range<Int> {
@@ -164,16 +160,10 @@ struct TextMorphWindowPlan<Line: LoomLineGeometry> {
             return
         }
         self.window = window
-        var prefix = 0
-        while prefix < a.count, prefix < b.count, a[prefix] == b[prefix], NSMaxRange(a[prefix]) <= window.a.location { prefix += 1 }
-        var suffix = 0
-        while suffix < a.count - prefix, suffix < b.count - prefix {
-            let lineA = a[a.count - 1 - suffix], lineB = b[b.count - 1 - suffix]
-            guard lineA.location >= NSMaxRange(window.a), lineB.location == lineA.location + window.delta, lineB.length == lineA.length else { break }
-            suffix += 1
-        }
-        oldLines = prefix..<(a.count - suffix)
-        newLines = prefix..<(b.count - suffix)
+        let changed = LoomTextMorph.changedLines(old: a.map { $0.location..<NSMaxRange($0) }, new: b.map { $0.location..<NSMaxRange($0) },
+                                                 window: (window.a.location..<NSMaxRange(window.a), window.b.location..<NSMaxRange(window.b)))
+        oldLines = changed.old
+        newLines = changed.new
     }
 
     var keepsLines: Bool { oldLines.lowerBound > 0 || oldLines.upperBound < old.lines.count }
@@ -249,19 +239,10 @@ private struct TextMorphSlicer<Line: LoomLineGeometry> {
     }
 
     mutating func keepLines(old firstOld: Int, new firstNew: Int, count: Int) {
-        var k = 0
-        while k < count {
-            let first = offset(old: firstOld + k, new: firstNew + k)
-            var end = k + 1
-            while end < count {
-                let next = offset(old: firstOld + end, new: firstNew + end)
-                if abs(next.x - first.x) >= 0.01 || abs(next.y - first.y) >= 0.01 { break }
-                end += 1
+        for run in LoomTextMorph.coalescedRuns(in: 0..<count, move: { offset(old: firstOld + $0, new: firstNew + $0) }) {
+            if let (top, bottom) = span(firstNew + run.lines.lowerBound...firstNew + run.lines.upperBound - 1) {
+                slices.append(TextMorphSlice(left: 0, right: raster.width, top: top, bottom: bottom, offset: run.move))
             }
-            if let (top, bottom) = span(firstNew + k...firstNew + end - 1) {
-                slices.append(TextMorphSlice(left: 0, right: raster.width, top: top, bottom: bottom, offset: first))
-            }
-            k = end
         }
     }
 

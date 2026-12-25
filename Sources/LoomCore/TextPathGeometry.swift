@@ -31,6 +31,10 @@ public struct LoomTextPathSpec: Equatable {
         copies = max(1, min(8, r["repeat"]?.asInt ?? 1))
         tracking = max(-1000, min(1000, number("tracking")))
     }
+
+    public func sameLayout(as other: LoomTextPathSpec) -> Bool {
+        centered == other.centered && copies == other.copies && tracking == other.tracking
+    }
 }
 
 public struct LoomRoundedRectPath {

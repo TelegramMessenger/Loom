@@ -216,9 +216,7 @@ public class LoomPhysicsSimulation {
     @discardableResult func showCamera(_ view: P2CameraView?) -> Bool { true }
     func takesExtraBody(_ e: Element, spec: LoomRecord, parent: CGPoint, at origin: CGPoint, changed: inout Bool) -> Bool {
         if P2BodyPlan.isLetters(e.style.body) {
-            if portableEffectsActive {
-                portableLetterHosts[ObjectIdentifier(e)] = PortableLetterHost(element: e, origin: CGPoint(x: origin.x + e.style.offsetX, y: origin.y + e.style.offsetY))
-            }
+            portableLetterHosts[ObjectIdentifier(e)] = PortableLetterHost(element: e, origin: CGPoint(x: origin.x + e.style.offsetX, y: origin.y + e.style.offsetY))
             return true
         }
         guard let kind = spec["type"]?.asString.flatMap(ParticleKind.init(rawValue:)) else { return false }
@@ -244,7 +242,10 @@ public class LoomPhysicsSimulation {
         removeDeformables()
         releasePortableParticles()
     }
-    func detachExtras() { removeDeformables() }
+    func detachExtras() {
+        endAllPortableLetters()
+        removeDeformables()
+    }
     func wakeExtras() {
         wakeDeformables()
         wakePortableLetters()
@@ -268,11 +269,10 @@ public class LoomPhysicsSimulation {
     func dragExtra(to q: CGPoint) { dragDeformable(to: q) }
     func releaseExtra() { releaseDeformable() }
     func knowsExtra(_ id: String) -> Bool {
-        (portableEffectsActive && portableLetterSet(id) != nil) || deformables.contains { $0.element?.style.id == id } || game.sprites.contains { $0.element.style.id == id }
+        portableLetterSet(id) != nil || deformables.contains { $0.element?.style.id == id } || game.sprites.contains { $0.element.style.id == id }
     }
     func extraTargets(_ id: String) -> [Int32]? {
-        guard portableEffectsActive else { return nil }
-        return portableLetterSet(id).map { portableLetterSets[$0].snap == nil ? portableLetterSets[$0].ids : [] }
+        portableLetterSet(id).map { portableLetterSets[$0].snap == nil ? portableLetterSets[$0].ids : [] }
     }
     func performExtra(_ name: String, _ args: [Value]) -> Bool {
         guard performDeformable(name, args) else {
@@ -291,7 +291,7 @@ public class LoomPhysicsSimulation {
 
     func beginSync() {
         deformableSeen.removeAll(keepingCapacity: true)
-        if portableEffectsActive { portableLetterHosts.removeAll(keepingCapacity: true) }
+        portableLetterHosts.removeAll(keepingCapacity: true)
         tilemapSeen.removeAll(keepingCapacity: true)
         guard usesGame, let host else { return }
         if owner == nil {

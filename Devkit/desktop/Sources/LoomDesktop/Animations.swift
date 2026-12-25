@@ -233,7 +233,7 @@ struct Shown {
     var pathStroke: StrokeTrim?
     var dashPhase: Double?
     var strokeWidth: Double?
-    var letters: ShownLetters?
+    var letters: LoomShownLetters?
     var pathMask: PathMaskFrame?
 }
 
@@ -548,14 +548,14 @@ private final class DesktopKeyframes {
     let gradientColors: GradientTrack<ColorRef?>?
     let gradientStops: GradientTrack<Double>?
     let gradientAngle: LoomKeyframeTrack?
-    let letters: LetterTrack?
-    private var retiming: KeyframeRetiming?
+    let letters: LoomLetterTrack?
+    private var retiming: LoomKeyframeRetiming?
 
     init(_ k: LoomKeyframes, for element: Element, at now: Double, mediaOffset: Double, on clock: (Double) -> Double) {
         rectMask = RectMaskTrack(k)
         matrices = MatrixTrack(k)
         let isSampled = k.sampled && k.canBeSampled(scrubbed: element.style.scrub != nil)
-        retiming = isSampled && k.followsTimeline ? element.timelineAncestor.map { KeyframeRetiming(by: $0) } : nil
+        retiming = isSampled && k.followsTimeline ? element.timelineAncestor.map { LoomKeyframeRetiming(by: $0) } : nil
         movesMask = ElementMask.isPath(element) && k.movesShape
         reveals = k.values["reveal"] != nil
         path = movesMask || !element.style.pathData.isEmpty ? PathTrack(k) : nil
@@ -615,7 +615,7 @@ private final class DesktopKeyframes {
         tracks = channels
         onlyNumbers = !k.sampled && k.timeline == nil && k.colors.isEmpty && k.lists.isEmpty && k.params.isEmpty && k.events.isEmpty &&
             k.values.keys.allSatisfy { channels[$0] != nil }
-        letters = LetterTrack(k, for: element, isSampled: isSampled, y: channels["y"])
+        letters = LoomLetterTrack(k, for: element, isSampled: isSampled, y: channels["y"])
     }
 
     func isPlayed(at now: Double) -> Bool { clock.progress(at: now) == nil && retiming?.isRunning != true }
@@ -633,22 +633,22 @@ private final class DesktopKeyframes {
     func apply(_ e: Element, to look: inout Shown, palette: Palette, at now: Double, host: Double, ends: Bool) -> Bool {
         let scrub = e.style.scrub.map { Double($0) }, own = scrub ?? clock.progress(at: now)
         let plays = play(e, to: &look, palette: palette, at: own)
-        var moment = own.map { KeyframeMoment.own($0) }
+        var moment = own.map { LoomKeyframeMoment.own($0) }
         if var timed = retiming {
             moment = timed.moment(at: host, duration: clock.duration, ends: ends, own: own)
             retiming = timed
         }
-        let moves = move(e, to: &look, palette: palette, at: moment, own: own)
+        let moves = move(e, to: &look, at: moment, own: own)
         return scrub == nil && (plays || moves)
     }
 
-    private func move(_ e: Element, to look: inout Shown, palette: Palette, at moment: KeyframeMoment?, own: Double?) -> Bool {
+    private func move(_ e: Element, to look: inout Shown, at moment: LoomKeyframeMoment?, own: Double?) -> Bool {
         func sample(_ name: String) -> Double? { tracks[name].flatMap { moment?.value(of: $0) } }
         if let value = sample("opacity") { look.opacity = min(1, max(0, value)) }
         if let value = sample("x") { look.turn.x = e.mirroredInParent ? -value : value }
         if let value = sample("y") { look.turn.y = value }
         if let letters, let moment = letters.isSampled ? moment : own.map({ .own($0) }) {
-            look.letters = letters.shown(at: moment, opacity: look.opacity, palette: palette)
+            look.letters = letters.shown(at: moment, opacity: look.opacity)
             if look.letters?.copies.isEmpty == false { look.opacity = 1 }
             return true
         }
