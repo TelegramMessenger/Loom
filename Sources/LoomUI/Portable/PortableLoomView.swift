@@ -423,6 +423,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
     private var keyframeStarts = LoomKeyframeStarts()
     private var followsKeyframes = false
+    var cubeProgress: [ObjectIdentifier: CubeStateRecord] = [:]
+    var cubeFollowers: [ObjectIdentifier: CubeFollower] = [:]
     var controlTimelines: [ObjectIdentifier: LoomControlTimeline] = [:]
     var controlTimelineStop: (() -> Void)?
     public var allowsHitTest: ((CGPoint) -> Bool)?
@@ -1091,6 +1093,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     private func makeSlots() {
         for element in mounted { slots?.host(of: element)?.hostView.map { round($0, 0); resetOpacity(of: $0) } }
+        endCubeFollows()
         slots = nil
         mounted = []
         (quietSlots, nativeExits) = (true, [:])
@@ -1133,7 +1136,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func unmount(_ element: Element) {
-        slots?.host(of: element)?.hostView.map { round($0, 0); resetOpacity(of: $0) }
+        let host = slots?.host(of: element)?.hostView
+        host.map { round($0, 0); resetOpacity(of: $0) }
+        endCubeFollow(for: element, view: host)
         slots?.unmount(element)
         controlTimelines[ObjectIdentifier(element)] = nil
         housed.remove(ObjectIdentifier(element))
@@ -1220,6 +1225,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         mounted.removeAll { $0 === element }
         host.hostView?.viewport = nil
         host.hostView?.stopFollowing()
+        endCubeFollow(for: element, view: host.hostView)
         return host.hostView
     }
 
@@ -1317,7 +1323,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     private var holdsSlots: Bool { isLiveResizing || Self.isReplacingAppearance }
 
-    private func isScrolled(_ element: Element) -> Bool {
+    func isScrolled(_ element: Element) -> Bool {
         LoomMediaScrollPolicy.container(for: element, mediaFollowsScroll: mediaFollowsScroll, hostedViewsFollowScroll: hostedViewsFollowScroll) { _ in ((), false, true) } != nil
     }
 
@@ -1356,7 +1362,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         }
         mounted = live
         for element in live {
-            let control = slots.mount(element, frame: place(of: element), theme: theme)
+            let control = slots.mount(element, frame: slotPlace(of: element), theme: theme)
             slots.host(of: element)?.hostView.map { _ = house($0, of: element) }
             clipSlot(element)
             if control?.followsAncestorOpacity == true { slots.host(of: element)?.hostView.map { followOpacity($0, of: element) } }
@@ -1364,6 +1370,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
                   let animated = control as? LoomNativeAnimatedControl else { continue }
             syncControlTimeline(animated, element, id: ObjectIdentifier(element))
         }
+        followCubes()
     }
 
     private func followKeyframes() {
@@ -1450,7 +1457,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public var slotsLag: Bool {
         guard committed, slots != nil || hostedLayers != nil else { return false }
-        return mountedHierarchy != hierarchy || mounted.contains { slots?.isPlaced($0, at: place(of: $0)) == false }
+        return mountedHierarchy != hierarchy || mounted.contains { slots?.isPlaced($0, at: slotPlace(of: $0)) == false }
             || mountedLayers.contains { $0.isCurrent && $0.posed != posedLayer(of: $0.element) }
     }
 
@@ -1469,9 +1476,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             return
         }
         for element in mounted {
-            slots?.move(element, to: place(of: element))
+            slots?.move(element, to: slotPlace(of: element))
             clipSlot(element)
         }
+        if !cubeFollowers.isEmpty { followCubes() }
         moveHostedLayers()
         followKeyframes()
         if hostedLayers != nil { syncHostedPlayback() } else { syncNativePlayback() }
