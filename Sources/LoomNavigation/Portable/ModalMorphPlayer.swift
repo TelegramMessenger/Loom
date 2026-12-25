@@ -1,11 +1,14 @@
 #if LOOM_PORTABLE
 import Foundation
+import LoomCore
 import LoomCoreAnimation
 
 package final class ModalMorphPlayer: LoomHostMotionPlayer {
     private let control: CGRect
     private let style: ModalMorphStyle
     private let landing: ModalMorphLanding?
+    private weak var host: LoomHostView?
+    package var movesIn: LoomHostWindow? { host?.window }
     private var run: ModalMorphRun
     private var motion: ModalMotion
     package private(set) var contentSize: CGSize
@@ -30,8 +33,8 @@ package final class ModalMorphPlayer: LoomHostMotionPlayer {
     package var isOpening: Bool { run.isOpening }
     package var presentedOpeningFrame: CGRect? { isOpening ? shown : nil }
 
-    package func play(show: @escaping (ModalMorphFrame) -> Void, finish: @escaping (_ removesBubble: Bool) -> Void, completion: @escaping () -> Void) {
-        (self.show, self.finish, self.completion) = (show, finish, completion)
+    package func play(in host: LoomHostView, show: @escaping (ModalMorphFrame) -> Void, finish: @escaping (_ removesBubble: Bool) -> Void, completion: @escaping () -> Void) {
+        (self.host, self.show, self.finish, self.completion) = (host, show, finish, completion)
         draw(at: 0)
         LoomHostMotion.play(self)
     }

@@ -91,6 +91,7 @@ public final class LoomDocumentModalView: LoomHostView {
     public let loomView: LoomView
     public let containerHost = LoomPresentationHost(frame: .zero)
     public let contentView = LoomHostView(frame: .zero)
+    private let contentControl: LoomViewSlot
     public var isOverlay = false
     public var redirectsMouse = false
     public var isMorphing = false
@@ -111,6 +112,7 @@ public final class LoomDocumentModalView: LoomHostView {
     }
 
     public init(frame: CGRect, chrome: LoomDocumentModal.Chrome) {
+        contentControl = LoomViewSlot(contentView)
         imageStore.images = chrome.images
         footerView = chrome.footerView
         context = Self.context(chrome.context, imageStore)
@@ -169,7 +171,10 @@ public final class LoomDocumentModalView: LoomHostView {
     }
 
     public func value(_ key: String) -> Value? { loomView.runtime.value(of: key) }
-    public func refreshContent() { loomView.updateNow() }
+    public func refreshContent() {
+        loomView.updateNow()
+        if let element = loomView.element(id: LoomDocumentModalViewPlan.contentElementID) { contentControl.applySlot(element) }
+    }
 
     public func update(context: LoomUIContext) {
         self.context = Self.context(context, imageStore)
@@ -181,19 +186,26 @@ public final class LoomDocumentModalView: LoomHostView {
 
     func play(_ event: String, _ arguments: [Value], moving carriers: [Carrier] = [], content: LoomHostView? = nil, holdsLastFrame: Bool = false, completion: (() -> Void)? = nil) {
         _ = loomView.handle(event, arguments)
-        LoomDocumentModalMotionPlan.run(carriers: carriers, movesValue: value("moves"), completion: completion) { carrier, _, end in
-            guard case let .record(moves)? = value("moves"), case let .record(motion)? = moves[carrier.rawValue], let opacity = motion["opacity"]?.asList?.compactMap(\.asDouble),
-                  let first = opacity.first, let last = opacity.last, let duration = motion["duration"]?.asDouble, let host = carrier == .content ? content : self else { return false }
-            host.fade(from: first, to: last, .named("easeOut", duration)) { _ in end?() }
-            return true
+        LoomDocumentModalMotionPlan.run(carriers: carriers, movesValue: value("moves"), completion: completion) { carrier, id, end in
+            switch carrier {
+            case .chrome:
+                return loomView.mirrorKeyframes(of: id, onto: self, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end)
+            case .box:
+                return loomView.mirrorKeyframes(of: id, onto: containerHost, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end)
+            case .content:
+                return content.map { loomView.mirrorKeyframes(of: id, onto: $0, holdsLastFrame: holdsLastFrame, completesWhenCut: true, completion: end) } ?? false
+            case .flight:
+                return false
+            }
         }
+        loomView.forgetKeyframeMirrors()
     }
 
     public func play(_ event: String, _ arguments: [Value], onto elements: [String: [String]]) { _ = loomView.handle(event, arguments) }
 
     private func makeMedia(_ element: Element) -> LoomNativeControl? {
         switch LoomDocumentModal.MediaSlot(element.style.image) {
-        case .content: return HostedControl(view: contentView)
+        case .content: return contentControl
         case .footer: return footerView.map { HostedControl(view: $0) }
         case nil: return nil
         }
