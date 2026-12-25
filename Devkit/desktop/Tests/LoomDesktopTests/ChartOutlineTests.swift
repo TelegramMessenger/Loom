@@ -185,6 +185,28 @@ final class ChartOutlineTests: XCTestCase {
         XCTAssertNotEqual(shot, try picture(stage("line", hidden), last: 1))
     }
 
+    func testARangeChosenUnderARestingPointerKeepsTheTooltipOfTheDayThatLiesThere() throws {
+        let pointed = try stage("line", [:])
+        var tooltips: [CGRect?] = []
+        func state() -> ChartState? { (try? self.find("chart", pointed)).map(ChartState.of) }
+        try picture(pointed, {
+            _ = pointed.frame(0)
+            pointed.painter.hoveredChart = try? self.find("chart", pointed)
+            pointed.painter.chartPointer = CGPoint(x: 150, y: 90)
+            _ = pointed.frame(0.1)
+            tooltips.append(state()?.tooltip)
+            state()?.applyInteractiveRange(0.4...0.9, dragging: false)
+            _ = pointed.frame(0.2)
+            tooltips.append(state()?.tooltip)
+            _ = pointed.frame(2)
+            tooltips.append(state()?.tooltip)
+        }, last: 1)
+        XCTAssertEqual(tooltips.count, 3)
+        XCTAssertNotNil(tooltips.first ?? nil)
+        XCTAssertNotNil(tooltips.dropFirst().first ?? nil)
+        XCTAssertNotNil(tooltips.last ?? nil)
+    }
+
     func testTheStepsOfATraceArePlacedPointsInOrder() {
         let t = Affine(a: 0.3, b: 1.1, c: -1.2, d: 0.4, tx: 17.13, ty: -4.9), corners = [CGPoint(x: 1.7, y: 2), CGPoint(x: 5, y: 3.3), CGPoint(x: 8.1, y: -1)]
         func placed(_ points: [CGPoint]) -> [Float] { points.flatMap { p in [t.apply(Double(p.x), Double(p.y))].flatMap { [Float($0.x), Float($0.y)] } } }

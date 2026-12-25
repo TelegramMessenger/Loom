@@ -294,7 +294,7 @@ final class ChartState: ChartDisplaying {
     }
 
     func follow(_ point: CGPoint?, in area: CGRect) -> ChartHoverOverlay? {
-        if point != pointed { hover(at: point, in: area) }
+        if point != pointed { hover(at: point, in: area) } else { _ = interaction.lookAgain(plotRect: area, presentedRange: nil) }
         if !animates { interaction.settle() }
         isMoving = interaction.isMoving
         return interaction.pointer.isOnChart ? interaction.overlay(plotRect: area) : nil
