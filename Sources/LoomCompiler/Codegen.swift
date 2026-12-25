@@ -575,7 +575,7 @@ struct Codegen {
     var lintsUnscrolledLists = false
     var unscrolledLists: [Int32: CompileError] = [:]
     var constantRepeatSlots: [Int32: Int32] = [:]
-    var lintedPadding: Set<Int> = []
+    var lintedPadding: Set<String> = []
     var lintedTransparent: Set<String> = []
     var opaquePreludeScreens: Set<String> = []
     var preludeComponents: [String: ComponentAST] = [:]
@@ -1550,7 +1550,7 @@ struct Codegen {
 
     private mutating func nativeNode(_ view: inout NativeView, _ split: Int, _ scope: Scope, _ site: Int?) throws -> Int32 {
         let kind = view.kind, loc = view.loc, modifiers = view.modifiers[..<split]
-        if collectsWarnings { lintFramePadding(modifiers) }
+        if collectsWarnings { lintFramePadding(modifiers, scope) }
         let titledButton = kind == .button && view.plain.contains(where: { $0.label == nil })
         if titledButton {
             for m in Codegen.titledButtonStyle(modifiers, loc) { try modifier(m, props: &view.props, scope: scope) }
@@ -1775,7 +1775,7 @@ struct Codegen {
         let targetLocals = modifierTargetLocals(index, callerLocals: scope.localCount)
         let target = modifierTarget(index)
         var node = nodes[Int(target)]
-        if collectsWarnings { lintFramePadding(modifiers) }
+        if collectsWarnings { lintFramePadding(modifiers, scope) }
         var added: [(String, [Prop])] = []
         let modifierScope = targetLocals > scope.localCount ? Scope(parent: scope) : scope
         if modifierScope !== scope { modifierScope.localCount = targetLocals }
@@ -2220,7 +2220,13 @@ struct Codegen {
     static let horizontalPadding: Set<String> = ["leading", "trailing", "left", "right", "h", "horizontal", "all"]
     static let verticalPadding: Set<String> = ["top", "bottom", "v", "vertical", "all"]
 
-    mutating func lintFramePadding(_ modifiers: ArraySlice<Modifier>) {
+    private mutating func warnOfLoss(_ message: String, _ loc: Location, _ scope: Scope) {
+        var warning = error(message, loc)
+        if loc.offset >= LoomCompiler.preludeBase { warning.file = site(loc, module: scope.module).file }
+        warnings.append(warning)
+    }
+
+    private mutating func lintFramePadding(_ modifiers: ArraySlice<Modifier>, _ scope: Scope) {
         var fixedWidth = false, fixedHeight = false
         for m in modifiers {
             if m.name == "frame" {
@@ -2228,13 +2234,13 @@ struct Codegen {
                     if a.label == "width" || (a.label == nil && i == 0) { fixedWidth = true }
                     if a.label == "height" { fixedHeight = true }
                 }
-            } else if m.name == "padding", fixedWidth || fixedHeight, m.loc.offset < LoomCompiler.preludeBase {
+            } else if m.name == "padding", fixedWidth || fixedHeight {
                 let hits = m.args.contains { a in
                     guard let label = a.label else { return true }
                     return (fixedWidth && Codegen.horizontalPadding.contains(label)) || (fixedHeight && Codegen.verticalPadding.contains(label))
                 }
-                guard hits, lintedPadding.insert(m.loc.offset).inserted else { continue }
-                warnings.append(error("padding after a fixed .frame(...) is inside the frame: the view keeps the frame's size and its content shrinks. For space outside the view use .margin(...), or put the padding before the frame", m.loc))
+                guard hits, lintedPadding.insert("\(scope.module):\(m.loc.offset)").inserted else { continue }
+                warnOfLoss("padding after a fixed .frame(...) is inside the frame: the view keeps the frame's size and its content shrinks. For space outside the view use .margin(...), or put the padding before the frame", m.loc, scope)
                 return
             }
         }
@@ -2262,22 +2268,11 @@ struct Codegen {
             return false
         }
         let names = added.filter { !$0.1.allSatisfy(kept) }.map(\.0)
-        guard !names.isEmpty else { return }
-        let file: String?
-        if loc.offset < LoomCompiler.preludeBase {
-            file = nil
-        } else if scope.module != 0, let path = modules?.sources[scope.module] {
-            file = path
-        } else {
-            return
-        }
-        guard lintedTransparent.insert("\(scope.module):\(loc.offset)").inserted else { return }
+        guard !names.isEmpty, lintedTransparent.insert("\(scope.module):\(loc.offset)").inserted else { return }
         let root = kind == .forEach ? "a for loop" : kind == .group ? "a Group" : "an if"
         let list = names.map { "." + $0 }.joined(separator: ", ")
         let note = names.contains("transition") ? " (.transition keeps only its exit side)" : ""
-        var warning = error("\(list) on \(component) \(names.count == 1 ? "is" : "are") dropped\(note): its body is \(root), which has no layer or frame, so the renderer ignores them. Give \(component) a ZStack root or move the modifiers into its branches", loc)
-        warning.file = file
-        warnings.append(warning)
+        warnOfLoss("\(list) on \(component) \(names.count == 1 ? "is" : "are") dropped\(note): its body is \(root), which has no layer or frame, so the renderer ignores them. Give \(component) a ZStack root or move the modifiers into its branches", loc, scope)
     }
 
     private static let accessibilityLabels: [String: PropKey] = ["label": .accessibilityLabel, "role": .accessibilityRole, "value": .accessibilityValue, "help": .accessibilityHelp, "selected": .accessibilitySelected, "unclippedFrame": .accessibilityUnclippedFrame]
