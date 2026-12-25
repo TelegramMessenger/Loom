@@ -2019,7 +2019,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         runtime.mergeLazyRowRemovals(into: &removed)
         if runtime.hasGeometryBindings {
             var passes = 0
-            while passes < 2, publishSettlingGeometry() {
+            while passes < 2, publishSettlingGeometry(resuming: resumes) {
                 passes += 1
                 let again = flushRuntime()
                 scheduled = runtime.hasPendingChanges
@@ -2173,6 +2173,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     @discardableResult
     func publishSettlingGeometry() -> Bool {
         runtime.publishGeometry(feedback: .heldFor(seconds: 0.25, now: ProcessInfo.processInfo.systemUptime))
+    }
+
+    private func publishSettlingGeometry(resuming resumes: [Resume]) -> Bool {
+        let shown = resumes.map(\.scroll.scrollOffset.y)
+        for resume in resumes { resume.scroll.scrollOffset.y = resume.paused.destination }
+        defer { for (resume, y) in zip(resumes, shown) { resume.scroll.scrollOffset.y = y } }
+        return publishSettlingGeometry()
     }
 
     private func realizeRevealedRows() {
