@@ -163,14 +163,14 @@ final class InstanceRaster {
         }
     }
 
-    static func bgra(_ color: [SIMD4<Float>]) -> [UInt8] {
+    static func bgra(_ color: [SIMD4<Float>], covers: Bool = true) -> [UInt8] {
         func byte(_ v: Float) -> UInt8 { UInt8(min(max(v, 0), 1) * 255 + 0.5) }
         var result = [UInt8](repeating: 0, count: color.count * 4)
         for (at, v) in color.enumerated() {
-            let a = min(v.w, 1)
-            result[at * 4] = byte(min(v.z, a))
-            result[at * 4 + 1] = byte(min(v.y, a))
-            result[at * 4 + 2] = byte(min(v.x, a))
+            let a = min(v.w, 1), most = covers ? a : 1
+            result[at * 4] = byte(min(v.z, most))
+            result[at * 4 + 1] = byte(min(v.y, most))
+            result[at * 4 + 2] = byte(min(v.x, most))
             result[at * 4 + 3] = byte(a)
         }
         return result

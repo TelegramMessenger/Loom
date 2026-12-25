@@ -95,6 +95,54 @@ final class GlyphAtlasTests: XCTestCase {
         XCTAssertEqual(drawn.box, expected.box)
     }
 
+    func testPassesReadWhatTheInstancesLeftWithoutAnAlpha() throws {
+        let passes = digits.replacingOccurrences(of: "half4(0, 0, 0, half(alpha))", with: "half4(half(alpha), 0, 0, 0)") + """
+        shader kept \"\"\"
+        LOOM_LAYER_EFFECT(kept) { return half4(0, layer.sample(position).r, 0, 0); }
+        \"\"\"
+
+        shader shown \"\"\"
+        LOOM_LAYER_EFFECT(shown) { return half4(0, 0, 0, layer.sample(position).g); }
+        \"\"\"
+
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 96, height: 64).fill("#FFFFFF")
+            MetalView("digits", instances: [["glyph": "8", "x": 48, "y": 32, "width": 96, "height": 64, "args": [48, 44]]],
+                textures: [["glyphs": "8", "size": 34, "weight": "bold", "design": "rounded", "outline": true]],
+                passes: [["shader": "kept"], ["shader": "shown"]]).frame(width: 96, height: 64)
+        }
+        """
+        let drawn = ink(try shot(passes).picture), expected = ink(try shot(amount("8")).picture)
+        XCTAssertGreaterThan(expected.weight, 0)
+        XCTAssertEqual(drawn.box, expected.box)
+        XCTAssertEqual(drawn.weight / expected.weight, 1, accuracy: 0.02)
+        XCTAssertEqual(ink(try shot(passes.replacingOccurrences(of: "[\"shader\": \"shown\"]", with: "[\"shader\": \"lost\"]")).picture).weight, 0)
+    }
+
+    func testAPassWithALoopKeepsTheResolutionThatItsRoundsAllow() throws {
+        let soft = digits + """
+        shader soft \"\"\"
+        LOOM_LAYER_EFFECT(soft) {
+            int radius = int(u.args[0].x);
+            float alpha = 0;
+            for (int x = -radius; x <= radius; x++) { alpha += float(layer.sample(position + float2(x, 0) / u.scale).a); }
+            return half4(0, 0, 0, half(alpha / float(2 * radius + 1)));
+        }
+        \"\"\"
+
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 96, height: 64).fill("#FFFFFF")
+            MetalView("digits", instances: [["glyph": "8", "x": 48, "y": 32, "width": 96, "height": 64, "args": [48, 44]]],
+                textures: [["glyphs": "8", "size": 34, "weight": "bold", "design": "rounded", "outline": true]],
+                passes: [["shader": "soft", "args": [[1, 0, 0, 0]]]]).frame(width: 96, height: 64)
+        }
+        """
+        let drawn = ink(try shot(soft).picture), expected = ink(try shot(amount("8")).picture)
+        XCTAssertEqual(drawn.weight / expected.weight, 1, accuracy: 0.05)
+        guard drawn.weight > 0 else { return }
+        for (a, b) in zip(drawn.box, expected.box) { XCTAssertLessThanOrEqual(abs(a - b), 2, "\(drawn.box) \(expected.box)") }
+    }
+
     private func spec(_ glyphs: String, size: Double = 34, outline: Bool = true) throws -> LoomGlyphAtlasSpec {
         try XCTUnwrap(LoomGlyphAtlasSpec(["glyphs": .string(glyphs), "size": .double(size), "weight": "bold", "design": "rounded", "outline": .bool(outline)]))
     }
