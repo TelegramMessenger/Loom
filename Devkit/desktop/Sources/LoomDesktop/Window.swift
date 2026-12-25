@@ -199,6 +199,13 @@ func letterOffered(_ kind: UInt32, _ text: String) -> Bool {
     return Desktop.stage?.offersKey(text.lowercased(), modifiers: (letter.isUppercase ? 1 : 0) | (kind == 0 ? 0 : 32)) == true
 }
 
+func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) {
+    defer { RunLoopAlarm.follow() }
+    if letterOffered(kind, text) { return }
+    if Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected) == true { return }
+    Desktop.screen?.edit(kind, session: session, range: range, text: text, selected: selected)
+}
+
 func keyUp(_ name: String) {
     if Desktop.stage?.offersKeyUp(name.count == 1 ? name.lowercased() : name) != true { Desktop.screen?.keyUp(name) }
 }
@@ -214,11 +221,7 @@ private func cancelHostScroll() {
 func listen() {
     Desktop.followWindows()
     loom_host_text_input({ kind, session, start, end, text, from, to in
-        defer { RunLoopAlarm.follow() }
-        let range = span(start, end), text = String(cString: text), selected = span(from, to)
-        if letterOffered(kind, text) { return }
-        if Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected) == true { return }
-        Desktop.screen?.edit(kind, session: session, range: range, text: text, selected: selected)
+        typeText(kind, session: session, range: span(start, end), text: String(cString: text), selected: span(from, to))
     }, { session, start, end in
         let range = span(start, end), rect = Desktop.stage?.caret(session, range) ?? range.flatMap { Desktop.screen?.caret(session, $0) }
         return LoomHostRect(x: Float(rect?.minX ?? 0), y: Float(rect?.minY ?? 0), w: Float(rect?.width ?? 0), h: Float(rect?.height ?? 0), found: rect != nil)

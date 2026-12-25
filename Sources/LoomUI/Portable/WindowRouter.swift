@@ -47,6 +47,15 @@ extension LoomViewWindow: LoomRoutedWindow {
         }
     }
 
+    public func applyResponder(for event: LoomInputEvent) {
+        for target in router.responderTargets(for: event) {
+            guard let target = target(), target !== focusTarget else { return }
+            if let view = (target as? LoomViewInput)?.view ?? target as? LoomHostView, view.window !== self { continue }
+            makeFirstResponder(target)
+            return
+        }
+    }
+
     public func send(_ event: LoomInputEvent) -> Bool {
         if (self as? LoomPresentedWindow)?.ignoresMouseEvents == true {
             switch event.eventKind {

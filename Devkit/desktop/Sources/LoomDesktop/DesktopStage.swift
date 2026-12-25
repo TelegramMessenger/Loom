@@ -1561,11 +1561,12 @@ final class DesktopStage: LoomWindowSystem {
         guard !screen.showsMenu else { return false }
         if name == "tab", modifiers & 14 == 0, !isTyping, entersPane(back: modifiers & 1 != 0) { return true }
         guard let event = offeredKey ?? key(.keyDown, name, modifiers: modifiers) else { return false }
+        if !holdsText { window.applyResponder(for: event) }
         return window.send(event)
     }
 
     private func key(_ kind: LoomEventKind, _ name: String, modifiers: UInt32) -> Input? {
-        guard let code = LoomKeyNames.code(of: name) else { return nil }
+        guard let code = LoomKeyNames.code(of: name) ?? (name.count == 1 && name.first?.isLetter == true ? LoomKeyNames.otherLetter : nil) else { return nil }
         let event = Input(kind, in: window, at: window.mouseLocationOutsideOfEventStream)
         event.keyCode = code
         if name.count == 1 { event.characters = modifiers & 1 != 0 ? name.uppercased() : name }
@@ -1648,6 +1649,8 @@ final class DesktopStage: LoomWindowSystem {
         return (pane, text)
     }
 
+    private var holdsText: Bool { isTyping || typing != nil || RenderWindows.current.screen?.editing == true }
+
     func publishText(on screen: Screen) -> Bool {
         let editing = editing, typing = typing
         guard screen === self.screen, let view: LoomHostView = editing?.view ?? typing?.pane else {
@@ -1683,9 +1686,13 @@ final class DesktopStage: LoomWindowSystem {
             defer { publish(edited.input, of: edited.view) }
             return edit(edited.input, kind, range: range, text: text, selected: selected)
         }
-        if asked == 0, kind == 0 || kind == 9, text.count == 1, screen.painter.menu == nil, screen.painter.hostMenu == nil {
+        if asked == 0, kind == 0 || kind == Screen.repeatedText, text.count == 1, screen.painter.menu == nil, screen.painter.hostMenu == nil {
             let name = text.lowercased()
-            return takesKey(name, modifiers: (name == text ? 0 : 1) | (kind == 9 ? 32 : 0))
+            if !holdsText, takesKey(name, modifiers: (name == text ? 0 : 1) | (kind == 0 ? 0 : 32)) { return true }
+            if let editing { return edit(editing.input, kind, range: nil, text: text, selected: nil) }
+            guard let typing else { return false }
+            typing.pane.edit(.insert(text))
+            return true
         }
         guard asked != 0, asked == session, let (pane, shown) = typing else { return false }
         switch kind {
