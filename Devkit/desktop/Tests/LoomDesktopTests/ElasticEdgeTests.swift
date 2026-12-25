@@ -189,6 +189,19 @@ final class ElasticEdgeTests: XCTestCase {
         XCTAssertEqual(try offset(screen), -stretch(100), accuracy: 0.001)
     }
 
+    func testAnEdgeForgetsAListThatWentElsewhere() throws {
+        let screen = try open(page(1000))
+        pull(screen, 9)
+        XCTAssertEqual(try offset(screen), 0)
+        XCTAssertTrue(screen.lift())
+        screen.scroll(point, dx: 0, dy: -400, precise: false)
+        XCTAssertEqual(try offset(screen), 400)
+        screen.scroll(point, dx: 0, dy: -9, precise: true)
+        XCTAssertEqual(try offset(screen), 409)
+        frame(screen, after: 0.1)
+        XCTAssertEqual(try offset(screen), 409)
+    }
+
     func testFingersThatLiftWhileTheyPullSendTheEdgeFurther() throws {
         let (still, moving) = (try open(page(1000)), try open(page(1000)))
         var furthest: [CGFloat] = []

@@ -10,7 +10,7 @@ struct ElasticEdge {
     let point: CGPoint
     var cancel: () -> Void = {}
     private var stretch = LoomScrollStretch()
-    private var placed: CGFloat = 0
+    private var placed = (offset: CGFloat(0), over: CGFloat(0))
 
     init(_ element: Element, at point: CGPoint) {
         self.element = element
@@ -34,9 +34,9 @@ struct ElasticEdge {
         return stretch.settledOffset(at: time)
     }
 
-    func isPlaced(in e: Element) -> Bool { abs(e.overscrollY - placed) < 0.5 }
+    func isPlaced(in e: Element) -> Bool { abs(e.overscrollY - placed.over) < 0.5 && (e.overscrollY != 0 || e.scrollOffset.y == placed.offset) }
 
-    mutating func place(in e: Element) { placed = e.overscrollY }
+    mutating func place(in e: Element) { placed = (e.scrollOffset.y, e.overscrollY) }
 }
 
 extension Screen {
@@ -73,6 +73,7 @@ extension Screen {
         dropEdge()
         var edge = ElasticEdge(e, at: p)
         edge.settle(e, velocity: -dy / step, scale: painter.scale, at: clock.now)
+        edge.place(in: e)
         elasticEdge = edge
         loom_host_redraw()
     }
