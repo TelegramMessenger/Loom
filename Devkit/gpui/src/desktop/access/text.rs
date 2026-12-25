@@ -282,7 +282,7 @@ mod tests {
     const VALUE: &str = "ab cd\nשל";
 
     fn info(role: u32, flags: u32) -> LoomAccessNode {
-        LoomAccessNode { x: 10., y: 20., w: 100., h: 40., role, flags, value: 0., low: 0., high: 0. }
+        LoomAccessNode { x: 10., y: 20., w: 100., h: 40., role, flags, value: 0., low: 0., high: 0., jump: 0. }
     }
 
     fn run(flags: u32) -> LoomAccessRun {

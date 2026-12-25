@@ -4,7 +4,7 @@ import LoomCore
 
 struct Access {
     enum Role: UInt32 {
-        case group, button, checkBox, radioButton, text, link, image, slider, progress, meter, field, area, search, secret, radioGroup, row, menuItem, tabGroup, tab, toggle
+        case group, button, checkBox, radioButton, text, link, image, slider, progress, meter, field, area, search, secret, radioGroup, row, menuItem, tabGroup, tab, toggle, scrollBar
 
         init(_ state: LoomSpokenContent.State) {
             switch state {
@@ -79,6 +79,8 @@ struct Access {
         var hostedID: UInt64?
         var marksHost = false
         var act: ((Action, Double) -> Void)?
+        var jump = 0.0
+        var horizontal = false
 
         var id: UInt64 { hostedID ?? UInt64(UInt(bitPattern: ObjectIdentifier(owner ?? panel ?? element))) }
 
@@ -99,13 +101,14 @@ struct Access {
             if range != nil { flags |= 1 << 8 }
             if focused { flags |= 1 << 10 }
             if speaks { flags |= 1 << 14 }
+            if horizontal { flags |= 1 << 16 }
             if role == .secret || Field.secret(element) { flags |= 1 << 15 }
             return flags
         }
 
         func send() {
             loom_access_node(id, part, LoomAccessNode(x: Float(frame.minX), y: Float(frame.minY), w: Float(frame.width), h: Float(frame.height), role: role.rawValue, flags: flags,
-                                                      value: range?.value ?? 0, low: range?.low ?? 0, high: range?.high ?? 0), Self.clean(label), Self.clean(value), Self.clean(help))
+                                                      value: range?.value ?? 0, low: range?.low ?? 0, high: range?.high ?? 0, jump: jump), Self.clean(label), Self.clean(value), Self.clean(help))
             for name in names { loom_access_action(Self.clean(name)) }
             text?.send()
         }
@@ -114,6 +117,8 @@ struct Access {
             text.utf8.contains(0) ? text.replacingOccurrences(of: "\0", with: "") : text
         }
     }
+
+    static let scrollPart = UInt32.max
 
     let screen: Screen
     let type: Typesetter
@@ -193,6 +198,7 @@ struct Access {
         if e.kind == .timePicker { return add(timeFields(e)) }
         if e.kind == .codeField { return add(codeCells(e)) }
         if e.kind == .tokenField { add(tokens(e)) }
+        if e.isScrollArea, s.accessibilityRole.isEmpty { add([scrolling(e)]) }
         if let role = shownRole(e) {
             var node = describe(e, role)
             let text = styledText(e)
@@ -223,6 +229,15 @@ struct Access {
             return
         }
         for c in e.children where e.hostsChosenAlternative(c) { visit(c, in: inside, &found) }
+    }
+
+    private func scrolling(_ e: Element) -> Node {
+        let s = e.style
+        var node = Node(element: e, screen: screen, part: Self.scrollPart, role: .scrollBar, frame: bounds(e), label: s.accessibilityLabel, help: s.accessibilityHelp, enabled: !s.disabled, allowed: [.reveal, .adjust, .edit])
+        node.range = (e.scrolledPercent, 0, 100)
+        node.jump = e.pagePercent
+        node.horizontal = e.kind == .hscroll
+        return node
     }
 
     private func secret(_ e: Element) -> [Node] {

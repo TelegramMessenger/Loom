@@ -128,12 +128,3 @@ extension LoomAccessibilityHost {
         }
     }
 }
-
-extension Element {
-    var furthestScrollOffset: CGFloat { kind == .hscroll ? max(0, contentSize.width - frame.width) : maxScrollOffset }
-
-    var scrolledFraction: Double {
-        let furthest = furthestScrollOffset, offset = kind == .hscroll ? scrollOffset.x : scrollOffset.y
-        return furthest > 0 ? Double(offset / furthest) : 0
-    }
-}

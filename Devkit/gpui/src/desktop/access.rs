@@ -4,7 +4,7 @@ use super::{panes, screen_reader, window::settle};
 use gpui::{
     A11ySubtreeBuilder, AccessibleAction, App, Bounds, Div, Element, ElementId, GlobalElementId,
     InspectorElementId, LayoutId, Pixels, Role, Stateful, Toggled, Window,
-    accesskit::{ActionData, CustomAction, Live, Node, NodeId, Rect},
+    accesskit::{ActionData, CustomAction, Live, Node, NodeId, Orientation, Rect},
 };
 use safer_ffi::prelude::*;
 use std::{
@@ -29,6 +29,7 @@ const REVEAL: u32 = 1 << 12;
 const SELECT: u32 = 1 << 13;
 const LIVE: u32 = 1 << 14;
 const SECRET: u32 = 1 << 15;
+const HORIZONTAL: u32 = 1 << 16;
 
 const VALUES_ARE_LOST: bool = cfg!(all(unix, not(target_os = "macos")));
 
@@ -37,6 +38,8 @@ const SHRINK_LOW_FRAMES: u8 = 64;
 const MIN_SHRUNK_NODES: usize = 16;
 const MIN_SHRUNK_ACTIONS: usize = 16;
 const MIN_SHRUNK_TEXT: usize = 512;
+
+const SCROLL_BAR_ROLE: u32 = 20;
 
 const ACTIONS: [(u32, AccessibleAction); 9] = [
     (PRESS, AccessibleAction::Click),
@@ -50,7 +53,7 @@ const ACTIONS: [(u32, AccessibleAction); 9] = [
     (SELECT, AccessibleAction::SetTextSelection),
 ];
 
-const ROLES: [Role; 20] = [
+const ROLES: [Role; 21] = [
     Role::Group,
     Role::Button,
     Role::CheckBox,
@@ -71,6 +74,7 @@ const ROLES: [Role; 20] = [
     Role::TabList,
     Role::Tab,
     Role::Switch,
+    Role::ScrollBar,
 ];
 
 #[derive_ReprC]
@@ -86,6 +90,7 @@ pub struct LoomAccessNode {
     value: f64,
     low: f64,
     high: f64,
+    jump: f64,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -522,6 +527,17 @@ fn platform_node(snapshot: &Snapshot, entry: &Entry, scale: f64, values_are_lost
         node.set_numeric_value(info.value);
         node.set_min_numeric_value(info.low);
         node.set_max_numeric_value(info.high);
+        if info.jump > 0. {
+            node.set_numeric_value_jump(info.jump);
+            node.set_numeric_value_step(info.jump);
+        }
+    }
+    if info.role == SCROLL_BAR_ROLE {
+        node.set_orientation(if has(HORIZONTAL) {
+            Orientation::Horizontal
+        } else {
+            Orientation::Vertical
+        });
     }
     let actions = snapshot.action_spans(entry.actions);
     for (_, action) in supported_actions(info.flags, !actions.is_empty()) {
@@ -745,6 +761,7 @@ mod tests {
             value: 42.,
             low: 0.,
             high: 100.,
+            jump: 0.,
         }
     }
 
@@ -827,6 +844,40 @@ mod tests {
         assert!(!slider.supports_action(AccessibleAction::SetValue));
         assert_eq!(slider.numeric_value(), Some(42.));
         assert_eq!(supported_actions(slider_flags, false).count(), 0);
+    }
+
+    #[test]
+    fn scroll_areas_are_scroll_bars_with_a_place_and_a_page() {
+        let flags = RANGE | ADJUST | EDIT | REVEAL;
+        let mut info = sample_info(SCROLL_BAR_ROLE, flags);
+        info.value = 40.;
+        info.jump = 12.5;
+        let snapshot = single_snapshot((9, u32::MAX), info, "Chats", "", "", &[]);
+        let vertical = node(&snapshot, &snapshot.nodes[0], 1.);
+        assert_eq!(vertical.role(), Role::ScrollBar);
+        assert_eq!(vertical.orientation(), Some(Orientation::Vertical));
+        assert_eq!(vertical.numeric_value(), Some(40.));
+        assert_eq!(vertical.min_numeric_value(), Some(0.));
+        assert_eq!(vertical.max_numeric_value(), Some(100.));
+        assert_eq!(vertical.numeric_value_jump(), Some(12.5));
+        assert_eq!(vertical.bounds(), Some(Rect::new(10., 20., 50., 40.)));
+        for action in [
+            AccessibleAction::Increment,
+            AccessibleAction::Decrement,
+            AccessibleAction::SetValue,
+            AccessibleAction::ScrollIntoView,
+        ] {
+            assert!(vertical.supports_action(action));
+        }
+
+        let strip = single_snapshot((9, u32::MAX), sample_info(SCROLL_BAR_ROLE, flags | HORIZONTAL), "", "", "", &[]);
+        let horizontal = node(&strip, &strip.nodes[0], 1.);
+        assert_eq!(horizontal.orientation(), Some(Orientation::Horizontal));
+        assert_eq!(horizontal.numeric_value_jump(), None);
+
+        let slider_snapshot = single_snapshot((9, 0), sample_info(7, RANGE | ADJUST), "Volume", "", "", &[]);
+        let slider = node(&slider_snapshot, &slider_snapshot.nodes[0], 1.);
+        assert_eq!(slider.orientation(), None);
     }
 
     #[test]

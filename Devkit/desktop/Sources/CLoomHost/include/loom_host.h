@@ -20,7 +20,7 @@ typedef struct {
 typedef struct {
     float x, y, w, h;
     uint32_t role, flags;
-    double value, low, high;
+    double value, low, high, jump;
 } LoomAccessNode;
 typedef struct {
     float x, y, w, h;
