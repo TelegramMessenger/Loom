@@ -15,6 +15,8 @@ final class HostWindow {
     var layers: [Desktop.Layer] = [] { didSet { Desktop.layersChanged?() } }
     var leaving: Page?
     var backSwipe = BackSwipe()
+    private var fling = LoomScrollFling()
+    private var flung = CGPoint.zero
     var popoverPointer: Card.Pointer?
     var back: (() -> Bool)?
     var stage: DesktopStage?
@@ -35,6 +37,47 @@ final class HostWindow {
             Desktop.window = current
         }
         return try work()
+    }
+
+    static var glidesAfterLift: Bool = {
+        #if os(Linux)
+        return true
+        #else
+        return false
+        #endif
+    }()
+
+    private var time: Double { screen?.clock.now ?? 0 }
+
+    func scrolled(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) {
+        stopGlide()
+        guard precise else { return fling.stop() }
+        flung = p
+        fling.track(dx: dx, dy: dy, at: time)
+    }
+
+    func lift() -> Bool {
+        let velocity = fling.velocity(at: time)
+        if stage?.endScroll(.ended) == true || Desktop.liftScroll() || screen?.lift(velocity: -velocity.y) == true {
+            fling.stop()
+            return true
+        }
+        guard Self.glidesAfterLift, let screen else { return false }
+        fling.lift(at: time, scale: Double(screen.painter.scale))
+        if fling.isMoving { loom_host_redraw() }
+        return false
+    }
+
+    func glide(at time: Double) {
+        guard let (dx, dy) = fling.step(at: time), let screen else { return }
+        if dx != 0 || dy != 0, !screen.glide(flung, dx: dx, dy: dy) { return fling.stop() }
+        if fling.isMoving { loom_host_redraw() } else { screen.endGlide() }
+    }
+
+    func stopGlide() {
+        guard fling.isMoving else { return }
+        fling.stop()
+        screen?.endGlide()
     }
 
     func close() {

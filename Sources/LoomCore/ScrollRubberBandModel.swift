@@ -1,7 +1,7 @@
 import Foundation
 
-struct ScrollRubberBandModel {
-    struct Geometry: Equatable {
+package struct ScrollRubberBandModel {
+    package struct Geometry: Equatable {
         var documentOriginY: Double
         var documentHeight: Double
         var clipHeight: Double
@@ -35,7 +35,7 @@ struct ScrollRubberBandModel {
             return hasScrollableDocument ? documentHeight : clipHeight
         }
 
-        func stretch(atScrollPosition position: Double) -> Double {
+        package func stretch(atScrollPosition position: Double) -> Double {
             let top = expandedTop
             let height = expandedHeight
             let intersectionTop = max(position, top)
@@ -62,21 +62,21 @@ struct ScrollRubberBandModel {
         }
     }
 
-    static let trackpadHyperbolicCoefficient = 0.075
-    static let defaultPointsPerPixel = 0.5
+    package static let trackpadHyperbolicCoefficient = 0.075
+    package static let defaultPointsPerPixel = 0.5
     static let unboundedStretchGrowth = 998.9999999999991
     static let linearStretchFactor = 20.0
 
     var geometry: Geometry
     var hyperbolicCoefficient: Double
-    var pointsPerPixel: Double
-    private(set) var scrollPosition: Double
+    package var pointsPerPixel: Double
+    package private(set) var scrollPosition: Double
     private(set) var overflow: Double
-    private(set) var filteredDelta: Double
-    private(set) var filteredVelocity: Double
-    private(set) var isStretched: Bool
+    package private(set) var filteredDelta: Double
+    package private(set) var filteredVelocity: Double
+    package private(set) var isStretched: Bool
 
-    init(
+    package init(
         geometry: Geometry,
         scrollPosition: Double = 0,
         hyperbolicCoefficient: Double = ScrollRubberBandModel.trackpadHyperbolicCoefficient,
@@ -109,7 +109,7 @@ struct ScrollRubberBandModel {
     }
 
     @discardableResult
-    mutating func synchronize(canonicalOrigin: Double, geometry newGeometry: Geometry, consumedDeltaX: Double, consumedDeltaY: Double, velocityY: Double) -> Bool {
+    package mutating func synchronize(canonicalOrigin: Double, geometry newGeometry: Geometry, consumedDeltaX: Double, consumedDeltaY: Double, velocityY: Double) -> Bool {
         setScrollPosition(canonicalOrigin)
         geometry = newGeometry
         if consumedDeltaX == 0 && consumedDeltaY == 0 {

@@ -8,7 +8,6 @@ import LoomCore
 public enum LoomScrollElasticity { case automatic, none }
 
 public enum LoomLayerScrolling {
-    static let unboundedEdge: CGFloat = 1e8
     static let lineScroll: CGFloat = 24
     static let stripLineScroll: CGFloat = 12
     static let liveEndDelay: Double = 0.05
@@ -30,13 +29,6 @@ public enum LoomLayerScrolling {
 }
 
 extension Element {
-    var overscrollY: CGFloat {
-        let y = scrollOffset.y
-        if y < 0 { return y }
-        let maxY = maxScrollOffset
-        return y > maxY ? y - maxY : 0
-    }
-
     func scrollOffset(turning page: LoomScrollPage) -> CGFloat? {
         guard page.isHorizontal == (kind == .hscroll) else { return nil }
         if page.isHorizontal {
@@ -51,182 +43,6 @@ enum LoomScrollPage {
     case left, right, up, down
 
     var isHorizontal: Bool { self == .left || self == .right }
-}
-
-struct LoomGlideFrames: Equatable {
-    static let fallbackPeriod: TimeInterval = 1.0 / 60
-
-    let phase: TimeInterval
-    let period: TimeInterval
-
-    init(phase: TimeInterval, period: TimeInterval) {
-        self.phase = phase
-        self.period = period.isFinite && period > 0 ? period : Self.fallbackPeriod
-    }
-
-    func frame(_ index: Double) -> TimeInterval {
-        phase + index * period
-    }
-
-    func nearestIndex(to t: TimeInterval) -> Double {
-        ((t - phase) / period).rounded()
-    }
-}
-
-struct LoomGlidePlan {
-    static let hold: TimeInterval = 1.0 / 240
-    static let replayFramePeriod: TimeInterval = 1.0 / 120
-
-    let anchorTime: TimeInterval
-    let maxY: CGFloat
-    let clipHeight: CGFloat
-    let bounceTop: Bool
-    let bounceBottom: Bool
-    let scale: CGFloat
-    let frames: LoomGlideFrames
-    let momentum: LoomScrollMomentum
-    let finish: TimeInterval
-    let rest: CGFloat
-    let bounceTime: TimeInterval?
-    private let lower: Double?
-    private let upper: Double?
-
-    init(at time: TimeInterval, from anchor: CGFloat, velocity v: CGFloat, maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool, scale: CGFloat, frames: LoomGlideFrames? = nil) {
-        let scale = max(1, scale)
-        let geometry = Self.geometry(maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom)
-        let momentum = LoomScrollMomentum(
-            initialOrigin: Double(anchor),
-            velocity: Double(v),
-            documentHeight: geometry.documentHeight,
-            clipHeight: geometry.clipHeight,
-            constrainedMinOrigin: geometry.constrainedClipOriginY,
-            documentOrigin: geometry.documentOriginY,
-            tolerance: Double(1 / scale),
-            roundsToPoints: true
-        )
-        self.init(at: time, momentum: momentum, maxY: maxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale,
-                  frames: frames ?? LoomGlideFrames(phase: time, period: Self.replayFramePeriod))
-    }
-
-    private init(at time: TimeInterval, momentum: LoomScrollMomentum, maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool, scale: CGFloat, frames: LoomGlideFrames) {
-        anchorTime = time
-        self.maxY = maxY
-        self.clipHeight = clipHeight
-        self.bounceTop = bounceTop
-        self.bounceBottom = bounceBottom
-        self.scale = scale
-        self.frames = frames
-        self.momentum = momentum
-        let high = Double(max(0, maxY))
-        lower = bounceTop ? nil : 0
-        upper = bounceBottom ? nil : high
-        var duration = momentum.durationUntilStop
-        if let hit = Self.stiffEdgeHit(momentum, lower: lower, upper: upper) { duration = min(duration, hit) }
-        finish = time + duration
-        let edge = min(max(momentum.destinationOrigin, lower ?? -.infinity), upper ?? .infinity)
-        rest = min(max(CGFloat(edge), 0), CGFloat(high))
-        bounceTime = momentum.durationUntilRubberBand >= 0 ? time + momentum.durationUntilRubberBand : nil
-    }
-
-    private static func geometry(maxY: CGFloat, clipHeight: CGFloat, bounceTop: Bool, bounceBottom: Bool) -> ScrollRubberBandModel.Geometry {
-        let far = Double(LoomLayerScrolling.unboundedEdge)
-        let high = Double(max(0, maxY))
-        return ScrollRubberBandModel.Geometry(
-            minimumOffset: bounceTop ? 0 : -far,
-            maximumOffset: bounceBottom ? high : high + far,
-            clipHeight: Double(clipHeight)
-        )
-    }
-
-    private static func stiffEdgeHit(_ momentum: LoomScrollMomentum, lower: Double?, upper: Double?) -> Double? {
-        let origin = momentum.initialOrigin
-        let destination = momentum.destinationOrigin
-        let edge: Double
-        if let upper, destination > upper {
-            edge = upper
-        } else if let lower, destination < lower {
-            edge = lower
-        } else {
-            return nil
-        }
-        let direction: Double = destination >= origin ? 1 : -1
-        let distance = (edge - origin) * direction
-        guard distance > 0 else { return 0 }
-        let displacement = momentum.freeFlightDisplacement
-        guard displacement > distance else { return momentum.freeFlightDuration }
-        let remaining = (displacement - max(distance - 0.5, 0)) / momentum.momentumConstant
-        return momentum.freeFlightDuration - pow(remaining, 0.25)
-    }
-
-    var anchor: CGFloat { CGFloat(momentum.initialOrigin) }
-
-    func translated(by moved: CGFloat, maxY newMaxY: CGFloat) -> LoomGlidePlan {
-        let geometry = Self.geometry(maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom)
-        let resynchronized = LoomScrollMomentum(
-            initialOrigin: momentum.initialOrigin + Double(moved),
-            velocity: momentum.initialVelocity,
-            documentHeight: geometry.documentHeight,
-            clipHeight: geometry.clipHeight,
-            constrainedMinOrigin: geometry.constrainedClipOriginY,
-            documentOrigin: geometry.documentOriginY,
-            tolerance: momentum.tolerance,
-            decelerationRate: momentum.decelerationRate,
-            roundsToPoints: momentum.roundsToPoints
-        )
-        return LoomGlidePlan(at: anchorTime, momentum: resynchronized, maxY: newMaxY, clipHeight: clipHeight, bounceTop: bounceTop, bounceBottom: bounceBottom, scale: scale, frames: frames)
-    }
-
-    func isBouncing(at t: TimeInterval) -> Bool {
-        guard let bounceTime else { return false }
-        return t >= bounceTime
-    }
-
-    func momentumEndSampleTime(at time: TimeInterval) -> TimeInterval {
-        let index = frames.nearestIndex(to: time)
-        let nearest = frames.frame(index)
-        let target = nearest < time ? frames.frame(index + 1) : nearest
-        return isBouncing(at: target) ? time : target
-    }
-
-    func speed(at t: TimeInterval) -> CGFloat {
-        guard t < finish else { return 0 }
-        return CGFloat(abs(momentum.speed(at: max(0, t - anchorTime))))
-    }
-
-    func offset(at t: TimeInterval) -> CGFloat {
-        if t >= finish { return rest }
-        var position = momentum.position(at: max(0, t - anchorTime))
-        if let lower, position < lower { position = lower }
-        if let upper, position > upper { position = upper }
-        return CGFloat(position)
-    }
-
-    func samples(from start: TimeInterval, until limit: TimeInterval? = nil) -> (times: [TimeInterval], offsets: [CGFloat]) {
-        let done = max(min(finish, limit ?? finish), start)
-        let half = frames.period / 2
-        var index = frames.nearestIndex(to: start)
-        var value = offset(at: frames.frame(index))
-        var times: [TimeInterval] = [start]
-        var offsets: [CGFloat] = [value]
-        while true {
-            index += 1
-            let frame = frames.frame(index)
-            let key = frame - half
-            guard key < done else { break }
-            let y = offset(at: frame)
-            guard y != value else { continue }
-            value = y
-            if key <= start {
-                offsets[0] = y
-                continue
-            }
-            times.append(key)
-            offsets.append(y)
-        }
-        times.append(done)
-        offsets.append(done >= finish ? rest : offset(at: frames.frame(frames.nearestIndex(to: done))))
-        return (times, offsets)
-    }
 }
 
 @_spi(LoomBench) public struct LoomGlidePlanProbe {

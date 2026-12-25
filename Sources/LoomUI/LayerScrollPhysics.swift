@@ -45,21 +45,11 @@ extension LoomLayerScrollMotion {
         return true
     }
 
-    func trackpadGeometry(_ e: Element) -> ScrollRubberBandModel.Geometry {
-        let far = Double(LoomLayerScrolling.unboundedEdge)
-        let maxY = Double(e.maxScrollOffset)
-        return ScrollRubberBandModel.Geometry(
-            minimumOffset: bounces(e, top: true) ? 0 : -far,
-            maximumOffset: bounces(e, top: false) ? maxY : maxY + far,
-            clipHeight: Double(e.frame.height)
-        )
-    }
-
     func beginTrackpad(_ e: Element, _ sample: ScrollGestureVelocityModel.Event) {
         let scale = max(1, (e.renderObject as? LoomMotionLayer)?.contentsScale ?? 2)
         trackpad = ScrollTrackpadGestureModel(
             origin: Double(e.scrollOffset.y),
-            geometry: trackpadGeometry(e),
+            geometry: track(e).geometry,
             initialDeltaX: sample.unacceleratedDeltaX,
             initialDeltaY: sample.unacceleratedDeltaY,
             timestamp: sample.timestamp,
@@ -77,17 +67,11 @@ extension LoomLayerScrollMotion {
     }
 
     private func alignTrackpad(with e: Element) {
-        trackpad?.geometry = trackpadGeometry(e)
+        trackpad?.geometry = track(e).geometry
         let shown = Double(e.scrollOffset.y)
         if let origin = trackpad?.canonicalOrigin, abs(origin - shown) > 1e-6 {
             trackpad?.moveCanonicalOrigin(to: shown)
         }
-    }
-
-    private func clampedToStiffEdges(_ e: Element, _ y: CGFloat) -> CGFloat {
-        let lower: CGFloat = bounces(e, top: true) ? -.infinity : 0
-        let upper: CGFloat = bounces(e, top: false) ? .infinity : e.maxScrollOffset
-        return min(max(y, lower), upper)
     }
 
     func synchronizeTrackpad(_ e: Element) {
@@ -96,7 +80,7 @@ extension LoomLayerScrollMotion {
         alignTrackpad(with: e)
         guard let tick = trackpad?.synchronize() else { return }
         let origin = CGFloat(tick.canonicalOrigin)
-        let clamped = clampedToStiffEdges(e, origin)
+        let clamped = track(e).held(origin)
         if clamped != origin { trackpad?.moveCanonicalOrigin(to: Double(clamped)) }
         move(e, to: clamped)
     }
@@ -123,7 +107,7 @@ extension LoomLayerScrollMotion {
         alignTrackpad(with: e)
         guard let lift = trackpad?.lift() else { return }
         trackpadGestureEnded = true
-        move(e, to: clampedToStiffEdges(e, CGFloat(lift.origin)))
+        move(e, to: track(e).held(CGFloat(lift.origin)))
         let seed = CGFloat(lift.velocity)
         let outOfBounds = e.overscrollY != 0
         if seed != 0 || outOfBounds, startPhysicsGlide(e, velocity: seed) { return }

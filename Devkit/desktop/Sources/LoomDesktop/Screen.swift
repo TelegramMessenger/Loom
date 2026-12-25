@@ -1341,10 +1341,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         _ = scrollView(hit(p) { $0.style.onScroll != nil && !$0.style.disabled }?.element, at: p, dx: dx, dy: dy, precise: precise)
     }
 
-    func lift() -> Bool {
+    func lift(velocity: Double = 0) -> Bool {
         endScrollGesture(.ended)
         painter.swipes.endWheel()
-        let edged = releaseEdge()
+        let edged = releaseEdge(velocity: velocity)
         guard painter.swipes.tracks else { return liftScroll() || edged }
         titleWheel = TitleWheel()
         painter.swipes.lift()
@@ -2692,11 +2692,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             return true
         }
         if painter.menu != nil { return true }
-        var dy = dy
-        if precise, let rest = pullEdge(p, dx: dx, dy: dy) {
-            guard rest != 0 else { return false }
-            dy = rest
-        }
+        if precise, pullEdge(p, dx: dx, dy: dy) { return false }
         if painter.swipes.tracks, swipe(p, dx: dx, dy: dy, precise: precise) { return true }
         var topHit: (element: Element, local: CGPoint)?
         var actionHit: (element: Element, local: CGPoint)?
@@ -2795,7 +2791,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let continues = elements.contains { id, e in pageSwipes[ObjectIdentifier(e)] != nil || scrollRouter.ownerID == id && scrollRouter.isLocked(at: clock.now) }
         let titles = !continues && (abs(dx) > abs(dy) || precise) ? hit(p, painter.scrollsTitles)?.element : nil
-        var dx = dx, turnsTitles = false
+        var dx = dx, dy = dy, turnsTitles = false
         if precise, Self.reportsLift, !isHeldBack, let titles {
             guard let move = titleWheel.move(titles, dx: dx, dy: dy, at: p, time: clock.now, timeout: scrollRouter.gestureTimeout) else {
                 if pointerChanged { hoverAfterScroll(p) }
