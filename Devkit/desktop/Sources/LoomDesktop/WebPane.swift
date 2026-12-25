@@ -29,6 +29,11 @@ final class WebPane: LoomHostView, HostWebPane, PlacedPane, LoomFocusObserver {
     func pageWasPressed(_ button: UInt32, at point: CGPoint) {
         if let window { DesktopStage.announcePress(button, at: convert(point, to: nil), in: window) }
     }
+    func pageOffersKey(_ name: String, modifiers: UInt32) -> Bool {
+        guard let host = Desktop.windows[windowID], let stage = host.stage else { return false }
+        defer { RunLoopAlarm.follow() }
+        return host.perform { stage.takesKey(name, modifiers: modifiers) }
+    }
     #endif
 
     func takeFocus(step: Int32) {
