@@ -4130,9 +4130,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         func step(_ lines: Int) {
             move(to: layout.step(extending ? edit.caret : lines < 0 ? selection.lowerBound : selection.upperBound, lines: lines))
         }
-        let steps = selection.isEmpty || extending || word || far
+        let steps = selection.isEmpty || extending || word
         var name = name
-        if name == "left" || name == "right", !far {
+        if name == "left" || name == "right" {
+            if far { return move(to: layout.edge(edit.caret, end: name == "right")) }
             if steps, !word, let spot = layout.beside(edit.caret, right: name == "right") { return move(to: spot) }
             if layout.isRightToLeft(at: edit.caret) { name = name == "left" ? "right" : "left" }
         }

@@ -1463,6 +1463,24 @@ final class FieldTests: XCTestCase {
         XCTAssertNil(child.openMenu)
     }
 
+    func testCommandRightStaysAtTheEndOfAWrappedLine() throws {
+        let command: UInt32 = 8 | 16
+        let text = String(repeating: "é", count: 80)
+        let (screen, field) = try noteScreen(text, ".lineLimit(4)")
+        screen.key("up", modifiers: command)
+        screen.key("end", modifiers: 0)
+        let end = field.edit.caret
+        XCTAssertGreaterThan(end, 0)
+        XCTAssertLessThan(end, field.edit.length)
+        let rect = try XCTUnwrap(screen.caret(field.session, end..<end))
+        screen.key("up", modifiers: command)
+        screen.key("right", modifiers: command)
+        XCTAssertEqual(field.edit.caret, end)
+        XCTAssertEqual(screen.caret(field.session, end..<end), rect)
+        screen.key("backspace", modifiers: command)
+        XCTAssertEqual(field.edit.text, (text as NSString).substring(from: end))
+    }
+
     func testWrappedFieldEdgesUseOriginalTextOffsets() throws {
         try startTextSystem()
         let typesetter = try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
