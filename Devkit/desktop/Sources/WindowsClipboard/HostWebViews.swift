@@ -1,6 +1,7 @@
 #if os(Windows) && LOOM_PLATFORM_SERVICES
 import CLoomHost
 import Foundation
+import HostInput
 import PlatformServices
 import PlatformWindows
 
@@ -19,7 +20,7 @@ public final class HostWebViews: WindowsWebHost {
     private static let observes: Void = loom_web_observe({ id, navigation, kind, flags, url in
         HostWebViews.pages[id]?.allows(navigation, kind: kind, flags: flags, String(cString: url)) ?? false
     }, { id, key, modifiers in
-        HostWebViews.pages[id]?.takes(key, modifiers: modifiers) ?? false
+        HostPageKeys.name(of: key).flatMap { HostWebViews.pages[id]?.keys.takes($0, modifiers: modifiers) } ?? false
     }, { id, kind, number, value, first, second in
         HostWebViews.pages[id]?.receive(kind, number, value, String(cString: first), String(cString: second))
     })
@@ -44,7 +45,7 @@ public final class HostWebViews: WindowsWebHost {
             Self.pages[id] = nil
             return nil
         }
-        for script in [HostWebPage.leavesKeys] + options.scripts { loom_web_add_script(id, script) }
+        for script in [HostPageKeys.script(channel: "window.chrome && window.chrome.webview")] + options.scripts { loom_web_add_script(id, script) }
         return HostWebHandle(page)
     }
 
@@ -96,18 +97,7 @@ public final class HostWebPage {
     private(set) var hasFocus = false
     private var focusStep: Int32?
     private var isMovingFocus = false
-    private var pressed: [UInt32: UInt32] = [:]
-    private static let leftKey = "key left by the page "
-    fileprivate static let leavesKeys = """
-    (() => {
-        const channel = window.chrome && window.chrome.webview;
-        if (!channel) return;
-        const send = channel.postMessage.bind(channel), later = setTimeout;
-        addEventListener("keydown", event => {
-            if (event.isTrusted && event.ctrlKey && !event.altKey) later(() => event.defaultPrevented || send("\(leftKey)" + event.keyCode));
-        }, true);
-    })();
-    """
+    fileprivate lazy var keys = HostPageKeys { [weak self] in self?.pane?.pageOffersKey($0, modifiers: $1) ?? false }
 
     fileprivate init(_ id: UInt32, _ client: WindowsWebPageClient, pane: HostWebPane?) {
         (self.id, self.client, self.pane) = (id, client, pane)
@@ -171,24 +161,6 @@ public final class HostWebPage {
         return (flags & 8 != 0 ? client?.allowsFrame(request) : client?.allows(request)) ?? false
     }
 
-    private static func shortcut(_ key: UInt32) -> String? {
-        "0123456789DEFGHJKLMNOPQRSTW".first { $0.asciiValue.map(UInt32.init) == key }?.lowercased()
-    }
-
-    fileprivate func takes(_ key: UInt32, modifiers: UInt32) -> Bool {
-        switch modifiers & 6 {
-        case 0: return key == 27 && pane?.pageOffersKey("escape", modifiers: modifiers) == true
-        case 2: pressed[key] = modifiers
-        default: break
-        }
-        return false
-    }
-
-    private func leaves(_ key: UInt32?) {
-        guard let key, let modifiers = pressed.removeValue(forKey: key), let name = Self.shortcut(key) else { return }
-        _ = pane?.pageOffersKey(name, modifiers: modifiers)
-    }
-
     fileprivate func receive(_ kind: UInt32, _ number: UInt64, _ value: Int32, _ first: String, _ second: String) {
         guard let event = Event(rawValue: kind) else { return }
         let id = id
@@ -199,7 +171,7 @@ public final class HostWebPage {
         case .address: client?.receive(.address(first))
         case .title: client?.receive(.title(first))
         case .history: client?.receive(.history(canGoBack: value != 0))
-        case .message where first.hasPrefix(Self.leftKey): leaves(UInt32(first.dropFirst(Self.leftKey.count)))
+        case .message where keys.hears(first): break
         case .message: client?.receive(.message(first, source: second, isMainFrame: value != 0))
         case .window: client?.receive(.newWindow(first, isUserInitiated: value != 0))
         case .answer: calls.removeValue(forKey: number)?(value != 0 ? first : nil)

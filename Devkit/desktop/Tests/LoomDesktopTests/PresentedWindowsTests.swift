@@ -64,7 +64,7 @@ final class PresentedWindowsTests: XCTestCase {
         draw(host)
     }
 
-    #if os(Windows) && LOOM_PLATFORM_SERVICES
+    #if (os(Linux) || os(Windows)) && LOOM_PLATFORM_SERVICES
     func testAPageOffersItsKeysToTheWindowItIsIn() throws {
         let window = Window(size: CGSize(width: 100, height: 40)), pane = WebPane()
         pane.frame = window.root.bounds
