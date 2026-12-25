@@ -5,6 +5,7 @@ import LoomCore
 public struct Radii: Equatable {
     var tl = 0.0, tr = 0.0, br = 0.0, bl = 0.0
     var isSmooth = false
+    var isWide = false
 
     init() {}
 
@@ -27,12 +28,14 @@ public struct Radii: Equatable {
             return
         }
         self.init()
-        isSmooth = s.corners.fields?["curve"]?.asString == "continuous"
-        let fitted = corners.fitted(to: size)
+        let curve = s.corners.fields?["curve"]?.asString
+        isSmooth = curve == "continuous"
+        let fitted = corners.fitted(to: size, proportional: curve == "path")
         tl = Double(fitted.topLeading)
         tr = Double(fitted.topTrailing)
         bl = Double(fitted.bottomLeading)
         br = Double(fitted.bottomTrailing)
+        isWide = curve == "path" && max(tl, tr, br, bl) > Double(min(size.width, size.height)) / 2 + 0.001
     }
 
     func clamped(_ size: CGSize) -> Radii {
@@ -261,7 +264,7 @@ public struct Canvas {
         }
         let ink = (ink ?? .clear).faded(alpha)
         let dashed = border > 0 && dash.contains { $0 > 0 }
-        guard t.isStraight && !dashed && !isExact && !isBetween else {
+        guard t.isStraight && !dashed && !isExact && !isBetween && !radii.isWide else {
             outline(rect, radii)
             if ink.a > 0 || g != nil {
                 if let g { gradient(g) }
