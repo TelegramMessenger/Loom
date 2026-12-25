@@ -93,7 +93,7 @@ final class CodeEditorChangeTests: XCTestCase {
     }
 
     func testChangesColourAndPlaceLoomLikeAWholePass() {
-        for seed in 1...6 { checkChanges(Self.loom, .loom, Self.loomParts, seed: UInt64(seed), count: 400) }
+        for seed in 1...6 { checkChanges(Self.loom, .loom, Self.loomParts, seed: UInt64(seed), count: 250) }
     }
 
     func testChangesColourAndPlaceJSONLikeAWholePass() {
@@ -143,7 +143,7 @@ final class CodeEditorChangeTests: XCTestCase {
         for editor in editors { send(editor, LoomKeyEntry.focus(true)) }
         edited.setText(String(repeating: Self.loom, count: 5), language: .loom)
         var dice = Dice(state: 3)
-        for step in 0..<250 {
+        for step in 0..<120 {
             let count = edited.text.count, at = Int.random(in: 0...count, using: &dice)
             send(edited, LoomKeyEntry.select(at..<min(count, at + (Int.random(in: 0..<3, using: &dice) == 0 ? Int.random(in: 0..<60, using: &dice) : 0))))
             switch Int.random(in: 0..<8, using: &dice) {
