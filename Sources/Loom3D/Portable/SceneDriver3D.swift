@@ -128,8 +128,10 @@ public final class SceneDriver3D {
         document.nodes.contains { node in node.props.contains { $0.key == .panel3d } }
     }
 
-    public var wantsClock: Bool {
-        scene.hasTerrainWork || !core.config.paused && (ticks && core.config.ticks || isLively || wantsPhysics || view.linear && scene.picturesSlide)
+    public var wantsClock: Bool { scene.hasTerrainWork || raster.isRough || runs }
+
+    private var runs: Bool {
+        !core.config.paused && (ticks && core.config.ticks || isLively || wantsPhysics || view.linear && scene.picturesSlide)
     }
 
     private var isLively: Bool {
@@ -269,7 +271,7 @@ public final class SceneDriver3D {
 
     public func advance(_ elapsed: Double) {
         if scene.hasTerrainWork, !mesh() { return }
-        guard !core.config.paused else { return }
+        guard !core.config.paused, runs || needsDraw || !raster.isRough else { return }
         let step = min(max(elapsed.isFinite ? elapsed : 0, 0), Self.longestStep)
         needsDraw = needsDraw || isLively
         if view.linear, scene.picturesMove(from: scene.time, to: scene.time + step) { needsDraw = true }
@@ -371,7 +373,8 @@ public final class SceneDriver3D {
         defer { scene.dispatchModelEvents(parameters: animationEventParameters, to: handle) }
         updateWorld()
         if core.config.effectiveAscii != nil && glyphProvider != nil { releaseTextures() } else { updateSprites(sprite, element: element) }
-        if width == self.width, height == self.height, !pixels.isEmpty, !needsDraw { return false }
+        if width == self.width, height == self.height, !pixels.isEmpty, !needsDraw, !raster.isRough { return false }
+        let sharpens = !needsDraw && width == self.width && height == self.height
         if scene.hasGrass || !scene.swayNodes.isEmpty || !scene.liveNodes.isEmpty || view.atmosphere.casts {
             view.phases.advance(scene, gust: core.config.gust, cloudSpeed: view.atmosphere.cloudSpeed)
             scene.gust = Float(view.phases.gust)
@@ -386,7 +389,7 @@ public final class SceneDriver3D {
                             width: width, height: height, scale: scale, mask: glyphMask, panels: quads) else { return false }
             asciiPass = pass
         } else {
-            guard raster.draw(scene, view, width: width, height: height, panels: quads, sprites: sprites, points: SIMD2(Float(core.size.width), Float(core.size.height))) else { return false }
+            guard raster.draw(scene, view, width: width, height: height, panels: quads, sprites: sprites, points: SIMD2(Float(core.size.width), Float(core.size.height)), sharpens: sharpens) else { return false }
         }
         needsDraw = false
         drawMs = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6

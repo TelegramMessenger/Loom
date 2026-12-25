@@ -321,7 +321,7 @@ final class PortableMaterial3DTests: XCTestCase {
         }
         func level(_ at: Int) -> Double { ((Double(at) + 0.5) / 25 - 2) * 127.5 + 127.5 }
         let square = "Mesh(geometry: \(Self.square)).material(.shader(\"made\"))"
-        let fine = try draw(.user, Self.material(body(8), square)), coarse = try draw(.user, Self.material(body(100), square))
+        let fine = try draw(.user, Self.material(body(8), square)), coarse = try draw(.user, Self.material(body(150), square))
         for y in 28 ..< 72 {
             let row: Int = y / 4 * 4
             for x in 28 ..< 72 {
@@ -367,9 +367,9 @@ final class PortableMaterial3DTests: XCTestCase {
             let shown = pixel(held, x, y)
             XCTAssertEqual(SIMD3(shown.x, shown.y, shown.z), SIMD3(0, 255, 0), "\(i)")
         }
-        let lost = try whites(10, 200)
+        let lost = try whites(14, 250)
         XCTAssertGreaterThan(lost, 0)
-        XCTAssertLessThan(lost, 100)
+        XCTAssertLessThan(lost, 196)
     }
 
     func testCustomMaterialReturnsItsOwnColorInMist() throws {

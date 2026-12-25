@@ -138,6 +138,7 @@ struct RasterFrame3D {
     var emissions: [RasterEmission3D] = []
     var grass: RasterGrass3D?
     var half = SIMD2<Float>(0, 0)
+    var time = 0.0
     var drawnTriangles = 0
     var polygon: [RasterVertex3D] = []
     var clipped: [RasterVertex3D] = []
@@ -181,11 +182,11 @@ final class RasterLane3D {
         return textures.map(\.own)
     }
 
-    func draw(_ frame: RasterFrame3D, first: Int, step: Int) {
+    func draw(_ frame: RasterFrame3D, bands: StrideTo<Int>) {
         var frame = frame
         frame.textures = ownTextures(frame.textures)
         frame.glyphs = frame.glyphs.map(RasterGlyphs3D.init(sharing:))
-        if frame.asciiSets != nil { return Self.drawAscii(frame, first: first, step: step, &ascii, &pixels) }
+        if frame.asciiSets != nil { return Self.drawAscii(frame, bands, &ascii, &pixels) }
         var depth: [SIMD4<Float>] = [], owner: [SIMD4<UInt32>] = [], pixels: [UInt8] = []
         swap(&depth, &self.depth)
         swap(&owner, &self.owner)
@@ -196,7 +197,7 @@ final class RasterLane3D {
             blank = (0..<size).map { blankColor[$0 & 3] }
         }
         var slot = 0
-        for band in stride(from: first, to: frame.bands.count, by: step) {
+        for band in bands {
             let top = band * Self.bandHeight, bottom = min(frame.height, top + Self.bandHeight)
             let start = slot * size, length = (bottom - top) * frame.width * 4
             slot += 1
@@ -720,9 +721,9 @@ final class RasterLane3D {
         }
     }
 
-    private static func drawAscii(_ frame: RasterFrame3D, first: Int, step: Int, _ buffer: inout AsciiBuffer3D, _ pixels: inout [UInt8]) {
+    private static func drawAscii(_ frame: RasterFrame3D, _ bands: StrideTo<Int>, _ buffer: inout AsciiBuffer3D, _ pixels: inout [UInt8]) {
         var start = 0
-        for band in stride(from: first, to: frame.bands.count, by: step) {
+        for band in bands {
             let top = band * bandHeight, bottom = min(frame.height, top + bandHeight)
             let area = (bottom - top) * frame.width
             buffer.clear(start, count: area)

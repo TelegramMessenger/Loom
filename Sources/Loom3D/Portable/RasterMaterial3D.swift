@@ -1,6 +1,11 @@
 import LoomCore
 import LoomSIMD
 
+struct RasterDetail3D: Equatable {
+    var step = 1
+    var isPlain = false
+}
+
 struct RasterMaterial3D {
     let node: ObjectIdentifier
     let slot: Int
@@ -19,10 +24,19 @@ struct RasterMaterial3D {
     var vertices = 0..<0
     var blocks = SIMD8<Double>.zero
     var shared = 8
-    var step = 1
-    var isPlain = false
+    var detail = RasterDetail3D()
 
+    var step: Int {
+        get { detail.step }
+        set { detail.step = newValue }
+    }
+    var isPlain: Bool {
+        get { detail.isPlain }
+        set { detail.isPlain = newValue }
+    }
     var work: Double { work(step: step) }
+
+    func work(detail: RasterDetail3D) -> Double { detail.isPlain ? 0 : work(step: detail.step) }
 
     func work(step: Int) -> Double { cost * blocks[step.trailingZeroBitCount] }
 
@@ -282,7 +296,9 @@ final class RasterMaterialLane3D {
 }
 
 final class RasterMaterials3D {
-    static let work = 5e7
+    static let laneWork = 2.5e7
+    static let work = laneWork * 4
+    static let stillWork = work * 60
     static let perRun = 30.0
     static let margin = 0.75
 
@@ -314,9 +330,13 @@ final class RasterMaterials3D {
         return programs.count - 1
     }
 
-    func settle(_ materials: inout [RasterMaterial3D]) {
+    func dropInputs() {
         machines.forEach(RasterMaterial3D.reset)
         lanes.forEach { $0.dropInputs() }
+    }
+
+    func settle(_ materials: inout [RasterMaterial3D]) {
+        dropInputs()
         let before = share, order = materials.indices.map { (at: $0, least: materials[$0].work(step: RasterLane3D.bandHeight)) }.sorted { $0.least > $1.least }
         for (at, least) in order { materials[at].isPlain = !(least <= Self.work) || plain.contains(materials[at].node) }
         var sum = order.reduce(0) { materials[$1.at].isPlain ? $0 : $0 + $1.least }
@@ -332,6 +352,19 @@ final class RasterMaterials3D {
         while share > 1, share > before && fit(&materials, remembering: false) > Self.work * Self.margin || fit(&materials, remembering: true) > Self.work { share /= 2 }
         plain = Set(materials.lazy.filter(\.isPlain).map(\.node))
         steps = Dictionary(materials.lazy.filter { $0.step > 1 }.map { ($0.node, $0.step) }, uniquingKeysWith: max)
+    }
+
+    static func sharpened(_ materials: [RasterMaterial3D]) -> [RasterDetail3D]? {
+        var detail = materials.map(\.detail), left = stillWork - materials.reduce(0) { $0 + $1.work(detail: $1.detail) }
+        for i in materials.indices.sorted(by: { materials[$0].work(step: 1) < materials[$1].work(step: 1) }) {
+            let held = materials[i].work(detail: detail[i])
+            var finer = RasterDetail3D(step: 1, isPlain: false)
+            while finer.step <= RasterLane3D.bandHeight, !(materials[i].work(step: finer.step) - held <= left) { finer.step *= 2 }
+            guard finer.step < (detail[i].isPlain ? RasterLane3D.bandHeight + 1 : detail[i].step) else { continue }
+            left -= materials[i].work(step: finer.step) - held
+            detail[i] = finer
+        }
+        return zip(detail, materials).contains { $0 != $1.detail } ? detail : nil
     }
 
     private func fit(_ materials: inout [RasterMaterial3D], remembering: Bool) -> Double {

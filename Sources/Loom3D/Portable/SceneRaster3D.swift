@@ -32,6 +32,9 @@ final class SceneRaster3D {
     private var lanes: [RasterLane3D] = []
     private(set) var materials = RasterMaterials3D()
     private(set) var pixels: [UInt8] = []
+    private var untouched: [UInt8] = []
+    private var rest: Rest?
+    var isRough: Bool { rest != nil }
     private(set) var asciiDepth: [Float] = []
     private(set) var asciiInfo: [SIMD4<UInt8>] = []
     private(set) var asciiSets: [F4] = []
@@ -56,13 +59,20 @@ final class SceneRaster3D {
             }
         }
     }
+    private struct Rest {
+        let detail: [RasterDetail3D]
+        let bandsPerDraw: Int
+        let time: Double
+        var bands: Range<Int>
+    }
+
     var animatesGrass: Bool { frame.grass?.animating == true }
     private(set) var animatesClouds = false
     var width: Int { frame.width }
     var height: Int { frame.height }
     var bytes: Int {
         let ascii = (asciiDepth.capacity + asciiInfo.capacity) * 4 + (asciiSets.capacity + asciiTints.capacity) * 16
-        return ascii + vignette.bytes + pixels.capacity + lanes.reduce(0) { $0 + $1.bytes } + (frame.light.shadow?.bytes ?? 0)
+        return ascii + vignette.bytes + pixels.capacity + untouched.capacity + lanes.reduce(0) { $0 + $1.bytes } + (frame.light.shadow?.bytes ?? 0)
             + (frame.glyphs?.bytes ?? 0) + (frame.grass?.bytes ?? 0) + materials.bytes
             + frame.vertices.capacity * MemoryLayout<RasterVertex3D>.stride + frame.locals.capacity * MemoryLayout<RasterGlyphs3D.Vertex>.stride
             + frame.partSlots.capacity * MemoryLayout<UInt32>.stride
@@ -73,6 +83,7 @@ final class SceneRaster3D {
     func release() {
         (frame, lanes, pixels, materials) = (RasterFrame3D(), [], [], RasterMaterials3D())
         animatesClouds = false
+        (untouched, rest) = ([], nil)
         vignette.clear()
         releaseAscii()
     }
@@ -82,11 +93,13 @@ final class SceneRaster3D {
     }
 
     @discardableResult
-    func draw(_ scene: Scene3DModel, _ view: SceneView3D, width: Int, height: Int, panels: [PanelQuad3D] = [], sprites: [String: SceneSprite3D] = [:], points: SIMD2<Float>? = nil) -> Bool {
+    func draw(_ scene: Scene3DModel, _ view: SceneView3D, width: Int, height: Int, panels: [PanelQuad3D] = [], sprites: [String: SceneSprite3D] = [:], points: SIMD2<Float>? = nil, sharpens: Bool = false) -> Bool {
         var view = view
         if view.shadow != nil && !needsShadows(scene, panels, ambient: view.shadows.ambient, ascii: view.ascii) { view.shadow = nil }
         let grass = frame.grass
         guard begin(view, width: width, height: height) else { return false }
+        let still = sharpens ? rest : nil
+        frame.time = still?.time ?? scene.time
         if !view.ascii, !view.linear, let glyphProvider, !scene.glyphTable.isEmpty {
             let glyphs = frame.glyphs ?? RasterGlyphs3D()
             glyphs.begin(scene, view, mask: glyphProvider)
@@ -101,10 +114,20 @@ final class SceneRaster3D {
             frame.add(scene, view, materials, glyphMask, grass)
             if !panels.isEmpty { frame.addPanels(panels, view) }
         }
-        frame.settle(materials)
+        frame.settle(materials, still?.detail)
         animatesClouds = frame.light.clouds != nil && view.phases.cloudsMoving && frame.receivesSun
         if !sprites.isEmpty { frame.addEmitters(scene, view, sprites) }
-        finish()
+        if var still {
+            if !untouched.isEmpty { pixels = untouched }
+            let bands = still.bands.prefix(still.bandsPerDraw)
+            finish(bands)
+            still.bands = bands.upperBound..<still.bands.upperBound
+            rest = still.bands.isEmpty ? nil : still
+        } else {
+            finish()
+            rest = view.ascii ? nil : roughRest()
+        }
+        untouched = isRough && (view.vignette > 0 || !scene.spriteNodes.isEmpty) ? pixels : []
         if !view.ascii, !scene.spriteNodes.isEmpty { drawSprites(scene, points: points ?? SIMD2(Float(width), Float(height))) }
         if !view.ascii && view.vignette > 0 {
             SceneVignette3D.apply(view.vignette, width: width, height: height, pixels: &pixels, gains: vignette)
@@ -191,9 +214,22 @@ final class SceneRaster3D {
         frame.add(data, instance, color: color, surface, view)
     }
 
-    func finish() {
-        let bands = frame.bands.count, cores = ProcessInfo.processInfo.activeProcessorCount
-        let count = max(1, min(bands, cores, Self.maxLanes, frame.width * frame.height / Self.pixelsPerLane))
+    private func roughRest() -> Rest? {
+        guard let detail = RasterMaterials3D.sharpened(frame.materials) else { return nil }
+        let work = zip(frame.materials, detail).reduce(0) { $0 + $1.0.work(detail: $1.1) }
+        var low = Int32.max, high = Int32.min
+        for material in frame.materials {
+            for t in frame.triangles[material.triangles] { (low, high) = (min(low, t.minY), max(high, t.maxY)) }
+        }
+        guard low <= high else { return nil }
+        let bands = Int(low) / RasterLane3D.bandHeight..<Int(high) / RasterLane3D.bandHeight + 1
+        return Rest(detail: detail, bandsPerDraw: max(1, Int(Double(bands.count) * min(1, RasterMaterials3D.work / work))), time: frame.time, bands: bands)
+    }
+
+    func finish(_ drawn: Range<Int>? = nil) {
+        let drawn = drawn ?? 0..<frame.bands.count, bands = drawn.count, cores = ProcessInfo.processInfo.activeProcessorCount
+        let work = frame.materials.reduce(0) { $0 + $1.work(detail: $1.detail) } / RasterMaterials3D.laneWork
+        let count = max(1, min(bands, cores, Self.maxLanes, max(frame.width * frame.height / Self.pixelsPerLane, Int(min(work, Double(Self.maxLanes)).rounded(.up)))))
         while lanes.count < count { lanes.append(RasterLane3D()) }
         if lanes.count > count { lanes.removeLast(lanes.count - count) }
         let ascii = frame.asciiSets != nil
@@ -204,10 +240,10 @@ final class SceneRaster3D {
             return frame
         }
         if count == 1 {
-            lanes[0].draw(frames[0], first: 0, step: 1)
+            lanes[0].draw(frames[0], bands: stride(from: drawn.lowerBound, to: drawn.upperBound, by: 1))
         } else {
             let lanes = lanes
-            DispatchQueue.concurrentPerform(iterations: count) { lanes[$0].draw(frames[$0], first: $0, step: count) }
+            DispatchQueue.concurrentPerform(iterations: count) { lanes[$0].draw(frames[$0], bands: stride(from: drawn.lowerBound + $0, to: drawn.upperBound, by: count)) }
         }
         let size = frame.width * frame.height, block = frame.width * RasterLane3D.bandHeight
         if pixels.count != size * 4 { pixels = Array(repeating: 0, count: size * 4) }
@@ -220,8 +256,8 @@ final class SceneRaster3D {
                 asciiInfo = Array(repeating: AsciiBuffer3D.clear, count: size)
             }
         }
-        for band in 0..<bands {
-            let lane = lanes[band % count], from = band / count * block, to = band * block
+        for band in drawn {
+            let at = band - drawn.lowerBound, lane = lanes[at % count], from = at / count * block, to = band * block
             let length = min(block, size - to)
             pixels.replaceSubrange(to * 4..<(to + length) * 4, with: lane.pixels[from * 4..<(from + length) * 4])
             if ascii {
@@ -389,7 +425,7 @@ extension RasterFrame3D {
         materials.append(RasterMaterial3D(node: ObjectIdentifier(node), slot: slot, arguments: RasterMaterials3D.arguments(shader.args),
                                           inputs: node.materialInputs as? RasterMaterialInputs3D, model: model, eye: view.eye,
                                           localEye: back.0 * offset.x + back.1 * offset.y + back.2 * offset.z, light: F4(-view.lighting.direction, view.shadows.active(view.lighting, linear: view.linear) ? 1 : 0),
-                                          viewport: half * 2, time: Float(scene.time.truncatingRemainder(dividingBy: 3600)), scale: scene.scale,
+                                          viewport: half * 2, time: Float(time.truncatingRemainder(dividingBy: 3600)), scale: scene.scale,
                                           cost: machine.cost + RasterMaterials3D.perRun, plain: plain, triangles: start..<triangles.count, vertices: base..<vertices.count,
                                           blocks: blocks, shared: shared))
     }
@@ -433,8 +469,13 @@ extension RasterFrame3D {
         return F4(made.x.isFinite ? made.x : 0, made.y.isFinite ? made.y : 0, made.z.isFinite ? made.z : 0, 1)
     }
 
-    mutating func settle(_ shaders: RasterMaterials3D) {
-        shaders.settle(&materials)
+    mutating func settle(_ shaders: RasterMaterials3D, _ still: [RasterDetail3D]? = nil) {
+        if let still, still.count == materials.count {
+            shaders.dropInputs()
+            for (i, detail) in still.enumerated() { materials[i].detail = detail }
+        } else {
+            shaders.settle(&materials)
+        }
         var left = RasterMaterials3D.work
         for material in materials where !material.triangles.isEmpty {
             let machine = shaders.machines[material.slot]
