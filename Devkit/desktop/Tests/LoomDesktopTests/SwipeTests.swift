@@ -309,6 +309,24 @@ final class SwipeTests: XCTestCase {
         XCTAssertEqual(events, ["swipe 0 archive"])
     }
 
+    func testABusyRowOpensAndItsButtonWaitsForTheWork() throws {
+        let screen = try open("""
+        state pending = true
+        ScrollView { List(spacing: 0) { for row in range(20) key row {
+            Rect().frame(height: 50).fillWidth().id("row" + str(row)).reveal(\(Self.options)) { emit("swipe", row, action) }.busy(pending)
+        } } }
+        """)
+        swipe(screen, by: -100)
+        pass(screen, 3)
+        XCTAssertNil(screen.hit(CGPoint(x: 290, y: 25)) { $0.style.id == "row0" })
+        click(screen, 270)
+        XCTAssertEqual(events, [])
+        screen.runtime.set("pending", .bool(false))
+        pass(screen, 0)
+        click(screen, 270)
+        XCTAssertEqual(events, ["swipe 0 archive"])
+    }
+
     func testAShortSlowSwipeClosesAndAFlickOpens() throws {
         let screen = try list()
         swipe(screen, by: 20)

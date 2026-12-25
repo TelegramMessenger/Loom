@@ -1202,7 +1202,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let row = !swipes.mayBeginRow(dx: dx, dy: dy) ? nil : held ?? hit(runtime.root, p) { e, local in
             RowSwipes.claims(e, at: local.x) && (strip == nil || e.swipeFields.map(LoomSwipeOptionLists.drags) == false)
         }?.element
-        if let row, !isBusy(row), swipes.begin(row, by: CGFloat(dx)) {
+        if let row, swipes.begin(row, by: CGFloat(dx)) {
             tooltips.dismiss()
         } else if let view = hit(p, { $0.style.onSwipe != nil })?.element {
             swipes.beginView(view, by: CGFloat(dx))
