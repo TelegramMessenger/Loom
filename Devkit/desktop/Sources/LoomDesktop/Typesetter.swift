@@ -921,13 +921,10 @@ final class Typesetter: TextMeasurer, LoomSpanTextLayout {
                 let part = units[start..<end]
                 piece = String(part) ?? String(decoding: part, as: UTF16.self)
             }
-            var font = spec
-            if let style = run.style, palette.fonts[style] != nil { font.style = style; font.size = nil; font.weight = nil }
-            if let size = run.size { font.size = CGFloat(size) }
-            if let weight = run.weight { font.weight = weight }
-            if run.mono { font.monospaced = true; font.digits = nil }
-            if run.code, run.size == nil { font.size = CGFloat(max(1, palette.face(font).size - 1)) }
-            var face = palette.face(font)
+            var styled = spec
+            if let style = run.style, palette.fonts[style] != nil { styled.style = style; styled.size = nil; styled.weight = nil }
+            var face = palette.face(styled.applying(run) { CGFloat(palette.face($0).size) })
+            if let name = run.fontName { face.family = name }
             if run.rounded { face.family = Palette.rounded }
             var span = Span(text: piece, face: face, flags: flags, ink: base, kern: run.kern ?? kern, legacyStrike: element?.style.legacyStrike == true)
             if run.italic { span.flags |= 1 }

@@ -74,14 +74,7 @@ enum LoomSpanShaper {
             if let face = nativeFaces?.face(for: run) {
                 out.addAttribute(.font, value: face, range: range)
             } else if run.weight != nil || run.mono || run.size != nil || run.code || run.rounded || run.italic || run.fontName != nil {
-                var variant = spec
-                if let weight = run.weight { variant.weight = weight }
-                if run.mono { variant.monospaced = true; variant.digits = nil }
-                if let size = run.size {
-                    variant.size = CGFloat(size)
-                } else if run.code {
-                    variant.size = max(1, (variant.size ?? baseFont.pointSize) - 1)
-                }
+                let variant = spec.applying(run) { $0.size ?? baseFont.pointSize }
                 var font = LoomTextMetrics.font(variant, theme: theme)
                 if let name = run.fontName, let named = LoomFont.named(name, size: font.pointSize) {
                     font = named

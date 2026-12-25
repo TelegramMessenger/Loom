@@ -478,6 +478,8 @@ public struct FontSpec: Hashable {
     public var digits: Bool? = nil
     public var lineHeightBits: UInt16 = 0
     public var design: UInt8 = 0
+    /// A font family chosen by its name: a run that names its font, or a font that a host put into a theme. Nothing else says which family a font is.
+    public var family: String? = nil
 
     public init(style: String? = nil, size: CGFloat? = nil, weight: String? = nil, monospaced: Bool? = nil, digits: Bool? = nil, lineHeightBits: UInt16 = 0, design: UInt8 = 0, features: String? = nil) {
         self.style = style
@@ -493,6 +495,7 @@ public struct FontSpec: Hashable {
     public func merged(with parent: FontSpec) -> FontSpec {
         var merged = FontSpec(style: style ?? parent.style, size: size ?? (style == nil ? parent.size : nil), weight: weight ?? (style == nil ? parent.weight : nil), monospaced: monospaced ?? parent.monospaced, digits: monospaced == nil ? digits ?? parent.digits : digits, lineHeightBits: lineHeightBits != 0 ? lineHeightBits : parent.lineHeightBits, design: design != 0 ? design : parent.design)
         merged.featureSet = featureSet != 0 ? featureSet : parent.featureSet
+        merged.family = family ?? parent.family
         return merged
     }
 
