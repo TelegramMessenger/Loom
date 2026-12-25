@@ -197,7 +197,7 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     surface::set_visible(window.is_visible());
     ACTIVE.set(window.is_window_active());
-    place::report(window);
+    place::report(window, cx);
     let drawn = surface::measure(w, h);
     if drawn {
         let time = now();
@@ -1027,9 +1027,9 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
         cx.defer(open_asked);
         closes
     });
-    let bounds = cx.observe_window_bounds(window, |_, window, _| {
+    let bounds = cx.observe_window_bounds(window, |_, window, cx| {
         panes::enter(window);
-        place::report(window);
+        place::moved(window, cx);
         #[cfg(target_os = "windows")]
         super::web::moved();
     });
@@ -1136,7 +1136,9 @@ fn await_later(id: u32, window: Task<gpui::Result<WindowHandle<Screen>>>, cx: &m
 }
 
 fn floating_options(frame: Bounds<Pixels>, kind: WindowKind) -> WindowOptions {
+    let (frame, display_id) = place::destination(frame);
     WindowOptions {
+        display_id,
         window_bounds: Some(WindowBounds::Windowed(frame)),
         titlebar: None,
         focus: false,
@@ -2795,6 +2797,7 @@ mod tests {
     #[cfg(target_os = "windows")]
     #[test]
     fn a_window_reopens_on_the_screen_where_it_was_left() {
+        use super::super::displays::{loom_displays_place, loom_displays_reset};
         thread_local! { static SEEN: RefCell<Vec<(gpui::DisplayId, Bounds<Pixels>, Option<gpui::DisplayId>, Bounds<Pixels>)>> = const { RefCell::new(Vec::new()) }; }
         gpui_platform::application().run(|cx| {
             let screens = cx.displays();
@@ -2803,12 +2806,22 @@ mod tests {
                 let work = screen.visible_bounds();
                 (screen, work, place::LoomWindowPlace { state: 0, x: 100_000., y: 0., width: work.size.width.into(), height: 8192. })
             });
+            let primary = cx.primary_display();
             cx.spawn(async move |cx| {
                 let kept = screens.into_iter().filter(|_| !overlap).map(|screen| {
                     let left = Bounds::centered_at(screen.visible_bounds().center(), size(px(500.), px(400.)));
                     (screen, left, place::LoomWindowPlace { state: 0, x: left.origin.x.into(), y: left.origin.y.into(), width: 500., height: 400. })
                 });
-                for (screen, left, place) in kept.chain(recovered) {
+                let shifted = primary.into_iter().map(|screen| {
+                    let app = |frame: Bounds<Pixels>| place::LoomWindowPlace {
+                        state: 0, x: f32::from(frame.left()) + 300., y: frame.top().into(), width: frame.size.width.into(), height: frame.size.height.into(),
+                    };
+                    let work = screen.visible_bounds();
+                    loom_displays_place(0, 0, 1., app(screen.bounds()), app(work));
+                    let left = Bounds::new(work.origin + gpui::point(px(40.), px(40.)), size(px(300.), px(200.)));
+                    (screen, left, app(left))
+                });
+                for (screen, left, place) in kept.chain(recovered).chain(shifted) {
                     let window = cx.update(|cx| {
                         place::loom_host_place_window(90, place);
                         let options = options(90, String::new(), size(px(300.), px(200.)), None, cx);
@@ -2821,6 +2834,7 @@ mod tests {
                         });
                     }
                 }
+                loom_displays_reset();
                 cx.update(|cx| cx.quit());
             })
             .detach();
