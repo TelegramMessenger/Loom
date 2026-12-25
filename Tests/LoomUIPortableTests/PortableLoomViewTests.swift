@@ -366,6 +366,11 @@ final class PortableLoomViewTests: XCTestCase {
         view.hostAccessibilityParent = nil
         view.hostedAccessibilityList = LoomHostedAccessibilityList(isEnabled: { false }, rows: { [] })
         XCTAssertNil(view.accessibilityParent())
+        view.usesAppKitAccessibility = true
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, other)
+        view.usesAppKitAccessibility = false
+        view.trust = .untrusted
+        XCTAssertIdentical(view.accessibilityParent() as? LoomHostView, other)
     }
 
     func testAnEqualAccessibilityValueAsksForNoFrame() {

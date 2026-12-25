@@ -9,16 +9,6 @@ public enum LoomLiveResizeEvent {
     case ended
 }
 
-public struct LoomHostedAccessibilityList {
-    public let isEnabled: () -> Bool
-    public let rows: () -> [Any]
-    public let supplementaryViews: () -> [LoomHostView]
-
-    public init(isEnabled: @escaping () -> Bool = { true }, rows: @escaping () -> [Any], supplementaryViews: @escaping () -> [LoomHostView] = { [] }) {
-        (self.isEnabled, self.rows, self.supplementaryViews) = (isEnabled, rows, supplementaryViews)
-    }
-}
-
 public typealias LoomAccessibilitySubrole = LoomNavigation.LoomAccessibilitySubrole
 
 public struct LoomHostAccessibility {
@@ -82,7 +72,7 @@ public extension LoomView {
     }
 
     func hostedAccessibilityChildren(of parts: [Any]) -> [Any]? {
-        let list = trust == .app && !usesAppKitAccessibility ? hostedAccessibilityList.flatMap { $0.isEnabled() ? $0 : nil } : nil
+        let list = activeHostedAccessibilityList
         func defaults() -> [Any] { list.map { $0.rows() + $0.supplementaryViews() } ?? parts }
         if let hostAccessibilityChildren { return hostAccessibilityChildren(defaults) ?? [] }
         return list == nil ? nil : defaults()

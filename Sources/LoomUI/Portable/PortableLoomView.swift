@@ -1364,7 +1364,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     private func defaultAccessibilityParent() -> Any? {
-        if trust == .app, let hostedAccessibilityList, !hostedAccessibilityList.isEnabled() { return nil }
+        if hostedListHidesAccessibilityParent { return nil }
         return accessibility.parent ?? superview
     }
 
