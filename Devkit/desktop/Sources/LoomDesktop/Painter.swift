@@ -622,7 +622,7 @@ final class Painter {
             if let tab = tabs?.pickup, tab.layoutParent === e { draw(tab, look(tab), canvas, visible, raised: true) }
         }
         defer { drawLeaving(transitions.leaving(lastIn: e), of: e, canvas, visible) }
-        guard usesBlend, e.children.contains(where: { look($0).cuts }) else {
+        guard usesBlend, cuts(in: e) else {
             let isListed = isListing
             defer { isListing = isListed }
             for (child, look) in shownChildren(e) {
@@ -631,13 +631,18 @@ final class Painter {
             }
             return
         }
-        let area = canvas.t.area(CGRect(origin: .zero, size: e.frame.size)).shared(visible)
-        guard !area.isEmpty else { return }
         func paint(cutting: Bool) {
+            let outer = passesCuts
+            passesCuts = cutting
+            defer { passesCuts = outer }
             for (child, look) in shownChildren(e, cutting: cutting) {
                 if look.cuts { cut(child, look, canvas, visible) } else { draw(child, look, canvas, visible) }
             }
         }
+        let owner = e.kind.isTransparent ? e.layoutParent : e
+        if e.kind.isTransparent, let passesCuts { return paint(cutting: passesCuts) }
+        let area = canvas.t.area(CGRect(origin: .zero, size: (owner ?? e).frame.size)).shared(visible)
+        guard !area.isEmpty else { return }
         let (seen, scrolled) = (showsGuarded, strips.count)
         let grouped = canvas.grouped(area, clears: true) {
             paint(cutting: true)
@@ -647,6 +652,8 @@ final class Painter {
         rewind(seen, scrolled)
         paint(cutting: false)
     }
+
+    private func cuts(in e: Element) -> Bool { e.children.contains { $0.kind.isTransparent ? cuts(in: $0) : look($0).cuts } }
 
     private func drawLeaving(_ elements: [Element], of host: @autoclosure () -> Element?, _ canvas: Canvas, _ visible: Area) {
         guard !elements.isEmpty else { return }
@@ -675,6 +682,7 @@ final class Painter {
     }
 
     private var bendCapture = BendCapture.idle
+    private var passesCuts: Bool?
     var needsWindow = false
     private var blurDepth = 0
     private var restless: [ObjectIdentifier: Int] = [:]

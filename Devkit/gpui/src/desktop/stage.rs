@@ -1059,7 +1059,7 @@ pub fn loom_group_end(kind: u32, opacity: f32) -> bool {
         }
         s.frame.items.push(Item { clip: bounds, shape: Shape::Group(group, bounds), curve: CornerCurve::Circular });
         let is_flat = match group {
-            _ if !is_done || loom_glass_supported() => true,
+            _ if !is_done || loom_glass_supported() || s.layers.is_open() => true,
             Group::Erase | Group::Outside => !s.groups.is_empty(),
             _ => soft::flatten(s, start, None, &[], 1.),
         };

@@ -217,6 +217,16 @@ final class BlendTests: XCTestCase {
         }
     }
 
+    func testACutoutInsideAConditionOrALoopCutsTheViewsBelowIt() throws {
+        for name in ["destinationOut", "sourceOut", "copy"] {
+            let shape = "Circle().fill(\"#ff0000@0.5\").frame(width: 20, height: 20).blend(\"\(name)\")"
+            let direct = try shot(over("#0000ff", shape))
+            XCTAssertNotEqual(direct, try shot(over("#0000ff", "")), name)
+            XCTAssertEqual(try shot(over("#0000ff", "if true { \(shape) }")), direct, name)
+            XCTAssertEqual(try shot(over("#0000ff", "for i in [1] { if i > 0 { \(shape) } }")), direct, name)
+        }
+    }
+
     func testAMixedViewIsCutByTheCornersOfItsParent() throws {
         func rows(_ heights: [Int], _ blend: String) -> String {
             let rows = heights.map { "Rect().fill(\"#ff0000\").frame(width: 40, height: \($0))\(blend)" }.joined(separator: "\n")
