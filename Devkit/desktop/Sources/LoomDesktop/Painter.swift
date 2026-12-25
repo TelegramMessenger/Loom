@@ -607,6 +607,33 @@ final class Painter {
         #endif
     }
 
+    static func tilt(_ e: Element, _ look: Look, _ bodies: ElementBodies?) -> Homography? {
+        let face = Cubes.Face(e)
+        guard face != nil || look.hasMatrix || e.style.rotation3D != .null, bodies?.placement(of: e) == nil else { return nil }
+        let rect = e.clickTurnFrame
+        guard let whole = face.map({ $0.whole(rect) }) ?? Turn(e).whole(rect) else { return nil }
+        return Homography(.translation(Double(e.frame.minX - rect.minX), Double(e.frame.minY - rect.minY))).then(whole)
+    }
+
+    func inside(_ e: Element, _ look: Look, _ p: CGPoint) -> CGPoint? {
+        guard let tilt = Self.tilt(e, look, bodies) else { return pose(e).inverse?.apply(p) }
+        let shift = swipes.offset(e), drop = rowPins?.shift(of: e) ?? 0
+        return tilt.back(Double(p.x), Double(p.y) - Double(drop)).map { CGPoint(x: $0.x - Double(shift), y: $0.y) }
+    }
+
+    func isTilted(_ e: Element) -> Bool {
+        sequence(first: e, next: \.parent).contains { !$0.kind.isTransparent && Self.tilt($0, look($0), bodies) != nil }
+    }
+
+    func inside(_ p: CGPoint, of e: Element) -> CGPoint? {
+        var own = p
+        if let parent = e.parent {
+            guard let around = inside(p, of: parent), let back = Affine().pinned(e, in: parent).inside(parent, bodies).inverse else { return nil }
+            own = back.apply(around)
+        }
+        return e.kind.isTransparent ? own : inside(e, look(e), own)
+    }
+
     private func shifted(_ e: Element, _ pose: Affine) -> Affine {
         let offset = swipes.offset(e), own = offset == 0 ? pose : Affine.translation(Double(offset), 0).then(pose)
         return rowPins?.shift(of: e).map { own.then(.translation(0, Double($0))) } ?? own
