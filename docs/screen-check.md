@@ -18,7 +18,7 @@ The document runs once with each kind of data:
 | `mock` | the document's own state and mock file |
 | `none` | every list of records in the state is empty |
 | `one` | every such list has one record |
-| `many` | every such list has 20,000 records, made from its own, with new ids and some longer texts |
+| `many` | every such list has 20,000 records, made from its own, with new ids and some longer texts; 200 where the screen builds every row, as a `for` outside a `List` does |
 
 The records are made with a fixed seed, so two runs see the same data. Each run plays these steps, one frame every 1/60 s on a clock of its own:
 
@@ -82,9 +82,9 @@ Each finding is one line of text, `file:line: kind: message (element, data, step
 
 ## Adding a kind of finding
 
-A kind is a type conforming to `CheckKind` in a file of its own under `Devkit/desktop/Sources/LoomDesktop/ScreenCheck/`, added to the list `CheckKinds.all`. A new instance sees one run. `see` gets each frame:
+A kind is a type conforming to `CheckKind` in a file of its own under `Devkit/desktop/Sources/LoomDesktop/ScreenCheck/`, added to the list `CheckKinds.all`. A new instance sees one run. `start` gets the screen before the first frame, for a kind that has to turn something on. `see` gets each frame:
 
-- `items`: the views of the tree with their line, path, origin and size in the window, parent and scroll views around them,
+- `items`: the views of the tree with their line, path, origin and size in the window, parent and scroll views around them, and `work`, the place for what each view cost in the frame, which is empty until a kind counts it,
 - `picture()`: the pixels of the frame, drawn only when a kind asks,
 - `data`, `step` and `index`,
 - `changed`: what happened since the frame before: scrolled distances, a resize, an announced animation, a change of state, a change of which rows exist,
