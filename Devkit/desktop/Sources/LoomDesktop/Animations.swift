@@ -1019,9 +1019,9 @@ final class Animations {
         return made
     }
 
-    private func left(_ e: Element, _ look: @autoclosure () -> Shown) -> Motion? {
+    private func left(_ e: Element, _ look: Shown) -> Motion? {
         guard let place = left[ObjectIdentifier(e)] else { return nil }
-        var old = look()
+        var old = look
         (old.frame, old.radii) = (place.frame, Radii(e.style, place.frame.size))
         let made = track(e, old)
         made.lent = true
@@ -1120,8 +1120,9 @@ final class Animations {
             let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time, host: host, ends: ends) == true
             return (Moving(output), playing || motion.settling != nil || running)
         }
-        guard let motion = known.motion ?? left(e, model()), !motion.lands else {
-            let look = model(), made = track(e, look)
+        let first = known.motion == nil ? model() : nil
+        guard let motion = known.motion ?? first.flatMap({ left(e, $0) }), !motion.lands else {
+            let look = first ?? model(), made = track(e, look)
             if known.motion?.lands == true { made.stamp = rest.stamp }
             return present(made, look, running: made.running)
         }
@@ -1150,10 +1151,17 @@ final class Animations {
             let shown = Moving(kept, frame)
             return motion.plays(rest) ? present(motion, shown.shown, running: moves) : (shown, moves)
         }
-        let look = model()
+        let look = first ?? model()
         var out = look
         out.frame = frame
         let dress = curves(s).dress
+        if first != nil, look.shadow == nil, s.borderSides.isNull {
+            (out.opacity, out.border) = (max(0, min(1, look.opacity)), max(0, look.border))
+            out.radii = motion.radii.aim(look.radii, arrives ? curve : dress, at: time, keeps: keeps, tail: tail)
+            let dressing = motion.radii.running
+            motion.kept = dressing ? nil : (rest, KeptLook(out))
+            return present(motion, out, running: moves || dressing)
+        }
         let recolor = lands ? nil : s.colorCurve ?? dress
         let state = look.fill.state || motion.fill.target.state
         let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: s.animation, delay: 0)
