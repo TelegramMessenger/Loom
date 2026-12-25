@@ -186,40 +186,77 @@ impl Patch {
     }
 }
 
-fn unpack(packed: &[u8], code_bits: usize, area: usize, out: &mut Vec<u8>) -> usize {
-    out.resize(out.len().max(area + MAX_CODES + STEP), 0);
+fn unpack(
+    packed: &[u8],
+    code_bits: usize,
+    area: usize,
+    strings: &mut [(u32, u32)],
+    out: &mut Vec<u8>,
+) -> usize {
+    let needed = area + MAX_CODES + STEP;
+    if out.len() < needed {
+        out.resize(needed, 0);
+    }
+    let out = &mut out[..needed];
     let clear = 1 << code_bits;
-    let mut strings = [(0, 0); MAX_CODES];
     let (mut bits, mut next, mut last) = (code_bits + 1, clear + 2, None);
-    let (mut at, mut bit) = (0, 0);
-    while at < area && bit + bits <= packed.len() * 8 {
-        let rest = &packed[bit / 8..];
-        let word = rest.first_chunk().copied();
-        let word = word.unwrap_or_else(|| array::from_fn(|at| rest.get(at).copied().unwrap_or(0)));
-        let code = (u64::from_le_bytes(word) >> (bit % 8)) as usize & ((1 << bits) - 1);
-        bit += bits;
+    let mut mask = (1_usize << bits) - 1;
+    let (mut buf, mut avail, mut pos) = (0_u64, 0_usize, 0_usize);
+    let mut at = 0_usize;
+    while at < area {
+        if avail < bits {
+            if let Some(chunk) = packed.get(pos..).and_then(<[u8]>::first_chunk::<8>) {
+                let take = (64 - avail) >> 3;
+                let unused = 64 - (take << 3);
+                buf |= (u64::from_le_bytes(*chunk) << unused >> unused) << avail;
+                pos += take;
+                avail += take << 3;
+            } else {
+                while avail <= 56 && pos < packed.len() {
+                    buf |= u64::from(packed[pos]) << avail;
+                    pos += 1;
+                    avail += 8;
+                }
+                if avail < bits {
+                    break;
+                }
+            }
+        }
+        let code = (buf as usize) & mask;
+        buf >>= bits;
+        avail -= bits;
         if code == clear {
             (bits, next, last) = (code_bits + 1, clear + 2, None);
+            mask = (1_usize << bits) - 1;
             continue;
         }
         if let Some((start, length)) = last
             && next < MAX_CODES
         {
-            strings[next] = (start, length + 1);
+            strings[next] = (start as u32, (length + 1) as u32);
             next += 1;
-            bits += usize::from(next >> bits != 0 && bits < MAX_CODE_BITS);
+            if next >> bits != 0 && bits < MAX_CODE_BITS {
+                bits += 1;
+                mask = (1_usize << bits) - 1;
+            }
         }
         let (start, length) = if code < clear {
             out[at] = code as u8;
             (at, 1)
         } else if code > clear + 1 && code < next {
-            strings[code]
+            let (s, l) = strings[code];
+            (s as usize, l as usize)
         } else {
             break;
         };
         if start < at {
-            for done in (0..length).step_by(STEP) {
-                out.copy_within(start + done..start + done + STEP, at + done);
+            if length <= STEP {
+                let chunk: [u8; STEP] = out[start..start + STEP].try_into().unwrap();
+                out[at..at + STEP].copy_from_slice(&chunk);
+            } else {
+                let copy_len = length.min(at - start);
+                let (prev, cur) = out.split_at_mut(at);
+                cur[..copy_len].copy_from_slice(&prev[start..start + copy_len]);
             }
             if start + length > at {
                 out[at + length - 1] = out[at];
@@ -240,6 +277,8 @@ struct Film {
     covered: Vec<Word>,
     packed: Vec<u8>,
     indexes: Vec<u8>,
+    strings: Vec<(u32, u32)>,
+    unpacked: Option<(usize, usize)>,
     spare: Vec<u8>,
 }
 
@@ -275,6 +314,8 @@ impl Film {
             covered: Vec::new(),
             packed: Vec::new(),
             indexes: Vec::new(),
+            strings: vec![(0, 0); MAX_CODES],
+            unpacked: None,
             spare: Vec::new(),
         };
         let last = film.patches.len().checked_sub(1)?;
@@ -293,20 +334,29 @@ impl Film {
     }
 
     fn unpack(&mut self, index: usize) -> usize {
+        if let Some((cached, count)) = self.unpacked
+            && cached == index
+        {
+            return count;
+        }
         let patch = &self.patches[index];
         self.packed.clear();
+        self.packed.reserve(patch.blocks.len());
         let mut blocks = &self.data[patch.blocks.clone()];
         while let Some(length) = blocks.split_off_first() {
             let length = blocks.len().min((*length).into());
             self.packed
                 .extend(blocks.split_off(..length).unwrap_or_default());
         }
-        unpack(
+        let count = unpack(
             &self.packed,
             patch.code_bits,
             patch.width * patch.height,
+            &mut self.strings,
             &mut self.indexes,
-        )
+        );
+        self.unpacked = Some((index, count));
+        count
     }
 
     fn dispose_last(&mut self) -> Option<Range<usize>> {
