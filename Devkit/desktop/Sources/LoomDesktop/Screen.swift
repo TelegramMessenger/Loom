@@ -415,6 +415,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let made = probe?.diagnostics.map { $0.withRecording(makeSession) } ?? makeSession()
         made.engine.rightToLeft = rightToLeft
+        made.hostRules.buildsRowsAheadLater = probe == nil
         made.engine.holdsHiddenPages = made.runtime.hasPagers && !made.runtime.hasGeometryBindings
         made.runtime.profiler = probe?.profiler
         made.runtime.actionTimerClock = { [weak self] in self?.timer($0, $1, $2) }
@@ -529,10 +530,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if parent == nil { GlassSetting.report() }
         stepSlides(at: time)
         stepEdge()
+        if session.awaitsRows { session.buildMoreRows() }
         var root = layout(in: size)
         #if LOOM_PORTABLE
         if let carried {
             self.carried = nil
+            finishOpening()
             restore(carried)
             root = layout(in: size)
         }
@@ -635,6 +638,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             GlassClock.frame(time)
         }
         painter.time = time
+        if session.awaitsRows, [painter.bar.shown, painter.scrolled?.element].contains(where: { $0.map { painter.indicator($0) > 0 && session.awaitsRows(in: $0, size) } == true }) { finishOpening() }
         painter.mediaOffset = clock.mediaOffset
         painter.reducesMotion = reducesMotion
         painter.tilts.pointer = pointer
@@ -669,6 +673,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         #endif
         awaitsFrame = false
+        painter.transitions.awaitsRows = session.awaitsRows
+        painter.transitions.laterRows = session.takeLaterRows()
         let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) }
         lifted.values.forEach { $0.painter.finishLifted() }
         raised.values.forEach { $0.screen.painter.finishRaised() }
@@ -727,7 +733,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
         for then in overlayEffects.takeFinished() { then() }
         loadMore.check(runtime) { _ = runtime.handle("loadMore", [.string($0)]) }
-        if parent == nil, pinsLag { painter.again(0) }
+        if session.awaitsRows || parent == nil && pinsLag { painter.again(0) }
         #if LOOM_PORTABLE
         if hostingView?.slotsLag == true { loom_host_redraw() }
         #endif
@@ -890,6 +896,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     private func hit(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (element: Element, local: CGPoint)? {
+        if !drawing { finishOpening() }
         let look = painter.look(e)
         return look.hidden ? nil : hit(e, look, p, match)
     }
@@ -2875,6 +2882,12 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func relayout() { _ = layout(in: size) }
 
+    func finishOpening() {
+        guard session.awaitsRows else { return }
+        session.buildAllRows()
+        relayout()
+    }
+
     func firePage(_ pager: Element, position: CGFloat, animated: Bool) {
         guard let action = pager.style.onPage else { return }
         runtime.perform(action: action, on: pager, arguments: [.double(Double(position)), .bool(animated)])
@@ -4209,6 +4222,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         while let scroll = parent {
             defer { parent = scroll.parent }
             guard scroll.kind.isScroll, pages || !scroll.isPager else { continue }
+            finishOpening()
             land(scroll)
             guard let back = window(scroll).inverse else { continue }
             let frame = part.map(layer(e).then(back).bounds) ?? window(e).then(back).bounds(CGRect(origin: .zero, size: e.frame.size)), size = scroll.frame.size
