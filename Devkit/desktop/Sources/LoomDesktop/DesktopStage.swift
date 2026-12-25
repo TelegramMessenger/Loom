@@ -1037,10 +1037,10 @@ final class DesktopStage: LoomWindowSystem {
         if isTyping, let text = screen.selectedText, text != selected { window.makeFirstResponder(order.last { $0.selectedText == text }) }
     }
 
-    private var editing: (view: LoomView, input: LoomDocumentTextInput)? {
-        guard RenderWindows.current.screen?.editing != true, let view = window.focusedTextInput, let input = view.documentTextInput else { return nil }
-        return (view, input)
-    }
+    private typealias Editor = (view: LoomView, input: LoomDocumentTextInput)
+
+    private func editor(_ view: LoomView?) -> Editor? { view.flatMap { view in view.documentTextInput.map { (view, $0) } } }
+    private var editing: Editor? { RenderWindows.current.screen?.editing == true ? nil : editor(window.focusedTextInput) }
 
     private func followText() {
         let view = window.focusedTextInput
@@ -1049,7 +1049,7 @@ final class DesktopStage: LoomWindowSystem {
         if view != nil { order.compactMap { $0.surface as? Screen }.forEach { $0.unfocus() } }
     }
 
-    private func edited(_ asked: UInt32) -> (view: LoomView, input: LoomDocumentTextInput)? {
+    private func edited(_ asked: UInt32) -> Editor? {
         guard asked != 0, asked == session, let editing, editing.view === typedView else { return nil }
         return editing
     }

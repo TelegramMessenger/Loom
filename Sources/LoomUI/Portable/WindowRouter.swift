@@ -90,7 +90,7 @@ extension LoomViewWindow: LoomRoutedWindow {
             return held.takesPointer(event)
         }
         if event.eventKind == .secondaryDown { return receiver?.responderChain.lazy.compactMap { $0 as? LoomView }.first?.takesOffered(event) == true }
-        let hit = sequence(first: receiver, next: { $0?.chosenResponder.map(Optional.some) }).prefix(Self.longestChain).first { ($0 as? LoomView)?.takesOffered(event) == true }
+        let hit = chain(from: receiver).first { ($0 as? LoomView)?.takesOffered(event) == true }
         if event.eventKind == .primaryDown { LoomPortableInput.shared.pressedText = (hit as? LoomView).flatMap { $0.documentTextInput == nil ? nil : $0 } }
         if hit != nil { return true }
         let taker = sequence(first: receiver, next: { $0?.superview.map(Optional.some) }).first { ($0 as? LoomMagnifyView)?.takesPointer(event) == true } ?? nil
@@ -99,7 +99,14 @@ extension LoomViewWindow: LoomRoutedWindow {
     }
 
     private func viewUnder(_ event: LoomInputEvent) -> LoomView? {
-        sequence(first: root.hitTest(event.locationInWindow)) { $0?.chosenResponder.map(Optional.some) }.prefix(Self.longestChain).lazy.compactMap { $0 as? LoomView }.first
+        chain(from: root.hitTest(event.locationInWindow)).lazy.compactMap { $0 as? LoomView }.first
+    }
+
+    func chain(from hit: LoomHostView?) -> some Sequence<LoomHostView> {
+        sequence(state: hit) { next -> LoomHostView? in
+            defer { next = next?.chosenResponder }
+            return next
+        }.prefix(Self.longestChain)
     }
 }
 #endif
