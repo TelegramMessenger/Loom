@@ -232,7 +232,7 @@ public extension LoomView {
 
     func ownsHorizontalSwipe(atWindowPoint point: CGPoint, edgeZone: (CGFloat) -> CGFloat) -> Bool {
         let local = convert(point, from: nil)
-        return holdsHorizontalSwipe(revealIsOpen: false, scrollsTitles: surface.scrollsTitles, edgeZone: edgeZone) { hosted.hit(local, where: $0).map { ($0.element, $0.local) } }
+        return holdsHorizontalSwipe(revealIsOpen: isRevealOpen, scrollsTitles: surface.scrollsTitles, edgeZone: edgeZone) { hosted.hit(local, where: $0).map { ($0.element, $0.local) } }
     }
 
     func takesUnconsumedWheel(_ event: LoomInputEvent) -> Bool {

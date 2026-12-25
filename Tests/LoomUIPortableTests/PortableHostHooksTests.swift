@@ -106,5 +106,23 @@ final class PortableHostHooksTests: XCTestCase {
         XCTAssertNotNil(surface.makeSwipeIcon)
         XCTAssertTrue(view.isRevealOpen && !view.isTrackingReveal)
     }
+
+    func testAnOpenRevealRowKeepsHorizontalSwipeOwnership() throws {
+        final class Surface: LoomViewSurface {
+            let session: LoomLayoutSession
+            var inputCaptureHint: String?
+            var swipedRow: LoomSurfaceSwipe? { LoomSurfaceSwipe("row", isOpen: true, isTracked: false) }
+
+            init(_ request: LoomViewSurfaceRequest) { session = LoomPlainSurface(request).session }
+            func wear(_ theme: LoomTheme) {}
+        }
+        LoomView.makeSurface = { Surface($0) }
+        defer { LoomView.makeSurface = nil }
+
+        let view = try view("Rect().frame(height: 40).fillWidth().id(\"row\").reveal(trailing: [[\"id\": \"pin\", \"title\": \"Pin\"]]) { }")
+        view.updateNow()
+        XCTAssertTrue(view.isRevealOpen)
+        XCTAssertTrue(view.ownsHorizontalSwipe(atWindowPoint: CGPoint(x: 50, y: 20), edgeZone: { _ in 0 }))
+    }
 }
 #endif
