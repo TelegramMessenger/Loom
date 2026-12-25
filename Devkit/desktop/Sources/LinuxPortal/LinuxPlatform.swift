@@ -24,6 +24,7 @@ public final class LinuxPlatform: HostServices {
     public var searchIndex: PlatformSearchIndex { searchLock.withLock { search ?? fallbackSearchIndex } }
     public let location: PlatformLocation
     public let network: PlatformNetwork
+    public let systemProxy: PlatformSystemProxy
     public var application: PlatformApplication { linux }
     public let capturePermissions: PlatformCapturePermissions
     private let devices = LinuxCaptureDevices(microphone: HostMicrophone.bus)
@@ -43,7 +44,7 @@ public final class LinuxPlatform: HostServices {
     public let fonts: PlatformFonts = LinuxFonts()
     public var biometricsAvailable: Bool { fprintVerification?.biometry.isAvailable ?? base.biometricsAvailable }
 
-    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus & PortalNetworkBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, clipboard: DesktopClipboardBus? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil, session: DesktopSessionBus? = nil, web: HostWebViews? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: HostAssistive? = nil, address: @escaping () -> Data? = HostAddress.current) {
+    init(portal: (PortalBus & PortalWorkspaceBus & PortalLocationBus & PortalInhibitBus & PortalCameraBus & PortalAppearanceBus & PortalMemoryBus & PortalNetworkBus & PortalProxyBus)?, notifications: DesktopNotificationBus?, monitors: LinuxDisplaySource?, idle: LinuxIdleTime, media: HostMediaBus? = nil, status: StatusNotifierBus? = nil, launcher: LinuxLauncherBadge? = nil, sounds: HostSounds? = nil, secrets: SecretServiceBus? = nil, keyboard: HostKeyboard? = nil, previewer: LinuxPreviewerBus? = nil, clipboard: DesktopClipboardBus? = nil, control: HostWindowControl = HostWindowControl(), fprint: FprintBus? = nil, session: DesktopSessionBus? = nil, web: HostWebViews? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: HostAssistive? = nil, address: @escaping () -> Data? = HostAddress.current) {
         base = Platform.current
         self.web = web
         fprintVerification = fprint.map { FprintUserVerification(bus: $0, deliver: HostMainQueue.async) }
@@ -57,6 +58,7 @@ public final class LinuxPlatform: HostServices {
         filePanels = portal.map { PortalFilePanels(bus: $0) } ?? base.filePanels
         location = portal.map { PortalLocation(bus: $0) } ?? base.location
         network = portal.map { PortalNetwork(bus: $0, address: address) } ?? base.network
+        systemProxy = LinuxSystemProxy(bus: portal)
         capturePermissions = portal.map { PortalCapturePermissions(bus: $0) } ?? base.capturePermissions
         camera = HostCamera(portal: portal != nil)
         self.notifications = notifications.map { DesktopNotificationCenter(bus: $0) } ?? base.notifications
