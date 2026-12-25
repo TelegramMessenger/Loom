@@ -1760,7 +1760,7 @@ final class DesktopStage: LoomWindowSystem {
 
     func settlePress() {
         LoomView.cancelOpeningPress()
-        if window.isPressingText { _ = window.send(Input(.primaryUp, in: window, at: window.mouseLocationOutsideOfEventStream)) }
+        if window.isPressingText, !window.cancelTextDrag() { _ = window.send(Input(.primaryUp, in: window, at: window.mouseLocationOutsideOfEventStream)) }
     }
 
     private static func event(_ kind: UInt32, button: UInt32) -> LoomEventKind {

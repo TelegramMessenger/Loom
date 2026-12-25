@@ -12,6 +12,10 @@ public struct LoomTextDropOffer {
     public var move: Bool
     public var generic: Bool
 
+    public init(local modifiers: LoomModifierFlags) {
+        self.init(copy: true, move: modifiers.isDisjoint(with: [.option, .command]))
+    }
+
     public init(copy: Bool = false, move: Bool = false, generic: Bool = false) {
         (self.copy, self.move, self.generic) = (copy, move, generic)
     }

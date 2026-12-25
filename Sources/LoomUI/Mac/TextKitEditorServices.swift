@@ -96,7 +96,7 @@ extension LoomTextKitEditor {
 
     public func performDrop(pasteboard: NSPasteboard, at point: NSPoint, fromSelf: Bool, allowed: NSDragOperation) -> Bool? {
         dropAction(pasteboard: pasteboard, at: point, fromSelf: fromSelf, allowed: allowed).map { action in
-            drop(action, at: point) { readText(from: pasteboard, rich: allowsRichPaste) }
+            drop(action, at: point, fromSelf: fromSelf) { readText(from: pasteboard, rich: allowsRichPaste) }
         }
     }
 }

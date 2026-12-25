@@ -14,7 +14,7 @@ final class TextDrag {
     private let edit: LoomTextEdit
     private(set) var isActive = false
     private(set) var pointer: CGPoint
-    private(set) var copies = false
+    private var offer = LoomTextDropOffer()
     private var isOverItself = false
     private(set) var target: (field: Field, spot: FieldSpot)?
     var cancelScroll: () -> Void = {}
@@ -40,9 +40,9 @@ final class TextDrag {
         return isActive
     }
 
-    func leave(at p: CGPoint, copying: Bool) {
+    func leave(at p: CGPoint, modifiers: LoomModifierFlags) {
         cancelScroll()
-        (pointer, copies, isOverItself, target) = (p, copying, false, nil)
+        (pointer, offer, isOverItself, target) = (p, LoomTextDropOffer(local: modifiers), false, nil)
     }
 
     func aim(at spot: FieldSpot, in field: Field) {
@@ -52,7 +52,7 @@ final class TextDrag {
     }
 
     func moved(in field: Field) -> Range<Int>? {
-        LoomTextDrop.action(offer: LoomTextDropOffer(copy: true, move: !copies), fromSelf: field === source) == .move ? edit.selection : nil
+        LoomTextDrop.action(offer: offer, fromSelf: field === source) == .move ? edit.selection : nil
     }
 
     static func pull(_ p: CGPoint, in area: CGRect) -> CGPoint {

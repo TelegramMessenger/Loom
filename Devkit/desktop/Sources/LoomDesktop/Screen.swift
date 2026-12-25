@@ -1465,7 +1465,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func aim(_ drag: TextDrag, at p: CGPoint, modifiers: UInt32, scrolls: Bool = true) {
         let old = drag.target?.field
-        drag.leave(at: p, copying: modifiers & 4 != 0 || modifiers & 18 == 18)
+        drag.leave(at: p, modifiers: Self.flags(modifiers))
         guard let (e, local) = hit(p, Self.interactive), takesDrop(e), !clears(e, at: local) else { return }
         let focused = painter.field.flatMap { $0.element === e ? $0 : nil }
         let kept = old.flatMap { $0.element === e && $0.edit.text == painter.texts.text(e) ? $0 : nil }

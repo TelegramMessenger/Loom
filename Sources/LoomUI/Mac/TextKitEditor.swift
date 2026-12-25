@@ -232,8 +232,9 @@ public final class LoomTextKitEditor: LoomTextEditor, LoomDocumentTextInput {
         return pasteboard.string(forType: .string).map { NSAttributedString(string: $0, attributes: typingAttributes) }
     }
 
-    override func startDrag(_ text: NSAttributedString, frame: CGRect, event: LoomInputEvent) {
+    override func startDrag(_ range: NSRange, event: LoomInputEvent) {
         guard let view, let event = event as? NSEvent else { return }
+        let text = exportedText(in: range), frame = accessibilityRect(for: range)
         let item = NSDraggingItem(pasteboardWriter: text)
         let image = NSImage(size: frame.size, flipped: true) { bounds in
             text.draw(in: bounds)

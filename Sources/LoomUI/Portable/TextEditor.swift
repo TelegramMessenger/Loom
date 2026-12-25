@@ -148,7 +148,7 @@ public class LoomTextEditor: NSObject {
     func discardInputMethodText() {}
     func scrollEnclosingView(toward event: LoomInputEvent) {}
     func revealInEnclosingView(_ rect: CGRect) {}
-    func startDrag(_ text: NSAttributedString, frame: CGRect, event: LoomInputEvent) {}
+    func startDrag(_ range: NSRange, event: LoomInputEvent) {}
     func writeCopy(_ text: NSAttributedString) -> Bool { false }
     func pasteIsHandled() -> Bool { false }
     func pastedText(rich: Bool) -> NSAttributedString? { nil }

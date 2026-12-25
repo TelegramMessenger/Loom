@@ -61,6 +61,10 @@ extension LoomViewWindow {
 
     public var isPressingText: Bool { LoomPortableInput.shared.pressedText?.window === self }
 
+    public func cancelTextDrag() -> Bool {
+        isPressingText && (LoomPortableInput.shared.pressedText?.documentTextInput as? LoomTypesetEditor)?.cancelTextDrag() == true
+    }
+
     func takesTextPress(_ event: LoomInputEvent) -> Bool? {
         guard event.eventKind == .primaryDragged || event.eventKind == .primaryUp, isPressingText else { return nil }
         let view = LoomPortableInput.shared.pressedText
