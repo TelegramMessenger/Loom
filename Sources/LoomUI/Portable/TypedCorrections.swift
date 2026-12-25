@@ -36,7 +36,6 @@ extension LoomTypesetEditor {
     private static let farthest = 600
 
     func startCorrection(after typed: String) {
-        corrections.waiting = nil
         let caret = selection.location, text = characters
         guard isAutomaticSpellingCorrectionEnabled, Self.speller != nil, typed.last?.isWhitespace == true,
               let checked = LoomTextCheckingSession.typedRange(in: text, caret: caret) else { return }

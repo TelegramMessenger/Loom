@@ -378,6 +378,13 @@ final class EditorSpellingTests: XCTestCase {
         service.onNews?(.checked(right: [], wrong: ["teh"]))
         XCTAssertEqual(editor.string, "the wo")
         XCTAssertEqual(editor.selection, NSRange(location: 6, length: 0))
+        type(" hte wo")
+        service.onNews?(.checked(right: ["wo"], wrong: ["hte"]))
+        XCTAssertEqual(editor.string, "the wo the wo")
+        type(" thee ")
+        (0..<3).forEach { _ in _ = editor.performCommand("deleteBackward:") }
+        service.onNews?(.checked(right: [], wrong: ["thee"]))
+        XCTAssertEqual(editor.string, "the wo the wo th")
     }
 
     func testTheHostCanRefuseACorrection() {
