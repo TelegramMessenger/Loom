@@ -87,12 +87,12 @@ extension LoomView {
     }
 
     static func collectRenderedText<Context>(
-        _ root: Element, state: LoomRenderedTextState, budget: inout Int, hidden: Bool, initial: Context, step: (Element, Context) -> Context,
+        _ root: Element, state: LoomRenderedTextState, budget: inout Int, hidden: Bool, initial: Context, opacity: (Element) -> CGFloat = { $0.style.opacity }, step: (Element, Context) -> Context,
         read: (Element, Context, inout Int, inout Set<LoomRenderedTextSnapshot.Omission>) -> (string: NSString, glyphs: LoomFindGlyphGroup, makeEntry: (NSRange, LoomFindGlyphGroup) -> LoomRenderedTextEntry)?
     ) -> LoomRenderedTextSnapshot {
         var segments: [LoomRenderedTextSegment] = [], omissions: Set<LoomRenderedTextSnapshot.Omission> = []
         func visit(_ element: Element, _ context: Context) {
-            guard budget >= 0, !element.style.hidden, element.style.opacity > 0 else { return }
+            guard budget >= 0, !element.style.hidden, opacity(element) > 0 else { return }
             if element.isLazy, element.children.count < element.rowCount { omissions.insert(.unrealizedContent) }
             let next = step(element, context)
             if element.kind == .text, let found = read(element, next, &budget, &omissions) {

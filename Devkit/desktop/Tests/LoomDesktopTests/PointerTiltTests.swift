@@ -229,4 +229,90 @@ final class PointerTiltTests: XCTestCase {
         XCTAssertNotEqual(try shot(tilt, ["--hover", "99,50"] + waits), rest)
         XCTAssertEqual(try shot(tilt, ["--hover", "99,50"] + waits + ["--hover", "150,50"] + waits), rest)
     }
+
+    func testALateLayerAndRespecifiedLayerKeepThePoseOfTheirReference() throws {
+        let document = try LoomCompiler.compile("""
+        state extra = false
+        state amount = 4
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 200, height: 100)
+                .pointerTransform(reference: "card", pitch: 6.5, yaw: 6.5, perspective: 800, returnSpring: 0).id("face")
+            if extra {
+                Rect().frame(width: 20, height: 20)
+                    .pointerTransform(reference: "card", parallaxX: amount, parallaxY: amount, returnSpring: 0).id("late")
+            }
+        }.frame(width: 200, height: 100).id("card")
+        """)
+        let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
+        let painter = Painter(type: type, images: images, document: document), session = LoomLayoutSession(document: document, measurer: type)
+        let size = CGSize(width: 200, height: 100)
+        var time = 0.0
+        func draw(_ dt: Double = 1.0 / 60) {
+            time += dt
+            painter.time = time
+            _ = painter.paint(session.layout(in: size), size: size, background: Ink(1, 1, 1))
+        }
+        func element(_ id: String) throws -> Element {
+            func find(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(find).first }
+            return try XCTUnwrap(find(session.runtime.root))
+        }
+        draw(0)
+        painter.tilts.pointer = CGPoint(x: 190, y: 10)
+        draw(5)
+        for _ in 0..<240 { draw() }
+        let face = try XCTUnwrap(painter.tilts.pose(of: try element("face"))).state.pose
+        XCTAssertEqual(face.z, 1, accuracy: 0.01)
+        session.runtime.set("extra", .bool(true))
+        draw()
+        let late = try XCTUnwrap(painter.tilts.pose(of: try element("late"))).state.pose
+        XCTAssertEqual(late.x, face.x, accuracy: 0.01)
+        XCTAssertEqual(late.y, face.y, accuracy: 0.01)
+        XCTAssertEqual(late.z, face.z, accuracy: 0.01)
+        session.runtime.set("amount", .double(6))
+        draw()
+        let respecified = try XCTUnwrap(painter.tilts.pose(of: try element("late"))).state.pose
+        XCTAssertEqual(respecified.x, face.x, accuracy: 0.01)
+    }
+
+    func testARollDuringMotionWaitsForTheNextFrameAndSettlesWhenFrozen() throws {
+        let stage = try Stage("yaw: 6, perspective: 800, returnSpring: 0")
+        stage.aim(190, 50)
+        stage.draw()
+        XCTAssertTrue(stage.painter.tilts.takeMoved())
+        let before = try stage.tilt().matrix
+        XCTAssertTrue(stage.painter.tilts.setRoll(0.2, reference: "card"))
+        XCTAssertFalse(stage.painter.tilts.takeMoved())
+        XCTAssertEqual(try stage.tilt().matrix, before)
+        stage.draw()
+        XCTAssertTrue(stage.painter.tilts.takeMoved())
+        XCTAssertEqual(try stage.pose().state.roll, 0.2, accuracy: 1e-12)
+        XCTAssertNotEqual(try stage.tilt().matrix, before)
+        let mid = try stage.tilt().matrix
+        XCTAssertTrue(stage.painter.tilts.setRoll(0.4, reference: "card"))
+        XCTAssertFalse(stage.painter.tilts.takeMoved())
+        stage.painter.tilts.setFrozen(true)
+        XCTAssertTrue(stage.painter.tilts.takeMoved())
+        XCTAssertEqual(try stage.pose().state.roll, 0.4, accuracy: 1e-12)
+        XCTAssertNotEqual(try stage.tilt().matrix, mid)
+    }
+
+    func testRemovingPointerTransformClearsThePoseImmediately() throws {
+        let document = try LoomCompiler.compile("""
+        state active = true
+        ZStack { Rect().frame(width: 100, height: 100).pointerTransform(active ? ["reference": "card", "parallaxX": 20] : null).id("layer") }
+            .frame(width: 200, height: 100).id("card")
+        """)
+        let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
+        let painter = Painter(type: type, images: images, document: document), session = LoomLayoutSession(document: document, measurer: type)
+        let size = CGSize(width: 200, height: 100)
+        func element() throws -> Element {
+            func find(_ e: Element) -> Element? { e.style.id == "layer" ? e : e.children.lazy.compactMap(find).first }
+            return try XCTUnwrap(find(session.runtime.root))
+        }
+        _ = painter.paint(session.layout(in: size), size: size, background: Ink(1, 1, 1))
+        XCTAssertNotNil(painter.tilts.pose(of: try element()))
+        session.runtime.set("active", .bool(false))
+        _ = painter.paint(session.layout(in: size), size: size, background: Ink(1, 1, 1))
+        XCTAssertNil(painter.tilts.pose(of: try element()))
+    }
 }

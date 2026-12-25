@@ -215,7 +215,7 @@ A text whose shadow shows a state, such as being covered, fades the shadow with 
 
     Image("bell").keyframes(rotation: [0, -15, 15, -10, 0], times: [0, 0.2, 0.5, 0.8, 1], duration: 0.5, restart: shakes).id("bell")
 
-- All tracks of one call share one timeline; `times` are 0…1 key times (evenly spaced without them), `rotation` is in degrees, `x`/`y` translate. When it ends the view shows its own values again, so end on them.
+- All tracks of one call share one timeline; `times` are 0…1 key times (evenly spaced without them), `rotation` is in degrees, `x`/`y` translate. When it ends the view shows its own values again, so end on them (specialised page, A timeline that ends).
 - Tracks: `opacity`, `scale`, `scaleX`, `scaleY`, `rotation`, `x`, `y`, `matrix`, `maskRect`, `params` (numbers for a hosted control), `width`, `height`, `cornerRadius`, `blur`, `shadowOpacity`, `background`, `foreground` (`color`); stroke tracks `strokeStart`, `strokeEnd`, `lineDashPhase`, `lineWidth`; `path` for a path mask or a `Path`;
   `gradientColors`, `gradientStops`, `startAngle` on a gradient; `reveal: [from, to]` shows a `Text` glyph by glyph.
   `text` steps a `Text` through strings (below).
@@ -231,7 +231,6 @@ A text whose shadow shows a state, such as being covered, fades the shadow with 
 - A mask track clips the view and its native mirror to a centred rounded rect. `maskWidth`, `maskHeight` and `maskRadius` use the view’s own points. `maskX` and `maskY` move the centre.
   `maskCurve: "continuous"` (macOS 10.15 and later) and `maskCurve: "circular"` set the corner shape independently of the view. `maskInvert: true` keeps the area outside the rect so two views can swap places through a growing circle.
   The mask stays at the last values until the keyframes are removed: `.keyframes(maskWidth: [40, 300], maskHeight: [40, 200], maskRadius: [20, 10], duration: 0.4)` opens an iris.
-  On Linux and Windows the corners of a mask are always circular.
 - Every track takes up to 512 keyframes, so a spring sampled at 120 Hz (`motion.springSamples`) runs about 4 s.
 - `text: [...]` on a `Text` steps its content through the strings on Core Animation (no document evaluation per step): `Text(c.text).keyframes(text: glyphs, duration: count(glyphs) * 0.045, since: start)` shows each string for an equal share of the timeline, or from `times[i]` to `times[i + 1]`.
   Every string is drawn once (shared between views with the same font, colour and size) in the `Text`'s own box with its own font, alignment and padding, so the view's string sets the size; the text shows again when the timeline ends. A new size, colour or theme redraws the strings and restarts the timeline unless it is anchored with `since`. Reduce Motion shows the plain text.

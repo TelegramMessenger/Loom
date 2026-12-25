@@ -356,6 +356,18 @@ final class AccessTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes().map(\.names), [[], ["Move Down"], ["Move Up", "Move Down"], ["Move Up"]])
     }
 
+    func testADisabledRowOffersItsMovesToo() throws {
+        let screen = try open("""
+        state rows = ["One", "Two"]
+        VStack(spacing: 0) {
+            for row in rows key row { Text(row).disabled(row == "One") }.onMove { emit("move", from, to) }
+        }
+        """)
+        XCTAssertEqual(screen.accessNodes().map(\.names), [["Move Down"], ["Move Up"]])
+        try perform(screen, "One", .named, value: 0)
+        XCTAssertEqual(events, ["move 0 1"])
+    }
+
     func testAStripNamesItsMovesEarlierAndLaterBeforeItsOtherActions() throws {
         let screen = try open("""
         HStack(spacing: 0) {

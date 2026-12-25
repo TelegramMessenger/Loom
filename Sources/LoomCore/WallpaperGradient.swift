@@ -136,6 +136,25 @@ public enum LoomWallpaperGradient {
         }
     }
 
+    public static let maxDuration = 60.0
+
+    public static func canAnimate(duration: Double, reducesMotion: Bool = false) -> Bool {
+        !reducesMotion && duration.isFinite && duration > 0.001
+    }
+
+    public static func paddedPixels(width: Int, height: Int, colors: [[Float]], positions: [CGPoint]) -> [UInt8] {
+        let inner = pixels(width: width, height: height, rowBytes: width * 4, colors: colors, positions: positions)
+        var bgra: [UInt8] = []
+        bgra.reserveCapacity((width + 2) * (height + 2) * 4)
+        for y in -1...height {
+            let row = min(height - 1, max(0, y)) * width * 4
+            bgra += inner[row..<row + 4]
+            bgra += inner[row..<row + width * 4]
+            bgra += inner[row + (width - 1) * 4..<row + width * 4]
+        }
+        return bgra
+    }
+
     public static func morphedPositions(from start: [CGPoint], to end: [CGPoint], step: CGFloat) -> [CGPoint] {
         (0 ..< start.count).map { i in
             CGPoint(x: start[i].x * (1 - step) + end[i].x * step, y: start[i].y * (1 - step) + end[i].y * step)
@@ -190,5 +209,101 @@ public enum LoomWallpaperLayout {
             x += tile.width
         }
         return rects
+    }
+
+    public static func tileFrames(in frame: CGRect, image: CGSize, tiled: Bool, fromBottom: Bool) -> [CGRect] {
+        tileRects(bounds: frame.size, image: image, tiled: tiled).map { tile in
+            let y = fromBottom ? frame.height - tile.maxY : tile.minY
+            return CGRect(x: frame.minX + tile.minX, y: frame.minY + y, width: tile.width, height: tile.height)
+        }
+    }
+}
+
+public final class LoomWallpaperMotion {
+    public struct PictureKey: Hashable {
+        public let width: Int
+        public let height: Int
+        public let colors: [[UInt32]]
+        public let positions: [UInt64]
+
+        public init(_ size: CGSize, _ colors: [[Float]], _ positions: [CGPoint]) {
+            (width, height, self.colors) = (Int(size.width), Int(size.height), colors.map { $0.map(\.bitPattern) })
+            self.positions = positions.flatMap { [Double($0.x).bitPattern, Double($0.y).bitPattern] }
+        }
+    }
+
+    public struct Picture {
+        public let bgra: [UInt8]
+        public let width: Int
+        public let height: Int
+
+        public func frame(over area: CGRect) -> CGRect {
+            area.insetBy(dx: -area.width / CGFloat(width - 2), dy: -area.height / CGFloat(height - 2))
+        }
+    }
+
+    public var turn = 0
+    private var colors: [[Float]] = [], size = CGSize.zero, phase = 0, from: [CGPoint] = [], steps: [CGFloat] = []
+    private var started = 0.0, duration = 0.0
+    private var shown: (step: CGFloat, picture: Picture)?
+
+    public init() {}
+
+    public func picture(colors: [[Float]], phase: Int, duration: Double, in frame: CGSize, at time: Double, reducesMotion: Bool = false) -> (picture: Picture, moving: Bool)? {
+        var empty: [PictureKey: Picture] = [:]
+        return picture(colors: colors, phase: phase, duration: duration, in: frame, at: time, reducesMotion: reducesMotion, cache: &empty, cachesStill: false)
+    }
+
+    public func picture(colors: [[Float]], phase: Int, duration: Double, in frame: CGSize, at time: Double, reducesMotion: Bool = false, cache: inout [PictureKey: Picture], cachesStill: Bool = true) -> (picture: Picture, moving: Bool)? {
+        let size = LoomWallpaperGradient.imageSize(frame)
+        guard size.width > 0, size.height > 0 else { return nil }
+        if reducesMotion { steps = [] }
+        var progress = step(at: time)
+        if colors != self.colors || size != self.size && steps.isEmpty {
+            (self.colors, self.phase, steps, shown) = (colors, phase, [], nil)
+            progress = 1
+        } else if phase != self.phase {
+            from = positions(at: progress)
+            self.duration = min(duration, LoomWallpaperGradient.maxDuration)
+            steps = LoomWallpaperGradient.canAnimate(duration: duration, reducesMotion: reducesMotion) ? LoomWallpaperGradient.morphSteps(duration: self.duration) : []
+            (self.phase, started, shown) = (phase, time, nil)
+            progress = steps.first ?? 1
+        }
+        if size != self.size { (self.size, shown) = (size, nil) }
+        if let shown, shown.step == progress { return (shown.picture, !steps.isEmpty) }
+        let points = positions(at: progress), picture: Picture
+        if cachesStill, steps.isEmpty {
+            let key = PictureKey(size, colors, points)
+            if let cached = cache[key] {
+                picture = cached
+            } else {
+                let made = Self.picture(size, colors, points)
+                if cache.count >= 4 { cache.removeAll(keepingCapacity: true) }
+                cache[key] = made
+                picture = made
+            }
+        } else {
+            picture = Self.picture(size, colors, points)
+        }
+        shown = (progress, picture)
+        return (picture, !steps.isEmpty)
+    }
+
+    private func positions(at step: CGFloat) -> [CGPoint] {
+        let end = LoomWallpaperGradient.positions(phase)
+        return steps.isEmpty ? end : LoomWallpaperGradient.morphedPositions(from: from, to: end, step: step)
+    }
+
+    private func step(at time: Double) -> CGFloat {
+        guard !steps.isEmpty else { return 1 }
+        let place = max(0, time - started) / duration
+        if place >= 1 { steps = []; return 1 }
+        let index = place * Double(steps.count - 1), low = Int(index), part = CGFloat(index - Double(low))
+        return steps[low] + (steps[min(low + 1, steps.count - 1)] - steps[low]) * part
+    }
+
+    public static func picture(_ size: CGSize, _ colors: [[Float]], _ positions: [CGPoint]) -> Picture {
+        let w = Int(size.width), h = Int(size.height)
+        return Picture(bgra: LoomWallpaperGradient.paddedPixels(width: w, height: h, colors: colors, positions: positions), width: w + 2, height: h + 2)
     }
 }

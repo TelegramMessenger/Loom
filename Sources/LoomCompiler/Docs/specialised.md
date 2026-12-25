@@ -113,3 +113,33 @@ Interactive 48 pt range-selector strip paired with `Chart`. Draws a cached mini-
 `ChartLegend(series: [...], visible: $v, style: .glass)`
 
 Wrapped flow of toggleable series pills paired with `Chart`. Click toggles a series (shakes when attempting to hide the last visible series); long-press solos/restores. Height is 0 for 0–1 series; updates `$visible` without relayout.
+
+## A timeline that ends
+
+A view that fades out with keyframes alone is visible again when they end. A timer that removes it at that moment may come too late, so the view can show for a moment:
+
+<!-- fragment -->
+```loom
+state old = "Draft"
+VStack {
+    if old != nil {
+        Text(old).keyframes(opacity: [1, 0], duration: 0.2).onAppear { after(0.2) { old = nil } }
+    }
+}
+```
+
+Give the view the value the keyframes end at. They play as before, and nothing shows after them:
+
+```loom
+state old = "Draft"
+VStack {
+    if old != nil {
+        Text(old).opacity(0).keyframes(opacity: [1, 0], duration: 0.2).onAppear { after(0.2) { old = nil } }
+    }
+}
+```
+
+If the keyframes run only at times, use their condition: `.opacity(leaving ? 0 : 1).keyframes(opacity: leaving ? [1, 0] : [], duration: 0.2)`.
+
+`loomc check` warns about `opacity`, `scale`, `x`, `y`, `rotation` and `blur` tracks that end more than a little away from the view's own value (a rotation by full turns ends where it began). It reports only what it can prove.
+There is no warning for a last frame or an own value that is computed, for `repeat: true`, `scrub`, `offset` or `settle`, for a view that is or may be hidden, for one inside a view that fades, and for one that shows nothing, such as an empty view whose keyframes a host plays on its own layer.

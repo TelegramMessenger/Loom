@@ -6,39 +6,34 @@ struct Ripples {
     struct Wave {
         fileprivate let link: ElementLink
         let center: CGPoint
-        let reach: Double
-        fileprivate let start: Double
-        fileprivate var end: Double?
+        fileprivate var wave: LoomRippleWave
 
-        func radius(at time: Double) -> Double { reach * Ripples.curve.value(at: (time - start) / LoomRippleGeometry.growDuration) }
+        var reach: Double { wave.reach }
 
-        func opacity(at time: Double) -> Double { end.map { 1 - min(1, max(0, (time - $0) / LoomRippleGeometry.fadeDuration)) } ?? 1 }
+        func radius(at time: Double) -> Double { wave.radius(at: time) }
 
-        func isMoving(at time: Double) -> Bool { end != nil || time - start < LoomRippleGeometry.growDuration }
+        func opacity(at time: Double) -> Double { wave.opacity(at: time) }
+
+        func isMoving(at time: Double) -> Bool { wave.isMoving(at: time) }
     }
-
-    private static let curve: LoomTimingCurve = {
-        let points = LoomRippleGeometry.growControlPoints
-        return LoomTimingCurve(.bezier(points.0, points.1, points.2, points.3))
-    }()
 
     private var waves: [Wave] = []
 
     var target: Element? {
-        guard let wave = waves.last, wave.end == nil else { return nil }
+        guard let wave = waves.last, wave.wave.end == nil else { return nil }
         return wave.link.element
     }
 
     mutating func begin(_ e: Element, at p: CGPoint, time: Double) {
         end(at: time)
-        guard e.style.ripple != nil, !e.style.disabled, e.kind != .toggle,
+        guard LoomPressFeedback.rippleColor(of: e) != nil,
               let wave = LoomRippleGeometry.waveFrame(from: LoomPoint(x: p.x, y: p.y), in: LoomRect(x: 0, y: 0, width: e.layerFrame.width, height: e.layerFrame.height)) else { return }
-        waves.append(Wave(link: e.link, center: p, reach: Double(wave.width / 2), start: time))
+        waves.append(Wave(link: e.link, center: p, wave: LoomRippleWave(reach: Double(wave.width / 2), start: time)))
     }
 
     mutating func end(at time: Double) {
-        guard let i = waves.indices.last, waves[i].end == nil else { return }
-        waves[i].end = time
+        guard let i = waves.indices.last, waves[i].wave.end == nil else { return }
+        waves[i].wave.end = time
     }
 
     mutating func removeSettled(at time: Double) {

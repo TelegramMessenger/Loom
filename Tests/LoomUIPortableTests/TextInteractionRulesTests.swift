@@ -57,11 +57,18 @@ final class TextInteractionRulesTests: XCTestCase {
     }
 
     func testShiftClickExtendsTheSelectionBothWays() {
+        for (index, extended) in [(2, 2..<8), (11, 5..<11), (6, 5..<8), (-1, 5..<8)] {
+            XCTAssertEqual(LoomTextPress.extended(5..<8, to: index), extended)
+        }
+    }
+
+    func testOnlyTheThirdClickTakesTheParagraph() {
+        XCTAssertEqual((1...5).map { LoomTextPress.unit(clicks: $0, selectsWhole: false) }, [.character, .word, .paragraph, .word, .word])
+        XCTAssertEqual((1...5).map { LoomTextPress.unit(clicks: $0, selectsWhole: true) }, [.character, .whole, .paragraph, .whole, .whole])
+    }
+
+    func testARangeStaysInsideItsText() {
         let range = NSRange(location: 5, length: 3)
-        XCTAssertEqual(LoomTextSelectionRules.extended(range, to: 2), NSRange(location: 2, length: 6))
-        XCTAssertEqual(LoomTextSelectionRules.extended(range, to: 11), NSRange(location: 5, length: 6))
-        XCTAssertEqual(LoomTextSelectionRules.extended(range, to: 6), range)
-        XCTAssertEqual(LoomTextSelectionRules.extended(range, to: -1), range)
         XCTAssertTrue(LoomTextSelectionRules.holds(range, length: 8))
         XCTAssertFalse(LoomTextSelectionRules.holds(range, length: 7))
         XCTAssertFalse(LoomTextSelectionRules.holds(LoomTextSelectionRules.none, length: 7))

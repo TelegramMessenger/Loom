@@ -118,6 +118,11 @@ pub fn loom_toasts_setting() -> u32 {
 }
 
 #[ffi_export]
+pub fn loom_toasts_quiet() -> bool {
+    loom_win32_shell::wants_quiet()
+}
+
+#[ffi_export]
 pub fn loom_toasts_show(xml: char_p::Ref<'_>, tag: char_p::Ref<'_>, group: char_p::Ref<'_>) -> bool {
     toasts(|toasts| toasts.show(xml.to_str(), tag.to_str(), group.to_str())).is_some()
 }

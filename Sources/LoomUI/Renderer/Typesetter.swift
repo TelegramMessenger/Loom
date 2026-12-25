@@ -428,12 +428,11 @@ public final class TextBlock {
         Mark.imageFragments(marks, concealed: concealed, lines: lines, bounds: { start($0)..<end($0) }) { name, line, bytes, _, mark in
             if let cut = layout.cuts[line], cut.lowerBound <= bytes.lowerBound, bytes.upperBound <= cut.upperBound { return }
             let extent = extent(line, bytes), at = origin(line)
-            if mark.isEmoji {
-                let metrics = lineMetrics[line], left = at.x + CGFloat(extent.left), right = at.x + CGFloat(extent.right)
-                let frame = LoomInlineMediaFrame.rect(from: left, to: right, ascent: metrics.ascent, descent: metrics.descent)
-                return draw(name, frame.offsetBy(dx: 0, dy: at.y + CGFloat(baselines[line])), mark)
-            }
-            draw(name, CGRect(x: Double(at.x) + extent.left, y: Double(at.y) + baselines[line] - ascent, width: extent.right - extent.left, height: ascent + descent), mark)
+            let metrics = lineMetrics[line], width = CGFloat(extent.right - extent.left)
+            let frame = LoomInlineMediaFrame.rect(from: floor(CGFloat(extent.left)), to: CGFloat(extent.right), ascent: metrics.ascent, descent: metrics.descent)
+                .offsetBy(dx: floor(at.x), dy: at.y + CGFloat(baselines[line]))
+            if mark.isEmoji { return draw(name, frame, mark) }
+            draw(name, LoomInlineMediaFrame.picture(CGSize(width: width, height: mark.height ?? min(width, (ascent + descent) * 1.25)), in: frame), mark)
         }
     }
 
@@ -529,8 +528,10 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         var base: Face?
         var secret = false
 
-        var splits: Bool {
-            backgrounds.isEmpty && quotes.isEmpty && !marks.contains { $0.spoiler || $0.image != nil } && !spans.contains { $0.attachment != nil }
+        var splits: Bool { backgrounds.isEmpty && streams }
+
+        var streams: Bool {
+            quotes.isEmpty && !marks.contains { $0.spoiler || $0.image != nil } && !spans.contains { $0.attachment != nil }
         }
     }
 
@@ -921,13 +922,10 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
                 let part = units[start..<end]
                 piece = String(part) ?? String(decoding: part, as: UTF16.self)
             }
-            var font = spec
-            if let style = run.style, palette.fonts[style] != nil { font.style = style; font.size = nil; font.weight = nil }
-            if let size = run.size { font.size = CGFloat(size) }
-            if let weight = run.weight { font.weight = weight }
-            if run.mono { font.monospaced = true; font.digits = nil }
-            if run.code, run.size == nil { font.size = CGFloat(max(1, palette.face(font).size - 1)) }
-            var face = palette.face(font)
+            var styled = spec
+            if let style = run.style, palette.fonts[style] != nil { styled.style = style; styled.size = nil; styled.weight = nil }
+            var face = palette.face(styled.applying(run) { CGFloat(palette.face($0).size) })
+            if let name = run.fontName { face.family = name }
             if run.rounded { face.family = Palette.rounded }
             var span = Span(text: piece, face: face, flags: flags, ink: base, kern: run.kern ?? kern, legacyStrike: element?.style.legacyStrike == true)
             if run.italic { span.flags |= 1 }

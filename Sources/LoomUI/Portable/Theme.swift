@@ -203,6 +203,10 @@ public struct LoomTheme {
         fades.color(color, alpha: alpha) { color.copy(alpha: alpha) ?? color }
     }
 
+    public static func srgbComponents(_ c: LoomColor) -> [Double]? {
+        c.srgbComponents.map { [$0.x, $0.y, $0.z, $0.w] }
+    }
+
     static func rgba(_ value: UInt32) -> LoomColor { rgb(value >> 8, CGFloat(value & 0xff) / 255) }
 
     public static let light = LoomTheme(dark: false)
@@ -308,6 +312,28 @@ private struct LoomThemeColors: LoomColorLookup {
     func blendedHSB(_ from: LoomColor, _ to: LoomColor, at fraction: Double) -> LoomColor? {
         guard let a = LoomTheme.srgbComponents(from), let b = LoomTheme.srgbComponents(to) else { return nil }
         return LoomTheme.mixedHSB(SIMD4(a), SIMD4(b), fraction)
+    }
+}
+
+protocol LoomThemePalette {
+    associatedtype Color: Equatable
+    associatedtype Icons: AnyObject
+    associatedtype Segments: Equatable
+    var identity: Int { get }
+    var colors: [String: Color] { get }
+    var isDark: Bool { get }
+    var colorFilter: LoomColorFilter? { get }
+    var symbolsOnly: Bool { get }
+    var imageScale: CGFloat? { get }
+    var icons: Icons? { get }
+    var compactSegmentStyle: Segments? { get }
+    func sameFonts(_ other: Self) -> Bool
+}
+
+extension LoomThemePalette {
+    func looksLike(_ other: Self) -> Bool {
+        identity == other.identity && colorFilter == other.colorFilter && symbolsOnly == other.symbolsOnly && isDark == other.isDark && imageScale == other.imageScale && icons === other.icons
+            && compactSegmentStyle == other.compactSegmentStyle && colors == other.colors && sameFonts(other)
     }
 }
 

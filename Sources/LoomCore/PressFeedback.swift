@@ -18,6 +18,24 @@ public enum LoomPressFeedback {
     public static let spring = (mass: 5.0, stiffness: 900.0, damping: 88.0)
     public static let springDuration = 0.3
     public static let springCurve = LoomSpringCurve(mass: spring.mass, stiffness: spring.stiffness, damping: spring.damping, settlingIn: springDuration)
+    public static let fadeCurve = LoomTimingCurve(.named("default"))
+    public static let rippleCurve: LoomTimingCurve = {
+        let points = LoomRippleGeometry.growControlPoints
+        return LoomTimingCurve(.bezier(points.0, points.1, points.2, points.3))
+    }()
+
+    public static func remaining(after elapsed: Double) -> Double {
+        elapsed < springDuration ? springCurve.remaining(at: max(0, elapsed)) : 0
+    }
+
+    public static func scalesActive(_ e: Element) -> Bool {
+        applies(to: e) && !e.style.disabled && scales(e)
+    }
+
+    public static func rippleColor(of e: Element, defaultFeedback: Bool = false) -> ColorRef? {
+        guard !e.style.disabled, e.kind != .toggle else { return nil }
+        return e.style.ripple ?? (defaultFeedback ? .token("track") : nil)
+    }
 
     private static let shareInsideUndrawnView: Float = 0.6
 
@@ -90,6 +108,14 @@ public struct LoomPressScale {
         from = still ? to : pressed ? current ?? 1 : scale
     }
 
+    public func isMoving(after elapsed: Double) -> Bool {
+        from != to && elapsed < LoomPressFeedback.springDuration
+    }
+
+    public func value(after elapsed: Double) -> Double {
+        isMoving(after: elapsed) ? Double(to) + Double(from - to) * LoomPressFeedback.remaining(after: elapsed) : Double(to)
+    }
+
     public func transforms(size: CGSize, anchor: CGPoint, backingScale: CGFloat) -> (from: LoomTransform3D, to: LoomTransform3D) {
         let pivot = PixelPivot(size: size, scale: backingScale).point
         let x = pivot.x - size.width * anchor.x, y = pivot.y - size.height * anchor.y
@@ -97,5 +123,51 @@ public struct LoomPressScale {
             LoomTransform3D(affine: LoomTransform(a: scale, b: 0, c: 0, d: scale, tx: x * (1 - scale), ty: y * (1 - scale)))
         }
         return (transform(from), transform(to))
+    }
+}
+
+public struct LoomPressFade: Equatable {
+    public let from: Double
+    public let to: Double
+    public let start: Double
+
+    public init(from: Double, to: Double, start: Double) {
+        self.from = from
+        self.to = to
+        self.start = start
+    }
+
+    public var duration: Double { LoomPressFeedback.fadeDuration(pressed: to < 1) }
+
+    public func isRunning(at time: Double, instant: Bool = false) -> Bool {
+        !instant && time - start < duration
+    }
+
+    public func opacity(at time: Double, instant: Bool = false) -> Double {
+        !isRunning(at: time, instant: instant) ? to : from + (to - from) * LoomPressFeedback.fadeCurve.value(at: (time - start) / duration)
+    }
+}
+
+public struct LoomRippleWave: Equatable {
+    public let reach: Double
+    public let start: Double
+    public var end: Double?
+
+    public init(reach: Double, start: Double, end: Double? = nil) {
+        self.reach = reach
+        self.start = start
+        self.end = end
+    }
+
+    public func radius(at time: Double) -> Double {
+        reach * LoomPressFeedback.rippleCurve.value(at: (time - start) / LoomRippleGeometry.growDuration)
+    }
+
+    public func opacity(at time: Double) -> Double {
+        end.map { 1 - min(1, max(0, (time - $0) / LoomRippleGeometry.fadeDuration)) } ?? 1
+    }
+
+    public func isMoving(at time: Double) -> Bool {
+        end != nil || time - start < LoomRippleGeometry.growDuration
     }
 }

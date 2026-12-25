@@ -47,8 +47,6 @@ extension LoomView: LoomFrameDriver, LoomFramePlayback {
 
     public var frameClockDivisor: Int { LoomFrameDrivingPolicy.resolvedDivisor(frameClock?.rateDivisor) }
 
-    public var frameClockPacingTransitions: Int { LoomFrameDrivingPolicy.resolvedTransitions(frameClock?.pacer.transitions) }
-
     public func noteSkippedFrame() {
         guard let period = LoomFrameDrivingPolicy.shouldNoteSkippedFrame(framePeriod: frameClock?.framePeriod) else { return }
         frameClock?.noteWork(period)

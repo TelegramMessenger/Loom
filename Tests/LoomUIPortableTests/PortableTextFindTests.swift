@@ -207,6 +207,26 @@ final class PortableTextFindTests: XCTestCase {
         XCTAssertEqual(view.rects(for: match), [CGRect(x: text.layoutFrameInRoot.minX + 5, y: text.layoutFrameInRoot.minY + 40, width: 60, height: 20)])
     }
 
+    func testATextThatAPathMovedIsFoundWhereItIsDrawn() throws {
+        let view = try view("""
+        ZStack(alignment: .topLeading) {
+            ScrollView { Rect().frame(height: 2000).fillWidth() }.fillWidth().fillHeight().id("scroll")
+            Text("moved").offset(y: 90).scrollPath(offset: 0, at: [0, 100], y: [90, 10])
+            Text("faded").scrollPath(offset: 0, at: [0, 100], opacity: [0, 1]).opacity(0)
+            Text("shrunk").scrollPath(offset: 0, at: [0, 100], scale: [1, 0.5])
+        }.fillWidth().fillHeight()
+        """, height: 200)
+        func place(_ text: String) -> [CGRect]? { view.renderedTextSnapshot().matches(text).first.map(view.rects(for:)) }
+        XCTAssertEqual(place("moved"), [CGRect(x: 0, y: 90, width: 50, height: 20)])
+        XCTAssertNil(place("faded"))
+        XCTAssertNotNil(place("shrunk"))
+        view.scroll(try XCTUnwrap(view.element(id: "scroll")), toOffset: 100, animated: false)
+        view.updateNow()
+        XCTAssertEqual(place("moved"), [CGRect(x: 0, y: 10, width: 50, height: 20)])
+        XCTAssertNotNil(place("faded"))
+        XCTAssertNil(place("shrunk"))
+    }
+
     func testAMovedTextIsScrolledIntoView() throws {
         let view = try view("ScrollView { VStack(alignment: .leading, spacing: 0) { Text(\"needle\").offset(y: 200)  Rect().frame(width: 10, height: 600) } }")
         let match = try XCTUnwrap(view.renderedTextSnapshot().matches("needle").first)

@@ -1,6 +1,7 @@
 #if LOOM_PORTABLE
 import CLoomHost
 import Foundation
+import LoomCore
 import LoomNavigation
 import LoomRenderer
 import LoomUI
@@ -39,6 +40,15 @@ extension Desktop {
     }
 }
 
+extension Desktop {
+    /// The main window shows its content at the percent of `LoomWindowScale` while `body` runs.
+    static func followingTheAppScale<T>(_ body: () throws -> T) rethrows -> T {
+        LoomWindowScale.shared.show = { Desktop.main.percent = $0 }
+        defer { LoomWindowScale.shared.show = nil }
+        return try body()
+    }
+}
+
 extension DesktopStage {
     func show() {
         Desktop.stage = self
@@ -62,7 +72,7 @@ public final class LoomHostProgram {
     }
     private let options: Options
 
-    public init(_ arguments: [String], size: CGSize) throws {
+    public init(_ arguments: [String], size: CGSize, identity: HostIdentity? = nil) throws {
         if let unknown = arguments.first(where: { $0.hasPrefix("--") && !Self.arguments.contains($0) }) { throw Failure("unknown option \(unknown)") }
         options = try Options(arguments, opensScreen: false)
         #if os(Linux) || os(Windows)
@@ -74,7 +84,7 @@ public final class LoomHostProgram {
         #endif
         Log.verbose = options.verbose
         GlassSetting.requested = options.glass
-        Desktop.installPlatform(followsSystem: options.followsSystem)
+        Desktop.installPlatform(followsSystem: options.followsSystem, identity: identity)
         if options.shot == nil {
             HostAudio.install()
             Desktop.installSpeller(Speller.make())
@@ -90,7 +100,158 @@ public final class LoomHostProgram {
         if let buttons { Desktop.main.coverTitleBar(buttons: buttons) }
         PresentedWindows.shared.start(with: stage)
         defer { PresentedWindows.shared.end() }
-        return try Desktop.run(stage.screen, options)
+        return try Desktop.followingTheAppScale { try Desktop.run(stage.screen, options) }
+    }
+}
+
+private final class PicturesWindow: LoomRenderWindow {
+    let id: UInt32 = 0
+    private(set) var session: UInt32 = 0
+    var screen: Screen? { Desktop.screen }
+    var shown: [Screen] { Desktop.screen.map { [$0] } ?? [] }
+    var stage: DesktopStage? { Desktop.stage }
+    var isActive: Bool { true }
+    var isOccluded: Bool { false }
+    var isFullScreen: Bool? { nil }
+    var pointer: PointerCapture { .system }
+    var announcements = Announcements()
+
+    func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
+    func retitle(_ title: String) {}
+    func redraw() {}
+    func wake(after seconds: Double) {}
+    func pace(_ seconds: Double) {}
+    func shield(_ isShielded: Bool) {}
+    func signal() {}
+    func setFullScreen(_ wanted: Bool?) {}
+    func show(cursor: UInt32) {}
+    func hold(cursor: UInt32?) {}
+    func publish(_ field: RenderedField) { session = field.session }
+    func offerSelection(_ text: String) {}
+    func pasteSelection() {}
+    func copy(_ text: String) {}
+    func paste() {}
+    func open(link: String) {}
+    func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
+}
+
+public final class LoomHostPictures {
+    public enum Pointer: UInt32 {
+        case move = 0, down, up, leave = 3
+    }
+
+    public struct Modifiers: OptionSet {
+        public let rawValue: UInt32
+        public init(rawValue: UInt32) { self.rawValue = rawValue }
+        public static let shift = Modifiers(rawValue: 1), control = Modifiers(rawValue: 2), option = Modifiers(rawValue: 4), command = Modifiers(rawValue: 8)
+    }
+
+    private struct Before {
+        var drawsFrames: Bool
+        var renderWindow: LoomRenderWindow
+        var borrowsFonts: Bool
+    }
+
+    private static weak var live: LoomHostPictures?
+
+    public let window: LoomViewWindow
+    private let stage: DesktopStage
+    private let host = PicturesWindow()
+    private let before: Before
+    private let thread = Thread.current
+
+    public init(size: CGSize, title: String) throws {
+        guard Self.live == nil else { throw Failure("a LoomHostPictures is alive already: a process has one at a time") }
+        let before = Before(drawsFrames: Desktop.drawsFrames, renderWindow: RenderWindows.current, borrowsFonts: loom_ink_begin())
+        DesktopStage.install()
+        let window = LoomViewWindow(size: size)
+        do {
+            stage = try DesktopStage(window, title: title)
+        } catch {
+            Self.restore(before)
+            throw error
+        }
+        self.window = window
+        self.before = before
+        RenderWindows.current = host
+        stage.show()
+        Desktop.drawsFrames = true
+        Self.live = self
+    }
+
+    deinit {
+        precondition(Thread.current === thread, "LoomHostPictures is ended on the thread that made it")
+        Self.restore(before)
+    }
+
+    private static func restore(_ before: Before) {
+        Desktop.main.documents?.end()
+        (Desktop.main.documents, Desktop.screen, Desktop.back, Desktop.stage) = (nil, nil, nil, nil)
+        LoomView.makeSurface = nil
+        LoomHostMotion.onNeedsFrame = nil
+        RenderWindows.current = before.renderWindow
+        Desktop.drawsFrames = before.drawsFrames
+        if before.borrowsFonts { loom_ink_end() }
+    }
+
+    private var typing: Screen? {
+        window.root.subviews.lazy.compactMap { ($0 as? LoomView)?.surface as? Screen }.first { $0.painter.field != nil }
+    }
+
+    var keyboardSession: UInt32 { typing?.painter.field?.session ?? host.session }
+
+    private func onItsThread() {
+        precondition(Thread.current === thread, "LoomHostPictures is used on the thread that made it")
+    }
+
+    public func resize(to size: CGSize) {
+        onItsThread()
+        window.root.frame.size = size
+    }
+
+    public func picture(scale: CGFloat, at time: Double = LoomHostClock.now) -> LoomPixelImage? {
+        onItsThread()
+        let size = window.root.frame.size
+        frame(Float(size.width), Float(size.height), Float(scale), time)
+        return window.root.subviews.lazy.compactMap { $0 as? LoomView }.first?.snapshotImage(scale: scale)
+    }
+
+    public func pointer(_ kind: Pointer, at point: CGPoint, button: Int = 0, clicks: Int = 1, modifiers: Modifiers = []) {
+        onItsThread()
+        mouse(kind.rawValue, Float(point.x), Float(point.y), UInt32(max(0, min(2, button))), UInt32(max(1, min(3, clicks))), modifiers.rawValue)
+    }
+
+    public func wheel(at point: CGPoint, dx: Double, dy: Double, precise: Bool = false) {
+        onItsThread()
+        scroll(Float(point.x), Float(point.y), Float(dx), Float(dy), precise)
+    }
+
+    @discardableResult
+    public func key(_ name: String, modifiers: Modifiers = []) -> Bool {
+        onItsThread()
+        guard let index = Screen.keys.firstIndex(of: name) else { return false }
+        LoomDesktop.key(0, UInt32(index), modifiers.rawValue)
+        return true
+    }
+
+    public func keyUp(_ name: String) {
+        onItsThread()
+        LoomDesktop.keyUp(name)
+    }
+
+    public func type(_ text: String) {
+        onItsThread()
+        for character in text {
+            let typed = String(character)
+            if letterOffered(0, typed) { continue }
+            let session = keyboardSession
+            if let screen = typing {
+                screen.edit(0, session: session, range: nil, text: typed, selected: nil)
+            } else {
+                if Desktop.stage?.takesText(0, session: session, text: typed) == true { continue }
+                Desktop.screen?.edit(0, session: session, range: nil, text: typed, selected: nil)
+            }
+        }
     }
 }
 #endif

@@ -1334,7 +1334,7 @@ final class TextLayer: LoomLayer {
     var hasTiles: Bool { !tiles.isEmpty }
     private(set) var bands: [CALayer] = []
     private(set) var roll: TextRoll?
-    private var rollPlayed: Double = 0
+    private var rollPlayback = TextRollPlayback()
     private(set) var letters: LoomLetters?
     private var lettersSaved: Any?
     private(set) var morph: TextMorph?
@@ -1593,7 +1593,7 @@ final class TextLayer: LoomLayer {
         dropBands()
         roll?.remove()
         roll = nil
-        rollPlayed = 0
+        rollPlayback.reset()
         textChanges = 0
         configured = false
         syncOnce = false
@@ -1840,34 +1840,22 @@ final class TextLayer: LoomLayer {
 
     private func updateRoll(_ spec: TextRollSpec?) {
         if let current = roll, current.string != box?.string || current.size != box?.size || !current.isDrawn(in: color, scale: contentsScale) {
-            if current.string == box?.string, current.size == box?.size { rollPlayed = 0 }
+            if current.string == box?.string, current.size == box?.size { rollPlayback.reset() }
             current.remove()
             roll = nil
         }
-        guard let spec, let box else {
-            endRoll()
-            return
-        }
-        if spec.pending {
+        guard let box else { return endRoll() }
+        switch rollPlayback.trigger(spec, media: CACurrentMediaTime()) {
+        case .text: endRoll()
+        case .pending: if let spec, roll == nil { startRoll(box, spec) }
+        case .keep: break
+        case let .play(start):
+            guard let spec else { return }
             if roll == nil { startRoll(box, spec) }
-            return
-        }
-        guard spec.at > 0 else {
-            endRoll()
-            return
-        }
-        guard spec.at != rollPlayed else { return }
-        rollPlayed = spec.at
-        let start = spec.at + spec.delay
-        guard start + spec.duration > CACurrentMediaTime() else {
-            endRoll()
-            return
-        }
-        if roll == nil { startRoll(box, spec) }
-        guard let current = roll else { return }
-        current.play(at: start, duration: spec.duration, timing: spec.timing) { [weak self, weak current] in
-            guard let self, let current, self.roll === current else { return }
-            self.endRoll()
+            roll?.play(at: start, duration: spec.duration, curve: spec.curve) { [weak self, weak current = roll] in
+                guard let self, let current, self.roll === current else { return }
+                self.endRoll()
+            }
         }
     }
 
@@ -1961,22 +1949,24 @@ final class TextLayer: LoomLayer {
         }
         guard TextStream.supports(old), TextStream.supports(new) else { return }
         let oldBounds = CGRect(origin: .zero, size: shown.size)
-        let prefix = TextStream.sharedPrefix(old, new, aligned: align == .start && newAlign == .start)
-        let oldPrefix = TextStream.advance(in: old, to: prefix, bounds: oldBounds, inset: inset, align: align)
-        let newPrefix = TextStream.advance(in: new, to: prefix, bounds: bounds, inset: newInset, align: newAlign)
-        let start = min(newPrefix, interrupted ?? newPrefix)
-        let outgoing: CALayer?
-        if interrupted == nil, prefix < old.string.length,
-           let image = TextRasterizer.draw(old, color: color, size: shown.size, scale: contentsScale, inset: inset, align: align, space: rasterSpace) {
-            let origin = animation(forKey: "position") == nil ? shown.origin : frame.origin
-            let oldFrame = CGRect(origin: origin, size: shown.size)
-            outgoing = TextStream.outgoing(image, in: oldFrame, prefix: oldPrefix, scale: contentsScale, outset: old.outset)
-        } else {
-            outgoing = nil
+        let planned = LoomTextStreamPlan.Transition(
+            old: old.string as String, new: new.string as String, aligned: align == .start && newAlign == .start,
+            hasRightToLeft: [old, new].contains { $0.lines.first?.containsRightToLeft == true },
+            oldSize: shown.size, newSize: bounds.size, oldOutset: old.outset, newOutset: new.outset, interrupted: interrupted
+        ) { isOld, prefix in
+            let (box, rect, pad, textAlign) = isOld ? (old, oldBounds, inset, align) : (new, bounds, newInset, newAlign)
+            guard let line = box.lines.first, let origin = box.origins.first else { return nil }
+            return (TextLayer.origin(box, bounds: rect, inset: pad, align: textAlign).x + origin.x, line.caret(at: prefix).primary)
+        }
+        let outgoing = planned.outgoingSuffix.flatMap { suffix in
+            TextRasterizer.draw(old, color: color, size: shown.size, scale: contentsScale, inset: inset, align: align, space: rasterSpace).map {
+                let origin = animation(forKey: "position") == nil ? shown.origin : frame.origin
+                return TextStream.outgoing($0, in: CGRect(origin: origin, size: shown.size), suffix: suffix, scale: contentsScale)
+            }
         }
         let transition = TextStream()
         stream = transition
-        transition.run(on: self, in: parent, outset: new.outset, outgoing: outgoing, start: start, interrupted: interrupted != nil) { [weak self, weak transition] in
+        transition.run(on: self, in: parent, plan: planned.plan, outgoing: outgoing, interrupted: interrupted != nil) { [weak self, weak transition] in
             guard let self, self.stream === transition else { return }
             self.stream = nil
         }
@@ -3549,18 +3539,6 @@ final class BarLayer: LoomLayer {
         if let place = layout.knob { knob.frame = place }
     }
 
-    func verticalGeometry() -> (knob: CGFloat, top: CGFloat, length: CGFloat, content: CGRect)? {
-        guard let p = verticalPadding else { return nil }
-        let content = CGRect(x: p.leading, y: p.top, width: max(0, bounds.width - p.horizontal), height: max(0, bounds.height - p.vertical))
-        let d = content.width
-        return (d, content.minY + d / 2, max(0, content.height - d), content)
-    }
-
-    private func pixelRound(_ v: CGFloat) -> CGFloat {
-        let s = max(1, contentsScale)
-        return (v * s).rounded() / s
-    }
-
     func knobFraction(atX x: CGFloat) -> CGFloat { LoomSliderLayout.fraction(atX: x, width: bounds.width, knob: knobSize) }
 
     private func resetKnob() {
@@ -3651,11 +3629,12 @@ final class BarLayer: LoomLayer {
     }
 
     private func layoutVertical() {
-        guard let g = verticalGeometry(), let colors = knobColors else { return }
+        guard let p = verticalPadding, let colors = knobColors else { return }
+        let slider = LoomVerticalSlider(size: bounds.size, padding: p)
+        let layout = slider.layout(fraction: fraction, lineWidth: lineWidth, scale: contentsScale)
         plainShape = nil
         linearShape = nil
-        let trackW = lineWidth ?? 4
-        let shape = CGSize(width: g.knob, height: trackW)
+        let shape = CGSize(width: slider.content.width, height: layout.lineWidth)
         if verticalShape != shape {
             verticalShape = shape
             if fill.superlayer !== self { insertSublayer(fill, above: track) }
@@ -3665,11 +3644,11 @@ final class BarLayer: LoomLayer {
                 fill.cornerCurve = .continuous
                 track.cornerCurve = .continuous
             }
-            track.cornerRadius = trackW / 2
-            fill.cornerRadius = trackW / 2
+            track.cornerRadius = layout.lineWidth / 2
+            fill.cornerRadius = layout.lineWidth / 2
             knob.contents = nil
             knobDrawn = nil
-            knob.cornerRadius = g.knob / 2
+            knob.cornerRadius = slider.content.width / 2
             knob.borderWidth = 2
             knob.shadowColor = LoomTheme.rgb(0x000000, 0.3)
             knob.shadowOpacity = 1
@@ -3679,20 +3658,9 @@ final class BarLayer: LoomLayer {
         if knob.backgroundColor != colors.disc { knob.backgroundColor = colors.disc }
         if knob.borderColor != colors.ring { knob.borderColor = colors.ring }
         if knob.contentsScale != contentsScale { knob.contentsScale = contentsScale }
-        let x = pixelFloor(g.content.midX - trackW / 2)
-        let trackFrame = CGRect(x: x, y: g.top, width: trackW, height: g.length)
-        if track.frame != trackFrame { track.frame = trackFrame }
-        let knobY = pixelRound(g.top - g.knob / 2 + (1 - fraction) * g.length)
-        let knobFrame = CGRect(x: pixelFloor(g.content.midX - g.knob / 2), y: knobY, width: g.knob, height: g.knob)
-        if knob.frame != knobFrame { knob.frame = knobFrame }
-        let fillTop = knobY + g.knob / 2
-        let fillFrame = CGRect(x: x, y: fillTop, width: trackW, height: max(0, g.top + g.length - fillTop))
-        if fill.frame != fillFrame { fill.frame = fillFrame }
-    }
-
-    private func pixelFloor(_ v: CGFloat) -> CGFloat {
-        let s = max(1, contentsScale)
-        return floor(v * s) / s
+        if track.frame != layout.track { track.frame = layout.track }
+        if knob.frame != layout.knob { knob.frame = layout.knob }
+        if fill.frame != layout.fill { fill.frame = layout.fill }
     }
 
     private func layoutLinear(_ lineWidth: CGFloat) {
@@ -3914,7 +3882,6 @@ final class ScrollLayer: LoomLayer {
     static let scrollerHitWidth = LoomScroller.reach
     static let knobWidth = LoomScroller.width
     static let expandedKnobWidth = LoomScroller.hoverWidth
-    static let knobInset = LoomScroller.inset
     static let squeezedKnob = LoomScroller.squeezed
 
     private(set) var indicatorExpanded = false
@@ -4306,7 +4273,6 @@ final class ScrollLayer: LoomLayer {
     }
 
     static let indicatorHold: CFTimeInterval = LoomScroller.hold
-    static let indicatorFade: CFTimeInterval = LoomScroller.fade
 }
 
 final class LetterLayer: CALayer {

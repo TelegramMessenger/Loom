@@ -65,7 +65,7 @@ final class PortableTableConfigurationTests: XCTestCase {
     func testTableOptionsChangeOnlyWhatPortableReads() throws {
         let view = try view("""
         meta table = ["margin": 0.125, "keep": 1, "padViewport": true, "suppressRowMotion": true,
-            "followScroll": true, "aboveNatives": true, "updateOnScroll": false, "prewarmText": false, "liftContent": true]
+            "followScroll": false, "aboveNatives": true, "updateOnScroll": false, "prewarmText": false, "liftContent": true]
         Rect()
         """)
         XCTAssertFalse(view.suppressesRowMotion)

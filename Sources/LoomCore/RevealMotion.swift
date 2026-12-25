@@ -5,6 +5,12 @@ public enum LoomRevealMotion {
     public static let flashName = "loom.reveal.flash"
     public static let flashOpacity: Double = 0.5
 
+    public static func curve(near: Bool) -> LoomCurve {
+        near ? LoomSlideMotion.curve(over: duration) : .timed(far, duration: duration, delay: 0)
+    }
+
+    public static func flashDelay(near: Bool) -> Double { near ? 0 : duration }
+
     public static func pulse(from opacity: Double, at elapsed: Double) -> Double? {
         let there = LoomSlideMotion.springDuration
         guard elapsed < 2 * there else { return nil }

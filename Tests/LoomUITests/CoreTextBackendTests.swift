@@ -1189,4 +1189,10 @@ final class CaretOffsetTests: XCTestCase {
         XCTAssertTrue(answers("the meeting moved to Thursday so please check your calendar", "meeting", width: 120))
         XCTAssertTrue(answers("the meeting moved to Thursday so please check your calendar", "please", width: 120))
     }
+
+    func testLabelLineBreakAppliesWithoutAlignment() throws {
+        let label = LoomCoreTextBackend.Label("hello", font: LoomFont.systemFont(ofSize: 13), lineBreak: .byTruncatingTail)
+        let style = try XCTUnwrap(label.bridged.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertEqual(style.lineBreakMode, .byTruncatingTail)
+    }
 }

@@ -1,26 +1,13 @@
 import Foundation
 import LoomCore
+import LoomCoreAnimationCA
 
 final class LoomRowPins: LoomViewPlugin {
-    private struct Placed {
-        weak var element: Element?
-        let shift: CGFloat
-        let resting: LoomSpanPin
-        let top: CGFloat
-        let leader: String?
-    }
-
     private weak var view: LoomView?
-    private var elements: [LoomRowPinEntry] = []
-    private var placed: [ObjectIdentifier: Placed] = [:]
-    private var rowCache = LoomRowPinRowCache()
+    private let state = LoomRowPinState()
     private var held = false
-    private var before: (pins: [ObjectIdentifier: Placed], rows: LoomPinRows?, offset: CGFloat, viewport: CGFloat)?
     private var motionSerial = 0
-    private var window = LoomRowPinWindow()
     private var announcing = false
-    private var heldState = LoomRowPinHeldState()
-    private var scrollState = LoomRowPinScrollState()
     private var movedAt: TimeInterval = 0
     private let motion = LoomRowPinMotion()
 
@@ -28,12 +15,12 @@ final class LoomRowPins: LoomViewPlugin {
 
     var needs: LoomPluginNeeds { [.transforms, .hitMapping] }
     var blocksScrollFastPath: Bool { false }
+    private var reducesMotion: Bool { LoomStandardLibrary.reduceMotionOverride ?? LoomMotionPreferences.reduceMotion }
 
     func detach(_ view: LoomView) { motion.stopAll() }
 
     func shift(for element: Element) -> CGFloat? {
-        guard element.style.rowPin != .null, view?.rowPinSource != nil else { return nil }
-        return placed[ObjectIdentifier(element)]?.shift ?? LoomRowPinPlan.parked
+        state.shift(for: element, following: view?.rowPinSource != nil)
     }
 
     func nextMotionKey() -> String {
@@ -42,92 +29,64 @@ final class LoomRowPins: LoomViewPlugin {
     }
 
     func didRender(_ view: LoomView) {
-        LoomRowPinPlan.collect(in: view.runtime.root, into: &elements)
-        let live = Set(elements.map { ObjectIdentifier($0.element) })
-        placed = placed.filter { live.contains($0.key) && $0.value.element != nil }
+        state.collect(in: view.runtime.root)
         place()
     }
 
     func sourceChanged() {
-        placed = [:]
+        let elements = state.elements
+        state.resetSource()
         for (element, _, _) in elements { view?.refreshTransform(element) }
-        rowsChanged()
+        place()
     }
 
     func rowsChanged() {
-        rowCache.reset()
+        state.rowCache.reset()
         place()
     }
 
     func hold() {
-        guard before == nil else { return }
-        let source = view?.rowPinSource, scroll = source?.firstScroll()
-        before = (placed, source.flatMap { source in scroll.flatMap { rowCache.rows(of: $0, in: source.runtime) } }, scroll?.scrollOffset.y ?? 0, scroll?.frame.height ?? 0)
         held = true
+        guard state.before == nil else { return }
+        let source = view?.rowPinSource, scroll = source?.firstScroll()
+        state.hold(scroll: scroll, rows: source.flatMap { source in scroll.flatMap { state.rowCache.rows(of: $0, in: source.runtime) } })
     }
 
     func release(duration: Double, animate: (Element, [CGFloat], [CGFloat]) -> Void) {
-        let old = before
         held = false
         place()
-        before = nil
-        guard let old, duration > 0, view?.window != nil else { return }
-        for (element, spec, _) in elements {
-            let id = ObjectIdentifier(element), known = old.pins[id]
-            guard let end = placed[id],
-                  let motion = end.resting.release(from: known?.resting, rows: old.rows, spec: spec, height: end.resting.height, viewport: old.viewport, offset: old.offset, previousTop: known?.top, to: end.top) else { continue }
-            animate(element, motion.values, motion.progress)
-        }
+        let motions = state.release(animated: duration > 0 && view?.window != nil && !reducesMotion)
+        guard !motions.isEmpty else { return }
+        for motion in motions { animate(motion.element, motion.values, motion.progress) }
         view?.pluginMovedLayers()
     }
 
     func place() {
-        guard !held, let view, let source = view.rowPinSource, let scroll = source.firstScroll(), let rows = rowCache.rows(of: scroll, in: source.runtime) else { return }
+        guard !held, let view, let source = view.rowPinSource, let scroll = source.firstScroll(), let rows = state.rowCache.rows(of: scroll, in: source.runtime) else { return }
         let offset = scroll.scrollOffset.y
-        if !announcing, view.runtime.hasHandler("rowPinRows"), let near = window.moved(over: rows, at: offset, viewport: scroll.frame.height) {
+        if !announcing, state.updateWindow(rows: rows, at: offset, viewport: scroll.frame.height, in: view.runtime) != nil {
             announcing = true
-            view.runtime.handle("rowPinRows", [.int(near.lowerBound), .int(near.upperBound)])
             view.updateNow()
             announcing = false
         }
-        let origin = scroll.rowPinTop + scroll.frame.minY
-        let plan = LoomRowPinPlan(elements.map { ($0.spec, $0.element.frame.height) }, rows: rows, viewport: scroll.frame.height)
-        var now: [String: Bool] = [:]
-        var moved = false
+        var result: (moved: Bool, changes: [LoomRowPinHeldChange]) = (false, [])
+        let allowHop = view.window != nil && !reducesMotion
         motion.place(in: view, source: source, scroll: scroll) { scale, glide in
-            for (index, item) in plan.items.enumerated() {
-                guard let item else { continue }
-                let (element, spec, own) = elements[index]
-                let id = ObjectIdentifier(element)
-                let placement = plan.placement(item, at: offset, scale: scale, heldAlong: [offset] + (glide?.offsets ?? []).map { offset + $0 }, awayAt: offset)
-                let top = placement.top
-                let shift = plan.shift(placement, origin: origin, own: own, rowTop: element.frame.minY)
-                if let away = placement.heldAway { now[spec.id] = away }
-                let previous = placed[id]
-                let leader = placement.leader.map { elements[$0].spec.id }
-                placed[id] = Placed(element: element, shift: shift, resting: item.pin.placed(at: offset), top: top - offset, leader: leader)
-                if previous?.shift != shift {
-                    view.refreshTransform(element)
-                    moved = true
-                }
-                var hop: CGFloat?
-                if before == nil, let previous, let old = previous.leader, let leader, old != leader, view.window != nil {
-                    let distance = previous.top - top + offset
-                    if abs(distance) > 0.25 { hop = distance }
-                }
-                motion.apply(to: element, in: view, shift: shift, hop: hop, key: nextMotionKey(), glide: glide) { path in
-                    plan.glide(item, times: path.times, offsets: path.offsets, from: offset)
+            result = state.place(scroll: scroll, rows: rows, scale: scale, heldAlong: [offset] + (glide?.offsets ?? []).map { offset + $0 }, awayAt: offset, allowHop: allowHop) { plan, step in
+                if step.moved { view.refreshTransform(step.element) }
+                motion.apply(to: step.element, in: view, shift: step.shift, hop: step.hop, key: nextMotionKey(), glide: glide) { path in
+                    plan.glide(step.item, times: path.times, offsets: path.offsets, from: offset)
                 }
             }
         }
-        if moved { view.pluginMovedLayers() }
-        if LoomRowPinHeldState.report(heldState.update(now), to: view.runtime) { view.updateIfPending() }
+        if result.moved { view.pluginMovedLayers() }
+        if LoomRowPinHeldState.report(result.changes, to: view.runtime) { view.updateIfPending() }
     }
 
     func scrolled() {
         place()
-        guard let view, let source = view.rowPinSource, let scroll = source.firstScroll(), let rows = rowCache.rows(of: scroll, in: source.runtime) else { return }
-        guard let change = scrollState.moved(to: LoomRowPinScrollView(scroll: scroll, rows: rows), handler: view.runtime.hasHandler("rowPinScroll")) else { return }
+        guard let view, let source = view.rowPinSource, let scroll = source.firstScroll(), let rows = state.rowCache.rows(of: scroll, in: source.runtime) else { return }
+        guard let change = state.scrollState.moved(to: LoomRowPinScrollView(scroll: scroll, rows: rows), handler: view.runtime.hasHandler("rowPinScroll")) else { return }
         movedAt = LoomHostClock.now
         if change.starts {
             tell(view, moving: true)
@@ -140,7 +99,7 @@ final class LoomRowPins: LoomViewPlugin {
             guard let self, let view = self.view else { return }
             let left = self.movedAt + LoomRowPinScrollState.rest - LoomHostClock.now
             if left > 0.001 { return self.settle(after: left) }
-            guard self.scrollState.rested() else { return }
+            guard self.state.scrollState.rested() else { return }
             self.tell(view, moving: false)
         }
     }

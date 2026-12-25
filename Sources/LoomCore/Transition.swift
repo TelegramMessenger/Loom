@@ -86,6 +86,21 @@ public struct LoomTransition {
     }
 }
 
+public extension Element {
+    var isRealizedRow: Bool {
+        var row = self, isTop = dirty.contains(.created), isInserted = dirty.contains(.inserted)
+        while let parent = row.parent {
+            if parent.isLazy { return row.dirty.contains(.created) && !row.dirty.contains(.inserted) || isTop && !isInserted }
+            row = parent
+            if !row.kind.isTransparent { isTop = false }
+            if row.dirty.contains(.inserted) { isInserted = true }
+        }
+        return false
+    }
+
+    func showsRow(_ row: Element) -> Bool { reorderIndex(of: row).map(renderedRange.contains) == true }
+}
+
 public extension ElementStyle {
     var ownFade: LoomCurve? { transition == "fade" || transition == "opacity" ? animationCurve : nil }
 }

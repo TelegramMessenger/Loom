@@ -15,7 +15,7 @@ struct PointerLook: Equatable {
         colored = painter.hoverColored.map(ObjectIdentifier.init)
         content = painter.hoverContent.map(ObjectIdentifier.init)
         if let e = painter.hoveredChart { (chart, chartPoint) = (ObjectIdentifier(e), painter.chartPointer) }
-        tilt = painter.tilts.isEmpty ? nil : point
+        tilt = painter.tilts.isEmpty || painter.tilts.isFrozen || painter.tilts.isSuspended ? nil : point
         self.tooltip = tooltip
     }
 }

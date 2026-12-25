@@ -227,4 +227,71 @@ final class RowPinPlanTests: XCTestCase {
         XCTAssertEqual(fromKnown.values, expectedKnown.values)
         XCTAssertNil(end.release(from: nil, rows: nil, spec: pin, height: 10, viewport: 100, offset: 0, previousTop: nil, to: 0))
     }
+
+    func testRowPinStatePrunesRemovedPinsResetsScrollAndControlsHopsAndRelease() throws {
+        let state = LoomRowPinState()
+        let scroll = Element(node: 0, kind: .scroll, scope: .empty)
+        scroll.frame = CGRect(x: 0, y: 0, width: 200, height: 300)
+        scroll.contentSize = CGSize(width: 200, height: 2000)
+        let list = rows([CGFloat](repeating: 50, count: 40))
+
+        let root = Element(node: 1, kind: .zstack, scope: .empty)
+        let leader0 = Element(node: 2, kind: .rect, scope: .empty)
+        leader0.frame = CGRect(x: 0, y: 0, width: 200, height: 20)
+        leader0.updateStyle { $0.rowPin = .record(LoomRecord(["id": .string("d0"), "from": .int(0), "to": .int(9), "line": .int(8)])) }
+        let leader1 = Element(node: 3, kind: .rect, scope: .empty)
+        leader1.frame = CGRect(x: 0, y: 0, width: 200, height: 20)
+        leader1.updateStyle { $0.rowPin = .record(LoomRecord(["id": .string("d1"), "from": .int(10), "to": .int(19), "line": .int(8)])) }
+        let topic = Element(node: 4, kind: .rect, scope: .empty)
+        topic.frame = CGRect(x: 0, y: 0, width: 200, height: 20)
+        topic.updateStyle { $0.rowPin = .record(LoomRecord(["id": .string("topic"), "from": .int(2), "until": .null, "line": .int(8), "level": .int(1)])) }
+        for child in [leader0, leader1, topic] {
+            child.parent = root
+            root.children.append(child)
+        }
+
+        state.collect(in: root)
+        scroll.scrollOffset.y = 440
+        _ = state.place(scroll: scroll, rows: list, scale: 1, heldAlong: [440], awayAt: 440, allowHop: true)
+        XCTAssertEqual(state.shift(for: topic, following: true), 28)
+        XCTAssertNil(state.shift(for: topic, following: false))
+
+        scroll.scrollOffset.y = 460
+        var hops: [CGFloat] = []
+        _ = state.place(scroll: scroll, rows: list, scale: 1, heldAlong: [460], awayAt: 460, allowHop: true) { _, step in
+            if step.element === topic, let hop = step.hop { hops.append(hop) }
+        }
+        XCTAssertEqual(hops, [-32])
+
+        scroll.scrollOffset.y = 440
+        hops = []
+        _ = state.place(scroll: scroll, rows: list, scale: 1, heldAlong: [440], awayAt: 440, allowHop: false) { _, step in
+            if step.element === topic, let hop = step.hop { hops.append(hop) }
+        }
+        XCTAssertEqual(hops, [])
+
+        state.hold(scroll: scroll, rows: list)
+        scroll.scrollOffset.y = 460
+        _ = state.place(scroll: scroll, rows: list, scale: 1, heldAlong: [460], awayAt: 460, allowHop: true) { _, step in
+            if step.element === topic, let hop = step.hop { hops.append(hop) }
+        }
+        XCTAssertEqual(hops, [])
+        let released = state.release(animated: true)
+        XCTAssertTrue(released.contains { $0.element === topic && $0.values == [-32, 0] })
+        XCTAssertNil(state.before)
+
+        state.hold(scroll: scroll, rows: list)
+        XCTAssertEqual(state.release(animated: false).count, 0)
+        XCTAssertNil(state.before)
+
+        topic.updateStyle { $0.rowPin = .null }
+        state.collect(in: root)
+        XCTAssertNil(state.placed[ObjectIdentifier(topic)])
+
+        _ = state.scrollState.moved(to: LoomRowPinScrollView(scroll: scroll, rows: list), handler: true)
+        state.resetSource()
+        XCTAssertTrue(state.placed.isEmpty)
+        scroll.scrollOffset.y = 500
+        XCTAssertNil(state.scrollState.moved(to: LoomRowPinScrollView(scroll: scroll, rows: list), handler: true))
+    }
 }

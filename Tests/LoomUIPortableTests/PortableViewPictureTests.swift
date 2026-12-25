@@ -528,7 +528,7 @@ final class PortableViewPictureTests: XCTestCase {
     }
 
     func testATurnedDocumentIsHitWhereItIsShown() throws {
-        let view = try document("HStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 10, height: 20).onTap { emit(\"tap\") } Rect().frame(width: 30, height: 20) }", CGRect(x: 10, y: 20, width: 40, height: 20))
+        let view = try document("HStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 10, height: 20).onTap { emit(\"tap\") } Spacer().frame(width: 30, height: 20) }", CGRect(x: 10, y: 20, width: 40, height: 20))
         view.updateNow()
         view.passesThroughUnpainted = true
         func takes(_ x: CGFloat, _ y: CGFloat) -> Bool { window.root.hitTest(CGPoint(x: x, y: y)) === view }

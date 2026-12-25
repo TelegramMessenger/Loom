@@ -196,6 +196,7 @@ extension Screen {
     }()
 
     static let wheelLineHeight = 40.0
+    static let wheelNotchLines = 3.0
 
     func scrollView(_ found: Element?, at p: CGPoint, dx: Double, dy: Double, precise: Bool) -> Element? {
         if precise {

@@ -20,7 +20,7 @@ public enum LoomStandardLibrary {
         LoomFunction("find", ["text", "target"], parameterTypes: ["string", "string"], returnType: "int?", example: "text.find(note, \"\\n\\n\\n\") != nil", summary: "The UTF-16 offset of the first occurrence of target in text as Foundation's range(of:) finds it without options (canonically equivalent characters match and a composed character sequence such as \\r\\n is never split), or nil. The search text.replacing uses can match where this one does not, so legacy loops that test range(of:) before replacing need both. nil for an empty target or past 65,536 UTF-16 units."),
         LoomFunction("replacing", ["text", "target", "replacement"], parameterTypes: ["string", "string", "string"], returnType: "string?", example: "text.replacing(note, \"\\n\\n\\n\", \"\\n\\n\")", summary: "text with every occurrence of target replaced as Foundation's replacingOccurrences(of:with:) does without options: matches compare canonically equivalent characters (a precomposed é matches e followed by U+0301) and never split a composed character sequence, unlike replace, which matches the exact scalars. text is returned unchanged for an empty target; nil past 65,536 UTF-16 units of input or output."),
         LoomFunction("double", ["text"], parameterTypes: ["string"], returnType: "double?", example: "text.double(field) ?? 0", summary: "The finite number text spells as Swift's Double(String) reads it, or nil: no whitespace is trimmed (\" 1\" is nil), \".5\", \"5.\", \"1e3\" and hexadecimal \"0x1p3\" parse, and \"inf\", \"nan\" or a value too large for a double are nil. For matching legacy input parsing exactly; parseDouble trims."),
-        LoomFunction("digits", ["text"], parameterTypes: ["string"], returnType: "string", example: "text.digits(\"1,2a3\")", summary: "Only the digits 0-9 of text: text.digits(\"1,2a3\") is \"123\"."),
+        LoomFunction("digits", ["text"], parameterTypes: ["string"], returnType: "string", example: "text.digits(\"1,2a3\")", summary: "Only the digits of text, those of every script written as 0-9: text.digits(\"1,2a3\") is \"123\" and text.digits(\"\u{06F5}\u{06F0}\") is \"50\"."),
         LoomFunction("number", ["text"], parameterTypes: ["string"], returnType: "int?", example: "text.number(\"1,234\")", summary: "The integer written by text's digits, or nil when it has none: text.number(\"1,234\") is 1234."),
         LoomFunction("withoutEmoji", ["text"], parameterTypes: ["string"], returnType: "string", example: "text.withoutEmoji(title)", summary: "text without the characters that are only emoji, as legacy rank and title fields filter typed text: text.withoutEmoji(\"Bot 🤖\") is \"Bot \"."),
         LoomFunction("glyphCount", ["text"], parameterTypes: ["string"], returnType: "int?", example: "text.glyphCount(emoji) == 1", summary: "The number of glyphs CoreText draws for text as a plain attributed string (default font with system fallback), as CTLineGetGlyphCount: an emoji sequence the system font joins into one picture is 1, so text.glyphCount(emojiWithSkinTone(e, \"🏻\")) == 1 tells whether e takes a skin tone. nil past 4096 UTF-16 units."),
@@ -212,26 +212,8 @@ public enum LoomStandardLibrary {
     public static var environmentQueries: [String: ([Value], LoomEnvironment?) -> Value] = {
         var queries: [String: ([Value], LoomEnvironment?) -> Value] = [:]
         #if canImport(AppKit) && canImport(CoreText)
-        queries["text.drawingSize"] = { args, env in
-            LoomTextMeasure.drawingSize(args.first?.text ?? "", font: args.count > 1 ? args[1] : .null, fonts: env as? LoomTextFontProvider)
-        }
-        queries["text.measure"] = { args, env in
-            if let rendered = LoomTextMeasure.rendererMeasure(args.first ?? .null, font: args.count > 1 ? args[1] : .null, maxWidth: args.count > 2 ? args[2] : nil, lineLimit: args.count > 3 ? args[3] : nil, layout: env as? LoomSpanTextLayout) {
-                return LoomTextMeasure.value(rendered)
-            }
-            return LoomTextMeasure.value(LoomTextMeasure.measure(args.first ?? .null, font: args.count > 1 ? args[1] : .null, maxWidth: args.count > 2 ? args[2] : nil, lineLimit: args.count > 3 ? args[3] : nil, fonts: env as? LoomTextFontProvider))
-        }
-        queries["text.frames"] = { args, env in
-            LoomTextMeasure.frameValues(args.first ?? .null, font: args.count > 1 ? args[1] : .null, maxWidth: args.count > 2 ? args[2] : nil, lineLimit: args.count > 3 ? args[3] : nil, fonts: env as? LoomTextFontProvider)
-        }
-        queries["text.containerSize"] = { args, env in
-            LoomTextMeasure.containerValue(args.first?.text ?? "", font: args.count > 1 ? args[1] : .null, maxWidth: args.count > 2 ? args[2] : nil, fonts: env as? LoomTextFontProvider)
-        }
-        queries["text.size"] = { args, env in
-            LoomTextMeasure.value(LoomTextMeasure.measure(args.first ?? .null, font: args.count > 1 ? args[1] : .null, maxWidth: args.count > 2 ? args[2] : nil, lineLimit: args.count > 3 ? args[3] : nil, exact: true, fonts: env as? LoomTextFontProvider))
-        }
-        queries["text.clusters"] = { args, env in
-            LoomTextMeasure.clusterValues(args.first ?? .null, font: args.count > 1 ? args[1] : .null, maxWidth: args.count > 2 ? args[2] : nil, lineLimit: args.count > 3 ? args[3] : nil, fonts: env as? LoomTextFontProvider)
+        for name in LoomTextMeasure.environmentQueryNames {
+            queries[name] = { LoomTextMeasure.query(name, $0, environment: $1) }
         }
         #endif
         return queries
@@ -574,39 +556,6 @@ public enum LoomStandardLibrary {
         return String(format: percentFormats[digits], pct)
     }
 
-    private static func digitsOnly(_ text: String) -> String {
-        if text.utf8.allSatisfy({ $0 < 0x80 }) {
-            var out: [UInt8] = []
-            for byte in text.utf8 where byte >= 48 && byte <= 57 {
-                out.append(byte)
-            }
-            return String(decoding: out, as: UTF8.self)
-        }
-        return String(text.filter { $0.isASCII && $0.isNumber })
-    }
-
-    private static func parseDigitNumber(_ text: String) -> Int? {
-        if text.utf8.allSatisfy({ $0 < 0x80 }) {
-            var count = 0
-            var result = 0
-            for byte in text.utf8 where byte >= 48 && byte <= 57 {
-                result = result * 10 + Int(byte - 48)
-                count += 1
-                if count == 18 { break }
-            }
-            return count > 0 ? result : nil
-        }
-        var count = 0
-        var result = 0
-        for ch in text where ch.isASCII && ch.isNumber {
-            guard let scalar = ch.unicodeScalars.first else { continue }
-            result = result * 10 + Int(scalar.value - 48)
-            count += 1
-            if count == 18 { break }
-        }
-        return count > 0 ? result : nil
-    }
-
     private static func withoutEmoji(_ text: String) -> String {
         if text.utf8.allSatisfy({ $0 < 0x80 }) { return text }
         return String(text.filter { !isOnlyEmoji($0) })
@@ -815,59 +764,13 @@ public enum LoomStandardLibrary {
             date(args).map { .string(formatTime($0)) } ?? .null
         }
         l.implement("text.digits") { args in
-            .string(digitsOnly(args.first?.text ?? ""))
+            .string(LoomCodeEntry.digits(in: args.first?.text ?? "").map(String.init).joined())
         }
         l.implement("text.withoutEmoji") { args in
             .string(withoutEmoji(args.first?.text ?? ""))
         }
-        l.implement("text.drawingSize") { args in
-            #if canImport(AppKit) && canImport(CoreText)
-            return LoomTextMeasure.drawingSize(args.first?.text ?? "", font: args.count > 1 ? args[1] : .null)
-            #else
-            return .null
-            #endif
-        }
-        l.implement("text.measure") { args in
-            #if canImport(AppKit) && canImport(CoreText)
-            return LoomTextMeasure.value(LoomTextMeasure.measure(args.first ?? .null, font: args.count > 1 ? args[1] : .null, maxWidth: args.count > 2 ? args[2] : nil, lineLimit: args.count > 3 ? args[3] : nil))
-            #else
-            return .null
-            #endif
-        }
-        l.implement("text.frames") { args in
-            #if canImport(AppKit) && canImport(CoreText)
-            return LoomTextMeasure.frameValues(args.first ?? .null, font: args.count > 1 ? args[1] : .null, maxWidth: args.count > 2 ? args[2] : nil, lineLimit: args.count > 3 ? args[3] : nil)
-            #else
-            return .null
-            #endif
-        }
-        l.implement("text.containerSize") { args in
-            #if canImport(AppKit) && canImport(CoreText)
-            return LoomTextMeasure.containerValue(args.first?.text ?? "", font: args.count > 1 ? args[1] : .null, maxWidth: args.count > 2 ? args[2] : nil)
-            #else
-            return .null
-            #endif
-        }
-        l.implement("text.size") { args in
-            #if canImport(AppKit) && canImport(CoreText)
-            return LoomTextMeasure.value(LoomTextMeasure.measure(args.first ?? .null, font: args.count > 1 ? args[1] : .null, maxWidth: args.count > 2 ? args[2] : nil, lineLimit: args.count > 3 ? args[3] : nil, exact: true))
-            #else
-            return .null
-            #endif
-        }
-        l.implement("text.clusters") { args in
-            #if canImport(AppKit) && canImport(CoreText)
-            return LoomTextMeasure.clusterValues(args.first ?? .null, font: args.count > 1 ? args[1] : .null, maxWidth: args.count > 2 ? args[2] : nil, lineLimit: args.count > 3 ? args[3] : nil)
-            #else
-            return .null
-            #endif
-        }
-        l.implement("text.lines") { args in
-            #if canImport(AppKit) && canImport(CoreText)
-            return LoomTextMeasure.lineValues(args.first ?? .null, font: args.count > 1 ? args[1] : .null, maxWidth: args.count > 2 ? args[2] : nil)
-            #else
-            return .null
-            #endif
+        for name in LoomTextMeasure.standardQueryNames {
+            l.implement(name) { LoomTextMeasure.query(name, $0) }
         }
         l.implement("text.glyphCount") { args in LoomTextMeasure.glyphCount(args.first?.text ?? "").map(Value.int) ?? .null }
         l.implement("text.rightToLeft") { args in
@@ -875,20 +778,6 @@ public enum LoomStandardLibrary {
             return .bool(LoomTextMeasure.rightToLeft(args.first?.text ?? ""))
             #else
             return .bool(LoomTextDirection.isRightToLeft(args.first?.text ?? ""))
-            #endif
-        }
-        l.implement("text.font") { args in
-            #if canImport(AppKit) && canImport(CoreText)
-            return LoomTextMeasure.fontMetrics(args.first ?? .null)
-            #else
-            return .null
-            #endif
-        }
-        l.implement("text.ink") { args in
-            #if canImport(AppKit) && canImport(CoreText)
-            return LoomTextMeasure.ink(args.first?.text ?? "", font: args.count > 1 ? args[1] : .null, scale: args.count > 2 ? args[2] : .null)
-            #else
-            return .null
             #endif
         }
         l.implement("text.trimCharacters") { args in
@@ -929,7 +818,8 @@ public enum LoomStandardLibrary {
             localeName(args) { $0.localizedString(forScriptCode: $1) }
         }
         l.implement("text.number") { args in
-            parseDigitNumber(args.first?.text ?? "").map { .int($0) } ?? .null
+            let digits = LoomCodeEntry.digits(in: args.first?.text ?? "").prefix(18)
+            return digits.isEmpty ? .null : .int(digits.reduce(0) { $0 * 10 + $1 })
         }
         l.implement("format.bytes") { args in
             guard let n = args.first?.asDouble, n.isFinite else { return .null }

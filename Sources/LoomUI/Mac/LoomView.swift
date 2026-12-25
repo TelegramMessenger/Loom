@@ -84,8 +84,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var onEmit: ((String, [Value]) -> Void)?
     public var suspendsPointerTransforms = false {
         didSet {
-            guard suspendsPointerTransforms != oldValue, suspendsPointerTransforms else { return }
-            renderer.pointerTransforms?.move(to: nil)
+            guard suspendsPointerTransforms != oldValue else { return }
+            renderer.pointerTransforms?.setSuspended(suspendsPointerTransforms)
         }
     }
     public var freezesPointerTransforms = false {
@@ -1049,7 +1049,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public func update(context: LoomUIContext, document: Document?, bindLazyRowResources: ((LoomView) -> Void)?) {
         guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime, !rowRetirement.holds((context, document, bindLazyRowResources)) else { return }
         if document == nil || document == runtime.document {
-            if document != nil, !keepsTimers { runtime.cancelScheduledActions() }
+            if document != nil { runtime.endTimers() }
             refresh(context: context)
             return
         }
@@ -1642,7 +1642,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     @objc private func timerWindowWillClose(_ notification: Notification) {
         if let closing = notification.object as? NSWindow, closing === window {
             NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
-            if !keepsTimers { runtime.cancelScheduledActions() }
+            runtime.endTimers()
         }
     }
 
@@ -2865,7 +2865,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     @discardableResult
-    public func focusField(id: String) -> Bool {
+    public func focusField(id: String, selectAll: Bool = false) -> Bool {
+        guard focusInput(id: id) else { return false }
+        if selectAll { _ = window?.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil) }
+        return true
+    }
+
+    private func focusInput(id: String) -> Bool {
         guard !isPassivePreview else { return false }
         if scheduled { update(force: false) }
         guard let e = textInputElement(id: id), !e.style.disabled else { return false }
@@ -3205,41 +3211,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             for h in hits(at: p) where match(h.0) { return h }
             return nil
         }
-        let point = e === runtime.root ? projectedPoint(fromView: p) : p
-        if hitTransforms { return walkHitMapped(e, point) { x, _ in match(x) } }
-        if hitPosing { return walkPosingHit(e, point, true) { x, _ in match(x) } }
-        return walkHit(e, point) { x, _ in match(x) }
+        return walk(e, e === runtime.root ? projectedPoint(fromView: p) : p) { x, _ in match(x) }
     }
 
-    private func walkHitMapped(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
-        if e.style.hidden { return nil }
-        var p = p
-        if let t = composer?.hitTransform(e) {
-            p = LoomView.untransform(p, t, e.frame)
-        } else if e.hitFlags & LoomView.hitPosed != 0, !e.kind.isTransparent {
-            guard let q = LoomView.unpose(e, p) else { return nil }
-            p = q
-        }
-        if e.kind.isTransparent {
-            let pin = e.isLazy ? e.pinnedRow : nil
-            if let pin {
-                for view in e.pinnedViews.reversed() { if let r = walkHitMapped(view, CGPoint(x: p.x, y: p.y - pin.dy), match) { return r } }
-            }
-            if e.isLazy, let window = LoomView.lazyHitWindow(e, p), let rows = e.lazyRows {
-                for i in window.reversed() { if let c = rows[i], pin == nil || e.pinnedShift(of: c) == nil, let r = walkHitMapped(c, p, match) { return r } }
-                return nil
-            }
-            for c in e.children.reversed() where e.pinnedShift(of: c) == nil { if let r = walkHitMapped(c, p, match) { return r } }
-            return nil
-        }
-        let inside = e.frame.contains(p)
-        guard inside || LoomView.escapesFrame(e) else { return nil }
-        let own = CGPoint(x: p.x - e.frame.minX, y: p.y - e.frame.minY)
-        var local = own
-        if e.kind.isScroll { local.x += e.scrollOffset.x; local.y += visibleOffsetY(e) }
-        if let m = composer?.contentTransform(e) { local = local.applying(m) }
-        for c in hitChildren(e).reversed() { if let r = walkHitMapped(c, local, match) { return r } }
-        return inside && LoomView.inHitShape(e, own) && match(e, own) ? (e, own) : nil
+    private func walk(_ e: Element, _ p: CGPoint, _ match: (Element, CGPoint) -> Bool) -> (Element, CGPoint)? {
+        hitTransforms || runtime.root.hitFlags & LoomView.hitPosedBelow != 0 ? walkPosingHit(e, p, true, match) : walkHit(e, p, match)
     }
 
     @inline(__always) func ordersHitsByDepth(_ element: Element) -> Bool {
@@ -3248,15 +3224,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     @inline(__always) func hitChildren(_ e: Element) -> [Element] {
-        let children = renderer.pagers && e.isPager ? e.layoutChildren.filter { e.pageAttached($0) } : e.kind == .fits ? e.children.filter { e.hostsChosenAlternative($0) } : e.children
+        let children = LoomView.shownChildren(e)
         return ordersHitsByDepth(e) ? hitChildrenInDepthOrder(children) : children
     }
 
     private func hitChildrenInDepthOrder(_ children: [Element]) -> [Element] {
         hitDepthOrder.sorted(children)
     }
-
-    private var hitPosing: Bool { runtime.root.hitFlags & LoomView.hitPosedBelow != 0 }
 
     func activeTextInteractionOccluder() -> String? {
         guard let id = textInteractionOccluderID, !id.isEmpty, trust == .app else { return nil }
@@ -3282,23 +3256,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func collectPointerHits(at point: CGPoint) -> [(Element, CGPoint)] {
-        let p = projectedPoint(fromView: point)
         var hits: [(Element, CGPoint)] = []
-        if hitTransforms {
-            _ = walkHitMapped(runtime.root, p) { e, local in
-                hits.append((e, local))
-                return false
-            }
-        } else if hitPosing {
-            _ = walkPosingHit(runtime.root, p, true) { e, local in
-                hits.append((e, local))
-                return false
-            }
-        } else {
-            _ = walkHit(runtime.root, p) { e, local in
-                hits.append((e, local))
-                return false
-            }
+        _ = walk(runtime.root, projectedPoint(fromView: point)) { e, local in
+            hits.append((e, local))
+            return false
         }
         return hits
     }
@@ -3407,7 +3368,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func updateHover(_ p: CGPoint?, scrolled scroll: Element? = nil) {
-        renderer.pointerTransforms?.move(to: suspendsPointerTransforms ? nil : p)
+        renderer.pointerTransforms?.move(to: p)
         var found = hoverTargets(at: p)
         if runtime.hoverHandlers,
            hoverHandler.update(found.action, cause: scroll == nil ? .move : .content, leavingAt: { old in p.map { hoverLocal(old, $0) } },
@@ -4348,7 +4309,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 focus(nil)
                 return
             case nil:
-                if (name == "left" || name == "right"), isBusy(e) { return }
+                if LoomFocusedControlKey.consumesWhenBusy(name), isBusy(e) { return }
             }
         }
         if name == "escape" { focus(nil) } else { super.keyDown(with: event) }
@@ -5185,7 +5146,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 l.extendTrail(s.scrollOffset.y, target, until: paused.end + LoomScrollNavigationPlan.trailPadding)
                 navigate(s, to: target)
                 installScrollFlight(l, bottom: paused.endsAtBottom, target: s.scrollOffset.y, from: from, to: -target,
-                                    duration: duration, timing: .named("easeOut"), deadline: paused.end)
+                                    duration: duration, timing: LoomPausedScroll.timing, deadline: paused.end)
             }
         }
     }
@@ -5935,8 +5896,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         accessibilityGroupContext = nil
         noteImageVisibility()
         if window == nil {
-            cancelActionsUnlessReattached()
-            if runtime.trust < .app { runtime.cancelPendingAwaits() }
+            endActionsOutsideAWindow()
             endLiveResizeState(relayout: false)
         } else if liveResize.isLeftOver(inLiveResize: inLiveResize, visibleResizeOnly: layoutEngine.visibleResizeOnly) {
             endLiveResizeState(relayout: true)
@@ -5967,18 +5927,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if window == nil { anchoredPopover?.close(.noneDelayed(0)) }
         notifyWindowAttachment()
         observeVisibleRect()
-    }
-
-    private func cancelActionsUnlessReattached() {
-        guard !keepsTimers else { return }
-        let left = runtime
-        DispatchQueue.main.async { [weak self, weak left] in
-            if self?.window == nil, self?.keepsTimers != true { left?.cancelScheduledActions() }
-        }
-    }
-
-    var keepsTimers: Bool {
-        trust == .app && runtime.document.meta["keepsTimers"]?.isTruthy == true
     }
 
     public override func viewDidMoveToSuperview() {

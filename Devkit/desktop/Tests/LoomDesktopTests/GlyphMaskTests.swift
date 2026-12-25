@@ -67,6 +67,23 @@ final class GlyphMaskTests: XCTestCase {
         }
     }
 
+    func testLettersHaveTheSameInkOffTheMainThread() throws {
+        for text in ["Й", "Д", "É", "Ç"] {
+            let face = font(28)
+            let expected = try XCTUnwrap(LoomTextShapers.current.mask(of: text, font: face, scale: 1, x: 0))
+            let done = expectation(description: text)
+            DispatchQueue.global().async {
+                defer { done.fulfill() }
+                let mask = LoomTextShapers.current.mask(of: text, font: face, scale: 1, x: 0)
+                XCTAssertEqual(mask?.x, expected.x)
+                XCTAssertEqual(mask?.y, expected.y)
+                XCTAssertEqual(mask?.width, expected.width)
+                XCTAssertEqual(mask?.height, expected.height)
+            }
+            wait(for: [done], timeout: 5)
+        }
+    }
+
     func testABlankTextAndAScaleOutOfReachHaveNoMask() {
         XCTAssertNil(LoomGlyphMask.make(" ", font: font(34), scale: 2))
         XCTAssertNil(LoomGlyphMask.make("8", font: font(34), scale: 9))

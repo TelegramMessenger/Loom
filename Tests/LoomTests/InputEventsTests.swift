@@ -8,6 +8,7 @@ final class InputEventsTests: XCTestCase {
         XCTAssertEqual(LoomKeyNames.navigation(123), "left")
         XCTAssertEqual(LoomKeyNames.navigation(76), "return")
         XCTAssertNil(LoomKeyNames.navigation(0))
+        XCTAssertEqual(LoomKeyNames.code(of: "f11"), 103)
         XCTAssertEqual(LoomKeyNames.shortcut(48, characters: nil, modifiers: []), "tab")
         XCTAssertEqual(LoomKeyNames.shortcut(40, characters: "K", modifiers: .command), "k")
         XCTAssertNil(LoomKeyNames.shortcut(40, characters: "k", modifiers: .shift))

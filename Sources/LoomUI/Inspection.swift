@@ -2,10 +2,6 @@ import Foundation
 import LoomCore
 
 extension LoomView {
-    public func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
-        hit(runtime.root, point, match)?.0
-    }
-
     public func isRendered(_ e: Element) -> Bool { e.rendered }
 
     public func renderedFrame(_ e: Element) -> CGRect {

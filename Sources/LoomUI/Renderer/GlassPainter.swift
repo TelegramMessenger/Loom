@@ -116,7 +116,7 @@ extension Painter {
             guard apart, !e.style.hidden, !isUnseen(e) else { return }
             guard !e.kind.isTransparent else { return e.children.forEach { cover($0, t) } }
             let shown = animations.covers(e) ? self.shown(e).look : nil, frame = shown?.frame ?? e.layerFrame
-            let resting = Affine.translation(Double(swipes.offset(e)), 0).then(pose(e, shown?.turn, frame)).then(t)
+            let resting = shifted(e, pose(e, shown?.turn, frame), in: e.layerFrame).then(t)
             tiers.cover(resting.bounds(CGRect(origin: .zero, size: frame.size)))
             guard !e.style.clip && !e.kind.isScroll else { return }
             let inside = viewed(e, resting)
@@ -159,7 +159,7 @@ extension Painter {
                     continue
                 }
                 let frame = shown?.frame ?? child.layerFrame, bounds = CGRect(origin: .zero, size: frame.size)
-                var resting = Affine.translation(Double(swipes.offset(child)), 0).then(pose(child, shown?.turn, frame)).then(t), factor = factor
+                var resting = shifted(child, pose(child, shown?.turn, frame), in: child.layerFrame).then(t), factor = factor
                 if let press = presses.current(child, at: time) {
                     let x = Double(frame.width * s.transformAnchor.x), y = Double(frame.height * s.transformAnchor.y)
                     resting = Affine.translation(-x, -y).then(.scale(press.scale, press.scale)).then(.translation(x, y)).then(resting)
@@ -250,6 +250,11 @@ extension Painter {
 
     func drawsLens(_ lens: (glass: TabLens.Look, thumb: Double, moves: Bool), of e: Element, _ c: Canvas, at frame: CGRect) -> Bool {
         if lens.moves { again(Painter.glassFrame) }
+        var c = c, frame = frame
+        if e.style.flipsForRightToLeft, c.place.isMirrored {
+            c.t = Affine.scale(-1, 1).then(.translation(Double(e.layerFrame.width), 0)).then(c.t)
+            frame.origin.x = e.layerFrame.width - frame.maxX
+        }
         guard let zoom = c.place.zoom, c.alpha > 0.999, frame.width >= 2, frame.height >= 2 else { return false }
         return glass.lens(e, rect: c.place.unzoomed(zoom).bounds(frame), zoom: zoom, progress: lens.glass.lift, dark: false)
     }

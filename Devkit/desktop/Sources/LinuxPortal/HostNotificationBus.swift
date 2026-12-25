@@ -9,9 +9,11 @@ public final class HostNotificationBus: DesktopNotificationBus {
 
     private let lock = NSLock()
     private let sending = NSLock()
+    private let tones = NotificationTones()
     private var lastID: UInt32 = 0
     private var names: [String] = []
     private var questions: [UInt32: ([String]?) -> Void] = [:]
+    private var inhibitions: [UInt32: (Bool?) -> Void] = [:]
     private var replies: [UInt32: (UInt32?) -> Void] = [:]
     private var handlers: [UInt32: (DesktopNotificationSignal) -> Void] = [:]
 
@@ -50,6 +52,15 @@ public final class HostNotificationBus: DesktopNotificationBus {
         if !loom_notifications_capabilities(id) { lock.withLock { questions.removeValue(forKey: id) }?(nil) }
     }
 
+    public func isInhibited(_ reply: @escaping (Bool?) -> Void) {
+        let id = lock.withLock {
+            let id = nextID()
+            inhibitions[id] = reply
+            return id
+        }
+        if !loom_notifications_inhibited(id) { lock.withLock { inhibitions.removeValue(forKey: id) }?(nil) }
+    }
+
     public func notify(_ call: DesktopNotificationCall, replaces: UInt32, reply: @escaping (UInt32?) -> Void) {
         let id = lock.withLock {
             let id = nextID()
@@ -60,6 +71,8 @@ public final class HostNotificationBus: DesktopNotificationBus {
             for index in stride(from: 0, to: call.actions.count - 1, by: 2) { loom_notifications_action(call.actions[index], call.actions[index + 1]) }
             for (name, hint) in call.hints {
                 switch hint {
+                case let .string(path) where name == "sound-file":
+                    if let file = tones.playableFile(path) { loom_notifications_text(name, file) } else { loom_notifications_text("sound-name", "message-new-instant") }
                 case let .string(text): loom_notifications_text(name, text)
                 case let .flag(on): loom_notifications_flag(name, on)
                 }
@@ -101,15 +114,19 @@ public final class HostNotificationBus: DesktopNotificationBus {
             send(.replied(id, text: text))
         case 7:
             send(.serverChanged)
+        case 9:
+            lock.withLock { inhibitions.removeValue(forKey: id) }?(code == 0 ? nil : code == 2)
         default:
-            let (questions, replies) = lock.withLock {
+            let (questions, inhibitions, replies) = lock.withLock {
                 defer {
                     self.questions = [:]
+                    self.inhibitions = [:]
                     self.replies = [:]
                 }
-                return (Array(self.questions.values), Array(self.replies.values))
+                return (Array(self.questions.values), Array(self.inhibitions.values), Array(self.replies.values))
             }
             questions.forEach { $0(nil) }
+            inhibitions.forEach { $0(nil) }
             replies.forEach { $0(nil) }
             send(.serverChanged)
         }

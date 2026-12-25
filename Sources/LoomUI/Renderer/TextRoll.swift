@@ -75,19 +75,16 @@ public final class TextRoll {
             end += span.text.utf8.count
             return start..<end
         }
-        let text = placed.text, pictures = zip(content.spans, spans).filter { $0.0.attachment != nil }.map(\.1)
-        let found = TextRollModel.digits(in: text, outside: pictures)
-        guard !found.isEmpty, found.count <= TextRollModel.maxDigits else { return }
-        var span = 0, byte = 0, unit = 0
-        for (digit, steps) in zip(found, TextRollModel.digitSteps(digits: found.map(\.value), turns: turns)) {
-            while spans[span].upperBound <= digit.byte { span += 1 }
-            let metrics = type.shaper.metrics(content.spans[span].face), extent = block.extent(0, digit.byte..<digit.byte + 1)
-            digits.append(Digit(steps: steps, left: extent.left, advance: extent.right - extent.left, height: metrics.ascent + metrics.descent,
+        let pictures = zip(content.spans, spans).filter { $0.0.attachment != nil }.map(\.1)
+        guard let plan = TextRollModel.plan(in: placed.text, outside: pictures, turns: turns) else { return }
+        still = plan.still
+        var span = 0
+        for item in plan.digits {
+            while spans[span].upperBound <= item.digit.byte { span += 1 }
+            let metrics = type.shaper.metrics(content.spans[span].face), extent = block.extent(0, item.digit.byte..<item.digit.byte + 1)
+            digits.append(Digit(steps: item.steps, left: extent.left, advance: extent.right - extent.left, height: metrics.ascent + metrics.descent,
                                 rise: Double(metrics.font.capHeight) / 2, span: span))
-            if byte < digit.byte { still.append((byte..<digit.byte, unit..<digit.unit)) }
-            (byte, unit) = (digit.byte + 1, digit.unit + 1)
         }
-        if byte < end { still.append((byte..<end, unit..<text.utf16.count)) }
     }
 }
 
@@ -121,7 +118,7 @@ extension Painter {
         let line = Double(placed.origin.x) + block.lead(0, width: placed.width, align: placed.align), baseline = Double(placed.origin.y) + block.baselines[0]
         for digit in roll.digits {
             let center = CGPoint(x: line + digit.left + digit.advance / 2, y: baseline - digit.rise), position = progress * Double(digit.steps)
-            for step in (Int(position.rounded(.down))...Int(position.rounded(.up))).clamped(to: 0...digit.steps) {
+            for step in TextRollModel.visibleSteps(at: progress, steps: digit.steps) {
                 let pose = TextRollModel.morph(Double(step) - position, height: digit.height)
                 guard pose.opacity > 0 else { continue }
                 let glyph = roll.glyph(step % 10, of: digit, in: content, type), width = glyph.widths.first ?? 0

@@ -4,12 +4,7 @@ import LoomCore
 import LoomGeometry
 
 struct Backdrop {
-    static let levels: [Float] = (0..<32).map { i in
-        let stops = LoomVariableBlurMask.gradientStops, at = CGFloat(i) / 31
-        guard let next = stops.firstIndex(where: { $0.location >= at }), next > 0 else { return Float(stops.first?.alpha ?? 1) }
-        let low = stops[next - 1], high = stops[next]
-        return Float(low.alpha + (high.alpha - low.alpha) * (at - low.location) / max(high.location - low.location, 1e-6))
-    }
+    static let levels: [Float] = LoomMaterialRule.variableBlurLevels(stops: LoomVariableBlurMask.gradientStops.map { ($0.location, $0.alpha) })
 
     let blur: Double
     let saturation: Double
@@ -40,35 +35,26 @@ struct Backdrop {
         let fields = value.fields ?? [:]
         func number(_ name: String) -> Double? { fields[name]?.asDouble.flatMap { $0.isFinite ? $0 : nil } }
         guard let material = fields["material"]?.text, !material.isEmpty else {
-            blur = min(200, max(0, number("blur") ?? number("value") ?? value.asDouble ?? 20))
+            blur = LoomMaterialRule.clampedBlur(number("blur") ?? number("value") ?? value.asDouble, fallback: 20)
             (saturation, brightness) = (number("saturation") ?? 1, number("brightness") ?? 0)
             (edge, fadesUp, tone, darken, tint, plate) = (nil, false, .clear, .clear, .clear, nil)
             return
         }
         if material == "variableBlur" {
-            blur = min(200, max(0, number("blur") ?? 1))
+            blur = LoomMaterialRule.clampedBlur(number("blur"), fallback: 1)
             edge = number("edgeSize") ?? .infinity
             fadesUp = fields["fade"]?.text == "top"
             (saturation, brightness, tone, darken, tint, plate) = (1, 0, .clear, .clear, .clear, nil)
             return
         }
         let dark = LoomMaterialRule.isDark(fields["appearance"]?.text, themeDark: palette.isDark)
-        let plain: Ink, solid: Ink
-        switch material {
-        case "window", "hudWindow", "titlebar", "popover":
-            (tone, darken, plain) = (.clear, .clear, Ink(0, 0, 0, Double(LoomMaterialRule.standardTintAlpha)))
-            solid = dark == palette.isDark ? palette.ink(.token("elevatedBackground"), "card") : dark ? Ink(0.17, 0.17, 0.18) : Ink(1, 1, 1)
-        case "light": (tone, darken, plain, solid) = (Ink(1, 1, 1, 0.3), Ink(rgb: 0xf0f0f0), .clear, Ink(rgb: 0xf0f0f0))
-        case "dark": (tone, darken, plain, solid) = (Ink(rgb: 0x1e1e1e, 0.6), .clear, .clear, Ink(rgb: 0x1e1e1e))
-        case "ultraDark": (tone, darken, plain, solid) = (Ink(rgb: 0x0d0d0d, 0.7), .clear, .clear, Ink(rgb: 0x0d0d0d))
-        case "menu", "selection":
-            solid = Ink(rgb: dark ? 0x282828 : 0xf6f6f6)
-            (tone, darken, plain) = (solid.opaque(0.6), .clear, .clear)
-        default: return nil
-        }
-        blur = 30
-        saturation = dark || material == "dark" || material == "ultraDark" ? 2.4 : 2.2
-        (brightness, edge, fadesUp) = (0, nil, false)
+        guard let kind = LoomMaterialKind(rawValue: material) else { return nil }
+        let spec = LoomMaterialRule.backdrop(for: kind, isDark: dark)
+        let plain = spec.plainAlpha > 0 ? Ink(0, 0, 0, spec.plainAlpha) : .clear
+        let solid = spec.solidRGB.map { Ink(rgb: $0) } ?? (dark == palette.isDark ? palette.ink(.token("elevatedBackground"), "card") : dark ? Ink(0.17, 0.17, 0.18) : Ink(1, 1, 1))
+        tone = spec.toneRGB.map { Ink(rgb: $0, spec.toneAlpha) } ?? .clear
+        darken = spec.darkenRGB.map { Ink(rgb: $0) } ?? .clear
+        (blur, saturation, brightness, edge, fadesUp) = (spec.blur, spec.saturation, 0, nil, false)
         tint = fields["tint"].flatMap { $0 == .null ? nil : palette.ink(ColorRef($0), "clear") } ?? plain
         plate = solid.mixed(tint.opaque(1), tint.a).opaque(1)
     }

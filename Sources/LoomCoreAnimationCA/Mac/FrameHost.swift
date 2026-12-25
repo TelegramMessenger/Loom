@@ -242,21 +242,13 @@ extension CGColor {
 public enum LoomKeyframeGeometry {
     public static let matrixKey = LoomKeyframeMaskPolicy.matrixKey
     public static let maskKey = LoomKeyframeMaskPolicy.maskKey
-    public static let maskName = LoomKeyframeMaskPolicy.maskName
     public static let marker = LoomKeyframeMaskPolicy.marker
-    public static let serialKey = LoomKeyframeMaskPolicy.serialKey
-    public static let startKey = LoomKeyframeMaskPolicy.startKey
-    public static let vertices = LoomKeyframeMaskPolicy.vertices
     public static var serial = 0
-
-    public static func foldsOffset(_ k: LoomKeyframes, _ track: String) -> Bool {
-        LoomKeyframeGeometryMath.foldsOffset(k, track)
-    }
 
     public static func matrices(_ k: LoomKeyframes, model: CATransform3D) -> [CATransform3D]? {
         guard let frames = k.lists["matrix"], frames.count >= 2 else { return nil }
-        let xs = foldsOffset(k, "x") ? k.values["x"] : nil
-        let ys = foldsOffset(k, "y") ? k.values["y"] : nil
+        let xs = LoomKeyframeGeometryMath.foldsOffset(k, "x") ? k.values["x"] : nil
+        let ys = LoomKeyframeGeometryMath.foldsOffset(k, "y") ? k.values["y"] : nil
         return frames.enumerated().map { index, frame in
             var t = CATransform3DConcat(CATransform3D(loom: frame) ?? CATransform3DIdentity, model)
             if let offset = LoomKeyframeMaskPolicy.translationOffset(xs: xs, ys: ys, index: index) {
@@ -266,12 +258,8 @@ public enum LoomKeyframeGeometry {
         }
     }
 
-    public static func rects(_ k: LoomKeyframes) -> [CGRect]? {
-        LoomKeyframeGeometryMath.maskRects(k)
-    }
-
     public static func maskPaths(_ k: LoomKeyframes, layer l: CALayer) -> [CGPath]? {
-        guard let rects = rects(k) else { return nil }
+        guard let rects = LoomKeyframeGeometryMath.maskRects(k) else { return nil }
         let poses = matrices(k, model: l.transform).flatMap { LoomKeyframeMaskPolicy.usesPoseMatrices(poseCount: $0.count, rectCount: rects.count) ? $0 : nil }
         let bounds = l.bounds
         let anchor = LoomKeyframeMaskPolicy.anchorPoint(in: bounds, normalized: l.anchorPoint)
@@ -294,10 +282,6 @@ public enum LoomKeyframeGeometry {
             m41: Double(t.m41), m42: Double(t.m42), m44: Double(t.m44)
         )
         return LoomKeyframeGeometryMath.polygon(rect, bounds: bounds, anchor: a, matrix: matrix)
-    }
-
-    public static func clip(_ polygon: [CGPoint], to r: CGRect) -> [CGPoint] {
-        LoomKeyframeGeometryMath.clip(polygon, to: r)
     }
 
     public static func mask(of layer: CALayer?) -> CAShapeLayer? {

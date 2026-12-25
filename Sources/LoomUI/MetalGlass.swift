@@ -1053,7 +1053,7 @@ final class LoomMetalGlassPipelines {
     let compiledAtRunTime: Bool
     private var pipelines: [String: MTLRenderPipelineState] = [:]
     private var computes: [String: MTLComputePipelineState] = [:]
-    private(set) var textures = LoomTextureCache<MTLTexture>(floor: 16 << 20)
+    var textures = LoomTextureCache<MTLTexture>(floor: 16 << 20)
     static var idleRelease = 3.0
     private var release = MetalGlassTextureRelease()
     private var renderer: CARenderer?
@@ -1061,6 +1061,14 @@ final class LoomMetalGlassPipelines {
     private(set) var fields: [String: [(path: CGPath, texture: MTLTexture)]] = [:]
     static var forceFetchFree = false
     private(set) lazy var deviceFetches = LoomMetalGlassPipelines.fetches(device)
+
+    static var forceUncompressed = false
+    private lazy var deviceCompresses: Bool = {
+        guard #available(macOS 12.5, *) else { return false }
+        return device.supportsFamily(.apple8)
+    }()
+
+    var compresses: Bool { deviceCompresses && !LoomMetalGlassPipelines.forceUncompressed }
 
     static func fetches(_ device: MTLDevice) -> Bool {
         if #available(macOS 10.15, *) { return device.supportsFamily(.apple1) }
@@ -1105,14 +1113,20 @@ final class LoomMetalGlassPipelines {
         return d
     }
 
-    func pipeline(_ vertex: String, _ fragment: String, _ format: MTLPixelFormat, blend: Bool) -> MTLRenderPipelineState? {
-        let key = "\(vertex)/\(fragment)/\(format.rawValue)/\(blend)"
+    func pipeline(_ vertex: String, _ fragment: String, _ format: MTLPixelFormat, blend: Bool, overlay: MTLPixelFormat? = nil, writesOverlay: Bool = false,
+                  from library: MTLLibrary? = nil) -> MTLRenderPipelineState? {
+        let key = "\(vertex)/\(fragment)/\(format.rawValue)/\(blend)/\(overlay?.rawValue ?? 0)"
         if let p = pipelines[key] { return p }
+        let library = library ?? self.library
         let d = MTLRenderPipelineDescriptor()
         d.vertexFunction = library.makeFunction(name: vertex)
         d.fragmentFunction = library.makeFunction(name: fragment)
         guard d.vertexFunction != nil, d.fragmentFunction != nil, let a = d.colorAttachments[0] else { return nil }
         a.pixelFormat = format
+        if let overlay {
+            d.colorAttachments[1].pixelFormat = overlay
+            if writesOverlay { a.writeMask = [] } else { d.colorAttachments[1].writeMask = [] }
+        }
         if blend {
             a.isBlendingEnabled = true
             a.rgbBlendOperation = .add
@@ -1134,13 +1148,17 @@ final class LoomMetalGlassPipelines {
         return p
     }
 
-    func cached(_ role: String, _ w: Int, _ h: Int, _ format: MTLPixelFormat, mips: Int = 1, writable: Bool = false) -> MTLTexture? {
-        let key = "\(role)/\(w)x\(h)/\(format.rawValue)/\(mips)/\(writable)"
+    func cached(_ role: String, _ w: Int, _ h: Int, _ format: MTLPixelFormat, mips: Int = 1, writable: Bool = false, memoryless: Bool = false) -> MTLTexture? {
+        let key = "\(role)/\(w)x\(h)/\(format.rawValue)/\(mips)/\(writable)/\(memoryless)"
         if let t = textures.value(key) { return t }
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: format, width: w, height: h, mipmapped: mips > 1)
         d.mipmapLevelCount = mips
         d.usage = writable ? [.shaderRead, .shaderWrite, .pixelFormatView] : [.shaderRead, .renderTarget, .pixelFormatView]
         d.storageMode = .private
+        if memoryless, #available(macOS 11.0, *) {
+            d.usage = .renderTarget
+            d.storageMode = .memoryless
+        }
         guard let t = device.makeTexture(descriptor: d) else { return nil }
         _ = textures.insert(key, t, bytes: t.allocatedSize)
         return t
@@ -1152,82 +1170,36 @@ final class LoomMetalGlassPipelines {
         d.mipmapLevelCount = plan.mips
         d.usage = [.shaderRead, .renderTarget]
         d.storageMode = .private
-        if #available(macOS 12.5, *), device.supportsFamily(.apple8) { d.compressionType = .lossy }
+        if compresses, #available(macOS 12.5, *) { d.compressionType = .lossy }
         guard let t = device.makeTexture(descriptor: d) else { return nil }
         _ = textures.insert(plan.key, t, bytes: t.allocatedSize)
         return t
     }
 
-    func lossyCaptureRoundTrip(_ cb: MTLCommandBuffer, capture cap: MTLTexture) -> Bool {
-        let w = cap.width, h = cap.height
-        let key = "lossy-capture-pipeline"
-        var state = pipelines[key]
-        if state == nil {
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = kernels.makeFunction(name: "lg_lossy_vert")
-            d.fragmentFunction = kernels.makeFunction(name: "lg_lossy_cap_frag")
-            d.colorAttachments[0].pixelFormat = .bgra8Unorm
-            guard d.vertexFunction != nil, d.fragmentFunction != nil, let p = try? device.makeRenderPipelineState(descriptor: d) else { return false }
-            pipelines[key] = p
-            state = p
-        }
-        guard let state, let back = compute("lg_lossy_cap_back"), let lossy = lossyTexture(.capture(width: w, height: h)) else { return false }
+    private func level(_ cb: MTLCommandBuffer, _ fragment: String, from source: MTLTexture, into target: MTLTexture, level l: Int = 0, parameters: [Int32]? = nil, values: [Float] = []) -> Bool {
+        guard let state = pipeline("lg_level_vert", fragment, target.pixelFormat, blend: false, from: kernels) else { return false }
         let rp = MTLRenderPassDescriptor()
-        rp.colorAttachments[0].texture = lossy
-        rp.colorAttachments[0].loadAction = .dontCare
-        rp.colorAttachments[0].storeAction = .store
-        guard let re = cb.makeRenderCommandEncoder(descriptor: rp) else { return false }
-        let p: [UInt32] = [UInt32(w), UInt32(h)]
-        re.setRenderPipelineState(state)
-        re.setFragmentTexture(cap, index: 0)
-        re.setFragmentBytes(p, length: 8, index: 0)
-        re.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        re.endEncoding()
-        guard let ce = cb.makeComputeCommandEncoder() else { return false }
-        ce.setComputePipelineState(back)
-        ce.setTexture(lossy, index: 0)
-        ce.setTexture(cap, index: 1)
-        dispatch(ce, w, h)
-        ce.endEncoding()
-        return true
-    }
-
-    func lossyRoundTrip(_ cb: MTLCommandBuffer, pyramid: MTLTexture, lossy: MTLTexture, level l: Int, flip: Bool) -> Bool {
-        let w = max(1, pyramid.width >> l), h = max(1, pyramid.height >> l)
-        let key = "lossy-pipeline"
-        var state = pipelines[key]
-        if state == nil {
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = kernels.makeFunction(name: "lg_lossy_vert")
-            d.fragmentFunction = kernels.makeFunction(name: "lg_lossy_frag")
-            d.colorAttachments[0].pixelFormat = .bgra8Unorm
-            guard d.vertexFunction != nil, d.fragmentFunction != nil, let p = try? device.makeRenderPipelineState(descriptor: d) else { return false }
-            pipelines[key] = p
-            state = p
-        }
-        guard let state, let back = compute("lg_lossy_back"),
-              let view = pyramid.makeTextureView(pixelFormat: pyramid.pixelFormat, textureType: .type2D, levels: l..<(l + 1), slices: 0..<1) else { return false }
-        let rp = MTLRenderPassDescriptor()
-        rp.colorAttachments[0].texture = lossy
+        rp.colorAttachments[0].texture = target
         rp.colorAttachments[0].level = l
         rp.colorAttachments[0].loadAction = .dontCare
         rp.colorAttachments[0].storeAction = .store
-        guard let re = cb.makeRenderCommandEncoder(descriptor: rp) else { return false }
-        var f: UInt32 = flip ? 1 : 0
-        re.setRenderPipelineState(state)
-        re.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(h), znear: 0, zfar: 1))
-        re.setFragmentTexture(view, index: 0)
-        re.setFragmentBytes(&f, length: 4, index: 0)
-        re.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-        re.endEncoding()
-        guard let ce = cb.makeComputeCommandEncoder() else { return false }
-        let p: [UInt32] = [f, UInt32(l)]
-        ce.setComputePipelineState(back)
-        ce.setTexture(lossy, index: 0)
-        ce.setTexture(view, index: 1)
-        ce.setBytes(p, length: 8, index: 0)
-        dispatch(ce, w, h)
-        ce.endEncoding()
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return false }
+        enc.setRenderPipelineState(state)
+        enc.setFragmentTexture(source, index: 0)
+        if let parameters { enc.setFragmentBytes(parameters, length: parameters.count * 4, index: 0) } else { enc.setFragmentBytes(values, length: values.count * 4, index: 0) }
+        enc.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        enc.endEncoding()
+        return true
+    }
+
+    private func bringBack(_ enc: MTLComputeCommandEncoder, _ lossy: MTLTexture, level l: Int, flip: Bool, into target: MTLTexture) -> Bool {
+        guard let back = compute("lg_level_back") else { return false }
+        let p: [UInt32] = [flip ? 1 : 0, UInt32(l)]
+        enc.setComputePipelineState(back)
+        enc.setTexture(lossy, index: 0)
+        enc.setTexture(target, index: 1)
+        enc.setBytes(p, length: 8, index: 0)
+        dispatch(enc, target.width, target.height)
         return true
     }
 
@@ -1483,13 +1455,16 @@ final class LoomMetalGlassPipelines {
                 finish finishing: ((MTLCommandBuffer, MTLTexture) -> Bool)? = nil, lensed: (MTLTexture, CGRect)? = nil, batch: LoomMetalGlassBatch? = nil, completion: ((Bool, Double) -> Void)? = nil) -> MTLTexture? {
         guard let cb = batch?.commandBuffer ?? queue.makeCommandBuffer() else { return nil }
         let W = backdrop.width, H = backdrop.height
-        guard let out = target ?? (keepComposite ? device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(W, H)) : cached("composite", W, H, .bgra8Unorm)),
-              copy(cb, from: backdrop, to: out) else { return nil }
+        let merged = target == nil && content == nil && finishing == nil && lensed == nil && merges(plan) ? overlay.map { Overlay(target: $0, backdrop: backdrop, keep: Self.keep(plan)) } : nil
+        guard let out = target ?? (keepComposite ? device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(W, H)) : cached("composite", W, H, .bgra8Unorm, memoryless: merged != nil)),
+              merged != nil || copy(cb, from: backdrop, to: out) else { return nil }
         func draw(_ parts: GlassProgramParts, _ press: [GlassProgramPress] = [], onto out: MTLTexture, beforeRim: ((MTLCommandBuffer) -> Bool)? = nil) -> Bool {
             drawsGPUI(plan, over: out, commandBuffer: cb) { self.program($0, plan: plan, press: press, lensed: lensed, parts: parts) }
                 || encode(plan, source: backdrop, out: out, commandBuffer: cb, content: lensed, parts: parts, beforeRim: beforeRim)
         }
-        if let finishing {
+        if let merged {
+            guard encode(plan, source: backdrop, out: out, commandBuffer: cb, merged: merged) else { return nil }
+        } else if let finishing {
             let saved = gcOrigin
             gcOrigin = [Float(plan.originPixels[0]), Float(plan.originPixels[1]), Float(plan.root.scale)]
             defer { gcOrigin = saved }
@@ -1497,17 +1472,7 @@ final class LoomMetalGlassPipelines {
         } else {
             guard draw(.whole, press, onto: out, beforeRim: content.map { c in { c($0, out) } }) else { return nil }
         }
-        if let overlay {
-            var keep: [Float]?
-            if let l = plan.lensed {
-                let k = Float(plan.scene.scale)
-                let f = l.frame
-                keep = [Float(f.minX) * k, Float(f.minY) * k, Float(f.maxX) * k, Float(f.maxY) * k, 0]
-            } else if plan.sdfPath == nil, plan.sdfGroup.isEmpty, plan.scene.elements.count == 1, let one = plan.scene.elements.first, one.frame.count == 4 {
-                keep = Self.keep(CGRect(x: one.frame[0], y: one.frame[1], width: one.frame[2], height: one.frame[3]), radius: one.cornerRadius, scale: plan.scene.scale)
-            }
-            if !diff(cb, composite: out, backdrop: backdrop, into: overlay, keep: keep) { return nil }
-        }
+        if merged == nil, let overlay, !diff(cb, composite: out, backdrop: backdrop, into: overlay, keep: Self.keep(plan)) { return nil }
         if let batch, let completion {
             batch.completions.append(completion)
             return out
@@ -1577,6 +1542,16 @@ final class LoomMetalGlassPipelines {
         return t
     }
 
+    private static func keep(_ plan: LoomMetalGlassGroup.Plan) -> [Float]? {
+        if let l = plan.lensed {
+            let k = Float(plan.scene.scale)
+            let f = l.frame
+            return [Float(f.minX) * k, Float(f.minY) * k, Float(f.maxX) * k, Float(f.maxY) * k, 0]
+        }
+        guard plan.sdfPath == nil, plan.sdfGroup.isEmpty, plan.scene.elements.count == 1, let one = plan.scene.elements.first, one.frame.count == 4 else { return nil }
+        return keep(CGRect(x: one.frame[0], y: one.frame[1], width: one.frame[2], height: one.frame[3]), radius: one.cornerRadius, scale: plan.scene.scale)
+    }
+
     static func keep(_ rect: CGRect, radius: Double, scale: Double) -> [Float]? {
         let box = rect.insetBy(dx: 1, dy: 1)
         guard box.width > 0, box.height > 0 else { return nil }
@@ -1585,8 +1560,7 @@ final class LoomMetalGlassPipelines {
     }
 
     func diff(_ cb: MTLCommandBuffer, composite: MTLTexture, backdrop: MTLTexture, into overlay: MTLTexture, keep: [Float]? = nil) -> Bool {
-        guard let state = pipeline("gc_vert", keep == nil ? "loom_glass_diff_frag" : "loom_glass_diff_keep_frag", overlay.pixelFormat, blend: false),
-              let enc = pass(cb, target: overlay, load: false) else { return false }
+        guard let state = pipeline("gc_vert", Self.changes(keep), overlay.pixelFormat, blend: false), let enc = pass(cb, target: overlay, load: false) else { return false }
         if let keep { enc.setFragmentBytes(keep.count < 10 ? keep + keep : keep, length: 40, index: 0) }
         let c = gcC(CGSize(width: overlay.width, height: overlay.height))
         enc.setRenderPipelineState(state)
@@ -1598,9 +1572,39 @@ final class LoomMetalGlassPipelines {
         return true
     }
 
+    private static func changes(_ keep: [Float]?) -> String { keep == nil ? "loom_glass_diff_frag" : "loom_glass_diff_keep_frag" }
+
+    struct Overlay {
+        let target: MTLTexture
+        let backdrop: MTLTexture
+        let keep: [Float]?
+    }
+
+    private func merges(_ plan: LoomMetalGlassGroup.Plan) -> Bool {
+        framebufferFetch && LoomGlassBackends.shared.gpui == nil && plan.scene.foreground == nil && plan.scene.renderOptions.drawGlass && !plan.scene.elements.isEmpty
+    }
+
+    private func mergedPass(_ cb: MTLCommandBuffer, _ out: MTLTexture, _ overlay: Overlay) -> MTLRenderCommandEncoder? {
+        guard let under = pipeline("gc_vert", "loom_glass_under_frag", out.pixelFormat, blend: false, overlay: overlay.target.pixelFormat) else { return nil }
+        let rp = MTLRenderPassDescriptor()
+        rp.colorAttachments[0].texture = out
+        rp.colorAttachments[0].loadAction = .dontCare
+        rp.colorAttachments[0].storeAction = out.usage.contains(.shaderRead) ? .store : .dontCare
+        rp.colorAttachments[1].texture = overlay.target
+        rp.colorAttachments[1].loadAction = .dontCare
+        rp.colorAttachments[1].storeAction = .store
+        guard let enc = cb.makeRenderCommandEncoder(descriptor: rp) else { return nil }
+        let c = gcC(CGSize(width: out.width, height: out.height))
+        enc.setRenderPipelineState(under)
+        enc.setVertexBytes(c, length: c.count * 4, index: 1)
+        enc.setFragmentTexture(overlay.backdrop, index: 1)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+        return enc
+    }
+
     func encode(_ plan: LoomMetalGlassGroup.Plan, source: MTLTexture, out: MTLTexture, commandBuffer cb: MTLCommandBuffer,
                 foregroundAspect: Double? = nil, layerOpacity: Double? = nil, content: (MTLTexture, CGRect)? = nil, parts: GlassProgramParts = .whole,
-                beforeRim: ((MTLCommandBuffer) -> Bool)? = nil) -> Bool {
+                merged: Overlay? = nil, beforeRim: ((MTLCommandBuffer) -> Bool)? = nil) -> Bool {
         let scene = plan.scene
         guard scene.renderOptions.drawGlass, !scene.elements.isEmpty else { return beforeRim?(cb) ?? true }
         let W = out.width, H = out.height
@@ -1635,30 +1639,42 @@ final class LoomMetalGlassPipelines {
         guard let sdf else { return false }
         let textured = sdf !== noField
         func frag(_ name: String) -> String { textured ? name + "_sdf" : name }
-        if parts.contains(.body) {
-            guard let pyr = buildPyramid(plan, source: source, commandBuffer: cb), open(), let glass = pipeline("canvas_vert", frag("glass_frag"), out.pixelFormat, blend: true), let enc = pass(cb, target: out, load: true) else { return false }
-            enc.setRenderPipelineState(glass)
-            enc.setVertexBytes(u, length: u.count * 4, index: 1)
-            enc.setFragmentBytes(u, length: u.count * 4, index: 1)
-            enc.setFragmentTexture(pyr, index: 0)
-            enc.setFragmentTexture(sdf, index: 7)
-            enc.setFragmentBytes(q, length: q.count * 4, index: 7)
-            enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-            enc.endEncoding()
-            guard close() else { return false }
+        let fetches = framebufferFetch && layerOpacity == nil
+        var encoder: MTLRenderCommandEncoder?
+        func end() {
+            encoder?.endEncoding()
+            encoder = nil
         }
-        func stage(_ fragment: String, _ params: [Float], blend: Bool = false, source: MTLTexture? = nil) -> Bool {
-            guard let copy = source ?? snapshot(cb, out, role: "snapshot"), let state = pipeline("canvas_vert", fragment, out.pixelFormat, blend: blend),
-                  let enc = pass(cb, target: out, load: true) else { return false }
+        defer { end() }
+        func draw(_ fragment: String, _ params: [Float]?, blend: Bool, texture: MTLTexture?) -> Bool {
+            guard let state = pipeline("canvas_vert", fragment, out.pixelFormat, blend: blend, overlay: merged?.target.pixelFormat) else { return false }
+            if encoder == nil { encoder = merged.map { mergedPass(cb, out, $0) } ?? pass(cb, target: out, load: true) }
+            guard let enc = encoder else { return false }
             enc.setRenderPipelineState(state)
             enc.setVertexBytes(u, length: u.count * 4, index: 1)
             enc.setFragmentBytes(u, length: u.count * 4, index: 1)
-            enc.setFragmentBytes(params, length: params.count * 4, index: 2)
-            enc.setFragmentTexture(copy, index: 0)
+            if let params { enc.setFragmentBytes(params, length: params.count * 4, index: 2) }
+            if let texture { enc.setFragmentTexture(texture, index: 0) }
             enc.setFragmentTexture(sdf, index: 7)
             enc.setFragmentBytes(q, length: q.count * 4, index: 7)
             enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
-            enc.endEncoding()
+            return true
+        }
+        if parts.contains(.body) {
+            guard let pyr = buildPyramid(plan, source: source, commandBuffer: cb), open(), draw(frag("glass_frag"), nil, blend: true, texture: pyr) else { return false }
+            if !fetches { end() }
+            guard close() else { return false }
+        }
+        func stage(_ fragment: String, _ params: [Float]) -> Bool {
+            if fetches { return draw(fragment + "_merged", params, blend: false, texture: nil) }
+            guard let copy = snapshot(cb, out, role: "snapshot"), draw(fragment, params, blend: false, texture: copy) else { return false }
+            end()
+            return true
+        }
+        func refract(_ fragment: String, _ params: [Float], source: MTLTexture? = nil) -> Bool {
+            end()
+            guard let source = source ?? snapshot(cb, out, role: "snapshot"), draw(fragment, params, blend: true, texture: source) else { return false }
+            end()
             return true
         }
         let gamma = scene.renderOptions.targetGamma
@@ -1667,13 +1683,24 @@ final class LoomMetalGlassPipelines {
         if parts.contains(.fringe), let f = scene.foreground, let (tex, rect) = content {
             let fp = MetalGlassForegroundPacker.pack(f, scale: scene.scale, width: tex.width, height: tex.height,
                                                      content: rect.offsetBy(dx: plan.canvas.minX, dy: plan.canvas.minY))
-            if !stage("foreground_frag_sdf", fp, blend: true, source: tex) { return false }
+            if !refract("foreground_frag_sdf", fp, source: tex) { return false }
         } else if parts.contains(.fringe), let f = scene.foreground {
             let fp = MetalGlassForegroundPacker.pack(f, scale: scene.scale, width: RW, height: RH, aspect: foregroundAspect)
-            if !open() || !stage(frag("foreground_frag"), fp, blend: true) || !close() { return false }
+            if !open() || !refract(frag("foreground_frag"), fp) || !close() { return false }
         }
-        if let beforeRim, !beforeRim(cb) { return false }
+        if let beforeRim {
+            end()
+            if !beforeRim(cb) { return false }
+        }
         if parts.contains(.rim), let rim = scene.rimValues(), !open() || !stage(frag("rim_frag"), rim) || !close() { return false }
+        guard let merged else { return true }
+        guard let state = pipeline("gc_vert", Self.changes(merged.keep) + "_merged", out.pixelFormat, blend: false, overlay: merged.target.pixelFormat, writesOverlay: true), let enc = encoder else { return false }
+        let c = gcC(CGSize(width: W, height: H))
+        enc.setRenderPipelineState(state)
+        enc.setVertexBytes(c, length: c.count * 4, index: 1)
+        if let keep = merged.keep { enc.setFragmentBytes(keep.count < 10 ? keep + keep : keep, length: 40, index: 0) }
+        enc.setFragmentTexture(merged.backdrop, index: 1)
+        enc.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
         return true
     }
 
@@ -1750,77 +1777,65 @@ final class LoomMetalGlassPipelines {
     }
 
     private func buildPyramid(_ glass: LoomMetalGlassGroup.Plan, source frame: MTLTexture, commandBuffer cb: MTLCommandBuffer) -> MTLTexture? {
-        let plan = glass.pyramid
-        let stored = plan.storedSize
-        guard let cap = cached("capture", plan.capSize[0], plan.capSize[1], plan.captureHalf ? .rgba16Float : .rgba8Unorm, writable: true),
-              let pyr = cached("pyramid8", stored[0], stored[1], .rgba8Unorm, mips: plan.mips, writable: true),
-              let capture = compute("lg_capture"), var enc = cb.makeComputeCommandEncoder() else { return nil }
-        let ro = glass.scene.renderOptions
-        let cp = plan.captureParameters(rootPixels: glass.rootPixels, originPixels: glass.originPixels)
-        enc.setComputePipelineState(capture)
-        enc.setTexture(frame, index: 0)
-        enc.setTexture(cap, index: 1)
-        enc.setBytes(cp, length: cp.count * 4, index: 0)
-        dispatch(enc, plan.capSize[0], plan.capSize[1])
-        if plan.compressesCapture(ro) {
-            enc.endEncoding()
-            guard lossyCaptureRoundTrip(cb, capture: cap), let e = cb.makeComputeCommandEncoder() else { return nil }
-            enc = e
+        let plan = glass.pyramid, ro = glass.scene.renderOptions, stored = plan.storedSize
+        let packsCapture = compresses && plan.compressesCapture(ro), packsLevels = compresses && plan.compressesLevels(ro) && !plan.skipsPyramid
+        var open: MTLComputeCommandEncoder?
+        defer { open?.endEncoding() }
+        func encoder() -> MTLComputeCommandEncoder? {
+            if open == nil { open = cb.makeComputeCommandEncoder() }
+            return open
         }
-        if plan.skipsPyramid {
-            enc.endEncoding()
-            return cap
-        }
-        func level(_ l: Int) -> MTLTexture? {
-            pyr.makeTextureView(pixelFormat: .rgba8Unorm, textureType: .type2D, levels: l..<(l + 1), slices: 0..<1)
-        }
-        if !plan.noBaseMip {
-            guard let copy = compute("lg_copy_base"), let l0 = level(0) else { enc.endEncoding(); return nil }
-            let size = plan.levelSize(0)
-            let p = plan.copyParameters(width: size.width, height: size.height, edgeMode: ro.pyramidEdgeMode)
-            enc.setComputePipelineState(copy)
-            enc.setTexture(cap, index: 0)
-            enc.setTexture(l0, index: 1)
-            enc.setBytes(p, length: p.count * 4, index: 0)
+        func run(_ kernel: String, from source: MTLTexture, into target: MTLTexture, _ size: (width: Int, height: Int), parameters: [Int32]? = nil, values: [Float] = []) -> Bool {
+            guard let state = compute(kernel), let enc = encoder() else { return false }
+            enc.setComputePipelineState(state)
+            enc.setTexture(source, index: 0)
+            enc.setTexture(target, index: 1)
+            if let parameters { enc.setBytes(parameters, length: parameters.count * 4, index: 0) } else { enc.setBytes(values, length: values.count * 4, index: 0) }
             dispatch(enc, size.width, size.height)
+            return true
         }
-        if plan.blurredLevel < plan.mips {
-            guard let blur = compute("lg_copy_blur"), let l1 = level(plan.blurredLevel) else { enc.endEncoding(); return nil }
-            let size = plan.blurredSize
-            let p = plan.copyParameters(width: size.width, height: size.height, edgeMode: ro.pyramidEdgeMode)
-            enc.setComputePipelineState(blur)
-            enc.setTexture(cap, index: 0)
-            enc.setTexture(l1, index: 1)
-            enc.setBytes(p, length: p.count * 4, index: 0)
-            dispatch(enc, size.width, size.height)
+        let captured = plan.captureParameters(rootPixels: glass.rootPixels, originPixels: glass.originPixels)
+        let cap: MTLTexture
+        if packsCapture, packsLevels {
+            guard let packed = lossyTexture(.capture(width: plan.capSize[0], height: plan.capSize[1])), level(cb, "lg_capture_frag", from: frame, into: packed, values: captured) else { return nil }
+            cap = packed
+        } else {
+            guard let whole = cached("capture", plan.capSize[0], plan.capSize[1], plan.captureHalf ? .rgba16Float : .rgba8Unorm, writable: true) else { return nil }
+            if packsCapture {
+                guard let packed = lossyTexture(.capture(width: plan.capSize[0], height: plan.capSize[1])), level(cb, "lg_capture_frag", from: frame, into: packed, values: captured),
+                      let enc = encoder(), bringBack(enc, packed, level: 0, flip: true, into: whole) else { return nil }
+            } else if !run("lg_capture", from: frame, into: whole, (plan.capSize[0], plan.capSize[1]), values: captured) { return nil }
+            cap = whole
         }
-        let lossy = plan.compressesLevels(ro) ? lossyTexture(MetalGlassLossyTexture(width: stored[0], height: stored[1], mips: plan.mips)) : nil
-        var open: MTLComputeCommandEncoder? = enc
-        if let lossy {
-            enc.endEncoding()
+        if plan.skipsPyramid { return cap }
+        guard let pyr = cached("pyramid8", stored[0], stored[1], .rgba8Unorm, mips: plan.mips, writable: true) else { return nil }
+        func view(_ texture: MTLTexture, _ l: Int) -> MTLTexture? {
+            texture.makeTextureView(pixelFormat: texture.pixelFormat, textureType: .type2D, levels: l..<(l + 1), slices: 0..<1)
+        }
+        let lossy = packsLevels ? lossyTexture(MetalGlassLossyTexture(width: stored[0], height: stored[1], mips: plan.mips)) : nil
+        if packsLevels {
+            open?.endEncoding()
             open = nil
-            for l in plan.copiedLevels where !lossyRoundTrip(cb, pyramid: pyr, lossy: lossy, level: l, flip: plan.yUp) { return nil }
+            guard lossy != nil else { return nil }
         }
-        if !plan.downsampledLevels.isEmpty {
-            guard let down = compute("lg_downsample") else { open?.endEncoding(); return nil }
-            for l in plan.downsampledLevels {
-                if open == nil { open = cb.makeComputeCommandEncoder() }
-                guard let e = open, let src = level(l - 1), let dst = level(l) else { open?.endEncoding(); return nil }
-                let size = plan.levelSize(l)
-                let p = plan.downsampleParameters(width: size.width, height: size.height)
-                e.setComputePipelineState(down)
-                e.setTexture(src, index: 0)
-                e.setTexture(dst, index: 1)
-                e.setBytes(p, length: p.count * 4, index: 0)
-                dispatch(e, size.width, size.height)
-                if let lossy {
-                    e.endEncoding()
-                    open = nil
-                    if !lossyRoundTrip(cb, pyramid: pyr, lossy: lossy, level: l, flip: plan.yUp) { return nil }
-                }
+        for l in 0..<plan.mips {
+            let size = l == plan.blurredLevel ? plan.blurredSize : plan.levelSize(l)
+            let copies = plan.copiedLevels.contains(l), kernel = !copies ? "lg_downsample" : l == plan.blurredLevel ? "lg_copy_blur" : "lg_copy_base"
+            let values = copies ? [] : plan.downsampleParameters(width: size.width, height: size.height)
+            var parameters = copies ? plan.copyParameters(width: size.width, height: size.height, edgeMode: ro.pyramidEdgeMode) : nil
+            guard let source = copies ? cap : view(lossy ?? pyr, l - 1) else { return nil }
+            if let lossy {
+                if packsCapture { parameters?[7] = 0 }
+                guard level(cb, kernel + "_frag", from: source, into: lossy, level: l, parameters: parameters, values: values) else { return nil }
+            } else {
+                guard let target = view(pyr, l), run(kernel, from: source, into: target, size, parameters: parameters, values: values) else { return nil }
             }
         }
-        open?.endEncoding()
+        if let lossy {
+            for l in 0..<plan.mips {
+                guard let enc = encoder(), let target = view(pyr, l), bringBack(enc, lossy, level: l, flip: plan.yUp, into: target) else { return nil }
+            }
+        }
         return pyr
     }
 }

@@ -1,26 +1,25 @@
 import CLoomHost
+import LoomCore
 
 struct Blend: Equatable {
-    static let modes = ["multiply", "screen", "overlay", "darken", "lighten", "colorDodge", "colorBurn", "softLight", "hardLight", "difference", "exclusion", "hue",
-                        "saturation", "color", "luminosity", "linearBurn", "linearDodge", "subtract", "divide"]
-    private static let suffix = "BlendMode"
+    static var modes: [String] { LoomBlendMode.modeNames }
 
     let mode: UInt32
     let linear: Bool
 
     init?(_ name: String) {
-        let animation = ["plusL": "linearDodge", "plusD": "linearBurn"][name] ?? (name.hasSuffix(Self.suffix) ? String(name.dropLast(Self.suffix.count)) : nil)
-        guard let index = Self.modes.firstIndex(of: animation ?? name) else { return nil }
-        mode = UInt32(index + 1)
-        linear = animation == nil
+        guard let resolved = LoomBlendMode.desktopMode(name) else { return nil }
+        mode = UInt32(resolved.index)
+        linear = resolved.linear
     }
 
     init?(layer filter: String?) {
-        guard let filter, filter.hasPrefix("plus") || filter.hasSuffix(Self.suffix) else { return nil }
-        self.init(filter)
+        guard let resolved = LoomBlendMode.desktopLayerFilter(filter) else { return nil }
+        mode = UInt32(resolved.index)
+        linear = resolved.linear
     }
 
-    static func cuts(_ name: String) -> Bool { name == "sourceOut" || name == "destinationOut" || name == "copy" }
+    static func cuts(_ name: String) -> Bool { LoomBlendMode.cuts(name) }
 
     func apply() { loom_blend(mode, linear) }
 }

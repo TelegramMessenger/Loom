@@ -7,14 +7,22 @@ final class MediaPlayers {
         var image: UInt32
         let revision: Int?
         var clock = LoomMediaClock()
+        var turn = 0
     }
 
     private var sources: [String: LoomMediaSource?] = [:]
     private(set) var timelines: [UInt32: (revision: Int?, value: LoomMediaTimeline)] = [:]
     private var players: [ObjectIdentifier: Player] = [:]
     private static let loop = LoomMediaSource("media:loop")
-    var inActiveWindow = true
+    private var inActiveWindow = true
+    private var turn = (number: 0, time: 0.0)
     private var events: [(element: Element, event: Value)] = []
+
+    func begin(at now: Double, inActiveWindow: Bool) {
+        for key in players.keys where players[key]?.turn != turn.number { players[key]?.clock.leaveSight(at: turn.time) }
+        turn = (turn.number + 1, now)
+        self.inActiveWindow = inActiveWindow
+    }
 
     func source(_ name: String) -> LoomMediaSource? {
         if let known = sources[name] { return known }
@@ -47,6 +55,7 @@ final class MediaPlayers {
         let timeline = timeline(id, revision: revision)
         var player = players[key].flatMap { $0.element === e && $0.revision == revision ? $0 : nil } ?? Player(element: e, image: id, revision: revision)
         let shown = player.clock.show(source, timeline, at: now, inActiveWindow: inActiveWindow)
+        player.turn = turn.number
         players[key] = player
         if own != nil, !isGone, e.style.onChange != nil { events += shown.events.map { (e, $0) } }
         return (timeline.time(showing: shown.frame), shown.moves)

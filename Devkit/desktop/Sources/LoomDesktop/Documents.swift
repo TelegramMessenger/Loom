@@ -73,12 +73,15 @@ final class Documents {
         }
     }
 
-    func followKeys() { if let reader { window.makeFirstResponder(reader.keyView) } }
+    func followKeys() {
+        guard let view = reader?.keyView, (window.focusTarget as? LoomViewInput)?.view !== view else { return }
+        window.makeFirstResponder(view)
+    }
 
     private func settle() {
-        guard let reader else { return }
+        guard reader != nil else { return }
         for layer in layers { layer.document.acceptsFocus = layer.hasKeys }
-        window.makeFirstResponder(reader.keyView)
+        followKeys()
         window.title = layers.last?.screen.title ?? ""
         loom_host_redraw()
     }
@@ -220,6 +223,8 @@ final class Documents {
         guard let popover, !stage.screen.keepsShortcuts else { return false }
         return popover.screen.takes("escape", modifiers: modifiers) || close(popover)
     }
+
+    func contentTakesEscape() -> Bool { !stage.isTyping && !stage.screen.editing && stage.screen.takes("escape", modifiers: 0) }
 
     func takesTab(_ modifiers: UInt32) -> Bool {
         guard modifiers & 30 == 0, let page = top as? DocumentPage, let sections = page.sections, !stage.screen.keepsShortcuts else { return false }

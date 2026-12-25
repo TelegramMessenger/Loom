@@ -3,7 +3,7 @@ use zbus::message::{Message, Type};
 pub const INTERFACE: &str = "org.freedesktop.portal.ProxyResolver";
 const BODY_LIMIT: usize = 64 << 10;
 const FAILED: u32 = u32::MAX;
-const MISSING: [&str; 5] = [
+pub const MISSING: [&str; 5] = [
     "org.freedesktop.DBus.Error.ServiceUnknown",
     "org.freedesktop.DBus.Error.NameHasNoOwner",
     "org.freedesktop.DBus.Error.UnknownObject",

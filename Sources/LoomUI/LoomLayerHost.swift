@@ -2,6 +2,11 @@ import Foundation
 import LoomCore
 import LoomCoreAnimationCA
 
+extension LoomLayerHost: LoomHitWalkHost {
+    static func localPose(_ e: Element) -> LoomTransform3D? { LoomView.localPose(e) }
+    static func inHitShape(_ e: Element, _ p: CGPoint) -> Bool { LoomView.inHitShape(e, p) }
+}
+
 public final class LoomLayerHost: LoomRuntimeDelegate {
     public let layer: LoomLayerHostRootLayer
     public private(set) var runtime: LoomRuntime
@@ -176,7 +181,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
         return measure(proposal)
     }
 
-    private var hosted: LoomHostedDocument<LoomView> { LoomHostedDocument(runtime: runtime, inHitShape: { LoomView.inHitShape($0, $1) }) }
+    private var hosted: LoomHostedDocument<LoomLayerHost> { LoomHostedDocument(runtime: runtime, host: self) }
 
     public func element(id: String) -> Element? { hosted.element(id: id) }
 

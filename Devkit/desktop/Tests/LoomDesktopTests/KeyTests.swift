@@ -757,6 +757,20 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(screen.text("code"), "take")
     }
 
+    func testAnEmbeddedFieldKeepsNavigationAndReturnWithoutAWindowHandler() throws {
+        let child = try open("""
+        on key(name) { emit("child", name) }
+        TextField("Name").id("name").onTap { emit("sent") }.frame(width: 200, height: 100)
+        """)
+        let page = try open("on key(name) { emit(\"page\", name) }\nMedia(\"screen:child\").fillWidth().fillHeight()")
+        page.embedded = { $0 == "screen:child" ? child : nil }
+        page.frame(size, scale: 1, time: 0)
+        XCTAssertTrue(child.focus(on: "name"))
+        child.type("ab")
+        XCTAssertEqual(try press("left") + press("backspace") + press("enter"), ["sent"])
+        XCTAssertEqual(child.text("name"), "b")
+    }
+
     func testAnEmbeddedFieldAsksItsOwnDocument() throws {
         let child = try openWithPass("on fieldKey(name, id) { emit(\"child\", name, id) }\non paste(id, text) { emit(\"child paste\", text) }\nTextField(\"Name\").id(\"name\")")
         let window = try openWithPass("""

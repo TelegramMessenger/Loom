@@ -49,7 +49,7 @@ struct LoomRowPinMotion {
         let track = glide.map(frames)
         for layer in [own] + view.hostedLayers(in: element) {
             if let hop {
-                let animation = LoomRowMotion.slide(from: CGPoint(x: 0, y: hop), duration: 0.35, timing: LoomCurve.timingFunction(LoomView.scrollTiming))
+                let animation = LoomRowMotion.slide(from: CGPoint(x: 0, y: hop), duration: LoomRowPinPlan.hopDuration, timing: LoomCurve.timingFunction(LoomView.scrollTiming))
                 layer.add(animation, forKey: key())
             }
             if let glide, let track {

@@ -14,7 +14,7 @@ Without arguments it opens a list of screens. Escape returns to the list unless 
 
 On Windows messages go to the terminal it is started from. A start from Explorer opens no console on Windows 11 24H2 or later, older versions still show an empty one.
 
-Video and HEIC or AVIF photos need `ffmpeg` beside the program or on PATH, with libvpx for WebM and the decoders named in [loom_media](../media/README.md) for HEVC and AV1. The Windows package has it. Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
+Video and HEIC or AVIF photos need `ffmpeg` beside the program or on PATH, with libvpx for WebM and the decoders named in [loom_media](../media/README.md) for HEVC and AV1. The Windows package has it when `FFMPEG_BIN` was set for [the build](#build). Linux needs a Vulkan driver, Wayland or X11, fontconfig, libxkbcommon and the ALSA library (libasound).
 
 On Linux and Windows `.sound`, `.audio` and `audio.*` play through the default output device: the built-in sounds and the document's own. On Windows they move along when another device becomes the default. A device that stops is opened again, and the sounds go on where they were. A sound on a body of a `Physics` container or on a node of the first `Scene3D` is heard from its place, in 3D by the camera, and a paused world or scene pauses the sound. Sound pauses while another screen is shown. Without a device the screen runs silently and tries again, at first after a second and later every eight seconds. `--shot` and `--bench` make no sound. On macOS LoomDesktop has no sound yet.
 
@@ -71,6 +71,10 @@ A host calls `Desktop.openWindow(screen)`. Work that changes a screen of another
 A compositor that draws no frame, as GNOME on Wayland does, leaves it to the program. The window of an app then has a bar of 36 points above its content with the title and the buttons that the settings of the desktop name. The bar moves the window, a double click maximizes it and a right click opens the window menu. A band of 5 points inside each free edge resizes it. In full screen there is no bar, and a maximized window has no resize bands. There is no shadow. The bar takes the background color of the window. A program that draws documents without a stage keeps its window as it was.
 
 The tests run on Windows with `windows/test.sh`, from Git Bash. Build `loom_gpui.dll` first (`cargo rustc --release --lib --crate-type cdylib --features capture` in `Devkit/gpui`, then copy `loom_gpui.dll.lib` to `loom_gpui.lib` beside it) and point `LOOM_HOST_LIBRARY` at that folder (the default is `Devkit/gpui/target/release`). The script passes the manifest `windows/Tests.manifest` and a bigger stack to the linker on the command line, because a `linkerSettings` entry of a test target does not reach the test runner programs: `loom_gpui.dll` imports `TaskDialogIndirect`, which only comctl32 version 6 has and a process gets only with a manifest that asks for it, and without it every runner ends with 0xC0000139 before its first test. The Windows-only test files compile only when `LOOM_PLATFORM_SERVICES` names a client's `packages/PlatformServices` (with `PlatformIsolation` and `BoundedInflate` beside it). Tests that need a sound device skip on a machine without one.
+
+## Fingers on a touchscreen
+
+A finger taps and scrolls. A slider, a step slider, a colour picker and a `ChartPreview` follow it at once, also inside a list. A view with `onDrag` follows it at once too, unless it stands in a view that scrolls or has an `onMenu`: there it follows after a hold, so the list still scrolls. A row with `onMove` always waits for the hold. A held finger that lifts without a move opens the menu. The rule is `LoomFingerReach` in LoomCore, and the drag goes the way of the mouse, so `dragThreshold`, `onScrub` and the rest work as with a mouse.
 
 ## Dragging selected text
 
@@ -145,7 +149,7 @@ A `clip()` also cuts the view's own drawing or text. The cut follows the corner 
 
 ## Blur
 
-`.blur(radius)` softens text, icons, shapes, paths, pictures and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. A view that contains glass or a backdrop is drawn sharp. A `.blend(...)` inside it mixes with what the view itself draws. A changed radius follows `.animation(...)`.
+`.blur(radius)` softens text, icons, shapes, paths, pictures and stacks. The host draws the view into a small bitmap, blurs it and keeps it while nothing in it changes. Once something in it changes, a renderer with effects draws it as it is and blurs it on the graphics card. A view that contains glass or a backdrop is drawn sharp. A `.blend(...)` inside it mixes with what the view itself draws. A changed radius follows `.animation(...)`.
 
 ## Shaders
 
@@ -197,7 +201,11 @@ A `List` or `LazyGrid` creates rows half a viewport ahead and behind. `meta lazy
 
 `overlay.passesThroughNonInteractive = true` leaves clicks, hover, wheel, menus, pinches and dropped files to the screen below, except over the overlay's own controls. It is off by default. A wheel that the overlay doesn't use goes to the screen below even over a control. With `paintsBackground = false` the overlay does not cover the list with its background.
 
+`.scrollPath(...)` places a view for the scroll offset of its page as LoomUI does, on every frame and also at rest. Clicks, hover, menus, tooltips and accessibility frames follow the view. A document in a `LoomLayerHost` follows the first scroll view of the `LoomView` around it. So do the layers of a `LoomScrollPathContent` when the document that hosts it uses `.scrollPath`.
+
 Dragged files follow the Mac: the frame of a drop target with `.aboveNatives()` comes before the views hosted under it, then the front view whose document has drop targets. A hosted view without any lets files through to the document around it. With PlatformServices, `pasteboard` in `onDrop` names a board that holds the files while they are over the window and inside `onDrop`. On Linux and Windows it is emptied right after `onDrop`, so read it there.
+
+On Linux and Windows a picture or a text dragged from another program, such as a browser, arrives in the same way if the drag has no files. While it is over the window, `kinds` lists what is offered and `text` is empty. The content is read after the button is released, a picture up to 16 MB (a bitmap up to 64 MB) and a text up to 4 MB. The board holds the picture as the source sent it, as `public.png`, `public.jpeg` and so on. An address is never downloaded.
 
 ## Parts of a text
 
@@ -227,7 +235,9 @@ Not kept: old children with glass, media, a 3D scene, particles or a text field.
 
 `.transition(...)` plays every kind, curve, offset and blur with the timing of LoomUI, also with Reduce Motion, and `below` and `lift` give the order that LoomUI gives. A removed view is drawn in its old place, or on its way out, until its exit ends, without taking input or space in the layout.
 
-Not played: views in lazy lists. They appear and go at once. An animated update fades views without a transition, as on the Mac.
+An animated update fades views without a transition, as on the Mac.
+
+In a lazy list or grid, the rows that data adds or removes play. Rows that only scroll into sight, and rows out of sight, do not.
 
 ## Telegram screens
 
@@ -279,6 +289,15 @@ It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that 
 When the first window can't open, `run` prints the reason and returns `false`. Without a display that is so too, unless `GPUI_HEADLESS` asks for a window that nobody sees. When a later window can't open, the reason is printed too, the app hears that the window closed, and the program goes on as long as another window is open.
 
 While the program runs, every `LoomPresentedWindow` opens in a system window of its own: `makeKeyAndOrderFront` and `orderFront` show it, `orderOut` and `close` take it away, and `title`, `setFrame` and `toggleFullScreen` act on the open window. `minSize` counts from the next time the window is shown. One shown before `run` opens with the first window. The close button of the system asks `closeInterceptor`, and moves and full screen by the user come back to the window. A window that can't become the key window opens as a pop-up without a border and without the focus, and leaves with the window that had the keys when it opened. The other windows stay, and the program ends with the last of them. `ignoresMouseEvents` works on Linux and does nothing on Windows. On Wayland a program neither knows nor sets the place of a window: a pop-up opens at its place in the active window and doesn't move afterwards, and typed text goes to that window even after the pop-up has become the key window, while shortcuts such as Escape then reach neither of them.
+
+A program with no window and no display, such as the locked down helper of a Loom app, makes a `LoomHostPictures` instead. It installs the software painter and the fonts, runs the document one frame at a size and a scale you give and returns the picture of its first `LoomView` as premultiplied BGRA. Pointer, wheel, keys by name and typed text go in with the same methods as in a window. It opens no window, touches no file and uses no graphics card once it is made; make it before a program gives up its files, because the fonts are read then. A process has one at a time (a second one throws), it belongs to the thread that made it, and links, the cursor, the clipboard and drags of the document go nowhere. Only the first `LoomView` of the window is drawn. `type` puts text in as the keyboard does, character by character, into the field that has the keyboard, and `picture(scale:at:)` takes the clock of the frame, so a test can say what time it is for an animation.
+
+```swift
+let pictures = try LoomHostPictures(size: CGSize(width: 360, height: 520), title: "App")
+pictures.window.root.addSubview(view)           // a LoomView made after the line above
+pictures.pointer(.down, at: CGPoint(x: 10, y: 10))
+let image = pictures.picture(scale: 2)          // 720 x 1040 pixels
+```
 
 Copy the folder `zoneinfo` next to your program to give it newer time zone data than Foundation has. Create `LoomHostProgram` before you use a time zone: ICU reads the folder only once.
 
@@ -362,7 +381,7 @@ Inside a view that is drawn into a picture first (a blur, a layer effect, a flig
 ./package.sh
 ```
 
-The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux. It needs Rust, Swift 6.2, Python 3 and, on macOS, Xcode's Metal toolchain. `LOOM_HOST_CAPTURE=0` leaves out `--shot`. In a build with `--shot`, the environment variable `LOOM_HOST_EFFECTS=0` turns the effects of the renderer off when a program runs, so the software path can be tested on every system: `LOOM_HOST_EFFECTS=0 swift test`.
+The result is `dist/LoomDesktop`, with a `.tar.gz` beside it on macOS and Linux. On Windows `package.sh` copies `ffmpeg.exe` and its DLLs into the package only if `FFMPEG_BIN` names the `bin` folder of a shared FFmpeg build that has `LICENSE` in the folder above. The build needs Rust, Swift 6.2, Python 3 and, on macOS, Xcode's Metal toolchain. `LOOM_HOST_CAPTURE=0` leaves out `--shot`. In a build with `--shot`, the environment variable `LOOM_HOST_EFFECTS=0` turns the effects of the renderer off when a program runs, so the software path can be tested on every system: `LOOM_HOST_EFFECTS=0 swift test`.
 
 On macOS LoomDesktop draws with the LoomUI of Linux and Windows. `package.sh` chooses it. Set `LOOM_PORTABLE=1` for `swift build`, `swift run` and `swift test` in this folder and use a scratch folder of its own for them, because the package at the root builds LoomUI for Core Animation without it.
 
@@ -644,6 +663,8 @@ A click and the Enter or Space key activate the icon, the middle button is the s
 
 `Platform.current.application.dockBadgeLabel` shows an unread count on the taskbar button of every window. The number is drawn for the DPI of the window, counts above 99 become `99+`, and a label that is not a number shows nothing. It is set again when Explorer restarts or a window opens. `WindowsPlatform.describeUnread` makes the description for screen readers. `requestUserAttention` flashes the button three times, or until the window is in front when the request is critical, and does nothing while the app is in front.
 
+`Platform.current.application.icon` puts a picture of the app's choice on every window, also on one that opens later, in the sizes for the DPI of the window. `nil` brings back the icon of the program. Set it on the main thread. `LOOM_ICON_SMOKE=1` makes `swift test --filter ApplicationTests` read the icon of a real window back.
+
 ## Windows sounds
 
 `Platform.current.sounds` plays files, data and the sounds in `Windows\Media` by name, each up to 16 MiB. A sound of up to ten seconds that [`LoomAudioPayload.decodeFile`](../../docs/audio.md) reads, such as WAV, MP3, FLAC, M4A and AAC, is decoded in the background and mixed into one output stream, at the sample rate of the device. The last sounds stay decoded, 3.84 MB in all, so a sound that plays again starts at once. At most 32 sounds and 96 MB of samples are decoded here at a time: `play()` returns false for one more sound, and one that would exceed the 96 MB stays silent. When another device becomes the default, the sounds go on there where they were. The stream closes one to two seconds after the last sound. `MediaPlayer` plays everything else: longer files, compressed files over 512 KiB, WAV over 4 MiB, more than two channels and formats that only Windows reads. CAF stays silent in `MediaPlayer`, so it is always decoded here, up to three minutes. A repeating sound, such as the tone of a call, goes on without a gap. It is always decoded here too, up to three minutes long, and stays silent if it can't be.
@@ -724,6 +745,14 @@ Each picture keeps the time that `next` gives it, also when the steps differ, an
 
 `Platform.current.callSound` is `WindowsCallSound` of PlatformServices, connected to the platform's WASAPI microphone host (`HostMicrophone`, or the `microphone` passed to `WindowsPlatform.install`). It captures the process's own audio output through Windows process loopback alongside the microphone so live call captions and assistant notes hear both sides when enabled.
 
+## Windows screen sharing
+
+`Platform.current.screenSharing` lists the screens and windows that can be shared and makes small live previews of them. `WindowsScreenSharing` decides what belongs in the list. The host describes the windows and gives each monitor the number of its display device, because the call engine finds a screen by this number.
+
+A running preview has a thread of its own. A window is drawn with `PrintWindow`, a screen is copied from the desktop, and both are scaled to the wanted size, at most 2048 px on the longest side. A window that is minimized or doesn't answer within 50 ms keeps its last picture. The preview ends when its window is closed or its screen is gone.
+
+`cargo test --features capture screen_share -- --ignored` in `Devkit/gpui` opens a window outside the screens and checks the pictures of its preview. It needs a visible desktop.
+
 ## Windows dictation
 
 `Platform.current.speech` turns speech into text with the desktop dictation engines installed in Windows, so the audio stays on the computer. `supportedLocales` lists their languages. Without such an engine dictation is not supported. Dictation does not train the speech profile of the user. Every recognition runs its own SAPI recognizer on a thread of its own. It hears only the samples that the caller appends, and dictation never opens the microphone. Words arrive on the main thread while the audio comes in, and a pause ends the phrase and makes it final. At most 64 MiB of audio wait for the engine, about 11 minutes at 48 kHz. More than that ends the recognition with an error after the words before it.
@@ -785,7 +814,7 @@ Not there yet: Tab leaving the page after its last field, touch, files and pictu
 
 ## Windows notifications
 
-LoomDesktop installs `WindowsNotificationCenter` as `Platform.current.notifications`. The Rust host shows, lists and removes toasts through WinRT. `WindowsPlatform.install(app:name:)` writes the app ID and its display name to `HKCU\Software\Classes\AppUserModelId`, so a program without an installer can show toasts under its own name. Clicks, buttons and replies arrive on the main thread while the program runs, from the popup and from the notification center. Windows hides a popup that is replaced on screen and does not show an unchanged toast again, so the host removes the old toast before it shows the new one.
+LoomDesktop installs `WindowsNotificationCenter` as `Platform.current.notifications`. The Rust host shows, lists and removes toasts through WinRT. `WindowsPlatform.install(app:name:)` writes the app ID and its display name to `HKCU\Software\Classes\AppUserModelId`, so a program without an installer can show toasts under its own name. Clicks, buttons and replies arrive on the main thread while the program runs, from the popup and from the notification center. Windows hides a popup that is replaced on screen and does not show an unchanged toast again, so the host removes the old toast before it shows the new one. `isQuiet` of the toast bus is true during Do not disturb (`NotificationMode`, Windows 11 from build 23504) and while presentation settings are on; the app then plays no tone of its own. A Windows that can't tell the mode is quiet while a full-screen program or game runs and in the first hour after a new sign-in or an upgrade (`SHQueryUserNotificationState`).
 
 Set `LOOM_NOTIFICATION_SMOKE=1` to run `NotificationTests` against real toasts on an unlocked Windows 11 desktop. The test posts them and answers through UI Automation, without keys or the mouse. It also opens the notification center, so leave the desktop alone until it finishes. `LOOM_NOTIFICATION_SHOT` names a PNG file for a picture of the first toast.
 
@@ -797,6 +826,8 @@ Set `LOOM_NOTIFICATION_SMOKE=1` to run `NotificationTests` against real toasts o
 
 With the same PlatformServices package, LoomDesktop on Linux installs file panels backed by the FileChooser portal. The Rust host owns the D-Bus connection and checks every reply: the sender must own the portal's name, and a selection holds at most 4,096 `file://` URIs of up to 32 KiB each. Swift receives only the result. Without a session bus the installed panels stay in place.
 
+Without a desktop portal that opens links, as under a small window manager without `xdg-desktop-portal`, `Platform.current.workspace` opens `http`, `https` and `mailto` links, files and folders with `/usr/bin/xdg-open`. It passes one argument without a shell. A file with the execute bit and one whose kind starts a program, such as `.desktop`, `.exe` or `.jar`, stay closed, because no dialog asks first. Without `xdg-open` the call returns false. A portal that answers late or refuses is left alone, so nothing opens twice.
+
 System dialogs that don't name a window belong to the app window: file panels, opening links and files, location, shortcuts, keeping the display awake and previews. The host gets the name of the window when it opens, `x11:` with its number on X11 and `wayland:` with a handle from xdg-foreign on Wayland. A compositor without xdg-foreign shows them as separate windows.
 
 `swift test --filter LinuxPortalTests` skips the native test by default. In a disposable X session with a portal, set `LOOM_PORTAL_SMOKE` to a program that operates the dialog. It receives the step name and the folder.
@@ -804,6 +835,10 @@ System dialogs that don't name a window belong to the app window: file panels, o
 `Platform.current.application.keepDisplayAwake` asks the Inhibit portal to keep the session from going idle and closes that request when it is cancelled. If the portal restarts, the request is sent again.
 
 Notifications go through `org.freedesktop.Notifications` in the same way. The host accepts signals only from the owner of that name, with at most 64 KiB of text each. `LOOM_NOTIFICATION_SMOKE` names a program that clicks, counts and replies to alerts for the native test.
+
+The notification server plays the sound file of an alert itself. GNOME reads only WAV with 8 or 16 bits and Ogg Vorbis, so for any other sound the host writes a 16-bit WAV into `notification-tones` in the cache folder of the app and names that copy. A file that Loom can't decode becomes the theme sound `message-new-instant`.
+
+`HostNotificationBus.isInhibited` reads the property `Inhibited` of the server, which is the "Do not disturb" of Plasma. The answer is `nil` if the server doesn't have the property. An app needs it when the server can't play sounds and the app plays them itself.
 
 Each alert names the desktop file of the app in the `desktop-entry` hint. After a click the server may send an `ActivationToken` first. The host keeps the token for 5 seconds, and the next `activate()` uses it up. On X11 the window manager gets the time of the click from it, on Wayland the compositor gets the token through `xdg_activation_v1`. Without it the desktop leaves the window behind the others and only marks it.
 
@@ -865,7 +900,7 @@ LoomDesktop also shows the current track to the desktop and receives media keys 
 
 ## Linux camera
 
-`Platform.current.capturePermissions` asks for the camera through the Camera portal over the file panel connection. A session from `Platform.current.makeCameraSession(uniqueID:)` waits for permission before resolving the selected camera. A denial or a failed portal request stops the session. Desktop apps on Linux need no permission for the microphone.
+`Platform.current.capturePermissions` asks for the camera through the Camera portal over the file panel connection. A session from `Platform.current.makeCameraSession(uniqueID:)` waits for permission before resolving the selected camera. A denial or a failed portal request stops the session. Desktop apps on Linux need no permission for the microphone, with or without a portal.
 
 `package.sh` enables the PipeWire reader when pkg-config finds PipeWire 1.0 or later. On Ubuntu 24.04 install `libpipewire-0.3-dev` and `libclang-dev`. For a manual Cargo build add `pipewire-camera` to the host features. The host opens the portal's remote on the connection that requested access and selects the video source whose V4L2 path matches the device. It accepts mapped I420, NV12 and YUY2 buffers. A build without PipeWire or a host without a portal can read V4L2 directly only after the installed permission service grants access.
 
@@ -936,6 +971,12 @@ With `LOOM_KEYBOARD_SMOKE=1`, `swift test --filter GlobalShortcutTests` presses 
 `Platform.current.application.dockBadgeLabel` sends an unread count to the launcher with `com.canonical.Unity.LauncherEntry`, which Ubuntu Dock, Dash to Dock and KDE Plasma read. A label that is not a number hides the count, and the count is sent again when the launcher restarts. The launcher finds the app by its desktop file: the one of the Flatpak, the one the process was started from, or `telegram.desktop`. The window has the same name as its `WM_CLASS` or `app_id`, so its icon and the count belong together.
 
 `LOOM_LAUNCHER_SMOKE=1` makes `swift test --filter LauncherTests` send a few counts on the session bus.
+
+## Linux window icon
+
+`Platform.current.application.icon` puts a picture of the app's choice on every window, also on one that opens later, and `nil` takes it away again. Set it on the main thread. On X11 the picture goes into `_NET_WM_ICON` in 16, 32, 48, 128 and 256 pixels, as far as one request of the server allows. The window manager, a list of windows or a taskbar may prefer the icon of the desktop file, as GNOME does. A Wayland window keeps the icon of the desktop file, because GPUI doesn't give out its `xdg_toplevel`.
+
+With a private X server, `GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY cargo test --features capture chosen_icon -- --ignored` in `Devkit/gpui` reads the icon of a real window back.
 
 ## Linux file icons, thumbnails and previews
 

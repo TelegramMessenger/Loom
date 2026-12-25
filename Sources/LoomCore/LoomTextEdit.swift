@@ -18,6 +18,11 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     public static let undoLimit = 200
 
+    public static func linesPerPage(height: Double, lineHeight: Double) -> Int {
+        let rows = Int(exactly: (height / max(1, lineHeight)).rounded(.down)) ?? 1
+        return max(2, rows) - 1
+    }
+
     public private(set) var text: String
     public private(set) var anchor: Int
     public private(set) var caret: Int
@@ -275,10 +280,10 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     @discardableResult
     public mutating func replace(_ range: Range<Int>? = nil, with raw: String, as kind: EditKind = .other) -> Bool {
-        guard let insert = normalizedInput(raw) else { return false }
+        guard let typed = normalizedInput(raw) else { return false }
         var target = range.map(snapped) ?? marked ?? selection
         var old = snapshot
-        guard LoomTextFilter.allows(allow, insert) else {
+        guard let insert = LoomTextFilter.admitted(typed, by: allow) else {
             if let origin, range == nil || target == marked { restore(origin) }
             return false
         }

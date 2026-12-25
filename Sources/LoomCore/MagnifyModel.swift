@@ -5,10 +5,12 @@ package struct LoomMagnifyModel {
     package struct Canvas: Equatable {
         package var size: CGSize
         package var scale: CGFloat
+        package var isFlipped: Bool
 
-        package init(size: CGSize, scale: CGFloat) {
+        package init(size: CGSize, scale: CGFloat, isFlipped: Bool = false) {
             self.size = size
             self.scale = scale
+            self.isFlipped = isFlipped
         }
     }
 
@@ -112,7 +114,8 @@ package struct LoomMagnifyModel {
     }
 
     package func scrolled(_ origin: CGPoint, by event: LoomInputEvent, in canvas: Canvas) -> CGPoint {
-        let moved = panned(origin, to: CGPoint(x: origin.x + event.scrollingDeltaX, y: origin.y - event.scrollingDeltaY), in: canvas)
+        let dy = canvas.isFlipped ? event.scrollingDeltaY : -event.scrollingDeltaY
+        let moved = panned(origin, to: CGPoint(x: origin.x + event.scrollingDeltaX, y: origin.y + dy), in: canvas)
         return CGPoint(x: event.scrollingDeltaX != 0 ? moved.x : origin.x, y: event.scrollingDeltaY != 0 ? moved.y : origin.y)
     }
 

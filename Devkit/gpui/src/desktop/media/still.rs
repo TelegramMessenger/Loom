@@ -243,13 +243,13 @@ mod tests {
         let _guard = exclusive();
         reset();
         let before_close = loom_image_derive(PIXELS.as_slice().into(), 2);
-        let stamp = loom_image_keep(before_close.id);
+        let stamp = loom_image_keep(before_close.id, 0);
         assert_ne!(stamp, 0);
         loom_image_close_derived(before_close);
-        assert_ne!(loom_image_keep(before_close.id), stamp);
+        assert_ne!(loom_image_keep(before_close.id, 0), stamp);
         let before_reset = loom_image_derive(PIXELS.as_slice().into(), 2);
         assert_eq!(before_close.id, before_reset.id);
-        assert_ne!(loom_image_keep(before_reset.id), stamp);
+        assert_ne!(loom_image_keep(before_reset.id, 0), stamp);
         assert!(!loom_image_derived_exists(before_close));
         loom_image_close_derived(before_close);
         assert!(loom_image_derived_exists(before_reset));

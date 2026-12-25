@@ -48,21 +48,96 @@ public extension Element {
 
 public enum LoomSwipeAction {
     public static func offered(to e: Element) -> (row: Element, options: [LoomSwipeOptionFields])? {
+        offered(to: e, excluding: LoomNamedAction.offered(by: e), make: LoomSwipeOptionFields.init(_:label:))
+    }
+
+    package static func labels(for e: Element, excluding named: [LoomNamedAction]) -> (row: Element, options: [(id: String, title: String)])? {
+        offered(to: e, excluding: named) { _, label in label }
+    }
+
+    private static func offered<Option>(to e: Element, excluding named: [LoomNamedAction], make: (LoomRecord, (id: String, title: String)) -> Option) -> (row: Element, options: [Option])? {
         var row: Element? = e
         while let x = row, x.style.onReveal == nil { row = x.parent }
         guard let row, !row.style.disabled else { return nil }
-        let named = LoomNamedAction.offered(by: e).map(\.name)
-        return (row, options(of: row).filter { !$0.title.isEmpty && !named.contains($0.title) })
+        var result: [Option] = []
+        options(of: row) { fields, label in
+            if !label.title.isEmpty && !named.contains(where: { $0.name == label.title }) {
+                result.append(make(fields, label))
+            }
+        }
+        return (row, result)
     }
 
     public static func action(for id: String, of row: Element) -> Int32? {
-        guard !row.style.disabled, let action = row.style.onReveal, options(of: row).contains(where: { $0.id == id }) else { return nil }
-        return action
+        guard !row.style.disabled, let action = row.style.onReveal else { return nil }
+        var found = false
+        options(of: row) { _, label in if label.id == id { found = true } }
+        return found ? action : nil
     }
 
-    private static func options(of row: Element) -> [LoomSwipeOptionFields] {
-        guard case let .record(fields) = row.style.reveal, !LoomSwipeOptionLists.drags(fields) else { return [] }
+    private static func options(of row: Element, _ visit: (LoomRecord, (id: String, title: String)) -> Void) {
+        guard case let .record(fields) = row.style.reveal, !LoomSwipeOptionLists.drags(fields) else { return }
         let lists = LoomSwipeOptionLists(fields)
-        return LoomSwipeOptionFields.list(lists.leading) + LoomSwipeOptionFields.list(lists.trailing)
+        func read(_ side: Value) {
+            for case let .record(option) in side.asList ?? [] {
+                visit(option, LoomSwipeOptionFields.label(in: option))
+            }
+        }
+        read(lists.leading)
+        read(lists.trailing)
+    }
+}
+
+package struct LoomAccessibilityActions {
+    package enum Command: Equatable {
+        case move(Int)
+        case swipe(id: String, action: Int32)
+        case chart(ChartAccessibility.Step)
+        case named(LoomNamedAction)
+    }
+
+    package private(set) var names: [String] = []
+    package private(set) weak var row: Element?
+    private var commands: [Command] = []
+    private var controlsAt = 0
+
+    package init(hostedNames: [String] = []) {
+        names = hostedNames
+    }
+
+    package init(for e: Element, moves: [ReorderMove.Action], charts: [(name: String, step: ChartAccessibility.Step)]) {
+        let named = LoomNamedAction.offered(by: e)
+        let swipe = LoomSwipeAction.labels(for: e, excluding: named)
+        let count = moves.count + (swipe?.options.count ?? 0) + charts.count + named.count
+        names.reserveCapacity(count)
+        commands.reserveCapacity(count)
+        for move in moves { append(move.name, .move(move.offset)) }
+        if let (target, options) = swipe, let action = target.style.onReveal, !options.isEmpty {
+            row = target
+            for option in options { append(option.title, .swipe(id: option.id, action: action)) }
+        }
+        controlsAt = commands.count
+        for chart in charts { append(chart.name, .chart(chart.step)) }
+        for item in named { append(item.name, .named(item)) }
+    }
+
+    private mutating func append(_ name: String, _ command: Command) {
+        names.append(name)
+        commands.append(command)
+    }
+
+    package func selection(at value: Double, matching current: @autoclosure () -> Self) -> Command? {
+        guard let index = Int(exactly: value), commands.indices.contains(index) else { return nil }
+        let other = current()
+        guard row === other.row, commands == other.commands, names == other.names else { return nil }
+        return commands[index]
+    }
+
+    package func actions(controls: [LoomAccessibilityAction], perform: @escaping (Command, String) -> Bool) -> [LoomAccessibilityAction] {
+        var actions = zip(names, commands).map { name, command in
+            LoomAccessibilityAction(name: name) { perform(command, name) }
+        }
+        actions.insert(contentsOf: controls, at: controlsAt)
+        return actions
     }
 }

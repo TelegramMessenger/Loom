@@ -516,7 +516,6 @@ extension LoomCubeState {
 extension Renderer {
     static let cubeSettleCurve = CAMediaTimingFunction(name: .easeInEaseOut)
     static let cubeFadeCurve = CAMediaTimingFunction(name: .easeOut)
-    static let cubePerspective = CATransform3D(LoomCubeGeometry.perspective)
 
     static func cubeContainer(of e: Element) -> Element? {
         LoomCubeGeometry.container(of: e)

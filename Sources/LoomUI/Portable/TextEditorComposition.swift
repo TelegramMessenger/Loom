@@ -183,7 +183,7 @@ extension LoomTextEditor {
             if let drop = dropCaretIndex { dropCaretIndex = follow(drop) }
             upstreamIndex = nil
             pendingUpstream = false
-            goalX = nil
+            verticalGoal = nil
         }
         paintIsCurrent = false
         needsFullRedraw = true

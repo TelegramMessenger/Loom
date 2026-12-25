@@ -369,18 +369,19 @@ public struct LoomScreenResolver {
         }
     }
 
-    private func compileOverrideSource(id: String, source: String, prelude: String?, libraries: LoomLibraries) throws -> Document {
+    private func compileOverrideSource(id: String, source: String, prelude: String?, libraries: LoomLibraries, cache: LoomOverrideCompileCache? = nil) throws -> Document {
         let modules = LoomCompilation.mayImportModules(source) ? overrideModuleResolver(for: id) : nil
         let sourceID = directory?.appendingPathComponent(id + ".loom").resolvedFile.path
-        return try LoomCompilation.document(source, prelude: prelude, libraries: libraries, trust: documentTrust, modules: modules, sourceID: sourceID)
+        let compile = { (modules: LoomModuleResolver?) in
+            return try LoomCompilation.document(source, prelude: prelude, libraries: libraries, trust: documentTrust, modules: modules, sourceID: sourceID)
+        }
+        guard let cache else { return try compile(modules) }
+        return try cache.document(id: id, source: Data(source.utf8), prelude: prelude, trust: documentTrust, refusesSensitive: refusesSensitive,
+                                  libraries: libraries.libraries, sourceID: sourceID, modules: modules, compile: compile)
     }
 
     public func compileOverride(id: String, data: Data) throws -> Document {
-        let source = try LoomFile.source(data, fileName: id + ".loom")
-        let prelude = effectivePrelude
-        let compile = { try compileOverrideSource(id: id, source: source, prelude: prelude, libraries: overrideLibraries) }
-        guard let cache, !LoomCompilation.mayImportModules(source) else { return try compile() }
-        return try cache.document(id: id, source: data, prelude: prelude, trust: documentTrust, refusesSensitive: refusesSensitive, compile: compile)
+        try compileOverrideSource(id: id, source: LoomFile.source(data, fileName: id + ".loom"), prelude: effectivePrelude, libraries: overrideLibraries, cache: cache)
     }
 
     public func warm(id: String) {

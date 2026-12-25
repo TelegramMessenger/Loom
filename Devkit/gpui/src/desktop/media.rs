@@ -1054,7 +1054,7 @@ pub fn loom_image_paint(
         media.painted = true;
         media.pane = panes::current();
         media.idle = 0;
-        let tint = if tint & 0xff == 0 { 0 } else { tint };
+        let tint = seen(tint);
         media.used.insert(tint);
         if let Some(image) = media.prepared.get(&tint) {
             return Some(image.clone());
@@ -1076,17 +1076,22 @@ pub fn loom_image_paint(
     true
 }
 
+fn seen(tint: u32) -> u32 {
+    if tint & 0xff == 0 { 0 } else { tint }
+}
+
 #[ffi_export]
-pub fn loom_image_keep(id: u32) -> u32 {
+pub fn loom_image_keep(id: u32, tint: u32) -> u32 {
     STORE.with_borrow_mut(|s| {
         let Some(media) = s.items.get_mut(id.wrapping_sub(1) as usize) else { return 0 };
-        if media.softens || media.texture.is_some() || media.prepared.len() > 1 {
+        let tint = seen(tint);
+        if media.softens || media.texture.is_some() || tint != 0 && !media.prepared.is_empty() && !media.prepared.contains_key(&tint) {
             return 0;
         }
         media.painted = true;
         media.pane = panes::current();
         media.idle = 0;
-        media.used.extend(media.prepared.keys());
+        media.used.insert(tint);
         media.stamp.max(1)
     })
 }
@@ -2167,6 +2172,40 @@ pub mod tests {
             assert_eq!(cache.len(), 2);
             assert!(!s.retired.iter().any(|retired| Arc::ptr_eq(retired, &cache[&0])));
         });
+        reset();
+    }
+
+    #[test]
+    fn a_picture_is_kept_in_one_color_until_that_copy_is_dropped() {
+        let _guard = exclusive();
+        reset();
+        let handle = open_sample();
+        STORE.with_borrow_mut(|s| s.items.push(Media { handle, pixels: Pixmap::from_rgba(1, 1, vec![255; 4]), ..Media::default() }));
+        let paint = |tint| assert!(loom_image_paint(1, 0., 0., 0., 1., 1., 0., 0., 1., 1., 0., 0., 0., 0., tint, 1., 1.));
+        let sweep = || {
+            STORE.with_borrow_mut(|s| {
+                retire_idle(s);
+                let mut colors = s.items[0].prepared.keys().copied().collect::<Vec<_>>();
+                colors.sort_unstable();
+                colors
+            })
+        };
+        let (blue, red) = (0x0000ffff, 0xff0000ff);
+        paint(red);
+        paint(blue);
+        let stamp = loom_image_keep(1, red);
+        assert_ne!(stamp, 0);
+        assert_eq!(sweep(), [blue, red]);
+        assert_eq!(loom_image_keep(1, red), stamp);
+        assert_eq!(sweep(), [red]);
+        assert_eq!((loom_image_keep(1, red), loom_image_keep(1, blue)), (stamp, 0));
+        for green in 1..=crate::budget::PREPARED_COPY_CAP as u32 {
+            paint(green << 16 | 0xff);
+        }
+        assert_eq!(loom_image_keep(1, red), 0);
+        paint(red);
+        assert_eq!((loom_image_keep(1, red), loom_image_keep(1, 0xff000000)), (stamp, stamp));
+        STORE.with_borrow(|s| assert_eq!(s.items[0].prepared[&red].as_bytes(0).unwrap(), [0, 0, 255, 255]));
         reset();
     }
 

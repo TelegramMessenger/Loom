@@ -4,25 +4,12 @@ import LoomCore
 typealias VerticalSlider = LoomVerticalSlider
 
 enum SliderBar {
-    struct Upright {
-        let track: CGRect
-        let fill: CGRect
-        let knob: CGRect
-    }
-
     static func fraction(_ e: Element) -> CGFloat {
         LoomSliderLayout.fraction(of: e.style.value, from: e.style.minValue, to: e.style.maxValue)
     }
 
-    static func upright(_ size: CGSize, _ fraction: CGFloat, _ inset: Insets, width: CGFloat, scale: CGFloat) -> Upright {
-        let slider = VerticalSlider(size: size, padding: inset), knob = slider.knob(at: fraction, scale: scale)
-        let track = CGRect(x: LoomLinearGeometry.floor(slider.content.midX - width / 2, scale), y: slider.top, width: width, height: slider.length)
-        return Upright(track: track, fill: CGRect(x: track.minX, y: knob.midY, width: width, height: max(0, track.maxY - knob.midY)), knob: knob)
-    }
-
     static func fraction(_ e: Element, atY y: CGFloat, scale: CGFloat) -> CGFloat {
-        let track = upright(e.frame.size, 0, e.style.padding, width: 4, scale: scale).track
-        return track.height > 0 ? (track.maxY - y) / track.height : 1 - y / max(1, e.frame.height)
+        VerticalSlider(size: e.frame.size, padding: e.style.padding).fraction(atY: y, fallbackHeight: e.frame.height)
     }
 }
 
@@ -32,7 +19,8 @@ extension Painter {
         let s = e.style, device = CGFloat(max(1, scale))
         let fraction = scrub.flatMap { $0.element === e ? CGFloat($0.fraction) : nil } ?? SliderBar.fraction(e)
         if s.vertical {
-            let bar = SliderBar.upright(size, fraction, s.padding, width: s.lineWidth ?? 4, scale: device), radii = Radii(Double(bar.track.width) / 2), radius = Double(bar.knob.width) / 2
+            let bar = VerticalSlider(size: size, padding: s.padding).layout(fraction: fraction, lineWidth: s.lineWidth, scale: device)
+            let radii = Radii(Double(bar.track.width) / 2), radius = Double(bar.knob.width) / 2
             c.fill(bar.track, radii, palette.ink(s.background, "track"))
             c.fill(bar.fill, radii, palette.ink(s.tint, "accent"))
             c.shadow(bar.knob, radius: radius, dx: 0, dy: 2, blur: 5, Ink(0, 0, 0, 0.3))

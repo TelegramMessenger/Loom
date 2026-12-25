@@ -8,7 +8,7 @@ struct InstanceImage: Hashable {
 
     init(_ id: UInt32) {
         self.id = id
-        stamp = loom_image_keep(id)
+        stamp = loom_image_keep(id, 0)
     }
 
     var area: Int? {
@@ -113,14 +113,14 @@ final class ShaderInstances {
         guard !targets.isEmpty, let name = fields["value"]?.asString else { return false }
         let wanted = fields["passes"] ?? .null, passes = painter.passes(wanted)
         guard wanted == .null || wanted.asList?.count == passes.count, passes.isEmpty || own && !painter.losesBlend(e, c) else { return false }
-        let arguments = ShaderArguments(fields["args"]?.asList ?? [], painter.palette, limit: painter.trusted ? 1e6 : Double(LoomShaderCode.maxUntrustedArgument))
+        let arguments = ShaderArguments(fields["args"]?.asList ?? [], painter.palette, limit: LoomShaderArguments.limit(trusted: painter.trusted))
         if own || name != "quad" && glyphs?.outline != false {
             let running = own && !painter.reducesMotion && fields["animated"]?.isTruthy == true
             let ticking = clock.sample(fields["clock"] ?? .null, running: running, in: painter)
             let seconds = Float(clock.seconds.truncatingRemainder(dividingBy: 3600))
             let host = asset?.asset.flatMap { painter.images.host?($0, bounds.size) }
             if let name = asset?.asset {
-                if let host { painter.recordPicture(host.id, hosted: (name, bounds.size)) }
+                if let host { painter.recordPicture(host.id, hosted: (name, bounds.size, "fill")) }
                 else { painter.spoil() }
             }
             if let next = host?.next { painter.pace(next) }

@@ -31,6 +31,7 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     private var carets: [LoomHostView] = []
     private var dots: [Shape] = []
     private var isPressed = false
+    private let keyWindow = LoomHostObservations()
 
     public init(attributes: [NSAttributedString.Key: Any]? = nil) {
         let attributes = attributes ?? [.font: LoomFont.systemFont(ofSize: LoomFont.systemFontSize), .foregroundColor: LoomColor.black]
@@ -51,17 +52,29 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     override func didAttach(to view: LoomView) {
         view.onKeyboardFocus = { [weak self] focused in
             if !focused { self?.cancelTextDrag() }
+            self?.followKeyWindow(focused)
             self?.setFocused(focused)
         }
+        followKeyWindow(focused)
         view.masksToBounds = true
         view.addSubview(page)
     }
 
     override func didDetach(from view: LoomView) {
         cancelTextDrag(in: view)
+        followKeyWindow(false)
         isPressed = false
         (below + above + carets + [page]).forEach { $0.removeFromSuperview() }
         (below, above, carets) = ([], [], [])
+    }
+
+    private func followKeyWindow(_ follows: Bool) {
+        keyWindow.stopAll()
+        guard follows, let window = view?.window else { return isInKeyWindow = true }
+        let update: () -> Void = { [weak self, weak window] in self?.isInKeyWindow = window?.isKeyWindow != false && LoomPortableInput.shared.isActive }
+        for name in [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification] { keyWindow.watch(name, of: window, update) }
+        for name in [LoomPortableInput.didActivate, LoomPortableInput.didDeactivate] { keyWindow.watch(name, of: nil, update) }
+        update()
     }
 
     public func performCommand(_ name: String) -> Bool {

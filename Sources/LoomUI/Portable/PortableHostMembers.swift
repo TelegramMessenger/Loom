@@ -158,6 +158,8 @@ extension LoomView {
             guard pausesWhenInactive || visibility.contains(name), let window else { windowObservations.stop(name); continue }
             windowObservations.watch(name, of: window) { [weak self] in self?.syncHostedPlayback() }
         }
+        guard let window else { return windowObservations.stop(LoomPresentedWindow.willCloseNotification) }
+        windowObservations.watch(LoomPresentedWindow.willCloseNotification, of: window) { [weak self] in self?.runtime.endTimers() }
     }
 }
 

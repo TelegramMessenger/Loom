@@ -118,6 +118,25 @@ final class MediaClockTests: XCTestCase {
         XCTAssertEqual(clock.show(try source(":loop"), LoomMediaTimeline(starts: [], duration: 0), at: 1).events, [])
     }
 
+    func testALoopedPictureOutOfSightHoldsItsFrameAndOneThatPlaysOnceGoesOn() throws {
+        var clock = LoomMediaClock()
+        let looped = try source(":loop:at=2")
+        clock.leaveSight(at: 5)
+        XCTAssertEqual(clock.show(looped, gif, at: 10).frame, 0)
+        XCTAssertEqual(clock.show(looped, gif, at: 10.2).frame, 1)
+        clock.leaveSight(at: 10.25)
+        clock.leaveSight(at: 40)
+        let back = clock.show(looped, gif, at: 90)
+        XCTAssertEqual(back.frame, 1)
+        XCTAssertTrue(back.moves)
+        XCTAssertEqual(names(back.events), [])
+        XCTAssertEqual(names(clock.show(looped, gif, at: 90.1).events), ["frame2"])
+        clock = LoomMediaClock()
+        XCTAssertEqual(clock.show(try source(":once"), gif, at: 0).frame, 0)
+        clock.leaveSight(at: 0.1)
+        XCTAssertEqual(names(clock.show(try source(":once"), gif, at: 9).events), ["end3"])
+    }
+
     func testAnotherPictureStartsAgain() throws {
         var clock = LoomMediaClock()
         _ = clock.show(try source(":loop"), gif, at: 0)

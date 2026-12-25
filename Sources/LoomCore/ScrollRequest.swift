@@ -18,6 +18,13 @@ public struct LoomScrollRequest: Equatable, Sendable {
         self.animated = animated
     }
 
+    public static let actions: [String: ([Value]) -> LoomScrollRequest?] = [
+        "scroll.to": parseScrollTo,
+        "scroll.by": parseScrollBy,
+        "scroll.toOffset": parseScrollToOffset,
+        "scroll.reveal": parseScrollReveal
+    ]
+
     public static func parseScrollTo(_ args: [Value]) -> LoomScrollRequest? {
         guard let id = args.first?.asString else { return nil }
         let anchor = args.count > 1 ? args[1].asString ?? "" : ""

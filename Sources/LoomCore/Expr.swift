@@ -78,6 +78,18 @@ public enum Instr: Hashable {
 
     public static func field(_ name: String) -> Instr { .field(LoomFieldSite.make(name)) }
     public static func makeRecord(_ keys: [String]) -> Instr { .makeRecord(LoomRecordLiteral(keys)) }
+
+    var popCount: Int {
+        switch self {
+        case .push, .slot, .local, .localField, .localIndex, .jump, .frame: return 0
+        case .field, .unary, .jumpIfFalse, .shortCircuit, .store: return 1
+        case .index, .binary: return 2
+        case let .call(_, n), let .host(_, n), let .apply(_, n): return Int(n)
+        case let .concat(n), let .makeList(n): return Int(n)
+        case let .makeRecord(literal): return literal.keys.count
+        case let .each(op, _, _): return op == .reduce ? 2 : 1
+        }
+    }
 }
 
 enum Operand: Hashable {
@@ -164,10 +176,26 @@ public struct Expr: Hashable {
     var iterates = false
     private(set) var refinable = false
     private(set) var extendsLocal = false
+    private var costlyBits: UInt8 = 0
     public var code: [Instr]
     var exec: [Instr] = []
     private var depSet: SlotSet
     private var fieldInfo: ExprFieldDeps?
+
+    private(set) var costlyHeight: Int? {
+        @inline(__always) get { costlyBits & 63 == 0 ? nil : Int(costlyBits & 63) - 1 }
+        set { costlyBits = costlyBits & 192 | (newValue.map { UInt8($0 + 1) } ?? 0) }
+    }
+
+    private(set) var reachesCostly: Bool {
+        @inline(__always) get { costlyBits & 64 != 0 }
+        set { costlyBits = costlyBits & 191 | (newValue ? 64 : 0) }
+    }
+
+    private(set) var asksHost: Bool {
+        get { costlyBits & 128 != 0 }
+        set { costlyBits = costlyBits & 127 | (newValue ? 128 : 0) }
+    }
 
     public var deps: SlotSet {
         @inline(__always) get { depSet }
@@ -283,6 +311,7 @@ public struct Expr: Hashable {
         fileprivate private(set) var callers: [(index: Int, end: Int, lowest: Int)] = []
         fileprivate private(set) var edges: [(index: Int32, base: UInt8?)] = []
         fileprivate private(set) var callsLater = false
+        fileprivate private(set) var shown: [Int32] = []
         private var openSlot: Int?
         private var lowestLocal = Int.max
         private var expression = 0
@@ -345,6 +374,8 @@ public struct Expr: Hashable {
         }
 
         mutating func addBuilding() { builds = true }
+
+        mutating func add(shown index: Int32) { shown.append(index) }
 
         fileprivate mutating func finish(calls: Bool) {
             if calls { callers.append((expression, edges.count, lowestLocal)) }
@@ -461,12 +492,15 @@ public struct Expr: Hashable {
 
     public var lowestLocal: Int { Expr.scanCalls(code) { _, _ in } }
 
-    public static func link(_ exprs: inout [Expr]) {
+    public static func link(_ exprs: inout [Expr], shownBy nodes: [Node] = []) {
         guard exprs.contains(where: \.calls) else { return }
         var facts = Facts()
         for expr in exprs {
             if expr.calls { for instruction in expr.code { facts.add(instruction) } }
             facts.finish(calls: expr.calls)
+        }
+        for node in nodes {
+            for case let .expr(index) in node.props.lazy.map(\.value) { facts.add(shown: index) }
         }
         link(&exprs, facts)
     }
@@ -478,6 +512,16 @@ public struct Expr: Hashable {
                 exprs[Int(f)].extendsLocal = extendsLocal(exprs[Int(f)].code)
             }
         }
+    }
+
+    private static func markCostlyCalls(_ exprs: inout [Expr], _ facts: Facts) {
+        let found = CallCosts.findCostly(in: exprs, facts.callers, facts.edges, shown: facts.shown)
+        for (i, height, asksHost) in found.costly {
+            exprs[i].costlyHeight = height
+            exprs[i].asksHost = asksHost
+            exprs[i].compiles = true
+        }
+        for i in found.reaching { exprs[i].reachesCostly = true }
     }
 
     static func extendsLocal(_ code: [Instr]) -> Bool {
@@ -492,35 +536,51 @@ public struct Expr: Hashable {
                 heights[target] = height
                 return true
             }
-            let taken: Int
             switch code[pc] {
-            case .push, .slot, .local, .localField, .localIndex: taken = 0
-            case .field, .unary: taken = 1
-            case .index, .binary: taken = 2
-            case let .call(_, n), let .host(_, n), let .apply(_, n): taken = Int(n)
-            case let .concat(n), let .makeList(n): taken = Int(n)
-            case let .makeRecord(literal): taken = literal.keys.count
-            case let .each(op, _, _): taken = op == .reduce ? 2 : 1
             case let .jump(target):
                 guard reaches(Int(target), height) else { return false }
-                continue
             case let .jumpIfFalse(target):
                 guard reaches(Int(target), height - 1), reaches(pc + 1, height - 1) else { return false }
-                continue
             case let .shortCircuit(_, target):
                 guard height > 0, reaches(Int(target), height), reaches(pc + 1, height - 1) else { return false }
-                continue
             case .frame, .store: return false
+            default:
+                let taken = code[pc].popCount
+                guard height >= taken, reaches(pc + 1, height - taken + 1) else { return false }
             }
-            guard height >= taken, reaches(pc + 1, height - taken + 1) else { return false }
         }
         return heights[end] == 1
+    }
+
+    func start(before local: Int) -> Expr? {
+        guard let join = code.last else { return nil }
+        var made: [Int] = [], same = 0
+        for (index, instruction) in code.dropLast().enumerated() {
+            switch instruction {
+            case .push, .slot, .field, .binary, .concat, .call(.str, _): if same == index { same += 1 }
+            case let .local(read): if same == index, read < local { same += 1 }
+            default: break
+            }
+            guard made.count >= instruction.popCount else { return nil }
+            made.removeLast(instruction.popCount)
+            made.append(index)
+        }
+        guard made.count == join.popCount, let last = made.dropLast().lastIndex(where: { $0 < same }) else { return nil }
+        let start = Array(code[...made[last]])
+        switch join {
+        case .binary(.add): return Expr(code: start)
+        case .concat: return Expr(code: start + [.concat(UInt16(last + 1))])
+        default: return nil
+        }
     }
 
     static func link(_ exprs: inout [Expr], _ facts: Facts) {
         let callers = facts.callers, edges = facts.edges
         guard !callers.isEmpty else { return }
-        defer { markReduceBodies(&exprs) }
+        defer {
+            markReduceBodies(&exprs)
+            markCostlyCalls(&exprs, facts)
+        }
         var captured: [Int: Int] = [:]
         var visits: [Int] = [], changes: [Int] = []
         if facts.callsLater {
@@ -850,12 +910,6 @@ public enum VM {
         return run(expr, slots, locals, env, program, 0, &steps)
     }
 
-    static func eval(_ expr: Expr, slots: [Value], locals: ValueBuffer, env: LoomEnvironment?, program: [Expr], work: inout Int, stack: inout VMValues) -> Value {
-        var steps = 0
-        defer { work += steps }
-        return run(expr, slots, VMLocals(locals), env, program, 0, &steps, &stack)
-    }
-
     static func eval(_ expr: Expr, slots: [Value], locals: ValueBuffer, env: LoomEnvironment?, program: [Expr], work: inout Int, allowance: Int) -> Value {
         let start = stepLimit - Swift.max(stepLimit, allowance)
         var steps = start
@@ -863,10 +917,14 @@ public enum VM {
         return run(expr, slots, locals, env, program, 0, &steps)
     }
 
-    static func eval(_ expr: Expr, slots: [Value], locals: ValueBuffer, env: LoomEnvironment?, program: [Expr], work: inout Int, allowance: Int, stack: inout VMValues) -> Value {
+    static func eval(_ expr: Expr, slots: [Value], locals: ValueBuffer, env: LoomEnvironment?, program: [Expr], work: inout Int, allowance: Int = stepLimit, stack: inout VMValues) -> Value {
         let start = stepLimit - Swift.max(stepLimit, allowance)
         var steps = start
         defer { work += steps - start }
+        let value = run(expr, slots, VMLocals(locals), env, program, 0, &steps, &stack)
+        guard steps > stepLimit, stack.calls != nil else { return value }
+        stack.calls = nil
+        steps = start
         return run(expr, slots, VMLocals(locals), env, program, 0, &steps, &stack)
     }
 
@@ -919,6 +977,34 @@ public enum VM {
         case .none: break
         }
         return interpret(expr, from: 0, slots, locals, env, program, depth, &steps, &stack)
+    }
+
+    static func reachesDepthLimit(_ depth: Int, _ height: Int) -> Bool {
+        depth % tailDepthUnit + height > callDepthLimit || depth / tailDepthUnit + height > tailDepthLimit
+    }
+
+    @inline(__always)
+    static func enter(_ callee: Expr, _ n: Int, _ slots: [Value], _ env: LoomEnvironment?, _ program: [Expr], _ depth: Int, _ steps: inout Int, _ stack: inout VMValues) -> Value {
+        let base = stack.count - n
+        guard case let .frame(s)? = callee.code.first else {
+            return run(callee, slots, VMLocals(frame: base, size: n), env, program, depth, &steps, &stack)
+        }
+        let size = Swift.max(n, Int(s))
+        stack.appendNulls(size - n)
+        return interpret(callee, from: 1, slots, VMLocals(frame: base, size: size), env, program, depth, &steps, &stack)
+    }
+
+    static func enter(_ callee: Expr, _ given: ContiguousArray<Value>, _ slots: [Value], _ env: LoomEnvironment?, _ program: [Expr], _ depth: Int, _ calls: CallMemory, _ steps: inout Int) -> Value {
+        let owner = VMStack.current
+        var stack = owner.take()
+        let base = stack.count
+        for value in given { stack.append(value) }
+        stack.calls = calls
+        let r = enter(callee, given.count, slots, env, program, depth, &steps, &stack)
+        stack.calls = nil
+        stack.trim(to: base)
+        owner.give(&stack)
+        return r
     }
 
     @inline(__always)
@@ -1097,16 +1183,17 @@ public enum VM {
                 }
                 let callee = program[Int(f)]
                 let base = stack.count - n
-                stack.probe?.enter(f, base: base, count: n)
+                let next = depth + (tail ? tailDepthUnit : 1)
                 let r: Value
-                if case let .frame(s)? = callee.code.first {
-                    let size = Swift.max(n, Int(s))
-                    stack.appendNulls(size - n)
-                    r = interpret(callee, from: 1, slots, VMLocals(frame: base, size: size), env, program, depth + (tail ? tailDepthUnit : 1), &steps, &stack)
+                if let height = callee.costlyHeight, let calls = stack.calls, calls.seeks(f) {
+                    r = calls.value(f, depth: next, height: height, ContiguousArray(stack.suffix(n)), slots, program, &steps, compile: false, seeks: true) {
+                        enter(callee, n, slots, env, program, next, &$0, &stack)
+                    }
                 } else {
-                    r = run(callee, slots, VMLocals(frame: base, size: n), env, program, depth + (tail ? tailDepthUnit : 1), &steps, &stack)
+                    stack.probe?.enter(f, base: base, count: n)
+                    r = enter(callee, n, slots, env, program, next, &steps, &stack)
+                    stack.probe?.leave()
                 }
-                stack.probe?.leave()
                 stack.trim(to: base)
                 steps += 1 + cost(r)
                 if steps > stepLimit { return .null }

@@ -193,7 +193,7 @@ mod tests {
         let id = sticker("plane.tgs");
         assert_eq!(shown(id, 3, &[76.], 2.), Some((152, 152)));
         for _ in 0..3 * SPAN {
-            assert_ne!(loom_image_keep(id), 0);
+            assert_ne!(loom_image_keep(id, 0), 0);
             STORE.with_borrow_mut(retire_idle);
         }
         assert!(!paint(id, 3, &[76.], 2.));

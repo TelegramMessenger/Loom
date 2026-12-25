@@ -94,20 +94,20 @@ struct Prelude {
             let parameters: [String]?
 
             init(_ value: Value) throws {
-                let fields = try Fields(value)
-                base = try fields.text("base")
-                variant = try fields.text("variant")
-                component = try fields.text("component")
-                map = try fields["map"].map { try Fields($0).record.reduce(into: [:]) { $0[$1.key] = try Fields.text($1.value) } }
-                content = try fields["content"].map { if case let .bool(flag) = $0 { flag } else { throw Fields.Mismatch() } }
-                parameters = try fields.texts("parameters")
+                let fields = try LoomRecordFields(value)
+                base = try fields.optionalText("base")
+                variant = try fields.optionalText("variant")
+                component = try fields.optionalText("component")
+                map = try fields.optional("map") { try LoomRecordFields($0).record.reduce(into: [:]) { $0[$1.key] = try LoomRecordFields.text($1.value) } }
+                content = try fields.optional("content", LoomRecordFields.flag)
+                parameters = try fields.optionalTexts("parameters")
             }
         }
 
         let contracts: [String: Link]
 
         init(_ value: Value) throws {
-            contracts = try Fields(Fields(value)["contracts"]).record.reduce(into: [:]) { $0[$1.key] = try Link($1.value) }
+            contracts = try LoomRecordFields(LoomRecordFields(value)["contracts"]).record.reduce(into: [:]) { $0[$1.key] = try Link($1.value) }
         }
     }
 
@@ -155,16 +155,16 @@ struct Prelude {
             let returnType, sensitive: String?
 
             init(_ value: Value) throws {
-                let fields = try Fields(value)
-                name = try Fields.text(fields["name"])
-                summary = try Fields.text(fields["summary"])
-                kind = try Fields.text(fields["kind"])
-                access = try Fields.text(fields["access"])
-                parameters = try fields.texts("parameters")
-                parameterTypes = try fields.texts("parameterTypes")
-                optional = try fields["optional"].map { if case let .int(count) = $0 { count } else { throw Fields.Mismatch() } }
-                returnType = try fields.text("returnType")
-                sensitive = try fields.text("sensitive")
+                let fields = try LoomRecordFields(value)
+                name = try fields.text("name")
+                summary = try fields.text("summary")
+                kind = try fields.text("kind")
+                access = try fields.text("access")
+                parameters = try fields.optionalTexts("parameters")
+                parameterTypes = try fields.optionalTexts("parameterTypes")
+                optional = try fields.optional("optional", LoomRecordFields.integer)
+                returnType = try fields.optionalText("returnType")
+                sensitive = try fields.optionalText("sensitive")
             }
         }
 
@@ -173,30 +173,29 @@ struct Prelude {
         let functions: [Function]
 
         init(_ value: Value) throws {
-            let fields = try Fields(value)
-            name = try Fields.text(fields["name"])
-            summary = try Fields.text(fields["summary"])
-            scope = try fields.text("scope")
-            sensitive = try fields.text("sensitive")
-            functions = try Fields.list(fields["functions"]).map(Function.init)
+            let fields = try LoomRecordFields(value)
+            name = try fields.text("name")
+            summary = try fields.text("summary")
+            scope = try fields.optionalText("scope")
+            sensitive = try fields.optionalText("sensitive")
+            functions = try fields.list("functions", Function.init)
         }
     }
 
     private static func sensitivity(_ name: String?) throws -> LoomSensitivity? {
         guard let name else { return nil }
-        guard let known = LoomSensitivity.allCases.first(where: { "\($0)" == name }) else { throw Failure("unknown sensitivity \(name)") }
+        guard let known = LoomSensitivity(named: name) else { throw Failure("unknown sensitivity \(name)") }
         return known
     }
 
     private static func registry(_ file: Data?) throws -> LoomLibraries {
         guard let file else { return .standard }
-        let kinds: [String: LoomFunction.Kind] = ["action": .action, "async": .async, "pure": .pure, "source": .source]
         let declared = LoomLibraries()
         for library in LoomLibraries.standard.libraries.values { declared.declare(library) }
-        for entry in try decode(file, { try Fields.list($0).map(Declaration.init) }) where entry.scope != "host" {
+        for entry in try decode(file, { try LoomRecordFields.list($0, Declaration.init) }) where entry.scope != "host" {
             let prefix = entry.name + "."
             declared.declare(LoomLibrary(name: entry.name, summary: entry.summary, sensitive: try sensitivity(entry.sensitive), functions: try entry.functions.map { f in
-                guard let kind = kinds[f.kind], let access = LoomAccess.allCases.first(where: { $0.name == f.access }) else { throw Failure("bad declaration \(f.name)") }
+                guard let kind = LoomFunction.Kind(named: f.kind), let access = LoomAccess(named: f.access) else { throw Failure("bad declaration \(f.name)") }
                 return LoomFunction(f.name.hasPrefix(prefix) ? f.name : prefix + f.name, f.parameters ?? [], parameterTypes: f.parameterTypes ?? [],
                                     optional: f.optional ?? 0, kind: kind, access: access, returnType: f.returnType, sensitive: try sensitivity(f.sensitive), summary: f.summary)
             }))
@@ -234,32 +233,5 @@ struct Prelude {
             registry.implementAction("ui.unfocus") { _, call in (call.renderer as? Screen)?.endEditing() }
         }
         return registry
-    }
-}
-
-private struct Fields {
-    struct Mismatch: Error {}
-
-    let record: LoomRecord
-
-    init(_ value: Value?) throws {
-        guard case let .record(record)? = value else { throw Mismatch() }
-        self.record = record
-    }
-
-    subscript(key: String) -> Value? { record[key].flatMap { $0.isNull ? nil : $0 } }
-
-    func text(_ key: String) throws -> String? { try self[key].map(Self.text) }
-
-    func texts(_ key: String) throws -> [String]? { try self[key].map { try Self.list($0).map(Self.text) } }
-
-    static func text(_ value: Value?) throws -> String {
-        guard case let .string(text)? = value else { throw Mismatch() }
-        return text
-    }
-
-    static func list(_ value: Value?) throws -> [Value] {
-        guard case let .list(items)? = value else { throw Mismatch() }
-        return items
     }
 }

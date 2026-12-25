@@ -77,4 +77,21 @@ final class PaletteTests: XCTestCase {
         XCTAssertEqual(palette.ink(.token("card"))?.packed, 0xff3b_30ff)
         XCTAssertEqual(palette.ink(.token("text"))?.packed, 0x0000_00ff)
     }
+
+    func testFontFaceFollowsSharedPrecedenceAndThemeFileRejectsShortHex() throws {
+        let palette = try Palette(file: nil, name: "Day")
+        let digitsOverMono = palette.face(FontSpec(monospaced: true, digits: true))
+        XCTAssertEqual(digitsOverMono.family, Palette.system)
+        XCTAssertTrue(digitsOverMono.tabular)
+        let appDesign = palette.face(FontSpec(design: FontSpec.designCode("app")))
+        XCTAssertEqual(appDesign.family, Palette.system)
+        let mono = palette.face(FontSpec(monospaced: true))
+        XCTAssertEqual(mono.family, Palette.monospaced)
+        XCTAssertFalse(mono.tabular)
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data(##"{"Bad": {"colors": {"accent": "#123"}, "fonts": {}, "isDark": false}}"##.utf8).write(to: file)
+        XCTAssertThrowsError(try Palette(file: file, name: "Bad"))
+    }
 }

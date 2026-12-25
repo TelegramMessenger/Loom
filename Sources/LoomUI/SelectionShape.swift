@@ -90,23 +90,18 @@ extension LoomSelectionShape {
     }
 
     public static func svg(_ path: CGPath, offset: CGPoint = .zero) -> String {
-        var out = ""
-        func f(_ v: CGFloat) -> String {
-            let r = (v * 100).rounded() / 100
-            return r == r.rounded() ? String(Int(r)) : String(format: "%.2f", Double(r))
-        }
-        func p(_ pt: CGPoint) -> String { f(pt.x + offset.x) + " " + f(pt.y + offset.y) }
+        var parts: [String] = []
         path.applyWithBlock { element in
             let e = element.pointee
             switch e.type {
-            case .moveToPoint: out += "M" + p(e.points[0]) + " "
-            case .addLineToPoint: out += "L" + p(e.points[0]) + " "
-            case .addQuadCurveToPoint: out += "Q" + p(e.points[0]) + " " + p(e.points[1]) + " "
-            case .addCurveToPoint: out += "C" + p(e.points[0]) + " " + p(e.points[1]) + " " + p(e.points[2]) + " "
-            case .closeSubpath: out += "Z "
+            case .moveToPoint: parts.append(svgCommand("M", [e.points[0]], offset: offset))
+            case .addLineToPoint: parts.append(svgCommand("L", [e.points[0]], offset: offset))
+            case .addQuadCurveToPoint: parts.append(svgCommand("Q", [e.points[0], e.points[1]], offset: offset))
+            case .addCurveToPoint: parts.append(svgCommand("C", [e.points[0], e.points[1], e.points[2]], offset: offset))
+            case .closeSubpath: parts.append("Z")
             @unknown default: break
             }
         }
-        return out.trimmingCharacters(in: .whitespaces)
+        return parts.joined(separator: " ")
     }
 }

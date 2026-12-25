@@ -61,7 +61,7 @@ package struct ModalMorphFrame {
     package let shadowOpacity: CGFloat
     package let borderWidth: CGFloat
     package let backgroundOpacity: CGFloat
-    let dimOpacity: CGFloat
+    package let dimOpacity: CGFloat
     let controlSize: CGSize
     package let controlOpacity: CGFloat
     package let contentPosition: CGPoint

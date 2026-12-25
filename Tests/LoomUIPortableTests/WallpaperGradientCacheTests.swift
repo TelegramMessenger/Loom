@@ -46,6 +46,18 @@ final class WallpaperGradientCacheTests: XCTestCase {
                                              currentColors: colorsA, currentSize: CGSize(width: 10, height: 10), currentPhase: 2),
             .still(size: size, phase: 3)
         )
+        XCTAssertEqual(
+            LoomWallpaperGradientPlan.update(bounds: bounds, rgb: colorsA, phase: 3, duration: 0.4,
+                                             currentColors: colorsA, currentSize: size, currentPhase: 2, reducesMotion: true),
+            .still(size: size, phase: 3)
+        )
+        for badDuration in [Double.infinity, .nan] {
+            XCTAssertEqual(
+                LoomWallpaperGradientPlan.update(bounds: bounds, rgb: colorsA, phase: 3, duration: badDuration,
+                                                 currentColors: colorsA, currentSize: size, currentPhase: 2),
+                .still(size: size, phase: 3)
+            )
+        }
     }
 
     func testMorphFramesReuseAdjacentStepsAndSkipNilResults() {

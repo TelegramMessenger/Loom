@@ -20,6 +20,18 @@ final class TextFieldRulesTests: XCTestCase {
         XCTAssertEqual(type("ab", over: NSRange(location: 0, length: 0), in: "", allow: ""), .keep)
     }
 
+    func testDigitsOfAnotherScriptAreTypedAsTheOnesThePatternTakes() {
+        let at = NSRange(location: 1, length: 1)
+        for typed in ["٥", "۵", "५", "৫", "５"] {
+            XCTAssertEqual(type(typed, over: at, in: "123"), .rewrite("5", replacing: at), typed)
+            XCTAssertEqual(type(typed, over: at, in: "123", allow: ""), .keep, typed)
+            XCTAssertEqual(type(typed, over: at, in: "123", allow: #"\p{Nd}*"#), .keep, typed)
+            XCTAssertEqual(type(typed, over: at, in: "123", allow: "[a-z]*"), .restore("2", replacing: at, selection: at), typed)
+        }
+        XCTAssertEqual(type("۱,۵5", over: at, in: "123", allow: "[0-9,]*"), .rewrite("1,55", replacing: NSRange(location: 1, length: 4)))
+        XCTAssertEqual(type("۵x", over: at, in: "123"), .restore("2", replacing: NSRange(location: 1, length: 2), selection: at))
+    }
+
     func testRangesCountUTF16() {
         XCTAssertEqual(type("é", over: NSRange(location: 2, length: 0), in: "👍1"),
                        .restore("", replacing: NSRange(location: 2, length: 1), selection: NSRange(location: 2, length: 0)))

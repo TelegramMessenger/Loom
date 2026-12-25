@@ -247,4 +247,33 @@ final class AudioStopTests: XCTestCase {
             session.stop(key: "tone", fade: 0)
         }
     }
+
+    private func pumpWithoutUpdate(_ seconds: Double) {
+        var remaining = Int(seconds * LoomAudioEngine.sampleRate)
+        while remaining > 0 {
+            let count = min(LoomAudioEngine.offlineChunk, remaining)
+            XCTAssertTrue(engine.pump(frames: count))
+            remaining -= count
+        }
+    }
+
+    func testEndedMusicIsNoLongerReportedAsPlayingBeforeUpdate() {
+        session.playMusic(clip(0.1, "song"), fade: 0, loop: false)
+        XCTAssertTrue(session.isPlaying("song"))
+        XCTAssertTrue(session.hasActivity)
+        XCTAssertEqual(session.currentMusic, "song")
+        pumpWithoutUpdate(0.25)
+        XCTAssertFalse(session.isPlaying("song"))
+        XCTAssertFalse(session.hasActivity)
+        XCTAssertEqual(session.currentMusic, "")
+    }
+
+    func testEndedMusicDoesNotRestartWhenTheSoundDeviceIsLostBeforeUpdate() {
+        session.playMusic(clip(0.1, "song"), fade: 0, loop: false)
+        pumpWithoutUpdate(0.25)
+        session.restartSounds(startedBefore: .max)
+        XCTAssertEqual(session.currentMusic, "")
+        XCTAssertFalse(session.isPlaying("song"))
+        XCTAssertEqual(render(0.1), 0)
+    }
 }

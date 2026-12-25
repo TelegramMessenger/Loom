@@ -25,7 +25,7 @@ final class DocumentSearchField: LoomSearchField {
 
     override func change(state: State, animated: Bool) {
         guard let element, let owner, state != self.state else { return }
-        if state == .none { owner.surface.closeSearch(in: element) } else { _ = owner.surface.focusInput(element) }
+        if state == .none { owner.surface.closeSearch(in: element) } else { _ = owner.surface.focusInput(element, selectAll: false) }
     }
 
     override func setString(_ string: String) {

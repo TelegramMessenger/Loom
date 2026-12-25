@@ -11,8 +11,8 @@ public final class LoomViewInput: LoomFocusObserver {
     init(_ element: Element, in view: LoomView) { (self.element, self.view) = (element, view) }
 
     public func focusChanged(_ focused: Bool) {
-        guard focused, let view, let element else { return }
-        _ = view.surface.focusInput(element)
+        guard let view, let element else { return }
+        if focused { _ = view.surface.focusInput(element, selectAll: false) } else if view.focusedOwnInput == nil { view.surface.leaveInput(element) }
     }
 }
 
@@ -20,7 +20,7 @@ extension LoomViewInput: LoomFocusProxy {
     package var focusHost: LoomFocusHost? { view }
 
     package var resolvedFocus: LoomFocusTarget? {
-        guard let view, let element, view.isRendered(element), !element.style.disabled else { return nil }
+        guard let view, let element, view.isBuilt(element), !element.style.disabled else { return nil }
         return view.inputTarget(of: element)
     }
 }
@@ -86,7 +86,9 @@ public extension LoomView {
     var focusesKeyField: Bool { focusedInput.map { [.timePicker, .codeField, .keyEntry].contains($0.kind) } == true }
     var focusesCodeField: Bool { focusedInput?.kind == .codeField }
 
-    func isRendered(_ element: Element) -> Bool { committed && element.isShown(in: runtime.root) && element.isOnShownPage }
+    func isRendered(_ element: Element) -> Bool { isBuilt(element) && !element.isOutsideRenderedRows }
+
+    internal func isBuilt(_ element: Element) -> Bool { committed && element.isShown(in: runtime.root) && element.isOnShownPage }
 
     func elementActivated(_ element: Element) { activeElement = element }
 
@@ -159,10 +161,6 @@ public extension LoomView {
     func renderedFrame(_ element: Element) -> CGRect {
         RenderedInspection.childBounds(element, frame: renderedFrame) ?? rect(of: element)
     }
-
-    func deepestElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? { hosted.hit(point, where: match)?.element }
-
-    func interactiveElement(at point: CGPoint) -> Element? { deepestElement(at: point, where: isInteractive) }
 
     func hasControl(at point: CGPoint) -> Bool {
         guard !isHidden, bounds.contains(point) else { return false }
@@ -269,10 +267,21 @@ public extension LoomView {
     func releasePointerLock() { surface.releasePointerLock() }
 
     @discardableResult
-    func focusField(id: String) -> Bool {
+    func focusField(id: String, selectAll: Bool = false) -> Bool {
         updateIfPending()
         guard let window, let input = element(id: id).flatMap(LoomInputLookup.input), !input.style.disabled else { return false }
-        return window.makeFirstResponder(inputTarget(of: input))
+        let target = inputTarget(of: input)
+        guard window.makeFirstResponder(target) else { return false }
+        if selectAll { selectText(of: target) }
+        return true
+    }
+
+    private func selectText(of target: LoomFocusTarget) {
+        if let input = target as? LoomViewInput, let element = input.element {
+            _ = input.view?.surface.focusInput(element, selectAll: true)
+        } else {
+            _ = (target as? LoomView)?.documentTextInput?.performCommand("selectAll:")
+        }
     }
 
     func firstTextInputResponder() -> LoomFocusTarget? {
@@ -303,6 +312,17 @@ extension LoomView: LoomInteractionHost {
 
     func attachInteractionProxy(_ proxy: LoomInteractionView) {
         if proxy.superview !== self { addSubview(proxy, positioned: .below, relativeTo: nil) }
+    }
+}
+
+extension Element {
+    var isOutsideRenderedRows: Bool {
+        var node = self
+        while let list = node.parent {
+            if list.isLazy, !list.renderedRange.isEmpty, let index = node.locals.last?.asInt, !list.renderedRange.contains(index), list.pinnedHeader?.row !== node { return true }
+            node = list
+        }
+        return false
     }
 }
 #endif

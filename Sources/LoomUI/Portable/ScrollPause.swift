@@ -44,6 +44,8 @@ struct LoomPausedScroll {
         case fly(to: CGFloat, duration: Double)
     }
 
+    static let timing = LoomTiming.named("easeOut")
+
     let scroll: Element
     let endsAtBottom: Bool
     let target: CGFloat

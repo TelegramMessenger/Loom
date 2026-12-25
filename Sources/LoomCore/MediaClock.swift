@@ -82,8 +82,8 @@ public struct LoomMediaClock {
         if plays {
             if let held { start = now - held }
             held = nil
-        } else if held == nil {
-            held = max(0, now - start)
+        } else {
+            hold(at: now)
         }
         let elapsed = held ?? max(0, now - start), pass = next.repeats ? (elapsed / length).rounded(.down) : 0
         let ended = !next.repeats && elapsed >= length
@@ -91,6 +91,14 @@ public struct LoomMediaClock {
         let reached = Int(min(pass, 1e9)) * range.count + frame - range.lowerBound
         passed(source, timeline, range, to: ended ? range.count : reached, &events)
         return Shown(frame: frame, moves: plays && !ended, events: events)
+    }
+
+    public mutating func leaveSight(at now: Double) {
+        if run?.repeats == true { hold(at: now) }
+    }
+
+    private mutating func hold(at now: Double) {
+        if held == nil { held = max(0, now - start) }
     }
 
     private mutating func passed(_ source: LoomMediaSource, _ timeline: LoomMediaTimeline, _ range: ClosedRange<Int>, to reached: Int, _ events: inout [Value]) {

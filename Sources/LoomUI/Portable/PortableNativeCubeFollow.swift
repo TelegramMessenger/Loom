@@ -6,8 +6,8 @@ import LoomGeometry
 import LoomNavigation
 
 package enum LoomCubeTurn {
-    package static let key = "loom.cube"
-    package static let fadeKey = "loom.cubeFade"
+    package static let key = LoomCubeTurnPlan.key
+    package static let fadeKey = LoomCubeTurnPlan.fadeKey
     package static let samples = LoomCubeTurnPlan.samples
     package static let duration = LoomCubeTurnPlan.duration
 
@@ -72,7 +72,7 @@ extension LoomView {
         guard runtime.document.uses(.cube), element.kind == .media, !isScrolled(element),
               presentation(of: element) == nil, raisedSpace(of: element) == nil,
               LoomCubeGeometry.faceState(of: element) != nil else { return place(of: element) }
-        return LoomStillPoses().unposedFrameInRoot(element)
+        return hosted.host.unposedFrameInRoot(element)
     }
 
     func followCubes() {
@@ -142,7 +142,7 @@ extension LoomView {
             cubeFollowers[id] = CubeFollower(view: view, wasHidden: view.isHidden)
         }
         guard let layer = view.layer else { return }
-        let poses = LoomStillPoses()
+        let poses = hosted.host
         let containerFrame = poses.unposedFrameInRoot(face.container)
         let elementFrame = poses.unposedFrameInRoot(element)
         let cube = face.state.box.map { $0.offsetBy(dx: containerFrame.minX, dy: containerFrame.minY) } ?? containerFrame

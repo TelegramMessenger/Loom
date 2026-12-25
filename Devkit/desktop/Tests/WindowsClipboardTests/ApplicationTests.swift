@@ -5,6 +5,7 @@ import PlatformServices
 import XCTest
 @testable import WindowsClipboard
 #if os(Windows)
+import CLoomHost
 import WinSDK
 #endif
 
@@ -189,7 +190,51 @@ final class ApplicationTests: XCTestCase {
         XCTAssertFalse(Platform.current.application.isRunning)
     }
 
+    private final class Icon: PlatformApplicationIcon {
+        let size = CGSize(width: 1, height: 1)
+        func bitmap(pixelSize: CGSize) -> PlatformImage? { PlatformImage(width: 1, height: 1, pixels: PlatformPixels(premultipliedRGBA: Data([0, 0, 255, 255]))) }
+    }
+
+    func testTheWindowsGetTheIconOfTheApplicationAndItsReset() {
+        var icons: [PlatformApplicationIcon?] = []
+        let host = WindowsHostApplication(base: Platform.current.application, makeStatusItem: nil, appearance: nil, taskbar: nil, control: HostWindowControl(icon: { icons.append($0) }))
+        let icon = Icon()
+        host.icon = icon
+        XCTAssertTrue(host.icon === icon)
+        host.icon = nil
+        XCTAssertNil(host.icon)
+        XCTAssertEqual(icons.map { $0 === icon }, [true, false])
+    }
+
     #if os(Windows)
+    func testAWindowOpensWithTheChosenIconAndGivesItBack() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["LOOM_ICON_SMOKE"] == "1")
+        let saved = Platform.current, title = "Loom icon test"
+        defer { Platform.install(saved) }
+        WindowsPlatform.install()
+        loom_host_attend { WindowsPlatform.drain() }
+        let application = Platform.current.application
+        application.icon = Icon()
+        var icons: [[Bool]] = []
+        Thread.detachNewThread {
+            func wait(_ shown: Bool) {
+                var icon = [!shown, !shown]
+                for _ in 0..<100 where icon != [shown, shown] {
+                    Thread.sleep(forTimeInterval: 0.1)
+                    guard let window = FindWindowW(nil, Array(title.utf16) + [0]) else { continue }
+                    icon = [ICON_SMALL, ICON_BIG].map { SendMessageW(window, UINT(WM_GETICON), WPARAM($0), 0) != 0 }
+                }
+                icons.append(icon)
+            }
+            wait(true)
+            WindowsPlatform.onMain { application.icon = nil }
+            wait(false)
+            WindowsPlatform.onMain { loom_host_quit() }
+        }
+        XCTAssertTrue(loom_host_run(title, 300, 200, { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }))
+        XCTAssertEqual(icons, [[true, true], [false, false]])
+    }
+
     func testANativeWindowIsWatchedUntilItIsDestroyed() throws {
         let window = try XCTUnwrap(CreateWindowExW(DWORD(WS_EX_NOACTIVATE), Array("STATIC".utf16) + [0], nil, DWORD(WS_OVERLAPPEDWINDOW), 0, 0, 80, 80, nil, nil, nil, nil))
         run { [self] host, application in

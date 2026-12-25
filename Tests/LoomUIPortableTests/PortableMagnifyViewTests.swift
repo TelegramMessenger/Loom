@@ -137,6 +137,9 @@ final class PortableMagnifyViewTests: XCTestCase {
         XCTAssertTrue(send(.scroll, at: CGPoint(x: 100, y: 100)) { $0.scrollingDeltaX = 15 })
         XCTAssertEqual(content.frame.minX, before.x + 15, accuracy: 1)
         XCTAssertEqual(content.frame.minY, before.y, accuracy: 0.01)
+        XCTAssertTrue(send(.scroll, at: CGPoint(x: 100, y: 100)) { $0.scrollingDeltaY = -12 })
+        XCTAssertEqual(content.frame.minX, before.x + 15, accuracy: 1)
+        XCTAssertEqual(content.frame.minY, before.y - 12, accuracy: 1)
     }
 
     func testASmartZoomGlidesToItsPlaceAndBack() {

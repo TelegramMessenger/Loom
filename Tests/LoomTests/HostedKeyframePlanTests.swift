@@ -110,22 +110,23 @@ final class HostedKeyframePlanTests: XCTestCase {
 
     func testTimesApplyOnlyToATrackOfTheSameLength() throws {
         let plan = try XCTUnwrap(plan(["opacity": [0, 1, 0], "x": [0, 1], "times": [0, 0.3, 1], "duration": 1]))
-        XCTAssertEqual(plan.times(for: 3), [0, 0.3, 1])
-        XCTAssertNil(plan.times(for: 2))
+        XCTAssertEqual(plan.frames.times(for: 3), [0, 0.3, 1])
+        XCTAssertNil(plan.frames.times(for: 2))
     }
 
     func testATrackIsShownBeforeItStartsAndAfterItEndsOnlyWhenAsked() throws {
-        func fill(_ extra: LoomRecord) throws -> LoomHostedKeyframePlan.Fill {
+        func shown(_ extra: LoomRecord) throws -> [Bool] {
             var record: LoomRecord = ["opacity": [0, 1], "duration": 1]
             for (key, value) in extra { record[key] = value }
-            return try XCTUnwrap(plan(.record(record))).fill
+            let plan = try XCTUnwrap(plan(.record(record)))
+            return [plan.startsLater, plan.keeps]
         }
-        XCTAssertEqual(try fill([:]), .removed)
-        XCTAssertEqual(try fill(["delay": 0.1]), .backwards)
-        XCTAssertEqual(try fill(["since": 12]), .backwards)
-        XCTAssertEqual(try fill(["keep": true]), .forwards)
-        XCTAssertEqual(try fill(["keep": true, "delay": 0.1]), .both)
-        XCTAssertEqual(try fill(["keep": true, "since": 12]), .both)
+        XCTAssertEqual(try shown([:]), [false, false])
+        XCTAssertEqual(try shown(["delay": 0.1]), [true, false])
+        XCTAssertEqual(try shown(["since": 12]), [true, false])
+        XCTAssertEqual(try shown(["keep": true]), [false, true])
+        XCTAssertEqual(try shown(["keep": true, "delay": 0.1]), [true, true])
+        XCTAssertEqual(try shown(["keep": true, "since": 12]), [true, true])
     }
 
     func testOneCurveCanCoverTheWholeTimeline() {
@@ -184,5 +185,21 @@ final class HostedKeyframePlanTests: XCTestCase {
         XCTAssertNil(LoomHostedFade(["transition": "push", "duration": 1]))
         XCTAssertNil(LoomHostedFade(["transition": "fade", "duration": 0]))
         XCTAssertNil(LoomHostedFade(["transition": "fade"]))
+    }
+
+    func testHostedClipPlanFitsProportionalCornersAndFiltersZeroDurationCurves() throws {
+        let size = CGSize(width: 20, height: 10)
+        let proportional = try XCTUnwrap(LoomHostedClipPlan(["corners": ["topLeading": 15, "topTrailing": 15, "curve": "path"], "animation": ["duration": 0.2, "curve": "easeOut"]], size: size))
+        XCTAssertEqual(proportional.corners, LoomCornerGeometry(topLeading: 10, topTrailing: 10, bottomLeading: 0, bottomTrailing: 0))
+        XCTAssertEqual(proportional.curve?.duration, 0.2)
+        let zeroDuration = try XCTUnwrap(LoomHostedClipPlan(["corners": ["all": 8], "animation": ["duration": 0, "curve": "easeOut"]], size: size))
+        XCTAssertEqual(zeroDuration.duration, 0)
+        XCTAssertNil(zeroDuration.curve)
+        let stroke = try XCTUnwrap(plan(["strokeEnd": [0, 1], "duration": 1]))
+        XCTAssertFalse(stroke.strokeMask { _ in 1 }.valid)
+        let plain = try XCTUnwrap(plan(["opacity": [0, 1], "duration": 1]))
+        let checked = plain.strokeMask { _ in 1 }
+        XCTAssertTrue(checked.valid)
+        XCTAssertNil(checked.mask)
     }
 }

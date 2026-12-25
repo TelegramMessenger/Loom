@@ -85,6 +85,7 @@ public final class Look {
     var reach: Area?
     var traced: TracedPath?
     let path: LoomTextPathSpec?
+    let scrollPath: LoomScrollPath?
     var pathText: TextAlongPath?
     var tiles: (generation: UInt64, draw: HostedText.Tiles)?
     var outline: PathShape?
@@ -120,7 +121,8 @@ public final class Look {
         shadow = BoxShadow(LoomShadowPlan(s), palette)
         surface = Self.surface(e, shadow, palette)
         hasMatrix = LoomTransform3D(e) != nil
-        posed = holdsBody || hasMatrix || !s.panel3d.isNull || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || !s.rotation3D.isNull
+        scrollPath = LoomScrollPath(e)
+        posed = holdsBody || hasMatrix || scrollPath != nil || !s.panel3d.isNull || s.scale != 1 || s.scaleX != 1 || s.scaleY != 1 || s.rotation != 0 || s.offsetX != 0 || s.offsetY != 0 || !s.rotation3D.isNull
         path = e.kind == .text ? LoomTextPathSpec(s.alongPath) : nil
         isFractional = s.fractionalFrame && e.needsLayer
         isPlain = !isFractional && path == nil && opacity == 1 && blur == 0 && blend == nil && !posed && !oneSided && !guarded && !hasParticleOverlay && !hasMask && shadow?.plan.usesPath != false && !isShaded
@@ -129,7 +131,7 @@ public final class Look {
         rounded = s.cornerRadius != 0 || !s.corners.isNull
         let isSimple = path == nil && s.gradient.fields?["space"] == nil && blur == 0 && blend == nil && !guarded && !hasParticleOverlay && !isShaded && !groups && !cuts && !scrolls && s.rotation3D.isNull && !hasMatrix
             && s.ripple == nil && s.checkmark.isEmpty && s.scrub == nil && !s.contentMode.hasPrefix("viewport") && s.secretText.isEmpty
-        repeats = isSimple && s.replicate.isNull && s.mask.asString != "content" && (backdrop.isNull || GlassLook.isBaked(backdrop))
+        repeats = isSimple && scrollPath == nil && s.replicate.isNull && s.mask.asString != "content" && (backdrop.isNull || GlassLook.isBaked(backdrop))
         turnsExactly = isSimple && !hasMask && backdrop.isNull && shadow == nil && !holdsBody && (s.pathData.isEmpty ? isFrameOnly : !draws && !e.hasChildren && !clips)
     }
 

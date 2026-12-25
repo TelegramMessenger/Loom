@@ -81,11 +81,13 @@ extension LoomViewWindow: LoomRoutedWindow {
 
     private func route(_ event: LoomInputEvent) -> Bool {
         if event.eventKind == .keyDown {
-            if LoomKeyNames.navigation(event.keyCode) == "escape", cancelTextDrag() { return true }
+            if LoomKeyNames.navigation(event.keyCode) == "escape" {
+                if cancelTextDrag() { return true }
+                if let input = focusedTextInput, input.isComposingText { return input.takesKey(event) }
+            }
             return router.key(event, isKeyWindow: { isKeyWindow }) == .invoked || focusedTextInput?.takesKey(event) == true
         }
-        guard event.eventKind != .keyUp else { return false }
-        guard event.eventKind != .modifiersChanged else { return router.pointer(event, blocksSwipe: { false }) }
+        guard event.eventKind != .keyUp, event.eventKind != .modifiersChanged else { return router.pointer(event, blocksSwipe: { false }) }
         if event.eventKind == .exited { pointerLeft(at: event.locationInWindow) } else { mouseLocationOutsideOfEventStream = event.locationInWindow }
         let scrolls = event.eventKind == .scroll, swiped = scrolls && router.isSwiping && event.eventPhase != .began
         if event.eventKind == .secondaryDown { router.abortSwipe() }
@@ -101,6 +103,10 @@ extension LoomViewWindow: LoomRoutedWindow {
             if event.eventKind == .primaryUp { dragTarget = nil }
             return held.takesPointer(event)
         }
+        if let modal = modalBlocking(receiver) {
+            modal.deliver(event)
+            return event.eventKind != .exited && (event.eventKind != .scroll || modal.traits.blocksScroll)
+        }
         if event.eventKind == .secondaryDown { return receiver?.responderChain.lazy.compactMap { $0 as? LoomView }.first?.takesOffered(event) == true }
         let hit = chain(from: receiver).first { ($0 as? LoomView)?.takesOffered(event) == true }
         if event.eventKind == .primaryDown { LoomPortableInput.shared.pressedText = (hit as? LoomView).flatMap { $0.documentTextInput == nil ? nil : $0 } }
@@ -108,6 +114,14 @@ extension LoomViewWindow: LoomRoutedWindow {
         let taker = sequence(first: receiver, next: { $0?.superview.map(Optional.some) }).first { ($0 as? LoomMagnifyView)?.takesPointer(event) == true } ?? nil
         if event.eventKind == .primaryDown { dragTarget = taker }
         return taker != nil
+    }
+
+    private func modalBlocking(_ receiver: LoomHostView?) -> LoomModalView? {
+        for view in sequence(first: receiver, next: { $0?.superview }) {
+            if view is LoomView || view is LoomMagnifyView { return nil }
+            if let modal = view as? LoomModalView { return modal }
+        }
+        return nil
     }
 
     private func viewUnder(_ event: LoomInputEvent) -> LoomView? {

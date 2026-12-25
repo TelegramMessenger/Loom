@@ -48,6 +48,12 @@ final class GradientStopTests: XCTestCase {
         XCTAssertNotEqual(clipped, plain)
         let rounded = try render(".keyframes(maskWidth: [40, 40], maskRadius: [16, 16], duration: 1).scrub(by: 0.5)")
         let inverted = try render(".keyframes(maskWidth: [40, 40], maskRadius: [16, 16], maskInvert: true, duration: 1).scrub(by: 0.5)")
+        for (curve, isSame) in [("continuous", false), ("circular", true)] {
+            for (invert, picture) in [("", rounded), (", maskInvert: true", inverted)] {
+                let curved = try render(".keyframes(maskWidth: [40, 40], maskRadius: [16, 16]\(invert), maskCurve: \"\(curve)\", duration: 1).scrub(by: 0.5)")
+                XCTAssertEqual(curved == picture, isSame, curve + invert)
+            }
+        }
         XCTAssertNotEqual(rounded, clipped)
         XCTAssertNotEqual(inverted, rounded)
         XCTAssertNotEqual(inverted, plain)

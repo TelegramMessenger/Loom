@@ -16,6 +16,23 @@ final class ClockTests: XCTestCase {
         XCTAssertTrue(fired)
     }
 
+    func testADelaySetBeforeTheFirstFrameStartsWithThatFrame() {
+        let window = Clock(), nested = Clock()
+        var fired = 0, ticks = 0, cancelled = 0
+        for clock in [window, nested] { clock.uptime = { 100 } }
+        window.advance(to: 60.5)
+        nested.schedule(5) { fired += 1 }
+        _ = nested.timer(.every, 1) { ticks += 1 }
+        let cancel = nested.timer(.every, 1) { cancelled += 1 }
+        for (time, expected) in [(60.5, (0, 0)), (61.4, (0, 0)), (61.5, (0, 1)), (62.4, (0, 1)), (62.5, (0, 2)), (65.4, (0, 3)), (65.5, (1, 4)), (70, (1, 5))] {
+            nested.advance(to: time, with: window)
+            XCTAssertEqual(fired, expected.0, "\(time)")
+            XCTAssertEqual(ticks, expected.1, "\(time)")
+            if time == 61.5 { cancel() }
+        }
+        XCTAssertEqual(cancelled, 1)
+    }
+
     func testARepeatingTimerKeepsItsIntervalAtEveryFrameRate() {
         for rate in [60.0, 144] {
             for (interval, expected) in [(0.01, 1000), (0.04, 250), (0.42, 23)] {

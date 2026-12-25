@@ -1,3 +1,4 @@
+import LoomCore
 import XCTest
 @testable import LoomUI
 
@@ -27,10 +28,10 @@ final class KeyframeSamplesTests: XCTestCase {
     }
 
     func testARevealCountsCharactersInAtMostAFewHundredSteps() {
-        XCTAssertEqual(LoomKeyframeSamples.revealCounts(from: 0, to: 4, total: 10), [0, 1, 2, 3, 4])
-        XCTAssertEqual(LoomKeyframeSamples.revealCounts(from: 12, to: 7.6, total: 10), [10, 9, 8])
-        XCTAssertEqual(LoomKeyframeSamples.revealCounts(from: nil, to: -3, total: 10), [0])
-        let long = LoomKeyframeSamples.revealCounts(from: 0, to: 2000, total: 1000)
+        XCTAssertEqual(LoomRevealSteps.counts(from: 0, to: 4, total: 10), [0, 1, 2, 3, 4])
+        XCTAssertEqual(LoomRevealSteps.counts(from: 12, to: 7.6, total: 10), [10, 9, 8])
+        XCTAssertEqual(LoomRevealSteps.counts(from: nil, to: -3, total: 10), [0])
+        let long = LoomRevealSteps.counts(from: 0, to: 2000, total: 1000)
         XCTAssertEqual(long[1], 3)
         XCTAssertEqual(long.last, 1000)
         XCTAssertEqual(long.count, 335)
@@ -44,10 +45,5 @@ final class KeyframeSamplesTests: XCTestCase {
         XCTAssertEqual(LoomKeyframeSamples.roundedRects([10], nil, nil, bounds: bounds, radius: 8)?.first?.radius, 5)
         XCTAssertNil(LoomKeyframeSamples.roundedRects([1, 2], [1], nil, bounds: bounds, radius: 8))
         XCTAssertNil(LoomKeyframeSamples.roundedRects(nil, nil, nil, bounds: bounds, radius: 8))
-    }
-
-    func testStrokeTracksStayInTheirRange() {
-        XCTAssertEqual(["lineDashPhase", "lineWidth", "strokeEnd"].map { LoomKeyframeSamples.stroke($0, -2) }, [-2, 0, 0])
-        XCTAssertEqual(["lineDashPhase", "lineWidth", "strokeStart"].map { LoomKeyframeSamples.stroke($0, 7) }, [7, 7, 1])
     }
 }

@@ -64,14 +64,7 @@ enum ByteWords {
 
     @inline(__always)
     private static func read(_ bytes: [UInt8], _ start: Int) -> UInt64 {
-        UInt64(bytes[start])
-            | UInt64(bytes[start &+ 1]) << 8
-            | UInt64(bytes[start &+ 2]) << 16
-            | UInt64(bytes[start &+ 3]) << 24
-            | UInt64(bytes[start &+ 4]) << 32
-            | UInt64(bytes[start &+ 5]) << 40
-            | UInt64(bytes[start &+ 6]) << 48
-            | UInt64(bytes[start &+ 7]) << 56
+        LoomWireBytes.u64(bytes, at: start)
     }
 
     @inline(__always)

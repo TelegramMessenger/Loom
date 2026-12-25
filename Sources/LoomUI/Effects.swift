@@ -533,7 +533,7 @@ extension Renderer {
             l.paintHost.insertSublayer(layer, at: 0)
             l.hasEffectSublayers = true
         }
-        let canvas = LoomWallpaperLayout.canvas(g["canvas"], screen: Renderer.screenCanvas)
+        let canvas = LoomWallpaperLayout.canvas(plan.canvas, screen: Renderer.screenCanvas)
         if canvas == Renderer.screenCanvas { screenWallpapers.add(e) }
         let frame = canvas.map { CGRect(origin: .zero, size: $0 == Renderer.screenCanvas ? (hostView?.bounds.size ?? root.bounds.size) : $0) } ?? l.bounds
         let curve = l.animating ? l.curve : nil
@@ -564,7 +564,7 @@ extension Renderer {
                 rgb = plan.items.map { LoomWallpaperGradient.rgb(theme.color(ColorRef($0), default: plan.fallback)) }
                 wallpaperColors = (plan.items, rgb)
             }
-            LoomWallpaperGradient.apply(layer, rgb: rgb, phase: plan.phase, duration: min(Double(LoomEffects.number(g["duration"]) ?? 0.5), limits.duration))
+            LoomWallpaperGradient.apply(layer, rgb: rgb, phase: plan.phase, duration: min(plan.duration, limits.duration))
         } else {
             if layer.contents != nil {
                 layer.contents = nil

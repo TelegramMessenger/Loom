@@ -93,6 +93,17 @@ final class PageTests: DocumentsCase {
         XCTAssertEqual(value("clicks"), .int(1))
     }
 
+    func testAPushedPageTakesEscapeBeforeItGoesBack() throws {
+        let page = try search("state panel = true\non key(name) { if name == \"escape\" && panel { panel = false } else { ui.pass() } }", pass: true)
+        try press("escape")
+        rest()
+        XCTAssertTrue(shown === page)
+        XCTAssertEqual(value("panel"), .bool(false))
+        try press("escape")
+        rest()
+        XCTAssertTrue(isBack)
+    }
+
     func testPushAndPopMoveBothPagesAndStop() throws {
         let page = try open("title \"Next\"\nRect().fillWidth().fillHeight()", rests: false)
         func check(from start: CGFloat, to end: CGFloat, line: UInt = #line) {

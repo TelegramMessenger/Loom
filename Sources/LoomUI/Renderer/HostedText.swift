@@ -26,6 +26,7 @@ public struct HostedText {
         var area: CGRect { CGRect(origin: origin, size: hosted.size) }
         private func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - origin.x, y: p.y - origin.y) }
         func covers(_ p: CGPoint) -> Bool { hosted.character(local(p)).isInside }
+        func extends(to p: CGPoint) -> Bool { area.contains(p) ? covers(p) : p.x < area.maxX }
         func offset(_ p: CGPoint, under: Bool) -> Int {
             let found = hosted.character(local(p))
             return text.bytes(NSRange(location: 0, length: under ? found.under : found.nearest))?.upperBound ?? 0
@@ -158,7 +159,7 @@ final class LabelShaper: LoomTextShaper {
 
     func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask? {
         let face = palette.face(FontSpec(font))
-        guard Thread.isMainThread, (0.5...8).contains(scale), face.size == Double(font.pointSize) else { return nil }
+        guard (0.5...8).contains(scale), face.size == Double(font.pointSize) else { return nil }
         return shaper.mask(of: text, face, italic: font.isItalic, scale: Float(scale), x: Float(x))
     }
 }

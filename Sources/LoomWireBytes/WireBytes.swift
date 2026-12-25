@@ -1,9 +1,33 @@
 import Foundation
 
 public enum LoomWireBytes {
+    @inlinable
+    public static func text(_ bytes: ArraySlice<UInt8>) -> String? {
+        var bits: UInt8 = 0
+        for byte in bytes { bits |= byte }
+        let text = String(decoding: bytes, as: UTF8.self)
+        if bits < 0x80 { return text }
+        return text.utf8.elementsEqual(bytes) ? text : nil
+    }
+
+    @inlinable
     public static func text(_ data: Data) -> String? {
         let text = String(decoding: data, as: UTF8.self)
-        return Data(text.utf8) == data ? text : nil
+        return text.utf8.elementsEqual(data) ? text : nil
+    }
+
+    @inlinable
+    @inline(__always)
+    public static func u64(_ bytes: [UInt8], at start: Int) -> UInt64 {
+        precondition(start >= 0 && start < bytes.count - 7)
+        return UInt64(bytes[start])
+            | UInt64(bytes[start &+ 1]) << 8
+            | UInt64(bytes[start &+ 2]) << 16
+            | UInt64(bytes[start &+ 3]) << 24
+            | UInt64(bytes[start &+ 4]) << 32
+            | UInt64(bytes[start &+ 5]) << 40
+            | UInt64(bytes[start &+ 6]) << 48
+            | UInt64(bytes[start &+ 7]) << 56
     }
 
     @inlinable

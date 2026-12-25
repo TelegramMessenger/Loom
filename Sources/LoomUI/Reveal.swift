@@ -96,7 +96,7 @@ extension LoomView {
             self.applyScroll(scroll)
         }
         if flash {
-            let pending = flashRow(row, in: scroll, delay: near ? 0 : LoomRevealMotion.duration)
+            let pending = flashRow(row, in: scroll, delay: LoomRevealMotion.flashDelay(near: near))
             if !near { layer.pendingRevealFlash = pending }
         }
     }
@@ -108,7 +108,7 @@ extension LoomView {
             cardHost: { element in (element.renderObject as? LoomLayer).flatMap { $0 is FlatLayer ? nil : $0 } },
             scrollHost: { ($0.renderObject as? ScrollLayer)?.content }
         )
-        let flash = LoomRevealMotion.flash(frame: frame, color: theme.colorOrNil(.token("focus")) ?? theme.color(nil, default: "accent").copy(alpha: LoomRevealRuntimePlan.fallbackFocusAlpha), delay: delay, in: host)
+        let flash = LoomRevealMotion.flash(frame: frame, color: LoomRevealRuntimePlan.lightColor(theme), delay: delay, in: host)
         (host as? LoomLayer)?.revealFlash = flash
         return flash
     }

@@ -54,8 +54,8 @@ public final class LoomShaders {
                                                  "loom_glasswave_content", "loom_glasswave_multiply", "loom_glasswave_mask", "loom_glasswave_displacement",
                                                  "glasswave_content", "glasswave_multiply", "glasswave_mask", "glasswave_displacement",
                                                  "canvas_vert", "quad_vert", "capture_frag", "downsample_frag", "box_downsample_frag", "glass_frag",
-                                                 "tint_frag", "rim_frag", "foreground_frag", "glass_frag_sdf", "tint_frag_sdf", "rim_frag_sdf", "foreground_frag_sdf", "gc_vert", "gc_vibrant_frag", "gc_vibrant_off_frag", "gc_soften_frag", "gc_over_frag", "gc_over_p_frag", "gc_group_frag", "gc_displace_frag", "gc_displace_native_frag", "gc_mix_frag", "gc_lift_frag", "gc_most_frag", "gc_clip_frag", "loom_glass_diff_frag", "loom_glass_diff_keep_frag", "loom_glass_over_frag",
-                                                 "lg_capture", "lg_copy_tex", "lg_copy_base", "lg_copy_blur", "lg_downsample", "lg_lossy_vert", "lg_lossy_frag", "lg_lossy_back", "lg_lossy_cap_frag", "lg_lossy_cap_back",
+                                                 "tint_frag", "rim_frag", "foreground_frag", "glass_frag_sdf", "tint_frag_sdf", "rim_frag_sdf", "foreground_frag_sdf", "gc_vert", "gc_vibrant_frag", "gc_vibrant_off_frag", "gc_soften_frag", "gc_over_frag", "gc_over_p_frag", "gc_group_frag", "gc_displace_frag", "gc_displace_native_frag", "gc_mix_frag", "gc_lift_frag", "gc_most_frag", "gc_clip_frag", "loom_glass_diff_frag", "loom_glass_diff_keep_frag", "loom_glass_under_frag", "loom_glass_diff_frag_merged", "loom_glass_diff_keep_frag_merged", "tint_frag_merged", "tint_frag_sdf_merged", "rim_frag_merged", "rim_frag_sdf_merged", "loom_glass_over_frag",
+                                                 "lg_capture", "lg_copy_tex", "lg_copy_base", "lg_copy_blur", "lg_downsample", "lg_level_vert", "lg_level_back", "lg_capture_frag", "lg_copy_base_frag", "lg_copy_blur_frag", "lg_downsample_frag",
                                                  "gc_vibrant_frag_tex", "gc_group_frag_tex", "gc_displace_frag_tex", "gc_displace_native_frag_tex", "gc_mix_frag_tex", "gc_lift_frag_tex", "gc_most_frag_tex", "sdf_gen_vert", "brim_init", "brim_jump", "sdf_gen_field", "sdf_gen_blur", "sdf_gen_gradients", "sdf_gen_path", "sdf_group_union", "loom_sdf_rounded_frag"]
     let states = LoomShaderSet()
 
@@ -906,28 +906,19 @@ final class LoomShaderState {
         LoomRasterSpace.context(width: w, height: h)
     }
 
-    static func pack(_ values: [Value], theme: LoomTheme, space: CGColorSpace = LoomRasterSpace.sRGB) -> [Float] {
-        var out = [Float](repeating: 0, count: 32)
-        for (i, v) in values.prefix(8).enumerated() {
-            switch v {
-            case .int, .double, .bool:
-                out[i * 4] = Float(v.asDouble ?? 0)
-            case let .list(items):
-                for (j, item) in items.prefix(4).enumerated() { out[i * 4 + j] = Float(item.asDouble ?? 0) }
-            case .string:
-                let c = theme.color(ColorRef(v), default: "clear")
-                let srgb = c.converted(to: space, intent: .defaultIntent, options: nil) ?? c
-                let comps = srgb.components ?? []
-                if comps.count >= 4 {
-                    for j in 0..<4 { out[i * 4 + j] = Float(comps[j]) }
-                } else if comps.count == 2 {
-                    out[i * 4] = Float(comps[0]); out[i * 4 + 1] = Float(comps[0]); out[i * 4 + 2] = Float(comps[0]); out[i * 4 + 3] = Float(comps[1])
-                }
-            default:
-                break
+    static func pack(_ values: [Value], theme: LoomTheme, space: CGColorSpace = LoomRasterSpace.sRGB, limit: Double = LoomShaderArguments.unlimited) -> [Float] {
+        LoomShaderArguments.packScalars(values, limit: limit) { v in
+            let c = theme.color(ColorRef(v), default: "clear")
+            let srgb = c.converted(to: space, intent: .defaultIntent, options: nil) ?? c
+            let comps = srgb.components ?? []
+            if comps.count >= 4 {
+                return SIMD4(Float(comps[0]), Float(comps[1]), Float(comps[2]), Float(comps[3]))
             }
+            if comps.count == 2 {
+                return SIMD4(Float(comps[0]), Float(comps[0]), Float(comps[0]), Float(comps[1]))
+            }
+            return .zero
         }
-        return out
     }
 
     static func uniforms(size: CGSize, scale: CGFloat, time: Float, args: [Float]) -> [Float] {
@@ -988,32 +979,23 @@ final class LoomShaderState {
         } else if !passes.isEmpty {
             setPasses([], curve: nil)
         }
-        let instanceLimit = bounded ? LoomShaderCode.maxInstances : LoomShaderCode.maxAppInstances
+        let instanceLimit = LoomShaderArguments.instanceLimit(trusted: !bounded)
         if placeName != place {
             place = placeName
             needsDraw = true
         }
         if let placeName, !placeName.isEmpty {
             guard fill, let count = instanceValue?.asDouble, count.isFinite else { return false }
-            setInstances(Array(repeating: LoomShaderInstance(values: LoomShaderInstanceSpec.defaults), count: Int(max(0, min(Double(instanceLimit), count)))), curve: nil)
+            setInstances(Array(repeating: LoomShaderInstance(values: LoomShaderInstanceSpec.defaults), count: LoomShaderArguments.clampInstanceCount(count, trusted: !bounded)), curve: nil)
         } else if let instanceValue, instanceValue != .null {
             guard fill, let list = LoomShaderInstance.list(instanceValue, limit: instanceLimit) else { return false }
             setInstances(list, curve: curve)
         } else if instances != nil {
             setInstances(nil, curve: nil)
         }
-        var packed = LoomShaderState.pack(values, theme: theme, space: space)
-        if bounded {
-            let m = LoomShaderCode.maxUntrustedArgument
-            packed = packed.map { $0.isFinite ? max(-m, min(m, $0)) : 0 }
-        }
+        var packed = LoomShaderState.pack(values, theme: theme, space: space, limit: LoomShaderArguments.limit(trusted: !bounded, unlimited: true))
         if let pointer, let index = pointer.shaderArgument {
-            let offset = index * 4
-            let argument = pointer.argument
-            packed[offset] = argument.x
-            packed[offset + 1] = argument.y
-            packed[offset + 2] = argument.z
-            packed[offset + 3] = argument.w
+            LoomShaderArguments.inject(pointer.argument, at: index, into: &packed)
         }
         if name != self.name || packed != args || fill != self.fill {
             if tween, let curve, draws > 0, name == self.name, fill == self.fill {

@@ -126,7 +126,6 @@ package extension NSView {
 
 package enum LoomNativeColors {
     package static var genericRGB: CGColorSpace? { NSColorSpace.genericRGB.cgColorSpace }
-    package static var unsupportedBorder: CGColor { NSColor.magenta.cgColor }
 
     package static func system(dark: Bool) -> (blue: CGColor, teal: CGColor, orange: CGColor, yellow: CGColor) {
         func resolve() -> (blue: CGColor, teal: CGColor, orange: CGColor, yellow: CGColor) {

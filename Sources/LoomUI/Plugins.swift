@@ -11,10 +11,6 @@ extension LoomView {
 
     public var contentLayer: LoomPluginLayer { content }
 
-    public func interactiveElement(at p: CGPoint) -> Element? {
-        hit(runtime.root, p) { self.isInteractive($0) }?.0
-    }
-
     func attachPlugins() {
         if !plugins.isEmpty {
             for p in plugins { p.detach(self) }
@@ -108,9 +104,9 @@ extension LoomView: LoomHitPoseHost {
         Renderer.localTransform(e, e.style, pose: true).map(LoomTransform3D.init)
     }
 
-    func pluginPose(_ e: Element) -> LoomTransform3D? {
-        hitTransforms ? composer?.hitTransform(e) : nil
-    }
+    func pluginPose(_ e: Element) -> LoomTransform3D? { hitTransforms ? composer?.hitTransform(e) : nil }
+    func pluginContentPose(_ e: Element) -> CGAffineTransform? { hitTransforms ? composer?.contentTransform(e) : nil }
+    func hasMovedChild(_ e: Element) -> Bool { hitTransforms || e.hitFlags & LoomView.hitMovedChild != 0 }
 }
 
 public extension LoomLetters {

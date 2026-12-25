@@ -50,6 +50,30 @@ final class ScrollActionsTests: XCTestCase {
         assertFlight(screen, "top", at: 4, from: 100, to: 0, spring) { list.scrollOffset.y }
     }
 
+    func testAnimatedScrollToBottomKeepsSticksToBottomDuringFlight() throws {
+        let screen = try open("""
+        ScrollView(anchor: .bottom) { VStack(spacing: 0) {
+            Rect().frame(height: 600)
+        } }.id("list")
+        on bottom() { scroll.to("list", "bottom", true) }
+        on top() { scroll.to("list", "top", false) }
+        """)
+        let list = try XCTUnwrap(find(screen, "list"))
+        XCTAssertTrue(screen.runtime.handle("top", []))
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertFalse(list.sticksToBottom)
+        XCTAssertTrue(screen.runtime.handle("bottom", []))
+        screen.frame(size, scale: 1, time: 2)
+        XCTAssertLessThan(list.scrollOffset.y, list.maxScrollOffset)
+        XCTAssertTrue(list.sticksToBottom)
+        screen.frame(size, scale: 1, time: 2.05)
+        XCTAssertLessThan(list.scrollOffset.y, list.maxScrollOffset)
+        XCTAssertTrue(list.sticksToBottom)
+        screen.frame(size, scale: 1, time: 2.36)
+        XCTAssertEqual(list.scrollOffset.y, list.maxScrollOffset, accuracy: 0.5)
+        XCTAssertTrue(list.sticksToBottom)
+    }
+
     func testStripsSpringAcrossTheWholeDistance() throws {
         let screen = try open("""
         ScrollView(.horizontal) { HStack { Rect().frame(width: 1000, height: 30) } }.id("strip")

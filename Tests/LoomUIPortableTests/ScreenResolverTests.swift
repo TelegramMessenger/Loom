@@ -22,6 +22,7 @@ final class ScreenResolverTests: XCTestCase {
     private let key = Data((0..<32).map { UInt8($0) })
     private let base = "state query = \"\"\nText(\"served\")"
     private let changed = "state query = \"\"\nText(\"changed\")"
+    private let importing = "import \"./row.loom\"\nstate query = \"\"\nVStack { Text(\"changed\") Row() }"
     private let prelude = Prelude()
     private var root: URL!
     private var overrides: URL!
@@ -279,5 +280,165 @@ final class ScreenResolverTests: XCTestCase {
             XCTAssertEqual(get("c", prelude: prelude, trust: trust, refuses: refuses) { document }, document)
         }
         XCTAssertEqual(cache.compiles, 7)
+    }
+
+    func testTheCompileCacheDropsItsOldestScreen() throws {
+        let cache = LoomOverrideCompileCache(), document = try compile(base)
+        func get(_ id: Int) throws {
+            _ = try cache.document(id: String(id), source: Data(), prelude: nil, trust: .user) { document }
+        }
+        let limit = LoomOverrideCompileCache.maximumEntries
+        for id in 0...limit { try get(id) }
+        try get(limit)
+        XCTAssertEqual(cache.compiles, limit + 1)
+        try get(0)
+        XCTAssertEqual(cache.compiles, limit + 2)
+    }
+
+    func testAChangedScreenThatImportsIsCompiledOnce() throws {
+        let (fresh, bundled) = try serve()
+        let cache = LoomOverrideCompileCache()
+        var resolver = fresh
+        resolver.cache = cache
+        try resolver.writeOverride(id: "news", source: importing)
+        resolver.warm(id: "news")
+        for _ in 0..<3 {
+            let (document, origin) = resolver.resolve(id: "news", bundled: bundled)
+            XCTAssertEqual(origin, .override(change))
+            XCTAssertEqual(document, fresh.resolve(id: "news", bundled: bundled).0)
+        }
+        XCTAssertEqual(cache.compiles, 1)
+    }
+
+    func testAKeptScreenFollowsEverythingItsCompileReads() throws {
+        var (fresh, bundled) = try serve()
+        let cache = LoomOverrideCompileCache()
+        let served = root.appendingPathComponent("served")
+        let catalog = try XCTUnwrap(LoomScreenResolver.sources)
+        func check(isShown: Bool = true, line: UInt = #line) {
+            var kept = fresh
+            kept.cache = cache
+            let compiles = cache.compiles
+            let (document, origin) = kept.resolve(id: "news", bundled: bundled)
+            XCTAssertEqual(origin.isUserChange, isShown, line: line)
+            XCTAssertEqual(document.encoded(), fresh.resolve(id: "news", bundled: bundled).0.encoded(), line: line)
+            XCTAssertEqual(kept.resolve(id: "news", bundled: bundled).0, document, line: line)
+            XCTAssertEqual(cache.compiles, compiles + 1, line: line)
+        }
+        func put(_ name: String, _ source: String) throws { try Data(source.utf8).write(to: served.appendingPathComponent(name)) }
+        try fresh.writeOverride(id: "news", source: importing)
+        check()
+        try put("cell.loom", "component Cell() { Text(\"cell\") }")
+        try put("row.loom", "import \"./cell.loom\"\ncomponent Row() { Cell() }")
+        check()
+        try put("cell.loom", "component Cell() { Text(\"updated\") }")
+        check()
+        try changeRow("component Row() { Text(\"caf\u{e9}\") }", at: 1000, fresh)
+        check()
+        try changeRow("component Row() { Text(\"cafe\u{301}\") }", at: 2000, fresh)
+        check()
+        let row = overrides.appendingPathComponent("row.loom")
+        try Data("component Row() { Text(\"unsigned\") }".utf8).write(to: row)
+        check(isShown: false)
+        try FileManager.default.removeItem(at: LoomScreenResolver.signatureURL(row))
+        check(isShown: false)
+        try changeRow("component Row(", at: 3000, fresh)
+        check(isShown: false)
+        try changeRow("component Row() { Text(\"mine\") }", at: 4000, fresh)
+        check()
+        LoomScreenResolver.lockedScreen = { $0 == "safe" }
+        try put("safe.loom", "import \"./row.loom\"\nRow()")
+        catalog.update(screens: ["news": served.appendingPathComponent("news.loom"), "safe": served.appendingPathComponent("safe.loom")])
+        check()
+        try changeRow(nil, at: 5000, fresh)
+        try FileManager.default.removeItem(at: served.appendingPathComponent("cell.loom"))
+        check(isShown: false)
+        try put("cell.loom", "component Cell() { Text(\"back\") }")
+        check()
+        LoomScreenResolver.sources = nil
+        check(isShown: false)
+        LoomScreenResolver.sources = catalog
+        check()
+        try fresh.writeComponents("let pad = 8")
+        check()
+        fresh.libraries = LoomLibraries()
+        check()
+        fresh.overrideTrust = .app
+        check()
+    }
+
+    func testAScreenFollowsAModuleThatOnlyAChangedModuleImports() throws {
+        var (resolver, bundled) = try serve()
+        let cache = LoomOverrideCompileCache()
+        resolver.cache = cache
+        let cell = root.appendingPathComponent("served/cell.loom")
+        try Data("component Cell() { Text(\"cell\") }".utf8).write(to: cell)
+        try changeRow("import \"./cell.loom\"\ncomponent Row() { Cell() }", at: 1000, resolver)
+        let first = resolver.resolve(id: "news", bundled: bundled).0
+        XCTAssertEqual(resolver.resolve(id: "news", bundled: bundled).0, first)
+        XCTAssertEqual(cache.compiles, 1)
+        try Data("component Cell() { Text(\"updated\") }".utf8).write(to: cell)
+        XCTAssertNotEqual(resolver.resolve(id: "news", bundled: bundled).0, first)
+        XCTAssertEqual(cache.compiles, 2)
+    }
+
+    func testAnOpeningDuringTheWarmUpWaitsForItsCompile() throws {
+        var (resolver, bundled) = try serve()
+        let cache = LoomOverrideCompileCache()
+        resolver.cache = cache
+        try resolver.writeOverride(id: "news", source: importing)
+        let compile = try XCTUnwrap(LoomCompilation.compileWithModules)
+        let started = DispatchSemaphore(value: 0), opened = expectation(description: "opened")
+        let proceed = DispatchSemaphore(value: 0)
+        LoomCompilation.compileWithModules = {
+            started.signal()
+            proceed.wait()
+            return try compile($0, $1, $2, $3, $4, $5)
+        }
+        DispatchQueue.global().async { [resolver] in resolver.warm(id: "news") }
+        XCTAssertEqual(started.wait(timeout: .now() + 10), .success)
+        DispatchQueue.global().async { [resolver] in
+            XCTAssertEqual(resolver.resolve(id: "news", bundled: bundled).1, .override(self.change))
+            opened.fulfill()
+        }
+        proceed.signal()
+        proceed.signal()
+        wait(for: [opened], timeout: 10)
+        XCTAssertEqual(cache.compiles, 1)
+    }
+
+    func testTheCompileCacheAsksForTheSameModulesAgain() throws {
+        let cache = LoomOverrideCompileCache()
+        let document = try compile(base)
+        var folder = "/served", bytes: [UInt8] = [1], brief: [UInt8]?, asked: [String?] = []
+        let modules: LoomModuleResolver = { path, importer in
+            asked.append(importer)
+            return LoomModuleSource(id: folder + path, text: "", bytes: importer == "/a/row.loom" ? brief ?? bytes : bytes)
+        }
+        func compiles(_ modules: LoomModuleResolver?) throws -> Int {
+            asked = []
+            let kept = try cache.document(id: "news", source: Data(), prelude: nil, trust: .user, modules: modules) { modules in
+                for importer in ["/a/news.loom", "/a/row.loom", "/b/cell.loom"] { _ = try modules?("./hero.ase", importer) }
+                return document
+            }
+            XCTAssertEqual(kept, document)
+            return cache.compiles
+        }
+        XCTAssertEqual(try compiles(modules), 1)
+        XCTAssertEqual(try compiles(modules), 1)
+        XCTAssertEqual(asked, ["/a/news.loom", "/a/row.loom", "/b/cell.loom"])
+        brief = [3]
+        XCTAssertEqual(try compiles(modules), 2)
+        brief = nil
+        XCTAssertEqual(try compiles(modules), 3)
+        folder = "/updated"
+        XCTAssertEqual(try compiles(modules), 4)
+        XCTAssertEqual(try compiles(nil), 5)
+        bytes = Array(repeating: 0, count: LoomOverrideCompileCache.largestImports / 3)
+        XCTAssertEqual(try compiles(modules), 6)
+        XCTAssertEqual(try compiles(modules), 6)
+        bytes.append(0)
+        XCTAssertEqual(try compiles(modules), 7)
+        XCTAssertEqual(try compiles(modules), 8)
     }
 }

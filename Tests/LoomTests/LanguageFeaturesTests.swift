@@ -909,6 +909,26 @@ final class LanguageFeaturesTests: XCTestCase {
         }
     }
 
+    func testRecordSpreadsKeepFieldOrderAndDiagnostics() throws {
+        let base = "state base = [\"title\": \"Old\", \"note\": \"kept\"]\n"
+        for value in ["{...base, title: \"New\",}", "[...base, title: \"New\",]", "[title: \"A\", ...base, title: \"New\"]"] {
+            let runtime = LoomRuntime(document: try compile(base + "Text(\(value).title)"))
+            XCTAssertEqual(runtime.root.style.text, "New", value)
+        }
+        let segments = Array(repeating: "...base", count: 16).joined(separator: ", ")
+        XCTAssertNoThrow(try compile(base + "Text([\(segments)].title)"))
+        XCTAssertThrowsError(try LoomCompiler.compile(base + "Text([\(segments), ...base])")) {
+            XCTAssertEqual(($0 as? CompileError)?.message, "record spread needs 1…16 segments")
+        }
+        for (value, message) in [("[...base, 1]", "expected ':'"), ("{...base, 1}", "expected ':'"),
+                                 ("[title: 1, ...base, 2]", "record spread entries need key: value"),
+                                 ("[1, ...base]", "record spread cannot mix with list items")] {
+            XCTAssertThrowsError(try LoomCompiler.compile(base + "Text(\(value))")) {
+                XCTAssertEqual(($0 as? CompileError)?.message, message, value)
+            }
+        }
+    }
+
     func testRecordSpreadInBracesIsAnArgument() throws {
         let declarations = """
         state base = ["title": "Old", "note": "kept"]

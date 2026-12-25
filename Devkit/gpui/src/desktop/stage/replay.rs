@@ -119,12 +119,18 @@ impl Stage {
                 self.frame.stops.extend_from_slice(&last.stops[start as usize..start as usize + len as usize]);
                 at
             })?;
-            if let Shape::Text(_, _, _, _, scale, zooms, ..) = &mut shape {
-                *zooms = self.zooms(*scale);
-            }
             let clip = if item.clip == outer { outer } else { item.clip + by };
             if clip != outer && !is_within(&clip, &outer) {
                 return None;
+            }
+            match &mut shape {
+                Shape::Text(_, _, _, _, scale, zooms, ..) => *zooms = self.zooms(*scale),
+                Shape::Path(outline, _) => {
+                    if let Some(cached) = self.long_path(outline.key) {
+                        *outline = cached.shown(Some(&clip));
+                    }
+                }
+                _ => {}
             }
             self.frame.items.push(Item { clip, shape, curve: item.curve });
         }
@@ -291,6 +297,75 @@ mod tests {
             assert!(!loom_replay(number, row_at.start, row_at.end, 0., -20.).whole);
         });
         assert_eq!((scrolled.items().len(), scrolled.stops().len()), (2, 0));
+        reset();
+    }
+
+    #[test]
+    fn a_long_path_is_kept_as_long_as_its_row_is_replayed() {
+        use crate::desktop::stage::{loom_path_again, loom_path_kept};
+
+        reset();
+        let next = |record: &mut dyn FnMut()| {
+            frame(record);
+            stage(|s| {
+                s.sweep_long_paths();
+                s.earlier_long_paths.len()
+            })
+        };
+        let (mut row_at, mut number) = (LoomStretch::default(), 0);
+        let kept = next(&mut || {
+            row_at = recorded(|| {
+                loom_path_begin();
+                loom_path_move(20., 50.);
+                (0..100).for_each(|step| loom_path_line(20. + step as f32, 60. + (step % 7) as f32));
+                loom_path_close();
+                loom_path_fill(0xff0000ff, false);
+            });
+            number = loom_replay_number();
+        });
+        assert_eq!(kept, 1);
+        for _ in 0..3 {
+            let kept = next(&mut || {
+                row_at = loom_replay(number, row_at.start, row_at.end, 0., 0.);
+                number = loom_replay_number();
+            });
+            assert!(row_at.whole);
+            assert_eq!(kept, 1);
+        }
+        assert_eq!(next(&mut || assert!(loom_path_again(loom_path_kept(), 0xff0000ff))), 1);
+        assert_eq!(next(&mut || {}), 0);
+        reset();
+    }
+
+    #[test]
+    fn a_row_that_cuts_its_long_path_is_replayed() {
+        reset();
+        let row = || {
+            for clip in [200., 30.] {
+                loom_clip_push(0., 0., clip, 200.);
+                loom_path_begin();
+                loom_path_move(20., 50.);
+                (0..100).for_each(|step| loom_path_line(20. + step as f32, 60. + (step % 7) as f32));
+                loom_path_close();
+                loom_path_fill(0xff0000ff, false);
+                loom_clip_pop();
+            }
+        };
+        let (mut row_at, mut number, mut replayed) = (LoomStretch::default(), 0, Vec::new());
+        for _ in 0..4 {
+            frame(|| {
+                if row_at.whole {
+                    row_at = loom_replay(number, row_at.start, row_at.end, 0., 0.);
+                }
+                replayed.push(row_at.whole);
+                if !row_at.whole {
+                    row_at = recorded(row);
+                }
+                number = loom_replay_number();
+            });
+            stage(|s| s.sweep_long_paths());
+        }
+        assert_eq!(replayed, [false, true, true, true]);
         reset();
     }
 

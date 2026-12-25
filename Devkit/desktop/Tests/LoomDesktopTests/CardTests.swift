@@ -209,6 +209,14 @@ final class CardTests: DocumentsCase {
         XCTAssertEqual(Desktop.layers.map { $0.screen.runtime.value(of: "sent") }, [.int(2), .int(0)])
     }
 
+    func testAModalTakesEscapeBeforeItCloses() throws {
+        _ = try openModal("state text = \"\"\non key(name) { text = name }\nRect().frame(height: 60)")
+        try press("escape")
+        XCTAssertEqual(top?.runtime.value(of: "text"), .string("escape"))
+        XCTAssertNotNil(Desktop.card)
+        XCTAssertEqual(page?.runtime.value(of: "keys"), .int(0))
+    }
+
     func testEscapeLeavesAFieldAndThenClosesTheModal() throws {
         _ = try openModal("state text = \"\"\nVStack { TextField(\"Text\", text: $text).id(\"field\") }")
         try tap("field")
@@ -652,7 +660,9 @@ final class CardTests: DocumentsCase {
         try write("modal", "title \"Title\"\nmeta presentation = \"modal\"\nmeta button = \"Save\"\nVStack { Badge(text: \"New\") }")
         try start("page", ["--prelude", path("inner/parts"), "--strings", strings.path])
         page?.repaint(dark: true)
+        let readings = StringsFiles.readings
         try tap("open")
+        XCTAssertEqual(StringsFiles.readings, readings)
         XCTAssertNoThrow(try place("badge"))
         XCTAssertEqual([look("title"), look("button")], [.string("Titel"), .string("Sichern")])
         XCTAssertEqual(top?.type.palette.isDark, true)

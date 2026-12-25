@@ -12,6 +12,7 @@ public final class LoomViewLayer: SimpleLayer {
         self.view = view
         super.init()
         keeper = view
+        cornerCurve = .continuous
         view.pose = { [weak self] in
             guard let self, self.runs != nil || self.keyframes != nil || self.press != nil || self.isConcealed || self.isBackfaceHidden || !self.placedTransform.isIdentity else { return nil }
             let transforms = self.cullsBackface || self.runs?.pose.shows("transform") == true
@@ -33,9 +34,9 @@ public final class LoomViewLayer: SimpleLayer {
 
     fileprivate func play(_ change: LoomPressScale, backingScale: CGFloat) {
         press?.cut()
-        let ends = change.transforms(size: bounds.size, anchor: CGPoint(x: 0.5, y: 0.5), backingScale: backingScale), duration = LoomPressFeedback.springDuration
-        let player = LoomLayerKeyframes(for: duration, holds: change.to != 1, { elapsed in
-            let rest = elapsed < duration ? CGFloat(LoomPressFeedback.springCurve.remaining(at: elapsed)) : 0
+        let ends = change.transforms(size: bounds.size, anchor: CGPoint(x: 0.5, y: 0.5), backingScale: backingScale)
+        let player = LoomLayerKeyframes(for: LoomPressFeedback.springDuration, holds: change.to != 1, { elapsed in
+            let rest = CGFloat(LoomPressFeedback.remaining(after: elapsed))
             func shown(_ part: (LoomTransform3D) -> CGFloat) -> CGFloat { part(ends.to) + (part(ends.from) - part(ends.to)) * rest }
             return LoomLayerKeyframes.Pose(offset: CGPoint(x: shown(\.m41), y: shown(\.m42)), scale: CGSize(width: shown(\.m11), height: shown(\.m22)))
         }, completion: nil, changed: { [weak self] in self?.redraw() }, ended: { [weak self] in

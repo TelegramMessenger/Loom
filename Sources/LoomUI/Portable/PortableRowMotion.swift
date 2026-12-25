@@ -24,7 +24,7 @@ public final class LoomRowMotion {
         forget()
         guard let view, view.window != nil else { return }
         LoomHostMotion.timeline.advance(to: LoomHostMotion.now())
-        let rows = rows()
+        let rows = rows().filter { !LoomRowMotionRuntimePlan.isRowLifted($0.value, isLifted: view.isLifted) }
         captured = Dictionary(uniqueKeysWithValues: rows.map { id, row in (id, view.rowCapture(of: row, reshapes: reshaping.contains(id))) })
         guard !removing.isEmpty else { return }
         let raised = view.raisedLayers(in: rows)
@@ -41,7 +41,7 @@ public final class LoomRowMotion {
         guard depth == 0 else { return }
         defer { forget() }
         guard let view, view.window != nil else { return }
-        let motion = pending, rows = rows(), surface = view.surface
+        let motion = pending, rows = rows().filter { !LoomRowMotionRuntimePlan.isRowLifted($0.value, isLifted: view.isLifted) }, surface = view.surface
         surface.removeGhosts(Set(rows.keys))
         for id in rows.keys { fading.removeValue(forKey: id)?.removeFromSuperlayer() }
         guard !motion.isEmpty else { return }
@@ -90,6 +90,20 @@ public final class LoomRowMotion {
     }
 
     private func forget() { (captured, ghosts, pending) = ([:], [:], LoomRowMotionPlan()) }
+
+    @_spi(LoomDesktop) public static func cancelEntrance(of element: Element, in view: LoomView) {
+        var cancelled = false
+        func stop(_ host: LoomHostView) {
+            if host.isSliding || host.isFading { cancelled = true }
+            host.stopSliding()
+            host.stopFading()
+        }
+        view.hostedViews(in: element).forEach(stop)
+        for layer in view.hostedLayersInPlace where sequence(first: layer.element, next: \.parent).contains(where: { $0 === element }) {
+            stop(layer.view)
+        }
+        if cancelled { LoomHostMotion.requestFrame(in: view.window) }
+    }
 }
 
 private extension LoomRowMotionPolicy {

@@ -6,7 +6,8 @@ final class RowRecording {
     struct Picture {
         let id: UInt32
         let stamp: UInt32
-        let hosted: (name: String, size: CGSize)?
+        var tint: UInt32 = 0
+        let hosted: (name: String, size: CGSize, mode: String)?
         var isHeld = false
         var isPending = false
     }
@@ -58,12 +59,19 @@ extension Painter {
         if rowsShown < rows.count { rows = rows.filter { $0.value.turn == turn - 1 } }
         rowsShown = 0
         lively.removeAll(keepingCapacity: true)
-        for var element in [hoverColored, hoverContent, selection?.element] + layers.values.map(\.element) + overMedia.values.map(Optional.some) {
+        func mark(_ host: Element?) {
+            var element = host
             while let e = element {
-                lively.insert(ObjectIdentifier(e))
+                guard lively.insert(ObjectIdentifier(e)).inserted else { break }
                 element = e.parent
             }
         }
+        mark(hoverColored)
+        mark(hoverContent)
+        mark(selection?.element)
+        for layer in layers.values { mark(layer.element) }
+        for element in overMedia.values { mark(element) }
+        for host in lights.hosts { mark(host) }
     }
 
     func row(_ e: Element) -> RowRecording? {
@@ -134,11 +142,11 @@ extension Painter {
         for picture in row.pictures {
             if let hosted = picture.hosted {
                 if picture.id == 0, picture.isPending != images.hostHandles(hosted.name) { return false }
-                let shown = images.host?(hosted.name, hosted.size)
+                let shown = images.hosted(hosted.name, hosted.size, mode: hosted.mode)
                 if let next = shown?.next { expect(next) }
                 guard picture.isHeld || shown?.id ?? 0 == picture.id else { return false }
             }
-            guard picture.id == 0 || loom_image_keep(picture.id) == picture.stamp else { return false }
+            guard picture.id == 0 || loom_image_keep(picture.id, picture.tint) == picture.stamp else { return false }
         }
         let record = loom_replay(row.number, row.record.start, row.record.end, Float(dx.rounded() / c.scale), Float(dy.rounded() / c.scale))
         guard record.whole else { return false }
@@ -190,11 +198,11 @@ extension Painter {
 
     func cull() { if recording != nil { culls &+= 1 } }
 
-    func recordPicture(_ id: UInt32, hosted: (name: String, size: CGSize)? = nil, isHeld: Bool = false) {
+    func recordPicture(_ id: UInt32, tint: Ink? = nil, hosted: (name: String, size: CGSize, mode: String)? = nil, isHeld: Bool = false) {
         guard let recording else { return }
-        let stamp = loom_image_keep(id)
+        let tint = tint?.packed ?? 0, stamp = loom_image_keep(id, tint)
         if stamp == 0 { spoil() }
-        recording.pictures.append(RowRecording.Picture(id: id, stamp: stamp, hosted: hosted, isHeld: isHeld))
+        recording.pictures.append(RowRecording.Picture(id: id, stamp: stamp, tint: tint, hosted: hosted, isHeld: isHeld))
     }
 
     func recorded(_ id: UInt32) -> UInt32 {

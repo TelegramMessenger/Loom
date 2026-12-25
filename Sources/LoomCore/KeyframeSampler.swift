@@ -1,11 +1,11 @@
 import Foundation
 
-public struct LoomKeyframeSegments {
+public struct LoomKeyframeSegments: Equatable {
     public let keys: [Double]
     private let curves: [LoomKeyframeCurve?]
 
     public init(count: Int, in k: LoomKeyframes, named name: String? = nil) {
-        keys = k.times.flatMap { $0.count == count ? $0 : nil } ?? (0 ..< max(0, count)).map { Double($0) / Double(max(1, count - 1)) }
+        keys = k.times(for: count) ?? (0 ..< max(0, count)).map { Double($0) / Double(max(1, count - 1)) }
         curves = LoomSegmentCurves(k).selected(for: name).map(LoomKeyframeCurve.init)
     }
 
@@ -63,8 +63,20 @@ public struct LoomKeyframeTrack {
     }
 }
 
+extension LoomKeyframes {
+    public func times(for count: Int) -> [Double]? { times?.count == count ? times : nil }
+
+    public func played(_ name: String, maximumBlur: Double = 200) -> [Double]? {
+        guard let values = values[name], !values.isEmpty, !LoomKeyframeGeometryMath.foldsOffset(self, name) else { return nil }
+        if Self.shapeTracks.contains(name) { return values.map { StrokeTrim.keyframe(name, $0) } }
+        return name == "blur" ? values.map { min(maximumBlur, max(0, $0)) } : values
+    }
+
+    public func track(_ name: String) -> LoomKeyframeTrack? { played(name).map { LoomKeyframeTrack($0, in: self, named: name) } }
+}
+
 public struct LoomKeyframeClock {
-    private let start: Double
+    private var start: Double
     public let duration: Double
     private let offset: Double
     private let cycle: Double
@@ -76,6 +88,11 @@ public struct LoomKeyframeClock {
         offset = k.offset
         cycle = duration * (k.autoreverse ? 2 : 1)
         total = k.repeatCount == .infinity ? .infinity : cycle * Double(max(1, k.repeatCount))
+    }
+
+    public init(_ k: LoomKeyframes, from now: Double, mediaOffset: Double = 0, on local: (Double) -> Double = { $0 }) {
+        self.init(k, start: local(k.since.map { $0 - mediaOffset } ?? now) + k.delay)
+        if k.globalPhase, k.since == nil { start = local(now + k.delay) - (now + k.delay).truncatingRemainder(dividingBy: cycle) }
     }
 
     package var end: Double { start - offset + total }
@@ -160,7 +177,7 @@ public struct LoomKeyframeWarp {
     }
 }
 
-struct LoomKeyframeCurve {
+struct LoomKeyframeCurve: Equatable {
     let x1: Double, y1: Double, x2: Double, y2: Double
 
     init?(_ timing: LoomTiming) {

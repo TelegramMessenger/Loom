@@ -62,7 +62,7 @@ extension LoomCoreTextBackend.Label {
         guard length > 0, paints, let layout = layout(width: .greatestFiniteMagnitude), let start = layout.origins.first,
               let plan = LoomRasterPlan(CGRect(origin: .zero, size: size), scale: scale, flipped: false) else { return nil }
         let ink = ink(scale: scale)
-        let pen = CGPoint(x: floorToScreenPixels(scale, size.width / 2 - ink.midX), y: floorToScreenPixels(scale, size.height / 2 - ink.midY))
+        let pen = LoomTextMeasure.centeredPen(for: ink, in: CGRect(origin: .zero, size: size), scale: scale)
         let origin = CGPoint(x: pen.x - start.x, y: CGFloat(plan.height) / scale - pen.y - start.y)
         if let backend = LoomPictureBackends.current as? LoomContextPictureBackend {
             return backend.image(of: layout, in: CGRect(x: -origin.x, y: -origin.y, width: CGFloat(plan.width) / scale, height: CGFloat(plan.height) / scale), scale: scale)

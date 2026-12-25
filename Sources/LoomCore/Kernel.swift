@@ -240,6 +240,7 @@ struct KFrame {
     let env: LoomEnvironment?
     let program: [Expr]
     let loop: KLoopRun?
+    let calls: CallMemory?
 
     @inline(__always)
     func slot(_ k: Int) -> Value {
@@ -581,7 +582,7 @@ final class Kernel {
         return array
     }
 
-    func frame(slots: [Value], locals: ValueBuffer, env: LoomEnvironment?, program: [Expr], loop: KLoopRun?) -> (KRegs, KFrame) {
+    func frame(slots: [Value], locals: ValueBuffer, env: LoomEnvironment?, program: [Expr], loop: KLoopRun?, calls: CallMemory? = nil) -> (KRegs, KFrame) {
         var taken: KRegs?
         swap(&taken, &spare)
         var regs: KRegs
@@ -598,7 +599,7 @@ final class Kernel {
         }
         let gen = regs.gen
         return (regs, KFrame(args: [], slots: slots, target: [], locals: locals, gen: gen,
-                             consts: consts, shapes: shapes, names: names, operands: operands, env: env, program: program, loop: loop))
+                             consts: consts, shapes: shapes, names: names, operands: operands, env: env, program: program, loop: loop, calls: calls))
     }
 
     func recycle(_ r: inout KRegs, _ f: inout KFrame) {
@@ -648,11 +649,11 @@ final class Kernel {
         return ok
     }
 
-    func run(_ slots: [Value], _ locals: ValueBuffer, _ env: LoomEnvironment?, _ program: [Expr], _ steps: inout Int) -> Value? {
+    func run(_ slots: [Value], _ locals: ValueBuffer, _ env: LoomEnvironment?, _ program: [Expr], _ steps: inout Int, calls: CallMemory? = nil) -> Value? {
         guard #available(macOS 10.14.4, *) else { return nil }
         guard steps + baseCost <= VM.stepLimit else { return nil }
         runs &+= 1
-        var (regs, f) = frame(slots: slots, locals: locals, env: env, program: program, loop: nil)
+        var (regs, f) = frame(slots: slots, locals: locals, env: env, program: program, loop: nil, calls: calls)
         var st = steps
         var out: Value?
         if execute(&regs, &f, &st) {
@@ -1277,24 +1278,27 @@ final class Kernel {
             let c = Int(i.c)
             guard c >= 0, c < f.program.count else { return false }
             let callee = f.program[c]
-            let owner = VMStack.current
-            var stack = owner.take()
-            let base = stack.count
-            var j = start
-            while j < start + n {
-                stack.append(KArr.operand(f.operands[j], s, v))
-                j += 1
-            }
             let r: Value
-            if case let .frame(fs)? = callee.code.first {
-                let size = Swift.max(n, Int(fs))
-                stack.appendNulls(size - n)
-                r = VM.interpret(callee, from: 1, f.slots, VMLocals(frame: base, size: size), f.env, f.program, Int(i.e), &st, &stack)
+            if let height = callee.costlyHeight, let calls = f.calls {
+                f.args.removeAll(keepingCapacity: true)
+                for j in start..<start + n { f.args.append(KArr.operand(f.operands[j], s, v)) }
+                let given = f.args, slots = f.slots, env = f.env, program = f.program, depth = Int(i.e)
+                r = calls.value(i.c, depth: depth, height: height, given, slots, program, &st, compile: true, seeks: calls.seeks(i.c)) { VM.enter(callee, given, slots, env, program, depth, calls, &$0) }
             } else {
-                r = VM.run(callee, f.slots, VMLocals(frame: base, size: n), f.env, f.program, Int(i.e), &st, &stack)
+                let owner = VMStack.current
+                var stack = owner.take()
+                let base = stack.count
+                var j = start
+                while j < start + n {
+                    stack.append(KArr.operand(f.operands[j], s, v))
+                    j += 1
+                }
+                stack.calls = f.calls
+                r = VM.enter(callee, n, f.slots, f.env, f.program, Int(i.e), &st, &stack)
+                stack.calls = nil
+                stack.trim(to: base)
+                owner.give(&stack)
             }
-            stack.trim(to: base)
-            owner.give(&stack)
             st += 1 + VM.cost(r)
             if st > VM.stepLimit { return false }
             v[d] = r

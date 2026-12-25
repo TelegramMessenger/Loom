@@ -30,7 +30,7 @@ extension LoomPresentationHost {
     func presentedHit(at local: CGPoint, native: (LoomView) -> LoomPlatformView?) -> LoomPlatformView? {
         guard let owner, let element,
               let inParent = LoomPresentationHostPlan.hitTestParentPoint(local: local, bounds: bounds, elementFrame: element.frame, isHidden: isHidden, rendered: owner.renders(element, in: self)) else { return nil }
-        if LoomView.foregroundHit(element, inParent) { return owner }
+        if owner.foregroundHit(element, inParent) { return owner }
         let hit = native(owner)
         return hit === self ? nil : hit
     }

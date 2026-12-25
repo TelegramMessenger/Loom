@@ -2,7 +2,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 #if LOOM_PORTABLE
-import LoomUI
+@_spi(LoomDesktop) import LoomUI
 #endif
 
 public final class FlightPicture {
@@ -86,16 +86,9 @@ public final class Flights {
         private static let fade = LoomCurve(kind: .timing("easeInOut"), duration: LoomPresentationHostPlan.standInFadeDuration, delay: 0)
     }
 
-    private struct Source {
-        let serial: Int
-        weak var element: Element?
-        var show: () -> Void = {}
-    }
-
     private var registry = LoomFlightRegistry<FlightLanding>()
     private var deadlines: [Int: Double] = [:]
     private var parked: [Parked] = []
-    private var concealed: [Source] = []
     private var posters: [Poster] = []
     private var standIns = LoomFlightStandInQueue<Poster, Element>()
     private var nextPoll: Double?
@@ -113,14 +106,15 @@ public final class Flights {
     func isPending(_ id: String) -> Bool { registry.isPending(id, in: self) }
     func isLanding(_ id: String) -> Bool { registry.isLanding(id, in: self) }
 
-    func launch(_ launch: LoomFlightLaunch, picture: FlightPicture?, conceals source: Element?, from screen: Screen, shows show: (() -> Void)? = nil) {
+    func launch(_ launch: LoomFlightLaunch, picture: FlightPicture?, conceals source: Element?, known extra: [LoomFlightWeakElement] = [], from screen: Screen) {
         let documents = screen.top.documents.filter { $0.document.hasFlightTargets }
-        let record = registry.launch(launch, picture: picture, in: self, known: documents.flatMap { LoomFlightWeakElement.targets(of: launch.id, in: $0.runtime.root) })
+        let known = LoomFlightWeakElement.merged([extra] + documents.map { LoomFlightWeakElement.targets(of: launch.id, in: $0.runtime.root) })
+        let record = registry.launch(launch, picture: picture, in: self, known: known, concealedElement: source)
+        if let layer = launch.conceals { layer.isHidden = true }
         if launch.parks, let picture { parked.append(Parked(record, picture)) }
-        if let source { concealed.append(Source(serial: record.serial, element: source)) }
-        if let show { concealed.append(Source(serial: record.serial, show: show)) }
         deadlines[record.serial] = screen.clock.now + launch.wait
-        loom_host_redraw()
+        notifyChanged()
+        RenderWindows.holding(screen.top).perform { loom_host_redraw() }
     }
 
     func cancel(_ id: String, animated: Bool, at time: Double) {
@@ -148,6 +142,7 @@ public final class Flights {
             unpark(record)
         }
         reveal(record)
+        notifyChanged()
         loom_host_redraw()
     }
 
@@ -160,16 +155,20 @@ public final class Flights {
 
     private func land(_ landing: FlightLanding) {
         guard registry.finish(landing) else { return }
-        if !registry.landings.contains(where: { $0.record === landing.record }) { reveal(landing.record) }
+        reveal(landing.record)
+        notifyChanged()
         loom_host_redraw()
     }
 
     public func end() {
+        let hadFlights = !registry.isEmpty
+        let records = registry.pending + registry.landings.map(\.record)
         for record in registry.pending { take(record) }
         for landing in registry.landings { registry.finish(landing) }
-        concealed.forEach { $0.show() }
-        (parked, concealed, posters) = ([], [], [])
+        records.forEach(reveal)
+        (parked, posters) = ([], [])
         (standIns, nextPoll) = (LoomFlightStandInQueue(), nil)
+        if hadFlights { notifyChanged() }
     }
 
     public func end(in closed: Screen) {
@@ -178,8 +177,13 @@ public final class Flights {
     }
 
     private func reveal(_ record: LoomFlightRecord) {
-        concealed.forEach { if $0.serial == record.serial { $0.show() } }
-        concealed.removeAll { $0.serial == record.serial }
+        registry.revealed(by: record)?.isHidden = false
+    }
+
+    private func notifyChanged() {
+        #if LOOM_PORTABLE
+        LoomFlights.notifyChanged()
+        #endif
     }
 
     func update(_ screen: Screen) -> Bool {
@@ -201,7 +205,11 @@ public final class Flights {
         take(record)
         unpark(record)
         let arrival = LoomFlightArrival(of: record, at: spots, since: screen.clock.advanced, rect: back.bounds, point: back.apply)
-        for spot in spots { registry.add(FlightLanding(record, on: screen, spot.element, until: arrival.since + spot.target.hold)) }
+        for spot in spots {
+            registry.add(FlightLanding(record, on: screen, spot.element, until: arrival.since + spot.target.hold))
+            screen.painter.rowMoves.cancelEntrance(of: spot.element)
+            screen.cancelHostedRowEntrance(of: spot.element)
+        }
         for (index, spot) in spots.enumerated() {
             if let handler = spot.element.flightHandler {
                 var landing = arrival.landing(at: index, of: record)
@@ -213,6 +221,7 @@ public final class Flights {
             }
         }
         checkStandIns(at: arrival.since)
+        notifyChanged()
         return true
     }
 
@@ -251,7 +260,7 @@ public final class Flights {
     }
 
     func holdsBack(_ e: Element) -> Bool {
-        concealed.contains { $0.element === e } || lifting !== e && registry.landings.contains { $0.element === e }
+        registry.holdsConcealed(e) || lifting !== e && registry.landings.contains { $0.element === e }
     }
 
     func paint(on canvas: Canvas, in window: Screen) {
@@ -373,9 +382,7 @@ extension Screen {
     @discardableResult
     public func launchFlight(_ id: String, snapshotFrame: CGRect? = nil, anchors: [String: CGPoint] = [:], parks: Bool = false, timeout: Double = 1,
                       drop: LoomFlightDrop = .fade, conceals: Bool = false) -> Bool {
-        guard isInWindow, let source = LoomFlightLaunch.source(of: id, in: runtime.root, isRendered: isShown) else { return false }
-        let local = source.layoutFrameInRoot
-        guard local.width > 0, local.height > 0 else { return false }
+        guard isInWindow, let (source, local) = LoomFlightLaunch.prepare(id: id, in: runtime.root, isRendered: isShown) else { return false }
         cancelFlight(id, animated: false)
         guard !reducesMotion else { return false }
         let launch = LoomFlightLaunch(id: id, frame: placement.bounds(local), cornerRadius: source.style.cornerRadius, snapshotFrame: snapshotFrame.map(placement.bounds),

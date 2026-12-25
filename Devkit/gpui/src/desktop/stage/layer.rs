@@ -189,6 +189,17 @@ impl Stage {
         self.layers.shift(start);
     }
 
+    pub(super) fn blurs_in_effects(&self) -> bool {
+        loom_glass_supported() && !self.layers.is_open() && !self.layers.is_in_panel() && self.depth() < MAX_DEPTH
+    }
+
+    pub(super) fn soften(&mut self, start: usize, place: Bounds<Pixels>, sigma: f32) -> bool {
+        let Some(region) = self.region(place) else { return false };
+        self.keep(start, true, region);
+        self.frame.items.push(placed(Group::Blur(sigma), region));
+        true
+    }
+
     fn close(&mut self, opacity: f32, group: impl FnOnce(bool) -> Option<Group>) -> bool {
         let Some(start) = self.layering.fades.pop() else { return false };
         let is_valid = opacity > 0. && opacity <= 1.;
@@ -353,6 +364,42 @@ mod tests {
 
     fn square(x: f32, y: f32) {
         loom_quad(x, y, 40., 40., 0., 0., 0., 0., 0xff0000ff, 0., 0);
+    }
+
+    fn softened(gap: f32, sigma: f32) -> Vec<&'static str> {
+        start();
+        square(0., 0.);
+        loom_blur_begin();
+        square(100., 100.);
+        square(100. + gap, 120.);
+        assert!(loom_blur_end(sigma));
+        STAGE.with_borrow(|s| s.frame.items.iter().map(|item| match item.shape {
+            Shape::Group(Group::Keep { clears: true }, _) => "keep",
+            Shape::Group(Group::Blur(_), _) => "blur",
+            Shape::Image(_) => "picture",
+            _ => "content",
+        }).collect())
+    }
+
+    #[test]
+    fn content_that_changed_is_blurred_by_the_graphics_card() {
+        let _guard = exclusive();
+        reset();
+        let (moving, still) = (["content", "keep", "content", "content", "blur"], ["content", "picture"]);
+        assert_eq!(softened(20., 4.), still);
+        assert_eq!(softened(20., 5.), moving);
+        assert_eq!(softened(21., 5.), moving);
+        assert_eq!(softened(21., 5.), moving);
+        start();
+        assert_eq!(softened(21., 5.), still);
+        assert_eq!(softened(21., 5.), still);
+        start();
+        set_window_effects(false);
+        loom_blur_begin();
+        square(130., 100.);
+        assert!(loom_blur_end(4.));
+        assert!(STAGE.with_borrow(|s| matches!(s.frame.items[..], [Item { shape: Shape::Image(_), .. }])));
+        set_window_effects(true);
     }
 
     fn block(x: f32, y: f32) {
@@ -879,7 +926,7 @@ mod tests {
 mod shots {
     use super::*;
     use super::super::{STAGE, loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, loom_smooth_corners, loom_text_paint};
-    use super::super::soft::{loom_turn_begin, loom_turn_end};
+    use super::super::soft::{loom_reveal_begin, loom_reveal_end, loom_turn_begin, loom_turn_end};
     use crate::desktop::{blend::capture::{near, quad, shot, shot_at}, glass::loom_glass, text::{loom_text_begin, loom_text_end, loom_text_line, loom_text_span}};
     use std::cell::Cell;
 
@@ -1062,6 +1109,31 @@ mod shots {
         loom_quad(x, y, w, h, a, b, c, d, 0x000000ff, 0., 0);
         loom_group_end(0, 1.);
         quad(70., 5., 30., 0x8000ff80);
+    }
+
+    #[test]
+    fn a_mask_with_continuous_corners_has_the_outline_of_such_a_view() {
+        fn view(w: f32, h: f32, radius: f32) {
+            quad(0., 0., 80., 0xffffffff);
+            loom_smooth_corners(true);
+            loom_quad(10., 10., w, h, radius, radius, radius, radius, 0x000000ff, 0., 0);
+        }
+        fn mask(w: f32, h: f32, radius: f32, smooth: bool) {
+            quad(0., 0., 80., 0xffffffff);
+            loom_reveal_begin();
+            quad(0., 0., 80., 0x000000ff);
+            loom_smooth_corners(smooth);
+            assert!(loom_reveal_end(w, h, radius, false, 1., 0., 0., 1., 10., 10.));
+        }
+        let shots = [
+            (shot("smooth", 80., || view(60., 60., 16.)), shot("masked", 80., || mask(60., 60., 16., true)), shot("round", 80., || mask(60., 60., 16., false))),
+            (shot("smooth-low", 80., || view(60., 40., 16.)), shot("masked-low", 80., || mask(60., 40., 16., true)), shot("round-low", 80., || mask(60., 40., 16., false))),
+            (shot("smooth-tight", 80., || view(60., 50., 20.)), shot("masked-tight", 80., || mask(60., 50., 20., true)), shot("round-tight", 80., || mask(60., 50., 20., false))),
+        ];
+        for (view, mask, round) in shots {
+            let far = |other: &image::RgbaImage| view.pixels().zip(other.pixels()).map(|(a, b)| a.0[0].abs_diff(b.0[0])).max().unwrap();
+            assert!(far(&mask) < 60 && far(&round) > 90, "{} {}", far(&mask), far(&round));
+        }
     }
 
     #[test]

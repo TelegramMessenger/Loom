@@ -169,15 +169,17 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
     stage.handling(kind, p, button: button, clicks: clicks, modifiers: modifiers, handle)
 }
 
-func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
+func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool, modifiers: UInt32 = loom_host_scroll_modifiers()) {
     defer { RunLoopAlarm.follow() }
     if let look = PointerLock.active { return look.scroll(dx: Double(dx), dy: Double(dy), precise: precise) }
     let p = CGPoint(x: Double(x), y: Double(y))
     Desktop.window.scrolled(p, dx: Double(dx), dy: Double(dy), precise: precise)
     Desktop.documents?.leavePopovers(at: p)
-    if Desktop.stage?.scrollsPane(at: p, dx: Double(dx), dy: Double(dy), modifiers: loom_host_scroll_modifiers()) == true { return }
-    if precise ? Desktop.stage?.takesScroll(p, dx: Double(dx), dy: Double(dy)) == true : Desktop.stage?.offersWheel(p, dx: Double(dx), dy: Double(dy)) == true { return }
-    _ = Desktop.screen?.scroll(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers())
+    if Desktop.stage?.scrollsPane(at: p, dx: Double(dx), dy: Double(dy), modifiers: modifiers) == true { return }
+    if precise ? Desktop.stage?.takesScroll(p, dx: Double(dx), dy: Double(dy), modifiers: modifiers) == true : Desktop.stage?.offersWheel(p, dx: Double(dx), dy: Double(dy), modifiers: modifiers) == true { return }
+    let zooms = modifiers & 16 != 0, turnsPicture = { !precise && Desktop.stage?.turnsPicture(at: p, dx: Double(dx), dy: Double(dy), modifiers: modifiers) == true }
+    if zooms, turnsPicture() { return }
+    if Desktop.screen?.scroll(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: modifiers) != true, !zooms { _ = turnsPicture() }
 }
 
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
@@ -196,13 +198,22 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         if name == "tab", Desktop.documents?.takesTab(modifiers) == true { return }
         let isTyping = Desktop.stage?.takesTyping == true
         if !isTyping || !["a", "c", "x", "z"].contains(name), Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
-        if modifiers & 14 != 0 || isTyping || (name == "escape" && Desktop.screen?.editing == true), Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+        if name == "escape" {
+            if let screen = Desktop.screen, screen.keepsShortcuts { return screen.key(name, modifiers: modifiers) }
+            if Desktop.screen?.cancelDrag() == true { return }
+            if Desktop.documents?.takesEscape(modifiers) == true { return }
+        }
+        if let stage = Desktop.stage, stage.asksFocusedViewFirst, let screen = Desktop.screen, screen === stage.screen, screen.editing, name != "escape", Screen.fieldKey(name) != nil {
+            return screen.key(name, modifiers: modifiers) { stage.takesKey(name, modifiers: modifiers) }
+        }
+        let windowFirst = modifiers & 14 != 0 || isTyping || name == "escape" || Int(code) >= Screen.editKeys.count
+        if windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
         if Int(code) >= Screen.editKeys.count { return }
-        if name == "escape", Desktop.documents?.takesEscape(modifiers) == true { return }
         if Desktop.screen?.editing != true {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }
-            if name == "escape", Desktop.back?() == true { return }
-            if Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+            if name == "escape" {
+                if Desktop.stage == nil, Desktop.back?() == true { return }
+            } else if !windowFirst, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
             if name == "enter", Desktop.documents?.reader?.takesReturn() == true { return }
         }
         Desktop.screen?.key(name, modifiers: modifiers)
@@ -212,17 +223,18 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
 func letterOffered(_ kind: UInt32, _ text: String) -> Bool {
     guard kind == 0 || kind == Screen.repeatedText, text.count == 1, let letter = text.first, letter.isLetter || letter.isNumber else { return false }
     defer { Desktop.stage?.forgetOfferedKey() }
-    return Desktop.stage?.offersKey(text.lowercased(), modifiers: (letter.isUppercase ? 1 : 0) | (kind == 0 ? 0 : 32)) == true
+    return Desktop.stage?.offersLetter(text.lowercased(), modifiers: (letter.isUppercase ? 1 : 0) | (kind == 0 ? 0 : 32)) == true
 }
 
 func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) {
     defer { RunLoopAlarm.follow() }
-    if letterOffered(kind, text) { return }
+    if letterOffered(kind, text) || Desktop.stage?.menuTakesText(kind, text) == true { return }
     if Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected) == true { return }
     Desktop.screen?.edit(kind, session: session, range: range, text: text, selected: selected)
 }
 
 func keyUp(_ name: String) {
+    Desktop.screen?.releaseFieldKey(name)
     if Desktop.stage?.offersKeyUp(name.count == 1 ? name.lowercased() : name) != true { Desktop.screen?.keyUp(name) }
 }
 
@@ -255,6 +267,11 @@ func listen() {
         default: Desktop.screen?.dragFiles(to: nil)
         }
     })
+    loom_host_on_drop_content { hasText, text, hasPicture, type, count in
+        var bytes = [UInt8](repeating: 0, count: count)
+        let picture = loom_host_drop_picture(&bytes, count) ? DraggedContent.Picture(mimeType: String(cString: type), data: Data(bytes)) : .unread
+        Desktop.screen?.carry(DraggedContent(text: hasText ? String(cString: text) : nil, picture: hasPicture ? picture : nil))
+    }
     loom_host_access { id, part, action, value, text in
         defer { RunLoopAlarm.follow() }
         Desktop.screen?.perform(id, part: part, action: action, value: value, text: String(cString: text))
@@ -266,6 +283,35 @@ func listen() {
     loom_host_on_scroll_cancel(cancelHostScroll)
     loom_host_on_pinch { kind, x, y, magnification in pinched(.magnify, kind, x, y, magnification) }
     loom_host_on_turn { kind, x, y, degrees in pinched(.rotate, kind, x, y, degrees) }
+    loom_host_on_finger { finger($0, $1, $2) }
+}
+
+private var fingerDrag = LoomFingerDrag()
+
+func finger(_ kind: UInt32, _ x: Float, _ y: Float) -> Bool {
+    func document(at p: CGPoint) -> (screen: Screen, point: CGPoint, isInScroll: Bool)? {
+        guard PointerLock.active == nil, let screen = Desktop.screen, !screen.showsMenu else { return nil }
+        return Desktop.stage?.document(at: p) ?? (screen, Desktop.stage?.drawn(p, held: false) ?? p, false)
+    }
+    func send(_ kind: UInt32, _ p: CGPoint, button: UInt32 = 0, clicks: UInt32 = 1) { mouse(kind, Float(p.x), Float(p.y), button, clicks, 0) }
+    guard let event = LoomFingerDrag.Event(rawValue: kind) else { return false }
+    if event == .down { Desktop.window.stopGlide() }
+    let steps = fingerDrag.follow(event, at: CGPoint(x: Double(x), y: Double(y))) { document(at: $0).map { $0.screen.fingerReach(at: $0.point, isInScroll: $0.isInScroll) } ?? .scrolls }
+    for step in steps {
+        switch step {
+        case let .press(p, lifts):
+            let pressed = lifts ? document(at: p)?.screen : nil
+            send(1, p)
+            pressed?.liftHeldRow()
+        case let .move(p): send(0, p, button: 1, clicks: 0)
+        case let .menu(p): for kind: UInt32 in 1...2 { send(kind, p, button: 1) }
+        case let .release(p):
+            send(2, p)
+            send(3, CGPoint(x: -1, y: -1), clicks: 0)
+        case .cancel: for kind: UInt32 in [4, 3] { send(kind, CGPoint(x: -1, y: -1), clicks: 0) }
+        }
+    }
+    return fingerDrag.isClaimed
 }
 
 private func pinched(_ gesture: LoomEventKind, _ kind: UInt32, _ x: Float, _ y: Float, _ amount: Float) {

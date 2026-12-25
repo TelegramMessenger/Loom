@@ -1,5 +1,6 @@
 import CLoomHost
 import Foundation
+import HostInput
 import PlatformLinux
 import PlatformServices
 
@@ -15,6 +16,7 @@ struct HostWindowControl {
         loom_host_quit()
         HostMainQueue.wake()
     }
+    var icon: (PlatformApplicationIcon?) -> Void = HostWindowIcon.show
 }
 
 final class HostApplication: LinuxWindowWatchHost {
@@ -102,7 +104,10 @@ final class HostApplication: LinuxWindowWatchHost {
     }
     var icon: PlatformApplicationIcon? {
         get { base.icon }
-        set { base.icon = newValue }
+        set {
+            base.icon = newValue
+            control.icon(newValue)
+        }
     }
     var isRightToLeft: Bool { base.isRightToLeft }
     var deviceModelName: String { base.deviceModelName.isEmpty ? LinuxDeviceModel.current : base.deviceModelName }

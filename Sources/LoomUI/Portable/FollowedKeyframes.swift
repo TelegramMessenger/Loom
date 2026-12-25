@@ -5,22 +5,15 @@ import LoomGeometry
 
 struct LoomPlayedKeyframes {
     let clock: LoomKeyframeClock
-    private let frames: LoomKeyframes
-    private let repeats: Float
-    private let stays: Bool
+    let frames: LoomKeyframes
 
     init(_ frames: LoomKeyframes, within limits: LoomLimits, from now: Double) {
-        let playback = LoomKeyframePlayback(frames, maximumDuration: limits.duration, maximumRepeats: limits.repeats, scrubbed: false, now: now)
-        (self.frames, clock, repeats, stays) = (frames, playback.clock(of: frames, from: now), playback.repeatCount, playback.staysInstalled)
+        self.frames = LoomMotionLimits(duration: limits.duration, repeats: limits.repeats).limited(frames)
+        clock = LoomKeyframeClock(self.frames, from: now)
     }
 
     func isFollowed(own: Bool, at now: Double) -> Bool {
-        clock.progress(at: now) != nil && LoomFollowRule.follows(repeats: repeats, stays: stays, own: own)
-    }
-
-    func track(_ name: String) -> LoomKeyframeTrack? {
-        guard let values = frames.values[name], !values.isEmpty, !LoomKeyframeGeometryMath.foldsOffset(frames, name) else { return nil }
-        return LoomKeyframeTrack(values, in: frames, named: name)
+        clock.progress(at: now) != nil && LoomFollowRule.follows(repeats: frames.repeatCount, stays: frames.repeatCount == .infinity, own: own)
     }
 }
 
@@ -68,7 +61,7 @@ struct LoomFollowedKeyframes {
         private let side: CGFloat
 
         init?(_ played: LoomPlayedKeyframes, of element: Element, in geometry: LoomFollowGeometry) {
-            tracks = ["x", "y", "scale", "scaleX", "scaleY"].reduce(into: [:]) { $0[$1] = played.track($1) }
+            tracks = ["x", "y", "scale", "scaleX", "scaleY"].reduce(into: [:]) { $0[$1] = played.frames.track($1) }
             guard !tracks.isEmpty else { return nil }
             let style = element.style
             (clock, self.geometry, side) = (played.clock, geometry, element.mirroredInParent ? -1 : 1)
@@ -100,7 +93,7 @@ struct LoomFollowedKeyframes {
         }
         var levels = LoomFollowedLevels(), fading: (clock: LoomKeyframeClock, track: LoomKeyframeTrack)?
         for (source, played) in path where fades {
-            let track = played?.track("opacity")
+            let track = played?.frames.track("opacity")
             if levels.add(Float(min(1, max(0, source.style.opacity))), moves: track != nil), let played, let track { fading = (played.clock, track) }
         }
         fade = fading.map { ($0.clock, $0.track, Double(levels.still)) }

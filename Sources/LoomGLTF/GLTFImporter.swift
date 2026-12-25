@@ -57,7 +57,6 @@ public struct GLTFImportOptions {
 }
 
 public enum GLTFImporter {
-    public static let fileExtensions: Set<String> = ["gltf", "glb"]
     public static let glbMagic: UInt32 = 0x4654_6C67
 
     public static func isGLB(_ data: Data) -> Bool {

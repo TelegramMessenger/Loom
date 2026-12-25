@@ -152,6 +152,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
             if fitted != frame { frame = fitted }
             guard frame != oldValue else { return }
             LoomHostMotion.requestFrame(in: window)
+            if frame.origin != oldValue.origin { frameOriginDidChange(from: oldValue.origin) }
             guard frame.size != oldValue.size else { return NotificationCenter.default.post(name: Self.frameDidChangeNotification, object: self) }
             frameSizeDidChange(from: oldValue.size)
             if !isSettingSize { announceSize() }
@@ -219,6 +220,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public func isDescendant(of view: LoomHostView) -> Bool { isInside(view) }
 
     package var backing: AnyObject?
+    package var modalSurface: AnyObject?
     package var contextProvider: (() -> AnyObject?)?
     package var windowChanged: (() -> Void)?
     package var sizeChanged: ((CGSize) -> Void)?
@@ -244,6 +246,8 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
     public var shownContent: CGRect? { pose?()?.content }
 
     public var shownOpacity: Double { pose?()?.opacity ?? (isFading ? motion.presentation.opacity : Double(alphaValue)) }
+
+    open func frameOriginDidChange(from previous: CGPoint) {}
 
     open func frameSizeDidChange(from previous: CGSize) {
         sizeChanged?(previous)
@@ -756,17 +760,40 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     }
 
     func forget(_ view: LoomHostView) {
-        if focusTarget === view { makeFirstResponder(nil) }
+        if focusTarget === view || (focusTarget as? LoomFocusProxy)?.focusHost === view { makeFirstResponder(nil) }
     }
 }
 
 package extension LoomHostWindow {
     var focusedHost: LoomFocusHost? { focusTarget as? LoomFocusHost }
 
-    func focus(_ host: LoomFocusHost) -> Bool { (self as? LoomViewWindow)?.makeFirstResponder(host) ?? false }
+    func focus(_ target: LoomFocusTarget) -> Bool { (self as? LoomViewWindow)?.makeFirstResponder(target) ?? false }
 }
 
 public extension LoomHost {
     var hostView: LoomHostView? { self as? LoomHostView }
+}
+
+public typealias LoomStageView = LoomHostView
+
+package extension LoomHost {
+    var stageOpacity: Float {
+        get { hostView.map { Float($0.alphaValue) } ?? 1 }
+        set { hostView?.alphaValue = CGFloat(newValue) }
+    }
+
+    var isPlaced: Bool { hostView?.superview != nil }
+
+    func moveOnStage(to origin: CGPoint) { frame.origin = origin }
+}
+
+extension LoomHost {
+    var stageView: LoomHostView? { hostView }
+}
+
+extension LoomHostView {
+    var hasStageLayer: Bool { true }
+    func prepareStageReveal(_ attach: () -> Void) -> () -> Void { attach(); return {} }
+    func makeStageUnderlay(in _: CGRect) -> LoomHostLayer? { nil }
 }
 #endif

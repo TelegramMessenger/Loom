@@ -132,6 +132,19 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertNil(try stage.shown().stream)
     }
 
+    func testATextWithABackgroundStreamsToo() throws {
+        prepareDesktopText()
+        let stage = try Stage("state text = \"Reading a very long file\"\nVStack(align: .start) { Text(spans: [[\"text\": text, \"background\": \"#2060c0\"]]).contentTransition(\"stream\") }.fillWidth()")
+        XCTAssertNil(stage.paint(at: 0))
+        stage.set("text", "Reading the web")
+        XCTAssertNotNil(stage.paint(at: 1))
+        let stream = try XCTUnwrap(stage.shown().stream), left = try XCTUnwrap(stream.old).placed.origin.x
+        XCTAssertGreaterThan(stream.visiblePrefix(at: 1.1), left)
+        XCTAssertGreaterThan(stream.visiblePrefix(at: 1.3), stream.visiblePrefix(at: 1.1))
+        XCTAssertNil(stage.paint(at: 2))
+        XCTAssertNil(try stage.shown().stream)
+    }
+
     func testAnInterruptedStreamGoesOnFromWhatIsShown() throws {
         prepareDesktopText()
         let stage = try Stage("state text = \"one\"\nVStack(align: .start) { Text(text).contentTransition(\"stream\") }.fillWidth()")

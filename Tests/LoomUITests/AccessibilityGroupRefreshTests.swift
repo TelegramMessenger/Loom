@@ -17,8 +17,8 @@ final class AccessibilityGroupRefreshTests: XCTestCase {
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 400, height: 280), trust: .app)
         view.updateNow()
         let updates = try XCTUnwrap(view.element(id: "updates"))
-        let check = try XCTUnwrap(view.namedActions(for: updates).first)
-        XCTAssertEqual(view.namedActions(for: updates).map(\.name), ["Check"])
+        let check = try XCTUnwrap(view.customActions(for: updates).first)
+        XCTAssertEqual(view.customActions(for: updates).map(\.name), ["Check"])
         XCTAssertEqual(check.handler(), true)
         XCTAssertEqual(view.runtime.value(of: "lastAction"), .int(1))
 
@@ -27,8 +27,8 @@ final class AccessibilityGroupRefreshTests: XCTestCase {
         view.updateNow()
         XCTAssertEqual(check.handler(), false)
         XCTAssertEqual(view.runtime.value(of: "lastAction"), .int(1))
-        let install = try XCTUnwrap(view.namedActions(for: updates).first)
-        XCTAssertEqual(view.namedActions(for: updates).map(\.name), ["Install"])
+        let install = try XCTUnwrap(view.customActions(for: updates).first)
+        XCTAssertEqual(view.customActions(for: updates).map(\.name), ["Install"])
         XCTAssertEqual(install.handler(), true)
         XCTAssertEqual(view.runtime.value(of: "lastAction"), .int(0))
     }

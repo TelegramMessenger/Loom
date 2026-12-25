@@ -189,6 +189,20 @@ final class LoomTextEditTests: XCTestCase {
         }
     }
 
+    func testAPatternOfLatinDigitsTakesTheDigitsOfEveryScript() {
+        var edit = LoomTextEdit("1")
+        edit.allow = "[0-9.,]"
+        XCTAssertTrue(edit.replace(with: "۲۳"))
+        XCTAssertFalse(edit.replace(with: "٫"))
+        XCTAssertTrue(edit.replace(with: ",٤"))
+        XCTAssertFalse(edit.replace(with: "۵x"))
+        XCTAssertEqual(edit.text, "123,4")
+        XCTAssertEqual(edit.selection, 5..<5)
+        edit.allow = ""
+        XCTAssertTrue(edit.replace(with: "۵"))
+        XCTAssertEqual(edit.text, "123,4۵")
+    }
+
     func testDroppedTextNeverSplitsALetterAndIsNeverLost() {
         let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}", text = "ab\(family)שלום", length = text.utf16.count
         for offset in 0...length {

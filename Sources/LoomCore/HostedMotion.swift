@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 package struct LoomSlide: Equatable {
     package let direction: CGPoint
@@ -35,8 +36,8 @@ public struct LoomHostedMotion: Equatable {
         package func curve(over duration: Double) -> LoomCurve {
             switch self {
             case let .timing(timing): return .timed(timing, duration: duration, delay: 0)
-            case .gentleSpring: return LoomEntranceTrack.Motion.spring(.soft, seconds: duration).curve(side: .named("linear"))
-            case .bouncySpring: return LoomEntranceTrack.Motion.spring(.stiff, seconds: duration).curve(side: .named("linear"))
+            case .gentleSpring: return LoomEntranceTrack.Motion.spring(.soft, seconds: max(0.001, duration)).curve(side: .named("linear"))
+            case .bouncySpring: return LoomEntranceTrack.Motion.spring(.stiff, seconds: max(0.001, duration)).curve(side: .named("linear"))
             }
         }
     }
@@ -138,6 +139,10 @@ public struct LoomHostedMotion: Equatable {
 }
 
 package struct LoomNativeMotion {
+    package static let appearKey = "loom.appear", appearOpacityKey = "loom.appearOpacity"
+    package static let retireKey = "loom.retire", retireScaleKey = "loom.retireScale", retireSlideKey = "loom.retireSlide"
+    package static let exitKeys = [retireKey, retireScaleKey, retireSlideKey]
+
     package let enter: LoomTransition.Side
     package let exit: LoomTransition.Side?
     package let owner: Element
@@ -159,6 +164,29 @@ package struct LoomNativeMotion {
     package var timing: LoomTiming { LoomSideMotion.timing(ofView: owner.style.animationCurve) }
 
     package var curve: LoomCurve? { LoomHostedMotion.moveCurve(of: owner)?.bounded(longest) }
+
+    package static func scaledTransform(_ factor: CGFloat, size: CGSize, anchor: CGPoint, pivot: CGPoint? = nil) -> LoomTransform3D {
+        let c = LoomHostedMotion.center(of: size, anchor: anchor, pivot: pivot), scale = min(100, max(0, factor))
+        return LoomTransform3D.identity.translatedBy(x: c.x, y: c.y, z: 0).scaledBy(x: scale, y: scale, z: 1).translatedBy(x: -c.x, y: -c.y, z: 0)
+    }
+
+    package func entering(size: CGSize, flipped: Bool) -> (slide: (CGPoint, LoomCurve)?, scale: (LoomHostedMotion.Scale, LoomCurve)?, fade: LoomCurve?)? {
+        guard let motion = LoomHostedMotion(entering: enter, of: owner, size: size, flipped: flipped) else { return nil }
+        let duration = bounded(motion.duration)
+        return (motion.slide.map { ($0.offset, $0.pace.curve(over: duration)) },
+                motion.scale.map { ($0, $0.pace.curve(over: duration)) },
+                motion.fade.map { .timed($0.timing, duration: bounded($0.duration), delay: 0) })
+    }
+
+    package func leaving(size: CGSize, flipped: Bool) -> (total: Double, slide: (CGPoint, LoomCurve)?, fade: LoomCurve?, scale: (CGFloat, LoomCurve)?)? {
+        guard let exit else { return nil }
+        let motion = LoomHostedMotion(leaving: exit, of: owner, size: size, flipped: flipped)
+        let duration = bounded(motion.duration), fading = bounded(motion.fade?.duration ?? 0)
+        return (max(duration, fading),
+                motion.slide.map { ($0.offset, $0.pace.curve(over: duration)) },
+                motion.fade.map { .timed($0.timing, duration: fading, delay: 0) },
+                motion.scale.map { ($0.factor, $0.pace.curve(over: duration)) })
+    }
 }
 
 extension LoomCurve {

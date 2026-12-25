@@ -124,7 +124,7 @@ open class SimpleLayer: LoomHostLayer {
     private var enlarged: (source: LoomPixelImage, size: CGSize, scale: CGFloat, image: LoomPixelImage)?
     public var isOpaque = false
     var isHeldFromCapture = false
-    public var cornerCurve = CornerCurve.continuous
+    public var cornerCurve = CornerCurve.circular
     public var loomContinuousCorners: Bool {
         get { cornerCurve == .continuous }
         set { cornerCurve = newValue ? .continuous : .circular }
@@ -333,8 +333,7 @@ open class SimpleLayer: LoomHostLayer {
         let placed = transformedFrame(around: anchorPoint), resting = slid.map { placed.offsetBy(dx: $0.x, dy: $0.y) } ?? placed
         guard let pose = keyframes?.pose else { return resting }
         let size = CGSize(width: resting.width * pose.scale.width, height: resting.height * pose.scale.height)
-        return CGRect(x: resting.minX + pose.offset.x + anchorPoint.x * (resting.width - size.width), y: resting.minY + pose.offset.y + anchorPoint.y * (resting.height - size.height),
-                      width: size.width, height: size.height)
+        return CGRect(x: resting.midX + pose.offset.x - size.width / 2, y: resting.midY + pose.offset.y - size.height / 2, width: size.width, height: size.height)
     }
 
     public func apply(_ curve: LoomCurve, keyPath: String, from: Any? = nil, to: Any, key: String? = nil, removeOnCompletion: Bool = true, additive: Bool = false, completion: ((Bool) -> Void)? = nil) {
@@ -699,7 +698,7 @@ public final class LoomLayerHost {
     public func shownShaderFrames(id: String) -> Int { element(id: id).map(view.surface.shownShaderFrames) ?? 0 }
     public func frame(of element: Element) -> CGRect { view.rect(of: element) }
     public func element(at point: CGPoint, where match: (Element) -> Bool = { _ in true }) -> Element? { view.deepestElement(at: point, where: match) }
-    public func takesClick(at point: CGPoint) -> Bool { view.takesClick(at: point) }
+    public func takesClick(at point: CGPoint) -> Bool { view.hosted.takesClick(at: point) }
 
     @discardableResult
     public func click(at point: CGPoint) -> Bool { view.click(at: point) }

@@ -192,9 +192,13 @@ public final class LoomMenuPresenter {
         }
     }
 
+    private static func pruneShown() {
+        shown.removeAll { $0.presenter == nil || $0.presenter?.isClosed == true }
+    }
+
     public static func closeAll() {
         for item in shown { item.presenter?.close() }
-        shown.removeAll { $0.presenter == nil || $0.presenter?.isClosed == true }
+        pruneShown()
     }
 
     #if DEBUG
@@ -249,7 +253,7 @@ public final class LoomMenuPresenter {
             }
             press.protect()
         }
-        LoomMenuPresenter.shown.removeAll { $0.presenter == nil || $0.presenter?.isClosed == true }
+        LoomMenuPresenter.pruneShown()
         LoomMenuPresenter.shown.append(Weak(presenter: self))
         parentWindow = window
         parentView = view
@@ -273,12 +277,9 @@ public final class LoomMenuPresenter {
         fitHost()
         level.window.show(asMain: level.surface.panel.backdrop == .glass)
         let anchor = LoomMenuPlacement.anchor(rect: rect, cursor: cursor, button: anchorRect ?? buttonFrame)
-        switch appearMode {
-        case .click:
+        if appearMode == .click || LoomMenuPanel.motion?.show != nil {
             level.surface.panel.animateShow(anchor: anchor)
-        case .hover where LoomMenuPanel.motion?.show != nil:
-            level.surface.panel.animateShow(anchor: anchor)
-        case .hover:
+        } else {
             level.surface.fadeIn()
         }
         if let announceAccessibility {
@@ -320,6 +321,7 @@ public final class LoomMenuPresenter {
     private func makeLevel(_ entries: [LoomMenuEntry], screen: LoomMenuScreen, parentRow: Int?, source: AnyObject?) -> Level {
         let content = makeContent(.list(entries.map { $0.data }))
         content.backgroundToken = "clear"
+        content.preservesPointerFocus = { _ in true }
         let size = LoomMenuLayout.measure(content, maxHeight: maxHeight, screenHeight: screen.visibleFrame.height, entries: entries)
         let surface = LoomMenuSurface(content: content, style: (style.backdrop, style.dark, style.fill, style.cornerRadius, style.rim), size: size, scale: screen.scale)
         let panel = surface.panel
@@ -369,17 +371,9 @@ public final class LoomMenuPresenter {
             resize(level, at: index)
             switch opening {
             case let .now(row): presentSubmenu(from: level, row: row)
-            case let .afterDelay(row) where level.submenuTimer == nil: openSoon(level, row)
+            case let .afterDelay(row) where level.submenuTimer == nil: scheduleSubmenu(in: level, row: row)
             default: break
             }
-        }
-    }
-
-    private func openSoon(_ level: Level, _ row: Int) {
-        level.submenuTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.submenuDelay, repeats: false) { [weak self, weak level] _ in
-            level?.submenuTimer = nil
-            guard let self, let level, !self.isClosed, self.row(in: level, at: LoomMenuScreen.pointer) == row else { return }
-            self.presentSubmenu(from: level, row: row)
         }
     }
 
@@ -627,7 +621,15 @@ public final class LoomMenuPresenter {
         if move.leavesSubmenu, let child { scheduleCancel(child) }
         level.submenuTimer?.invalidate()
         level.submenuTimer = nil
-        if let row = move.opening { openSoon(level, row) }
+        if let row = move.opening { scheduleSubmenu(in: level, row: row) }
+    }
+
+    private func scheduleSubmenu(in level: Level, row: Int) {
+        level.submenuTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.submenuDelay, repeats: false) { [weak self, weak level] _ in
+            level?.submenuTimer = nil
+            guard let self, let level, !self.isClosed, self.row(in: level, at: LoomMenuScreen.pointer) == row else { return }
+            self.presentSubmenu(from: level, row: row)
+        }
     }
 
     private func pointerExited(_ level: Level) {
@@ -701,7 +703,8 @@ public final class LoomMenuPresenter {
         }
         let child = makeLevel(entry.submenu, screen: screen, parentRow: row, source: entry.source)
         select(level, row)
-        let itemRect = level.content.rect(of: element)
+        let scroll = LoomRevealFlashGeometry.scrollAncestor(element)
+        let itemRect = level.content.rect(of: element).offsetBy(dx: 0, dy: scroll.map { $0.scrollOffset.y - level.content.restingScrollOffset(of: $0) } ?? 0)
         let itemScreen = level.content.screenRect(itemRect)
         let itemSize = CGSize(width: itemRect.width, height: itemRect.height)
         let proposed = LoomMenuPlacement.submenuFrame(item: itemScreen, itemSize: itemSize,
@@ -719,7 +722,9 @@ public final class LoomMenuPresenter {
         guard let owner = parentWindow, let screen = owner.menuScreen else { return rect }
         let fullScreen = owner.fillsScreen
         let visible = (parent != nil || !betterInside) && !fullScreen ? screen.visibleFrame : owner.menuFrame
-        return LoomMenuPlacement.adjusted(rect, visible: visible, fullScreen: fullScreen, parent: parent?.frame, rtl: LoomView.interfaceRightToLeft)
+        let placed = LoomMenuPlacement.adjusted(rect, visible: visible, fullScreen: fullScreen, parent: parent?.frame, rtl: LoomView.interfaceRightToLeft)
+        let reach = visible.insetBy(dx: -LoomMenuPlacement.inset, dy: -LoomMenuPlacement.inset)
+        return fullScreen ? placed : LoomMenuPlacement.constrained(placed, to: reach, topPanel: false)
     }
 
     private func checkHover() {

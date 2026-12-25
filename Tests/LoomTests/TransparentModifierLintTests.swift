@@ -78,6 +78,42 @@ final class TransparentModifierLintTests: XCTestCase {
         XCTAssertTrue(found.first?.message.hasPrefix(".offset, .id on Inner are dropped") == true, "\(found)")
     }
 
+    func testLossesInSharedPartsNameTheirFileOnce() throws {
+        let core = """
+        component Badge(on) { if on { Rect() } else { Circle() } }
+        component Tile(on) {
+            ZStack { Badge(on: on).margin(4) }
+        }
+        """
+        let chat = """
+        component Dot(on) {
+            ZStack { Badge(on: on).id("dot"); Rect().frame(width: 6, height: 6).padding(3) }
+        }
+        """
+        var found: [CompileError] = []
+        _ = try LoomCompiler.compile("""
+        state on = true
+        VStack { Tile(on: on); Tile(on: on); Dot(on: on); Dot(on: !on) }
+        """, prelude: .init(LoomPreludeBundle(core: core, families: [.init(name: "chat", text: chat)])), warnings: { found.append($0) })
+        XCTAssertEqual(found.map { "\($0.file ?? "nil"):\($0.line) \($0.message.prefix(29))" }.sorted(), [
+            "prelude/chat:2 .id on Badge is dropped: its ",
+            "prelude/chat:2 padding after a fixed .frame(",
+            "prelude:3 .margin on Badge is dropped: ",
+        ])
+    }
+
+    func testPaddingInsideAFrameNamesEveryModuleItIsIn() throws {
+        var found: [CompileError] = []
+        _ = try LoomCompiler.compile("""
+        import "./A.loom"
+        import "./B.loom"
+        VStack { A(); B(); B() }
+        """, modules: { path, _ in
+            LoomModuleSource(id: path, text: "component \(path.dropFirst(2).prefix(1))() { Rect().frame(width: 6, height: 6).padding(3) }")
+        }, warnings: { found.append($0) })
+        XCTAssertEqual(found.map { $0.file ?? "nil" }.sorted(), ["./A.loom", "./B.loom"], "\(found)")
+    }
+
     func testRenderedRootsFoldedConditionsAndHonouredModifiersDoNotWarn() throws {
         let found = try warnings("""
         state on = true

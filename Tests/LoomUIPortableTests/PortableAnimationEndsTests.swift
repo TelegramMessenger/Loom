@@ -65,6 +65,37 @@ final class PortableAnimationEndsTests: XCTestCase {
         XCTAssertEqual(lasts(card), 1.15, accuracy: 0.001)
     }
 
+    func testEndlessMotionStopsWhenItsViewIsGone() throws {
+        weak var gone: LoomHostView?
+        let other = LoomViewWindow(size: CGSize(width: 200, height: 200)), pulse = LoomKeyframes(values: ["opacity": [0, 1]], duration: 2, repeatCount: .infinity)
+        try autoreleasepool {
+            let view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 50, height: 50))
+            page.addSubview(view)
+            try layer(of: view).applyKeyframes(pulse, options, completion: nil)
+            pass(1)
+            XCTAssertTrue(LoomHostMotion.isRunning(in: window))
+            gone = view
+            view.removeFromSuperview()
+        }
+        XCTAssertNil(gone)
+        pass(0.1)
+        XCTAssertFalse(LoomHostMotion.isRunning(in: window))
+        XCTAssertFalse(LoomHostMotion.isRunning(in: other))
+    }
+
+    func testAMotionTellsItsEndWhenItsViewIsGone() throws {
+        try autoreleasepool {
+            let view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 50, height: 50))
+            page.addSubview(view)
+            try layer(of: view).applyKeyframes(LoomKeyframes(values: ["opacity": [0, 1]], duration: 2), options) { [unowned self] in ended.append("fade") }
+            view.removeFromSuperview()
+        }
+        pass(1)
+        XCTAssertEqual(ended, [])
+        pass(1.1)
+        XCTAssertEqual(ended, ["fade"])
+    }
+
     func testEndlessAndReturningMotionHasNoEnd() throws {
         let layer = try layer(of: card)
         for frames in [LoomKeyframes(values: ["opacity": [0, 1]], duration: 2, repeatCount: .infinity), LoomKeyframes(values: ["opacity": [0, 1]], duration: 2, autoreverse: true)] {

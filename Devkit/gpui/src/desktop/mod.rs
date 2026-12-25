@@ -29,6 +29,8 @@ mod drops;
 #[cfg(any(target_os = "windows", test))]
 mod badge;
 mod blur;
+#[cfg(target_os = "linux")]
+mod bus;
 mod field;
 mod frame;
 #[cfg(any(target_os = "windows", test))]
@@ -146,6 +148,7 @@ mod thumbnails;
 mod time_zone;
 #[cfg(target_os = "windows")]
 mod toasts;
+mod touch;
 #[cfg(target_os = "windows")]
 mod trace;
 #[cfg(target_os = "linux")]
@@ -162,6 +165,8 @@ mod webkit;
 mod window;
 #[cfg(target_os = "windows")]
 mod window_handle;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod window_icon;
 #[cfg(target_os = "windows")]
 mod windows_microphone;
 #[cfg(target_os = "windows")]

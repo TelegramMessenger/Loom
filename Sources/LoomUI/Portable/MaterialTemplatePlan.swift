@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import LoomGeometry
 
 public enum LoomMaterialTemplatePlan {
@@ -18,22 +19,32 @@ public enum LoomMaterialTemplatePlan {
         popoverRaw: Int,
         selectionRaw: Int
     ) -> Int? {
-        switch name {
-        case "window": return appearanceBasedRaw
-        case "light": return lightRaw
-        case "ultraDark": return ultraDarkRaw
-        case "dark": return darkRaw
-        case "hudWindow": return hudWindowRaw
-        case "titlebar": return titlebarRaw
-        case "menu": return menuRaw
-        case "popover": return popoverRaw
-        case "selection": return selectionRaw
-        default: return nil
+        guard let kind = LoomMaterialKind(rawValue: name) else { return nil }
+        switch kind {
+        case .window: return appearanceBasedRaw
+        case .light: return lightRaw
+        case .ultraDark: return ultraDarkRaw
+        case .dark: return darkRaw
+        case .hudWindow: return hudWindowRaw
+        case .titlebar: return titlebarRaw
+        case .menu: return menuRaw
+        case .popover: return popoverRaw
+        case .selection: return selectionRaw
         }
     }
 
     public static func isFull(material: Int, menuRaw: Int, selectionRaw: Int) -> Bool {
-        material == lightRaw || material == ultraDarkRaw || material == darkRaw || material == menuRaw || material == selectionRaw
+        let kind: LoomMaterialKind?
+        switch material {
+        case appearanceBasedRaw: kind = .window
+        case lightRaw: kind = .light
+        case darkRaw: kind = .dark
+        case ultraDarkRaw: kind = .ultraDark
+        case menuRaw: kind = .menu
+        case selectionRaw: kind = .selection
+        default: kind = nil
+        }
+        return kind?.isFull ?? false
     }
 
     public static func keepsWholeView(inactive: Bool, behindWindow: Bool, isFull: Bool) -> Bool {

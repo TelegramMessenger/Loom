@@ -85,6 +85,60 @@ final class AccessibilityActionTests: XCTestCase {
         XCTAssertNil(LoomSwipeAction.action(for: "mute", of: row))
     }
 
+    func testCustomActionsKeepTheSpokenOrderAndTheirOriginalArguments() throws {
+        let view = try root("""
+        Rect().accessibilityAction(["", "Pin"]) { }
+            .reveal(leading: [["id": "read", "title": "Read"]], trailing: [["id": "pin", "title": "Pin"]]) { }
+        """)
+        let moves = ReorderMove.actions(from: 1, in: 0...1, horizontal: false) { _ in "Earlier" }
+        let list = LoomAccessibilityActions(for: view, moves: moves, charts: [("More", .page(1))])
+        XCTAssertEqual(list.names, ["Earlier", "Read", "More", "Pin"])
+        XCTAssertTrue(list.row === view)
+        let named = try XCTUnwrap(LoomNamedAction.offered(by: view).first)
+        XCTAssertEqual(named.index, 1)
+        let expected: [LoomAccessibilityActions.Command] = [.move(-1), .swipe(id: "read", action: try XCTUnwrap(view.style.onReveal)), .chart(.page(1)), .named(named)]
+        XCTAssertEqual(list.names.indices.compactMap { list.selection(at: Double($0), matching: list) }, expected)
+        var calls: [LoomAccessibilityActions.Command] = []
+        let actions = list.actions(controls: [.init(name: "Up") { true }]) { command, name in
+            XCTAssertEqual(name, list.names[calls.count])
+            calls.append(command)
+            return true
+        }
+        XCTAssertEqual(actions.map(\.name), ["Earlier", "Read", "Up", "More", "Pin"])
+        XCTAssertTrue(actions.allSatisfy { $0.handler() })
+        XCTAssertEqual(calls, expected)
+        for value in [-1, 0.5, 4, .nan, .infinity] { XCTAssertNil(list.selection(at: value, matching: list)) }
+    }
+
+    func testSpokenSwipesUseTheSameFallbackAndFilteringAsTheButtons() throws {
+        let view = try root("""
+        Rect().reveal(leading: [["id": "Read", "icon": "eye", "color": .red], ["id": "skip", "title": ""]],
+            trailing: [["id": "later", "title": "Later", "destructive": true]]) { }
+        """)
+        let buttons = try XCTUnwrap(LoomSwipeAction.offered(to: view)).options
+        let actions = LoomAccessibilityActions(for: view, moves: [], charts: [])
+        XCTAssertEqual(actions.names, ["Read", "Later"])
+        XCTAssertEqual(buttons.map(\.title), actions.names)
+        XCTAssertEqual(buttons.first?.icon, "eye")
+        XCTAssertEqual(buttons.last?.destructive, true)
+        XCTAssertEqual(LoomSwipeAction.action(for: "skip", of: view), view.style.onReveal)
+    }
+
+    func testAnUnchangedNameDoesNotAuthorizeADifferentAction() throws {
+        let runtime = try makeRuntime("""
+        state first = true
+        Rect().accessibilityAction([first ? "Read" : "", first ? "" : "Read"]) { }
+        """)
+        let old = LoomAccessibilityActions(for: runtime.root, moves: [], charts: [])
+        runtime.set("first", .bool(false))
+        _ = runtime.flush()
+        let new = LoomAccessibilityActions(for: runtime.root, moves: [], charts: [])
+        XCTAssertEqual(old.names, ["Read"])
+        XCTAssertEqual(old.names, new.names)
+        XCTAssertNil(old.selection(at: 0, matching: new))
+        XCTAssertNotNil(new.selection(at: 0, matching: new))
+    }
+
     func testADisabledViewInsideARowStillOffersTheRowSwipes() throws {
         let runtime = try makeRuntime("""
         HStack {

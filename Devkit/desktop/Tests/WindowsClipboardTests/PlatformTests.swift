@@ -54,6 +54,7 @@ final class PlatformTests: XCTestCase {
         XCTAssertTrue(platform.userVerification is WindowsUserVerification)
         XCTAssertEqual(platform.biometricsAvailable, platform.userVerification.biometry.isAvailable)
         XCTAssertTrue(platform.filePreviews is WindowsFilePreviews)
+        XCTAssertTrue(platform.screenSharing is WindowsScreenSharing && platform.screens.captureAvailable)
         #else
         XCTAssertTrue(platform.userVerification === base.userVerification)
         XCTAssertEqual(platform.biometricsAvailable, base.biometricsAvailable)

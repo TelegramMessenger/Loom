@@ -33,14 +33,8 @@ package struct LoomHostedKeyframePlan {
         }
     }
 
-    package enum Fill: Equatable {
-        case removed
-        case backwards
-        case forwards
-        case both
-    }
-
     package static let tracks = ["x", "y", "width", "height", "cornerRadius", "opacity", "strokeEnd"]
+    package static let strokeMaskName = "loom.hostedStrokeMask"
     private static let geometry: Set<String> = ["x", "y", "width", "height"]
 
     package let frames: LoomKeyframes
@@ -128,24 +122,43 @@ package struct LoomHostedKeyframePlan {
         channels.first { $0.track == track }?.samples
     }
 
-    package func times(for count: Int) -> [Double]? {
-        frames.times.flatMap { $0.count == count ? $0 : nil }
-    }
-
     package func name(of channel: Channel, key: String) -> String {
         !absolute && channels.count == 1 ? key : key + "." + channel.track
     }
 
     package var startsLater: Bool { frames.delay > 0 || frames.since != nil }
 
-    package var fill: Fill {
-        if keeps { return startsLater ? .both : .forwards }
-        return startsLater ? .backwards : .removed
-    }
-
     package var strokeMaskLifetime: Double? {
         if keeps, let last = frames.values["strokeEnd"]?.last, last < 1 { return nil }
         return frames.delay + frames.duration + 0.05
+    }
+
+    package func applyGradient(end: (CGPoint) -> Void, stops: ([Double]) -> Void) {
+        if case let .points(points)? = samples(of: "endPoint"), let point = points.last { end(point) }
+        if case let .stops(list)? = samples(of: "gradientStops"), let last = list.last { stops(last) }
+    }
+
+    package func strokeMask<Mask>(_ make: (Stroke) -> Mask?) -> (valid: Bool, mask: Mask?) {
+        guard samples(of: "strokeEnd") != nil else { return (true, nil) }
+        let mask = stroke.flatMap(make)
+        return (mask != nil, mask)
+    }
+}
+
+package struct LoomHostedClipPlan: Equatable {
+    package static let maskName = "loom.hostedClipMask"
+    package let corners: LoomCornerGeometry
+    package let duration: Double
+    package let curve: LoomCurve?
+
+    package init?(_ style: LoomRecord, size: CGSize) {
+        guard let value = style["corners"], let parsed = LoomCornerGeometry(value, fallback: 0) else { return nil }
+        let proportional: Bool
+        if case let .record(record) = value { proportional = record["curve"]?.text == "path" } else { proportional = false }
+        corners = parsed.fitted(to: size, proportional: proportional)
+        let (duration, parsedCurve) = LoomCurve.parse(style["animation"] ?? .null)
+        self.duration = duration
+        curve = duration > 0 ? parsedCurve.flatMap { $0.duration > 0 ? $0 : nil } : nil
     }
 }
 

@@ -5,14 +5,13 @@ import LoomCore
 public struct Radii: Equatable {
     var tl = 0.0, tr = 0.0, br = 0.0, bl = 0.0
     var isSmooth = false
+    var isWide = false
 
     init() {}
 
-    init(_ all: Double) {
-        tl = all
-        tr = all
-        br = all
-        bl = all
+    init(_ all: Double, isSmooth: Bool = false) {
+        (tl, tr, br, bl) = (all, all, all, all)
+        self.isSmooth = isSmooth
     }
 
     init(_ corners: LoomCornerGeometry, isSmooth: Bool = false) {
@@ -27,12 +26,14 @@ public struct Radii: Equatable {
             return
         }
         self.init()
-        isSmooth = s.corners.fields?["curve"]?.asString == "continuous"
-        let fitted = corners.fitted(to: size)
+        let curve = s.corners.fields?["curve"]?.asString
+        isSmooth = curve == "continuous"
+        let fitted = corners.fitted(to: size, proportional: curve == "path")
         tl = Double(fitted.topLeading)
         tr = Double(fitted.topTrailing)
         bl = Double(fitted.bottomLeading)
         br = Double(fitted.bottomTrailing)
+        isWide = curve == "path" && max(tl, tr, br, bl) > Double(min(size.width, size.height)) / 2 + 0.001
     }
 
     func clamped(_ size: CGSize) -> Radii {
@@ -145,8 +146,11 @@ public struct Canvas {
 
     func pixels(_ area: Area) -> CGRect { edges(area).rect }
 
+    /// The tolerance of gpui's `round_to_device_pixel`; `GPUI_TOLERANCE` in Devkit/gpui/src/desktop/stage.rs has to stay the same number.
+    private static let tolerance = 1.0 / 256
+
     func edges(_ area: Area) -> Area {
-        func round(_ v: Double) -> Double { (abs(v) - 0.5).rounded(.up) * (v < 0 ? -1 : 1) }
+        func round(_ v: Double) -> Double { (abs(abs(v) - Self.tolerance) - 0.5).rounded(.up) * (v < 0 ? -1 : 1) }
         func edges(_ low: Double, _ high: Double) -> (Double, Double) {
             let low = Double(Float(low) * Float(scale)), high = Double(Float(high) * Float(scale)), from = round(low), to = round(high)
             if isExact { return (low, max(low, high)) }
@@ -258,7 +262,7 @@ public struct Canvas {
         }
         let ink = (ink ?? .clear).faded(alpha)
         let dashed = border > 0 && dash.contains { $0 > 0 }
-        guard t.isStraight && !dashed && !isExact && !isBetween else {
+        guard t.isStraight && !dashed && !isExact && !isBetween && !radii.isWide else {
             outline(rect, radii)
             if ink.a > 0 || g != nil {
                 if let g { gradient(g) }

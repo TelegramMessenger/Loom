@@ -34,23 +34,6 @@ public enum LoomLayerScrolling {
     }
 }
 
-extension Element {
-    func scrollOffset(turning page: LoomScrollPage) -> CGFloat? {
-        guard page.isHorizontal == (kind == .hscroll) else { return nil }
-        if page.isHorizontal {
-            let distance = max(1, frame.width - 24)
-            return scrollOffset.x + (page == .left ? -distance : distance)
-        }
-        return scrollOffset.y + (page == .up ? -pageDistance : pageDistance)
-    }
-}
-
-enum LoomScrollPage {
-    case left, right, up, down
-
-    var isHorizontal: Bool { self == .left || self == .right }
-}
-
 enum LoomScrollCourse {
     case drag(from: CGFloat, velocity: CGFloat)
     case glide(LoomGlidePlan)

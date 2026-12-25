@@ -509,8 +509,6 @@ public final class LoomEditorBrowserView: NSView, NSTableViewDataSource, NSTable
         setSidebarVisible(!isSidebarVisible, animated: true)
     }
 
-    public var isQuickOpenVisible: Bool { quickOpenPalette.isVisible }
-
     public func openQuickOpen() {
         guard let window else { return }
         let entries: [EditorPaletteEntry] = sidebar.items.enumerated().map { idx, item in

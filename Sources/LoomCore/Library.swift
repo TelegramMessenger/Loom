@@ -17,6 +17,11 @@ public enum LoomAccess: UInt8, CaseIterable, Comparable {
         case .app: return "app"
         }
     }
+
+    public init?(named name: String) {
+        guard let matched = Self.allCases.first(where: { $0.name == name }) else { return nil }
+        self = matched
+    }
 }
 
 public enum LoomTrust: UInt8, CaseIterable, Comparable {
@@ -65,14 +70,26 @@ public enum LoomSensitivity: UInt8, CaseIterable {
     public func refusal(_ name: String) -> String {
         "\(name) \(reason), so a screen change can't use it"
     }
+
+    public init?(named name: String) {
+        guard let matched = Self.allCases.first(where: { "\($0)" == name }) else { return nil }
+        self = matched
+    }
 }
 
 public final class LoomFunction: Equatable {
-    public enum Kind: UInt8, Hashable {
+    public enum Kind: UInt8, Hashable, CaseIterable {
         case pure
         case action
         case source
         case async
+
+        public var name: String { "\(self)" }
+
+        public init?(named name: String) {
+            guard let matched = Self.allCases.first(where: { $0.name == name }) else { return nil }
+            self = matched
+        }
     }
 
     public let name: String

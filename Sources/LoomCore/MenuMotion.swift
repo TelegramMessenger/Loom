@@ -83,6 +83,13 @@ public struct LoomMenuBubble {
         time < fadeDuration ? 1 - fade.value(at: time / fadeDuration) : nil
     }
 
+    public static func pose(opened: Double?, closed: Double?, at time: Double, still: Bool, restingRadius: CGFloat, size: CGSize) -> (scale: Double, opacity: Double, radius: Double, isMoving: Bool)? {
+        guard let opened, closed == nil || !still else { return nil }
+        let bubble = still ? nil : frame(at: time - opened, restingRadius: restingRadius, size: size)
+        guard let fade = closed.map({ fadeOpacity(at: time - $0) }) ?? 1 else { return nil }
+        return (Double(bubble?.scale ?? 1), Double(bubble?.opacity ?? 1) * fade, Double(bubble?.radius ?? restingRadius), bubble != nil || closed != nil)
+    }
+
     package static let duration = LoomMenuBubbleSpring.open.settlingTime
 
     package static let openness: [CGFloat] = {

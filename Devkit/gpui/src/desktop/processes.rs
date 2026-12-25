@@ -23,10 +23,17 @@ pub struct LoomProcessWindow {
     top_level: bool,
     minimized: bool,
     last_active: bool,
+    owned: bool,
+    app: bool,
+}
+
+struct Listed {
+    described: LoomProcessWindow,
+    class: Option<String>,
 }
 
 thread_local! {
-    static WINDOWS: RefCell<Vec<LoomProcessWindow>> = const { RefCell::new(Vec::new()) };
+    static WINDOWS: RefCell<Vec<Listed>> = const { RefCell::new(Vec::new()) };
 }
 
 pub(super) fn handle(window: &HWND) -> u64 {
@@ -54,6 +61,8 @@ fn describe(window: &HWND) -> LoomProcessWindow {
         top_level: window.GetAncestor(co::GA::ROOT).is_some_and(|root| root == *window),
         minimized: window.IsIconic(),
         last_active: last.is_some_and(|last| last == *window),
+        owned: window.GetWindow(co::GW::OWNER).is_ok(),
+        app: window.style_ex().has(co::WS_EX::APPWINDOW),
     }
 }
 
@@ -113,12 +122,11 @@ pub fn loom_process_app(process: u32, found: extern "C" fn(char_p::Raw)) {
     tell(open(process).and_then(|process| loom_win32_shell::process_app(process.ptr() as u64)), found);
 }
 
-#[ffi_export]
-pub fn loom_process_windows(process: u32) -> u32 {
+fn list(is_wanted: impl Fn(&HWND) -> bool) -> u32 {
     let mut windows = Vec::new();
     let _ = EnumWindows(|window| {
-        if window.GetWindowThreadProcessId().1 == process {
-            windows.push(describe(&window));
+        if is_wanted(&window) {
+            windows.push(Listed { described: describe(&window), class: window.GetClassName().ok() });
         }
         true
     });
@@ -128,8 +136,23 @@ pub fn loom_process_windows(process: u32) -> u32 {
 }
 
 #[ffi_export]
+pub fn loom_process_windows(process: u32) -> u32 {
+    list(|window| window.GetWindowThreadProcessId().1 == process)
+}
+
+#[ffi_export]
+pub fn loom_process_visible_windows() -> u32 {
+    list(HWND::IsWindowVisible)
+}
+
+#[ffi_export]
 pub fn loom_process_window(index: u32) -> LoomProcessWindow {
-    WINDOWS.with_borrow(|windows| windows.get(index as usize).copied().unwrap_or_default())
+    WINDOWS.with_borrow(|windows| windows.get(index as usize).map(|listed| listed.described).unwrap_or_default())
+}
+
+#[ffi_export]
+pub fn loom_process_window_class(index: u32, found: extern "C" fn(char_p::Raw)) {
+    tell(WINDOWS.with_borrow(|windows| windows.get(index as usize).and_then(|listed| listed.class.clone())), found);
 }
 
 #[ffi_export]
@@ -173,7 +196,7 @@ mod tests {
     use super::*;
     use std::{process, sync::mpsc, thread};
     use winsafe::{
-        HPROCESSLIST, PostQuitMessage,
+        HPROCESSLIST, HwndPlace, POINT, PostQuitMessage, SIZE,
         gui::{WindowMain, WindowMainOpts},
         prelude::*,
     };
@@ -251,5 +274,48 @@ mod tests {
             let window = loom_process_window(index);
             assert!(window.process == owner && window.top_level && window.handle != 0);
         }
+        for index in 0..loom_process_visible_windows() {
+            assert_ne!(loom_process_window(index).handle, 0);
+        }
+    }
+
+    #[test]
+    fn a_visible_window_is_listed_with_its_class_owner_and_style() {
+        let (opened, windows) = mpsc::channel();
+        let owner = thread::spawn(move || {
+            let window = WindowMain::new(WindowMainOpts {
+                class_name: "LoomListedWindow",
+                title: "Loom listed",
+                style: co::WS::POPUP,
+                ex_style: co::WS_EX::NOACTIVATE | co::WS_EX::APPWINDOW,
+                size: (300, 200),
+                ..Default::default()
+            });
+            let (created, disabled) = (window.clone(), window.clone());
+            window.on().wm_create(move |_| {
+                let place = co::SWP::NOSIZE | co::SWP::NOACTIVATE;
+                created.hwnd().SetWindowPos(HwndPlace::None, POINT::with(-4000, -4000), SIZE::with(0, 0), place)?;
+                opened.send(handle(created.hwnd())).unwrap();
+                Ok(0)
+            });
+            window.on().wm_enable(move |_| Ok(disabled.hwnd().DestroyWindow()?));
+            window.run_main(Some(co::SW::SHOWNOACTIVATE)).unwrap();
+        });
+        let window = windows.recv().unwrap();
+        let found = find(window).unwrap();
+        found.ShowWindow(co::SW::SHOWNOACTIVATE);
+        let shown = found.IsWindowVisible();
+        let class = |index: u32| WINDOWS.with_borrow(|windows| windows[index as usize].class.clone());
+        let listed = (0..loom_process_visible_windows()).find(|index| loom_process_window(*index).handle == window);
+        let described = listed.map(|index| (loom_process_window(index), class(index)));
+        found.EnableWindow(false);
+        owner.join().unwrap();
+        if !shown {
+            println!("skipped: a window is never visible without a visible desktop");
+            return;
+        }
+        let (described, class) = described.unwrap();
+        assert!(described.visible && !described.owned && described.app);
+        assert_eq!(class.as_deref(), Some("LoomListedWindow"));
     }
 }

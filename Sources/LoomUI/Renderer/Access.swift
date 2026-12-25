@@ -4,7 +4,7 @@ import LoomCore
 
 public struct Access {
     public enum Role: UInt32 {
-        case group, button, checkBox, radioButton, text, link, image, slider, progress, meter, field, area, search, secret, radioGroup, row, menuItem, tabGroup, tab, toggle
+        case group, button, checkBox, radioButton, text, link, image, slider, progress, meter, field, area, search, secret, radioGroup, row, menuItem, tabGroup, tab, toggle, scrollBar
 
         init(_ state: LoomSpokenContent.State) {
             switch state {
@@ -72,13 +72,16 @@ public struct Access {
         var text: FieldSpeech?
         var speaks = false
         var allowed: Allowed = []
-        var names: [String] = []
+        var actions = LoomAccessibilityActions()
+        var names: [String] { actions.names }
         public var link: String?
         var panel: AnyObject?
         var owner: AnyObject?
         var hostedID: UInt64?
         var marksHost = false
         var act: ((Action, Double) -> Void)?
+        var jump = 0.0
+        var horizontal = false
 
         var id: UInt64 { hostedID ?? UInt64(UInt(bitPattern: ObjectIdentifier(owner ?? panel ?? element))) }
 
@@ -87,7 +90,7 @@ public struct Access {
             if on == nil, range == nil, element.isInteractive, !Field.takes(element), !value.hasSuffix(loading) { node.value += value.isEmpty ? loading : ", " + loading }
             node.enabled = false
             node.allowed = []
-            node.names = []
+            node.actions = LoomAccessibilityActions()
             return node
         }
 
@@ -99,13 +102,14 @@ public struct Access {
             if range != nil { flags |= 1 << 8 }
             if focused { flags |= 1 << 10 }
             if speaks { flags |= 1 << 14 }
+            if horizontal { flags |= 1 << 16 }
             if role == .secret || Field.secret(element) { flags |= 1 << 15 }
             return flags
         }
 
         func send() {
             loom_access_node(id, part, LoomAccessNode(x: Float(frame.minX), y: Float(frame.minY), w: Float(frame.width), h: Float(frame.height), role: role.rawValue, flags: flags,
-                                                      value: range?.value ?? 0, low: range?.low ?? 0, high: range?.high ?? 0), Self.clean(label), Self.clean(value), Self.clean(help))
+                                                      value: range?.value ?? 0, low: range?.low ?? 0, high: range?.high ?? 0, jump: jump), Self.clean(label), Self.clean(value), Self.clean(help))
             for name in names { loom_access_action(Self.clean(name)) }
             text?.send()
         }
@@ -114,6 +118,8 @@ public struct Access {
             text.utf8.contains(0) ? text.replacingOccurrences(of: "\0", with: "") : text
         }
     }
+
+    static let scrollPart = UInt32.max
 
     let screen: Screen
     let type: Typesetter
@@ -174,18 +180,18 @@ public struct Access {
             }
         }
         let inside = Self.clips(e) ? area.intersection(bounds(e)) : area
-        func add(_ nodes: [Node]) {
-            for var node in nodes {
-                cut(&node, to: area)
-                found.append(node)
-            }
+        func add(_ node: inout Node) {
+            cut(&node, to: area)
+            found.append(node)
         }
+        func add(_ nodes: [Node]) { for var node in nodes { add(&node) } }
         if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes(readsSensitive: readsSensitive, in: area.intersection(bounds(e)), isEmbedded: true)) }
         if hidesText, Field.takes(e) || [.text, .segments, .timePicker, .codeField, .tokenField].contains(e.kind) { return add(secret(e)) }
         if e.kind == .segments { return add(segments(e)) }
         if e.kind == .timePicker { return add(timeFields(e)) }
         if e.kind == .codeField { return add(codeCells(e)) }
         if e.kind == .tokenField { add(tokens(e)) }
+        if e.isScrollArea, s.accessibilityRole.isEmpty { add([scrolling(e)]) }
         if let role = shownRole(e) {
             var node = describe(e, role)
             let text = styledText(e)
@@ -196,10 +202,9 @@ public struct Access {
             node.allowed.formUnion(allowed(e, link: node.link != nil))
             node.text = [.field, .area, .search].contains(node.role) ? fieldText(e) : nil
             if node.text != nil, !s.disabled { node.allowed.insert(.select) }
-            let swipes = LoomSwipeAction.offered(to: e)?.options.map(\.title) ?? []
-            node.names = screen.rowMoves(e).map(\.name) + LoomNamedAction.offered(by: e).map(\.name) + swipes + screen.chartSteps(e).map(\.name)
+            node.actions = LoomAccessibilityActions(for: e, moves: screen.rowMoves(e), charts: screen.chartSteps(e))
             if hidesText { (node.value, node.range) = ("", nil) }
-            add([node])
+            add(&node)
             if node.link == nil, text?.links.isEmpty == false { add(links(e)) }
             guard LoomAccessibilityRole.exposesNestedChildren(named: s.accessibilityRole) else {
                 guard let focus, LoomFocusTraversal.speaks(focus, inside: e, readsSensitive: readsSensitive) else { return }
@@ -216,6 +221,15 @@ public struct Access {
             return
         }
         for c in e.children where e.hostsChosenAlternative(c) { visit(c, in: inside, &found) }
+    }
+
+    private func scrolling(_ e: Element) -> Node {
+        let s = e.style
+        var node = Node(element: e, screen: screen, part: Self.scrollPart, role: .scrollBar, frame: bounds(e), label: s.accessibilityLabel, help: s.accessibilityHelp, enabled: !s.disabled, allowed: [.reveal, .adjust, .edit])
+        node.range = (e.scrolledPercent, 0, 100)
+        node.jump = e.pagePercent
+        node.horizontal = e.kind == .hscroll
+        return node
     }
 
     private func secret(_ e: Element) -> [Node] {

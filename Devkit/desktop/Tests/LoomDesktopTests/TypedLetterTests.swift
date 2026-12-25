@@ -121,6 +121,18 @@ final class TypedLetterTests: XCTestCase {
         XCTAssertEqual(heard, ["п", "é", "ł", "ش", "語"])
     }
 
+    func testSignsAndDigitsOfEveryAlphabetReachTheKeysOfTheWindow() {
+        let signs = ["@", "#", ":", "?", "!", "(", "\"", "_", "+", "$", "€", "№", "«", "¿", "—", "٣", "/", "7"]
+        onLetterSearch()
+        for sign in signs {
+            view.runtime.set("query", .string(""))
+            leaveTheField()
+            type(sign)
+            XCTAssertEqual(query, sign)
+        }
+        XCTAssertEqual(heard, signs)
+    }
+
     func testALetterThatAKeyUsesIsNotTyped() {
         onLetterSearch(.invoked)
         type("l")
@@ -132,11 +144,11 @@ final class TypedLetterTests: XCTestCase {
 
     func testALetterWithoutAFieldIsTypedNowhere() {
         onLetter {}
-        type("l🙂")
+        type("l@🙂")
         draw()
         XCTAssertEqual(query, "")
         XCTAssertFalse(stage.screen.editing)
-        XCTAssertEqual(heard, ["l"])
+        XCTAssertEqual(heard, ["l", "@", "🙂"])
     }
 
     func testAHeldLetterGoesOnInTheFieldItOpened() {
@@ -171,10 +183,14 @@ final class TypedLetterTests: XCTestCase {
     func testALetterReturnsTheKeyboardToTheFieldOfThePage() {
         let field = searchInput()
         window.router.setResponder(with: self, priority: .low, ignoring: LoomWindowRouter.movementKeys) { field }
-        type("so")
-        XCTAssertEqual(query, "so")
-        draw()
-        XCTAssertTrue(stage.screen.editing)
+        for text in ["so", "@ada", ":)"] {
+            view.runtime.set("query", .string(""))
+            leaveTheField()
+            type(text)
+            XCTAssertEqual(query, text)
+            draw()
+            XCTAssertTrue(stage.screen.editing)
+        }
     }
 
     func testAMovementOrAShortcutLeavesTheKeyboardWhereItIs() throws {
@@ -184,8 +200,11 @@ final class TypedLetterTests: XCTestCase {
             key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), modifiers)
             XCTAssertNil(window.focusTarget, name)
         }
+        type(" \u{a0}")
+        XCTAssertNil(window.focusTarget)
         draw()
         XCTAssertFalse(stage.screen.editing)
+        XCTAssertEqual(query, "")
     }
 
     func testThePageInFrontKeepsLettersFromTheFieldBehindIt() {

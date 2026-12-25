@@ -160,6 +160,7 @@ final class DocumentCard: OpenedDocument, LoomDocumentModalContent {
     func modalPerform(_ action: String, _ arguments: [Value], in modal: LoomDocumentModal) -> LoomDocumentModal.KeyResult? {
         switch action {
         case "askEscape" where screen.editing || Desktop.window(of: screen).documents?.showsMenu == true: return .rejected
+        case "askEscape" where Desktop.window(of: screen).documents?.contentTakesEscape() == true: return .invoked
         case "close", "askEscape", "background": return Desktop.window(of: screen).documents?.close(self) == true ? .invoked : nil
         case "askReturn": return takesReturn() ? .invoked : nil
         case "primary": return screen.send("primary") ? .invoked : nil

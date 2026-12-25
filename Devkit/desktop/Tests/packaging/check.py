@@ -63,6 +63,7 @@ def main() -> None:
         shutil.copytree(ZONES, root / "desktop/zoneinfo")
         (root / "desktop/README.md").touch()
         (root / "gpui/fonts/license.txt").touch()
+        (root / "gpui/fonts/flags-license.txt").touch()
         (root / "gpui/symbols/license.txt").touch()
         (root / "gpui/unicode-license.txt").touch()
         (root / "gpui/src/lib.rs").write_text(

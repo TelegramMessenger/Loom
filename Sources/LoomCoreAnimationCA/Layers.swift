@@ -11,7 +11,6 @@ public enum LoomPlainLayer {
 public final class LoomLinearLayer: CALayer {
     private var layoutState = LoomLinearLayerState()
     public var appliedFrame: CGRect { layoutState.frame }
-    public var appliedRadius: CGFloat { layoutState.radius }
 
     public static func plain(delegate: CALayerDelegate) -> LoomLinearLayer {
         let layer = LoomLinearLayer()

@@ -18,9 +18,10 @@ struct LoomPosedLayer: Equatable {
     }
 }
 
-struct LoomHostedDocument<Poses: LoomHitPoseHost> {
+struct LoomHostedDocument<Host: LoomHitWalkHost> {
     let runtime: LoomRuntime
-    let inHitShape: (Element, CGPoint) -> Bool
+    let host: Host
+    var pageOffset: CGFloat?
 
     func element(id: String) -> Element? {
         if runtime.root.style.id == id { return runtime.root }
@@ -53,19 +54,32 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
     func posedLayer(of element: Element, in root: Element? = nil) -> LoomPosedLayer {
         let own = Self.layerFrame(of: element)
         var toView = CGAffineTransform(translationX: own.minX, y: own.minY), p = element === root ? nil : element.parent
-        if let t = Poses.pose(element) { toView = toView.concatenating(t) }
+        if let t = pose(element) { toView = toView.concatenating(t) }
         while let x = p {
             p = x === root ? nil : x.parent
             if x.kind.isTransparent { continue }
             let scrolled = x.kind.isScroll ? x.scrollOffset : .zero
             toView = toView.concatenating(CGAffineTransform(translationX: x.frame.minX - scrolled.x, y: x.frame.minY - scrolled.y))
-            if let t = Poses.pose(x) { toView = toView.concatenating(t) }
+            if let t = pose(x) { toView = toView.concatenating(t) }
         }
         if let root { toView = toView.concatenating(CGAffineTransform(translationX: -root.frame.minX, y: -root.frame.minY)) }
         return LoomPosedLayer(size: own.size, toView: toView)
     }
 
     func placedFrame(of element: Element) -> CGRect { lifted(element.frame, above: element) }
+
+    func opacity(of element: Element, atRest: CGFloat) -> CGFloat { scrollPath(of: element)?.change.opacity ?? atRest }
+
+    private func scrollPath(of element: Element) -> (change: LoomScrollPath.Change, corner: CGPoint)? {
+        guard let pageOffset, let path = LoomScrollPath(element), let change = path.change(at: pageOffset) else { return nil }
+        let frame = Self.layerFrame(of: element), corner = path.corner(of: frame.size)
+        return (change, CGPoint(x: frame.minX + corner.x, y: frame.minY + corner.y))
+    }
+
+    private func pose(_ element: Element) -> CGAffineTransform? {
+        guard let path = scrollPath(of: element) else { return Host.pose(element) }
+        return path.change.carrying(Host.pose(element) ?? .identity, about: path.corner)
+    }
 
     private static func layerFrame(of element: Element) -> CGRect { element.insetsLayer ? element.frame.inset(by: element.style.padding) : element.frame }
 
@@ -74,7 +88,7 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
     }
 
     private func posed(_ frame: CGRect, of element: Element, in root: Element? = nil) -> CGRect {
-        lifted(Poses.pose(element).map(frame.applying) ?? frame, above: element, in: root)
+        lifted(pose(element).map(frame.applying) ?? frame, above: element, in: root)
     }
 
     private func lifted(_ frame: CGRect, above element: Element, in root: Element? = nil) -> CGRect {
@@ -84,13 +98,13 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
             if x.kind.isTransparent { continue }
             r = r.offsetBy(dx: x.frame.minX, dy: x.frame.minY)
             if x.kind.isScroll { r = r.offsetBy(dx: -x.scrollOffset.x, dy: -x.scrollOffset.y) }
-            if let t = Poses.pose(x) { r = r.applying(t) }
+            if let t = pose(x) { r = r.applying(t) }
         }
         return r
     }
 
     func hit(_ point: CGPoint, where match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
-        hit(runtime.root, point, match)
+        host.hit(runtime.root, point, match)
     }
 
     func clickTarget(at point: CGPoint) -> Element? { hit(point, where: isClickable)?.element }
@@ -124,26 +138,5 @@ struct LoomHostedDocument<Poses: LoomHitPoseHost> {
         if e.style.disabled { return false }
         if e.kind == .toggle { return e.style.binding != nil || e.style.onChange != nil || e.style.onTap != nil }
         return e.style.onTap != nil
-    }
-
-    private func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? {
-        if e.style.hidden { return nil }
-        if e.kind.isTransparent {
-            for c in e.children.reversed() { if let r = hit(c, p, match) { return r } }
-            return nil
-        }
-        var p = p
-        if Poses.isPosed(e) {
-            guard let q = Poses.unpose(e, p) else { return nil }
-            p = q
-        }
-        let inside = e.frame.contains(p)
-        guard inside || Poses.escapesFrame(e) else { return nil }
-        let own = CGPoint(x: p.x - e.frame.minX, y: p.y - e.frame.minY)
-        var local = own
-        if e.kind.isScroll { local.x += e.scrollOffset.x; local.y += e.scrollOffset.y }
-        let children = e.kind == .fits ? e.children.filter { e.hostsChosenAlternative($0) } : e.children
-        for c in children.reversed() { if let r = hit(c, local, match) { return r } }
-        return inside && inHitShape(e, own) && match(e) ? (e, own) : nil
     }
 }

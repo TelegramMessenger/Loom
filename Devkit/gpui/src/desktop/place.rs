@@ -59,6 +59,7 @@ thread_local! {
     static MOVED: Cell<Option<extern "C" fn(f32, f32)>> = const { Cell::new(None) };
     static STARTS: RefCell<HashMap<u32, Start>> = RefCell::default();
     static MOVES: RefCell<HashMap<u32, LoomWindowPlace>> = RefCell::default();
+    static SCALES: RefCell<HashMap<u32, f32>> = RefCell::default();
     static LAST: Cell<Option<LoomWindowPlace>> = const { Cell::new(None) };
     static CORNER: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
     static TURNING: Cell<Option<(bool, Instant)>> = const { Cell::new(None) };
@@ -198,7 +199,7 @@ pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
     let start = STARTS.with_borrow_mut(|starts| if starts.get(&id)?.floats { starts.remove(&id) } else { None })?;
     let place = start.place.unwrap_or_default();
     let frame = LoomWindowPlace { width: place.width.max(1.), height: place.height.max(1.), ..place }.frame()?;
-    let parent = panes::front(cx, |window| (window.window_handle(), window.bounds().origin, is_wayland(window)));
+    let parent = panes::front(cx, |window| (window.window_handle(), corner(window), is_wayland(window)));
     Some(match parent {
         Some((parent, origin, true)) => (frame, anchored(frame, parent, origin)),
         _ => (frame, WindowKind::PopUp),
@@ -226,10 +227,25 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
     (bounds, start.minimum, display)
 }
 
+pub fn scale(id: u32, window: &mut Window, cx: &mut App) {
+    let wanted = SCALES.with_borrow(|scales| scales.get(&id).copied()).unwrap_or(1.);
+    window.set_content_scale(wanted, cx);
+}
+
 #[cfg(target_os = "linux")]
 pub fn on_screen(frame: Bounds<Pixels>, cx: &App) -> Bounds<Pixels> {
     let screens: Vec<_> = cx.primary_display().into_iter().chain(cx.displays()).map(|display| display.visible_bounds()).collect();
     settled(frame, &screens)
+}
+
+fn decoration(frame: Size<Pixels>, content: Size<Pixels>) -> Point<Pixels> {
+    let side = (frame.width - content.width) / 2.;
+    point(side, frame.height - content.height - side)
+}
+
+fn corner(window: &Window) -> Point<Pixels> {
+    let frame = window.bounds();
+    frame.origin + decoration(frame.size, window.visual_viewport_bounds().size)
 }
 
 pub fn move_asked(cx: &mut App) {
@@ -240,7 +256,9 @@ pub fn move_asked(cx: &mut App) {
     panes::each_open(cx, |id, window| {
         let Some(place) = moves.get(&id) else { return };
         let Some(mut frame) = place.frame() else { return };
-        frame.size = frame.size + window.bounds().size - window.viewport_size();
+        let (whole, content) = (window.bounds().size, window.visual_viewport_bounds().size);
+        frame.origin = frame.origin - decoration(whole, content);
+        frame.size = frame.size + whole - content;
         let (frame, display) = destination(frame);
         window.set_bounds(frame, display);
     });
@@ -259,7 +277,7 @@ pub fn report(window: &Window, cx: &App) {
         return;
     }
     let offset = offset(window, cx);
-    let corner = window.bounds().origin - offset;
+    let corner = corner(window) - offset;
     if let Some(moved) = MOVED.get()
         && CORNER.replace(Some(corner)) != Some(corner)
     {
@@ -332,6 +350,14 @@ pub fn loom_host_reframe_window(id: u32, place: LoomWindowPlace) {
 pub fn loom_host_limit_window(id: u32, width: f32, height: f32) {
     if !panes::is_open(id) && width.is_finite() && height.is_finite() {
         STARTS.with_borrow_mut(|starts| starts.entry(id).or_default().minimum = Some(extent(width, height)));
+    }
+}
+
+#[ffi_export]
+pub fn loom_host_scale_window(id: u32, scale: f32) {
+    if scale.is_finite() && scale > 0. {
+        SCALES.with_borrow_mut(|scales| scales.insert(id, scale));
+        window::loom_host_signal();
     }
 }
 
@@ -544,6 +570,52 @@ mod tests {
         let WindowKind::AnchoredPopup(options) = anchored(bounds(130., 70., 60., 24.), window.into(), point(px(100.), px(50.))) else { panic!("not anchored") };
         assert_eq!(options.anchor_rect.origin, point(px(30.), px(20.)));
         assert!(!options.grab);
+    }
+
+    #[test]
+    fn the_content_starts_below_the_title_bar() {
+        let content = extent(1047., 708.);
+        for (frame, corner) in [
+            (content, point(px(0.), px(0.))),
+            (extent(1047., 743.), point(px(0.), px(35.))),
+            (extent(1049., 744.), point(px(1.), px(35.))),
+        ] {
+            assert_eq!(decoration(frame, content), corner);
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn the_app_is_told_where_windows_puts_the_content() {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use winsafe::{EnumThreadWindows, GetCurrentThreadId, POINT};
+        thread_local! { static SEEN: RefCell<Vec<(Point<Pixels>, Option<Point<Pixels>>)>> = const { RefCell::new(Vec::new()) }; }
+        gpui_platform::application().run(|cx| {
+            cx.spawn(async move |cx| {
+                for titlebar in [Some(TitlebarOptions::default()), None] {
+                    let options = gpui::WindowOptions {
+                        window_bounds: Some(WindowBounds::Windowed(bounds(60., 60., 500., 400.))), titlebar, show: false, focus: false, ..Default::default()
+                    };
+                    let Ok(window) = cx.open_window(options, |_, cx| gpui::AppContext::new(cx, |_| gpui::Empty)).await else { continue };
+                    let _ = window.update(cx, |_, window, _| {
+                        let Ok(RawWindowHandle::Win32(handle)) = HasWindowHandle::window_handle(window).map(|handle| handle.as_raw()) else { return };
+                        let (mut real, scale) = (None, window.scale_factor());
+                        let _ = EnumThreadWindows(GetCurrentThreadId(), |found| {
+                            if found.ptr() as isize == handle.hwnd.get() {
+                                real = found.ClientToScreen(POINT::with(0, 0)).ok().map(|real| point(px(real.x as f32 / scale), px(real.y as f32 / scale)));
+                            }
+                            true
+                        });
+                        SEEN.with_borrow_mut(|seen| seen.push((corner(window), real)));
+                    });
+                }
+                cx.update(|cx| cx.quit());
+            })
+            .detach();
+        });
+        for (told, real) in SEEN.take() {
+            assert!(real.is_some_and(|real| (told.x - real.x).abs() <= px(1.) && (told.y - real.y).abs() <= px(1.)), "{told:?} instead of {real:?}");
+        }
     }
 
     #[test]

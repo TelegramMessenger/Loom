@@ -14,7 +14,7 @@ extension LoomCoreTextBackend {
         return result
     }
 
-    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false) -> Shaped? {
+    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false, alignsToSystemBaseline: Bool = true) -> Shaped? {
         let bounded = min(width, 1_000_000)
         guard let shaped = LoomTypesetter.lines(text, maxWidth: bounded, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating, token: { site in
             let index: Int
@@ -39,7 +39,7 @@ extension LoomCoreTextBackend {
 extension LoomCoreTextBackend {
     static func shaped(_ input: NSAttributedString) -> NSAttributedString { NSAttributedString(attributedString: input) }
 
-    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false) -> Shaped? {
+    static func stacked(_ text: NSAttributedString, width: CGFloat, lineLimit: Int?, alignment: LoomTextAlignment, truncation: LoomLineTruncation, mode: LoomTextLineMode, wrapsBeforeTruncating: Bool = false, alignsToSystemBaseline: Bool = true) -> Shaped? {
         LoomStackedLines(LoomTypesetter.clusters(text), maxWidth: width, alignment: alignment, lineLimit: lineLimit, truncation: truncation, mode: mode, wrapsBeforeTruncating: wrapsBeforeTruncating).map {
             Shaped(lines: $0.lines, origins: $0.origins, size: $0.size, lineHeight: $0.lineHeight, truncated: $0.truncated)
         }
@@ -130,22 +130,18 @@ extension LoomCoreTextBackend {
 }
 
 extension NSMutableAttributedString {
+    func applyForeground(_ color: LoomColor, in range: NSRange) {
+        addAttribute(LoomCoreTextBackend.colorKey, value: color, range: range)
+    }
+
     func replaceFields(_ fields: [NSAttributedString.Key: Any], _ range: NSRange) { setAttributes(fields, range: range) }
     func useNativeColors() {}
 }
 
 extension LoomCoreTextBackend.Label {
-    func paragraphStart(at index: Int) -> Int { (string as NSString).paragraphRange(for: NSRange(location: index, length: 0)).location }
-
-    func startsWithLetter(at index: Int) -> Bool {
-        let text = string as NSString
-        return index < text.length && text.substring(with: text.rangeOfComposedCharacterSequence(at: index)).first?.isLetter == true
-    }
-
     var containsNewline: Bool { string.rangeOfCharacter(from: .newlines) != nil }
     var isSingleParagraph: Bool { string.rangeOfCharacter(from: Self.paragraphChanges) == nil }
     var keepsDirection: Bool { string.rangeOfCharacter(from: Self.directionChanges) == nil }
-    var breaker: LoomTypesetter.Breaker { LoomTypesetter.breaker(storage) }
 
     func tailBreaker(at start: Int, paragraphStart: (Int) -> Int) -> LoomTypesetter.Breaker? { nil }
 
@@ -162,13 +158,6 @@ extension LoomCoreTextBackend.Label {
         }
     }
 
-    func hidingGlyphs(in ranges: [NSRange]) -> Self {
-        guard !ranges.isEmpty else { return self }
-        let text = NSMutableAttributedString(attributedString: storage)
-        for range in ranges { text.addAttribute(LoomCoreTextBackend.colorKey, value: LoomColor.clear, range: range) }
-        return Self(storage: text)
-    }
-
     var decorationFlags: (strikethrough: Bool, underline: Bool) {
         func marks(_ key: NSAttributedString.Key) -> Bool {
             var range = NSRange()
@@ -178,37 +167,6 @@ extension LoomCoreTextBackend.Label {
             return false
         }
         return (marks(.strikethroughStyle), marks(.underlineStyle))
-    }
-}
-
-extension LoomCoreTextBackend.Label: LoomParagraphText {
-    public func lineBreaker(offset: Double) -> LoomLineBreaking { LoomTypesetter.breaker(storage, offset: offset) }
-
-    public func foregroundColor(at location: Int, effectiveRange: inout NSRange) -> LoomColor? {
-        LoomColor.attribute(storage.attribute(LoomCoreTextBackend.colorKey, at: location, effectiveRange: &effectiveRange))
-    }
-
-    public func forEachDecorationRun(in range: NSRange, _ body: (NSRange, LoomDecorationRun) -> Void) {
-        storage.enumerateAttributes(in: range, options: []) { fields, range, _ in
-            body(range, LoomDecorationRun(font: LoomFont.attribute(fields[.font]), color: LoomCoreTextBackend.foregroundColor(fields),
-                                          strikethrough: fields[.strikethroughStyle] != nil, underline: fields[.underlineStyle] != nil))
-        }
-    }
-}
-
-extension LoomCoreTextBackend.Label {
-    public func fitting(width: CGFloat) -> (label: Self, truncated: Bool) {
-        guard length > 0, width > 0 else { return (self, length > 0) }
-        guard line.metrics.width > width else { return (self, false) }
-        let tail = NSAttributedString(string: "\u{2026}", attributes: storage.attributes(at: length - 1, effectiveRange: nil))
-        let remaining = width - LoomTypesetter.line(tail).metrics.width
-        guard remaining > 0 else { return (Self(storage: tail), true) }
-        let last = min(breaker.clusterEnd(at: 0, width: remaining), length - 1)
-        let count = NSMaxRange((string as NSString).rangeOfComposedCharacterSequence(at: last))
-        let result = NSMutableAttributedString(attributedString: storage.attributedSubstring(from: NSRange(location: 0, length: count)))
-        guard LoomTypesetter.line(result).metrics.width <= remaining else { return (Self(storage: tail), true) }
-        result.append(tail)
-        return (Self(storage: result), true)
     }
 }
 

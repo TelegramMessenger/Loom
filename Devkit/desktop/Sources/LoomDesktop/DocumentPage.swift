@@ -24,7 +24,11 @@ final class DocumentPage: OpenedDocument {
             return view
         }
         override func performNavigationBarAction(_ id: String) { shown?.perform(id) }
-        override func escapeKeyAction() -> KeyHandlerResult { shown?.search?.takesEscape() == true || navigationController?.isLocked == true || close() ? .invoked : .rejected }
+        override func escapeKeyAction() -> KeyHandlerResult { contentTakesEscape() || shown?.screen.endsOwnStep() == true || shown?.search?.takesEscape() == true || navigationController?.isLocked == true || close() ? .invoked : .rejected }
+        private func contentTakesEscape() -> Bool {
+            guard let shown, let documents = Desktop.window(of: shown.screen).documents, documents.layers.first !== shown || shown.search?.isShown == true else { return false }
+            return documents.contentTakesEscape()
+        }
         override func invokeNavigationBack() -> Bool {
             _ = close()
             return false

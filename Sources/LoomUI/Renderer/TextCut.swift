@@ -20,7 +20,7 @@ extension Typesetter.Placed {
         return LoomTextOutset.cut(CGRect(x: corner.x - over, y: corner.y, width: size.width + over * 2, height: size.height), in: view, outset: outset)
     }
 
-    private var outset: CGSize {
+    var outset: CGSize {
         LoomTextOutset.fitting(height: block.size.height, lines: zip(block.lineMetrics, block.baselines).lazy.map { ($0, CGFloat($1)) }, figures: backgrounds.map(\.figure))
     }
 }

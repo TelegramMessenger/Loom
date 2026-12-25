@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 
 struct TextSelection {
-    enum Unit { case character, word, paragraph, whole }
+    typealias Unit = LoomTextPress.Unit
 
     public weak var element: Element?
     let text: String
@@ -26,8 +26,7 @@ struct TextSelection {
     }
 
     mutating func grow(to offset: Int) {
-        let at = Self.span(text, offset, .character).lowerBound
-        range = min(range.lowerBound, at)..<max(range.upperBound, at)
+        range = LoomTextPress.extended(range, to: Self.span(text, offset, .character).lowerBound)
     }
 
     var selected: String { Self.part(text, range) }
@@ -61,6 +60,7 @@ protocol SelectableText {
     var area: CGRect { get }
     var cut: CGRect? { get }
     func covers(_ p: CGPoint) -> Bool
+    func extends(to p: CGPoint) -> Bool
     func offset(_ p: CGPoint, under: Bool) -> Int
     func selectionRects(_ range: Range<Int>) -> [CGRect]
     func span(of link: Mark) -> Range<Int>
@@ -97,6 +97,12 @@ extension Typesetter {
             guard block.lines > 0, p.y >= origin.y, p.y <= origin.y + block.size.height, !isHeader(p) else { return false }
             let line = line(p), lead = Double(origin.x) + block.lead(line, width: width, align: align)
             return Double(p.x) >= lead && Double(p.x) <= lead + block.widths[line]
+        }
+
+        func extends(to p: CGPoint) -> Bool {
+            guard block.lines > 0 else { return false }
+            let line = line(p)
+            return Double(p.x - origin.x) < block.lead(line, width: width, align: align) + block.widths[line]
         }
 
         func span(of link: Mark) -> Range<Int> {

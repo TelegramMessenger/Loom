@@ -341,9 +341,9 @@ static float4 vibrant_sover(float srcA, float4 dst, constant float* M, float cla
     return dst * (1.0 - c.a) + c;
 }
 
-fragment half4 tint_frag(VOut in [[stage_in]], texture2d<float> dst [[texture(0)]],
-                          constant float* U [[buffer(1)]], constant float* V [[buffer(2)]]) {
-    float4 s = scene_sdf(lg_pt(in.position, U), false, U);
+static float4 stored(half4 b) { return unpack_unorm4x8_to_float(pack_half_to_unorm4x8(b)); }
+
+static half4 tinted(float4 s, float4 b, constant float* V) {
     float d = s.x;
     float fw = max(fwidth(d), 0.0001);
     float g;
@@ -353,7 +353,6 @@ fragment half4 tint_frag(VOut in [[stage_in]], texture2d<float> dst [[texture(0)
     else g = V[27];
     float fill = saturate(0.5 - (d + V[28]) / fw);
     float cov = g * fill;
-    float4 b = dst.read(uint2(in.position.xy));
     if (cov <= 0.0) return half4(b);
     float4 c;
     if (V[33] > 0.0) {
@@ -369,106 +368,84 @@ fragment half4 tint_frag(VOut in [[stage_in]], texture2d<float> dst [[texture(0)
     }
     if (V[33] > 0.0) c = rint(saturate(c) * 255.0) / 255.0;
     return half4(b * (1.0 - c.a) + c);
+}
+
+fragment half4 tint_frag(VOut in [[stage_in]], texture2d<float> dst [[texture(0)]],
+                          constant float* U [[buffer(1)]], constant float* V [[buffer(2)]]) {
+    return tinted(scene_sdf(lg_pt(in.position, U), false, U), dst.read(uint2(in.position.xy)), V);
 }
 
 fragment half4 tint_frag_sdf(VOut in [[stage_in]], texture2d<float> dst [[texture(0)]],
                           constant float* U [[buffer(1)]], constant float* V [[buffer(2)]],
-                         texture2d<half> sdfTex [[texture(7)]], constant float* Q [[buffer(7)]]) {
+                          texture2d<half> sdfTex [[texture(7)]], constant float* Q [[buffer(7)]]) {
     if (sdfTex.get_width() > 1 && !sdf_tex_covers(lg_pt(in.position, U), Q)) discard_fragment();
-    float4 s = scene_sdf(lg_pt(in.position, U), false, U, sdfTex, Q);
-    float d = s.x;
-    float fw = max(fwidth(d), 0.0001);
-    float g;
-    if (d <= V[22]) g = V[25];
-    else if (d <= V[23]) g = mix(V[25], V[26], (d - V[22]) / max(V[23] - V[22], 1e-6));
-    else if (d <= V[24]) g = mix(V[26], V[27], bezier_y((d - V[23]) / max(V[24] - V[23], 1e-6), float4(V[29], V[30], V[31], V[32])));
-    else g = V[27];
-    float fill = saturate(0.5 - (d + V[28]) / fw);
-    float cov = g * fill;
-    float4 b = dst.read(uint2(in.position.xy));
-    if (cov <= 0.0) return half4(b);
-    float4 c;
-    if (V[33] > 0.0) {
-        half3 x = half3(b.rgb / max(b.a, 1e-06));
-        half3 v = half3(x.r * half(V[0]) + x.g * half(V[1]) + x.b * half(V[2]) + half(b.a) * half(V[3]) + half(V[4]),
-                        x.r * half(V[5]) + x.g * half(V[6]) + x.b * half(V[7]) + half(b.a) * half(V[8]) + half(V[9]),
-                        x.r * half(V[10]) + x.g * half(V[11]) + x.b * half(V[12]) + half(b.a) * half(V[13]) + half(V[14]));
-        float a = saturate(float(x.r * half(V[15]) + x.g * half(V[16]) + x.b * half(V[17]) + half(b.a) * half(V[18]) + half(V[19])));
-        float3 u = V[20] > 0.0 ? clamp(float3(v), float3(-0.75), float3(V[20])) : float3(v);
-        c = float4(u * a, a) * cov;
-    } else {
-        c = vibrant_src(cov, b, V, V[20], 0.0);
-    }
-    if (V[33] > 0.0) c = rint(saturate(c) * 255.0) / 255.0;
-    return half4(b * (1.0 - c.a) + c);
+    return tinted(scene_sdf(lg_pt(in.position, U), false, U, sdfTex, Q), dst.read(uint2(in.position.xy)), V);
+}
+
+fragment half4 tint_frag_merged(VOut in [[stage_in]], half4 b [[color(0)]],
+                          constant float* U [[buffer(1)]], constant float* V [[buffer(2)]]) {
+    return tinted(scene_sdf(lg_pt(in.position, U), false, U), stored(b), V);
+}
+
+fragment half4 tint_frag_sdf_merged(VOut in [[stage_in]], half4 b [[color(0)]],
+                          constant float* U [[buffer(1)]], constant float* V [[buffer(2)]],
+                          texture2d<half> sdfTex [[texture(7)]], constant float* Q [[buffer(7)]]) {
+    if (sdfTex.get_width() > 1 && !sdf_tex_covers(lg_pt(in.position, U), Q)) discard_fragment();
+    return tinted(scene_sdf(lg_pt(in.position, U), false, U, sdfTex, Q), stored(b), V);
+}
+
+static half4 rimmed(float4 S, float4 b, constant float* R) {
+    float4 P0 = float4(R[22], R[23], R[24], R[25]), P1 = float4(R[26], R[27], R[28], R[29]);
+    float4 P2 = float4(R[30], R[31], R[32], R[33]), P3 = float4(R[34], R[35], R[36], R[37]);
+    float4 P4 = float4(R[38], R[39], R[40], R[41]);
+    float4 C0 = float4(R[42], R[43], R[44], R[45]), C1 = float4(R[46], R[47], R[48], R[49]);
+    float D0 = -(P2.w + S.x);
+    float il = 1.0 / sqrt(dot(S.yz, S.yz));
+    float2 nn = il * S.yz;
+    float D = (P4.z != 0.0 ? il : 1.0) * D0;
+    float dk = dot(float2(P0.w, P1.x), nn);
+    float fwD = max(fwidth(D), 0.0001);
+    float t1 = saturate(D / P0.x);
+    float I1 = saturate(D / fwD + 0.5) * mix(t1 < 1.0 ? 1.0 : 0.0, 1.0 - t1, P2.z) * saturate((P0.x - D) / fwD + 0.5)
+             * saturate((dk - P0.y) / max(1.0 - P0.y, 1e-06));
+    float t2 = saturate(D / P1.y);
+    float I2 = saturate(D / fwD + 0.5) * mix(t2 < 1.0 ? 1.0 : 0.0, 1.0 - t2, P2.z) * saturate((P1.y - D) / fwD + 0.5)
+             * saturate((-dk - P1.z) / max(1.0 - P1.z, 1e-06));
+    float I3 = saturate(D / fwD + 0.5) * (1.0 - saturate(D / P3.x)) * saturate((P3.x - D) / fwD + 0.5)
+             * saturate((dk - P3.y) / max(1.0 - P3.y, 1e-06));
+    float I4 = saturate(D / fwD + 0.5) * (1.0 - saturate(D / P3.w)) * saturate((P3.w - D) / fwD + 0.5)
+             * saturate((-dk - P4.x) / max(1.0 - P4.x, 1e-06));
+    if ((((I2 + I1) + I3) + I4) < 1e-06 || D < -5.0) return half4(b);
+    float J1 = I1 / max(fma(-P0.z, I1, P0.z + 1.0), 1e-06);
+    float J2 = I2 / max(fma(-P1.w, I2, P1.w + 1.0), 1e-06);
+    float J3 = I3 / max(fma(-P3.z, I3, P3.z + 1.0), 1e-06);
+    float J4 = I4 / max(fma(-P4.y, I4, P4.y + 1.0), 1e-06);
+    float4 src = (J3 + J1) * C0 + (J4 + J2) * C1;
+    return half4(vibrant_sover(src.a * R[50], b, R, R[20], R[21]));
 }
 
 fragment half4 rim_frag(VOut in [[stage_in]], texture2d<float> dst [[texture(0)]],
-                         constant float* U [[buffer(1)]], constant float* R [[buffer(2)]]) {
-    float4 S = scene_sdf(lg_pt(in.position, U), false, U);
-    float4 P0 = float4(R[22], R[23], R[24], R[25]), P1 = float4(R[26], R[27], R[28], R[29]);
-    float4 P2 = float4(R[30], R[31], R[32], R[33]), P3 = float4(R[34], R[35], R[36], R[37]);
-    float4 P4 = float4(R[38], R[39], R[40], R[41]);
-    float4 C0 = float4(R[42], R[43], R[44], R[45]), C1 = float4(R[46], R[47], R[48], R[49]);
-    float4 b = dst.read(uint2(in.position.xy));
-    float D0 = -(P2.w + S.x);
-    float il = 1.0 / sqrt(dot(S.yz, S.yz));
-    float2 nn = il * S.yz;
-    float D = (P4.z != 0.0 ? il : 1.0) * D0;
-    float dk = dot(float2(P0.w, P1.x), nn);
-    float fwD = max(fwidth(D), 0.0001);
-    float t1 = saturate(D / P0.x);
-    float I1 = saturate(D / fwD + 0.5) * mix(t1 < 1.0 ? 1.0 : 0.0, 1.0 - t1, P2.z) * saturate((P0.x - D) / fwD + 0.5)
-             * saturate((dk - P0.y) / max(1.0 - P0.y, 1e-06));
-    float t2 = saturate(D / P1.y);
-    float I2 = saturate(D / fwD + 0.5) * mix(t2 < 1.0 ? 1.0 : 0.0, 1.0 - t2, P2.z) * saturate((P1.y - D) / fwD + 0.5)
-             * saturate((-dk - P1.z) / max(1.0 - P1.z, 1e-06));
-    float I3 = saturate(D / fwD + 0.5) * (1.0 - saturate(D / P3.x)) * saturate((P3.x - D) / fwD + 0.5)
-             * saturate((dk - P3.y) / max(1.0 - P3.y, 1e-06));
-    float I4 = saturate(D / fwD + 0.5) * (1.0 - saturate(D / P3.w)) * saturate((P3.w - D) / fwD + 0.5)
-             * saturate((-dk - P4.x) / max(1.0 - P4.x, 1e-06));
-    if ((((I2 + I1) + I3) + I4) < 1e-06 || D < -5.0) return half4(b);
-    float J1 = I1 / max(fma(-P0.z, I1, P0.z + 1.0), 1e-06);
-    float J2 = I2 / max(fma(-P1.w, I2, P1.w + 1.0), 1e-06);
-    float J3 = I3 / max(fma(-P3.z, I3, P3.z + 1.0), 1e-06);
-    float J4 = I4 / max(fma(-P4.y, I4, P4.y + 1.0), 1e-06);
-    float4 src = (J3 + J1) * C0 + (J4 + J2) * C1;
-    return half4(vibrant_sover(src.a * R[50], b, R, R[20], R[21]));
+                          constant float* U [[buffer(1)]], constant float* R [[buffer(2)]]) {
+    return rimmed(scene_sdf(lg_pt(in.position, U), false, U), dst.read(uint2(in.position.xy)), R);
 }
 
 fragment half4 rim_frag_sdf(VOut in [[stage_in]], texture2d<float> dst [[texture(0)]],
-                         constant float* U [[buffer(1)]], constant float* R [[buffer(2)]],
-                         texture2d<half> sdfTex [[texture(7)]], constant float* Q [[buffer(7)]]) {
+                          constant float* U [[buffer(1)]], constant float* R [[buffer(2)]],
+                          texture2d<half> sdfTex [[texture(7)]], constant float* Q [[buffer(7)]]) {
     if (sdfTex.get_width() > 1 && !sdf_tex_covers(lg_pt(in.position, U), Q)) discard_fragment();
-    float4 S = scene_sdf(lg_pt(in.position, U), false, U, sdfTex, Q);
-    float4 P0 = float4(R[22], R[23], R[24], R[25]), P1 = float4(R[26], R[27], R[28], R[29]);
-    float4 P2 = float4(R[30], R[31], R[32], R[33]), P3 = float4(R[34], R[35], R[36], R[37]);
-    float4 P4 = float4(R[38], R[39], R[40], R[41]);
-    float4 C0 = float4(R[42], R[43], R[44], R[45]), C1 = float4(R[46], R[47], R[48], R[49]);
-    float4 b = dst.read(uint2(in.position.xy));
-    float D0 = -(P2.w + S.x);
-    float il = 1.0 / sqrt(dot(S.yz, S.yz));
-    float2 nn = il * S.yz;
-    float D = (P4.z != 0.0 ? il : 1.0) * D0;
-    float dk = dot(float2(P0.w, P1.x), nn);
-    float fwD = max(fwidth(D), 0.0001);
-    float t1 = saturate(D / P0.x);
-    float I1 = saturate(D / fwD + 0.5) * mix(t1 < 1.0 ? 1.0 : 0.0, 1.0 - t1, P2.z) * saturate((P0.x - D) / fwD + 0.5)
-             * saturate((dk - P0.y) / max(1.0 - P0.y, 1e-06));
-    float t2 = saturate(D / P1.y);
-    float I2 = saturate(D / fwD + 0.5) * mix(t2 < 1.0 ? 1.0 : 0.0, 1.0 - t2, P2.z) * saturate((P1.y - D) / fwD + 0.5)
-             * saturate((-dk - P1.z) / max(1.0 - P1.z, 1e-06));
-    float I3 = saturate(D / fwD + 0.5) * (1.0 - saturate(D / P3.x)) * saturate((P3.x - D) / fwD + 0.5)
-             * saturate((dk - P3.y) / max(1.0 - P3.y, 1e-06));
-    float I4 = saturate(D / fwD + 0.5) * (1.0 - saturate(D / P3.w)) * saturate((P3.w - D) / fwD + 0.5)
-             * saturate((-dk - P4.x) / max(1.0 - P4.x, 1e-06));
-    if ((((I2 + I1) + I3) + I4) < 1e-06 || D < -5.0) return half4(b);
-    float J1 = I1 / max(fma(-P0.z, I1, P0.z + 1.0), 1e-06);
-    float J2 = I2 / max(fma(-P1.w, I2, P1.w + 1.0), 1e-06);
-    float J3 = I3 / max(fma(-P3.z, I3, P3.z + 1.0), 1e-06);
-    float J4 = I4 / max(fma(-P4.y, I4, P4.y + 1.0), 1e-06);
-    float4 src = (J3 + J1) * C0 + (J4 + J2) * C1;
-    return half4(vibrant_sover(src.a * R[50], b, R, R[20], R[21]));
+    return rimmed(scene_sdf(lg_pt(in.position, U), false, U, sdfTex, Q), dst.read(uint2(in.position.xy)), R);
+}
+
+fragment half4 rim_frag_merged(VOut in [[stage_in]], half4 b [[color(0)]],
+                          constant float* U [[buffer(1)]], constant float* R [[buffer(2)]]) {
+    return rimmed(scene_sdf(lg_pt(in.position, U), false, U), stored(b), R);
+}
+
+fragment half4 rim_frag_sdf_merged(VOut in [[stage_in]], half4 b [[color(0)]],
+                          constant float* U [[buffer(1)]], constant float* R [[buffer(2)]],
+                          texture2d<half> sdfTex [[texture(7)]], constant float* Q [[buffer(7)]]) {
+    if (sdfTex.get_width() > 1 && !sdf_tex_covers(lg_pt(in.position, U), Q)) discard_fragment();
+    return rimmed(scene_sdf(lg_pt(in.position, U), false, U, sdfTex, Q), stored(b), R);
 }
 
 static float bevel(float amount, float inv_height, float x) {
@@ -1750,24 +1727,42 @@ fragment half4 loom_glass_over_frag(GCOut in [[stage_in]], texture2d<half> src [
     return src.read(uint2(int2(in.position.xy) - at));
 }
 
+static float4 glass_changes(float4 c, float4 b) { return all(c == b) ? float4(0.0) : c; }
+
+static float4 glass_changes(float4 c, float4 b, float2 at, constant float* keep) {
+    bool inside = false;
+    for (int k = 0; k < 10; k += 5) {
+        float2 low = float2(keep[k], keep[k + 1]), high = float2(keep[k + 2], keep[k + 3]);
+        float2 q = abs(at - (low + high) / 2) - (high - low) / 2 + keep[k + 4];
+        inside = inside || length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) < keep[k + 4] || (keep[k + 4] == 0 && max(q.x, q.y) < 0);
+    }
+    return (inside || any(c != b)) ? c : float4(0.0);
+}
+
 fragment float4 loom_glass_diff_frag(GCOut in [[stage_in]], texture2d<float> composite [[texture(0)]],
                                      texture2d<float> backdrop [[texture(1)]]) {
     uint2 p = uint2(in.position.xy);
-    float4 c = composite.read(p);
-    float4 b = backdrop.read(p);
-    return all(c == b) ? float4(0.0) : c;
+    return glass_changes(composite.read(p), backdrop.read(p));
 }
 
 fragment float4 loom_glass_diff_keep_frag(GCOut in [[stage_in]], texture2d<float> composite [[texture(0)]],
                                           texture2d<float> backdrop [[texture(1)]], constant float* keep [[buffer(0)]]) {
     uint2 p = uint2(in.position.xy);
-    float4 c = composite.read(p);
-    float4 b = backdrop.read(p);
-    bool inside = false;
-    for (int k = 0; k < 10; k += 5) {
-        float2 low = float2(keep[k], keep[k + 1]), high = float2(keep[k + 2], keep[k + 3]);
-        float2 q = abs(in.position.xy - (low + high) / 2) - (high - low) / 2 + keep[k + 4];
-        inside = inside || length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) < keep[k + 4] || (keep[k + 4] == 0 && max(q.x, q.y) < 0);
-    }
-    return (inside || any(c != b)) ? c : float4(0.0);
+    return glass_changes(composite.read(p), backdrop.read(p), in.position.xy, keep);
+}
+
+fragment float4 loom_glass_under_frag(GCOut in [[stage_in]], texture2d<float> backdrop [[texture(1)]]) {
+    return backdrop.read(uint2(in.position.xy));
+}
+
+struct GlassChanges { float4 overlay [[color(1)]]; };
+
+fragment GlassChanges loom_glass_diff_frag_merged(GCOut in [[stage_in]], float4 c [[color(0)]],
+                                                  texture2d<float> backdrop [[texture(1)]]) {
+    return { glass_changes(c, backdrop.read(uint2(in.position.xy))) };
+}
+
+fragment GlassChanges loom_glass_diff_keep_frag_merged(GCOut in [[stage_in]], float4 c [[color(0)]],
+                                                       texture2d<float> backdrop [[texture(1)]], constant float* keep [[buffer(0)]]) {
+    return { glass_changes(c, backdrop.read(uint2(in.position.xy)), in.position.xy, keep) };
 }

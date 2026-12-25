@@ -457,6 +457,8 @@ fn selected(_: &App) -> Option<String> {
 
 pub fn settle(window: &mut Window, cx: &mut App) {
     panes::enter(window);
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    super::window_icon::show(panes::current(), window);
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
         paste(cx);
     }
@@ -572,10 +574,11 @@ impl Drop for Screen {
     }
 }
 
-const NAMED: [&str; 50] = [
+const NAMED: [&str; 56] = [
     "enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a",
     "c", "x", "z", "space", "b", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "w",
-    "y", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "menu",
+    "y", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "menu", ",", "/",
+    "-", "=", "\\", "f11",
 ];
 
 fn letter_shortcut(modifiers: Modifiers) -> bool {
@@ -590,7 +593,10 @@ fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
         13..17 => letter_shortcut(modifiers),
         17 => !modifiers.alt && !field::active(),
         49 => true,
-        _ => cfg!(not(target_os = "macos")) && letter_shortcut(modifiers),
+        55 => modifiers == Modifiers::none(),
+        39..49 if cfg!(target_os = "macos") && modifiers.control => true,
+        _ if alt_gr(modifiers) => modifiers.number_of_modifiers() == 2 && matches!(key.as_bytes(), [b'1'..=b'9' | b'-']),
+        _ => letter_shortcut(modifiers),
     };
     sent.then_some(at as u32)
 }
@@ -757,6 +763,7 @@ pub(super) fn close(window: &mut Window) {
 fn listen(window: &mut Window) {
     super::pinch::listen(window);
     super::idle::listen(window);
+    super::touch::listen(window);
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
         if phase.bubble() && !cx.has_active_drag() && !drag_out::takes_moves() {
             panes::enter(window);
@@ -835,15 +842,27 @@ fn listen(window: &mut Window) {
             let normalized = super::scroll::normalize(unit, super::scroll::DEFAULT_LINE_HEIGHT_PX);
             let momentum = MOMENTUM.take();
             let (x, y) = (e.position.x.into(), e.position.y.into());
-            if cfg!(any(target_os = "macos", target_os = "windows")) && normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && momentum.continues(now()) {
+            let is_finger = e.source == gpui::ScrollSource::Touch;
+            if is_finger && e.touch_phase == gpui::TouchPhase::Ended && momentum.continues(now()) {
+                if matches!(momentum, Momentum::Moves(_)) {
+                    if !normalized.is_zero() {
+                        step(x, y, normalized.dx, normalized.dy);
+                    }
+                    step(x, y, 0., 0.);
+                    settle(window, cx);
+                }
+                return;
+            }
+            let momentum_arrives = is_finger || cfg!(any(target_os = "macos", target_os = "windows"));
+            if momentum_arrives && normalized.precise && e.touch_phase == gpui::TouchPhase::Moved && momentum.continues(now()) {
                 let next = momentum.next(normalized.is_zero(), now(), || step(x, y, normalized.dx, normalized.dy));
                 MOMENTUM.set(next);
-                if cfg!(target_os = "windows") && matches!((momentum, next), (Momentum::Waits(_), Momentum::Moves(_))) {
+                if cfg!(target_os = "windows") && !is_finger && matches!((momentum, next), (Momentum::Waits(_), Momentum::Moves(_))) {
                     await_rest(e.position, window);
                 }
                 return settle(window, cx);
             }
-            if cfg!(target_os = "windows") && matches!(momentum, Momentum::Moves(_)) {
+            if (is_finger || cfg!(target_os = "windows")) && matches!(momentum, Momentum::Moves(_)) {
                 step(x, y, 0., 0.);
             }
             let started = normalized.precise && e.touch_phase == gpui::TouchPhase::Started;
@@ -859,7 +878,7 @@ fn listen(window: &mut Window) {
             }
             let lifted = normalized.precise && e.touch_phase == gpui::TouchPhase::Ended;
             if lifted {
-                let taken = LIFT.get().is_some_and(|lift| lift());
+                let taken = LIFT.get().is_some_and(|lift| lift()) || is_finger && cfg!(target_os = "linux");
                 MOMENTUM.set(Momentum::lifted(taken, now()));
                 settle(window, cx);
             }
@@ -876,12 +895,14 @@ pub(super) fn bundled_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
         include_bytes!("../../fonts/IBMPlexSans-SemiBold.ttf"),
         include_bytes!("../../fonts/IBMPlexSans-SemiBoldItalic.ttf"),
     ];
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "windows")]
+    let fonts: &[&'static [u8]] = &[include_bytes!("../../fonts/LoomFlags.ttf")];
+    #[cfg(target_os = "macos")]
     let fonts: &[&'static [u8]] = &[];
     fonts.iter().copied().map(Into::into).collect()
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 pub fn load_fonts(cx: &mut App) {
     if let Err(e) = cx.text_system().add_fonts(bundled_fonts()) {
         eprintln!("Loom fonts: {e}");
@@ -892,9 +913,6 @@ pub fn load_fonts(cx: &mut App) {
 pub fn load_fonts(cx: &mut App) {
     cx.set_font_smoothing(false);
 }
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-pub fn load_fonts(_: &mut App) {}
 
 fn report_presence(window: &Window) {
     let (active, visible) = panes::report(window);
@@ -911,6 +929,9 @@ pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
 
 pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>) -> Screen {
     panes::opened(pane, window);
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    super::window_icon::show(pane, window);
+    place::scale(pane, window, cx);
     surface::opened();
     surface::set_visible(window.is_visible());
     if let Some(id) = IDENTITY.with_borrow(Option::clone) {
@@ -1185,6 +1206,7 @@ pub fn loom_host_run(
                         for handle in panes::windows() {
                             let _ = handle.update(cx, |_, window, cx| {
                                 panes::enter(window);
+                                place::scale(panes::current(), window, cx);
                                 if switched {
                                     if !super::screen_reader::is_running() {
                                         access::withdraw(window, cx);
@@ -1635,11 +1657,13 @@ pub mod x11_tests;
 
 #[cfg(all(test, feature = "capture"))]
 mod step_tests;
+#[cfg(all(test, feature = "capture"))]
+mod touch_tests;
 
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, TestBackgroundExecutorExt as _};
+    use gpui::TestAppContext;
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Received {
@@ -1746,12 +1770,12 @@ mod tests {
         MOVING.set(false);
         show(&mut visual, 10.25);
         TEST_TIME.set(Some(10.35));
-        visual.executor().advance_clock(Duration::from_millis(100));
+        visual.advance_clock(Duration::from_millis(100));
         visual.run_until_parked();
         show(&mut visual, 10.35);
         assert_eq!(DESCRIBED.take(), [false, true]);
 
-        visual.executor().advance_clock(Duration::from_secs(1));
+        visual.advance_clock(Duration::from_secs(1));
         visual.run_until_parked();
         show(&mut visual, 11.35);
         assert!(DESCRIBED.take().is_empty(), "a still screen wakes no more");
@@ -1940,7 +1964,7 @@ mod tests {
         let first = PREPARED.get();
         let states = [0.05, 0.1].map(|time| {
             TEST_TIME.set(Some(10. + time));
-            visual.executor().advance_clock(Duration::from_millis(50));
+            visual.advance_clock(Duration::from_millis(50));
             visual.run_until_parked();
             let follows = FOLLOWING.get();
             visual.platform_window().simulate_scheduled_frame();
@@ -2130,6 +2154,15 @@ mod tests {
         assert!(received(&["f10", "ctrl-f10", "alt-f10", "ctrl-shift-f10"]).iter().all(Vec::is_empty));
     }
 
+    #[test]
+    fn f11_reaches_the_screen_without_modifiers() {
+        assert_eq!(received(&["f11"]), [[Received::Key("f11", 0)]]);
+        field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        assert_eq!(received(&["f11"]), [[Received::Key("f11", 0)]]);
+        field::reset();
+        assert!(received(&["shift-f11", "ctrl-f11", "alt-f11", "alt-f4", "f5"]).iter().all(Vec::is_empty));
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn alternate_editing_shortcuts_stay_off_on_macos() {
@@ -2139,21 +2172,37 @@ mod tests {
         );
     }
 
-    #[cfg(not(target_os = "macos"))]
-    #[test]
-    fn control_letters_and_digits_reach_the_screen() {
-        assert_eq!(
-            received(&["ctrl-f", "ctrl-shift-j", "ctrl-0", "ctrl-9"]),
-            [[Received::Key("f", 18)], [Received::Key("j", 19)], [Received::Key("0", 18)], [Received::Key("9", 18)]]
-        );
-        assert!(received(&["f", "shift-f", "1", "alt-f", "ctrl-alt-f", "ctrl-alt-2", "ctrl-."]).iter().all(Vec::is_empty));
-        assert!(NAMED.iter().enumerate().all(|(at, name)| NAMED.iter().position(|n| n == name) == Some(at)));
-    }
-
     #[cfg(target_os = "macos")]
     #[test]
-    fn command_letters_stay_with_the_window_on_macos() {
-        assert!(received(&["cmd-f", "ctrl-f", "cmd-1"]).iter().all(Vec::is_empty));
+    fn command_letters_digits_and_signs_reach_the_screen() {
+        assert_eq!(
+            received(&["cmd-f", "cmd-shift-k", "cmd-alt-1", "cmd-0", "ctrl-2", "cmd-,", "cmd-/"]),
+            [
+                [Received::Key("f", 24)],
+                [Received::Key("k", 25)],
+                [Received::Key("1", 28)],
+                [Received::Key("0", 24)],
+                [Received::Key("2", 2)],
+                [Received::Key(",", 24)],
+                [Received::Key("/", 24)]
+            ]
+        );
+        assert!(received(&["f", "shift-f", "1", ",", "alt-f", "ctrl-f", "cmd-."]).iter().all(Vec::is_empty));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn control_letters_digits_and_signs_reach_the_screen() {
+        assert_eq!(
+            received(&["ctrl-f", "ctrl-shift-j", "ctrl-0", "ctrl-9", "ctrl-,"]),
+            [[Received::Key("f", 18)], [Received::Key("j", 19)], [Received::Key("0", 18)], [Received::Key("9", 18)], [Received::Key(",", 18)]]
+        );
+        assert_eq!(
+            received(&["ctrl-alt-1", "ctrl-alt-2", "ctrl-alt-3", "ctrl-alt-4", "ctrl-alt-5", "ctrl-alt-6", "ctrl-alt-7", "ctrl-alt-8", "ctrl-alt-9", "ctrl-alt--"]),
+            ["1", "2", "3", "4", "5", "6", "7", "8", "9", "-"].map(|key| [Received::Key(key, 22)])
+        );
+        assert!(received(&["f", "shift-f", "1", "alt-f", "ctrl-alt-f", "ctrl-alt-0", "ctrl-alt-=", "ctrl-alt-shift-2", "ctrl-."]).iter().all(Vec::is_empty));
+        assert!(NAMED.iter().enumerate().all(|(at, name)| NAMED.iter().position(|n| n == name) == Some(at)));
     }
 
     #[test]
@@ -2498,6 +2547,8 @@ mod tests {
             assert_eq!(press("l", Some("ł"), alt_gr), [(0, 0)]);
             assert!(press("2", Some("ˇ"), alt_gr).is_empty(), "a dead key waits for its letter");
             field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+            assert!(press("2", Some("@"), alt_gr).is_empty());
+            assert!(press("-", Some("\\"), alt_gr).is_empty());
             assert!(press("a", Some("ą"), alt_gr).is_empty(), "the window types into a field");
             assert!(RECEIVED.take().is_empty());
         }

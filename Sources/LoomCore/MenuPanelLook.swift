@@ -26,12 +26,17 @@ public struct LoomMenuShadow: Equatable {
     }
 }
 
-package struct LoomMenuPanelLook: Equatable {
-    package struct Edge: Equatable {
-        package let width: CGFloat
-        package let gray: CGFloat
-        package let alpha: CGFloat
-        package let outset: CGFloat
+public struct LoomMenuPanelLook: Equatable {
+    public struct Edge: Equatable {
+        public let width: CGFloat
+        public let gray: CGFloat
+        public let alpha: CGFloat
+        public let outset: CGFloat
+    }
+
+    public static func glassEdges(dark: Bool) -> (rim: Edge, hairline: Edge) {
+        (Edge(width: 1, gray: 1, alpha: dark ? 0.1 : 0.5, outset: 0),
+         Edge(width: 0.5, gray: 0, alpha: dark ? 0.85 : 0.2, outset: 0.5))
     }
 
     package let backdrop: LoomMenuBackdrop
@@ -47,8 +52,9 @@ package struct LoomMenuPanelLook: Equatable {
         hostsContentInGlass = backdrop == .glass && glassHostsContent
         rasterizes = backdrop == .veil && rasterizesVeil
         rasterizationScale = backdrop == .glass ? nil : scale
-        rim = Edge(width: 1, gray: 1, alpha: dark ? 0.1 : 0.5, outset: 0)
-        hairline = Edge(width: 0.5, gray: 0, alpha: dark ? 0.85 : 0.2, outset: 0.5)
+        let edges = Self.glassEdges(dark: dark)
+        rim = edges.rim
+        hairline = edges.hairline
         ground = dark ? 0.16 : 1
     }
 

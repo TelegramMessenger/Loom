@@ -8,14 +8,22 @@ public final class LoomMenuPanel: LoomPresentationSlot {
     public typealias Backdrop = LoomMenuBackdrop
     public typealias Shadow = LoomMenuShadow
 
-    public static let cornerRadius: CGFloat = 12
+    public static let cornerRadius: CGFloat = LoomMenuSubtree.cornerRadius
     public static let appearScale: CGFloat = LoomMenuBubble.appearScale
-    public static let submenuAppearScale: CGFloat = 0.55
+    public static let submenuAppearScale: CGFloat = LoomMenuSubtree.submenuAppearScale
     public static let fadeDuration: Double = LoomMenuBubble.fadeDuration
     public static var motion: LoomMenuMotion?
 
     package static var dismissDuration: Double { motion?.hide ?? fadeDuration }
     package static var dismissTiming: CAMediaTimingFunction? { motion?.hide == nil ? nil : CAMediaTimingFunction(name: .linear) }
+
+    package static func runDismiss(_ fade: () -> Void, completion: @escaping () -> Void) {
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = dismissDuration
+            if let timing = dismissTiming { context.timingFunction = timing }
+            fade()
+        }, completionHandler: completion)
+    }
 
     public static var supportsGlass: Bool {
         glassClass != nil
@@ -48,17 +56,8 @@ public final class LoomMenuPanel: LoomPresentationSlot {
 
     public var clipsContentHitsToReveal = false
 
-    public var bodyRect: NSRect? {
-        didSet {
-            if oldValue != bodyRect { relayout() }
-        }
-    }
-
-    public var backdropRect: NSRect? {
-        didSet {
-            if oldValue != backdropRect { relayout() }
-        }
-    }
+    public var bodyRect: NSRect? { didSet { if oldValue != bodyRect { relayout() } } }
+    public var backdropRect: NSRect? { didSet { if oldValue != backdropRect { relayout() } } }
 
     public init(content: NSView, backdrop: Backdrop, dark: Bool, fill color: CGColor, glassTint: CGColor? = nil, scale: CGFloat = 2, cornerRadius: CGFloat = LoomMenuPanel.cornerRadius, rim: Bool = true, shadow: Shadow? = .menu, glassHostsContent: Bool = true, rasterizesVeil: Bool = true) {
         self.content = content
@@ -113,8 +112,6 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         fill.layer?.backgroundColor = color
         if let effect, let glassClip {
             glassClip.wantsLayer = true
-            glassClip.layer?.cornerRadius = cornerRadius
-            if #available(macOS 10.15, *) { glassClip.layer?.cornerCurve = .continuous }
             glassClip.layer?.masksToBounds = true
             glassClip.addSubview(effect)
             view.addSubview(glassClip)
@@ -136,8 +133,6 @@ public final class LoomMenuPanel: LoomPresentationSlot {
             for (sub, edge) in [(rimLayer, look.rim), (hairlineLayer, look.hairline)] {
                 sub.borderWidth = edge.width
                 sub.borderColor = CGColor(gray: edge.gray, alpha: edge.alpha)
-                sub.cornerRadius = cornerRadius
-                if #available(macOS 10.15, *) { sub.cornerCurve = .continuous }
                 sub.zPosition = 1
                 layer.addSublayer(sub)
             }
@@ -145,7 +140,7 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         layer.isOpaque = false
         layer.shouldRasterize = look.rasterizes
         if let scale = look.rasterizationScale { layer.rasterizationScale = scale }
-        for sub in [layer, effect is NSVisualEffectView ? effect?.layer : nil, fill.layer, content.layer] {
+        for sub in [layer, glassClip?.layer, effect is NSVisualEffectView ? effect?.layer : nil, fill.layer, content.layer, rim ? rimLayer : nil, rim ? hairlineLayer : nil] {
             sub?.cornerRadius = cornerRadius
             if #available(macOS 10.15, *) { sub?.cornerCurve = .continuous }
         }
@@ -246,14 +241,10 @@ public final class LoomMenuSurface {
 
     package func dismiss(completion: @escaping () -> Void) {
         slot.ignoreHits = true
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = LoomMenuPanel.dismissDuration
-            if let timing = LoomMenuPanel.dismissTiming { context.timingFunction = timing }
-            slot.view.animator().alphaValue = 0
-        }, completionHandler: {
+        LoomMenuPanel.runDismiss({ slot.view.animator().alphaValue = 0 }) {
             self.slot.view.removeFromSuperview()
             completion()
-        })
+        }
     }
 }
 
@@ -303,17 +294,8 @@ public final class LoomMenuWindow: NSPanel {
     package func dismiss(over owner: LoomHostWindow?, animated: Bool) {
         ignoresMouseEvents = true
         dismissalOwner = owner as? NSWindow
-        guard animated else {
-            finishDismissal()
-            return
-        }
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = LoomMenuPanel.dismissDuration
-            if let timing = LoomMenuPanel.dismissTiming { context.timingFunction = timing }
-            animator().alphaValue = 0
-        }, completionHandler: {
-            self.finishDismissal()
-        })
+        guard animated else { return finishDismissal() }
+        LoomMenuPanel.runDismiss({ animator().alphaValue = 0 }) { self.finishDismissal() }
     }
 
     package func finishDismissal(active: Bool = NSApp.isActive, currentMain: NSWindow? = NSApp.mainWindow, key: NSWindow? = NSApp.keyWindow) {

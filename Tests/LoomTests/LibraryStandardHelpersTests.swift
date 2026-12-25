@@ -218,7 +218,7 @@ final class LibraryStandardHelpersTests: XCTestCase {
     func testTextHelpersDigitsNumberAndWithoutEmoji() {
         XCTAssertEqual(libs.callPure("text.digits", [.string("")]), .string(""))
         XCTAssertEqual(libs.callPure("text.digits", [.string("1,2a3 4-5")]), .string("12345"))
-        XCTAssertEqual(libs.callPure("text.digits", [.string("١٢٣45")]), .string("45"))
+        XCTAssertEqual(libs.callPure("text.digits", [.string("١٢٣45")]), .string("12345"))
         XCTAssertEqual(libs.callPure("text.digits", [.string("5\u{0301}6")]), .string("6"))
         XCTAssertEqual(libs.callPure("text.digits", [.string("1\u{FE0F}\u{20E3}9")]), .string("9"))
         XCTAssertEqual(libs.callPure("text.digits", [.null]), .string(""))
@@ -229,7 +229,12 @@ final class LibraryStandardHelpersTests: XCTestCase {
         XCTAssertEqual(libs.callPure("text.number", [.string("00042")]), .int(42))
         XCTAssertEqual(libs.callPure("text.number", [.string("12345678901234567899")]), .int(123_456_789_012_345_678))
         XCTAssertEqual(libs.callPure("text.number", [.string("5\u{0301}78")]), .int(78))
-        XCTAssertEqual(libs.callPure("text.number", [.string("١٢٣")]), .null)
+        XCTAssertEqual(libs.callPure("text.number", [.string("١٢٣")]), .int(123))
+        XCTAssertEqual(libs.callPure("text.number", [.string("²①Ⅻ")]), .null)
+        for typed in ["٥٠٠", "۵۰۰", "५००", "৫০০", "５００", "٥,۰0"] {
+            XCTAssertEqual(libs.callPure("text.digits", [.string(typed)]), .string("500"), typed)
+            XCTAssertEqual(libs.callPure("text.number", [.string(typed)]), .int(500), typed)
+        }
 
         XCTAssertEqual(libs.callPure("text.withoutEmoji", [.string("Hello 123 #tag *star*")]), .string("Hello 123 #tag *star*"))
         XCTAssertEqual(libs.callPure("text.withoutEmoji", [.string("Hi 😀🚀 world")]), .string("Hi  world"))

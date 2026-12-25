@@ -3,7 +3,7 @@ import Foundation
 import LoomCompiler
 import LoomCore
 @testable import LoomNavigation
-@testable import LoomUI
+@_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
 final class PortableModalViewTests: XCTestCase {
@@ -111,6 +111,17 @@ final class PortableModalViewTests: XCTestCase {
         XCTAssertNil(modal.superview)
         XCTAssertFalse(LoomModalView.hasModals(in: window))
         XCTAssertFalse(LoomView.input.hasModal(over: window))
+    }
+
+    func testAModalClosesWithItsWindowWhoeverClosesIt() {
+        for close in [{ $0.close() }, { $0.closedBySystem() }] as [(LoomPresentedWindow) -> Void] {
+            let modal = modal()
+            window.isVisible = true
+            close(window)
+            pass(0.5)
+            XCTAssertTrue(modal.isClosing)
+            XCTAssertNil(modal.superview)
+        }
     }
 
     func testAModalThatCannotBeClosedStays() {

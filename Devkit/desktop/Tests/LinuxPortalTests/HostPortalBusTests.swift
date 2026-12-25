@@ -1,4 +1,5 @@
 import PlatformLinux
+import PlatformServices
 import XCTest
 @testable import LinuxPortal
 
@@ -51,6 +52,31 @@ final class HostPortalBusTests: XCTestCase {
         bus.receive(14, id: 2, code: 0, text: "direct://")
         bus.receive(15, id: 2, code: 0, text: "")
         XCTAssertEqual(answers.all, [.failed, .proxies(["direct://"])])
+    }
+
+    func testARefusedDialogFailsAndOnlyAMissingPortalHasNoHandle() {
+        let path = "/org/freedesktop/portal/desktop/request/1_1/token", failed = PortalFileChooserResponse(code: .max, uris: [])
+        for (code, text, handle, ends) in [(0, "", nil, []), (1, "/request/1", "/request/1", []), (2, "", path, [failed])]
+            as [(UInt32, String, String?, [PortalFileChooserResponse])] {
+            let bus = connected()
+            var handles: [String?] = [], responses: [PortalFileChooserResponse] = []
+            let observation = bus.onResponse(handle: path) { (response: PortalFileChooserResponse) in responses.append(response) }
+            let request = PortalFileChooserRequest(open: PlatformOpenPanelRequest(), host: .modal, token: "token")
+            guard let id = bus.expect(request, { handles.append($0) }) else { return XCTFail("not connected") }
+            bus.receive(1, id: id, code: code, text: text)
+            bus.receive(1, id: id, code: code, text: text)
+            XCTAssertEqual(handles, [handle])
+            XCTAssertEqual(responses, ends)
+            observation.cancel()
+        }
+    }
+
+    func testARefusedSessionHasNoHandle() {
+        let bus = connected()
+        var handles: [String?] = []
+        bus.createSession(token: "token", accuracy: 0) { handles.append($0) }
+        bus.receive(1, id: 1, code: 2, text: "")
+        XCTAssertEqual(handles, [nil])
     }
 
     private final class Answers: @unchecked Sendable {

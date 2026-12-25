@@ -88,6 +88,7 @@ public final class Field {
     }
     private(set) var spot: FieldSpot?
     var token: UInt32?
+    var markedKeys: Set<String> = []
     private(set) var synced: String
     var shift = 0.0
     var scroll = 0.0
@@ -155,43 +156,25 @@ public final class Field {
         set { editor.edit = newValue }
     }
 
+    func keepsKey(_ name: String, modifiers: UInt32) -> Bool {
+        if edit.marked != nil { markedKeys.insert(name) }
+        else if modifiers & 32 == 0 { markedKeys.remove(name) }
+        return markedKeys.contains(name)
+    }
+
     private var hidesWords: Bool { element?.style.secure == true }
 
-    func word(at offset: Int) -> Range<Int> {
-        if hidesWords { return 0..<edit.length }
-        let run = edit.word(at: offset), words = Self.words(in: edit, run)
-        return words.first { offset < $0.upperBound } ?? words.last ?? run
-    }
-
-    private static func words(in edit: LoomTextEdit, _ run: Range<Int>) -> [Range<Int>] {
-        let text = edit[run], units = Array(text.utf16)
-        guard isWrittenWithoutSpaces(text), !units.contains(where: { (0xAC00...0xD7A3).contains($0) }) else { return [run] }
-        let ends = HostTextShaper.breaks(in: text).filter { end in end == units.count || !(units[end - 1...end].allSatisfy { (0x30A0...0x30FF).contains($0) }) }
-        return zip([0] + ends, ends).map { run.lowerBound + $0..<run.lowerBound + $1 }
-    }
-
-    private static func isWrittenWithoutSpaces(_ text: String) -> Bool {
-        text.unicodeScalars.contains { scalar in
-            switch scalar.value {
-            case 0xE00...0xEFF, 0x1000...0x109F, 0x1780...0x17FF, 0x3040...0x30FF, 0x3400...0x4DBF, 0x4E00...0x9FFF, 0xF900...0xFAFF, 0x20000...0x3FFFF: return true
-            default: return false
-            }
-        }
-    }
-
     func unit(_ clicks: Int, at offset: Int) -> Range<Int> {
-        guard clicks > 2 else { return word(at: offset) }
-        guard edit.multiline, !hidesWords else { return 0..<edit.length }
+        if hidesWords { return 0..<edit.length }
+        guard clicks > 2 else { return edit.dictionaryWord(at: offset) }
+        guard edit.multiline else { return 0..<edit.length }
         let range = (edit.text as NSString).paragraphRange(for: NSRange(location: min(offset, edit.length), length: 0))
         return range.location..<NSMaxRange(range)
     }
 
     func word(from offset: Int, forward: Bool) -> Int {
         if hidesWords { return forward ? edit.length : 0 }
-        let edge = edit.word(from: offset, forward: forward)
-        guard Self.isWrittenWithoutSpaces(edit.text) else { return edge }
-        let words = Self.words(in: edit, edit.word(at: forward ? max(offset, edge - 1) : edge))
-        return (forward ? words.first { $0.upperBound > offset }?.upperBound : words.last { $0.lowerBound < offset }?.lowerBound) ?? edge
+        return edit.dictionaryWord(from: offset, forward: forward)
     }
 
     func place(_ spot: FieldSpot, extending: Bool = false) {
@@ -202,7 +185,7 @@ public final class Field {
 
     func whole(_ spot: FieldSpot) -> FieldSpot { FieldSpot(offset: edit.character(at: spot.offset), line: spot.line, isAtGlyph: spot.isAtGlyph) }
 
-    var session: UInt32 { UInt32(truncatingIfNeeded: editor.sessionID) }
+    public var session: UInt32 { UInt32(truncatingIfNeeded: editor.sessionID) }
 
     func sync() -> Bool {
         guard let element, !KeyEntry.holds(element) else { return false }
@@ -535,5 +518,5 @@ struct FieldLayout {
         return found
     }
 
-    var page: Int { max(1, Int((Double(area.height) - Field.margin * 2) / max(1, block.height)) - 1) }
+    var page: Int { LoomTextEdit.linesPerPage(height: Double(area.height) - Field.margin * 2, lineHeight: block.height) }
 }

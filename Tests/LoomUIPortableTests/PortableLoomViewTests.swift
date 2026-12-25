@@ -28,7 +28,8 @@ final class PortableLoomViewTests: XCTestCase {
 
         func wear(_ theme: LoomTheme) {}
         func setSecretText(_ text: String?, for name: String) { secretTexts[name] = text; events.append("secret \(name)") }
-        func focusInput(_ element: Element) -> Bool { events.append("focus \(element.style.id)"); return true }
+        func focusInput(_ element: Element, selectAll: Bool) -> Bool { events.append("\(selectAll ? "select" : "focus") \(element.style.id)"); return true }
+        func leaveInput(_ element: Element) { events.append("leave \(element.style.id)") }
         func showInputCaptureHint() { events.append("hint") }
         func releasePointerLock() { events.append("release") }
         func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("scroll \(Int(point.x)) \(Int(point.y))"); return true }
@@ -381,6 +382,18 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(button["pressed"] as? Bool, true)
         XCTAssertEqual(button["tappable"] as? Bool, true)
         XCTAssertEqual(surface.events, ["inspect 100 60"])
+    }
+
+    func testAFieldLosesTheFocusWithItsWindowAndWithItsView() throws {
+        XCTAssertTrue(view.focusField(id: "field"))
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertEqual(surface.events, ["focus field", "leave field"])
+        XCTAssertTrue(view.focusField(id: "field"))
+        view.removeFromSuperview()
+        XCTAssertNil(window.focusTarget)
+        XCTAssertEqual(surface.events, ["focus field", "leave field", "focus field", "leave field"])
+        window.root.addSubview(view)
+        XCTAssertNil(view.focusedFieldId)
     }
 
     func testFocusReachesTheFieldAndTheHost() throws {
@@ -844,6 +857,10 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertTrue(view.focusField(id: "field"))
         XCTAssertEqual(changes, 1)
         XCTAssertEqual(surface.events, ["focus field"])
+        XCTAssertTrue(view.focusField(id: "field", selectAll: true))
+        XCTAssertFalse(view.focusField(id: "plain", selectAll: true))
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(surface.events, ["focus field", "select field"])
     }
 
     func testMovedAndScaledElementsAreFoundWhereTheyAreDrawn() throws {
@@ -867,8 +884,8 @@ final class PortableLoomViewTests: XCTestCase {
         let moved = try XCTUnwrap(view.element(id: "moved"))
         XCTAssertTrue(view.deepestRenderedElement(at: CGPoint(x: 40, y: 50)) { $0 === moved } === moved)
         XCTAssertNil(view.deepestRenderedElement(at: CGPoint(x: 5, y: 5)) { $0 === moved })
-        XCTAssertTrue(view.takesClick(at: CGPoint(x: 40, y: 50)))
-        XCTAssertFalse(view.takesClick(at: CGPoint(x: 5, y: 5)))
+        XCTAssertIdentical(view.interactiveElement(at: CGPoint(x: 40, y: 50)), moved)
+        XCTAssertNil(view.interactiveElement(at: CGPoint(x: 5, y: 5)))
     }
 
     func testAnElementIsRenderedWhileItIsShown() throws {
@@ -1025,8 +1042,59 @@ final class PortableLoomViewTests: XCTestCase {
         """
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
         XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "moved"))), CGRect(x: 39, y: 25, width: 40, height: 20))
+        view.backgroundToken = "clear"
         XCTAssertTrue(view.takesClick(at: CGPoint(x: 41, y: 27)))
         XCTAssertFalse(view.takesClick(at: CGPoint(x: 15, y: 25)))
+    }
+
+    func testAViewThatLetsUnpaintedPointsThroughKeepsWhatItShows() throws {
+        let page = LoomView(document: try LoomCompiler.compile("""
+        state name = ""
+        ZStack(alignment: .topLeading) {
+            Rect().frame(width: 20, height: 20).id("painted")
+            TextField(text: $name).frame(width: 20, height: 20).margin(leading: 20).id("field")
+            Spacer().frame(width: 20, height: 20).margin(leading: 40).onPress { }.id("press")
+            ScrollView { Spacer().frame(height: 90) }.frame(width: 20, height: 20).margin(leading: 60).id("scroll")
+            Spacer().frame(width: 20, height: 20).margin(leading: 80).onDrag { }.id("drag")
+            Rect().frame(width: 20, height: 20).opacity(0).margin(top: 20)
+            Spacer().frame(width: 20, height: 20).margin(leading: 20, top: 20)
+            Rect().frame(width: 20, height: 20).margin(leading: 40, top: 20).hitThrough()
+            Media("photo").frame(width: 20, height: 20).margin(leading: 60, top: 20)
+        }.frame(width: 100, height: 60)
+        """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 10, y: 10, width: 100, height: 60), trust: .app)
+        window.root.addSubview(page)
+        page.passesThroughUnpainted = true
+        XCTAssertIdentical(hit(90, 50), page)
+        page.backgroundToken = "clear"
+        XCTAssertEqual([10, 30, 50, 70, 90].map { hit($0, 10) === page }, [true, true, true, true, true])
+        XCTAssertEqual([10, 30, 50, 70, 90].map { hit($0, 30) === view }, [true, true, true, true, true])
+        XCTAssertIdentical(hit(90, 50), view)
+        page.backgroundColor = .white
+        XCTAssertIdentical(hit(90, 50), view)
+    }
+
+    func testAHostedLayerTakesClicksOnlyWhereItActs() throws {
+        let host = LoomLayerHost(document: try LoomCompiler.compile("HStack(spacing: 0) { Rect().frame(width: 20, height: 20).onTap { emit(\"tapped\") }; Rect().frame(width: 20, height: 20) }"), size: CGSize(width: 40, height: 20), trust: .app)
+        XCTAssertEqual([10, 30].map { host.takesClick(at: CGPoint(x: $0, y: 10)) }, [true, false])
+    }
+
+    func testAHostFindsTheHeaderThatStaysAtTheTop() throws {
+        LoomView.makeSurface = { Surface($0, visibleRowsOnly: true) }
+        let view = LoomView(document: try LoomCompiler.compile("""
+        ScrollView {
+            List(spacing: 0) {
+                for i in range(12) key i { Rect().frame(width: 100, height: 20).sticky(i == 0).onTap { emit("tap", i) }.id("r\\(i)") }
+            }
+        }.frame(width: 100, height: 100).id("list")
+        """), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
+        var taps: [Value] = []
+        view.onEmit = { taps += $1 }
+        try XCTUnwrap(view.element(id: "list")).scrollOffset.y = 50
+        view.updateNow()
+        XCTAssertEqual([5, 25, 45].map { view.interactiveElement(at: CGPoint(x: 5, y: $0))?.style.id }, ["r0", "r3", "r4"])
+        XCTAssertTrue(view.click(at: CGPoint(x: 5, y: 5)))
+        XCTAssertEqual(view.activeElement?.style.id, "r0")
+        XCTAssertEqual(taps, [.int(0)])
     }
 
     func testTheInsetOfTextFieldsReachesEverySurface() throws {

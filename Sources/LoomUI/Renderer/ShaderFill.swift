@@ -34,21 +34,14 @@ private extension LoomShaderPass {
 #endif
 
 struct ShaderArguments: Blended {
-    static let unlimited = Double(Float.greatestFiniteMagnitude)
+    static let unlimited = LoomShaderArguments.unlimited
 
-    private(set) var values = [SIMD4<Float>](repeating: .zero, count: 8)
+    private(set) var values = [SIMD4<Float>](repeating: .zero, count: LoomShaderArguments.slotCount)
 
-    init(_ list: [Value], _ palette: Palette, limit: Double = 1e6) {
-        func number(_ value: Value) -> Float { value.clampedFloat(in: -limit...limit) ?? 0 }
-        for (i, value) in list.prefix(values.count).enumerated() {
-            switch value {
-            case .int, .double, .bool: values[i].x = number(value)
-            case let .list(items): for (j, item) in items.prefix(4).enumerated() { values[i][j] = number(item) }
-            case .string:
-                let ink = palette.ink(ColorRef(value), "clear")
-                values[i] = SIMD4(Float(ink.r), Float(ink.g), Float(ink.b), Float(ink.a))
-            default: break
-            }
+    init(_ list: [Value], _ palette: Palette, limit: Double = LoomShaderArguments.builtinLimit) {
+        values = LoomShaderArguments.pack(list, limit: limit) { value in
+            let ink = palette.ink(ColorRef(value), "clear")
+            return SIMD4(Float(ink.r), Float(ink.g), Float(ink.b), Float(ink.a))
         }
     }
 
@@ -60,7 +53,7 @@ struct ShaderArguments: Blended {
 
     func blended(_ to: Self, _ t: Double) -> Self {
         var shown = self
-        for i in values.indices { shown.values[i] += (to.values[i] - values[i]) * Float(t) }
+        shown.values = LoomShaderArguments.blend(values, to.values, Float(t))
         return shown
     }
 
@@ -356,7 +349,7 @@ extension Painter {
         let moving = time.sample(fields["clock"] ?? .null, running: animated, in: self)
         let still = fields["still"]?.isTruthy == true && fields["animated"]?.isTruthy != true
         let seconds = still ? 0 : Float(time.seconds.truncatingRemainder(dividingBy: 3600))
-        var arguments = ShaderArguments(fields["args"]?.asList ?? [], palette, limit: trusted ? 1e6 : Double(LoomShaderCode.maxUntrustedArgument))
+        var arguments = ShaderArguments(fields["args"]?.asList ?? [], palette, limit: LoomShaderArguments.limit(trusted: trusted))
         var passes = ShaderEffect.passes(of: e.style.shader) ?? []
         let tween = fields["animatesArgs"]?.isTruthy == true
         var transitioning = false
@@ -375,13 +368,12 @@ extension Painter {
         guard !c.t.area(bounds).shared(visible).isEmpty else { return false }
         let animated = !reducesMotion && fields["animated"]?.isTruthy == true, time = ShaderTime.of(e)
         let moving = time.sample(fields["clock"] ?? .null, running: animated, in: self)
-        let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette, limit: trusted ? ShaderArguments.unlimited : Double(LoomShaderCode.maxUntrustedArgument))
+        let arguments = ShaderArguments(fields["args"]?.asList ?? [], palette, limit: LoomShaderArguments.limit(trusted: trusted, unlimited: true))
         let seconds = Float(time.seconds.truncatingRemainder(dividingBy: 3600)), magnitude = Double(c.t.magnitude * c.scale)
         guard place != nil || fields["passes"] ?? .null == .null && fields["textures"] ?? .null == .null else {
             return chained(name, fields, e, c, bounds, radii, arguments, at: seconds, animated: animated) || moving
         }
-        let limit = Double(trusted ? LoomShaderCode.maxAppInstances : LoomShaderCode.maxInstances)
-        let count = Int(max(0, min(limit, fields["instances"]?.asDouble ?? 0)))
+        let count = LoomShaderArguments.clampInstanceCount(fields["instances"]?.asDouble ?? 0, trusted: trusted)
         let drawn = if let place { portableFills.placed(name, place: place, count: count, for: e, size: bounds.size, magnitude: magnitude, arguments: arguments, time: seconds, moving: animated, turn: turn) }
             else { portableFills.picture(name, for: e, size: bounds.size, magnitude: magnitude, arguments: arguments, time: seconds, moving: animated, turn: turn) }
         guard let picture = drawn else { return false }

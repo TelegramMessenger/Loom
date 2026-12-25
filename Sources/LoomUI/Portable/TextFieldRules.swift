@@ -5,6 +5,7 @@ struct LoomAllowRule {
     enum Change: Equatable {
         case keep
         case wait
+        case rewrite(String, replacing: NSRange)
         case restore(String, replacing: NSRange, selection: NSRange)
     }
 
@@ -33,8 +34,11 @@ struct LoomAllowRule {
         let length = after.length - before.text.length + before.range.length
         guard length > 0 else { return .keep }
         let inserted = NSRange(location: before.range.location, length: length)
-        if LoomTextFilter.allows(pattern, after.substring(with: inserted)) { return .keep }
-        return .restore(before.text.substring(with: before.range), replacing: inserted, selection: before.range)
+        let typed = after.substring(with: inserted)
+        guard let text = LoomTextFilter.admitted(typed, by: pattern) else {
+            return .restore(before.text.substring(with: before.range), replacing: inserted, selection: before.range)
+        }
+        return text == typed ? .keep : .rewrite(text, replacing: inserted)
     }
 }
 

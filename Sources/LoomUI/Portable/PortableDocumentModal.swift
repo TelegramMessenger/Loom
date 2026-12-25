@@ -19,19 +19,12 @@ public enum LoomModalMorph {
 }
 
 extension LoomDocumentModal {
-    static let platform = PlatformHost(morph: engineMorph, hold: { hideSource($0) }, arrowCursor: {}, prepare: { _, attach in attach(); return {} }, controlShape: controlShape)
+    static let platform = PlatformHost(morph: engineMorph, hold: { hideSource($0) }, arrowCursor: {}, prepare: { _, attach in attach(); return {} }, controlShape: { LoomModalMorph.controlShape($0) })
 
     static func engineMorph(_ request: MorphRequest) -> LoomDocumentModalMorphing? {
         if let bubble = LoomModalBubble(request) { return bubble }
         request.completion()
         return nil
-    }
-
-    private static func controlShape(_ view: LoomHostView) -> (radius: CGFloat, corners: LoomPlatformCorners) {
-        LoomModalMorphGeometry.controlShape(root: view, allCorners: .all, boundsSize: { $0.bounds.size }, overrideRadius: { _ in nil }, providedShape: {
-            if let shape = $0 as? LoomMorphCornerProviding { return (shape.morphCornerRadius, shape.morphCorners) }
-            return $0.cornerRadius > 0 ? ($0.cornerRadius, $0.maskedCorners) : nil
-        }, layerCornerRadius: { ($0 as? LoomLayerView)?.hosted.cornerRadius ?? 0 }, children: { $0.subviews })
     }
 }
 

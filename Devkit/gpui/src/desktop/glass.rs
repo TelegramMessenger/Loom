@@ -311,12 +311,17 @@ pub fn is_allowed() -> bool {
 const PREPARED: [(u32, u32); 11] = [(1, 1), (4, 12), (2, 3), (3, 9), (2, 2), (3, 5), (4, 10), (4, 11), (4, 13), (7, 21), (7, 22)];
 
 pub fn prepare(window: &gpui::Window) {
+    prepare_programs(|shader, points| window.prepare_effect_shader(shader, points));
+}
+
+fn prepare_programs(mut prepare: impl FnMut(gpui::EffectShader, gpui::EffectEntryPoints)) {
     for (shader, entry) in PREPARED {
         if let Some((shader, points)) = crate::glass::program(shader, entry) {
-            window.prepare_effect_shader(shader, points);
+            prepare(shader, points);
         }
     }
-    super::blend::prepare(window);
+    super::blend::prepare(&mut prepare);
+    super::group::prepare(prepare);
 }
 
 pub fn set_window_effects(supported: bool) {
@@ -548,7 +553,8 @@ pub fn loom_label_mask(
     SCRATCH.with_borrow_mut(|scratch| match system {
         Some(system) if text.len() <= MAX_LABEL && !text.is_empty() => {
             scratch.bind_system(&system);
-            let face = text::text_font(scratch.shared_family(family.to_str()), weight, flags, 0.);
+            let mut face = text::text_font(scratch.shared_family(family.to_str()), weight, flags, 0.);
+            text::add_flags(&mut face, text);
             let label = Label {
                 text,
                 face,
@@ -621,6 +627,22 @@ mod tests {
 
     fn resolve_direct(bytes: &[u8]) -> Option<Glass> {
         PROGRAMS.with_borrow_mut(|cache| cache.resolve(bytes))
+    }
+
+    #[test]
+    fn the_first_group_has_all_its_programs() {
+        let mut draws = Vec::new();
+        prepare_programs(|shader, entry| {
+            if let gpui::EffectEntryPoints::Draw { vertex, fragment } = entry {
+                draws.push((shader.label, vertex, fragment));
+            }
+        });
+        for line in include_str!("group.wgsl").lines() {
+            if let Some((name, _)) = line.strip_prefix("@fragment fn ").and_then(|s| s.split_once('(')) {
+                assert!(draws.contains(&("group", "group_vert", name)), "{name}");
+            }
+        }
+        assert!(draws.contains(&("mix", "blend_vert", "mix_frag")));
     }
 
     #[test]
@@ -1014,6 +1036,62 @@ mod capture_tests {
     extern "C" fn key(_: u32, _: u32, _: u32) {}
     extern "C" fn step(_: u32) -> bool {
         false
+    }
+
+    thread_local! {
+        static PILLS: RefCell<Vec<&'static [u8]>> = RefCell::default();
+    }
+
+    extern "C" fn stripes(_: f32, _: f32, _: f32, _: f64) {
+        for (i, colour) in [0xffffffffu32, 0x808080ff, 0x7daf8eff, 0x000000ff].into_iter().enumerate() {
+            stage::loom_quad(i as f32 * 200., 0., 200., 300., 0., 0., 0., 0., colour, 0., 0);
+        }
+        PILLS.with_borrow(|pills| {
+            for program in pills {
+                assert!(loom_glass((*program).into()));
+            }
+        });
+    }
+
+    fn pills(programs: [&'static [u8]; 4]) -> [[u8; 3]; 4] {
+        let _guard = crate::desktop::media::tests::exclusive();
+        PILLS.set(programs.to_vec());
+        let path = std::env::temp_dir().join(format!("loom-pills-{}.png", std::process::id()));
+        let target = CString::new(path.to_str().unwrap()).unwrap();
+        assert!(crate::desktop::window::loom_host_capture(target.as_c_str().into(), 800., 300., 1., stripes, mouse, scroll, key, step));
+        let shot = image::open(&path).unwrap().to_rgba8();
+        std::fs::remove_file(&path).unwrap();
+        [100, 300, 500, 700].map(|x| {
+            let [r, g, b, _] = shot.get_pixel(x, 150).0;
+            [r, g, b]
+        })
+    }
+
+    fn near(found: [[u8; 3]; 4], expected: [[u8; 3]; 4]) {
+        for (found, expected) in found.into_iter().zip(expected) {
+            assert!(found.into_iter().zip(expected).all(|(f, e)| f.abs_diff(e) <= 3), "{found:?} against {expected:?}");
+        }
+    }
+
+    macro_rules! fixtures {
+        ($look:literal) => {
+            [
+                include_bytes!(concat!("../glass/fixtures/regular-pill-", $look, "-0.bin")).as_slice(),
+                include_bytes!(concat!("../glass/fixtures/regular-pill-", $look, "-1.bin")).as_slice(),
+                include_bytes!(concat!("../glass/fixtures/regular-pill-", $look, "-2.bin")).as_slice(),
+                include_bytes!(concat!("../glass/fixtures/regular-pill-", $look, "-3.bin")).as_slice(),
+            ]
+        };
+    }
+
+    #[test]
+    fn a_light_pill_is_calculated_in_linear_light() {
+        near(pills(fixtures!("day")), [[248; 3], [206; 3], [192, 223, 202], [191; 3]]);
+    }
+
+    #[test]
+    fn a_dark_pill_keeps_the_numbers_of_the_metal_glass() {
+        near(pills(fixtures!("night")), [[181, 180, 180], [127; 3], [108, 160, 126], [20; 3]]);
     }
 
     #[test]

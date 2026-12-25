@@ -6,18 +6,14 @@ using namespace metal;
 constexpr sampler sPix(coord::pixel, address::clamp_to_edge, filter::linear);
 constexpr sampler sNorm(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::nearest);
 
-kernel void lg_capture(texture2d<half, access::sample> src [[texture(0)]],
-                       texture2d<half, access::write> dst [[texture(1)]],
-                       constant float* P [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
-    if (gid.x >= uint(P[2]) || gid.y >= uint(P[3])) return;
+static half4 lg_captured(texture2d<half, access::sample> src, constant float* P, uint2 gid) {
     float cpx = P[4];
     float2 u0 = float2(P[0], P[1]);
     float2 pos = (u0 * cpx + 0.5 * cpx) + cpx * float2(gid);
-    half4 v;
     if (P[5] < 0.5) {
         float2 lo = max(u0 * cpx, 0.0) + 0.5;
         float2 hi = float2(P[6], P[7]) - 0.5;
-        v = src.sample(sPix, -float2(P[9], P[10]) + clamp(pos, lo, hi));
+        return src.sample(sPix, -float2(P[9], P[10]) + clamp(pos, lo, hi));
     } else {
         float o = cpx == 3.0 ? 0.81649658 : 0.25 * cpx;
         float oy = P[8] > 0.5 ? -o : o;
@@ -25,37 +21,32 @@ kernel void lg_capture(texture2d<half, access::sample> src [[texture(0)]],
         acc = fma(src.sample(sPix, -float2(P[9], P[10]) + pos + float2(o, oy)), half4(0.25h), acc);
         acc = fma(src.sample(sPix, -float2(P[9], P[10]) + pos + float2(-o, -oy)), half4(0.25h), acc);
         acc = fma(src.sample(sPix, -float2(P[9], P[10]) + pos + float2(o, -oy)), half4(0.25h), acc);
-        v = acc;
+        return acc;
     }
-    dst.write(v, gid);
 }
 
-struct LGLossyV { float4 p [[position]]; };
-vertex LGLossyV lg_lossy_vert(uint i [[vertex_id]]) {
-    LGLossyV o; float2 t = float2((i << 1) & 2, i & 2); o.p = float4(t * 2.0 - 1.0, 0.0, 1.0); return o;
+kernel void lg_capture(texture2d<half, access::sample> src [[texture(0)]],
+                       texture2d<half, access::write> dst [[texture(1)]],
+                       constant float* P [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= uint(P[2]) || gid.y >= uint(P[3])) return;
+    dst.write(lg_captured(src, P, gid), gid);
 }
-fragment half4 lg_lossy_frag(LGLossyV in [[stage_in]], texture2d<half, access::read> src [[texture(0)]],
-                             constant uint& flip [[buffer(0)]]) {
-    uint2 g = uint2(in.p.xy);
-    return src.read(flip != 0 ? uint2(g.x, src.get_height() - 1 - g.y) : g);
+
+struct LGLevelV { float4 p [[position]]; };
+vertex LGLevelV lg_level_vert(uint i [[vertex_id]]) {
+    LGLevelV o; float2 t = float2((i << 1) & 2, i & 2); o.p = float4(t * 2.0 - 1.0, 0.0, 1.0); return o;
 }
-kernel void lg_lossy_back(texture2d<half, access::read> src [[texture(0)]], texture2d<half, access::write> dst [[texture(1)]],
+fragment half4 lg_capture_frag(LGLevelV in [[stage_in]], texture2d<half, access::sample> src [[texture(0)]],
+                               constant float* P [[buffer(0)]]) {
+    uint2 g = uint2(in.p.xy), size = uint2(P[2], P[3]);
+    if (g.x >= size.x || g.y >= size.y) return half4(0.0h);
+    return lg_captured(src, P, uint2(g.x, size.y - 1 - g.y));
+}
+kernel void lg_level_back(texture2d<half, access::read> src [[texture(0)]], texture2d<half, access::write> dst [[texture(1)]],
                           constant uint* P [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
     if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
     uint2 r = P[0] != 0 ? uint2(gid.x, dst.get_height() - 1 - gid.y) : gid;
     dst.write(src.read(r, P[1]), gid);
-}
-
-fragment half4 lg_lossy_cap_frag(LGLossyV in [[stage_in]], texture2d<half, access::read> src [[texture(0)]],
-                                 constant uint* P [[buffer(0)]]) {
-    uint2 g = uint2(in.p.xy);
-    if (g.x >= P[0] || g.y >= P[1]) return half4(0.0h);
-    return src.read(uint2(g.x, P[1] - 1 - g.y));
-}
-kernel void lg_lossy_cap_back(texture2d<half, access::read> src [[texture(0)]], texture2d<half, access::write> dst [[texture(1)]],
-                              uint2 gid [[thread_position_in_grid]]) {
-    if (gid.x >= dst.get_width() || gid.y >= dst.get_height()) return;
-    dst.write(src.read(uint2(gid.x, dst.get_height() - 1 - gid.y)), gid);
 }
 
 kernel void lg_copy_tex(texture2d<float, access::read> src [[texture(0)]],
@@ -110,6 +101,17 @@ kernel void lg_copy_base(texture2d<half, access::read> cap [[texture(0)]],
     if (P[7] != 0) s.y = P[5] - 1 - s.y;
     dst.write(lg_fetch(cap, s, P), gid);
 }
+fragment half4 lg_copy_base_frag(LGLevelV in [[stage_in]], texture2d<half, access::read> cap [[texture(0)]], constant int* P [[buffer(0)]]) {
+    return lg_fetch(cap, int2(in.p.xy), P);
+}
+
+static half4 lg_blurred(texture2d<half, access::read> cap, int2 s, constant int* P) {
+    half4 c = lg_box(cap, s, P);
+    half4 ax1 = ((lg_box(cap, s + int2(-1, 0), P) + lg_box(cap, s + int2(0, -1), P)) + lg_box(cap, s + int2(1, 0), P)) + lg_box(cap, s + int2(0, 1), P);
+    half4 dg = ((lg_box(cap, s + int2(1, -1), P) + lg_box(cap, s + int2(-1, -1), P)) + lg_box(cap, s + int2(-1, 1), P)) + lg_box(cap, s + int2(1, 1), P);
+    half4 ax2 = ((lg_box(cap, s + int2(-2, 0), P) + lg_box(cap, s + int2(0, -2), P)) + lg_box(cap, s + int2(2, 0), P)) + lg_box(cap, s + int2(0, 2), P);
+    return lg_flush(lg_diamond(c, ax1, dg, ax2));
+}
 
 kernel void lg_copy_blur(texture2d<half, access::read> cap [[texture(0)]],
                          texture2d<half, access::write> dst [[texture(1)]],
@@ -117,12 +119,10 @@ kernel void lg_copy_blur(texture2d<half, access::read> cap [[texture(0)]],
     if (gid.x >= uint(P[4]) || gid.y >= uint(P[5])) return;
     int2 s = int2(gid);
     if (P[7] != 0) s.y = P[5] - 1 - s.y;
-    half4 c = lg_box(cap, s, P);
-    half4 ax1 = ((lg_box(cap, s + int2(-1, 0), P) + lg_box(cap, s + int2(0, -1), P)) + lg_box(cap, s + int2(1, 0), P)) + lg_box(cap, s + int2(0, 1), P);
-    half4 dg = ((lg_box(cap, s + int2(1, -1), P) + lg_box(cap, s + int2(-1, -1), P)) + lg_box(cap, s + int2(-1, 1), P)) + lg_box(cap, s + int2(1, 1), P);
-    half4 ax2 = ((lg_box(cap, s + int2(-2, 0), P) + lg_box(cap, s + int2(0, -2), P)) + lg_box(cap, s + int2(2, 0), P)) + lg_box(cap, s + int2(0, 2), P);
-    half4 r = lg_diamond(c, ax1, dg, ax2);
-    dst.write(lg_flush(r), gid);
+    dst.write(lg_blurred(cap, s, P), gid);
+}
+fragment half4 lg_copy_blur_frag(LGLevelV in [[stage_in]], texture2d<half, access::read> cap [[texture(0)]], constant int* P [[buffer(0)]]) {
+    return lg_blurred(cap, int2(in.p.xy), P);
 }
 
 static half4 lg_tap(texture2d<half, access::sample> src, float2 base, float2 d, int2 o, bool flip) {
@@ -131,19 +131,24 @@ static half4 lg_tap(texture2d<half, access::sample> src, float2 base, float2 d, 
     return src.sample(sNorm, uv, level(0.0));
 }
 
-kernel void lg_downsample(texture2d<half, access::sample> src [[texture(0)]],
-                          texture2d<half, access::write> dst [[texture(1)]],
-                          constant float* P [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
-    if (gid.x >= uint(P[0]) || gid.y >= uint(P[1])) return;
-    float2 d = float2(P[2], P[3]);
-    bool f = P[4] > 0.5;
-    float2 g = float2(gid);
-    if (f) g.y = P[1] - 1.0 - g.y;
+static half4 lg_downsampled(texture2d<half, access::sample> src, float2 g, float2 d, bool f) {
     float2 b = d * (g + 0.5);
     half4 c = lg_tap(src, b, d, int2(0, 0), f);
     half4 dg = ((lg_tap(src, b, d, int2(1, -1), f) + lg_tap(src, b, d, int2(-1, -1), f)) + lg_tap(src, b, d, int2(-1, 1), f)) + lg_tap(src, b, d, int2(1, 1), f);
     half4 ax1 = ((lg_tap(src, b, d, int2(-1, 0), f) + lg_tap(src, b, d, int2(0, -1), f)) + lg_tap(src, b, d, int2(1, 0), f)) + lg_tap(src, b, d, int2(0, 1), f);
     half4 ax2 = ((lg_tap(src, b, d, int2(-2, 0), f) + lg_tap(src, b, d, int2(0, -2), f)) + lg_tap(src, b, d, int2(2, 0), f)) + lg_tap(src, b, d, int2(0, 2), f);
-    half4 r = lg_diamond(c, ax1, dg, ax2);
-    dst.write(lg_flush(r), gid);
+    return lg_flush(lg_diamond(c, ax1, dg, ax2));
+}
+
+kernel void lg_downsample(texture2d<half, access::sample> src [[texture(0)]],
+                          texture2d<half, access::write> dst [[texture(1)]],
+                          constant float* P [[buffer(0)]], uint2 gid [[thread_position_in_grid]]) {
+    if (gid.x >= uint(P[0]) || gid.y >= uint(P[1])) return;
+    bool f = P[4] > 0.5;
+    float2 g = float2(gid);
+    if (f) g.y = P[1] - 1.0 - g.y;
+    dst.write(lg_downsampled(src, g, float2(P[2], P[3]), f), gid);
+}
+fragment half4 lg_downsample_frag(LGLevelV in [[stage_in]], texture2d<half, access::sample> src [[texture(0)]], constant float* P [[buffer(0)]]) {
+    return lg_downsampled(src, floor(in.p.xy), float2(P[2], P[3]), false);
 }

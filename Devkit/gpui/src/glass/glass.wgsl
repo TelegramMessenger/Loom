@@ -122,7 +122,13 @@ fn gauss_cdf(x: H, k: H) -> H {
 }
 fn flush(x: H3) -> H3 { return select(x, H3(H(0.0)), abs(x) < H3(H(EPS))); }
 fn unpremul(c: H4) -> H3 { return flush(c.rgb / max(c.a, H(EPS))); }
-fn sample(uv: vec2f, l: f32) -> H4 { return H4(textureSampleLevel(tex, smp, uv, l)); }
+
+fn lin3(c: vec3f) -> vec3f { return select(pow((abs(c) + 0.055) / 1.055, vec3f(2.4)) * sign(c), c / 12.92, abs(c) <= vec3f(0.04045)); }
+fn enc3(c: vec3f) -> vec3f { return select(sign(c) * (1.055 * pow(abs(c), vec3f(1.0 / 2.4)) - 0.055), c * 12.92, abs(c) <= vec3f(0.0031308)); }
+fn linear_light() -> bool { return F(U_blur_fill_lighten_opacity) > F(U_blur_fill_darken_opacity); }
+fn lin4p(t: vec4f) -> vec4f { if (!linear_light()) { return t; } let a = max(t.a, 1e-6); return vec4f(lin3(t.rgb / a) * t.a, t.a); }
+fn enc4p(t: vec4f) -> vec4f { if (!linear_light()) { return t; } let a = max(t.a, 1e-6); return vec4f(enc3(t.rgb / a) * t.a, t.a); }
+fn sample(uv: vec2f, l: f32) -> H4 { return H4(lin4p(textureSampleLevel(tex, smp, uv, l))); }
 fn rows(base: i32, x: H3) -> H3 { return H3(dot(x, H4F(base).xyz), dot(x, H4F(base + 4).xyz), dot(x, H4F(base + 8).xyz)); }
 fn bias(base: i32) -> H3 { return H3(HF(base + 3), HF(base + 7), HF(base + 11)); }
 
@@ -362,7 +368,7 @@ fn aberrate(uv: vec2f, off: vec2f, r: H, texel4: H2) -> H4 {
         }
         col = H4(x * col.a, col.a);
     }
-    return H4(HF(U_edr_scale) * col.rgb, col.a);
+    return H4(enc4p(vec4f(H4(HF(U_edr_scale) * col.rgb, col.a))));
 }
 
 
@@ -398,15 +404,16 @@ fn bezier_y(x: f32, b: vec4f) -> f32 {
     let pt = canvas_point(pos);
     let d = f32(scene_sdf(pt, false).x);
     let fw = max(fwidth(d), 0.0001);
-    let b = textureLoad(tex, vec2i(pos.xy), 0);
-    if (textured() && !covered(pt)) { return b; }
+    let b0 = textureLoad(tex, vec2i(pos.xy), 0);
+    let b = lin4p(b0);
+    if (textured() && !covered(pt)) { return b0; }
     var g = v(27);
     if (d <= v(22)) { g = v(25); }
     else if (d <= v(23)) { g = mix(v(25), v(26), (d - v(22)) / max(v(23) - v(22), 1e-6)); }
     else if (d <= v(24)) { g = mix(v(26), v(27), bezier_y((d - v(23)) / max(v(24) - v(23), 1e-6), vec4f(v(29), v(30), v(31), v(32)))); }
     let cov = g * saturate(0.5 - (d + v(28)) / fw);
-    if (cov <= 0.0) { return b; }
-    return vibrant(cov, b, v(20), v(33) > 0.0);
+    if (cov <= 0.0) { return b0; }
+    return enc4p(vibrant(cov, b, v(20), v(33) > 0.0));
 }
 
 fn band(D: f32, fw: f32, height: f32, curvature: f32, spread: f32, dir: f32) -> f32 {
@@ -423,14 +430,15 @@ fn gain(I: f32, k: f32) -> f32 { return I / max(fma(-k, I, k + 1.0), 1e-06); }
     let D0 = -(v(33) + S.x);
     let D = select(D0, il * D0, v(40) != 0.0);
     let fw = max(fwidth(D), 0.0001);
-    let b = textureLoad(tex, vec2i(pos.xy), 0);
-    if (textured() && !covered(pt)) { return b; }
+    let b0 = textureLoad(tex, vec2i(pos.xy), 0);
+    let b = lin4p(b0);
+    if (textured() && !covered(pt)) { return b0; }
     let dk = dot(vec2f(v(25), v(26)), il * S.yz);
     let I1 = band(D, fw, v(22), v(32), v(23), dk);
     let I2 = band(D, fw, v(27), v(32), v(28), -dk);
     let I3 = band(D, fw, v(34), 1.0, v(35), dk);
     let I4 = band(D, fw, v(37), 1.0, v(38), -dk);
-    if (((I2 + I1) + I3) + I4 < 1e-06 || D < -5.0) { return b; }
+    if (((I2 + I1) + I3) + I4 < 1e-06 || D < -5.0) { return b0; }
     let a = (gain(I3, v(36)) + gain(I1, v(24))) * v(45) + (gain(I4, v(39)) + gain(I2, v(29))) * v(49);
-    return vibrant(a * v(50), b, v(20), false);
+    return enc4p(vibrant(a * v(50), b, v(20), false));
 }

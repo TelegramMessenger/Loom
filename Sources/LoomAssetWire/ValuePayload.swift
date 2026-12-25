@@ -35,11 +35,9 @@ public enum LoomAssetValuePayload {
         public static let pluginMetadata = Limits(inputBytes: 2 << 20, nodes: 65_536, depth: 24)
         public static let storeRegistry = Limits(inputBytes: 4 << 20, nodes: 100_000, depth: 16)
         public static let storeBlob = Limits(inputBytes: (4 << 20) + (64 << 10), nodes: 500_001, depth: 17)
-        public static let storeBroker = Limits(inputBytes: 4 << 20, nodes: 100_000, depth: 16)
         public static let widgetState = Limits(inputBytes: 16 << 10, nodes: 4097, depth: 17)
         public static let widgetCallback = Limits(inputBytes: 1 << 20, nodes: 16_384, depth: 24)
         public static let widgetRenderMessage = Limits(inputBytes: 4 << 20, nodes: 65_536, depth: 24)
-        public static let localWidgetStorage = Limits(inputBytes: 512 << 10, nodes: (512 << 10) + 2, depth: 1)
     }
 
     public enum Failure: Error {
@@ -85,10 +83,8 @@ public enum LoomAssetValuePayload {
         let words = LoomWireBytes.words32(bytes, in: body..<poolStart)
         let pool = [UInt8](bytes[poolStart...])
         func string(_ offset: Int, _ length: Int) throws -> String {
-            guard offset <= poolCount, length <= poolCount - offset else { throw Failure.malformed }
-            let part = pool[offset..<(offset + length)]
-            let text = String(decoding: part, as: UTF8.self)
-            guard part.elementsEqual([UInt8](text.utf8)) else { throw Failure.malformed }
+            guard offset <= poolCount, length <= poolCount - offset,
+                  let text = LoomWireBytes.text(pool[offset..<(offset + length)]) else { throw Failure.malformed }
             return text
         }
 

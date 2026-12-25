@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimationCA
 @testable import LoomUI
 import XCTest
 
@@ -28,6 +29,15 @@ final class HostedMotionTests: XCTestCase {
         XCTAssertEqual(mask.animation(forKey: "path")?.duration, 0.18)
         LoomHostedKeyframes.clip(layer, size: size, style: ["corners": corners])
         XCTAssertNil(mask.animation(forKey: "path"))
+    }
+
+    func testHostedClipKeepsAProportionalCornerThatIsLargerThanHalfTheSide() throws {
+        for (curve, isCut) in [("path", true), ("circular", false)] {
+            let layer = CALayer()
+            LoomHostedKeyframes.clip(layer, size: CGSize(width: 20, height: 10), style: ["corners": ["topLeading": 15, "topTrailing": 15, "curve": .string(curve)]])
+            let path = try XCTUnwrap((layer.mask as? CAShapeLayer)?.path)
+            XCTAssertEqual(path.contains(CGPoint(x: 2, y: 2)), !isCut)
+        }
     }
 
     func testHostedMediaAndGradientTracks() throws {
@@ -229,5 +239,15 @@ final class HostedMotionTests: XCTestCase {
         mask.add(group, forKey: "clip")
         XCTAssertGreaterThan(LoomLayerPresentation.shownBounds(of: mask)?.height ?? 0, 60)
         XCTAssertLessThan(LoomLayerPresentation.shownBounds(of: mask)?.height ?? 0, 80)
+    }
+
+    func testCubeTurnRemovesStaleFadeWhenOpacityDoesNotChange() {
+        let layer = CALayer()
+        LoomCubeTurn.settle(layer, from: 0, to: 1, fade: (0.2, 1)) { _ in .identity }
+        XCTAssertNotNil(layer.animation(forKey: LoomCubeTurn.key))
+        XCTAssertNotNil(layer.animation(forKey: LoomCubeTurn.fadeKey))
+        LoomCubeTurn.settle(layer, from: 0, to: 1, fade: (1, 1)) { _ in .identity }
+        XCTAssertNotNil(layer.animation(forKey: LoomCubeTurn.key))
+        XCTAssertNil(layer.animation(forKey: LoomCubeTurn.fadeKey))
     }
 }

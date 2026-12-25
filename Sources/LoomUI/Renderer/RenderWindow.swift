@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomGeometry
 #if LOOM_PORTABLE
 import LoomNavigation
 import LoomUI
@@ -32,6 +33,7 @@ public protocol LoomRenderWindow: AnyObject {
     var pointer: PointerCapture { get }
     var frameScreen: LoomFrameScreen? { get }
     var announcements: Announcements { get set }
+    var percent: Int { get }
 
     func perform<T>(_ work: () throws -> T) rethrows -> T
     func retitle(_ title: String)
@@ -58,6 +60,9 @@ public extension LoomRenderWindow {
     var isFullScreen: Bool? { nil }
     var pointer: PointerCapture { .system }
     var frameScreen: LoomFrameScreen? { nil }
+    var percent: Int { LoomWindowScalePlan.defaultPercent }
+    var interfaceScale: CGFloat { LoomInterfaceScale(percent: percent, backing: 1).factor }
+    internal func grid(density: CGFloat) -> LoomInterfaceScale { LoomInterfaceScale(percent: percent, backing: density / interfaceScale) }
 
     func redraw() { CLoomHost.loom_host_redraw() }
     func wake(after seconds: Double) { loom_host_wake(seconds) }

@@ -4,37 +4,32 @@ import LoomCore
 public struct PressFades {
     private struct Fade {
         weak var element: Element?
-        let from: Double
-        let to: Double
-        let start: Double
+        let fade: LoomPressFade
 
-        var duration: Double { LoomPressFeedback.fadeDuration(pressed: to < 1) }
+        func opacity(at time: Double) -> Double { fade.opacity(at: time, instant: PressFades.areInstant) }
 
-        func opacity(at time: Double) -> Double { !isRunning(at: time) ? to : from + (to - from) * PressFades.curve.value(at: (time - start) / duration) }
-
-        func isRunning(at time: Double) -> Bool { !PressFades.areInstant && time - start < duration }
+        func isRunning(at time: Double) -> Bool { fade.isRunning(at: time, instant: PressFades.areInstant) }
     }
 
     public static var areInstant = false
-    private static let curve = LoomTimingCurve(.named("default"))
 
     private var fades: [Fade] = []
 
     var isEmpty: Bool { fades.isEmpty }
 
     mutating func update(pressed: Element?, at time: Double) {
-        for i in fades.indices where fades[i].to < 1 && fades[i].element !== pressed {
-            fades[i] = Fade(element: fades[i].element, from: fades[i].opacity(at: time), to: 1, start: time)
+        for i in fades.indices where fades[i].fade.to < 1 && fades[i].element !== pressed {
+            fades[i] = Fade(element: fades[i].element, fade: LoomPressFade(from: fades[i].opacity(at: time), to: 1, start: time))
         }
-        fades.removeAll { $0.element == nil || $0.to == 1 && !$0.isRunning(at: time) }
+        fades.removeAll { $0.element == nil || $0.fade.to == 1 && !$0.isRunning(at: time) }
     }
 
     mutating func opacity(_ e: Element, to target: Double, at time: Double) -> (value: Double, isRunning: Bool) {
         let index = fades.firstIndex { $0.element === e }
         guard index != nil || target != 1 else { return (1, false) }
-        var fade = index.map { fades[$0] } ?? Fade(element: e, from: 1, to: 1, start: time)
-        if fade.to != target {
-            fade = Fade(element: e, from: fade.opacity(at: time), to: target, start: time)
+        var fade = index.map { fades[$0] } ?? Fade(element: e, fade: LoomPressFade(from: 1, to: 1, start: time))
+        if fade.fade.to != target {
+            fade = Fade(element: e, fade: LoomPressFade(from: fade.opacity(at: time), to: target, start: time))
             if let index { fades[index] = fade } else { fades.append(fade) }
         }
         return (fade.opacity(at: time), fade.isRunning(at: time))

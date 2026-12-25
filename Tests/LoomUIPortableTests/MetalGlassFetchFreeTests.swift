@@ -31,6 +31,18 @@ final class MetalGlassFetchFreeTests: XCTestCase {
         XCTAssertEqual(MetalGlassFetchFree.program(open), open)
     }
 
+    func testMergedPassFragmentsAreCutOutAndNeverReplaced() {
+        for name in ["tint_frag_merged", "tint_frag_sdf_merged", "rim_frag_merged", "rim_frag_sdf_merged"] {
+            XCTAssertEqual(MetalGlassFetchFree.program(head + "fragment half4 \(name)(GCOut in [[stage_in]], half4 b [[color(0)]]) { return b; }" + over), head + over, name)
+            XCTAssertNil(MetalGlassFetchFree.replacement(for: name))
+        }
+        for name in ["loom_glass_diff_frag_merged", "loom_glass_diff_keep_frag_merged"] {
+            XCTAssertEqual(MetalGlassFetchFree.program(head + "fragment GlassChanges \(name)(GCOut in [[stage_in]], float4 c [[color(0)]]) { return { c }; }" + over), head + over, name)
+            XCTAssertNil(MetalGlassFetchFree.replacement(for: name))
+        }
+        XCTAssertFalse(MetalGlassFetchFree.program(LoomMetalGlassSource.program).contains("[[color(0)]]"))
+    }
+
     func testEveryFragmentWithATextureTwinIsReplaced() {
         let names = ["gc_vibrant_frag", "gc_displace_frag", "gc_displace_native_frag", "gc_mix_frag", "gc_lift_frag", "gc_most_frag", "gc_group_frag"]
         for name in names {

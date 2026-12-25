@@ -27,13 +27,6 @@ public struct LoomKeyframeMirrorPlan: Equatable {
         public let times: [Double]?
     }
 
-    public enum Fill: Equatable {
-        case none
-        case before
-        case after
-        case both
-    }
-
     public struct Begin: Equatable {
         public let since: Double?
         public let delay: Double
@@ -43,43 +36,31 @@ public struct LoomKeyframeMirrorPlan: Equatable {
     public let duration: Double
     public let repeatCount: Float
     public let autoreverses: Bool
-    public let removedWhenDone: Bool
-    public let fill: Fill
+    public let holds: Bool
     public let begin: Begin?
-    public let animatesMask: Bool
-
-    private let keyTimes: [Double]?
 
     public init(_ k: LoomKeyframes, flippedSuperview: Bool, modelOpacity: Double, _ options: LoomKeyframeMirrorOptions) {
         func track(_ property: Property, _ values: [Double]) -> Track {
-            Track(property: property, samples: .numbers(values), curveTrack: property.rawValue, times: Self.times(k.times, count: values.count))
+            Track(property: property, samples: .numbers(values), curveTrack: property.rawValue, times: k.times(for: values.count))
         }
         var tracks: [Track] = []
         if let plan = LoomKeyframeMirrorSampling.transformPlan(for: k, flippedSuperview: flippedSuperview) {
-            tracks.append(Track(property: .transform, samples: .transforms(plan.samples), curveTrack: plan.track, times: Self.times(plan.times, count: plan.samples.count)))
+            tracks.append(Track(property: .transform, samples: .transforms(plan.samples), curveTrack: plan.track, times: plan.times))
         }
         if let values = k.values["opacity"] {
-            tracks.append(track(.opacity, LoomKeyframeMirrorSampling.clampedOpacities(values, modelOpacity: modelOpacity)))
+            tracks.append(track(.opacity, values.map { min(1, max(0, $0)) * modelOpacity }))
         }
         if let values = k.values["cornerRadius"] {
-            tracks.append(track(.cornerRadius, LoomKeyframeMirrorSampling.clampedCornerRadii(values)))
+            tracks.append(track(.cornerRadius, values.map { max(0, $0) }))
         }
-        if let values = k.values["blur"], options.maximumBlur > 0 {
-            tracks.append(track(.blur, LoomKeyframeMirrorSampling.clampedBlurRadii(values, maximumBlur: options.maximumBlur)))
+        if let values = k.played("blur", maximumBlur: options.maximumBlur), options.maximumBlur > 0 {
+            tracks.append(track(.blur, values))
         }
         self.tracks = tracks
-        keyTimes = k.times
         duration = LoomKeyframeMirrorSampling.clampedDuration(k.duration, maximum: options.maximumDuration)
         repeatCount = LoomKeyframeMirrorSampling.clampedRepeats(k.repeatCount, maximum: options.maximumRepeats)
         autoreverses = k.autoreverse
-        removedWhenDone = repeatCount != .infinity && !options.holdsLastFrame
-        let waits = k.delay > 0 || k.since != nil
-        begin = waits ? Begin(since: k.since, delay: LoomKeyframeMirrorSampling.clampedDelay(k.delay, maximum: options.maximumDuration)) : nil
-        fill = options.holdsLastFrame ? waits ? .both : .after : waits ? .before : .none
-        animatesMask = k.values.keys.contains(where: LoomKeyframes.maskTracks.contains)
+        holds = options.holdsLastFrame
+        begin = k.delay > 0 || k.since != nil ? Begin(since: k.since, delay: LoomKeyframeMirrorSampling.clampedDelay(k.delay, maximum: options.maximumDuration)) : nil
     }
-
-    public func maskTimes(count: Int) -> [Double]? { Self.times(keyTimes, count: count) }
-
-    private static func times(_ times: [Double]?, count: Int) -> [Double]? { times?.count == count ? times : nil }
 }

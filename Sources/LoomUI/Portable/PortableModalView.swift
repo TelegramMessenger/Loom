@@ -12,7 +12,7 @@ public final class LoomModalView: LoomHostView, ModalHost {
         let clip = LoomHostView(frame: .zero)
         private let shade: LoomLayerView?
         private let shadow: LoomMenuShadowLayer?
-        private let border: LoomLayerView?
+        let border: LoomLayerView?
 
         init(size: CGSize, style: Style, bordered: Bool, scale: CGFloat) {
             shadow = style.shadow ? LoomMenuShadowLayer(radius: LoomModalViewPlan.shadowBlurRadius, opacity: Float(LoomModalViewPlan.shadowAlpha)) : nil
@@ -81,6 +81,7 @@ public final class LoomModalView: LoomHostView, ModalHost {
     }
 
     deinit {
+        state.morph?.cancel()
         removeEventHandlers()
         state.hold.release()
     }
@@ -115,21 +116,64 @@ public final class LoomModalView: LoomHostView, ModalHost {
     }
 
     public override func mouseUp(with event: LoomInputEvent) { pressEnded(at: convert(event.locationInWindow, from: nil)) }
+    public func mouseExited(with event: LoomInputEvent) { pointerExited(tracked: popover?.exitArea != nil) }
     public override func scrollWheel(with event: LoomInputEvent) { if !traits.blocksScroll { super.scrollWheel(with: event) } }
     public override var shownColor: LoomColor { layer?.shownBackground ?? backgroundColor }
 }
 
 extension LoomModalView {
-    static var reduceMorph: () -> Bool { { true } }
-    static var currentSource: (() -> ModalViewSurface?)? { nil }
-    static func takeOwner() -> ModalViewSurface? { nil }
-    static func takeSnapshot() -> (image: LoomPixelImage, screenRect: CGRect)? { nil }
     static func commit() {}
 
-    func anchorFrame(for size: CGSize) -> CGRect? { nil }
-    func detachAnchor() {}
-    func changeBorder(to size: CGSize, duration: Double?) {}
-    func morph(_ flight: ModalMorphFlight<ModalViewSurface>, completion: @escaping () -> Void) -> LoomDocumentModalMorphing? { nil }
+    func trackExit(of target: LoomHostView) -> LoomEventMonitor {
+        var inside = Self.pointerInside(target, at: target.window?.mouseLocationOutsideOfEventStream)
+        return LoomView.input.monitor([.entered, .moved, .exited]) { [weak self, weak target] event in
+            guard let self, let target, let window = target.window, event.eventWindow === window else { return false }
+            if event.eventKind != .exited, Self.pointerInside(target, at: event.locationInWindow) {
+                inside = true
+                return false
+            }
+            if inside {
+                inside = false
+                self.mouseExited(with: event)
+            }
+            return false
+        }
+    }
+
+    private static func pointerInside(_ target: LoomHostView, at point: CGPoint?) -> Bool {
+        guard let point, let window = target.window, window.isKeyWindow, LoomPortableInput.shared.isActive, !target.isHiddenOrHasHiddenAncestor else { return false }
+        return target.visibleRect.contains(target.convert(point, from: nil))
+    }
+
+    func changeBorder(to size: CGSize, duration: Double?) {
+        guard !container.isResizing else { return }
+        container.border?.frame = CGRect(origin: .zero, size: size)
+    }
+
+    func morph(_ flight: ModalMorphFlight<ModalViewSurface>, completion: @escaping () -> Void) -> LoomDocumentModalMorphing? {
+        let restore: (LoomHostView) -> Void = { [weak self] _ in
+            guard let self else { return }
+            self.container.takeSubview(self.container.clip)
+            self.reattachClip()
+        }
+        let width = container.border?.hosted.borderWidth ?? 0, color = container.border?.hosted.borderColor
+        let request: LoomDocumentModal.MorphRequest
+        switch flight.direction {
+        case .opening:
+            request = .init(opening: true, host: view, liveContent: container.clip, restore: restore, image: flight.image, background: style.background,
+                            borderWidth: width, borderColor: color, cornerRadius: style.cornerRadius, controlCornerRadius: flight.control.radius,
+                            controlCorners: flight.control.corners, control: flight.control.rect, modal: containerFrame, liveControl: nil, startingFrame: nil,
+                            completion: completion)
+        case let .closing(startingFrame):
+            request = .init(opening: false, host: view, liveContent: container.clip, restore: restore, image: flight.image, background: style.background,
+                            borderWidth: width, borderColor: color, cornerRadius: style.cornerRadius, controlCornerRadius: flight.control.radius,
+                            controlCorners: flight.control.corners, control: flight.control.rect, modal: containerFrame,
+                            liveControl: flight.live.map { ($0.layer, $0.host) }, startingFrame: startingFrame, completion: completion)
+        }
+        if let bubble = LoomModalBubble(request, realView: containerView, reducesMotion: Self.reduceMotion() || Self.reduceMorph()) { return bubble }
+        completion()
+        return nil
+    }
 
     func growContainer() {
         let growth = ModalGrowth(size: containerFrame.size, scale: window?.backingScaleFactor ?? 1), spring = ModalGrowth.spring
@@ -163,10 +207,6 @@ extension LoomModalView {
 }
 
 final class ModalViewSurface: ModalSurface {
-    private struct Known {
-        weak var surface: ModalViewSurface?
-    }
-
     private final class FrameMotion: LoomHostMotionPlayer {
         let target: CGRect
         var movesIn: LoomHostWindow? { view?.window }
@@ -190,20 +230,21 @@ final class ModalViewSurface: ModalSurface {
         }
     }
 
-    private static var known: [ObjectIdentifier: Known] = [:]
     private(set) weak var view: LoomHostView?
-    private let identity: ObjectIdentifier
     private var settlesAtOnce = false
     private var motion: FrameMotion?
     private var restingAlpha: CGFloat?
 
-    private init(_ view: LoomHostView) { (self.view, identity) = (view, ObjectIdentifier(view)) }
-    deinit { if Self.known[identity]?.surface == nil { Self.known[identity] = nil } }
+    private init(_ view: LoomHostView) { self.view = view }
 
     static func of(_ view: LoomHostView, settlesAtOnce: Bool = false) -> ModalViewSurface {
-        let known = known[ObjectIdentifier(view)]?.surface
-        let surface = known?.view === view ? known! : ModalViewSurface(view)
-        Self.known[surface.identity] = Known(surface: surface)
+        let surface: ModalViewSurface
+        if let known = view.modalSurface as? ModalViewSurface, known.view === view {
+            surface = known
+        } else {
+            surface = ModalViewSurface(view)
+            view.modalSurface = surface
+        }
         surface.settlesAtOnce = surface.settlesAtOnce || settlesAtOnce
         return surface
     }
@@ -212,7 +253,6 @@ final class ModalViewSurface: ModalSurface {
 
     var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
     var displayedBounds: CGRect { bounds }
-    var picture: LoomPixelImage? { nil }
     var outline: (radius: CGFloat, corners: LoomPlatformCorners) { view.map { LoomModalMorph.controlShape($0) } ?? (0, .all) }
     var hostsVisualEffect: Bool { false }
 

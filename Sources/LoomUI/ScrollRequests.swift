@@ -4,21 +4,11 @@ import LoomGeometry
 
 extension LoomView {
     static let installScrollLibrary: Void = {
-        LoomStandardLibrary.pluginActions["scroll.to"] = { args, call in
-            guard let view = call.origin as? LoomView, let request = LoomScrollRequest.parseScrollTo(args) else { return }
-            view.requestScroll(request)
-        }
-        LoomStandardLibrary.pluginActions["scroll.by"] = { args, call in
-            guard let view = call.origin as? LoomView, let request = LoomScrollRequest.parseScrollBy(args) else { return }
-            view.requestScroll(request)
-        }
-        LoomStandardLibrary.pluginActions["scroll.toOffset"] = { args, call in
-            guard let view = call.origin as? LoomView, let request = LoomScrollRequest.parseScrollToOffset(args) else { return }
-            view.requestScroll(request)
-        }
-        LoomStandardLibrary.pluginActions["scroll.reveal"] = { args, call in
-            guard let view = call.origin as? LoomView, let request = LoomScrollRequest.parseScrollReveal(args) else { return }
-            view.requestScroll(request)
+        for (name, parse) in LoomScrollRequest.actions {
+            LoomStandardLibrary.pluginActions[name] = { args, call in
+                guard let view = call.origin as? LoomView, let request = parse(args) else { return }
+                view.requestScroll(request)
+            }
         }
     }()
 
@@ -36,14 +26,7 @@ extension LoomView {
     }
 
     private func performScroll(_ request: LoomScrollRequest) {
-        var found = element(id: request.id)
-        var row: Element?
-        while found == nil, let created = runtime.realizeRow(withId: request.id, in: row) {
-            updateNow()
-            found = element(id: request.id)
-            row = created
-        }
-        guard let target = found, !target.style.hidden else { return }
+        guard let target = request.resolveTarget(in: runtime, find: { element(id: $0) }, onRealized: { _ in updateNow() }) else { return }
         if runtime.hasPagers, let page = target.hiddenPage, page.awaitsLayout || layoutEngine.holdsLayout(in: page) {
             layoutEngine.layOutHiddenPages(around: target) { layOutHeldChanges() }
         }

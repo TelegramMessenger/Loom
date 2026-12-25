@@ -60,7 +60,7 @@ public enum LoomMenuNavigation {
         step(entries, from: selected, forward: false, wrap: false)
     }
 
-    package static func step(_ entries: [LoomMenuEntry], from selected: Int?, forward: Bool, wrap: Bool) -> Int? {
+    public static func step(_ entries: [LoomMenuEntry], from selected: Int?, forward: Bool, wrap: Bool) -> Int? {
         var index = selected ?? (forward ? -1 : entries.count)
         for _ in entries.indices {
             index += forward ? 1 : -1

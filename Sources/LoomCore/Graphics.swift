@@ -7,9 +7,21 @@ public typealias LoomPixelImage = CGImage
 public typealias LoomColorSpace = CGColorSpace
 
 public extension LoomColor {
+    private static let sRGBSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     static func attribute(_ value: Any?) -> LoomColor? {
         guard let value, CFGetTypeID(value as CFTypeRef) == typeID else { return nil }
         return (value as! LoomColor)
+    }
+
+    var srgbComponents: SIMD4<Double>? {
+        let resolved = colorSpace?.name == CGColorSpace.sRGB ? self : Self.sRGBSpace.flatMap { converted(to: $0, intent: .defaultIntent, options: nil) } ?? self
+        guard let parts = resolved.components else { return nil }
+        switch parts.count {
+        case 4: return SIMD4(Double(parts[0]), Double(parts[1]), Double(parts[2]), Double(parts[3]))
+        case 2: return SIMD4(Double(parts[0]), Double(parts[0]), Double(parts[0]), Double(parts[1]))
+        default: return nil
+        }
     }
 }
 
@@ -43,6 +55,7 @@ public final class LoomColor: LoomAttributeValue {
 
     public var numberOfComponents: Int { 4 }
     public var components: [CGFloat]? { [red, green, blue, alpha] }
+    public var srgbComponents: SIMD4<Double>? { SIMD4(Double(red), Double(green), Double(blue), Double(alpha)) }
     public func copy(alpha: CGFloat) -> LoomColor? { LoomColor(red: red, green: green, blue: blue, alpha: alpha) }
 
     public override func isEqual(_ object: Any?) -> Bool {

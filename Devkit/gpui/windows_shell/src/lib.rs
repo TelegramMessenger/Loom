@@ -7,6 +7,7 @@ pub mod passkey_creation;
 pub mod preview;
 pub mod raw_input;
 pub mod resources;
+pub mod screen_share;
 pub mod session;
 pub mod speech;
 pub mod spelling;
@@ -20,6 +21,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::sync::LazyLock;
 use windows::ApplicationModel::DataTransfer::DataTransferManager;
+use windows::UI::Notifications::{ToastNotificationManager, ToastNotificationMode};
 use windows::Win32::{
     Foundation::{E_INVALIDARG, HANDLE, HWND},
     Globalization::LCIDToLocaleName,
@@ -32,8 +34,9 @@ use windows::Win32::{
     UI::Input::KeyboardAndMouse::{GetKeyboardLayout, GetKeyboardLayoutList, HKL},
     UI::Shell::{
         ASSOCF_INIT_IGNOREUNKNOWN, ASSOCF_IS_PROTOCOL, ASSOCSTR_PROGID, AssocQueryStringW, BHID_Transfer, FOLDERID_RecycleBinFolder, IDataTransferManagerInterop, IShellItem,
-        ITransferSource, KF_FLAG_DEFAULT, PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject,
-        SHGetKnownFolderItem, SIGDN_FILESYSPATH, ShellExecuteExW, TSF_NORMAL,
+        ITransferSource, KF_FLAG_DEFAULT, PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, QUERY_USER_NOTIFICATION_STATE, QUNS_BUSY, QUNS_PRESENTATION_MODE,
+        QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN, SEE_MASK_FLAG_NO_UI, SEE_MASK_IDLIST, SEE_MASK_NOASYNC, SHCreateItemFromParsingName, SHELLEXECUTEINFOW, SHGetIDListFromObject,
+        SHGetKnownFolderItem, SHQueryUserNotificationState, SIGDN_FILESYSPATH, ShellExecuteExW, TSF_NORMAL,
     },
     UI::WindowsAndMessaging::InternalGetWindowText,
 };
@@ -122,6 +125,19 @@ pub fn audible() -> Result<bool> {
     }
 }
 
+fn quiet(mode: Result<ToastNotificationMode>, state: Result<QUERY_USER_NOTIFICATION_STATE>) -> bool {
+    match (mode, state) {
+        (_, Ok(QUNS_PRESENTATION_MODE)) => true,
+        (Ok(mode), _) => mode != ToastNotificationMode::Unrestricted,
+        (Err(_), state) => matches!(state, Ok(QUNS_BUSY | QUNS_RUNNING_D3D_FULL_SCREEN | QUNS_QUIET_TIME)),
+    }
+}
+
+pub fn wants_quiet() -> bool {
+    let mode = ToastNotificationManager::GetDefault().and_then(|manager| manager.NotificationMode());
+    quiet(mode, unsafe { SHQueryUserNotificationState() })
+}
+
 fn item(path: &str) -> Result<IShellItem> {
     if path.split('\\').any(|name| name.ends_with(['.', ' '])) {
         return Err(E_INVALIDARG.into());
@@ -205,4 +221,38 @@ pub fn share_manager(window: u64) -> Result<DataTransferManager> {
 
 pub fn show_share(window: u64) -> Result<()> {
     unsafe { factory::<DataTransferManager, IDataTransferManagerInterop>()?.ShowShareUIForWindow(HWND(window as _)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::UI::Shell::{QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUNS_NOT_PRESENT};
+
+    fn unknown<T>() -> Result<T> {
+        Err(windows::core::Error::empty())
+    }
+
+    #[test]
+    fn the_mode_decides_and_a_windows_without_one_asks_what_runs() {
+        for state in [QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_QUIET_TIME] {
+            assert!(!quiet(Ok(ToastNotificationMode::Unrestricted), Ok(state)), "{state:?}");
+            assert!(quiet(unknown(), Ok(state)), "{state:?}");
+        }
+        for state in [QUNS_NOT_PRESENT, QUNS_ACCEPTS_NOTIFICATIONS, QUNS_APP, QUERY_USER_NOTIFICATION_STATE(8)] {
+            assert!(!quiet(Ok(ToastNotificationMode::Unrestricted), Ok(state)), "{state:?}");
+            assert!(!quiet(unknown(), Ok(state)), "{state:?}");
+        }
+        for mode in [ToastNotificationMode::PriorityOnly, ToastNotificationMode::AlarmsOnly] {
+            assert!(quiet(Ok(mode), Ok(QUNS_ACCEPTS_NOTIFICATIONS)), "{mode:?}");
+            assert!(quiet(Ok(mode), unknown()), "{mode:?}");
+        }
+        assert!(!quiet(Ok(ToastNotificationMode::Unrestricted), unknown()));
+        assert!(!quiet(unknown(), unknown()));
+    }
+
+    #[test]
+    fn a_presentation_is_quiet_in_every_mode() {
+        assert!(quiet(Ok(ToastNotificationMode::Unrestricted), Ok(QUNS_PRESENTATION_MODE)));
+        assert!(quiet(unknown(), Ok(QUNS_PRESENTATION_MODE)));
+    }
 }

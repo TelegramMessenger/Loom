@@ -316,7 +316,7 @@ public final class LoomDocumentModal: NSObject {
     private func returnFocus() {
         guard let focus = previousFocus else { return }
         previousFocus = nil
-        guard canReturnFocus, let previousOwner, Self.focusOwner(focus.host) === previousOwner,
+        guard stage.window.isKeyWindow, canReturnFocus, let previousOwner, Self.focusOwner(focus.host) === previousOwner,
               let target = focus.target(in: stage.window, allowing: { activeModal?.contains($0) ?? true }) else { return }
         stage.focus(target)
     }

@@ -124,7 +124,7 @@ private extension LoomPictureDrawing.Step {
             context.draw(image, in: rect)
         case let .line(label, rect):
             let line = label.line, ink = line.inkBounds
-            context.textPosition = CGPoint(x: floorToScreenPixels(context.scale, rect.midX - ink.midX), y: floorToScreenPixels(context.scale, rect.midY - ink.midY))
+            context.textPosition = LoomTextMeasure.centeredPen(for: ink, in: rect, scale: context.scale)
             line.draw(in: context)
         case let .gradient(colors, locations, start, end):
             let space = context.colorSpace.flatMap { $0 == deviceColorSpace ? $0 : nil } ?? CGColorSpaceCreateDeviceRGB()

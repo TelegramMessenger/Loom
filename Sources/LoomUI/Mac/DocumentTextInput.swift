@@ -424,6 +424,11 @@ final class LoomAllowFilter {
         switch rule.didChange(editor.string, isComposing: editor.hasMarkedText()) {
         case .keep: return true
         case .wait: return false
+        case let .rewrite(text, inserted):
+            restoring = true
+            defer { restoring = false }
+            editor.insertText(text, replacementRange: inserted)
+            return true
         case let .restore(text, inserted, selection):
             restoring = true
             defer { restoring = false }

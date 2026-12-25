@@ -58,6 +58,13 @@ final class PortableScrollViewTests: XCTestCase {
         XCTAssertTrue(wheel(-10, at: CGPoint(x: 40, y: 40)))
         XCTAssertEqual(scroll.offset.y, 10)
         scroll.applyExternalScroll = nil
+        let previousBridge = LoomView.windowBridge
+        defer { LoomView.windowBridge = previousBridge }
+        var swipingBridge = previousBridge
+        swipingBridge.inLiveSwiping = { $0 === self.window }
+        LoomView.windowBridge = swipingBridge
+        XCTAssertTrue(wheel(-10, at: CGPoint(x: 40, y: 40)))
+        XCTAssertEqual(scroll.offset.y, 10)
         scroll.removeFromSuperview()
         XCTAssertFalse(wheel(-10, at: CGPoint(x: 40, y: 40)))
     }

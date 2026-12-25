@@ -28,14 +28,14 @@ final class HostSounds: LinuxSoundHost {
         file(named: Self.names[name] ?? name).flatMap { makeSound(fileURL: $0, byReference: true) }
     }
 
-    func makeSound(fileURL: URL, byReference: Bool) -> LinuxSoundPlayback? { read(fileURL).flatMap(makeSound(data:)) }
+    func makeSound(fileURL: URL, byReference: Bool) -> LinuxSoundPlayback? { Self.read(fileURL).flatMap(makeSound(data:)) }
 
     /// Plays the file again `repeats` more times, as often as the Mac and Windows do; a negative number goes on until the sound is stopped.
     func makeRepeatingSound(fileURL: URL, repeats: Int) -> LinuxSoundPlayback? {
-        read(fileURL).flatMap { $0.isEmpty ? nil : HostSound($0, repeats: Int32(clamping: repeats)) }
+        Self.read(fileURL).flatMap { $0.isEmpty ? nil : HostSound($0, repeats: Int32(clamping: repeats)) }
     }
 
-    private func read(_ fileURL: URL) -> Data? {
+    static func read(_ fileURL: URL) -> Data? {
         guard let values = try? fileURL.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), values.isRegularFile == true,
               let size = values.fileSize, size <= LinuxFeedback.defaultMaxSoundDataBytes else { return nil }
         return try? Data(contentsOf: fileURL)
@@ -44,21 +44,25 @@ final class HostSounds: LinuxSoundHost {
     func makeSound(data: Data) -> LinuxSoundPlayback? { data.isEmpty ? nil : HostSound(data) }
 
     static func plainWave(_ data: Data) -> [UInt8]? {
-        let limits = LoomAudioLimits(maxFileBytes: LinuxFeedback.defaultMaxSoundDataBytes, maxSeconds: 180, maxPayloadBytes: 180 * 48000 * 8 + LoomAudioPayload.headerSize, maxSampleRate: 192_000)
         guard LoomAudioContainer.sniff(data) != .wav else { return nil }
-        return try? wave(LoomAudioPayload.decodeFile(data, limits: limits))
+        return try? wave(decode(data))
     }
 
-    static func wave(_ sound: LoomAudioPayload) -> [UInt8] {
+    static func decode(_ data: Data) throws -> LoomAudioPayload {
+        try LoomAudioPayload.decodeFile(data, limits: LoomAudioLimits(maxFileBytes: LinuxFeedback.defaultMaxSoundDataBytes, maxSeconds: 180, maxPayloadBytes: 180 * 48000 * 8 + LoomAudioPayload.headerSize, maxSampleRate: 192_000))
+    }
+
+    static func wave(_ sound: LoomAudioPayload, wholeNumbers: Bool = false) -> [UInt8] {
         func number(_ value: Int, _ width: Int) -> [UInt8] { (0..<width).map { UInt8(truncatingIfNeeded: value >> ($0 * 8)) } }
-        let frame = sound.channels * 4, length = sound.frames * frame
-        var wave = Array("RIFF".utf8) + number(length + 36, 4) + Array("WAVEfmt ".utf8) + number(16, 4) + number(3, 2) + number(sound.channels, 2)
-        wave += number(sound.sampleRate, 4) + number(sound.sampleRate * frame, 4) + number(frame, 2) + number(32, 2) + Array("data".utf8) + number(length, 4)
+        let width = wholeNumbers ? 2 : 4, frame = sound.channels * width, length = sound.frames * frame
+        var wave = Array("RIFF".utf8) + number(length + 36, 4) + Array("WAVEfmt ".utf8) + number(16, 4) + number(wholeNumbers ? 1 : 3, 2) + number(sound.channels, 2)
+        wave += number(sound.sampleRate, 4) + number(sound.sampleRate * frame, 4) + number(frame, 2) + number(width * 8, 2) + Array("data".utf8) + number(length, 4)
         wave.reserveCapacity(wave.count + length)
         for index in 0..<sound.frames {
             for channel in 0..<sound.channels {
-                let bits = sound.samples[channel * sound.frames + index].bitPattern
-                for shift in [0, 8, 16, 24] as [UInt32] { wave.append(UInt8(truncatingIfNeeded: bits >> shift)) }
+                let sample = sound.samples[channel * sound.frames + index]
+                let bits = wholeNumbers ? UInt32(truncatingIfNeeded: Int32(exactly: (max(-1, min(1, sample)) * 32767).rounded()) ?? 0) : sample.bitPattern
+                for byte in 0..<width { wave.append(UInt8(truncatingIfNeeded: bits >> (byte * 8))) }
             }
         }
         return wave

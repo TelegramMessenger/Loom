@@ -20,6 +20,8 @@ final class HitWalkTests: XCTestCase {
         let runtime: LoomRuntime
         var glide: CGFloat = 0
         var backToFront = false
+        var plugin: (Element) -> LoomTransform3D? = { _ in nil }
+        var content: (Element) -> CGAffineTransform? = { _ in nil }
         private let width: CGFloat
         private let engine = LayoutEngine(measurer: Measurer())
 
@@ -35,7 +37,9 @@ final class HitWalkTests: XCTestCase {
         }
 
         func visibleOffsetY(_ e: Element) -> CGFloat { e.scrollOffset.y + glide }
-        func hitChildren(_ e: Element) -> [Element] { backToFront ? e.children.reversed() : e.children }
+        func pluginPose(_ e: Element) -> LoomTransform3D? { plugin(e) }
+        func pluginContentPose(_ e: Element) -> CGAffineTransform? { content(e) }
+        func hitChildren(_ e: Element) -> [Element] { backToFront ? e.children.reversed() : Self.shownChildren(e) }
 
         func element(_ id: String) throws -> Element {
             var match = runtime.root.style.id == id ? runtime.root : nil
@@ -196,6 +200,38 @@ final class HitWalkTests: XCTestCase {
         XCTAssertEqual(host.hit(43, 44), "inner 3,4")
         try pose("inner", LoomTransform3D.identity.scaledBy(x: 0, y: 1, z: 1), in: host)
         XCTAssertEqual(host.hit(50, 50, posing: true), "box 50,50")
+    }
+
+    func testAPluginMovesAnElementAndItsContent() throws {
+        let host = try stack(), shift = LoomTransform3D.identity.translatedBy(x: 30, y: 0, z: 0)
+        for moves in [{ $0.style.id == "box" }, \.kind.isTransparent] as [(Element) -> Bool] {
+            host.plugin = { moves($0) ? shift : nil }
+            XCTAssertEqual(host.hit(73, 44, posing: true), "inner 3,4")
+            XCTAssertEqual(host.hit(63, 44, posing: true), "box 33,44")
+            XCTAssertEqual(host.hit(20, 44, posing: true), "back 20,44")
+        }
+        host.content = { $0.style.id == "box" ? CGAffineTransform(translationX: 10, y: -5) : nil }
+        XCTAssertEqual(host.hit(63, 50, posing: true), "inner 3,5")
+        XCTAssertEqual(host.hit(63, 44, posing: true), "box 33,44")
+    }
+
+    func testOnlyAttachedPagesAndTheChosenAlternativeAreHit() throws {
+        let pages = try Host("""
+        state page = 0
+        Pager(selection: $page) { for i in range(4) key i { Rect().id("page-\\(i)") } }.frame(width: 100, height: 40)
+        """)
+        let fits = try Host("ViewThatFits { Rect().frame(width: 900, height: 40).id(\"wide\"); Rect().frame(width: 50, height: 40).id(\"narrow\") }")
+        let pager = try XCTUnwrap(pages.element("page-2").layoutParent), wide = try fits.element("wide"), narrow = try fits.element("narrow")
+        wide.frame = narrow.frame
+        let p = CGPoint(x: narrow.frame.midX, y: narrow.frame.midY)
+        for posing in [false, true] {
+            pager.scrollOffset.x = 0
+            XCTAssertEqual(pages.hit(10, 5, posing: posing), "page-0 10,5")
+            pager.scrollOffset.x = 200
+            XCTAssertNil(pages.hit(10, 5, posing: posing))
+            XCTAssertNotNil(fits.hit(p.x, p.y, posing: posing) { $0 === narrow })
+            XCTAssertNil(fits.hit(p.x, p.y, posing: posing) { $0 === wide })
+        }
     }
 
     func testAnElementThatLeftItsParentIsStillHit() throws {

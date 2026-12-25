@@ -59,7 +59,7 @@ extension Screen {
         for (e, event) in painter.mediaPlayers.takeEvents() { if let action = e.style.onChange { runtime.perform(action: action, on: e, arguments: [event]) } }
     }
 
-    var keepsTimers: Bool { (openedSession?.runtime.trust ?? trust) == .app && document.meta["keepsTimers"]?.isTruthy == true }
+    var keepsTimers: Bool { runtime.keepsTimers }
 
     var isAttached: Bool {
         if RenderWindows.all.contains(where: { $0.screen === self }) { return true }

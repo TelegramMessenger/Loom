@@ -44,6 +44,7 @@ final class RowMoves {
     private var ghosts: [AnyHashable: Ghost] = [:] { didSet { settle() } }
     private var lifts: [ObjectIdentifier: Lift] = [:] { didSet { settle() } }
     private var queued: [(Double) -> Void] = [] { didSet { settle() } }
+    private var cancelled: Set<ObjectIdentifier> = []
     private(set) var isEmpty = true
     var pictures: [ObjectIdentifier: FlightPicture] = [:]
     fileprivate static let fade = LoomTimingCurve(.named("easeOut"))
@@ -63,7 +64,9 @@ final class RowMoves {
                     guard let picture = taken[ObjectIdentifier(part.element)] else { continue }
                     ghosts[ObjectIdentifier(part.element)] = Ghost(picture: picture, frame: part.frame, start: time, duration: curve.delay + curve.duration, host: fade.host.link, curve: curve)
                 }
-                for part in fade.coming { add(part, offset: .zero, fades: true, height: nil, duration: curve.duration, curve: "easeOut", at: time) }
+                for part in fade.coming where !cancelled.contains(ObjectIdentifier(part)) {
+                    add(part, offset: .zero, fades: true, height: nil, duration: curve.duration, curve: "easeOut", at: time)
+                }
             }
         }
     }
@@ -89,12 +92,25 @@ final class RowMoves {
         if !ghosts.isEmpty { ghosts = ghosts.filter { !ids.contains($0.key) } }
     }
 
+    func cancelEntrance(of element: Element) {
+        func clear(_ e: Element) {
+            let id = ObjectIdentifier(e)
+            if moves[id]?.link.element === e { moves[id] = nil }
+            if !queued.isEmpty { cancelled.insert(id) }
+        }
+        clear(element)
+        element.forEachDescendant(clear)
+    }
+
     func removeSettled(at time: Double) {
         if !pictures.isEmpty { pictures = [:] }
         guard !isEmpty else { return }
-        let starting = queued
-        queued = []
-        starting.forEach { $0(time) }
+        if !queued.isEmpty {
+            let starting = queued
+            queued = []
+            starting.forEach { $0(time) }
+            cancelled.removeAll(keepingCapacity: true)
+        }
         moves = moves.filter { move in move.value.link.element.map { pose(of: $0, at: time) != nil } == true }
         ghosts = ghosts.filter { time - $0.value.start < $0.value.duration }
         lifts = lifts.filter { $0.value.link.element != nil && time < $0.value.until }

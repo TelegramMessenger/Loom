@@ -159,7 +159,7 @@ extension Screen {
         field.spelling.update(field.edit, speller)
         guard let range = field.spelling.mark(at: offset) else { return nil }
         let word = field.edit[range], room = Int((Double(top.size.height) - EditMenu.spellingHeight) / EditMenu.row)
-        let waiting = EditMenu(at: p, commands: EditMenu.Misspelling(range: range, word: word, guesses: []).commands + EditMenu.Command.editing, enabled: [], in: top.size)
+        let waiting = EditMenu(at: p, commands: EditMenu.Misspelling(range: range, word: word, guesses: []).commands + EditMenu.Command.editing, enabled: [], in: top.size, rightToLeft: rightToLeft)
         var made: EditMenu?
         speller.suggestions(for: word, limit: min(TextEditorMenuPolicy.maxSpellingGuesses, max(1, room)), isWanted: { [weak panel = waiting.panel] in panel != nil }) { [weak self, weak panel = waiting.panel] guesses in
             guard let self else { return }

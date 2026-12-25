@@ -34,6 +34,16 @@ final class HostScreensTests: XCTestCase {
         XCTAssertEqual(seen, [[1]])
     }
 
+    func testCaptureNeedsNoAccessWhereTheSystemNeverAsks() {
+        let store = PlatformScreensStore(initial: [], readLayout: { [PlatformScreen]() }, readScreens: { $0 }) { _ in
+            PlatformBlockObservation {}
+        }
+        let asking = HostScreens(store) { nil }, neverAsking = HostScreens(store, capturesWithoutAsking: true) { nil }
+        XCTAssertEqual(asking.captureAvailable, store.captureAvailable)
+        XCTAssertEqual(asking.requestCaptureAccess(), store.requestCaptureAccess())
+        XCTAssertTrue(neverAsking.captureAvailable && neverAsking.requestCaptureAccess())
+    }
+
     private func screen(_ id: UInt32, x: CGFloat) -> PlatformScreen {
         let frame = CGRect(x: x, y: 0, width: 1920, height: 1080)
         return PlatformScreen(displayID: id, frame: frame, visibleFrame: frame, backingScaleFactor: 1)

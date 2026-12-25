@@ -192,7 +192,7 @@ public enum LoomCompletion {
     static let fontDesignValues = ["default", "rounded", "serif", "monospaced", "app"]
     static let anchorValues = ["center", "leading", "trailing", "top", "bottom", "topLeading", "topTrailing", "bottomLeading", "bottomTrailing"]
     static let imageCalls: Set<String> = ["Image", "RowIcon", "ImageButton", "BarBack", "BarImageButton", "GlassButton", "hoverImage", "pressImage", "cancelIcon", "checkmark"]
-    static let cursorNames = ["arrow", "pointingHand", "iBeam", "iBeamVertical", "crosshair", "openHand", "closedHand", "resizeLeftRight", "resizeUpDown", "resizeLeft", "resizeRight", "resizeUp", "resizeDown", "operationNotAllowed", "dragCopy", "dragLink", "contextualMenu"]
+    static let cursorNames = LoomCursorName.completionNames
     static let accessibilityRoles = ["button", "checkBox", "radioButton", "staticText", "link", "image", "slider", "levelIndicator", "progressIndicator", "group", "sensitive", "none"]
 
     public static func complete(_ source: String, cursor: Int, data: LoomCompletionData) -> (range: NSRange, items: [LoomCompletionItem]) {

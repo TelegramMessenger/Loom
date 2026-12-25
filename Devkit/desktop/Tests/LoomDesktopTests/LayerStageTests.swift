@@ -156,7 +156,7 @@ final class LayerStageTests: XCTestCase {
         for next in [0.03, 0.1, 0.2, 0.4] {
             time = next
             draw()
-            let shape = LoomMenuBubble.frame(at: time, restingRadius: 9, size: panel.bounds.size), scale = Double(shape?.scale ?? 1), radius = Double(shape?.radius ?? 9)
+            let shape = LoomMenuBubble.frame(at: start + time - start, restingRadius: 9, size: panel.bounds.size), scale = Double(shape?.scale ?? 1), radius = Double(shape?.radius ?? 9)
             let top = 160 - 100 * scale, pictures = shown("picture")
             let expected: [[String: Double]] = [["x": 60, "y": top, "clipWidth": 200 * scale, "clipHeight": 100 * scale, "scaleX": scale, "scaleY": scale, "radius": radius * scale, "opacity": panel.shownOpacity],
                                                 ["x": 60 - 0.5 * scale, "y": top - 0.5 * scale, "pictureWidth": 201 * scale, "pictureHeight": 101 * scale],
@@ -193,6 +193,102 @@ final class LayerStageTests: XCTestCase {
         XCTAssertEqual(content.frame.minX, before.x + 30, accuracy: 1)
         XCTAssertEqual(content.frame.minY, before.y - 10, accuracy: 1)
         XCTAssertEqual(released, 1)
+    }
+
+    private func picture() throws -> (zoom: LoomMagnifyView, content: LoomHostView) {
+        let content = LoomHostView(frame: .zero), zoom = LoomMagnifyView(content, contentSize: CGSize(width: 100, height: 100))
+        zoom.frame = CGRect(x: 100, y: 50, width: 200, height: 200)
+        try show(zoom)
+        return (zoom, content)
+    }
+
+    func testTwoFingersMoveAZoomedPictureTheWayTheyMoveAPage() throws {
+        let page = LoomView(document: try LoomCompiler.compile("ScrollView { Rect().frame(height: 900) }.fillWidth().fillHeight().id(\"page\")"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+        try show(page)
+        scroll(200, 150, 0, -20, true)
+        XCTAssertEqual(page.element(id: "page")?.scrollOffset.y, 20)
+        let (zoom, content) = try picture()
+        zoom.add(magnify: 3, for: CGPoint(x: 100, y: 100))
+        let before = content.frame.origin
+        scroll(200, 150, 0, -20, true)
+        XCTAssertEqual(content.frame.origin, CGPoint(x: before.x, y: before.y - 20))
+        scroll(200, 150, 15, 30, true)
+        XCTAssertEqual(content.frame.origin, CGPoint(x: before.x + 15, y: before.y + 10))
+    }
+
+    func testCtrlAndTheWheelZoomAPictureAroundThePointer() throws {
+        let (zoom, content) = try picture(), notch = Float(Screen.wheelNotchLines * Screen.wheelLineHeight)
+        scroll(200, 150, 0, notch, false, modifiers: 18)
+        XCTAssertEqual(zoom.magnify, exp(0.15), accuracy: 1e-6)
+        scroll(200, 150, 0, -notch, false, modifiers: 18)
+        XCTAssertEqual(zoom.magnify, 1)
+        for _ in 0..<8 { scroll(200, 150, 0, notch / 8, false, modifiers: 18) }
+        XCTAssertEqual(zoom.magnify, exp(0.15), accuracy: 1e-6)
+        scroll(200, 150, 0, -notch, false, modifiers: 18)
+        XCTAssertEqual(zoom.magnify, 1)
+        scroll(200, 150, 0, 800, false, modifiers: 18)
+        XCTAssertEqual(zoom.magnify, exp(0.15), accuracy: 1e-6)
+        scroll(200, 150, 0, -800, false, modifiers: 18)
+        XCTAssertEqual(zoom.magnify, 1)
+        scroll(200, 150, 0, -10, true, modifiers: 18)
+        XCTAssertEqual(zoom.magnify, exp(0.1), accuracy: 1e-6)
+        zoom.add(magnify: 3, for: CGPoint(x: 100, y: 100))
+        let before = content.frame
+        scroll(240, 110, 0, notch, false, modifiers: 18)
+        XCTAssertGreaterThan(content.frame.width, before.width)
+        XCTAssertEqual((140 - content.frame.minX) / content.frame.width, (140 - before.minX) / before.width, accuracy: 0.01)
+        XCTAssertEqual((60 - content.frame.minY) / content.frame.height, (60 - before.minY) / before.height, accuracy: 0.01)
+    }
+
+    func testTheWheelMovesOnlyAZoomedPicture() throws {
+        let (zoom, content) = try picture(), rest = content.frame
+        scroll(200, 150, 0, -20, false, modifiers: 0)
+        XCTAssertEqual(content.frame, rest)
+        zoom.add(magnify: 3, for: CGPoint(x: 100, y: 100))
+        let before = content.frame.origin
+        scroll(200, 150, 0, -20, false, modifiers: 0)
+        XCTAssertEqual(content.frame.origin, CGPoint(x: before.x, y: before.y - 20))
+        scroll(20, 20, 0, -20, false, modifiers: 0)
+        XCTAssertEqual(content.frame.origin, CGPoint(x: before.x, y: before.y - 20))
+    }
+
+    func testAPictureInAPageTakesTheWheelOnlyWithCtrl() throws {
+        let content = LoomHostView(frame: .zero), zoom = LoomMagnifyView(content, contentSize: CGSize(width: 100, height: 100))
+        let source = "ScrollView { VStack(spacing: 0) { Media(\"picture\").fillWidth().frame(height: 200); Rect().frame(height: 900) } }.fillWidth().fillHeight().id(\"page\")"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+        view.media = { _, _ in LoomViewSlot(zoom) }
+        try show(view)
+        let page = try XCTUnwrap(view.element(id: "page")), notch = Float(Screen.wheelNotchLines * Screen.wheelLineHeight)
+        scroll(200, 100, 0, -notch, false, modifiers: 0)
+        XCTAssertEqual(page.scrollOffset.y, 120)
+        XCTAssertEqual(zoom.magnify, 1)
+        scroll(200, 100, 0, notch, false, modifiers: 18)
+        XCTAssertEqual(page.scrollOffset.y, 120)
+        XCTAssertEqual(zoom.magnify, exp(0.15), accuracy: 1e-6)
+    }
+
+    func testAnOpenMenuKeepsTheWheelFromAPicture() throws {
+        let (zoom, _) = try picture()
+        XCTAssertTrue(stage.screen.showMenu([.record(["id": .string("one"), "title": .string("One")])], covering: CGRect(x: 10, y: 10, width: 60, height: 26)) { _ in })
+        for precise in [false, true] { scroll(200, 150, 0, 40, precise, modifiers: 18) }
+        XCTAssertEqual(zoom.magnify, 1)
+    }
+
+    func testAMonitorHearsTheKeysHeldWithAStepAndANotch() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+        try show(view)
+        window.makeFirstResponder(view)
+        var heard: [LoomModifierFlags] = [], inverted: [Bool] = []
+        let monitor = LoomPortableInput.shared.monitor([.scroll]) {
+            heard.append($0.eventModifiers)
+            inverted.append($0.isDirectionInvertedFromDevice)
+            return true
+        }
+        defer { monitor.cancel() }
+        scroll(200, 150, 0, -40, false, modifiers: 5)
+        scroll(200, 150, 0, -3, true, modifiers: 18)
+        XCTAssertEqual(heard, [[.shift, .option], Screen.flags(18)])
+        XCTAssertEqual(inverted, [false, true])
     }
 
     private func captured(at scale: Float = 1) throws -> TestPNG.Picture {
@@ -686,6 +782,21 @@ final class LayerStageTests: XCTestCase {
             pass(0)
             XCTAssertEqual(try colors([(101, 51), (299, 209)]), ["blue", "red"])
             XCTAssertTrue(shown("members").allSatisfy { $0["members"] == nil })
+        }
+    }
+
+    func testAMirroredMaskShowsTheCurveOfItsCorners() throws {
+        func mask(_ e: Element) -> LoomKeyframes? {
+            if let frames = e.style.keyframes, frames.values["maskRadius"] != nil { return frames }
+            return e.children.lazy.compactMap(mask).first
+        }
+        for isContinuous in [false, true] {
+            var frames = still(["maskWidth": 120, "maskHeight": 120, "maskRadius": 40])
+            (frames.maskContinuous, frames.maskCircular) = (isContinuous, !isContinuous)
+            try playing(page(), frames) { pass in
+                pass(0)
+                XCTAssertEqual(mask(stage.screen.runtime.root).map { [$0.maskContinuous, $0.maskCircular] }, [isContinuous, !isContinuous])
+            }
         }
     }
 

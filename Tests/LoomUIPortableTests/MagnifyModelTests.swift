@@ -112,6 +112,8 @@ final class MagnifyModelTests: XCTestCase {
         XCTAssertEqual(model.scrolled(frame.origin, by: wheel(dx: 5000), in: canvas), CGPoint(x: 0, y: -70))
         XCTAssertEqual(model.scrolled(CGPoint(x: -120.3, y: -50.3), by: wheel(dy: -10), in: canvas), CGPoint(x: -120.3, y: -40.5))
         XCTAssertEqual(model.scrolled(CGPoint(x: -120.3, y: -50.3), by: wheel(), in: canvas), CGPoint(x: -120.3, y: -50.3))
+        let flipped = LoomMagnifyModel.Canvas(size: canvas.size, scale: canvas.scale, isFlipped: true)
+        XCTAssertEqual(model.scrolled(frame.origin, by: wheel(dx: -23, dy: 17), in: flipped), CGPoint(x: -143, y: -53))
     }
 
     func testTheWheelZoomsWithCommandAndPassesScrollsOnAtTheSmallestSize() {

@@ -4,6 +4,21 @@ public extension LoomRuntimeDelegate {
     func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
 }
 
+public extension LoomRuntime {
+    var keepsTimers: Bool { trust == .app && document.meta["keepsTimers"]?.isTruthy == true }
+
+    func endTimers() {
+        if !keepsTimers { cancelScheduledActions() }
+    }
+
+    func endTimers(unless isBack: @escaping () -> Bool) {
+        guard !keepsTimers else { return }
+        DispatchQueue.main.async { [weak self] in
+            if !isBack() { self?.endTimers() }
+        }
+    }
+}
+
 public enum LoomTimerKind: UInt8 {
     case after, every, debounce, throttle
 }

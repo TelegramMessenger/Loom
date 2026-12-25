@@ -7,6 +7,18 @@ public struct LoomScrollDestination {
 }
 
 public extension LoomScrollRequest {
+    func resolveTarget(target: Element? = nil, in runtime: LoomRuntime, find: (String) -> Element?, onRealized: (Element) -> Void) -> Element? {
+        var found = target ?? find(id)
+        var row: Element?
+        while found == nil, let created = runtime.realizeRow(withId: id, in: row) {
+            onRealized(created)
+            found = find(id)
+            row = created
+        }
+        guard let element = found, !sequence(first: element, next: { $0.parent }).contains(where: { $0.style.hidden }) else { return nil }
+        return element
+    }
+
     func destination(from element: Element, goal: CGFloat? = nil) -> LoomScrollDestination? {
         destination(from: element, goal: goal, frame: LoomFocusTraversal.absoluteFrame)
     }

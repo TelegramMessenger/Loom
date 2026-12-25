@@ -8,11 +8,6 @@ enum LoomTextSelectionRules {
         LoomShownTextSelection.holds(range, length: length)
     }
 
-    static func extended(_ range: NSRange, to index: Int) -> NSRange {
-        if index >= 0, index < range.location { return NSRange(location: index, length: NSMaxRange(range) - index) }
-        return index > NSMaxRange(range) ? NSRange(location: range.location, length: index - range.location) : range
-    }
-
     static func isStillPressed(from down: CGPoint, to point: CGPoint) -> Bool {
         abs(ceil(down.x) - ceil(point.x)) <= 1 && abs(ceil(down.y) - point.y.rounded()) <= 1
     }

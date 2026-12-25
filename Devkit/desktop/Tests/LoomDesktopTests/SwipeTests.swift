@@ -309,6 +309,24 @@ final class SwipeTests: XCTestCase {
         XCTAssertEqual(events, ["swipe 0 archive"])
     }
 
+    func testABusyRowOpensAndItsButtonWaitsForTheWork() throws {
+        let screen = try open("""
+        state pending = true
+        ScrollView { List(spacing: 0) { for row in range(20) key row {
+            Rect().frame(height: 50).fillWidth().id("row" + str(row)).reveal(\(Self.options)) { emit("swipe", row, action) }.busy(pending)
+        } } }
+        """)
+        swipe(screen, by: -100)
+        pass(screen, 3)
+        XCTAssertNil(screen.hit(CGPoint(x: 290, y: 25)) { $0.style.id == "row0" })
+        click(screen, 270)
+        XCTAssertEqual(events, [])
+        screen.runtime.set("pending", .bool(false))
+        pass(screen, 0)
+        click(screen, 270)
+        XCTAssertEqual(events, ["swipe 0 archive"])
+    }
+
     func testAShortSlowSwipeClosesAndAFlickOpens() throws {
         let screen = try list()
         swipe(screen, by: 20)
@@ -667,9 +685,28 @@ final class SwipeTests: XCTestCase {
             .reveal(\(Self.options)) { emit("swipe", action) }
         """)
         let node = try XCTUnwrap(screen.accessNodes().first)
-        XCTAssertEqual(node.names, ["Pin", "Read", "Archive"])
-        for index in 0..<3 { screen.perform(node, .named, value: Double(index), text: "") }
-        XCTAssertEqual(events, ["own 0", "swipe read", "swipe archive"])
+        XCTAssertEqual(node.names, ["Read", "Archive", "Pin"])
+        for index in node.names.indices { screen.perform(node, .named, value: Double(index), text: "") }
+        XCTAssertEqual(events, ["swipe read", "swipe archive", "own 0"])
+    }
+
+    func testAnOldSwipeActionCannotRunItsReplacementWithTheSameTitle() throws {
+        let screen = try open("""
+        state readID = "read"
+        Rect().frame(width: 300, height: 50).onTap { }.accessibility("Chat")
+            .reveal(leading: [["id": readID, "title": "Read"]]) { emit("swipe", action) }
+        """)
+        let old = try XCTUnwrap(screen.accessNodes().first)
+        screen.runtime.set("readID", .string("readAll"))
+        pass(screen, 0)
+        let current = try XCTUnwrap(screen.accessNodes().first)
+        XCTAssertTrue(old.element === current.element)
+        XCTAssertEqual(old.names, ["Read"])
+        XCTAssertEqual(current.names, old.names)
+        screen.perform(old, .named, value: 0, text: "")
+        XCTAssertTrue(events.isEmpty)
+        screen.perform(current, .named, value: 0, text: "")
+        XCTAssertEqual(events, ["swipe readAll"])
     }
 
     func testTheViewsInARowOfferItsSwipeActions() throws {
@@ -686,11 +723,10 @@ final class SwipeTests: XCTestCase {
         """)
         let nodes = screen.accessNodes()
         XCTAssertEqual(nodes.map(\.label), ["Alice", "Call", "Video", "Footer"])
-        XCTAssertEqual(nodes.map(\.names), [["Read", "Pin", "Archive"], ["Pin", "Read", "Archive"], ["Read", "Pin", "Archive"], []])
+        XCTAssertEqual(nodes.map(\.names), [["Read", "Pin", "Archive"], ["Read", "Archive", "Pin"], ["Read", "Pin", "Archive"], []])
         screen.perform(nodes[0], .named, value: 1, text: "")
-        screen.perform(nodes[1], .named, value: 0, text: "")
-        screen.perform(nodes[1], .named, value: 2, text: "")
+        for index in nodes[1].names.indices { screen.perform(nodes[1], .named, value: Double(index), text: "") }
         screen.perform(nodes[2], .named, value: 0, text: "")
-        XCTAssertEqual(events, ["swipe pin", "own 0", "swipe archive", "swipe read"])
+        XCTAssertEqual(events, ["swipe pin", "swipe read", "swipe archive", "own 0", "swipe read"])
     }
 }

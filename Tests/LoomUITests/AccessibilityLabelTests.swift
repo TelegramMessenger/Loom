@@ -114,18 +114,58 @@ final class AccessibilityLabelTests: XCTestCase {
     }
 
     func testVoiceOverOffersTheSwipeActionsOfARow() throws {
-        for (row, names) in [("", ["Pin", "Mute", "Delete"]), (".onTap { }.accessibilityAction(\"Mute\") { log = log + [\"own\"] }", ["Pin", "Delete", "Mute"])] {
+        let pin = #".onTap { }.accessibilityAction("Pin") { log = log + ["own"] }"#
+        for (row, names, expected) in [
+            ("", ["Read", "Pin", "Archive"], ["read", "pin", "archive"]),
+            (pin, ["Read", "Archive", "Pin"], ["read", "archive", "own"]),
+        ] {
             let (view, items) = try elements("""
             state log = []
+            state readID = "read"
+            state readTitle = "Read"
             HStack { Text("Anna"); Spacer() }.fillWidth()\(row)
-                .reveal(leading: [["id": "pin", "title": "Pin"]], trailing: [["id": "mute", "title": "Mute"], ["id": "delete", "title": "Delete"]]) { log = log + [action] }
+                .reveal(leading: [["id": readID, "title": readTitle]], trailing: [["id": "pin", "title": "Pin"], ["id": "archive", "title": "Archive"]]) { log = log + [action] }
             """)
-            let actions = items.first?.accessibilityCustomActions() ?? []
+            let item = try XCTUnwrap(items.first)
+            let element = try XCTUnwrap(item.element)
+            let actions = item.accessibilityCustomActions() ?? []
             XCTAssertEqual(actions.map(\.name), names, row)
-            XCTAssertEqual(actions.first?.handler?(), true, row)
+            for action in actions { XCTAssertEqual(action.handler?(), true, row) }
+            XCTAssertEqual(view.runtime.value(of: "log"), .list(expected.map(Value.string)), row)
+
+            view.runtime.set("readID", .string("readAll"))
             view.updateNow()
-            XCTAssertEqual(view.runtime.value(of: "log"), .list([.string("pin")]), row)
+            let current = try XCTUnwrap(view.accessibilityChildren()?.first as? LoomAccessibilityElement)
+            XCTAssertTrue(current.element === element)
+            let updated = current.accessibilityCustomActions() ?? []
+            XCTAssertEqual(updated.map(\.name), names, row)
+            XCTAssertEqual(actions.first?.handler?(), false, row)
+            XCTAssertEqual(updated.first?.handler?(), true, row)
+            XCTAssertEqual(view.runtime.value(of: "log"), .list((expected + ["readAll"]).map(Value.string)), row)
+            view.runtime.set("readTitle", .string("Mark all as read"))
+            view.updateNow()
+            XCTAssertEqual(updated.first?.handler?(), false, row)
+            XCTAssertEqual(view.runtime.value(of: "log"), .list((expected + ["readAll"]).map(Value.string)), row)
         }
+    }
+
+    func testANamedActionReplacesAHeldSwipeWithTheSameTitle() throws {
+        let (view, items) = try elements("""
+        state own = false
+        state last = ""
+        Rect().frame(width: 120, height: 50).onTap { }.accessibility("Chat")
+            .accessibilityAction([own ? "Read" : ""]) { last = "named" }
+            .reveal(leading: [["id": "read", "title": "Read"]]) { last = "swipe" }
+        """)
+        let held = try XCTUnwrap(items.first?.accessibilityCustomActions()?.first)
+        view.runtime.set("own", .bool(true))
+        view.updateNow()
+        let current = try XCTUnwrap(items.first?.accessibilityCustomActions()?.first)
+        XCTAssertEqual(current.name, held.name)
+        XCTAssertEqual(held.handler?(), false)
+        XCTAssertEqual(view.runtime.value(of: "last"), .string(""))
+        XCTAssertEqual(current.handler?(), true)
+        XCTAssertEqual(view.runtime.value(of: "last"), .string("named"))
     }
 
     func testAViewWithOnlyALabelIsReadUnlessItHoldsReadableViews() throws {

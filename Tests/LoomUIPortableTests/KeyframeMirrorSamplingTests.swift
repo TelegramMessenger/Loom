@@ -46,13 +46,26 @@ final class KeyframeMirrorSamplingTests: XCTestCase {
         XCTAssertEqual(plan?.samples[1].scaleX ?? 0, 2, accuracy: 0.0001)
     }
 
-    func testClampingHelpersAndMaskSign() {
+    func testAMomentLiesBetweenTwoFramesOnTheCurveOfTheWholePose() throws {
+        var frames = LoomKeyframes(values: ["x": [0, 20, 60], "scale": [1, 2, 4], "scaleY": [1, 3, 1], "rotation": [0, 90, 180]], times: [0, 0.25, 1], duration: 1, repeatCount: 1, autoreverse: false, delay: 0, timing: .named("linear"))
+        frames.trackCurves = ["x": .named("easeIn")]
+        let pose = try XCTUnwrap(LoomKeyframeMirrorSampling.transformPlan(for: frames, flippedSuperview: true)), shown = try XCTUnwrap(pose.sample(at: 0.625))
+        XCTAssertEqual([shown.x, shown.y, shown.scaleX, shown.scaleY, shown.angleRadians], [40, 0, 3, 5, .pi * 0.75])
+        XCTAssertEqual(pose.sample(at: 0), pose.samples[0])
+        XCTAssertEqual(pose.sample(at: 1), pose.samples[2])
+        frames.values = ["x": [0, 20, 60]]
+        XCTAssertLessThan(try XCTUnwrap(LoomKeyframeMirrorSampling.transformPlan(for: frames, flippedSuperview: true)?.sample(at: 0.625)).x, 35)
+        (frames.values, frames.times) = (["x": [0, 20, 60], "y": [0, 10]], nil)
+        XCTAssertEqual(LoomKeyframeMirrorSampling.transformPlan(for: frames, flippedSuperview: false)?.sample(at: 0.5), LoomKeyframeMirrorSampling.TransformSample(x: 20, y: -5, scaleX: 1, scaleY: 1, angleRadians: 0))
+    }
+
+    func testClampingHelpers() {
         XCTAssertEqual(LoomKeyframeMirrorSampling.clampedDuration(10, maximum: 4), 4)
         XCTAssertEqual(LoomKeyframeMirrorSampling.clampedRepeats(5, maximum: 2), 2)
         XCTAssertEqual(LoomKeyframeMirrorSampling.clampedDelay(3, maximum: 1.5), 1.5)
-        XCTAssertEqual(LoomKeyframeMirrorSampling.clampedOpacities([-1, 0.5, 2], modelOpacity: 0.8), [0, 0.4, 0.8])
-        XCTAssertEqual(LoomKeyframeMirrorSampling.clampedCornerRadii([-3, 0, 12]), [0, 0, 12])
-        XCTAssertEqual(LoomKeyframeMirrorSampling.clampedBlurRadii([-2, 3, 20], maximumBlur: 8), [0, 3, 8])
+    }
+
+    func testAMaskMovesDownInAFlippedParent() {
         XCTAssertEqual(LoomKeyframeMirrorSampling.maskYSign(flippedSuperview: true, down: 1), 1)
         XCTAssertEqual(LoomKeyframeMirrorSampling.maskYSign(flippedSuperview: true, down: -1), -1)
         XCTAssertEqual(LoomKeyframeMirrorSampling.maskYSign(flippedSuperview: false, down: -1), 1)

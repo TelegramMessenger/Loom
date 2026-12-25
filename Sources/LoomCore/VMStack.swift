@@ -133,6 +133,7 @@ struct VMValues {
     var probe: LoomEvaluationProbe? = nil
     var membership = ListMembership.inactive
     var lastIndexOfLower: (text: String, needle: String, index: Int)? = nil
+    var calls: CallMemory? = nil
 
     init() {
         storage = []

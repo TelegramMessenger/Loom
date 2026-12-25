@@ -70,6 +70,19 @@ final class PortableWindowsTests: XCTestCase {
         XCTAssertFalse(window.isVisible)
     }
 
+    func testAWindowAnnouncesThatItClosesWhoeverClosesIt() {
+        var told = 0
+        let observer = NotificationCenter.default.observe(LoomPresentedWindow.willCloseNotification, of: window) { told += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        window.isVisible = true
+        window.closedBySystem()
+        XCTAssertEqual(told, 1)
+        window.closedBySystem()
+        XCTAssertEqual(told, 1)
+        window.close()
+        XCTAssertEqual(told, 2)
+    }
+
     func testContentFillsTheWindowAndFollowsItsSize() {
         let first = LoomHostView(frame: .zero), second = LoomHostView(frame: .zero)
         window.fill(with: first)

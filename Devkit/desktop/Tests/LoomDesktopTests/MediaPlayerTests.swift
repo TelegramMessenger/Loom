@@ -75,6 +75,16 @@ final class MediaPlayerTests: XCTestCase {
         XCTAssertEqual(try timelines(["--tap", "box", "--wait", "1"]).map(\.starts), [[0, 0.1, 0.3, 0.6]])
     }
 
+    func testALoopedPictureScrolledOutOfSightWaitsForItsReturn() throws {
+        let page = "ScrollView { VStack(spacing: 0) { Media(\"gif:wave\").frame(width: 64, height: 48); Rect().frame(width: 64, height: 900) } }.scrollIndicators(false).frame(width: 100, height: 80)"
+        let away = ["--scroll", "50,40,0,-600", "--wait", "0.01"], back = ["--scroll", "50,40,0,600", "--wait", "0.01"]
+        let first = try shot(page), left = try shot(page, steps: ["--wait", "0.15"]), later = try shot(page, steps: ["--wait", "0.75"])
+        XCTAssertNotEqual(left, first)
+        XCTAssertNotEqual(left, later)
+        XCTAssertEqual(try shot(page, steps: ["--wait", "0.15"] + away + ["--wait", "0.6"] + back), left)
+        XCTAssertEqual(try shot(page, steps: ["--wait", "0.15"] + away + ["--wait", "0.6"] + back + ["--wait", "0.6"]), later)
+    }
+
     func testReplacingAndRemovingRegisteredLottieInvalidatesTheOpenImage() throws {
         let images = try Images(icons: nil, media: nil)
         let id = UUID().uuidString

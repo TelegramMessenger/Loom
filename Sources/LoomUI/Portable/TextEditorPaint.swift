@@ -22,7 +22,7 @@ extension LoomTextEditor {
     func caretPaint() -> [TextEditorPaint] { caretPaint(caretPlace) }
 
     private func caretPaint(_ place: CGRect?) -> [TextEditorPaint] {
-        guard let place, focused, caretVisible, isEditable else { return [] }
+        guard let place, focused, isInKeyWindow, caretVisible, isEditable else { return [] }
         return [.caret(place)]
     }
 
@@ -63,7 +63,7 @@ extension LoomTextEditor {
         blinkTimer?.invalidate()
         blinkTimer = nil
         caretVisible = true
-        guard focused, caretBlinkInterval > 0, viewport != nil else { return }
+        guard focused, isInKeyWindow, caretBlinkInterval > 0, viewport != nil else { return }
         let timer = Timer(timeInterval: caretBlinkInterval, repeats: true) { [weak self] _ in
             self?.blinkCaret()
         }

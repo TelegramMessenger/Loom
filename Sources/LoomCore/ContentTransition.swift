@@ -106,6 +106,19 @@ public struct LoomContentSwap<Content> {
     public func progress(at time: Double) -> Double { transition.progress(at: time - start) }
 }
 
+public struct LoomSourceImageChange {
+    public let fade: Double
+    public let clearsWhilePending: Bool
+
+    public init(crossfade: Double?, hasPicture: @autoclosure () -> Bool, sameContent: Bool, sameName: Bool, waitingFade: Double = 0) {
+        let fade = crossfade.map { sameName ? waitingFade : sameContent && waitingFade == 0 ? 0 : $0 } ?? 0
+        self.fade = fade != 0 && hasPicture() ? fade : 0
+        clearsWhilePending = !sameContent && self.fade == 0
+    }
+
+    public var transition: LoomContentTransition? { fade > 0 ? LoomContentTransition(.fade, fade, easesOut: false) : nil }
+}
+
 public extension Document {
     var contentTransitionNodes: [Bool] {
         guard uses(.contentTransition, .counter, .crossfade) else { return [] }

@@ -38,7 +38,7 @@ thread_local! {
     static PIXELS: Cell<Option<Pixels>> = const { Cell::new(None) };
 }
 
-enum Pixels {
+pub(super) enum Pixels {
     Buffer(Buffer),
     Bytes(Vec<u8>),
 }
@@ -177,18 +177,20 @@ impl Camera {
         if picture.time.checked_mul(100).is_none_or(|time| time < 0) || !self.active() {
             return;
         }
-        PIXELS.set(Some(Pixels::Bytes(picture.nv12)));
-        (self.frame)(
-            self.id,
-            LoomCameraFrame {
-                width: picture.width,
-                height: picture.height,
-                rotation: 0,
-                bt601: picture.height <= 576,
-                full: false,
-                time: picture.time,
-            },
-        );
+        let look = LoomCameraFrame {
+            width: picture.width,
+            height: picture.height,
+            rotation: 0,
+            bt601: picture.height <= 576,
+            full: false,
+            time: picture.time,
+        };
+        self.send(Pixels::Bytes(picture.nv12), look);
+    }
+
+    pub(super) fn send(&self, pixels: Pixels, frame: LoomCameraFrame) {
+        PIXELS.set(Some(pixels));
+        (self.frame)(self.id, frame);
         PIXELS.set(None);
     }
 
@@ -293,19 +295,7 @@ impl Camera {
         if buffer.Length()? != count {
             return Err(E_BOUNDS.into());
         }
-        PIXELS.set(Some(Pixels::Buffer(buffer)));
-        (self.frame)(
-            self.id,
-            LoomCameraFrame {
-                width,
-                height,
-                rotation,
-                bt601,
-                full,
-                time,
-            },
-        );
-        PIXELS.set(None);
+        self.send(Pixels::Buffer(buffer), LoomCameraFrame { width, height, rotation, bt601, full, time });
         Ok(())
     }
 }

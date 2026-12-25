@@ -57,6 +57,21 @@ final class PortableTextEditorScrollTests: XCTestCase {
         while !condition(), Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     }
 
+    func testTheCaretRestsWhileItsWindowOrTheAppIsInactive() {
+        defer { LoomPortableInput.shared.isActive = true }
+        window.isKeyWindow = true
+        editor.caretBlinkInterval = 0.5
+        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [1, 1])
+        window.isKeyWindow = false
+        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [0, 0])
+        window.isKeyWindow = true
+        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [1, 1])
+        LoomPortableInput.shared.isActive = false
+        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [0, 0])
+        LoomPortableInput.shared.isActive = true
+        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [1, 1])
+    }
+
     func testTheViewFollowsTheCaret() {
         type(lines())
         XCTAssertEqual(scroll.offset.y, document.frame.height - 60, accuracy: 4)
@@ -75,6 +90,38 @@ final class PortableTextEditorScrollTests: XCTestCase {
         type("\nnew")
         type("\n")
         XCTAssertTrue(shows(end))
+    }
+
+    func testPageKeysUseTheScrollWindowInsteadOfTheWholeDocument() {
+        type(lines())
+        XCTAssertGreaterThan(view.bounds.height, scroll.bounds.height * 2)
+        key("pageup", .shift)
+        let first = editor.selection.location
+        XCTAssertGreaterThan(first, end / 2)
+        XCTAssertLessThan(first, end)
+        XCTAssertTrue(shows(first))
+        key("pageup", .shift)
+        XCTAssertLessThan(editor.selection.location, first)
+        XCTAssertTrue(shows(editor.selection.location))
+        key("pagedown", .shift)
+        XCTAssertEqual(editor.selection, NSRange(location: first, length: end - first))
+        key("pagedown", .shift)
+        XCTAssertEqual(editor.selection, NSRange(location: end, length: 0))
+        XCTAssertTrue(shows(end))
+    }
+
+    func testReversingPageSelectionFromATallLineReturnsToItsAnchor() {
+        let text = NSMutableAttributedString(string: String(repeating: "a\n", count: 12), attributes: editor.defaultAttributes)
+        text.addAttribute(.font, value: LoomFont.systemFont(ofSize: 36), range: NSRange(location: 8, length: 1))
+        editor.setAttributedText(text)
+        let row = editor.caretRect(at: 0).height
+        XCTAssertGreaterThan(editor.caretRect(at: 8).height, row)
+        scroll.setFrameSize(CGSize(width: 200, height: 5 * row))
+        editor.select(NSRange(location: 0, length: 0))
+        key("pagedown", .shift)
+        XCTAssertEqual(editor.selection, NSRange(location: 0, length: 8))
+        key("pageup", .shift)
+        XCTAssertEqual(editor.selection, NSRange(location: 0, length: 0))
     }
 
     func testASelectionDraggedPastAnEdgeScrollsUntilItsEnd() {

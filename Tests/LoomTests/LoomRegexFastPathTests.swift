@@ -2,6 +2,22 @@ import XCTest
 @testable import LoomCore
 
 final class LoomRegexFastPathTests: XCTestCase {
+    func testBoundedAndOpenRunsKeepScalarCapturesAndWorkBudget() throws {
+        let input = "AЖα:Жb!"
+        var parser = LoomRegex.Pattern("^(\\p{L}{2,3}):(\\p{L}+)!$")
+        let tree = try XCTUnwrap(parser.expression())
+        let plan = try XCTUnwrap(LoomRegex.Program(tree, expandedBytes: parser.expandedBytes, capturedGroups: parser.groupCount).atomSeq)
+        for (group, value) in [input, "AЖα", "Жb"].enumerated() {
+            var budget = 11
+            let result = plan.findMatch(input.utf8, scalars: input.unicodeScalars, from: input.startIndex, group: group, budget: &budget)
+            guard case let .matched(_, _, start, end) = result else { return XCTFail() }
+            XCTAssertEqual(String(input[start..<end]), value)
+            XCTAssertEqual(budget, 1)
+        }
+        XCTAssertEqual(LoomRegex.findAll("Жαβ! foo! AЖ2 ab3", pattern: "\\p{L}+[0-9]"), ["AЖ2", "ab3"])
+        XCTAssertEqual(LoomRegex.findAll("aaaa! Жab1 xyz2", pattern: "[a-z]+[0-9]"), ["ab1", "xyz2"])
+    }
+
     func testAsciiBitsetAndLongFallbackMatchIdentically() {
         let cache = LoomRegex.ProgramCache()
         let urlPattern = "https?://[A-Za-z0-9._~:/?#\\[\\]@!$&'()*+,;=%-]+"

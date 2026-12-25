@@ -17,7 +17,7 @@ public final class LoomNavigationController<Screen: AnyObject> {
     private var interaction: (active: LoomPage<LoomHost>, previous: LoomPage<LoomHost>)?
     public var onDisplay: ((Screen) -> Void)?
 
-    private var focus = ScreenFocus<AnyObject>()
+    private var focus = ScreenFocus()
 
     public init(root: Screen) {
         state = ScreenNavigation(root: root)
@@ -133,7 +133,7 @@ public final class LoomNavigationController<Screen: AnyObject> {
     }
 
     public func rememberFocus(for screen: Screen, in page: LoomHost, window: LoomHostWindow) {
-        focus.remember(window.focusedHost, for: screen, page: page) { ($0 as? LoomFocusHost)?.isInside(page) == true }
+        focus.remember(LoomFocusReturn(window.focusTarget, host: window.focusedHost), for: screen, page: page)
     }
 
     public func forgetFocus(for screen: Screen) {
@@ -142,11 +142,7 @@ public final class LoomNavigationController<Screen: AnyObject> {
 
     @discardableResult
     public func restoreFocus(for screen: Screen, in page: LoomHost, window: LoomHostWindow) -> Bool {
-        let view = focus.take(for: screen) {
-            guard let view = $0 as? LoomFocusHost else { return false }
-            return view.frameWindow === window && !view.isHiddenOrHasHiddenAncestor && view.isInside(page)
-        }
-        return (view as? LoomFocusHost).map(window.focus) ?? false
+        focus.take(for: screen, page: page, in: window).map(window.focus) ?? false
     }
 }
 

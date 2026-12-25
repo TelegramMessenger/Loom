@@ -26,13 +26,36 @@ final class HostProcessShell: WindowsProcessShell {
 
     func focus(_ handle: UInt) -> Bool { loom_process_focus(UInt64(handle)) }
 
-    private func record(_ window: LoomProcessWindow) -> WindowsWindowRecord? {
+    private func described(_ window: LoomProcessWindow) -> WindowsWindowRecord? {
         guard window.handle != 0, let process = Int32(exactly: window.process) else { return nil }
-        let title = Self.read { loom_process_frame_title(window.handle) { HostProcessShell.text = String(cString: $0) } }
-        let app = Self.read { loom_process_window_app(window.handle) { HostProcessShell.text = String(cString: $0) } }
-        return WindowsWindowRecord(handle: UInt(window.handle), processIdentifier: process, appUserModelID: app, displayName: title,
-                                   isEnabled: window.enabled, isVisible: window.visible, isCloaked: window.cloaked, isToolWindow: window.tool,
-                                   isTopLevel: window.top_level, isMinimized: window.minimized, isLastActive: window.last_active)
+        return WindowsWindowRecord(handle: UInt(window.handle), processIdentifier: process, isEnabled: window.enabled, isVisible: window.visible,
+                                   isCloaked: window.cloaked, isToolWindow: window.tool, isTopLevel: window.top_level, isMinimized: window.minimized,
+                                   isLastActive: window.last_active)
+    }
+
+    private func record(_ window: LoomProcessWindow) -> WindowsWindowRecord? {
+        guard var record = described(window) else { return nil }
+        record.displayName = Self.read { loom_process_frame_title(window.handle) { HostProcessShell.text = String(cString: $0) } }
+        record.appUserModelID = Self.read { loom_process_window_app(window.handle) { HostProcessShell.text = String(cString: $0) } }
+        return record
+    }
+
+    private static func bounds(_ window: LoomProcessWindow) -> WindowsRect {
+        WindowsRect(left: Int(window.left), top: Int(window.top), right: Int(window.right), bottom: Int(window.bottom))
+    }
+
+    func title(of handle: UInt) -> String? {
+        Self.read { loom_process_window_title(UInt64(handle)) { HostProcessShell.text = String(cString: $0) } }
+    }
+
+    func visibleWindows() -> [WindowsShareWindow] {
+        (0..<loom_process_visible_windows()).compactMap { index in
+            let window = loom_process_window(index)
+            let className = Self.read { loom_process_window_class(index) { HostProcessShell.text = String(cString: $0) } }
+            return described(window).map {
+                WindowsShareWindow(window: $0, className: className ?? "", bounds: Self.bounds(window), hasOwner: window.owned, isAppWindow: window.app)
+            }
+        }
     }
 
     private static func read(_ ask: () -> Void) -> String? {
@@ -49,9 +72,7 @@ extension HostProcessShell: WindowsWindowSource {
         let window = loom_process_find_window(UInt64(handle))
         guard var found = record(window) else { return nil }
         found.displayName = found.displayName ?? process(found.processIdentifier)?.displayName
-        let title = Self.read { loom_process_window_title(window.handle) { HostProcessShell.text = String(cString: $0) } }
-        let bounds = WindowsRect(left: Int(window.left), top: Int(window.top), right: Int(window.right), bottom: Int(window.bottom))
-        return WindowsWindowDetails(window: found, title: title, visibleBounds: bounds, isTopmost: window.topmost)
+        return WindowsWindowDetails(window: found, title: title(of: handle), visibleBounds: Self.bounds(window), isTopmost: window.topmost)
     }
 }
 #endif

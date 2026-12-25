@@ -16,14 +16,14 @@ const PATTERN: EffectShader = EffectShader {
     source: concat!(include_str!("blend.wgsl"), include_str!("pattern.wgsl")),
     half_source: None,
 };
-pub const MIX: EffectShader = EffectShader {
+pub static MIX: EffectShader = EffectShader {
     label: "mix",
     source: concat!(include_str!("blend.wgsl"), include_str!("mix.wgsl")),
     half_source: None,
 };
 
-pub fn prepare(window: &Window) {
-    window.prepare_effect_shader(SHADER, gpui::EffectEntryPoints::Draw { vertex: "blend_vert", fragment: "blend_frag" });
+pub fn prepare(mut prepare: impl FnMut(EffectShader, gpui::EffectEntryPoints)) {
+    prepare(SHADER, gpui::EffectEntryPoints::Draw { vertex: "blend_vert", fragment: "blend_frag" });
 }
 
 pub const MODES: u32 = 19;

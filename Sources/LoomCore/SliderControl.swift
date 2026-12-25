@@ -1,6 +1,13 @@
 import Foundation
 
 public struct LoomVerticalSlider: Equatable {
+    public struct Layout: Equatable {
+        public let track: CGRect
+        public let fill: CGRect
+        public let knob: CGRect
+        public let lineWidth: CGFloat
+    }
+
     public let content: CGRect
     public let top: CGFloat
     public let length: CGFloat
@@ -19,6 +26,14 @@ public struct LoomVerticalSlider: Equatable {
     public func knob(at fraction: CGFloat, scale: CGFloat) -> CGRect {
         let side = content.width, device = max(1, scale)
         return CGRect(x: LoomLinearGeometry.floor(content.midX - side / 2, scale), y: ((top - side / 2 + (1 - fraction) * length) * device).rounded() / device, width: side, height: side)
+    }
+
+    public func layout(fraction: CGFloat, lineWidth: CGFloat? = nil, scale: CGFloat) -> Layout {
+        let width = lineWidth ?? 4
+        let knob = knob(at: fraction, scale: scale)
+        let x = LoomLinearGeometry.floor(content.midX - width / 2, scale)
+        let track = CGRect(x: x, y: top, width: width, height: length)
+        return Layout(track: track, fill: CGRect(x: x, y: knob.midY, width: width, height: max(0, track.maxY - knob.midY)), knob: knob, lineWidth: width)
     }
 
     public func nudged(_ fraction: Double, by points: CGFloat) -> Double? {

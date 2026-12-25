@@ -11,21 +11,16 @@ final class ScrollActions {
         var to: CGFloat
         let start: Double
         let isKeyed: Bool
+        let sticksToBottom: Bool
     }
 
     private var motions: [ObjectIdentifier: Motion] = [:]
     private var requests: [(request: LoomScrollRequest, scroll: Element?)] = []
 
     func install(in libraries: LoomLibraries, for document: Document) -> LoomLibraries {
-        let actions: [String: ([Value]) -> LoomScrollRequest?] = [
-            "scroll.to": LoomScrollRequest.parseScrollTo,
-            "scroll.by": LoomScrollRequest.parseScrollBy,
-            "scroll.toOffset": LoomScrollRequest.parseScrollToOffset,
-            "scroll.reveal": LoomScrollRequest.parseScrollReveal
-        ]
-        guard document.functions.contains(where: { actions[$0] != nil }) else { return libraries }
+        guard document.functions.contains(where: { LoomScrollRequest.actions[$0] != nil }) else { return libraries }
         let result = LoomLibraries().merged(with: libraries)
-        for (name, parse) in actions where document.functions.contains(name) {
+        for (name, parse) in LoomScrollRequest.actions where document.functions.contains(name) {
             result.implementAction(name) { [weak self] args, _ in
                 guard let self, let request = parse(args) else { return }
                 self.requests.append((request, nil))
@@ -51,6 +46,21 @@ final class ScrollActions {
         requests.append((LoomScrollRequest(id: scroll.style.id, target: target, animated: true), scroll))
     }
 
+    func turn(_ e: Element, _ action: Access.Action, toPercent percent: Double, in screen: Screen) {
+        let horizontal = e.kind == .hscroll
+        let current = destination(of: e) ?? (horizontal ? e.scrollOffset.x : e.scrollOffset.y)
+        let target: CGFloat?
+        switch action {
+        case .increment: target = e.scrollOffset(turning: horizontal ? .right : .down, from: current)
+        case .decrement: target = e.scrollOffset(turning: horizontal ? .left : .up, from: current)
+        case .edit: target = percent.isFinite ? e.scrollOffset(atPercent: percent) : nil
+        default: target = nil
+        }
+        guard let target else { return }
+        screen.painter.scrolled = (e, screen.clock.now)
+        glide(e, to: .offset(e.clampedScrollOffset(target)))
+    }
+
     func destination(of scroll: Element) -> CGFloat? {
         if let pending = requests.last(where: { $0.scroll === scroll }) { return pending.request.destination(from: scroll)?.offset }
         return motions[ObjectIdentifier(scroll)]?.to
@@ -64,8 +74,10 @@ final class ScrollActions {
         let kept = session.keptElements
         defer { session.keptElements = kept }
         for (request, keyed) in pending {
-            guard let target = keyed ?? find(request.id, session, screen),
-                  !sequence(first: target, next: { $0.parent }).contains(where: { $0.style.hidden }) else { continue }
+            guard let target = request.resolveTarget(target: keyed, in: session.runtime, find: { find($0, session) }, onRealized: {
+                session.keptElements.append($0)
+                screen.relayout()
+            }) else { continue }
             if target.hiddenPage != nil {
                 session.keptElements.append(target)
                 layOut(target, session, screen)
@@ -81,13 +93,15 @@ final class ScrollActions {
             if !animates || scroll.kind == .scroll {
                 move(screen, scroll, end)
                 settle(request, target, scroll, screen, session)
+                if destination.sticksToBottom { scroll.sticksToBottom = true }
                 guard animates else { continue }
                 to = position(scroll)
                 from = start(scroll, from: current, to: to, at: time)
                 move(screen, scroll, from)
+                if destination.sticksToBottom { scroll.sticksToBottom = true }
                 screen.relayout()
             }
-            motions[ObjectIdentifier(scroll)] = Motion(scroll: scroll, target: target, request: request, displacement: from - to, to: to, start: time, isKeyed: keyed != nil)
+            motions[ObjectIdentifier(scroll)] = Motion(scroll: scroll, target: target, request: request, displacement: from - to, to: to, start: time, isKeyed: keyed != nil, sticksToBottom: destination.sticksToBottom)
         }
         var needsLayout = false
         for (id, var motion) in motions {
@@ -99,6 +113,7 @@ final class ScrollActions {
             let progress = screen.reducesMotion ? 1 : Self.curve(scroll).progress(at: time - motion.start)
             motion.to = revisedOffset(motion.request, target, scroll) ?? motion.to
             move(screen, scroll, clamp(scroll, motion.to + motion.displacement * CGFloat(1 - progress)))
+            if motion.sticksToBottom { scroll.sticksToBottom = true }
             if progress == 1 {
                 motions[id] = nil
                 settle(motion.request, target, scroll, screen, session)
@@ -146,24 +161,8 @@ final class ScrollActions {
         session.engine.layOutHiddenPages(around: target) { screen.relayout() }
     }
 
-    private func find(_ id: String, _ session: LoomLayoutSession, _ screen: Screen) -> Element? {
-        guard let root = session.runtime.root else { return nil }
-        func match(_ node: Element) -> Element? {
-            if node.style.id == id { return node }
-            for child in node.children where node.hostsChosenAlternative(child) {
-                if let target = match(child) { return target }
-            }
-            return nil
-        }
-        if let element = match(root) { return element }
-        var row: Element?
-        while let created = session.runtime.realizeRow(withId: id, in: row) {
-            session.keptElements.append(created)
-            screen.relayout()
-            if let element = match(root) { return element }
-            row = created
-        }
-        return nil
+    private func find(_ id: String, _ session: LoomLayoutSession) -> Element? {
+        session.runtime.root.flatMap { LoomInputLookup.element(id: id, in: $0) }
     }
 
     private func start(_ scroll: Element, from current: CGFloat, to end: CGFloat, at time: Double) -> CGFloat {

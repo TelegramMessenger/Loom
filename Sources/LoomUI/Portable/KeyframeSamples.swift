@@ -20,10 +20,6 @@ enum LoomKeyframeSamples {
         return samples
     }
 
-    static func revealCounts(from first: Double?, to last: Double?, total: Int) -> [Int] {
-        LoomRevealSteps.counts(from: first, to: last, total: total)
-    }
-
     static func roundedRects(_ widths: [Double]?, _ heights: [Double]?, _ radii: [Double]?, bounds: CGRect, radius: CGFloat) -> [(rect: CGRect, radius: CGFloat)]? {
         let lists = [widths, heights, radii].compactMap { $0 }
         guard let count = lists.first?.count, lists.allSatisfy({ $0.count == count }) else { return nil }
@@ -32,9 +28,5 @@ enum LoomKeyframeSamples {
             return (CGRect(x: bounds.minX, y: bounds.minY, width: width, height: height),
                     max(0, min(CGFloat(radii?[index] ?? Double(radius)), width / 2, height / 2)))
         }
-    }
-
-    static func stroke(_ track: String, _ value: Double) -> Double {
-        StrokeTrim.keyframe(track, value)
     }
 }

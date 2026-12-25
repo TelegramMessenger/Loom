@@ -25,6 +25,7 @@ public final class LoomPortableInput: LoomInputHost {
 
     public static let shared = LoomPortableInput()
     public static let accessibilityDidChange = Notification.Name("LoomPortableInputAccessibilityDidChange")
+    public static let didActivate = Notification.Name("LoomPortableInputDidActivate")
     public static let didDeactivate = Notification.Name("LoomPortableInputDidDeactivate")
 
     private var monitors: [Held] = []
@@ -34,7 +35,7 @@ public final class LoomPortableInput: LoomInputHost {
     public private(set) var eventTime = LoomHostClock.now
     weak var pressedText: LoomView?
     private weak var offered: LoomInputEvent?
-    public var isActive = true { didSet { if oldValue, !isActive { NotificationCenter.default.post(name: Self.didDeactivate, object: nil) } } }
+    public var isActive = true { didSet { if isActive != oldValue { NotificationCenter.default.post(name: isActive ? Self.didActivate : Self.didDeactivate, object: nil) } } }
     public var reducesMotion = false { didSet { if reducesMotion != oldValue { accessibilityChanged() } } }
     public var reducesTransparency = false { didSet { if reducesTransparency != oldValue { accessibilityChanged() } } }
 
@@ -49,6 +50,10 @@ public final class LoomPortableInput: LoomInputHost {
     public func onAccessibilityChange(_ action: @escaping () -> Void) -> LoomEventMonitor { observe(Self.accessibilityDidChange, action) }
     public func onDeactivation(_ action: @escaping () -> Void) -> LoomEventMonitor { observe(Self.didDeactivate, action) }
     public func onKeyLoss(of window: LoomHostWindow, _ action: @escaping () -> Void) -> LoomEventMonitor { observe(LoomViewWindow.didResignKeyNotification, of: window, action) }
+    package func onResize(of window: LoomViewWindow, _ action: @escaping () -> Void) -> LoomEventMonitor {
+        let size = window.root.frame.size
+        return observe(LoomHostView.frameDidChangeNotification, of: window.root) { [weak window] in if window?.root.frame.size != size { action() } }
+    }
     public func hasModal(over window: LoomHostWindow) -> Bool { LoomDocumentModal.presented.contains { $0.presentingWindow === window } || (window as? LoomViewWindow).map(LoomModalView.hasModals) == true }
     public func capturePointer(in window: LoomHostWindow, lost: @escaping () -> Void) -> LoomEventMonitor { onKeyLoss(of: window, lost) }
 

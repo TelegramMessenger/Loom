@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomGeometry
 
 protocol HostPanel: AnyObject {
     var opener: Screen? { get }
@@ -103,8 +104,10 @@ final class ConfirmDialog: HostPanel {
             buttons = [Button(confirms: true, title: ok, frame: CGRect(x: left, y: top, width: inner, height: Self.row)),
                        Button(confirms: false, title: cancel, frame: CGRect(x: left, y: top + Self.row + Self.gap, width: inner, height: Self.row))]
         } else {
-            let first = CGRect(x: left, y: top, width: half, height: Self.row), last = first.offsetBy(dx: half + Self.gap, dy: 0)
-            buttons = [Button(confirms: true, title: ok, frame: rightToLeft ? first : last), Button(confirms: false, title: cancel, frame: rightToLeft ? last : first)]
+            let cancelX = Double(LoomMenuPlacement.horizontal(CGFloat(Self.inset), width: CGFloat(half), in: frame, rightToLeft: rightToLeft))
+            let okX = Double(LoomMenuPlacement.horizontal(CGFloat(Self.inset + half + Self.gap), width: CGFloat(half), in: frame, rightToLeft: rightToLeft))
+            buttons = [Button(confirms: true, title: ok, frame: CGRect(x: okX, y: top, width: half, height: Self.row)),
+                       Button(confirms: false, title: cancel, frame: CGRect(x: cancelX, y: top, width: half, height: Self.row))]
         }
     }
 
@@ -142,10 +145,9 @@ final class ConfirmDialog: HostPanel {
     }
 
     func paint(with painter: Painter, over root: Element, on canvas: Canvas) {
-        let palette = type.palette, text = palette.ink(.token("text"), "text"), radii = Radii(Self.corner)
+        let palette = type.palette, text = palette.ink(.token("text"), "text")
         canvas.fill(CGRect(origin: .zero, size: size), Ink(0, 0, 0, palette.isDark ? 0.45 : 0.25))
-        canvas.shadow(frame, radius: radii.tl, dx: 0, dy: 3, blur: 14, Ink(0, 0, 0, 0.24))
-        canvas.fill(frame, radii, palette.ink(.token("card"), "card").opaque(1), border: 0.5, borderInk: palette.ink(.token("separator"), "separator"))
+        painter.paintMenuPanel(frame, radius: Self.corner, drop: 3, palette: palette, on: canvas)
         let fill = wording.destructive ? palette.ink(.token("red"), "red") : palette.ink(.token("filledButton"), "accent")
         canvas.clipping(CGRect(x: frame.minX, y: frame.minY, width: frame.width, height: layout.footer.minY), Radii()) { canvas in
             var y = Double(frame.minY) + Self.inset

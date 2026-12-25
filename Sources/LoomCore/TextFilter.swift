@@ -14,6 +14,12 @@ public enum LoomTextFilter {
         return LoomRegex.matches(String(replacement.dropLast()), program: program)
     }
 
+    public static func admitted(_ replacement: String, by pattern: String) -> String? {
+        if allows(pattern, replacement) { return replacement }
+        let latin = replacement.map { LoomCodeEntry.digits(in: String($0)).first.map(String.init) ?? String($0) }.joined()
+        return allows(pattern, latin) ? latin : nil
+    }
+
     private static func expression(_ pattern: String) -> LoomRegex.Program? {
         guard pattern.utf8.count <= LoomRegex.patternLimit else { return nil }
         let key = Array(pattern.utf8)

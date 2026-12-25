@@ -412,6 +412,23 @@ final class TransitionSideTests: XCTestCase {
         XCTAssertNil(stage.wake)
     }
 
+    func testAPartOfAnOldRowBlursAndLiftsOutToo() throws {
+        let stage = try Stage("""
+        ScrollView { List(spacing: 0) { for row in range(1) key row { ZStack(alignment: .topLeading) {
+            if on { ZStack(alignment: .topLeading) { ZStack { \(image("text", ".transition(\"|fade/1/linear+blur8+lift\")")) }.padding(leading: 10, top: 20) }.transition("|fade/0.2/linear") }
+            \(image("next"))
+        }.fillWidth() } } }.fillWidth().fillHeight()
+        """)
+        let before = stage.draw(0), e = try XCTUnwrap(stage.find("text"))
+        XCTAssertEqual(before.map(\.name), ["text", "next"])
+        stage.draw(1, on: false)
+        XCTAssertEqual(stage.draw(1.5), [before[1], Drawn(name: "text", alpha: 0.5, rect: before[0].rect)])
+        XCTAssertEqual(stage.soft, ["text"])
+        XCTAssertEqual(stage.blur(e), 4)
+        XCTAssertEqual(stage.names(2), ["next"])
+        XCTAssertNil(stage.wake)
+    }
+
     func testALiftedViewIsNotDrawnAgainWithTheBlockItLeft() throws {
         let stage = try block("fade/0.2/linear+blur8+lift", exit: "|fade/1/linear")
         stage.draw(0)

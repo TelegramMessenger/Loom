@@ -339,7 +339,7 @@ public final class LoomAudioSession {
         for v in voices where v.active && (v.key == key || v.clip?.name == key) {
             if v.loop || paused || v.ends > now { return true }
         }
-        if !musicName.isEmpty, musicName == key { return true }
+        if musicName == key, isCurrentMusicPlaying(at: now) { return true }
         return false
     }
 
@@ -357,10 +357,17 @@ public final class LoomAudioSession {
     }
 
     public var hasActivity: Bool {
-        if !musicName.isEmpty { return true }
         let now = timelineNow
+        if isCurrentMusicPlaying(at: now) { return true }
         for v in voices where v.active && (v.loop || v.ends > now) { return true }
         return false
+    }
+
+    private func isCurrentMusicPlaying(at now: Double) -> Bool {
+        guard !musicName.isEmpty else { return false }
+        guard decks.indices.contains(deck) else { return true }
+        let current = decks[deck]
+        return current.active && (current.loop || paused || current.ends > now)
     }
 
     var needsOutput: Bool { !closed && !paused && (musicFade != nil || hasActivity) }
@@ -520,7 +527,7 @@ public final class LoomAudioSession {
 
     public var musicVolumes: [Float] { decks.map { $0.player.volume } }
 
-    public var currentMusic: String { musicName }
+    public var currentMusic: String { isCurrentMusicPlaying(at: timelineNow) ? musicName : "" }
 
     private func stepMusic(_ now: Double) {
         if let fade = musicFade {
@@ -608,6 +615,7 @@ public final class LoomAudioSession {
     func restartSounds(startedBefore start: Int) {
         guard attached, !closed else { return }
         let now = timelineNow
+        endFinishedMusic(now)
         for v in voices where v.active && v.engineStart < start {
             if v.loop, let clip = v.clip {
                 load(v, clip, loop: true)

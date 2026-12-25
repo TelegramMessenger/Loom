@@ -163,7 +163,7 @@ final class PortableNativeHitTests: XCTestCase {
         XCTAssertIdentical(window.root.hitTest(point), lower)
         bottom.hitPolicy = .subviews
         XCTAssertIdentical(window.root.hitTest(point), view)
-        view.passesThroughUnpainted = true
+        (view.passesThroughUnpainted, view.backgroundToken) = (true, "clear")
         XCTAssertIdentical(window.root.hitTest(point), window.root)
         XCTAssertIdentical(view.releaseNative(for: try XCTUnwrap(view.element(id: "top"))), upper)
         XCTAssertIdentical(window.root.hitTest(point), upper)

@@ -36,10 +36,7 @@ enum LoomWallpaperBackground {
     }
 
     static func tileFrames(bounds: CGSize, image: CGSize, tiled: Bool, fromBottom: Bool) -> [CGRect] {
-        let height = bounds.height
-        return LoomWallpaperLayout.tileRects(bounds: bounds, image: image, tiled: tiled).map { r in
-            fromBottom ? CGRect(x: r.minX, y: height - r.maxY, width: r.width, height: r.height) : r
-        }
+        LoomWallpaperLayout.tileFrames(in: CGRect(origin: .zero, size: bounds), image: image, tiled: tiled, fromBottom: fromBottom)
     }
 
     private static func scaled(_ size: CGSize, by scale: CGFloat) -> CGSize {

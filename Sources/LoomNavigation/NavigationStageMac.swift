@@ -1,11 +1,8 @@
+import AppKit
 import Foundation
 import LoomCore
 import LoomCoreAnimation
 import LoomCoreAnimationCA
-
-public typealias LoomStageCurve = CAMediaTimingFunctionName
-public typealias LoomStageTiming = CAMediaTimingFunction
-typealias LoomStageTransaction = LoomLayerTransactions<CATransaction>
 
 package extension LoomHost {
     var stageOpacity: Float {
@@ -16,172 +13,101 @@ package extension LoomHost {
     func moveOnStage(to origin: CGPoint) { appKitView?.setFrameOrigin(origin) }
 }
 
-public final class LoomNavigationStage: LoomStageView {
-    private static let positionKey = "position"
-    private static let opacityKey = "opacity"
+extension LoomHost {
+    var stageView: NSView? { appKitView }
+}
 
-    private final class AnimationCompletion: NSObject, CAAnimationDelegate {
-        var completion: ((Bool) -> Void)?
+private final class StageSlideDelegate: NSObject, CAAnimationDelegate {
+    var completion: ((Bool) -> Void)?
+    init(_ completion: ((Bool) -> Void)?) { self.completion = completion }
+    func animationDidStop(_ anim: CAAnimation, finished flag: Bool) { completion?(flag) }
+}
 
-        init(_ completion: @escaping (Bool) -> Void) {
-            self.completion = completion
+private extension LoomAnimationTiming {
+    func stageAnimation(keyPath: String) -> CABasicAnimation {
+        let timing: CAMediaTimingFunction
+        switch kind {
+        case let .timing(name): timing = CAMediaTimingFunction(name: CAMediaTimingFunctionName(rawValue: name))
+        case let .bezier(x1, y1, x2, y2): timing = CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
+        case .spring: return CASpringAnimation.navigation(keyPath: keyPath, duration: duration)
         }
-
-        func animationDidStop(_ anim: CAAnimation, finished flag: Bool) {
-            completion?(flag)
-        }
+        let animation = CABasicAnimation(keyPath: keyPath)
+        animation.duration = duration
+        animation.timingFunction = timing
+        return animation
     }
+}
 
-    public var swipeBackUsesDistanceThreshold = false
+extension NSView {
+    var hasStageLayer: Bool { layer != nil }
+    var isSliding: Bool { layer?.animation(forKey: "position") != nil }
+    var shownFrame: CGRect { layer?.presentation()?.frame ?? frame }
+    var isFading: Bool { layer?.animation(forKey: "opacity") != nil }
+    var shownOpacity: Double { Double((layer?.presentation() ?? layer)?.opacity ?? 1) }
 
-    public func prepareTransition(to incoming: LoomHost, from outgoing: LoomHost, isPush: Bool, updateHeaders: () -> Void) -> () -> Void {
-        guard let incoming = incoming.appKitView else { return {} }
-        let outgoing = outgoing.appKitView
-        let layer = incoming.layer
-        let detached = layer?.superlayer == nil
-        let opacity = layer?.opacity ?? 1
-        if detached { layer?.opacity = 0 }
-        addSubview(incoming, positioned: isPush ? .above : .below, relativeTo: outgoing?.superview === self ? outgoing : nil)
-        updateHeaders()
-        if detached { CATransaction.flush() }
-        return {
-            if detached { layer?.opacity = opacity }
-        }
-    }
-
-    func attach(_ host: LoomHost) {
-        if let view = host.appKitView { addSubview(view) }
-    }
-
-    func insert(_ host: LoomHost, above: Bool, relativeTo other: LoomHost?) {
-        guard let view = host.appKitView else { return }
-        addSubview(view, positioned: above ? .above : .below, relativeTo: other?.appKitView)
-    }
-
-    func keepHeader(_ header: LoomHost) -> () -> Void {
-        guard let view = header.appKitView else { return {} }
-        let dismissal = view.layer?.animation(forKey: Self.positionKey)?.delegate as? AnimationCompletion
-        dismissal?.completion = nil
-        if view.superview !== self { addSubview(view) }
-        return {
-            guard let dismissal, view.layer?.animation(forKey: Self.positionKey)?.delegate === dismissal else { return }
-            view.layer?.removeAnimation(forKey: Self.positionKey)
-        }
-    }
-
-    func underlay(in page: LoomHost) -> CALayer? {
-        guard let host = page.hostLayer else { return nil }
-        let underlay = CALayer()
-        underlay.frame = CGRect(x: frame.minX, y: -page.frame.minY, width: frame.width, height: frame.height)
-        host.insertSublayer(underlay, at: 0)
-        return underlay
-    }
-
-    public static func dismissHeader(_ view: LoomHost, height: CGFloat, animated: Bool) {
-        let motion = headerMotion
-        guard animated, motion.duration > 0, let layer = view.hostLayer,
-              let travel = LoomHeaderRows.dismissal(top: view.frame.minY, height: height) else {
-            view.removeFromSuperview()
-            return
-        }
-        let from = layer.position
-        let to = CGPoint(x: from.x, y: from.y - travel)
-        let animation = CABasicAnimation(keyPath: "position")
-        animation.fromValue = NSValue(point: from)
-        animation.toValue = NSValue(point: to)
-        animation.duration = motion.duration
-        animation.timingFunction = motion.timing
-        animation.fillMode = .forwards
-        animation.isRemovedOnCompletion = false
-        animation.delegate = AnimationCompletion { [weak view] _ in
-            view?.removeFromSuperview()
-        }
-        layer.add(animation, forKey: Self.positionKey)
-    }
-
-    public func setPageFrame(_ frame: CGRect, for page: LoomHost, animated: Bool) {
-        guard let page = page.appKitView else { return }
-        let layer = page.layer
-        switch LoomPageFrameChange.step(from: page.frame, to: frame, animated: animated, hasLayer: layer != nil) {
-        case .keep:
-            return
-        case .place:
-            layer?.removeAnimation(forKey: "loom.header.position")
-            layer?.removeAnimation(forKey: "loom.header.bounds")
-            page.frame = frame
-        case .animate:
-            guard let layer else { return }
-            let presentation = layer.presentation() ?? layer
-            let y = presentation.position.y
-            let bounds = presentation.bounds
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            page.frame = frame
-            let change = LoomPageFrameChange(shownY: y, shownBounds: bounds, placedY: layer.position.y, placedBounds: layer.bounds)
-            if let y = change.slidesFrom {
-                Self.animate(layer, key: "loom.header.position", keyPath: "position.y", from: y, to: layer.position.y, duration: Self.headerMotion.duration, curve: nil, timing: Self.headerMotion.timing)
-            }
-            if let bounds = change.growsFrom {
-                Self.animate(layer, key: "loom.header.bounds", keyPath: "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds), duration: Self.headerMotion.duration, curve: nil, timing: Self.headerMotion.timing)
-            }
-            CATransaction.commit()
-        }
-    }
-
-    public static func move(_ host: LoomHost, to x: CGFloat, duration: CFTimeInterval, animated: Bool = true, curve: CAMediaTimingFunctionName? = nil, timing: CAMediaTimingFunction? = nil, completion: ((Bool) -> Void)? = nil) {
-        guard x.isFinite, let view = host.appKitView else {
-            completion?(false)
-            return
-        }
-        let origin = view.frame.origin
-        let target = CGPoint(x: x, y: origin.y)
-        guard let layer = view.layer else {
-            view.setFrameOrigin(target)
-            completion?(true)
-            return
-        }
-        let change = LoomStageChange(from: Double(origin.x), to: Double(x), running: layer.animation(forKey: positionKey) != nil,
-                                     shown: layer.presentation().map { Double($0.frame.minX) }, duration: duration, animated: animated)
-        if case .stop = change { layer.removeAnimation(forKey: positionKey) }
-        view.setFrameOrigin(target)
-        guard case let .run(plan) = change else {
-            completion?(true)
-            return
-        }
-        let offset = CGPoint(x: CGFloat(plan.from - plan.to), y: 0)
-        animate(layer, key: positionKey, from: NSValue(point: offset), to: NSValue(point: .zero), duration: plan.duration, curve: curve, timing: timing, additive: true, completion: completion)
-    }
-
-    public static func fade(_ view: LoomHost, to value: Float, duration: CFTimeInterval, animated: Bool = true, curve: CAMediaTimingFunctionName? = nil, timing: CAMediaTimingFunction? = nil) {
-        guard value.isFinite, let layer = view.hostLayer else { return }
-        let target = min(1, max(0, value))
-        switch LoomStageChange(from: Double(layer.opacity), to: Double(target), running: layer.animation(forKey: opacityKey) != nil,
-                               shown: layer.presentation().map { Double($0.opacity) }, duration: duration, animated: animated) {
-        case let .run(plan):
-            animate(layer, key: opacityKey, from: Float(plan.from), to: Float(plan.to), duration: plan.duration, curve: curve, timing: timing)
-        case .stop:
-            layer.removeAnimation(forKey: opacityKey)
-        case .keep:
-            break
-        }
-        layer.opacity = target
-    }
-
-    private static func animate(_ layer: CALayer, key: String, keyPath: String? = nil, from: Any, to: Any, duration: CFTimeInterval, curve: CAMediaTimingFunctionName?, timing: CAMediaTimingFunction? = nil, additive: Bool = false, completion: ((Bool) -> Void)? = nil) {
-        let animation: CABasicAnimation
-        if let timing = timing ?? curve.map(CAMediaTimingFunction.init(name:)) {
-            animation = CABasicAnimation(keyPath: keyPath ?? key)
-            animation.duration = duration
-            animation.timingFunction = timing
-        } else {
-            animation = CASpringAnimation.navigation(keyPath: keyPath ?? key, duration: duration)
-        }
+    private func addStageAnimation(_ timing: LoomAnimationTiming, key: String, keyPath: String? = nil, from: Any, to: Any, additive: Bool = false, delegate: CAAnimationDelegate? = nil) {
+        guard let layer else { return }
+        let animation = timing.stageAnimation(keyPath: keyPath ?? key)
         animation.fromValue = from
         animation.toValue = to
         animation.fillMode = .forwards
-        animation.delegate = completion.map(AnimationCompletion.init)
         animation.isAdditive = additive
+        animation.delegate = delegate
         layer.add(animation, forKey: key)
+    }
+
+    func stopSliding() {
+        guard layer?.animation(forKey: "position")?.delegate is StageSlideDelegate else { return }
+        layer?.removeAnimation(forKey: "position")
+    }
+
+    func stopFading() { layer?.removeAnimation(forKey: "opacity") }
+
+    func slide(from offset: CGPoint, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
+        guard layer != nil else {
+            completion?(true)
+            return
+        }
+        addStageAnimation(timing, key: "position", from: NSValue(point: offset), to: NSValue(point: .zero), additive: true, delegate: StageSlideDelegate(completion))
+    }
+
+    func fade(from start: Double, to target: Double, _ timing: LoomAnimationTiming, completion: ((Bool) -> Void)?) {
+        guard let layer else { return }
+        addStageAnimation(timing, key: "opacity", from: Float(start), to: Float(target), delegate: completion.map(LoomAnimationCompletion.init))
+        layer.opacity = Float(target)
+    }
+
+    func place(in next: CGRect, _ timing: LoomAnimationTiming?) {
+        guard let timing, timing.duration > 0, let layer else {
+            layer?.removeAnimation(forKey: "loom.header.position")
+            layer?.removeAnimation(forKey: "loom.header.bounds")
+            frame = next
+            return
+        }
+        let presentation = layer.presentation() ?? layer, y = presentation.position.y, bounds = presentation.bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        frame = next
+        let change = LoomPageFrameChange(shownY: y, shownBounds: bounds, placedY: layer.position.y, placedBounds: layer.bounds)
+        if let y = change.slidesFrom { addStageAnimation(timing, key: "loom.header.position", keyPath: "position.y", from: y, to: layer.position.y) }
+        if let bounds = change.growsFrom { addStageAnimation(timing, key: "loom.header.bounds", keyPath: "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds)) }
+        CATransaction.commit()
+    }
+
+    func prepareStageReveal(_ attach: () -> Void) -> () -> Void {
+        let layer = self.layer, detached = layer?.superlayer == nil, opacity = layer?.opacity ?? 1
+        if detached { layer?.opacity = 0 }
+        attach()
+        if detached { CATransaction.flush() }
+        return { if detached { layer?.opacity = opacity } }
+    }
+
+    func makeStageUnderlay(in stageFrame: CGRect) -> LoomHostLayer? {
+        guard let host = layer else { return nil }
+        let underlay = CALayer()
+        underlay.frame = CGRect(x: stageFrame.minX, y: -frame.minY, width: stageFrame.width, height: stageFrame.height)
+        host.insertSublayer(underlay, at: 0)
+        return underlay
     }
 }
 

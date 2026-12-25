@@ -8,7 +8,7 @@ extension CGRect {
     }
 }
 
-protocol LoomHitPoseHost: AnyObject {
+protocol LoomHitPoseHost {
     static func localPose(_ e: Element) -> LoomTransform3D?
     static func isPosed(_ e: Element) -> Bool
     static func escapesFrame(_ e: Element) -> Bool
@@ -22,10 +22,7 @@ extension LoomHitPoseHost {
     static var hitMovedChild: UInt8 { 4 }
     static var hitPosedBelow: UInt8 { 8 }
 
-    static func inHitCircle(_ size: CGSize, _ p: CGPoint) -> Bool {
-        let radius = min(size.width, size.height) / 2, x = p.x - size.width / 2, y = p.y - size.height / 2
-        return x * x + y * y <= radius * radius
-    }
+    static func inHitCircle(_ size: CGSize, _ p: CGPoint) -> Bool { Element.inHitCircle(size, p) }
 
     static func poseCenter(_ e: Element) -> CGPoint {
         let box = e.insetsLayer && !e.style.flipsForRightToLeft ? e.frame.inset(by: e.style.padding) : e.frame

@@ -26,6 +26,7 @@ pub struct LoomDisplay {
     work_bottom: i32,
     dpi: u32,
     refresh: u32,
+    device: i32,
     primary: bool,
     active: bool,
 }
@@ -36,6 +37,10 @@ fn path(device: &str) -> String {
         .map(|monitor| monitor.DeviceID())
         .find(|path| !path.is_empty())
         .unwrap_or_else(|| device.to_owned())
+}
+
+fn number(device: &str) -> Option<usize> {
+    EnumDisplayDevices(None, None).map_while(Result::ok).position(|listed| listed.DeviceName() == device)
 }
 
 fn refresh(device: &str) -> u32 {
@@ -65,23 +70,34 @@ fn describe(info: &MONITORINFOEX, active: bool) -> (String, LoomDisplay) {
         work_bottom: work.bottom,
         dpi: dpi(bounds),
         refresh: refresh(&device),
+        device: number(&device).map_or(-1, |place| place as i32),
         primary: info.dwFlags == co::MONITORINFOF::PRIMARY,
         active,
     };
     (path(&device), display)
 }
 
-fn displays() -> Vec<(String, LoomDisplay)> {
-    let mut monitors: Vec<HMONITOR> = Vec::new();
+fn monitors() -> Vec<HMONITOR> {
+    let mut monitors = Vec::new();
     let listed = HDC::NULL.EnumDisplayMonitors(None, |monitor, _, _| {
         monitors.push(monitor);
         true
     });
-    if listed.is_err() {
-        return Vec::new();
-    }
+    if listed.is_ok() { monitors } else { Vec::new() }
+}
+
+pub(super) fn name(device: u32) -> Option<String> {
+    EnumDisplayDevices(None, None).map_while(Result::ok).nth(device as usize).map(|listed| listed.DeviceName())
+}
+
+pub(super) fn bounds(name: &str) -> Option<RECT> {
+    let mut infos = monitors().into_iter().filter_map(|monitor| monitor.GetMonitorInfo().ok());
+    infos.find(|info| info.szDevice() == name).map(|info| info.rcMonitor)
+}
+
+fn displays() -> Vec<(String, LoomDisplay)> {
     let active = HWND::GetForegroundWindow().map(|window| window.MonitorFromWindow(co::MONITOR::DEFAULTTONEAREST));
-    monitors
+    monitors()
         .iter()
         .filter_map(|monitor| monitor.GetMonitorInfo().ok().map(|info| describe(&info, active.as_ref() == Some(monitor))))
         .collect()
@@ -162,6 +178,15 @@ mod tests {
             assert!(display.work_left >= display.left && display.work_right <= display.right);
             assert!(display.work_top >= display.top && display.work_bottom <= display.bottom);
             assert!(display.dpi >= 96);
+            if path == "WinDisc" {
+                continue;
+            }
+            let bounds = name(u32::try_from(display.device).expect(path)).and_then(|name| bounds(&name)).unwrap();
+            assert_eq!(
+                (bounds.left, bounds.top, bounds.right, bounds.bottom),
+                (display.left, display.top, display.right, display.bottom)
+            );
         }
+        assert!(name(u32::MAX).is_none() && bounds("no such display").is_none());
     }
 }

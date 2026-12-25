@@ -244,6 +244,7 @@ public enum LoomCompiler {
         gen.moduleResolver = modules
         gen.sourceID = sourceID
         gen.collectsWarnings = warnings != nil
+        gen.checksTimelines = performanceChecks && warnings != nil
         gen.lintsUnscrolledLists = warnings != nil && trust < .app
         gen.themeVocabulary = theme
         if let localizationReferences { localizationReferences(LoomSourceIndex.scan(tokens).strings) }
@@ -575,8 +576,10 @@ struct Codegen {
     var lintsUnscrolledLists = false
     var unscrolledLists: [Int32: CompileError] = [:]
     var constantRepeatSlots: [Int32: Int32] = [:]
-    var lintedPadding: Set<Int> = []
+    var lintedPadding: Set<String> = []
     var lintedTransparent: Set<String> = []
+    var checksTimelines = false
+    var timelines: [TimelinePlace] = []
     var opaquePreludeScreens: Set<String> = []
     var preludeComponents: [String: ComponentAST] = [:]
     var jointSources: [PropValue: [(ExprAST, Scope)]] = [:]
@@ -776,6 +779,7 @@ struct Codegen {
         }
         if performanceChecks {
             warnAboutCheckedRows(root, written: dynamicRepeatWarnings.isEmpty ? [] : Codegen.writtenSlots(actions), state: state, sources: sources)
+            warnAboutTimelineEnds(root)
             warnAboutUnsizedPictures(root, state: state)
         } else if !dynamicRepeatWarnings.isEmpty { warnAboutEagerRepeats(root, written: Codegen.writtenSlots(actions)) }
         if !unscrolledLists.isEmpty { warnAboutUnscrolledLists(root) }
@@ -1387,14 +1391,15 @@ struct Codegen {
         var kind = named
         var args = args
         if kind == .list {
-            kind = try listAxis(&args, loc)
+            kind = try horizontalAxis(&args, loc, view: "List") ? .hlist : .list
             if name == "LazyGrid" || name == "LazyVGrid" {
                 if let first = args.indices.first(where: { args[$0].label == nil }), case .expr = args[first].value { args[first].label = "columns" }
                 guard kind == .list, args.contains(where: { $0.label == "columns" || $0.label == "minCellWidth" }) else { throw error("\(name) needs columns: or minCellWidth:", loc) }
             }
         }
         if kind == .scroll {
-            kind = try scrollAxis(&args, loc)
+            kind = try horizontalAxis(&args, loc, view: "ScrollView") ? .hscroll : .scroll
+            if kind == .scroll, args.contains(where: { $0.label == "reveal" }) { throw error("reveal: needs ScrollView(.horizontal)", loc) }
         }
         var modifiers = modifiers
         if kind == .scene3D, let at = modifiers.firstIndex(where: { $0.name == "hoverPaused" }) {
@@ -1550,7 +1555,7 @@ struct Codegen {
 
     private mutating func nativeNode(_ view: inout NativeView, _ split: Int, _ scope: Scope, _ site: Int?) throws -> Int32 {
         let kind = view.kind, loc = view.loc, modifiers = view.modifiers[..<split]
-        if collectsWarnings { lintFramePadding(modifiers) }
+        if collectsWarnings { lintFramePadding(modifiers, scope) }
         let titledButton = kind == .button && view.plain.contains(where: { $0.label == nil })
         if titledButton {
             for m in Codegen.titledButtonStyle(modifiers, loc) { try modifier(m, props: &view.props, scope: scope) }
@@ -1563,6 +1568,7 @@ struct Codegen {
         let checked = try Codegen.checkedProps(view.props, for: kind, at: loc)
         let index = add(Node(kind: kind, props: checked, children: view.children))
         recorder.nodeSites.append((index, self.site(loc, module: scope.module)))
+        if checksTimelines { noteTimeline(modifiers, on: index, scope: scope) }
         if let site = site { sourceMap?[index] = site }
         if lintsUnscrolledLists, kind == .list {
             let importedFile = scope.module == 0 ? nil : modules?.sources[scope.module]
@@ -1775,7 +1781,7 @@ struct Codegen {
         let targetLocals = modifierTargetLocals(index, callerLocals: scope.localCount)
         let target = modifierTarget(index)
         var node = nodes[Int(target)]
-        if collectsWarnings { lintFramePadding(modifiers) }
+        if collectsWarnings { lintFramePadding(modifiers, scope) }
         var added: [(String, [Prop])] = []
         let modifierScope = targetLocals > scope.localCount ? Scope(parent: scope) : scope
         if modifierScope !== scope { modifierScope.localCount = targetLocals }
@@ -1800,6 +1806,7 @@ struct Codegen {
         if !added.isEmpty { lintTransparentModifiers(added, all: node.props, component: comp.name, kind: node.kind, scope: scope, loc: loc) }
         node.props = try Codegen.checkedProps(node.props, for: node.kind, at: loc)
         replaceNode(target, with: node)
+        if checksTimelines { noteTimeline(modifiers, on: target, scope: scope) }
         if let field, var routed = fieldNode {
             routed.props = try Codegen.checkedProps(routed.props, for: routed.kind, at: loc)
             replaceNode(field.index, with: routed)
@@ -1819,8 +1826,8 @@ struct Codegen {
         return split < rest.endIndex ? try masked(wrapper, Array(rest[split...]), scope: scope) : wrapper
     }
 
-    func listAxis(_ args: inout [Arg], _ loc: Location) throws -> NodeKind {
-        var kind = NodeKind.list
+    func horizontalAxis(_ args: inout [Arg], _ loc: Location, view: String) throws -> Bool {
+        var horizontal = false
         var kept: [Arg] = []
         for a in args {
             guard a.label == nil || a.label == "axis", case let .expr(e) = a.value else { kept.append(a); continue }
@@ -1829,43 +1836,18 @@ struct Codegen {
             case let .enumCase(v, _): axis = v
             case let .literal(.string(v)) where a.label == "axis": axis = v
             default:
-                if a.label == "axis" { throw error("List axis must be .horizontal or .vertical", a.loc ?? loc) }
+                if a.label == "axis" { throw error("\(view) axis must be .horizontal or .vertical", a.loc ?? loc) }
                 kept.append(a)
                 continue
             }
             switch axis {
-            case "horizontal": kind = .hlist
-            case "vertical": kind = .list
-            default: throw error("List axis must be .horizontal or .vertical", a.loc ?? loc)
+            case "horizontal": horizontal = true
+            case "vertical": horizontal = false
+            default: throw error("\(view) axis must be .horizontal or .vertical", a.loc ?? loc)
             }
         }
         args = kept
-        return kind
-    }
-
-    func scrollAxis(_ args: inout [Arg], _ loc: Location) throws -> NodeKind {
-        var kind = NodeKind.scroll
-        var kept: [Arg] = []
-        for a in args {
-            guard a.label == nil || a.label == "axis", case let .expr(e) = a.value else { kept.append(a); continue }
-            let axis: String
-            switch e {
-            case let .enumCase(v, _): axis = v
-            case let .literal(.string(v)) where a.label == "axis": axis = v
-            default:
-                if a.label == "axis" { throw error("ScrollView axis must be .horizontal or .vertical", a.loc ?? loc) }
-                kept.append(a)
-                continue
-            }
-            switch axis {
-            case "horizontal": kind = .hscroll
-            case "vertical": kind = .scroll
-            default: throw error("ScrollView axis must be .horizontal or .vertical", a.loc ?? loc)
-            }
-        }
-        if kind == .scroll, kept.contains(where: { $0.label == "reveal" }) { throw error("reveal: needs ScrollView(.horizontal)", loc) }
-        args = kept
-        return kind
+        return horizontal
     }
 
     mutating func positional(kind: NodeKind, index: Int, arg: Arg, props: inout [Prop], children: inout [Int32], scope: Scope, loc: Location, exclusive: Bool = false) throws {
@@ -2220,7 +2202,13 @@ struct Codegen {
     static let horizontalPadding: Set<String> = ["leading", "trailing", "left", "right", "h", "horizontal", "all"]
     static let verticalPadding: Set<String> = ["top", "bottom", "v", "vertical", "all"]
 
-    mutating func lintFramePadding(_ modifiers: ArraySlice<Modifier>) {
+    private mutating func warnOfLoss(_ message: String, _ loc: Location, _ scope: Scope) {
+        var warning = error(message, loc)
+        if loc.offset >= LoomCompiler.preludeBase { warning.file = site(loc, module: scope.module).file }
+        warnings.append(warning)
+    }
+
+    private mutating func lintFramePadding(_ modifiers: ArraySlice<Modifier>, _ scope: Scope) {
         var fixedWidth = false, fixedHeight = false
         for m in modifiers {
             if m.name == "frame" {
@@ -2228,13 +2216,13 @@ struct Codegen {
                     if a.label == "width" || (a.label == nil && i == 0) { fixedWidth = true }
                     if a.label == "height" { fixedHeight = true }
                 }
-            } else if m.name == "padding", fixedWidth || fixedHeight, m.loc.offset < LoomCompiler.preludeBase {
+            } else if m.name == "padding", fixedWidth || fixedHeight {
                 let hits = m.args.contains { a in
                     guard let label = a.label else { return true }
                     return (fixedWidth && Codegen.horizontalPadding.contains(label)) || (fixedHeight && Codegen.verticalPadding.contains(label))
                 }
-                guard hits, lintedPadding.insert(m.loc.offset).inserted else { continue }
-                warnings.append(error("padding after a fixed .frame(...) is inside the frame: the view keeps the frame's size and its content shrinks. For space outside the view use .margin(...), or put the padding before the frame", m.loc))
+                guard hits, lintedPadding.insert("\(scope.module):\(m.loc.offset)").inserted else { continue }
+                warnOfLoss("padding after a fixed .frame(...) is inside the frame: the view keeps the frame's size and its content shrinks. For space outside the view use .margin(...), or put the padding before the frame", m.loc, scope)
                 return
             }
         }
@@ -2262,22 +2250,11 @@ struct Codegen {
             return false
         }
         let names = added.filter { !$0.1.allSatisfy(kept) }.map(\.0)
-        guard !names.isEmpty else { return }
-        let file: String?
-        if loc.offset < LoomCompiler.preludeBase {
-            file = nil
-        } else if scope.module != 0, let path = modules?.sources[scope.module] {
-            file = path
-        } else {
-            return
-        }
-        guard lintedTransparent.insert("\(scope.module):\(loc.offset)").inserted else { return }
+        guard !names.isEmpty, lintedTransparent.insert("\(scope.module):\(loc.offset)").inserted else { return }
         let root = kind == .forEach ? "a for loop" : kind == .group ? "a Group" : "an if"
         let list = names.map { "." + $0 }.joined(separator: ", ")
         let note = names.contains("transition") ? " (.transition keeps only its exit side)" : ""
-        var warning = error("\(list) on \(component) \(names.count == 1 ? "is" : "are") dropped\(note): its body is \(root), which has no layer or frame, so the renderer ignores them. Give \(component) a ZStack root or move the modifiers into its branches", loc)
-        warning.file = file
-        warnings.append(warning)
+        warnOfLoss("\(list) on \(component) \(names.count == 1 ? "is" : "are") dropped\(note): its body is \(root), which has no layer or frame, so the renderer ignores them. Give \(component) a ZStack root or move the modifiers into its branches", loc, scope)
     }
 
     private static let accessibilityLabels: [String: PropKey] = ["label": .accessibilityLabel, "role": .accessibilityRole, "value": .accessibilityValue, "help": .accessibilityHelp, "selected": .accessibilitySelected, "unclippedFrame": .accessibilityUnclippedFrame]
@@ -3915,7 +3892,7 @@ struct Codegen {
         return declaresLocals ? [.ifElse(cond: try exprRef(.literal(.bool(true)), scope), then: branch, otherwise: [])] : branch
     }
 
-    private mutating func addOps(of s: StmtAST, to ops: inout [ActionOp], _ scope: inout Scope) throws {
+    mutating func addOps(of s: StmtAST, to ops: inout [ActionOp], _ scope: inout Scope) throws {
         switch s {
         case let .local(name, e, mutable, l, declaredType):
             let declaredType = linkedType(declaredType, scope)

@@ -30,6 +30,28 @@ final class HostedLayerPlaybackTests: XCTestCase {
         LoomView(document: try LoomCompiler.compile(source), frame: window.root.bounds, layers: layers, trust: .app)
     }
 
+    func testAPlayerStartsWhenItsViewGrowsFromNoWidthWithoutAScroll() throws {
+        let player = Player()
+        let box = LoomHostView(frame: CGRect(x: 0, y: 0, width: 0, height: 200))
+        window.root.addSubview(box)
+        let view = LoomView(document: try LoomCompiler.compile("""
+        ScrollView {
+            VStack(spacing: 0) { Media("tile").frame(width: 20, height: 20) }
+        }.fillHeight()
+        """), frame: CGRect(x: 0, y: 0, width: 200, height: 200), layers: { _ in player }, trust: .app)
+        box.addSubview(view)
+        view.updateNow()
+        XCTAssertFalse(player.isPlayable)
+        box.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        XCTAssertTrue(player.isPlayable)
+        box.frame = CGRect(x: 0, y: 0, width: 0, height: 200)
+        XCTAssertFalse(player.isPlayable)
+        box.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
+        XCTAssertTrue(player.isPlayable)
+        view.removeFromSuperview()
+        XCTAssertFalse(player.isPlayable)
+    }
+
     func testOnePixelOfTheNamedRowStartsItsPreviewEvenWithoutKeyFocus() throws {
         let preview = Player()
         preview.playbackVisibleAncestorID = "row"

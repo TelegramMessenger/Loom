@@ -19,7 +19,7 @@ extension LoomAccessibilityHost {
         guard isOffered(), role != "sensitive" || readsSensitive else { return .nothing }
         if hasOwnParts(e) { return .ownParts }
         if hasNativeView(e) { return .native }
-        if e.kind.isScroll, !e.isPager, role.isEmpty, e.furthestScrollOffset > 0 { return .scrollArea }
+        if e.isScrollArea, role.isEmpty { return .scrollArea }
         if let spoken = accessibilityRole(for: e) { return .item(spoken, holdsChildren: LoomAccessibilityRole.exposesChildren(named: role)) }
         return runtime.hasPagers && e.isPager ? .pages : .children
     }

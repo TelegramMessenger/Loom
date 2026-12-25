@@ -295,7 +295,7 @@ impl Still {
 #[ffi_export]
 pub fn loom_still_begin(sigma: f32, w: f32, h: f32, scale: f32, x: f32, y: f32) -> bool {
     stage(|s| {
-        let (Some(still), Some(clip), false) = (Still::new(scale, x, y, 1.), s.clips.last(), s.is_single) else { return false };
+        let (Some(still), Some(clip), false) = (Still::new(scale, x, y, 1.), s.clips.last(), s.is_single || s.blurs_in_effects()) else { return false };
         if !(sigma.is_finite() && blur::Shape::new([w, h], [0., 0., w, h], sigma).is_some()) {
             return false;
         }
@@ -351,7 +351,7 @@ mod tests {
 
     fn start() {
         begin(rect(0., 0., 400., 400.), 1.);
-        set_window_effects(true);
+        set_window_effects(false);
     }
 
     fn shown() -> (Bounds<Pixels>, f32, Arc<RenderImage>) {
@@ -486,6 +486,7 @@ mod tests {
     fn a_changed_view_with_depth_is_drawn_into_the_kept_content() {
         let _guard = exclusive();
         let draw = |color: u32| {
+            set_window_effects(true);
             page(RED, &PLACES);
             assert!(loom_turn_begin());
             loom_quad(0., 0., 60., 40., 0., 0., 0., 0., color, 0., 0);
@@ -598,6 +599,9 @@ mod tests {
         for (sigma, scale, x) in [(0.1, 1., 0.), (f32::NAN, 1., 0.), (4., 0., 0.), (4., f32::INFINITY, 0.), (4., 1., f32::NAN)] {
             assert!(!loom_still_begin(sigma, 300., 300., scale, x, 0.));
         }
+        set_window_effects(true);
+        assert!(!loom_still_begin(4., 300., 300., 1., 0., 0.));
+        set_window_effects(false);
         expect_single_frame();
         assert!(!loom_still_begin(4., 300., 300., 1., 0., 0.));
         assert_eq!(count(), (0, 1, false));

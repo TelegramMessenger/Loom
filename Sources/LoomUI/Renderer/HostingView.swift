@@ -4,6 +4,7 @@ import LoomCore
 @_spi(LoomDesktop) import LoomUI
 
 extension Screen {
+    func hostInHitShape(_ e: Element, _ p: CGPoint) -> Bool { hostingView?.inHitShape(e, p) ?? e.inHitShape(p) }
     var allowsPressScaling: Bool { LoomView.allowsPressScaling }
     var ignoresPointer: Bool { hostingView.map { $0.window == nil || sequence(first: $0 as LoomHostView, next: \.superview).contains { !$0.userInteractionEnabled } } == true }
     func beforePress(_ p: CGPoint) -> CGPoint { hostingView?.placeBeforePress(p) ?? p }
@@ -14,6 +15,7 @@ extension Screen {
     func hostFocuses(_ e: Element) { hostingView?.focusHostedControl(e) }
     func hostShows(_ e: Element) -> Bool { hostingView?.prepareAccessibilityRowAction(e) != false }
     func hostKeepsFocus(at p: CGPoint) -> Bool { hostingView?.preservesPointerFocus?(p) == true }
+    var hostTakesFocus: Bool { hostingView?.acceptsFocus != false }
     private static let fieldCommands: [String: LoomFieldCommand] = ["escape": .cancel, "backspace": .deleteBackward, "enter": .submit]
     func hostTakes(_ name: String) -> Bool { Self.fieldCommands[name].map { hostingView?.onHostFieldCommand?($0) == true } ?? false }
     func checksWindowPointer(_ e: Element) -> Bool { hostingView?.checksWindowPointer(e) == true }
@@ -25,9 +27,11 @@ extension Screen {
     func pressOutsideGlass(_ e: Element, at p: CGPoint) { hostingView?.pressOutsideGlass(e, at: p) }
     func dragOutsideGlass(to p: CGPoint) { if painter.toggleDrag == nil { hostingView?.dragOutsideGlass(to: p) } }
     func releaseOutsideGlass() { hostingView?.releaseOutsideGlass() }
+    func cancelHostedRowEntrance(of element: Element) { hostingView.map { LoomRowMotion.cancelEntrance(of: element, in: $0) } }
 }
 #else
 extension Screen {
+    func hostInHitShape(_ e: Element, _ p: CGPoint) -> Bool { e.inHitShape(p) }
     var allowsPressScaling: Bool { true }
     var ignoresPointer: Bool { false }
     var pressedHost: PressedHost? { nil }
@@ -39,6 +43,7 @@ extension Screen {
     func hostFocuses(_ e: Element) {}
     func hostShows(_ e: Element) -> Bool { true }
     func hostKeepsFocus(at p: CGPoint) -> Bool { false }
+    var hostTakesFocus: Bool { true }
     func hostTakes(_ name: String) -> Bool { false }
     func checksWindowPointer(_ e: Element) -> Bool { false }
     func pressedHit(_ e: Element, at p: CGPoint) -> CGPoint? { hit(p, { $0 === e })?.local }
@@ -47,5 +52,6 @@ extension Screen {
     func pressOutsideGlass(_ e: Element, at p: CGPoint) {}
     func dragOutsideGlass(to p: CGPoint) {}
     func releaseOutsideGlass() {}
+    func cancelHostedRowEntrance(of element: Element) {}
 }
 #endif

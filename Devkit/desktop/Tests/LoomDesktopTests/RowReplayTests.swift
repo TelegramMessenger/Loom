@@ -168,6 +168,46 @@ final class RowReplayTests: XCTestCase {
         }
     }
 
+    private func load(_ screen: Screen) {
+        let limit = Date(timeIntervalSinceNow: 10)
+        while screen.images.handles.values.contains(where: { loom_image_state($0) == 0 }), limit.timeIntervalSinceNow > 0 { Thread.sleep(forTimeInterval: 0.005) }
+    }
+
+    func testRowsWithOnePictureInTwoColorsAreCopied() throws {
+        let one = "\"accent\"", two = "i % 2 == 0 ? \"accent\" : \"red\"", swapped = "(i % 2 == 0) == (count < 3) ? \"accent\" : \"red\"", blinks = "i == 1 && count % 2 == 0 ? \"green\" : \(two)"
+        for name in ["star.fill", "late", "hosted"] {
+            func shown(_ color: String, steps: Int, scrolls: Bool, reuses: Bool = true) throws -> (picture: Data, replayed: Int) {
+                try shelf("Image(\"\(name)\").color(\(color)).tint(\(color)).frame(width: 24, height: 24)", steps: steps, scrolls: scrolls, reuses: reuses) { screen, step in
+                    if step == 0 { self.load(screen) }
+                    if step == 0, name == "hosted" {
+                        let id = loom_image_create()
+                        XCTAssertTrue(loom_image_show(id, 1, 1, [255, 255, 255, 255], 4))
+                        screen.images.host = { asked, _ in asked == name ? HostPicture(id: id) : nil }
+                        screen.painter.rows = [:]
+                    }
+                    guard step == 7, reuses else { return }
+                    for picture in screen.painter.rows.values.filter({ $0.number == loom_replay_number() }).flatMap(\.pictures) where picture.id != 0 {
+                        XCTAssertNotEqual(picture.tint, 0, name)
+                        XCTAssertEqual(loom_image_keep(picture.id, picture.tint), picture.stamp, "\(name) \(color)")
+                    }
+                }
+            }
+            for scrolls in [false, true] {
+                XCTAssertNotEqual(try shown(two, steps: 8, scrolls: scrolls).picture, try shown(one, steps: 8, scrolls: scrolls).picture)
+                for color in [two, swapped, blinks] {
+                    for steps in [5, 8] {
+                        XCTAssertEqual(try shown(color, steps: steps, scrolls: scrolls).picture, try shown(color, steps: steps, scrolls: scrolls, reuses: false).picture, "\(name) \(color), scrolls: \(scrolls), step \(steps)")
+                    }
+                }
+                guard name != "late" else { continue }
+                let still = try shown(one, steps: 8, scrolls: scrolls).replayed
+                XCTAssertGreaterThan(still, 0)
+                XCTAssertEqual(try shown(two, steps: 8, scrolls: scrolls).replayed, still, name)
+                XCTAssertTrue((1..<still).contains(try shown(swapped, steps: 8, scrolls: scrolls).replayed), name)
+            }
+        }
+    }
+
     func testAnIconGivesWayToAPictureThatArrivesLate() throws {
         func shown(reuses: Bool, arrives: Bool) throws -> Data {
             var isLoading = true
@@ -178,8 +218,7 @@ final class RowReplayTests: XCTestCase {
                     screen.images.probe = { isLoading ? (0, .zero) : state($0) }
                 case 3: screen.change(0) { $0.set("late", .bool(true)) }
                 case 8 where arrives:
-                    let limit = Date(timeIntervalSinceNow: 10)
-                    while screen.images.handles.values.contains(where: { loom_image_state($0) == 0 }), limit.timeIntervalSinceNow > 0 { Thread.sleep(forTimeInterval: 0.005) }
+                    self.load(screen)
                     isLoading = false
                 default: break
                 }
@@ -207,6 +246,14 @@ final class RowReplayTests: XCTestCase {
         let painted = try scrolled(row, look: deep, reuses: false), shown = try scrolled(row, look: deep, reuses: true)
         XCTAssertEqual(shown.picture, painted.picture)
         XCTAssertNotEqual(shown.picture, try scrolled(row, reuses: true).picture)
+    }
+
+    func testARowIsPaintedInEveryFrameWhileAPathMovesAViewInIt() throws {
+        let row = "Rect().fill(\"red\").frame(width: 30, height: 12)", path = ".scrollPath(offset: 0, at: [0, 100], x: [0, 40])"
+        let painted = try scrolled(row + path, reuses: false), shown = try scrolled(row + path, reuses: true)
+        XCTAssertEqual(shown.picture, painted.picture)
+        XCTAssertNotEqual(shown.picture, try scrolled(row, reuses: true).picture)
+        XCTAssertGreaterThan(try scrolled(row, reuses: true).replayed, 0)
     }
 
     func testARowWithAMatrixIsPaintedInEveryFrame() throws {
@@ -296,6 +343,30 @@ final class RowReplayTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(replays[5..<10].min()), 0)
         XCTAssertEqual(replays[12..<68].max(), 0)
         XCTAssertGreaterThan(try XCTUnwrap(replays[80...].min()), 0)
+    }
+
+    func testARowLightsUpInItsCardWhileTheOtherRowsReplay() throws {
+        let source = """
+        state rows = []
+        ScrollView {
+            VStack(spacing: 4) {
+                for row in rows key row {
+                    VStack(spacing: 0) { Rect().fill("red").frame(width: 60, height: 14) Rect().fill("accent").frame(width: 40, height: 14) }.padding(4).fillWidth().background("surface").cornerRadius(9).clip().id("card-" + row)
+                }
+            }
+        }
+        .fillWidth().fillHeight()
+        """
+        func find(_ id: String, in e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap { find(id, in: $0) }.first }
+        func act(_ step: Int, _ screen: Screen) {
+            guard step == 10, let card = find("card-3", in: screen.runtime.root) else { return }
+            let start = screen.clock.now
+            screen.painter.lights.add(RevealLights.Light(ink: Ink(1, 0, 0, 1), start: start, opacity: { LoomRevealMotion.pulse(from: 0, at: $0 - start) }, place: { (card, CGRect(x: 0, y: 18, width: 260, height: 14)) }))
+        }
+        try compare(of: source, [12, 40, 68, 75], act)
+        XCTAssertNotEqual(try play(of: source, 40, reuses: true, act).picture, try play(of: source, 5, reuses: true, act).picture)
+        XCTAssertEqual(try play(of: source, 75, reuses: true, act).picture, try play(of: source, 5, reuses: true, act).picture)
+        XCTAssertGreaterThan(try XCTUnwrap(try play(of: source, 90, reuses: true, act).replays[5...].min()), 0)
     }
 
     func testRowsThatLeaveTheWindowDuringAnAnimatedChange() throws {
@@ -736,6 +807,82 @@ final class RowReplayTests: XCTestCase {
             }
             XCTAssertEqual(pictures[0], pictures[1], source)
         }
+    }
+
+    private func sections(_ source: String, _ rows: Value, steps: Int, listed: Bool, _ act: @escaping (Screen, Int) -> Void) throws -> (picture: Data, listed: Int) {
+        let size = CGSize(width: 200, height: 220)
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["rows": rows])
+        var time = 0.0
+        screen.painter.reusesChildren = listed
+        screen.clock.uptime = { time }
+        let picture = try picture(Film(size: size, scale: 1, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
+            guard step < steps else { return false }
+            time = Double(step + 1) / 60
+            act(screen, step)
+            return true
+        }))
+        return (picture, screen.painter.listed)
+    }
+
+    private func sectionRows(_ count: Int, _ isHead: (Int) -> Bool) -> Value {
+        .list((0..<count).map { .record(["id": .int($0), "head": .bool(isHead($0))]) })
+    }
+
+    func testAListWithAPinnedHeaderGoesThroughItsRowsOnce() throws {
+        let row = "if row.head { Rect().fill(\"red\").frame(width: 150, height: 24).sticky() } else { Rect().fill(\"accent\").frame(width: 190, height: 30) }"
+        let source = "state rows = []\nScrollView { List(spacing: 2) { for row in rows key row.id { \(row) } } }.fillWidth().fillHeight()"
+        func scroll(_ screen: Screen, _ step: Int) { screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -17, precise: true) }
+        for steps in [1, 6, 9] {
+            let earlier = try sections(source, sectionRows(60) { $0 % 6 == 0 }, steps: steps, listed: true, scroll)
+            let listed = try sections(source, sectionRows(60) { $0 % 6 == 0 }, steps: steps + 1, listed: true, scroll)
+            let walked = try sections(source, sectionRows(60) { $0 % 6 == 0 }, steps: steps + 1, listed: false, scroll)
+            XCTAssertEqual(listed.listed - earlier.listed, 2)
+            XCTAssertEqual(walked.listed, 0)
+            XCTAssertEqual(listed.picture, walked.picture)
+            XCTAssertNotEqual(listed.picture, earlier.picture)
+        }
+    }
+
+    func testListedRowsWithPinnedHeadersLookLikeWalkedOnes() throws {
+        var state: UInt64 = 0xFACADE
+        func random(_ limit: Int) -> Int {
+            state ^= state << 13
+            state ^= state >> 7
+            state ^= state << 17
+            return Int(state % UInt64(limit))
+        }
+        let head = "HStack { Text(\"head \\(row.id)\").font(size: 11) }.frame(width: 90, height: 26).background(row.id % 2 == 0 ? \"red\" : \"accent\").opacity(0.7).margin(bottom: -8)"
+        let body = "HStack { Text(\"row \\(row.id)\").font(size: 11) }.frame(width: 80, height: 34).background(row.id % 2 == 0 ? \"surface\" : \"highlight\").margin(top: -5)"
+        let kinds = [
+            "if row.head { \(head).sticky() } else { \(body) }",
+            "if row.head { \(head).sticky() }\n\(body)",
+            "\(body)\nif row.head { if wide { \(head).sticky() } else { \(head).sticky(\"fixed\") } }",
+            "if row.head { \(head).sticky()\n\(head).sticky(wide)\n\(body) } else { \(body).zIndex(wide ? row.id % 3 : 0) }",
+            "if row.head { \(head).sticky() }\n\(body).zIndex(row.id % 4 == 1 ? 1 : 0)",
+            "if row.head { \(head).sticky().hidden(wide) } else { for part in [1, 2] key part { \(body) } }",
+            "let shown = row.head && !wide\nif shown { \(head).sticky() } else { \(body).hidden(wide && row.id % 4 == 1) }",
+        ]
+        var pictures: Set<Data> = []
+        for index in 0..<98 {
+            let list = ["List(spacing: 0)", "LazyGrid(columns: 2, spacing: 0)"][index / kinds.count % 2], every = 3 + random(6)
+            let tail = ["", "Rect().fill(\"accent\").frame(width: 60, height: 500)", "for row in rows key row.id { \(kinds[random(kinds.count)]) }"][index / 14 % 3]
+            let source = "state rows = []\nstate wide = false\nScrollView { \(list) { if wide { Text(\"above\") }\nfor row in rows key row.id { \(kinds[index % kinds.count]) }\n\(tail) } }.fillWidth().fillHeight()"
+            let changes = (0..<4 + random(8)).map { _ in (what: random(8), much: random(160)) }
+            func act(_ screen: Screen, _ step: Int) {
+                let (what, much) = changes[step]
+                switch what {
+                case 0: screen.change(0) { $0.set("wide", .bool(much % 2 == 0)) }
+                case 1: screen.change(0) { $0.set("rows", self.sectionRows(30 + much % 9) { $0 % every == much % 3 }) }
+                case 2: screen.move(CGPoint(x: 40, y: Double(much)), held: false)
+                default: screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: Double(what == 3 ? much : -much), precise: true)
+                }
+            }
+            let shown = try [true, false].map { try sections(source, sectionRows(40) { $0 % every == 0 }, steps: changes.count, listed: $0, act) }
+            XCTAssertEqual(shown[0].picture, shown[1].picture, "\(source) \(changes)")
+            XCTAssertGreaterThan(shown[0].listed, 0)
+            pictures.insert(shown[0].picture)
+        }
+        XCTAssertGreaterThan(pictures.count, 80)
     }
 
     func testOverlappingRowsOfALazyListKeepTheirOrder() throws {

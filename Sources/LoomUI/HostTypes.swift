@@ -32,10 +32,6 @@ extension Renderer {
     var mediaOwnerView: LoomHost? { mediaVisibilityView ?? hostView }
 }
 
-public extension LoomDrawerMotion {
-    func move(_ host: LoomHost, to frame: CGRect) { host.move(to: frame, duration: duration, timing: enter) }
-}
-
 public extension LoomView {
     @_spi(LoomTools) static var input: LoomInputHost = LoomAppKitInput()
 
@@ -62,18 +58,6 @@ public protocol LoomFocusProvider: LoomNativeTextInput, LoomFocusTargetProvider 
 
 extension LoomSpinnerBinding {
     public static var presentToast: ((LoomHostWindow, Bool, @escaping () -> Void) -> (() -> Void)?)?
-}
-
-extension LoomView {
-    func moveActions(for e: Element) -> [LoomAccessibilityAction] {
-        guard let (group, actions) = reorderActions(for: e) else { return [] }
-        return actions.map { action in
-            LoomAccessibilityAction(name: action.name) { [weak self, weak group] in
-                guard let self, let group else { return false }
-                return self.accessibilityMove(group, by: action.offset)
-            }
-        }
-    }
 }
 
 extension LoomRasterSpace {

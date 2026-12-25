@@ -99,18 +99,14 @@ extension LoomScreenResolver {
         let libraries = overrideLibraries
         let trust = documentTrust
         let modules = moduleResolver(folder: folder, active: active)
-        var key = Data(served.text.utf8)
-        for module in catalog.closure(of: id).sorted() {
-            key.append(0)
-            key.append(Data(module.utf8))
-            key.append(0)
-            key.append(active[module]?.data ?? Data((catalog.source(of: module)?.text ?? "").utf8))
-        }
-        let compile = {
+        let compile = { (modules: LoomModuleResolver?) in
             try LoomCompilation.document(served.text, prelude: prelude, libraries: libraries, trust: trust, modules: modules, sourceID: served.url.path)
         }
         do {
-            let candidate = try cache.map { try $0.document(id: "modules:" + id, source: key, prelude: prelude, trust: trust, refusesSensitive: refusesSensitive, compile: compile) } ?? compile()
+            let candidate = try cache.map {
+                try $0.document(id: "modules:" + id, source: Data(served.text.utf8), prelude: prelude, trust: trust, refusesSensitive: refusesSensitive,
+                                libraries: libraries.libraries, sourceID: served.url.path, modules: modules, compile: compile)
+            } ?? compile(modules)
             if let problem = libraries.violation(candidate, trust: trust) {
                 return (bundled, .rejectedOverride(url, problem))
             }

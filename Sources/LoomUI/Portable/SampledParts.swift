@@ -24,8 +24,8 @@ struct LoomSampledParts<Layer: LoomSampledLayer> {
     }
 
     func copies(draw: (Value) -> [Any]?) -> (frames: [Any], offsets: [Track.Channel], fades: [Track.Channel])? {
-        guard let copies = keyframes.copies, !frames.isEmpty, let y = channels.first(where: { $0.name == "y" })?.track, y.values.count == copies.spacing.count,
-              let pictures = draw(copies.color), let made = Track.copyChannels(copies, alongside: y) else { return nil }
+        guard let copies = keyframes.copies, !frames.isEmpty, let y = channels.first(where: { $0.name == "y" })?.track,
+              let made = Track.copyChannels(copies, alongside: y), let pictures = draw(copies.color) else { return nil }
         return (pictures, made.offsets, made.fades)
     }
 

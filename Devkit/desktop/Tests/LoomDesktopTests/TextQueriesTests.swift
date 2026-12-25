@@ -194,16 +194,24 @@ final class TextQueriesTests: XCTestCase {
     }
 
     func testFontAndInkScaleWithTheSize() throws {
-        let font = try XCTUnwrap(queries(Grid(ranges: [0..<1])).font([["size": 20]]).fields)
-        XCTAssertEqual(font["ascender"], 12.5)
-        XCTAssertEqual(font["descender"], -3.5)
-        XCTAssertEqual(font["capHeight"], 14.0)
-        let ink = try XCTUnwrap(queries(Grid(ranges: [0..<1])).ink(["5", 20]).asList?.compactMap(\.asDouble))
-        XCTAssertEqual(ink.count, 4)
-        for (a, b) in zip(ink, [1.2, -14, 7.6, 14]) { XCTAssertEqual(a, b, accuracy: 1e-9) }
-        XCTAssertEqual(queries(Grid(ranges: [0..<1])).ink([" ", 20]), .null)
-        let snapped = try XCTUnwrap(queries(Grid(ranges: [0..<1])).ink(["5", 20, 2]).asList?.compactMap(\.asDouble))
-        XCTAssertEqual(snapped, [-5, -15, 10.5, 16.5])
+        prepareDesktopText()
+        let queries = TextQueries(try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil)))
+        let font = try XCTUnwrap(queries.font([20]).fields)
+        let cap = try XCTUnwrap(font["capHeight"]?.asDouble)
+        let x = try XCTUnwrap(font["xHeight"]?.asDouble)
+        XCTAssertGreaterThan(cap, x)
+        XCTAssertGreaterThan(x, 0)
+        func ink(_ text: String, _ size: Value) throws -> [Double] {
+            try XCTUnwrap(queries.ink([.string(text), size]).asList?.compactMap(\.asDouble))
+        }
+        XCTAssertEqual(try ink("H", 20)[3], cap, accuracy: 1)
+        XCTAssertEqual(try ink("x", 20)[3], x, accuracy: 1)
+        XCTAssertGreaterThan(try ink("Й", 20)[3], try ink("И", 20)[3])
+        XCTAssertGreaterThan(try ink("Д", 20)[1] + ink("Д", 20)[3], 0)
+        for (small, large) in zip(try ink("5", 20), try ink("5", 40)) { XCTAssertEqual(small * 2, large, accuracy: 0.1) }
+        XCTAssertEqual(queries.ink([" ", 20]), .null)
+        XCTAssertNotEqual(queries.ink(["😀", 20]), .null)
+        XCTAssertEqual(queries.lines(["Й", 20]).asList?.first?.fields?["ink"], queries.ink(["Й", 20]))
     }
 
     func testFontRecordsAreReadLikeOnMacOS() {
@@ -523,6 +531,7 @@ final class TextQueriesTests: XCTestCase {
         screen.frame(CGSize(width: 100, height: 100), scale: 1, time: 0)
         var width: CGFloat = 0
         screen.change(0) { $0.root.forEachDescendant { if $0.kind == .rect { width = $0.frame.width } } }
-        XCTAssertEqual(width, 14)
+        let font = try XCTUnwrap(TextQueries(screen.type).font([20]).fields)
+        XCTAssertEqual(Double(width), try XCTUnwrap(font["capHeight"]?.asDouble), accuracy: 0.5)
     }
 }

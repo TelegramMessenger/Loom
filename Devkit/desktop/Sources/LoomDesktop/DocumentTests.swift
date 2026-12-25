@@ -46,26 +46,17 @@ enum DesktopDocumentTests {
     }
 
     static func run(_ path: URL, options: Options) throws -> LoomTestReport {
-        var texts: [URL: [String: String]] = [:]
-        func strings(_ file: URL?) throws -> [String: String]? {
-            guard let file else { return nil }
-            if let known = texts[file] { return known }
-            let read = try Environment(file).strings
-            texts[file] = read
-            return read
-        }
-        return try withHost(scale: options.scale) {
+        try withHost(scale: options.scale) {
             try LoomTestReport.run(path, filter: options.filter, scenario: options.scenario) { url in
                 var file = try Options([url.path])
                 file.prelude = options.prelude ?? file.prelude
-                let texts = try strings(options.strings ?? file.strings)
-                file.strings = nil
+                file.strings = options.strings ?? file.strings
                 let prelude = try Prelude.cached(file.prelude)
                 let registry = try LoomPortableCheck.fixtureRegistry(for: url, base: prelude.withoutDialogs)
                 let document = try LoomTestReport.compileFixture(url) {
                     try Screen.compile(url, prelude: prelude, source: $0, registry: registry)
                 }
-                return { try DesktopTestScreen(document, registry: registry, scenario: $0, options: file, texts: texts) }
+                return { try DesktopTestScreen(document, registry: registry, scenario: $0, options: file) }
             }
         }
     }
@@ -400,7 +391,7 @@ enum DesktopDocumentTests {
             func restoreScroll(_ saved: DesktopScrollState, in session: DesktopTestScreen) {
                 let target: Element?
                 if !saved.targetID.isEmpty {
-                    target = findElement(id: saved.targetID, in: session.runtime.root)
+                    target = LoomInputLookup.element(id: saved.targetID, in: session.runtime.root)
                 } else {
                     target = firstScrollable(in: session, includeHorizontal: saved.horizontal)
                 }
@@ -651,14 +642,6 @@ enum DesktopDocumentTests {
         return try LoomPreviewSheet.reply(reports: reports, layout: layout, output: options.out, pngData: pngData)
     }
 
-    private static func findElement(id: String, in element: Element) -> Element? {
-        if element.style.id == id { return element }
-        for child in element.children where element.hostsChosenAlternative(child) {
-            if let match = findElement(id: id, in: child) { return match }
-        }
-        return nil
-    }
-
     private static func firstScrollable(in session: DesktopTestScreen, includeHorizontal: Bool) -> Element? {
         func find(_ element: Element) -> Element? {
             if element.kind == .scroll, element.maxScrollOffset > 0, session.isVisible(element) {
@@ -706,7 +689,6 @@ private final class DesktopTestScreen: LoomTestScreen {
         registry: LoomLibraries,
         scenario: LoomScenario,
         options: Options,
-        texts: [String: String]? = nil,
         diagnostics: LoomDiagnostics? = nil,
         recordCalls: Bool = true,
         profiler: LoomProfiler? = nil,
@@ -757,7 +739,6 @@ private final class DesktopTestScreen: LoomTestScreen {
             keepsSizeSlots: true
         )
         screen = try Screen(settings, state: initialState, fixture: fixture)
-        if let texts { screen.environment.strings = texts.merging(screen.environment.strings) { $1 } }
         currentSize = screen.initialSize
         screen.clock.uptime = { test.seconds }
         screen.emitted = { name, args in

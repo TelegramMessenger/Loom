@@ -89,7 +89,7 @@ public final class LoomMagnifyView: LoomPlatformView {
         #else
         let fallback = NSScreen.main?.backingScaleFactor ?? 2
         #endif
-        return LoomMagnifyModel.Canvas(size: frame.size, scale: window?.backingScaleFactor ?? fallback)
+        return LoomMagnifyModel.Canvas(size: frame.size, scale: window?.backingScaleFactor ?? fallback, isFlipped: isFlipped)
     }
 
     public func swapView(_ newView: LoomPlatformView) {
@@ -214,6 +214,12 @@ public final class LoomMagnifyView: LoomPlatformView {
     public override func frameSizeDidChange(from previous: CGSize) {
         super.frameSizeDidChange(from: previous)
         finishLayout()
+    }
+
+    package func takesNotch(_ event: LoomInputEvent) -> Bool {
+        if case .scroll(forwards: true, _) = interaction.model.wheel(event) { return false }
+        scrollWheel(with: event)
+        return true
     }
 
     func takesPointer(_ event: LoomInputEvent) -> Bool {

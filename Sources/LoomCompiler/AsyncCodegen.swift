@@ -418,90 +418,50 @@ extension Codegen {
                     ops.append(timer)
                 }
 
-            case let .cancelTimer(name, loc):
-                ops.append(.cancelTimer(expr: try exprRef(.ident(name, loc), scope)))
+            case let .assign(name, e, loc) where containsAwait(e):
+                let (pre, pe) = try lowerExpr(e)
+                ops += try compileLowered(pre + [.assign(name, pe, loc)], scope, tail, ctx, mutationChecked: true)
+                return ops
 
-            case let .assign(name, e, loc):
-                if containsAwait(e) {
-                    let (pre, pe) = try lowerExpr(e)
-                    ops += try compileLowered(pre + [.assign(name, pe, loc)], scope, tail, ctx, mutationChecked: true)
-                    return ops
-                }
-                if let local = scope.lookupMutable(name) {
-                    ops.append(.setLocal(index: local, expr: try exprRef(e, scope)))
-                } else if scope.lookupLocal(name) != nil && slots[name] == nil {
-                    throw error("\(name) is a let; declare it with var to change it", loc)
-                } else {
-                    ops.append(.set(slot: try slot(name, loc, scope: scope), expr: try exprRef(e, scope)))
-                }
+            case let .compound(name, op, e, loc) where containsAwait(e):
+                let (pre, pe) = try lowerExpr(e)
+                ops += try compileLowered(pre + [.compound(name, op, pe, loc)], scope, tail, ctx, mutationChecked: true)
+                return ops
 
-            case let .compound(name, op, e, loc):
-                if containsAwait(e) {
-                    let (pre, pe) = try lowerExpr(e)
-                    ops += try compileLowered(pre + [.compound(name, op, pe, loc)], scope, tail, ctx, mutationChecked: true)
-                    return ops
-                }
-                if let local = scope.lookupMutable(name) {
-                    ops.append(.setLocal(index: local, expr: try exprRef(.binary(op, .ident(name, loc), e), scope)))
-                } else if scope.lookupLocal(name) != nil && slots[name] == nil {
-                    throw error("\(name) is a let; declare it with var to change it", loc)
-                } else {
-                    ops.append(.set(slot: try slot(name, loc, scope: scope), expr: try exprRef(.binary(op, .ident(name, loc), e), scope)))
-                }
+            case let .append(name, e, loc) where containsAwait(e):
+                let (pre, pe) = try lowerExpr(e)
+                ops += try compileLowered(pre + [.append(name, pe, loc)], scope, tail, ctx, mutationChecked: true)
+                return ops
 
-            case let .toggle(name, loc):
-                ops.append(.toggle(slot: try changedSlot(name, loc, scope: scope)))
+            case let .remove(name, e, loc) where containsAwait(e):
+                let (pre, pe) = try lowerExpr(e)
+                ops += try compileLowered(pre + [.remove(name, pe, loc)], scope, tail, ctx)
+                return ops
 
-            case let .append(name, e, loc):
-                if containsAwait(e) {
-                    let (pre, pe) = try lowerExpr(e)
-                    ops += try compileLowered(pre + [.append(name, pe, loc)], scope, tail, ctx, mutationChecked: true)
-                    return ops
-                }
-                ops.append(.append(slot: try changedSlot(name, loc, scope: scope), expr: try exprRef(e, scope)))
+            case let .setIndex(name, i, e, loc) where containsAwait(i) || containsAwait(e):
+                let (pre, values) = try lowerOperands([i, e])
+                ops += try compileLowered(pre + [.setIndex(name, values[0], values[1], loc)], scope, tail, ctx, mutationChecked: true)
+                return ops
 
-            case let .remove(name, e, loc):
-                if containsAwait(e) {
-                    let (pre, pe) = try lowerExpr(e)
-                    ops += try compileLowered(pre + [.remove(name, pe, loc)], scope, tail, ctx)
-                    return ops
-                }
-                ops.append(.remove(slot: try changedSlot(name, loc, scope: scope), index: try exprRef(e, scope)))
+            case let .setField(name, i, f, e, loc) where i.map(\.containsAwait) == true || containsAwait(e):
+                let (pre, values) = try lowerOperands(i.map { [$0, e] } ?? [e])
+                let loweredIndex = i.map { _ in values[0] }
+                let loweredValue = values[values.count - 1]
+                ops += try compileLowered(pre + [.setField(name, loweredIndex, f, loweredValue, loc)], scope, tail, ctx, mutationChecked: true)
+                return ops
 
-            case let .setIndex(name, i, e, loc):
-                if containsAwait(i) || containsAwait(e) {
-                    let (pre, values) = try lowerOperands([i, e])
-                    ops += try compileLowered(pre + [.setIndex(name, values[0], values[1], loc)], scope, tail, ctx, mutationChecked: true)
-                    return ops
-                }
-                ops.append(.setIndex(slot: try changedSlot(name, loc, scope: scope), index: try exprRef(i, scope), expr: try exprRef(e, scope)))
+            case let .emit(name, args) where args.contains(where: \.containsAwait):
+                let (pre, out) = try lowerOperands(args)
+                ops += try compileLowered(pre + [.emit(name, out)], scope, tail, ctx)
+                return ops
 
-            case let .setField(name, i, f, e, loc):
-                if i.map(\.containsAwait) == true || containsAwait(e) {
-                    let (pre, values) = try lowerOperands(i.map { [$0, e] } ?? [e])
-                    let loweredIndex = i.map { _ in values[0] }
-                    let loweredValue = values[values.count - 1]
-                    ops += try compileLowered(pre + [.setField(name, loweredIndex, f, loweredValue, loc)], scope, tail, ctx, mutationChecked: true)
-                    return ops
-                }
-                ops.append(.setField(slot: try changedSlot(name, loc, scope: scope), index: try fieldIndexRef(i, scope), field: f, expr: try exprRef(e, scope)))
+            case let .host(name, args, loc) where args.contains(where: \.containsAwait):
+                let (pre, out) = try lowerOperands(args)
+                ops += try compileLowered(pre + [.host(name, out, loc)], scope, tail, ctx)
+                return ops
 
-            case let .emit(name, args):
-                if args.contains(where: \.containsAwait) {
-                    let (pre, out) = try lowerOperands(args)
-                    ops += try compileLowered(pre + [.emit(name, out)], scope, tail, ctx)
-                    return ops
-                }
-                ops.append(.emit(name: name, args: try exprRefs(args, scope)))
-
-            case let .host(name, args, loc):
-                if args.contains(where: \.containsAwait) {
-                    let (pre, out) = try lowerOperands(args)
-                    ops += try compileLowered(pre + [.host(name, out, loc)], scope, tail, ctx)
-                    return ops
-                }
-                let index = try hostFunction(name, args.count, kind: .action, loc, module: scope.module)
-                ops.append(.host(function: index, args: try exprRefs(args, scope)))
+            case .assign, .compound, .toggle, .append, .remove, .setIndex, .setField, .emit, .cancelTimer, .host:
+                try addOps(of: s, to: &ops, &scope)
 
             case let .ifElse(cond, thenStmts, elseStmts):
                 if containsAwait(cond) {

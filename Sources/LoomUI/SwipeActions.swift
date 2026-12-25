@@ -96,7 +96,6 @@ final class LoomSwipeButton {
     let image: CGImage?
     let animatedIcon: LoomRevealIcon?
     let titleSize: CGSize
-    var displaysTitleInsidePill: Bool { image == nil && animatedIcon == nil }
     var highlighted = false
     private(set) var iconPlaying = false
 

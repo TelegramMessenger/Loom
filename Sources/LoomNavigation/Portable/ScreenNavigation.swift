@@ -1,3 +1,5 @@
+import LoomCore
+
 struct ScreenNavigation<Screen: AnyObject> {
     struct Turn {
         fileprivate let number: Int
@@ -34,28 +36,19 @@ struct ScreenNavigation<Screen: AnyObject> {
     }
 }
 
-struct ScreenFocus<View: AnyObject> {
-    private final class Memory {
-        weak var view: View?
-
-        init(_ view: View) {
-            self.view = view
-        }
-    }
-
-    private var memories: [ObjectIdentifier: Memory] = [:]
+struct ScreenFocus {
+    private var memories: [ObjectIdentifier: LoomFocusReturn] = [:]
 
     var count: Int { memories.count }
 
-    mutating func remember(_ view: View?, for screen: AnyObject, page: View, isInside: (View) -> Bool) {
-        guard let view, view !== page, isInside(view) else { return }
-        memories[ObjectIdentifier(screen)] = Memory(view)
+    mutating func remember(_ focus: LoomFocusReturn, for screen: AnyObject, page: LoomHost) {
+        guard let host = focus.host, host !== page, host.isInside(page) else { return }
+        memories[ObjectIdentifier(screen)] = focus
     }
 
     mutating func forget(_ screen: AnyObject) { memories.removeValue(forKey: ObjectIdentifier(screen)) }
 
-    mutating func take(for screen: AnyObject, where canFocus: (View) -> Bool) -> View? {
-        guard let view = memories.removeValue(forKey: ObjectIdentifier(screen))?.view, canFocus(view) else { return nil }
-        return view
+    mutating func take(for screen: AnyObject, page: LoomHost, in window: LoomHostWindow) -> LoomFocusTarget? {
+        memories.removeValue(forKey: ObjectIdentifier(screen))?.target(in: window) { $0.isInside(page) }
     }
 }

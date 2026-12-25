@@ -54,14 +54,15 @@ final class PrimarySelectionTests: XCTestCase {
 
     func testAMouseSelectionInTextIsOffered() throws {
         prepareDesktopText()
-        let screen = try open("Text(shown).selectable().frame(width: 300, height: 40, alignment: .leading)")
+        let screen = try open("Text(shown).selectable().frame(width: 300, height: 40, alignment: .leading).id(\"text\")")
+        let end = try XCTUnwrap(screen.type.placed(XCTUnwrap(LoomInputLookup.element(id: "text", in: screen.runtime.root))).rects(0..<10).first).maxX
         press(screen, CGPoint(x: 3, y: 20))
         XCTAssertEqual(offered, [])
         press(screen, CGPoint(x: 3, y: 20), clicks: 2)
         press(screen, CGPoint(x: 1, y: 20), to: right)
         XCTAssertEqual(offered, ["alpha", "alpha beta"])
         press(screen, CGPoint(x: 3, y: 20), clicks: 2)
-        press(screen, CGPoint(x: 299, y: 20), modifiers: 1)
+        press(screen, CGPoint(x: end - 1, y: 20), modifiers: 1)
         XCTAssertEqual(offered.last, "alpha beta")
         XCTAssertEqual(offered.count, 4)
         XCTAssertEqual(copied, [])

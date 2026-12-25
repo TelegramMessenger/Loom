@@ -20,7 +20,6 @@ final class KeyframeMirrorPlanTests: XCTestCase {
         XCTAssertEqual(made.tracks.dropFirst().map(\.samples), [.numbers([0, 0.25, 0.5]), .numbers([0, 8]), .numbers([0, 20])])
         XCTAssertNil(made.tracks[0].curveTrack)
         XCTAssertEqual(made.tracks[0].samples.count, 2)
-        XCTAssertFalse(made.animatesMask)
         XCTAssertEqual(plan(frames(["rotation": [0, 90]])).tracks.first?.curveTrack, "rotation")
     }
 
@@ -31,8 +30,6 @@ final class KeyframeMirrorPlanTests: XCTestCase {
     func testKeyTimesApplyOnlyToTracksWithAsManyValues() {
         let made = plan(frames(["opacity": [0, 1, 0], "cornerRadius": [0, 8], "x": [0, 4, 8]], times: [0, 0.2, 1]))
         XCTAssertEqual(made.tracks.map(\.times), [[0, 0.2, 1], [0, 0.2, 1], nil])
-        XCTAssertEqual(made.maskTimes(count: 3), [0, 0.2, 1])
-        XCTAssertNil(made.maskTimes(count: 2))
     }
 
     func testTheHostLimitsLengthRepeatsAndDelay() {
@@ -40,7 +37,6 @@ final class KeyframeMirrorPlanTests: XCTestCase {
         XCTAssertEqual(made.duration, 3)
         XCTAssertEqual(made.repeatCount, 5)
         XCTAssertTrue(made.autoreverses)
-        XCTAssertTrue(made.removedWhenDone)
         XCTAssertNil(made.begin?.since)
         XCTAssertEqual(made.begin?.delay, 3)
     }
@@ -48,23 +44,18 @@ final class KeyframeMirrorPlanTests: XCTestCase {
     func testWhatIsShownBeforeAndAfter() {
         let now = plan(frames(["opacity": [0, 1]]))
         XCTAssertNil(now.begin)
-        XCTAssertEqual(now.fill, .none)
-        let held = plan(frames(["opacity": [0, 1]]), holds: true)
-        XCTAssertEqual(held.fill, .after)
-        XCTAssertFalse(held.removedWhenDone)
-        XCTAssertEqual(plan(frames(["opacity": [0, 1]], delay: 1)).fill, .before)
+        XCTAssertFalse(now.holds)
+        XCTAssertTrue(plan(frames(["opacity": [0, 1]]), holds: true).holds)
+        XCTAssertEqual(plan(frames(["opacity": [0, 1]], delay: 1)).begin?.delay, 1)
         let joined = plan(frames(["opacity": [0, 1]], since: 100), holds: true)
-        XCTAssertEqual(joined.fill, .both)
         XCTAssertEqual(joined.begin?.since, 100)
         XCTAssertEqual(joined.begin?.delay, 0)
-        let endless = LoomKeyframeMirrorPlan(frames(["opacity": [0, 1]], repeats: .infinity), flippedSuperview: true, modelOpacity: 1, LoomKeyframeMirrorOptions(maximumDuration: 9, maximumRepeats: .infinity))
-        XCTAssertFalse(endless.removedWhenDone)
-        XCTAssertEqual(endless.fill, .none)
     }
 
-    func testAMaskAloneIsAnimatedWithoutOtherTracks() {
-        let made = plan(frames(["maskWidth": [0, 40]]))
-        XCTAssertTrue(made.animatesMask)
-        XCTAssertEqual(made.tracks, [])
+    func testAMaskIsNoTrackOfTheLayer() {
+        let masked = frames(["maskWidth": [0, 40]])
+        XCTAssertTrue(masked.hasMask)
+        XCTAssertEqual(plan(masked).tracks, [])
+        XCTAssertFalse(frames(["x": [0, 40]]).hasMask)
     }
 }
