@@ -3915,7 +3915,7 @@ struct Codegen {
         return declaresLocals ? [.ifElse(cond: try exprRef(.literal(.bool(true)), scope), then: branch, otherwise: [])] : branch
     }
 
-    private mutating func addOps(of s: StmtAST, to ops: inout [ActionOp], _ scope: inout Scope) throws {
+    mutating func addOps(of s: StmtAST, to ops: inout [ActionOp], _ scope: inout Scope) throws {
         switch s {
         case let .local(name, e, mutable, l, declaredType):
             let declaredType = linkedType(declaredType, scope)

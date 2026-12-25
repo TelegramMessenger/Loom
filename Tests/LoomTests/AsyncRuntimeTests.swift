@@ -21,6 +21,7 @@ final class AsyncRuntimeTests: XCTestCase {
             LoomFunction("fetch", ["id"], kind: .async, access: .public, summary: "Async fetch."),
             LoomFunction("send", ["amount"], kind: .async, access: .user, summary: "Async send."),
             LoomFunction("confirm", ["title", "text"], kind: .async, access: .user, summary: "Async confirm."),
+            LoomFunction("note", ["value"], kind: .action, access: .public, summary: "Records its value."),
             LoomFunction("missing", [], kind: .async, access: .public, summary: "Unimplemented async."),
         ])
         let libs = LoomLibraries.standard.merged(with: LoomLibraries([api]))
@@ -50,6 +51,40 @@ final class AsyncRuntimeTests: XCTestCase {
     private func tap(_ rt: LoomRuntime, id: String) throws {
         let e = try XCTUnwrap(element(rt, id: id), "no element \(id)")
         rt.perform(action: try XCTUnwrap(e.style.onTap), on: e)
+    }
+
+    func testOrdinaryActionOperationsBeforeAndAfterSuspension() throws {
+        for prefix in ["", "await api.fetch(0);"] {
+            var pending: LoomCall?
+            var notes: [Value] = [], cancellations = 0
+            let libs = makeLibraries(onFetch: { _, call in pending = call })
+            libs.implementAction("api.note") { args, _ in notes += args }
+            let doc = try LoomCompiler.compile("""
+            import api
+            state total = 0
+            state rows = [1, 2]
+            state item = ["n": 0]
+            state enabled = false
+            on go() {
+                \(prefix)
+                var n = 0; n = 2; n += 3; total = n; total += 1
+                rows.append(9); rows.remove(at: 0); rows[0] = total; item.n = n; enabled.toggle()
+                let clock = after(10) { total = -1 }; clock.cancel()
+                api.note(total); emit("seen", rows, item.n, enabled)
+            }
+            Text("ok")
+            """, libraries: libs)
+            let rt = LoomRuntime(document: try Document(data: doc.encoded()), libraries: libs, trust: .app)
+            let delegate = ProbeDelegate()
+            rt.delegate = delegate
+            rt.actionTimerClock = { _, _, _ in { cancellations += 1 } }
+            XCTAssertTrue(rt.handle("go"))
+            if !prefix.isEmpty { XCTAssertTrue(notes.isEmpty); try XCTUnwrap(pending).reply(.int(0)); spin(1) { !delegate.emitted.isEmpty } }
+            XCTAssertEqual(notes, [.int(6)])
+            XCTAssertEqual(cancellations, 1)
+            XCTAssertEqual(delegate.emitted.map(\.0), ["seen"])
+            XCTAssertEqual(delegate.emitted.first?.1, [.list([6, 9]), .int(5), .bool(true)])
+        }
     }
 
     func testAnimatedSetOfTheSameValueDoesNotAnimateALaterFlush() throws {
