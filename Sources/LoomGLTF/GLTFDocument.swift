@@ -421,8 +421,9 @@ struct GLTFDocument {
         if let ii = indexAccessor {
             guard store.element(ii) == .scalar else { throw GLTFError.malformed("\(what) indices are not scalars") }
             indices = try store.uints(ii, [.scalar], what: "\(what) indices")
-            let bound = UInt32(vc)
-            for v in indices where v >= bound { throw GLTFError.malformed("\(what) index is out of range") }
+            var highest: UInt32 = 0
+            for v in indices { highest = max(highest, v) }
+            guard highest < UInt32(vc) else { throw GLTFError.malformed("\(what) index is out of range") }
         } else {
             indices = (0 ..< UInt32(vc)).map { $0 }
         }
@@ -530,12 +531,12 @@ struct GLTFDocument {
     }
 
     private func skinWeights(_ sets: [(Int, Int)], map: [UInt16], vertexCount vc: Int, what: String) throws -> ([UInt16], [Float]) {
-        var js: [[UInt32]] = []
-        var ws: [[Float]] = []
+        var js: [UInt32] = []
+        var ws: [Float] = []
         for (ji, wi) in sets {
             guard store.count(ji) == vc, store.count(wi) == vc else { throw GLTFError.malformed("\(what) skin attribute count differs from POSITION") }
-            js.append(try store.uints(ji, [.vec4], what: "\(what) JOINTS"))
-            ws.append(try store.floats(wi, [.vec4], what: "\(what) WEIGHTS"))
+            js += try store.uints(ji, [.vec4], what: "\(what) JOINTS")
+            ws += try store.floats(wi, [.vec4], what: "\(what) WEIGHTS")
         }
         var outJ = [UInt16](repeating: 0, count: vc * 4)
         var outW = [Float](repeating: 0, count: vc * 4)
@@ -544,11 +545,11 @@ struct GLTFDocument {
         var cw = [Float](repeating: 0, count: 8)
         for v in 0 ..< vc {
             var n = 0
-            for s in 0 ..< js.count {
+            for s in 0 ..< sets.count {
                 for c in 0 ..< 4 {
-                    let w = ws[s][v * 4 + c]
+                    let w = ws[(s * vc + v) * 4 + c]
                     guard w > 0 else { continue }
-                    let local = Int(js[s][v * 4 + c])
+                    let local = Int(js[(s * vc + v) * 4 + c])
                     guard local < map.count else { throw GLTFError.malformed("\(what) joint index is out of range") }
                     cj[n] = map[local]
                     cw[n] = w
@@ -644,9 +645,9 @@ struct GLTFDocument {
         if coordinateSets == nil {
             var sets: [Int: Set<String>] = [:]
             for mesh in meshesJSON {
-                for case let primitive as JObject in J.array(mesh["primitives"]) ?? [] {
+                for primitive in (J.array(mesh["primitives"]) ?? []).compactMap({ J.object($0) }) {
                     guard let index = J.index(primitive["material"]) else { continue }
-                    let names = Set((J.object(primitive["attributes"]) ?? [:]).keys)
+                    let names = Set((J.object(primitive["attributes"]) ?? [:]).map(\.key))
                     sets[index] = sets[index].map { $0.intersection(names) } ?? names
                 }
             }
