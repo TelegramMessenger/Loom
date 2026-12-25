@@ -97,7 +97,7 @@ pub fn loom_panel_close(id: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::super::{STAGE, begin, layer::{loom_fade_begin, loom_fade_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, reset, soft::{loom_turn_begin, loom_turn_end}};
+    use super::super::super::{STAGE, begin, end, expect_single_frame, layer::{loom_fade_begin, loom_fade_end}, loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_path_begin, loom_path_close, loom_path_fill, loom_path_line, loom_path_move, loom_quad, reset, soft::{loom_turn_begin, loom_turn_end}};
     use super::*;
     use crate::desktop::{glass::set_window_effects, media::tests::exclusive};
 
@@ -134,6 +134,30 @@ mod tests {
         STAGE.with_borrow(|s| assert_eq!((s.frame.items.len(), s.clips.len(), s.layers.open.len(), s.layers.drawn.len()), (1, 1, 0, 0)));
         loom_panel_close(1);
         assert_eq!(panel(1, 1., || square(1., 0., 0x0000ffff)).state, DRAWN);
+        reset();
+    }
+
+    #[test]
+    fn a_panel_between_frames_draws_its_own_path() {
+        let _guard = exclusive();
+        reset();
+        set_window_effects(false);
+        let draw = |x: f32| {
+            square(x, 0., 0xffffffff);
+            loom_path_begin();
+            loom_path_move(x + 2., 2.);
+            loom_path_line(x + 8., 2.);
+            loom_path_line(x + 8., 8.);
+            loom_path_line(x + 2., 8.);
+            loom_path_close();
+            loom_path_fill(0x000000ff, false);
+        };
+        begin(rect(0., 0., 400., 400.), 1.);
+        expect_single_frame();
+        draw(300.);
+        let _scene = end();
+        let drawn = pixels(1, panel(1, 1., || draw(0.))).unwrap();
+        assert_eq!([drawn[0], drawn[105]], [[255; 4], [0, 0, 0, 255]]);
         reset();
     }
 

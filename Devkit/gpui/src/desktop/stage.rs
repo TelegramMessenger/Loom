@@ -438,6 +438,7 @@ pub fn end() -> Scene {
             }
         }
         let frame = (!s.frame.items.is_empty()).then(|| Rc::new(take(&mut s.frame)));
+        s.layers.forget(0);
         if let Some(mut old) = s.replay.keep(frame.clone()).and_then(|old| Rc::try_unwrap(old).ok()) {
             old.clear();
             s.recycle(old);
