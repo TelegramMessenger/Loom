@@ -121,6 +121,16 @@ final class PointerLockTests: XCTestCase {
         XCTAssertEqual(screen.runtime.value(of: "look")?.asList?.first?.asDouble, 23)
     }
 
+    func testAPressThatTheGameCapturesDoesNotCarryTheWindow() throws {
+        let window = HostWindow(id: 7), drag = Desktop.drag
+        defer { Desktop.drag = drag }
+        var drags = 0
+        Desktop.drag = { drags += 1 }
+        (window.movesByBackground, window.isBorderless) = (true, true)
+        try window.perform { _ = try lock(#"Rect().frame(width: 200, height: 200).onLook { emit("look", dx, dy, locked) }"#) }
+        XCTAssertEqual(drags, 0)
+    }
+
     func testClicksLandWhereTheLockBegan() throws {
         _ = try lock()
         click(100, 180)

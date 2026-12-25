@@ -28,6 +28,7 @@ mod drag_out;
 mod drops;
 #[cfg(any(target_os = "windows", test))]
 mod badge;
+mod carry;
 mod blur;
 #[cfg(target_os = "linux")]
 mod bus;
@@ -170,6 +171,7 @@ mod window_handle;
 mod window_icon;
 #[cfg(target_os = "windows")]
 mod windows_microphone;
+mod wm;
 #[cfg(target_os = "windows")]
 mod workspace;
 

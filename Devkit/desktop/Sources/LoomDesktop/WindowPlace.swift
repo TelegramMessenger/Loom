@@ -29,10 +29,20 @@ struct WindowPlace: Codable, Equatable {
     func write(to file: URL) throws { try JSONEncoder().encode(self).write(to: file, options: .atomic) }
 }
 
+extension LoomWindowLimits {
+    var hosted: LoomHostLimits {
+        LoomHostLimits(least_width: Float(minimum.width), least_height: Float(minimum.height), most_width: Float(maximum.width), most_height: Float(maximum.height),
+                       ratio_width: Float(aspectRatio.width), ratio_height: Float(aspectRatio.height))
+    }
+}
+
 extension HostWindow {
     func start(at place: WindowPlace?, minimumSize: CGSize?) {
         if let place { loom_host_place_window(id, place.hosted) }
-        if let minimumSize { loom_host_limit_window(id, Float(minimumSize.width), Float(minimumSize.height)) }
+        guard let minimumSize else { return }
+        var limits = presented?.limits ?? LoomWindowLimits()
+        limits.minimum = minimumSize
+        Desktop.limit(id, limits)
     }
 
     func coverTitleBar(buttons: CGPoint) {
@@ -53,7 +63,9 @@ extension HostWindow {
 
     func moved(to place: WindowPlace) {
         guard place != self.place else { return }
+        let old = self.place ?? place
         self.place = place
+        if old.frame.size == place.frame.size { movedBySystem() }
         stage?.moved(fullScreen: place.state == .fullScreen)
         placeChanged?(place)
     }

@@ -1,22 +1,32 @@
 use super::{
-    super::{drag_out, field, pasteboard, window_icon::loom_window_icon_push},
+    super::{
+        drag_out, field, pasteboard, place,
+        window_icon::loom_window_icon_push,
+        wm::{LoomHostLimits, loom_host_bare_window, loom_host_limit_window, loom_host_stay_on_top},
+    },
     loom_host_attend, loom_host_paste, loom_host_run, loom_host_signal,
 };
 use std::{
     env,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
 use x11rb::{
     CURRENT_TIME,
     connection::Connection as _,
+    properties::WmSizeHints,
     protocol::{
         Event,
         xproto::{
-            Atom, AtomEnum, ChangeWindowAttributesAux, ClientMessageEvent, ConnectionExt as _, CreateWindowAux, EventMask, PropMode,
+            Atom, AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ChangeWindowAttributesAux, ClientMessageEvent, ConfigureWindowAux, ConnectionExt as _,
+            CreateWindowAux, EventMask, GrabMode, GrabStatus, MapState, PropMode,
             SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, SelectionRequestEvent, Window, WindowClass,
         },
+        xtest::ConnectionExt as _,
     },
     rust_connection::RustConnection,
     wrapper::ConnectionExt as _,
@@ -27,6 +37,9 @@ const CELL: &str = "a cell of a table";
 
 static PASTED: AtomicBool = AtomicBool::new(false);
 static RESETS: AtomicBool = AtomicBool::new(false);
+static LOWERS: AtomicBool = AtomicBool::new(false);
+static GROWS: AtomicBool = AtomicBool::new(false);
+static PRESSES: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -37,9 +50,13 @@ x11rb::atom_manager! {
         UTF8_STRING,
         WM_DELETE_WINDOW,
         WM_PROTOCOLS,
+        _MOTIF_WM_HINTS,
         _NET_WM_ICON,
+        _NET_WM_MOVERESIZE,
         _NET_WM_NAME,
         _NET_WM_PING,
+        _NET_WM_STATE,
+        _NET_WM_STATE_ABOVE,
         PNG: b"image/png",
     }
 }
@@ -99,6 +116,19 @@ impl Desktop {
     fn ask(&self, window: Window, protocol: Atom) {
         let request = ClientMessageEvent::new(32, window, self.atoms.WM_PROTOCOLS, [protocol, CURRENT_TIME, window, 0, 0]);
         self.connection.send_event(false, window, EventMask::NO_EVENT, request).unwrap().check().unwrap();
+    }
+
+    fn message(&self, kind: Atom, window: Window) -> [u32; 5] {
+        let end = Instant::now() + PATIENCE;
+        let found = std::iter::from_fn(|| self.event(end)).find_map(|event| match event {
+            Event::ClientMessage(message) if message.type_ == kind && message.window == window => Some(message.data.as_data32()),
+            _ => None,
+        });
+        found.expect("no message for the window manager")
+    }
+
+    fn click(&self, kind: u8) {
+        self.connection.xtest_fake_input(kind, 1, 0, x11rb::NONE, 0, 0, 0).unwrap().check().unwrap();
     }
 
     fn width(&self, window: Window) -> u16 {
@@ -172,6 +202,10 @@ extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
 extern "C" fn key(_: u32, _: u32, _: u32) {}
 
 pub fn run<T: Send>(title: &str, check: impl FnOnce(&Desktop, Window) -> T + Send) -> T {
+    run_with(title, mouse, check)
+}
+
+fn run_with<T: Send>(title: &str, mouse: extern "C" fn(u32, f32, f32, u32, u32, u32), check: impl FnOnce(&Desktop, Window) -> T + Send) -> T {
     let desktop = Desktop::connect();
     thread::scope(|scope| {
         let checked = scope.spawn(|| {
@@ -315,4 +349,124 @@ fn what_was_copied_is_handed_to_the_clipboard_manager_at_quit() {
 fn a_silent_clipboard_manager_does_not_hold_the_quit() {
     let took = quit_with_a_copy(&Desktop::connect(), false).1;
     assert!(took < Duration::from_secs(9), "{took:?}");
+}
+
+#[test]
+#[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+fn a_window_tells_the_window_manager_its_limits_and_that_it_has_no_border() {
+    loom_host_bare_window(0);
+    loom_host_limit_window(0, LoomHostLimits { least_width: 160., least_height: 90., most_width: 640., most_height: 360., ratio_width: 16., ratio_height: 9. });
+    let (border, hints) = run("Limits", |desktop, window| {
+        let end = Instant::now() + PATIENCE;
+        loop {
+            let hints = WmSizeHints::get_normal_hints(&desktop.connection, window).unwrap().reply().unwrap();
+            if hints.is_some_and(|hints| hints.aspect.is_some()) || Instant::now() > end {
+                let kind = desktop.atoms._MOTIF_WM_HINTS;
+                let border = desktop.connection.get_property(false, window, kind, kind, 0, 5).unwrap().reply().unwrap();
+                return (border.value32().into_iter().flatten().collect::<Vec<_>>(), hints);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let hints = hints.expect("no limits");
+    assert_eq!(border.get(..3), Some(&[2, 0, 0][..]));
+    assert_eq!((hints.min_size, hints.max_size), (Some((160, 90)), Some((640, 360))));
+    let (least, most) = hints.aspect.unwrap();
+    assert_eq!([(least.numerator, least.denominator), (most.numerator, most.denominator)], [(4000, 2273), (4000, 2228)]);
+}
+
+#[test]
+#[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+fn an_ordinary_window_keeps_the_least_size_it_opened_with() {
+    extern "C" fn grow() {
+        if GROWS.swap(false, Ordering::Relaxed) {
+            loom_host_limit_window(0, LoomHostLimits { least_width: 300., least_height: 200., ..Default::default() });
+        }
+    }
+    loom_host_attend(grow);
+    loom_host_limit_window(0, LoomHostLimits { least_width: 200., least_height: 100., ..Default::default() });
+    let least = run("Least", |desktop, window| {
+        let least = || WmSizeHints::get_normal_hints(&desktop.connection, window).unwrap().reply().unwrap().and_then(|hints| hints.min_size);
+        let end = Instant::now() + PATIENCE;
+        while least().is_none() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(20));
+        }
+        let opened = least();
+        GROWS.store(true, Ordering::Relaxed);
+        loom_host_signal();
+        while GROWS.load(Ordering::Relaxed) && Instant::now() < end {
+            thread::sleep(Duration::from_millis(20));
+        }
+        thread::sleep(Duration::from_millis(300));
+        [opened, least()]
+    });
+    assert!(!GROWS.load(Ordering::Relaxed));
+    assert_eq!(least, [Some((200, 100)); 2]);
+}
+
+#[test]
+#[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+fn a_window_asks_to_stay_above_the_others_and_stops_asking() {
+    extern "C" fn lower() {
+        if LOWERS.swap(false, Ordering::Relaxed) {
+            loom_host_stay_on_top(0, false);
+        }
+    }
+    loom_host_attend(lower);
+    loom_host_stay_on_top(0, true);
+    let (above, asked) = run("Above", |desktop, window| {
+        let raised = desktop.message(desktop.atoms._NET_WM_STATE, window);
+        LOWERS.store(true, Ordering::Relaxed);
+        loom_host_signal();
+        (desktop.atoms._NET_WM_STATE_ABOVE, [raised, desktop.message(desktop.atoms._NET_WM_STATE, window)])
+    });
+    assert_eq!(asked, [[1, above, 0, 1, 0], [0, above, 0, 1, 0]]);
+}
+
+#[test]
+#[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+fn the_release_after_a_move_by_the_window_manager_is_heard_once() {
+    const PLACE: u32 = 9;
+    extern "C" fn moved(_: f32, _: f32) {
+        PRESSES.lock().unwrap().push(PLACE);
+    }
+    extern "C" fn mouse(kind: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {
+        if kind == 1 {
+            place::loom_host_drag_window();
+        }
+        if [1, 2].contains(&kind) {
+            PRESSES.lock().unwrap().push(kind);
+        }
+    }
+    place::loom_host_on_corner(moved);
+    let heard = || PRESSES.lock().unwrap().clone();
+    let (carried, let_go) = run_with("Carried", mouse, |desktop, window| {
+        let connection = &desktop.connection;
+        let end = Instant::now() + PATIENCE;
+        while connection.get_window_attributes(window).unwrap().reply().unwrap().map_state != MapState::VIEWABLE {
+            assert!(Instant::now() < end, "the window stays hidden");
+            thread::sleep(Duration::from_millis(5));
+        }
+        connection.warp_pointer(x11rb::NONE, window, 0, 0, 0, 0, 100, 100).unwrap().check().unwrap();
+        desktop.click(BUTTON_PRESS_EVENT);
+        desktop.message(desktop.atoms._NET_WM_MOVERESIZE, window);
+        while connection.grab_pointer(false, desktop.root, EventMask::BUTTON_RELEASE, GrabMode::ASYNC, GrabMode::ASYNC, x11rb::NONE, x11rb::NONE, CURRENT_TIME).unwrap().reply().unwrap().status != GrabStatus::SUCCESS {
+            assert!(Instant::now() < end, "the pointer stays with the window");
+            thread::sleep(Duration::from_millis(5));
+        }
+        thread::sleep(Duration::from_millis(500));
+        let carried = heard();
+        PRESSES.lock().unwrap().clear();
+        connection.warp_pointer(x11rb::NONE, window, 0, 0, 0, 0, 130, 120).unwrap().check().unwrap();
+        desktop.click(BUTTON_RELEASE_EVENT);
+        connection.ungrab_pointer(CURRENT_TIME).unwrap().check().unwrap();
+        thread::sleep(Duration::from_millis(20));
+        connection.configure_window(window, &ConfigureWindowAux::new().x(60).y(40)).unwrap().check().unwrap();
+        thread::sleep(Duration::from_millis(200));
+        let let_go = heard();
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(heard(), let_go);
+        (carried, let_go)
+    });
+    assert_eq!((carried.last(), let_go), (Some(&1), vec![PLACE, 2]));
 }

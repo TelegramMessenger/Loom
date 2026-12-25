@@ -13,15 +13,23 @@ public protocol LoomWindowPresenter: AnyObject {
     func setTitle(_ window: LoomPresentedWindow, _ title: String)
     var hasKeyWindow: Bool { get }
     func becameKey(_ window: LoomViewWindow)
+    func setOnTop(_ window: LoomPresentedWindow, _ onTop: Bool)
+    func limit(_ window: LoomPresentedWindow)
+    func drag(_ window: LoomPresentedWindow)
 }
 
 public extension LoomWindowPresenter {
     func activate(_ window: LoomPresentedWindow) {}
     var hasKeyWindow: Bool { true }
     func becameKey(_ window: LoomViewWindow) {}
+    func setOnTop(_ window: LoomPresentedWindow, _ onTop: Bool) {}
+    func limit(_ window: LoomPresentedWindow) {}
+    func drag(_ window: LoomPresentedWindow) {}
 }
 
 open class LoomPresentedWindow: LoomViewWindow {
+    @_spi(LoomDesktop) public enum ResizeEnd { case pulled, carried, given }
+
     public static let willCloseNotification = Notification.Name("LoomPresentedWindowWillClose")
     public static weak var presenter: LoomWindowPresenter?
 
@@ -32,20 +40,34 @@ open class LoomPresentedWindow: LoomViewWindow {
 
     public var name = "Window"
     open override var title: String { didSet { Self.presenter?.setTitle(self, title) } }
-    public var minSize = CGSize.zero
+    public var minSize: CGSize {
+        get { limits.minimum }
+        set { limits.minimum = newValue }
+    }
     public var ignoresMouseEvents = false { didSet { if ignoresMouseEvents != oldValue { LoomHostMotion.requestFrame(in: self) } } }
     public var closeInterceptor: (() -> Bool)?
     public var onToggleFullScreen: ((Bool) -> Void)?
     public var _canBecomeKey = true
     public private(set) var isShownFullScreen = false
     @_spi(LoomDesktop) public private(set) var isBecomingKey = false
+    public var limits = LoomWindowLimits() { didSet { if limits != oldValue { Self.presenter?.limit(self) } } }
+    public var isBorderless = false
+    public var staysOnTop = false { didSet { if staysOnTop != oldValue { Self.presenter?.setOnTop(self, staysOnTop) } } }
+    public var onFrameChange: (() -> Void)?
+    public var onResizeEnd: (() -> Void)?
+    private var settledFrame = CGRect.zero
+    private var outerFrame: CGRect { CGRect(origin: origin, size: CGSize(width: frame.width, height: frame.height + root.frame.minY)) }
+    private var heardFrame: CGRect?
+    private var requests = 0
+    private static let mostRequests = 2
 
     open func shownChanged(_ shown: Bool) {}
     open func fullScreenChanged(_ full: Bool) {}
     open func willClose() {}
 
     private func show(_ shown: Bool) {
-        if !shown { cancelPop() }
+        if !shown { cancelPop() } else if !isVisible { settle() }
+        if shown != isVisible { inLiveResize = false }
         isVisible = shown
         shownChanged(shown)
         shown ? Self.presenter?.present(self) : Self.presenter?.withdraw(self)
@@ -97,8 +119,37 @@ open class LoomPresentedWindow: LoomViewWindow {
     }
 
     public func setFrame(_ frame: CGRect, display: Bool, animate: Bool = false) {
+        heardFrame = heardFrame ?? self.frame
         self.frame = frame
+        (settledFrame, requests) = (frame, 0)
         Self.presenter?.place(self, frame)
+        tellFrame()
+    }
+
+    public func drag() { Self.presenter?.drag(self) }
+
+    @_spi(LoomDesktop) public func settle() { settledFrame = outerFrame }
+
+    @_spi(LoomDesktop) public func movedBySystem() {
+        settle()
+        tellFrame()
+    }
+
+    @_spi(LoomDesktop) public func resizedBySystem() { tellFrame() }
+
+    @_spi(LoomDesktop) public func resizeEnded(_ end: ResizeEnd) {
+        if end != .given { requests = 0 }
+        let keeps = isShownFullScreen || requests == Self.mostRequests || !isBorderless && limits.isOnlyLeast
+        let answers = requests > 0, frame = outerFrame, next = keeps ? frame : limits.settled(frame, from: end == .pulled ? settledFrame : nil)
+        (settledFrame, requests) = (next, next.size == frame.size ? 0 : requests + 1)
+        if requests > 0 { Self.presenter?.place(self, next) }
+        if !answers { onResizeEnd?() }
+    }
+
+    private func tellFrame() {
+        guard frame != heardFrame else { return }
+        heardFrame = frame
+        onFrameChange?()
     }
 
     open override func setFrameOrigin(_ origin: CGPoint) { setFrame(CGRect(origin: origin, size: frame.size), display: true) }

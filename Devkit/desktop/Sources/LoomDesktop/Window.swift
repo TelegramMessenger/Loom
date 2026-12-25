@@ -7,6 +7,10 @@ enum Desktop {
     static var retitle: (String) -> Void = { loom_host_title($0) }
     static var shield: (Bool) -> Void = { loom_host_shield($0) }
     static var signal: () -> Void = { loom_host_signal() }
+    static var move: (UInt32) -> Void = { loom_host_move_window($0) }
+    static var drag: () -> Void = { loom_host_drag_window() }
+    static var stayOnTop: (UInt32, Bool) -> Void = { loom_host_stay_on_top($0, $1) }
+    static var limit: (UInt32, LoomWindowLimits) -> Void = { loom_host_limit_window($0, $1.hosted) }
     static var running: (@escaping () -> Bool) -> Bool = { $0() }
     static var steps: [Options.Step] = []
     static var element: String?
@@ -166,9 +170,11 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
             let moves = button == 0 && Desktop.window.movesByBackground && screen.isBackground(at: drawn)
             screen.down(drawn, button: button, clicks: Int(clicks), modifiers: modifiers)
             PointerLock.current?.start(at: p)
-            if moves {
+            if moves, Desktop.window.isBorderless {
+                if PointerLock.active == nil { Desktop.drag() }
+            } else if moves {
                 screen.up(drawn, button: button, clicks: Int(clicks), modifiers: modifiers)
-                loom_host_move_window(clicks)
+                Desktop.move(clicks)
             }
         case 2: screen.up(drawn, button: button, clicks: Int(clicks), modifiers: modifiers)
         default: screen.exit()

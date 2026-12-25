@@ -27,6 +27,7 @@ final class PresentedWindowsTests: XCTestCase {
     private var asked: [(UInt32, Bool?)] = []
     private let turn = Desktop.turnFullScreen, retitle = Desktop.retitle, shield = Desktop.shield, signal = Desktop.signal, isWindowActive = Screen.isWindowActive
     private let presenter = PresentedWindows.shared
+    private let hooks = (Desktop.stayOnTop, Desktop.limit, Desktop.move, Desktop.drag, Desktop.onHold, DesktopStage.frameInset)
 
     override func setUpWithError() throws {
         DesktopStage.install(presenter: PresentedWindows.shared)
@@ -48,6 +49,7 @@ final class PresentedWindowsTests: XCTestCase {
         Desktop.endDocuments()
         Desktop.main.place = nil
         (Desktop.turnFullScreen, Desktop.retitle, Desktop.shield, Desktop.signal, Screen.isWindowActive, LoomPresentedWindow.presenter) = (turn, retitle, shield, signal, isWindowActive, nil)
+        (Desktop.stayOnTop, Desktop.limit, Desktop.move, Desktop.drag, Desktop.onHold, DesktopStage.frameInset) = hooks
     }
 
     private func window(_ source: String = #"Button("Add") { emit("add") }.id("add").frame(width: 100, height: 40)"#, onAdd: @escaping () -> Void = {}) throws -> Window {
@@ -576,6 +578,246 @@ final class PresentedWindowsTests: XCTestCase {
         asked = []
         frame(300, 200, 1, 2)
         XCTAssertEqual(asked.map(\.1), [true])
+    }
+
+    private final class Places: LoomWindowPresenter {
+        var frames: [CGRect] = [], ends = 0
+        func present(_ window: LoomPresentedWindow) {}
+        func withdraw(_ window: LoomPresentedWindow) {}
+        func place(_ window: LoomPresentedWindow, _ frame: CGRect) { frames.append(frame) }
+        func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool) {}
+        func setTitle(_ window: LoomPresentedWindow, _ title: String) {}
+    }
+
+    private static let wide = CGSize(width: 16, height: 9)
+
+    private func film(least: CGSize = .zero, most: CGFloat = .infinity, ratio: CGSize = .zero, _ change: (Window) -> Void = { _ in }) throws -> (Window, HostWindow, DesktopStage, Places) {
+        let window = Window(size: CGSize(width: 320, height: 180)), places = Places()
+        window.origin = CGPoint(x: 40, y: 30)
+        (window.limits.minimum, window.limits.maximum, window.limits.aspectRatio) = (least, CGSize(width: most, height: most), ratio)
+        change(window)
+        LoomPresentedWindow.presenter = presenter
+        window.orderFront(nil)
+        let host = try XCTUnwrap(presenter.host(of: window))
+        draw(host, 320, 180)
+        LoomPresentedWindow.presenter = places
+        window.onResizeEnd = { places.ends += 1 }
+        return (window, host, try XCTUnwrap(host.stage), places)
+    }
+
+    private func pull(_ stage: DesktopStage, _ draws: () -> Void = {}) {
+        stage.hold(true, pulled: true)
+        draws()
+        stage.hold(false, pulled: true)
+    }
+
+    private func pause() { RunLoop.main.run(until: Date() + 0.4) }
+
+    func testAWindowSizedByTheSystemPastItsLimitsComesBackAfterAPause() throws {
+        let (_, host, _, places) = try film(most: 640, ratio: Self.wide)
+        for width in [500, 700, 900] as [Float] { draw(host, width, 800) }
+        XCTAssertEqual(places.frames, [])
+        pause()
+        XCTAssertEqual(places.frames, [CGRect(x: 40, y: 30, width: 640, height: 360)])
+        XCTAssertEqual(places.ends, 1)
+    }
+
+    func testAPulledWindowKeepsItsSizeInAPauseAndComesBackOnceWhenTheUserLetsGo() throws {
+        var tell: ((Bool, Bool) -> Void)?
+        Desktop.onHold = { tell = $0 }
+        Desktop.followWindows()
+        let (window, host, stage, places) = try film(ratio: Self.wide)
+        draw(host, 500, 200)
+        host.perform { tell?(true, true) }
+        for width in [500, 640] as [Float] {
+            draw(host, width, 200)
+            pause()
+        }
+        XCTAssertTrue(window.inLiveResize)
+        XCTAssertEqual(places.frames, [])
+        XCTAssertEqual(places.ends, 0)
+        host.perform { tell?(false, true) }
+        pause()
+        XCTAssertFalse(window.inLiveResize)
+        XCTAssertEqual(places.frames, [CGRect(x: 40, y: 30, width: 640, height: 360)])
+        XCTAssertEqual(places.ends, 1)
+        pull(stage) { draw(host, 640, 300) }
+        draw(host, 800, 300)
+        pause()
+        XCTAssertEqual([places.frames.count, places.ends], [2, 2])
+        XCTAssertEqual(places.frames.last?.size, CGSize(width: 800, height: 450), "the last size is drawn after the release")
+        stage.hold(true, pulled: true)
+        draw(host, 700, 300)
+        window.orderOut(nil)
+        window.orderFront(nil)
+        XCTAssertFalse(window.inLiveResize)
+    }
+
+    func testAPullThatEndsBeforeItsFirstFrameCounts() throws {
+        let (_, host, stage, places) = try film(ratio: Self.wide), size = CGSize(width: 640, height: 360)
+        pull(stage)
+        draw(host, 640, 180)
+        pause()
+        XCTAssertEqual(places.frames.map(\.size), [size])
+        for height in [360, 720] as [Float] {
+            pull(stage)
+            pause()
+            draw(host, 640, height)
+            pause()
+        }
+        XCTAssertEqual(places.frames.map(\.size), [size, size], "a press that pulled nothing is over after a pause")
+    }
+
+    func testTheBarThatLoomDrawsIsAPartOfTheSize() throws {
+        DesktopStage.frameInset = { _, _ in 36 }
+        let (_, host, stage, places) = try film(least: CGSize(width: 320, height: 180), most: 500)
+        for (height, asked) in [(200, []), (180, []), (500, []), (510, [500]), (170, [180])] as [(Float, [CGFloat])] {
+            places.frames = []
+            pull(stage) { draw(host, 400, height) }
+            pause()
+            XCTAssertEqual(places.frames.map(\.height), asked, "\(height)")
+        }
+    }
+
+    func testAnOrdinaryWindowKeepsEverySizeOfTheSystem() throws {
+        for bar in [0, 36] as [Float] {
+            DesktopStage.frameInset = { _, _ in bar }
+            let (window, host, stage, places) = try film(least: CGSize(width: 300, height: 170))
+            for (width, height) in [(320, 200), (300, 170), (200, 100), (900, 90)] as [(Float, Float)] {
+                draw(host, width, height)
+                XCTAssertTrue(window.inLiveResize)
+                pause()
+                XCTAssertFalse(window.inLiveResize)
+                pull(stage) { draw(host, width + 1, height) }
+                XCTAssertEqual(window.frame.size, CGSize(width: CGFloat(width + 1), height: CGFloat(height - bar)))
+            }
+            XCTAssertEqual(places.frames, [])
+        }
+    }
+
+    func testAWindowThatTheSystemPutsOnHalfOfTheScreenStaysOnIt() throws {
+        for snapsWhileCarried in [false, true] {
+            let (_, host, stage, places) = try film(most: 1920, ratio: Self.wide)
+            stage.hold(true, pulled: false)
+            if !snapsWhileCarried { stage.hold(false, pulled: false) }
+            host.stands(at: CGPoint(x: 960, y: 0))
+            draw(host, 960, 1040)
+            if snapsWhileCarried { stage.hold(false, pulled: false) }
+            pause()
+            XCTAssertEqual(places.frames, [CGRect(x: 960, y: 0, width: 960, height: 540)])
+        }
+    }
+
+    func testTheFirstPullStartsFromTheSizeThatTheSystemGave() throws {
+        let window = try window(), places = Places()
+        window.limits.aspectRatio = Self.wide
+        window.orderFront(nil)
+        let host = try XCTUnwrap(presenter.host(of: window))
+        draw(host, 640, 180)
+        LoomPresentedWindow.presenter = places
+        pull(try XCTUnwrap(host.stage)) { draw(host, 640, 270) }
+        pause()
+        XCTAssertEqual(places.frames.map(\.size), [CGSize(width: 480, height: 270)])
+    }
+
+    func testEveryLimitReachesTheHost() throws {
+        var told: [(UInt32, LoomWindowLimits)] = [], limits = LoomWindowLimits()
+        Desktop.limit = { told.append(($0, $1)) }
+        XCTAssertEqual([limits.hosted.most_width, limits.hosted.most_height], [.infinity, .infinity])
+        (limits.minimum, limits.maximum, limits.aspectRatio) = (CGSize(width: 1, height: 2), CGSize(width: 3, height: 4), CGSize(width: 5, height: 6))
+        let hosted = limits.hosted
+        XCTAssertEqual([hosted.least_width, hosted.least_height, hosted.most_width, hosted.most_height, hosted.ratio_width, hosted.ratio_height], [1, 2, 3, 4, 5, 6])
+        let window = try window()
+        window.minSize = CGSize(width: 1, height: 2)
+        window.orderFront(nil)
+        for _ in 0 ..< 2 { window.limits = limits }
+        presenter.end()
+        main.limits = limits
+        presenter.start(with: try DesktopStage(main, title: "Main"))
+        Desktop.main.start(at: nil, minimumSize: CGSize(width: 2, height: 2))
+        let id = told[0].0
+        XCTAssertEqual(told.map(\.0), [id, id, 0, 0])
+        XCTAssertNotEqual(id, 0)
+        var only = LoomWindowLimits(), changed = limits
+        (only.minimum, changed.minimum) = (limits.minimum, CGSize(width: 2, height: 2))
+        XCTAssertEqual(told.map(\.1), [only, limits, limits, changed])
+    }
+
+    func testMovesAndSizesAreHeardOnce() throws {
+        let (window, host, _, _) = try film()
+        var frames: [CGRect] = []
+        host.moved(to: WindowPlace(frame: window.frame))
+        window.onFrameChange = { [weak window] in window.map { frames.append($0.frame) } }
+        let byTheApp = CGRect(x: 90, y: 70, width: 320, height: 180), byTheUser = CGRect(x: 60, y: 50, width: 320, height: 180)
+        window.setFrame(byTheApp, display: true)
+        for frame in [byTheApp, byTheUser] {
+            host.stands(at: frame.origin)
+            host.moved(to: WindowPlace(frame: frame))
+        }
+        draw(host, 400, 180)
+        XCTAssertEqual(frames, [byTheApp, byTheUser, CGRect(x: 60, y: 50, width: 400, height: 180)])
+    }
+
+    func testAWindowOpensOnTopAndTheMainWindowCanBeRaisedAndDragged() throws {
+        var asked: [String] = []
+        Desktop.stayOnTop = { asked.append("\($0) top \($1)") }
+        Desktop.drag = { asked.append("\(Desktop.window.id) drag") }
+        let window = try window()
+        window.staysOnTop = true
+        window.orderFront(nil)
+        main.staysOnTop = true
+        main.drag()
+        XCTAssertEqual(asked, ["\(try XCTUnwrap(presenter.host(of: window)).id) top true", "0 top true", "0 drag"])
+    }
+
+    func testAWindowWithoutABorderDrawsOnItsOwnAndLeavesWithTheMainOne() throws {
+        let (_, focused, _, _) = try film { $0.isBorderless = true }
+        let (window, host, _, _) = try film { ($0.isBorderless, $0._canBecomeKey) = (true, false) }
+        XCTAssertEqual([focused, host].map { $0.screen?.paintsBackground }, [false, false])
+        XCTAssertEqual([Desktop.main, focused, host].map(\.movesByBackground), [false, true, true])
+        LoomPresentedWindow.presenter = presenter
+        Desktop.main.wasClosed?()
+        XCTAssertFalse(window.isVisible)
+        XCTAssertNil(presenter.host(of: window))
+    }
+
+    private final class Video: LoomHostView {
+        override var mouseDownCanMoveWindow: Bool { true }
+        override var isOpaque: Bool { true }
+    }
+
+    func testAVideoIsCarriedByItsPictureAndItsButtonKeepsThePress() throws {
+        var calls: [String] = []
+        Desktop.drag = { calls.append("drag") }
+        Desktop.move = { calls.append("move \($0) \(Desktop.screen?.pressedChild == nil)") }
+        let monitor = LoomView.input.monitor([.primaryDown, .primaryUp]) {
+            calls.append($0.eventKind == .primaryDown ? "down" : "up")
+            return false
+        }
+        defer { monitor.cancel() }
+        for isBorderless in [true, false] {
+            let content = try window(#"ZStack { Button("Play") { emit("play") }.frame(width: 60, height: 40) }.fillWidth().fillHeight()"#) { calls.append("play") }.root.subviews[0]
+            let (_, host, _, _) = try film {
+                $0.isBorderless = isBorderless
+                let video = Video(frame: $0.root.bounds)
+                content.frame = video.bounds
+                video.addSubview(content)
+                $0.fill(with: video)
+            }
+            host.movesByBackground = true
+            func heard(_ kind: UInt32, _ x: Float, _ y: Float, clicks: UInt32 = 1) -> [String] {
+                calls = []
+                host.perform { mouse(kind, x, y, 0, clicks, 0) }
+                return calls
+            }
+            XCTAssertEqual(heard(1, 160, 90) + heard(2, 160, 90), ["down", "up", "play"])
+            for clicks in [1, 2] as [UInt32] {
+                XCTAssertEqual(heard(1, 20, 20, clicks: clicks), ["down", isBorderless ? "drag" : "move \(clicks) true"])
+                XCTAssertEqual(host.screen?.pressedChild != nil, isBorderless)
+                XCTAssertEqual(heard(2, 20, 20, clicks: clicks), ["up"])
+                XCTAssertNil(host.screen?.pressedChild)
+            }
+        }
     }
 }
 #endif

@@ -18,6 +18,7 @@ final class HostWindow: LoomRenderWindow {
     }
     var documents: Documents?
     var movesByBackground = false
+    var isBorderless = false
     private var fling = LoomScrollFling()
     private var flung = CGPoint.zero
     var back: (() -> Bool)?
@@ -181,9 +182,12 @@ extension Desktop {
         return made
     }
 
+    static var onHold: (@escaping @convention(c) (Bool, Bool) -> Void) -> Void = { loom_host_on_hold($0) }
+
     static func followWindows() {
         loom_host_on_place { Desktop.window.moved(to: WindowPlace($0)) }
         loom_host_on_corner { Desktop.window.stands(at: CGPoint(x: Double($0), y: Double($1))) }
+        onHold { Desktop.window.stage?.hold($0, pulled: $1) }
         loom_host_on_window({ id in
             if let next = Desktop.windows[id] { Desktop.window = next }
         }, { id in

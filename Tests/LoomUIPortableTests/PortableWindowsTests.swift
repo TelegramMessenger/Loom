@@ -16,6 +16,9 @@ final class PortableWindowsTests: XCTestCase {
         func place(_ window: LoomPresentedWindow, _ frame: CGRect) { log.append("place \(Int(frame.minX)) \(Int(frame.width))") }
         func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool) { log.append("full \(full)") }
         func setTitle(_ window: LoomPresentedWindow, _ title: String) { log.append("title \(title)") }
+        func setOnTop(_ window: LoomPresentedWindow, _ onTop: Bool) { log.append("top \(onTop)") }
+        func limit(_ window: LoomPresentedWindow) { log.append("limit \(Int(window.minSize.width))") }
+        func drag(_ window: LoomPresentedWindow) { log.append("drag") }
     }
 
     private final class Window: LoomPresentedWindow {
@@ -81,6 +84,98 @@ final class PortableWindowsTests: XCTestCase {
         XCTAssertEqual(told, 1)
         window.close()
         XCTAssertEqual(told, 2)
+    }
+
+    func testAWindowResizedPastItsLimitsAsksForTheNearestAllowedSizeOnce() {
+        var changes = 0, ends = 0
+        (window.onFrameChange, window.onResizeEnd) = ({ changes += 1 }, { ends += 1 })
+        window.limits.maximum = CGSize(width: 400, height: 400)
+        window.limits.aspectRatio = CGSize(width: 2, height: 1)
+        presenter.log = []
+        func resize(_ width: CGFloat, _ height: CGFloat, _ end: LoomPresentedWindow.ResizeEnd = .pulled) {
+            window.root.frame.size = CGSize(width: width, height: height)
+            window.resizedBySystem()
+            window.resizeEnded(end)
+        }
+        resize(700, 200)
+        XCTAssertEqual(presenter.log, ["place 0 400"])
+        XCTAssertEqual([changes, ends], [1, 1])
+        resize(400, 200, .given)
+        XCTAssertEqual(presenter.log, ["place 0 400"])
+        XCTAssertEqual([changes, ends], [2, 1])
+        resize(300, 200)
+        XCTAssertEqual(presenter.log, ["place 0 400", "place 0 300"])
+    }
+
+    func testAWindowThatTheSystemKeepsTooLargeIsAskedTwiceUntilTheUserPullsItAgain() {
+        window.limits.maximum = CGSize(width: 100, height: 100)
+        presenter.log = []
+        for (width, end, asked) in [(300, .pulled, 1), (301, .given, 2), (302, .given, 2), (303, .carried, 3)] as [(CGFloat, LoomPresentedWindow.ResizeEnd, Int)] {
+            window.root.frame.size.width = width
+            window.resizeEnded(end)
+            XCTAssertEqual(presenter.log, Array(repeating: "place 0 100", count: asked))
+        }
+        window.turned(fullScreen: true)
+        window.resizeEnded(.pulled)
+        XCTAssertEqual(presenter.log.count, 3)
+    }
+
+    func testOneCorrectionDoesNotLeadToAnother() {
+        window.setFrame(CGRect(x: 0, y: 0, width: 320, height: 180), display: true)
+        window.limits.aspectRatio = CGSize(width: 16, height: 9)
+        presenter.log = []
+        window.frame.size.height = (window.frame.width / 1.7778).rounded(.down)
+        window.resizeEnded(.given)
+        XCTAssertEqual(window.frame.size, CGSize(width: 320, height: 179))
+        XCTAssertEqual(presenter.log, [])
+    }
+
+    func testTheLeastSizeIsOneOfTheLimits() {
+        window.minSize = CGSize(width: 150, height: 50)
+        XCTAssertEqual(window.limits.minimum, CGSize(width: 150, height: 50))
+        window.limits.minimum.width = 170
+        XCTAssertEqual(window.minSize, CGSize(width: 170, height: 50))
+        XCTAssertEqual(presenter.log, ["limit 150", "limit 170"])
+    }
+
+    func testTheFirstPullStartsFromTheFrameThatWasShown() {
+        window.limits.aspectRatio = CGSize(width: 2, height: 1)
+        window.orderOut(nil)
+        window.frame = CGRect(x: 50, y: 10, width: 400, height: 100)
+        window.orderFront(nil)
+        presenter.log = []
+        window.frame = CGRect(x: 50, y: 10, width: 400, height: 150)
+        window.resizeEnded(.pulled)
+        XCTAssertEqual(presenter.log, ["place 50 300"])
+    }
+
+    func testAWindowMovedByTheUserHoldsItsNewEdges() {
+        window.setFrame(CGRect(x: 10, y: 10, width: 200, height: 100), display: true)
+        window.isBorderless = true
+        window.limits.minimum = CGSize(width: 150, height: 50)
+        window.origin = CGPoint(x: 60, y: 10)
+        window.movedBySystem()
+        window.frame = CGRect(x: 160, y: 10, width: 100, height: 100)
+        window.resizeEnded(.pulled)
+        XCTAssertEqual(presenter.log, ["place 10 200", "limit 150", "place 110 150"])
+    }
+
+    func testTheAppSizesAWindowWithoutLimitsAndHearsIt() {
+        var frames: [CGRect] = []
+        window.onFrameChange = { [weak window] in window.map { frames.append($0.frame) } }
+        window.limits.minimum = CGSize(width: 150, height: 50)
+        let small = CGRect(x: 1, y: 2, width: 30, height: 20)
+        window.setFrame(small, display: true)
+        window.setFrame(small, display: true)
+        XCTAssertEqual(frames, [small])
+    }
+
+    func testAWindowIsDraggedAndKeptOnTop() {
+        window.staysOnTop = true
+        window.staysOnTop = true
+        window.drag()
+        window.staysOnTop = false
+        XCTAssertEqual(presenter.log, ["top true", "drag", "top false"])
     }
 
     func testContentFillsTheWindowAndFollowsItsSize() {

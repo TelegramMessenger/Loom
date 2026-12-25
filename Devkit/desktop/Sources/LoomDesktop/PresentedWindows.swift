@@ -1,6 +1,7 @@
 #if LOOM_PORTABLE
 import CLoomHost
 import Foundation
+import LoomCore
 import LoomNavigation
 import LoomRenderer
 @_spi(LoomDesktop) import LoomUI
@@ -26,6 +27,7 @@ final class PresentedWindows: LoomWindowPresenter {
     func start(with stage: DesktopStage) {
         (main, runs) = (stage.window, true)
         Desktop.main.wasClosed = { [weak self] in self?.mainClosed() }
+        if let window = main as? LoomPresentedWindow { prepare(Desktop.main, for: window) }
         loom_host_on_close { PresentedWindows.shared.allowsClosing(Desktop.windows[$0]) }
         let early = waiting
         waiting = []
@@ -50,7 +52,7 @@ final class PresentedWindows: LoomWindowPresenter {
         do {
             let host = try Desktop.makeWindow { _ in
                 let stage = try DesktopStage(window, title: window.title)
-                stage.screen.paintsBackground = !floats
+                stage.screen.paintsBackground = !floats && !window.isBorderless
                 stage.show()
             }
             shown[ObjectIdentifier(window)] = Shown(host: host, floats: floats, owner: floats ? keyOwner : nil)
@@ -61,10 +63,18 @@ final class PresentedWindows: LoomWindowPresenter {
                 settle()
             }
             if floats { loom_host_float_window(host.id) }
-            host.open(window.title, size: size, at: window.origin == .zero && !floats ? nil : WindowPlace(frame: window.frame), minimumSize: window.minSize == .zero ? nil : window.minSize)
+            (host.movesByBackground, host.isBorderless) = (window.isBorderless, window.isBorderless)
+            if window.isBorderless { loom_host_bare_window(host.id) }
+            prepare(host, for: window)
+            host.open(window.title, size: size, at: window.origin == .zero && !floats && !window.isBorderless ? nil : WindowPlace(frame: window.frame), minimumSize: nil)
         } catch {
             Log.warn("\(error)")
         }
+    }
+
+    private func prepare(_ host: HostWindow, for window: LoomPresentedWindow) {
+        if window.limits != LoomWindowLimits() { Desktop.limit(host.id, window.limits) }
+        if window.staysOnTop { Desktop.stayOnTop(host.id, true) }
     }
 
     func withdraw(_ window: LoomPresentedWindow) {
@@ -90,6 +100,15 @@ final class PresentedWindows: LoomWindowPresenter {
 
     func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool) { host(of: window)?.stage?.turn(fullScreen: full) }
     func setTitle(_ window: LoomPresentedWindow, _ title: String) {}
+    func setOnTop(_ window: LoomPresentedWindow, _ onTop: Bool) { if let host = host(of: window) { Desktop.stayOnTop(host.id, onTop) } }
+    func limit(_ window: LoomPresentedWindow) { if let host = host(of: window) { Desktop.limit(host.id, window.limits) } }
+
+    func drag(_ window: LoomPresentedWindow) {
+        host(of: window)?.whenOpen {
+            Desktop.drag()
+            Desktop.signal()
+        }
+    }
 
     func becameKey(_ window: LoomViewWindow) {
         guard runs, window.canBecomeKey else { return }
@@ -133,5 +152,6 @@ final class PresentedWindows: LoomWindowPresenter {
 
 extension HostWindow {
     var presented: LoomPresentedWindow? { stage?.window as? LoomPresentedWindow }
+    func movedBySystem() { presented?.movedBySystem() }
 }
 #endif

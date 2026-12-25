@@ -31,6 +31,7 @@ const MODIFIERS: [(u32, u32, u32); 9] = [
     (126, 0x5C, 0xE05C),
 ];
 const BUTTONS: [(u32, u32); 3] = [(0x04, 2), (0x05, 8), (0x06, 9)];
+const PULLS: [u32; 2] = [1, 3];
 
 #[derive(Debug, PartialEq)]
 pub enum Event {
@@ -119,15 +120,18 @@ impl Server {
 
     fn select(&self) -> Result<(), Box<dyn Error>> {
         let keys = XIEventMask::RAW_KEY_PRESS | XIEventMask::RAW_KEY_RELEASE;
-        let mask = keys | XIEventMask::RAW_BUTTON_PRESS | XIEventMask::RAW_BUTTON_RELEASE;
+        self.select_only(keys | XIEventMask::RAW_BUTTON_PRESS | XIEventMask::RAW_BUTTON_RELEASE)
+    }
+
+    fn select_only(&self, mask: XIEventMask) -> Result<(), Box<dyn Error>> {
         let events = [EventMask { deviceid: Device::ALL_MASTER.into(), mask: vec![mask] }];
         Ok(self.connection.xinput_xi_select_events(self.root, &events)?.check()?)
     }
 
-    fn follow(&self, stop: &UnixStream, heard: impl Fn(Event)) -> Result<(), Box<dyn Error>> {
+    fn follow(&self, stop: &UnixStream, heard: impl Fn(&protocol::Event)) -> Result<(), Box<dyn Error>> {
         loop {
             while let Some(event) = self.connection.poll_for_event()? {
-                translate(&event).into_iter().for_each(&heard);
+                heard(&event);
             }
             let mut sources = [PollFd::new(self.connection.stream(), PollFlags::IN), PollFd::new(stop, PollFlags::IN)];
             match poll(&mut sources, None) {
@@ -147,6 +151,10 @@ impl Server {
             }
         }
         Ok(false)
+    }
+
+    fn pulls(&self) -> bool {
+        PULLS.into_iter().any(|number| self.holds_button(number).unwrap_or(false))
     }
 
     fn holds_key(&self, code: u32) -> Result<bool, Box<dyn Error>> {
@@ -174,8 +182,24 @@ impl Listener {
             return None;
         }
         server.select().ok()?;
+        Self::follow(server, move |_, event| translate(event).into_iter().for_each(&heard))
+    }
+
+    pub fn release(heard: impl Fn() + Send + 'static) -> Option<Self> {
+        let server = Server::connect()?;
+        server.select_only(XIEventMask::RAW_BUTTON_RELEASE).ok()?;
+        let tell = move |server: &Server| {
+            if !server.pulls() {
+                heard();
+            }
+        };
+        tell(&server);
+        Self::follow(server, move |server, _| tell(server))
+    }
+
+    fn follow(server: Server, heard: impl Fn(&Server, &protocol::Event) + Send + 'static) -> Option<Self> {
         let (stop, stopped) = UnixStream::pair().ok()?;
-        let listen = move || _ = server.follow(&stopped, heard);
+        let listen = move || _ = server.follow(&stopped, |event| heard(&server, event));
         thread::Builder::new().name("loom-raw-input".into()).spawn(listen).ok()?;
         Some(Self { _stop: stop })
     }
@@ -187,6 +211,10 @@ pub fn scan_code(_: u32) -> u32 {
 
 pub fn is_down(key: u32) -> bool {
     Server::connect().is_some_and(|server| server.holds(key).unwrap_or(false))
+}
+
+pub fn is_pulled() -> bool {
+    Server::connect().is_some_and(|server| server.pulls())
 }
 
 #[cfg(test)]
@@ -301,6 +329,36 @@ mod tests {
         fake(KEY_RELEASE_EVENT, 38);
         assert!(!is_down(0x126) && !is_down(0xA3));
         assert!(events.recv_timeout(Duration::from_millis(200)).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires a private X11 server and GPUI_TEST_ISOLATED_DISPLAY=$DISPLAY"]
+    fn a_release_is_heard_while_another_program_holds_the_pointer() {
+        assert_eq!(std::env::var("GPUI_TEST_ISOLATED_DISPLAY").unwrap(), std::env::var("DISPLAY").unwrap());
+        keep_the_server_up();
+        let other = Server::connect().unwrap();
+        let connection = &other.connection;
+        let fake = |kind: u8, detail: u8| connection.xtest_fake_input(kind, detail, 0, x11rb::NONE, 0, 0, 0).unwrap().check().unwrap();
+        let listen = || {
+            let (sender, receiver) = mpsc::channel();
+            (Listener::release(move || _ = sender.send(())).unwrap(), receiver)
+        };
+        assert!(listen().1.recv_timeout(Duration::from_secs(5)).is_ok());
+        for pulled in PULLS {
+            fake(BUTTON_PRESS_EVENT, pulled as u8);
+            assert!(is_pulled());
+            let (_listener, released) = listen();
+            let events = protocol::xproto::EventMask::BUTTON_RELEASE;
+            let grab = connection.grab_pointer(false, other.root, events, GrabMode::ASYNC, GrabMode::ASYNC, x11rb::NONE, x11rb::NONE, x11rb::CURRENT_TIME);
+            assert_eq!(grab.unwrap().reply().unwrap().status, protocol::xproto::GrabStatus::SUCCESS);
+            fake(BUTTON_PRESS_EVENT, 8);
+            fake(BUTTON_RELEASE_EVENT, 8);
+            assert!(released.recv_timeout(Duration::from_millis(300)).is_err());
+            fake(BUTTON_RELEASE_EVENT, pulled as u8);
+            assert!(released.recv_timeout(Duration::from_secs(5)).is_ok());
+            assert!(!is_pulled());
+            connection.ungrab_pointer(x11rb::CURRENT_TIME).unwrap().check().unwrap();
+        }
     }
 
     #[test]

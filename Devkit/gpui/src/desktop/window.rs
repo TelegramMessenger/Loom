@@ -1,11 +1,11 @@
-use super::{access, drag_out, drops, field, frame, glass, glide::Momentum, held_keys, media, panes, place, shield, stage, stages, stay, surface, text};
+use super::{access, carry, drag_out, drops, field, frame, glass, glide::Momentum, held_keys, media, panes, place, shield, stage, stages, stay, surface, text, wm};
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
     App, AppContext, AsyncApp, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions, Pixels, canvas, div, px, size,
+    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
+    WindowHandle, WindowKind, WindowOptions, Pixels, Point, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use safer_ffi::prelude::*;
@@ -49,6 +49,7 @@ struct Pending {
     hide: bool,
     full_screen: Option<Option<bool>>,
     moves: Option<u32>,
+    drags: bool,
     takes_mouse: Option<bool>,
 }
 
@@ -541,6 +542,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if let Some(clicks) = pending.moves.filter(|_| turns) {
         if clicks == 2 { window.titlebar_double_click() } else { window.start_window_move() }
     }
+    if pending.drags && turns {
+        carry::start(window, cx);
+    }
     if let Some(takes) = pending.takes_mouse {
         window.set_input_region(if takes { None } else { Some(&[]) });
     }
@@ -813,6 +817,12 @@ pub(super) fn left(window: &mut Window, cx: &mut App) {
     settle(window, cx);
 }
 
+pub(super) fn release_press(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    drag_out::released();
+    input(|h| (h.mouse)(2, position.x.into(), position.y.into(), 0, 1, mask(window.modifiers())));
+    settle(window, cx);
+}
+
 pub(super) fn close(window: &mut Window) {
     if !stay::takes_close(panes::current(), window) {
         window.remove_window();
@@ -826,6 +836,9 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
         if phase.bubble() && (!cx.has_active_drag() || drag_out::carries_text()) && !drag_out::takes_moves() {
             panes::enter(window);
+            if carry::moved(e.pressed_button.is_some(), window, cx) {
+                return;
+            }
             if drag_out::lost_release(e.pressed_button) {
                 cancel_press();
                 settle(window, cx);
@@ -841,6 +854,9 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
         if phase.bubble() && !drag_out::replaying() {
             panes::enter(window);
+            if e.button == MouseButton::Left {
+                carry::pressed(window, cx);
+            }
             if frame::press(e.position, e.button, e.click_count, window, cx) {
                 input(|h| (h.mouse)(5, -1., -1., button(e.button), 1, mask(e.modifiers)));
                 settle(window, cx);
@@ -866,7 +882,7 @@ fn listen(window: &mut Window) {
         }
         if phase.bubble() && (!cx.has_active_drag() || carries_text) {
             panes::enter(window);
-            if frame::release(e.position, window, cx) {
+            if frame::release(e.position, window, cx) || e.button == MouseButton::Left && carry::released(e.position, window, cx) {
                 return;
             }
             let clicks = e.click_count as u32;
@@ -1001,6 +1017,7 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     super::window_icon::show(pane, window);
     place::scale(pane, window, cx);
+    wm::apply(pane, window);
     surface::opened();
     surface::set_visible(window.is_visible());
     if let Some(id) = IDENTITY.with_borrow(Option::clone) {
@@ -1051,6 +1068,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     let bounds = cx.observe_window_bounds(window, |_, window, cx| {
         panes::enter(window);
         place::moved(window, cx);
+        carry::changed(window, cx);
+        wm::apply(panes::current(), window);
         #[cfg(target_os = "windows")]
         super::web::moved();
     });
@@ -1128,6 +1147,10 @@ pub(super) fn ask_move(clicks: u32) {
     PENDING.with_borrow_mut(|p| p.moves = Some(clicks));
 }
 
+pub(super) fn ask_drag() {
+    PENDING.with_borrow_mut(|p| p.drags = true);
+}
+
 pub(super) fn change_windows(cx: &mut App) {
     open_asked(cx);
     panes::close_asked(cx);
@@ -1137,7 +1160,7 @@ pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
         let near = if cfg!(target_os = "macos") { None } else { panes::front_display(cx) };
         let options = match place::floating(asked.id, cx) {
-            Some((frame, kind)) => floating_options(frame, kind),
+            Some((frame, kind)) => floating_options(asked.id, frame, kind),
             None => options(asked.id, asked.title, place::extent(asked.width, asked.height), near, cx),
         };
         let window = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
@@ -1161,15 +1184,18 @@ fn await_later(id: u32, window: Task<gpui::Result<WindowHandle<Screen>>>, cx: &m
     .detach();
 }
 
-fn floating_options(frame: Bounds<Pixels>, kind: WindowKind) -> WindowOptions {
+fn floating_options(id: u32, frame: Bounds<Pixels>, kind: WindowKind) -> WindowOptions {
     let (frame, display_id) = place::destination(frame);
+    let is_resizable = kind == WindowKind::Normal;
     WindowOptions {
         display_id,
         window_bounds: Some(WindowBounds::Windowed(frame)),
         titlebar: None,
         focus: false,
         kind,
-        is_resizable: false,
+        is_resizable,
+        window_min_size: wm::least(id).filter(|_| is_resizable),
+        window_decorations: is_resizable.then_some(WindowDecorations::Client),
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     }
@@ -1271,6 +1297,7 @@ pub fn loom_host_run(
                     let switched = signalled && super::screen_reader::changed();
                     cx.update(|cx| {
                         change_windows(cx);
+                        wm::change_asked(cx);
                         place::move_asked(cx);
                         for handle in panes::windows() {
                             let _ = handle.update(cx, |_, window, cx| {
@@ -1754,6 +1781,16 @@ mod tests {
     }
     extern "C" fn paste() {
         RECEIVED.with_borrow_mut(|r| r.push(Received::Paste));
+    }
+
+    #[test]
+    fn a_window_without_a_border_keeps_its_least_size() {
+        let frame = Bounds::new(gpui::point(px(40.), px(20.)), size(px(320.), px(180.)));
+        let least = |kind| floating_options(96, frame, kind).window_min_size;
+        assert_eq!(least(WindowKind::Normal), None);
+        wm::loom_host_limit_window(96, wm::LoomHostLimits { least_width: 120., least_height: 67.5, ..Default::default() });
+        assert_eq!(least(WindowKind::Normal), Some(size(px(120.), px(67.5))));
+        assert_eq!(least(WindowKind::PopUp), None);
     }
 
     fn received(strokes: &[&'static str]) -> Vec<Vec<Received>> {

@@ -10,7 +10,9 @@ mod x11;
 #[cfg(target_os = "windows")]
 use self::windows::{Event, Listener, is_down, scan_code};
 #[cfg(target_os = "linux")]
-use self::x11::{Event, Listener, is_down, scan_code};
+pub use self::x11::{Listener, is_pulled};
+#[cfg(target_os = "linux")]
+use self::x11::{Event, is_down, scan_code};
 
 static ACTIVE: Mutex<Option<(u32, Listener)>> = Mutex::new(None);
 

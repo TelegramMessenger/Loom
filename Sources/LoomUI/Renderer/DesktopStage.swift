@@ -1211,11 +1211,31 @@ public final class DesktopStage: LoomWindowSystem {
         if arranged {
             window.inLiveResize = true
             resizeEnd?.cancel()
-            let end = DispatchWorkItem { [weak self] in self?.window.inLiveResize = false }
-            resizeEnd = end
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.resizePause, execute: end)
+            if !isHeld { afterPause { $0.endResize($0.lateEnd) } }
         }
         window.root.frame = content
+        guard let window = window as? LoomPresentedWindow else { return }
+        arranged ? window.resizedBySystem() : window.settle()
+    }
+
+    public func hold(_ isHeld: Bool, pulled: Bool) {
+        self.isHeld = isHeld
+        resizeEnd?.cancel()
+        guard !isHeld else { return }
+        lateEnd = pulled ? .pulled : window.inLiveResize ? .carried : .given
+        afterPause { $0.window.inLiveResize ? $0.endResize($0.lateEnd) : ($0.lateEnd = .given) }
+    }
+
+    private func afterPause(_ action: @escaping (DesktopStage) -> Void) {
+        let end = DispatchWorkItem { [weak self] in self.map(action) }
+        resizeEnd = end
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.resizePause, execute: end)
+    }
+
+    private func endResize(_ end: LoomPresentedWindow.ResizeEnd) {
+        window.inLiveResize = false
+        lateEnd = .given
+        (window as? LoomPresentedWindow)?.resizeEnded(end)
     }
 
     public func arrange(in size: CGSize, scale: Double, time: Double) {
@@ -1656,6 +1676,8 @@ public final class DesktopStage: LoomWindowSystem {
 
     private var isExcluded: Bool { window.captureExclusion != nil }
     private var resizeEnd: DispatchWorkItem?
+    private var isHeld = false
+    private var lateEnd = LoomPresentedWindow.ResizeEnd.given
 
     public func awaitsPictures() -> Bool {
         let current = loaded.values.filter { $0.turn == turn }
