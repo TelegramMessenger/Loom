@@ -669,13 +669,14 @@ public final class HostMenu {
         var items = items, parentRow: Int?
         for index in levels.indices {
             let places = Dictionary(levels[index].rows.enumerated().map { ($1.item.id, $0) }, uniquingKeysWith: { first, _ in first }), former = items.map { places[$0.id] }
-            let childRow = levels.dropFirst(index + 1).first.flatMap { former.firstIndex(of: $0.parentRow) }.flatMap { items[$0].children.isEmpty ? nil : $0 }
+            let childRow = levels.dropFirst(index + 1).first.flatMap { former.firstIndex(of: $0.parentRow) }.flatMap { items[$0].entry.enabled && !items[$0].children.isEmpty ? $0 : nil }
             if childRow == nil { dismiss(from: index + 1) }
             let old = levels[index]
             var level = measure(items, parentRow: parentRow)
             level.frame = kept(CGRect(x: rightToLeft ? old.frame.maxX - level.frame.width : old.frame.minX, y: old.frame.minY, width: level.frame.width, height: level.frame.height))
             level.scroll = min(old.scroll, level.overflow)
             level.loadedMoreCount = old.rows.count == level.rows.count ? old.loadedMoreCount : nil
+            levels[index].frame = level.frame
             let resting = pointer.flatMap { self.level(at: $0) == index ? level.pointerRows(at: $0, includingHighlight: true).highlighted : nil }
             (level.panel, level.state) = (old.panel, old.state)
             let opens = level.state.update(items.map(\.entry), former: former, hovered: resting.flatMap { items[$0].entry.enabled ? $0 : nil })

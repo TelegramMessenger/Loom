@@ -149,6 +149,31 @@ final class PortableMenuTests: XCTestCase {
         XCTAssertNil(menu.levels[0].selected)
     }
 
+    func testATimerThatFoundNoSubmenuDoesNotStopTheNextOne() throws {
+        let source = NSObject(), entries = [LoomMenuEntry(title: "Reply"), LoomMenuEntry(title: "Copy", submenu: three), LoomMenuEntry(title: "Delete")], menu = try open(entries)
+        menu.levels[0].source = source
+        _ = window.send(HostEvent(.moved, in: window, at: CGPoint(x: shown(menu).midX, y: shown(menu).minY + 40)))
+        for (rows, levels) in [(three, [nil]), (entries, [nil, 1])] {
+            menu.update(source: source, entries: rows)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.3))
+            XCTAssertEqual(menu.levels.map(\.parentRow), levels)
+        }
+    }
+
+    func testAnUpdateClosesASubmenuWhoseRowIsSwitchedOffOrThatHasNoRows() throws {
+        let source = NSObject(), child = NSObject(), on = LoomMenuEntry(title: "Mute", submenu: three, source: child)
+        let menu = try open([on]), off = LoomMenuEntry(title: "Mute", enabled: false, submenu: three, source: child)
+        menu.levels[0].source = source
+        for (updated, entries) in [(source, [off]), (child, [])] {
+            menu.update(source: source, entries: [on])
+            menu.presentSubmenu(from: menu.levels[0], row: 0)
+            XCTAssertEqual(menu.levels.count, 2)
+            menu.update(source: updated, entries: entries)
+            XCTAssertEqual(menu.levels.count, 1)
+            XCTAssertNil(menu.levels[0].selected)
+        }
+    }
+
     func testASubmenuOpensBesideItsRowAndClosesWithTheMenu() throws {
         let menu = try open([LoomMenuEntry(title: "Mute", submenu: three), LoomMenuEntry(title: "Pin")])
         menu.presentSubmenu(from: menu.levels[0], row: 0)

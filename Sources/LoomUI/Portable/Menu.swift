@@ -360,7 +360,7 @@ public final class LoomMenuPresenter {
         for (index, level) in levels.enumerated() where level.source === source {
             if entries.isEmpty, index > 0 { return dismiss(from: index) }
             if let row = levels.dropFirst(index + 1).first?.parentRow,
-               !entries.indices.contains(row) || !entries[row].opensSubmenu(titled: level.entries[row].title, from: level.entries[row].source) { dismiss(from: index + 1) }
+               !entries.indices.contains(row) || !entries[row].enabled || !entries[row].opensSubmenu(titled: level.entries[row].title, from: level.entries[row].source) { dismiss(from: index + 1) }
             entriesRevision &+= 1
             for affected in levels.dropFirst(index) where affected.hoverTimer != nil { arm(affected, nil) }
             let opening = level.state.update(entries, former: entries.indices.map { level.entries.indices.contains($0) ? $0 : nil },
@@ -377,6 +377,7 @@ public final class LoomMenuPresenter {
 
     private func openSoon(_ level: Level, _ row: Int) {
         level.submenuTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.submenuDelay, repeats: false) { [weak self, weak level] _ in
+            level?.submenuTimer = nil
             guard let self, let level, !self.isClosed, self.row(in: level, at: LoomMenuScreen.pointer) == row else { return }
             self.presentSubmenu(from: level, row: row)
         }

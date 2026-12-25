@@ -116,6 +116,27 @@ final class HostMenuCourseTests: HostMenuTestCase {
         XCTAssertEqual(selected(screen), [nil])
     }
 
+    func testARowThatAnUpdateSwitchesOffClosesItsSubmenu() throws {
+        let screen = try show(two, then: two.replacingOccurrences(of: "\"id\": \"mute\"", with: "\"id\": \"mute\", \"enabled\": false"))
+        try rest(screen, on: 0, until: 0.2)
+        XCTAssertTrue(screen.takes("down", modifiers: 0))
+        XCTAssertEqual(selected(screen), [0, 0])
+        screen.send("later")
+        XCTAssertEqual(titles(screen), [["Mute", "Move"]])
+        XCTAssertEqual(selected(screen), [nil])
+        XCTAssertTrue(screen.takes("enter", modifiers: 0))
+        XCTAssertEqual(delivered(), [])
+    }
+
+    func testARowThatAnUpdatePutsUnderAStillPointerIsLitAndOpensItsSubmenu() throws {
+        let screen = try show("[\"Reply\"]", then: "[\"Reply\", [\"title\": \"Move\", \"id\": \"move\", \"items\": [\"Work\"]]]"), frame = try XCTUnwrap(screen.hostMenu?.levels.first).frame
+        screen.move(CGPoint(x: frame.midX, y: frame.maxY + 10), held: false)
+        screen.send("later")
+        XCTAssertEqual(try XCTUnwrap(screen.hostMenu?.levels.first).state.hovered, 1)
+        screen.frame(size, scale: 1, time: 0.2)
+        XCTAssertEqual(titles(screen), [["Reply", "Move"], ["Work"]])
+    }
+
     func testTheLitRowIsTheChosenOneOrTheOneUnderThePointer() throws {
         func picture(_ steps: [String]) throws -> Data {
             let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
