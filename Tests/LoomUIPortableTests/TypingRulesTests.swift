@@ -12,7 +12,7 @@ final class TypingRulesTests: XCTestCase {
     }
 
     private func typed(_ kinds: LoomTextCheckingSession.SubstitutionKinds, _ text: String, _ languages: [String] = ["en"]) -> String {
-        let result = NSMutableString()
+        let result = NSMutableString(string: "")
         for letter in text.map(String.init) {
             result.append(letter)
             let caret = result.length, found = LoomTypingRules.substitutions(kinds, in: result, range: NSRange(location: 0, length: caret), languages: languages)
@@ -28,6 +28,8 @@ final class TypingRulesTests: XCTestCase {
             XCTAssertEqual(change(.quote, "\"Yes,\" they said (\"now\").", ["en"]), "“Yes,” they said (“now”).")
             XCTAssertEqual(change(.quote, "\"The word 'yes' is short\"", ["en"]), "“The word ‘yes’ is short”")
             XCTAssertEqual(change(.quote, "It's the dogs' dinner, don't", ["en"]), "It’s the dogs’ dinner, don’t")
+            XCTAssertEqual(change(.quote, "\"She said \"hi\" to me\"", ["en"]), "“She said “hi” to me”")
+            XCTAssertEqual(change(.quote, "\"rock 'n roll\" and \"jazz\"", ["en"]), "“rock ‘n roll” and “jazz”")
             XCTAssertEqual(change(.quote, "\"one\"\n\"two\"", ["en"]), "“one”\n“two”")
             XCTAssertEqual(change(.quote, "👍 \"👍\"", ["en"]), "👍 “👍”")
         }
@@ -37,6 +39,8 @@ final class TypingRulesTests: XCTestCase {
         for change in [applied, typed] {
             XCTAssertEqual(change(.quote, "Он сказал \"да\"", ["en"]), "Он сказал «да»")
             XCTAssertEqual(change(.quote, "«Фильм \"Дом\"»", ["ru"]), "«Фильм „Дом“»")
+            XCTAssertEqual(change(.quote, "\"Фильм \"Дом\" и 'Лес'\", \"да\"", ["ru"]), "«Фильм „Дом“ и „Лес“», «да»")
+            XCTAssertEqual(change(.quote, "Sie sagt \"ja 'nein' ja\"", ["de"]), "Sie sagt „ja ‚nein‘ ja“")
             XCTAssertEqual(change(.quote, "Sie sagt \"ja\"", ["de"]), "Sie sagt „ja“")
             XCTAssertEqual(change(.quote, "Sie sagt \"ja\"", ["ru", "de"]), "Sie sagt „ja“")
             XCTAssertEqual(change(.quote, "She says \"yes\"", ["ru"]), "She says “yes”")

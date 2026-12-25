@@ -8,6 +8,8 @@ struct LoomQuoteMarks: Equatable {
     let innerOpen: String
     let innerClose: String
 
+    var nestsDoubles: Bool { !["\u{2018}", "\u{2019}", "\u{201A}", "\u{2039}", "\u{203A}"].contains(innerOpen) }
+
     init(open: String, close: String, innerOpen: String, innerClose: String) {
         (self.open, self.close, self.innerOpen, self.innerClose) = (open, close, innerOpen, innerClose)
     }
@@ -46,8 +48,8 @@ enum LoomTypingRules {
 
     static func quotes(in letters: [UInt16], languages: [String]) -> [Candidate] {
         guard letters.contains(where: { $0 == doubleQuote || $0 == quote }) else { return [] }
-        var result: [Candidate] = [], opened: [UInt16] = [], known: [LoomSpellingScript?: LoomQuoteMarks] = [:]
-        var script: LoomSpellingScript?
+        var result: [Candidate] = [], known: [LoomSpellingScript?: LoomQuoteMarks] = [:]
+        var opened: [Bool] = [], script: LoomSpellingScript?
         for (at, letter) in letters.enumerated() {
             if let found = LoomSpellingScript(letter) { script = found }
             if isNewline(letter) { opened = [] }
@@ -55,21 +57,21 @@ enum LoomTypingRules {
             known[script] = marks
             guard letter == doubleQuote || letter == quote else {
                 let shown = String(decoding: [letter], as: UTF16.self)
-                if let kind = opened.last, shown == (kind == quote ? marks.innerClose : marks.close) || kind == doubleQuote && opened.count > 1 && shown == marks.innerClose {
-                    if !(kind == quote && isInsideWord(at, letters)) { opened.removeLast() }
+                if let place = opened.lastIndex(where: { shown == ($0 ? marks.innerClose : marks.close) }) {
+                    if !isInsideWord(at, letters) { opened.removeSubrange(place...) }
                 } else if shown == marks.open || shown == marks.innerOpen {
-                    opened.append(shown == marks.open ? doubleQuote : quote)
+                    opened.append(shown != marks.open)
                 }
                 continue
             }
             let before = at > 0 ? letters[at - 1] : nil
             func add(_ replacement: String) { result.append(Candidate(kind: .quote, range: NSRange(location: at, length: 1), replacement: replacement)) }
             if before.map({ isOpening($0, marks) }) ?? true {
-                add(letter == quote || opened.contains(doubleQuote) ? marks.innerOpen : marks.open)
-                opened.append(letter)
-            } else if let place = opened.lastIndex(of: letter), !isInsideWord(at, letters) {
-                let isInner = letter == quote || opened[..<place].contains(doubleQuote)
-                add(isInner ? marks.innerClose : marks.close)
+                let isInner = letter == quote || marks.nestsDoubles && !opened.isEmpty
+                add(isInner ? marks.innerOpen : marks.open)
+                opened.append(isInner)
+            } else if !isInsideWord(at, letters), let place = opened.lastIndex(where: { letter == quote ? $0 : marks.nestsDoubles || !$0 }) {
+                add(opened[place] ? marks.innerClose : marks.close)
                 opened.removeSubrange(place...)
             } else if letter == quote {
                 if before.map(isDigit) != true { add("\u{2019}") }
