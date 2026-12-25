@@ -1118,10 +1118,8 @@ struct Parser {
             let e = try expr()
             try expect(")")
             return e
-        case .spreadRecord:
-            next()
-            return try parseSpreadRecord(closing: "}", loc: l)
-        case .bracket: return try bracketExpression(l)
+        case .spreadRecord: return try collectionExpression(closing: "}", loc: l)
+        case .bracket: return try collectionExpression(closing: "]", loc: l)
         case .invalid: throw unexpectedExpression()
         }
     }
@@ -1235,14 +1233,14 @@ struct Parser {
         return .record(fields)
     }
 
-    private mutating func bracketExpression(_ l: Location) throws -> ExprAST {
+    private mutating func collectionExpression(closing: String, loc l: Location) throws -> ExprAST {
         next()
-        if isSymbol(":") { next(); try expect("]"); return .record([]) }
-        if isSymbol("...") { return try parseSpreadRecord(closing: "]", loc: l) }
+        if isSymbol(":") { next(); try expect(closing); return .record([]) }
+        let leadingSpread = isSymbol("...")
         var items: [ExprAST] = []
         var fields: [(String, ExprAST)] = []
         var spreadParts: [ExprAST] = []
-        while !isSymbol("]") {
+        while !isSymbol(closing) {
             if isSymbol("...") {
                 guard items.isEmpty else { throw error("record spread cannot mix with list items") }
                 if !fields.isEmpty { spreadParts.append(.record(fields)); fields = [] }
@@ -1250,9 +1248,9 @@ struct Parser {
                 spreadParts.append(try expr())
             } else {
                 let first = try expr()
-                if isSymbol(":") {
+                if leadingSpread || isSymbol(":") {
                     guard items.isEmpty else { throw error("record fields cannot mix with list items") }
-                    next()
+                    try expect(":")
                     let key: String
                     switch first {
                     case let .literal(v): key = v.text
@@ -1266,42 +1264,16 @@ struct Parser {
                     items.append(first)
                 }
             }
-            if isSymbol(",") { next() } else if !isSymbol("]") { throw error("expected ',' or ']'") }
+            if isSymbol(",") { next() } else if !isSymbol(closing) { throw error("expected ',' or '\(closing)'") }
         }
         next()
         if !spreadParts.isEmpty {
             if !fields.isEmpty { spreadParts.append(.record(fields)) }
+            if leadingSpread && spreadParts.count > 16 { throw error("record spread needs 1…16 segments") }
             return .call("$mergeRecord", spreadParts, l)
         }
         if !fields.isEmpty { return .record(fields) }
         return .list(items)
-    }
-
-    mutating func parseSpreadRecord(closing: String, loc l: Location) throws -> ExprAST {
-        var parts: [ExprAST] = []
-        var fields: [(String, ExprAST)] = []
-        while !isSymbol(closing) {
-            if isSymbol("...") {
-                if !fields.isEmpty { parts.append(.record(fields)); fields = [] }
-                next()
-                parts.append(try expr())
-            } else {
-                let first = try expr()
-                try expect(":")
-                let key: String
-                switch first {
-                case let .literal(v): key = v.text
-                case let .ident(n, _): key = n
-                default: throw error("record keys must be names or strings")
-                }
-                fields.append((key, try expr()))
-            }
-            if isSymbol(",") { next() } else if !isSymbol(closing) { throw error("expected ',' or '\(closing)'") }
-        }
-        next()
-        if !fields.isEmpty { parts.append(.record(fields)) }
-        guard !parts.isEmpty, parts.count <= 16 else { throw error("record spread needs 1…16 segments") }
-        return .call("$mergeRecord", parts, l)
     }
 
     func isMethodCall() -> Bool {
