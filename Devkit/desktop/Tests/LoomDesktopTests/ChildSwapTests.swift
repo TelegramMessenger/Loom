@@ -137,6 +137,45 @@ final class ChildSwapTests: XCTestCase {
         }
     }
 
+    func testAViewOnTheNewPageFliesFromItsMatchOnTheOldPage() throws {
+        for transition in ["fade", "pushFromRight", "moveInFromTop"] {
+            let screen = try Screen(document: LoomCompiler.compile("""
+            state page = 0
+            on turn() { page += 1 }
+            ZStack(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    if page == 0 { VStack { Image("old").frame(width: 10, height: 10).matchedGeometry("dot") } }
+                    else { Rect().frame(width: 100, height: 10); if page == 1 { VStack { Image("new").frame(width: 10, height: 10).matchedGeometry("dot").animation("linear", duration: 1) }.margin(leading: 60) } }
+                    if page < 2 { Image("stays").frame(width: 10, height: 10).matchedGeometry("side") }
+                }.frame(width: 100, height: 40).contentTransition("\(transition)")
+                if page == 2 { for name in ["dot", "side"] key name { Image(name).frame(width: 10, height: 10).matchedGeometry(name).animation("linear", duration: 1) } }
+            }.fillWidth().fillHeight()
+            """), title: "", size: size, state: [:])
+            var drawn: [String: CGFloat] = [:]
+            screen.painter.art = { name, canvas, rect in
+                drawn[name] = canvas.t.bounds(rect).minX
+                return true
+            }
+            func paint(at time: Double) {
+                drawn = [:]
+                screen.frame(size, scale: 1, time: time)
+            }
+            paint(at: 0)
+            _ = screen.runtime.handle("turn", [])
+            paint(at: 1)
+            XCTAssertEqual(drawn["old"], 0, transition)
+            paint(at: 1.01)
+            XCTAssertNotNil(drawn["old"], transition)
+            paint(at: 1.17)
+            XCTAssertEqual(try XCTUnwrap(drawn["new"]), 10.2, accuracy: 1.5, transition)
+            _ = screen.runtime.handle("turn", [])
+            paint(at: 1.17)
+            paint(at: 1.67)
+            XCTAssertEqual(try XCTUnwrap(drawn["dot"]), 5.1, accuracy: 1, transition)
+            XCTAssertEqual(try XCTUnwrap(drawn["side"]), 0, accuracy: 1, transition)
+        }
+    }
+
     func testAFlippingCardIsDrawnWithDepth() throws {
         guard loom_glass_supported() else { return }
         let screen = try open("flip", old: "Image(\"old\")", new: "Image(\"new\")")

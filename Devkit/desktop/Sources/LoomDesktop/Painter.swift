@@ -683,6 +683,7 @@ final class Painter {
                 self.drawAfresh(e, look, $0, visible, raised: raised)
             }
         }
+        if swap.progress <= 0 { _ = canvas.faded { canvas in glass.capture { paint(nil)(canvas) } && false } }
         cross(swap.move, swap.progress, by: size, on: canvas, from: paint(old), to: paint(nil))
     }
 
@@ -882,7 +883,7 @@ final class Painter {
 
     func draw(_ e: Element, _ look: Look, _ canvas: Canvas, _ visible: Area, raised: Bool = false) {
         if hidesDividers, e.kind == .divider { return }
-        if drawsGone, animations.isTaken(e) { return }
+        if drawsGone, swapSide?.old == nil, animations.isTaken(e) { return }
         if let raisedTabs, raisedTabs.holdsBack(e) { return }
         var canvas = canvas
         if canvas.isExact || !exactFrames.isEmpty { canvas.isExact = exactFrames.contains(e.style.id) }
@@ -941,7 +942,7 @@ final class Painter {
             return paint(e, look, nil, c, bounds, look.radii(e, frame.size), resting: c.place, visible)
         }
         if !raised, let tabs, tabs.pickup === e { return }
-        if oldSide(e) == nil { arrive(e, in: canvas.place) }
+        arrive(e, in: canvas.place)
         let moving = transitions.pose(e)
         if let offset = moving?.offset { canvas.t = canvas.t.moved(Double(offset.x), Double(offset.y)) }
         if raisedTabs == nil, let tabs, e === tabs.container, e !== tabs.group { drawMarker(tabs, canvas.moved(Double(e.frame.minX), Double(e.frame.minY), opacity: 1)) }
@@ -1006,7 +1007,7 @@ final class Painter {
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds)
-        if !drawsGone, !isBetweenFrames, animations.matches(e), oldSide(e) == nil {
+        if !drawsGone, !isBetweenFrames, animations.matches(e), swapSide?.old == nil {
             spoil()
             animations.note(e, c.place.bounds(bounds), e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size))
         }
