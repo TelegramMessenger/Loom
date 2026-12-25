@@ -25,6 +25,7 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
         text.refresh = { [weak self] in self?.refreshAll() }
         return text
     }()
+    var corrections = TypedCorrections()
     private let texts = LoomHostText(limit: 1, keepsTextForRegistration: true)
     private let page: LoomView
     private var below: [LoomHostView] = []
@@ -42,6 +43,7 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
         page.backgroundToken = "clear"
         super.init(typeset, history: TextEditorUndoStack(), attributes: attributes, substitutions: .init(quote: false, dash: false, correction: false, replacement: false))
         typeset.onEdit = { [weak self] range, delta, characters, attributes in
+            if self?.length == 0 { self?.corrections.forgetPlaces() }
             self?.processEdit(range: range, delta: delta, characters: characters, attributes: attributes) { self?.onProcessEditing?(range) }
         }
         Self.editors.insert(self)
@@ -167,6 +169,12 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
     override func checkingResults(in range: NSRange, spelling: Bool, grammar _: Bool, typingAt caret: Int?) -> [LoomTextCheckingSession.CheckResult] {
         spelling ? misspellings(in: range, typingAt: caret).map { .spelling($0) } : []
     }
+
+    override func substitutions(_ kinds: LoomTextCheckingSession.SubstitutionKinds, in range: NSRange) -> [LoomTextCheckingSession.SubstitutionCandidate] {
+        LoomTypingRules.substitutions(kinds, in: characters, range: range)
+    }
+
+    override func correctTypedWord(after typed: String) { startCorrection(after: typed) }
 
     override func display(_ base: [TextEditorPaint]?, caret: [TextEditorPaint], invalidating area: CGRect?) {
         guard let view else { return }
