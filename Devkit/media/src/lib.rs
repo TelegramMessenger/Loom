@@ -5,7 +5,9 @@ mod frames;
 mod gif;
 mod heif;
 mod large;
+mod large_png;
 mod process;
+mod resample;
 mod sound;
 mod stickers;
 mod still;
@@ -189,6 +191,7 @@ impl Media {
                 match decoder {
                     Some(decoder) => Self::photo(decoder),
                     None if format == ImageFormat::Jpeg => Self::photo(LargePhoto::new(data)?),
+                    None if format == ImageFormat::Png => large_png::decode(data),
                     None => None,
                 }
             }

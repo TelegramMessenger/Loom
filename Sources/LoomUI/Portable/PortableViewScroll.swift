@@ -112,6 +112,7 @@ public extension LoomView {
     func scroll(_ element: Element, by dy: CGFloat) { scrollByUser(element, by: dy) }
 
     func scrollByUser(_ element: Element, by dy: CGFloat) {
+        cancelPendingMinimalReveal()
         surface.stopGlide(of: element)
         let stopped = scrolling.index(of: element).map { scrolling.moves.remove(at: $0) }
         release(element)
@@ -121,7 +122,10 @@ public extension LoomView {
 
     @discardableResult
     func addScrollObserver(strips: Bool = false, _ observer: @escaping (Element) -> Void) -> Int {
-        if scrolling.observers.isEmpty { scrolling.generation = -1 }
+        if scrolling.observers.isEmpty {
+            (scrolling.watched, scrolling.generation) = ([], -1)
+            if committed { watchScrolls() }
+        }
         return LoomScrollObserverRegistry.add(nextId: &scrolling.nextObserver, observers: &scrolling.observers, strips: strips, observer: observer)
     }
 
@@ -133,6 +137,8 @@ public extension LoomView {
     }
 
     func removeLiveScrollObserver(_ id: Int) { scrolling.liveObservers.removeAll { $0.id == id } }
+
+    func userScrolled() { pendingReveal = nil }
 
     var observesLiveScroll: Bool { !scrolling.liveObservers.isEmpty }
 
@@ -147,6 +153,8 @@ public extension LoomView {
     func advanceScrolling() {
         advanceMoves()
         reportScrolling()
+        if renderedTextState?.hasScrolled == true { dropRenderedText() }
+        followScrolling()
     }
 
     var pagerBlocksSwipeBack: Bool { runtime.hasPagers && runtime.root.holdsTurnedPager }
@@ -154,6 +162,23 @@ public extension LoomView {
     func ownsHorizontalSwipe(atWindowPoint point: CGPoint, edgeZone: (CGFloat) -> CGFloat) -> Bool {
         let local = convert(point, from: nil)
         return holdsHorizontalSwipe(revealIsOpen: false, scrollsTitles: nil, edgeZone: edgeZone) { hosted.hit(local, where: $0).map { ($0.element, $0.local) } }
+    }
+
+    func takesUnconsumedWheel(_ event: LoomInputEvent) -> Bool {
+        guard let onUnconsumedScrollWheel, shouldScroll?(event) != false, !holdsWheel(event) else { return false }
+        return onUnconsumedScrollWheel(event)
+    }
+
+    private func holdsWheel(_ event: LoomInputEvent) -> Bool {
+        let bounces = event.hasPreciseScrollingDeltas && !event.eventPhase.isEmpty && scrollElasticity != .none
+        let isHorizontal = abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY)
+        return hosted.hit(convert(event.locationInWindow, from: nil)) { element in
+            switch element.kind {
+            case .scroll: element.contentSize.height > element.frame.height || (bounces && element.style.elastic != .none)
+            case .hscroll: !element.isPager && element.contentSize.width > element.frame.width && (isHorizontal || !element.style.stripWheel)
+            default: false
+            }
+        } != nil
     }
 
     internal func dropScrolling() {
@@ -168,6 +193,7 @@ public extension LoomView {
 
     private func show(_ element: Element, at y: CGFloat) {
         guard element.scrollOffset.y != y else { return }
+        if !scrolling.observers.isEmpty { watchScrolls() }
         element.scrollOffset.y = y
         element.sticksToBottom = y >= element.maxScrollOffset - 0.5
         needsLayout = true
@@ -199,21 +225,27 @@ public extension LoomView {
         for (move, finished) in ended { move.finish(finished) }
     }
 
-    private func reportScrolling() {
-        guard !scrolling.observers.isEmpty else { return }
-        if scrolling.generation != runtime.scrollTargetGeneration {
-            scrolling.generation = runtime.scrollTargetGeneration
-            var next: [LoomViewScrolling.Watched] = []
-            let known = scrolling.watched
-            func watch(_ element: Element) {
-                guard element.kind == .scroll || element.kind == .hscroll else { return }
-                next.append(known.first { $0.element === element } ?? .init(element: element, offset: element.scrollOffset))
-            }
-            watch(runtime.root)
-            runtime.root.forEachDescendant(watch)
-            scrolling.watched = next
+    private func watchScrolls() {
+        guard scrolling.generation != runtime.scrollTargetGeneration else { return }
+        scrolling.generation = runtime.scrollTargetGeneration
+        var next: [LoomViewScrolling.Watched] = []
+        let known = scrolling.watched
+        func watch(_ element: Element) {
+            guard element.kind == .scroll || element.kind == .hscroll else { return }
+            next.append(known.first { $0.element === element } ?? .init(element: element, offset: element.scrollOffset))
         }
-        for index in scrolling.watched.indices {
+        watch(runtime.root)
+        runtime.root.forEachDescendant(watch)
+        scrolling.watched = next
+    }
+
+    internal func reportScrolling() {
+        guard !scrolling.observers.isEmpty else { return }
+        watchScrolls()
+        var next = 0
+        while next < scrolling.watched.count {
+            let index = next
+            next += 1
             guard let element = scrolling.watched[index].element, element.scrollOffset != scrolling.watched[index].offset else { continue }
             scrolling.watched[index].offset = element.scrollOffset
             let outer = scrolling.isNotifying

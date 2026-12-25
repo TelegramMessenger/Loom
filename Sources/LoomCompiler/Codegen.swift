@@ -1141,16 +1141,20 @@ struct Codegen {
 
     mutating func warnAboutEagerRepeats(_ root: Int32, written: Set<Int32>) {
         var pending: [(Int32, NodeKind?)] = [(root, nil)]
-        var warned: Set<String> = []
+        var warned: Set<String> = [], effects: [(node: Int32, message: String)] = []
         while let (index, parent) = pending.popLast() {
             let node = nodes[Int(index)]
-            if parent != .list, parent != .hlist, let warning = dynamicRepeatWarnings[index], constantRepeatSlots[index].map(written.contains) ?? true,
-               warned.insert("\(warning.file ?? ""):\(warning.line):\(warning.column)").inserted {
-                warnings.append(warning)
+            if let warning = dynamicRepeatWarnings[index], constantRepeatSlots[index].map(written.contains) ?? true {
+                if parent == .list || parent == .hlist {
+                    effects += rowEffects(in: node.children.array)
+                } else if warned.insert("\(warning.file ?? ""):\(warning.line):\(warning.column)").inserted {
+                    warnings.append(warning)
+                }
             }
             let container = node.kind.isTransparent ? parent : node.kind
             pending.append(contentsOf: node.children.reversed().map { ($0, container) })
         }
+        warnAboutRowEffects(effects)
     }
 
     func hasStaticRepeatBound(_ items: ExprAST) -> Bool {
@@ -1799,8 +1803,8 @@ struct Codegen {
                 props.append(Prop(.scrollBinding, try slotTarget(e, "offset: takes a state binding: ScrollView(offset: $y)", loc, scope)))
                 return
             case (.hscroll, "wheel"):
-                guard case .literal(.string("horizontal")) = e else { throw error("wheel: must be \"horizontal\"", loc) }
-                props.append(Prop(.stripWheel, .constant(true)))
+                guard case let .literal(.string(mode)) = e, mode == "horizontal" || mode == "pass" else { throw error("wheel: must be \"horizontal\" or \"pass\"", loc) }
+                props.append(Prop(.stripWheel, .constant(mode == "pass" ? .string(mode) : .bool(true))))
                 return
             case (.fireTimer, "deadline"):
                 props.append(Prop(.value, try propValue(e, scope)))
