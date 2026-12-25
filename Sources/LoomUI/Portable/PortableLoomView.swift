@@ -492,6 +492,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var onScroll: ((Element) -> Void)? { didSet { followScroll() } }
     private var scrollFollower: Int?
     private var scrollInsets: (top: CGFloat, bottom: CGFloat)?
+    var footerInset: CGFloat = 0 {
+        didSet {
+            if footerInset != oldValue, committed, applyScrollInsets(reset: oldValue > 0) { updateNow() }
+        }
+    }
     public var hostedViewsFollowScroll = true
     public var aboveNativesInScrolls = false
     public var mediaFollowsScroll = false
@@ -930,11 +935,12 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     @discardableResult
-    private func applyScrollInsets() -> Bool {
+    private func applyScrollInsets(reset: Bool = false) -> Bool {
         func first(_ element: Element) -> Element? { element.kind == .scroll ? element : element.children.lazy.filter { element.hostsChosenAlternative($0) }.compactMap(first).first }
-        guard let scrollInsets, let scroll = first(runtime.root), !scroll.hasStyleContentInsets,
-              scroll.contentInsetTop != scrollInsets.top || scroll.contentInsetBottom != scrollInsets.bottom else { return false }
-        (scroll.contentInsetTop, scroll.contentInsetBottom) = scrollInsets
+        guard scrollInsets != nil || footerInset > 0 || reset, let scroll = first(runtime.root), !scroll.hasStyleContentInsets else { return false }
+        let insets = (top: scrollInsets?.top ?? 0, bottom: (scrollInsets?.bottom ?? 0) + footerInset)
+        guard scroll.contentInsetTop != insets.top || scroll.contentInsetBottom != insets.bottom else { return false }
+        (scroll.contentInsetTop, scroll.contentInsetBottom) = insets
         scroll.invalidateLayout()
         scroll.forEachDescendant { $0.touched = true }
         return true

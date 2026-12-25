@@ -1,10 +1,6 @@
 import Foundation
 import LoomCore
 
-#if LOOM_PORTABLE
-public enum LoomModalView {}
-#endif
-
 public protocol LoomMorphHoldObserving: AnyObject {
     func morphHoldDidChange(_ isHeld: Bool)
 }

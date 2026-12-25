@@ -234,6 +234,13 @@ final class PortableDocumentModalTests: XCTestCase {
         XCTAssertTrue(content.events.contains("didAppear"))
     }
 
+    func testAModalOpensBelowAnOverlayOfItsWindow() {
+        let overlay = LoomModalView.present(LoomHostView(frame: .zero), size: CGSize(width: 100, height: 50), in: window.root, animated: false, options: [.overlay])
+        let modal = present(animated: false), order = window.root.subviews
+        XCTAssertTrue(order.last === overlay && order.contains { $0 === modal.rootView })
+        overlay.removeFromSuperview()
+    }
+
     func testEscapeClosesTheTopModalOnly() throws {
         let below = present(animated: false)
         let first = content!
