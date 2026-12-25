@@ -984,8 +984,6 @@ mod capture_tests {
         static PILLS: RefCell<Vec<&'static [u8]>> = RefCell::default();
     }
 
-    // Four stripes as wide as a pill is far apart (white, grey, the green of a chat wallpaper, black) and one
-    // glass pill of a real document (a regular pill, 140 x 60, radius 30) on each.
     extern "C" fn stripes(_: f32, _: f32, _: f32, _: f64) {
         for (i, colour) in [0xffffffffu32, 0x808080ff, 0x7daf8eff, 0x000000ff].into_iter().enumerate() {
             stage::loom_quad(i as f32 * 200., 0., 200., 300., 0., 0., 0., 0., colour, 0., 0);
@@ -997,7 +995,6 @@ mod capture_tests {
         });
     }
 
-    // What a regular pill makes of the four stripes: the centre of each pill.
     fn pills(programs: [&'static [u8]; 4]) -> [[u8; 3]; 4] {
         let _guard = crate::desktop::media::tests::exclusive();
         PILLS.set(programs.to_vec());
@@ -1029,15 +1026,11 @@ mod capture_tests {
         };
     }
 
-    // Read on a Mac (macOS 26.5, sRGB), system glass, day: white 250, grey 206, green (204,230,213).
-    // The light look is made for linear light: 248, 206 and (192,223,202) here; read as encoded numbers
-    // it was 240, 188 and (168,215,184).
     #[test]
     fn a_light_pill_is_calculated_in_linear_light() {
         near(pills(fixtures!("day")), [[248; 3], [206; 3], [192, 223, 202], [191; 3]]);
     }
 
-    // The dark look keeps its numbers; Loom's Metal glass on the Mac gives 188, 131, (112,166,130), 20.
     #[test]
     fn a_dark_pill_keeps_the_numbers_of_the_metal_glass() {
         near(pills(fixtures!("night")), [[181, 180, 180], [127; 3], [108, 160, 126], [20; 3]]);

@@ -125,12 +125,6 @@ fn unpremul(c: H4) -> H3 { return flush(c.rgb / max(c.a, H(EPS))); }
 
 fn lin3(c: vec3f) -> vec3f { return select(pow((abs(c) + 0.055) / 1.055, vec3f(2.4)) * sign(c), c / 12.92, abs(c) <= vec3f(0.04045)); }
 fn enc3(c: vec3f) -> vec3f { return select(sign(c) * (1.055 * pow(abs(c), vec3f(1.0 / 2.4)) - 0.055), c * 12.92, abs(c) <= vec3f(0.0031308)); }
-// Light and dark looks. The matrices of the light look (bias 0.52, rows that sum to 0.45) are Apple's for
-// linear light: read that way, a pill over white, grey and green is 248, 206 and (192,223,202), where the
-// system's glass measured on a Mac gives 250, 206 and (204,230,213); read as encoded numbers it is
-// 240, 188 and (168,215,184). The dark look measured on a Mac next to Loom's own Metal glass, which reads
-// encoded numbers (night: 188, 131 and (112,166,130) there, 181, 127 and (108,160,126) here), so it keeps
-// them. The look that lightens the blurred backdrop is the light one.
 fn linear_light() -> bool { return F(U_blur_fill_lighten_opacity) > F(U_blur_fill_darken_opacity); }
 fn lin4p(t: vec4f) -> vec4f { if (!linear_light()) { return t; } let a = max(t.a, 1e-6); return vec4f(lin3(t.rgb / a) * t.a, t.a); }
 fn enc4p(t: vec4f) -> vec4f { if (!linear_light()) { return t; } let a = max(t.a, 1e-6); return vec4f(enc3(t.rgb / a) * t.a, t.a); }
