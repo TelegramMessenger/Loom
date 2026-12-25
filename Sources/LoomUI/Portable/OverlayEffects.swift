@@ -1,6 +1,55 @@
 import Foundation
 import LoomCore
+import LoomNavigation
+#if !LOOM_PORTABLE
+import QuartzCore
+#endif
 @_exported import enum LoomCore.LoomParabola
+
+final class LoomOverlayLayer: LoomPlatformLayer {
+    #if !LOOM_PORTABLE
+    override func action(forKey event: String) -> CAAction? { NSNull() }
+    #endif
+}
+
+public enum LoomLayerConceal {
+    public static func hide(_ layers: [LoomPlatformLayer], key: String, safety: TimeInterval? = nil) {
+        guard !layers.isEmpty else { return }
+        #if LOOM_PORTABLE
+        for layer in layers {
+            layer.concealed[key] = safety.map { LoomHostMotion.now() + $0 } ?? .infinity
+            guard let safety, safety > 0 else { continue }
+            LoomHostMotion.later(safety) { [weak layer] in layer?.setNeedsDisplay() }
+        }
+        #else
+        let hide = CABasicAnimation(keyPath: "opacity")
+        hide.fromValue = 0
+        hide.toValue = 0
+        if let safety {
+            hide.duration = safety
+            hide.timingFunction = CAMediaTimingFunction(name: .linear)
+            hide.fillMode = .removed
+        } else {
+            hide.duration = 1
+            hide.isRemovedOnCompletion = false
+            hide.fillMode = .both
+        }
+        for layer in layers {
+            layer.add(hide, forKey: key)
+        }
+        #endif
+    }
+
+    public static func show(_ layers: [LoomPlatformLayer], key: String) {
+        for layer in layers {
+            #if LOOM_PORTABLE
+            layer.concealed[key] = nil
+            #else
+            layer.removeAnimation(forKey: key)
+            #endif
+        }
+    }
+}
 
 public protocol LoomOverlayEffect: AnyObject {
     var layer: LoomPlatformLayer { get }

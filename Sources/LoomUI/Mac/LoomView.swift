@@ -3024,12 +3024,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public func nativeView(for e: Element) -> NSView? { natives[ObjectIdentifier(e)]?.view }
 
     @discardableResult
-    public func releaseNative(id: String) -> NSView? {
-        guard let e = element(id: id) else { return nil }
-        return releaseNative(for: e)
-    }
-
-    @discardableResult
     public func releaseNative(for e: Element) -> NSView? {
         releaseNativeControl(for: e)?.view
     }
@@ -3070,11 +3064,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func nativeControl(for e: Element) -> LoomNativeControl? { natives[ObjectIdentifier(e)] }
-
-    @discardableResult
-    public func releaseNativeControl(id: String) -> LoomNativeControl? {
-        element(id: id).flatMap { releaseNativeControl(for: $0) }
-    }
 
     @discardableResult
     public func adoptNative(_ control: LoomNativeControl, forElementId id: String) -> Bool {

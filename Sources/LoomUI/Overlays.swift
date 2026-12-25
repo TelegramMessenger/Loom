@@ -89,10 +89,6 @@ extension LoomSnapshotImages {
     }
 }
 
-final class LoomOverlayLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
-
 extension LoomView {
     var effectsHost: CALayer? { layer }
 

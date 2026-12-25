@@ -3,28 +3,12 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
-final class LoomOverlayLayer: SimpleLayer {}
-
 public extension LoomNativeContentProvider {
     var layer: SimpleLayer { nativeContent as? SimpleLayer ?? SimpleLayer() }
 }
 
 public extension LoomLayerProvider {
     var layer: SimpleLayer { nativeContent as? SimpleLayer ?? SimpleLayer() }
-}
-
-public enum LoomLayerConceal {
-    public static func hide(_ layers: [SimpleLayer], key: String, safety: TimeInterval? = nil) {
-        for layer in layers {
-            layer.concealed[key] = safety.map { LoomHostMotion.now() + $0 } ?? .infinity
-            guard let safety else { continue }
-            DispatchQueue.main.asyncAfter(deadline: .now() + safety) { [weak layer] in layer?.setNeedsDisplay() }
-        }
-    }
-
-    public static func show(_ layers: [SimpleLayer], key: String) {
-        for layer in layers { layer.concealed[key] = nil }
-    }
 }
 
 extension LoomView {
@@ -40,18 +24,12 @@ extension LoomView {
     }
 
     func finishOverlay(after duration: Double, _ work: @escaping () -> Void) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration, execute: work)
+        LoomHostMotion.later(duration, work)
     }
 
 }
 
 public extension LoomView {
-    @discardableResult
-    func releaseNative(id: String) -> LoomPlatformView? { element(id: id).flatMap(releaseNative) }
-
-    @discardableResult
-    func releaseNativeControl(id: String) -> LoomNativeControl? { element(id: id).flatMap(releaseNativeControl) }
-
     @discardableResult
     func releaseNativeControl(for element: Element) -> LoomNativeControl? {
         let control = slots?.control(of: element)
