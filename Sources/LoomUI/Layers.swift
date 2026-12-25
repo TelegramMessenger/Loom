@@ -51,6 +51,38 @@ class LoomMotionLayer: CALayer {
     final private(set) var modelMasksToBounds = false
     final private(set) var modelZPosition: CGFloat = 0
     final private(set) var modelHasSublayerTransform = false
+    final private(set) var modelHasTransform = false
+    final private(set) var modelBorderWidth: CGFloat = 0
+    final private(set) var modelIsDoubleSided = true
+
+    override var borderWidth: CGFloat {
+        get { super.borderWidth }
+        set {
+            super.borderWidth = newValue
+            modelBorderWidth = newValue
+        }
+    }
+
+    override var isDoubleSided: Bool {
+        get { super.isDoubleSided }
+        set {
+            super.isDoubleSided = newValue
+            modelIsDoubleSided = newValue
+        }
+    }
+
+    override var transform: CATransform3D {
+        get { super.transform }
+        set {
+            super.transform = newValue
+            modelHasTransform = !CATransform3DIsIdentity(newValue)
+        }
+    }
+
+    override func setAffineTransform(_ m: CGAffineTransform) {
+        super.setAffineTransform(m)
+        modelHasTransform = !m.isIdentity
+    }
 
     override func add(_ anim: CAAnimation, forKey key: String?) {
         super.add(anim, forKey: key)
@@ -209,6 +241,30 @@ class LoomLayer: LoomMotionLayer {
     var hostedScrollID: ObjectIdentifier?
     var playingHostIndex: Int?
     static var geometryGeneration = 0
+    static let animBitPosition: UInt8 = 1 << 0
+    static let animBitBounds: UInt8 = 1 << 1
+    static let animBitBoundsSize: UInt8 = 1 << 2
+    static let animBitBoundsOrigin: UInt8 = 1 << 3
+    static let animBitTransform: UInt8 = 1 << 4
+    static let animBitCornerRadius: UInt8 = 1 << 5
+    static let animBitOther: UInt8 = 1 << 6
+    static let animBitGeometryMask: UInt8 = animBitPosition | animBitBounds | animBitBoundsSize | animBitBoundsOrigin
+    final var trackedAnimBits: UInt8 = 0
+    final var absorbedBackground = false
+
+    @inline(__always)
+    static func animBit(forKey key: String) -> UInt8 {
+        switch key {
+        case "position": return animBitPosition
+        case "bounds": return animBitBounds
+        case "bounds.size": return animBitBoundsSize
+        case "bounds.origin": return animBitBoundsOrigin
+        case "transform": return animBitTransform
+        case "cornerRadius": return animBitCornerRadius
+        default: return 0
+        }
+    }
+
     var hasEffectSublayers = false
     var hasRipples = false
     var mayMove = false
@@ -260,13 +316,22 @@ class LoomLayer: LoomMotionLayer {
     var canHaveNativeDescendants: Bool { true }
 
     override func added(_ anim: CAAnimation, forKey key: String?) {
-        guard let key else { return }
+        guard let key else {
+            trackedAnimBits |= LoomLayer.animBitOther
+            return
+        }
+        let bit = LoomLayer.animBit(forKey: key)
+        trackedAnimBits |= bit != 0 ? bit : LoomLayer.animBitOther
         if modelHasMask { animatedImageMask?.follow(anim, forKey: key) }
         guard owner != nil, canHaveNativeDescendants else { return }
-        noteFollowable(LoomNativeFollow.role(of: anim, forKey: key), forKey: key)
+        if let hub = followHub, hub.tracksStamps {
+            noteFollowable(LoomNativeFollow.role(of: anim, forKey: key), forKey: key)
+        }
     }
 
     override func removeAnimation(forKey key: String) {
+        let bit = LoomLayer.animBit(forKey: key)
+        if bit != 0 { trackedAnimBits &= ~bit }
         let followed = forgetFollowable(forKey: key)
         super.removeAnimation(forKey: key)
         animatedImageMask?.removeAnimation(forKey: key)
@@ -274,6 +339,7 @@ class LoomLayer: LoomMotionLayer {
     }
 
     override func removeAllAnimations() {
+        trackedAnimBits = 0
         let followed = forgetAllFollowable()
         super.removeAllAnimations()
         animatedImageMask?.removeAllAnimations()
@@ -2839,11 +2905,11 @@ final class ImageLayer: LoomLayer {
         let mode = e.style.contentMode
         let gravity: CALayerContentsGravity = transforms ? .resize : ImageLayer.ordinaryGravity(mode)
         if appliedGravity != gravity { contentsGravity = gravity }
-        if !transforms, ImageLayer.clips(mode), !masksToBounds { masksToBounds = true }
+        if !transforms, ImageLayer.clips(mode), !modelMasksToBounds { masksToBounds = true }
         let options = transforms ? ImageLayer.options(e) : LoomImageOptions()
         bakesTransforms = transforms
         if transforms {
-            if cornerRadius != 0 { cornerRadius = 0 }
+            if modelCornerRadius != 0 { cornerRadius = 0 }
             let morphology = surface?.morphology?.filters
             if hasFilters || (filters != nil && morphology == nil) { filters = morphology }
             hasFilters = false

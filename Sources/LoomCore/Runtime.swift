@@ -1607,6 +1607,7 @@ public final class LoomRuntime {
         let saved = beginMarks()
         update(root, changed: SlotSet(), localsChanged: false)
         parkedLazyRows.removeAll()
+        parkedLazyRowNodes.removeAll()
         for slot in changedSlots.slots where selectorSeen[slot] != nil { selectorSeen[slot] = selectorKey(slots[slot]) }
         markEpoch = saved
         if !boundaries.isEmpty { handOffBoundaries() }
@@ -1912,11 +1913,14 @@ public final class LoomRuntime {
         let row: Element
         let structure: LazyRowStructure
         let elementCount: Int
+        var stale = SlotSet()
     }
 
     private var parkedLazyRows: [ObjectIdentifier: [ParkedLazyRow]] = [:]
     private var retiringLazyRows: [ObjectIdentifier: (list: Element, count: Int)] = [:]
+    private var parkedLazyRowNodes: [ObjectIdentifier: Int32] = [:]
     private var parkedLazyRowWindows: [ObjectIdentifier: Int] = [:]
+    private var rowStructuralDeps: [Int32: SlotSet] = [:]
     private var lazyRowHasConditionals: [Int32: Bool] = [:]
     private var structureProbeScopes: [LocalScope] = []
     private var subtreeHasConditionals: [Int32: Bool] = [:]
@@ -2213,6 +2217,7 @@ public final class LoomRuntime {
                 discardNestedParkedLazyRows(row)
             }
             parkedLazyRows[id] = pool
+            parkedLazyRowNodes[id] = list.node
         }
     }
 
@@ -2232,6 +2237,7 @@ public final class LoomRuntime {
             pool.removeFirst(extra)
         }
         parkedLazyRows[id] = pool
+        parkedLazyRowNodes[id] = list.node
         if list.rowCount == 0 { discardParkedLazyRows(list) }
     }
 
@@ -2261,6 +2267,7 @@ public final class LoomRuntime {
     private func discardParkedLazyRows(_ list: Element) {
         let id = ObjectIdentifier(list)
         parkedLazyRows[id] = nil
+        parkedLazyRowNodes[id] = nil
         parkedLazyRowWindows[id] = nil
     }
 
@@ -2269,10 +2276,48 @@ public final class LoomRuntime {
         Element.withEach(row.children) { discardNestedParkedLazyRows($0) }
     }
 
+    private func rowTemplateStructuralDeps(_ nodeId: Int32) -> SlotSet {
+        if let cached = rowStructuralDeps[nodeId] { return cached }
+        var deps = SlotSet()
+        func walk(_ id: Int32) {
+            let n = nodes[Int(id)]
+            let plan = propPlan(Int(id))
+            for selector in plan.selectors { deps.insert(selector.slot) }
+            switch n.kind {
+            case .conditional, .forEach, .bind:
+                for prop in n.props {
+                    switch prop.value {
+                    case let .expr(x): deps.formUnion(exprs[Int(x)].deps)
+                    case let .binding(slot): deps.insert(Int(slot))
+                    default: break
+                    }
+                }
+            default:
+                break
+            }
+            for child in n.children { walk(child) }
+        }
+        for child in nodes[Int(nodeId)].children { walk(child) }
+        rowStructuralDeps[nodeId] = deps
+        return deps
+    }
+
     private func discardParkedLazyRows(reading changed: SlotSet) {
-        for (list, pool) in parkedLazyRows {
+        for (list, var pool) in parkedLazyRows {
+            if let nodeId = parkedLazyRowNodes[list], !rowTemplateStructuralDeps(nodeId).intersects(changed) {
+                var modified = false
+                for i in pool.indices where pool[i].row.subtreeDeps.intersects(changed) {
+                    pool[i].stale.formUnion(changed)
+                    modified = true
+                }
+                if modified { parkedLazyRows[list] = pool }
+                continue
+            }
             let current = pool.filter { !$0.row.subtreeDeps.intersects(changed) }
-            if current.count < pool.count { parkedLazyRows[list] = current.isEmpty ? nil : current }
+            if current.count < pool.count {
+                parkedLazyRows[list] = current.isEmpty ? nil : current
+                if current.isEmpty { parkedLazyRowNodes[list] = nil }
+            }
         }
     }
 
@@ -2283,14 +2328,14 @@ public final class LoomRuntime {
         let last = pool.count - 1
         if match != last { pool.swapAt(match, last) }
         let entry = pool.removeLast()
-        if !pool.isEmpty { parkedLazyRows[id] = pool }
+        if !pool.isEmpty { parkedLazyRows[id] = pool } else { parkedLazyRowNodes[id] = nil }
         let row = entry.row
         guard !row.subtreeDeps.intersects(activeSlotChanges),
               !row.subtreeDeps.intersects(changedSlots) else {
             discardNestedParkedLazyRows(row)
             return nil
         }
-        rebindLazyRow(row, elementCount: entry.elementCount, list: list, node: node, item: item, index: index)
+        rebindLazyRow(row, elementCount: entry.elementCount, list: list, node: node, item: item, index: index, changed: entry.stale)
         return row
     }
 
@@ -2301,7 +2346,7 @@ public final class LoomRuntime {
         return pool.lastIndex { $0.structure == planned }
     }
 
-    private func rebindLazyRow(_ row: Element, elementCount: Int, list: Element, node: Node, item: Value, index: Int) {
+    private func rebindLazyRow(_ row: Element, elementCount: Int, list: Element, node: Node, item: Value, index: Int, changed: SlotSet) {
         lazyRowResources?.recycle(row)
         dropPendingRemoved(row)
         liveElements += elementCount
@@ -2316,7 +2361,7 @@ public final class LoomRuntime {
         prepareLazyRowResources(row, list: list, item: item)
         let earlierValueChanges = valueChanges.count
         Element.withEach(row.children) { child in
-            update(child, changed: SlotSet(), localsChanged: true)
+            update(child, changed: changed, localsChanged: true)
         }
         if rowHasNestedSelectors(node) { updateNestedSelectors(row, nested: false) }
         valueChanges.removeSubrange(earlierValueChanges...)
