@@ -243,7 +243,7 @@ extension Scope {
         if let knownLocals { return knownLocals }
         var visible = (parent ?? caller)?.visibleLocals ?? [:]
         for name in visible.keys where params[name] != nil { visible[name] = nil }
-        if !locals.isEmpty { visible.merge(locals) { $1 } }
+        for local in locals.entries { visible[local.name.text] = local.value }
         knownLocals = visible
         return visible
     }

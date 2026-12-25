@@ -21,17 +21,24 @@ public enum LoomCompiler {
         fileprivate var appendedFamilies = Set<Int>()
 
         public init(_ source: String) throws {
-            guard let bundle = LoomPreludeBundle(source) else {
-                core = try PreludeParts.parse(source, ordinal: 0)
-                families = nil
-                return
+            if let bundle = LoomPreludeBundle(source) {
+                try self.init(bundle)
+            } else {
+                self.init(core: try PreludeParts.parse(source, ordinal: 0), families: nil)
             }
+        }
+
+        private init(core: PreludeParts, families: PreludeFamilyIndex?) {
+            self.core = core
+            self.families = families
+        }
+
+        init(_ bundle: LoomPreludeBundle) throws {
             let cache = PreludeSectionCache.shared
             let coreSection = cache.section(name: "", ordinal: 0, text: bundle.core)
-            core = try coreSection.parts()
-            families = PreludeFamilyIndex(core: coreSection, families: bundle.families.enumerated().map {
+            self.init(core: try coreSection.parts(), families: PreludeFamilyIndex(core: coreSection, families: bundle.families.enumerated().map {
                 cache.section(name: $0.element.name, ordinal: $0.offset + 1, text: $0.element.text)
-            })
+            }))
         }
 
         public func appending(_ source: String) throws -> PreparedPrelude {
@@ -64,12 +71,16 @@ public enum LoomCompiler {
 
         public func families(referencing texts: [String]) -> [(name: String, text: String)] {
             guard let families else { return [] }
-            return families.needed(naming: Set(texts.flatMap(LoomPreludeNames.words(in:))), including: appendedFamilies).map { (families.families[$0].name, families.families[$0].text) }
+            return self.families(naming: texts.map(LoomWordScan.init)).map { (families.families[$0].name, families.families[$0].text) }
         }
 
-        fileprivate func resolved(naming words: Set<String>) throws -> PreludeParts {
+        fileprivate func families(naming texts: [LoomWordScan]) -> [Int] {
+            families?.needed(naming: texts, including: appendedFamilies) ?? []
+        }
+
+        fileprivate func resolved(_ used: [Int]) throws -> PreludeParts {
             guard let families else { return core }
-            var parts = try families.combined(families.needed(naming: words, including: appendedFamilies))
+            var parts = try families.combined(used)
             if let appended { parts.add(appended) }
             return parts
         }
@@ -124,8 +135,8 @@ public enum LoomCompiler {
         try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust, resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings, includesSourceMap: false).document
     }
 
-    static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, resources: ((String) -> String?)?, modules: @escaping LoomModuleResolver, sourceID: String, moduleParseCache: ModuleParseCache?) throws -> Document {
-        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: .app, resources: resources, modules: modules, sourceID: sourceID, warnings: nil, includesSourceMap: false, moduleParseCache: moduleParseCache).document
+    static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, resources: ((String) -> String?)?, modules: @escaping LoomModuleResolver, sourceID: String, moduleParseCache: ModuleParseCache?, usedFamilies: ([String]) -> Void) throws -> Document {
+        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: .app, resources: resources, modules: modules, sourceID: sourceID, warnings: nil, includesSourceMap: false, moduleParseCache: moduleParseCache, usedFamilies: usedFamilies).document
     }
 
     package static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver?, sourceID: String? = nil, theme: LoomThemeVocabulary?, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)?) throws -> Document {
@@ -150,7 +161,7 @@ public enum LoomCompiler {
                             moduleParseCache: moduleParseCache)
     }
 
-    private static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+    private static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil, usedFamilies: ([String]) -> Void = { _ in }) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         guard trust == .app || source.utf8.count <= LoomRuntimeLimits.sourceBytes else {
             throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1)
         }
@@ -182,8 +193,10 @@ public enum LoomCompiler {
         var preludeValues: [String: Value] = [:]
         var ownTypes: [String: TypeDeclaration]?
         if let prepared = try preparePrelude() {
-            let words = Set(referencing.flatMap(LoomPreludeNames.words(in:)))
-            let prelude = try prepared.resolved(naming: words)
+            let texts = referencing.map(LoomWordScan.init)
+            let families = prepared.families(naming: texts)
+            usedFamilies(families.map { prepared.familyNames[$0] })
+            let prelude = try prepared.resolved(families)
             if prelude.typesAreChecked { ownTypes = file.types }
             preludeValues = prelude.constants.values
             preludeFamilies = prepared.familyNames
@@ -200,7 +213,7 @@ public enum LoomCompiler {
                 file.types.fill(from: prelude.types)
             }
             let declared = Set(file.functions.map(\.name)).union(file.actionFunctions.keys)
-            for function in prelude.functions(reachableFrom: words) {
+            for function in prelude.functions(reachableFrom: texts) {
                 if declared.contains(function.name) {
                     let local = file.functions.first { $0.name == function.name }?.loc ?? file.actionFunctions[function.name]?.loc
                     throw CompileError(message: "func \(function.name) has the name of a prelude func; rename it", line: local?.line ?? 1, column: local?.column ?? 1)
@@ -208,18 +221,12 @@ public enum LoomCompiler {
                 file.functions.append(function)
                 if let types = prelude.functionTypes[function.name] { file.functionTypes[function.name] = types }
                 if let bindings = prelude.funcBindings[function.name] { file.funcBindings[function.name] = bindings }
-                if var linked = graph {
-                    for module in linked.sources.keys where linked.visible[module]?[function.name] == nil {
-                        linked.visible[module, default: [:]][function.name] = function.name
-                    }
-                    graph = linked
-                }
+                graph?.showInModules(function.name)
             }
             if !prelude.constants.ordered.isEmpty {
-                var linked = graph ?? ModuleGraph()
-                linked.prelude = prelude.components
-                linked.addPreludeConstants(prelude.constants)
-                graph = linked
+                if graph == nil { graph = ModuleGraph() }
+                graph?.prelude = prelude.components
+                graph?.addPreludeConstants(prelude.constants)
             }
         }
         var gen = Codegen(file: file, includesSourceMap: includesSourceMap)
@@ -354,12 +361,12 @@ final class SymbolRecorder {
 final class Scope {
     private static let constantScope = Scope(parent: nil)
     let parent: Scope?
-    var locals: [String: Int32] = [:]
-    var localTypes: [String: LoomType] = [:]
-    var params: [String: (ExprAST, Scope)] = [:]
-    var emittedParams: [String: EmittedParam] = [:]
+    var locals = ScopeTable<Int32>()
+    var localTypes = ScopeTable<LoomType>()
+    var params = ScopeTable<(ExprAST, Scope)>()
+    var emittedParams = ScopeTable<EmittedParam>()
     var keptInstructions = 0
-    var valueNumbers: [String: Int32] = [:]
+    var valueNumbers = ScopeTable<Int32>()
     var knownLocals: [String: Int32]?
     var componentSlots: ComponentSlots?
     var componentCall: (name: String, loc: Location, module: Int)?
@@ -367,7 +374,7 @@ final class Scope {
     var localCount: Int32
     var mutables: Set<String> = []
     var lets: Set<String> = []
-    var letValues: [String: ExprAST] = [:]
+    var letValues = ScopeTable<ExprAST>()
     let depth: Int
     let module: Int
     let inComponent: Bool
@@ -383,10 +390,14 @@ final class Scope {
     }
 
     func lookupType(_ name: String) -> LoomType? {
-        if let type = localTypes[name] { return type }
-        if locals[name] != nil { return .unknown }
-        if params[name] != nil { return nil }
-        return parent?.lookupType(name)
+        let name = ScopeName(name)
+        var scope = self
+        while true {
+            if let type = scope.localTypes[name] { return type }
+            if scope.locals[name] != nil { return .unknown }
+            guard scope.params[name] == nil, let parent = scope.parent else { return nil }
+            scope = parent
+        }
     }
 
     enum Reference {
@@ -394,31 +405,44 @@ final class Scope {
         case parameter(ExprAST, Scope, owner: Scope)
     }
 
-    func lookupReference(_ name: String) -> Reference? {
-        if let local = locals[name] { return .local(local) }
-        if let (expression, scope) = params[name] { return .parameter(expression, scope, owner: self) }
-        if let reads {
-            let found = parent?.lookupReference(name)
-            switch found {
-            case .parameter: reads.note(name)
-            case .local: reads.noteLocal(name)
-            case nil: break
+    func lookupReference(_ name: String) -> Reference? { lookupReference(ScopeName(name)) }
+
+    private func lookupReference(_ name: ScopeName) -> Reference? {
+        var scope = self
+        while true {
+            if let local = scope.locals[name] { return .local(local) }
+            if let (expression, origin) = scope.params[name] { return .parameter(expression, origin, owner: scope) }
+            if let reads = scope.reads {
+                let found = scope.parent?.lookupReference(name)
+                switch found {
+                case .parameter: reads.note(name.text)
+                case .local: reads.noteLocal(name.text)
+                case nil: break
+                }
+                return found
             }
-            return found
+            guard let parent = scope.parent else { return scope.caller?.lookupLocal(name).map(Reference.local) }
+            scope = parent
         }
-        if let parent { return parent.lookupReference(name) }
-        return caller?.lookupLocal(name).map(Reference.local)
     }
 
-    func lookupLocal(_ name: String) -> Int32? {
+    func lookupLocal(_ name: String) -> Int32? { lookupLocal(ScopeName(name)) }
+
+    private func lookupLocal(_ name: ScopeName) -> Int32? {
         guard case let .local(index) = lookupReference(name) else { return nil }
         return index
     }
 
-    func declaresOwn(_ name: String) -> Bool {
-        if locals[name] != nil || params[name] != nil { return true }
-        return parent?.declaresOwn(name) ?? false
+    private func owner(of name: ScopeName) -> Scope? {
+        var scope = self
+        while scope.locals[name] == nil, scope.params[name] == nil {
+            guard let parent = scope.parent else { return nil }
+            scope = parent
+        }
+        return scope
     }
+
+    func declaresOwn(_ name: String) -> Bool { owner(of: ScopeName(name)) != nil }
 
     func declaresLet(_ name: String) -> Bool {
         if lets.contains(name) { return true }
@@ -427,20 +451,30 @@ final class Scope {
     }
 
     func lookupLet(_ name: String) -> (ExprAST, Scope)? {
-        if let value = letValues[name] { return (value, self) }
-        if locals[name] != nil || params[name] != nil { return nil }
-        return parent?.lookupLet(name)
+        let name = ScopeName(name)
+        var scope = self
+        while true {
+            if let value = scope.letValues[name] { return (value, scope) }
+            guard scope.locals[name] == nil, scope.params[name] == nil, let parent = scope.parent else { return nil }
+            scope = parent
+        }
     }
 
-    func lookupParam(_ name: String) -> (ExprAST, Scope)? {
-        if locals[name] != nil { return nil }
-        if let p = params[name] { return p }
-        if let reads {
-            let found = parent?.lookupParam(name)
-            if found != nil { reads.note(name) }
-            return found
+    func lookupParam(_ name: String) -> (ExprAST, Scope)? { lookupParam(ScopeName(name)) }
+
+    private func lookupParam(_ name: ScopeName) -> (ExprAST, Scope)? {
+        var scope = self
+        while true {
+            if scope.locals[name] != nil { return nil }
+            if let known = scope.params[name] { return known }
+            if let reads = scope.reads {
+                let found = scope.parent?.lookupParam(name)
+                if found != nil { reads.note(name.text) }
+                return found
+            }
+            guard let parent = scope.parent else { return nil }
+            scope = parent
         }
-        return parent?.lookupParam(name)
     }
 
     var slotsInScope: ComponentSlots? { componentSlots ?? parent?.slotsInScope }
@@ -448,17 +482,18 @@ final class Scope {
     var callInScope: (name: String, loc: Location, module: Int)? { componentCall ?? parent?.callInScope }
 
     func lookupMutable(_ name: String) -> Int32? {
-        if let l = locals[name] { return mutables.contains(name) ? l : nil }
-        if params[name] != nil { return nil }
-        return parent?.lookupMutable(name)
+        let name = ScopeName(name)
+        guard let owner = owner(of: name), owner.mutables.contains(name.text) else { return nil }
+        return owner.locals[name]
     }
 
     func bindLocal(_ name: String, mutable: Bool = false, isLet: Bool = false) {
-        if isLet { lets.insert(name) } else { lets.remove(name) }
-        params[name] = nil
-        locals[name] = localCount
+        if isLet { lets.insert(name) } else if !lets.isEmpty { lets.remove(name) }
+        let known = ScopeName(name)
+        params[known] = nil
+        locals[known] = localCount
         localCount += 1
-        if mutable { mutables.insert(name) } else { mutables.remove(name) }
+        if mutable { mutables.insert(name) } else if !mutables.isEmpty { mutables.remove(name) }
     }
 
     func defaultArgumentScope(for expression: ExprAST) -> Scope {
@@ -477,9 +512,10 @@ final class Scope {
     }
 
     func bindConstant(_ name: String, _ value: Value) {
-        locals[name] = nil
+        let known = ScopeName(name)
+        locals[known] = nil
         mutables.remove(name)
-        params[name] = (.literal(value), Self.constantScope)
+        params[known] = (.literal(value), Self.constantScope)
     }
 }
 
@@ -887,7 +923,7 @@ struct Codegen {
         let scope = Scope(parent: nil, module: modules?.origins[f.name] ?? 0)
         for p in f.params { scope.bindLocal(p) }
         let types = file.functionTypes[f.name]
-        if let types { scope.localTypes = types.parameters }
+        if let types { scope.localTypes = ScopeTable(types.parameters) }
         let bindings = file.funcBindings[f.name] ?? []
         var code: [Instr] = []
         if bindings.isEmpty {
@@ -2209,30 +2245,41 @@ struct Codegen {
         props.append(Prop(key, try propValue(.record(fields), scope)))
     }
 
+    private static let argumentModifiers: Set<String> = [
+        "frame", "id", "fillWidth", "fillHeight", "padding", "font", "accessibility", "onTap", "margin", "lineLimit", "pixelCenter", "offset", "textAlign",
+        "opacity", "clip", "pressOpacity", "pressScale",
+    ]
+
+    private enum ComposedModifier: String, CaseIterable {
+        case onMove, onChange, geometry, game, bold, italic, onSwipeDrag, accessibilityAdjustable, reveal, sound, symbol, audio, loadMore, body, letters, joint,
+             glassGroup, glass, hitShape, grayscale, renderingMode, glyphRange, snapshotSource, rowPin, flightTarget, stroke, cornerRadius, radius, corner,
+             contentInsets, scrollerInsets, tint, secretText, border, animation, keyframes, colorAnimation, aboveNatives, crossfade, counter
+
+        static let byName = Dictionary(uniqueKeysWithValues: allCases.map { ($0.rawValue, $0) })
+    }
+
     mutating func modifier(_ m: Modifier, props: inout [Prop], scope: Scope) throws {
         noteViewName(m, scope)
         try work.spend(1, at: m.loc, in: scope.module)
         if collectsWarnings, let known = Codegen.effectOptions[m.name] { reportUnknownOptions(m.args, of: "." + m.name, known: known, docs: m.name, loc: m.loc, scope: scope) }
-        switch m.name {
-        case "frame", "id", "fillWidth", "fillHeight", "padding", "font", "accessibility", "onTap", "margin",
-             "lineLimit", "pixelCenter", "offset", "textAlign", "opacity", "clip", "pressOpacity", "pressScale":
-            return try modifierArguments(m, props: &props, scope: scope)
-        case "onMove":
+        if Codegen.argumentModifiers.contains(m.name) { return try modifierArguments(m, props: &props, scope: scope) }
+        switch ComposedModifier.byName[m.name] {
+        case .onMove:
             throw error(".onMove applies to a for loop", m.loc)
-        case "onChange":
+        case .onChange:
             if m.args.contains(where: { $0.label == "of" }) { return try valueChange(m, props: &props, scope: scope) }
             return try modifierArguments(m, props: &props, scope: scope)
-        case "geometry":
+        case .geometry:
             guard m.args.count == 1, m.args[0].label == nil, case let .expr(e) = m.args[0].value else { throw error(".geometry takes one state binding: .geometry($size)", m.loc) }
             props.append(Prop(.geometryBinding, try slotTarget(e, ".geometry takes one state binding: .geometry($size)", m.loc, scope)))
-        case "game":
+        case .game:
             throw error("unknown modifier .game; use Tilemap(\"name\") or Sprite(\"sheet\")", m.loc)
-        case "bold":
+        case .bold:
             guard case let .expr(condition)? = m.args.first?.value else { return props.append(Prop(.fontWeight, .constant("bold"))) }
             props.append(Prop(.fontWeight, try propValue(Codegen.boldWeight(condition), scope)))
-        case "italic":
+        case .italic:
             return
-        case "onSwipeDrag":
+        case .onSwipeDrag:
             var args: [Arg] = [Arg(label: "drag", value: .expr(.literal(.bool(true))))]
             for a in m.args {
                 switch a.value {
@@ -2245,7 +2292,7 @@ struct Codegen {
                 }
             }
             return try modifier(Modifier(name: "reveal", args: args, loc: m.loc), props: &props, scope: scope)
-        case "accessibilityAdjustable":
+        case .accessibilityAdjustable:
             var blocks: [String: [StmtAST]] = [:]
             for a in m.args {
                 guard case let .action(stmts) = a.value, let label = a.label, label == "increment" || label == "decrement", blocks[label] == nil else {
@@ -2258,7 +2305,7 @@ struct Codegen {
             }
             let stmts: [StmtAST] = [.ifElse(.ident(Codegen.adjustDirection, m.loc), increment, decrement)]
             props.append(Prop(.onAccessibilityAdjust, .action(try action(stmts, actionScope(.onAccessibilityAdjust, scope), exclusive: false))))
-        case "reveal":
+        case .reveal:
             var fields: [(String, ExprAST)] = []
             var revealExclusive = false
             var revealActions: [[StmtAST]] = []
@@ -2280,7 +2327,7 @@ struct Codegen {
                 props.append(Prop(.onReveal, .action(try action(stmts, actionScope(.onReveal, scope), exclusive: revealExclusive))))
             }
             if !fields.isEmpty { props.append(Prop(.reveal, try propValue(.record(fields), scope))) }
-        case "sound":
+        case .sound:
             var fields: [(String, ExprAST)] = []
             for (i, a) in m.args.enumerated() {
                 guard case let .expr(e) = a.value else { throw error("sound takes values, not actions", a.loc ?? m.loc) }
@@ -2293,7 +2340,7 @@ struct Codegen {
             }
             guard fields.contains(where: { $0.0 == "name" }) else { throw error(".sound(\"name\") needs a sound name", m.loc) }
             props.append(Prop(.sound, try propValue(.record(fields), scope)))
-        case "symbol":
+        case .symbol:
             var fields: [(String, ExprAST)] = []
             for a in m.args {
                 guard case let .expr(e) = a.value, let label = a.label, Codegen.symbolLabels.contains(label) else {
@@ -2308,7 +2355,7 @@ struct Codegen {
             }
             guard !fields.isEmpty else { throw error(".symbol takes size:, weight: or fallback:", m.loc) }
             props.append(Prop(.symbol, try propValue(.record(fields), scope)))
-        case "audio":
+        case .audio:
             var fields: [(String, ExprAST)] = []
             for a in m.args {
                 guard case let .expr(e) = a.value, let label = a.label, Codegen.audioLabels.contains(label) else {
@@ -2325,7 +2372,7 @@ struct Codegen {
                 fields.append((label, e))
             }
             props.append(Prop(.audio, try propValue(.record(fields), scope)))
-        case "loadMore":
+        case .loadMore:
             var fields: [(String, ExprAST)] = []
             for a in m.args {
                 guard case let .expr(e) = a.value, let label = a.label, Codegen.loadMoreLabels.contains(label) else {
@@ -2334,7 +2381,7 @@ struct Codegen {
                 fields.append((label, e))
             }
             props.append(Prop(.loadMore, try propValue(.record(fields), scope)))
-        case "body":
+        case .body:
             var fields: [(String, ExprAST)] = []
             for (i, a) in m.args.enumerated() {
                 guard case let .expr(e) = a.value else { throw error("body takes values, not actions", a.loc ?? m.loc) }
@@ -2348,7 +2395,7 @@ struct Codegen {
             }
             if !fields.contains(where: { $0.0 == "type" }) { fields.append(("type", .literal(.string("dynamic")))) }
             props.append(Prop(.body, try propValue(.record(fields), scope)))
-        case "letters":
+        case .letters:
             var fields: [(String, ExprAST)] = [("type", .literal(.string("dynamic"))), ("letters", .literal(.bool(true)))]
             for a in m.args {
                 guard case let .expr(e) = a.value else { throw error("letters takes values, not actions", a.loc ?? m.loc) }
@@ -2356,7 +2403,7 @@ struct Codegen {
                 fields.append((label, e))
             }
             props.append(Prop(.body, try propValue(.record(fields), scope)))
-        case "joint":
+        case .joint:
             var fields: [(String, ExprAST)] = []
             for (i, a) in m.args.enumerated() {
                 guard case let .expr(e) = a.value else { throw error("joint takes values, not actions", a.loc ?? m.loc) }
@@ -2387,35 +2434,35 @@ struct Codegen {
             let value = try propValue(.list(items), merged)
             jointSources[value] = sources
             props.append(Prop(.joint, value))
-        case "glassGroup":
+        case .glassGroup:
             guard m.args.count <= 1 else { throw error("glassGroup takes one value, spacing:", m.loc) }
             guard let a = m.args.first else { props.append(Prop(.glassGroup, .constant(0))); return }
             guard case let .expr(e) = a.value, a.label == nil || a.label == "spacing" else { throw error("glassGroup takes spacing:", m.loc) }
             props.append(Prop(.glassGroup, try propValue(e, scope)))
-        case "glass":
+        case .glass:
             var fields: [(String, ExprAST)] = [("material", .literal(.string("glass")))]
             for a in m.args {
                 guard case let .expr(e) = a.value else { throw error("glass takes values, not actions", a.loc ?? m.loc) }
                 fields.append((a.label ?? "radius", e))
             }
             props.append(Prop(.backdrop, try propValue(.record(fields), scope)))
-        case "hitShape":
+        case .hitShape:
             guard m.args.count == 1, m.args[0].label == nil, case let .expr(e) = m.args[0].value else { throw error("hitShape takes \"circle\" or \"rect\"", m.loc) }
             if let shape = try constant(e, scope), shape != .string("circle"), shape != .string("rect") { throw error("hitShape takes \"circle\" or \"rect\"", m.loc) }
             try modifierArguments(m, props: &props, scope: scope)
-        case "grayscale":
+        case .grayscale:
             guard m.args.count == 1, m.args[0].label == "linear", case let .expr(e) = m.args[0].value else { throw error("grayscale takes linear: and applies to an Image; .colorEffect(\"grayscale\", amount) is the shader", m.loc) }
             props.append(Prop(.grayscale, try propValue(e, scope)))
-        case "renderingMode":
+        case .renderingMode:
             guard m.args.count == 1, m.args[0].label == nil, case let .expr(e) = m.args[0].value else { throw error("renderingMode takes \"original\" or \"template\"", m.loc) }
             if let mode = try constant(e, scope), mode != .string("original"), mode != .string("template") { throw error("renderingMode takes \"original\" or \"template\"", m.loc) }
             try modifierArguments(m, props: &props, scope: scope)
-        case "glyphRange":
+        case .glyphRange:
             guard m.args.count == 2, m.args.allSatisfy({ $0.label == nil }), case let .expr(from) = m.args[0].value, case let .expr(to) = m.args[1].value else { throw error("glyphRange takes the first and the end UTF-16 index of the glyphs to draw: glyphRange(from, to)", m.loc) }
             props.append(Prop(.glyphRange, try propValue(.list([from, to]), scope)))
-        case "snapshotSource":
+        case .snapshotSource:
             props.append(Prop(.snapshotSource, try snapshotSourceValue(m.args, scope: scope, loc: m.loc)))
-        case "rowPin":
+        case .rowPin:
             var fields: [(String, ExprAST)] = []
             for a in m.args {
                 guard case let .expr(e) = a.value, let label = a.label, Codegen.rowPinLabels.contains(label) else {
@@ -2427,7 +2474,7 @@ struct Codegen {
             if fields.contains(where: { $0.0 == "to" }), fields.contains(where: { $0.0 == "until" }) { throw error("rowPin ends at to: or before until:, not both", m.loc) }
             guard fields.contains(where: { $0.0 == "from" }) else { throw error("rowPin needs the key of its first row: rowPin(from: row.k)", m.loc) }
             props.append(Prop(.rowPin, try propValue(.record(fields), scope)))
-        case "flightTarget":
+        case .flightTarget:
             var fields: [(String, ExprAST)] = []
             for (i, a) in m.args.enumerated() {
                 guard case let .expr(e) = a.value else { throw error("flightTarget takes values, not actions", a.loc ?? m.loc) }
@@ -2437,13 +2484,13 @@ struct Codegen {
             }
             guard fields.contains(where: { $0.0 == "id" }) else { throw error("flightTarget needs the flight id: flightTarget(\"send\", hold: 0.5)", m.loc) }
             props.append(Prop(.flightTarget, try propValue(.record(fields), scope)))
-        case "stroke":
+        case .stroke:
             if let problem = Codegen.strokeMisuse(m.args) { throw error(problem, m.loc) }
             if m.args.contains(where: { $0.label != nil }) {
                 return try recordModifierProp(.stroke, m, props: &props, scope: scope)
             }
             try modifierArguments(m, props: &props, scope: scope)
-        case "cornerRadius", "radius", "corner":
+        case .cornerRadius, .radius, .corner:
             if m.args.contains(where: { $0.label != nil }) {
                 var fields: [(String, ExprAST)] = []
                 for a in m.args {
@@ -2456,7 +2503,7 @@ struct Codegen {
                 return
             }
             try modifierArguments(m, props: &props, scope: scope)
-        case "contentInsets", "scrollerInsets":
+        case .contentInsets, .scrollerInsets:
             var fields: [(String, ExprAST)] = []
             for a in m.args {
                 guard case let .expr(e) = a.value else { throw error("\(m.name) takes values, not actions", a.loc ?? m.loc) }
@@ -2465,7 +2512,7 @@ struct Codegen {
             }
             guard !fields.isEmpty else { throw error(".\(m.name) needs top: or bottom:", m.loc) }
             props.append(Prop(m.name == "contentInsets" ? .contentInsets : .scrollerInsets, try propValue(.record(fields), scope)))
-        case "tint":
+        case .tint:
             var m = try Codegen.colorModifier(m) ?? m
             if let i = m.args.firstIndex(where: { $0.label == "grey" }) {
                 guard case let .expr(e) = m.args[i].value, m.args.count == 2 else { throw error("tint takes a colour, then opacity: and grey:", m.loc) }
@@ -2473,7 +2520,7 @@ struct Codegen {
                 m.args.remove(at: i)
             }
             try modifierArguments(m, props: &props, scope: scope)
-        case "secretText":
+        case .secretText:
             var m = m
             if let i = m.args.firstIndex(where: { $0.label == "format" }) {
                 guard case let .expr(e) = m.args[i].value, m.args.count == 2 else { throw error("secretText takes a name, then format:", m.loc) }
@@ -2481,7 +2528,7 @@ struct Codegen {
                 m.args.remove(at: i)
             }
             try modifierArguments(m, props: &props, scope: scope)
-        case "border":
+        case .border:
             var m = try Codegen.colorModifier(m) ?? m
             if m.args.contains(where: { $0.label.flatMap { Codegen.sideLabels[$0] } != nil }) {
                 var fields: [(String, ExprAST)] = []
@@ -2503,12 +2550,12 @@ struct Codegen {
                 props.append(Prop(.borderWidth, .constant(1)))
             }
             try modifierArguments(m, props: &props, scope: scope)
-        case "animation", "keyframes", "colorAnimation":
+        case .animation, .keyframes, .colorAnimation:
             if m.args.contains(where: { $0.label != nil }) {
                 return try recordModifierProp(m.name == "animation" ? .animation : (m.name == "keyframes" ? .keyframes : .colorAnimation), m, props: &props, scope: scope)
             }
             try modifierArguments(m, props: &props, scope: scope)
-        case "aboveNatives":
+        case .aboveNatives:
             if m.args.contains(where: { $0.label != nil }) {
                 var fields: [(String, ExprAST)] = []
                 for a in m.args {
@@ -2521,7 +2568,7 @@ struct Codegen {
                 return
             }
             try modifierArguments(m, props: &props, scope: scope)
-        case "crossfade":
+        case .crossfade:
             if m.args.contains(where: { $0.label != nil }) {
                 var fields: [(String, ExprAST)] = []
                 for a in m.args {
@@ -2532,7 +2579,7 @@ struct Codegen {
                 return
             }
             try modifierArguments(m, props: &props, scope: scope)
-        case "counter":
+        case .counter:
             if m.args.contains(where: { $0.label == nil || $0.label == "mode" }) {
                 throw error("counter() has one behaviour; it takes count:, kerned: and reversed:", m.loc)
             }
@@ -2540,7 +2587,7 @@ struct Codegen {
                 props.append(Prop(.counter, .constant(true)))
             }
             try modifierArguments(m, props: &props, scope: scope)
-        default:
+        case nil:
             if Codegen.shaderModifiers.contains(m.name) {
                 props.append(Prop(.shader, try shaderValue(m.args, fill: false, via: m.name, scope: scope, loc: m.loc)))
                 return
