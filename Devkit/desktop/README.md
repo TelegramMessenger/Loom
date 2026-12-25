@@ -213,17 +213,17 @@ Empty ranges draw nothing. Bounds that are not whole numbers or lie outside ±1,
 
 `.keyframes(text:)` draws each string in the laid-out box of the `Text`, without a new layout, and the text itself again when the timeline ends. `sampled: true` with a `timeline:` above it, `copies:` and `fall:` show the strings, offsets and opacities LoomUI shows. With Reduce Motion the text stands still.
 
-## Transitions
-
-`.transition(...)` plays every kind, curve and offset with the timing of LoomUI, also with Reduce Motion. A removed view is drawn in its old place, or on its way out, until its exit ends, without taking input or space in the layout.
-
-Not played: sides with `blur` or `below`, and views in lazy lists. They appear and go at once. An animated update fades views without a transition, as on the Mac.
-
 ## Changed content
 
 `contentTransition(...)` on a text or a container and `crossfade(...)` on a picture play as in LoomUI. `LoomSwapMove` in LoomCore gives the places and opacities of the old and the new picture. LoomUI makes its `CATransition` from it, LoomDesktop draws the view twice, once with its old look. A fade is the exact mix of both pictures, so what is opaque in both stays opaque. On a renderer without effects it is mixed in software up to 524,288 pixels. A larger one, and one with glass, a backdrop, a pattern or a mask in it, is drawn as two fades over each other.
 
 Not kept: old children with glass, media, a 3D scene, particles or a text field. They go at once.
+
+## Transitions
+
+`.transition(...)` plays every kind, curve and offset with the timing of LoomUI, also with Reduce Motion. A removed view is drawn in its old place, or on its way out, until its exit ends, without taking input or space in the layout.
+
+Not played: sides with `blur` or `below`, and views in lazy lists. They appear and go at once. An animated update fades views without a transition, as on the Mac.
 
 ## Telegram screens
 
