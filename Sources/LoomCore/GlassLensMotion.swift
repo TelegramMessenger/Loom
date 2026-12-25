@@ -119,6 +119,16 @@ struct GlassLensFlex {
     }
 }
 
+public struct LoomThumbLensPose: Equatable {
+    public let start: CGRect
+    public let frame: CGRect
+    public let isLifted: Bool
+
+    public var progress: CGFloat { isLifted ? 1 : 0 }
+
+    public func thumbOpacity(covered: Bool) -> Float { isLifted && covered ? 0 : 1 }
+}
+
 public struct LoomGlassLensSprings {
     private var x = MetalGlassSpringValue(0)
     private var y = MetalGlassSpringValue(0)

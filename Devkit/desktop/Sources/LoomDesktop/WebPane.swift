@@ -3,6 +3,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 import LoomNavigation
+import LoomRenderer
 @_spi(LoomDesktop) import LoomUI
 import PlatformServices
 #if os(Linux)

@@ -3,6 +3,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomNavigation
 import LoomUI
 import XCTest
@@ -21,7 +22,7 @@ final class WindowFramesStageTests: XCTestCase {
     override func tearDown() {
         (Desktop.drivesFrames, Desktop.front, Desktop.isHidden, Desktop.frameHost) = (false, nil, loom_window_hidden, Desktop.FrameHost())
         Screen.isWindowActive = isWindowActive
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
         LoomHostMotion.onNeedsFrame = nil
         (window, stage) = (nil, nil)

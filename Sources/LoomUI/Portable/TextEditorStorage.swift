@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 import Foundation
 
 #if canImport(ObjectiveC)
@@ -79,4 +78,3 @@ final class TextEditorStorage: TextEditorStoredText {
         style(range) { super.removeAttribute(name, range: range) }
     }
 }
-#endif

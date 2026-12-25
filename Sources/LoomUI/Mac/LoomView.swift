@@ -16,16 +16,6 @@ public struct LoomRenderCounters: Equatable {
     public init() {}
 }
 
-public enum LoomWindowChange {
-    case attachment(NSWindow?)
-    case backingProperties(NSWindow)
-}
-
-public enum LoomLiveResizeEvent {
-    case began
-    case ended
-}
-
 extension LoomView: LoomHitWalkHost {}
 extension LoomView: LoomScaledDocument {}
 extension LoomView: LoomSecretFieldHost {}
@@ -325,7 +315,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var usesNativeParagraphTextInteraction: Bool { nativeParagraphText != nil }
     public var pointerCursor: ((CGPoint) -> NSCursor?)?
     private var stripWheel = LoomStripWheel<NSEvent>()
-    var stripStretch = LoomStripStretch()
+    var stripStretch = LoomScrollStretch()
     weak var stretchedStrip: Element?
     var stopStripFrames: (() -> Void)?
     var bufferedStripEvents: [NSEvent] { stripWheel.buffered }
@@ -421,7 +411,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var searchFieldControls = 0
     private var stepSliderTracking: Element?
     private var chartPreviewTracking: Element?
-    private var chartScrubTracking: (element: Element, dragged: Bool)?
+    private var chartScrubTracking: (element: Element, travel: LoomPressTravel)?
     private var chartLegendPressed: ChartLegendPress?
     private weak var hoveredNativeChart: Element?
     private(set) weak var hovered: Element?
@@ -1477,7 +1467,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if rescales { update(force: true) }
         if respaces { renderer.respace(runtime.root) }
         if rescales { notifyThemeListeners() }
-        if let window { onWindowChange?(.backingProperties(window)) }
+        notifyWindowBackingChange()
     }
 
     @_spi(LoomTools) public func setDeveloperRasterScale(_ factor: CGFloat?) {
@@ -1511,13 +1501,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         layoutEngine.visibleResizeOnly = true
         layoutEngine.resizeMargin = LoomLiveResize.margin(createMargin: renderer.createMargin)
         textSystem.setLiveResizing(true)
-        onLiveResize?(.began)
+        notifyLiveResize(true)
     }
 
     public override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
         endLiveResizeState(relayout: true)
-        onLiveResize?(.ended)
+        notifyLiveResize(false)
     }
 
     package func deferOffscreenRows() {
@@ -3832,7 +3822,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         if e.kind == .chart, let l = e.renderObject as? ChartLayer {
-            chartScrubTracking = (e, false)
+            chartScrubTracking = (e, LoomPressTravel(from: p))
             l.hover(at: l.convert(p, from: content))
             return
         }
@@ -3935,7 +3925,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         if let tracking = chartScrubTracking {
-            chartScrubTracking?.dragged = true
+            chartScrubTracking?.travel.move(to: p, threshold: LoomPressTravel.dragThreshold)
             if let l = tracking.element.renderObject as? ChartLayer { l.hover(at: l.convert(p, from: content)) }
             return
         }
@@ -4007,7 +3997,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if let tracking = chartScrubTracking {
             chartScrubTracking = nil
             let e = tracking.element
-            if !tracking.dragged, let l = e.renderObject as? ChartLayer {
+            if !tracking.travel.isDrag, let l = e.renderObject as? ChartLayer {
                 let pt = l.convert(convert(event.locationInWindow, from: nil), from: content)
                 runtime.performChartClick(l.click(at: pt), on: e)
             }
@@ -5975,7 +5965,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             refreshFireTimers()
         }
         if window == nil { anchoredPopover?.close(.noneDelayed(0)) }
-        onWindowChange?(.attachment(window))
+        notifyWindowAttachment()
         observeVisibleRect()
     }
 

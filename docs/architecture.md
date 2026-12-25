@@ -52,6 +52,7 @@ A host that ships compiled documents separately from its app, such as a screen-u
 | `LoomCore` | Values, bytecode, the binary codec and its limits, the reactive runtime, layout. No AppKit. |
 | `LoomCompiler` | Lexer, parser and code generator; library declarations and profiles; the embedded docs (`Sources/LoomCompiler/Docs`). |
 | `LoomUI` | `LoomView`, the renderer, the CoreText text system, themes, images, native controls, accessibility, `LoomSections`. |
+| `LoomRenderer` | Draws documents and views through the C display list of `CLoomHost`, on Linux and Windows and in LoomDesktop on the Mac (`Sources/LoomUI/Renderer`). `LoomUI` does not depend on it. A program gives it one `LoomRenderWindow` per window. |
 | `LoomNavigation` | `LoomNavigationController`, a generic stack of screens over `LoomNavigationStage`. |
 | `LoomTools` | The editor, the Demo gallery, developer commands and the `loom_*` agent tools. |
 | `LoomCommandLine`, `loomc` | The command line ([tools/cli.md](tools/cli.md)). |
@@ -71,11 +72,11 @@ Nothing in `LoomCore` or `LoomUI` depends on the physics, 3D or audio modules (`
 |---|---|
 | A rule or state without a view: text editing, gesture phases, layout, timing | `LoomCore` |
 | Windows, modals, navigation, menus of the host | `LoomUI` |
-| How a control, text or glass is drawn | the renderer: `LoomUI` on the Mac, `Screen` and `Painter` of LoomDesktop on Linux and Windows, with as few rules of its own as possible |
+| How a control, text or glass is drawn | the renderer: `LoomUI` on the Mac, `LoomRenderer` on Linux and Windows, with as few rules of its own as possible |
 | A window, clipboard, input method, notification, file dialog, display | the platform package behind `PlatformServices` |
 | Start options, live reload, `--check`, `--shot`, document tests | `LoomDesktop` |
 
-Before you write something for one platform, look for it in LoomUI and in the Mac's code. If it exists there, make it portable and split off only the step that differs. The renderer in LoomDesktop will move to LoomUI ([#3425](https://github.com/TelegramMessenger/Loom/issues/3425)).
+Before you write something for one platform, look for it in LoomUI and in the Mac's code. If it exists there, make it portable and split off only the step that differs.
 
 ## Host profile
 
@@ -174,7 +175,7 @@ Every `ScrollView` scrolls on layers; there is no `NSScrollView` behind a Loom s
 - **Observing.** `addLiveScrollObserver` reports a gesture's start and end; `visualScrollOffset(of:)` gives the presented offset. A document reads the offset with `ScrollView(offset: $y)`, and a view's size and top-left in the root (`width`, `height`, `rootX`, `rootY`; on a scroll also its offsets and content size) with `.geometry($g)`, written in the same update as the scroll or layout.
 - **Accessibility.** A scroll whose content overflows is an `AXScrollArea` with its visible children.
 - `shouldScroll` lets the host drop events (for example during a live swipe).
-- **Momentum on the render server, with NSScrollView's physics.** Trackpad scrolling uses ports of the classes a real `NSScrollView` uses, checked bit for bit against vectors recorded from them: the stretch under the finger is `ScrollRubberBandModel` (its rubber band filter, 0.075, in whole points), the release velocity is `ScrollGestureVelocityModel` (its scroll wheel monitor), and when the finger lifts the whole glide is planned at once in `LoomScrollMomentum` (its default momentum: a quartic to a whole-point destination and, at an edge, its bounce, which also snaps back a stretched release).
+- **Momentum on the render server, with NSScrollView's physics.** Trackpad scrolling uses ports of the classes a real `NSScrollView` uses, checked bit for bit against vectors recorded from them: the stretch under the finger is `ScrollRubberBandModel` (its rubber band filter, 0.075, in whole points), the release velocity is `ScrollGestureVelocityModel` (its scroll wheel monitor), and when the finger lifts the whole glide is planned at once in `LoomScrollMomentum` (its default momentum: a quartic to a whole-point destination and, at an edge, its bounce, which also snaps back a stretched release). `LoomGlidePlan`, `LoomScrollMomentum` and `ScrollRubberBandModel` are in LoomCore. On Linux and Windows LoomDesktop stretches and springs back an edge with them (`LoomScrollStretch`), and on Linux a lifted finger glides by the same plan (`LoomScrollFling`); Windows sends its own momentum.
   The plan is a discrete `CAKeyframeAnimation`, one value per display frame, on the scroll's content layer, its pinned headers and its native views' container, issued a short window ahead (`glideLookahead`, 0.25 s, ramped in over the first frames) and reissued as the window runs out, so the render server moves the content and a busy main thread doesn't stutter it.
   Each display frame the main thread only writes the matching model offset, so scroll observers, `.loadMore`, anchoring and lazy rows (realised ahead of the window) see the real position.
   Content that changes above the viewport rebases the plan without a jump.

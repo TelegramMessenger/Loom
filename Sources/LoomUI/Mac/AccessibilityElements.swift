@@ -11,12 +11,11 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
         super.init()
     }
 
-    private var options: [LoomSegmentOption] {
-        guard let element else { return [] }
-        return LoomSegmentOption.read(element.style.steps)
+    private var items: [LoomSegmentAccessibility.Item] {
+        element.map { LoomSegmentAccessibility(of: $0).items } ?? []
     }
 
-    var index: Int? { options.firstIndex(where: { $0.id == id }) }
+    var index: Int? { items.firstIndex(where: { $0.id == id }) }
 
     override func isAccessibilityElement() -> Bool {
         guard let view, let element else { return false }
@@ -25,7 +24,7 @@ final class LoomSegmentAccessibilityItem: NSAccessibilityElement {
 
     override func accessibilityRole() -> NSAccessibility.Role? { .radioButton }
 
-    override func accessibilityLabel() -> String? { options.first(where: { $0.id == id })?.title }
+    override func accessibilityLabel() -> String? { items.first(where: { $0.id == id })?.title }
 
     override func isAccessibilityEnabled() -> Bool { element?.style.disabled == false && isAccessibilityElement() }
 
@@ -101,8 +100,8 @@ final class LoomAccessibilityElement: NSAccessibilityElement {
         if let textAction { return LoomAccessibilityInfo(role: .link, label: textAction.label, value: nil, help: nil, enabled: !element.style.disabled) }
         if let link = link { return LoomAccessibilityInfo(role: .link, label: link.text, value: nil, help: nil, enabled: !element.style.disabled) }
         var info = view.accessibilityInfo(for: element, prefix: prefix)
-        if info.label.isEmpty, info.role != .button, let row = accessibilityParent() as? LoomAccessibilityElement, row.focusedChild === self {
-            info.label = row.info?.label ?? ""
+        if let row = accessibilityParent() as? LoomAccessibilityElement, row.focusedChild === self {
+            info.label = LoomSpokenView.inheritedLabel(info.label, isButton: info.role == .button, from: row.info?.label ?? "")
         }
         return info
     }
@@ -412,8 +411,8 @@ extension LoomView {
         let frame = relativeRect?.offsetBy(dx: elementFrame.minX, dy: elementFrame.minY) ?? elementFrame
         guard !frame.isEmpty else { return .zero }
         let visible = visibleFrame(frame, of: e, inScrolls: relativeRect != nil || wantsAccessibilityRowProxy(e))
-        guard (includesOffscreen && !clipped && trust == .app) || (!visible.isNull && !visible.isEmpty) else { return .zero }
-        let local = !clipped && trust == .app ? frame : visible
+        let local = LoomAccessibilityRole.clippedFrame(frame, visible: visible, clipped: clipped, includesOffscreen: includesOffscreen, trusted: trust == .app)
+        guard !local.isEmpty else { return .zero }
         return window.convertToScreen(convert(local, to: nil))
     }
 

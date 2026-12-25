@@ -1,13 +1,13 @@
-import LoomCore
+@testable import LoomCore
 @testable import LoomUI
 import XCTest
 
 final class StripStretchTests: XCTestCase {
-    private let track = LoomStripStretch.Track(furthest: 400, width: 300, left: true, right: true)
-    private var stretch = LoomStripStretch()
+    private let track = LoomScrollStretch.Track(furthest: 400, length: 300, start: true, end: true)
+    private var stretch = LoomScrollStretch()
     private var time = 10.0
 
-    private func send(_ dx: CGFloat, _ phase: LoomEventPhase = [], momentum: LoomEventPhase = [], from x: CGFloat, along track: LoomStripStretch.Track? = nil) -> CGFloat {
+    private func send(_ dx: CGFloat, _ phase: LoomEventPhase = [], momentum: LoomEventPhase = [], from x: CGFloat, along track: LoomScrollStretch.Track? = nil) -> CGFloat {
         time += 1.0 / 60
         return stretch.offset(after: InputEventStub(dx: dx, phase: phase, momentum: momentum, at: time), from: x, along: track ?? self.track, scale: 2, at: time)
     }
@@ -28,7 +28,7 @@ final class StripStretchTests: XCTestCase {
             x = next
         }
         XCTAssertLessThan(x, -20)
-        XCTAssertGreaterThan(x, -track.width)
+        XCTAssertGreaterThan(x, -track.length)
         XCTAssertGreaterThan(steps[2], steps[20])
         XCTAssertEqual(send(0, .ended, from: x), x)
         let plan = try XCTUnwrap(stretch.settling)
@@ -54,7 +54,7 @@ final class StripStretchTests: XCTestCase {
     }
 
     func testAStiffEdgeHoldsTheOffset() {
-        let stiff = LoomStripStretch.Track(furthest: 400, width: 300, left: false, right: true)
+        let stiff = LoomScrollStretch.Track(furthest: 400, length: 300, start: false, end: true)
         XCTAssertEqual(send(50, .began, from: 20, along: stiff), 0)
         XCTAssertEqual(send(50, .changed, from: 0, along: stiff), 0)
         XCTAssertEqual(send(0, .ended, from: 0, along: stiff), 0)

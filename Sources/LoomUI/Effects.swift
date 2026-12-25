@@ -459,8 +459,16 @@ extension Renderer {
 
     private func applyBoxBorder(_ l: LoomLayer, _ s: ElementStyle, _ border: LoomBorderLayer?, width: CGFloat, radii: LoomCornerRadii?, needsPath: Bool) {
         let sides = s.borderSides
-        let dashed = LoomSurfaceValues.dashPattern(s.dash)
-        let strokeBorder = sides == .null && width > 0 && (dashed != nil || needsPath)
+        let dash = sides == .null ? LoomStrokeDash(s.dash) : nil
+        let intervals = dash.map { LoomStrokeDash.borderIntervals($0.pattern) }
+        if case .some(nil) = intervals {
+            if border != nil { l.removeAnimation(forKey: "borderWidth") }
+            border?.retireFromSuperlayer()
+            if l.borderWidth != 0 { l.borderWidth = 0 }
+            return
+        }
+        let dashed = (intervals ?? nil).flatMap { $0.isEmpty ? nil : $0.map { NSNumber(value: $0) } }
+        let strokeBorder = sides == .null && width > 0 && (dash != nil || needsPath)
         guard sides != .null || strokeBorder else {
             if border != nil { l.removeAnimation(forKey: "borderWidth") }
             border?.retireFromSuperlayer()
@@ -492,10 +500,10 @@ extension Renderer {
             if b.lineWidth != width, !l.geometryOnly, let shapeCurve { b.add(shapeCurve.animation(keyPath: "lineWidth", from: (b.presentation() ?? b).lineWidth), forKey: "lineWidth") }
             b.lineWidth = width
             b.lineDashPattern = dashed
-            b.lineDashPhase = LoomSurfaceValues.number(s.dash, "phase", default: 0)
+            b.lineDashPhase = CGFloat(dash?.phase ?? 0)
         } else {
             let p = CGMutablePath()
-            for rect in LoomEffectGeometry.borderSideRects(sides, in: l.bounds.size) {
+            for rect in Insets(borderSides: sides).fittedBorderRects(in: l.bounds.size) {
                 p.addRect(rect)
             }
             setPath(b, p)
@@ -757,9 +765,10 @@ extension Renderer {
             gradientColorCache[items] = colors
             gradientColors = (items, colors)
         }
-        layer.colors = colors.count == 1 ? [colors[0], colors[0]] : colors
         let plan = LoomGradientPlan(g, colorCount: items.count)
-        layer.locations = plan.locations?.map { NSNumber(value: $0) }
+        let ordered = plan.locations.map { LoomGradientPlan.orderedStops(stops: $0, colors: colors) }
+        layer.colors = ordered?.colors ?? (colors.count == 1 ? [colors[0], colors[0]] : colors)
+        layer.locations = ordered?.stops.map { NSNumber(value: $0) }
         switch plan.kind {
         case .radial:
             layer.type = .radial

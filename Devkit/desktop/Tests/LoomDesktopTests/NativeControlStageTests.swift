@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -37,7 +38,7 @@ final class NativeControlStageTests: XCTestCase {
     }
 
     override func tearDown() {
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
         LoomHostMotion.now = { LoomHostClock.now }
         LoomHostMotion.onNeedsFrame = nil

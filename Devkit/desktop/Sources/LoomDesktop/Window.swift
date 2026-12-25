@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomRenderer
 
 enum Desktop {
     static var retitle: (String) -> Void = { loom_host_title($0) }
@@ -25,7 +26,6 @@ enum Desktop {
     }
     static var tick: (() -> Double)?
     static var pause: ((Double) -> Void)?
-    static var picturePatience = 5.0
     static var problem: Error?
 
     static func now(at hostTime: Double) -> Double {
@@ -106,17 +106,20 @@ func frame(_ width: Float, _ height: Float, _ scale: Float, _ time: Double) {
     defer { RunLoopAlarm.follow() }
     let size = CGSize(width: Double(width), height: Double(height))
     Desktop.size = size
+    SystemDisplay.followRenderer()
     if let draw = Desktop.draw { return draw(Double(scale)) }
     let now = Desktop.now(at: time)
     Desktop.drawsFrames = true
+    RenderWindows.followFocus()
+    Desktop.window.glide(at: now)
     Desktop.stepFrames()
     PointerLock.frame(scale: Double(scale))
+    Desktop.documents?.arrange(in: size, scale: Double(scale), time: now)
     Desktop.stage?.arrange(in: size, scale: Double(scale), time: now)
-    Desktop.arrange(in: size, scale: Double(scale), time: now)
     guard let screen = Desktop.screen else { return }
     screen.frame(size, scale: Double(scale), time: now)
     _ = PointerLock.active
-    if Desktop.screen === screen { Desktop.followPopoverAnchors(in: size, at: now) }
+    if Desktop.screen === screen { Desktop.documents?.followAnchors(at: now) }
     LeftTimers.stop()
 }
 
@@ -127,9 +130,10 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
         Desktop.screen?.settlePress()
         return
     }
+    if kind == 1 { Desktop.window.stopGlide() }
     var p = CGPoint(x: Double(x), y: Double(y))
     if kind == 5 {
-        Desktop.leavePopovers(at: p)
+        Desktop.documents?.leavePopovers(at: p)
         for open in [Desktop.screen].compactMap({ $0 }) + (Desktop.stage?.embeddedScreens ?? []) where open.showsMenu {
             open.down(p, button: 0, clicks: 1, modifiers: 0)
         }
@@ -139,8 +143,8 @@ func mouse(_ kind: UInt32, _ x: Float, _ y: Float, _ button: UInt32, _ clicks: U
         guard let spot = look.route(kind, p, button: button) else { return }
         p = spot
     }
-    Desktop.trackPopovers(at: kind < 3 ? p : nil, held: kind == 0 && button == 1)
-    if kind == 1 { Desktop.leavePopovers(at: p) }
+    Desktop.documents?.track(at: kind < 3 ? p : nil, held: kind == 0 && button == 1)
+    if kind == 1 { Desktop.documents?.leavePopovers(at: p) }
     if Desktop.stage?.takesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) == true { return }
     guard let screen = Desktop.screen else { return }
     let selected = Desktop.stage?.isTyping == true ? screen.selectedText : nil
@@ -169,14 +173,16 @@ func scroll(_ x: Float, _ y: Float, _ dx: Float, _ dy: Float, _ precise: Bool) {
     defer { RunLoopAlarm.follow() }
     if let look = PointerLock.active { return look.scroll(dx: Double(dx), dy: Double(dy), precise: precise) }
     let p = CGPoint(x: Double(x), y: Double(y))
-    Desktop.leavePopovers(at: p)
+    Desktop.window.scrolled(p, dx: Double(dx), dy: Double(dy), precise: precise)
+    Desktop.documents?.leavePopovers(at: p)
     if Desktop.stage?.scrollsPane(at: p, dx: Double(dx), dy: Double(dy), modifiers: loom_host_scroll_modifiers()) == true { return }
     if precise ? Desktop.stage?.takesScroll(p, dx: Double(dx), dy: Double(dy)) == true : Desktop.stage?.offersWheel(p, dx: Double(dx), dy: Double(dy)) == true { return }
-    Desktop.wheel(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers())
+    _ = Desktop.screen?.scroll(p, dx: Double(dx), dy: Double(dy), precise: precise, modifiers: loom_host_scroll_modifiers())
 }
 
 func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
     defer { RunLoopAlarm.follow() }
+    Desktop.window.stopGlide()
     if kind == 1 { Desktop.stage?.changesModifiers(to: modifiers) }
     if kind == 0, Int(code) < Screen.keys.count {
         let name = Screen.keys[Int(code)]
@@ -187,16 +193,17 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
             return
         }
         if Desktop.stage?.offersKey(name, modifiers: modifiers) == true { return }
+        if name == "tab", Desktop.documents?.takesTab(modifiers) == true { return }
         let isTyping = Desktop.stage?.takesTyping == true
         if !isTyping || !["a", "c", "x", "z"].contains(name), Desktop.screen?.takesShortcut(name, modifiers: modifiers) == true { return }
         if modifiers & 14 != 0 || isTyping || (name == "escape" && Desktop.screen?.editing == true), Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
         if Int(code) >= Screen.editKeys.count { return }
-        if name == "escape", Desktop.card?.takesEscape(modifiers) == true { return }
+        if name == "escape", Desktop.documents?.takesEscape(modifiers) == true { return }
         if Desktop.screen?.editing != true {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }
             if name == "escape", Desktop.back?() == true { return }
             if Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
-            if name == "enter", Desktop.takesReturn() { return }
+            if name == "enter", Desktop.documents?.reader?.takesReturn() == true { return }
         }
         Desktop.screen?.key(name, modifiers: modifiers)
     }
@@ -222,14 +229,15 @@ func keyUp(_ name: String) {
 func span(_ start: UInt32, _ end: UInt32) -> Range<Int>? { start == .max || end < start ? nil : Int(start)..<Int(end) }
 
 private func cancelHostScroll() {
+    Desktop.window.stopGlide()
     guard Desktop.stage?.endScroll(.cancelled) != true else { return }
-    _ = Desktop.liftScroll(cancelled: true)
     Desktop.screen?.cancelScroll()
 }
 
 func listen() {
     Desktop.followWindows()
     loom_host_text_input({ kind, session, start, end, text, from, to in
+        Desktop.window.stopGlide()
         typeText(kind, session: session, range: span(start, end), text: String(cString: text), selected: span(from, to))
     }, { session, start, end in
         let range = span(start, end), rect = Desktop.stage?.caret(session, range) ?? range.flatMap { Desktop.screen?.caret(session, $0) }
@@ -253,7 +261,7 @@ func listen() {
     }
     loom_host_on_key_up { keyUp(String(cString: $0)) }
     loom_host_on_glide { Desktop.screen?.glide(CGPoint(x: Double($0), y: Double($1)), dx: Double($2), dy: Double($3)) ?? false }
-    loom_host_on_lift { Desktop.stage?.endScroll(.ended) == true || Desktop.liftScroll() || Desktop.screen?.lift() == true }
+    loom_host_on_lift { Desktop.window.lift() }
     loom_host_on_scroll_start(cancelHostScroll)
     loom_host_on_scroll_cancel(cancelHostScroll)
     loom_host_on_pinch { kind, x, y, magnification in pinched(.magnify, kind, x, y, magnification) }
@@ -277,7 +285,7 @@ private func deliverReplies() {
 }
 
 func saveTree() {
-    guard let file = Desktop.tree, let screen = Desktop.layers.last?.document ?? Desktop.screen else { return }
+    guard let file = Desktop.tree, let screen = Desktop.document else { return }
     let hosted = Desktop.stage?.screen === screen ? Desktop.stage?.embeddedScreens ?? [] : []
     do { try screen.elementTree(with: hosted).write(to: file) } catch { Desktop.problem = Desktop.problem ?? error }
 }

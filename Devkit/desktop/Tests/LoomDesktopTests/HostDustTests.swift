@@ -3,6 +3,7 @@ import CLoomHost
 import LoomCompiler
 import LoomCore
 @testable import LoomDesktop
+@testable import LoomRenderer
 @testable import LoomNavigation
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
@@ -25,7 +26,7 @@ final class HostDustTests: XCTestCase {
 
     override func tearDown() {
         Desktop.drawsFrames = drew
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
         LoomHostMotion.onNeedsFrame = nil
         LoomDustLayer.drawsSpecks = nil

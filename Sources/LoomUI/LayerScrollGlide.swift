@@ -37,9 +37,7 @@ extension LoomLayerScrollMotion {
     }
 
     func glidePlan(_ e: Element, _ layer: ScrollLayer, at t: TimeInterval, from y: CGFloat, velocity v: CGFloat) -> LoomGlidePlan {
-        LoomGlidePlan(at: t, from: y, velocity: v, maxY: e.maxScrollOffset, clipHeight: e.frame.height,
-                      bounceTop: bounces(e, top: true), bounceBottom: bounces(e, top: false), scale: layer.contentsScale,
-                      frames: glideFrames(at: t))
+        track(e).glide(at: t, from: y, velocity: v, scale: layer.contentsScale, frames: glideFrames(at: t))
     }
 
     func glideFrames(at t: TimeInterval) -> LoomGlideFrames {

@@ -2,6 +2,7 @@ import CLoomHost
 import Foundation
 import LoomCore
 import LoomNavigation
+import LoomRenderer
 import LoomUI
 
 final class HostWindow: LoomRenderWindow {
@@ -10,15 +11,14 @@ final class HostWindow: LoomRenderWindow {
         didSet {
             guard let oldValue, oldValue !== screen else { return }
             oldValue.cancelPinch()
-            if let shown = leaving == nil ? screen : layers.last?.screen { Desktop.retitle(shown.title) }
+            if let screen { Desktop.retitle(screen.title) }
             if let flights = oldValue.flights { screen?.take(flights) }
         }
     }
-    var layers: [Desktop.Layer] = [] { didSet { Desktop.layersChanged?() } }
-    var leaving: Page?
+    var documents: Documents?
     var movesByBackground = false
-    var backSwipe = BackSwipe()
-    var popoverPointer: Card.Pointer?
+    private var fling = LoomScrollFling()
+    private var flung = CGPoint.zero
     var back: (() -> Bool)?
     var stage: DesktopStage? { didSet { withExtendedLifetime(oldValue) {} } }
     var announcements = Announcements()
@@ -42,10 +42,11 @@ final class HostWindow: LoomRenderWindow {
     var isFullScreen: Bool? { place.map { $0.state == .fullScreen } }
     func retitle(_ title: String) { Desktop.retitle(title) }
     func shield(_ isShielded: Bool) { Desktop.shield(isShielded) }
+    func signal() { Desktop.signal() }
     func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { Desktop.dragFiles(paths, from: screen, picture: picture) }
 
     var flights: Flights? { screen?.flights }
-    var shown: [Screen] { ([screen, leaving?.window] + (leaving?.documents ?? []) + layers.flatMap { [$0.screen] + $0.documents }).compactMap { $0 } }
+    var shown: [Screen] { [screen].compactMap { $0 } + (documents?.layers.flatMap(\.screens) ?? []) }
 
     func perform<T>(_ work: () throws -> T) rethrows -> T {
         let current = Desktop.window, selected = loom_host_select_window(id)
@@ -55,6 +56,47 @@ final class HostWindow: LoomRenderWindow {
             Desktop.window = current
         }
         return try work()
+    }
+
+    static var glidesAfterLift: Bool = {
+        #if os(Linux)
+        return true
+        #else
+        return false
+        #endif
+    }()
+
+    private var time: Double { screen?.clock.now ?? 0 }
+
+    func scrolled(_ p: CGPoint, dx: Double, dy: Double, precise: Bool) {
+        stopGlide()
+        guard precise else { return fling.stop() }
+        flung = p
+        fling.track(dx: dx, dy: dy, at: time)
+    }
+
+    func lift() -> Bool {
+        let velocity = fling.velocity(at: time)
+        if stage?.endScroll(.ended) == true || screen?.lift(velocity: -velocity.y) == true {
+            fling.stop()
+            return true
+        }
+        guard Self.glidesAfterLift, let screen else { return false }
+        fling.lift(at: time, scale: Double(screen.painter.scale))
+        if fling.isMoving { loom_host_redraw() }
+        return false
+    }
+
+    func glide(at time: Double) {
+        guard let (dx, dy) = fling.step(at: time), let screen else { return }
+        if dx != 0 || dy != 0, !screen.glide(flung, dx: dx, dy: dy) { return fling.stop() }
+        if fling.isMoving { loom_host_redraw() } else { screen.endGlide() }
+    }
+
+    func stopGlide() {
+        guard fling.isMoving else { return }
+        fling.stop()
+        screen?.endGlide()
     }
 
     func open(_ title: String, size: CGSize, at place: WindowPlace?, minimumSize: CGSize?) {
@@ -71,10 +113,9 @@ final class HostWindow: LoomRenderWindow {
         PointerLock.end(in: self)
         screen?.letGoOfFiles()
         flights?.end()
-        for layer in layers.reversed() {
-            layer.leave()
-        }
-        (leaving, screen, layers, back, stage) = (nil, nil, [], nil, nil)
+        documents?.end()
+        documents = nil
+        (screen, back, stage) = (nil, nil, nil)
         Desktop.leaves(self)
     }
 }
@@ -94,10 +135,6 @@ extension Desktop {
         get { window.screen }
         set { window.screen = newValue }
     }
-    static var layers: [Layer] {
-        get { window.layers }
-        set { window.layers = newValue }
-    }
     static var back: (() -> Bool)? {
         get { window.back }
         set { window.back = newValue }
@@ -109,6 +146,20 @@ extension Desktop {
     static var size: CGSize {
         get { window.size }
         set { window.size = newValue }
+    }
+
+    static var layersChanged: (() -> Void)?
+    static var documents: Documents? { window.documents }
+    static var document: Screen? { documents?.top?.screen ?? screen }
+
+    static func holder(of id: String) -> Screen? { documents?.holder(of: id) ?? stage?.holder(of: id) ?? screen }
+
+    static func start(with document: Screen, opens: ((String, [Value]) -> Bool)? = nil) throws -> Screen {
+        guard document.options?.isFixture != true else { return document }
+        let documents = try Documents(document, opens: opens)
+        window.documents = documents
+        documents.stage.show()
+        return documents.stage.screen
     }
 
     static func window(of document: Screen) -> HostWindow { windows.values.first { $0.shown.contains { $0 === document } } ?? window }
@@ -205,3 +256,13 @@ extension Desktop {
     static func leaves(_: HostWindow) {}
 }
 #endif
+
+extension Desktop {
+    static func announce(_ text: String) {
+        let window = windows.values.first { $0.perform { Screen.isWindowActive() } } ?? main
+        window.perform {
+            window.announcements.add(text)
+            loom_host_redraw()
+        }
+    }
+}

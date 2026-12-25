@@ -44,4 +44,13 @@ public struct LoomCornerGeometry: Equatable {
         return LoomCornerGeometry(topLeading: tl * factor, topTrailing: tr * factor,
                                   bottomLeading: bl * factor, bottomTrailing: br * factor)
     }
+
+    public var uniform: CGFloat? {
+        var value: CGFloat = 0
+        for radius in [topLeading, topTrailing, bottomLeading, bottomTrailing] where radius > 0 {
+            if value > 0 && radius != value { return nil }
+            value = radius
+        }
+        return value
+    }
 }

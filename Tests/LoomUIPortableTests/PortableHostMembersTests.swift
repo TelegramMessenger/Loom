@@ -106,6 +106,26 @@ final class PortableHostMembersTests: XCTestCase {
         XCTAssertEqual(answers(), [false, false])
     }
 
+    func testAViewReportsTheWindowAndItsBackingChanges() throws {
+        let view = try view("Rect()")
+        var changes: [String] = []
+        view.onWindowChange = { [weak view] event in
+            switch event {
+            case .attachment(let attached):
+                XCTAssertTrue(attached === view?.window)
+                changes.append(attached == nil ? "detached" : "attached")
+            case .backingProperties(let attached):
+                XCTAssertIdentical(attached, view?.window)
+                changes.append("scale \(attached.backingScaleFactor)")
+            }
+        }
+        view.removeFromSuperview()
+        view.viewDidChangeBackingProperties()
+        window.root.addSubview(view)
+        window.backingScaleFactor = 2
+        XCTAssertEqual(changes, ["detached", "attached", "scale 1.0", "scale 2.0"])
+    }
+
     func testAViewHearsWhenItsWindowIsBeingResized() throws {
         let view = try view("Rect()")
         var heard: [LoomLiveResizeEvent] = []

@@ -5861,123 +5861,133 @@ public final class LoomRuntime {
         }
     }
 
+    private enum PropertyPass {
+        case mount, reevaluate, incremental
+    }
+
     @inline(__always)
-    private func applyProp(_ e: Element, _ i: Int, _ key: PropKey, _ v: Value, initial: Bool, dirty: inout Dirty, inherited: inout Bool, parentChange: inout ParentLayoutChange, census: inout PointerCensus?) {
-            if !initial && e.values[i] == v { return }
-            if !initial, pendingAnimation > 0 { willChange?(e) }
-            if !initial, key == .changeOf { noteValueChange(e, dynamicIndex: i, old: e.values[i], new: v) }
+    private func applyProp(_ e: Element, _ i: Int, _ key: PropKey, _ v: Value, pass: PropertyPass, dirty: inout Dirty, inherited: inout Bool, parentChange: inout ParentLayoutChange, census: inout PointerCensus?) {
+        let initial = pass == .mount
+        let incremental = pass == .incremental
+        if incremental {
+            if e.values[i] == v { return }
+            if pendingAnimation > 0 { willChange?(e) }
+            if key == .changeOf { noteValueChange(e, dynamicIndex: i, old: e.values[i], new: v) }
             if !e.values.isEmpty { e.setValue(i, v) }
-            if !initial, key == .id, e.kind == .scroll { scrollTargetGeneration &+= 1 }
-            switch key {
-            case .loadMore:
-                updateLoadMore(e, v)
-                if !initial { dirty.formUnion(.paint) }
-            case .scrollBinding, .geometryBinding:
+            if key == .id, e.kind == .scroll { scrollTargetGeneration &+= 1 }
+        }
+        switch key {
+        case .loadMore:
+            updateLoadMore(e, v)
+            if !initial { dirty.formUnion(.paint) }
+        case .scrollBinding, .geometryBinding:
+            e.updateStyle { $0.apply(key, v) }
+        case .tooltip:
+            updateTooltip(e, v)
+            if !initial { dirty.formUnion(.paint) }
+        case .busy:
+            if v.isTruthy != e.storedStyle.busy {
                 e.updateStyle { $0.apply(key, v) }
-            case .tooltip:
-                updateTooltip(e, v)
+                busyGeneration &+= 1
+                if v.isTruthy { hasBeenBusy = true }
                 if !initial { dirty.formUnion(.paint) }
-            case .busy:
-                if v.isTruthy != e.storedStyle.busy {
-                    e.updateStyle { $0.apply(key, v) }
-                    busyGeneration &+= 1
-                    if v.isTruthy { hasBeenBusy = true }
-                    if !initial { dirty.formUnion(.paint) }
-                }
-            case .condition, .items, .key, .rowHeight, .changeOf, .onChangeOf:
-                return
-            case .binding:
-                e.updateStyle { $0.apply(.value, v) }
-                if e.kind == .textField || e.kind == .text {
-                    e.updateStyle { $0.apply(.text, v) }
-                    dirty.formUnion(.paintLayout)
-                } else if e.kind.isFieldInput {
-                    e.updateStyle { $0.apply(.text, v) }
-                    dirty.formUnion(.paint)
-                } else {
-                    dirty.formUnion(hasPagers && e.isPager ? .paintLayout : .paint)
-                }
-            case .value where hasPagers && e.isPager:
-                e.updateStyle { $0.apply(.value, v) }
-                if !initial { dirty.formUnion(.paintLayout) }
-            case .svg:
-                let index = v.asInt ?? -1
-                e.updateStyle { $0.vector = index >= 0 && index < document.vectors.count ? document.vectors[index] : nil }
+            }
+        case .condition, .items, .key, .rowHeight, .changeOf, .onChangeOf:
+            return
+        case .binding:
+            e.updateStyle { $0.apply(.value, v) }
+            if e.kind == .textField || e.kind == .text {
+                e.updateStyle { $0.apply(.text, v) }
                 dirty.formUnion(.paintLayout)
-            case .spans where !initial && e.kind == .text && e.bit(Element.measuredBit)
-                && e.storedStyle.markdown.isEmpty && e.storedStyle.kerning == 0
-                && !e.storedStyle.strikethrough && !e.storedStyle.underline
-                && e.storedStyle.truncation != 1 && e.storedStyle.truncation != 2
-                && e.storedStyle.secretText.isEmpty && e.storedStyle.counter.isEmpty
-                && e.storedStyle.contentTransition.isEmpty && e.storedStyle.roll == .null && e.storedStyle.alongPath == .null
-                && LoomSpans.isPaintOnlyHighlightChange(from: e.storedStyle.spans, to: v):
-                e.updateStyle { $0.apply(.spans, v) }
+            } else if e.kind.isFieldInput {
+                e.updateStyle { $0.apply(.text, v) }
                 dirty.formUnion(.paint)
-            case .opacity:
-                e.updateOpacity(v)
-                if !initial { dirty.formUnion(.opacity) }
-            case .anchor where e.kind == .scroll:
-                let wasBottom = e.anchorsBottom
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(wasBottom == e.anchorsBottom ? .paint : .paintLayout) }
-            case .spacing where e.kind == .hlist || (e.kind == .list && !e.storedStyle.gridMode):
-                e.updateStyle { $0.apply(key, v) }
-                for rows in lazyLists where rows.layoutParent === e {
-                    rows.reflowFrom = 0
-                    rows.reflowThrough = Int.max
-                }
-                dirty.formUnion(.paintLayout)
-            case .value where e.kind == .image:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(e.storedStyle.checkmark.isEmpty ? .paint : .transform) }
-            case .image where e.kind == .image && e.storedStyle.width != nil && e.storedStyle.height != nil:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(.paint) }
-            case .value where e.kind == .slider && e.storedStyle.linear != .null:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .linear where e.kind == .slider && e.storedStyle.linear != .null && v != .null:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .playback where e.kind == .slider && e.storedStyle.linear != .null:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .chartRange where e.kind == .chart || e.kind == .chartPreview:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .cube:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .transform, .rotation3D:
-                let old = key == .transform ? e.style.transform : e.style.rotation3D
-                if !initial {
-                    if old != .null && v != .null && e.kind != .scene3D {
-                        dirty.formUnion(.transform)
-                    } else {
-                        dirty.formUnion(key.affectsLayout ? .paintLayout : .paint)
-                        parentChange.recordBeforeApplying(key, to: e)
-                    }
-                }
-                e.updateStyle { $0.apply(key, v) }
-            case .scale, .scaleX, .scaleY, .rotation, .offsetX, .offsetY:
-                e.updatePose(key, v)
-                if !initial { dirty.formUnion(key.affectsLayout ? .paintLayout : .transform) }
-            case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures, .lineHeight, .lineHeightPoints, .foreground:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial {
-                    dirty.formUnion(key.affectsLayout ? .paintLayout : .paint)
-                    inherited = true
-                }
-            default:
-                if census == nil { census = PointerCensus(of: e) }
-                if !initial {
+            } else {
+                dirty.formUnion(hasPagers && e.isPager ? .paintLayout : .paint)
+            }
+        case .value where hasPagers && e.isPager:
+            e.updateStyle { $0.apply(.value, v) }
+            if !initial { dirty.formUnion(.paintLayout) }
+        case .svg:
+            let index = v.asInt ?? -1
+            e.updateStyle { $0.vector = index >= 0 && index < document.vectors.count ? document.vectors[index] : nil }
+            dirty.formUnion(.paintLayout)
+        case .spans where !initial && e.kind == .text && e.bit(Element.measuredBit)
+            && e.storedStyle.markdown.isEmpty && e.storedStyle.kerning == 0
+            && !e.storedStyle.strikethrough && !e.storedStyle.underline
+            && e.storedStyle.truncation != 1 && e.storedStyle.truncation != 2
+            && e.storedStyle.secretText.isEmpty && e.storedStyle.counter.isEmpty
+            && e.storedStyle.contentTransition.isEmpty && e.storedStyle.roll == .null && e.storedStyle.alongPath == .null
+            && LoomSpans.isPaintOnlyHighlightChange(from: e.storedStyle.spans, to: v):
+            e.updateStyle { $0.apply(.spans, v) }
+            dirty.formUnion(.paint)
+        case .opacity:
+            if incremental { e.updateOpacity(v) }
+            else { e.updateStyle { $0.apply(key, v) } }
+            if !initial { dirty.formUnion(.opacity) }
+        case .anchor where incremental && e.kind == .scroll:
+            let wasBottom = e.anchorsBottom
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(wasBottom == e.anchorsBottom ? .paint : .paintLayout) }
+        case .spacing where incremental && (e.kind == .hlist || (e.kind == .list && !e.storedStyle.gridMode)):
+            e.updateStyle { $0.apply(key, v) }
+            for rows in lazyLists where rows.layoutParent === e {
+                rows.reflowFrom = 0
+                rows.reflowThrough = Int.max
+            }
+            dirty.formUnion(.paintLayout)
+        case .value where e.kind == .image:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(e.storedStyle.checkmark.isEmpty ? .paint : .transform) }
+        case .image where incremental && e.kind == .image && e.storedStyle.width != nil && e.storedStyle.height != nil:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(.paint) }
+        case .value where e.kind == .slider && e.storedStyle.linear != .null:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(.transform) }
+        case .linear where e.kind == .slider && e.storedStyle.linear != .null && v != .null:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(.transform) }
+        case .playback where e.kind == .slider && e.storedStyle.linear != .null:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(.transform) }
+        case .chartRange where incremental && (e.kind == .chart || e.kind == .chartPreview):
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(.transform) }
+        case .cube:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(.transform) }
+        case .transform where incremental, .rotation3D where incremental:
+            let old = key == .transform ? e.style.transform : e.style.rotation3D
+            if !initial {
+                if old != .null && v != .null && e.kind != .scene3D {
+                    dirty.formUnion(.transform)
+                } else {
                     dirty.formUnion(key.affectsLayout ? .paintLayout : .paint)
                     parentChange.recordBeforeApplying(key, to: e)
                 }
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { reapplyOverlapping(e, key, after: i) }
             }
+            e.updateStyle { $0.apply(key, v) }
+        case .scale, .scaleX, .scaleY, .rotation, .offsetX, .offsetY:
+            if incremental { e.updatePose(key, v) }
+            else { e.updateStyle { $0.apply(key, v) } }
+            if !initial { dirty.formUnion(key.affectsLayout ? .paintLayout : .transform) }
+        case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures, .lineHeight, .lineHeightPoints, .foreground:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial {
+                dirty.formUnion(key.affectsLayout ? .paintLayout : .paint)
+                inherited = true
             }
+        default:
+            if census == nil { census = PointerCensus(of: e) }
+            if !initial {
+                dirty.formUnion(key.affectsLayout ? .paintLayout : .paint)
+                parentChange.recordBeforeApplying(key, to: e)
+            }
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { reapplyOverlapping(e, key, after: i) }
+        }
+    }
 
     private func reapplyOverlapping(_ e: Element, _ key: PropKey, after index: Int) {
         let overlapping = key.overlapping
@@ -6028,7 +6038,7 @@ public final class LoomRuntime {
                 v = eval(x, e.locals)
             }
             var step = Dirty(rawValue: 0)
-            applyProp(e, i, d.key, v, initial: false, dirty: &step, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
+            applyProp(e, i, d.key, v, pass: .incremental, dirty: &step, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
             if step.contains(.paint) { paint |= d.key == .shader ? Element.shaderPaint : d.key == .background ? Element.backgroundPaint : d.key == .text && e.kind == .text ? Element.textPaint : Element.otherPaint }
             dirty.formUnion(step)
         }
@@ -6165,90 +6175,10 @@ public final class LoomRuntime {
                 if !initial, p.key == .changeOf { noteValueChange(e, dynamicIndex: slot, old: e.values[slot], new: v) }
                 if !e.values.isEmpty { e.setValue(slot, v) }
             }
-            switch p.key {
-            case .loadMore:
-                updateLoadMore(e, v)
-                if !initial { dirty.formUnion(.paint) }
-            case .scrollBinding, .geometryBinding:
-                e.updateStyle { $0.apply(p.key, v) }
-                if initial && !registeredGeometry {
-                    geometryTargets.append(LoomGeometryTarget(e))
-                    registeredGeometry = true
-                }
-            case .tooltip:
-                updateTooltip(e, v)
-                if !initial { dirty.formUnion(.paint) }
-            case .busy:
-                if v.isTruthy != e.storedStyle.busy {
-                    e.updateStyle { $0.apply(p.key, v) }
-                    busyGeneration &+= 1
-                    if v.isTruthy { hasBeenBusy = true }
-                    if !initial { dirty.formUnion(.paint) }
-                }
-            case .condition, .items, .key, .rowHeight, .changeOf, .onChangeOf:
-                continue
-            case .binding:
-                e.updateStyle { $0.apply(.value, v) }
-                if e.kind == .textField || e.kind == .text {
-                    e.updateStyle { $0.apply(.text, v) }
-                    dirty.formUnion(.paintLayout)
-                } else if e.kind.isFieldInput {
-                    e.updateStyle { $0.apply(.text, v) }
-                    dirty.formUnion(.paint)
-                } else {
-                    dirty.formUnion(hasPagers && e.isPager ? .paintLayout : .paint)
-                }
-            case .value where hasPagers && e.isPager:
-                e.updateStyle { $0.apply(.value, v) }
-                if !initial { dirty.formUnion(.paintLayout) }
-            case .svg:
-                let index = v.asInt ?? -1
-                e.updateStyle { $0.vector = index >= 0 && index < document.vectors.count ? document.vectors[index] : nil }
-                dirty.formUnion(.paintLayout)
-            case .spans where !initial && e.kind == .text && e.bit(Element.measuredBit)
-                && e.storedStyle.markdown.isEmpty && e.storedStyle.kerning == 0
-                && !e.storedStyle.strikethrough && !e.storedStyle.underline
-                && e.storedStyle.truncation != 1 && e.storedStyle.truncation != 2
-                && e.storedStyle.secretText.isEmpty && e.storedStyle.counter.isEmpty
-                && e.storedStyle.contentTransition.isEmpty && e.storedStyle.roll == .null && e.storedStyle.alongPath == .null
-                && LoomSpans.isPaintOnlyHighlightChange(from: e.storedStyle.spans, to: v):
-                e.updateStyle { $0.apply(.spans, v) }
-                dirty.formUnion(.paint)
-            case .opacity:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(.opacity) }
-            case .value where e.kind == .image:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(e.storedStyle.checkmark.isEmpty ? .paint : .transform) }
-            case .value where e.kind == .slider && e.storedStyle.linear != .null:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .linear where e.kind == .slider && e.storedStyle.linear != .null && v != .null:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .playback where e.kind == .slider && e.storedStyle.linear != .null:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .cube:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .scale, .scaleX, .scaleY, .rotation, .offsetX, .offsetY:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(p.key.affectsLayout ? .paintLayout : .transform) }
-            case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures, .lineHeight, .lineHeightPoints, .foreground:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial {
-                    dirty.formUnion(p.key.affectsLayout ? .paintLayout : .paint)
-                    inherited = true
-                }
-            default:
-                if censusBefore == nil { censusBefore = PointerCensus(of: e) }
-                if !initial {
-                    dirty.formUnion(p.key.affectsLayout ? .paintLayout : .paint)
-                    parentChange.recordBeforeApplying(p.key, to: e)
-                }
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { reapplyOverlapping(e, p.key, after: slot) }
+            applyProp(e, slot, p.key, v, pass: initial ? .mount : .reevaluate, dirty: &dirty, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
+            if initial, !registeredGeometry, p.key == .scrollBinding || p.key == .geometryBinding {
+                geometryTargets.append(LoomGeometryTarget(e))
+                registeredGeometry = true
             }
         }
         if !initial && !dirty.isEmpty {
@@ -6862,7 +6792,7 @@ public final class LoomRuntime {
                 guard refreshing || (localsChanged && localAffected(x)) || affected(x, changed) else { continue }
                 v = eval(x, e.locals)
             }
-            applyProp(e, i, d.key, v, initial: false, dirty: &dirty, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
+            applyProp(e, i, d.key, v, pass: .incremental, dirty: &dirty, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
         }
         if !dirty.isEmpty {
             mark(e, dirty, parentChange: parentChange)

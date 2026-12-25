@@ -310,6 +310,10 @@ final class SearchTypingTests: XCTestCase {
             "Привет \u{212A}",
             "👍🏽 Station Привет",
             "line1\r\nStation",
+            "A\u{301}A a",
+            "А\u{301}А а",
+            "x\r\nKelvin k",
+            "👩‍🔬 ПРИВЕТ Пр",
             "abracadabra",
         ]
         let needles = [
@@ -330,6 +334,9 @@ final class SearchTypingTests: XCTestCase {
             "k",
             "café",
             "bra",
+            "а",
+            "пр",
+            "kelvin",
             "xyz",
         ]
         for text in texts {

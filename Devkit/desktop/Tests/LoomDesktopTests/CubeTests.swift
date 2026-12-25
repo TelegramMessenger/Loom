@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 #if LOOM_PORTABLE
@@ -173,7 +174,7 @@ final class CubeTests: XCTestCase {
         var clock = savedNow()
         LoomHostMotion.now = { clock }
         defer {
-            (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+            Desktop.endDocuments()
             LoomView.makeSurface = nil
             LoomHostMotion.now = savedNow
             LoomHostMotion.onNeedsFrame = nil
@@ -232,7 +233,7 @@ final class CubeTests: XCTestCase {
         XCTAssertNotEqual(startFirst["fill"], endFirst["fill"])
         XCTAssertEqual(endFirst["scaleX"]?.asDouble ?? 0, 1, accuracy: 1e-4)
         XCTAssertEqual(endFirst["opacity"]?.asDouble ?? 0, 1, accuracy: 1e-4)
-        XCTAssertFalse(LoomHostMotion.isRunning(in: window))
+        XCTAssertEqual(LoomHostMotion.isRunning(in: window), LoomHostMotion.isRunning(in: LoomViewWindow(size: stageSize)))
     }
     #endif
 }

@@ -3122,7 +3122,6 @@ enum LoomSwitchMotion {
     static let response = 0.47
     static let dampingFraction = 0.7
     static let settlingDuration = 0.9879858824571184
-    static let interactionDuration = 0.2
 
     static func spring(_ keyPath: String, from: Any, to: Any) -> CASpringAnimation {
         let a = CASpringAnimation(keyPath: keyPath)
@@ -3137,14 +3136,7 @@ enum LoomSwitchMotion {
         return a
     }
 
-    static func interaction(_ keyPath: String, from: Any, to: Any) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: keyPath)
-        a.duration = interactionDuration
-        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        a.fromValue = from
-        a.toValue = to
-        return a
-    }
+    static func interaction(_ keyPath: String, from: Any, to: Any) -> CAAnimation { LoomToggleDrag.lift.animation(keyPath: keyPath, from: from, to: to) }
 
     static func sample(_ a: CASpringAnimation, elapsed: TimeInterval) -> (position: CGPoint, velocity: CGPoint)? {
         guard let from = (a.fromValue as? NSValue)?.pointValue, let to = (a.toValue as? NSValue)?.pointValue else { return nil }
@@ -3214,12 +3206,11 @@ final class ToggleLayer: LoomLayer {
         return CGRect(x: bounds.midX - 22 * s, y: bounds.midY - 10 * s, width: 44 * s, height: 20 * s)
     }
 
-    func thumbFrame(lifted: Bool) -> CGRect {
-        let s = unit, t = trackFrame
-        let size = CGSize(width: (lifted ? 40 : 26) * s, height: (lifted ? 24 : 16) * s)
-        let center = CGPoint(x: t.minX + 15 * s, y: t.midY)
-        return CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
+    private func lensPose(lifted: Bool) -> LoomThumbLensPose {
+        LoomToggleDrag.lensPose(lifted: lifted, unit: unit, around: CGPoint(x: trackFrame.minX + 15 * unit, y: trackFrame.midY))
     }
+
+    func thumbFrame(lifted: Bool) -> CGRect { lensPose(lifted: lifted).frame }
 
     private var sliderPosition: CGPoint {
         CGPoint(x: bounds.midX + 14 * unit * (isOn ? 1 : 0), y: bounds.midY)
@@ -3330,7 +3321,7 @@ final class ToggleLayer: LoomLayer {
         updateLens(animated: motion)
         if motion {
             let group = CAAnimationGroup()
-            group.duration = LoomSwitchMotion.interactionDuration
+            group.duration = LoomToggleDrag.lift.duration
             group.animations = [
                 LoomSwitchMotion.interaction("position", from: NSValue(point: CGPoint(x: previousFrame.midX, y: previousFrame.midY)), to: NSValue(point: CGPoint(x: frame.midX, y: frame.midY))),
                 LoomSwitchMotion.interaction("bounds", from: NSValue(rect: CGRect(origin: .zero, size: previousFrame.size)), to: NSValue(rect: CGRect(origin: .zero, size: frame.size))),
@@ -3345,7 +3336,7 @@ final class ToggleLayer: LoomLayer {
     }
 
     private func updateLens(animated: Bool) {
-        let enabled = LoomControlLens.enabled() && (lifted || animated)
+        let enabled = LoomControlLens.enabled() && (lifted || animated), pose = lensPose(lifted: lifted)
         if !enabled, let lens {
             self.lens = nil
             lens.reset()
@@ -3354,13 +3345,13 @@ final class ToggleLayer: LoomLayer {
             lens = created
             lensHost.addSublayer(created.root)
             created.layoutHost(lensHost.bounds)
-            created.update(lensFrame: thumbFrame(lifted: false), progress: 0, backingScale: contentsScale, animation: .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
+            created.update(lensFrame: pose.start, progress: 0, backingScale: contentsScale, animation: .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
         }
         if let lens {
             lens.layoutHost(lensHost.bounds)
-            lens.update(lensFrame: thumbFrame(lifted: lifted), progress: lifted ? 1 : 0, backingScale: contentsScale, animation: animated ? .animated(duration: LoomSwitchMotion.interactionDuration, timingFunction: .easeInEaseOut) : .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
+            lens.update(lensFrame: pose.frame, progress: pose.progress, backingScale: contentsScale, animation: animated ? .animated(duration: LoomToggleDrag.lift.duration, timingFunction: .easeInEaseOut) : .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
         }
-        let opacity: Float = lens?.hasSurface == true && lifted ? 0 : 1
+        let opacity = pose.thumbOpacity(covered: lens?.hasSurface == true)
         if knob.opacity != opacity { knob.opacity = opacity }
     }
 

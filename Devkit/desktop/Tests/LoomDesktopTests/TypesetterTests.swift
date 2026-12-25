@@ -2,6 +2,7 @@ import CLoomHost
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 #if canImport(CoreText)
 import CoreText
 #endif

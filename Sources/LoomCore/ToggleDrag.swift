@@ -37,8 +37,18 @@ public struct LoomToggleDrag {
     public static let threshold: CGFloat = 3
     public static let travel: CGFloat = 14
     public static let stretch: CGFloat = 3
+    public static let lift = LoomCurve(kind: .timing("easeInOut"), duration: 0.2, delay: 0)
 
     public static func unit(_ size: CGSize) -> CGFloat { max(0, min(size.width / 44, size.height / 24)) }
+
+    public static func lensPose(lifted: Bool, unit: CGFloat, around center: CGPoint) -> LoomThumbLensPose {
+        func thumb(_ width: CGFloat, _ height: CGFloat) -> CGRect {
+            let size = CGSize(width: width * unit, height: height * unit)
+            return CGRect(x: center.x - size.width / 2, y: center.y - size.height / 2, width: size.width, height: size.height)
+        }
+        let rest = thumb(26, 16)
+        return LoomThumbLensPose(start: rest, frame: lifted ? thumb(40, 24) : rest, isLifted: lifted)
+    }
 
     public static func write(to element: Element, side: Bool, allowsChange: Bool = true) -> LoomToggleWrite {
         guard element.kind == .toggle, !element.style.disabled else { return .tap }

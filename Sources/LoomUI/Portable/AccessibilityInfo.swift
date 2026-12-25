@@ -115,7 +115,7 @@ extension LoomAccessibilityHost {
         if let isOn = spoken.isOn { (info.label, info.value) = (spoken.labelWithValue, .state(isOn)) }
         if info.value == nil, let number = spoken.number { info.value = .number(number) }
         if e.kind == .text, info.value == nil, role == .staticText { info.value = .text(info.label) }
-        if !prefix.isEmpty, spoken.isContent { info.label = "\(prefix), \(info.label)" }
+        info.label = LoomSpokenView.prefixed(info.label, with: prefix, isContent: spoken.isContent)
         return info
     }
 

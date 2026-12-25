@@ -311,11 +311,6 @@ public struct LoomViewSurfaceRequest {
     public let gradientSpaces: LoomSurfaceGradientSpaces
 }
 
-public enum LoomWindowChange {
-    case attachment(LoomPlatformWindow?)
-    case backingProperties(LoomPlatformWindow)
-}
-
 final class LoomPlainSurface: LoomViewSurface {
     let session: LoomLayoutSession
     var inputCaptureHint: String?
@@ -1610,14 +1605,14 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     public override func liveResizeChanged(_ resizing: Bool) {
-        onLiveResize?(resizing ? .began : .ended)
+        notifyLiveResize(resizing)
         super.liveResizeChanged(resizing)
     }
 
     public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         rescaleHostedLayers()
-        window.map { onWindowChange?(.backingProperties($0)) }
+        notifyWindowBackingChange()
     }
 
     public override func viewDidMoveToWindow() {
@@ -1638,7 +1633,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         observeControlFocus()
         observeVisibleRect()
         plugins.forEach { $0.windowChanged(self) }
-        onWindowChange?(.attachment(window))
+        notifyWindowAttachment()
     }
 
     public override var nextResponder: LoomHostView? {

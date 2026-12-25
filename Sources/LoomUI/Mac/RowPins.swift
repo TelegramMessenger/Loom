@@ -121,7 +121,7 @@ final class LoomRowPins: LoomViewPlugin {
             }
         }
         if moved { view.pluginMovedLayers() }
-        if heldState.report(now, to: view.runtime) { view.updateIfPending() }
+        if LoomRowPinHeldState.report(heldState.update(now), to: view.runtime) { view.updateIfPending() }
     }
 
     func scrolled() {

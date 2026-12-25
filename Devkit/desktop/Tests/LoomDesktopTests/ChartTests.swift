@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -383,5 +384,26 @@ final class ChartTests: XCTestCase {
             return .bars([rects[1]])
         })
         XCTAssertEqual(hovered.count, 2)
+    }
+
+    func testAreaFillsSitBelowAllLinesInMacLayerOrder() throws {
+        let source = """
+        let days = [1704067200, 1704153600, 1704240000, 1704326400]
+        let series = [
+            ["id": "a", "name": "A", "color": "#00FF00", "darkColor": "#00FF00", "values": [53, 53, 53, 53]],
+            ["id": "b", "name": "B", "color": "#FF0000", "darkColor": "#FF0000", "values": [100, 100, 100, 100]]
+        ]
+        ZStack {
+            Chart(type: "area", series: series, x: days, header: false, animated: false).frame(width: 240, height: 160)
+        }.frame(width: 240, height: 160)
+        """
+        let picture = try XCTUnwrap(TestPNG.decode(try PaintStage(source, CGSize(width: 240, height: 160)).shot()))
+        let x = picture.width / 2
+        let rows = (0..<picture.height).map { (y: $0, color: picture.rgb(x, $0)) }
+        let greenLine = try XCTUnwrap(rows.max { ($0.color.g - $0.color.r) < ($1.color.g - $1.color.r) })
+        XCTAssertGreaterThanOrEqual(greenLine.color.g, 240, "peak=\(greenLine)")
+        XCTAssertLessThanOrEqual(greenLine.color.r, 10, "peak=\(greenLine)")
+        let below = picture.rgb(x, greenLine.y + 4)
+        XCTAssertGreaterThan(below.g, below.r, "below=\(below)")
     }
 }

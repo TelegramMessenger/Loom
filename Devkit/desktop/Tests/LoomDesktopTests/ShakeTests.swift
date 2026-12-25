@@ -3,6 +3,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 @testable import LoomDesktop
+@testable import LoomRenderer
 
 final class ShakeTests: XCTestCase {
     private let size = CGSize(width: 400, height: 200)
