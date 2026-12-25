@@ -18,7 +18,6 @@ extension LoomEditorView {
     public var outlinedNodes: Set<Int32> { caretNodes }
     public var treeRows: [String] { tree.rows }
     public var treeSelection: Element? { tree.selected }
-    public var isInspecting: Bool { inspecting }
 
     public func triggerCompletion() {
         window?.makeFirstResponder(codeView)

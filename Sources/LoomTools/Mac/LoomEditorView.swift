@@ -1113,8 +1113,6 @@ public final class LoomEditorView: NSView, NSTextViewDelegate, NSTableViewDataSo
         syncChromeBars()
     }
 
-    public var isCommandPaletteVisible: Bool { commandPalette.isVisible }
-
     public var commandPaletteEntries: [EditorPaletteEntry] {
         var entries: [EditorPaletteEntry] = [
             EditorPaletteEntry(id: "toggle.sidebar", title: "Toggle Sidebar", subtitle: "Show or hide the pages & projects sidebar", icon: "sidebar.left", shortcut: "⌘B", keywords: "explorer navigation"),
