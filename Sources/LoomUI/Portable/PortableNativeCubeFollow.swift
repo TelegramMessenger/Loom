@@ -6,8 +6,8 @@ import LoomGeometry
 import LoomNavigation
 
 package enum LoomCubeTurn {
-    package static let key = "loom.cube"
-    package static let fadeKey = "loom.cubeFade"
+    package static let key = LoomCubeTurnPlan.key
+    package static let fadeKey = LoomCubeTurnPlan.fadeKey
     package static let samples = LoomCubeTurnPlan.samples
     package static let duration = LoomCubeTurnPlan.duration
 

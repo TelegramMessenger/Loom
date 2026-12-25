@@ -185,4 +185,20 @@ final class HostedKeyframePlanTests: XCTestCase {
         XCTAssertNil(LoomHostedFade(["transition": "fade", "duration": 0]))
         XCTAssertNil(LoomHostedFade(["transition": "fade"]))
     }
+
+    func testHostedClipPlanFitsProportionalCornersAndFiltersZeroDurationCurves() throws {
+        let size = CGSize(width: 20, height: 10)
+        let proportional = try XCTUnwrap(LoomHostedClipPlan(["corners": ["topLeading": 15, "topTrailing": 15, "curve": "path"], "animation": ["duration": 0.2, "curve": "easeOut"]], size: size))
+        XCTAssertEqual(proportional.corners, LoomCornerGeometry(topLeading: 10, topTrailing: 10, bottomLeading: 0, bottomTrailing: 0))
+        XCTAssertEqual(proportional.curve?.duration, 0.2)
+        let zeroDuration = try XCTUnwrap(LoomHostedClipPlan(["corners": ["all": 8], "animation": ["duration": 0, "curve": "easeOut"]], size: size))
+        XCTAssertEqual(zeroDuration.duration, 0)
+        XCTAssertNil(zeroDuration.curve)
+        let stroke = try XCTUnwrap(plan(["strokeEnd": [0, 1], "duration": 1]))
+        XCTAssertFalse(stroke.strokeMask { _ in 1 }.valid)
+        let plain = try XCTUnwrap(plan(["opacity": [0, 1], "duration": 1]))
+        let checked = plain.strokeMask { _ in 1 }
+        XCTAssertTrue(checked.valid)
+        XCTAssertNil(checked.mask)
+    }
 }

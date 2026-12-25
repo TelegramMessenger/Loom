@@ -137,21 +137,4 @@ extension LoomHostView: LoomKeyframeTarget {
     public func applyKeyframes(_ frames: LoomKeyframes, _ options: LoomKeyframeMirrorOptions, completion: (() -> Void)?) { layer?.applyKeyframes(frames, options, completion: completion) }
     public func removeKeyframes() { layer?.removeKeyframes() }
 }
-
-extension LoomView {
-    @discardableResult
-    public func mirrorKeyframes(of id: String, onto target: LoomKeyframeTarget, flipped: Bool = true, holdsLastFrame: Bool = false, completesWhenCut: Bool = false, completion: (() -> Void)? = nil) -> Bool {
-        LoomKeyframeMirrorRegistry.mirror(in: &keyframeMirrors, id: id, target: target, flipped: flipped, holdsLastFrame: holdsLastFrame, completesWhenCut: completesWhenCut, completion: completion,
-                                          resolve: { element(id: $0)?.style.keyframes }, maxDuration: LoomLimits.of(trust).duration, maxRepeats: LoomLimits.of(trust).repeats, maxBlur: Double(LoomLimits.of(trust).blur))
-    }
-
-    public func stopMirroringKeyframes(onto target: LoomKeyframeTarget) { LoomKeyframeMirrorRegistry.stop(in: &keyframeMirrors, onto: target) }
-
-    public func forgetKeyframeMirrors() { LoomKeyframeMirrorRegistry.forgetAll(in: &keyframeMirrors) }
-
-    func syncKeyframeMirrors() {
-        guard !keyframeMirrors.isEmpty else { return }
-        LoomKeyframeMirrorRegistry.sync(in: &keyframeMirrors, resolve: { element(id: $0)?.style.keyframes }, maxDuration: LoomLimits.of(trust).duration, maxRepeats: LoomLimits.of(trust).repeats, maxBlur: Double(LoomLimits.of(trust).blur))
-    }
-}
 #endif

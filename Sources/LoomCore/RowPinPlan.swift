@@ -230,6 +230,8 @@ public typealias LoomRowPinEntry = (element: Element, spec: LoomRowPinSpec, top:
 
 public struct LoomRowPinPlan {
     public static let parked: CGFloat = -100_000
+    public static let hopDuration: Double = 0.35
+    public static let hopThreshold: CGFloat = 0.25
 
     public static func collect(in root: Element, into entries: inout [LoomRowPinEntry]) {
         entries.removeAll(keepingCapacity: true)
@@ -324,6 +326,85 @@ public struct LoomRowPinPlan {
         let kinks = item.leading.isEmpty ? item.pin.kinks : item.pin.kinks(below: item.leading)
         return LoomGlideFollow.keyframes(times: times, offsets: offsets, origin: offset, kinks: kinks, base: top(item, at: offset) - offset) { track in
             top(item, at: track) - track
+        }
+    }
+}
+
+public final class LoomRowPinState {
+    public struct Placed {
+        public weak var element: Element?
+        public let shift, top: CGFloat
+        public let resting: LoomSpanPin
+        public let leader: String?
+    }
+
+    public typealias Snapshot = (pins: [ObjectIdentifier: Placed], rows: LoomPinRows?, offset: CGFloat, viewport: CGFloat)
+    public typealias Step = (element: Element, item: LoomRowPinPlan.Item, shift: CGFloat, hop: CGFloat?, moved: Bool)
+
+    public private(set) var elements: [LoomRowPinEntry] = []
+    public private(set) var placed: [ObjectIdentifier: Placed] = [:]
+    public var rowCache = LoomRowPinRowCache(), window = LoomRowPinWindow(), heldState = LoomRowPinHeldState(), scrollState = LoomRowPinScrollState()
+    public private(set) var before: Snapshot?
+
+    public init() {}
+
+    public func shift(for element: Element, following: Bool) -> CGFloat? {
+        guard following, element.style.rowPin != .null else { return nil }
+        return placed[ObjectIdentifier(element)]?.shift ?? LoomRowPinPlan.parked
+    }
+
+    public func resetSource() {
+        placed = [:]
+        rowCache.reset()
+        scrollState.reset()
+    }
+
+    public func collect(in root: Element) {
+        LoomRowPinPlan.collect(in: root, into: &elements)
+        let live = Set(elements.map { ObjectIdentifier($0.element) })
+        placed = placed.filter { live.contains($0.key) && $0.value.element != nil }
+    }
+
+    public func hold(scroll: Element?, rows: LoomPinRows?) {
+        if before == nil { before = (placed, rows, scroll?.scrollOffset.y ?? 0, scroll?.frame.height ?? 0) }
+    }
+
+    public func updateWindow(rows: LoomPinRows, at offset: CGFloat, viewport: CGFloat, in runtime: LoomRuntime) -> Bool? {
+        guard runtime.hasHandler("rowPinRows"), let near = window.moved(over: rows, at: offset, viewport: viewport) else { return nil }
+        return runtime.handle("rowPinRows", [.int(near.lowerBound), .int(near.upperBound)])
+    }
+
+    public func place(scroll: Element, rows: LoomPinRows, scale: CGFloat, heldAlong path: [CGFloat], awayAt spot: CGFloat,
+                      allowHop: Bool, apply: (LoomRowPinPlan, Step) -> Void = { _, _ in }) -> (moved: Bool, changes: [LoomRowPinHeldChange]) {
+        let offset = scroll.scrollOffset.y, origin = scroll.rowPinTop + scroll.frame.minY
+        let plan = LoomRowPinPlan(elements.map { ($0.spec, $0.element.frame.height) }, rows: rows, viewport: scroll.frame.height)
+        var now: [String: Bool] = [:], moved = false
+        for (index, item) in plan.items.enumerated() {
+            guard let item else { continue }
+            let (element, spec, own) = elements[index], id = ObjectIdentifier(element), previous = placed[id]
+            let placement = plan.placement(item, at: offset, scale: scale, heldAlong: path, awayAt: spot)
+            if let away = placement.heldAway { now[spec.id] = away }
+            let shift = plan.shift(placement, origin: origin, own: own, rowTop: element.frame.minY)
+            let top = placement.top - offset, leader = placement.leader.map { elements[$0].spec.id }
+            placed[id] = Placed(element: element, shift: shift, top: top, resting: item.pin.placed(at: offset), leader: leader)
+            let changed = previous?.shift != shift
+            moved = moved || changed
+            let hop = allowHop && before == nil ? previous.flatMap { old in old.leader.flatMap { leader != nil && $0 != leader && abs(old.top - top) > LoomRowPinPlan.hopThreshold ? old.top - top : nil } } : nil
+            apply(plan, (element, item, shift, hop, changed))
+        }
+        return (moved, heldState.update(now))
+    }
+
+    public func release(animated: Bool) -> [(element: Element, progress: [CGFloat], values: [CGFloat])] {
+        guard let old = before else { return [] }
+        before = nil
+        guard animated else { return [] }
+        return elements.compactMap { element, spec, _ in
+            let id = ObjectIdentifier(element), known = old.pins[id]
+            guard let end = placed[id],
+                  let motion = end.resting.release(from: known?.resting, rows: old.rows, spec: spec, height: end.resting.height,
+                                                   viewport: old.viewport, offset: old.offset, previousTop: known?.top, to: end.top) else { return nil }
+            return (element, motion.progress, motion.values)
         }
     }
 }

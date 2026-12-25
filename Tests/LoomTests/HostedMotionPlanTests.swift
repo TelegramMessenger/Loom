@@ -97,4 +97,20 @@ final class HostedMotionPlanTests: XCTestCase {
         XCTAssertEqual(LoomHostedMotion.center(of: size, anchor: .zero), CGPoint(x: 40, y: 15))
         XCTAssertEqual(LoomHostedMotion.center(of: size, anchor: CGPoint(x: 0.5, y: 0), pivot: CGPoint(x: 80, y: 30)), CGPoint(x: 40, y: 30))
     }
+
+    func testNativeMotionBoundsDurationsClampsScaleAndGuardsZeroDurationSprings() throws {
+        let owner = try root(".transition(\"grow@250/5/linear|shrink@-2/4/linear\")")
+        let motion = try XCTUnwrap(LoomNativeMotion.owner(owner, longest: 1.5))
+        let entering = try XCTUnwrap(motion.entering(size: size, flipped: true))
+        XCTAssertEqual(entering.scale?.1.duration, 1.5)
+        XCTAssertEqual(entering.fade?.duration, 1.5)
+        let leaving = try XCTUnwrap(motion.leaving(size: size, flipped: true))
+        XCTAssertEqual(leaving.total, 1.5)
+        XCTAssertEqual(leaving.fade?.duration, 1.5)
+        XCTAssertEqual(leaving.scale?.1.duration, 1.5)
+        XCTAssertEqual(LoomNativeMotion.scaledTransform(250, size: size, anchor: CGPoint(x: 0.5, y: 0.5)).m11, 100)
+        XCTAssertEqual(LoomNativeMotion.scaledTransform(-2, size: size, anchor: CGPoint(x: 0.5, y: 0.5)).m11, 0)
+        XCTAssertEqual(LoomHostedMotion.Pace.gentleSpring.curve(over: 0).duration, 0.001)
+        XCTAssertEqual(LoomHostedMotion.Pace.bouncySpring.curve(over: 0).duration, 0.001)
+    }
 }

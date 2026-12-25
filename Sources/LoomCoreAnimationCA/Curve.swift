@@ -370,8 +370,8 @@ public extension LoomTransform3D {
 }
 
 package enum LoomCubeTurn {
-    package static let key = "loom.cube"
-    package static let fadeKey = "loom.cubeFade"
+    package static let key = LoomCubeTurnPlan.key
+    package static let fadeKey = LoomCubeTurnPlan.fadeKey
     package static let samples = LoomCubeTurnPlan.samples
     package static let duration = LoomCubeTurnPlan.duration
 
@@ -385,12 +385,11 @@ package enum LoomCubeTurn {
 
     package static func settle(_ layer: CALayer, from: CGFloat, to: CGFloat, fade: (from: Float, to: Float), pose: (CGFloat) -> LoomTransform3D) {
         layer.add(turn(from: from, to: to, pose: pose), forKey: key)
-        let opacity = CABasicAnimation(keyPath: "opacity")
-        opacity.fromValue = fade.from
-        opacity.toValue = fade.to
-        opacity.duration = duration
-        opacity.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        layer.add(opacity, forKey: fadeKey)
+        if fade.from != fade.to {
+            layer.add(LoomCurve.timed(.named("easeOut"), duration: duration, delay: 0).animation(keyPath: "opacity", from: fade.from, to: fade.to), forKey: fadeKey)
+        } else {
+            layer.removeAnimation(forKey: fadeKey)
+        }
     }
 
     package static func cancel(_ layer: CALayer) {

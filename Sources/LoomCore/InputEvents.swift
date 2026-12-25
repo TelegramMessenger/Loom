@@ -1,13 +1,12 @@
 import Foundation
 
-public enum LoomEventKind: Hashable, Sendable {
+public enum LoomEventKind: Int, Hashable, Sendable {
     case primaryDown, primaryDragged, primaryUp
     case secondaryDown, secondaryDragged, secondaryUp
     case otherDown, otherDragged, otherUp
     case moved, entered, exited
     case scroll, magnify, smartMagnify, rotate, swipe
-    case keyDown, keyUp, modifiersChanged, pressure
-    case other
+    case keyDown, keyUp, modifiersChanged, other, pressure
 }
 
 public protocol LoomInputEvent: AnyObject {

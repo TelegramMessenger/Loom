@@ -1,5 +1,6 @@
 import AppKit
 import LoomCore
+import LoomCoreAnimationCA
 @testable import LoomUI
 import XCTest
 
@@ -229,5 +230,15 @@ final class HostedMotionTests: XCTestCase {
         mask.add(group, forKey: "clip")
         XCTAssertGreaterThan(LoomLayerPresentation.shownBounds(of: mask)?.height ?? 0, 60)
         XCTAssertLessThan(LoomLayerPresentation.shownBounds(of: mask)?.height ?? 0, 80)
+    }
+
+    func testCubeTurnRemovesStaleFadeWhenOpacityDoesNotChange() {
+        let layer = CALayer()
+        LoomCubeTurn.settle(layer, from: 0, to: 1, fade: (0.2, 1)) { _ in .identity }
+        XCTAssertNotNil(layer.animation(forKey: LoomCubeTurn.key))
+        XCTAssertNotNil(layer.animation(forKey: LoomCubeTurn.fadeKey))
+        LoomCubeTurn.settle(layer, from: 0, to: 1, fade: (1, 1)) { _ in .identity }
+        XCTAssertNotNil(layer.animation(forKey: LoomCubeTurn.key))
+        XCTAssertNil(layer.animation(forKey: LoomCubeTurn.fadeKey))
     }
 }

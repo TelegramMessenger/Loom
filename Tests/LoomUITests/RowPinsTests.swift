@@ -519,7 +519,19 @@ final class RowPinsTests: XCTestCase {
         XCTAssertEqual(try y("topic", in: pins), 60)
         let slide = try XCTUnwrap(layer.animationKeys()?.compactMap { layer.animation(forKey: $0) as? CABasicAnimation }.first)
         XCTAssertEqual((slide.fromValue as? NSValue)?.pointValue.y, 28 - 60)
-        XCTAssertEqual(slide.duration, 0.35)
+        XCTAssertEqual(slide.duration, LoomRowPinPlan.hopDuration)
+        layer.removeAllAnimations()
+        let previousOverride = LoomStandardLibrary.reduceMotionOverride
+        LoomStandardLibrary.reduceMotionOverride = true
+        defer { LoomStandardLibrary.reduceMotionOverride = previousOverride }
+        self.scroll(list, scroll, to: 440)
+        XCTAssertEqual(try y("topic", in: pins), 28)
+        XCTAssertNil(layer.animationKeys())
+        pins.holdRowPins()
+        self.scroll(list, scroll, to: 460)
+        pins.releaseRowPins(duration: 0.2)
+        XCTAssertEqual(try y("topic", in: pins), 60)
+        XCTAssertNil(layer.animationKeys())
     }
 
     func testTheDocumentHearsWhenTheListScrollsAndRests() throws {

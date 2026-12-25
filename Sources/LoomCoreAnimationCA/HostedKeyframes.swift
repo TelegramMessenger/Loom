@@ -4,7 +4,7 @@ import LoomCoreAnimation
 
 public enum LoomHostedKeyframes {
     public static let tracks: [String] = LoomHostedKeyframePlan.tracks
-    public static let strokeMaskName = "loom.hostedStrokeMask"
+    public static let strokeMaskName = LoomHostedKeyframePlan.strokeMaskName
 
     private static func objects(_ samples: LoomHostedKeyframePlan.Samples, color: ((Double) -> CGColor)?) -> [Any] {
         switch samples {
@@ -42,15 +42,10 @@ public enum LoomHostedKeyframes {
         let gradient = layer as? CAGradientLayer
         let surface: LoomHostedSurface = gradient.map { LoomHostedSurface.gradient(stops: $0.colors?.count) } ?? (layer is CAShapeLayer ? .shape : .plain)
         guard let plan = LoomHostedKeyframePlan(value, on: surface, colored: color != nil) else { return false }
-        if let gradient {
-            if case let .points(points)? = plan.samples(of: "endPoint"), let point = points.last { gradient.endPoint = point }
-            if case let .stops(stops)? = plan.samples(of: "gradientStops"), let last = stops.last { gradient.locations = locations(last) }
-        }
-        var mask: CAShapeLayer?
-        if plan.samples(of: "strokeEnd") != nil {
-            guard let shape = plan.stroke.flatMap({ strokeMask($0, on: layer) }) else { return false }
-            mask = shape
-        }
+        if let gradient { plan.applyGradient(end: { gradient.endPoint = $0 }, stops: { gradient.locations = locations($0) }) }
+        let stroke = plan.strokeMask { strokeMask($0, on: layer) }
+        guard stroke.valid else { return false }
+        let mask = stroke.mask
         let timeline = timing ?? plan.timeline.map(LoomCurve.timingFunction)
         let curves = LoomKeyframeTiming(plan.frames)
         let now = CACurrentMediaTime()
@@ -100,17 +95,15 @@ public enum LoomHostedKeyframes {
 
 public extension LoomHostedKeyframes {
     static func clip(_ layer: CALayer, size: CGSize, style: LoomRecord) {
-        guard let value = style["corners"], let corners = LoomCornerRadii(value, fallback: 0) else { return }
+        guard let plan = LoomHostedClipPlan(style, size: size) else { return }
         let mask = layer.mask as? LoomPathMask ?? LoomPathMask()
-        let box = CGRect(origin: .zero, size: size)
-        let path = corners.path(box)
-        let (duration, curve) = LoomCurve.parse(style["animation"] ?? .null)
-        if path == mask.path && duration > 0 { return }
+        let path = LoomCornerRadii(plan.corners).path(CGRect(origin: .zero, size: size))
+        if path == mask.path && plan.duration > 0 { return }
         let from = mask.presentation()?.path ?? mask.path
         mask.removeAnimation(forKey: "path")
         mask.path = path
         if layer.mask !== mask { layer.mask = mask }
-        if let from, from != path, duration > 0, let curve {
+        if let from, from != path, let curve = plan.curve {
             mask.add(curve.animation(keyPath: "path", from: from, to: path), forKey: "path")
         }
     }
@@ -154,63 +147,12 @@ public extension LoomEventPhase {
 }
 
 public extension LoomEventKind {
-    private var policyCode: Int {
-        switch self {
-        case .primaryDown: return 0
-        case .primaryDragged: return 1
-        case .primaryUp: return 2
-        case .secondaryDown: return 3
-        case .secondaryDragged: return 4
-        case .secondaryUp: return 5
-        case .otherDown: return 6
-        case .otherDragged: return 7
-        case .otherUp: return 8
-        case .moved: return 9
-        case .entered: return 10
-        case .exited: return 11
-        case .scroll: return 12
-        case .magnify: return 13
-        case .smartMagnify: return 14
-        case .rotate: return 15
-        case .swipe: return 16
-        case .keyDown: return 17
-        case .keyUp: return 18
-        case .modifiersChanged: return 19
-        case .other: return 20
-        case .pressure: return 21
-        }
-    }
-
     init(_ type: NSEvent.EventType) {
-        switch LoomInputEventsPolicy.kindCode(rawValue: Int(type.rawValue)) {
-        case 0: self = .primaryDown
-        case 1: self = .primaryDragged
-        case 2: self = .primaryUp
-        case 3: self = .secondaryDown
-        case 4: self = .secondaryDragged
-        case 5: self = .secondaryUp
-        case 6: self = .otherDown
-        case 7: self = .otherDragged
-        case 8: self = .otherUp
-        case 9: self = .moved
-        case 10: self = .entered
-        case 11: self = .exited
-        case 12: self = .scroll
-        case 13: self = .magnify
-        case 14: self = .smartMagnify
-        case 15: self = .rotate
-        case 16: self = .swipe
-        case 17: self = .keyDown
-        case 18: self = .keyUp
-        case 19: self = .modifiersChanged
-        case 21: self = .pressure
-        default: self = .other
-        }
+        self = LoomEventKind(rawValue: LoomInputEventsPolicy.kindCode(rawValue: Int(type.rawValue))) ?? .other
     }
 
     static func mask(_ wanted: Set<LoomEventKind>) -> NSEvent.EventTypeMask {
-        let codes = Set(wanted.map(\.policyCode))
-        return LoomInputEventsPolicy.eventTypes(for: codes).reduce(into: NSEvent.EventTypeMask()) {
+        LoomInputEventsPolicy.eventTypes(for: Set(wanted.map(\.rawValue))).reduce(into: NSEvent.EventTypeMask()) {
             if let type = NSEvent.EventType(rawValue: UInt($1)) { $0.insert(NSEvent.EventTypeMask(type: type)) }
         }
     }
@@ -385,74 +327,18 @@ extension LoomNativeMotion {
         Self.animate(view, to: frame, duration: duration, timing: LoomCurve.timingFunction(timing))
     }
 
-    fileprivate static func basic(_ keyPath: String, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: keyPath)
-        a.duration = duration
-        a.timingFunction = timing
-        return a
-    }
-
-    fileprivate static func gentleSpring(_ keyPath: String, duration: Double) -> CABasicAnimation {
-        let s = CASpringAnimation(keyPath: keyPath)
-        s.mass = 3
-        s.stiffness = 1000
-        s.damping = 500
-        s.duration = 0.5
-        s.timingFunction = CAMediaTimingFunction(name: .linear)
-        s.speed = Float(0.5 / max(0.001, duration))
-        return s
-    }
-
-    private static func bouncySpring(_ keyPath: String, duration: Double) -> CABasicAnimation {
-        let s = CASpringAnimation(keyPath: keyPath)
-        s.mass = 5
-        s.stiffness = 900
-        s.damping = 88
-        s.duration = s.settlingDuration
-        s.speed = Float(s.settlingDuration / duration)
-        return s
-    }
-
-    private static func animation(_ keyPath: String, _ pace: LoomHostedMotion.Pace, duration: Double, from: NSValue, to: NSValue) -> CABasicAnimation {
-        let a: CABasicAnimation
-        switch pace {
-        case let .timing(timing): a = basic(keyPath, duration: duration, timing: timing.function)
-        case .gentleSpring: a = gentleSpring(keyPath, duration: duration)
-        case .bouncySpring: a = bouncySpring(keyPath, duration: duration)
-        }
-        a.fromValue = from
-        a.toValue = to
-        return a
-    }
-
-    private static func scaled(_ scale: CGFloat, in layer: CALayer, pivot: CGPoint? = nil) -> CATransform3D {
-        let c = LoomHostedMotion.center(of: layer.bounds.size, anchor: layer.anchorPoint, pivot: pivot)
-        return CATransform3DTranslate(CATransform3DScale(CATransform3DMakeTranslation(c.x, c.y, 0), scale, scale, 1), -c.x, -c.y, 0)
-    }
-
-    private static func opacity(from: Float, to: Float, _ fade: LoomHostedMotion.Fade) -> CABasicAnimation {
-        let o = basic("opacity", duration: fade.duration, timing: fade.timing.function)
-        o.fromValue = from
-        o.toValue = to
-        return o
-    }
-
     private static func isFlipped(_ view: NSView) -> Bool { view.superview?.isFlipped ?? true }
 
     package func appear(_ view: NSView, springPivot: () -> CGPoint?) {
-        guard let motion = LoomHostedMotion(entering: enter, of: owner, size: view.bounds.size, flipped: Self.isFlipped(view)) else { return }
+        guard let plan = entering(size: view.bounds.size, flipped: Self.isFlipped(view)) else { return }
         view.wantsLayer = true
         guard let layer = view.layer else { return }
-        if let slide = motion.slide {
-            let move = Self.animation("position", slide.pace, duration: motion.duration, from: NSValue(point: slide.offset), to: NSValue(point: .zero))
-            move.isAdditive = true
-            layer.add(move, forKey: "loom.appear")
+        if let (offset, curve) = plan.slide { layer.add(curve.animation(keyPath: "position", from: NSValue(point: offset), to: NSValue(point: .zero), additive: true), forKey: Self.appearKey) }
+        if let (scale, curve) = plan.scale {
+            let from = Self.scaledTransform(scale.factor, size: layer.bounds.size, anchor: layer.anchorPoint, pivot: scale.aroundPivot ? springPivot() : nil)
+            layer.add(curve.animation(keyPath: "transform", from: NSValue(caTransform3D: CATransform3D(from)), to: NSValue(caTransform3D: layer.transform)), forKey: Self.appearKey)
         }
-        if let scale = motion.scale {
-            let from = Self.scaled(scale.factor, in: layer, pivot: scale.aroundPivot ? springPivot() : nil)
-            layer.add(Self.animation("transform", scale.pace, duration: motion.duration, from: NSValue(caTransform3D: from), to: NSValue(caTransform3D: layer.transform)), forKey: "loom.appear")
-        }
-        if let fade = motion.fade { layer.add(Self.opacity(from: 0, to: layer.opacity, fade), forKey: "loom.appearOpacity") }
+        if let curve = plan.fade { layer.add(curve.animation(keyPath: "opacity", from: 0, to: layer.opacity), forKey: Self.appearOpacityKey) }
     }
 
     package static func move(_ view: NSView, to frame: CGRect, curve: LoomCurve?) {
@@ -493,12 +379,11 @@ extension LoomNativeMotion {
     }
 
     package func leave(_ view: NSView, live: @escaping (NSView) -> Bool) {
-        guard let exit, let layer = view.layer else {
+        guard let layer = view.layer, let plan = leaving(size: view.bounds.size, flipped: Self.isFlipped(view)) else {
             view.removeFromSuperview()
             return
         }
-        let motion = LoomHostedMotion(leaving: exit, of: owner, size: view.bounds.size, flipped: Self.isFlipped(view))
-        func retire(_ animation: CABasicAnimation, _ key: String) {
+        func retire(_ animation: CAAnimation, _ key: String) {
             animation.fillMode = .forwards
             animation.isRemovedOnCompletion = false
             layer.add(animation, forKey: key)
@@ -507,18 +392,12 @@ extension LoomNativeMotion {
         CATransaction.setCompletionBlock { [weak view] in
             guard let view else { return }
             if !live(view) { view.removeFromSuperview() }
-            view.layer?.removeAnimation(forKey: "loom.retire")
-            view.layer?.removeAnimation(forKey: "loom.retireScale")
-            view.layer?.removeAnimation(forKey: "loom.retireSlide")
+            for key in Self.exitKeys { view.layer?.removeAnimation(forKey: key) }
         }
-        if let slide = motion.slide {
-            let move = Self.animation("position", slide.pace, duration: motion.duration, from: NSValue(point: .zero), to: NSValue(point: slide.offset))
-            move.isAdditive = true
-            retire(move, "loom.retireSlide")
-        }
-        if let fade = motion.fade { retire(Self.opacity(from: layer.presentation()?.opacity ?? layer.opacity, to: 0, fade), "loom.retire") }
-        if let scale = motion.scale {
-            retire(Self.animation("transform", scale.pace, duration: motion.duration, from: NSValue(caTransform3D: layer.transform), to: NSValue(caTransform3D: Self.scaled(scale.factor, in: layer))), "loom.retireScale")
+        if let (offset, curve) = plan.slide { retire(curve.animation(keyPath: "position", from: NSValue(point: .zero), to: NSValue(point: offset), additive: true), Self.retireSlideKey) }
+        if let curve = plan.fade { retire(curve.animation(keyPath: "opacity", from: layer.presentation()?.opacity ?? layer.opacity, to: 0), Self.retireKey) }
+        if let (factor, curve) = plan.scale {
+            retire(curve.animation(keyPath: "transform", from: NSValue(caTransform3D: layer.transform), to: NSValue(caTransform3D: CATransform3D(Self.scaledTransform(factor, size: layer.bounds.size, anchor: layer.anchorPoint)))), Self.retireScaleKey)
         }
         CATransaction.commit()
     }
