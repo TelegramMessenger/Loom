@@ -1,7 +1,8 @@
 {
+  "Loom2D": 3,
   "Loom3D": 6,
+  "Loom3DPhysics": 3,
   "LoomBenchSupport": 2,
   "LoomTools": 2,
-  "LoomUI": 3,
-  "LoomWorkers": 3
+  "LoomUI": 3
 }

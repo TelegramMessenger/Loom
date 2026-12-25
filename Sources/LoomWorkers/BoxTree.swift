@@ -28,26 +28,41 @@
     }
 
     @inlinable @inline(__always) var isLeaf: Bool { child1 == -1 }
+
+    @inlinable mutating func fit(_ first: Self, _ second: Self) {
+        box = first.box.union(second.box)
+        height = 1 + max(first.height, second.height)
+    }
+
+    @inlinable mutating func replaceChild(_ old: Int32, _ new: Int32) {
+        if child1 == old { child1 = new } else { child2 = new }
+    }
 }
 
 @usableFromInline package struct BoxTree<Box: BoundingBox> {
-    @usableFromInline package var nodes = WorldBuffer<BoxTreeNode<Box>>(capacity: 64)
+    @usableFromInline package var nodes: ContiguousArray<BoxTreeNode<Box>> = []
     @usableFromInline package var root: Int32 = -1
     @usableFromInline var freeList: Int32 = -1
-    @usableFromInline var stack = WorldBuffer<Int32>(capacity: 64)
-    @usableFromInline var units = WorldBuffer<Int32>(capacity: 16)
+    @usableFromInline var stack: ContiguousArray<Int32> = []
+    @usableFromInline var units: ContiguousArray<(node: Int32, center: Box.Point)> = []
     @usableFromInline package var leafCount = 0
 
     @inlinable package init() {}
 
-    @inlinable package func free() { nodes.free(); stack.free(); units.free() }
+    @inlinable package var bytes: Int {
+        nodes.capacity * MemoryLayout<BoxTreeNode<Box>>.stride + stack.capacity * MemoryLayout<Int32>.stride
+            + units.capacity * MemoryLayout<(node: Int32, center: Box.Point)>.stride
+    }
 
-    @inlinable package var bytes: Int { nodes.bytes + stack.bytes + units.bytes }
+    @inlinable subscript(_ i: Int32) -> BoxTreeNode<Box> {
+        @inline(__always) get { nodes[Int(i)] }
+        @inline(__always) _modify { yield &nodes[Int(i)] }
+    }
 
     @inlinable mutating func allocate() -> Int32 {
         if freeList != -1 {
             let i = freeList
-            freeList = nodes[i].parent
+            freeList = self[i].parent
             return i
         }
         nodes.append(BoxTreeNode(Box(lower: .zero, upper: .zero)))
@@ -55,16 +70,13 @@
     }
 
     @inlinable mutating func release(_ i: Int32) {
-        nodes[i].parent = freeList
-        nodes[i].height = -1
-        nodes[i].child1 = -1
+        self[i] = BoxTreeNode(Box(lower: .zero, upper: .zero), parent: freeList, height: -1)
         freeList = i
     }
 
     @inlinable package mutating func insert(_ box: Box, data: Int32) -> Int32 {
         let leaf = allocate()
-        nodes[leaf] = BoxTreeNode(box, data: data)
-        insertLeaf(leaf)
+        insertLeaf(leaf, box, data)
         leafCount += 1
         return leaf
     }
@@ -77,118 +89,109 @@
 
     @inlinable package mutating func move(_ leaf: Int32, _ box: Box) {
         removeLeaf(leaf)
-        nodes[leaf].box = box
-        insertLeaf(leaf)
+        insertLeaf(leaf, box, self[leaf].data)
     }
 
     @inlinable package mutating func enlarge(_ leaf: Int32, _ box: Box) {
-        nodes[leaf].box = box
-        var p = nodes[leaf].parent
+        self[leaf].box = box
+        var p = self[leaf].parent
         while p != -1 {
-            let grown = !nodes[p].box.contains(box)
-            if grown { nodes[p].box = nodes[p].box.union(box) } else if nodes[p].enlarged { break }
-            nodes[p].enlarged = true
-            p = nodes[p].parent
+            var node = self[p]
+            if !node.box.contains(box) { node.box = node.box.union(box) } else if node.enlarged { break }
+            node.enlarged = true
+            self[p] = node
+            p = node.parent
         }
     }
 
     @inlinable package mutating func rebuild() {
-        guard root != -1, nodes[root].enlarged else { return }
-        units.removeAll()
-        stack.removeAll()
-        stack.append(root)
-        while stack.count > 0 {
-            let i = stack[stack.count - 1]
-            stack.removeLast()
-            if nodes[i].isLeaf || !nodes[i].enlarged {
-                units.append(i)
+        guard root != -1, self[root].enlarged else { return }
+        units.removeAll(keepingCapacity: true)
+        var i = root
+        while true {
+            let node = self[i]
+            if !node.isLeaf && node.enlarged {
+                stack.append(node.child1)
+                release(i)
+                i = node.child2
                 continue
             }
-            stack.append(nodes[i].child1)
-            stack.append(nodes[i].child2)
-            release(i)
+            units.append((i, node.box.lower + node.box.upper))
+            guard let waiting = stack.popLast() else { break }
+            i = waiting
         }
         root = build(0, units.count, -1)
     }
 
     @inlinable mutating func build(_ lo: Int, _ hi: Int, _ parent: Int32) -> Int32 {
-        let u = units
+        let first = units[lo]
         if hi - lo == 1 {
-            nodes[u[lo]].parent = parent
-            return u[lo]
+            self[first.node].parent = parent
+            return first.node
         }
-        let first = nodes[u[lo]].box.lower + nodes[u[lo]].box.upper
-        var centers = Box(lower: first, upper: first)
+        var lower = first.center, upper = lower
         for k in (lo + 1)..<hi {
-            let c = nodes[u[k]].box.lower + nodes[u[k]].box.upper
-            centers = centers.union(Box(lower: c, upper: c))
+            let center = units[k].center
+            lower.replace(with: center, where: center .< lower)
+            upper.replace(with: center, where: center .> upper)
         }
-        let d = centers.upper - centers.lower
+        let d = upper - lower
         var axis = 0
         for other in 1..<Box.Point.scalarCount where !(d[axis] >= d[other]) { axis = other }
-        let split = (centers.lower[axis] + centers.upper[axis]) * 0.5
+        let split = (lower[axis] + upper[axis]) * 0.5
         var i = lo, j = hi - 1
+        units[lo] = first
         while i <= j {
-            let b = nodes[u[i]].box
-            if (b.lower + b.upper)[axis] < split {
+            if units[i].center[axis] < split {
                 i += 1
             } else {
-                let t = u[i]
-                u[i] = u[j]
-                u[j] = t
+                units.swapAt(i, j)
                 j -= 1
             }
         }
         let n = hi - lo
         let least = max(1, n / 8)
         let mid = (i - lo < least || hi - i < least) ? lo + n / 2 : i
-        let node = allocate()
-        let c1 = build(lo, mid, node)
-        let c2 = build(mid, hi, node)
-        nodes[node] = BoxTreeNode(nodes[c1].box.union(nodes[c2].box), parent: parent, child1: c1, child2: c2, height: 1 + max(nodes[c1].height, nodes[c2].height))
-        return node
+        let index = allocate()
+        let c1 = build(lo, mid, index)
+        let c2 = build(mid, hi, index)
+        var node = BoxTreeNode(Box(lower: lower, upper: upper), parent: parent, child1: c1, child2: c2)
+        node.fit(self[c1], self[c2])
+        self[index] = node
+        return index
     }
 
-    @inlinable mutating func insertLeaf(_ leaf: Int32) {
-        if root == -1 {
+    @inlinable mutating func insertLeaf(_ leaf: Int32, _ box: Box, _ data: Int32) {
+        guard root != -1 else {
             root = leaf
-            nodes[leaf].parent = -1
+            self[leaf] = BoxTreeNode(box, data: data)
             return
         }
-        let leafBox = nodes[leaf].box
-        var index = root
-        while !nodes[index].isLeaf {
-            let c1 = nodes[index].child1, c2 = nodes[index].child2
-            let area = nodes[index].box.cost
-            let combined = nodes[index].box.union(leafBox).cost
+        var index = root, child1 = self[root].child1, child2 = self[root].child2
+        var area = self[root].box.cost, combined = self[root].box.union(box).cost
+        while child1 != -1 {
+            let first = self[child1], second = self[child2]
+            let area1 = first.box.cost, area2 = second.box.cost
+            let combined1 = box.union(first.box).cost, combined2 = box.union(second.box).cost
             let cost = 2 * combined
             let inheritance = 2 * (combined - area)
-            let u1 = leafBox.union(nodes[c1].box).cost
-            let cost1 = (nodes[c1].isLeaf ? u1 : u1 - nodes[c1].box.cost) + inheritance
-            let u2 = leafBox.union(nodes[c2].box).cost
-            let cost2 = (nodes[c2].isLeaf ? u2 : u2 - nodes[c2].box.cost) + inheritance
+            let cost1 = (first.isLeaf ? combined1 : combined1 - area1) + inheritance
+            let cost2 = (second.isLeaf ? combined2 : combined2 - area2) + inheritance
             if cost < cost1 && cost < cost2 { break }
-            index = cost1 < cost2 ? c1 : c2
+            let goesFirst = cost1 < cost2
+            index = goesFirst ? child1 : child2
+            area = goesFirst ? area1 : area2
+            combined = goesFirst ? combined1 : combined2
+            child1 = goesFirst ? first.child1 : second.child1
+            child2 = goesFirst ? first.child2 : second.child2
         }
-        let sibling = index
-        let oldParent = nodes[sibling].parent
-        let newParent = allocate()
-        nodes[newParent] = BoxTreeNode(leafBox.union(nodes[sibling].box), parent: oldParent, child1: sibling, child2: leaf, height: nodes[sibling].height + 1)
-        if oldParent != -1 {
-            if nodes[oldParent].child1 == sibling { nodes[oldParent].child1 = newParent } else { nodes[oldParent].child2 = newParent }
-        } else {
-            root = newParent
-        }
-        nodes[sibling].parent = newParent
-        nodes[leaf].parent = newParent
-        index = nodes[leaf].parent
-        while index != -1 {
-            index = balance(index)
-            let c1 = nodes[index].child1, c2 = nodes[index].child2
-            nodes[index].height = 1 + max(nodes[c1].height, nodes[c2].height)
-            nodes[index].box = nodes[c1].box.union(nodes[c2].box)
-            index = nodes[index].parent
-        }
+        let node = self[index]
+        let parent = allocate()
+        self[parent] = BoxTreeNode(box.union(node.box), parent: node.parent, child1: index, child2: leaf, height: node.height + 1)
+        replaceChild(node.parent, index, parent)
+        self[index].parent = parent
+        self[leaf] = BoxTreeNode(box, parent: parent, data: data)
+        refit(parent)
     }
 
     @inlinable mutating func removeLeaf(_ leaf: Int32) {
@@ -196,97 +199,60 @@
             root = -1
             return
         }
-        let parent = nodes[leaf].parent
-        let grand = nodes[parent].parent
-        let sibling = nodes[parent].child1 == leaf ? nodes[parent].child2 : nodes[parent].child1
-        if grand != -1 {
-            if nodes[grand].child1 == parent { nodes[grand].child1 = sibling } else { nodes[grand].child2 = sibling }
-            nodes[sibling].parent = grand
-            release(parent)
-            var index = grand
-            while index != -1 {
-                index = balance(index)
-                let c1 = nodes[index].child1, c2 = nodes[index].child2
-                nodes[index].box = nodes[c1].box.union(nodes[c2].box)
-                nodes[index].height = 1 + max(nodes[c1].height, nodes[c2].height)
-                index = nodes[index].parent
-            }
-        } else {
-            root = sibling
-            nodes[sibling].parent = -1
-            release(parent)
-        }
+        let parent = self[leaf].parent, node = self[parent]
+        let sibling = node.child1 == leaf ? node.child2 : node.child1
+        replaceChild(node.parent, parent, sibling)
+        self[sibling].parent = node.parent
+        release(parent)
+        refit(node.parent)
     }
 
     @inlinable mutating func replaceChild(_ parent: Int32, _ old: Int32, _ new: Int32) {
-        if parent != -1 {
-            if nodes[parent].child1 == old { nodes[parent].child1 = new } else { nodes[parent].child2 = new }
-        } else {
-            root = new
-        }
+        if parent == -1 { root = new } else { self[parent].replaceChild(old, new) }
     }
 
-    @inlinable mutating func balance(_ iA: Int32) -> Int32 {
-        if nodes[iA].isLeaf || nodes[iA].height < 2 { return iA }
-        let iB = nodes[iA].child1, iC = nodes[iA].child2
-        let bal = nodes[iC].height - nodes[iB].height
-        if bal > 1 {
-            let iF = nodes[iC].child1, iG = nodes[iC].child2
-            nodes[iC].child1 = iA
-            nodes[iC].parent = nodes[iA].parent
-            nodes[iA].parent = iC
-            replaceChild(nodes[iC].parent, iA, iC)
-            if nodes[iF].height > nodes[iG].height {
-                nodes[iC].child2 = iF
-                nodes[iA].child2 = iG
-                nodes[iG].parent = iA
-                nodes[iA].box = nodes[iB].box.union(nodes[iG].box)
-                nodes[iC].box = nodes[iA].box.union(nodes[iF].box)
-                nodes[iA].height = 1 + max(nodes[iB].height, nodes[iG].height)
-                nodes[iC].height = 1 + max(nodes[iA].height, nodes[iF].height)
-            } else {
-                nodes[iC].child2 = iG
-                nodes[iA].child2 = iF
-                nodes[iF].parent = iA
-                nodes[iA].box = nodes[iB].box.union(nodes[iF].box)
-                nodes[iC].box = nodes[iA].box.union(nodes[iG].box)
-                nodes[iA].height = 1 + max(nodes[iB].height, nodes[iF].height)
-                nodes[iC].height = 1 + max(nodes[iA].height, nodes[iG].height)
-            }
-            return iC
-        }
-        if bal < -1 {
-            let iD = nodes[iB].child1, iE = nodes[iB].child2
-            nodes[iB].child1 = iA
-            nodes[iB].parent = nodes[iA].parent
-            nodes[iA].parent = iB
-            replaceChild(nodes[iB].parent, iA, iB)
-            if nodes[iD].height > nodes[iE].height {
-                nodes[iB].child2 = iD
-                nodes[iA].child1 = iE
-                nodes[iE].parent = iA
-                nodes[iA].box = nodes[iC].box.union(nodes[iE].box)
-                nodes[iB].box = nodes[iA].box.union(nodes[iD].box)
-                nodes[iA].height = 1 + max(nodes[iC].height, nodes[iE].height)
-                nodes[iB].height = 1 + max(nodes[iA].height, nodes[iD].height)
-            } else {
-                nodes[iB].child2 = iE
-                nodes[iA].child1 = iD
-                nodes[iD].parent = iA
-                nodes[iA].box = nodes[iC].box.union(nodes[iD].box)
-                nodes[iB].box = nodes[iA].box.union(nodes[iE].box)
-                nodes[iA].height = 1 + max(nodes[iC].height, nodes[iD].height)
-                nodes[iB].height = 1 + max(nodes[iA].height, nodes[iE].height)
-            }
-            return iB
-        }
-        return iA
+    @inlinable mutating func refit(_ start: Int32) {
+        var uneven = fitUntilUneven(start)
+        while uneven != -1 { uneven = fitUntilUneven(rotate(uneven)) }
     }
 
-    @inlinable @inline(__always) func following(_ node: Int32, _ nodes: WorldBuffer<BoxTreeNode<Box>>) -> Int32 {
-        var i = node, parent = nodes[node].parent
+    @inlinable mutating func fitUntilUneven(_ start: Int32) -> Int32 {
+        var index = start
+        while index != -1 {
+            let node = self[index]
+            let first = self[node.child1], second = self[node.child2]
+            if node.height >= 2 && abs(second.height - first.height) > 1 { break }
+            self[index].fit(first, second)
+            index = node.parent
+        }
+        return index
+    }
+
+    @inlinable mutating func rotate(_ index: Int32) -> Int32 {
+        let old = self[index], first = self[old.child1], second = self[old.child2]
+        let secondRises = second.height > first.height
+        let raised = secondRises ? old.child2 : old.child1, stays = secondRises ? first : second
+        var node = old, top = secondRises ? second : first
+        let firstIsTaller = self[top.child1].height > self[top.child2].height
+        let high = firstIsTaller ? top.child1 : top.child2, low = firstIsTaller ? top.child2 : top.child1
+        node.replaceChild(raised, low)
+        node.parent = raised
+        node.fit(stays, self[low])
+        top.child1 = index
+        top.child2 = high
+        top.parent = old.parent
+        top.fit(node, self[high])
+        self[index] = node
+        self[raised] = top
+        self[low].parent = index
+        replaceChild(old.parent, index, raised)
+        return old.parent
+    }
+
+    @inlinable @inline(__always) func following(_ node: Int32, under start: Int32) -> Int32 {
+        var i = node, parent = start
         while parent != -1 {
-            let above = nodes[parent]
+            let above = self[parent]
             if above.child2 == i { return above.child1 }
             i = parent
             parent = above.parent
@@ -295,18 +261,16 @@
     }
 
     @inlinable @inline(__always) package func next(_ i: inout Int32, where crosses: (Box) -> Bool) -> Int32? {
-        let nodes = self.nodes
         while i != -1 {
-            let node = i
-            if crosses(nodes[node].box) {
-                if !nodes[node].isLeaf {
-                    i = nodes[node].child2
-                    continue
-                }
-                i = following(node, nodes)
-                return nodes[node].data
+            let node = self[i]
+            if !crosses(node.box) {
+                i = following(i, under: node.parent)
+            } else if node.isLeaf {
+                i = following(i, under: node.parent)
+                return node.data
+            } else {
+                i = node.child2
             }
-            i = following(node, nodes)
         }
         return nil
     }

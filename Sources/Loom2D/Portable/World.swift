@@ -247,11 +247,9 @@ public final class P2World {
         let sims: P2Buffer<P2BodySim>
         let shapes: P2Buffer<P2ShapeData>
         let polygons: [P2Poly]
-        let staticTree: P2Tree
-        let dynamicTree: P2Tree
     }
 
-    var buffers: Buffers { Buffers(states: states, sims: sims, shapes: shapes, polygons: polygons, staticTree: staticTree, dynamicTree: dynamicTree) }
+    var buffers: Buffers { Buffers(states: states, sims: sims, shapes: shapes, polygons: polygons) }
 
     private let broadPhase = (0..<p2Workers.maxWorkers).map { _ in BroadPhaseScratch() }
     var joints = P2Buffer<P2Joint>(capacity: 16)
@@ -278,7 +276,7 @@ public final class P2World {
 
     deinit {
         states.free(); sims.free(); freeBodies.free(); shapes.free(); freeShapes.free()
-        contacts.free(); staticTree.free(); dynamicTree.free(); moveBuffer.free(); queryResults.free()
+        contacts.free(); moveBuffer.free(); queryResults.free()
         awake.free(); fast.free(); bundles.free(); bundlePoints.free(); bundleMeta.free(); colorCounts.free(); colorStart.free(); slots.free(); collideResults.free(); finalizeResults.free(); sweepResults.free(); joints.free(); freeJoints.free(); activeJoints.free()
         islandParent.free(); islandMin.free(); solvedContacts.free()
     }
@@ -858,7 +856,7 @@ public final class P2World {
         let sh = shapes
         let sm = sims
         let blockSize = (n + blocks - 1) / blocks
-        let existing = pairs
+        let existing = pairs, staticTree = self.staticTree, dynamicTree = self.dynamicTree
         @inline(__always) func collect(_ lo: Int, _ hi: Int, _ output: inout [SIMD2<Int32>]) {
             output.removeAll(keepingCapacity: true)
             for m in lo..<hi {
@@ -1218,18 +1216,21 @@ public final class P2World {
         var fast = self.fast
         fast.removeAll()
         let world = buffers
+        var tree = P2Tree()
+        swap(&tree, &dynamicTree)
         for k in 0..<count {
             let result = results[k]
             if result == 2 {
                 fast.append(awakeList[k])
             } else if result == 1 {
-                updateBodyAABBs(awakeList[k], world, dt: dt)
+                updateBodyAABBs(awakeList[k], world, &tree, dt: dt)
             }
         }
+        swap(&tree, &dynamicTree)
         self.fast = fast
     }
 
-    @inline(__always) func updateBodyAABBs(_ body: Int32, _ world: Buffers, dt: Float = 0) {
+    @inline(__always) func updateBodyAABBs(_ body: Int32, _ world: Buffers, _ tree: inout P2Tree, dt: Float = 0) {
         let xf = world.sims[body].transform
         let d = 2 * dt * world.states[Int(body)].v
         let shapes = world.shapes
@@ -1241,14 +1242,14 @@ public final class P2World {
                 fat.lower += vmin(d, .zero)
                 fat.upper += vmax(d, .zero)
                 shapes[Int(s)].fat = fat
-                dynamicTree.enlarge(shapes[s].proxy, fat)
+                tree.enlarge(shapes[s].proxy, fat)
                 markMoved(s)
             }
             s = shapes[s].next
         }
     }
 
-    func sweep(_ body: Int32, _ world: Buffers) -> Float {
+    func sweep(_ body: Int32, _ world: Buffers, _ staticTree: P2Tree, _ dynamicTree: P2Tree) -> Float {
         let st = world.states, sm = world.sims, sh = world.shapes, polygons = world.polygons
         let isBullet = st[Int(body)].flags & BodyFlags.bullet != 0
         let s0 = sm[body]
@@ -1284,8 +1285,8 @@ public final class P2World {
                 s = sh[s].next
             }
         }
-        world.staticTree.visit(sweepBox) { visit($0) }
-        if isBullet { world.dynamicTree.visit(sweepBox) { visit($0) } }
+        staticTree.visit(sweepBox) { visit($0) }
+        if isBullet { dynamicTree.visit(sweepBox) { visit($0) } }
         return tMin
     }
 
@@ -1296,16 +1297,21 @@ public final class P2World {
         let list = fast
         let world = buffers
         let workers = count >= 64 ? max(1, min(def.workers, p2Workers.maxWorkers)) : 1
-        if workers > 1 {
-            p2Workers.run(workers: workers) { worker, sync in
-                let r = StageRunner(sync: sync, worker: worker, workers: workers)
-                r.distribute(count, block: 16) { lo, hi in
-                    for k in lo..<hi { results[k] = self.sweep(list[k], world) }
+        do {
+            let staticTree = self.staticTree, dynamicTree = self.dynamicTree
+            if workers > 1 {
+                p2Workers.run(workers: workers) { worker, sync in
+                    let r = StageRunner(sync: sync, worker: worker, workers: workers)
+                    r.distribute(count, block: 16) { lo, hi in
+                        for k in lo..<hi { results[k] = self.sweep(list[k], world, staticTree, dynamicTree) }
+                    }
                 }
+            } else {
+                for k in 0..<count { results[k] = sweep(list[k], world, staticTree, dynamicTree) }
             }
-        } else {
-            for k in 0..<count { results[k] = sweep(list[k], world) }
         }
+        var tree = P2Tree()
+        swap(&tree, &dynamicTree)
         for k in 0..<count {
             let body = list[k]
             let tMin = results[k]
@@ -1314,8 +1320,9 @@ public final class P2World {
                 world.sims[Int(body)].q = evenRotation(s0.q0, s0.q, tMin)
                 world.sims[Int(body)].c = s0.c0 + (s0.c - s0.c0) * tMin
             }
-            updateBodyAABBs(body, world)
+            updateBodyAABBs(body, world, &tree)
         }
+        swap(&tree, &dynamicTree)
     }
 
     private static func timeOfImpact(_ shape: P2ShapeData, _ v: P2Vertices, _ sim: P2BodySim, _ other: P2ShapeData, _ obstacle: P2Vertices, tMax: Float) -> Float {

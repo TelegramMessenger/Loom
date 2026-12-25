@@ -17,7 +17,7 @@ final class TreeQueryTests: XCTestCase {
     private func secondChildFirst(_ tree: P2Tree, _ area: P2AABB) -> [Int32] {
         var found: [Int32] = [], waiting = tree.root == -1 ? [] : [tree.root]
         while let i = waiting.popLast() {
-            let node = tree.nodes[i]
+            let node = tree.nodes[Int(i)]
             guard node.box.overlaps(area) else { continue }
             if node.child1 == -1 { found.append(node.data) } else { waiting += [node.child1, node.child2] }
         }
@@ -26,7 +26,7 @@ final class TreeQueryTests: XCTestCase {
 
     func testBoxesAndRaysVisitTheSameLeavesInTheSameOrderWhileTheTreeChanges() {
         var tree = P2Tree(), found = P2Buffer<Int32>()
-        defer { tree.free(); found.free() }
+        defer { found.free() }
         var leaves: [Int32: Int32] = [:], boxes: [Int32: P2AABB] = [:]
         for round in 0..<400 {
             let item = Int32(range(0, 60))
