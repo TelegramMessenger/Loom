@@ -5,7 +5,6 @@ extension TextSystem {
     static let quoteRadius = TextQuoteMetrics.radius
     static let quoteBar = TextQuoteMetrics.bar
     static let quoteHeaderBar = TextQuoteMetrics.headerBar
-    static let quoteHeaderInset = TextQuoteMetrics.headerInset
 
     static func quotedLines(_ breaker: LoomTypesetter.Breaker, text: NSAttributedString, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, attrs: LoomCoreTextBackend.Style, font: FontSpec, theme: LoomTheme) -> (lines: [LoomShapedLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, boxes: [TextQuote], source: LoomShapedLine?) {
         let headers = quoteHeaderLines(quotes, font: font, theme: theme)

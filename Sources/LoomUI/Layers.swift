@@ -3904,7 +3904,6 @@ final class ScrollLayer: LoomLayer {
     static let scrollerHitWidth = LoomScroller.reach
     static let knobWidth = LoomScroller.width
     static let expandedKnobWidth = LoomScroller.hoverWidth
-    static let knobInset = LoomScroller.inset
     static let squeezedKnob = LoomScroller.squeezed
 
     private(set) var indicatorExpanded = false
@@ -4296,7 +4295,6 @@ final class ScrollLayer: LoomLayer {
     }
 
     static let indicatorHold: CFTimeInterval = LoomScroller.hold
-    static let indicatorFade: CFTimeInterval = LoomScroller.fade
 }
 
 final class LetterLayer: CALayer {

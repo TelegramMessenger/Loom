@@ -296,9 +296,6 @@ extension LoomView {
         guard let glide = layerScroll?.glide, glide.owned, glide.element === e, let plan = glide.plan else { return nil }
         return LoomGlidePlanProbe(plan: plan, shifted: glide.shifted)
     }
-
-    public var glideIssues: Int { layerScroll?.glide.issues ?? 0 }
-    public var glideShifted: CGFloat { layerScroll?.glide.shifted ?? 0 }
 }
 
 extension LoomView {
