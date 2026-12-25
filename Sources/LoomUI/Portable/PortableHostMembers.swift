@@ -213,7 +213,7 @@ public enum SpoilerDust {
         for word in words {
             for _ in 0 ..< Int(word.width * word.height * share * kept) {
                 let x = word.minX + noise.next() * (word.width - 1), y = word.minY + noise.next() * (word.height - 1)
-                drawing.fill(CGRect(x: x * scale, y: y * scale, width: scale, height: scale), LoomColor(red: 1, green: 1, blue: 1, alpha: 0.35 + 0.65 * noise.next()))
+                drawing.fill(CGRect(x: x * scale, y: CGFloat(pixels.height) - (y + 1) * scale, width: scale, height: scale), LoomColor(red: 1, green: 1, blue: 1, alpha: 0.35 + 0.65 * noise.next()))
             }
         }
         return drawing.image()

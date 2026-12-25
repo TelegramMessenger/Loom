@@ -2133,6 +2133,21 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(host.snapshotImage(scale: 1)?.pixels, first.pixels)
     }
 
+    func testNothingIsDrawnUnderAMountedControl() throws {
+        let drew = Desktop.drawsFrames
+        defer { Desktop.drawsFrames = drew }
+        Desktop.drawsFrames = true
+        func ink(_ control: LoomHostView?) throws -> [UInt8] {
+            let view = LoomView(document: try LoomCompiler.compile("Media(\"field\").fillWidth().fillHeight()"), frame: CGRect(x: 0, y: 0, width: 32, height: 16), media: { _, _ in control.map { LoomViewSlot($0) } }, trust: .app)
+            view.backgroundToken = "clear"
+            view.updateNow()
+            (view.surface as? Screen)?.frame(view.frame.size, scale: 1, time: 0)
+            return try XCTUnwrap(view.snapshotImage(scale: 1)).pixels
+        }
+        XCTAssertTrue(try ink(nil).contains { $0 > 0 })
+        XCTAssertFalse(try ink(LoomHostView()).contains { $0 > 0 })
+    }
+
     func testSnapshotUpdatesTextWithoutAdvancingTheScreen() throws {
         let drew = Desktop.drawsFrames
         defer { Desktop.drawsFrames = drew }

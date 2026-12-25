@@ -548,6 +548,8 @@ final class DesktopStage: LoomWindowSystem {
     var isTyping: Bool { editing != nil }
     var takesTyping: Bool { isTyping && Desktop.screen?.showsMenu != true }
 
+    func takesPaste() -> Bool { takesTyping && editing?.input.performCommand("paste:") == true }
+
     func yieldTyping(to screen: Screen, selected: String?) {
         if isTyping, let text = screen.selectedText, text != selected { window.makeFirstResponder(nil) }
     }
@@ -1027,6 +1029,7 @@ final class DesktopStage {
     func scrollsPane(at _: CGPoint, dx _: Double, dy _: Double, modifiers _: UInt32) -> Bool { false }
     func settlePress() {}
     var isTyping: Bool { false }
+    func takesPaste() -> Bool { false }
     var takesTyping: Bool { false }
     func yieldTyping(to _: Screen, selected _: String?) {}
     func takesScroll(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }

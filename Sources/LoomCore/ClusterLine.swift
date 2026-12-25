@@ -74,6 +74,10 @@ public final class LoomClusterLine: LoomLineGeometry {
         var isToken = false
         var hasColor = false
 
+        func moved(by delta: Int) -> Self {
+            Self(range: NSRange(location: range.location + delta, length: range.length), advance: advance, direction: direction, isWhitespace: isWhitespace, isTab: isTab, style: style, isToken: isToken, hasColor: hasColor)
+        }
+
         func resolved(_ space: CGFloat) -> Self {
             Self(range: range, advance: space + advance, direction: direction, isWhitespace: isWhitespace, style: style, isToken: isToken, hasColor: hasColor)
         }
@@ -87,6 +91,10 @@ public final class LoomClusterLine: LoomLineGeometry {
         public let isToken: Bool
         public let hasColor: Bool
         public let style: LoomClusterStyle
+
+        func moved(by delta: Int) -> Self {
+            Self(range: NSRange(location: range.location + delta, length: range.length), x: x, advance: advance, isRightToLeft: isRightToLeft, isToken: isToken, hasColor: hasColor, style: style)
+        }
 
         var leadingEdge: CGFloat { isRightToLeft ? x + advance : x }
         var trailingEdge: CGFloat { isRightToLeft ? x : x + advance }
@@ -184,6 +192,15 @@ public final class LoomClusterLine: LoomLineGeometry {
         if hasToken { positions.removeAll { $0 < 0 } }
         logical = positions
     }
+
+    private init(_ line: LoomClusterLine, movedBy delta: Int) {
+        characterRange = NSRange(location: line.characterRange.location + delta, length: line.characterRange.length)
+        (metrics, cut, containsRightToLeft, styles, logical, readsRightToLeft) = (line.metrics, line.cut, line.containsRightToLeft, line.styles, line.logical, line.readsRightToLeft)
+        glyphs = line.glyphs.map { $0.moved(by: delta) }
+        clusters = line.clusters.map { $0.moved(by: delta) }
+    }
+
+    public func moved(by delta: Int) -> LoomClusterLine { delta == 0 ? self : LoomClusterLine(self, movedBy: delta) }
 
     public var typographicBounds: LoomLineMetrics { metrics }
     public var startsRightToLeft: Bool { glyphs.first?.isRightToLeft ?? false }
