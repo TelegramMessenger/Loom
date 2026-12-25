@@ -203,6 +203,7 @@ typedef struct {
     float advance;
 } LoomLabelMask;
 bool loom_glass_supported(void);
+bool loom_renderer_is_software(void);
 bool loom_glass(LoomGlassProgram program);
 bool loom_glass_content_begin(void);
 bool loom_glass_content_end(float x, float y, uint32_t width, uint32_t height);
@@ -248,11 +249,13 @@ bool loom_program_blur(float across, float down, LoomTextureNumbers pass, uint32
 static inline bool loom_program_soften(float across, float down, const float *_Nonnull pass, size_t count, uint32_t columns, const uint8_t *_Nonnull before, size_t before_length, uint32_t before_columns, uint8_t *_Nonnull data, size_t length) {
     return length > 0 && loom_program_blur(across, down, (LoomTextureNumbers){pass, count}, columns, (LoomTextureBytes){before, before_length}, before_columns, (LoomMaskBuffer){data, length});
 }
-uint32_t loom_texture_open(uint32_t columns, uint32_t rows, LoomTextureBytes bgra, LoomTextureNumbers numbers);
-static inline uint32_t loom_texture_load(uint32_t columns, uint32_t rows, const uint8_t *_Nonnull bgra, size_t length, const float *_Nonnull numbers, size_t count) {
-    return loom_texture_open(columns, rows, (LoomTextureBytes){bgra, length}, (LoomTextureNumbers){numbers, count});
+uint32_t loom_texture_open(uint32_t columns, uint32_t rows, LoomTextureBytes bgra, LoomTextureNumbers numbers, bool is_reduced);
+static inline uint32_t loom_texture_load(uint32_t columns, uint32_t rows, const uint8_t *_Nonnull bgra, size_t length, const float *_Nonnull numbers, size_t count, bool is_reduced) {
+    return loom_texture_open(columns, rows, (LoomTextureBytes){bgra, length}, (LoomTextureNumbers){numbers, count}, is_reduced);
 }
 void loom_texture_close(uint32_t texture);
+typedef struct { float r, g, b, a; } LoomTexel;
+LoomTexel loom_texture_sample(uint32_t texture, uint32_t wrap, bool linear, float x, float y, float level);
 
 uint32_t loom_image_open(const char *_Nonnull path);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomImageBytes;
@@ -582,6 +585,8 @@ int64_t loom_idle_last_input(void);
 uint64_t loom_idle_ticks(void);
 void loom_keyboard_observe(void (*_Nonnull changed)(void));
 void loom_keyboard_layouts(void (*_Nonnull found)(uint64_t handle, const char *_Nonnull language, bool active));
+void loom_displays_reset(void);
+void loom_displays_place(int32_t left, int32_t top, float scale, LoomWindowPlace frame, LoomWindowPlace work);
 void loom_displays_observe(void (*_Nonnull changed)(void));
 void loom_displays_list(void (*_Nonnull display)(const char *_Nonnull path, LoomDisplay display));
 bool loom_dialog_show(uint32_t id, bool save, uint64_t owner, uint32_t options, const char *_Nonnull title, const char *_Nonnull button,

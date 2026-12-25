@@ -38,8 +38,7 @@ extension LoomTextKitEditor {
         guard isEditable else { return false }
         if let pasteboardHandler, pasteboardHandler(pasteboard) { return true }
         guard let text = readText(from: pasteboard, rich: allowsRichPaste) else { return false }
-        unmark()
-        return edit(.other, replacing: selection, with: text, checks: true)
+        return insertPasted(text)
     }
 }
 
@@ -96,7 +95,7 @@ extension LoomTextKitEditor {
 
     public func performDrop(pasteboard: NSPasteboard, at point: NSPoint, fromSelf: Bool, allowed: NSDragOperation) -> Bool? {
         dropAction(pasteboard: pasteboard, at: point, fromSelf: fromSelf, allowed: allowed).map { action in
-            drop(action, at: point) { readText(from: pasteboard, rich: allowsRichPaste) }
+            drop(action, at: point, fromSelf: fromSelf) { readText(from: pasteboard, rich: allowsRichPaste) }
         }
     }
 }

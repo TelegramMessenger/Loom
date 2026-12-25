@@ -52,6 +52,7 @@ A host that ships compiled documents separately from its app, such as a screen-u
 | `LoomCore` | Values, bytecode, the binary codec and its limits, the reactive runtime, layout. No AppKit. |
 | `LoomCompiler` | Lexer, parser and code generator; library declarations and profiles; the embedded docs (`Sources/LoomCompiler/Docs`). |
 | `LoomUI` | `LoomView`, the renderer, the CoreText text system, themes, images, native controls, accessibility, `LoomSections`. |
+| `LoomRenderer` | Draws documents and views through the C display list of `CLoomHost`, on Linux and Windows and in LoomDesktop on the Mac (`Sources/LoomUI/Renderer`). `LoomUI` does not depend on it. A program gives it one `LoomRenderWindow` per window. |
 | `LoomNavigation` | `LoomNavigationController`, a generic stack of screens over `LoomNavigationStage`. |
 | `LoomTools` | The editor, the Demo gallery, developer commands and the `loom_*` agent tools. |
 | `LoomCommandLine`, `loomc` | The command line ([tools/cli.md](tools/cli.md)). |
@@ -71,11 +72,11 @@ Nothing in `LoomCore` or `LoomUI` depends on the physics, 3D or audio modules (`
 |---|---|
 | A rule or state without a view: text editing, gesture phases, layout, timing | `LoomCore` |
 | Windows, modals, navigation, menus of the host | `LoomUI` |
-| How a control, text or glass is drawn | the renderer: `LoomUI` on the Mac, `Screen` and `Painter` of LoomDesktop on Linux and Windows, with as few rules of its own as possible |
+| How a control, text or glass is drawn | the renderer: `LoomUI` on the Mac, `LoomRenderer` on Linux and Windows, with as few rules of its own as possible |
 | A window, clipboard, input method, notification, file dialog, display | the platform package behind `PlatformServices` |
 | Start options, live reload, `--check`, `--shot`, document tests | `LoomDesktop` |
 
-Before you write something for one platform, look for it in LoomUI and in the Mac's code. If it exists there, make it portable and split off only the step that differs. The renderer in LoomDesktop will move to LoomUI ([#3425](https://github.com/TelegramMessenger/Loom/issues/3425)).
+Before you write something for one platform, look for it in LoomUI and in the Mac's code. If it exists there, make it portable and split off only the step that differs.
 
 ## Host profile
 

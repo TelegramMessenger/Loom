@@ -33,6 +33,16 @@ public enum LoomAccessibilityRole {
 
     public static func exposesChildren(named name: String) -> Bool { name == "groupWithChildren" || name == "buttonWithChildren" }
 
+    public static func exposesNestedChildren(named name: String) -> Bool { exposesChildren(named: name) || Self(named: name) == .tabGroup }
+
+    public static func isWithheld(_ role: String?, readsSensitive: @autoclosure () -> Bool) -> Bool { role == "none" || role == "sensitive" && !readsSensitive() }
+
+    public static func clippedFrame(_ frame: CGRect, visible: CGRect, clipped: Bool, includesOffscreen: Bool, trusted: Bool) -> CGRect {
+        if includesOffscreen && !clipped && trusted { return frame }
+        guard !visible.isNull && !visible.isEmpty else { return .zero }
+        return !clipped && trusted ? frame : visible
+    }
+
     public var holdsState: Bool { self == .checkBox || self == .radioButton }
 }
 

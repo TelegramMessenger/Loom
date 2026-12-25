@@ -3,6 +3,7 @@ import Foundation
 import LoomCompiler
 @testable import LoomCore
 @testable import LoomDesktop
+@testable import LoomRenderer
 import XCTest
 
 final class ShaderPassTests: XCTestCase {

@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomAudio
 import LoomCompiler
@@ -107,6 +108,48 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "log"), .list([.string("in")]))
         XCTAssertEqual(slot.view.frame, view.rect(of: try XCTUnwrap(view.element(id: "slot"))))
         XCTAssertEqual(slot.view.frame.minY, 80)
+    }
+
+    func testASlotMovesWithTheAnimatedOffsetOfAViewAroundIt() throws {
+        let (stage, view, slot) = try slotted("""
+        state y = 40
+        on go(animated) { if animated { withAnimation(0.2) { y = 0 } } else { y = 40 } }
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) { Media("slot").frame(width: 20, height: 10) }.frame(width: 40, height: 30).cornerRadius(6).clip().offset(y: y)
+        }.fillWidth().fillHeight()
+        """)
+        let clock = LoomHostMotion.now, start = HeldClock.start
+        defer { LoomHostMotion.now = clock }
+        func draw(at time: Double) {
+            LoomHostMotion.now = { start + time }
+            stage.arrange(in: CGSize(width: 100, height: 100), scale: 1, time: time)
+            stage.screen.frame(CGSize(width: 100, height: 100), scale: 1, time: time)
+        }
+        draw(at: 0)
+        XCTAssertEqual(slot.view.shownFrame.minY, 40)
+        XCTAssertNil(slot.view.slid)
+        XCTAssertTrue(view.runtime.handle("go", [.bool(true)]))
+        view.updateNow()
+        draw(at: 0)
+        draw(at: 0.1)
+        let shown = slot.view.shownFrame.minY
+        XCTAssertGreaterThan(shown, 5)
+        XCTAssertLessThan(shown, 35)
+        XCTAssertEqual(slot.view.shownClips.viewport?.minY ?? -1, shown, accuracy: 0.001, "what clips it moves with it")
+        XCTAssertEqual(slot.view.shownClips.rounded.map(\.rect.minY), [shown], "and so do its round corners")
+        draw(at: 0.3)
+        XCTAssertEqual(slot.view.shownFrame.minY, 0)
+        XCTAssertTrue(view.runtime.handle("go", [.bool(false)]))
+        view.updateNow()
+        draw(at: 0.4)
+        XCTAssertEqual(slot.view.shownFrame.minY, 40, "a change without an animation is there at once")
+    }
+
+    func testATimePickerTakesTheFocusOfItsView() throws {
+        let (stage, view, _) = try slotted("TimePicker(time: [\"hours\": 9, \"minutes\": 5]).frame(width: 90, height: 30).id(\"time\")")
+        drawFrames(of: stage)
+        XCTAssertTrue(view.surface.focusInput(try XCTUnwrap(view.element(id: "time"))))
+        XCTAssertNotNil((view.surface as? Screen)?.painter.timeEntry)
     }
 
     func testASlotFollowsAScrollAndWhatTheDocumentDerivesFromIt() throws {
@@ -634,12 +677,13 @@ final class DesktopStageTests: XCTestCase {
     override func setUp() {
         super.setUp()
         DesktopStage.install()
+        HeldClock.catchUp()
     }
 
     override func tearDown() {
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
+        HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
         NavigationBarStyle.skinned = nil
         (window, navigation, stage) = (nil, nil, nil)
@@ -4647,6 +4691,7 @@ final class DesktopStageTests: XCTestCase {
         var screen: Screen? { nil }
         var shown: [Screen] { [] }
         var stage: DesktopStage? { nil }
+        var announcements = Announcements()
 
         func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
         func retitle(_ title: String) {}

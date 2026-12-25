@@ -1,6 +1,7 @@
 import Foundation
 import LoomCompiler
 import LoomCore
+import LoomRenderer
 
 struct Prelude {
     final class Source {

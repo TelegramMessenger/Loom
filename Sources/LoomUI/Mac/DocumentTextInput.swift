@@ -1,23 +1,11 @@
 import AppKit
 import LoomCore
 
-public protocol LoomDocumentTextInput: AnyObject {
-    var selection: NSRange { get }
-    var markedRange: NSRange { get }
+public protocol LoomDocumentTextInput: LoomDocumentTextInputBase {
     var markedAttributes: [NSAttributedString.Key] { get }
     var undoManager: UndoManager? { get }
-    var accessibility: LoomEditorAccessibility { get }
-    func insert(_ text: String, replacing range: NSRange)
-    func mark(_ text: String, selecting selection: NSRange, replacing range: NSRange)
-    func unmark()
     func substring(in proposedRange: NSRange) -> (text: NSAttributedString, range: NSRange)?
-    func rect(for proposedRange: NSRange) -> (rect: NSRect, range: NSRange)?
-    func index(at point: NSPoint) -> Int
-    func setAccessibilityLabel(_ label: String?)
-    func accessibilitySelect(_ range: NSRange)
     func accessibilityRange(at point: NSPoint) -> NSRange
-    func accessibilityRect(for range: NSRange) -> NSRect
-    func handleKey(_ event: NSEvent) -> Bool
     func allowsCommand(_ action: Selector) -> Bool?
     func validateItem(_ item: NSValidatedUserInterfaceItem) -> Bool?
     var draggedTypes: [NSPasteboard.PasteboardType] { get }
@@ -33,9 +21,7 @@ public protocol LoomDocumentTextInput: AnyObject {
 }
 
 public extension LoomDocumentTextInput {
-    func setAccessibilityLabel(_ label: String?) {}
     var markedAttributes: [NSAttributedString.Key] { [] }
-    func handleKey(_ event: NSEvent) -> Bool { false }
     func validateItem(_ item: NSValidatedUserInterfaceItem) -> Bool? { nil }
     var draggedTypes: [NSPasteboard.PasteboardType] { [] }
     func dragOperation(_ info: NSDraggingInfo, at point: NSPoint) -> NSDragOperation? { nil }
@@ -447,6 +433,15 @@ final class LoomAllowFilter {
         }
     }
 
+    func shouldChange(_ field: NSTextField, _ textView: NSTextView, _ range: NSRange, _ replacement: String?) -> Bool {
+        if field.cell?.usesSingleLineMode == true, let line = replacement.flatMap(LoomSingleLine.joined) {
+            if !line.isEmpty { textView.insertText(line, replacementRange: range) }
+            return false
+        }
+        willChange(textView, range, replacement)
+        return true
+    }
+
     func finishComposition(_ editor: NSText) -> Bool {
         guard let editor = editor as? NSTextView else { return false }
         if editor.hasMarkedText() {
@@ -459,21 +454,11 @@ final class LoomAllowFilter {
     }
 }
 
-private extension NSTextField {
-    func joinsLines(_ textView: NSTextView, _ range: NSRange, _ replacement: String?) -> Bool {
-        guard cell?.usesSingleLineMode == true, let line = replacement.flatMap(LoomSingleLine.joined) else { return false }
-        if !line.isEmpty { textView.insertText(line, replacementRange: range) }
-        return true
-    }
-}
-
 final class LoomTextInputField: NSTextField, NSTextViewDelegate {
     let filter = LoomAllowFilter()
 
     func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
-        if joinsLines(textView, affectedCharRange, replacementString) { return false }
-        filter.willChange(textView, affectedCharRange, replacementString)
-        return true
+        filter.shouldChange(self, textView, affectedCharRange, replacementString)
     }
 
     override func textDidChange(_ notification: Notification) {
@@ -492,9 +477,7 @@ final class LoomSecureTextInputField: NSSecureTextField, NSTextViewDelegate {
     let filter = LoomAllowFilter()
 
     func textView(_ textView: NSTextView, shouldChangeTextIn affectedCharRange: NSRange, replacementString: String?) -> Bool {
-        if joinsLines(textView, affectedCharRange, replacementString) { return false }
-        filter.willChange(textView, affectedCharRange, replacementString)
-        return true
+        filter.shouldChange(self, textView, affectedCharRange, replacementString)
     }
 
     override func textDidChange(_ notification: Notification) {

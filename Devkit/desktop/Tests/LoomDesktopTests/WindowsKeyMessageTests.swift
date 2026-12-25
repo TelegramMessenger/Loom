@@ -1,6 +1,7 @@
 #if os(Windows)
 import Foundation
 @testable import LoomDesktop
+@testable import LoomRenderer
 import WindowsClipboard
 import WinSDK
 import XCTest

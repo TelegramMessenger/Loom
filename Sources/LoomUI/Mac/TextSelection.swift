@@ -44,19 +44,8 @@ extension LoomView {
         return (e, box, local)
     }
 
-    public var selectedTextRange: NSRange? {
-        guard textSelectionPermitted, textSelection.hasSelection, textSelection.range.length > 0 else { return nil }
-        return textSelection.range
-    }
-
-    public var selectedText: String? {
-        guard let range = selectedTextRange, let element = textSelection.element, let box = textBox(element) else { return nil }
-        return LoomShownTextSelection.copy(in: box.string, utf16: range)
-    }
-
-    public var selectedSpans: LoomRichText? {
-        guard let range = selectedTextRange, let element = textSelection.element, let box = textBox(element) else { return nil }
-        return box.selectedSpans(range)
+    var activeTextSelection: (element: Element, range: NSRange)? {
+        textSelection.hasSelection ? textSelection.element.map { ($0, textSelection.range) } : nil
     }
 
     func selectionColor(for element: Element) -> CGColor {
@@ -93,10 +82,6 @@ extension LoomView {
         guard let preserve = preservesTextSelectionOnPress, let element = textSelection.element,
               hasTextSelection(in: element) else { return false }
         return preserve(element, target)
-    }
-
-    public func hasTextSelection(in element: Element) -> Bool {
-        textSelectionPermitted && textSelection.element === element && textSelection.hasSelection && textSelection.range.length > 0
     }
 
     public func clearTextSelection(in element: Element) {

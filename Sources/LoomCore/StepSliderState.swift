@@ -1,7 +1,7 @@
 import Foundation
 
 public enum LoomStepSliderMotion {
-    package enum Lens: Equatable {
+    public enum Lens: Equatable {
         case unchanged
         case remove
         case update
@@ -11,7 +11,7 @@ public enum LoomStepSliderMotion {
     public static let applyDelay: TimeInterval = 0.42
     package static let commitHold: TimeInterval = 1
     package static let lensDuration: TimeInterval = 0.4
-    package static let fadeDuration: TimeInterval = 0.2
+    public static let fade = LoomCurve(kind: .timing("easeOut"), duration: 0.2, delay: 0)
     package static let sampleTimes = (0...60).map { Double($0) / 60 }
     fileprivate static let samples = sampleTimes.map { CGFloat(settle.progress(at: $0 * settle.duration)) }
 }
@@ -54,7 +54,7 @@ public struct LoomStepSliderSettle: Equatable {
 
 public struct LoomStepSliderState {
     public struct Release: Equatable {
-        package let from: CGFloat
+        public let from: CGFloat
         public let index: Int
         public let changes: Bool
 
@@ -81,17 +81,22 @@ public struct LoomStepSliderState {
 
     public init() {}
 
-    package var tracking: Bool { press != nil }
-    package var lifted: Bool { press?.lifted == true }
+    public var tracking: Bool { press != nil }
+    public var lifted: Bool { press?.lifted == true }
     package var dragPosition: CGFloat? { press?.position }
     public var target: CGFloat { press?.position ?? CGFloat(current) }
     public var heldUntil: TimeInterval? { committed?.until }
 
-    package func lens(installed: Bool, reduceMotion: Bool, enabled: @autoclosure () -> Bool) -> LoomStepSliderMotion.Lens {
+    public func lens(installed: Bool, reduceMotion: Bool, enabled: @autoclosure () -> Bool) -> LoomStepSliderMotion.Lens {
         guard !reduceMotion else { return .remove }
         guard lifted || installed else { return .unchanged }
         guard count > 0, enabled() else { return .remove }
         return .update
+    }
+
+    public func lensPose(in geometry: LoomStepSliderGeometry, from previous: CGRect?) -> LoomThumbLensPose {
+        let rest = geometry.thumbRect(at: target)
+        return LoomThumbLensPose(start: previous ?? rest, frame: lifted ? geometry.liftedRect(around: rest) : rest, isLifted: lifted)
     }
 
     public func position(at time: TimeInterval) -> CGFloat { settle?.position(at: time) ?? target }
