@@ -723,6 +723,20 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(view.renderedFrame(row), CGRect(x: -10, y: 30, width: 120, height: 25))
     }
 
+    func testAMovedSpacerTakesClicksWhereItsOffsetPutsIt() throws {
+        let source = """
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) {
+                Spacer().frame(width: 20, height: 10).offset(x: 30, y: 5).onTap {}.id("moved")
+            }.frame(width: 50, height: 50).offset(x: 4, y: 40).scale(2)
+        }.frame(width: 200, height: 200)
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        XCTAssertEqual(view.rect(of: try XCTUnwrap(view.element(id: "moved"))), CGRect(x: 39, y: 25, width: 40, height: 20))
+        XCTAssertTrue(view.takesClick(at: CGPoint(x: 41, y: 27)))
+        XCTAssertFalse(view.takesClick(at: CGPoint(x: 15, y: 25)))
+    }
+
     func testTheInsetOfTextFieldsReachesEverySurface() throws {
         XCTAssertEqual(view.textFieldInset, 8)
         view.textFieldInset = 0
