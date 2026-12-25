@@ -5495,7 +5495,7 @@ public final class LoomRuntime {
         e.displayOrder = order.elementsEqual(0..<count) ? nil : order
         guard !e.isLazy, e.children.count == count else {
             let items = rawItems(e, node: node)
-            if e.displayOrder != nil, e.displayOrderKeys == nil {
+            if e.displayOrder != nil, e.displayOrderKeys == nil, rowKeyReadsOuterValues(e.node, node) {
                 e.displayOrderKeys = rowKeyAwaitsUpdate(node) ? [] : rowKeys(e, node: node, items: items)
             }
             recordListReconciliation(e, items: items)
@@ -8361,6 +8361,11 @@ public final class LoomRuntime {
             locals[itemSlot + 1] = row.scope[itemSlot + 1]
             return rowKey(node, locals: locals, item: locals[itemSlot]) != row.key
         }
+    }
+
+    private func rowKeyReadsOuterValues(_ id: Int32, _ node: Node) -> Bool {
+        guard case let .expr(key)? = node.prop(.key) else { return false }
+        return !exprs[Int(key)].deps.isEmpty || rowKeyReadsOuterLocal(id, node, key)
     }
 
     private func rowKeyAwaitsUpdate(_ node: Node) -> Bool {
