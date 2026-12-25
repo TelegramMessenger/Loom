@@ -100,7 +100,7 @@ final class Look {
         let blending = s.blend
         blend = blending.isEmpty ? nil : Blend(blending)
         cuts = Blend.cuts(blending) && !s.hidden && !s.maskContent
-        skipped = s.hidden || s.maskContent || cuts || e.parent?.style.displacesBackdrop == true
+        skipped = s.hidden || s.maskContent || cuts || e.layoutParent?.style.displacesBackdrop == true
         groups = s.glassGroup >= 0
         isGame = s.game != .null
         draws = isGame || Self.draws(e.kind)
