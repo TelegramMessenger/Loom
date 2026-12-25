@@ -88,7 +88,7 @@ final class HostProgramTests: XCTestCase {
         Desktop.runMainQueue()
         XCTAssertTrue(ran)
     }
-    #else
+    #elseif os(Windows)
     private func watching(_ body: (DispatchSemaphore) -> Void) {
         let saved = (RunLoopAlarm.ring, GlassHost.capturing, Desktop.pause), rung = DispatchSemaphore(value: 0)
         RunLoopAlarm.ring = { rung.signal() }
