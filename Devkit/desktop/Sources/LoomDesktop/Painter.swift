@@ -1406,49 +1406,37 @@ final class Painter {
         }
     }
 
-    private static func background(of e: Element?) -> (element: Element, color: ColorRef)? {
-        var node = e
-        while let x = node {
-            if let color = x.style.background { return (x, color) }
-            node = x.parent
-        }
-        return nil
+    private func plate(_ reorder: Reorder) -> RowDrag.Plate<Ink>? {
+        reorder.plate(otherwise: palette.ink(.token("background"), "background")) { palette.ink($0) }
     }
 
     private func card(_ reorder: Reorder) -> (rect: CGRect, radii: Radii)? {
-        var node: Element? = reorder.container
-        while let x = node {
-            if x.style.clip, x.style.cornerRadius > 0 {
-                guard let back = Self.content(reorder.container, bodies).inverse else { return nil }
-                return (Self.window(x, bodies).then(back).bounds(CGRect(origin: .zero, size: x.frame.size)), Radii(x.style, x.frame.size))
-            }
-            node = x.parent
-        }
-        return nil
+        guard let card = reorder.roundedCard, let back = Self.content(reorder.container, bodies).inverse else { return nil }
+        return (Self.window(card, bodies).then(back).bounds(CGRect(origin: .zero, size: card.frame.size)), Radii(card.style, card.frame.size))
     }
 
     private func gap(_ reorder: Reorder, _ canvas: Canvas) {
         if reorder.isMoving(at: time) { again(0) }
-        guard reorder.hasPlate, let own = Self.background(of: reorder.container) else { return }
+        guard let ink = plate(reorder)?.gap?.color else { return }
         let shift = reorder.gapSlide(at: time), slot = reorder.slot.offsetBy(dx: shift.x, dy: shift.y)
-        let ink = palette.ink(Self.background(of: own.element.parent)?.color ?? .token("background"), "background")
         guard let card = card(reorder) else { return canvas.fill(slot, ink) }
         canvas.clipping(card.rect, card.radii) { $0.fill(slot, ink) }
     }
 
     private func lift(_ reorder: Reorder, _ canvas: Canvas) {
-        let slot = reorder.slot, at = reorder.position(at: time)
+        let slot = reorder.slot, at = reorder.position(at: time), plate = plate(reorder), corners = reorder.cornersSlide(at: time)
         var canvas = canvas
         canvas.clips = []
         canvas.t = Affine.translation(Double(at.x - slot.minX), Double(at.y - slot.minY)).then(canvas.t)
         func body(_ canvas: Canvas) {
-            if reorder.hasPlate { canvas.fill(slot, palette.ink(Self.background(of: reorder.container)?.color ?? .token("background"), "background")) }
+            if let plate { canvas.fill(slot, plate.color) }
             hidesDividers = true
             drawChildren(reorder.row, canvas, Area(window))
             hidesDividers = false
         }
         canvas.clipping(slot, Radii()) { inner in
-            if reorder.hasPlate, let card = card(reorder) { inner.clipping(card.rect, card.radii, body) } else { body(inner) }
+            guard plate != nil, let card = card(reorder) else { return body(inner) }
+            inner.clipping(card.rect.offsetBy(dx: corners.x, dy: corners.y), card.radii, body)
         }
     }
 

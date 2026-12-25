@@ -1363,11 +1363,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func pressRow(at p: CGPoint) {
         guard let (loop, row) = hit(p, { _ in true })?.element.reorderableRow else { return }
-        if let control = hit(p, Self.interactive)?.element, Field.takes(control) || [.toggle, .slider, .stepSlider, .segments, .colorPicker].contains(control.kind) { return }
+        if let control = hit(p, Self.interactive)?.element, RowDrag.leavesPress(to: control.kind) { return }
         guard let reorder = Reorder(loop, row, session: session, bodies: painter.bodies, at: p) else { return }
         painter.reorder = reorder
         guard reorder.drag.hold else { return }
-        reorder.cancelHold = clock.schedule(Reorder.holdDelay) { [weak self, weak reorder] in
+        reorder.cancelHold = clock.schedule(LoomPointerPress.holdDelay) { [weak self, weak reorder] in
             guard let self, let reorder, self.painter.reorder === reorder, !reorder.drag.isActive else { return }
             if reorder.drag.finishHold() { self.liftRow(reorder) } else { self.painter.reorder = nil }
         }
@@ -1431,9 +1431,9 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func landRow() {
         guard let reorder = painter.reorder else { return }
-        let moves = reorder.drag.hasMoved && reorder.reconcile(in: self)
+        if reorder.drag.hasMoved { reorder.reconcile(in: self) }
         painter.reorder = nil
-        reorder.finish(emit: moves)
+        reorder.finish(emit: true)
         loom_host_redraw()
     }
 
