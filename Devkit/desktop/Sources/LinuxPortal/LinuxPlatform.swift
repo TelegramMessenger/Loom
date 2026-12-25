@@ -37,7 +37,7 @@ public final class LinuxPlatform: PlatformServicing {
     public let pasteboard: PlatformPasteboard
     public let cursor: PlatformCursor
     private let web: HostWebViews?
-    public var webViews: PlatformWebViews? { web.flatMap { $0.isAvailable ? $0 : nil } ?? base.webViews }
+    public var webViews: PlatformWebViews? { web.flatMap { $0.isAvailable ? $0.views : nil } ?? base.webViews }
     public var haptics: PlatformHaptics { base.haptics }
     public var sharing: PlatformSharing { base.sharing }
     public var glass: PlatformGlassFactory { base.glass }
@@ -63,7 +63,7 @@ public final class LinuxPlatform: PlatformServicing {
         filePreviews = previewer.map { [workspace] in LinuxFilePreviews(bus: $0, workspace: workspace, deliver: HostMainQueue.async) } ?? base.filePreviews
         filePanels = portal.map { PortalFilePanels(bus: $0) } ?? base.filePanels
         location = portal.map { PortalLocation(bus: $0) } ?? base.location
-        network = portal.map { PortalNetwork(bus: $0, address: address) } ?? base.network
+        network = portal.map { PortalNetwork(bus: SettlingNetworkBus($0), address: address) } ?? base.network
         capturePermissions = portal.map { PortalCapturePermissions(bus: $0) } ?? base.capturePermissions
         camera = HostCamera(portal: portal != nil)
         self.notifications = notifications.map { DesktopNotificationCenter(bus: $0) } ?? base.notifications
