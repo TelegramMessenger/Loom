@@ -1,3 +1,6 @@
+#if LOOM_PLATFORM_SERVICES
+import PlatformServices
+#endif
 import XCTest
 @testable import WindowsClipboard
 
@@ -15,6 +18,21 @@ final class DropTests: XCTestCase {
             }
         }
     }
+
+    #if os(Windows) && LOOM_PLATFORM_SERVICES
+    func testADroppedFileOfAShareCanBeRead() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString) #1 東京.txt")
+        try Data("from the share".utf8).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let local = file.path.replacingOccurrences(of: "/", with: "\\"), path = #"\\localhost\"# + local.prefix(1) + "$" + local.dropFirst(2)
+        let owner = FakeOwner(), board = WindowsPlatform(owner).pasteboard
+        XCTAssertTrue(Clipboard(owner).publish([(.files, [20] + [UInt8](repeating: 0, count: 15) + [1, 0, 0, 0] + (try XCTUnwrap(WindowsFormat.wide(path, limit: Format.files.limit))) + [0, 0])]))
+        let url = try XCTUnwrap(board.pasteboardItems.first?.fileURL)
+        XCTAssertEqual(WindowsFormat.path(url), path)
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: "//localhost/C$"), "the drives of this computer are not shared")
+        XCTAssertEqual(try String(contentsOf: url, encoding: .utf8), "from the share")
+    }
+    #endif
 
     func testPathsOfFiles() throws {
         for (address, path) in [

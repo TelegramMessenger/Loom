@@ -99,6 +99,7 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(board.data(forType: .png), Data([1, 2, 3]))
         XCTAssertFalse(board.setData(Data([0xff]), forType: .string))
         XCTAssertTrue(Clipboard(owner).copy("another app"))
+        XCTAssertFalse(board.setData(Data([4]), forType: .png))
         XCTAssertEqual(board.types, [.string])
         XCTAssertEqual(board.string(forType: .string), "another app")
         XCTAssertTrue(board.copy("replacement"))
@@ -117,8 +118,8 @@ final class PlatformTests: XCTestCase {
 
     func testFileItemsAndMixedPayload() throws {
         let board = WindowsPlatform(FakeOwner()).pasteboard
-        let paths = [#"C:\folder\a #1"#, #"D:\東京\b"#]
-        let urls = try ["file:///C:/folder/a%20%231", "file:///D:/%E6%9D%B1%E4%BA%AC/b"].map { try XCTUnwrap(URL(string: $0)) }
+        let paths = [#"C:\folder\a #1"#, #"D:\東京\b"#, #"\\host\共享\two.txt"#, "\\\\host\\\u{0301}share\\\u{0308}e\u{0301}.txt"]
+        let urls = try ["file:///C:/folder/a%20%231", "file:///D:/%E6%9D%B1%E4%BA%AC/b", "file:////host/%E5%85%B1%E4%BA%AB/two.txt", "file:////host/%CC%81share/%CC%88e%CC%81.txt"].map { try XCTUnwrap(URL(string: $0)) }
         XCTAssertTrue(board.writeFileURLs(urls))
         XCTAssertTrue(board.setString("caption", forType: .string))
         XCTAssertEqual(board.filePaths, paths)

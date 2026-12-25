@@ -31,6 +31,7 @@ final class PasteboardTransferTests: XCTestCase {
         XCTAssertEqual(reader.data(forType: telegramText), payload)
         XCTAssertEqual(reader.string(forType: .string), "Grüße 東京 👋")
         XCTAssertTrue(reader.copy("Another app"))
+        XCTAssertFalse(writer.setData(payload, forType: telegramText))
         XCTAssertEqual(writer.types, [.string])
         XCTAssertNil(writer.data(forType: telegramText))
     }
