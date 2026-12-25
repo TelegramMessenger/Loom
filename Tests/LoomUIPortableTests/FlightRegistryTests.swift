@@ -1,7 +1,12 @@
 import Foundation
 import LoomCompiler
 @testable import LoomCore
+#if LOOM_PORTABLE
+import LoomNavigation
+@_spi(LoomDesktop) @testable import LoomUI
+#else
 @testable import LoomUI
+#endif
 import XCTest
 
 final class FlightRegistryTests: XCTestCase {
@@ -267,4 +272,131 @@ final class FlightRegistryTests: XCTestCase {
         XCTAssertNil(arrival.crop(CGRect(x: 0, y: 55, width: 100, height: 13)))
         XCTAssertNil(LoomFlightArrival(spots: [], source: .zero, snapshot: .zero, anchors: [:], since: 0).crop(CGRect(x: 0, y: 0, width: 1, height: 1)))
     }
+
+    func testAConcealedElementShowsAfterItsLastFlightAndTargetsMergeUniquely() throws {
+        let root = try XCTUnwrap(rows("""
+        VStack {
+            Rect().flightSource("send").id("source")
+            Rect().flightTarget("send").id("first")
+            Rect().flightTarget("send").id("second")
+        }
+        """).root)
+        let source = try XCTUnwrap(find("source", in: root))
+        let first = try XCTUnwrap(find("first", in: root)), second = try XCTUnwrap(find("second", in: root))
+        var registry = LoomFlightRegistry<Landing>()
+        let a = registry.launch(launch("a"), in: window, known: [], concealedElement: source)
+        let b = registry.launch(launch("b"), in: window, known: [], concealedElement: source)
+        XCTAssertTrue(registry.holdsConcealed(source))
+        registry.take(a)
+        XCTAssertTrue(registry.holdsConcealed(source))
+        XCTAssertNil(registry.revealedElement(by: a))
+        registry.take(b)
+        let landing = Landing(b)
+        registry.add(landing)
+        XCTAssertTrue(registry.holdsConcealed(source))
+        XCTAssertNil(registry.revealedElement(by: b))
+        XCTAssertTrue(registry.finish(landing))
+        XCTAssertFalse(registry.holdsConcealed(source))
+        XCTAssertTrue(registry.revealedElement(by: b) === source)
+        let merged = LoomFlightWeakElement.merged([
+            [LoomFlightWeakElement(element: first), LoomFlightWeakElement(element: second)],
+            [LoomFlightWeakElement(element: first), LoomFlightWeakElement(element: nil)]
+        ])
+        XCTAssertEqual(merged.count, 2)
+        XCTAssertTrue(merged[0].element === first && merged[1].element === second)
+    }
+
+    func testPrepareValidatesSourceVisibilityAndFrame() throws {
+        let root = try XCTUnwrap(rows("""
+        VStack {
+            Rect().flightSource("send").id("hidden")
+            Rect().flightSource("send").id("shown")
+        }
+        """).root)
+        let shown = try XCTUnwrap(find("shown", in: root))
+        root.forEachDescendant { $0.rendered = $0.style.id == "shown" }
+        let prepared = LoomFlightLaunch.prepare(id: "send", in: root, localFrame: { _ in CGRect(x: 4, y: 6, width: 20, height: 10) })
+        XCTAssertTrue(prepared?.source === shown)
+        XCTAssertEqual(prepared?.frame, CGRect(x: 4, y: 6, width: 20, height: 10))
+        XCTAssertNil(LoomFlightLaunch.prepare(id: "send", in: root, localFrame: { _ in CGRect(x: 4, y: 6, width: 0, height: 10) }))
+        XCTAssertNil(LoomFlightLaunch.prepare(id: "missing", in: root, localFrame: { _ in CGRect(x: 4, y: 6, width: 20, height: 10) }))
+    }
+
+    #if LOOM_PORTABLE
+    private final class Host: LoomFlightHost {
+        var launched: [(launch: LoomFlightLaunch, known: [LoomFlightWeakElement], conceals: Element?)] = []
+        var cancelled: [(id: String, animated: Bool)] = []
+        var pending: Set<String> = []
+        var landing: Set<String> = []
+
+        func launch(_ launch: LoomFlightLaunch) -> Bool {
+            self.launch(launch, known: [], concealsElement: nil)
+        }
+
+        func launch(_ launch: LoomFlightLaunch, known: [LoomFlightWeakElement], concealsElement: Element?) -> Bool {
+            launched.append((launch, known, concealsElement))
+            pending.insert(launch.id)
+            return true
+        }
+
+        func cancel(_ id: String, animated: Bool) {
+            cancelled.append((id, animated))
+            pending.remove(id)
+            landing.remove(id)
+        }
+
+        func isPending(_ id: String) -> Bool { pending.contains(id) }
+        func isLanding(_ id: String) -> Bool { landing.contains(id) }
+    }
+
+    func testPortableLoomViewLaunchesFlightWithKnownTargetsReduceMotionAndNotifications() throws {
+        let previousHost = LoomFlights.host
+        let previousReduceMotion = LoomFlights.reduceMotion
+        let previousOverride = LoomStandardLibrary.reduceMotionOverride
+        defer {
+            LoomFlights.host = previousHost
+            LoomFlights.reduceMotion = previousReduceMotion
+            LoomStandardLibrary.reduceMotionOverride = previousOverride
+        }
+        LoomStandardLibrary.reduceMotionOverride = false
+        LoomFlights.reduceMotion = { false }
+        let host = Host()
+        LoomFlights.host = { _ in host }
+        XCTAssertEqual(LoomFlights.ghostPrefix, LoomFlightRecord.ghostPrefix)
+        let viewWindow = LoomViewWindow(size: CGSize(width: 400, height: 400))
+        let context = LoomUIContext(theme: .light, localize: { $0 })
+        let input = LoomView(document: try LoomCompiler.compile("""
+        ZStack(alignment: .topLeading) {
+            Rect().cornerRadius(12).frame(width: 200, height: 40).margin(leading: 20, top: 10).flightSource("send").id("field")
+        }.frame(width: 400, height: 60)
+        """), context: context, frame: CGRect(x: 10, y: 15, width: 400, height: 60), trust: .app)
+        let list = LoomView(document: try LoomCompiler.compile("""
+        VStack { Rect().frame(width: 100, height: 30).flightTarget("send").id("existing") }.frame(width: 400, height: 200)
+        """), context: context, frame: CGRect(x: 0, y: 100, width: 400, height: 200), trust: .app)
+        viewWindow.root.addSubview(input)
+        viewWindow.root.addSubview(list)
+        input.updateNow()
+        list.updateNow()
+        let source = try XCTUnwrap(input.element(id: "field"))
+        let existing = try XCTUnwrap(list.element(id: "existing"))
+        XCTAssertTrue(input.launchFlight("send", anchors: ["text": CGPoint(x: 5, y: 6)], conceals: true))
+        let recorded = try XCTUnwrap(host.launched.last)
+        XCTAssertEqual(recorded.launch.frame, CGRect(x: 30, y: 25, width: 200, height: 40))
+        XCTAssertEqual(recorded.launch.cornerRadius, 12)
+        XCTAssertEqual(recorded.launch.anchors, ["text": CGPoint(x: 15, y: 21)])
+        XCTAssertTrue(recorded.conceals === source)
+        XCTAssertEqual(recorded.known.count, 1)
+        XCTAssertTrue(recorded.known.first?.element === existing)
+        XCTAssertTrue(LoomFlights.isActive("send", in: viewWindow))
+        LoomFlights.reduceMotion = { true }
+        XCTAssertFalse(input.launchFlight("send"))
+        XCTAssertFalse(LoomFlights.isActive("send", in: viewWindow))
+        final class Counter: @unchecked Sendable { var value = 0 }
+        let notified = Counter()
+        let token = NotificationCenter.default.addObserver(forName: LoomFlights.didChangeNotification, object: nil, queue: nil) { _ in notified.value += 1 }
+        defer { NotificationCenter.default.removeObserver(token) }
+        LoomFlights.notifyChanged()
+        XCTAssertEqual(notified.value, 1)
+    }
+    #endif
 }

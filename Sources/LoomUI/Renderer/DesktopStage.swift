@@ -190,7 +190,7 @@ extension Screen: LoomViewSurface {
 
     fileprivate static func letGo(_ names: Set<String>) { screens(asking: names).forEach { $0.images.forget(names) } }
 
-    private var paintingWindow: LoomRenderWindow? { RenderWindows.all.first { $0.perform { isInWindow } } }
+    private var paintingWindow: LoomRenderWindow? { RenderWindows.all.first { isIn($0) } }
 
     private var drawingWindows: [LoomRenderWindow] {
         guard let view = hostingView, view.isShown, !view.isHiddenOrHasHiddenAncestor else { return [] }
@@ -429,7 +429,7 @@ extension Screen: LoomViewSurface {
     }
 
     func tiltsMoved() { if painter.tilts.takeMoved() { hostingView?.pointerPosesChanged() } }
-    public func isLifted(_ element: Element) -> Bool { painter.flights?.holdsBack(element) == true }
+    public func isLifted(_ element: Element) -> Bool { (painter.flights ?? top.flights)?.holdsBack(element) == true }
 
     private func view(_ rect: CGRect, of element: Element) -> CGRect {
         let pose = window(element), corner = pose.apply(CGPoint(x: rect.minX, y: rect.minY)), far = pose.apply(CGPoint(x: rect.maxX, y: rect.maxY))
@@ -644,9 +644,11 @@ private final class FlightDeck: LoomFlightHost {
     }
 
     func launch(_ launch: LoomFlightLaunch) -> Bool {
-        guard !screen.reducesMotion else { return false }
-        if let source = launch.conceals { source.isHidden = true }
-        screen.top.openFlights().launch(launch, picture: launch.snapshot.flatMap { FlightPicture($0) }, conceals: nil, from: screen) { launch.conceals?.isHidden = false }
+        self.launch(launch, known: [], concealsElement: nil)
+    }
+
+    func launch(_ launch: LoomFlightLaunch, known: [LoomFlightWeakElement], concealsElement: Element?) -> Bool {
+        screen.top.openFlights().launch(launch, picture: launch.snapshot.flatMap { FlightPicture($0) }, conceals: concealsElement, known: known, from: screen)
         return true
     }
 

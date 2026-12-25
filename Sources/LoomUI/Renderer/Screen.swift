@@ -729,8 +729,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public var showsMenu: Bool { painter.hostMenu != nil || painter.menu != nil || openMenu != nil }
 
+    func isIn(_ window: LoomRenderWindow) -> Bool {
+        shown && (window.screen === self || parent.map { parent in parent.isIn(window) && parent.shownDocuments.values.contains { $0 === self } } == true)
+    }
+
     var isInWindow: Bool {
-        shown && (RenderWindows.current.screen === self || parent.map { parent in parent.isInWindow && parent.shownDocuments.values.contains { $0 === self } } == true)
+        isIn(RenderWindows.current) || RenderWindows.all.contains { isIn($0) }
     }
 
     func isDrawn(with window: Screen) -> Bool { frameRoot === window && frameNumber == window.frameNumber }

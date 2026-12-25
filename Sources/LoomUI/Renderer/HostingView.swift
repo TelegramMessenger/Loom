@@ -26,6 +26,7 @@ extension Screen {
     func pressOutsideGlass(_ e: Element, at p: CGPoint) { hostingView?.pressOutsideGlass(e, at: p) }
     func dragOutsideGlass(to p: CGPoint) { if painter.toggleDrag == nil { hostingView?.dragOutsideGlass(to: p) } }
     func releaseOutsideGlass() { hostingView?.releaseOutsideGlass() }
+    func cancelHostedRowEntrance(of element: Element) { hostingView.map { LoomRowMotion.cancelEntrance(of: element, in: $0) } }
 }
 #else
 extension Screen {
@@ -49,5 +50,6 @@ extension Screen {
     func pressOutsideGlass(_ e: Element, at p: CGPoint) {}
     func dragOutsideGlass(to p: CGPoint) {}
     func releaseOutsideGlass() {}
+    func cancelHostedRowEntrance(of element: Element) {}
 }
 #endif

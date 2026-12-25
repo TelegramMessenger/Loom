@@ -1,4 +1,5 @@
 import XCTest
+@testable import LoomCore
 import LoomGeometry
 @testable import LoomUI
 
@@ -21,5 +22,12 @@ final class RowMotionRuntimePlanTests: XCTestCase {
         XCTAssertTrue(LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: false, hasFading: true, rescaling: false))
         XCTAssertFalse(LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: true, hasFading: true, rescaling: true))
         XCTAssertFalse(LoomRowMotionRuntimePlan.shouldRunEnd(hasMotion: false, hasFading: false, rescaling: false))
+        XCTAssertEqual(LoomRowMotionRuntimePlan.liftedAncestorLimit, 6)
+        let chain = (0..<8).map { Element(node: Int32($0), kind: .vstack, scope: .empty) }
+        for index in 1..<chain.count { chain[index].parent = chain[index - 1] }
+        let leaf = chain[7]
+        XCTAssertTrue(LoomRowMotionRuntimePlan.isRowLifted(leaf) { $0 === chain[7] })
+        XCTAssertTrue(LoomRowMotionRuntimePlan.isRowLifted(leaf) { $0 === chain[2] })
+        XCTAssertFalse(LoomRowMotionRuntimePlan.isRowLifted(leaf) { $0 === chain[1] })
     }
 }

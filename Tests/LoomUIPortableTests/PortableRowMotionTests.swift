@@ -22,6 +22,7 @@ final class PortableRowMotionTests: XCTestCase {
         private(set) var fades: [AnyHashable: CGRect] = [:]
         var moving: Set<String> = []
         var drawnLayers: Set<String> = []
+        var lifted: Set<ObjectIdentifier> = []
         private var moves: [ObjectIdentifier: Move] = [:]
 
         init(_ request: LoomViewSurfaceRequest) { session = LoomPlainSurface(request).session }
@@ -50,6 +51,7 @@ final class PortableRowMotionTests: XCTestCase {
         func ghost(of row: Element) -> AnyObject? { row }
         func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double) { fades[id] = frame }
         func releaseRowPins(duration: Double, timing: LoomTiming) { pinTiming = timing }
+        func isLifted(_ element: Element) -> Bool { lifted.contains(ObjectIdentifier(element)) }
     }
 
     private static let row = """
@@ -630,6 +632,34 @@ final class PortableRowMotionTests: XCTestCase {
         XCTAssertEqual(native.shownFrame.minY, 7, accuracy: 0.01)
         pass(0.5)
         XCTAssertEqual(native.shownFrame.minY, 27, accuracy: 0.01)
+    }
+
+    func testALiftedRowIsSkippedByRowMotion() throws {
+        let view = try view(), motion = try motion(), surface = try XCTUnwrap(view.surface as? Surface)
+        let row1 = try XCTUnwrap(view.element(id: "row-1"))
+        surface.lifted = [ObjectIdentifier(row1)]
+        change(view, motion, LoomRowMotionPlan(slides: true, fadeIn: [1], enterOffset: [1: 30])) { show([0, 1, 2, 3], in: view) }
+        XCTAssertEqual(view.surface.shownFrame(of: row1).frame.minY, 20, accuracy: 0.01)
+        XCTAssertFalse(try hosted(1, in: view).contains { $0.isSliding || $0.isFading })
+        XCTAssertEqual(try hosted(1, in: view).map(\.shownOpacity), [0.5, 1])
+        try check(2, in: view, at: 20)
+    }
+
+    func testCancelEntranceStopsHostedSlideAndFade() throws {
+        let view = try view(), motion = try motion()
+        hostLayers(in: view)
+        change(view, motion, LoomRowMotionPlan(slides: true, fadeIn: [4], enterOffset: [4: 30])) { show([1, 2, 3, 4], in: view) }
+        let row4 = try XCTUnwrap(view.element(id: "row-4"))
+        let native = try XCTUnwrap(try hosted(4, in: view).first)
+        let raised = try XCTUnwrap(view.hostedLayersInPlace.first { $0.element.parent === row4 }?.view)
+        XCTAssertTrue(native.isSliding && native.isFading)
+        XCTAssertTrue(raised.isFading)
+        LoomRowMotion.cancelEntrance(of: row4, in: view)
+        XCTAssertFalse(native.isSliding || native.isFading)
+        XCTAssertFalse(raised.isSliding || raised.isFading)
+        XCTAssertEqual(native.shownFrame.minY, 60, accuracy: 0.01)
+        XCTAssertEqual(native.shownOpacity, 1, accuracy: 0.001)
+        XCTAssertEqual(raised.shownOpacity, 0.5, accuracy: 0.001)
     }
 }
 #endif

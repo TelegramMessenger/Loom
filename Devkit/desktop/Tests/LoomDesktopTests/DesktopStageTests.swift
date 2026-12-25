@@ -4263,6 +4263,129 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertFalse(layer.isHidden)
     }
 
+    func testOverlappingConcealedFlightsKeepTheirLayerHiddenUntilTheLastEnds() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40)"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
+        try show(view)
+        let window = try XCTUnwrap(view.window), layer = SimpleLayer()
+        XCTAssertTrue(LoomFlights.launch(LoomFlightLaunch(id: "first", frame: CGRect(x: 10, y: 10, width: 20, height: 20), conceals: layer), in: window))
+        XCTAssertTrue(LoomFlights.launch(LoomFlightLaunch(id: "second", frame: CGRect(x: 20, y: 20, width: 20, height: 20), conceals: layer), in: window))
+        XCTAssertTrue(layer.isHidden)
+        LoomFlights.cancel("first", in: window, animated: false)
+        XCTAssertTrue(layer.isHidden)
+        LoomFlights.cancel("second", in: window, animated: false)
+        XCTAssertFalse(layer.isHidden)
+    }
+
+    func testLoomViewLaunchesACrossDocumentFlightWithNotificationsKnownTargetsAndRowMotionInterop() throws {
+        let previousReduceMotion = LoomFlights.reduceMotion
+        let previousOverride = LoomStandardLibrary.reduceMotionOverride
+        defer {
+            LoomFlights.reduceMotion = previousReduceMotion
+            LoomStandardLibrary.reduceMotionOverride = previousOverride
+        }
+        LoomStandardLibrary.reduceMotionOverride = false
+        LoomFlights.reduceMotion = { false }
+        let container = LoomHostView(frame: CGRect(origin: .zero, size: size))
+        let input = LoomView(document: try LoomCompiler.compile("""
+        ZStack(alignment: .topLeading) {
+            Rect().fill("#ff0000").cornerRadius(12).frame(width: 200, height: 40).margin(leading: 20, top: 10).flightSource("send").id("field")
+        }.frame(width: 400, height: 60, alignment: .topLeading)
+        """), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 400, height: 60), trust: .app)
+        let list = LoomView(document: try LoomCompiler.compile("""
+        state rows = [1]
+        state got = []
+        VStack(alignment: .leading, spacing: 10) {
+            for k in rows key k {
+                HStack(spacing: 0) {
+                    Rect().fill("#0000ff").frame(width: 100, height: 30)
+                    Media("badge").frame(width: 20, height: 30)
+                }.flightTarget("send", hold: 0.2)
+                    .onFlight { got = got + [mergeRecord(landing, ["k": k])] }
+                    .id("row-\\(k)")
+            }
+            Spacer()
+        }.frame(width: 400, height: 300, alignment: .topLeading)
+        """), context: context(.standard), frame: CGRect(x: 0, y: 100, width: 400, height: 300), trust: .app)
+        list.media = { _, _ in
+            let hosted = LoomHostView(frame: .zero)
+            hosted.backgroundColor = .black
+            return LoomHostedControl(hosted)
+        }
+        container.addSubview(input)
+        container.addSubview(list)
+        try show(container)
+        let listScreen = try XCTUnwrap(list.surface as? Screen)
+        let start = max(listScreen.clock.now, stage.screen.clock.now) + 1
+        for clock in [listScreen.clock, stage.screen.clock] { clock.uptime = { 0 } }
+        stage.arrange(in: size, scale: 1, time: start)
+        stage.screen.frame(size, scale: 1, time: start)
+        let stale = LoomView(document: try LoomCompiler.compile("""
+        state got = []
+        Rect().fill("#00ff00").frame(width: 40, height: 30).flightTarget("send", hold: 0.2).onFlight { got = got + [landing] }.id("stale")
+        """), context: context(.standard), frame: CGRect(x: 0, y: 420, width: 400, height: 80), trust: .app)
+        container.addSubview(stale)
+        stale.updateNow()
+        final class Counter: @unchecked Sendable { var value = 0 }
+        let notifications = Counter()
+        let token = NotificationCenter.default.addObserver(forName: LoomFlights.didChangeNotification, object: nil, queue: nil) { _ in notifications.value += 1 }
+        defer { NotificationCenter.default.removeObserver(token) }
+        let source = try XCTUnwrap(input.element(id: "field"))
+        XCTAssertTrue(input.launchFlight("send", anchors: ["text": CGPoint(x: 30, y: 35)], conceals: true))
+        XCTAssertEqual(notifications.value, 1)
+        XCTAssertTrue(LoomFlights.isPending("send", in: window))
+        XCTAssertTrue(input.isLifted(source))
+        stage.arrange(in: size, scale: 1, time: start + 0.05)
+        stage.screen.frame(size, scale: 1, time: start + 0.05)
+        XCTAssertEqual(stale.runtime.value(of: "got"), .list([]))
+        XCTAssertTrue(LoomFlights.isPending("send", in: window))
+        let policy = LoomRowMotionPolicy(document: try LoomCompiler.compile("""
+        meta duration = 0.4
+        meta curve = "linear"
+        state entryDirectives = map(range(128), n => (floor(n / 4) % 2 == 1 ? 1 : 0) + (floor(n / 8) % 2 == 1 && floor(n / 4) % 2 == 0 ? 2 : 0) + (floor(n / 32) % 2 == 1 ? 4 : 0))
+        Spacer()
+        """))
+        let motion = LoomRowMotion(policy: policy)
+        func rows() -> [AnyHashable: Element] {
+            Dictionary(uniqueKeysWithValues: (1...3).compactMap { row in list.element(id: "row-\(row)").map { (AnyHashable(row), $0) } })
+        }
+        motion.begin(view: list, rows: rows)
+        list.runtime.set("rows", .list([.int(1), .int(2)]))
+        list.updateNow()
+        motion.end(LoomRowMotionPlan(slides: true, fadeIn: [2], enterOffset: [2: 30]), view: list, rows: rows)
+        let row2 = try XCTUnwrap(list.element(id: "row-2"))
+        let hosted2 = try XCTUnwrap(row2.children.compactMap(list.nativeView).first)
+        XCTAssertNotNil(listScreen.painter.rowMoves.pose(of: row2, at: listScreen.clock.now))
+        XCTAssertTrue(hosted2.isSliding && hosted2.isFading)
+        stage.arrange(in: size, scale: 1, time: start + 0.1)
+        stage.screen.frame(size, scale: 1, time: start + 0.1)
+        XCTAssertTrue(LoomFlights.isLanding("send", in: window))
+        XCTAssertEqual(notifications.value, 2)
+        XCTAssertTrue(list.isLifted(row2))
+        XCTAssertNil(listScreen.painter.rowMoves.pose(of: row2, at: listScreen.clock.now))
+        XCTAssertFalse(hosted2.isSliding || hosted2.isFading)
+        guard case let .list(got)? = list.runtime.value(of: "got"), case let .record(landing)? = got.first else { return XCTFail("landing") }
+        XCTAssertEqual(landing["k"], .int(2))
+        XCTAssertEqual(landing["x"]?.asDouble ?? .nan, 20, accuracy: 0.01)
+        XCTAssertEqual(landing["y"]?.asDouble ?? .nan, -130, accuracy: 0.01)
+        XCTAssertEqual(landing["w"]?.asDouble, 200)
+        XCTAssertEqual(landing["h"]?.asDouble, 40)
+        XCTAssertEqual(landing["r"]?.asDouble, 12)
+        XCTAssertTrue(landing["ghost"]?.asString?.hasPrefix(LoomFlights.ghostPrefix) == true)
+        motion.begin(view: list, rows: rows)
+        list.runtime.set("rows", .list([.int(3), .int(1), .int(2)]))
+        list.updateNow()
+        motion.end(LoomRowMotionPlan(slides: true), view: list, rows: rows)
+        XCTAssertNil(listScreen.painter.rowMoves.pose(of: row2, at: listScreen.clock.now))
+        XCTAssertNotNil(listScreen.painter.rowMoves.pose(of: try XCTUnwrap(list.element(id: "row-1")), at: listScreen.clock.now))
+        stage.arrange(in: size, scale: 1, time: start + 0.35)
+        stage.screen.frame(size, scale: 1, time: start + 0.35)
+        XCTAssertFalse(LoomFlights.isActive("send", in: window))
+        XCTAssertFalse(input.isLifted(source))
+        XCTAssertEqual(notifications.value, 3)
+        LoomFlights.reduceMotion = { true }
+        XCTAssertFalse(input.launchFlight("send"))
+    }
+
     func testAProtectedHostKeepsTheWindowOutOfCaptures() throws {
         let holder = LoomHostView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let view = LoomView(document: try LoomCompiler.compile("VStack { Rect().fillWidth().fillHeight().id(\"photo\").flightSource(\"photo\") }"), context: context(.standard), frame: holder.bounds, trust: .app)

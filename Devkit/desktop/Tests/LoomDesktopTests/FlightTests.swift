@@ -1447,4 +1447,44 @@ final class FlightTests: XCTestCase {
         }
         XCTAssertTrue(next.contains(last))
     }
+
+    func testSecondaryWindowLaunchesAFlightWhenAnotherWindowIsCurrent() throws {
+        let first = try open(), second = try open()
+        Desktop.screen = first.window
+        let extra = Desktop.makeWindow { $0.screen = second.window }
+        defer { Desktop.windows[extra.id] = nil }
+        XCTAssertTrue(Desktop.window === Desktop.main)
+        XCTAssertTrue(second["input"].isInWindow)
+        XCTAssertTrue(second["input"].launchFlight("send"))
+        XCTAssertTrue(second["list"].isFlightPending("send"))
+        XCTAssertFalse(first["list"].isFlightPending("send"))
+        for scene in [first, second] { scene["list"].runtime.set("rows", rows(1...2)) }
+        first.frame(0.1)
+        second.frame(0.1)
+        XCTAssertTrue(landings(first["list"]).isEmpty)
+        XCTAssertEqual(landings(second["list"]).count, 1)
+        XCTAssertNil(first.window.flights)
+    }
+
+    func testANewRowCatchingAFlightCancelsItsRowMovesEntrance() throws {
+        let animated = "meta structuralAnimation = 0.4\n" + Self.history
+        let scene = try open(animated), list = scene["list"]
+        XCTAssertTrue(scene["input"].launchFlight("send"))
+        list.runtime.set("rows", rows(1...2))
+        scene.frame(0.1)
+        let row = try element("row2", in: list)
+        XCTAssertTrue(list.isFlightLanding("send"))
+        XCTAssertNil(list.painter.rowMoves.pose(of: row, at: list.clock.now))
+        scene.frame(0.35)
+        XCTAssertFalse(list.isFlightLanding("send"))
+        XCTAssertTrue(scene["input"].launchFlight("send"))
+        list.runtime.set("rows", rows(1...3))
+        _ = list.session.layout(in: list.size)
+        let third = try element("row3", in: list)
+        list.moveRow(third, by: CGPoint(x: 0, y: 30), fades: true, from: 10, duration: 0.4, curve: "linear")
+        XCTAssertNotNil(list.painter.rowMoves.pose(of: third, at: list.clock.now))
+        scene.frame(0.45)
+        XCTAssertTrue(list.isFlightLanding("send"))
+        XCTAssertNil(list.painter.rowMoves.pose(of: third, at: list.clock.now))
+    }
 }

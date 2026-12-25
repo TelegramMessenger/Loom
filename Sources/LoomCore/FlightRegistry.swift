@@ -9,13 +9,15 @@ public final class LoomFlightRecord {
     package private(set) weak var window: AnyObject?
     package var known: [LoomFlightWeakElement]
     package var parked: LoomHostLayer?
+    public private(set) weak var concealedElement: Element?
 
-    init(serial: Int, launch: LoomFlightLaunch, picture: AnyObject?, window: AnyObject, known: [LoomFlightWeakElement]) {
+    init(serial: Int, launch: LoomFlightLaunch, picture: AnyObject?, window: AnyObject, known: [LoomFlightWeakElement], concealedElement: Element? = nil) {
         self.serial = serial
         self.launch = launch
         self.picture = picture
         self.window = window
         self.known = known
+        self.concealedElement = concealedElement
     }
 
     package var hasSnapshot: Bool { launch.snapshot != nil || picture != nil }
@@ -41,6 +43,18 @@ public struct LoomFlightWeakElement {
             if e.style.flightTargetId == id { known.append(LoomFlightWeakElement(element: e)) }
         }
         return known
+    }
+
+    public static func merged(_ lists: [[LoomFlightWeakElement]]) -> [LoomFlightWeakElement] {
+        var seen: Set<ObjectIdentifier> = []
+        var unique: [LoomFlightWeakElement] = []
+        for list in lists {
+            for entry in list {
+                guard let element = entry.element, seen.insert(ObjectIdentifier(element)).inserted else { continue }
+                unique.append(entry)
+            }
+        }
+        return unique
     }
 }
 
@@ -76,16 +90,28 @@ public struct LoomFlightRegistry<Landing: LoomFlightLandingEntry> {
         pending.contains { $0.window === window && $0.parked != nil } || landings.contains { $0.record.window === window }
     }
 
-    package func revealed(by record: LoomFlightRecord) -> LoomHostLayer? {
-        guard let source = record.launch.conceals, !pending.contains(where: { $0.launch.conceals === source }),
-              !landings.contains(where: { $0.record.launch.conceals === source }) else { return nil }
+    public func holdsConcealed(_ layer: LoomHostLayer) -> Bool {
+        pending.contains { $0.launch.conceals === layer } || landings.contains { $0.record.launch.conceals === layer }
+    }
+
+    public func holdsConcealed(_ element: Element) -> Bool {
+        pending.contains { $0.concealedElement === element } || landings.contains { $0.record.concealedElement === element }
+    }
+
+    public func revealed(by record: LoomFlightRecord) -> LoomHostLayer? {
+        guard let source = record.launch.conceals, !holdsConcealed(source) else { return nil }
+        return source
+    }
+
+    public func revealedElement(by record: LoomFlightRecord) -> Element? {
+        guard let source = record.concealedElement, !holdsConcealed(source) else { return nil }
         return source
     }
 
     @discardableResult
-    public mutating func launch(_ launch: LoomFlightLaunch, picture: AnyObject? = nil, in window: AnyObject, known: [LoomFlightWeakElement]) -> LoomFlightRecord {
+    public mutating func launch(_ launch: LoomFlightLaunch, picture: AnyObject? = nil, in window: AnyObject, known: [LoomFlightWeakElement], concealedElement: Element? = nil) -> LoomFlightRecord {
         serial &+= 1
-        let record = LoomFlightRecord(serial: serial, launch: launch, picture: picture, window: window, known: known)
+        let record = LoomFlightRecord(serial: serial, launch: launch, picture: picture, window: window, known: known, concealedElement: concealedElement)
         pending.append(record)
         return record
     }

@@ -81,6 +81,13 @@ public struct LoomFlightLaunch {
         }
         return source
     }
+
+    public static func prepare(id: String, in root: Element, isRendered: (Element) -> Bool = \.rendered, localFrame: (Element) -> CGRect = \.layoutFrameInRoot) -> (source: Element, frame: CGRect)? {
+        guard let source = source(of: id, in: root, isRendered: isRendered) else { return nil }
+        let frame = localFrame(source)
+        guard frame.width > 0, frame.height > 0 else { return nil }
+        return (source, frame)
+    }
 }
 
 public struct LoomFlightTarget {
