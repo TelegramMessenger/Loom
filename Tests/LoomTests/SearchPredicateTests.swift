@@ -233,9 +233,48 @@ final class SearchPredicateTests: XCTestCase {
         XCTAssertEqual(tested, 3)
     }
 
+    func testValuesThatAreNotRecordsLeaveOnlyFieldReadsToTheInterpreter() throws {
+        let document = try LoomCompiler.compile("""
+        state rows = []
+        state query = ""
+        func matches(text, q) = q == "" || contains(lower(text), q)
+        VStack {
+            let a = filter(rows, r => matches(r.text, query))
+            let b = filter(rows, r => matches(r.text, query) || matches(r.author, query))
+            let c = filter(rows, r => query == "" || contains(r.text, query))
+            let d = filter(rows, r => query == "" || contains(lower(r.text), query))
+            Text(count(a) + count(b) + count(c) + count(d))
+        }
+        """)
+        let records = [row(1, "station"), row(2, "harbor", author: "station")]
+        let mixed = records + [.int(3)]
+        let numericAuthor: [Value] = [.record(["text": .string("station"), "author": .int(1)])]
+        var tested = 0
+        for (index, expr) in document.exprs.enumerated() {
+            guard case .each(.filter, _, _)? = expr.code.last else { continue }
+            let readsFieldsWhenEmpty = tested < 2
+            tested += 1
+            var search = LoomSearch()
+            for (rows, query, specialized) in [
+                (mixed, "", !readsFieldsWhenEmpty), (mixed, "station", false), (records, "station", true),
+                (records, "", true), (mixed, "", !readsFieldsWhenEmpty), (records, "stat", true),
+                (numericAuthor, "station", true), (numericAuthor, "stationx", tested != 2)
+            ] {
+                let slots: [Value] = [.list(rows), .string(query)]
+                var work = 17, expectedWork = 17
+                let expected = VM.eval(expr, slots: slots, locals: [], env: nil, program: document.exprs, work: &expectedWork)
+                let actual = search.eval(index, slots: slots, locals: .empty, program: document.exprs, work: &work)
+                XCTAssertEqual(actual, specialized ? expected : nil, "filter \(tested), query=\(query.debugDescription)")
+                XCTAssertEqual(work, specialized ? expectedWork : 17, "filter \(tested), query=\(query.debugDescription)")
+            }
+        }
+        XCTAssertEqual(tested, 4)
+    }
+
     func testCachedPrefixAtExpressionStepLimit() throws {
         for (predicate, columns, baseSteps, bytesPerCost) in [
             ("matches(r.text, query) || matches(r.author, query)", 2, 28, 16),
+            ("matches(r.text, query)", 1, 14, 16),
             ("query == \"\" || contains(lower(r.text), query)", 1, 10, 16),
             ("query == \"\" || contains(r.text, query)", 1, 9, 32),
         ] {
