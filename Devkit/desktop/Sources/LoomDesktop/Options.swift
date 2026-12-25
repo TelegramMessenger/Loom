@@ -67,6 +67,7 @@ struct Options {
                        [--bench scenario --json out.json] [--frames 240]
 
            LoomDesktop screen.loom --check [--data mock,none,one,many] [--steps open,scroll,resize,close] [--find rows-jump] [--json report.json]
+               (close has no frames of its own yet: the screen is released at the end of every run)
     """ + testUsage + spellUsage
 
     let screen: URL?

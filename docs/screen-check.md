@@ -1,6 +1,6 @@
 # Checking a screen
 
-`LoomDesktop --check` runs a document without a window, with generated data, and reports what goes wrong while it runs. It runs on macOS, Linux and Windows. An ordinary run of a screen does nothing differently.
+`LoomDesktop --check` runs a document without a window, with generated data, and reports what goes wrong while it runs. It has been run on macOS and Linux; the Windows build has the same code and has not been run. An ordinary run of a screen does nothing differently.
 
 ```sh
 ./LoomDesktop screens/chats.loom --check
@@ -27,7 +27,7 @@ The records are made with a fixed seed, so two runs see the same data. Each run 
 | `open` | 45 frames after the screen appears |
 | `scroll` | the largest scroll view that isn't a pager goes down, comes part of the way back and goes down again |
 | `resize` | the window gets 60 pt narrower, 120 pt wider and returns |
-| `close` | the screen is released |
+| `close` | no frames of its own yet: the screen is released at the end of every run, with or without this step |
 
 `after` and `every` follow that clock. A picture from `--media` arrives 12 to 21 frames after the screen first asks for it, the same frame on every run.
 
@@ -69,7 +69,7 @@ Image("photo").frame(width: 120, height: 90)
 
 ## The report
 
-Each finding is one line of text, `file:line: kind: message (element, data, step, frame)`, printed once for each line of the document and step. `--json` writes the runs and the findings:
+Each finding is one line of text, `file:line: kind: message (element, data, step, frame)`. One finding is kept for each kind and line of the document: the first, in the order of the data and the steps. `--json` writes the runs and the findings:
 
 ```json
 {"document": "screens/chats.loom",
