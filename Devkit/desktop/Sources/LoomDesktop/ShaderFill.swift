@@ -420,7 +420,7 @@ extension Painter {
             passes.removeAll { $0.name == nil && max($0.radius, $0.radiusY) * Float(c.scale) <= 0.01 }
         }
         let own = passes.lastIndex { $0.name != nil }.map { $0 + 1 } ?? 0, size = bounds.size, magnitude = Double(c.t.magnitude * c.scale), moving = animated || transitioning
-        let inputs = portableFills.textures.bind(fields["textures"] ?? .null, for: e, size: size, magnitude: magnitude, in: self)
+        let inputs = portableFills.textures.bind(fields["textures"] ?? .null, for: e, size: size, magnitude: magnitude, scale: c.scale, in: self)
         portableFills.drawsOneFrame = GlassHost.capturing
         let turns = moving || portableFills.textures.movesPictures
         let bgra: [UInt8], width: Int

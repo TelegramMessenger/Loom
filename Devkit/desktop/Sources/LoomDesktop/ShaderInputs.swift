@@ -6,12 +6,21 @@ struct BoundInput: Equatable {
     let texture: UInt32
     let wrap: UInt32
     let linear: Bool
+
+    func sample(_ uv: SIMD2<Float>, level: Float) -> SIMD4<Float> {
+        let texel = loom_texture_sample(texture, wrap, linear, uv.x, uv.y, level)
+        return SIMD4(texel.r, texel.g, texel.b, texel.a)
+    }
+
+    static func give(_ inputs: [BoundInput]) {
+        for (slot, input) in inputs.enumerated() { loom_program_input(UInt32(slot), input.texture, input.wrap, input.linear) }
+    }
 }
 
 final class ShaderTextures {
     private enum Key: Hashable {
         case made(Int)
-        case image(UInt32, UInt32)
+        case image(UInt32, UInt32, isReduced: Bool)
     }
 
     private struct Parsed {
@@ -21,6 +30,7 @@ final class ShaderTextures {
         var turn: Int
     }
 
+    let elements = ElementPictures()
     private var parsed: [ObjectIdentifier: Parsed] = [:]
     private var numbers: [LoomShaderTextureSpec.Source: Int] = [:]
     private var count = 0
@@ -32,7 +42,7 @@ final class ShaderTextures {
     private(set) var isLoading = false
     var openCount: Int { held.count }
 
-    func bind(_ value: Value, for e: Element, size: CGSize, magnitude: Double = 1, in painter: Painter) -> [BoundInput] {
+    func bind(_ value: Value, for e: Element, size: CGSize, magnitude: Double = 1, scale: Double = 1, in painter: Painter) -> [BoundInput] {
         (movesPictures, isLoading) = (false, false)
         guard value != .null, painter.trusted else { return [] }
         let id = ObjectIdentifier(e)
@@ -45,7 +55,7 @@ final class ShaderTextures {
         }
         known.turn = painter.turn
         let bound = known.inputs.enumerated().map { slot, made in
-            BoundInput(texture: texture(made.input, made.number, size, magnitude, painter, last: &known.last[slot]), wrap: made.input.wrap.rawIndex, linear: made.input.linear)
+            BoundInput(texture: texture(made.input, made.number, for: e, size, magnitude, scale, painter, last: &known.last[slot]), wrap: made.input.wrap.rawIndex, linear: made.input.linear)
         }
         parsed[id] = known
         return bound
@@ -62,11 +72,19 @@ final class ShaderTextures {
         return count
     }
 
-    private func texture(_ input: LoomShaderTextureSpec, _ number: Int, _ size: CGSize, _ magnitude: Double, _ painter: Painter, last: inout Key?) -> UInt32 {
+    private func texture(_ input: LoomShaderTextureSpec, _ number: Int, for e: Element, _ size: CGSize, _ magnitude: Double, _ scale: Double, _ painter: Painter, last: inout Key?) -> UInt32 {
         switch input.source {
-        case .element, .glyphs: return 0
+        case .glyphs: return 0
         case let .values(numbers, width, height): return keep(.made(number), painter.turn) { load(numbers, width, height) }
         case let .noise(seed, width, height): return keep(.made(number), painter.turn) { load(LoomShaderTextureSpec.noiseFloats(seed: seed, count: width * height), width, height) }
+        case let .element(id):
+            let made = elements.texture(id, isReduced: input.mipmapped, for: e, scale: scale, in: painter)
+            if made.isRefused, close(before: painter.turn - 1) {
+                elements.retry()
+                painter.again(1.0 / 60)
+            }
+            if made.moves { movesPictures = true }
+            return made.texture
         case let .asset(name):
             let wanted = Self.request(size, magnitude), host = painter.images.host?(name, wanted)
             if let next = host?.next { painter.pace(next) }
@@ -78,7 +96,7 @@ final class ShaderTextures {
             _ = loom_image_keep(image)
             painter.recordPicture(image, hosted: host.map { _ in (name, wanted) })
             if host?.next != nil { movesPictures = true }
-            let key = Key.image(image, loom_image_stamp(image))
+            let key = Key.image(image, loom_image_stamp(image), isReduced: input.mipmapped)
             var isRead = true
             let texture = keep(key, painter.turn) {
                 let width = Int(loom_image_width(image)), height = Int(loom_image_height(image))
@@ -87,7 +105,7 @@ final class ShaderTextures {
                 guard LoomShaderTextureSpec.valid(width, height) else { return 0 }
                 var bgra = [UInt8](repeating: 0, count: width * height * 4)
                 isRead = loom_image_copy(image, &bgra, bgra.count)
-                return isRead ? loom_texture_load(UInt32(width), UInt32(height), bgra, bgra.count, [], 0) : nil
+                return isRead ? loom_texture_load(UInt32(width), UInt32(height), bgra, bgra.count, [], 0, input.mipmapped) : nil
             }
             if !isRead {
                 isLoading = true
@@ -109,7 +127,7 @@ final class ShaderTextures {
     }
 
     private func load(_ numbers: [Float], _ width: Int, _ height: Int) -> UInt32 {
-        loom_texture_load(UInt32(width), UInt32(height), [], 0, numbers, numbers.count)
+        loom_texture_load(UInt32(width), UInt32(height), [], 0, numbers, numbers.count, false)
     }
 
     private func keep(_ key: Key, _ turn: Int, _ make: () -> UInt32?) -> UInt32 {
@@ -135,8 +153,9 @@ final class ShaderTextures {
             loom_texture_close(entry.texture)
             held[key] = nil
         }
-        Self.closed += old.count
-        return !old.isEmpty
+        let closesElement = elements.close(before: turn)
+        Self.closed += old.count + (closesElement ? 1 : 0)
+        return !old.isEmpty || closesElement
     }
 
     func finish(turn: Int) -> Bool {

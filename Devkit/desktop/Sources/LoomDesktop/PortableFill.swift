@@ -215,7 +215,7 @@ final class PortableFills {
         return made
     }
 
-    func records(_ name: String, targets: [LoomShaderInstanceSpec], positions: [[Float]], asset: LoomShaderTextureSpec?, image: InstanceImage?, atlas: GlyphAtlas? = nil, passes: [LoomShaderPass] = [],
+    func records(_ name: String, targets: [LoomShaderInstanceSpec], positions: [[Float]], asset: LoomShaderTextureSpec?, image: InstanceImage?, atlas: GlyphAtlas? = nil, inputs: [BoundInput] = [], passes: [LoomShaderPass] = [],
                  for e: Element, size: CGSize, magnitude: Double, arguments: ShaderArguments, time: Float, moving: Bool, turn: Int) -> (picture: (bgra: [UInt8], width: Int)?, waits: Bool) {
         guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0,
               magnitude.isFinite, magnitude > 0, targets.count == positions.count else { return (nil, false) }
@@ -226,7 +226,7 @@ final class PortableFills {
         shown[id] = held
         held.turn = turn
         var key = Key(width: width, height: height, size: size, arguments: arguments.values, time: time, records: e.styleStamp, shader: name, image: image, atlas: atlas)
-        key.passes = passes
+        (key.inputs, key.passes) = (inputs, passes)
         if !moving, held.key == key { return (held.bgra.isEmpty ? nil : (held.bgra, held.bgra.count / 4 / held.rows), false) }
         let holds = !held.bgra.isEmpty && held.key?.shader == name
         painted += 1
@@ -274,12 +274,12 @@ final class PortableFills {
             }
         }
         func paint() -> [UInt8] {
-            let raster = InstanceRaster(width: width, height: height, size: size, fragment: fragment, texture: texture, arguments: arguments.values, time: time)
+            let raster = InstanceRaster(width: width, height: height, size: size, fragment: fragment, texture: texture, inputs: inputs, arguments: arguments.values, time: time)
             quads.forEach(raster.draw)
             let bgra = InstanceRaster.bgra(raster.color, covers: steps.isEmpty)
             if steps.isEmpty { return bgra }
             var work = Double.infinity
-            let run = ShaderChain(steps: steps, width: width, height: height, size: size, time: time, over: ShaderPicture(bgra: bgra, width: width))
+            let run = ShaderChain(steps: steps, width: width, height: height, size: size, time: time, inputs: inputs, over: ShaderPicture(bgra: bgra, width: width))
             let made = run.advance(&work)
             held.passWork = (run.workDone / Double(width * height), fit)
             return made?.bgra ?? []

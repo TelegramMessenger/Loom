@@ -1,3 +1,4 @@
+import CLoomHost
 import Foundation
 import LoomCore
 @_spi(LoomDesktop) import LoomUI
@@ -91,26 +92,33 @@ final class InstanceRaster {
     private let scale: SIMD2<Float>
     private let fragment: LoomShaderMachine?
     private let texture: InstanceTexture?
+    private let readsPictures: Bool
     private let tint: SIMD4<Float>
     private(set) var color: [SIMD4<Float>]
 
-    init(width: Int, height: Int, size: CGSize, fragment: LoomShaderMachine?, texture: InstanceTexture?, arguments: [SIMD4<Float>], time: Float) {
+    init(width: Int, height: Int, size: CGSize, fragment: LoomShaderMachine?, texture: InstanceTexture?, inputs: [BoundInput] = [], arguments: [SIMD4<Float>], time: Float) {
         self.width = width
         self.height = height
         scale = SIMD2(Float(width) / Float(size.width), Float(height) / Float(size.height))
         self.fragment = fragment
         self.texture = texture
+        readsPictures = texture != nil || !inputs.isEmpty
         let ink = arguments.first ?? .zero
         tint = SIMD4(ink.x * ink.w, ink.y * ink.w, ink.z * ink.w, ink.w)
         color = Array(repeating: .zero, count: width * height)
         if let fragment {
             configure(fragment, size: size, arguments: arguments, time: time)
-            if let texture { fragment.sampler = { image, uv, _ in image == .input0 ? texture.sample(uv) : .zero } }
+            guard readsPictures else { return }
+            fragment.sampler = { image, uv, level in
+                if let texture, image == .input0 { return texture.sample(uv) }
+                guard image == .input0 || image == .input1, let input = image == .input0 ? inputs.first : inputs.dropFirst().first else { return .zero }
+                return input.sample(uv, level: level ?? 0)
+            }
         }
     }
 
     deinit {
-        if texture != nil { fragment?.sampler = { _, _, _ in .zero } }
+        if readsPictures { fragment?.sampler = { _, _, _ in .zero } }
     }
 
     private func configure(_ machine: LoomShaderMachine, size: CGSize, arguments: [SIMD4<Float>], time: Float) {

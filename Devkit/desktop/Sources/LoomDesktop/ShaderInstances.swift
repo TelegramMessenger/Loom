@@ -126,9 +126,11 @@ final class ShaderInstances {
             if let next = host?.next { painter.pace(next) }
             let atlas = glyphs.flatMap { painter.portableFills.atlases.atlas($0, scale: CGFloat(c.scale), in: painter) }
             let image = host?.id ?? asset?.asset.flatMap { painter.images.picture($0) }
-            let drawn = painter.portableFills.records(name, targets: targets, positions: motion.shown, asset: asset, image: image.map(InstanceImage.init), atlas: atlas, passes: passes,
+            let textures = painter.portableFills.textures, count = fields["textures"]?.asList?.count ?? 0
+            let inputs = own && count > (asset == nil && glyphs == nil ? 0 : 1) ? textures.bind(fields["textures"] ?? .null, for: e, size: bounds.size, magnitude: Double(c.t.magnitude * c.scale), scale: c.scale, in: painter) : []
+            let drawn = painter.portableFills.records(name, targets: targets, positions: motion.shown, asset: asset, image: image.map(InstanceImage.init), atlas: atlas, inputs: inputs, passes: passes,
                                                       for: e, size: bounds.size, magnitude: Double(c.t.magnitude * c.scale), arguments: arguments,
-                                                      time: seconds, moving: ticking || motion.isMoving || host?.next != nil, turn: turn)
+                                                      time: seconds, moving: ticking || motion.isMoving || host?.next != nil || !inputs.isEmpty && textures.movesPictures, turn: turn)
             if let picture = drawn.picture { c.pixels(picture.bgra, width: picture.width, bounds, picture: bounds, radii) }
             else { painter.spoil() }
             return drawn.waits || ticking || motion.isMoving && !painter.animations.stands(e)

@@ -46,7 +46,7 @@ final class DocumentShader {
 
     func picture(width: Int, height: Int, size: CGSize, arguments: [SIMD4<Float>], time: Float, inputs: [BoundInput] = [], over before: ShaderPicture? = nil, rows: Range<Int>? = nil, covers: Bool = true) -> ShaderPicture? {
         for v in arguments { loom_shader_argument(v.x, v.y, v.z, v.w) }
-        for (slot, input) in inputs.enumerated() { loom_program_input(UInt32(slot), input.texture, input.wrap, input.linear) }
+        BoundInput.give(inputs)
         let rows = rows ?? 0..<height
         var bgra = [UInt8](repeating: 0, count: width * rows.count * 4)
         let below = before?.bgra ?? []

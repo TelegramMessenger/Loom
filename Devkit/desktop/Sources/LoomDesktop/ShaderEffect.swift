@@ -89,6 +89,7 @@ struct EffectShade {
     private let start: Double
     private let end: Double
     private let passes: [LoomShaderPass]
+    private let inputs: [BoundInput]
 
     static func layers(of e: Element, _ look: Look, _ c: Canvas, _ bounds: CGRect, _ visible: Area, in painter: Painter) -> [EffectShade] {
         guard look.isShaded, c.t.isStraight, bounds.width > 0, bounds.height > 0 else { return [] }
@@ -117,6 +118,7 @@ struct EffectShade {
         start = -.infinity
         end = .infinity
         passes = []
+        inputs = []
     }
 
     private init?(_ effect: ShaderEffect, _ e: Element, _ c: Canvas, _ bounds: CGRect, _ visible: Area, in painter: Painter) {
@@ -136,6 +138,7 @@ struct EffectShade {
         animated = moves && !painter.reducesMotion
         arguments = ShaderArguments(fields?["args"]?.asList ?? [], painter.palette, limit: painter.trusted ? (program == nil ? 1e6 : ShaderArguments.unlimited) : Double(LoomShaderCode.maxUntrustedArgument))
         passes = ShaderEffect.passes(of: e.style.shader) ?? []
+        inputs = program == nil ? [] : painter.portableFills.textures.bind(fields?["textures"] ?? .null, for: e, size: size, magnitude: Double(c.t.magnitude * c.scale), scale: c.scale, in: painter)
         if effect == .grayscale, passes.isEmpty, arguments.values[0].x <= 0 { return nil }
         area = c.t.area(bounds)
         let spread = passes.contains { $0.within != nil } ? Double(max(size.width, size.height)) : passes.reduce(0) { $0 + 3 * Double(max($1.radius, $1.radiusY)) }
@@ -174,6 +177,7 @@ struct EffectShade {
         let clock = moves ? painter.effectTime(e, running: animated, start: start, end: end) : nil
         let seconds = clock?.seconds ?? 0, moving = clock?.moving ?? false
         for v in arguments.values { loom_shader_argument(v.x, v.y, v.z, v.w) }
+        BoundInput.give(inputs)
         for pass in passes {
             let band = pass.within ?? .zero
             loom_effect_pass(pass.radius, pass.radiusY, pass.blurFlags, band.x, band.y, band.z, band.w)

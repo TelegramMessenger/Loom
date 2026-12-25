@@ -295,8 +295,8 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         environment.type = type
         environment.sizes = { images.size($0) }
         environment.symbols = { images.drawsSymbol($0) }
-        painter.nativeControls = parts.nativeControls
-        painter.isFixture = parts.isFixture
+        (painter.nativeControls, painter.isFixture) = (parts.nativeControls, parts.isFixture)
+        painter.framed = { [unowned self] in betweenFrames($0) }
         (painter.changingNodes, painter.swappingNodes) = (document.contentTransitionNodes, document.containerTransitionNodes)
         dress(nil)
     }

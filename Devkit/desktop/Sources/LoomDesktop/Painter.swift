@@ -231,6 +231,7 @@ final class Painter {
     var isFixture = false
     var hostsContent: ((Element) -> Bool)?
     var trusted = true
+    var framed: ((() -> Void) -> Void)?
     var replicaLimit = LoomReplicas.limit(.app)
     var silhouetteLimit: CGFloat = 64
     var wall: () -> Double = { Date().timeIntervalSince1970 }
@@ -533,6 +534,21 @@ final class Painter {
         (flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent) = (nil, inner, false, false, true, holdingRaised, holdingContent)
         draw()
         (wake, paced, showsGuarded, strips, flights, embed, replays, skipsContainers, isBetweenFrames, holdsRaised, holdsContent) = kept
+    }
+
+    func picture(_ e: Element, on canvas: Canvas) {
+        let look = look(e), size = e.layerFrame.size, bounds = CGRect(origin: .zero, size: size)
+        let kept = (bendCapture, blurDepth, maskOwner, shaded, isGuarded, hidesDividers, isListing), outer = (wake, paced)
+        (bendCapture, blurDepth, maskOwner, shaded, isGuarded, hidesDividers, isListing) = (.idle, 0, nil, nil, false, false, false)
+        var asked = outer
+        (framed ?? { [self] in betweenFrames(embed: nil, $0) }) { [self] in
+            (wake, paced) = (nil, nil)
+            let shown = animated(e), radii = e.kind == .circle ? look.radii(e, size) : shown?.radii.clamped(size) ?? look.radii(e, size)
+            compose(e, look, shown, canvas, bounds, radii, resting: canvas.place, Area(bounds))
+            asked = (wake, paced)
+        }
+        (bendCapture, blurDepth, maskOwner, shaded, isGuarded, hidesDividers, isListing) = kept
+        [asked.0, asked.1].compactMap { $0 }.forEach(expect)
     }
 
     func look(_ e: Element) -> Look {
