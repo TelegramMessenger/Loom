@@ -96,4 +96,38 @@ final class MenuPlacementTests: XCTestCase {
         XCTAssertEqual(LoomMenuPlacement.constrained(frame, to: visible, topPanel: false).origin, CGPoint(x: 100, y: 50))
         XCTAssertEqual(LoomMenuPlacement.constrained(frame, to: visible, topPanel: true).origin, CGPoint(x: 100, y: 20))
     }
+
+    func testFitClampAndHorizontalMirror() {
+        XCTAssertEqual(LoomMenuPlacement.fit(40, length: 120, limit: 400), 40)
+        XCTAssertEqual(LoomMenuPlacement.fit(350, length: 120, limit: 400), 230)
+        XCTAssertEqual(LoomMenuPlacement.fit(80, length: 120, limit: 150, margin: 4), 26)
+        XCTAssertEqual(LoomMenuPlacement.clamp(CGPoint(x: -10, y: 500), size: CGSize(width: 100, height: 80), in: CGSize(width: 300, height: 200), margin: 4), CGPoint(x: 4, y: 116))
+        let row = CGRect(x: 20, y: 10, width: 200, height: 28)
+        XCTAssertEqual(LoomMenuPlacement.horizontal(14, width: 30, in: row, rightToLeft: false), 34)
+        XCTAssertEqual(LoomMenuPlacement.horizontal(14, width: 30, in: row, rightToLeft: true), 176)
+    }
+
+    func testHostMenuPlacementInLTRAndRTL() {
+        let bounds = CGSize(width: 400, height: 300), menu = CGSize(width: 160, height: 100)
+        let anchor = CGRect(x: 260, y: 20, width: 48, height: 37)
+        XCTAssertEqual(LoomMenuPlacement.hostRootOrigin(at: CGPoint(x: 40, y: 30), size: menu, in: bounds, margin: 4, rightToLeft: false), CGPoint(x: 40, y: 30))
+        XCTAssertEqual(LoomMenuPlacement.hostRootOrigin(at: CGPoint(x: 350, y: 30), size: menu, in: bounds, margin: 4, rightToLeft: true), CGPoint(x: 190, y: 30))
+        XCTAssertEqual(LoomMenuPlacement.hostRootOrigin(at: .zero, size: menu, in: bounds, margin: 4, rightToLeft: false, anchor: anchor, anchorX: 48, anchorY: 37), CGPoint(x: 148, y: 57))
+        XCTAssertEqual(LoomMenuPlacement.hostRootOrigin(at: .zero, size: menu, in: bounds, margin: 4, rightToLeft: true, anchor: anchor, anchorX: 48, anchorY: 37), CGPoint(x: 236, y: 57))
+        let covered = CGRect(x: 100, y: 120, width: 160, height: 28)
+        XCTAssertEqual(LoomMenuPlacement.hostRootOrigin(at: .zero, size: menu, in: bounds, margin: 4, rightToLeft: false, covered: covered, selectedRowOffsetY: 40), CGPoint(x: 100, y: 94))
+        let sub = CGSize(width: 120, height: 80)
+        XCTAssertEqual(LoomMenuPlacement.hostSubmenuOrigin(item: CGRect(x: 40, y: 60, width: 160, height: 28), size: sub, in: bounds, overlap: 5, margin: 4, rightToLeft: false), CGPoint(x: 195, y: 52))
+        XCTAssertEqual(LoomMenuPlacement.hostSubmenuOrigin(item: CGRect(x: 260, y: 60, width: 130, height: 28), size: sub, in: bounds, overlap: 5, margin: 4, rightToLeft: false), CGPoint(x: 145, y: 52))
+        XCTAssertEqual(LoomMenuPlacement.hostSubmenuOrigin(item: CGRect(x: 200, y: 60, width: 160, height: 28), size: sub, in: bounds, overlap: 5, margin: 4, rightToLeft: true), CGPoint(x: 85, y: 52))
+        XCTAssertEqual(LoomMenuPlacement.hostUpdatedOrigin(previous: CGRect(x: 100, y: 50, width: 160, height: 100), size: CGSize(width: 200, height: 100), in: bounds, margin: 4, rightToLeft: true), CGPoint(x: 60, y: 50))
+        XCTAssertEqual(LoomMenuPlacement.revealScroll(rowTop: 220, rowHeight: 28, inset: 5, pageHeight: 150, overflow: 200, current: 0), 103)
+        XCTAssertEqual(LoomMenuPlacement.revealScroll(rowTop: 20, rowHeight: 28, inset: 5, pageHeight: 150, overflow: 200, current: 80), 15)
+    }
+
+    func testFlippedTopPanelContentCentersHorizontally() {
+        let frame = CGRect(x: 0, y: 0, width: 200, height: 110)
+        XCTAssertEqual(LoomMenuPlacement.topPanelContentFrame(in: frame, content: CGSize(width: 120, height: 40), extra: 30, flipped: true),
+                       CGRect(x: 40, y: 40, width: 120, height: 40))
+    }
 }

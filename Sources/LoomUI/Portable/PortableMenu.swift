@@ -9,11 +9,12 @@ public final class LoomMenuPanel: LoomHostView {
     public typealias Backdrop = LoomMenuBackdrop
     public typealias Shadow = LoomMenuShadow
 
-    public static let cornerRadius: CGFloat = 12
+    public static let cornerRadius: CGFloat = LoomMenuSubtree.cornerRadius
     public static let appearScale = LoomMenuBubble.appearScale
-    public static let submenuAppearScale: CGFloat = 0.55
+    public static let submenuAppearScale: CGFloat = LoomMenuSubtree.submenuAppearScale
     public static let fadeDuration = LoomMenuBubble.fadeDuration
     public static var motion: LoomMenuMotion?
+    package static var dismissDuration: Double { motion?.hide ?? fadeDuration }
     public static var supportsGlass: Bool { false }
 
     public let content: LoomHostView
@@ -74,7 +75,8 @@ public final class LoomMenuPanel: LoomHostView {
     }
 
     public override func hitTest(_ point: CGPoint) -> LoomHostView? {
-        guard let hit = super.hitTest(point), clipsContentHitsToReveal, hit.isDescendant(of: content) else { return super.hitTest(point) }
+        guard let hit = super.hitTest(point) else { return nil }
+        guard clipsContentHitsToReveal, hit === content || hit.isDescendant(of: content) else { return hit }
         let local = CGPoint(x: point.x - frame.minX, y: point.y - frame.minY)
         switch LoomMenuPanelLayout.hit(at: local, body: bodyRect, backdrop: backdropRect, glass: backdrop == .glass, revealed: content.shownFrame.contains(local)) {
         case .content: return hit
@@ -115,7 +117,7 @@ public final class LoomMenuSurface {
         get { view.frame }
         set {
             view.frame = newValue
-            panel.frame = view.bounds.insetBy(dx: Self.inset, dy: Self.inset)
+            panel.frame = LoomMenuPlacement.panelFrame(in: view.bounds.size)
         }
     }
 
@@ -124,7 +126,7 @@ public final class LoomMenuSurface {
 
     package func dismiss(completion: @escaping () -> Void) {
         view.userInteractionEnabled = false
-        view.leave(after: LoomMenuPanel.motion?.hide ?? LoomMenuPanel.fadeDuration, completion)
+        view.leave(after: LoomMenuPanel.dismissDuration, completion)
     }
 }
 
@@ -186,7 +188,7 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
         guard animated else { return finishDismissal() }
         isLeaving = true
         Self.leaving.append(self)
-        overlay.leave(after: LoomMenuPanel.motion?.hide ?? LoomMenuPanel.fadeDuration) { [weak self] in self?.finishDismissal() }
+        overlay.leave(after: LoomMenuPanel.dismissDuration) { [weak self] in self?.finishDismissal() }
     }
 
     private func finishDismissal() {
@@ -204,7 +206,7 @@ public final class LoomMenuWindow: NSObject, LoomHostWindow {
         let container = LoomHostView(frame: convertFromScreen(frame)), size = view.frame.size
         (container.isEventLess, container.masksToBounds) = (true, false)
         view.removeFromSuperview()
-        view.frame = CGRect(x: 0, y: frame.height - inset - size.height, width: size.width, height: size.height)
+        view.frame = LoomMenuPlacement.topPanelContentFrame(in: frame, content: size, extra: inset, flipped: true)
         container.addSubview(view)
         overlay.addSubview(container, positioned: .below, relativeTo: surface.view)
         topPanel = container

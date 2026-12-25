@@ -47,8 +47,8 @@ extension LoomMenuPlacement {
         CGRect(x: inset, y: inset, width: max(0, surface.width - inset * 2), height: max(0, surface.height - inset * 2))
     }
 
-    package static func topPanelContentFrame(in frame: CGRect, content: CGSize, extra: CGFloat) -> CGRect {
-        CGRect(x: floor((frame.width - content.width) / 2), y: extra, width: content.width, height: content.height)
+    package static func topPanelContentFrame(in frame: CGRect, content: CGSize, extra: CGFloat, flipped: Bool = false) -> CGRect {
+        CGRect(x: floor((frame.width - content.width) / 2), y: flipped ? frame.height - extra - content.height : extra, width: content.width, height: content.height)
     }
 
     package static func hostFrame(containing frames: [CGRect]) -> CGRect? {

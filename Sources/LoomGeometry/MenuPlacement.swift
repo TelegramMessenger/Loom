@@ -1,9 +1,53 @@
 import Foundation
 
-package enum LoomMenuPlacement {
+public enum LoomMenuPlacement {
     package static let inset: CGFloat = 20
     package static let topPanelOverlap: CGFloat = 40
     package static let topPanelDrop: CGFloat = 25
+
+    public static func fit(_ at: CGFloat, length: CGFloat, limit: CGFloat, margin: CGFloat = 0) -> CGFloat {
+        max(margin, at + length <= limit - margin ? at : at - length >= margin ? at - length : limit - length - margin)
+    }
+
+    public static func clamp(_ origin: CGPoint, size: CGSize, in bounds: CGSize, margin: CGFloat = 0) -> CGPoint {
+        CGPoint(x: max(margin, min(bounds.width - size.width - margin, origin.x)),
+                y: max(margin, min(bounds.height - size.height - margin, origin.y)))
+    }
+
+    public static func horizontal(_ offset: CGFloat, width: CGFloat, in rect: CGRect, rightToLeft: Bool) -> CGFloat {
+        rightToLeft ? rect.maxX - offset - width : rect.minX + offset
+    }
+
+    public static func hostRootOrigin(at point: CGPoint, size: CGSize, in bounds: CGSize, margin: CGFloat, rightToLeft: Bool,
+                                      covered: CGRect? = nil, selectedRowOffsetY: CGFloat? = nil,
+                                      anchor: CGRect? = nil, anchorX: CGFloat = 0, anchorY: CGFloat = 0) -> CGPoint {
+        if let covered {
+            let x = (rightToLeft ? covered.maxX - size.width : covered.minX)
+            let y = covered.midY - (selectedRowOffsetY ?? 0)
+            return clamp(CGPoint(x: x, y: y), size: size, in: bounds, margin: margin)
+        }
+        if let anchor {
+            let x = rightToLeft ? anchor.maxX - anchorX : anchor.minX + anchorX - size.width
+            return clamp(CGPoint(x: x, y: anchor.minY + anchorY), size: size, in: bounds, margin: margin)
+        }
+        let x = rightToLeft && point.x - size.width >= margin ? point.x - size.width : fit(point.x, length: size.width, limit: bounds.width, margin: margin)
+        return CGPoint(x: x, y: fit(point.y, length: size.height, limit: bounds.height, margin: margin))
+    }
+
+    public static func hostSubmenuOrigin(item: CGRect, size: CGSize, in bounds: CGSize, overlap: CGFloat, margin: CGFloat, rightToLeft: Bool) -> CGPoint {
+        let after = item.maxX - overlap, before = item.minX + overlap - size.width
+        let fitsAfter = after + size.width <= bounds.width - margin, fitsBefore = before >= margin
+        let x = rightToLeft ? (fitsBefore || !fitsAfter ? before : after) : (fitsAfter || !fitsBefore ? after : before)
+        return clamp(CGPoint(x: x, y: item.minY - 8), size: size, in: bounds, margin: margin)
+    }
+
+    public static func hostUpdatedOrigin(previous: CGRect, size: CGSize, in bounds: CGSize, margin: CGFloat, rightToLeft: Bool) -> CGPoint {
+        clamp(CGPoint(x: rightToLeft ? previous.maxX - size.width : previous.minX, y: previous.minY), size: size, in: bounds, margin: margin)
+    }
+
+    public static func revealScroll(rowTop: CGFloat, rowHeight: CGFloat, inset: CGFloat, pageHeight: CGFloat, overflow: CGFloat, current: CGFloat) -> CGFloat {
+        max(0, min(overflow, rowTop < current + inset ? rowTop - inset : max(current, rowTop + rowHeight + inset - pageHeight)))
+    }
 
     package static func rootFrame(trigger: CGPoint, button: CGRect?, size: CGSize, bottomAnchor: Bool, rtl: Bool) -> CGRect {
         let origin = button.map { CGPoint(x: $0.minX, y: $0.minY - 5) } ?? trigger

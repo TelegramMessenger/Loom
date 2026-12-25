@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomGeometry
 
 struct EditMenu {
     typealias Command = LoomEditCommand
@@ -54,8 +55,7 @@ struct EditMenu {
     init(at p: CGPoint, commands: [Command] = Command.editing, enabled: Set<Command>, width: Double = Self.width, misspelling: Misspelling? = nil, in size: CGSize,
          localized: (String) -> String? = { _ in nil }, rightToLeft: Bool = false) {
         self.rightToLeft = rightToLeft
-        self.enabled = enabled
-        self.misspelling = misspelling
+        (self.enabled, self.misspelling) = (enabled, misspelling)
         let width = min(width, Double(size.width)), gaps = Double(commands.dropFirst().filter(\.opensGroup).count) * Self.gap
         let row = min(Self.row, max(Self.lowestRow, (Double(size.height) - gaps - Self.inset * 2) / Double(commands.count)))
         var y = Self.inset
@@ -65,19 +65,15 @@ struct EditMenu {
             return (command, y)
         }
         let height = y + Self.inset
-        func fit(_ at: Double, _ length: Double, _ limit: Double) -> Double {
-            max(0, at + length <= limit ? at : at - length >= 0 ? at - length : limit - length)
-        }
-        let before = Double(p.x) - width
-        let origin = CGPoint(x: rightToLeft && before >= 0 ? before : fit(Double(p.x), width, Double(size.width)), y: fit(Double(p.y), height, Double(size.height)))
+        let before = p.x - CGFloat(width)
+        let origin = CGPoint(x: rightToLeft && before >= 0 ? before : LoomMenuPlacement.fit(p.x, length: CGFloat(width), limit: size.width),
+                             y: LoomMenuPlacement.fit(p.y, length: CGFloat(height), limit: size.height))
         frame = CGRect(origin: origin, size: CGSize(width: width, height: height))
         anchor = CGPoint(x: min(max(p.x, frame.minX), frame.maxX), y: min(max(p.y, frame.minY), frame.maxY))
         rows = places.map { ($0, $0.title(localized), CGRect(x: Double(origin.x) + Self.inset, y: Double(origin.y) + $1, width: width - Self.inset * 2, height: row)) }
     }
 
-    func command(at p: CGPoint) -> Command? {
-        rows.first { $0.frame.contains(p) && enabled.contains($0.command) }?.command
-    }
+    func command(at p: CGPoint) -> Command? { rows.first { $0.frame.contains(p) && enabled.contains($0.command) }?.command }
 
     private var entries: [LoomMenuEntry] { rows.map { LoomMenuEntry(title: $0.title, enabled: enabled.contains($0.command)) } }
     private var selectedRow: Int? { rows.firstIndex { $0.command == selected } }
@@ -101,19 +97,13 @@ struct EditMenu {
             }
         }
     }
-}
 
-extension EditMenu {
     mutating func open(at time: Double) { opened = opened ?? time }
-
     mutating func close(at time: Double) { closed = closed ?? time }
 
     func pose(at time: Double, still: Bool) -> (scale: Double, opacity: Double, radius: Double, isMoving: Bool)? {
-        guard isReady, let opened, closed == nil || !still else { return nil }
-        let bubble = still ? nil : LoomMenuBubble.frame(at: time - opened, restingRadius: CGFloat(Self.corner), size: frame.size)
-        let fade = closed.map { LoomMenuBubble.fadeOpacity(at: time - $0) } ?? 1
-        guard let fade else { return nil }
-        return (Double(bubble?.scale ?? 1), Double(bubble?.opacity ?? 1) * fade, Double(bubble?.radius ?? CGFloat(Self.corner)), bubble != nil || closed != nil)
+        guard isReady else { return nil }
+        return LoomMenuBubble.pose(opened: opened, closed: closed, at: time, still: still, restingRadius: CGFloat(Self.corner), size: frame.size)
     }
 }
 
@@ -139,9 +129,8 @@ extension Painter {
     }
 
     private func paint(_ menu: EditMenu, radius: Double, on canvas: Canvas) {
-        let radii = Radii(radius), type = menu.owner?.type ?? type, palette = type.palette, face = palette.face(.init())
-        canvas.shadow(menu.frame, radius: radius, dx: 0, dy: 4, blur: 14, Ink(0, 0, 0, 0.24))
-        canvas.fill(menu.frame, radii, palette.ink(.token("card"), "card").opaque(1), border: 0.5, borderInk: palette.ink(.token("separator"), "separator"))
+        let type = menu.owner?.type ?? type, palette = type.palette, face = palette.face(.init())
+        paintMenuPanel(menu.frame, radius: radius, drop: 4, palette: palette, on: canvas)
         for (command, title, frame) in menu.rows {
             if command.opensGroup, command != menu.rows.first?.command {
                 canvas.fill(CGRect(x: frame.minX + 5, y: frame.minY - CGFloat(EditMenu.gap / 2), width: frame.width - 10, height: 1), palette.ink(.token("separator"), "separator"))

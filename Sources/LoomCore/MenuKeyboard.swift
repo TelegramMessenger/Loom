@@ -39,7 +39,7 @@ public struct LoomMenuKeyboard {
         case select(Int?)
     }
 
-    package static let searchReset = 0.3
+    public static let searchReset = 0.3
 
     private let submenus: Bool
     private var query = ""

@@ -253,6 +253,24 @@ final class PortableMenuTests: XCTestCase {
         XCTAssertEqual(closed, 2)
         LoomPortableInput.shared.isActive = true
     }
+
+    func testNarrowTopPanelIsCenteredHorizontallyInPortableWindow() throws {
+        let strip = LoomHostView(frame: CGRect(x: 0, y: 0, width: 120, height: 40))
+        let menu = try open(three, at: CGPoint(x: 80, y: 150))
+        let window = try XCTUnwrap(menu.windows.first)
+        window.addTopPanel(strip, frame: CGRect(x: 40, y: 180, width: 200, height: 80), inset: 20, below: menu.levels[0].surface)
+        XCTAssertEqual(strip.frame, CGRect(x: 40, y: 20, width: 120, height: 40))
+    }
+
+    func testPortablePanelClipsContentHitsToCollapsedBackdrop() {
+        let content = LoomHostView(frame: CGRect(x: 0, y: 0, width: 160, height: 80))
+        let panel = LoomMenuPanel(content: content, backdrop: .veil, fill: .white)
+        panel.clipsContentHitsToReveal = true
+        panel.bodyRect = panel.bounds
+        panel.backdropRect = CGRect(x: 40, y: 20, width: 80, height: 40)
+        XCTAssertTrue(panel.hitTest(CGPoint(x: 10, y: 10)) === panel)
+        XCTAssertTrue(panel.hitTest(CGPoint(x: 60, y: 30)) === content)
+    }
 }
 
 final class PortableDocumentModalTests: XCTestCase {

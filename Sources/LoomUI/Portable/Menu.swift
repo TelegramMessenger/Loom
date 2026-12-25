@@ -180,9 +180,13 @@ public final class LoomMenuPresenter {
         }
     }
 
+    private static func pruneShown() {
+        shown.removeAll { $0.presenter == nil || $0.presenter?.isClosed == true }
+    }
+
     public static func closeAll() {
         for item in shown { item.presenter?.close() }
-        shown.removeAll { $0.presenter == nil || $0.presenter?.isClosed == true }
+        pruneShown()
     }
 
     #if DEBUG
@@ -237,7 +241,7 @@ public final class LoomMenuPresenter {
             }
             press.protect()
         }
-        LoomMenuPresenter.shown.removeAll { $0.presenter == nil || $0.presenter?.isClosed == true }
+        LoomMenuPresenter.pruneShown()
         LoomMenuPresenter.shown.append(Weak(presenter: self))
         parentWindow = window
         parentView = view
@@ -261,12 +265,9 @@ public final class LoomMenuPresenter {
         fitHost()
         level.window.show(asMain: level.surface.panel.backdrop == .glass)
         let anchor = LoomMenuPlacement.anchor(rect: rect, cursor: cursor, button: anchorRect ?? buttonFrame)
-        switch appearMode {
-        case .click:
+        if appearMode == .click || LoomMenuPanel.motion?.show != nil {
             level.surface.panel.animateShow(anchor: anchor)
-        case .hover where LoomMenuPanel.motion?.show != nil:
-            level.surface.panel.animateShow(anchor: anchor)
-        case .hover:
+        } else {
             level.surface.fadeIn()
         }
         if let announceAccessibility {
@@ -363,10 +364,7 @@ public final class LoomMenuPresenter {
             if let row = plan.gainedSelected, level.selected == row {
                 presentSubmenu(from: level, row: row)
             } else if let row = plan.gainedHovered, level.submenuTimer == nil {
-                level.submenuTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.submenuDelay, repeats: false) { [weak self, weak level] _ in
-                    guard let self, let level, !self.isClosed, self.row(in: level, at: LoomMenuScreen.pointer) == row else { return }
-                    self.presentSubmenu(from: level, row: row)
-                }
+                scheduleSubmenu(in: level, row: row)
             }
         }
     }
@@ -622,9 +620,13 @@ public final class LoomMenuPresenter {
         level.submenuTimer?.invalidate()
         level.submenuTimer = nil
         guard let hovered = move.opening else { return }
+        scheduleSubmenu(in: level, row: hovered)
+    }
+
+    private func scheduleSubmenu(in level: Level, row: Int) {
         level.submenuTimer = Timer.scheduledTimer(withTimeInterval: LoomMenuPresenter.submenuDelay, repeats: false) { [weak self, weak level] _ in
-            guard let self, let level, !self.isClosed, self.row(in: level, at: LoomMenuScreen.pointer) == hovered else { return }
-            self.presentSubmenu(from: level, row: hovered)
+            guard let self, let level, !self.isClosed, self.row(in: level, at: LoomMenuScreen.pointer) == row else { return }
+            self.presentSubmenu(from: level, row: row)
         }
     }
 

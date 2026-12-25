@@ -17,6 +17,12 @@ package struct LoomMenuSizing {
 public enum LoomMenuSubtree {
     public static let openDelay = 0.157
     public static let closeDelay = 0.1
+    public static let hoverDelay = 0.5
+    public static let minWidth: CGFloat = 100
+    public static let clickMaxHeight: CGFloat = 600
+    public static let hoverMaxHeight: CGFloat = 288
+    public static let cornerRadius: CGFloat = 12
+    public static let submenuAppearScale: CGFloat = 0.55
 
     public enum SubmenuFocus { case pointer, keyboard }
     public enum Activation: Equatable { case ignore, pick, submenu(SubmenuFocus) }
@@ -101,12 +107,16 @@ public enum LoomMenuSubtree {
         return path.reversed()
     }
 
-    package enum Arm { case cancel, schedule(Int) }
+    public enum Arm: Equatable { case cancel, schedule(Int) }
 
-    package static func arm(_ row: Int?, current: Int?, entries: [LoomMenuEntry], handlesHover: Bool) -> Arm? {
+    public static func arm(_ row: Int?, current: Int?, entries: [LoomMenuEntry], handlesHover: Bool) -> Arm? {
         guard current != row else { return nil }
         guard let row, handlesHover, entries.indices.contains(row), entries[row].hovers, entries[row].selectable, entries[row].enabled else { return .cancel }
         return .schedule(row)
+    }
+
+    public static func shouldLoadMore(overflow: Double, scroll: Double, threshold: Double, rowCount: Int, loadedCount: Int?) -> Bool {
+        overflow > 0 && overflow - scroll <= threshold && loadedCount != rowCount
     }
 
     package static func dismiss(from index: Int, count: Int, parentSelection: @autoclosure () -> Int?, parentRow: @autoclosure () -> Int?) -> Bool? {
