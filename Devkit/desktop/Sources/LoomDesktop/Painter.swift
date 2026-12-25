@@ -1907,7 +1907,8 @@ final class Painter {
         case .slider: slider(e, c, e.style.vertical ? bounds : inner)
         case .stepSlider: steps(e, c)
         case .progress: progress(e, c, inner)
-        case .spinner, .infiniteProgress: spinner(e, c, inner)
+        case .spinner: spinnerFins(c, inner, palette.ink(DesktopSpinner.colorRef(e), "text"))
+        case .infiniteProgress: infinite(e, c, bounds, visible)
         case .radialProgress: radial(e, c, bounds)
         case .pieChart: pieChart(e, c, bounds)
         case .fireTimer: fireTimer(e, c, bounds, sendsEvents: !drawsGone && !isBetweenFrames)
@@ -2492,30 +2493,6 @@ final class Painter {
         let radii = Radii(Double(rect.height) / 2)
         c.fill(rect, radii, palette.ink(e.style.background, "track"))
         c.fill(CGRect(x: rect.minX, y: rect.minY, width: rect.width * Self.fraction(e), height: rect.height), radii, palette.ink(e.style.tint ?? e.style.foreground, "accent"))
-    }
-
-    static func progressArc(_ e: Element, side: Double) -> (radius: Double, width: Double, sweep: Double) {
-        let s = e.style
-        let width = s.lineWidth.map { Double($0) } ?? max(1.6, 2.25 * side / 50)
-        let inset = Double(s.inset) + (s.lineWidth == nil ? 5 : 0)
-        let fraction = max(0, min(1, s.progress ?? 0.8))
-        return (max(0, side - width - inset) / 2, width, 2 * .pi * fraction)
-    }
-
-    private func spinner(_ e: Element, _ c: Canvas, _ rect: CGRect) {
-        if e.kind == .spinner {
-            spinnerFins(c, rect, palette.ink(DesktopSpinner.colorRef(e), "text"))
-            return
-        }
-        let arc = Self.progressArc(e, side: Double(min(rect.width, rect.height)))
-        guard arc.radius > 0, arc.width > 0, arc.sweep > 0 else { return }
-        spin(c, rect, radius: arc.radius, width: arc.width, sweep: arc.sweep, palette.ink(e.style.foreground ?? e.style.tint, "accent"))
-    }
-
-    func spin(_ c: Canvas, _ rect: CGRect, radius: Double, width: Double, sweep: Double, _ ink: Ink) {
-        let from = (time - animations.lag).truncatingRemainder(dividingBy: 1) * 2 * .pi
-        c.arc(CGPoint(x: rect.midX, y: rect.midY), radius, from, from + sweep, width: width, ink)
-        if sweep < 2 * .pi { again(1.0 / 60) }
     }
 
     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {

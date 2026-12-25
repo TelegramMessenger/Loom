@@ -1,4 +1,4 @@
-@testable import LoomUI
+import LoomCore
 import XCTest
 
 final class InfiniteProgressMotionTests: XCTestCase {
@@ -77,5 +77,66 @@ final class InfiniteProgressMotionTests: XCTestCase {
         XCTAssertNil(motion.sweep(at: 0.3, moving: true))
         _ = motion.apply(style(0.5))
         XCTAssertEqual(motion.sweep(at: 0.4, moving: false)?.from, 0)
+    }
+
+    private func motion(_ progress: Double?, at time: Double = 0) -> InfiniteProgressMotion {
+        var motion = InfiniteProgressMotion()
+        show(style(progress), in: &motion, at: time)
+        return motion
+    }
+
+    private func show(_ style: Style, in motion: inout InfiniteProgressMotion, at time: Double) {
+        if motion.apply(style) != .none { _ = motion.sweep(at: time, moving: true) }
+    }
+
+    private func degrees(_ motion: InfiniteProgressMotion, at time: Double) -> (from: Double, length: Double) {
+        let arc = motion.arc(at: time), from = Double(arc.turn) * 180 / .pi + Double(arc.start) * 360
+        return (from.truncatingRemainder(dividingBy: 360), Double(arc.end - arc.start) * 360)
+    }
+
+    func testTheArcIsWhereCoreAnimationDrawsIt() {
+        let endless = [(0.1, 237.2, 2.3), (0.3, 285.3, 21.0), (0.6, 357.5, 85.1), (0.9, 69.0, 194.9), (1.2, 141.2, 334.8), (1.3, 190.4, 334.8), (1.5, 334.6, 238.6),
+                       (1.8, 167.9, 117.4), (2.2, 0.3, 20.9), (2.4, 66.7, 2.3), (2.6, 117.2, 2.4), (3, 213.2, 58.4), (4.1, 282.4, 194.9), (5.9, 189.2, 194.9)]
+        let part = [(0.05, 225.4, 2.6), (0.1, 237.3, 10.4), (0.2, 261.2, 41.6), (0.3, 285.3, 86.2), (0.4, 309.2, 124.7), (0.5, 333.2, 142.5), (0.65, 9.3, 143.8), (1, 93.2, 143.8), (2, 333.2, 143.8)]
+        for (progress, moments) in [(nil, endless), (0.4, part)] as [(Double?, [(Double, Double, Double)])] {
+            let motion = motion(progress, at: 7)
+            for (time, from, length) in moments {
+                let arc = degrees(motion, at: 7 + time)
+                XCTAssertEqual(arc.from, from, accuracy: 0.6, "\(String(describing: progress)) at \(time)")
+                XCTAssertEqual(arc.length, length, accuracy: 0.6, "\(String(describing: progress)) at \(time)")
+            }
+            XCTAssertEqual(degrees(motion, at: 7).length, 0)
+            XCTAssertEqual(degrees(motion, at: 6).length, 0)
+        }
+        XCTAssertEqual(degrees(motion(nil), at: 1.25).length, 360, accuracy: 0.001)
+        XCTAssertEqual(degrees(motion(nil), at: 2.5).length, 0)
+    }
+
+    func testAChangeKeepsTheTurnAndStartsTheArcAnew() {
+        var motion = motion(nil)
+        show(style(nil, lineWidth: 3), in: &motion, at: 1)
+        XCTAssertEqual(motion.arc(at: 2), self.motion(nil).arc(at: 2))
+        show(style(0.5, lineWidth: 3), in: &motion, at: 2)
+        XCTAssertEqual(motion.arc(at: 2).end, 0)
+        XCTAssertEqual(motion.arc(at: 3).start, 0)
+        XCTAssertEqual(motion.arc(at: 3).end, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(motion.arc(at: 3).turn, self.motion(nil).arc(at: 3).turn)
+        show(style(nil, lineWidth: 3), in: &motion, at: 4)
+        XCTAssertEqual(motion.arc(at: 4).end, 0)
+        XCTAssertEqual(motion.arc(at: 4.6).end, self.motion(nil).arc(at: 0.6).end, accuracy: 1e-9)
+        XCTAssertEqual(motion.arc(at: 4.6).turn, self.motion(nil).arc(at: 4.6).turn)
+    }
+
+    func testOnlyAFullOrAnEmptyRingRests() {
+        XCTAssertFalse(InfiniteProgressMotion().moves(at: 0))
+        XCTAssertTrue(motion(nil).moves(at: 100))
+        XCTAssertTrue(motion(0.4).moves(at: 100))
+        XCTAssertTrue(motion(1).moves(at: 0.64))
+        XCTAssertFalse(motion(1).moves(at: 0.65))
+        XCTAssertFalse(motion(0).moves(at: 0))
+        var leaving = motion(0.4)
+        show(style(0), in: &leaving, at: 1)
+        XCTAssertTrue(leaving.moves(at: 1.19))
+        XCTAssertFalse(leaving.moves(at: 1.2))
     }
 }
