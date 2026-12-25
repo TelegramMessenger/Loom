@@ -852,7 +852,12 @@ public struct Document: Hashable {
     public var state: [StateSlot] { didSet { slotIndex = LoomSlotIndex(state) } }
     private var slotIndex: LoomSlotIndex
     public var exprs: [Expr] { didSet { facts = LoomDocumentFactsBox() } }
-    public var actions: [Action] { didSet { hasAsyncActions = actions.contains(where: \.isAsync) } }
+    public var actions: [Action] {
+        didSet {
+            hasAsyncActions = actions.contains(where: \.isAsync)
+            facts = LoomDocumentFactsBox()
+        }
+    }
     private(set) var hasAsyncActions: Bool
     public var nodes: [Node] { didSet { facts = LoomDocumentFactsBox() } }
     public var root: Int32 { didSet { facts = LoomDocumentFactsBox() } }
