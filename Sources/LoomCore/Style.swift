@@ -25,6 +25,12 @@ public enum ColorRef: Hashable {
         s.utf8.count <= maxLength || (s.utf8.count <= maxMixedLength && (s.hasPrefix("mix") || s.contains("|mix")))
     }
 
+    public static func hexRGBA(_ text: String) -> UInt32? {
+        let count = text.utf8.count
+        guard count == 7 || count == 9 else { return nil }
+        return packedHex(text)
+    }
+
     private static func packedHex(_ text: String) -> UInt32? {
         let count = text.utf8.count
         guard count == 9 || count == 7 || count == 4 else { return nil }
@@ -269,11 +275,11 @@ public enum ColorRef: Hashable {
         return scaled
     }
 
-    static func components(_ v: UInt32) -> SIMD4<Double> {
+    public static func components(_ v: UInt32) -> SIMD4<Double> {
         SIMD4(Double(v >> 24), Double(v >> 16 & 0xff), Double(v >> 8 & 0xff), Double(v & 0xff)) / 255
     }
 
-    static func packed(_ c: SIMD4<Double>) -> UInt32 {
+    public static func packed(_ c: SIMD4<Double>) -> UInt32 {
         func byte(_ v: Double) -> UInt32 { UInt32((Swift.max(0, Swift.min(1, v)) * 255).rounded()) }
         return byte(c.x) << 24 | byte(c.y) << 16 | byte(c.z) << 8 | byte(c.w)
     }

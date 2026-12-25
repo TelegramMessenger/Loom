@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 import LoomUI
 
 enum LoomThemeArtifact {
@@ -24,10 +25,8 @@ enum LoomThemeArtifact {
         guard let colors = exported["colors"] as? [String: String] else { return nil }
         var rgbColors: [String: (UInt32, CGFloat)] = [:]
         for (name, hex) in colors {
-            guard hex.hasPrefix("#"), hex.count == 7 || hex.count == 9, let value = UInt32(hex.dropFirst(), radix: 16) else { continue }
-            let has8 = hex.count == 9
-            let rgb = has8 ? value >> 8 : value
-            rgbColors[name] = (rgb, has8 ? CGFloat(value & 0xff) / 255 : 1)
+            guard let rgba = ColorRef.hexRGBA(hex) else { continue }
+            rgbColors[name] = (rgba >> 8, CGFloat(rgba & 0xff) / 255)
         }
         var fonts: [String: (CGFloat, String)]? = nil
         if let raw = exported["fonts"] as? [String: [Any]] {

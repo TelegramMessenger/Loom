@@ -16,21 +16,14 @@ extension LoomWallpaperLayer {
 
 extension LoomWallpaperGradient {
     public static func preview(size: CGSize, colors: [CGColor], flipVertical: Bool = false) -> CGImage {
-        let values = colors.prefix(4).map { color -> [Float] in
-            let native = color.native, c = native.colorSpace.colorSpaceModel == .rgb ? native : native.usingColorSpace(.sRGB) ?? .black
-            return [c.redComponent, c.greenComponent, c.blueComponent].map { min(1, max(0, Float($0))) }
-        }
+        let values = colors.prefix(4).map { rgb($0).map { min(1, max(0, $0)) } }
         return still(size: size, colors: values, phase: 0, flipVertical: flipVertical)
             ?? image(size: CGSize(width: 1, height: 1), colors: values, positions: positions(0))!
     }
 
-    static let sRGB = LoomRasterSpace.sRGB
-
     static func rgb(_ color: CGColor) -> [Float] {
-        let c = color.colorSpace?.name == CGColorSpace.sRGB ? color : (color.converted(to: sRGB, intent: .defaultIntent, options: nil) ?? color)
-        let p = c.components ?? [0, 0, 0]
-        if p.count >= 3 { return [Float(p[0]), Float(p[1]), Float(p[2])] }
-        return [Float(p[0]), Float(p[0]), Float(p[0])]
+        guard let c = color.srgbComponents else { return [0, 0, 0] }
+        return [Float(c.x), Float(c.y), Float(c.z)]
     }
 
     private static let stillLock = NSLock()
@@ -84,7 +77,8 @@ extension LoomWallpaperGradient {
     static func apply(_ layer: LoomWallpaperLayer, rgb: [[Float]], phase: Int, duration: Double) {
         let size: CGSize
         switch LoomWallpaperGradientPlan.update(bounds: layer.bounds.size, rgb: rgb, phase: phase, duration: duration,
-                                                currentColors: layer.colors, currentSize: layer.pixelSize, currentPhase: layer.phase) {
+                                                currentColors: layer.colors, currentSize: layer.pixelSize, currentPhase: layer.phase,
+                                                reducesMotion: LoomStandardLibrary.reduceMotion) {
         case .ignore:
             return
         case let .animate(animatedSize, previous, next, duration):

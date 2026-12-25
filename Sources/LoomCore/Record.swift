@@ -552,3 +552,31 @@ extension Value {
         return .null
     }
 }
+
+public struct LoomRecordFields {
+    public struct Mismatch: Error { public init() {} }
+
+    public let record: LoomRecord
+
+    public init(_ value: Value?) throws {
+        guard case let .record(record)? = value else { throw Mismatch() }
+        self.record = record
+    }
+
+    public subscript(key: String) -> Value? { record[key].flatMap { $0.isNull ? nil : $0 } }
+    public func value(_ key: String) throws -> Value { guard let v = record[key] else { throw Mismatch() }; return v }
+    public func text(_ key: String) throws -> String { try Self.text(value(key)) }
+    public func integer(_ key: String) throws -> Int { try Self.integer(value(key)) }
+    public func flag(_ key: String) throws -> Bool { try Self.flag(value(key)) }
+    public func list<T>(_ key: String, _ make: (Value) throws -> T) throws -> [T] { try Self.list(value(key), make) }
+    public func optional<T>(_ key: String, _ make: (Value) throws -> T) throws -> T? { try self[key].map(make) }
+    public func optionalText(_ key: String) throws -> String? { try optional(key, Self.text) }
+    public func optionalTexts(_ key: String) throws -> [String]? { try optional(key) { try Self.list($0, Self.text) } }
+    public static func text(_ value: Value?) throws -> String { guard case let .string(s)? = value else { throw Mismatch() }; return s }
+    public static func integer(_ value: Value?) throws -> Int { guard case let .int(n)? = value else { throw Mismatch() }; return Int(n) }
+    public static func flag(_ value: Value?) throws -> Bool { guard case let .bool(b)? = value else { throw Mismatch() }; return b }
+    public static func list<T>(_ value: Value?, _ make: (Value) throws -> T) throws -> [T] {
+        guard case let .list(items)? = value else { throw Mismatch() }
+        return try items.map(make)
+    }
+}

@@ -24,12 +24,6 @@ extension LoomTheme {
         return CGColor(colorSpace: space, components: [CGFloat(c.x), CGFloat(c.y), CGFloat(c.z), CGFloat(c.w)])
     }
 
-    public static func srgbComponents(_ c: CGColor) -> [Double]? {
-        guard let converted = c.converted(to: LoomRasterSpace.sRGB, intent: .defaultIntent, options: nil),
-              let parts = converted.components, parts.count == 4 else { return nil }
-        return parts.map { Double($0) }
-    }
-
     struct MixKey: Hashable {
         let from: LoomColor
         let to: LoomColor

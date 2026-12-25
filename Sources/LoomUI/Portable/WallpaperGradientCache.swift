@@ -8,17 +8,7 @@ struct LoomWallpaperGradientKey: Hashable {
     let from: Int
     let to: Int
     let duration: Double
-    let flipVertical: Bool
-
-    init(width: Int, height: Int, colors: [[Float]], from: Int, to: Int, duration: Double, flipVertical: Bool = false) {
-        self.width = width
-        self.height = height
-        self.colors = colors
-        self.from = from
-        self.to = to
-        self.duration = duration
-        self.flipVertical = flipVertical
-    }
+    var flipVertical = false
 }
 
 enum LoomWallpaperGradientUpdate: Equatable {
@@ -31,13 +21,13 @@ enum LoomWallpaperGradientPlan {
     static let morphCacheLimit = 8
 
     static func update(bounds: CGSize, rgb: [[Float]], phase: Int, duration: Double,
-                       currentColors: [[Float]], currentSize: CGSize, currentPhase: Int?) -> LoomWallpaperGradientUpdate {
+                       currentColors: [[Float]], currentSize: CGSize, currentPhase: Int?, reducesMotion: Bool = false) -> LoomWallpaperGradientUpdate {
         let size = LoomWallpaperGradient.imageSize(bounds)
         guard size.width > 0, size.height > 0 else { return .ignore }
         let sameColors = rgb == currentColors
         let sameSize = size == currentSize
         if sameColors, sameSize, currentPhase == phase { return .ignore }
-        if let previous = currentPhase, sameColors, sameSize, duration > 0.001 {
+        if let previous = currentPhase, sameColors, sameSize, LoomWallpaperGradient.canAnimate(duration: duration, reducesMotion: reducesMotion) {
             return .animate(size: size, from: previous, to: phase, duration: duration)
         }
         return .still(size: size, phase: phase)

@@ -18,26 +18,16 @@ struct Ink: Hashable {
         self.init(Double(rgb >> 16 & 0xff) / 255, Double(rgb >> 8 & 0xff) / 255, Double(rgb & 0xff) / 255, alpha)
     }
 
-    init(rgba: UInt32) { self.init(rgb: rgba >> 8, Double(rgba & 0xff) / 255) }
+    init(rgba: UInt32) { self.init(ColorRef.components(rgba)) }
 
     init?(_ color: LoomColor) {
-        #if canImport(CoreGraphics)
-        let color = LoomColorSpace(name: LoomColorSpace.sRGB).flatMap { color.converted(to: $0, intent: .defaultIntent, options: nil) } ?? color
-        #endif
-        guard let parts = color.components else { return nil }
-        switch parts.count {
-        case 2: self.init(Double(parts[0]), Double(parts[0]), Double(parts[0]), Double(parts[1]))
-        case 4: self.init(Double(parts[0]), Double(parts[1]), Double(parts[2]), Double(parts[3]))
-        default: return nil
-        }
+        guard let parts = color.srgbComponents else { return nil }
+        self.init(parts)
     }
 
     static let clear = Ink(0, 0, 0, 0)
 
-    var packed: UInt32 {
-        func byte(_ v: Double) -> UInt32 { UInt32((max(0, min(1, v)) * 255).rounded()) }
-        return byte(r) << 24 | byte(g) << 16 | byte(b) << 8 | byte(a)
-    }
+    var packed: UInt32 { ColorRef.packed(components) }
 
     func faded(_ k: Double) -> Ink { Ink(r, g, b, a * k) }
     func opaque(_ alpha: Double) -> Ink { Ink(r, g, b, alpha) }
@@ -99,15 +89,7 @@ struct Palette {
         let entry: Entry?
 
         init(from decoder: Decoder) throws {
-            entry = try? decoder.container(keyedBy: Key.self).contains(Key(stringValue: "colors")) == true ? Entry(from: decoder) : nil
-        }
-
-        struct Key: CodingKey {
-            let stringValue: String
-            let intValue: Int? = nil
-
-            init(stringValue: String) { self.stringValue = stringValue }
-            init?(intValue _: Int) { nil }
+            entry = try? Entry(from: decoder)
         }
     }
 
@@ -148,8 +130,8 @@ struct Palette {
         colors.merge(SystemColors.inks(dark: dark)) { $1 }
         #endif
         for (key, text) in entry?.colors ?? [:] {
-            guard text.hasPrefix("#"), let value = UInt32(text.dropFirst(), radix: 16) else { throw Failure("bad color \(text) for \(key)") }
-            colors[key] = text.count > 7 ? Ink(rgba: value) : Ink(rgb: value)
+            guard let rgba = ColorRef.hexRGBA(text) else { throw Failure("bad color \(text) for \(key)") }
+            colors[key] = Ink(rgba: rgba)
         }
         for (key, font) in entry?.fonts ?? [:] { fonts[key] = (CGFloat(font.size), font.weight) }
         for (key, source) in Self.derived where colors[key] == nil { colors[key] = colors[source] }
@@ -173,15 +155,12 @@ struct Palette {
     func ink(_ ref: ColorRef?) -> Ink? { ref.flatMap(resolve) }
 
     func hasFonts(of other: Palette) -> Bool {
-        fonts.count == other.fonts.count && fonts.allSatisfy { name, font in other.fonts[name].map { $0 == font } ?? false }
+        LoomThemeIdentity.sameSizes(fonts, other.fonts)
     }
 
     var identity: Int {
-        var hasher = Hasher()
-        hasher.combine(isDark)
-        hasher.combine(colors)
-        hasher.combine(fonts.mapValues { "\($0.0) \($0.1)" })
-        return hasher.finalize()
+        LoomThemeIdentity.hash(colors: colors, fontSizes: fonts, nativeFonts: [:] as [String: Int], isDark: isDark,
+                               filter: nil as Int?, family: nil as Int?) { (4, [CGFloat($0.r), CGFloat($0.g), CGFloat($0.b), CGFloat($0.a)]) }
     }
 
     static let system = ".SystemUIFont"
@@ -204,14 +183,15 @@ struct Palette {
 
     func face(_ spec: FontSpec) -> Face {
         let style = LoomThemeFonts.style(for: spec, in: fonts)
-        var face = Face(family: Self.system, size: Double(style.size), weight: Self.weight(style.weight))
-        face.tabular = spec.digits == true
+        let source = LoomThemeFonts.source(of: spec)
+        var face = Face(family: source == .monospaced ? Self.monospaced : Self.system, size: Double(style.size), weight: Self.weight(style.weight))
+        face.tabular = source == .digits
         face.features = spec.featureSet
-        switch spec.designName {
+        switch LoomThemeFonts.design(of: spec) {
         case "rounded": face.family = Self.rounded
         case "serif": face.family = Self.serif
         case "monospaced": face.family = Self.monospaced
-        default: if spec.monospaced == true { face.family = Self.monospaced }
+        default: break
         }
         return face
     }

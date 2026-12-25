@@ -22,6 +22,81 @@ public extension LoomSpanTextLayout {
 
 public enum LoomTextMeasure {
     public static let glyphCountLimit = 4096
+    public static let linesLimit = 16_384
+    public static let inkLimit = 1024
+    public static let spanLimit = 512
+    public static let containerPadding = 5.0
+
+    public struct Cluster: Equatable {
+        public let text: String
+        public let location: Int
+        public let length: Int
+        public let line: Int
+        public let x: CGFloat
+        public let caret: CGFloat
+        public var caretEnd: CGFloat = 0
+        public let advance: CGFloat
+        public let top: CGFloat
+        public let baseline: CGFloat
+        public let token: Bool
+        public let fontName: String
+        public let fontSize: CGFloat
+        public let glyphs: Int
+        public let glyphIndex: Int
+        public var lineAscent: CGFloat = 0
+        public var lineDescent: CGFloat = 0
+
+        public init(text: String, location: Int, length: Int, line: Int, x: CGFloat, caret: CGFloat, caretEnd: CGFloat = 0,
+                    advance: CGFloat, top: CGFloat, baseline: CGFloat, token: Bool, fontName: String, fontSize: CGFloat,
+                    glyphs: Int, glyphIndex: Int, lineAscent: CGFloat = 0, lineDescent: CGFloat = 0) {
+            (self.text, self.location, self.length, self.line, self.x, self.caret, self.caretEnd) = (text, location, length, line, x, caret, caretEnd)
+            (self.advance, self.top, self.baseline, self.token, self.fontName, self.fontSize) = (advance, top, baseline, token, fontName, fontSize)
+            (self.glyphs, self.glyphIndex, self.lineAscent, self.lineDescent) = (glyphs, glyphIndex, lineAscent, lineDescent)
+        }
+    }
+
+    private static let clusterShape = LoomShape.builder([
+        "baseline", "caret", "caretEnd", "font", "glyphIndex", "glyphs", "index", "length", "line",
+        "lineAscent", "lineDescent", "size", "text", "top", "truncation", "width", "x",
+    ])
+    private static let lineShape = LoomShape.builder(["baseline", "index", "ink", "length", "text", "width"])
+    private static let frameShape = LoomShape.builder(["height", "rtl", "width", "y"])
+    private static let fontShape = LoomShape.builder(["ascender", "capHeight", "descender", "leading", "xHeight"])
+
+    public static func clusterValue(_ c: Cluster) -> Value {
+        clusterShape.make(
+            .double(Double(c.baseline)), .double(Double(c.caret)), .double(Double(c.caretEnd)), .string(c.fontName),
+            .int(c.glyphIndex), .int(c.glyphs), .int(c.location), .int(c.length), .int(c.line),
+            .double(Double(c.lineAscent)), .double(Double(c.lineDescent)), .double(Double(c.fontSize)),
+            .string(c.text), .double(Double(c.top)), .bool(c.token), .double(Double(c.advance)), .double(Double(c.x))
+        )
+    }
+
+    public static func lineValue(text: String, index: Int, length: Int, width: Double, baseline: Double, ink: LoomRect?) -> Value {
+        lineShape.make(.double(baseline), .int(index), rectValue(ink), .int(length), .string(text), .double(width))
+    }
+
+    public static func frameValue(y: Double, width: Double, height: Double, line: Int, lineLimit: Int?, startsRightToLeft: Bool, containsRightToLeft: Bool) -> Value {
+        let rtl = LoomTextDirection.isRightToLeftLine(line, lineLimit: lineLimit, starts: startsRightToLeft, contains: containsRightToLeft)
+        return frameShape.make(.double(height), .bool(rtl), .double(width.rounded(.up)), .double(y))
+    }
+
+    public static func fontMetricsValue(ascender: Double, descender: Double, leading: Double, capHeight: Double, xHeight: Double) -> Value {
+        fontShape.make(.double(ascender), .double(capHeight), .double(descender), .double(leading), .double(xHeight))
+    }
+
+    public static func rectValue(_ rect: LoomRect?) -> Value {
+        guard let rect, !rect.isNull, rect.minX.isFinite, rect.minY.isFinite, rect.width.isFinite, rect.height.isFinite,
+              rect.width > 0, rect.height > 0 else { return .null }
+        return .list([.double(Double(rect.minX)), .double(Double(rect.minY)), .double(Double(rect.width)), .double(Double(rect.height))])
+    }
+
+    public static func inkScale(_ value: Value) -> Double? { value.asDouble.flatMap { $0 > 0 && $0 <= 16 ? $0 : nil } }
+    public static func containerRoom(_ maxWidth: Value?) -> Value { let room = width(maxWidth); return room < .greatestFiniteMagnitude ? .double(max(1, Double(room) - containerPadding * 2)) : .null }
+    public static func sizeValue(_ width: Double, _ height: Double, lines: Int? = nil) -> Value { lines.map { .list([.double(width), .double(height), .int($0)]) } ?? .list([.double(width), .double(height)]) }
+
+    static let environmentQueryNames = ["text.drawingSize", "text.measure", "text.frames", "text.containerSize", "text.size", "text.clusters"]
+    static let standardQueryNames = environmentQueryNames + ["text.lines", "text.font", "text.ink"]
 
     public static func width(_ value: Value?) -> CGFloat {
         guard let w = value?.asDouble, w.isFinite, w > 0 else { return .greatestFiniteMagnitude }
@@ -98,7 +173,7 @@ public enum LoomTextMeasure {
         let font = args.count > 1 && !args[1].isNull ? args[1] : .int(13)
         guard let style = rendererStyle(font) else { return nil }
         if LoomSpans.plainText(spans).isEmpty {
-            return name == "text.drawingSize" ? .list([.double(0), .double(0)]) : .list([.double(0), .double(0), .int(0)])
+            return sizeValue(0, 0, lines: name == "text.drawingSize" ? nil : 0)
         }
         let maxWidth = width(args.count > 2 ? args[2] : nil)
         let lines = lineLimit(args.count > 3 ? args[3] : nil)
@@ -107,8 +182,8 @@ public enum LoomTextMeasure {
         let w = Double(result.size.width)
         let h = Double(result.size.height)
         guard w.isFinite, h.isFinite, w >= 0, h >= 0, result.lines >= 0 else { return nil }
-        if name == "text.drawingSize" { return .list([.double(layout.loomDrawnWidth(spans, style: style).map(Double.init) ?? w), .double(h)]) }
-        return .list([.double(name == "text.measure" ? w.rounded(.up) : w), .double(h), .int(result.lines)])
+        if name == "text.drawingSize" { return sizeValue(layout.loomDrawnWidth(spans, style: style).map(Double.init) ?? w, h) }
+        return sizeValue(name == "text.measure" ? w.rounded(.up) : w, h, lines: result.lines)
     }
 
     static func outlineTransform(at position: LoomPoint, advance: CGFloat) -> LoomTransform {
@@ -315,8 +390,6 @@ public enum LoomTextMeasure {
         return (path, outlineRect(LoomRect(path.boundingBoxOfPath), scale: scale).cgRect)
     }
 
-    static let linesLimit = 16_384
-
     public static func containerSize(_ text: String, font: LoomFont, width: CGFloat) -> CGSize {
         LoomTypesetter.Text(text, font: font).containerSize(width: width)
     }
@@ -331,7 +404,7 @@ public enum LoomTextMeasure {
         if let cached { return cached }
         let spec = fontKey(font)
         let size = LoomTypesetter.Text(text, font: self.font(spec, fonts: fonts), kern: spec.kern).containerSize(width: key.width)
-        let value: Value = .list([.double(size.width), .double(size.height)])
+        let value = sizeValue(Double(size.width), Double(size.height))
         lock.lock()
         if version == revision, text.utf8.count <= 1024 {
             if containers.count >= cacheLimit { containers.removeAll(keepingCapacity: true) }
@@ -370,8 +443,8 @@ public enum LoomTextMeasure {
         let baseline = height - spacing * 2 + LoomTextBaseline.lift(shaped.font, lineHeight: height, spacing: spacing)
         let result: Value = .list(shaped.lines.enumerated().map { index, line in
             let y = CGFloat(index) * (height + spacing) + baseline
-            let rtl = LoomTextDirection.isRightToLeftLine(index, lineLimit: limit, starts: line.startsRightToLeft, contains: line.containsRightToLeft)
-            return .record(["y": .double(y), "width": .double(ceil(lineWidth(line))), "height": .double(height), "rtl": .bool(rtl)])
+            return frameValue(y: Double(y), width: Double(lineWidth(line)), height: Double(height), line: index, lineLimit: limit,
+                              startsRightToLeft: line.startsRightToLeft, containsRightToLeft: line.containsRightToLeft)
         })
         lock.lock()
         if cacheable, version == revision, shaped.lines.count <= 8 {
@@ -401,39 +474,33 @@ public enum LoomTextMeasure {
             let count = breaker.count(at: start, width: width)
             let line = breaker.line(at: start, count: count)
             let ink = line.imageBounds
-            lines.append(.record([
-                "text": .string(characters.substring(with: NSRange(location: start, length: count))), "index": .int(start), "length": .int(count),
-                "width": .double(Double(lineWidth(line))), "baseline": .double(baseline),
-                "ink": ink.isNull || ink.isEmpty ? .null : .list([.double(Double(ink.minX)), .double(Double(-ink.maxY)), .double(Double(ink.width)), .double(Double(ink.height))]),
-            ]))
+            let rect = ink.isNull ? nil : LoomRect(x: ink.minX, y: -ink.maxY, width: ink.width, height: ink.height)
+            lines.append(lineValue(text: characters.substring(with: NSRange(location: start, length: count)), index: start, length: count,
+                                   width: Double(lineWidth(line)), baseline: baseline, ink: rect))
             start += count
         }
         return .list(lines)
     }
 
-    static let inkLimit = 1024
-
     static func measuredInk(_ text: String, font value: Value, scale: Value) -> Value {
         guard !text.isEmpty, text.utf16.count <= inkLimit else { return .null }
         let key = fontKey(value)
-        let rect: CGRect
+        let rect: LoomRect
         if scale != .null {
-            guard let scale = scale.asDouble, scale > 0, scale <= 16, let outline = outline(text, font: font(key), scale: CGFloat(scale)) else { return .null }
-            rect = outline.rect
+            guard let scale = inkScale(scale), let outline = outline(text, font: font(key), scale: CGFloat(scale)) else { return .null }
+            rect = LoomRect(outline.rect)
         } else {
             let bounds = LoomTypesetter.line(text, font: font(key), kern: key.kern).glyphPathBounds
-            rect = CGRect(x: bounds.minX, y: -bounds.maxY, width: bounds.width, height: bounds.height)
+            guard !bounds.isNull else { return .null }
+            rect = LoomRect(x: bounds.minX, y: -bounds.maxY, width: bounds.width, height: bounds.height)
         }
-        guard !rect.isNull, !rect.isInfinite, rect.width > 0, rect.height > 0 else { return .null }
-        return .list([.double(Double(rect.minX)), .double(Double(rect.minY)), .double(Double(rect.width)), .double(Double(rect.height))])
+        return rectValue(rect)
     }
 
     static func measuredMetrics(_ value: Value) -> Value {
         let font = self.font(value)
-        return .record([
-            "ascender": .double(Double(font.ascender)), "descender": .double(Double(font.descender)), "leading": .double(Double(font.leading)),
-            "capHeight": .double(Double(font.capHeight)), "xHeight": .double(Double(font.xHeight)),
-        ])
+        return fontMetricsValue(ascender: Double(font.ascender), descender: Double(font.descender), leading: Double(font.leading),
+                                capHeight: Double(font.capHeight), xHeight: Double(font.xHeight))
     }
 
     public static func glyphCount(_ text: String) -> Int? {
@@ -474,8 +541,6 @@ public enum LoomTextMeasure {
         guard let lines = text.lines(maxWidth: maxWidth, lineLimit: lineLimit, truncation: truncation, exact: exact, endsAtHardBreak: endsAtHardBreak, token: { _ in ellipsis.line }) else { return nil }
         return Shaped(lines: lines.lines, width: lines.width, lineHeight: lines.lineHeight, spacing: lines.spacing, font: font)
     }
-
-    public static let spanLimit = 512
 
     static func spanRecord(_ item: Value) -> LoomRecord {
         guard case let .record(record) = item else { return LoomRecord() }
@@ -523,7 +588,7 @@ public enum LoomTextMeasure {
             let bounds = LoomTypesetter.Text(text, font: self.font(spec, fonts: fonts), kern: spec.kern).layoutSize
             return [Double(bounds.width), Double(bounds.height)]
         }
-        return .list([.double(size[0]), .double(size[1])])
+        return sizeValue(size[0], size[1])
     }
 
     public static func drawingSize(_ text: String, font: Value, fonts: LoomTextFontProvider? = nil) -> Value {
@@ -533,7 +598,7 @@ public enum LoomTextMeasure {
             let size = LoomTypesetter.Text(text, font: self.font(spec, fonts: fonts), kern: spec.kern).size
             return [Double(size.width), Double(size.height)]
         }
-        return .list([.double(size[0]), .double(size[1])])
+        return sizeValue(size[0], size[1])
     }
 
     public static func measure(_ source: Value, font: Value, maxWidth: Value?, lineLimit: Value?, exact: Bool = false, fonts: LoomTextFontProvider? = nil) -> [Double] {
@@ -567,26 +632,6 @@ public enum LoomTextMeasure {
         }
     }
 
-    public struct Cluster: Equatable {
-        public let text: String
-        public let location: Int
-        public let length: Int
-        public let line: Int
-        public let x: CGFloat
-        public let caret: CGFloat
-        public var caretEnd: CGFloat = 0
-        public let advance: CGFloat
-        public let top: CGFloat
-        public let baseline: CGFloat
-        public let token: Bool
-        public let fontName: String
-        public let fontSize: CGFloat
-        public let glyphs: Int
-        public let glyphIndex: Int
-        public var lineAscent: CGFloat = 0
-        public var lineDescent: CGFloat = 0
-    }
-
     public static func clusters(_ text: String, font: LoomFont, kern: CGFloat = 0, maxWidth: CGFloat, lineLimit: Int?, truncation: LoomLineTruncation = .end) -> [Cluster] {
         clusters(LoomTypesetter.Text(text, font: font, kern: kern), maxWidth: maxWidth, lineLimit: lineLimit, truncation: truncation)
     }
@@ -614,28 +659,20 @@ public enum LoomTextMeasure {
                     let extent = LoomLineExtent(of: glyphs[group.glyphs])
                     let x = extent.minX, advance = max(0, extent.maxX - extent.minX), glyphIndex = firstGlyph + group.glyphs.lowerBound
                     if group.location < 0 {
-                        var token = Cluster(text: "…", location: -1, length: 0, line: li, x: x, caret: x, advance: advance, top: top, baseline: baseline, token: true, fontName: fontName, fontSize: fontSize, glyphs: group.glyphs.count, glyphIndex: glyphIndex)
-                        token.caretEnd = x + advance
-                        token.lineAscent = lineAscent
-                        token.lineDescent = lineDescent
-                        out.append(token)
+                        out.append(Cluster(text: "…", location: -1, length: 0, line: li, x: x, caret: x, caretEnd: x + advance, advance: advance,
+                                           top: top, baseline: baseline, token: true, fontName: fontName, fontSize: fontSize, glyphs: group.glyphs.count,
+                                           glyphIndex: glyphIndex, lineAscent: lineAscent, lineDescent: lineDescent))
                         continue
                     }
-                    var cluster = Cluster(text: string.substring(with: range), location: range.location, length: range.length, line: li, x: x, caret: line.caret(at: range.location).primary, advance: advance, top: top, baseline: baseline, token: false, fontName: fontName, fontSize: fontSize, glyphs: group.glyphs.count, glyphIndex: glyphIndex)
-                    cluster.caretEnd = line.caret(at: NSMaxRange(range)).primary
-                    cluster.lineAscent = lineAscent
-                    cluster.lineDescent = lineDescent
-                    out.append(cluster)
+                    out.append(Cluster(text: string.substring(with: range), location: range.location, length: range.length, line: li, x: x,
+                                       caret: line.caret(at: range.location).primary, caretEnd: line.caret(at: NSMaxRange(range)).primary,
+                                       advance: advance, top: top, baseline: baseline, token: false, fontName: fontName, fontSize: fontSize,
+                                       glyphs: group.glyphs.count, glyphIndex: glyphIndex, lineAscent: lineAscent, lineDescent: lineDescent))
                 }
             }
         }
         return out
     }
-
-    private static let clusterShape = LoomShape.builder([
-        "baseline", "caret", "caretEnd", "font", "glyphIndex", "glyphs", "index", "length", "line",
-        "lineAscent", "lineDescent", "size", "text", "top", "truncation", "width", "x",
-    ])
 
     static func measuredClusters(_ source: Value, font: Value, maxWidth: Value?, lineLimit: Value?, fonts: LoomTextFontProvider?) -> Value {
         let list: [Cluster]
@@ -647,15 +684,8 @@ public enum LoomTextMeasure {
             let key = fontKey(font)
             list = clusters(source.text, font: self.font(key, fonts: fonts), kern: key.kern, maxWidth: width(maxWidth), lineLimit: self.lineLimit(lineLimit), truncation: truncation)
         }
-        guard list.count <= 4096 else { return .null }
-        return .list(list.map { c in
-            clusterShape.make(
-                .double(Double(c.baseline)), .double(Double(c.caret)), .double(Double(c.caretEnd)), .string(c.fontName),
-                .int(c.glyphIndex), .int(c.glyphs), .int(c.location), .int(c.length), .int(c.line),
-                .double(Double(c.lineAscent)), .double(Double(c.lineDescent)), .double(Double(c.fontSize)),
-                .string(c.text), .double(Double(c.top)), .bool(c.token), .double(Double(c.advance)), .double(Double(c.x))
-            )
-        })
+        guard list.count <= glyphCountLimit else { return .null }
+        return .list(list.map(clusterValue))
     }
 
     static func spanStyleIdentity(_ spans: [Value], base: Value, fonts: LoomTextFontProvider?) -> StyleKey? {
@@ -677,7 +707,30 @@ public enum LoomTextMeasure {
     }
 
     static func value(_ size: [Double]) -> Value {
-        .list([.double(size[0]), .double(size[1]), .int(Int(size[2]))])
+        sizeValue(size[0], size[1], lines: Int(size[2]))
     }
+
+    static func query(_ name: String, _ args: [Value], environment: LoomEnvironment? = nil) -> Value {
+        let first = args.first ?? .null, font = args.count > 1 ? args[1] : .null
+        let maxWidth = args.count > 2 ? args[2] : nil, limit = args.count > 3 ? args[3] : nil
+        let fonts = environment as? LoomTextFontProvider
+        switch name {
+        case "text.drawingSize": return drawingSize(first.text, font: font, fonts: fonts)
+        case "text.measure":
+            let measured = rendererMeasure(first, font: font, maxWidth: maxWidth, lineLimit: limit, layout: environment as? LoomSpanTextLayout)
+                ?? measure(first, font: font, maxWidth: maxWidth, lineLimit: limit, fonts: fonts)
+            return value(measured)
+        case "text.frames": return frameValues(first, font: font, maxWidth: maxWidth, lineLimit: limit, fonts: fonts)
+        case "text.containerSize": return containerValue(first.text, font: font, maxWidth: maxWidth, fonts: fonts)
+        case "text.size": return value(measure(first, font: font, maxWidth: maxWidth, lineLimit: limit, exact: true, fonts: fonts))
+        case "text.clusters": return clusterValues(first, font: font, maxWidth: maxWidth, lineLimit: limit, fonts: fonts)
+        case "text.lines": return lineValues(first, font: font, maxWidth: maxWidth)
+        case "text.font": return fontMetrics(first)
+        case "text.ink": return ink(first.text, font: font, scale: maxWidth ?? .null)
+        default: return .null
+        }
+    }
+    #else
+    static func query(_ name: String, _ args: [Value], environment: LoomEnvironment? = nil) -> Value { .null }
     #endif
 }

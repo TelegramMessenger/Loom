@@ -1,4 +1,5 @@
 import Foundation
+import LoomCore
 
 final class LoomThemeStylePlan<Color: Equatable, Font: Equatable, Family: Equatable> {
     struct Base {
@@ -13,9 +14,7 @@ final class LoomThemeStylePlan<Color: Equatable, Font: Equatable, Family: Equata
         func matches(_ other: Base) -> Bool {
             identity == other.identity && isDark == other.isDark && colorFilter == other.colorFilter &&
                 fontFamily == other.fontFamily && colors == other.colors && nativeFonts == other.nativeFonts &&
-                fontSizes.count == other.fontSizes.count && fontSizes.allSatisfy { key, value in
-                    other.fontSizes[key].map { $0.0 == value.0 && $0.1 == value.1 } ?? false
-                }
+                LoomThemeIdentity.sameSizes(fontSizes, other.fontSizes)
         }
     }
 

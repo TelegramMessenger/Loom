@@ -104,4 +104,32 @@ final class WallpaperGradientPixelsTests: XCTestCase {
         XCTAssertEqual(LoomWallpaperLayout.tileRects(bounds: CGSize(width: 10_000, height: 600), image: CGSize(width: 1, height: 600), tiled: true).count, 256)
         XCTAssertEqual(LoomWallpaperLayout.tileRects(bounds: CGSize(width: 100, height: 100), image: .zero, tiled: true), [])
     }
+
+    func testCanAnimateAndTileFramesShareExactBoundaryRules() {
+        XCTAssertTrue(LoomWallpaperGradient.canAnimate(duration: 0.5))
+        XCTAssertFalse(LoomWallpaperGradient.canAnimate(duration: 0.5, reducesMotion: true))
+        XCTAssertFalse(LoomWallpaperGradient.canAnimate(duration: 0.001))
+        XCTAssertFalse(LoomWallpaperGradient.canAnimate(duration: .infinity))
+        XCTAssertFalse(LoomWallpaperGradient.canAnimate(duration: .nan))
+        let frame = CGRect(x: 10, y: 20, width: 600, height: 300), image = CGSize(width: 100, height: 200)
+        XCTAssertEqual(LoomWallpaperLayout.tileFrames(in: frame, image: image, tiled: true, fromBottom: false),
+                       [10, 260, 510].map { CGRect(x: $0, y: 20, width: 250, height: 500) })
+        XCTAssertEqual(LoomWallpaperLayout.tileFrames(in: frame, image: image, tiled: true, fromBottom: true),
+                       [10, 260, 510].map { CGRect(x: $0, y: -180, width: 250, height: 500) })
+    }
+
+    func testWallpaperMotionPaddedPixelsAndReduceMotion() throws {
+        let motion = LoomWallpaperMotion(), size = CGSize(width: 240, height: 120)
+        var cache: [LoomWallpaperMotion.PictureKey: LoomWallpaperMotion.Picture] = [:]
+        let first = try XCTUnwrap(motion.picture(colors: colors, phase: 0, duration: 0.5, in: size, at: 0, cache: &cache))
+        XCTAssertFalse(first.moving)
+        XCTAssertEqual([first.picture.width, first.picture.height], [18, 10])
+        XCTAssertEqual(cache.count, 1)
+        let morphed = try XCTUnwrap(motion.picture(colors: colors, phase: 1, duration: 0.5, in: size, at: 1, cache: &cache))
+        XCTAssertTrue(morphed.moving)
+        let stopped = try XCTUnwrap(motion.picture(colors: colors, phase: 2, duration: 0.5, in: size, at: 1.1, reducesMotion: true, cache: &cache))
+        XCTAssertFalse(stopped.moving)
+        let nonFinite = try XCTUnwrap(motion.picture(colors: colors, phase: 3, duration: .infinity, in: size, at: 2, cache: &cache))
+        XCTAssertFalse(nonFinite.moving)
+    }
 }

@@ -1,3 +1,4 @@
+import LoomGeometry
 import XCTest
 @testable import LoomCore
 
@@ -111,5 +112,43 @@ final class ThemeColorsTests: XCTestCase {
         XCTAssertEqual(overrides.map { $0.token }, ["accent", "accent"])
         XCTAssertEqual(overrides.map { $0.color }, [.token("red"), .rgba(0x00ff_00ff)])
         XCTAssertTrue(ColorRef.tokenOverrides(in: [nil, .record(LoomRecord())]).isEmpty)
+    }
+
+    func testHexRGBARecordFieldsLibraryEnumsAndTextMeasureBuilders() throws {
+        XCTAssertEqual(ColorRef.hexRGBA("#112233"), 0x1122_33ff)
+        XCTAssertEqual(ColorRef.hexRGBA("#11223380"), 0x1122_3380)
+        for bad in ["#123", "#12345", "112233", "#11223g", ""] { XCTAssertNil(ColorRef.hexRGBA(bad), bad) }
+
+        let fields = try LoomRecordFields(.record(["name": "chat", "count": 3, "flag": true, "null": .null, "items": ["a", "b"]]))
+        XCTAssertEqual(try fields.text("name"), "chat")
+        XCTAssertEqual(try fields.integer("count"), 3)
+        XCTAssertEqual(try fields.flag("flag"), true)
+        XCTAssertNil(try fields.optionalText("null"))
+        XCTAssertNil(try fields.optionalText("missing"))
+        XCTAssertEqual(try fields.optionalTexts("items"), ["a", "b"])
+        XCTAssertThrowsError(try fields.integer("name"))
+        XCTAssertThrowsError(try fields.flag("count"))
+
+        for kind in LoomFunction.Kind.allCases { XCTAssertEqual(LoomFunction.Kind(named: kind.name), kind) }
+        for access in LoomAccess.allCases { XCTAssertEqual(LoomAccess(named: access.name), access) }
+        for sensitivity in LoomSensitivity.allCases { XCTAssertEqual(LoomSensitivity(named: "\(sensitivity)"), sensitivity) }
+        XCTAssertNil(LoomFunction.Kind(named: "verb"))
+        XCTAssertNil(LoomAccess(named: "root"))
+        XCTAssertNil(LoomSensitivity(named: "unknown"))
+
+        XCTAssertEqual(LoomTextMeasure.rectValue(LoomRect(x: 1, y: -2, width: 3, height: 4)), [1.0, -2.0, 3.0, 4.0])
+        for bad in [nil, LoomRect.null, LoomRect(x: 0, y: 0, width: 0, height: 4), LoomRect(x: .nan, y: 0, width: 2, height: 2), LoomRect(x: 0, y: 0, width: .infinity, height: 2)] as [LoomRect?] {
+            XCTAssertEqual(LoomTextMeasure.rectValue(bad), .null)
+        }
+        XCTAssertEqual(LoomTextMeasure.inkScale(2), 2)
+        XCTAssertEqual(LoomTextMeasure.inkScale(16), 16)
+        for bad in [Value.int(0), -1, 16.5, .double(.nan), .null] { XCTAssertNil(LoomTextMeasure.inkScale(bad)) }
+        XCTAssertEqual(LoomTextMeasure.containerRoom(40), 30.0)
+        XCTAssertEqual(LoomTextMeasure.containerRoom(4), 1.0)
+        XCTAssertEqual(LoomTextMeasure.containerRoom(.null), .null)
+        XCTAssertEqual(LoomTextMeasure.frameValue(y: 13, width: 10.2, height: 16, line: 0, lineLimit: 1, startsRightToLeft: false, containsRightToLeft: true),
+                       .record(["y": 13.0, "width": 11.0, "height": 16.0, "rtl": true]))
+        XCTAssertEqual(LoomTextMeasure.fontMetricsValue(ascender: 12, descender: -3, leading: 0, capHeight: 9, xHeight: 6),
+                       .record(["ascender": 12.0, "descender": -3.0, "leading": 0.0, "capHeight": 9.0, "xHeight": 6.0]))
     }
 }

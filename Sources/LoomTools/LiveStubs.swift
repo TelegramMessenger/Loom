@@ -293,14 +293,7 @@ public final class LoomLiveStubs {
         }
     }
 
-    static func kindName(_ kind: LoomFunction.Kind) -> String {
-        switch kind {
-        case .pure: return "pure"
-        case .action: return "action"
-        case .source: return "source"
-        case .async: return "async"
-        }
-    }
+    static func kindName(_ kind: LoomFunction.Kind) -> String { kind.name }
 
     static func describe(_ value: Value) -> String {
         let object = value.json
