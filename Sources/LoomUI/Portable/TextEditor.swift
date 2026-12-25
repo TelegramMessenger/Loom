@@ -35,6 +35,8 @@ public class LoomTextEditor: NSObject {
         case grammar = 2
     }
 
+    public private(set) weak var view: LoomView?
+    public var keyHandler: ((LoomPlatformEvent) -> Bool)?
     public var typingAttributes: [NSAttributedString.Key: Any]
     public var defaultAttributes: [NSAttributedString.Key: Any]
     public var textInset = CGSize.zero { didSet { layout() } }
@@ -138,12 +140,45 @@ public class LoomTextEditor: NSObject {
         bounceTimer?.invalidate()
     }
 
-    var viewport: CGSize? { nil }
+    public func handleKey(_ event: LoomPlatformEvent) -> Bool { keyHandler?(event) ?? false }
+
+    public func attach(to view: LoomView) {
+        self.view = view
+        if let input = self as? LoomDocumentTextInput { view.documentTextInput = input }
+        view.onHostPrimaryPointer = { [weak self] event, point in self?.routePointer(event, at: point) ?? false }
+        view.onKeyboardFocus = { [weak self] in self?.setFocused($0) }
+        view.onHostLayout = { [weak self] in self?.layout() }
+        view.onHostScrollWheel = { [weak self] in self?.handleScrollWheel($0) ?? false }
+        focused = view.window?.focusTarget === view
+        didAttach(to: view)
+        layout()
+    }
+
+    public func detach() {
+        guard let view else { return }
+        unmark()
+        if let input = self as? LoomDocumentTextInput, view.documentTextInput === input { view.documentTextInput = nil }
+        view.onHostPrimaryPointer = nil
+        view.onKeyboardFocus = nil
+        view.onHostLayout = nil
+        view.onHostScrollWheel = nil
+        self.view = nil
+        setFocused(false)
+        didDetach(from: view)
+    }
+
+    var viewport: CGSize? { view?.bounds.size }
     var isSpeaking: Bool { false }
     var canPaste: Bool { false }
-    func location(of event: LoomInputEvent) -> CGPoint { event.locationInWindow }
-    func isVisible(_ point: CGPoint) -> Bool { true }
-    func takeFocus() {}
+    func didAttach(to _: LoomView) {}
+    func didDetach(from _: LoomView) {}
+    func routePointer(_ event: LoomInputEvent, at point: CGPoint) -> Bool { press(event, at: point) }
+    func location(of event: LoomInputEvent) -> CGPoint { view?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow }
+    func isVisible(_ point: CGPoint) -> Bool { view?.visibleRect.contains(point) == true }
+    func takeFocus() {
+        guard let view, view.window?.focusTarget !== view else { return }
+        _ = view.window?.makeFirstResponder(view)
+    }
     func inputMethodTakes(_ event: LoomInputEvent) -> Bool { false }
     func discardInputMethodText() {}
     func scrollEnclosingView(toward event: LoomInputEvent) {}
@@ -189,6 +224,7 @@ public class LoomTextEditor: NSObject {
         setSelection(NSRange(location: length, length: 0), user: false)
         updateTypingAttributes()
         textDidChange()
+        refresh()
     }
 
     @discardableResult
@@ -439,6 +475,12 @@ public class LoomTextEditor: NSObject {
         unmark()
         if pasteIsHandled() { return true }
         guard let text = pastedText(rich: rich) else { return false }
+        return edit(.other, replacing: selection, with: text, checks: true)
+    }
+
+    func insertPasted(_ text: NSAttributedString) -> Bool {
+        guard isEditable else { return false }
+        unmark()
         return edit(.other, replacing: selection, with: text, checks: true)
     }
 
