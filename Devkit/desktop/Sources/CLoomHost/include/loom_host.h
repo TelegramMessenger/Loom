@@ -132,6 +132,11 @@ void loom_path_dash(float length);
 void loom_path_miter(float limit);
 void loom_path_fill(uint32_t color, bool even_odd);
 void loom_path_stroke(uint32_t color, float width, uint32_t cap, uint32_t join);
+typedef struct { const uint32_t *_Nonnull data; size_t length; } LoomColors;
+bool loom_path_cycle(LoomColors colors, double time, double every);
+static inline bool loom_path_cycle_part(const uint32_t *_Nonnull colors, size_t start, size_t count, double time, double every) {
+    return loom_path_cycle((LoomColors){colors + start, count}, time, every);
+}
 void loom_path_name(uint64_t name);
 uint64_t loom_path_kept(void);
 bool loom_path_again(uint64_t kept, uint32_t color);
@@ -231,11 +236,12 @@ static inline uint32_t loom_program_load(const uint32_t *_Nonnull words, size_t 
 }
 void loom_program_close(uint32_t program);
 float loom_program_cost(uint32_t program);
+float loom_program_work_done(uint32_t program, uint32_t columns, uint32_t rows);
 typedef struct { const uint8_t *_Nonnull data; size_t length; } LoomTextureBytes;
 typedef struct { const float *_Nonnull data; size_t length; } LoomTextureNumbers;
-bool loom_program_picture(uint32_t program, float time, float across, float down, uint32_t columns, uint32_t height, uint32_t top, LoomTextureBytes before, uint32_t before_columns, LoomMaskBuffer bgra);
-static inline bool loom_program_draw(uint32_t program, float time, float across, float down, uint32_t columns, uint32_t height, uint32_t top, const uint8_t *_Nonnull before, size_t before_length, uint32_t before_columns, uint8_t *_Nonnull data, size_t length) {
-    return length > 0 && loom_program_picture(program, time, across, down, columns, height, top, (LoomTextureBytes){before, before_length}, before_columns, (LoomMaskBuffer){data, length});
+bool loom_program_picture(uint32_t program, float time, float across, float down, uint32_t columns, uint32_t height, uint32_t top, LoomTextureBytes before, uint32_t before_columns, bool covers, LoomMaskBuffer bgra);
+static inline bool loom_program_draw(uint32_t program, float time, float across, float down, uint32_t columns, uint32_t height, uint32_t top, const uint8_t *_Nonnull before, size_t before_length, uint32_t before_columns, bool covers, uint8_t *_Nonnull data, size_t length) {
+    return length > 0 && loom_program_picture(program, time, across, down, columns, height, top, (LoomTextureBytes){before, before_length}, before_columns, covers, (LoomMaskBuffer){data, length});
 }
 void loom_program_input(uint32_t slot, uint32_t texture, uint32_t wrap, bool linear);
 bool loom_program_blur(float across, float down, LoomTextureNumbers pass, uint32_t columns, LoomTextureBytes before, uint32_t before_columns, LoomMaskBuffer bgra);
@@ -323,6 +329,7 @@ void loom_round_end(float x, float y, float w, float h, float tl, float tr, floa
 bool loom_fade_begin(void);
 bool loom_fade_end(float opacity);
 bool loom_mix_end(uint32_t mode, bool linear, float opacity);
+bool loom_cross_end(float progress);
 void loom_shade_begin(void);
 bool loom_shade_end(float dx, float dy, float sigma, uint32_t color);
 void loom_snapshot_begin(void);
@@ -368,9 +375,14 @@ void loom_host_title(const char *_Nonnull text);
 void loom_host_on_window(void (*_Nonnull shown)(uint32_t id), void (*_Nonnull closed)(uint32_t id));
 void loom_host_open_window(uint32_t id, const char *_Nonnull title, float width, float height);
 void loom_host_close_window(uint32_t id);
+void loom_host_on_close(bool (*_Nonnull ask)(uint32_t id));
 typedef struct { uint32_t state; float x, y, width, height; } LoomWindowPlace;
 void loom_host_on_place(void (*_Nonnull changed)(LoomWindowPlace place));
+void loom_host_on_corner(void (*_Nonnull moved)(float x, float y));
 void loom_host_place_window(uint32_t id, LoomWindowPlace place);
+void loom_host_float_window(uint32_t id);
+void loom_host_takes_mouse(bool takes);
+void loom_host_reframe_window(uint32_t id, LoomWindowPlace place);
 void loom_host_limit_window(uint32_t id, float width, float height);
 void loom_host_cover_title_bar(uint32_t id, float x, float y);
 void loom_host_move_window(uint32_t clicks);
@@ -415,7 +427,9 @@ void loom_access_selection(uint32_t anchor_run, uint32_t anchor_character, uint3
 void loom_host_redraw(void);
 void loom_host_drawing(void);
 double loom_host_refresh(void);
+void loom_host_redraw_window(uint32_t id);
 bool loom_host_active(void);
+bool loom_app_active(void);
 bool loom_window_hidden(uint32_t id);
 void loom_host_presence(void (*_Nonnull changed)(bool active, bool visible));
 void loom_host_activate(void);
@@ -481,9 +495,9 @@ static inline ptrdiff_t loom_microphone_copy(uint32_t id, uint8_t *_Nonnull data
 }
 void loom_microphone_close(uint32_t id);
 uint32_t loom_sound_open(float volume);
-void loom_sound_start(uint32_t id, LoomSoundBytes bytes);
-static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, size_t length) {
-    loom_sound_start(id, (LoomSoundBytes){data, length});
+void loom_sound_start(uint32_t id, LoomSoundBytes bytes, int32_t repeats);
+static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, size_t length, int32_t repeats) {
+    loom_sound_start(id, (LoomSoundBytes){data, length}, repeats);
 }
 #endif
 #endif
@@ -497,6 +511,7 @@ bool loom_host_main_queue_waits(void);
 #endif
 #ifdef _WIN32
 #include <stddef.h>
+void loom_host_run_main_queue(void);
 bool loom_host_watch_main_queue(void (*_Nonnull filled)(void));
 void loom_host_hold_main_queue(bool held);
 typedef struct { uint8_t *_Nonnull data; size_t length; } LoomClipboardBuffer;
@@ -931,6 +946,7 @@ bool loom_host_drag_picture(uint32_t image, float x, float y, float w, float h);
 void loom_host_on_drop(void (*_Nonnull path)(const char *_Nonnull path), void (*_Nonnull change)(uint32_t kind, float x, float y));
 void loom_host_on_key_up(void (*_Nonnull released)(const char *_Nonnull name));
 void loom_host_on_pinch(void (*_Nonnull change)(uint32_t kind, float x, float y, float magnification));
+void loom_host_on_turn(void (*_Nonnull change)(uint32_t kind, float x, float y, float degrees));
 void loom_host_on_glide(bool (*_Nonnull step)(float x, float y, float dx, float dy));
 void loom_host_on_lift(bool (*_Nonnull lift)(void));
 uint32_t loom_host_scroll_modifiers(void);

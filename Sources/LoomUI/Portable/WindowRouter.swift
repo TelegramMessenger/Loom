@@ -47,7 +47,15 @@ extension LoomViewWindow: LoomRoutedWindow {
         }
     }
 
-    public func send(_ event: LoomInputEvent) -> Bool { LoomPortableInput.shared.deliver(event, to: route) }
+    public func send(_ event: LoomInputEvent) -> Bool {
+        if (self as? LoomPresentedWindow)?.ignoresMouseEvents == true {
+            switch event.eventKind {
+            case .keyDown, .keyUp, .modifiersChanged, .other: break
+            default: return false
+            }
+        }
+        return LoomPortableInput.shared.deliver(event, to: route)
+    }
 
     public func announce(_ event: LoomInputEvent) -> Bool {
         LoomPortableInput.shared.deliver(event) {
@@ -66,7 +74,7 @@ extension LoomViewWindow: LoomRoutedWindow {
         guard event.eventKind != .keyDown else { return router.key(event, isKeyWindow: { isKeyWindow }) == .invoked || focusedTextInput?.takesKey(event) == true }
         guard event.eventKind != .keyUp else { return false }
         guard event.eventKind != .modifiersChanged else { return router.pointer(event, blocksSwipe: { false }) }
-        mouseLocationOutsideOfEventStream = event.locationInWindow
+        if event.eventKind == .exited { pointerLeft(at: event.locationInWindow) } else { mouseLocationOutsideOfEventStream = event.locationInWindow }
         let scrolls = event.eventKind == .scroll, swiped = scrolls && router.isSwiping && event.eventPhase != .began
         if event.eventKind == .secondaryDown { router.abortSwipe() }
         if event.eventKind == .primaryDown { dragTarget = nil }
@@ -81,6 +89,7 @@ extension LoomViewWindow: LoomRoutedWindow {
             if event.eventKind == .primaryUp { dragTarget = nil }
             return held.takesPointer(event)
         }
+        if event.eventKind == .secondaryDown { return receiver?.responderChain.lazy.compactMap { $0 as? LoomView }.first?.takesOffered(event) == true }
         let hit = sequence(first: receiver, next: { $0?.chosenResponder.map(Optional.some) }).prefix(Self.longestChain).first { ($0 as? LoomView)?.takesOffered(event) == true }
         if event.eventKind == .primaryDown { LoomPortableInput.shared.pressedText = (hit as? LoomView).flatMap { $0.documentTextInput == nil ? nil : $0 } }
         if hit != nil { return true }

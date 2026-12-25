@@ -23,7 +23,7 @@ final class PointerHoverTests: XCTestCase {
         time += 1
         screen.move(p, held: false)
         screen.frame(size, scale: 1, time: time)
-        return screen.shownCursor
+        return (screen.shownCursor ?? nil) ?? UInt32(LOOM_CURSOR_ARROW)
     }
 
     private func element(_ id: String, _ screen: Screen) throws -> Element {
