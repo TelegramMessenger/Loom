@@ -1,6 +1,8 @@
 #![forbid(unsafe_code)]
 mod budget;
 mod glass;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod rounded;
 #[cfg(any(feature = "desktop", all(target_os = "macos", has_effects)))]
 mod gradient;
 #[cfg(feature = "desktop")]

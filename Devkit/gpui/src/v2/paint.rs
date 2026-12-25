@@ -61,6 +61,14 @@ impl State {
         }
     }
 
+    fn own_shape(self, item: &Record) -> Shape {
+        State {
+            rounded: None,
+            ..self
+        }
+        .shape(item)
+    }
+
     fn shape(self, item: &Record) -> Shape {
         let p = &item.p[if item.op == 5 { 16 } else { 0 }..];
         let m = self.matrix;
@@ -323,8 +331,11 @@ impl State {
     }
 
     fn paint_quad(self, scene: &mut Scene, item: &Record) {
+        self.paint_quad_shape(scene, item, self.shape(item));
+    }
+
+    fn paint_quad_shape(self, scene: &mut Scene, item: &Record, shape: Shape) {
         let p = item.p;
-        let shape = self.shape(item);
         if shape.bounds.is_empty() {
             return;
         }

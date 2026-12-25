@@ -100,6 +100,19 @@ fragment float4 loom_layer_fragment(LoomOut in [[stage_in]], constant float *u [
 }
 "#;
 
+const MSL_TILE_FS: &str = r#"
+fragment float4 loom_tile_fragment(LoomOut in [[stage_in]], constant float *u [[buffer(4)]],
+        texture2d<float> a [[texture(0)]], sampler s [[sampler(0)]]) {
+    float2 tex = float2(a.get_width(), a.get_height());
+    float2 uv = clamp(in.uv, float2(u[1], u[11]), float2(u[12], u[13])) / tex;
+    float4 c = a.sample(s, uv) * u[0];
+    if (u[2] > 0.5) {
+        c *= loom_rrect(in.local, float4(u[3], u[4], u[5], u[6]), float4(u[7], u[8], u[9], u[10]), u[2] > 1.5);
+    }
+    return c;
+}
+"#;
+
 const MSL_GRADIENT_VS: &str = r#"
 vertex LoomOut loom_gradient_vertex(uint id [[vertex_id]], constant float *u [[buffer(4)]]) {
     float2 corner = float2((id == 1 || id == 4 || id == 5) ? 1. : 0., (id == 2 || id == 3 || id == 5) ? 1. : 0.);
@@ -231,6 +244,8 @@ fn minify(parts: &[&str]) -> &'static str {
 
 static LAYER_SHADER: std::sync::LazyLock<&'static str> =
     std::sync::LazyLock::new(|| minify(&[MSL_HEADER, MSL_RRECT, MSL_LAYER_VS, MSL_LAYER_FS]));
+static TILE_SHADER: std::sync::LazyLock<&'static str> =
+    std::sync::LazyLock::new(|| minify(&[MSL_HEADER, MSL_RRECT, MSL_LAYER_VS, MSL_TILE_FS]));
 static BLEND_SHADER: std::sync::LazyLock<&'static str> = std::sync::LazyLock::new(|| {
     minify(&[
         MSL_HEADER,
@@ -359,6 +374,70 @@ pub(super) fn layer(
             Some(layer.mask.unwrap_or(layer.content).clone()),
         ],
     )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tile(
+    renderer: &mut MetalRenderer,
+    scene: &mut Scene,
+    state: State,
+    tile: &AtlasTile,
+    bounds: Rect,
+    area: Rect,
+    uv: [f32; 4],
+    clamp: [f32; 4],
+    opacity: f32,
+    rounded: Option<Shape>,
+) -> Result<()> {
+    let mut uniforms = [0f32; 38];
+    let (l, t, r, b) = (
+        area.left().0,
+        area.top().0,
+        area.right().0,
+        area.bottom().0,
+    );
+    let [u0, v0, u1, v1] = uv;
+    let corners = [[l, t], [r, t], [r, b], [l, b]];
+    let coords = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+    let vertices = uniforms[14..].as_chunks_mut::<6>().0;
+    for (([x, y], [u, v]), vertex) in corners.into_iter().zip(coords).zip(vertices) {
+        let [nx, ny] = ndc(bounds, x, y);
+        *vertex = [nx, ny, u, v, x, y];
+    }
+    uniforms[0] = opacity;
+    uniforms[1] = clamp[0];
+    uniforms[11] = clamp[1];
+    uniforms[12] = clamp[2];
+    uniforms[13] = clamp[3];
+    if let Some(Shape {
+        bounds: clip,
+        radii: rad,
+        curve,
+    }) = rounded
+    {
+        uniforms[2..11].copy_from_slice(&[
+            1. + curve as u32 as f32,
+            clip.left().0,
+            clip.top().0,
+            clip.size.width.0,
+            clip.size.height.0,
+            rad.top_left.0,
+            rad.top_right.0,
+            rad.bottom_right.0,
+            rad.bottom_left.0,
+        ]);
+    }
+    let pass = CustomPass {
+        bounds,
+        content_mask: state.mask(),
+        source: *TILE_SHADER,
+        vertex: "loom_layer_vertex",
+        fragment: "loom_tile_fragment",
+        uniforms: &uniforms,
+        vertices: &[],
+        vertex_count: 6,
+    };
+    renderer.paint_tiles(scene, pass, [tile, tile])
 }
 
 fn components(color: u32) -> [f32; 4] {
@@ -492,6 +571,7 @@ mod tests {
             MSL_ENCODE,
             MSL_LAYER_VS,
             MSL_LAYER_FS,
+            MSL_TILE_FS,
             MSL_GRADIENT_VS,
             MSL_GRADIENT_FS,
             MSL_BACKDROP_VS,
@@ -501,6 +581,7 @@ mod tests {
         ]);
         let passes = [
             (*LAYER_SHADER, "loom_layer_vertex", "loom_layer_fragment"),
+            (*TILE_SHADER, "loom_layer_vertex", "loom_tile_fragment"),
             (*BLEND_SHADER, "loom_layer_vertex", "loom_blend_fragment"),
             (*SHADOW_SHADER, "loom_layer_vertex", "loom_shadow_fragment"),
             (*BACKDROP_SHADER, "loom_backdrop_vertex", "loom_backdrop_fragment"),

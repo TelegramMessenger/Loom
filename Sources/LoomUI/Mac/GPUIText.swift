@@ -22,17 +22,54 @@ final class GPUIGlyph {
             guard let converted = convertedBitmap(image, to: LoomRasterSpace.sRGB)?.makeImage() else { return nil }
             image = converted
         }
-        guard let drawn = image.dataProvider?.data as Data? else { return nil }
-        let bytes = [UInt8](drawn)
-        guard bytes.count >= wide * tall * step else { return nil }
+        guard let drawn = image.dataProvider?.data as Data?, drawn.count >= wide * tall * step else { return nil }
         var minX = wide, maxX = -1, minY = tall, maxY = -1
-        for y in 0 ..< tall {
-            let inked = { (x: Int) in bytes[(y * wide + x + 1) * step - 1] != 0 }
-            guard let first = (0 ..< wide).first(where: inked), let last = (0 ..< wide).last(where: inked) else { continue }
-            minX = min(minX, first)
-            maxX = max(maxX, last)
-            minY = min(minY, y)
-            maxY = y
+        if #available(macOS 10.14.4, *) {
+            let bytes = drawn.span
+            for y in 0 ..< tall {
+                let rowStart = y * wide * step + step - 1
+                var first = -1
+                var x = 0
+                while x < wide {
+                    if bytes[rowStart + x * step] != 0 {
+                        first = x
+                        break
+                    }
+                    x += 1
+                }
+                if first < 0 { continue }
+                var last = wide - 1
+                while last > first && bytes[rowStart + last * step] == 0 {
+                    last -= 1
+                }
+                if first < minX { minX = first }
+                if last > maxX { maxX = last }
+                if minY == tall { minY = y }
+                maxY = y
+            }
+        } else {
+            let base = drawn.startIndex
+            for y in 0 ..< tall {
+                let rowStart = base + y * wide * step + step - 1
+                var first = -1
+                var x = 0
+                while x < wide {
+                    if drawn[rowStart + x * step] != 0 {
+                        first = x
+                        break
+                    }
+                    x += 1
+                }
+                if first < 0 { continue }
+                var last = wide - 1
+                while last > first && drawn[rowStart + last * step] == 0 {
+                    last -= 1
+                }
+                if first < minX { minX = first }
+                if last > maxX { maxX = last }
+                if minY == tall { minY = y }
+                maxY = y
+            }
         }
         guard maxX >= 0 else { return nil }
         (minX, minY, maxX, maxY) = (max(0, minX - 1), max(0, minY - 1), min(wide - 1, maxX + 1), min(tall - 1, maxY + 1))
@@ -42,17 +79,55 @@ final class GPUIGlyph {
         self.top = top + minY
         colored = colorSpace != nil
         self.reusable = reusable && width * height <= GPUIText.spareMask
-        var pixels: [UInt8] = []
-        pixels.reserveCapacity(colored ? width * height * 4 : (width * height + 3) & ~3)
-        for y in minY ... maxY {
+        let count = colored ? width * height * 4 : (width * height + 3) & ~3
+        if #available(macOS 10.14.4, *) {
+            let bytes = drawn.span
+            var pixels = [UInt8](repeating: 0, count: count)
+            var out = pixels.mutableSpan
             if colored || step == 1 {
-                pixels.append(contentsOf: bytes[(y * wide + minX) * step ..< (y * wide + maxX + 1) * step])
+                let rowBytes = width * step
+                var dst = 0
+                for y in minY ... maxY {
+                    let start = (y * wide + minX) * step
+                    let src = bytes.extracting(start ..< start + rowBytes)
+                    for i in 0 ..< rowBytes {
+                        out[dst + i] = src[i]
+                    }
+                    dst += rowBytes
+                }
             } else {
-                for x in minX ... maxX { pixels.append(bytes[(y * wide + x) * step + 3]) }
+                var dst = 0
+                for y in minY ... maxY {
+                    var offset = (y * wide + minX) * step + 3
+                    for _ in 0 ..< width {
+                        out[dst] = bytes[offset]
+                        dst += 1
+                        offset += step
+                    }
+                }
             }
+            self.pixels = pixels
+        } else {
+            var pixels: [UInt8] = []
+            pixels.reserveCapacity(count)
+            let base = drawn.startIndex
+            if colored || step == 1 {
+                for y in minY ... maxY {
+                    let start = base + (y * wide + minX) * step
+                    pixels.append(contentsOf: drawn[start ..< start + width * step])
+                }
+            } else {
+                for y in minY ... maxY {
+                    var offset = base + (y * wide + minX) * step + 3
+                    for _ in 0 ..< width {
+                        pixels.append(drawn[offset])
+                        offset += step
+                    }
+                }
+            }
+            while pixels.count % 4 != 0 { pixels.append(0) }
+            self.pixels = pixels
         }
-        while pixels.count % 4 != 0 { pixels.append(0) }
-        self.pixels = pixels
     }
 
     convenience init?(_ glyph: CGGlyph, box: CGRect, font: GPUIRasterFont, scale: CGFloat, origin: CGPoint, ink: CGColor, smooth: Bool, colorSpace: CGColorSpace?) {
@@ -130,6 +205,11 @@ struct GPUIFigureKey: Hashable {
     private(set) static var bytes = 0
     static let limit = 2 << 20
 
+    static func purge() {
+        masks.removeAll()
+        bytes = 0
+    }
+
     static func spot(_ figure: LoomBackgroundFigure, at offset: CGPoint, in canvas: CGRect, scale: CGFloat, color: UInt32) -> GPUIText.Spot? {
         let rects = figure.rects
         var radius: CGFloat?
@@ -177,6 +257,11 @@ final class GPUIGlyphFace {
     private static var faces: [Key: GPUIGlyphFace] = [:]
     private static var drawn = 0
     static let limit = 8192
+
+    static func purge() {
+        faces.removeAll()
+        drawn = 0
+    }
 
     private init(_ font: GPUIRasterFont, scale: CGFloat, ink: CGColor?, colorSpace: CGColorSpace?) {
         self.font = font
@@ -519,6 +604,12 @@ final class GPUIText: GPUIDrawing {
 
     private static let reach = 4
     private static var clusters: [Cluster: GPUIGlyph] = [:]
+
+    static func purge() {
+        clusters.removeAll()
+        GPUIFigureKey.purge()
+        GPUIGlyphFace.purge()
+    }
 
     private static func overlap(_ a: Spot, _ b: Spot) -> Bool { a.glyph.touches(b.glyph, dx: b.x - a.x, dy: b.y - a.y) }
 

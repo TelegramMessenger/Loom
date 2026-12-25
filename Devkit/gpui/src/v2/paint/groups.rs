@@ -733,6 +733,9 @@ impl Painter<'_, '_> {
                 let clip = state.shape(item);
                 state = state.with_content_mask(clip.bounds);
                 if clip.is_rounded() {
+                    if state.clip.is_empty() || state.alpha <= 0. {
+                        return Ok(());
+                    }
                     let cut = State { rounded: Some(clip), ..state };
                     let bends_border = single.op == 3
                         && scalar(single.p, 36) > 0.
@@ -740,6 +743,8 @@ impl Painter<'_, '_> {
                         && cut.shape(single).radii != state.shape(single).radii;
                     if simple && !bends_border && state.shape(single).fits_inside_corners_of(&clip) {
                         state = cut;
+                    } else if self.direct_rounded(scene, state, children.clone(), clip)? {
+                        return Ok(());
                     } else {
                         return self.isolate(scene, state, i);
                     }
@@ -787,4 +792,633 @@ impl Painter<'_, '_> {
         }
         self.draw(scene, state, children)
     }
+
+    fn direct_rounded(
+        &mut self,
+        scene: &mut Scene,
+        state: State,
+        children: Range<usize>,
+        clip_shape: Shape,
+    ) -> Result<bool> {
+        let clip = to_rounded(clip_shape);
+        let base = State {
+            rounded: None,
+            ..state
+        };
+        let mut entries = Vec::new();
+        if !collect_direct_rounded(self.items, children, base, clip_shape, &clip, &mut entries) {
+            return Ok(false);
+        }
+        let mut occupied = 0u8;
+        let mut live = 0usize;
+        for entry in &entries {
+            if entry.skipped {
+                continue;
+            }
+            live += 1;
+            if matches!(entry.kind, DirectKind::CornerQuad(None)) {
+                return Ok(false);
+            }
+            if entry.touched != 0 {
+                if occupied & entry.touched != 0 {
+                    return Ok(false);
+                }
+                occupied |= entry.touched;
+            }
+        }
+        if state.alpha < 1. && live > 1 {
+            return Ok(false);
+        }
+        for entry in entries {
+            if entry.skipped {
+                continue;
+            }
+            let item = self.items.at(entry.index);
+            match entry.kind {
+                DirectKind::InteriorLeaf => {
+                    self.draw(scene, entry.state, entry.index..entry.index + 1)?;
+                }
+                DirectKind::InteriorGroup => {
+                    self.group(scene, entry.state, entry.index)?;
+                }
+                DirectKind::CornerQuad(Some(shape)) => {
+                    entry.state.paint_quad_shape(scene, &item, shape);
+                }
+                DirectKind::CornerQuad(None) => unreachable!(),
+                DirectKind::CornerGradient => {
+                    let cut = State {
+                        rounded: Some(clip_shape),
+                        ..entry.state
+                    };
+                    self.draw(scene, cut, entry.index..entry.index + 1)?;
+                }
+                DirectKind::CornerSprite => {
+                    let cut = State {
+                        rounded: Some(clip_shape),
+                        ..entry.state
+                    };
+                    cut.image(scene, &item);
+                }
+                DirectKind::CornerTile => {
+                    let Some(image) = item.image else {
+                        continue;
+                    };
+                    let shape = entry.state.own_shape(&item);
+                    let vis = shape.bounds.intersect(&entry.state.clip);
+                    if vis.is_empty() {
+                        continue;
+                    }
+                    let dest = cover(vis);
+                    let source = floats::<4>(item.p, 48);
+                    let opacity = scalar(item.p, 64).clamp(0., 1.) * entry.state.alpha;
+                    let tile = image.tile;
+                    let (uv, clamp) = crate::rounded::tile_crop_uv(
+                        to_box(shape.bounds),
+                        to_box(vis),
+                        source,
+                        [tile.bounds.origin.x.0 as f32, tile.bounds.origin.y.0 as f32],
+                        [
+                            tile.bounds.size.width.0 as f32,
+                            tile.bounds.size.height.0 as f32,
+                        ],
+                    );
+                    gpu::tile(
+                        self.renderer,
+                        scene,
+                        entry.state,
+                        &tile,
+                        dest,
+                        vis,
+                        uv,
+                        clamp,
+                        opacity,
+                        Some(clip_shape),
+                    )?;
+                }
+            }
+        }
+        Ok(true)
+    }
+}
+
+enum DirectKind {
+    InteriorLeaf,
+    InteriorGroup,
+    CornerQuad(Option<Shape>),
+    CornerGradient,
+    CornerSprite,
+    CornerTile,
+}
+
+struct DirectEntry {
+    index: usize,
+    state: State,
+    kind: DirectKind,
+    touched: u8,
+    vis: crate::rounded::BoxRect,
+    plain_quad: bool,
+    skipped: bool,
+}
+
+fn to_box(r: Rect) -> crate::rounded::BoxRect {
+    crate::rounded::BoxRect::new(r.origin.x.0, r.origin.y.0, r.size.width.0, r.size.height.0)
+}
+
+fn to_rounded(shape: Shape) -> crate::rounded::RoundedClip {
+    crate::rounded::RoundedClip {
+        bounds: to_box(shape.bounds),
+        radii: [
+            shape.radii.top_left.0,
+            shape.radii.top_right.0,
+            shape.radii.bottom_right.0,
+            shape.radii.bottom_left.0,
+        ],
+        continuous: shape.curve == CornerCurve::Continuous,
+    }
+}
+
+fn radii_from_array(r: [f32; 4]) -> Radii {
+    Radii {
+        top_left: Px(r[0]),
+        top_right: Px(r[1]),
+        bottom_right: Px(r[2]),
+        bottom_left: Px(r[3]),
+    }
+}
+
+fn has_backdrop_or_blend(items: Records<'_>, range: Range<usize>) -> bool {
+    items.iter(range).any(|item| matches!(item.op, 69 | 72))
+}
+
+fn skip_occluded_quads(
+    out: &mut [DirectEntry],
+    vis: crate::rounded::BoxRect,
+    bounds: crate::rounded::BoxRect,
+) {
+    for entry in out {
+        if entry.plain_quad && !entry.skipped && vis.covers(entry.vis) && bounds.covers(entry.vis) {
+            entry.skipped = true;
+        }
+    }
+}
+
+fn collect_direct_rounded(
+    items: Records<'_>,
+    range: Range<usize>,
+    state: State,
+    clip_shape: Shape,
+    clip: &crate::rounded::RoundedClip,
+    out: &mut Vec<DirectEntry>,
+) -> bool {
+    if state.clip.is_empty() || state.alpha <= 0. {
+        return true;
+    }
+    let mut idx = range.start;
+    while idx < range.end {
+        if out.len() >= 2048 {
+            return false;
+        }
+        let item = items.at(idx);
+        let next = item.end + 1;
+        match item.op {
+            7 => {
+                let inner_shape = state.own_shape(&item);
+                let inner_state = state.with_content_mask(inner_shape.bounds);
+                if inner_state.clip.is_empty() {
+                    idx = next;
+                    continue;
+                }
+                if !inner_shape.is_rounded() {
+                    if !collect_direct_rounded(
+                        items,
+                        idx + 1..item.end,
+                        inner_state,
+                        clip_shape,
+                        clip,
+                        out,
+                    ) {
+                        return false;
+                    }
+                } else {
+                    if has_backdrop_or_blend(items, idx + 1..item.end) {
+                        return false;
+                    }
+                    let vis = to_box(inner_state.clip);
+                    let own_radii = [
+                        inner_shape.radii.top_left.0,
+                        inner_shape.radii.top_right.0,
+                        inner_shape.radii.bottom_right.0,
+                        inner_shape.radii.bottom_left.0,
+                    ];
+                    let covered = to_box(state.clip).covers(to_box(inner_shape.bounds));
+                    let check_rect = if covered {
+                        to_box(inner_shape.bounds)
+                    } else {
+                        vis
+                    };
+                    let check_radii = if covered { own_radii } else { [0.; 4] };
+                    if crate::rounded::touched_corners(clip, check_rect, check_radii) == 0
+                        && crate::rounded::clears_fractional_edges(clip.bounds, vis)
+                    {
+                        out.push(DirectEntry {
+                            index: idx,
+                            state,
+                            kind: DirectKind::InteriorGroup,
+                            touched: 0,
+                            vis,
+                            plain_quad: false,
+                            skipped: false,
+                        });
+                    } else {
+                        return false;
+                    }
+                }
+            }
+            11 => {
+                let m = state.matrix.pre_concat(transform(item.p));
+                if !m.is_finite() {
+                    return false;
+                }
+                if m.invert().is_none() {
+                    idx = next;
+                    continue;
+                }
+                let nonuniform = (m.sx - m.sy).abs() > 1e-2 * m.sx.abs().max(m.sy.abs());
+                if m.kx == 0. && m.ky == 0. && m.sx > 0. && m.sy > 0. && !nonuniform {
+                    let inner_state = State { matrix: m, ..state };
+                    if !collect_direct_rounded(
+                        items,
+                        idx + 1..item.end,
+                        inner_state,
+                        clip_shape,
+                        clip,
+                        out,
+                    ) {
+                        return false;
+                    }
+                } else {
+                    if has_backdrop_or_blend(items, idx + 1..item.end) {
+                        return false;
+                    }
+                    let vis = measure(items, idx..next, state.matrix).intersect(&state.clip);
+                    if vis.is_empty() {
+                        idx = next;
+                        continue;
+                    }
+                    let vis_box = to_box(vis);
+                    if crate::rounded::touched_corners(clip, vis_box, [0.; 4]) == 0
+                        && crate::rounded::clears_fractional_edges(clip.bounds, vis_box)
+                    {
+                        out.push(DirectEntry {
+                            index: idx,
+                            state,
+                            kind: DirectKind::InteriorGroup,
+                            touched: 0,
+                            vis: vis_box,
+                            plain_quad: false,
+                            skipped: false,
+                        });
+                    } else {
+                        return false;
+                    }
+                }
+            }
+            9 => {
+                let opacity = scalar(item.p, 0).clamp(0., 1.);
+                if opacity <= 0. {
+                    idx = next;
+                    continue;
+                }
+                if opacity >= 1. {
+                    if !collect_direct_rounded(
+                        items,
+                        idx + 1..item.end,
+                        state,
+                        clip_shape,
+                        clip,
+                        out,
+                    ) {
+                        return false;
+                    }
+                } else {
+                    if has_backdrop_or_blend(items, idx + 1..item.end) {
+                        return false;
+                    }
+                    let vis = measure(items, idx + 1..item.end, state.matrix).intersect(&state.clip);
+                    if vis.is_empty() {
+                        idx = next;
+                        continue;
+                    }
+                    let vis_box = to_box(vis);
+                    if crate::rounded::touched_corners(clip, vis_box, [0.; 4]) == 0
+                        && crate::rounded::clears_fractional_edges(clip.bounds, vis_box)
+                    {
+                        out.push(DirectEntry {
+                            index: idx,
+                            state,
+                            kind: DirectKind::InteriorGroup,
+                            touched: 0,
+                            vis: vis_box,
+                            plain_quad: false,
+                            skipped: false,
+                        });
+                    } else {
+                        return false;
+                    }
+                }
+            }
+            66 | 70 | 74 => {
+                if has_backdrop_or_blend(items, idx + 1..item.end) {
+                    return false;
+                }
+                let vis = measure(items, idx..next, state.matrix).intersect(&state.clip);
+                if vis.is_empty() {
+                    idx = next;
+                    continue;
+                }
+                let vis_box = to_box(vis);
+                if crate::rounded::touched_corners(clip, vis_box, [0.; 4]) == 0
+                    && crate::rounded::clears_fractional_edges(clip.bounds, vis_box)
+                {
+                    out.push(DirectEntry {
+                        index: idx,
+                        state,
+                        kind: DirectKind::InteriorGroup,
+                        touched: 0,
+                        vis: vis_box,
+                        plain_quad: false,
+                        skipped: false,
+                    });
+                } else {
+                    return false;
+                }
+            }
+            6 => {
+                let vis = map(path_bounds(&item), state.matrix).intersect(&state.clip);
+                if vis.is_empty() {
+                    idx = next;
+                    continue;
+                }
+                let vis_box = to_box(vis);
+                if crate::rounded::touched_corners(clip, vis_box, [0.; 4]) == 0
+                    && crate::rounded::clears_fractional_edges(clip.bounds, vis_box)
+                {
+                    out.push(DirectEntry {
+                        index: idx,
+                        state,
+                        kind: DirectKind::InteriorLeaf,
+                        touched: 0,
+                        vis: vis_box,
+                        plain_quad: false,
+                        skipped: false,
+                    });
+                } else {
+                    return false;
+                }
+            }
+            21 => {
+                let [x, y, w, h, wide, tall, opacity] = floats(item.p, 16);
+                if w <= 0. || h <= 0. || wide <= 0. || tall <= 0. || opacity <= 0. {
+                    idx = next;
+                    continue;
+                }
+                let m = state.matrix;
+                let area = rect(m.sx * x + m.tx, m.sy * y + m.ty, m.sx * w, m.sy * h);
+                let vis = area.intersect(&state.clip);
+                if vis.is_empty() {
+                    idx = next;
+                    continue;
+                }
+                let vis_box = to_box(vis);
+                if crate::rounded::touched_corners(clip, vis_box, [0.; 4]) == 0
+                    && crate::rounded::clears_fractional_edges(clip.bounds, vis_box)
+                {
+                    out.push(DirectEntry {
+                        index: idx,
+                        state,
+                        kind: DirectKind::InteriorLeaf,
+                        touched: 0,
+                        vis: vis_box,
+                        plain_quad: false,
+                        skipped: false,
+                    });
+                } else {
+                    return false;
+                }
+            }
+            3 => {
+                let shape = state.own_shape(&item);
+                if shape.bounds.is_empty() {
+                    idx = next;
+                    continue;
+                }
+                let fill = word(item.p, 32);
+                let border_w = scalar(item.p, 36).max(0.) * state.matrix.sx.min(state.matrix.sy);
+                let border = word(item.p, 40);
+                let shadow_color = word(item.p, 60);
+                let has_fill = fill & 255 != 0;
+                let has_border = border_w > 0. && border & 255 != 0;
+                let has_shadow = shadow_color & 255 != 0;
+                if !has_fill && !has_border && !has_shadow {
+                    idx = next;
+                    continue;
+                }
+                let mut total = shape.bounds;
+                if has_shadow {
+                    let [dx, dy, blur, spread] = floats(item.p, 44);
+                    let m = state.matrix;
+                    let scale = m.sx.min(m.sy);
+                    let sb = (shape.bounds + point(Px(dx * m.sx), Px(dy * m.sy)))
+                        .dilate(Px(spread * scale));
+                    if !sb.is_empty() {
+                        let br = shadow_sigma(blur.max(0.) * scale);
+                        total = join(total, sb.dilate(Px(br * 3.)));
+                    }
+                }
+                let vis = total.intersect(&state.clip);
+                if vis.is_empty() {
+                    idx = next;
+                    continue;
+                }
+                let vis_box = to_box(vis);
+                let own_radii = [
+                    shape.radii.top_left.0,
+                    shape.radii.top_right.0,
+                    shape.radii.bottom_right.0,
+                    shape.radii.bottom_left.0,
+                ];
+                let covered = !has_shadow && to_box(state.clip).covers(to_box(shape.bounds));
+                let check_rect = if covered { to_box(shape.bounds) } else { vis_box };
+                let check_radii = if covered { own_radii } else { [0.; 4] };
+                let touched = crate::rounded::touched_corners(clip, check_rect, check_radii);
+                let plain_quad = !has_shadow && !has_border;
+                if plain_quad
+                    && fill & 255 == 255
+                    && state.alpha >= 1.
+                    && own_radii == [0.; 4]
+                {
+                    skip_occluded_quads(out, vis_box, to_box(shape.bounds));
+                }
+                if touched == 0 && crate::rounded::clears_fractional_edges(clip.bounds, vis_box) {
+                    out.push(DirectEntry {
+                        index: idx,
+                        state,
+                        kind: DirectKind::InteriorLeaf,
+                        touched: 0,
+                        vis: vis_box,
+                        plain_quad,
+                        skipped: false,
+                    });
+                } else if !has_shadow {
+                    let next_radii = crate::rounded::subrect_corner_radii(
+                        clip,
+                        to_box(shape.bounds),
+                        own_radii,
+                        shape.curve == CornerCurve::Continuous,
+                        touched,
+                    );
+                    let final_shape = next_radii.and_then(|r| {
+                        let clamped = radii_from_array(r).clamp_radii_for_quad_size(shape.bounds.size);
+                        if has_border && clamped != shape.radii {
+                            None
+                        } else {
+                            Some(Shape {
+                                bounds: shape.bounds,
+                                radii: clamped,
+                                curve: clip_shape.curve,
+                            })
+                        }
+                    });
+                    if final_shape.is_none() && !plain_quad {
+                        return false;
+                    }
+                    out.push(DirectEntry {
+                        index: idx,
+                        state,
+                        kind: DirectKind::CornerQuad(final_shape),
+                        touched,
+                        vis: vis_box,
+                        plain_quad,
+                        skipped: false,
+                    });
+                } else {
+                    return false;
+                }
+            }
+            5 => {
+                let Some(image) = item.image else {
+                    idx = next;
+                    continue;
+                };
+                let shape = state.own_shape(&item);
+                let [_, _, sw, sh] = floats(item.p, 48);
+                let opacity = scalar(item.p, 64).clamp(0., 1.);
+                let vis = shape.bounds.intersect(&state.clip);
+                if vis.is_empty() || sw <= 0. || sh <= 0. || opacity <= 0. {
+                    idx = next;
+                    continue;
+                }
+                let vis_box = to_box(vis);
+                let own_radii = [
+                    shape.radii.top_left.0,
+                    shape.radii.top_right.0,
+                    shape.radii.bottom_right.0,
+                    shape.radii.bottom_left.0,
+                ];
+                if image.opaque
+                    && image.kept.is_none()
+                    && opacity * state.alpha >= 1.
+                    && own_radii == [0.; 4]
+                {
+                    skip_occluded_quads(out, vis_box, to_box(shape.bounds));
+                }
+                let covered = to_box(state.clip).covers(to_box(shape.bounds));
+                let check_rect = if covered { to_box(shape.bounds) } else { vis_box };
+                let check_radii = if covered { own_radii } else { [0.; 4] };
+                let touched = crate::rounded::touched_corners(clip, check_rect, check_radii);
+                if touched == 0 && crate::rounded::clears_fractional_edges(clip.bounds, vis_box) {
+                    out.push(DirectEntry {
+                        index: idx,
+                        state,
+                        kind: DirectKind::InteriorLeaf,
+                        touched: 0,
+                        vis: vis_box,
+                        plain_quad: false,
+                        skipped: false,
+                    });
+                } else if shape.bounds == clip_shape.bounds
+                    && (shape.curve == clip_shape.curve || own_radii == [0.; 4])
+                {
+                    out.push(DirectEntry {
+                        index: idx,
+                        state,
+                        kind: DirectKind::CornerSprite,
+                        touched,
+                        vis: vis_box,
+                        plain_quad: false,
+                        skipped: false,
+                    });
+                } else if image.kept.is_none() && own_radii == [0.; 4] {
+                    out.push(DirectEntry {
+                        index: idx,
+                        state,
+                        kind: DirectKind::CornerTile,
+                        touched,
+                        vis: vis_box,
+                        plain_quad: false,
+                        skipped: false,
+                    });
+                } else {
+                    return false;
+                }
+            }
+            4 | 64 | 65 => {
+                let shape = state.own_shape(&item);
+                let vis = shape.bounds.intersect(&state.clip);
+                if vis.is_empty() {
+                    idx = next;
+                    continue;
+                }
+                let vis_box = to_box(vis);
+                let own_radii = [
+                    shape.radii.top_left.0,
+                    shape.radii.top_right.0,
+                    shape.radii.bottom_right.0,
+                    shape.radii.bottom_left.0,
+                ];
+                let covered = to_box(state.clip).covers(to_box(shape.bounds));
+                let check_rect = if covered { to_box(shape.bounds) } else { vis_box };
+                let check_radii = if covered { own_radii } else { [0.; 4] };
+                let touched = crate::rounded::touched_corners(clip, check_rect, check_radii);
+                if touched == 0 && crate::rounded::clears_fractional_edges(clip.bounds, vis_box) {
+                    out.push(DirectEntry {
+                        index: idx,
+                        state,
+                        kind: DirectKind::InteriorLeaf,
+                        touched: 0,
+                        vis: vis_box,
+                        plain_quad: false,
+                        skipped: false,
+                    });
+                } else if shape.bounds == clip_shape.bounds
+                    && (shape.curve == clip_shape.curve || own_radii == [0.; 4])
+                {
+                    out.push(DirectEntry {
+                        index: idx,
+                        state,
+                        kind: DirectKind::CornerGradient,
+                        touched,
+                        vis: vis_box,
+                        plain_quad: false,
+                        skipped: false,
+                    });
+                } else {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        idx = next;
+    }
+    true
 }

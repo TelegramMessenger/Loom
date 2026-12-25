@@ -134,6 +134,7 @@ pub(super) struct Texture {
     key: AtlasKey,
     pub tile: AtlasTile,
     pub kept: Option<Kept>,
+    pub opaque: bool,
 }
 
 impl Drop for Texture {
@@ -185,6 +186,7 @@ impl Texture {
         bgra: &[u8],
         kept: Option<Kept>,
     ) -> Result<Rc<Self>> {
+        let opaque = kept.is_none() && crate::rounded::is_opaque_bgra(bgra);
         let key = AtlasKey::Image(RenderImageParams {
             image_id: ImageId(NEXT_TILE.replace(NEXT_TILE.get() + 1)),
             frame_index: 0,
@@ -198,6 +200,7 @@ impl Texture {
             key,
             tile,
             kept,
+            opaque,
         }))
     }
 
@@ -263,6 +266,7 @@ impl Texture {
             key,
             tile,
             kept,
+            opaque: false,
         }))
     }
 }

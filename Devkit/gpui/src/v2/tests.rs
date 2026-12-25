@@ -3912,3 +3912,208 @@ fn a_shadow_far_down_a_slightly_uneven_group_stays_under_its_caster() {
     let (near, far) = (shown(0.), shown(50000.));
     assert!(furthest(&near, &far) <= 2, "{}", furthest(&near, &far));
 }
+
+#[test]
+fn direct_rounded_sheet_draws_without_offscreen_target_and_matches_isolated() {
+    let build = |curve: u32, force_isolate: bool| {
+        let mut list = List::new();
+        list.quad([0., 0., 240., 240.], 0x102030ff);
+        list.push(7, &[F(16.), F(24.), F(208.), F(200.), F(24.), F(24.), 0, 0, curve]);
+        if force_isolate {
+            list.push(74, &[]);
+        }
+        list.quad([16., 24., 208., 200.], WHITE);
+        list.push(
+            3,
+            &[F(100.), F(32.), F(40.), F(6.), F(3.), F(3.), F(3.), F(3.), 0x808080ff, 0, 0, 0, 0, 0, 0, 0],
+        );
+        list.quad([24., 72., 192., 36.], RED);
+        list.quad([24., 116., 192., 36.], GREEN);
+        list.quad([24., 160., 192., 36.], BLUE);
+        if force_isolate {
+            list.push(75, &[]);
+        }
+        list.push(8, &[]);
+        list.finish()
+    };
+    for curve in [0, 1] {
+        let direct_frame = build(curve, false);
+        let isolated_frame = build(curve, true);
+        let mut s = surface(240, 240);
+        let direct = s.read(&direct_frame).unwrap();
+        assert_eq!((s.cache.rasters, s.cache.targets), (0, 0), "curve {curve}");
+        let mut ref_surface = surface(240, 240);
+        let isolated = ref_surface.read(&isolated_frame).unwrap();
+        assert!(ref_surface.cache.rasters > 0, "curve {curve}");
+        assert!(furthest(&direct, &isolated) <= 1, "curve {curve} diff {}", furthest(&direct, &isolated));
+        assert_partial_matches_full(&isolated_frame, &direct_frame, 240, 240);
+    }
+}
+
+#[test]
+fn direct_rounded_cropped_photo_and_video_badge_match_isolated() {
+    let bytes = picture(64, 32, 0, |x, y| {
+        [(x * 4) as u8, (y * 8) as u8, ((x + y) * 3) as u8, 255]
+    });
+    let build = |curve: u32, force_isolate: bool| {
+        let mut list = List::new();
+        upload_picture(&mut list, 64, 32, &bytes);
+        list.quad([0., 0., 220., 140.], 0x181818ff);
+        list.push(7, &[F(10.), F(10.), F(200.), F(120.), F(20.), F(20.), F(20.), F(20.), curve]);
+        if force_isolate {
+            list.push(74, &[]);
+        }
+        list.push(7, &[F(10.), F(10.), F(200.), F(120.), 0, 0, 0, 0]);
+        list.quad([10., 10., 200., 120.], RED);
+        list.push(
+            5,
+            &[1, 0, 1, 0, F(-10.), F(10.), F(240.), F(120.), 0, 0, 0, 0, 0, 0, F(1.), F(1.), F(1.)],
+        );
+        list.push(8, &[]);
+        list.push(
+            3,
+            &[F(140.), F(92.), F(60.), F(28.), F(14.), F(14.), F(14.), F(14.), 0x00000080, 0, 0, 0, 0, 0, 0, 0],
+        );
+        list.quad([152., 100., 36., 12.], WHITE);
+        if force_isolate {
+            list.push(75, &[]);
+        }
+        list.push(8, &[]);
+        list.finish()
+    };
+    for curve in [0, 1] {
+        let direct_frame = build(curve, false);
+        let isolated_frame = build(curve, true);
+        let mut s = surface(220, 140);
+        let direct = s.read(&direct_frame).unwrap();
+        assert_eq!((s.cache.rasters, s.cache.targets), (0, 0), "curve {curve}");
+        let mut ref_surface = surface(220, 140);
+        let isolated = ref_surface.read(&isolated_frame).unwrap();
+        assert!(ref_surface.cache.rasters > 0, "curve {curve}");
+        assert!(furthest(&direct, &isolated) <= 1, "curve {curve} diff {}", furthest(&direct, &isolated));
+    }
+}
+
+#[test]
+fn direct_rounded_album_four_photos_match_isolated() {
+    let bytes = picture(32, 32, 0, |x, y| {
+        [(x * 7) as u8, (y * 7) as u8, 180, 255]
+    });
+    let build = |curve: u32, force_isolate: bool| {
+        let mut list = List::new();
+        upload_picture(&mut list, 32, 32, &bytes);
+        list.quad([0., 0., 220., 220.], WHITE);
+        list.push(7, &[F(10.), F(10.), F(200.), F(200.), F(18.), F(18.), F(18.), F(18.), curve]);
+        if force_isolate {
+            list.push(74, &[]);
+        }
+        let cells = [
+            ([10., 10., 200., 120.], [10., -10., 200., 160.]),
+            ([10., 132., 64., 78.], [2., 132., 80., 78.]),
+            ([76., 132., 66., 78.], [76., 132., 66., 78.]),
+            ([144., 132., 66., 78.], [136., 132., 82., 78.]),
+        ];
+        for (cell, img) in cells {
+            list.push(7, &[F(cell[0]), F(cell[1]), F(cell[2]), F(cell[3]), 0, 0, 0, 0]);
+            list.quad(cell, GREEN);
+            list.push(
+                5,
+                &[1, 0, 1, 0, F(img[0]), F(img[1]), F(img[2]), F(img[3]), 0, 0, 0, 0, 0, 0, F(1.), F(1.), F(1.)],
+            );
+            list.push(8, &[]);
+        }
+        list.quad([84., 184., 48., 18.], 0x00000088);
+        if force_isolate {
+            list.push(75, &[]);
+        }
+        list.push(8, &[]);
+        list.finish()
+    };
+    for curve in [0, 1] {
+        let direct_frame = build(curve, false);
+        let isolated_frame = build(curve, true);
+        let mut s = surface(220, 220);
+        let direct = s.read(&direct_frame).unwrap();
+        assert_eq!((s.cache.rasters, s.cache.targets), (0, 0), "curve {curve}");
+        let mut ref_surface = surface(220, 220);
+        let isolated = ref_surface.read(&isolated_frame).unwrap();
+        assert!(ref_surface.cache.rasters > 0, "curve {curve}");
+        assert!(furthest(&direct, &isolated) <= 1, "curve {curve} diff {}", furthest(&direct, &isolated));
+    }
+}
+
+#[test]
+fn direct_rounded_falls_back_when_two_visible_children_share_a_corner() {
+    let mut list = List::new();
+    list.quad([0., 0., 120., 120.], WHITE);
+    list.push(7, &[F(10.), F(10.), F(100.), F(100.), F(20.), F(20.), F(20.), F(20.)]);
+    list.quad([10., 10., 100., 100.], 0xff000080);
+    list.quad([10., 10., 100., 100.], 0x0000ff80);
+    list.push(8, &[]);
+    let mut s = surface(120, 120);
+    let _ = s.read(&list.finish()).unwrap();
+    assert!(s.cache.rasters > 0);
+}
+
+#[test]
+fn idle_releases_cached_layers_pool_and_scene() {
+    let frame = |alpha: f32| {
+        let mut list = List::new();
+        list.quad([0., 0., 160., 160.], WHITE);
+        list.push(9, &[F(alpha)]);
+        list.quad([10., 10., 100., 100.], RED);
+        list.quad([40., 40., 100., 100.], BLUE);
+        list.push(10, &[]);
+        list.finish()
+    };
+    let mut s = surface(160, 160);
+    for step in 0..3 {
+        let _ = s.read(&frame(0.5 + step as f32 * 0.1)).unwrap();
+    }
+    assert!(s.cache.layer_count() > 0);
+    assert!(s.cache.target_bytes().0 > 0);
+    s.idle(false);
+    assert_eq!(s.cache.target_bytes().1, 0);
+    s.idle(true);
+    assert_eq!(s.cache.layer_count(), 0);
+    assert_eq!(s.cache.target_bytes(), (0, 0));
+    assert!(s.scene.quads.is_empty());
+    assert!(s.scene.customs.is_empty());
+    assert!(!s.painted);
+    let next = frame(0.75);
+    assert_eq!(s.read(&next).unwrap(), surface(160, 160).read(&next).unwrap());
+}
+
+#[test]
+fn draw_if_needed_clears_scene_after_successful_encode() {
+    use gpui_renderer_metal::FrameEvent;
+    use objc2_quartz_core::CAMetalLayer;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let layer = CAMetalLayer::new();
+    let renderer = MetalRenderer::from_layer(Default::default(), &layer, true).unwrap();
+    let mut s = Surface::new(renderer, 128, 128, 1.).unwrap();
+
+    let mut list = List::new();
+    list.quad([0., 0., 128., 128.], WHITE);
+    let frame = list.finish();
+
+    let count = Arc::new(AtomicUsize::new(0));
+    let flag = count.clone();
+    s.renderer.observer = Some(Arc::new(move |event| {
+        if matches!(event, FrameEvent::Encoded { .. }) {
+            flag.fetch_add(1, Ordering::Relaxed);
+        }
+    }));
+    s.prepare(&[&frame]).unwrap();
+    assert!(!s.scene.quads.is_empty());
+    s.draw_if_needed();
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+    assert!(s.scene.quads.is_empty());
+    assert!(!s.painted);
+
+    s.prepare(&[&frame]).unwrap();
+    s.draw_if_needed();
+    assert_eq!(count.load(Ordering::Relaxed), 1);
+}
