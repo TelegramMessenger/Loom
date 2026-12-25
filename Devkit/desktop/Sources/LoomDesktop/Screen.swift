@@ -1420,7 +1420,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     @discardableResult
     private func liftRow(_ reorder: Reorder) -> Bool {
-        guard reorder.lift() else {
+        guard reorder.lift(at: reorder.slot.origin) else {
             painter.reorder = nil
             return false
         }
@@ -1478,9 +1478,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         guard let reorder = painter.reorder else { return }
         let moves = reorder.drag.hasMoved && reorder.reconcile(in: self)
         painter.reorder = nil
-        if moves {
-            runtime.performMove(reorder.loop, from: reorder.drag.from, to: reorder.drag.hole)
-        }
+        reorder.finish(emit: moves)
         loom_host_redraw()
     }
 
@@ -1588,10 +1586,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     private func checkReorder() {
         guard let reorder = painter.reorder else { return }
-        if !reorder.drag.isLanding, isBusy(reorder.row) {
-            cancelReorder()
-        } else if reorder.drag.isActive, !reorder.isCurrent {
-            painter.reorder = nil
+        switch reorder.fate(isBusy: isBusy(reorder.row)) {
+        case .goesOn: break
+        case .reverts: cancelReorder()
+        case .ends: painter.reorder = nil
         }
     }
 

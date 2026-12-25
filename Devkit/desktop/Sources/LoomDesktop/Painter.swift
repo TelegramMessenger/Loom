@@ -120,9 +120,7 @@ final class Painter {
     var textDrag: TextDrag?
     var selectionInk: ((Element) -> Ink?)?
     var found: [ObjectIdentifier: [FoundMark]] = [:]
-    var reorder: Reorder? {
-        didSet { if oldValue !== reorder { oldValue?.releaseOrder() } }
-    }
+    var reorder: Reorder?
     private var liftedCanvas: Canvas?
     var holdsRaised = false
     private var held: [Held] = []
