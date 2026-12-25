@@ -50,31 +50,45 @@ pub(super) fn step((width, height): (u32, u32), side: u32) -> u32 {
 
 pub(super) fn shrunk<const N: usize>(bytes: &[u8], width: u32, step: u32) -> Vec<u8> {
     let (across, step) = (width as usize * N, step as usize);
+    let height = bytes.len() / across;
     let mut sums = vec![0_u16; across];
-    let mut means = vec![0_u8; across];
-    let mut pixels = Vec::with_capacity(bytes.len().div_ceil(N * step));
+    let mut means = if (2..=4).contains(&step) { vec![0_u8; across] } else { Vec::new() };
+    let mut pixels = Vec::with_capacity((width as usize).div_ceil(step) * height.div_ceil(step));
     for rows in bytes.chunks(across * step) {
         add_rows(rows, across, &mut sums);
         let down = rows.len() / across;
-        match step {
-            2 => average_all::<N, 2>(&sums, &mut means),
-            3 => average_all::<N, 3>(&sums, &mut means),
-            4 => average_all::<N, 4>(&sums, &mut means),
-            _ => {}
-        }
         let is_averaged = down == step && (2..=4).contains(&step);
-        let whole = if is_averaged { across / (step * N) } else { 0 };
-        pixels.extend(means.chunks_exact(step * N).take(whole).map(
-            |mean| match mean.first_chunk() {
-                Some(next) if N == 3 => (u32::from_ne_bytes(*next) | OPAQUE).to_ne_bytes(),
-                _ => word(mean.as_chunks::<N>().0.first().unwrap_or(&[0; N])),
-            },
-        ));
-        pixels.extend(
-            sums[whole * step * N..]
-                .chunks(step * N)
-                .map(|column| average::<N>(column, down)),
-        );
+        if is_averaged {
+            match step {
+                2 => average_all::<N, 2>(&sums, &mut means),
+                3 => average_all::<N, 3>(&sums, &mut means),
+                4 => average_all::<N, 4>(&sums, &mut means),
+                _ => {}
+            }
+            let whole = across / (step * N);
+            pixels.extend(means.chunks_exact(step * N).take(whole).map(
+                |mean| match mean.first_chunk() {
+                    Some(next) if N == 3 => (u32::from_ne_bytes(*next) | OPAQUE).to_ne_bytes(),
+                    _ => word(mean.as_chunks::<N>().0.first().unwrap_or(&[0; N])),
+                },
+            ));
+            pixels.extend(
+                sums[whole * step * N..]
+                    .chunks(step * N)
+                    .map(|column| average::<N>(column, down)),
+            );
+        } else {
+            let full_count = (step * down) as u32;
+            let share = ((1_u64 << 32) + u64::from(full_count) - 1) / u64::from(full_count);
+            let mut columns = sums.chunks_exact(step * N);
+            for column in columns.by_ref() {
+                pixels.push(average_full::<N>(column, full_count, share));
+            }
+            let tail = columns.remainder();
+            if !tail.is_empty() {
+                pixels.push(average::<N>(tail, down));
+            }
+        }
     }
     pixels.into_flattened()
 }
@@ -118,6 +132,16 @@ fn average_all<const N: usize, const STEP: usize>(sums: &[u16], means: &mut [u8]
         let total = parts.iter().fold(count / 2, |total, part| total + part[at]);
         *mean = ((u32::from(total) * share) >> 16) as u8;
     }
+}
+
+fn average_full<const N: usize>(column: &[u16], count: u32, share: u64) -> Word {
+    let mut total = [count / 2; N];
+    for pixel in column.as_chunks::<N>().0 {
+        for (total, sum) in total.iter_mut().zip(pixel) {
+            *total += u32::from(*sum);
+        }
+    }
+    word(&total.map(|total| ((u64::from(total) * share) >> 32) as u8))
 }
 
 fn average<const N: usize>(column: &[u16], down: usize) -> Word {
