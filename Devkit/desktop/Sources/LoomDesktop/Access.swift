@@ -202,7 +202,8 @@ struct Access {
             node.allowed.formUnion(allowed(e))
             node.text = [.field, .area, .search].contains(node.role) ? fieldText(e) : nil
             if node.text != nil, !s.disabled { node.allowed.insert(.select) }
-            node.names = screen.rowMoves(e).map(\.name) + Self.names(e).map(\.name) + Self.swipes(e).map(\.title) + screen.chartSteps(e).map(\.name)
+            let swipes = LoomSwipeAction.offered(to: e)?.options.map(\.title) ?? []
+            node.names = screen.rowMoves(e).map(\.name) + LoomNamedAction.offered(by: e).map(\.name) + swipes + screen.chartSteps(e).map(\.name)
             if hidesText { (node.value, node.range) = ("", nil) }
             node.link = e.singleLink(in: text)
             if node.link != nil, !s.disabled { node.allowed.insert(.press) }
@@ -236,20 +237,6 @@ struct Access {
         let name = e.style.accessibilityRole
         return LoomAccessibilityRole.exposesChildren(named: name) || LoomAccessibilityRole(named: name) == .tabGroup
     }
-
-    static func names(_ e: Element) -> [(index: Int, name: String)] {
-        guard e.style.onAccessibilityAction != nil, !e.style.disabled else { return [] }
-        let names = e.style.accessibilityActions
-        return (names.isEmpty ? [e.style.accessibilityAction] : names).enumerated().compactMap { $1.isEmpty ? nil : ($0, $1) }
-    }
-
-    static func swipes(_ e: Element) -> [SwipeOption] {
-        guard !e.style.disabled, let row = swipeRow(e) else { return [] }
-        let named = names(e).map(\.name)
-        return SwipeOption.all(row).filter { !$0.title.isEmpty && !named.contains($0.title) }
-    }
-
-    static func swipeRow(_ e: Element) -> Element? { sequence(first: e, next: \.parent).first { $0.style.onReveal != nil } }
 
     private func allowed(_ e: Element) -> Allowed {
         let s = e.style

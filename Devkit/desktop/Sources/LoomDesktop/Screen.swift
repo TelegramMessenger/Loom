@@ -4106,7 +4106,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             guard node.enabled, !s.disabled else { return }
             return open(e, link)
         }
-        guard !s.disabled || (action == .press && s.onTap != nil) else { return }
+        guard !s.disabled || action == .named || (action == .press && s.onTap != nil) else { return }
         if e.kind == .timePicker { return adjust(e, Int(node.part) - 1, action, to: value) }
         if e.kind == .codeField { return action == .focus && node.part > 0 ? focus(e, cell: Int(node.part) - 1) : () }
         switch action {
@@ -4154,15 +4154,14 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             refresh(field)
             onFieldSync?(field, true)
         case .named:
-            let moves = rowMoves(e), names = Access.names(e), swipes = Access.swipes(e), charts = chartSteps(e)
+            let moves = rowMoves(e), names = LoomNamedAction.offered(by: e), swipe = LoomSwipeAction.offered(to: e), swipes = swipe?.options ?? [], charts = chartSteps(e)
             guard let position = Int(exactly: value), node.names.indices.contains(position), moves.map(\.name) + names.map(\.name) + swipes.map(\.title) + charts.map(\.name) == node.names else { return }
             if moves.indices.contains(position) { return moveRow(of: e, by: moves[position].offset) }
             let index = position - moves.count
             if names.indices.contains(index) {
-                guard let named = s.onAccessibilityAction else { return }
-                runtime.perform(action: named, on: e, arguments: [.int(names[index].index)], directInput: true)
+                runtime.perform(action: names[index].action, on: e, arguments: [.int(names[index].index)], directInput: true)
             } else if swipes.indices.contains(index - names.count) {
-                guard let row = Access.swipeRow(e), let action = row.style.onReveal else { return }
+                guard let row = swipe?.row, let action = LoomSwipeAction.action(for: swipes[index - names.count].id, of: row) else { return }
                 runtime.perform(action: action, on: row, arguments: [.string(swipes[index - names.count].id)], directInput: true)
             } else {
                 let step = charts[index - names.count - swipes.count].step
