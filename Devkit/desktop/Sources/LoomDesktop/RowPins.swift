@@ -113,7 +113,7 @@ final class RowPins {
             (self.before, self.release) = (nil, nil)
             if release.duration > 0, !screen.reducesMotion { move(from: before, release.duration, LoomTimingCurve(release.timing), at: time) }
         }
-        let reported = heldState.report(now, to: runtime)
+        let reported = LoomRowPinHeldState.report(heldState.update(now), to: runtime)
         return noteScroll(LoomRowPinScrollView(scroll: scroll, rows: rows), screen) || reported
     }
 

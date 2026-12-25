@@ -3506,8 +3506,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.field?.session == session || painter.timeEntry?.session == session ? self : nested.values.lazy.compactMap { $0.owner(session) }.first
     }
 
-    func edit(_ sent: UInt32, session: UInt32, range: Range<Int>?, text: String, selected: Range<Int>?) {
+    private var heldSession: UInt32? { painter.field?.session ?? painter.timeEntry?.session ?? nested.values.lazy.compactMap(\.heldSession).first }
+
+    func edit(_ sent: UInt32, session asked: UInt32, range: Range<Int>?, text: String, selected: Range<Int>?) {
         let isRepeat = sent == Self.repeatedText, kind = isRepeat ? 0 : sent
+        let session = asked == 0 && kind == 0 ? heldSession ?? 0 : asked
         if painter.hostMenu != nil, [0, 1, 4].contains(kind), (owner(session) ?? self).painter.field?.edit.marked == nil {
             if kind == 0, !text.isEmpty {
                 painter.hostMenu?.type(text)
