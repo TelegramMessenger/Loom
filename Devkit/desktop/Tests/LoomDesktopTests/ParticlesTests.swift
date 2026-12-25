@@ -1,11 +1,15 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
+import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
 
 final class ParticlesTests: XCTestCase {
     private let size = CGSize(width: 100, height: 100)
+
+    override func setUp() { loom_panel_begin(100, 100) }
+    override func tearDown() { _ = loom_panel_end(0, 0) }
 
     private func open(_ arguments: String) throws -> Screen {
         try open(source: """

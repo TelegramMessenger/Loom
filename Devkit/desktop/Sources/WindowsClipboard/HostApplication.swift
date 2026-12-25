@@ -1,6 +1,7 @@
 #if LOOM_PLATFORM_SERVICES
 import CLoomHost
 import Foundation
+import HostInput
 import PlatformServices
 import PlatformWindows
 #if os(Windows)
@@ -40,6 +41,12 @@ struct HostWindowControl {
     var quit: () -> Void = {
         loom_host_quit()
         loom_host_signal()
+    }
+    var icon: (PlatformApplicationIcon?) -> Void = { icon in
+        #if os(Windows)
+        loom_window_icon_sender { window, size, icon in SendMessageW(HWND(bitPattern: UInt(window)), UINT(WM_SETICON), WPARAM(size), LPARAM(bitPattern: icon)) }
+        HostWindowIcon.show(icon)
+        #endif
     }
 }
 
@@ -152,7 +159,10 @@ final class WindowsHostApplication: WindowsWindowWatchHost {
     }
     var icon: PlatformApplicationIcon? {
         get { base.icon }
-        set { base.icon = newValue }
+        set {
+            base.icon = newValue
+            control.icon(newValue)
+        }
     }
     var isRightToLeft: Bool { base.isRightToLeft }
     var deviceModelName: String { base.deviceModelName }

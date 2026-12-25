@@ -42,49 +42,7 @@ enum LoomPortableJSON {
         return value
     }
 
-    struct Mismatch: Error {}
-
-    struct Fields {
-        private let record: LoomRecord
-
-        init(_ value: Value) throws {
-            guard case let .record(record) = value else { throw Mismatch() }
-            self.record = record
-        }
-
-        func value(_ key: String) throws -> Value {
-            guard let value = record[key] else { throw Mismatch() }
-            return value
-        }
-
-        func text(_ key: String) throws -> String { try LoomPortableJSON.text(value(key)) }
-
-        func list<T>(_ key: String, _ make: (Value) throws -> T) throws -> [T] { try LoomPortableJSON.list(value(key), make) }
-
-        func integer(_ key: String) throws -> Int {
-            guard case let .int(number) = try value(key) else { throw Mismatch() }
-            return Int(number)
-        }
-
-        func flag(_ key: String) throws -> Bool {
-            guard case let .bool(flag) = try value(key) else { throw Mismatch() }
-            return flag
-        }
-
-        func optional<T>(_ key: String, _ make: (Value) throws -> T) throws -> T? {
-            try record[key].flatMap { $0.isNull ? nil : try make($0) }
-        }
-    }
-
-    static func text(_ value: Value) throws -> String {
-        guard case let .string(text) = value else { throw Mismatch() }
-        return text
-    }
-
-    static func list<T>(_ value: Value, _ make: (Value) throws -> T) throws -> [T] {
-        guard case let .list(items) = value else { throw Mismatch() }
-        return try items.map(make)
-    }
+    typealias Fields = LoomRecordFields
 
     static func decode<T: Decodable>(_ type: T.Type, file: URL, _ make: ((Value) throws -> T)? = nil) throws -> T {
         let bytes = try readBytes(file, limit: maxMetadataBytes)

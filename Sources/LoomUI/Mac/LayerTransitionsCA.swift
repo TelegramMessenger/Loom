@@ -174,20 +174,12 @@ final class LoomCardFlip {
     }
 }
 
-extension TextRollSpec {
-    var timing: CAMediaTimingFunction { LoomCurve.timingFunction(curve) }
-}
-
 final class TextRoll {
     private struct Column {
         let cells: [CALayer]
         let steps: Int
         let height: CGFloat
     }
-
-    static let offsetFactor: CGFloat = CGFloat(TextRollModel.offsetFactor)
-    static let minScale: CGFloat = CGFloat(TextRollModel.minScale)
-    static let maxDigits = TextRollModel.maxDigits
 
     let container: CALayer = {
         let l = CALayer()
@@ -204,12 +196,8 @@ final class TextRoll {
     init?(box: TextBox, color: CGColor, turns: Int, scale: CGFloat, space: CGColorSpace) {
         guard box.lines.count == 1, let line = box.lines.first, let origin = box.origins.first, !box.truncated else { return nil }
         let string = box.string
-        var digits: [(index: Int, value: Int)] = []
-        for i in 0..<string.length {
-            let c = Int(string.character(at: i))
-            if c >= 48, c <= 57 { digits.append((i, c - 48)) }
-        }
-        guard !digits.isEmpty, digits.count <= TextRoll.maxDigits else { return nil }
+        let excluded = (box.images.map(\.range) + box.emojis.map(\.range)).map { $0.location..<NSMaxRange($0) }
+        guard let plan = TextRollModel.plan(in: string as String, outsideUnits: excluded, turns: turns) else { return nil }
         self.string = string
         self.size = box.size
         self.color = color
@@ -220,23 +208,23 @@ final class TextRoll {
         let baseline = origin.y - window.minY
         let pen = origin.x
         let smooth = box.key.smooth
-        let stepCounts = TextRollModel.digitSteps(digits: digits.map(\.value), turns: turns)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         container.frame = CGRect(origin: .zero, size: box.size)
-        if digits.count < string.length {
+        if !plan.still.isEmpty {
             let layer = CALayer()
             layer.frame = window
             layer.contentsScale = scale
-            layer.contents = TextRoll.render(LoomDrawnLine(source.excluding(digits.map(\.index))), at: CGPoint(x: pen, y: baseline), size: window.size, scale: scale, space: space, smooth: smooth)
+            layer.contents = TextRoll.render(LoomDrawnLine(source.excluding(plan.digits.map(\.digit.unit))), at: CGPoint(x: pen, y: baseline), size: window.size, scale: scale, space: space, smooth: smooth)
             container.addSublayer(layer)
         }
         var images: [String: CGImage] = [:]
-        for (d, steps) in zip(digits, stepCounts) {
-            let span = line.visualSpans(NSRange(location: d.index, length: 1))[0]
+        for item in plan.digits {
+            let index = item.digit.unit, steps = item.steps
+            let span = line.visualSpans(NSRange(location: index, length: 1))[0]
             let finalAdvance = span.upperBound - span.lowerBound
-            let (font, cacheIndex, variants) = source.variants(at: d.index, through: min(steps, 9))
+            let (font, cacheIndex, variants) = source.variants(at: index, through: min(steps, 9))
             let advances = variants.map { LoomDrawnLine($0).extent.width }
             let widest = max(finalAdvance, advances.max() ?? 0)
             let glyphMinX = pen + span.lowerBound
@@ -301,21 +289,12 @@ final class TextRoll {
         return (CATransform3DScale(CATransform3DMakeTranslation(0, CGFloat(sample.offsetY), 0), scale, scale, 1), sample.opacity)
     }
 
-    static func progress(_ x: Double, _ timing: CAMediaTimingFunction) -> Double {
-        var p1: [Float] = [0, 0]
-        var p2: [Float] = [0, 0]
-        timing.getControlPoint(at: 1, values: &p1)
-        timing.getControlPoint(at: 2, values: &p2)
-        return TextRollModel.cubicBezierProgress(x, x1: Double(p1[0]), y1: Double(p1[1]), x2: Double(p2[0]), y2: Double(p2[1]))
-    }
-
-    func play(at start: CFTimeInterval, duration: Double, timing: CAMediaTimingFunction, completion: @escaping () -> Void) {
+    func play(at start: CFTimeInterval, duration: Double, curve: LoomTiming, completion: @escaping () -> Void) {
         guard duration > 0 else {
             completion()
             return
         }
-        let samples = TextRollModel.sampleCount(duration: duration)
-        let progress = (0...samples).map { TextRoll.progress(Double($0) / Double(samples), timing) }
+        let progress = TextRollModel.progressSamples(duration: duration, curve: curve)
         let begin = container.convertTime(start, from: nil)
         var first = true
         CATransaction.begin()

@@ -46,6 +46,7 @@ final class UpdatePlanTests: XCTestCase {
         var later = UpdateResult()
         later.removed = [runtime.root]
         later.formerChildren = [(runtime.root, [])]
+        later.realizedRows = [runtime.root]
         later.animation = 0.2
         XCTAssertFalse(text.isEmpty)
         held.needsLayout = false
@@ -53,6 +54,7 @@ final class UpdatePlanTests: XCTestCase {
         XCTAssertEqual(held.changed.map(ObjectIdentifier.init), text.map(ObjectIdentifier.init))
         XCTAssertEqual(held.removed.count, 1)
         XCTAssertEqual(held.formerChildren.count, 1)
+        XCTAssertEqual(held.realizedRows.count, 1)
         XCTAssertEqual(held.animation, 0.4)
         XCTAssertEqual(held.animationCurve, curve)
         XCTAssertFalse(held.needsLayout)

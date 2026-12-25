@@ -68,13 +68,14 @@ public extension LoomView {
         updateNow()
         return keepingRows { row in
             guard let shown = row(id), !shown.style.hidden else { return false }
-            guard let scroll = LoomRevealFlashGeometry.scrollAncestor(shown) else { return true }
-            settle(scroll) {
-                let frame = LoomRevealFlashGeometry.revealRowFrame(shown, absoluteFrame: LoomFocusTraversal.absoluteFrame), viewport = LoomFocusTraversal.absoluteFrame(scroll)
-                let step = LoomRevealRow.step(to: frame, in: scroll, viewport: viewport, scale: window?.backingScaleFactor ?? LoomRevealRuntimePlan.defaultRasterScale, shownOffset: nil)
-                guard case let .jumps(target) = step else { return nil }
-                return target
+            let scale = window?.backingScaleFactor ?? LoomRevealRuntimePlan.defaultRasterScale
+            let near = LoomRevealFlashGeometry.scrollAncestor(shown).flatMap { scroll in
+                glide(to: shown, id: id, in: scroll, animated: animated) { row, scroll in
+                    let frame = LoomRevealFlashGeometry.revealRowFrame(row, absoluteFrame: LoomFocusTraversal.absoluteFrame)
+                    return LoomRevealRow.target(of: frame, in: scroll, viewport: LoomFocusTraversal.absoluteFrame(scroll), scale: scale).map { ($0, true) }
+                }
             }
+            if flash { light(shown, id: id, near: near) }
             return true
         }
     }
@@ -116,9 +117,12 @@ extension LoomView: LoomPendingRevealHost {
     func updateForMinimalReveal() { updateIfPending() }
     func revealMinimally(id: String, edge: LoomRevealEdge, previous: String?) {
         keepingRows { row in
-            guard let shown = row(id), let scroll = LoomMinimalRevealAlignment.scroll(hiding: shown) else { return }
-            let alignment = LoomMinimalRevealAlignment(row: shown, scroll: scroll, edge: edge, previous: previous.flatMap(row), presentedOffset: nil)
-            settle(scroll) { alignment.nextOffset }
+            guard let shown = row(id), let scroll = LoomRevealFlashGeometry.scrollAncestor(shown),
+                  placing(scroll, at: restingScrollOffset(of: scroll), { LoomMinimalRevealAlignment.scroll(hiding: shown) }) != nil else { return }
+            let last = previous.flatMap(row)
+            glide(to: shown, id: id, in: scroll, isMinimal: true) { [weak last] in
+                LoomMinimalRevealAlignment(row: $0, scroll: $1, edge: edge, previous: last, presentedOffset: nil).target
+            }
         }
     }
 
@@ -131,16 +135,6 @@ extension LoomView: LoomPendingRevealHost {
             updateIfPending()
             return element(id: id)
         }
-    }
-
-    private func settle(_ scroll: Element, at nextOffset: () -> CGFloat?) {
-        surface.stopGlide(of: scroll)
-        for _ in 0..<32 {
-            guard let target = nextOffset() else { break }
-            self.scroll(scroll, toOffset: target, animated: false)
-            updateNow(preservingScrollOffsetOf: scroll)
-        }
-        reportScrolling()
     }
 }
 

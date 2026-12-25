@@ -30,7 +30,7 @@ package extension LoomHostWindow {
         return focusTarget as? NSView
     }
 
-    func focus(_ host: LoomFocusHost) -> Bool { (self as? NSWindow)?.makeFirstResponder(host.appKitView) ?? false }
+    func focus(_ target: LoomFocusTarget) -> Bool { (self as? NSWindow)?.makeFirstResponder(target as? NSResponder) ?? false }
 }
 extension CALayer: LoomHostLayer {}
 extension CATransaction: LoomTransactionHost {}

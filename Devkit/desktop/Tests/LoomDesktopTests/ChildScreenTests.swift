@@ -52,6 +52,19 @@ final class ChildScreenTests: XCTestCase {
         }
     }
 
+    func testANoticeStaysForItsTimeInAWindowThatHasBeenOpenForLonger() throws {
+        let window = try open("state shown = false\nVStack { if shown { Media(\"screen:notice\").frame(width: 200, height: 100) } }")
+        let notice = try open("state closed = false\non appear() { after(5) { closed = true } }\nText(\"Copied\")")
+        window.embedded = { $0 == "screen:notice" ? notice : nil }
+        for time in [0.0, 60] { window.frame(size, scale: 1, time: time) }
+        notice.send("appear")
+        window.show(["shown": .bool(true)])
+        for (time, closed) in [(60.0, false), (64.9, false), (65.1, true)] {
+            window.frame(size, scale: 1, time: time)
+            XCTAssertEqual(notice.runtime.value(of: "closed"), .bool(closed), "\(time)")
+        }
+    }
+
     func testControlsOfAnEmbeddedScreenStopWhileTheViewAroundItIsBusy() throws {
         let window = try open("state waiting = false\nVStack { Media(\"screen:child\").frame(width: 200, height: 300) }.busy(waiting)")
         let child = try open("""

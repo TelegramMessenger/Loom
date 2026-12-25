@@ -298,6 +298,30 @@ final class RowReplayTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(replays[80...].min()), 0)
     }
 
+    func testARowLightsUpInItsCardWhileTheOtherRowsReplay() throws {
+        let source = """
+        state rows = []
+        ScrollView {
+            VStack(spacing: 4) {
+                for row in rows key row {
+                    VStack(spacing: 0) { Rect().fill("red").frame(width: 60, height: 14) Rect().fill("accent").frame(width: 40, height: 14) }.padding(4).fillWidth().background("surface").cornerRadius(9).clip().id("card-" + row)
+                }
+            }
+        }
+        .fillWidth().fillHeight()
+        """
+        func find(_ id: String, in e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap { find(id, in: $0) }.first }
+        func act(_ step: Int, _ screen: Screen) {
+            guard step == 10, let card = find("card-3", in: screen.runtime.root) else { return }
+            let start = screen.clock.now
+            screen.painter.lights.add(RevealLights.Light(ink: Ink(1, 0, 0, 1), start: start, opacity: { LoomRevealMotion.pulse(from: 0, at: $0 - start) }, place: { (card, CGRect(x: 0, y: 18, width: 260, height: 14)) }))
+        }
+        try compare(of: source, [12, 40, 68, 75], act)
+        XCTAssertNotEqual(try play(of: source, 40, reuses: true, act).picture, try play(of: source, 5, reuses: true, act).picture)
+        XCTAssertEqual(try play(of: source, 75, reuses: true, act).picture, try play(of: source, 5, reuses: true, act).picture)
+        XCTAssertGreaterThan(try XCTUnwrap(try play(of: source, 90, reuses: true, act).replays[5...].min()), 0)
+    }
+
     func testRowsThatLeaveTheWindowDuringAnAnimatedChange() throws {
         try compare([4, 5, 7, 9, 10, 12, 15, 16, 19, 24, 27, 33, 36]) { step, screen in
             if step == 3 { screen.change(0.3) { $0.set("rows", self.numbers(Array(1..<40) + [0])) } }

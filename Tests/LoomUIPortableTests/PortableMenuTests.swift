@@ -60,8 +60,8 @@ final class PortableMenuTests: XCTestCase {
     }
 
     private func open(_ entries: [LoomMenuEntry], at point: CGPoint = CGPoint(x: 40, y: 50), _ backdrop: LoomMenuPanel.Backdrop = .veil, by mode: LoomMenuPresenter.AppearMode = .click,
-                      under top: LoomHostView? = nil) throws -> LoomMenuPresenter {
-        let document = try LoomCompiler.compile(Self.source)
+                      under top: LoomHostView? = nil, of source: String = PortableMenuTests.source) throws -> LoomMenuPresenter {
+        let document = try LoomCompiler.compile(source)
         let menu = LoomMenuPresenter(entries: entries, style: .init(backdrop: backdrop, dark: false, fill: .white), appearMode: mode) { items in
             LoomView(document: document, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["items": items], trust: .app, rendersInitially: false)
         }
@@ -156,6 +156,22 @@ final class PortableMenuTests: XCTestCase {
             XCTAssertEqual(panel.shownFrame, panel.frame)
             XCTAssertEqual(panel.shownOpacity, 1)
             XCTAssertEqual(panel.subviews.map(\.shownCornerRadius), panel.subviews.map { _ in 12 })
+        }
+    }
+
+    func testASubmenuOpensWhereItsRowComesToRestInAMenuThatScrolls() throws {
+        defer { LoomPortableInput.shared.reducesMotion = false }
+        let source = Self.source.replacingOccurrences(of: "VStack(", with: "ScrollView { VStack(").replacingOccurrences(of: "}.frame(width: 160)", with: "} }.frame(width: 160, height: 280)")
+        for row in [12, 20] {
+            var places: [CGRect] = []
+            for reducesMotion in [true, false] {
+                LoomPortableInput.shared.reducesMotion = reducesMotion
+                let menu = try open((0..<30).map { LoomMenuEntry(title: "\($0)", submenu: $0 == row ? three : []) }, of: source), content = menu.levels[0].content
+                menu.presentSubmenu(from: menu.levels[0], row: row)
+                XCTAssertEqual(content.scrollFlight(of: try XCTUnwrap(content.firstScroll())) == nil, reducesMotion)
+                places.append(menu.levels[1].frame)
+            }
+            XCTAssertEqual(places[1], places[0], "\(row)")
         }
     }
 

@@ -110,7 +110,8 @@ extension Screen: LoomViewSurface {
     public var measuresText: Bool { RenderWindows.drawsFrames }
     public var secretTexts: [String: String] { type.secrets }
 
-    public func focusInput(_ element: Element) -> Bool { !element.style.disabled && (element.kind == .timePicker ? focusPicker(element) : focus(element, selectAll: false)) }
+    public func focusInput(_ element: Element, selectAll: Bool) -> Bool { !element.style.disabled && (element.kind == .timePicker ? focusPicker(element) : focus(element, selectAll: selectAll)) }
+    public func leaveInput(_ element: Element) { if painter.field?.element === element || painter.timeEntry?.element === element { unfocus() } }
 
     public func releasePointerLock() { PointerLock.end(on: self) }
     public var holdsPointer: Bool { PointerLock.holds(self) }
@@ -389,6 +390,39 @@ extension Screen: LoomViewSurface {
     public func pointerState(of element: Element) -> LoomPointerState? { painter.tilts.pose(of: element).map { LoomPointerState($0.state, spec: $0.spec) } }
     public func setPointerRoll(_ roll: Double, reference: String) {
         guard painter.tilts.setRoll(roll, reference: reference) else { return }
+        tiltsMoved()
+        awaitsFrame = true
+        loom_host_redraw()
+    }
+
+    public var freezesPointerTransforms: Bool {
+        get { painter.tilts.isFrozen }
+        set {
+            guard painter.tilts.isFrozen != newValue else { return }
+            painter.tilts.setFrozen(newValue)
+            let changed = painter.tilts.takeMoved()
+            if changed { hostingView?.pointerPosesChanged() }
+            if changed || (!newValue && painter.tilts.isRunning) {
+                awaitsFrame = true
+                loom_host_redraw()
+            }
+        }
+    }
+
+    public var suspendsPointerTransforms: Bool {
+        get { painter.tilts.isSuspended }
+        set {
+            guard painter.tilts.isSuspended != newValue else { return }
+            painter.tilts.setSuspended(newValue)
+            if newValue, painter.tilts.isRunning {
+                awaitsFrame = true
+                loom_host_redraw()
+            }
+        }
+    }
+
+    public func resetPointerTransforms() {
+        guard painter.tilts.reset() else { return }
         tiltsMoved()
         awaitsFrame = true
         loom_host_redraw()
@@ -1645,6 +1679,10 @@ public final class DesktopStage: LoomWindowSystem {
         return LoomPortableInput.shared.offer(event) || (window.focusTarget as? LoomView)?.pluginTakesKey(event, down: true) == true
     }
 
+    public func offersLetter(_ name: String, modifiers: UInt32) -> Bool {
+        offersKey(name, modifiers: modifiers) || LoomMenuPresenter.isShown && takesKey(name, modifiers: modifiers)
+    }
+
     public func forgetOfferedKey() { offeredKey = nil }
 
     public func offersKeyUp(_ name: String) -> Bool {
@@ -1936,6 +1974,7 @@ public final class DesktopStage {
     public func changesModifiers(to _: UInt32) {}
     public func takesKey(_: String, modifiers _: UInt32) -> Bool { false }
     public func offersKey(_: String, modifiers _: UInt32) -> Bool { false }
+    public func offersLetter(_: String, modifiers _: UInt32) -> Bool { false }
     public func forgetOfferedKey() {}
     public func offersKeyUp(_: String) -> Bool { false }
     public func offersWheel(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }

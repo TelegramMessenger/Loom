@@ -84,8 +84,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var onEmit: ((String, [Value]) -> Void)?
     public var suspendsPointerTransforms = false {
         didSet {
-            guard suspendsPointerTransforms != oldValue, suspendsPointerTransforms else { return }
-            renderer.pointerTransforms?.move(to: nil)
+            guard suspendsPointerTransforms != oldValue else { return }
+            renderer.pointerTransforms?.setSuspended(suspendsPointerTransforms)
         }
     }
     public var freezesPointerTransforms = false {
@@ -1049,7 +1049,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public func update(context: LoomUIContext, document: Document?, bindLazyRowResources: ((LoomView) -> Void)?) {
         guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime, !rowRetirement.holds((context, document, bindLazyRowResources)) else { return }
         if document == nil || document == runtime.document {
-            if document != nil, !keepsTimers { runtime.cancelScheduledActions() }
+            if document != nil { runtime.endTimers() }
             refresh(context: context)
             return
         }
@@ -1642,7 +1642,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     @objc private func timerWindowWillClose(_ notification: Notification) {
         if let closing = notification.object as? NSWindow, closing === window {
             NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: nil)
-            if !keepsTimers { runtime.cancelScheduledActions() }
+            runtime.endTimers()
         }
     }
 
@@ -2865,7 +2865,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     @discardableResult
-    public func focusField(id: String) -> Bool {
+    public func focusField(id: String, selectAll: Bool = false) -> Bool {
+        guard focusInput(id: id) else { return false }
+        if selectAll { _ = window?.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil) }
+        return true
+    }
+
+    private func focusInput(id: String) -> Bool {
         guard !isPassivePreview else { return false }
         if scheduled { update(force: false) }
         guard let e = textInputElement(id: id), !e.style.disabled else { return false }
@@ -3407,7 +3413,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func updateHover(_ p: CGPoint?, scrolled scroll: Element? = nil) {
-        renderer.pointerTransforms?.move(to: suspendsPointerTransforms ? nil : p)
+        renderer.pointerTransforms?.move(to: p)
         var found = hoverTargets(at: p)
         if runtime.hoverHandlers,
            hoverHandler.update(found.action, cause: scroll == nil ? .move : .content, leavingAt: { old in p.map { hoverLocal(old, $0) } },
@@ -5185,7 +5191,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 l.extendTrail(s.scrollOffset.y, target, until: paused.end + LoomScrollNavigationPlan.trailPadding)
                 navigate(s, to: target)
                 installScrollFlight(l, bottom: paused.endsAtBottom, target: s.scrollOffset.y, from: from, to: -target,
-                                    duration: duration, timing: .named("easeOut"), deadline: paused.end)
+                                    duration: duration, timing: LoomPausedScroll.timing, deadline: paused.end)
             }
         }
     }
@@ -5935,8 +5941,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         accessibilityGroupContext = nil
         noteImageVisibility()
         if window == nil {
-            cancelActionsUnlessReattached()
-            if runtime.trust < .app { runtime.cancelPendingAwaits() }
+            endActionsOutsideAWindow()
             endLiveResizeState(relayout: false)
         } else if liveResize.isLeftOver(inLiveResize: inLiveResize, visibleResizeOnly: layoutEngine.visibleResizeOnly) {
             endLiveResizeState(relayout: true)
@@ -5967,18 +5972,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if window == nil { anchoredPopover?.close(.noneDelayed(0)) }
         notifyWindowAttachment()
         observeVisibleRect()
-    }
-
-    private func cancelActionsUnlessReattached() {
-        guard !keepsTimers else { return }
-        let left = runtime
-        DispatchQueue.main.async { [weak self, weak left] in
-            if self?.window == nil, self?.keepsTimers != true { left?.cancelScheduledActions() }
-        }
-    }
-
-    var keepsTimers: Bool {
-        trust == .app && runtime.document.meta["keepsTimers"]?.isTruthy == true
     }
 
     public override func viewDidMoveToSuperview() {

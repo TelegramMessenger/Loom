@@ -74,10 +74,7 @@ extension LoomCoreTextBackend {
             if let style = run.style, let styled = theme.nativeFont(FontSpec(style: style, size: run.size.map { CGFloat($0) }, weight: run.weight)) {
                 font = styled
             } else if run.weight != nil || run.mono || run.size != nil || run.code {
-                var spec = k.font
-                if let w = run.weight { spec.weight = w }
-                if run.mono { spec.monospaced = true; spec.digits = nil }
-                if let size = run.size { spec.size = CGFloat(size) } else if run.code { spec.size = max(1, (spec.size ?? baseFont.pointSize) - 1) }
+                let spec = k.font.applying(run) { $0.size ?? baseFont.pointSize }
                 if let cached = fontCache[spec] {
                     font = cached
                 } else {

@@ -215,7 +215,7 @@ A text whose shadow shows a state, such as being covered, fades the shadow with 
 
     Image("bell").keyframes(rotation: [0, -15, 15, -10, 0], times: [0, 0.2, 0.5, 0.8, 1], duration: 0.5, restart: shakes).id("bell")
 
-- All tracks of one call share one timeline; `times` are 0…1 key times (evenly spaced without them), `rotation` is in degrees, `x`/`y` translate. When it ends the view shows its own values again, so end on them.
+- All tracks of one call share one timeline; `times` are 0…1 key times (evenly spaced without them), `rotation` is in degrees, `x`/`y` translate. When it ends the view shows its own values again, so end on them (specialised page, A timeline that ends).
 - Tracks: `opacity`, `scale`, `scaleX`, `scaleY`, `rotation`, `x`, `y`, `matrix`, `maskRect`, `params` (numbers for a hosted control), `width`, `height`, `cornerRadius`, `blur`, `shadowOpacity`, `background`, `foreground` (`color`); stroke tracks `strokeStart`, `strokeEnd`, `lineDashPhase`, `lineWidth`; `path` for a path mask or a `Path`;
   `gradientColors`, `gradientStops`, `startAngle` on a gradient; `reveal: [from, to]` shows a `Text` glyph by glyph.
   `text` steps a `Text` through strings (below).

@@ -308,6 +308,7 @@ public final class LoomMenuPresenter {
     private func makeLevel(_ entries: [LoomMenuEntry], screen: LoomMenuScreen, parentRow: Int?, source: AnyObject?) -> Level {
         let content = makeContent(.list(entries.map { $0.data }))
         content.backgroundToken = "clear"
+        content.preservesPointerFocus = { _ in true }
         let size = LoomMenuLayout.measure(content, maxHeight: maxHeight, screenHeight: screen.visibleFrame.height, entries: entries)
         let surface = LoomMenuSurface(content: content, style: (style.backdrop, style.dark, style.fill, style.cornerRadius, style.rim), size: size, scale: screen.scale)
         let panel = surface.panel
@@ -704,7 +705,8 @@ public final class LoomMenuPresenter {
         }
         let child = makeLevel(entry.submenu, screen: screen, parentRow: row, source: entry.source)
         select(level, row)
-        let itemRect = level.content.rect(of: element)
+        let scroll = LoomRevealFlashGeometry.scrollAncestor(element)
+        let itemRect = level.content.rect(of: element).offsetBy(dx: 0, dy: scroll.map { $0.scrollOffset.y - level.content.restingScrollOffset(of: $0) } ?? 0)
         let itemScreen = level.content.screenRect(itemRect)
         let itemSize = CGSize(width: itemRect.width, height: itemRect.height)
         let proposed = LoomMenuPlacement.submenuFrame(item: itemScreen, itemSize: itemSize,

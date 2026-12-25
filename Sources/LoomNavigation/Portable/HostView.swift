@@ -756,14 +756,14 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     }
 
     func forget(_ view: LoomHostView) {
-        if focusTarget === view { makeFirstResponder(nil) }
+        if focusTarget === view || (focusTarget as? LoomFocusProxy)?.focusHost === view { makeFirstResponder(nil) }
     }
 }
 
 package extension LoomHostWindow {
     var focusedHost: LoomFocusHost? { focusTarget as? LoomFocusHost }
 
-    func focus(_ host: LoomFocusHost) -> Bool { (self as? LoomViewWindow)?.makeFirstResponder(host) ?? false }
+    func focus(_ target: LoomFocusTarget) -> Bool { (self as? LoomViewWindow)?.makeFirstResponder(target) ?? false }
 }
 
 public extension LoomHost {

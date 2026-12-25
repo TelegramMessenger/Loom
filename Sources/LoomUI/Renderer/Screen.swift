@@ -352,6 +352,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         child.sizedBy = self
         child.follow(scale: scale)
         child.session.engine.scale = CGFloat(scale)
+        child.session.engine.interfaceScale = session.engine.interfaceScale
         let result = child.session.size(maxWidth: offered.width)
         child.syncInputs()
         return result
@@ -480,8 +481,10 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         type.spoilers.time = time
         type.sweep()
         session.engine.scale = CGFloat(scale)
+        session.engine.interfaceScale = RenderWindows.current.interfaceScale
         painter.dustLimit = runtime.trust == .untrusted ? 300 : nil
         painter.trusted = runtime.trust == .app
+        painter.animations.limits = LoomMotionLimits.of(runtime.trust)
         painter.replicaLimit = LoomReplicas.limit(runtime.trust)
         painter.silhouetteLimit = AlphaMorphologyPlan.limit(blur: 64, trust: runtime.trust)
         painter.scale = CGFloat(scale)
@@ -611,7 +614,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if session.awaitsRows, [painter.bar.shown, painter.scrolled?.element].contains(where: { $0.map { painter.indicator($0) > 0 && session.awaitsRows(in: $0, size) } == true }) { finishOpening() }
         painter.mediaOffset = clock.mediaOffset
         painter.reducesMotion = reducesMotion
-        painter.tilts.pointer = pointer
         painter.tilts.scale = scale
         painter.focusRing = focused == nil ? nil : { [weak self] in self?.focusRing }
         overlayEffects.start(limit: OverlayEffectPlan.limit(for: runtime.trust), rightToLeft: self.rightToLeft, still: reducesMotion) { [unowned self] in elementFrame($0) }
@@ -643,8 +645,6 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         #endif
         awaitsFrame = false
-        painter.transitions.awaitsRows = session.awaitsRows
-        painter.transitions.laterRows = session.takeLaterRows()
         let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas, visible: visible) }
         lifted.values.forEach { $0.painter.finishLifted() }
         raised.values.forEach { $0.screen.painter.finishRaised() }
@@ -793,6 +793,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         takeUpdates()
         keepElements()
         session.engine.scale = CGFloat(scale)
+        session.engine.interfaceScale = RenderWindows.current.interfaceScale
         let viewport = CGSize(width: room.width, height: shown ? size.height : room.height)
         let root = layout(in: viewport)
         let (list, changed) = session.insetTopLists(by: inset) { window($0).apply(.zero).y < 1 }
@@ -1063,6 +1064,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if point == nil { shownCursor = nil }
         var acted = redraws
         pointer = point
+        painter.tilts.pointer = point
         var barHits = ScrollBar.Hits()
         let seeksBar = painter.bar.canShow
         var tooltipHit: (element: Element, local: CGPoint)?
@@ -1148,6 +1150,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let childKeepsFocus = target.map { child in
             child.preparePress(at: child.local(p), button: button)
         } ?? false
+        if target == nil, !hostTakesFocus, (hit(p) { Field.takes($0) }?.element ?? inputNear(p)) == nil { return true }
         guard button == 0, runtime.declinesFocus, let (e, _) = hit(p, { e in
             e.style.declinesFocus || e.isPointerControl(isInteractive: Self.interactive)
                 || self.screen(in: e, takes: p)
@@ -2037,20 +2040,20 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let selected = painter.selection, !selected.range.isEmpty, let text = selected.element, let pressed = hit(p, Self.interactive)?.element,
            textHost?.keepsTextSelection(in: text, pressing: pressed) == true { return false }
         let found = hit(p) { takesText($0) || Self.interactive($0) }.flatMap { $0.element.style.selectable && Self.enabledText($0.element) ? $0 : nil }
-        guard maySelect?() != false, let (e, local) = found, pressTarget(p, Self.outranksText) == nil else {
-            painter.selection = nil
-            return false
-        }
-        let placed = type.selectable(e)
-        if extending, painter.selection?.element === e {
-            pressedLink = nil
-            painter.selection?.grow(to: placed.offset(local, under: false))
-            selectionGrew = true
-            return true
+        let pressed = pressTarget(p, Self.outranksText) == nil ? found : nil
+        if extending, maySelect?() != false, let selection = painter.selection, let e = selection.element, let local = inside(p, of: e) {
+            let isOnText = pressed?.element === e, placed = type.selectable(e)
+            if isOnText || !selection.range.isEmpty {
+                if placed.extends(to: local) { painter.selection?.grow(to: placed.offset(local, under: false)) }
+                if isOnText { (pressedLink, selectionGrew) = (nil, true) }
+                return isOnText
+            }
         }
         painter.selection = nil
+        guard maySelect?() != false, let (e, local) = pressed else { return false }
+        let placed = type.selectable(e)
         guard placed.covers(local) else { return false }
-        let unit: TextSelection.Unit = clicks < 2 ? .character : clicks == 2 ? e.style.selectWhole ? .whole : .word : .paragraph
+        let unit = LoomTextPress.unit(clicks: clicks, selectsWhole: e.style.selectWhole)
         let link = unit == .word ? type.marks(e, at: local, slop: 1).first { $0.link != nil } : nil
         painter.selection = link.map { TextSelection(e, placed.text, placed.span(of: $0), by: .word) }
             ?? TextSelection(e, placed.text, at: placed.offset(local, under: clicks > 1), by: unit)
@@ -3682,7 +3685,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public static let editKeys = ["enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a", "c", "x", "z", "space"]
-    public static let keys = editKeys + "bdefghijklmnopqrstuwy0123456789".map(String.init) + ["menu"]
+    public static let keys = editKeys + "bdefghijklmnopqrstuwy0123456789".map(String.init) + ["menu", ",", "/", "-", "=", "\\"]
     static let documented = ["enter": "return", "backspace": "delete", "delete": "forwardDelete", "left": "left", "right": "right", "up": "up", "down": "down",
                                      "home": "home", "end": "end", "escape": "escape", "pageup": "pageUp", "pagedown": "pageDown", "space": "space"]
 

@@ -28,6 +28,8 @@ extension LoomView: LoomPhysicsHost {
 
     public var pixelsPerPoint: CGFloat { window?.backingScaleFactor ?? 2 }
 
+    public func beginPhysicsLetters(_ element: Element) -> LoomPhysicsLetters? { beginLetters(element) }
+
     public func handlePhysics(_ name: String, _ arguments: [Value]) { _ = handle(name, arguments) }
 }
 
@@ -63,24 +65,6 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
         var slowFrames = 0
     }
 
-    struct LetterHost {
-        unowned let element: Element
-        var origin: CGPoint
-    }
-
-    struct LetterSet {
-        unowned let element: Element
-        let letters: LoomLetters
-        var ids: [Int32]
-        var joints: [Int32]
-        var rest: [CGPoint]
-        var origin: CGPoint
-        var started: Double
-        var spring: P2Letters.Spring
-        var snap: [P2Letters.Pose]?
-        var snapStart: Double = 0
-    }
-
     weak var view: LoomView?
     private let layered: LoomGame2D
     override var game: LoomGame2D { layered }
@@ -88,8 +72,6 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     var particles: P2Particles?
     var particleRenderer: P2ParticleRenderer?
     var movesHostedViews = false
-    var letterHosts: [ObjectIdentifier: LetterHost] = [:]
-    var letterSets: [LetterSet] = []
     var run = BoundedRun()
     var live = ContinuousRun()
     var focusObservers: [NSObjectProtocol] = []
@@ -115,7 +97,6 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     deinit {
         stopChunkFrames?()
         focusObservers.forEach { NotificationCenter.default.removeObserver($0) }
-        for set in letterSets { set.letters.end() }
     }
 
     var peers: [LoomPhysicsPlugin] { worlds.compactMap { $0 as? LoomPhysicsPlugin } }
@@ -141,18 +122,12 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
         if config.pauseAnimations { view?.loomPauseAnimationsWhenHidden(in: nil) }
         endChunkFrames()
         dropFocusObservers()
-        endAllLetters()
         releaseParticles()
         for r in records { r.rope?.remove() }
         super.detachExtras()
     }
 
-    override var hasExtras: Bool { (particles?.count ?? 0) > 0 || !letterSets.isEmpty || super.hasExtras }
-
-    override func beginSync() {
-        letterHosts.removeAll(keepingCapacity: true)
-        super.beginSync()
-    }
+    override var hasExtras: Bool { (particles?.count ?? 0) > 0 || super.hasExtras }
 
     override func containerLeft() {
         if config.pauseAnimations { view?.loomPauseAnimationsWhenHidden(in: nil) }
@@ -187,14 +162,6 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     override func loadAtlas(_ key: String, _ image: String, _ pixels: LoomPixelArt?) { readAtlas(key, image, pixels) }
     override func showCamera(_ view: P2CameraView?) -> Bool { moveContent(view) }
 
-    override func takesExtraBody(_ e: Element, spec: LoomRecord, parent: CGPoint, at origin: CGPoint, changed: inout Bool) -> Bool {
-        if P2BodyPlan.isLetters(e.style.body) {
-            letterHosts[ObjectIdentifier(e)] = LetterHost(element: e, origin: CGPoint(x: origin.x + e.style.offsetX, y: origin.y + e.style.offsetY))
-            return true
-        }
-        return super.takesExtraBody(e, spec: spec, parent: parent, at: origin, changed: &changed)
-    }
-
     override func finishElements() {
         guard !deformables.isEmpty else { return super.finishElements() }
         LoomLayerTransaction.begin(animated: false)
@@ -202,7 +169,7 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
         LoomLayerTransaction.commit()
     }
 
-    override func finishSync() { if !letterSets.isEmpty { syncLetters() } }
+    override func finishSync() { if !portableLetterSets.isEmpty { syncPortableLetters() } }
 
     override func restingFrameChanged() {
         guard game.camera != nil else { return }
@@ -239,7 +206,6 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     }
 
     override func didStop() { startChunkFramesIfNeeded() }
-    override func stopExtras() { endAllLetters() }
 
     override func releaseExtras() {
         super.releaseExtras()
@@ -267,14 +233,6 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
     override func pointerWillPress() {
         guard let view else { return }
         if handlers.contains("key") || handlers.contains("keyUp") || drivesKeys, view.window?.firstResponder !== view { view.window?.makeFirstResponder(view) }
-    }
-
-    override func knowsExtra(_ id: String) -> Bool {
-        letterSet(id) != nil || super.knowsExtra(id)
-    }
-
-    override func extraTargets(_ id: String) -> [Int32]? {
-        letterSet(id).map { letterSets[$0].snap == nil ? letterSets[$0].ids : [] }
     }
 
     override func performExtra(_ name: String, _ args: [Value]) -> Bool {
@@ -333,7 +291,7 @@ public final class LoomPhysicsPlugin: LoomPhysicsSimulation, LoomViewPlugin {
             }
             if !records.isEmpty { drawRopes(alpha: settling ? 1 : alpha) }
         }
-        if !letterSets.isEmpty { awake += stepLetters(alpha: alpha) }
+        if !portableLetterSets.isEmpty { awake += stepPortableLetters(alpha: alpha) }
         if !deformables.isEmpty { showDeformables(alpha: deformableAlpha) }
         if usesGame || game.camera != nil { renderGame(alpha) }
         LoomLayerTransaction.commit()

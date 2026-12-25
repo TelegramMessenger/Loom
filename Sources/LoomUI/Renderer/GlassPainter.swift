@@ -250,6 +250,11 @@ extension Painter {
 
     func drawsLens(_ lens: (glass: TabLens.Look, thumb: Double, moves: Bool), of e: Element, _ c: Canvas, at frame: CGRect) -> Bool {
         if lens.moves { again(Painter.glassFrame) }
+        var c = c, frame = frame
+        if e.style.flipsForRightToLeft, c.place.isMirrored {
+            c.t = Affine.scale(-1, 1).then(.translation(Double(e.layerFrame.width), 0)).then(c.t)
+            frame.origin.x = e.layerFrame.width - frame.maxX
+        }
         guard let zoom = c.place.zoom, c.alpha > 0.999, frame.width >= 2, frame.height >= 2 else { return false }
         return glass.lens(e, rect: c.place.unzoomed(zoom).bounds(frame), zoom: zoom, progress: lens.glass.lift, dark: false)
     }

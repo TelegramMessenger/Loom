@@ -53,7 +53,7 @@ package struct LoomFocusReturn {
     }
 
     package func target(in window: LoomHostWindow, allowing accepts: (LoomFocusHost) -> Bool) -> LoomFocusTarget? {
-        guard window.isKeyWindow, let host, host.frameWindow === window, !host.isHiddenOrHasHiddenAncestor, accepts(host) else { return nil }
+        guard let host, host.frameWindow === window, !host.isHiddenOrHasHiddenAncestor, accepts(host) else { return nil }
         if let proxy { return proxy.resolvedFocus }
         return host
     }

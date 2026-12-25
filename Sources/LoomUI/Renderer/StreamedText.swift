@@ -8,17 +8,19 @@ public struct StreamedText {
 
     init?(from old: (placed: Typesetter.Placed, frame: CGRect, origin: CGPoint), to new: Typesetter.Placed, size: CGSize, interrupting running: StreamedText?, _ type: Typesetter, at time: Double) {
         guard [old.placed, new].allSatisfy({ $0.block.lines <= 1 && $0.content.splits }) else { return nil }
-        let isAligned = [old.placed, new].allSatisfy { $0.align == .start && !LoomTextDirection.containsRightToLeft($0.string) }
-        let units = isAligned ? LoomStreamedText.sharedPrefix(old.placed.string, new.string) : 0
-        let bytes = String(decoding: new.string.utf16.prefix(units), as: UTF16.self).utf8.count
-        func advance(_ placed: Typesetter.Placed, _ width: CGFloat) -> CGFloat {
-            guard bytes > 0, let caret = type.edges(placed.block, [bytes])?.first else { return -LoomTextOutset.standard.width }
-            return LoomTextStreamPlan.advance(line: placed.origin.x + CGFloat(placed.block.lead(0, width: placed.width, align: placed.align)), caret: CGFloat(caret), width: width)
+        let transition = LoomTextStreamPlan.Transition(
+            old: old.placed.string, new: new.string,
+            aligned: old.placed.align == .start && new.align == .start,
+            hasRightToLeft: [old.placed, new].contains { LoomTextDirection.containsRightToLeft($0.string) },
+            oldSize: old.frame.size, newSize: size, oldOutset: old.placed.outset, newOutset: new.outset,
+            interrupted: running?.visiblePrefix(at: time)
+        ) { isOld, prefix in
+            let placed = isOld ? old.placed : new, bytes = Int(Typesetter.bytes(of: new.string, from: 0, to: prefix).upperBound)
+            guard bytes > 0, let caret = type.edges(placed.block, [bytes])?.first else { return nil }
+            return (placed.origin.x + CGFloat(placed.block.lead(0, width: placed.width, align: placed.align)), CGFloat(caret))
         }
-        let shown = running?.visiblePrefix(at: time), prefix = advance(new, size.width)
-        plan = LoomTextStreamPlan(size: size, outset: LoomTextOutset.standard, start: min(prefix, shown ?? prefix), interrupted: shown != nil)
-        let leaves = running == nil && units < old.placed.string.utf16.count
-        self.old = leaves ? (old.placed, old.origin, LoomTextStreamPlan.suffix(of: old.frame.size, from: advance(old.placed, old.frame.width), outset: LoomTextOutset.standard)) : nil
+        plan = transition.plan
+        self.old = transition.outgoingSuffix.map { (old.placed, old.origin, $0) }
         start = time
     }
 
@@ -29,14 +31,13 @@ public struct StreamedText {
     func visiblePrefix(at time: Double) -> CGFloat { plan.visiblePrefix(at: time - start) }
 
     func strips(at time: Double, on c: Canvas) -> [MaskStrip] {
-        let area = c.t.area(plan.cover), shown = visiblePrefix(at: time), scale = c.scale
+        let area = c.t.area(plan.cover), elapsed = time - start, shown = plan.visiblePrefix(at: elapsed), scale = c.scale, width = LoomTextStreamPlan.edgeWidth / CGFloat(MaskStrip.steps)
         func place(_ x: CGFloat) -> Double { min(area.right, max(area.left, ((Double(x) * c.t.a + c.t.tx) * scale).rounded() / scale)) }
         func strip(_ left: Double, _ right: Double, _ alpha: Double) -> MaskStrip { MaskStrip(area: Area(left: left, top: area.top, right: right, bottom: area.bottom), alpha: alpha) }
-        let width = LoomTextStreamPlan.edgeWidth / CGFloat(MaskStrip.steps)
-        return [strip(area.left, place(shown), 1)] + (0..<MaskStrip.steps).map { step in
-            let x = shown + CGFloat(step) * width
-            return strip(place(x), place(x + width), plan.opacity(at: x + width / 2, elapsed: time - start))
-        }.filter { $0.alpha > 0 }
+        return [strip(area.left, place(shown), 1)] + (0..<MaskStrip.steps).compactMap { step in
+            let x = shown + CGFloat(step) * width, alpha = plan.opacity(at: x + width / 2, elapsed: elapsed)
+            return alpha > 0 ? strip(place(x), place(x + width), alpha) : nil
+        }
     }
 }
 

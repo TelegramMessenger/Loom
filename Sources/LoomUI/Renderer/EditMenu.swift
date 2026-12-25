@@ -26,6 +26,7 @@ struct EditMenu {
     let enabled: Set<Command>
     let frame: CGRect
     let anchor: CGPoint
+    let rightToLeft: Bool
     let misspelling: Misspelling?
     weak var owner: Screen?
     let rows: [(command: Command, title: String, frame: CGRect)]
@@ -47,11 +48,12 @@ struct EditMenu {
     init(at p: CGPoint, commands: [Command] = Command.editing, enabled: Set<Command>, misspelling: Misspelling? = nil, on screen: Screen) {
         let type = screen.type, face = type.palette.face(.init()), widest = commands.map { Double(type.line($0.title(screen.localized), face, .clear).size.width) }.max() ?? 0
         self.init(at: p, commands: commands, enabled: enabled, width: min(Self.widest, max(Self.width, widest.rounded(.up) + Self.inset * 2 + Self.side * 2)), misspelling: misspelling,
-                  in: screen.top.size, localized: screen.localized)
+                  in: screen.top.size, localized: screen.localized, rightToLeft: screen.rightToLeft)
     }
 
     init(at p: CGPoint, commands: [Command] = Command.editing, enabled: Set<Command>, width: Double = Self.width, misspelling: Misspelling? = nil, in size: CGSize,
-         localized: (String) -> String? = { _ in nil }) {
+         localized: (String) -> String? = { _ in nil }, rightToLeft: Bool = false) {
+        self.rightToLeft = rightToLeft
         self.enabled = enabled
         self.misspelling = misspelling
         let width = min(width, Double(size.width)), gaps = Double(commands.dropFirst().filter(\.opensGroup).count) * Self.gap
@@ -66,7 +68,8 @@ struct EditMenu {
         func fit(_ at: Double, _ length: Double, _ limit: Double) -> Double {
             max(0, at + length <= limit ? at : at - length >= 0 ? at - length : limit - length)
         }
-        let origin = CGPoint(x: fit(Double(p.x), width, Double(size.width)), y: fit(Double(p.y), height, Double(size.height)))
+        let before = Double(p.x) - width
+        let origin = CGPoint(x: rightToLeft && before >= 0 ? before : fit(Double(p.x), width, Double(size.width)), y: fit(Double(p.y), height, Double(size.height)))
         frame = CGRect(origin: origin, size: CGSize(width: width, height: height))
         anchor = CGPoint(x: min(max(p.x, frame.minX), frame.maxX), y: min(max(p.y, frame.minY), frame.maxY))
         rows = places.map { ($0, $0.title(localized), CGRect(x: Double(origin.x) + Self.inset, y: Double(origin.y) + $1, width: width - Self.inset * 2, height: row)) }
@@ -147,7 +150,7 @@ extension Painter {
             if selected { canvas.fill(frame, Radii(5), palette.ink(.token("accent"), "accent")) }
             let ink = selected ? Ink(1, 1, 1) : palette.ink(.token("text"), "text").faded(menu.enabled.contains(command) ? 1 : 0.35)
             let room = Double(frame.width) - EditMenu.side * 2, whole = type.line(title, face, ink), line = Double(whole.size.width) <= room ? whole : type.line(title, face, ink, width: room)
-            canvas.text(line, x: Double(frame.minX) + EditMenu.side, y: Double(frame.midY - line.size.height / 2), width: room, align: .start)
+            canvas.text(line, x: Double(frame.minX) + EditMenu.side, y: Double(frame.midY - line.size.height / 2), width: room, align: menu.rightToLeft ? .end : .start)
         }
     }
 }

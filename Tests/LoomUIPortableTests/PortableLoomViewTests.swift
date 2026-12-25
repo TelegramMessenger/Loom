@@ -28,7 +28,8 @@ final class PortableLoomViewTests: XCTestCase {
 
         func wear(_ theme: LoomTheme) {}
         func setSecretText(_ text: String?, for name: String) { secretTexts[name] = text; events.append("secret \(name)") }
-        func focusInput(_ element: Element) -> Bool { events.append("focus \(element.style.id)"); return true }
+        func focusInput(_ element: Element, selectAll: Bool) -> Bool { events.append("\(selectAll ? "select" : "focus") \(element.style.id)"); return true }
+        func leaveInput(_ element: Element) { events.append("leave \(element.style.id)") }
         func showInputCaptureHint() { events.append("hint") }
         func releasePointerLock() { events.append("release") }
         func scroll(_ event: LoomInputEvent, at point: CGPoint) -> Bool { events.append("scroll \(Int(point.x)) \(Int(point.y))"); return true }
@@ -381,6 +382,18 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertEqual(button["pressed"] as? Bool, true)
         XCTAssertEqual(button["tappable"] as? Bool, true)
         XCTAssertEqual(surface.events, ["inspect 100 60"])
+    }
+
+    func testAFieldLosesTheFocusWithItsWindowAndWithItsView() throws {
+        XCTAssertTrue(view.focusField(id: "field"))
+        XCTAssertTrue(window.makeFirstResponder(nil))
+        XCTAssertEqual(surface.events, ["focus field", "leave field"])
+        XCTAssertTrue(view.focusField(id: "field"))
+        view.removeFromSuperview()
+        XCTAssertNil(window.focusTarget)
+        XCTAssertEqual(surface.events, ["focus field", "leave field", "focus field", "leave field"])
+        window.root.addSubview(view)
+        XCTAssertNil(view.focusedFieldId)
     }
 
     func testFocusReachesTheFieldAndTheHost() throws {
@@ -844,6 +857,10 @@ final class PortableLoomViewTests: XCTestCase {
         XCTAssertTrue(view.focusField(id: "field"))
         XCTAssertEqual(changes, 1)
         XCTAssertEqual(surface.events, ["focus field"])
+        XCTAssertTrue(view.focusField(id: "field", selectAll: true))
+        XCTAssertFalse(view.focusField(id: "plain", selectAll: true))
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(surface.events, ["focus field", "select field"])
     }
 
     func testMovedAndScaledElementsAreFoundWhereTheyAreDrawn() throws {

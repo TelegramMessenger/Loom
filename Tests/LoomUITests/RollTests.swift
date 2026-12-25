@@ -245,4 +245,12 @@ final class RollTests: XCTestCase {
             for (centre, digit) in zip(centres, expected) { XCTAssertEqual(centre, digit, accuracy: 1, text) }
         }
     }
+
+    func testKeycapEmojiDoesNotSplitIntoARollingDigit() throws {
+        let onlyKeycap = try makeView("VStack { Text(\"1\u{fe0f}\u{20e3}\").font(size: 32).roll(pending: true, at: 0) }")
+        XCTAssertNil(try text(onlyKeycap).roll)
+        let mixed = try makeView("VStack { Text(\"1\u{fe0f}\u{20e3} 4\").font(size: 32).roll(pending: true, at: 0) }")
+        let roll = try XCTUnwrap(try text(mixed).roll)
+        XCTAssertEqual(roll.container.sublayers?.count, 1 + 5)
+    }
 }

@@ -65,6 +65,12 @@ final class RevealRowTests: XCTestCase {
         XCTAssertEqual(step(to: 5, in: scroll), .jumps(to: 0))
     }
 
+    func testAPageThatFitsHasNoPlaceForItsRow() throws {
+        let row = CGRect(x: 0, y: viewport.minY + 100, width: 200, height: 20)
+        XCTAssertNil(LoomRevealRow.target(of: row, in: try page("Rect().frame(width: 200, height: 190)"), viewport: viewport, scale: 2))
+        XCTAssertEqual(LoomRevealRow.target(of: row, in: try page("Rect().frame(width: 200, height: 220)"), viewport: viewport, scale: 2), 10)
+    }
+
     func testAGlideStartsWhereThePageIsSeenOrOneScreenAway() throws {
         let scroll = try page("Rect().frame(width: 200, height: 2000)")
         scroll.scrollOffset.y = 800

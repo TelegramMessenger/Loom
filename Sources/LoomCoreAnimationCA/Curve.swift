@@ -105,6 +105,14 @@ extension LoomCurve {
     public static func timingFunction(_ t: LoomTiming) -> CAMediaTimingFunction { t.function }
 
     public func animation(keyPath: String, from: Any?, to: Any? = nil, additive: Bool = false) -> CAAnimation {
+        let a = basic(keyPath: keyPath)
+        a.fromValue = from
+        if let to = to { a.toValue = to }
+        if additive { a.isAdditive = true }
+        return delay > 0 ? LoomCurve.afterCommit(a, delay: delay) : a
+    }
+
+    func basic(keyPath: String) -> CABasicAnimation {
         let a: CABasicAnimation
         switch kind {
         case let .spring(mass, stiffness, damping, springDuration):
@@ -129,10 +137,7 @@ extension LoomCurve {
             a.duration = duration
             a.timingFunction = LoomTiming.bezier(x1, y1, x2, y2).function
         }
-        a.fromValue = from
-        if let to = to { a.toValue = to }
-        if additive { a.isAdditive = true }
-        return delay > 0 ? LoomCurve.afterCommit(a, delay: delay) : a
+        return a
     }
 
     public static func afterCommit(_ a: CAAnimation, delay: Double, layer: CALayer? = nil) -> CAAnimation {
@@ -425,17 +430,7 @@ public extension LoomRevealMotion {
         return a
     }
 
-    static func position(near: Bool) -> CABasicAnimation {
-        guard near else {
-            let a = CABasicAnimation(keyPath: "position")
-            a.duration = duration
-            a.timingFunction = far.function
-            return a
-        }
-        let a = spring("position")
-        a.speed = Float(a.duration / duration)
-        return a
-    }
+    static func position(near: Bool) -> CABasicAnimation { curve(near: near).basic(keyPath: "position") }
 
     static func flash(frame: CGRect, color: CGColor?, delay: Double, in host: CALayer) -> CALayer {
         let flash = CALayer()

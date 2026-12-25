@@ -14,6 +14,7 @@ extension Screen {
     func hostFocuses(_ e: Element) { hostingView?.focusHostedControl(e) }
     func hostShows(_ e: Element) -> Bool { hostingView?.prepareAccessibilityRowAction(e) != false }
     func hostKeepsFocus(at p: CGPoint) -> Bool { hostingView?.preservesPointerFocus?(p) == true }
+    var hostTakesFocus: Bool { hostingView?.acceptsFocus != false }
     private static let fieldCommands: [String: LoomFieldCommand] = ["escape": .cancel, "backspace": .deleteBackward, "enter": .submit]
     func hostTakes(_ name: String) -> Bool { Self.fieldCommands[name].map { hostingView?.onHostFieldCommand?($0) == true } ?? false }
     func checksWindowPointer(_ e: Element) -> Bool { hostingView?.checksWindowPointer(e) == true }
@@ -39,6 +40,7 @@ extension Screen {
     func hostFocuses(_ e: Element) {}
     func hostShows(_ e: Element) -> Bool { true }
     func hostKeepsFocus(at p: CGPoint) -> Bool { false }
+    var hostTakesFocus: Bool { true }
     func hostTakes(_ name: String) -> Bool { false }
     func checksWindowPointer(_ e: Element) -> Bool { false }
     func pressedHit(_ e: Element, at p: CGPoint) -> CGPoint? { hit(p, { $0 === e })?.local }

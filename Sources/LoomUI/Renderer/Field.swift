@@ -202,7 +202,7 @@ public final class Field {
 
     func whole(_ spot: FieldSpot) -> FieldSpot { FieldSpot(offset: edit.character(at: spot.offset), line: spot.line, isAtGlyph: spot.isAtGlyph) }
 
-    var session: UInt32 { UInt32(truncatingIfNeeded: editor.sessionID) }
+    public var session: UInt32 { UInt32(truncatingIfNeeded: editor.sessionID) }
 
     func sync() -> Bool {
         guard let element, !KeyEntry.holds(element) else { return false }

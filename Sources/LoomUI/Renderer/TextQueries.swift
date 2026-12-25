@@ -77,10 +77,6 @@ struct TextQueries {
         var edges: GlyphEdges
     }
 
-    private static let limit = 16_384
-    private static let inkLimit = 1024
-    private static let padding = 5.0
-
     let lay: (Value, Style, CGFloat, Int?) -> LaidText?
 
     init(lay: @escaping (Value, Style, CGFloat, Int?) -> LaidText?) { self.lay = lay }
@@ -245,13 +241,14 @@ struct TextQueries {
             for shape in visual(row) {
                 let text = shape.text, unit = shape.unit, edges = shape.edges, token = unit < 0
                 let face = token ? laid.base : laid.face(at: shape.byte)
-                list.append(.record([
-                    "text": .string(text), "index": .int(unit), "length": .int(token ? 0 : text.utf16.count), "line": .int(piece.line),
-                    "x": .double(edges.left), "caret": .double(edges.backwards ? edges.right : edges.left), "caretEnd": .double(edges.backwards ? edges.left : edges.right),
-                    "width": .double(edges.right - edges.left), "top": .double(Double(piece.line) * block.height), "baseline": .double(block.baselines[piece.line]),
-                    "truncation": .bool(token), "font": .string(edges.emoji ? Self.emojiFont : face.family), "size": .double(face.size), "glyphs": .int(edges.glyphs), "glyphIndex": .int(index),
-                    "lineAscent": .double(block.ascent), "lineDescent": .double(block.descent),
-                ]))
+                list.append(LoomTextMeasure.clusterValue(LoomTextMeasure.Cluster(
+                    text: text, location: unit, length: token ? 0 : text.utf16.count, line: piece.line,
+                    x: CGFloat(edges.left), caret: CGFloat(edges.backwards ? edges.right : edges.left),
+                    caretEnd: CGFloat(edges.backwards ? edges.left : edges.right), advance: CGFloat(edges.right - edges.left),
+                    top: CGFloat(Double(piece.line) * block.height), baseline: CGFloat(block.baselines[piece.line]),
+                    token: token, fontName: edges.emoji ? Self.emojiFont : face.family, fontSize: CGFloat(face.size),
+                    glyphs: edges.glyphs, glyphIndex: index, lineAscent: CGFloat(block.ascent), lineDescent: CGFloat(block.descent)
+                )))
                 index += edges.glyphs
             }
         }
@@ -261,36 +258,35 @@ struct TextQueries {
     func lines(_ args: [Value]) -> Value {
         guard (args.first?.asList?.count ?? 0) <= LoomSpans.maxSpans else { return .null }
         guard let laid = laid(args, width: Self.argument(args, 2)) else { return .list([]) }
-        guard laid.text.utf16.count <= Self.limit else { return .null }
+        guard laid.text.utf16.count <= LoomTextMeasure.linesLimit else { return .null }
         return .list(pieces(laid).map { piece in
-            .record([
-                "text": .string(piece.text), "index": .int(piece.units.lowerBound), "length": .int(piece.units.count), "width": .double(laid.block.widths[piece.line]),
-                "baseline": .double(laid.block.baselines[0]), "ink": Self.value(ink(piece, laid)),
-            ])
+            LoomTextMeasure.lineValue(text: piece.text, index: piece.units.lowerBound, length: piece.units.count,
+                                      width: laid.block.widths[piece.line], baseline: laid.block.baselines[0],
+                                      ink: ink(piece, laid).map(LoomRect.init))
         })
     }
 
     func frames(_ args: [Value]) -> Value {
         guard (args.first?.asList?.count ?? 0) <= LoomSpans.maxSpans else { return .null }
         guard let laid = laid(args, width: Self.argument(args, 2), lineLimit: Self.argument(args, 3)) else { return .list([]) }
-        guard laid.text.utf16.count <= Self.limit else { return .null }
+        guard laid.text.utf16.count <= LoomTextMeasure.linesLimit else { return .null }
         let block = laid.block, height = (block.ascent + block.descent).rounded(.down), limit = LoomTextMeasure.lineLimit(Self.argument(args, 3))
         return .list((0..<block.lines).map { line in
             let direction = block.direction(line)
-            let rtl = LoomTextDirection.isRightToLeftLine(line, lineLimit: limit, starts: direction.starts, contains: direction.contains)
-            return .record(["y": .double(block.baselines[line]), "width": .double(block.widths[line].rounded(.up)), "height": .double(height), "rtl": .bool(rtl)])
+            return LoomTextMeasure.frameValue(y: block.baselines[line], width: block.widths[line], height: height, line: line,
+                                              lineLimit: limit, startsRightToLeft: direction.starts, containsRightToLeft: direction.contains)
         })
     }
 
     func font(_ args: [Value]) -> Value {
         guard let laid = laid([.string("x"), Self.argument(args, 0)], width: .null) else { return .null }
         let size = laid.face(at: 0).size
-        return .record(["ascender": .double(laid.block.ascent), "descender": .double(-laid.block.descent), "leading": .double(0),
-                        "capHeight": .double(size * GlyphShape.capHeight), "xHeight": .double(size * GlyphShape.xHeight)])
+        return LoomTextMeasure.fontMetricsValue(ascender: laid.block.ascent, descender: -laid.block.descent, leading: 0,
+                                                capHeight: size * GlyphShape.capHeight, xHeight: size * GlyphShape.xHeight)
     }
 
     func ink(_ args: [Value]) -> Value {
-        guard case let .string(text) = Self.argument(args, 0), !text.isEmpty, text.utf16.count <= Self.inkLimit else { return .null }
+        guard case let .string(text) = Self.argument(args, 0), !text.isEmpty, text.utf16.count <= LoomTextMeasure.inkLimit else { return .null }
         let scale = Self.argument(args, 2)
         var font = Self.argument(args, 1)
         if scale != .null, var fields = font.fields {
@@ -298,23 +294,18 @@ struct TextQueries {
             font = .record(fields)
         }
         guard let laid = laid([.string(text), font], width: .null), let piece = pieces(laid).first, let rect = ink(piece, laid) else { return .null }
-        guard scale != .null else { return Self.value(rect) }
-        guard let scale = scale.asDouble, scale > 0, scale <= 16 else { return .null }
+        guard scale != .null else { return LoomTextMeasure.rectValue(LoomRect(rect)) }
+        guard let scale = LoomTextMeasure.inkScale(scale) else { return .null }
         let bounds = LoomRect(x: rect.minX - CGFloat(laid.block.widths[0] / 2), y: rect.minY, width: rect.width, height: rect.height)
-        let outline = LoomTextMeasure.outlineRect(bounds, scale: CGFloat(scale))
-        return Self.value(CGRect(x: outline.minX, y: outline.minY, width: outline.width, height: outline.height))
+        return LoomTextMeasure.rectValue(LoomTextMeasure.outlineRect(bounds, scale: CGFloat(scale)))
     }
 
     func containerSize(_ args: [Value]) -> Value {
-        guard case let .string(text) = Self.argument(args, 0), text.utf16.count <= Self.limit else { return .null }
-        let width = LoomTextMeasure.width(Self.argument(args, 2)), room = width < .greatestFiniteMagnitude ? Value.double(max(1, Double(width) - Self.padding * 2)) : .null
+        guard case let .string(text) = Self.argument(args, 0), text.utf16.count <= LoomTextMeasure.linesLimit else { return .null }
+        let room = LoomTextMeasure.containerRoom(Self.argument(args, 2))
         guard let laid = laid([.string(text.isEmpty ? "x" : text), Self.argument(args, 1)], width: room) else { return .null }
         let widest = text.isEmpty ? 0 : laid.block.widths.max() ?? 0
-        return .list([.double(widest + Self.padding * 2), .double(Double(laid.block.lines) * (laid.block.ascent + laid.block.descent).rounded(.up))])
-    }
-
-    private static func value(_ rect: CGRect?) -> Value {
-        rect.map { .list([.double(Double($0.minX)), .double(Double($0.minY)), .double(Double($0.width)), .double(Double($0.height))]) } ?? .null
+        return LoomTextMeasure.sizeValue(widest + LoomTextMeasure.containerPadding * 2, Double(laid.block.lines) * (laid.block.ascent + laid.block.descent).rounded(.up))
     }
 
     private func ink(_ piece: Piece, _ laid: LaidText) -> CGRect? {

@@ -5,27 +5,27 @@ extension Typesetter {
     fileprivate struct Shown {
         let placed: Placed
         let string: String
-        let bytes: [UInt8]
+        let byteCount: Int
         let units: [Int]
         let window: Range<Int>
 
         init(_ placed: Placed, _ string: String, window: Range<Int>) {
-            let bytes = Array(string.utf8)
+            let utf8 = string.utf8
             var units = [0], count = 0
-            if string.utf16.count != bytes.count {
-                units.reserveCapacity(bytes.count + 1)
-                for byte in bytes {
+            if string.utf16.count != utf8.count {
+                units.reserveCapacity(utf8.count + 1)
+                for byte in utf8 {
                     count += byte & 0xC0 == 0x80 ? 0 : byte < 0xF0 ? 1 : 2
                     units.append(count)
                 }
             }
-            (self.placed, self.string, self.bytes, self.units) = (placed, string, bytes, units)
+            (self.placed, self.string, self.byteCount, self.units) = (placed, string, utf8.count, units)
             let edges = Typesetter.bytes(of: string, from: window.lowerBound, to: window.upperBound)
             self.window = Int(edges.lowerBound)..<Int(edges.upperBound)
         }
 
         var block: TextBlock { placed.block }
-        var drawsLines: Bool { !bytes.isEmpty && !placed.content.secret && !placed.content.marks.contains { $0.spoiler || $0.isEmoji } }
+        var drawsLines: Bool { byteCount > 0 && !placed.content.secret && !placed.content.marks.contains { $0.spoiler || $0.isEmoji } }
 
         func letter(_ range: Range<Int>) -> LoomTextMorph.Letter {
             LoomTextMorph.Letter(bytes: range, units: units.count == 1 ? range : units[range.lowerBound]..<units[range.upperBound])
@@ -46,7 +46,7 @@ extension Typesetter {
         func part(_ lines: Range<Int>, from: CGPoint = .zero) -> LoomTextMorph.Part {
             func cut(after line: Int) -> CGFloat {
                 let metrics = block.lineMetrics
-                return (start(line).y + start(line + 1).y + metrics[line].descent - metrics[line + 1].ascent) / 2
+                return LoomTextMorph.lineCut(baseline: start(line).y, descent: metrics[line].descent, nextBaseline: start(line + 1).y, nextAscent: metrics[line + 1].ascent)
             }
             let size = CGSize(width: max(CGFloat(placed.width), block.size.width), height: block.size.height)
             let box = CGRect(origin: placed.origin, size: size).insetBy(dx: -64, dy: -64), first = block.start(lines.lowerBound)
@@ -56,8 +56,7 @@ extension Typesetter {
 
         func bands(_ lines: Range<Int>) -> LoomTextMorph.Text {
             var text = LoomTextMorph.Text(string)
-            let group = max(1, (lines.count + LoomTextMorph.maxBands - 1) / LoomTextMorph.maxBands)
-            for first in stride(from: lines.lowerBound, to: lines.upperBound, by: group) { text.add(part(first..<min(lines.upperBound, first + group))) }
+            for group in LoomTextMorph.bandGroups(in: lines) { text.add(part(group)) }
             return text
         }
     }
@@ -84,24 +83,22 @@ extension Typesetter {
 
     private func parts(_ old: Shown, _ new: Shown, _ shift: CGPoint) -> [LoomTextMorph.Part]? {
         var parts: [(bytes: Range<Int>, from: CGPoint)] = []
-        for (range, delta) in [(0..<new.window.lowerBound, 0), (new.window.upperBound..<new.bytes.count, new.window.upperBound - old.window.upperBound)] {
+        for (range, delta) in [(0..<new.window.lowerBound, 0), (new.window.upperBound..<new.byteCount, new.window.upperBound - old.window.upperBound)] {
             var at = range.lowerBound, line = new.block.line(of: at), before = old.block.line(of: at - delta)
             while at < range.upperBound {
                 while line + 1 < new.block.lines, new.block.start(line + 1) <= at { line += 1 }
                 while before + 1 < old.block.lines, old.block.start(before + 1) + delta <= at { before += 1 }
                 let next = min(range.upperBound, line + 1 < new.block.lines ? new.block.start(line + 1) : .max, before + 1 < old.block.lines ? old.block.start(before + 1) + delta : .max)
-                var low = at, high = next
-                while low < high, new.bytes[low] <= 0x20 { low += 1 }
-                while low < high, new.bytes[high - 1] <= 0x20 { high -= 1 }
+                let trimmed = LoomTextMorph.trimSpaces(in: new.string, bytes: at..<next)
                 at = next
-                guard low < high else { continue }
-                guard let to = new.start(line, low..<high), let from = old.start(before, low - delta..<high - delta), abs(from.width - to.width) < 0.5 else { return nil }
+                guard !trimmed.isEmpty else { continue }
+                guard let to = new.start(line, trimmed), let from = old.start(before, trimmed.lowerBound - delta..<trimmed.upperBound - delta), abs(from.width - to.width) < 0.5 else { return nil }
                 let move = CGPoint(x: from.at.x + shift.x - to.at.x, y: from.at.y + shift.y - to.at.y)
-                if let last = parts.last, abs(last.from.x - move.x) < 0.01, abs(last.from.y - move.y) < 0.01 {
-                    parts[parts.count - 1].bytes = last.bytes.lowerBound..<high
+                if let last = parts.last, LoomTextMorph.isSameOffset(last.from, move) {
+                    parts[parts.count - 1].bytes = last.bytes.lowerBound..<trimmed.upperBound
                 } else {
                     guard parts.count < LoomTextMorph.maxLetters else { return nil }
-                    parts.append((low..<high, move))
+                    parts.append((trimmed, move))
                 }
             }
         }
@@ -110,30 +107,20 @@ extension Typesetter {
 
     private func lines(_ old: Shown, _ new: Shown, keeps: Bool, _ shift: CGPoint, _ curve: LoomCurve?, at time: Double) -> LoomTextMorph? {
         guard old.drawsLines, new.drawsLines else { return nil }
-        let a = old.block, b = new.block, delta = new.window.upperBound - old.window.upperBound
-        var head = 0, tail = 0, parts: [LoomTextMorph.Part] = []
-        if keeps {
-            while head < min(a.lines, b.lines), a.start(head) == b.start(head), a.end(head) == b.end(head), a.end(head) <= old.window.lowerBound { head += 1 }
-            while tail < min(a.lines, b.lines) - head, case let (i, j) = (a.lines - 1 - tail, b.lines - 1 - tail),
-                  a.start(i) >= old.window.upperBound, b.start(j) == a.start(i) + delta, b.end(j) == a.end(i) + delta { tail += 1 }
-        }
-        func keep(_ lines: Range<Int>, before: Int) {
-            func move(_ line: Int) -> CGPoint {
+        let a = old.block, b = new.block
+        let changed: (old: Range<Int>, new: Range<Int>) = keeps
+            ? LoomTextMorph.changedLines(old: (0..<a.lines).map { a.start($0)..<a.end($0) }, new: (0..<b.lines).map { b.start($0)..<b.end($0) }, window: (old.window, new.window))
+            : (0..<a.lines, 0..<b.lines)
+        var parts: [LoomTextMorph.Part] = []
+        for (range, before) in [(0..<changed.new.lowerBound, 0), (changed.new.upperBound..<b.lines, a.lines - b.lines)] {
+            for run in LoomTextMorph.coalescedRuns(in: range, move: { line in
                 let from = old.start(line + before), to = new.start(line)
                 return CGPoint(x: from.x + shift.x - to.x, y: from.y + shift.y - to.y)
-            }
-            var first = lines.lowerBound
-            while first < lines.upperBound {
-                let from = move(first)
-                var end = first + 1
-                while end < lines.upperBound, case let next = move(end), abs(next.x - from.x) < 0.01, abs(next.y - from.y) < 0.01 { end += 1 }
-                parts.append(new.part(first..<end, from: from))
-                first = end
+            }) {
+                parts.append(new.part(run.lines, from: run.move))
             }
         }
-        keep(0..<head, before: 0)
-        keep(b.lines - tail..<b.lines, before: a.lines - b.lines)
-        return LoomTextMorph(linesFrom: old.bands(head..<a.lines - tail), to: new.bands(head..<b.lines - tail), keeping: parts, shift: shift, curve: curve, at: time)
+        return LoomTextMorph(linesFrom: old.bands(changed.old), to: new.bands(changed.new), keeping: parts, shift: shift, curve: curve, at: time)
     }
 }
 

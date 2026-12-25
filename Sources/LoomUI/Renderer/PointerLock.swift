@@ -3,7 +3,7 @@ import Foundation
 import LoomCore
 
 public struct PointerCapture {
-    static let system = PointerCapture(lock: loom_pointer_lock, isLocked: loom_pointer_locked, move: {
+    public static let system = PointerCapture(lock: loom_pointer_lock, isLocked: loom_pointer_locked, move: {
         let move = loom_pointer_move()
         return CGSize(width: Double(move.dx), height: Double(move.dy))
     }, unlock: loom_pointer_unlock)

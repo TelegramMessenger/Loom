@@ -8,7 +8,7 @@ import XCTest
 
 final class NativeControlFactoryTests: XCTestCase {
     private final class Input: LoomSecretInput, LoomHostProvider, LoomFocusProvider {
-        let field = LoomHostView(frame: .zero)
+        let field: LoomHostView
         var nativeHost: LoomHost { field }
         var focusTarget: LoomFocusTarget? { field }
         var onSubmit: ((String) -> Void)?
@@ -19,7 +19,7 @@ final class NativeControlFactoryTests: XCTestCase {
         var shakes: [Bool] = []
         var secretText = ""
 
-        init(_ element: Element, _ changed: @escaping (Value) -> Void) { (self.element, self.changed) = (element.style.id, changed) }
+        init(_ element: Element, _ field: LoomHostView, _ changed: @escaping (Value) -> Void) { (self.element, self.field, self.changed) = (element.style.id, field, changed) }
 
         func update(_ element: Element, theme: LoomTheme, animated: Bool) {
             texts.append(element.style.text)
@@ -34,11 +34,12 @@ final class NativeControlFactoryTests: XCTestCase {
 
     private let window = LoomViewWindow(size: CGSize(width: 300, height: 200))
     private var made: [Input] = []
+    private var hosted: LoomHostView?
 
     private func context(_ theme: LoomTheme = .light, _ kinds: Set<NodeKind> = [.textField]) -> LoomUIContext {
         LoomUIContext(theme: theme, localize: { $0 }, nativeControls: kinds, makeNativeControl: { [unowned self] element, changed in
             guard element.kind != .searchField else { return nil }
-            let input = Input(element, changed)
+            let input = Input(element, hosted ?? LoomHostView(frame: .zero), changed)
             made.append(input)
             return input
         }, measureNativeControl: { element, _ in element.kind == .textField ? CGSize(width: 120, height: 33) : nil })
@@ -215,6 +216,20 @@ final class NativeControlFactoryTests: XCTestCase {
         XCTAssertTrue(window.focusTarget === made[1].field)
         XCTAssertEqual(slots, 1)
         XCTAssertTrue(slot.superview === view)
+    }
+
+    func testFocusingAHostedEditorCanSelectItsText() throws {
+        let field = LoomView(document: try LoomCompiler.compile("Rect()"), frame: .zero, trust: .app), editor = LoomTypesetEditor()
+        editor.attach(to: field)
+        editor.insert("Ann", replacing: NSRange(location: 0, length: 0))
+        hosted = field
+        let view = try show(form, context())
+        XCTAssertTrue(view.focusField(id: "name"))
+        XCTAssertTrue(window.focusTarget === field)
+        XCTAssertEqual(editor.selection, NSRange(location: 3, length: 0))
+        XCTAssertTrue(view.focusField(id: "name", selectAll: true))
+        XCTAssertTrue(window.focusTarget === field)
+        XCTAssertEqual(editor.selection, NSRange(location: 0, length: 3))
     }
 
     func testTheDocumentNamesTheControlThatHasTheFocus() throws {

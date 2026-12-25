@@ -160,6 +160,36 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertEqual(updates, 0)
     }
 
+    func testTheWayOfTheRowsThatAListHoldsInPlaceIsHandedOn() throws {
+        let session = LoomLayoutSession(document: try LoomCompiler.compile("""
+        state rows = \(Array(0..<60))
+        ScrollView { List(spacing: 0) { for row in rows key row { Rect().frame(height: 20).fillWidth() } } }.fillWidth().fillHeight()
+        """), measurer: FixedMeasurer(), visibleRowsOnly: true)
+        let size = CGSize(width: 100, height: 100), scroll = try first(.scroll, session.layout(in: size))
+        var named: [CGPoint] = []
+        session.onCarriedRows = {
+            XCTAssertTrue($0 === scroll)
+            named.append($1)
+        }
+        func ways(_ rows: [Int]? = nil, at offset: CGFloat? = nil, animated: Bool = false) -> [CGPoint] {
+            named = []
+            if animated { session.runtime.animateNextFlush(0.25) }
+            if let rows { session.runtime.set("rows", .list(rows.map { .int($0) })) }
+            if let offset { scroll.scrollOffset.y = offset }
+            _ = session.layout(in: size)
+            return named
+        }
+        for animated in [false, true] {
+            _ = ways(Array(0..<60))
+            XCTAssertEqual(ways(at: 210, animated: animated), [])
+            XCTAssertEqual(ways(Array(1..<60), animated: animated), [CGPoint(x: 0, y: -20)])
+            XCTAssertEqual(scroll.scrollOffset.y, 190)
+            XCTAssertEqual(ways([70, 71] + Array(1..<60), animated: animated), [CGPoint(x: 0, y: 40)])
+            XCTAssertEqual(ways([70, 71] + Array(1..<50), animated: animated), [])
+            XCTAssertEqual(ways(at: 90, animated: animated), [])
+        }
+    }
+
     func testAListKnowsWhichOfItsRowsAreShown() throws {
         let session = LoomLayoutSession(document: try LoomCompiler.compile("""
         state hidden = false

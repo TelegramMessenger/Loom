@@ -51,6 +51,32 @@ final class SoundTests: XCTestCase {
         for data in [silence, Data("OggS".utf8) + Data(count: 60), Data()] { XCTAssertNil(HostSounds.plainWave(data)) }
     }
 
+    func testANotificationServerGetsATonesFileThatItCanPlay() throws {
+        let fixtures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures").standardizedFileURL
+        let tones = NotificationTones(folder: folder.appendingPathComponent("cache/tones")), limits = LoomAudioLimits.plugin
+        for name in ["tone.m4a", "tone.mp3", "tone.aac", "tone.flac", "tone.caf", "tone.aiff"] {
+            let file = fixtures.appendingPathComponent(name), copy = try XCTUnwrap(tones.playableFile(file.path), name)
+            let sound = try LoomAudioPayload.decodeFile(Data(contentsOf: file), limits: limits), wave = try Data(contentsOf: URL(fileURLWithPath: copy))
+            let played = try LoomAudioPayload.decodeWave(wave, limits: limits)
+            XCTAssertEqual([UInt8](wave[20..<24] + wave[34..<36]), [1, 0, UInt8(sound.channels), 0, 16, 0], name)
+            XCTAssertEqual([played.sampleRate, played.channels, played.frames], [sound.sampleRate, sound.channels, sound.frames], name)
+            XCTAssertTrue(zip(played.samples, sound.samples).allSatisfy { abs($0 - max(-1, min(1, $1))) < 0.0001 }, name)
+            XCTAssertEqual(tones.playableFile(copy), copy, name)
+            let written = try FileManager.default.attributesOfItem(atPath: copy)[.systemFileNumber] as? Int
+            XCTAssertEqual(tones.playableFile(file.path), copy, name)
+            XCTAssertEqual(try FileManager.default.attributesOfItem(atPath: copy)[.systemFileNumber] as? Int, written, name)
+        }
+        let exact = LoomAudioPayload(sampleRate: 8000, channels: 2, frames: 3, samples: [0, 1, -1, 0.5, 2, -2]), wave = folder.appendingPathComponent("exact.wav")
+        try Data(HostSounds.wave(exact)).write(to: wave)
+        XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: XCTUnwrap(tones.playableFile(wave.path)))).suffix(12), Data([0, 0, 0, 0x40, 0xff, 0x7f, 0xff, 0x7f, 0x01, 0x80, 0x01, 0x80]))
+        try silence.write(to: wave)
+        for file in [wave, fixtures.appendingPathComponent("tone.ogg")] { XCTAssertEqual(tones.playableFile(file.path), file.path) }
+        let telephone = folder.appendingPathComponent("telephone.wav")
+        try (silence.prefix(20) + [7, 0] + silence.dropFirst(22)).write(to: telephone)
+        for file in [fixtures.appendingPathComponent("tone.opus"), telephone, folder, folder.appendingPathComponent("missing.m4a")] { XCTAssertNil(tones.playableFile(file.path), file.path) }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("cache/tones").path).count, 7)
+    }
+
     func testThePlatformRepeatsASoundUntilItIsStopped() throws {
         let idle = LinuxIdleTime(isWaylandSession: false, mutter: { nil }, screenSaver: { nil })
         let sounds = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle, sounds: HostSounds(folders: [])).sounds

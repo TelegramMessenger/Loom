@@ -322,6 +322,22 @@ final class NavigationHostTests: XCTestCase {
         XCTAssertTrue(navigation.controller === root)
     }
 
+    func testAFieldGetsItsFocusBackWithItsPage() throws {
+        let form = try Screen("Form", "state name = \"\"\nVStack { TextField(text: $name).frame(width: 200, height: 30).id(\"name\") }")
+        form.didSetReady = true
+        navigation.push(form)
+        settle()
+        XCTAssertTrue(form.document.focusField(id: "name"))
+        _ = try open("next")
+        settle()
+        XCTAssertNil(form.document.window)
+        XCTAssertFalse(window.focusTarget is LoomViewInput)
+        navigation.back()
+        settle()
+        XCTAssertTrue(navigation.controller === form)
+        XCTAssertEqual(form.document.focusedFieldId, "name")
+    }
+
     func testAResizedWindowLaysOutTheVisiblePage() throws {
         let next = try open("wide")
         settle()

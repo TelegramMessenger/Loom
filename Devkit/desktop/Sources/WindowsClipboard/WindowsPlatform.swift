@@ -208,10 +208,16 @@ public final class WindowsPlatform: HostServices {
         WindowsIdleTime(lastInput: { UInt32(exactly: loom_idle_last_input()) }, ticks: { loom_idle_ticks() })
     }
 
-    static func secrets(app: String) -> PlatformSecrets? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first.map {
-            WindowsSecrets(folder: $0.appendingPathComponent(app).appendingPathComponent("Secrets"), protection: HostDataProtection())
+    static func secrets(app: String, earlier: String? = nil) -> PlatformSecrets? {
+        func folder(_ app: String) -> PlatformSecrets? {
+            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first.map {
+                WindowsSecrets(folder: $0.appendingPathComponent(app).appendingPathComponent("Secrets"), protection: HostDataProtection())
+            }
         }
+        guard let own = folder(app) else { return nil }
+        guard let earlier, earlier != app, let old = folder(earlier),
+              let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return own }
+        return InheritedSecrets(own: own, earlier: old, taken: base.appendingPathComponent(app).appendingPathComponent("secrets-from-" + earlier))
     }
 
     static func webViews(app: String) -> PlatformWebViews? {
@@ -225,7 +231,7 @@ public final class WindowsPlatform: HostServices {
 
     public static func inputReceived() { idle?.inputReceived() }
 
-    public static func install(app: String = "org.telegram.loom.desktop", name: String = "LoomDesktop", program: String? = nil,
+    public static func install(app: String = "org.telegram.loom.desktop", name: String = "LoomDesktop", program: String? = nil, earlier: String? = nil,
                                microphone: WindowsMicrophoneHost? = nil, address: @escaping () -> Data? = HostAddress.current) {
         let idle = systemIdleTime()
         WindowsPlatform.idle = idle
@@ -233,7 +239,7 @@ public final class WindowsPlatform: HostServices {
         let notifications = HostToastBus.connect(app: app, name: name).map { WindowsNotificationCenter(bus: $0, deliver: onMain) }
         let platform = WindowsPlatform(NativeOwner(), notifications: notifications, idle: { idle.current }, tray: NativeTray.shared,
                                        appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain),
-                                       taskbar: .host(describeUnread: { describeUnread($0) }), secrets: secrets(app: app), webViews: webViews(app: app),
+                                       taskbar: .host(describeUnread: { describeUnread($0) }), secrets: secrets(app: app, earlier: earlier), webViews: webViews(app: app),
                                        keyboard: HostKeyboard.connect(), shortcuts: WindowsGlobalShortcuts(host: HostShortcuts(), onMain: onMain),
                                        links: program.map { WindowsLinkHandler(executable: $0, registry: HostRegistry()) }, microphone: microphone, address: address,
                                        base: (Platform.current as? WindowsPlatform)?.base ?? Platform.current, isolatedHelpers: ProcessIsolatedBackend(directory: IsolatedHelper.programs))

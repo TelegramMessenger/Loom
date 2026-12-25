@@ -22,7 +22,8 @@ public protocol LoomViewSurface: AnyObject {
     func wear(_ theme: LoomTheme)
     func report(to view: LoomRuntimeDelegate)
     func completed(_ libraries: LoomLibraries) -> LoomLibraries
-    func focusInput(_ element: Element) -> Bool
+    func focusInput(_ element: Element, selectAll: Bool) -> Bool
+    func leaveInput(_ element: Element)
     func showInputCaptureHint()
     func releasePointerLock()
     var holdsPointer: Bool { get }
@@ -105,8 +106,12 @@ public protocol LoomViewSurface: AnyObject {
     func highlight(_ highlights: [LoomTextHighlight])
     func pointerState(of element: Element) -> LoomPointerState?
     func setPointerRoll(_ roll: Double, reference: String)
+    var freezesPointerTransforms: Bool { get set }
+    var suspendsPointerTransforms: Bool { get set }
+    func resetPointerTransforms()
     func hit(_ point: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)?
     func pulse(_ element: Element, since: TimeInterval)
+    func lightUp(_ light: LoomRevealLight)
 }
 
 public struct LoomSwipeWheelRules {
@@ -177,7 +182,8 @@ public extension LoomViewSurface {
     }
     var measuresText: Bool { true }
     func opensMenu(at point: CGPoint) -> Bool? { nil }
-    func focusInput(_ element: Element) -> Bool { false }
+    func focusInput(_ element: Element, selectAll: Bool) -> Bool { false }
+    func leaveInput(_ element: Element) {}
     func showInputCaptureHint() {}
     func releasePointerLock() {}
     var holdsPointer: Bool { false }
@@ -293,6 +299,15 @@ public extension LoomViewSurface {
     func picture(in area: CGRect, scale: CGFloat) -> LoomPixelImage? { nil }
     func pointerState(of element: Element) -> LoomPointerState? { nil }
     func setPointerRoll(_ roll: Double, reference: String) {}
+    var freezesPointerTransforms: Bool {
+        get { false }
+        set {}
+    }
+    var suspendsPointerTransforms: Bool {
+        get { false }
+        set {}
+    }
+    func resetPointerTransforms() {}
     var pointerCursor: ((CGPoint) -> String?)? {
         get { nil }
         set {}
@@ -300,6 +315,7 @@ public extension LoomViewSurface {
     func isLifted(_ element: Element) -> Bool { false }
     func hit(_ point: CGPoint, _ match: (Element) -> Bool) -> (element: Element, local: CGPoint)? { nil }
     func pulse(_ element: Element, since: TimeInterval) {}
+    func lightUp(_ light: LoomRevealLight) {}
 }
 
 public struct LoomViewSurfaceRequest {
@@ -380,6 +396,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var acceptsFocus = true
     public var passesThroughUnpainted = false
     public var onEmit: ((String, [Value]) -> Void)?
+    public var suspendsPointerTransforms = false { didSet { if suspendsPointerTransforms != oldValue { surface.suspendsPointerTransforms = suspendsPointerTransforms } } }
+    public var freezesPointerTransforms = false { didSet { if freezesPointerTransforms != oldValue { surface.freezesPointerTransforms = freezesPointerTransforms } } }
     public var onFrameSizeChange: ((_ previous: CGSize, _ current: CGSize) -> Void)?
     public var onHostLayout: (() -> Void)?
     public var onWindowChange: ((LoomWindowChange) -> Void)?
@@ -691,6 +709,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public override func viewDidHide() {
         onHostHide?()
+        surface.resetPointerTransforms()
         syncHostedPlayback()
     }
 
@@ -942,6 +961,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         self.context = context
         adoptContextTextActions()
         guard next != runtime.document else {
+            if document != nil { runtime.endTimers() }
             let focused = focusedControl
             contextEnvironment.refresh(context)
             runtime.adopt(libraries: surface.completed(context.libraries))
@@ -981,6 +1001,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.textFieldInset = textFieldInset
         surface.allowsSwipe = swipe
         surface.dragThreshold = dragThreshold
+        surface.freezesPointerTransforms = freezesPointerTransforms
+        surface.suspendsPointerTransforms = suspendsPointerTransforms
         adoptSwipeHooks()
         surface.textRules = textRules
         attachPlugins()
@@ -1599,7 +1621,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public override func viewWillMove(toWindow window: LoomViewWindow?) {
         super.viewWillMove(toWindow: window)
-        if self.window != nil, self.window !== window { (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses() }
+        if self.window !== window {
+            if self.window != nil { (surface as? LoomDesktopGlassPressSurface)?.cancelExternalGlassPresses() }
+            surface.resetPointerTransforms()
+        }
         isPointerInside = false
         onWindowWillChange?(window)
     }
@@ -1622,6 +1647,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             updateIfPending()
             followKeyframes()
         } else {
+            endActionsOutsideAWindow()
             endPaging()
             closeWindowOverlays()
             releaseOutsideGlass(animated: false)

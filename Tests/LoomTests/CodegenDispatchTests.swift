@@ -258,6 +258,18 @@ final class CodegenDispatchTests: XCTestCase {
         XCTAssertEqual(compileErrorMessage("NoSuchView()"), "unknown view NoSuchView")
     }
 
+    func testListAndScrollViewAxes() throws {
+        for (view, vertical, horizontal) in [("List", NodeKind.list, NodeKind.hlist), ("ScrollView", .scroll, .hscroll)] {
+            _ = try firstChild("\(view)(.horizontal) { Rect() }", of: horizontal)
+            _ = try firstChild("\(view)(axis: \"vertical\") { Rect() }", of: vertical)
+            _ = try firstChild("\(view)(axis: \"horizontal\") { Rect() }", of: horizontal)
+            for argument in [".diagonal", "axis: 1", "axis: \"diagonal\""] {
+                XCTAssertEqual(compileErrorMessage("\(view)(\(argument)) { Rect() }"), "\(view) axis must be .horizontal or .vertical")
+            }
+        }
+        XCTAssertEqual(compileErrorMessage("ScrollView(reveal: 1) { Rect() }"), "reveal: needs ScrollView(.horizontal)")
+    }
+
     func testSpecialViewsDispatchByKind() throws {
         let lazyGrid = try firstChild("LazyGrid(2) { Text(\"a\") }", of: .list)
         XCTAssertTrue(lazyGrid.props.contains(where: { $0.key == .columns }))

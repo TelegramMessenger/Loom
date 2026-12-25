@@ -58,12 +58,19 @@ extension Painter {
         if rowsShown < rows.count { rows = rows.filter { $0.value.turn == turn - 1 } }
         rowsShown = 0
         lively.removeAll(keepingCapacity: true)
-        for var element in [hoverColored, hoverContent, selection?.element] + layers.values.map(\.element) + overMedia.values.map(Optional.some) {
+        func mark(_ host: Element?) {
+            var element = host
             while let e = element {
-                lively.insert(ObjectIdentifier(e))
+                guard lively.insert(ObjectIdentifier(e)).inserted else { break }
                 element = e.parent
             }
         }
+        mark(hoverColored)
+        mark(hoverContent)
+        mark(selection?.element)
+        for layer in layers.values { mark(layer.element) }
+        for element in overMedia.values { mark(element) }
+        for host in lights.hosts { mark(host) }
     }
 
     func row(_ e: Element) -> RowRecording? {

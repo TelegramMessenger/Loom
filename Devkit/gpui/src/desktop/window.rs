@@ -457,6 +457,8 @@ fn selected(_: &App) -> Option<String> {
 
 pub fn settle(window: &mut Window, cx: &mut App) {
     panes::enter(window);
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    super::window_icon::show(panes::current(), window);
     if PENDING.with_borrow_mut(|p| std::mem::take(&mut p.paste)) {
         paste(cx);
     }
@@ -572,10 +574,11 @@ impl Drop for Screen {
     }
 }
 
-const NAMED: [&str; 50] = [
+const NAMED: [&str; 55] = [
     "enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a",
     "c", "x", "z", "space", "b", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "w",
-    "y", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "menu",
+    "y", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "menu", ",", "/",
+    "-", "=", "\\",
 ];
 
 fn letter_shortcut(modifiers: Modifiers) -> bool {
@@ -590,7 +593,8 @@ fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
         13..17 => letter_shortcut(modifiers),
         17 => !modifiers.alt && !field::active(),
         49 => true,
-        _ => cfg!(not(target_os = "macos")) && letter_shortcut(modifiers),
+        39..49 if cfg!(target_os = "macos") && modifiers.control => true,
+        _ => letter_shortcut(modifiers),
     };
     sent.then_some(at as u32)
 }
@@ -911,6 +915,9 @@ pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
 
 pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>) -> Screen {
     panes::opened(pane, window);
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    super::window_icon::show(pane, window);
+    place::scale(pane, window, cx);
     surface::opened();
     surface::set_visible(window.is_visible());
     if let Some(id) = IDENTITY.with_borrow(Option::clone) {
@@ -1185,6 +1192,7 @@ pub fn loom_host_run(
                         for handle in panes::windows() {
                             let _ = handle.update(cx, |_, window, cx| {
                                 panes::enter(window);
+                                place::scale(panes::current(), window, cx);
                                 if switched {
                                     if !super::screen_reader::is_running() {
                                         access::withdraw(window, cx);
@@ -1639,7 +1647,7 @@ mod step_tests;
 #[cfg(all(test, feature = "capture"))]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, TestBackgroundExecutorExt as _};
+    use gpui::TestAppContext;
 
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Received {
@@ -1746,12 +1754,12 @@ mod tests {
         MOVING.set(false);
         show(&mut visual, 10.25);
         TEST_TIME.set(Some(10.35));
-        visual.executor().advance_clock(Duration::from_millis(100));
+        visual.advance_clock(Duration::from_millis(100));
         visual.run_until_parked();
         show(&mut visual, 10.35);
         assert_eq!(DESCRIBED.take(), [false, true]);
 
-        visual.executor().advance_clock(Duration::from_secs(1));
+        visual.advance_clock(Duration::from_secs(1));
         visual.run_until_parked();
         show(&mut visual, 11.35);
         assert!(DESCRIBED.take().is_empty(), "a still screen wakes no more");
@@ -1940,7 +1948,7 @@ mod tests {
         let first = PREPARED.get();
         let states = [0.05, 0.1].map(|time| {
             TEST_TIME.set(Some(10. + time));
-            visual.executor().advance_clock(Duration::from_millis(50));
+            visual.advance_clock(Duration::from_millis(50));
             visual.run_until_parked();
             let follows = FOLLOWING.get();
             visual.platform_window().simulate_scheduled_frame();
@@ -2139,21 +2147,33 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn command_letters_digits_and_signs_reach_the_screen() {
+        assert_eq!(
+            received(&["cmd-f", "cmd-shift-k", "cmd-alt-1", "cmd-0", "ctrl-2", "cmd-,", "cmd-/"]),
+            [
+                [Received::Key("f", 24)],
+                [Received::Key("k", 25)],
+                [Received::Key("1", 28)],
+                [Received::Key("0", 24)],
+                [Received::Key("2", 2)],
+                [Received::Key(",", 24)],
+                [Received::Key("/", 24)]
+            ]
+        );
+        assert!(received(&["f", "shift-f", "1", ",", "alt-f", "ctrl-f", "cmd-."]).iter().all(Vec::is_empty));
+    }
+
     #[cfg(not(target_os = "macos"))]
     #[test]
-    fn control_letters_and_digits_reach_the_screen() {
+    fn control_letters_digits_and_signs_reach_the_screen() {
         assert_eq!(
-            received(&["ctrl-f", "ctrl-shift-j", "ctrl-0", "ctrl-9"]),
-            [[Received::Key("f", 18)], [Received::Key("j", 19)], [Received::Key("0", 18)], [Received::Key("9", 18)]]
+            received(&["ctrl-f", "ctrl-shift-j", "ctrl-0", "ctrl-9", "ctrl-,"]),
+            [[Received::Key("f", 18)], [Received::Key("j", 19)], [Received::Key("0", 18)], [Received::Key("9", 18)], [Received::Key(",", 18)]]
         );
         assert!(received(&["f", "shift-f", "1", "alt-f", "ctrl-alt-f", "ctrl-alt-2", "ctrl-."]).iter().all(Vec::is_empty));
         assert!(NAMED.iter().enumerate().all(|(at, name)| NAMED.iter().position(|n| n == name) == Some(at)));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn command_letters_stay_with_the_window_on_macos() {
-        assert!(received(&["cmd-f", "ctrl-f", "cmd-1"]).iter().all(Vec::is_empty));
     }
 
     #[test]

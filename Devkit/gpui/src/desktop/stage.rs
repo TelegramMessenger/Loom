@@ -39,6 +39,8 @@ use text::finite;
 const MAX_ITEMS: usize = 200_000;
 const PATH_CACHE_SETS: usize = 128;
 const PIXEL_TOLERANCE: f32 = 1. / 1024.;
+/// The tolerance of gpui's `round_to_device_pixel`; `Canvas.tolerance` in LoomDesktop has to stay the same number.
+const GPUI_TOLERANCE: f32 = 1. / 256.;
 const PATH_CACHE_STEPS: usize = 12;
 const MAX_STEPS: usize = 1 << 20;
 const MITER_LIMIT: f32 = 10.;
@@ -1043,7 +1045,7 @@ pub fn settled_edge(edge: Pixels, scale: f32) -> Pixels {
 
 pub fn snapped(edge: Pixels, scale: f32) -> f32 {
     let edge = f32::from(settled_edge(edge, scale)) * scale;
-    (edge.abs() - 0.5).ceil().copysign(edge)
+    ((edge.abs() - GPUI_TOLERANCE).abs() - 0.5).ceil().copysign(edge)
 }
 
 fn as_painted(bounds: Bounds<Pixels>, scale: f32) -> Bounds<Pixels> {
@@ -1976,13 +1978,15 @@ mod tests {
             for (step, height) in (0..400).flat_map(|step| [0.5, 1., 21., 24.5].map(|height| (step, height))) {
                 let places = |scrolled: f32| {
                     let shape = settled(keep_thin(rect(8., step as f32 * 0.5 - scrolled / scale, 40., height), scale), scale);
-                    [shape.top(), shape.bottom()].map(|edge| {
-                        let edge = f32::from(edge) * scale;
-                        (edge.abs() - 0.5).ceil().copysign(edge) + scrolled
-                    })
+                    [shape.top(), shape.bottom()].map(|edge| snapped(edge, scale) + scrolled)
                 };
                 let still = places(0.);
-                for scrolled in [1., 7., 58., 333., 1001.] {
+                for scrolled in [-1001., -333., -58., -7., -1., 1., 7., 58., 333., 1001.] {
+                    // gpui rounds an edge at half a pixel toward zero, so above and left of the window it goes the other way
+                    // than below and right of it: only what stays inside the window moves by whole pixels
+                    if step as f32 * 0.5 - scrolled / scale < 0. {
+                        continue;
+                    }
                     assert_eq!(places(scrolled), still, "{height} high at step {step}, scrolled {scrolled}, scale {scale}");
                 }
             }
@@ -2591,6 +2595,23 @@ mod speck_tests {
             .unwrap();
         cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx)).unwrap();
         cx.capture_screenshot(window.into()).unwrap().into_bytes()
+    }
+
+    #[test]
+    fn an_edge_is_rounded_to_the_pixel_of_gpui() {
+        let mut cx = TestAppContext::single();
+        let window = cx.open_headless_window(size(px(80.), px(60.)), |_, cx| cx.new(|_| gpui::Empty)).unwrap();
+        for scale in [1., 1.25, 1.5, 1.75, 2.] {
+            cx.platform().window(window.into()).unwrap().simulate_scale_factor_change(scale);
+            cx.update_window(window.into(), |_, window, _| {
+                for (pixel, step) in [-700., -9., -1., 0., 3., 8., 1200.].into_iter().flat_map(|pixel| (-12..=12).map(move |step| (pixel, step))) {
+                    let edge = px((pixel + 0.5 + step as f32 / 2048.) / scale);
+                    let shown = f32::from(window.pixel_snap(settled_edge(edge, scale))) * scale;
+                    assert_eq!(snapped(edge, scale), shown.round(), "{edge:?} at scale {scale}");
+                }
+            })
+            .unwrap();
+        }
     }
 
     #[test]

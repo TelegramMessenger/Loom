@@ -175,8 +175,9 @@ extension LoomView {
                box.wordRange(at: pressed, nativeParagraph: usesNativeParagraphTextInteraction) != box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) {
                 return true
             }
-            let range = event.clickCount == 3 ? box.paragraphRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) :
-                (e.style.selectWhole ? NSRange(location: 0, length: box.string.length) : box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction))
+            let unit = LoomTextPress.unit(clicks: event.clickCount, selectsWhole: e.style.selectWhole)
+            let range = unit == .paragraph ? box.paragraphRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction) :
+                (unit == .whole ? NSRange(location: 0, length: box.string.length) : box.wordRange(at: local, nativeParagraph: usesNativeParagraphTextInteraction))
             if let range = range { setTextSelection(e, range) }
             return true
         }
@@ -185,7 +186,8 @@ extension LoomView {
                 return false
             }
             let index = box.findCharacterIndex(textPoint(e, box, root: p), nativeParagraph: usesNativeParagraphTextInteraction, allowsEnd: true)
-            setTextSelection(e, LoomTextSelectionRules.extended(textSelection.range, to: index))
+            let range = textSelection.range
+            setTextSelection(e, NSRange(LoomTextPress.extended(range.location..<NSMaxRange(range), to: index)))
             return true
         }
         return textSelection.hasSelection || anchored != nil

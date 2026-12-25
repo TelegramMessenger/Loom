@@ -15,6 +15,12 @@ import WindowsClipboard
 #endif
 #endif
 
+public struct HostIdentity: Equatable {
+    public var id: String, name: String, program: String?, earlierID: String?
+
+    public init(id: String, name: String, program: String? = nil, earlierID: String? = nil) { (self.id, self.name, self.program, self.earlierID) = (id, name, program, earlierID) }
+}
+
 extension Desktop {
     #if LOOM_PLATFORM_SERVICES
     static var displays: PlatformObservation?
@@ -50,7 +56,7 @@ extension Desktop {
         #endif
     }
 
-    static func installPlatform(followsSystem: Bool) {
+    static func installPlatform(followsSystem: Bool, identity: HostIdentity? = nil) {
         Screen.dragBoard = dragBoard(named: "Apple CFPasteboard drag")
         #if os(Linux)
         HostWebViews.makePane = { WebPane() }
@@ -61,7 +67,7 @@ extension Desktop {
         #elseif os(Windows)
         HostWebViews.makePane = { WebPane() }
         CameraRecording.makeLayer = { CameraLayer() }
-        WindowsPlatform.install()
+        if let identity { WindowsPlatform.install(app: identity.id, name: identity.name, program: identity.program, earlier: identity.earlierID) } else { WindowsPlatform.install() }
         running = WindowsPlatform.run
         loom_host_attend { RunLoopAlarm.attend(WindowsPlatform.drain) }
         #endif
@@ -87,7 +93,7 @@ extension Desktop {
         }
     }
     #else
-    static func installPlatform(followsSystem _: Bool) {}
+    static func installPlatform(followsSystem _: Bool, identity _: HostIdentity? = nil) {}
     #endif
 
     static func installSpeller(_ speller: LoomSpellingChecker) {

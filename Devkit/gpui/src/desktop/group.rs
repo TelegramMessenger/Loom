@@ -1,11 +1,11 @@
 use super::blend::{Blend, MIX, area};
 use gpui::{
-    BackdropEffect, Bounds, EffectBinding, EffectBlend, EffectContents, EffectFormat, EffectImage,
+    BackdropEffect, Bounds, EffectBinding, EffectBlend, EffectContents, EffectEntryPoints, EffectFormat, EffectImage,
     EffectShader, EffectStep, EffectTarget, EffectTexture, Pixels, ScaledPixels, Window,
 };
 use std::{cell::RefCell, rc::Rc};
 
-const SHADER: EffectShader = EffectShader {
+static SHADER: EffectShader = EffectShader {
     label: "group",
     source: include_str!("group.wgsl"),
     half_source: None,
@@ -49,6 +49,13 @@ impl Group {
             Self::Mix(..) => "mix_frag",
         }
     }
+}
+
+pub fn prepare(mut prepare: impl FnMut(EffectShader, EffectEntryPoints)) {
+    for fragment in ["keep_frag", "clear_frag", "mask_frag", "over_frag", "cross_frag", "erase_frag", "outside_frag"] {
+        prepare(SHADER, EffectEntryPoints::Draw { vertex: "group_vert", fragment });
+    }
+    prepare(MIX, EffectEntryPoints::Draw { vertex: "blend_vert", fragment: "mix_frag" });
 }
 
 struct Spare {

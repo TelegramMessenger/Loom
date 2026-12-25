@@ -12,6 +12,7 @@ struct BuiltComponent {
     let roots: [Int32]
     let calls: Range<Int>
     let sites: Range<Int>
+    let timelines: Range<Int>
     let expansions: Int
     let depth: Int
     let replacements: Int
@@ -75,7 +76,7 @@ struct RepeatedComponents {
 }
 
 private struct BuildProgress {
-    let nodes: Int, calls: Int, sites: Int, expansions: Int, unique: Int, hasPanels: Bool, viewNames: Int
+    let nodes: Int, calls: Int, sites: Int, timelines: Int, expansions: Int, unique: Int, hasPanels: Bool, viewNames: Int
 }
 
 extension Codegen {
@@ -101,7 +102,7 @@ extension Codegen {
     }
 
     private var progress: BuildProgress {
-        BuildProgress(nodes: nodes.count, calls: recorder.symbols.calls.count, sites: recorder.nodeSites.count, expansions: expansions, unique: uniqueCount, hasPanels: panel3D, viewNames: branches.viewNameCount)
+        BuildProgress(nodes: nodes.count, calls: recorder.symbols.calls.count, sites: recorder.nodeSites.count, timelines: timelines.count, expansions: expansions, unique: uniqueCount, hasPanels: panel3D, viewNames: branches.viewNameCount)
     }
 
     private func built(_ roots: [Int32], since start: BuildProgress) -> BuiltComponent? {
@@ -111,6 +112,7 @@ extension Codegen {
             roots: roots,
             calls: start.calls..<recorder.symbols.calls.count,
             sites: start.sites..<recorder.nodeSites.count,
+            timelines: start.timelines..<timelines.count,
             expansions: expansions - start.expansions,
             depth: expansionDepth,
             replacements: repeats.replacements,
@@ -168,6 +170,10 @@ extension Codegen {
         for index in built.sites {
             let (node, site) = recorder.nodeSites[index]
             if places[Int(node - start)] != unused { recorder.nodeSites.append((places[Int(node - start)], site)) }
+        }
+        for index in built.timelines {
+            let timeline = timelines[index], node = places[Int(timeline.node - start)]
+            if node != unused { timelines.append(TimelinePlace(node: node, source: timeline.source)) }
         }
         expansions += built.expansions
         return built.roots.map { places[Int($0 - start)] }

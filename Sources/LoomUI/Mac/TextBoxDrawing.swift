@@ -317,14 +317,13 @@ extension TextBox {
             guard let rect = rect else { continue }
             if spoiler != .shown, isSpoiler(item.range) != (spoiler == .only) { continue }
             let image = item.image
-            let w = CGFloat(image.width) / imageScale, h = CGFloat(image.height) / imageScale
-            let x = floor((rect.midX - w / 2) * scale) / scale
-            let y = floor((rect.midY - h / 2 + 1) * scale) / scale
+            let size = CGSize(width: CGFloat(image.width) / imageScale, height: CGFloat(image.height) / imageScale)
+            let place = LoomInlineMediaFrame.onPixels(LoomInlineMediaFrame.picture(size, in: rect), scale: scale)
             ctx.saveGState()
-            ctx.translateBy(x: x, y: y + h)
+            ctx.translateBy(x: place.minX, y: place.maxY)
             ctx.scaleBy(x: 1, y: -1)
             ctx.interpolationQuality = .high
-            ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            ctx.draw(image, in: CGRect(origin: .zero, size: size))
             ctx.restoreGState()
         }
     }

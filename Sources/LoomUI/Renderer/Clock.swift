@@ -4,7 +4,7 @@ import LoomCoreAnimation
 
 public final class Clock {
     private final class Entry {
-        let due: Double
+        var due: Double
         let order: Int
         var work: (() -> Void)?
 
@@ -38,15 +38,23 @@ public final class Clock {
 
     @discardableResult
     public func schedule(_ delay: Double, _ work: @escaping () -> Void) -> () -> Void {
-        order += 1
-        let entry = Entry(now + max(0, delay), order, work)
-        entries.append(entry)
+        let entry = add(at: now + max(0, delay), work)
         return { [weak entry] in entry?.work = nil }
+    }
+
+    private func add(at due: Double, _ work: @escaping () -> Void) -> Entry {
+        order += 1
+        let entry = Entry(due, order, work)
+        entries.append(entry)
+        return entry
     }
 
     func advance(to time: Double, resumingFrames: Bool = false, with root: Clock? = nil) {
         let time = max(advanced, time)
         if resumingFrames { frames.pause(for: time - advanced) }
+        if advancedAt == nil, let root, root !== self {
+            for entry in entries { entry.due += time - advanced }
+        }
         advanced = time
         advancedAt = uptime()
         if let root, root !== self { origin = root.mediaOffset } else if origin == nil { origin = started }
@@ -66,21 +74,19 @@ public final class Clock {
     func timer(_ kind: LoomTimerKind, _ seconds: Double, _ fire: @escaping () -> Void) -> () -> Void {
         guard kind == .every else { return schedule(seconds, fire) }
         let interval = max(0.01, seconds)
-        var due = now + interval
-        var cancel: () -> Void = {}
+        weak var next: Entry?
         var stopped = false
-        func arm() {
-            cancel = schedule(due - now) { [self] in
-                let late = now - due, passed = Int(late / interval) + 1
-                due += Double(passed) * interval
-                arm()
+        func arm(at due: Double) {
+            next = add(at: due) { [self] in
+                let due = next?.due ?? due, late = now - due, passed = Int(late / interval) + 1
+                arm(at: due + Double(passed) * interval)
                 for _ in 0..<(late > Self.longestFrame ? 1 : passed) where !stopped { fire() }
             }
         }
-        arm()
+        arm(at: now + interval)
         return {
             stopped = true
-            cancel()
+            next?.work = nil
         }
     }
 }

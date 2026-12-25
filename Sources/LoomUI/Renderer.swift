@@ -2755,7 +2755,7 @@ final class Renderer {
             if l.hasKeyframes, let k = l.keyframes, k.lists["text"] != nil, k == s.keyframes, (l as? TextLayer)?.textTrackStale == true { l.keyframes = nil }
             if l.hasKeyframes || (extended && s.hasKeyframes) { applyKeyframes(e, l) }
             if l.zIndexed || (extended && s.zIndex != 0) { applyZIndex(s, l) }
-            if created && !promoted && allowsTransitions && !reattaching && !Renderer.realizedRow(e) && !((animation > 0 || s.animation > 0) && moveMatched(e, l, host: host)) { appear(e, l) }
+            if created && !promoted && allowsTransitions && !reattaching && !e.isRealizedRow && !((animation > 0 || s.animation > 0) && moveMatched(e, l, host: host)) { appear(e, l) }
             childHost = l.contentHost
             if let s = l as? ScrollLayer {
                 if e.kind == .scroll {
@@ -3152,10 +3152,10 @@ final class Renderer {
         }
         if images != nil {
             var index: UInt32 = 0
-            placeSourceImages(e, in: l, origin: CGPoint(x: -e.frame.minX, y: -e.frame.minY), appears: !reattaching && !Renderer.realizedRow(e), index: &index)
+            placeSourceImages(e, in: l, origin: CGPoint(x: -e.frame.minX, y: -e.frame.minY), appears: !reattaching && !e.isRealizedRow, index: &index)
             if !l.overlays.isEmpty { l.orderOverlays(above: liftedLayers(e)) }
         }
-        if created && !replaced && !initial && !reattaching && animation > 0 && !Renderer.realizedRow(e) { appear(e, l) }
+        if created && !replaced && !initial && !reattaching && animation > 0 && !e.isRealizedRow { appear(e, l) }
         if created { bindTheme(l, .flat, keeping: []) }
         if bareTextCell && e.children.count == 1 && e.children[0].children.isEmpty {
             e.touched = false
@@ -3240,22 +3240,6 @@ final class Renderer {
             if x.isLazy { return true }
             if !x.kind.isTransparent { return false }
             p = x.parent
-        }
-        return false
-    }
-
-    static func realizedRow(_ e: Element) -> Bool {
-        var x = e
-        var topLayer = e.dirty.contains(.created)
-        var inserted = e.dirty.contains(.inserted)
-        while let p = x.parent {
-            if p.isLazy {
-                if x.dirty.contains(.created) && !x.dirty.contains(.inserted) { return true }
-                return topLayer && !inserted
-            }
-            x = p
-            if !x.kind.isTransparent { topLayer = false }
-            if x.dirty.contains(.inserted) { inserted = true }
         }
         return false
     }

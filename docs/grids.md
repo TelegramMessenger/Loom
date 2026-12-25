@@ -59,7 +59,7 @@ The grid keeps the lazy list's model, so everything `List` does applies per cell
 
 Motion is per cell:
 
-- **Insert.** `.transition("grow|…")`, `springGrow`, `fade`, `bounce`: a cell whose key is new appears with its transition. Cells realised by scrolling do not animate in (`Renderer.realizedRow`).
+- **Insert.** `.transition("grow|…")`, `springGrow`, `fade`, `bounce`: a cell whose key is new appears with its transition. Cells realised by scrolling do not animate in (`Element.isRealizedRow`).
 - **Delete.** `.transition("…|shrink")`, `springShrink`, `fade`: the removed cell scales and fades in place while its neighbours move.
 - **Move.** A kept cell whose frame changes moves from where it is shown to its new slot with the cell's `.animation(...)`: the presets `.spring`, `.snappy`, `.bouncy` and `.interactive`, a `.animation(spring: 0.4, bounce: 0.1)` record, or `animation(duration:curve:)` with an ease. The implicit action starts from the presentation value, so a second update during a move retargets from where the cell is, without a jump. Cells that cross row boundaries slide diagonally to their new row.
 - **Without `.animation`,** cells follow the screen's `structuralAnimation`. They then animate like list rows: residual position animations relative to the anchored frame.

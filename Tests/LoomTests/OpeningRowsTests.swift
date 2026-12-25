@@ -280,15 +280,12 @@ final class OpeningRowsTests: XCTestCase {
     func testOnlyRowsThatFollowAreToldApart() throws {
         let stage = try Stage(Shape.bottom.source(Self.equal), later: true)
         stage.frame()
-        XCTAssertTrue(stage.session.takeLaterRows().isEmpty)
         let first = Set((stage.rows?.children ?? []).map(ObjectIdentifier.init))
         stage.session.runtime.set("items", .list((0..<401).map { .int($0) }))
         stage.frame()
-        let added = try XCTUnwrap(stage.rows?.children.first { $0.locals.last?.asInt == 400 }), later = stage.session.takeLaterRows()
-        XCTAssertFalse(later.isEmpty)
-        XCTAssertFalse(later.contains(ObjectIdentifier(added)))
-        XCTAssertTrue(later.isDisjoint(with: first))
-        XCTAssertTrue(stage.session.takeLaterRows().isEmpty)
+        let new = try XCTUnwrap(stage.rows).children.filter { !first.contains(ObjectIdentifier($0)) }
+        XCTAssertGreaterThan(new.count, 1)
+        XCTAssertEqual(new.filter { !$0.isRealizedRow }.compactMap { $0.locals.last?.asInt }, [400])
     }
 
     func testARowAddedWhileTheRestIsBuiltIsShownAtOnce() throws {

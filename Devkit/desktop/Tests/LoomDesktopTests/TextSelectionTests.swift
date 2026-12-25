@@ -70,6 +70,50 @@ final class TextSelectionTests: XCTestCase {
         }
     }
 
+    func testAShiftPressNeverLosesTheSelection() throws {
+        prepareDesktopText()
+        let size = CGSize(width: 300, height: 160)
+        let screen = try Screen(document: LoomCompiler.compile("""
+        VStack(alignment: .leading, spacing: 0) {
+            Text("one two three\\nfour").selectable().id("first").frame(height: 60)
+            Text("a rather long second line").selectable().id("second").frame(height: 40)
+            Rect().frame(width: 300, height: 60).onTap { emit("tap") }
+        }.frame(width: 300, height: 160, alignment: .topLeading)
+        """), title: "", size: size, state: [:])
+        var taps = 0
+        screen.emitted = { name, _ in taps += name == "tap" ? 1 : 0; return true }
+        screen.frame(size, scale: 1, time: 0)
+        func press(_ p: CGPoint, clicks: Int = 1, modifiers: UInt32 = 0) {
+            screen.down(p, button: 0, clicks: clicks, modifiers: modifiers)
+            screen.up(p, button: 0, clicks: clicks, modifiers: modifiers)
+            screen.frame(size, scale: 1, time: 0)
+        }
+        func place(_ id: String, _ range: Range<Int>) throws -> CGRect {
+            let e = try XCTUnwrap(LoomInputLookup.element(id: id, in: screen.runtime.root))
+            return screen.window(e).bounds(try XCTUnwrap(screen.type.placed(e).rects(range).first))
+        }
+        let word = try place("first", 0..<3), later = try place("first", 8..<13), short = try place("first", 14..<18), other = try place("second", 0..<25)
+        func select() {
+            press(CGPoint(x: word.midX, y: word.midY), clicks: 2)
+            XCTAssertEqual(screen.selectedText, "one")
+        }
+        for clear in [CGPoint(x: other.maxX - 2, y: other.midY), CGPoint(x: 290, y: 150), CGPoint(x: short.maxX + 6, y: short.midY)] {
+            select()
+            press(clear, modifiers: 1)
+            XCTAssertEqual(screen.selectedText, "one", "\(clear)")
+        }
+        XCTAssertEqual(taps, 1)
+        select()
+        press(CGPoint(x: later.maxX - 1, y: later.midY), modifiers: 1)
+        XCTAssertEqual(screen.selectedText, "one two three")
+        press(CGPoint(x: other.midX, y: other.midY))
+        XCTAssertNil(screen.selectedText)
+        for (clicks, taken) in [(2, "one"), (3, "one two three"), (4, "one"), (5, "one")] {
+            press(CGPoint(x: word.midX, y: word.midY), clicks: clicks)
+            XCTAssertEqual(screen.selectedText, taken, "\(clicks)")
+        }
+    }
+
     private func shot(_ colors: String, active: Bool = true, dark: Bool = false) throws -> Data {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

@@ -1,14 +1,12 @@
-import LoomCore
-
-enum LoomPointerBindingPlan<Layer: AnyObject> {
-    typealias Binding = LoomPointerTransformBinding<Layer>
+public enum LoomPointerBindingPlan<Layer: AnyObject> {
+    public typealias Binding = LoomPointerTransformBinding<Layer>
 
     case remove(restoreBackground: Bool)
     case update(Binding, LoomPointerTransformControls, restoreBackground: Bool)
     case replace(Binding, LoomPointerTransformControls, restoreBackground: Bool)
 
-    static func backgroundRestore(for element: Element, hasShader: Bool, shaderBackground: LoomColor? = nil,
-                                  binding: Binding? = nil) -> (reference: ColorRef?, defaultToken: String?)? {
+    public static func backgroundRestore(for element: Element, hasShader: Bool, shaderBackground: LoomColor? = nil,
+                                         binding: Binding? = nil) -> (reference: ColorRef?, defaultToken: String?)? {
         let lastAppliedBackground = binding?.lastAppliedBackgroundColor
         binding?.lastAppliedBackgroundColor = nil
         guard !hasShader || (lastAppliedBackground != nil && shaderBackground == lastAppliedBackground) else { return nil }
@@ -21,7 +19,7 @@ enum LoomPointerBindingPlan<Layer: AnyObject> {
         }
     }
 
-    static func make(for element: Element, layer: Layer, previous: Binding?, paletteGeneration: Int, resolveColor: (ColorRef) -> LoomColor?) -> Self {
+    public static func make(for element: Element, layer: Layer, previous: Binding?, paletteGeneration: Int, resolveColor: (ColorRef) -> LoomColor?) -> Self {
         let (specification, controls) = LoomPointerTransformControls.split(element.style.pointerTransform)
         guard let reference = LoomPointerTransformSpec.reference(in: specification, from: element) else {
             return .remove(restoreBackground: LoomPointerTransformsPlan.shouldRestoreBackground(hadColors: previous?.hasColors == true))
@@ -39,7 +37,7 @@ enum LoomPointerBindingPlan<Layer: AnyObject> {
             binding.lastAppliedBackgroundColor = previous.lastAppliedBackgroundColor
             previous.lastAppliedBackgroundColor = nil
         }
-        let restoreBackground = LoomPointerHostPlan.shouldClearBackground(hadColors: previous?.hasColors == true, hasColors: binding.hasColors)
+        let restoreBackground = LoomPointerTransformsPlan.shouldClearBackground(hadColors: previous?.hasColors == true, hasColors: binding.hasColors)
         return .replace(binding, controls, restoreBackground: restoreBackground)
     }
 
@@ -47,7 +45,7 @@ enum LoomPointerBindingPlan<Layer: AnyObject> {
         guard binding.paletteGeneration != generation else { return false }
         let hadColors = binding.hasColors
         binding.replacePalette(resolveColors(in: binding.specification, resolveColor: resolveColor), generation: generation)
-        return LoomPointerHostPlan.shouldClearBackground(hadColors: hadColors, hasColors: binding.hasColors)
+        return LoomPointerTransformsPlan.shouldClearBackground(hadColors: hadColors, hasColors: binding.hasColors)
     }
 
     private static func resolveColors(in specification: Value, resolveColor: (ColorRef) -> LoomColor?) -> [LoomColor] {

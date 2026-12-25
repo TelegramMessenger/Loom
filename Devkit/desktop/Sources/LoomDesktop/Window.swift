@@ -212,7 +212,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
 func letterOffered(_ kind: UInt32, _ text: String) -> Bool {
     guard kind == 0 || kind == Screen.repeatedText, text.count == 1, let letter = text.first, letter.isLetter || letter.isNumber else { return false }
     defer { Desktop.stage?.forgetOfferedKey() }
-    return Desktop.stage?.offersKey(text.lowercased(), modifiers: (letter.isUppercase ? 1 : 0) | (kind == 0 ? 0 : 32)) == true
+    return Desktop.stage?.offersLetter(text.lowercased(), modifiers: (letter.isUppercase ? 1 : 0) | (kind == 0 ? 0 : 32)) == true
 }
 
 func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) {

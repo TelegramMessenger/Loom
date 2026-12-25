@@ -57,6 +57,21 @@ final class PortableTextEditorScrollTests: XCTestCase {
         while !condition(), Date() < limit { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
     }
 
+    func testTheCaretRestsWhileItsWindowOrTheAppIsInactive() {
+        defer { LoomPortableInput.shared.isActive = true }
+        window.isKeyWindow = true
+        editor.caretBlinkInterval = 0.5
+        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [1, 1])
+        window.isKeyWindow = false
+        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [0, 0])
+        window.isKeyWindow = true
+        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [1, 1])
+        LoomPortableInput.shared.isActive = false
+        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [0, 0])
+        LoomPortableInput.shared.isActive = true
+        XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [1, 1])
+    }
+
     func testTheViewFollowsTheCaret() {
         type(lines())
         XCTAssertEqual(scroll.offset.y, document.frame.height - 60, accuracy: 4)

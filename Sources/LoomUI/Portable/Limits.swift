@@ -9,8 +9,9 @@ struct LoomLimits: Equatable {
     let repeats: Float
 
     static func of(_ trust: LoomTrust) -> LoomLimits {
-        trust == .untrusted
-            ? LoomLimits(particles: 300, replicas: LoomReplicas.limit(trust), blur: trust.blurLimit, duration: 10, repeats: 100)
-            : LoomLimits(particles: 5000, replicas: LoomReplicas.limit(trust), blur: trust.blurLimit, duration: 600, repeats: .infinity)
+        let motion = LoomMotionLimits.of(trust)
+        return trust == .untrusted
+            ? LoomLimits(particles: 300, replicas: LoomReplicas.limit(trust), blur: trust.blurLimit, duration: motion.duration, repeats: motion.repeats)
+            : LoomLimits(particles: 5000, replicas: LoomReplicas.limit(trust), blur: trust.blurLimit, duration: motion.duration, repeats: motion.repeats)
     }
 }

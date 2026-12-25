@@ -73,12 +73,15 @@ final class Documents {
         }
     }
 
-    func followKeys() { if let reader { window.makeFirstResponder(reader.keyView) } }
+    func followKeys() {
+        guard let view = reader?.keyView, (window.focusTarget as? LoomViewInput)?.view !== view else { return }
+        window.makeFirstResponder(view)
+    }
 
     private func settle() {
-        guard let reader else { return }
+        guard reader != nil else { return }
         for layer in layers { layer.document.acceptsFocus = layer.hasKeys }
-        window.makeFirstResponder(reader.keyView)
+        followKeys()
         window.title = layers.last?.screen.title ?? ""
         loom_host_redraw()
     }

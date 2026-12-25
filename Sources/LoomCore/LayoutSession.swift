@@ -23,6 +23,7 @@ public final class LoomLayoutSession {
     public private(set) var lastUpdate: TimeInterval = 0
     package var moveCurve: LoomCurve?
     public var onAnimatedUpdate: ((LoomAnimatedUpdate) -> Void)?
+    public var onCarriedRows: ((_ scroll: Element, _ distance: CGPoint) -> Void)?
     public var flushed: ((_ result: UpdateResult, _ animation: Double) -> Void)?
     public var structuralAnimation: Double
     private var asked: LoomCurve?
@@ -40,7 +41,6 @@ public final class LoomLayoutSession {
     private var layoutScale: CGFloat?
     private var placedGroups: [PlacedRowGroup] = []
     public private(set) var awaitsRows = false
-    private var laterRows = Set<ObjectIdentifier>()
 
     public init(document: Document, state: [String: Value] = [:], measurer: TextMeasurer,
                 environment: LoomEnvironment? = nil, libraries: LoomLibraries? = nil,
@@ -162,26 +162,35 @@ public final class LoomLayoutSession {
             for rows in runtime.lazyForEaches { rows.renderedRange = rows.isConcealed ? 0..<0 : RowWindow(rows, in: viewport)?.shownRows ?? 0..<0 }
             recordPlacedRows(in: viewport)
         }
-        announce(result, rowsChanged: rowsChanged, since: before, movesRows: movesRows)
+        if !announce(result, rowsChanged: rowsChanged, since: before, movesRows: movesRows) {
+            for anchor in anchors { carry(anchor.scroll, by: CGPoint(x: 0, y: anchor.scroll.scrollOffset.y - anchor.offset)) }
+        }
         return runtime.root
     }
 
-    private func announce(_ result: UpdateResult, rowsChanged: Bool, since before: [PlacedRowGroup], movesRows: Bool) {
+    private func carry(_ scroll: Element, by distance: CGPoint) {
+        if distance != .zero { onCarriedRows?(scroll, distance) }
+    }
+
+    private func announce(_ result: UpdateResult, rowsChanged: Bool, since before: [PlacedRowGroup], movesRows: Bool) -> Bool {
         var places = engine.leftPlaces ?? []
         let offsets = engine.leftOffsets
         (engine.leftPlaces, engine.leftOffsets) = (nil, [])
         let fades = hostRules.fadesOffscreenMoves ? listMoves.fades(in: runtime) : []
         let lifted = hostRules.moveBackdrop == nil ? [] : listMoves.rows(in: runtime)
         listMoves = LoomNotedListMoves()
-        guard asked != nil || !places.isEmpty || !result.removed.isEmpty || !fades.isEmpty else { return }
+        guard asked != nil || !places.isEmpty || !result.removed.isEmpty || !fades.isEmpty else { return false }
         let grows = places.contains { $0.element.kind == .textField && $0.element.frame.height != $0.frame.height }
         let change = LoomUpdateChange(result, isForced: false, rowsChanged: rowsChanged, fieldsChanged: grows, holdsStill: false, requested: asked?.duration, structuralDuration: structuralAnimation)
-        guard change.duration > 0 else { return }
+        guard change.duration > 0 else { return false }
         holdsRowMotionForUpdate = hostRules.suppressesRowMotion && !movesRows
         leaveOut(fades, of: &places)
+        let scrolls = scrolls(leaving: offsets, since: before)
+        for scroll in scrolls { carry(scroll.element, by: scroll.carried) }
         onAnimatedUpdate?(LoomAnimatedUpdate(curve: LoomUpdateChange.curve(asked, duration: change.duration), onlyMoves: asked == nil, places: places,
-                                             scrolls: scrolls(leaving: offsets, since: before), fades: fades, lifted: lifted))
+                                             scrolls: scrolls, fades: fades, lifted: lifted))
         moveCurve = LoomUpdateChange.curve(asked, duration: change.duration)
+        return true
     }
 
     private func leaveOut(_ fades: [LoomListFade], of places: inout [(element: Element, frame: CGRect)]) {
@@ -289,11 +298,6 @@ public final class LoomLayoutSession {
         awaitsRows && runtime.lazyForEaches.contains { $0.lazyState.openedAhead != nil && RowWindow($0, in: viewport)?.scroll === scroll }
     }
 
-    public func takeLaterRows() -> Set<ObjectIdentifier> {
-        defer { laterRows = [] }
-        return laterRows
-    }
-
     private func opensWithItsWindow(_ rows: Element, in viewport: CGSize) -> Bool {
         guard let window = RowWindow(rows, in: viewport), window.length.isFinite, let scroll = window.scroll, scroll.restsAtItsStart,
               !runtime.hasLoadMore || scroll.sticksToBottom else { return false }
@@ -354,9 +358,8 @@ public final class LoomLayoutSession {
 
     private func buildPlannedRows(_ rows: Element, in window: RowWindow, ahead: CGFloat) -> Bool {
         var changed = false, next = 0
-        while let index = missingPlannedRow(rows, in: window, from: next, ahead: ahead), let row = runtime.realize(rows, row: index) {
+        while let index = missingPlannedRow(rows, in: window, from: next, ahead: ahead), runtime.realize(rows, row: index) != nil {
             changed = true
-            if rows.insertedSpan?.contains(index) != true { laterRows.insert(ObjectIdentifier(row)) }
             next = index + 1
         }
         return changed
@@ -385,9 +388,8 @@ public final class LoomLayoutSession {
             var index = window.map { $0.firstBuiltRow(from: $0.top - $0.length * (needsEstimate ? margin : ahead)) } ?? 0
             while true {
                 index = rows.firstUnrealizedLazyRow(from: index, offsets: offsets, limit: limit, forward: true)
-                guard index < offsets.count, offsets[index] <= limit, let row = runtime.realize(rows, row: index) else { break }
+                guard index < offsets.count, offsets[index] <= limit, runtime.realize(rows, row: index) != nil else { break }
                 changed = true
-                if let opened = rows.lazyState.openedAhead, opened > 0, rows.insertedSpan?.contains(index) != true { laterRows.insert(ObjectIdentifier(row)) }
                 if needsEstimate { break }
                 index += 1
             }

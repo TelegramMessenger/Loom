@@ -93,6 +93,13 @@ public class LoomTextEditor: NSObject {
     var lastEditLocation: Int?
     var composition: Composition?
     var focused = false
+    var isInKeyWindow = true {
+        didSet {
+            guard isInKeyWindow != oldValue else { return }
+            restartBlink()
+            publishPaint()
+        }
+    }
     var caretVisible = true
     var blinkTimer: Timer?
     var dragOrigin: NSRange?

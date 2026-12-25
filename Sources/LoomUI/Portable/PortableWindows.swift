@@ -68,9 +68,13 @@ open class LoomPresentedWindow: LoomViewWindow {
 
     open func close() {
         guard closeInterceptor?() != true else { return }
+        announceClosing()
+        show(false)
+    }
+
+    private func announceClosing() {
         willClose()
         NotificationCenter.default.post(name: Self.willCloseNotification, object: self)
-        show(false)
     }
 
     public func toggleFullScreen(_ sender: Any?) {
@@ -87,7 +91,7 @@ open class LoomPresentedWindow: LoomViewWindow {
 
     @_spi(LoomDesktop) public func closedBySystem() {
         guard isVisible else { return }
-        willClose()
+        announceClosing()
         isVisible = false
         shownChanged(false)
     }

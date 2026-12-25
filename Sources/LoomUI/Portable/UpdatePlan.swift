@@ -9,6 +9,7 @@ extension UpdateResult {
         changed += later.changed
         removed += later.removed
         formerChildren += later.formerChildren
+        realizedRows += later.realizedRows
         lazyRowMoves += later.lazyRowMoves
         needsLayout = needsLayout || later.needsLayout
         animation = max(animation, later.animation)

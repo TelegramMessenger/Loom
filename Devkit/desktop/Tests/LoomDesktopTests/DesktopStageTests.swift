@@ -85,6 +85,27 @@ final class DesktopStageTests: XCTestCase {
         return (try DesktopStage(window, title: "Slot"), view, slot)
     }
 
+    func testADelayedActionOfAPageThatLeftDoesNotRunWhenThePageIsBack() throws {
+        let (stage, view, _) = try slotted("state ticks = 0\non run { after(1) { ticks += 1 } every(1) { ticks += 1 } }\nText(str(ticks))")
+        let root = try XCTUnwrap(view.superview), size = CGSize(width: 100, height: 100)
+        func draw(_ time: Double) {
+            stage.arrange(in: size, scale: 1, time: time)
+            stage.screen.frame(size, scale: 1, time: time)
+        }
+        draw(0)
+        XCTAssertTrue(view.runtime.handle("run", []))
+        draw(1.5)
+        XCTAssertEqual(view.runtime.value(of: "ticks"), .int(2))
+        XCTAssertTrue(view.runtime.handle("run", []))
+        view.removeFromSuperview()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+        draw(5)
+        root.addSubview(view)
+        draw(6)
+        draw(9)
+        XCTAssertEqual(view.runtime.value(of: "ticks"), .int(2))
+    }
+
     private func drawFrames(of stage: DesktopStage) {
         for _ in 0 ..< 3 {
             stage.arrange(in: CGSize(width: 100, height: 100), scale: 1, time: 0)
@@ -148,7 +169,7 @@ final class DesktopStageTests: XCTestCase {
     func testATimePickerTakesTheFocusOfItsView() throws {
         let (stage, view, _) = try slotted("TimePicker(time: [\"hours\": 9, \"minutes\": 5]).frame(width: 90, height: 30).id(\"time\")")
         drawFrames(of: stage)
-        XCTAssertTrue(view.surface.focusInput(try XCTUnwrap(view.element(id: "time"))))
+        XCTAssertTrue(view.surface.focusInput(try XCTUnwrap(view.element(id: "time")), selectAll: false))
         XCTAssertNotNil((view.surface as? Screen)?.painter.timeEntry)
     }
 
@@ -4576,6 +4597,33 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(view.focusedFieldId, "name")
     }
 
+    func testAFocusedFieldCanSelectItsTextSoThatTypingReplacesIt() throws {
+        prepareDesktopText()
+        let source = """
+        state code = "+49"
+        state number = "151"
+        HStack {
+            TextField(text: $code).frame(width: 90, height: 30).id("code")
+            TextField(text: $number).frame(width: 90, height: 30).id("number")
+            TextField(text: $code).frame(width: 10, height: 30).disabled(true).id("off")
+        }
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
+        try show(view)
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        func type(_ text: String) -> [Value?] {
+            screen.edit(0, session: screen.painter.field?.session ?? 0, range: nil, text: text, selected: nil)
+            return ["code", "number"].map(view.runtime.value)
+        }
+        XCTAssertTrue(view.focusField(id: "code"))
+        XCTAssertEqual(type("1"), ["+491", "151"])
+        XCTAssertTrue(view.focusField(id: "code", selectAll: true))
+        XCTAssertEqual(type("+38"), ["+38", "151"])
+        XCTAssertTrue(view.focusField(id: "number", selectAll: true))
+        XCTAssertEqual(type("7"), ["+38", "7"])
+        XCTAssertFalse(view.focusField(id: "off", selectAll: true))
+    }
+
     func testAnActionKnowsTheElementThatWasClicked() throws {
         prepareDesktopText()
         let source = """
@@ -4634,7 +4682,9 @@ final class DesktopStageTests: XCTestCase {
         view.updateNow()
         settle()
         settle()
-        XCTAssertGreaterThan(scroll.scrollOffset.y, 300)
+        XCTAssertGreaterThanOrEqual(scroll.scrollOffset.y, 250)
+        draw(after: 0.35)
+        XCTAssertEqual(scroll.scrollOffset.y, 350)
         view.shake(id: "field", silent: true)
         settle()
         XCTAssertFalse(try XCTUnwrap(view.surface as? Screen).painter.shakes.isEmpty)
@@ -5196,6 +5246,49 @@ final class DesktopStageTests: XCTestCase {
         view.setPointerRoll(0.2, reference: "card")
         rests()
         XCTAssertEqual(heard, last + 1)
+    }
+
+    func testFreezesAndSuspendsPointerTransformsMatchTheHostRules() throws {
+        let source = "ZStack { Rect().fill(\"#ff0000\").frame(width: 200, height: 100).pointerTransform(reference: \"card\", pitch: 6.5, yaw: 6.5, perspective: 800, returnSpring: 0).id(\"face\") }.frame(width: 200, height: 100).id(\"card\")"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 100, y: 100, width: 200, height: 100), trust: .app)
+        try show(view)
+        let card = try XCTUnwrap(view.surface as? Screen)
+        mouse(0, 290, 110, 0, 0, 0)
+        for _ in 0..<12 { draw(after: 1.0 / 60) }
+        let held = try XCTUnwrap(view.pointerState(of: "face"))
+        XCTAssertGreaterThan(held.hover, 0)
+        XCTAssertGreaterThan(held.x, 0)
+        view.freezesPointerTransforms = true
+        draw(after: 1.0 / 60)
+        XCTAssertNil(card.painter.wake)
+        mouse(0, 110, 190, 0, 0, 0)
+        XCTAssertFalse(card.awaitsFrame)
+        for _ in 0..<60 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(view.pointerState(of: "face"), held)
+        view.freezesPointerTransforms = false
+        XCTAssertTrue(card.awaitsFrame)
+        for _ in 0..<240 { draw(after: 1.0 / 60) }
+        let resumed = try XCTUnwrap(view.pointerState(of: "face"))
+        XCTAssertLessThan(resumed.x, 0)
+        XCTAssertGreaterThan(resumed.y, 0)
+        XCTAssertEqual(resumed.hover, 1, accuracy: 0.01)
+        view.suspendsPointerTransforms = true
+        XCTAssertTrue(card.awaitsFrame)
+        for _ in 0..<300 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+        XCTAssertNil(card.painter.wake)
+        mouse(0, 290, 110, 0, 0, 0)
+        XCTAssertFalse(card.awaitsFrame)
+        for _ in 0..<60 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+        view.suspendsPointerTransforms = false
+        for _ in 0..<5 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+        mouse(0, 290, 110, 0, 0, 0)
+        for _ in 0..<120 { draw(after: 1.0 / 60) }
+        XCTAssertGreaterThan(try XCTUnwrap(view.pointerState(of: "face")).hover, 0.5)
+        view.isHidden = true
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
     }
 
     func testAHostedDocumentLeavesThePointerToItsHost() throws {
@@ -5917,6 +6010,57 @@ final class DesktopStageTests: XCTestCase {
         view.update(context: context(.standard), document: try LoomCompiler.compile("state next = 1\n" + source))
         settle()
         XCTAssertTrue(try keeps())
+    }
+
+    func testAPressOnAPageThatTakesNoFocusLeavesTheFieldItsKeyboard() throws {
+        let root = LoomHostView(frame: CGRect(origin: .zero, size: size))
+        func page(_ source: String, at y: CGFloat) throws -> LoomView {
+            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: y, width: 200, height: 40), trust: .app)
+            root.addSubview(view)
+            return view
+        }
+        let search = try page("state query = \"\"\nTextField(\"Search\", text: $query).frame(width: 200, height: 30).id(\"query\")", at: 0)
+        let tabs = try page("state chosen = 0\nHStack(spacing: 0) { Rect().fill(.accent).frame(width: 60, height: 30).onTap { chosen = chosen + 1 }.id(\"tab\") Rect().frame(width: 60, height: 30).id(\"gap\") }", at: 50)
+        let name = try page("state name = \"\"\nTextField(\"Name\", text: $name).frame(width: 200, height: 30).id(\"name\")", at: 90)
+        name.acceptsFocus = false
+        try show(root)
+        for (takes, taps) in [(true, 1), (false, 2)] {
+            tabs.acceptsFocus = takes
+            for part in ["gap", "tab"] {
+                try click("query", in: search)
+                XCTAssertEqual(search.focusedFieldId, "query")
+                try click(part, in: tabs)
+                XCTAssertEqual(search.focusedFieldId == "query", !takes, part)
+            }
+            XCTAssertEqual(tabs.runtime.value(of: "chosen"), .int(taps))
+        }
+        try click("name", in: name)
+        XCTAssertEqual(name.focusedFieldId, "name")
+        XCTAssertNotEqual(search.focusedFieldId, "query")
+    }
+
+    func testAFieldTakesNoLettersAfterItsWindowOrItsPageTookTheFocus() throws {
+        let field = "TextField(text: $%@).frame(width: 200, height: 30).id(\"%@\")"
+        let source = "state first = \"\"\nstate last = \"\"\nVStack(alignment: .leading, spacing: 0) { \(field.replacingOccurrences(of: "%@", with: "first")) \(field.replacingOccurrences(of: "%@", with: "last")) }"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
+        try show(view)
+        func texts(typing letter: String) -> [String?] {
+            Desktop.screen?.type(letter)
+            settle()
+            return ["first", "last"].map { view.runtime.value(of: $0)?.asString }
+        }
+        try click("first", in: view)
+        XCTAssertEqual(texts(typing: "a"), ["a", ""])
+        window.makeFirstResponder(nil)
+        XCTAssertEqual(texts(typing: "b"), ["a", ""])
+        XCTAssertTrue(view.focusField(id: "first"))
+        XCTAssertTrue(view.focusField(id: "last"))
+        XCTAssertEqual(view.focusedFieldId, "last")
+        XCTAssertEqual(texts(typing: "c"), ["a", "c"])
+        view.removeFromSuperview()
+        XCTAssertNil(window.focusTarget)
+        window.root.addSubview(view)
+        XCTAssertEqual(texts(typing: "d"), ["a", "c"])
     }
 
     func testATapMarkedForTheWindowIgnoresWhatCoversItAtTheRelease() throws {

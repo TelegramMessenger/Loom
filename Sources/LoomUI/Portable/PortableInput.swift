@@ -25,6 +25,7 @@ public final class LoomPortableInput: LoomInputHost {
 
     public static let shared = LoomPortableInput()
     public static let accessibilityDidChange = Notification.Name("LoomPortableInputAccessibilityDidChange")
+    public static let didActivate = Notification.Name("LoomPortableInputDidActivate")
     public static let didDeactivate = Notification.Name("LoomPortableInputDidDeactivate")
 
     private var monitors: [Held] = []
@@ -34,7 +35,7 @@ public final class LoomPortableInput: LoomInputHost {
     public private(set) var eventTime = LoomHostClock.now
     weak var pressedText: LoomView?
     private weak var offered: LoomInputEvent?
-    public var isActive = true { didSet { if oldValue, !isActive { NotificationCenter.default.post(name: Self.didDeactivate, object: nil) } } }
+    public var isActive = true { didSet { if isActive != oldValue { NotificationCenter.default.post(name: isActive ? Self.didActivate : Self.didDeactivate, object: nil) } } }
     public var reducesMotion = false { didSet { if reducesMotion != oldValue { accessibilityChanged() } } }
     public var reducesTransparency = false { didSet { if reducesTransparency != oldValue { accessibilityChanged() } } }
 

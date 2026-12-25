@@ -118,6 +118,7 @@ public final class Painter {
     var ripples = Ripples()
     var shakes = Shakes() { didSet { settle() } }
     var pulses = Pulses()
+    var lights = RevealLights()
     let rowMoves = RowMoves()
     private weak var followed: LoomLayoutSession?
     private var exactFrames: Set<String> = []
@@ -322,6 +323,7 @@ public final class Painter {
         ripples.removeSettled(at: time)
         shakes.removeSettled(at: time)
         pulses.removeSettled(at: time)
+        lights.place(at: time)
         rowMoves.removeSettled(at: time)
         animations.match(in: root, leaving: !transitions.isEmpty)
         if !beganAhead {
@@ -330,6 +332,7 @@ public final class Painter {
         }
         beganAhead = false
         tilts.begin(at: time, reducesMotion: reducesMotion)
+        defer { tilts.end() }
         cubes.begin(at: time)
         animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
         let exact = followed?.hostRules.fractionalFrameIDs ?? []
@@ -848,7 +851,7 @@ public final class Painter {
     }
 
     private func drawOnce(_ e: Element, _ canvas: Canvas, _ visible: Area) {
-        if skipsContainers, showsPlainly(e), !mayHoldCut(e) {
+        if skipsContainers, showsPlainly(e), !mayHoldCut(e), !lights.lie(in: e) {
             listed += 1
             let isListed = isListing
             var parent = e, isInLoop = false
@@ -869,7 +872,10 @@ public final class Painter {
             again(1.0 / 60)
         }
         chains(in: e, canvas)
-        defer { confetti?(e, canvas) }
+        defer {
+            if lights.lie(in: e) { lights.paint(in: e, on: canvas, at: time, again: again) }
+            confetti?(e, canvas)
+        }
         if isCalm, showsPlainly(e), !mayHoldCut(e) {
             for child in e.children {
                 let look = look(child)
@@ -927,10 +933,13 @@ public final class Painter {
 
     private func drawLeaving(_ elements: [Element], of host: @autoclosure () -> Element?, _ canvas: Canvas, _ visible: Area) {
         guard !elements.isEmpty else { return }
-        let outer = (goneForeground, drawsGone, isListing), scrolled = strips.count
+        let outer = (goneForeground, drawsGone, isListing, animations.scrolled.carry), scrolled = strips.count
         (goneForeground, drawsGone, isListing) = (host().flatMap(foreground), true, false)
-        for e in elements { draw(e, look(e), canvas, visible, isLeaving: true) }
-        (goneForeground, drawsGone, isListing) = outer
+        for e in elements {
+            animations.scrolled.carry = transitions.carried(before: e)
+            draw(e, look(e), canvas, visible, isLeaving: true)
+        }
+        (goneForeground, drawsGone, isListing, animations.scrolled.carry) = outer
         strips.removeSubrange(scrolled...)
     }
 
@@ -1587,6 +1596,7 @@ public final class Painter {
         followed = session
         animations.holdsStill = { [weak session] in session?.holdsRowContent($0) == true || session?.holdsRowMotion($0) == true }
         session.runtime.willChange = { [weak self] in self?.record($0) }
+        session.onCarriedRows = { [transitions] in transitions.carry($0, by: $1) }
         session.onAnimatedUpdate = { [weak self] update in
             guard let self else { return }
             var parent: Element?, isParentShown = true
@@ -2135,9 +2145,8 @@ public final class Painter {
     private func drawAttachments(_ placed: Typesetter.Placed, on c: Canvas, picture: (String, Mark, Canvas, CGRect) -> Void) {
         let x = placed.origin.x, y = placed.origin.y
         placed.forEachImage(placed.content.marks) { name, rect, mark in
-            if mark.isEmoji { return picture(name, mark, c.forInlineImage(mark), rect.offsetBy(dx: x, dy: y)) }
-            let height: Double = mark.height ?? min(rect.width, rect.height * 1.25)
-            picture(name, mark, c.forInlineImage(mark), CGRect(x: x + rect.minX, y: y + rect.midY - height / 2, width: rect.width, height: height))
+            let place = mark.isEmoji ? rect : LoomInlineMediaFrame.onPixels(rect, scale: max(1, c.scale))
+            picture(name, mark, c.forInlineImage(mark), place.offsetBy(dx: x, dy: y))
         }
     }
 
@@ -2445,7 +2454,7 @@ public final class Painter {
 
     private func divider(_ e: Element, _ c: Canvas, _ slot: CGRect, _ animated: Ink?) {
         let ink = animated ?? palette.ink(e.style.foreground ?? e.style.background, "separator")
-        c.fill(LoomInterfaceScale(percent: 100, backing: c.scale).divider(slot, slot: slot.size, vertical: e.isInRow), ink)
+        c.fill(RenderWindows.current.grid(density: c.scale).divider(slot, slot: slot.size, vertical: e.isInRow), ink)
     }
 
     func toggleChoice(_ e: Element) -> Bool? {

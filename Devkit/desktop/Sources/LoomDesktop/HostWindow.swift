@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomGeometry
 import LoomNavigation
 import LoomRenderer
 import LoomUI
@@ -23,6 +24,9 @@ final class HostWindow: LoomRenderWindow {
     var stage: DesktopStage? { didSet { withExtendedLifetime(oldValue) {} } }
     var announcements = Announcements()
     var size = CGSize.zero
+    var percent = LoomWindowScalePlan.defaultPercent {
+        didSet { loom_host_scale_window(id, Float(interfaceScale)) }
+    }
     var place: WindowPlace?
     var placeChanged: ((WindowPlace) -> Void)?
     var wasClosed: (() -> Void)?

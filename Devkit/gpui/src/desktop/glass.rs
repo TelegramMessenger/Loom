@@ -311,12 +311,17 @@ pub fn is_allowed() -> bool {
 const PREPARED: [(u32, u32); 11] = [(1, 1), (4, 12), (2, 3), (3, 9), (2, 2), (3, 5), (4, 10), (4, 11), (4, 13), (7, 21), (7, 22)];
 
 pub fn prepare(window: &gpui::Window) {
+    prepare_programs(|shader, points| window.prepare_effect_shader(shader, points));
+}
+
+fn prepare_programs(mut prepare: impl FnMut(gpui::EffectShader, gpui::EffectEntryPoints)) {
     for (shader, entry) in PREPARED {
         if let Some((shader, points)) = crate::glass::program(shader, entry) {
-            window.prepare_effect_shader(shader, points);
+            prepare(shader, points);
         }
     }
-    super::blend::prepare(window);
+    super::blend::prepare(&mut prepare);
+    super::group::prepare(prepare);
 }
 
 pub fn set_window_effects(supported: bool) {
@@ -621,6 +626,22 @@ mod tests {
 
     fn resolve_direct(bytes: &[u8]) -> Option<Glass> {
         PROGRAMS.with_borrow_mut(|cache| cache.resolve(bytes))
+    }
+
+    #[test]
+    fn the_first_group_has_all_its_programs() {
+        let mut draws = Vec::new();
+        prepare_programs(|shader, entry| {
+            if let gpui::EffectEntryPoints::Draw { vertex, fragment } = entry {
+                draws.push((shader.label, vertex, fragment));
+            }
+        });
+        for line in include_str!("group.wgsl").lines() {
+            if let Some((name, _)) = line.strip_prefix("@fragment fn ").and_then(|s| s.split_once('(')) {
+                assert!(draws.contains(&("group", "group_vert", name)), "{name}");
+            }
+        }
+        assert!(draws.contains(&("mix", "blend_vert", "mix_frag")));
     }
 
     #[test]

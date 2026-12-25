@@ -49,7 +49,10 @@ final class SpanStyleTests: XCTestCase {
         var pictures: [String: CGRect] = [:]
         screen.draw { name, _, rect in pictures[name] = rect; return true }
         XCTAssertTrue(try Desktop.run(screen, options))
-        XCTAssertEqual(pictures["badge"]?.size, CGSize(width: 80, height: 60))
+        let badge = try XCTUnwrap(pictures["badge"]), smile = try XCTUnwrap(pictures["smile"])
+        XCTAssertEqual(badge.size, CGSize(width: 80, height: 60))
+        XCTAssertEqual(badge.minX, smile.minX - 78, accuracy: 0.01)
+        XCTAssertEqual(badge.midY, smile.midY + 1, accuracy: 0.5)
         let face = screen.type.palette.face(FontSpec(size: 16)), metrics = screen.type.shaper.metrics(face)
         let advance = screen.type.shaper.width(of: "🙂", style: screen.type.shaper.style(face))
         let place = LoomInlineMediaFrame.rect(from: 80, to: 80 + CGFloat(advance), ascent: CGFloat(metrics.ascent), descent: CGFloat(metrics.descent)).size

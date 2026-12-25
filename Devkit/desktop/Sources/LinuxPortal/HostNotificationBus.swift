@@ -9,6 +9,7 @@ public final class HostNotificationBus: DesktopNotificationBus {
 
     private let lock = NSLock()
     private let sending = NSLock()
+    private let tones = NotificationTones()
     private var lastID: UInt32 = 0
     private var names: [String] = []
     private var questions: [UInt32: ([String]?) -> Void] = [:]
@@ -60,6 +61,8 @@ public final class HostNotificationBus: DesktopNotificationBus {
             for index in stride(from: 0, to: call.actions.count - 1, by: 2) { loom_notifications_action(call.actions[index], call.actions[index + 1]) }
             for (name, hint) in call.hints {
                 switch hint {
+                case let .string(path) where name == "sound-file":
+                    if let file = tones.playableFile(path) { loom_notifications_text(name, file) } else { loom_notifications_text("sound-name", "message-new-instant") }
                 case let .string(text): loom_notifications_text(name, text)
                 case let .flag(on): loom_notifications_flag(name, on)
                 }

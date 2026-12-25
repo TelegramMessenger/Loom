@@ -148,19 +148,12 @@ final class ScrollActions {
 
     private func find(_ id: String, _ session: LoomLayoutSession, _ screen: Screen) -> Element? {
         guard let root = session.runtime.root else { return nil }
-        func match(_ node: Element) -> Element? {
-            if node.style.id == id { return node }
-            for child in node.children where node.hostsChosenAlternative(child) {
-                if let target = match(child) { return target }
-            }
-            return nil
-        }
-        if let element = match(root) { return element }
+        if let element = LoomInputLookup.element(id: id, in: root) { return element }
         var row: Element?
         while let created = session.runtime.realizeRow(withId: id, in: row) {
             session.keptElements.append(created)
             screen.relayout()
-            if let element = match(root) { return element }
+            if let element = LoomInputLookup.element(id: id, in: root) { return element }
             row = created
         }
         return nil

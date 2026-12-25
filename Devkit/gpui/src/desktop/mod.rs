@@ -162,6 +162,8 @@ mod webkit;
 mod window;
 #[cfg(target_os = "windows")]
 mod window_handle;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod window_icon;
 #[cfg(target_os = "windows")]
 mod windows_microphone;
 #[cfg(target_os = "windows")]

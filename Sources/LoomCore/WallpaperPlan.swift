@@ -23,7 +23,10 @@ public struct LoomWallpaperPlan {
     public let patternName: String
     public let pattern: LoomWallpaperPatternArgs
     public let phase: Int
+    public let duration: Double
     public let rotation: CGFloat
+    public let canvas: Value?
+    public var hasPattern: Bool { themePicture != nil || !patternName.isEmpty }
 
     public init?(_ record: LoomRecord, isDark: Bool, theme: () -> (mode: LoomWallpaperMode?, phase: Int)) {
         guard record["type"]?.text == "wallpaper" else { return nil }
@@ -49,6 +52,8 @@ public struct LoomWallpaperPlan {
         (themeColors, themePicture, self.items, self.fallback, patternName) = (colors, picture, items, fallback, name)
         pattern = LoomWallpaperPatternArgs(record, size: size, colorCount: colors?.count ?? items.count, intensityValue: intensity, isDark: isDark)
         phase = record["phase"]?.asInt ?? themePhase
+        duration = record["duration"]?.asDouble ?? 0.5
         self.rotation = rotation
+        canvas = record["canvas"]
     }
 }
