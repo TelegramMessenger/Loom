@@ -1430,7 +1430,12 @@ final class Painter {
         session.runtime.willChange = { [weak self] in self?.record($0) }
         session.onAnimatedUpdate = { [weak self] update in
             guard let self else { return }
-            for place in update.places where wasShown(place.element) { animations.leave(place.element, place.element.layerFrame(in: place.frame)) }
+            var parent: Element?, isParentShown = true
+            for place in update.places where isOwnShown(place.element) {
+                let above = place.element.parent
+                if above !== parent { (parent, isParentShown) = (above, areShown(from: above)) }
+                if isParentShown { animations.leave(place.element, place.element.layerFrame(in: place.frame)) }
+            }
             for scroll in update.scrolls { animations.shift(scroll.element, carried: scroll.carried, slid: scroll.slid) }
             animations.lend(update.curve, onlyMoves: update.onlyMoves)
             moveRows(update)
@@ -1446,7 +1451,18 @@ final class Painter {
     }
 
     private func wasShown(_ e: Element) -> Bool {
-        e.renderObject != nil && sequence(first: e, next: \.parent).allSatisfy { ($0.renderObject as? Look)?.hidden != true }
+        isOwnShown(e) && areShown(from: e.parent)
+    }
+
+    private func isOwnShown(_ e: Element) -> Bool { e.renderObject.map { ($0 as? Look)?.hidden != true } ?? false }
+
+    private func areShown(from e: Element?) -> Bool {
+        var node = e
+        while let above = node {
+            if (above.renderObject as? Look)?.hidden == true { return false }
+            node = above.parent
+        }
+        return true
     }
 
     private func record(_ e: Element) {
