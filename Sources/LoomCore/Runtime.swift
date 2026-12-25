@@ -7121,9 +7121,25 @@ public final class LoomRuntime {
         let indexSlot = base + 1
         let otherChanged = !changed.isEmpty
 
+        func updatedHint(for item: Value, replacing old: CGFloat, estimate: CGFloat) -> (height: CGFloat, reflow: Bool)? {
+            let height = hintedHeight(e, item)
+            guard old.bitPattern != height.bitPattern else { return nil }
+            let before = LayoutEngine.measured(old) ? old : estimate
+            let after = LayoutEngine.measured(height) ? height : estimate
+            return (height, before != after)
+        }
+
         if !batch.structural {
             applyStickyOps(e, node: node, items: items, batch: batch, changed: changed)
-            let estimate = e.estimatedRowHeight > 0 ? e.estimatedRowHeight : 44
+            let estimate = e.rowHeightEstimate
+            func updateUnrealizedRow(_ idx: Int, _ item: Value) {
+                guard let hint = updatedHint(for: item, replacing: st.rowHeights[idx], estimate: estimate) else { return }
+                st.setRowHeight(idx, hint.height)
+                if hint.reflow {
+                    e.requestReflow(from: idx, through: idx, countChanged: false)
+                    mark(e, .layout)
+                }
+            }
             if batch.ops.count == 1, case let .update(idx, item, fields) = batch.ops[0], idx >= 0, idx < oldCount {
                 var touchedId: ObjectIdentifier? = nil
                 if let row = st.lazyRows?[idx] {
@@ -7132,18 +7148,7 @@ public final class LoomRuntime {
                     updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
                     if otherChanged { touchedId = ObjectIdentifier(row) }
                 } else {
-                    let oldH = st.rowHeights[idx]
-                    let newH = hintedHeight(e, item)
-                    if oldH.bitPattern != newH.bitPattern {
-                        let oldEff = LayoutEngine.measured(oldH) ? oldH : estimate
-                        let newEff = LayoutEngine.measured(newH) ? newH : estimate
-                        st.setRowHeight(idx, newH)
-                        if oldEff != newEff {
-                            e.reflowFrom = Swift.min(e.reflowFrom, idx)
-                            e.reflowThrough = Swift.max(e.reflowThrough, idx)
-                            mark(e, .layout)
-                        }
-                    }
+                    updateUnrealizedRow(idx, item)
                 }
                 if otherChanged {
                     Element.withEach(e.children) { row in
@@ -7167,18 +7172,7 @@ public final class LoomRuntime {
                     row.key = rowKey(node, scope: row.scope, item: item)
                     updates.record(row, fields: fields)
                 } else {
-                    let oldH = st.rowHeights[idx]
-                    let newH = hintedHeight(e, item)
-                    if oldH.bitPattern != newH.bitPattern {
-                        let oldEff = LayoutEngine.measured(oldH) ? oldH : estimate
-                        let newEff = LayoutEngine.measured(newH) ? newH : estimate
-                        st.setRowHeight(idx, newH)
-                        if oldEff != newEff {
-                            e.reflowFrom = Swift.min(e.reflowFrom, idx)
-                            e.reflowThrough = Swift.max(e.reflowThrough, idx)
-                            mark(e, .layout)
-                        }
-                    }
+                    updateUnrealizedRow(idx, item)
                 }
             }
             for row in updates.rows {
@@ -7202,7 +7196,7 @@ public final class LoomRuntime {
         let oldSpan = e.realizedSpan
         let oldFirst = oldSpan?.lowerBound ?? Int.max
         let oldLast = oldSpan?.upperBound ?? -1
-        let estimate = e.estimatedRowHeight > 0 ? e.estimatedRowHeight : 44
+        let estimate = e.rowHeightEstimate
 
         var rowsOpt: [Element?]? = nil
         swap(&rowsOpt, &st.lazyRows)
@@ -7343,17 +7337,11 @@ public final class LoomRuntime {
                     row.scope.set(itemSlot, item)
                     row.key = rowKey(node, scope: row.scope, item: item)
                     updates.record(row, fields: fields)
-                } else {
-                    let oldH = heights[idx]
-                    let newH = hintedHeight(e, item)
-                    if oldH.bitPattern != newH.bitPattern {
-                        let oldEff = LayoutEngine.measured(oldH) ? oldH : estimate
-                        let newEff = LayoutEngine.measured(newH) ? newH : estimate
-                        heights[idx] = newH
-                        if oldEff != newEff {
-                            dirtyLo = Swift.min(dirtyLo, idx)
-                            dirtyHi = Swift.max(dirtyHi, idx)
-                        }
+                } else if let hint = updatedHint(for: item, replacing: heights[idx], estimate: estimate) {
+                    heights[idx] = hint.height
+                    if hint.reflow {
+                        dirtyLo = Swift.min(dirtyLo, idx)
+                        dirtyHi = Swift.max(dirtyHi, idx)
                     }
                 }
             }

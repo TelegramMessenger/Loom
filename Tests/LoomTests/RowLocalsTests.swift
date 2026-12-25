@@ -120,6 +120,14 @@ final class RowLocalsTests: XCTestCase {
             .insert(at: 100, record: item(100, 24))
         ]))
         verify(39.75)
+        rt.rowHeightHint = nil
+        XCTAssertTrue(rt.applyListOps("items", [.patch(key: 81, fields: ["h": 25], at: 81)]))
+        verify(39.75 - 24 + list.rowHeightEstimate)
+        XCTAssertFalse(LayoutEngine.measured(list.rowHeights[81]))
+        rt.rowHeightHint = { _, _ in 0 }
+        XCTAssertTrue(rt.applyListOps("items", [.patch(key: 81, fields: ["h": 0], at: 81)]))
+        verify(39.75 - 24)
+        XCTAssertTrue(LayoutEngine.measured(list.rowHeights[81]))
     }
 
     func testSeparatedHeightHintsReflowAllChangedRowsInOneSnapshot() throws {
