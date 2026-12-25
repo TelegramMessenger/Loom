@@ -105,4 +105,136 @@ final class CoreTextBackendSharedTests: XCTestCase {
         XCTAssertNil(layout.offset(ofCharacter: -1))
         XCTAssertNil(layout.offset(ofCharacter: layout.host.string.length + 1))
     }
+
+    func testBackendCachesLayoutsAndWidthsAndInvalidatesOnHostChanges() throws {
+        let previousShaper = LoomTextShapers.current
+        addTeardownBlock {
+            LoomTextShapers.current = previousShaper
+            LoomTextMetrics.setHostFonts(nil)
+        }
+
+        let backend = LoomCoreTextBackend(layoutLimit: 2, costLimit: 1024 * 1024, widthLimit: 8)
+        let firstRequest = LoomTextRequest(text: LoomParsedSpans(plain: "cached layout text"), font: FontSpec(size: 13), maxWidth: 160)
+        let secondRequest = LoomTextRequest(text: LoomParsedSpans(plain: "second layout text"), font: FontSpec(size: 13), maxWidth: 160)
+        let thirdRequest = LoomTextRequest(text: LoomParsedSpans(plain: "third layout text"), font: FontSpec(size: 13), maxWidth: 160)
+
+        XCTAssertEqual(backend.shapedCount, 0)
+        XCTAssertEqual(backend.cachedLayouts, 0)
+
+        let first = try XCTUnwrap(backend.coreLayout(firstRequest, theme: .light))
+        let hit = try XCTUnwrap(backend.coreLayout(firstRequest, theme: .light))
+        XCTAssertTrue(first === hit)
+        XCTAssertEqual(backend.shapedCount, 1)
+        XCTAssertEqual(backend.cachedLayouts, 1)
+
+        _ = try XCTUnwrap(backend.coreLayout(secondRequest, theme: .light))
+        _ = try XCTUnwrap(backend.coreLayout(thirdRequest, theme: .light))
+        XCTAssertEqual(backend.shapedCount, 3)
+        let promoted = try XCTUnwrap(backend.coreLayout(firstRequest, theme: .light))
+        XCTAssertTrue(first === promoted)
+        XCTAssertEqual(backend.shapedCount, 3)
+
+        XCTAssertEqual(backend.width("", font: FontSpec(size: 13), trailingWhitespace: false, palette: LoomTheme.light), 0)
+        let tight = backend.width("hello   ", font: FontSpec(size: 13), trailingWhitespace: false, palette: LoomTheme.light)
+        let padded = backend.width("hello   ", font: FontSpec(size: 13), trailingWhitespace: true, palette: LoomTheme.light)
+        XCTAssertGreaterThan(tight, 0)
+        XCTAssertGreaterThan(padded, tight)
+        XCTAssertEqual(backend.width("hello   ", font: FontSpec(size: 13), trailingWhitespace: false, palette: LoomTheme.light), tight)
+
+        backend.removeAll()
+        XCTAssertEqual(backend.cachedLayouts, 0)
+        let rebuilt = try XCTUnwrap(backend.coreLayout(firstRequest, theme: .light))
+        XCTAssertFalse(first === rebuilt)
+        XCTAssertEqual(backend.shapedCount, 4)
+
+        LoomTextMetrics.setHostFonts { size, weight in LoomFont.systemFont(ofSize: size + 2, weight: weight) }
+        let afterFontChange = try XCTUnwrap(backend.coreLayout(firstRequest, theme: .light))
+        XCTAssertFalse(rebuilt === afterFontChange)
+        XCTAssertEqual(backend.shapedCount, 5)
+
+        LoomTextShapers.current = LoomEstimatedTextShaper()
+        let afterShaperChange = try XCTUnwrap(backend.coreLayout(firstRequest, theme: .light))
+        XCTAssertFalse(afterFontChange === afterShaperChange)
+        XCTAssertEqual(backend.shapedCount, 6)
+    }
+
+    func testLabelFittingNeverOverflowsAndPreservesTailAttributes() throws {
+        let regular = LoomFont.systemFont(ofSize: 13)
+        let large = LoomFont.systemFont(ofSize: 22)
+        let wide = LoomCoreTextBackend.Label("WWWWWW", font: large, color: .black)
+        let ellipsisWidth = LoomCoreTextBackend.line("\u{2026}", font: large).metrics.width
+        let firstClusterWidth = LoomCoreTextBackend.line("W", font: large).metrics.width
+        let tightWidth = ellipsisWidth + min(1, firstClusterWidth * 0.25)
+        let tightFit = wide.fitting(width: tightWidth)
+        XCTAssertTrue(tightFit.truncated)
+        XCTAssertEqual(tightFit.label.string, "\u{2026}")
+        XCTAssertLessThanOrEqual(tightFit.label.line.metrics.width, tightWidth)
+
+        let multi = LoomCoreTextBackend.Label(spans: [.init("Cafe\u{301} \u{1F423} hello", font: regular, color: .black), .init(" end", font: large, color: .white)])
+        let whole = multi.fitting(width: multi.line.metrics.width)
+        XCTAssertFalse(whole.truncated)
+        XCTAssertEqual(whole.label, multi)
+        for width in stride(from: CGFloat(16), to: multi.line.metrics.width, by: 7) {
+            let cut = multi.fitting(width: width)
+            XCTAssertTrue(cut.truncated)
+            XCTAssertTrue(cut.label.string.hasSuffix("\u{2026}"))
+            XCTAssertTrue(multi.string.hasPrefix(cut.label.string.dropLast()))
+            XCTAssertLessThanOrEqual(cut.label.line.metrics.width, width + 0.01)
+            let tailFont = try XCTUnwrap(LoomFont.attribute(cut.label.bridged.attribute(.font, at: cut.label.length - 1, effectiveRange: nil)))
+            XCTAssertEqual(tailFont.pointSize, 22, accuracy: 0.01)
+        }
+        XCTAssertFalse(LoomCoreTextBackend.Label.empty.fitting(width: 40).truncated)
+        XCTAssertTrue(wide.fitting(width: 0).truncated)
+        XCTAssertEqual(wide.fitting(width: 0).label, wide)
+    }
+
+    func testSpanTextMarkdownLinksLabelHelpersAndSvgFormatting() throws {
+        let regular = LoomFont.systemFont(ofSize: 13)
+        let bold = LoomFont.boldSystemFont(ofSize: 13)
+        let spanText = LoomCoreTextBackend.Label.SpanText(
+            markdownLinks: "visit [Loom](https://loom.test) now",
+            body: (font: regular, color: .black),
+            link: (font: bold, color: .white),
+            alignment: .center,
+            substitute: { $0.uppercased() },
+            linkValue: { "url:" + $0 }
+        )
+        let label = spanText.label
+        XCTAssertEqual(label.string, "VISIT LOOM NOW")
+        XCTAssertEqual(label.foreground(at: 0), .black)
+        XCTAssertEqual(label.foreground(at: 6), .white)
+        XCTAssertEqual(label.bridged.attribute(.link, at: 6, effectiveRange: nil) as? String, "url:https://loom.test")
+        XCTAssertNil(label.foreground(at: -1))
+        XCTAssertNil(label.foreground(at: label.length))
+
+        let recolored = label.replacingForeground(.white)
+        XCTAssertEqual(recolored.foreground(at: 0), .white)
+        let hidden = label.hidingGlyphs(in: [NSRange(location: 0, length: 5)])
+        XCTAssertEqual(hidden.foreground(at: 0), .clear)
+        XCTAssertEqual(hidden.foreground(at: 6), .white)
+
+        let lines = LoomCoreTextBackend.Label("A1\n\u{00E9}9", font: regular, color: .black)
+        XCTAssertTrue(lines.startsWithLetter(at: 0))
+        XCTAssertFalse(lines.startsWithLetter(at: 1))
+        XCTAssertTrue(lines.startsWithLetter(at: 3))
+        XCTAssertFalse(lines.startsWithLetter(at: 4))
+        XCTAssertFalse(lines.startsWithLetter(at: lines.length))
+        XCTAssertEqual(lines.paragraphStart(at: 0), 0)
+        XCTAssertEqual(lines.paragraphStart(at: 4), 3)
+
+        let previousShaper = LoomTextShapers.current
+        addTeardownBlock {
+            LoomTextShapers.current = previousShaper
+            LoomTextMetrics.setHostFonts(nil)
+        }
+        let before = LoomTextMetrics.lineFrames("one two", font: FontSpec(size: 13), width: 120)
+        XCTAssertEqual(LoomTextMetrics.lineFrames("one two", font: FontSpec(size: 13), width: 120), before)
+        LoomTextMetrics.setHostFonts { size, weight in LoomFont.systemFont(ofSize: size * 2, weight: weight) }
+        let after = LoomTextMetrics.lineFrames("one two", font: FontSpec(size: 13), width: 120)
+        XCTAssertGreaterThan(try XCTUnwrap(after.first?.height), try XCTUnwrap(before.first?.height))
+
+        XCTAssertEqual(LoomSelectionShape.svgPoint(CGPoint(x: 10, y: -0.001), offset: .zero), "10 0")
+        XCTAssertEqual(LoomSelectionShape.svgPoint(CGPoint(x: 3.25, y: 7.5), offset: CGPoint(x: 1, y: 2.5)), "4.25 10")
+        XCTAssertEqual(LoomSelectionShape.svgCommand("C", [CGPoint(x: 1, y: 2), CGPoint(x: 3.5, y: 4)], offset: .zero), "C1 2 3.50 4")
+    }
 }

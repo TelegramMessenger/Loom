@@ -3,6 +3,34 @@ import LoomCore
 
 extension LoomTheme: LoomTextPalette {}
 
+private struct LineFrameKey: Hashable {
+    let bytes: [UInt8]
+    let font: FontSpec
+    let width: CGFloat
+    let limit: Int?
+}
+
+private enum LineFrames {
+    private static let lock = NSLock()
+    private static var revision = (0, 0)
+    private static var frames = LoomTextMeasure.MeasureCache<LineFrameKey, [CGRect]>(limit: 256)
+
+    static func value(for key: LineFrameKey, revision wanted: (Int, Int)) -> [CGRect]? {
+        lock.withLock { revision == wanted ? frames[key] : nil }
+    }
+
+    static func insert(_ value: [CGRect], for key: LineFrameKey, revision current: (Int, Int)) {
+        lock.withLock {
+            guard current.0 >= revision.0, current.1 >= revision.1 else { return }
+            if current != revision {
+                frames = .init(limit: 256)
+                revision = current
+            }
+            frames.insert(value, for: key)
+        }
+    }
+}
+
 extension LoomTextMetrics {
     public static func width(_ text: String, font spec: FontSpec, trailingWhitespace: Bool = true) -> CGFloat {
         TextSystem.backend.width(text, font: spec, trailingWhitespace: trailingWhitespace, palette: LoomTheme.light)
@@ -20,12 +48,6 @@ extension LoomTextMetrics {
         TextSystem.backend.lineHeight(spec, palette: LoomTheme.light)
     }
 
-    public static func lineFrames(_ text: LoomRichText, font spec: FontSpec, width: CGFloat, lineLimit: Int? = nil) -> [CGRect] {
-        guard let string = LoomSpanShaper.attributed(text, font: spec, color: nil, theme: .light, resolvesInk: false) else { return [] }
-        return TextSystem.shapeAttributedParagraph(LoomCoreTextBackend.Label(input: string.text), width: width, lineLimit: lineLimit).lines.map(\.frame)
-    }
-
-    #if LOOM_PORTABLE
     public static func containerSize(_ text: String, font spec: FontSpec, width: CGFloat = .greatestFiniteMagnitude) -> CGSize {
         LoomTypesetter.Text(text, font: font(spec)).containerSize(width: width)
     }
@@ -34,20 +56,30 @@ extension LoomTextMetrics {
         TextSystem.singleLineHeight(for: font(spec))
     }
 
-    public static func lineFrames(_ text: String, font spec: FontSpec, width: CGFloat, lineLimit: Int? = nil) -> [CGRect] {
-        lineFrames(LoomRichText(string: text, runs: []), font: spec, width: width, lineLimit: lineLimit)
+    public static func lineFrames(_ text: LoomRichText, font spec: FontSpec, width: CGFloat, lineLimit: Int? = nil) -> [CGRect] {
+        guard let string = LoomSpanShaper.attributed(text, font: spec, color: nil, theme: .light, resolvesInk: false) else { return [] }
+        return TextSystem.shapeAttributedParagraph(LoomCoreTextBackend.Label(input: string.text), width: width, lineLimit: lineLimit).lines.map(\.frame)
     }
-    #endif
+
+    public static func lineFrames(_ text: String, font spec: FontSpec, width: CGFloat, lineLimit: Int? = nil) -> [CGRect] {
+        func measure() -> [CGRect] {
+            lineFrames(LoomRichText(string: text, runs: []), font: spec, width: width, lineLimit: lineLimit)
+        }
+        guard text.utf8.count <= 256, width.isFinite else { return measure() }
+        let key = LineFrameKey(bytes: Array(text.utf8), font: spec, width: width, limit: lineLimit)
+        let epoch = (fontsRevision, LoomTextShapers.revision)
+        if let cached = LineFrames.value(for: key, revision: epoch) { return cached }
+        let result = measure()
+        if (fontsRevision, LoomTextShapers.revision) == epoch { LineFrames.insert(result, for: key, revision: epoch) }
+        return result
+    }
 }
 
 extension TextSystem {
-
-    #if LOOM_PORTABLE
     public static func singleLineHeight(for font: LoomFont) -> CGFloat {
         let height = LoomTextBaseline.lineHeight(font)
         return height + LoomTextBaseline.spacing(lineHeight: height)
     }
-    #endif
 
     private static let backendLock = NSLock()
     private static var activeBackend: LoomTextBackend = LoomCoreTextBackend.shared

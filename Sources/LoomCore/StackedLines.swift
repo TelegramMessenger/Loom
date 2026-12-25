@@ -5,13 +5,26 @@ public enum LoomTextShapers {
     private static let lock = NSLock()
     private static let estimated = LoomEstimatedTextShaper()
     private static var installed: LoomTextShaper?
+    private static var changes = 0
+
+    package static var revision: Int { lock.withLock { changes } }
 
     public static var current: LoomTextShaper {
         get { lock.withLock { installed } ?? estimated }
-        set { lock.withLock { installed = newValue } }
+        set {
+            lock.withLock {
+                installed = newValue
+                changes += 1
+            }
+        }
     }
 
-    public static func reset() { lock.withLock { installed = nil } }
+    public static func reset() {
+        lock.withLock {
+            installed = nil
+            changes += 1
+        }
+    }
 }
 
 public final class LoomEstimatedTextShaper: LoomTextShaper {

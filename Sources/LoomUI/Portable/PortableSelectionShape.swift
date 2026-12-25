@@ -39,16 +39,11 @@ public extension LoomSelectionShape {
     }
 
     static func svg(_ path: LoomShapePath, offset: CGPoint = .zero) -> String {
-        func number(_ value: CGFloat) -> String {
-            let rounded = (value * 100).rounded() / 100
-            return rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.2f", Double(rounded))
-        }
-        func text(_ point: CGPoint) -> String { number(point.x + offset.x) + " " + number(point.y + offset.y) }
-        return path.elements.map { element in
+        path.elements.map { element in
             switch element {
-            case let .move(point): return "M" + text(point)
-            case let .line(point): return "L" + text(point)
-            case let .curve(first, second, end): return "C" + [first, second, end].map(text).joined(separator: " ")
+            case let .move(point): return svgCommand("M", [point], offset: offset)
+            case let .line(point): return svgCommand("L", [point], offset: offset)
+            case let .curve(first, second, end): return svgCommand("C", [first, second, end], offset: offset)
             case .close: return "Z"
             }
         }.joined(separator: " ")

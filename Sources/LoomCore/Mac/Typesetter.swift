@@ -277,6 +277,8 @@ extension LoomTypesetter {
 
     public static func line(_ text: NSAttributedString) -> CTLine { CTLineCreateWithAttributedString(text) }
 
+    package static func breaker(_ text: NSAttributedString, offset: Double = 0) -> Breaker { Breaker(text, offset: offset) }
+
     private static let spacerLock = NSLock()
     private static var spacers: [LoomTextSpacer] = []
     private static var spacerIndices: [LoomTextSpacer: Int] = [:]
