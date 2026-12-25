@@ -980,6 +980,69 @@ mod capture_tests {
         false
     }
 
+    thread_local! {
+        static PILLS: RefCell<Vec<&'static [u8]>> = RefCell::default();
+    }
+
+    // Four stripes as wide as a pill is far apart (white, grey, the green of a chat wallpaper, black) and one
+    // glass pill of a real document (a regular pill, 140 x 60, radius 30) on each.
+    extern "C" fn stripes(_: f32, _: f32, _: f32, _: f64) {
+        for (i, colour) in [0xffffffffu32, 0x808080ff, 0x7daf8eff, 0x000000ff].into_iter().enumerate() {
+            stage::loom_quad(i as f32 * 200., 0., 200., 300., 0., 0., 0., 0., colour, 0., 0);
+        }
+        PILLS.with_borrow(|pills| {
+            for program in pills {
+                assert!(loom_glass((*program).into()));
+            }
+        });
+    }
+
+    // What a regular pill makes of the four stripes: the centre of each pill.
+    fn pills(programs: [&'static [u8]; 4]) -> [[u8; 3]; 4] {
+        let _guard = crate::desktop::media::tests::exclusive();
+        PILLS.set(programs.to_vec());
+        let path = std::env::temp_dir().join(format!("loom-pills-{}.png", std::process::id()));
+        let target = CString::new(path.to_str().unwrap()).unwrap();
+        assert!(crate::desktop::window::loom_host_capture(target.as_c_str().into(), 800., 300., 1., stripes, mouse, scroll, key, step));
+        let shot = image::open(&path).unwrap().to_rgba8();
+        std::fs::remove_file(&path).unwrap();
+        [100, 300, 500, 700].map(|x| {
+            let [r, g, b, _] = shot.get_pixel(x, 150).0;
+            [r, g, b]
+        })
+    }
+
+    fn near(found: [[u8; 3]; 4], expected: [[u8; 3]; 4]) {
+        for (found, expected) in found.into_iter().zip(expected) {
+            assert!(found.into_iter().zip(expected).all(|(f, e)| f.abs_diff(e) <= 3), "{found:?} against {expected:?}");
+        }
+    }
+
+    macro_rules! fixtures {
+        ($look:literal) => {
+            [
+                include_bytes!(concat!("../glass/fixtures/regular-pill-", $look, "-0.bin")).as_slice(),
+                include_bytes!(concat!("../glass/fixtures/regular-pill-", $look, "-1.bin")).as_slice(),
+                include_bytes!(concat!("../glass/fixtures/regular-pill-", $look, "-2.bin")).as_slice(),
+                include_bytes!(concat!("../glass/fixtures/regular-pill-", $look, "-3.bin")).as_slice(),
+            ]
+        };
+    }
+
+    // Read on a Mac (macOS 26.5, sRGB), system glass, day: white 250, grey 206, green (204,230,213).
+    // The light look is made for linear light: 248, 206 and (192,223,202) here; read as encoded numbers
+    // it was 240, 188 and (168,215,184).
+    #[test]
+    fn a_light_pill_is_calculated_in_linear_light() {
+        near(pills(fixtures!("day")), [[248; 3], [206; 3], [192, 223, 202], [191; 3]]);
+    }
+
+    // The dark look keeps its numbers; Loom's Metal glass on the Mac gives 188, 131, (112,166,130), 20.
+    #[test]
+    fn a_dark_pill_keeps_the_numbers_of_the_metal_glass() {
+        near(pills(fixtures!("night")), [[181, 180, 180], [127; 3], [108, 160, 126], [20; 3]]);
+    }
+
     #[test]
     fn a_shot_shows_glass_inside_its_clip_and_below_later_quads() {
         let _guard = crate::desktop::media::tests::exclusive();

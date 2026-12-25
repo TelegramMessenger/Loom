@@ -120,7 +120,11 @@ fn over(dst: H4, c: H4) -> H4 { return dst * (H(1.0) - c.a) + c; }
 fn quantize(c: H4) -> vec4f { return round(saturate(vec4f(c)) * 255.0) / 255.0; }
 
 @fragment fn vibrant_frag(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    let dst = frame_texel(pos);
+    return enc4p(vibrant_main(pos));
+}
+
+fn vibrant_main(pos: vec4f) -> vec4f {
+    let dst = lin4p(frame_texel(pos));
     let root = root_pixel(pos);
     let pt = root / p(22);
     let off = p(69) > 0.5;
