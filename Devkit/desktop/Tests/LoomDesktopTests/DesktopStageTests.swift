@@ -937,14 +937,14 @@ final class DesktopStageTests: XCTestCase {
         let source = "ZStack { Rect().fill(.accent).fillWidth().fillHeight() Media(\"slot\").frame(width: 20, height: 10) }.fillWidth().fillHeight().pressScale(0.5).onTap { emit(\"open\") }.id(\"avatar\")"
         let rest = CGRect(x: 100, y: 200, width: 40, height: 40), slot = Slot()
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: rest, media: { _, _ in slot }, trust: .app)
-        slot.view.backgroundColor = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
+        slot.view.backgroundColor = LoomColor(red: 0, green: 0, blue: 0, alpha: 1)
         window.root.addSubview(view)
         settle()
         var scales: [CGFloat] = []
         view.onEmit = { [unowned view] _, _ in scales.append(view.pressScale) }
         let screen = try XCTUnwrap(view.surface as? Screen), corner = CGPoint(x: 102, y: 202)
         func press(_ kind: UInt32) { mouse(kind, Float(corner.x), Float(corner.y), 0, 1, 0) }
-        func slotWidth() -> Value? { shown("fill").last { $0["fill"] == .string("#ff0000ff") }?["width"] }
+        func slotWidth() -> Value? { shown("fill").last { $0["fill"] == .string("#000000ff") }?["width"] }
 
         press(0)
         press(1)
