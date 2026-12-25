@@ -15,6 +15,8 @@ extension Desktop {
         #if os(Linux)
         guard loom_host_watch_main_queue() else { return }
         loom_host_attend { RunLoopAlarm.attend(Desktop.runMainQueue) }
+        #else
+        if loom_host_watch_main_queue({ RunLoopAlarm.ring() }) { RunLoopAlarm.ring() }
         #endif
         pause = { seconds in
             let end = Date().addingTimeInterval(seconds)

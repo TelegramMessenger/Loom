@@ -72,8 +72,11 @@ enum Desktop {
             main.start(at: options.place.flatMap(WindowPlace.init(contentsOf:)), minimumSize: options.minimumSize)
             defer { keepPlace(in: options.place) }
             return running {
-                loom_host_run(title, width, height, { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
-                              { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) })
+                #if os(Windows)
+                defer { loom_host_hold_main_queue(true) }
+                #endif
+                return loom_host_run(title, width, height, { frame($0, $1, $2, $3) }, { mouse($0, $1, $2, $3, $4, $5) },
+                                     { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) })
             }
         }
     }
