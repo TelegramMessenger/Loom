@@ -116,7 +116,7 @@ extension Painter {
             guard apart, !e.style.hidden, !isUnseen(e) else { return }
             guard !e.kind.isTransparent else { return e.children.forEach { cover($0, t) } }
             let shown = animations.covers(e) ? self.shown(e).look : nil, frame = shown?.frame ?? e.layerFrame
-            let resting = Affine.translation(Double(swipes.offset(e)), 0).then(pose(e, shown?.turn, frame)).then(t)
+            let resting = shifted(e, pose(e, shown?.turn, frame), in: e.layerFrame).then(t)
             tiers.cover(resting.bounds(CGRect(origin: .zero, size: frame.size)))
             guard !e.style.clip && !e.kind.isScroll else { return }
             let inside = viewed(e, resting)
@@ -159,7 +159,7 @@ extension Painter {
                     continue
                 }
                 let frame = shown?.frame ?? child.layerFrame, bounds = CGRect(origin: .zero, size: frame.size)
-                var resting = Affine.translation(Double(swipes.offset(child)), 0).then(pose(child, shown?.turn, frame)).then(t), factor = factor
+                var resting = shifted(child, pose(child, shown?.turn, frame), in: child.layerFrame).then(t), factor = factor
                 if let press = presses.current(child, at: time) {
                     let x = Double(frame.width * s.transformAnchor.x), y = Double(frame.height * s.transformAnchor.y)
                     resting = Affine.translation(-x, -y).then(.scale(press.scale, press.scale)).then(.translation(x, y)).then(resting)

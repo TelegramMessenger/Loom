@@ -433,6 +433,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         let masked: Bool
     }
     private var followedOpacity: [ObjectIdentifier: FollowedOpacity] = [:]
+    private var followedPageOffset: CGFloat?
 
     private struct FollowedOpacity {
         weak var view: LoomHostView?
@@ -638,7 +639,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         adoptContextTextActions()
         _ = Self.installEffectsLibrary
         if let layoutDirection { userInterfaceLayoutDirection = layoutDirection } else { registerLayoutDirection() }
-        attachPlugins()
+        attachPlugins(for: document)
         rebuildSlots()
         surface.report(to: self)
         measuredImageScale = imageScale
@@ -1018,7 +1019,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.suspendsPointerTransforms = suspendsPointerTransforms
         adoptSwipeHooks()
         surface.textRules = textRules
-        attachPlugins()
+        attachPlugins(for: next)
         rebuildSlots()
         unmountHostedLayers()
         mountedEmoji = [:]
@@ -1112,7 +1113,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return hosted.hit(local) { $0.kind == .hscroll && $0.contentSize.width > $0.frame.width } != nil
     }
 
-    var hosted: LoomHostedDocument<LoomStillPoses> { LoomHostedDocument(runtime: runtime, host: LoomStillPoses(surface: surface)) }
+    var hosted: LoomHostedDocument<LoomStillPoses> { LoomHostedDocument(runtime: runtime, host: LoomStillPoses(surface: surface), pageOffset: pageOffset) }
 
     private func rebuildSlots() {
         makeSlots()
@@ -1393,7 +1394,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             let control = slots.mount(element, frame: slotPlace(of: element), theme: theme)
             slots.host(of: element)?.hostView.map { _ = house($0, of: element) }
             clipSlot(element)
-            if control?.followsAncestorOpacity == true { slots.host(of: element)?.hostView.map { followOpacity($0, of: element) } }
+            followOpacity(ofSlot: element)
             guard element.style.keyframes != nil || !controlTimelines.isEmpty,
                   let animated = control as? LoomNativeAnimatedControl else { continue }
             syncControlTimeline(animated, element, id: ObjectIdentifier(element))
@@ -1448,20 +1449,30 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         HostedPaintOrder.restacked(parent.subviews, hosted: hosted)?.forEach(parent.addSubview)
     }
 
-    func followOpacity(_ view: LoomHostView, of element: Element) {
-        guard runtime.hasOpacity else { return }
+    private func followOpacity(ofSlot element: Element) {
+        guard let control = slots?.control(of: element), control.followsAncestorOpacity || runtime.document.hasScrollPaths, let view = slots?.host(of: element)?.hostView else { return }
+        followOpacity(view, of: element, onlyPaths: !control.followsAncestorOpacity)
+    }
+
+    func followOpacity(_ view: LoomHostView, of element: Element, onlyPaths: Bool = false) {
+        guard runtime.hasOpacity || runtime.document.hasScrollPaths else { return }
         let id = ObjectIdentifier(view), known = followedOpacity[id].flatMap { $0.view === view ? $0.levels : nil }
-        let path = hostedPath(of: element), levels = path.map { Double(min(1, max(0, $0.style.opacity))) }
-        guard levels != known else { return }
+        let document = hosted, path = hostedPath(of: element), levels = path.map { Double(min(1, max(0, document.opacity(of: $0, atRest: onlyPaths ? 1 : $0.style.opacity)))) }
+        guard levels != known, !onlyPaths || known != nil || levels.contains(where: { $0 != 1 }) else { return }
         followedOpacity[id] = FollowedOpacity(view: view, levels: levels)
         let level = levels.reduce(1, *), previous = known?.reduce(1, *)
         guard level != previous ?? 1 else { return }
         guard let known, known.count == levels.count,
-              let style = zip(path, zip(known, levels)).first(where: { $1.0 != $1.1 })?.0.style, style.animation > 0 else {
+              let changed = zip(path, zip(known, levels)).first(where: { $1.0 != $1.1 })?.0, changed.style.animation > 0, LoomScrollPath(changed)?.fades != true else {
             view.alphaValue = CGFloat(level)
             return
         }
-        view.fade(from: view.shownOpacity, to: level, style.animationCurve ?? LoomCurve(kind: .timing("default"), duration: style.animation, delay: 0), completion: nil)
+        view.fade(from: view.shownOpacity, to: level, changed.style.animationCurve ?? LoomCurve(kind: .timing("default"), duration: changed.style.animation, delay: 0), completion: nil)
+    }
+
+    private func followOpacities() {
+        for element in mounted { followOpacity(ofSlot: element) }
+        for mounted in mountedLayers where mounted.isCurrent { followOpacity(mounted.view, of: mounted.element) }
     }
 
     func resetOpacity(of view: LoomHostView) {
@@ -1485,7 +1496,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     public var slotsLag: Bool {
         guard committed, slots != nil || hostedLayers != nil else { return false }
-        return mountedHierarchy != hierarchy || mounted.contains { slots?.isPlaced($0, at: slotPlace(of: $0)) == false }
+        return followedPageOffset != pageOffset || mountedHierarchy != hierarchy || mounted.contains { slots?.isPlaced($0, at: slotPlace(of: $0)) == false }
             || mountedLayers.contains { $0.isCurrent && $0.posed != posedLayer(of: $0.element) }
     }
 
@@ -1499,7 +1510,9 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
 
     private func followPlaces() {
         syncPresentationHostFrames(animation: 0, curve: nil)
+        if runtime.document.hasScrollPaths { followOpacities() }
         guard slotsLag else { return }
+        followedPageOffset = pageOffset
         if mountedHierarchy != hierarchy {
             mountMedia()
             return

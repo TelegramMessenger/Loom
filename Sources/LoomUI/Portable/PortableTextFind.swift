@@ -40,9 +40,14 @@ struct LoomFindHighlightStore {
 extension LoomRenderedTextState { var hasScrolled: Bool { highlights.hasScrolled } }
 
 private extension Element {
-    var shownOrigin: CGPoint {
+    func scrollChange(at pageOffset: CGFloat?) -> LoomScrollPath.Change? { pageOffset.flatMap { LoomScrollPath(self)?.change(at: $0) } }
+
+    func shownOpacity(at pageOffset: CGFloat?) -> CGFloat { scrollChange(at: pageOffset)?.opacity ?? style.opacity }
+
+    func shownOrigin(at pageOffset: CGFloat?) -> CGPoint {
         sequence(first: self, next: \.parent).lazy.filter { !$0.kind.isTransparent }.reduce(layoutFrameInRoot.origin) {
-            CGPoint(x: $0.x + $1.style.offsetX, y: $0.y + $1.style.offsetY)
+            let move = $1.scrollChange(at: pageOffset)?.move ?? .zero
+            return CGPoint(x: $0.x + $1.style.offsetX + move.x, y: $0.y + $1.style.offsetY + move.y)
         }
     }
 }
@@ -54,26 +59,27 @@ extension LoomView {
         let root: Element
         let measurer: TextMeasurer
         let concealed: Set<String>
+        var pageOffset: CGFloat?
         let revealed: (Element) -> Bool
 
         func clip(of source: Element, viewport: Bool) -> CGRect? {
-            let place = source.shownOrigin, reach = CGFloat(1 << 20)
+            let place = source.shownOrigin(at: pageOffset), reach = CGFloat(1 << 20)
             let layers = sequence(first: source, next: \.parent).lazy.map { element -> FindClipLayer in
-                let style = element.style, isRoot = element === root, cuts = style.clip && !element.kind.isTransparent
-                return FindClipLayer(isRoot: isRoot, isPlain: !style.hidden && style.opacity > 0 && !style.movesFindText && !concealed.contains(style.id),
+                let style = element.style, change = element.scrollChange(at: pageOffset), isRoot = element === root, cuts = style.clip && !element.kind.isTransparent
+                return FindClipLayer(isRoot: isRoot, isPlain: !style.hidden && element.shownOpacity(at: pageOffset) > 0 && !style.movesFindText && change?.scale ?? 1 == 1 && !concealed.contains(style.id),
                                      clips: cuts || element.kind.isScroll || isRoot, scrolls: element.kind.isScroll, cornerRadius: cuts ? style.cornerRadius : 0) {
-                    FindClipLayer.Placement(bounds: CGRect(origin: element.shownOrigin, size: element.frame.size).offsetBy(dx: -place.x, dy: -place.y))
+                    FindClipLayer.Placement(bounds: CGRect(origin: element.shownOrigin(at: pageOffset), size: element.frame.size).offsetBy(dx: -place.x, dy: -place.y))
                 }
             }
             return FindClip.rect(CGRect(origin: .zero, size: source.frame.size).insetBy(dx: -reach, dy: -reach), through: layers, viewport: viewport)
         }
     }
 
-    private var shownText: ShownText { ShownText(root: runtime.root, measurer: layoutEngine.measurer, concealed: interactionHidden, revealed: surface.revealsText) }
+    private var shownText: ShownText { ShownText(root: runtime.root, measurer: layoutEngine.measurer, concealed: interactionHidden, pageOffset: pageOffset, revealed: surface.revealsText) }
     func collectLiveText(state: LoomRenderedTextState, budget: inout Int) -> LoomRenderedTextSnapshot { collect(shownText, state: state, budget: &budget, hidden: isHiddenOrHasHiddenAncestor) }
 
     private func collect(_ shown: ShownText, state: LoomRenderedTextState, budget: inout Int, hidden: Bool) -> LoomRenderedTextSnapshot {
-        Self.collectRenderedText(shown.root, state: state, budget: &budget, hidden: hidden, initial: ()) { element, _ in
+        Self.collectRenderedText(shown.root, state: state, budget: &budget, hidden: hidden, initial: (), opacity: { $0.shownOpacity(at: shown.pageOffset) }) { element, _ in
             if element.kind.isScroll { state.highlights.scrolls.append(.init(element: element, offset: element.scrollOffset)) }
         } read: { element, _, budget, omissions in
             let style = element.style
@@ -134,13 +140,13 @@ extension LoomView {
 
     func findViewportTransform(for entry: LoomRenderedTextEntry) -> (clip: CGRect, toView: (CGRect) -> CGRect)? {
         guard let element = entry.element, let clip = shownText.clip(of: element, viewport: true) else { return nil }
-        let place = element.shownOrigin
+        let place = element.shownOrigin(at: pageOffset)
         return (clip, { $0.offsetBy(dx: place.x, dy: place.y) })
     }
 
     func findScrollConverter(for entry: LoomRenderedTextEntry, in scroll: Element) -> ((CGRect) -> CGRect)? {
         guard let element = entry.element else { return nil }
-        return { let place = element.shownOrigin, content = scroll.shownOrigin; return $0.offsetBy(dx: place.x - content.x + scroll.scrollOffset.x, dy: place.y - content.y + scroll.scrollOffset.y) }
+        return { [weak self] in let offset = self?.pageOffset, place = element.shownOrigin(at: offset), content = scroll.shownOrigin(at: offset); return $0.offsetBy(dx: place.x - content.x + scroll.scrollOffset.x, dy: place.y - content.y + scroll.scrollOffset.y) }
     }
 
     func installFindHighlights(_ highlights: FindHighlights<Element>, color: LoomColor, selectedColor: LoomColor, in state: LoomRenderedTextState) {

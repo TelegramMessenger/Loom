@@ -112,9 +112,11 @@ final class Transitions {
     var quiet = false
     private var time = 0.0
     private var blurLimit: CGFloat = 0
+    private let scrollPaths: ScrollPaths?
     private var screen: (size: CGSize, scale: CGFloat)?
 
-    init(_ document: Document) {
+    init(_ document: Document, _ scrollPaths: ScrollPaths?) {
+        self.scrollPaths = scrollPaths
         isUsed = document.uses(.transition)
         swaps = document.containerTransitionNodes
     }
@@ -294,7 +296,7 @@ final class Transitions {
         func depart(_ e: Element, of root: Element, by exit: LoomExit, before followers: ArraySlice<Element>?, without lifted: [Element] = []) {
             let id = ObjectIdentifier(e)
             guard var motion = departure(e, from: moving[id].flatMap { $0.link === e.link ? $0 : nil } ?? Moving(link: e.link), by: exit) else { return }
-            if followers == nil { motion.shifts.append(Track(Self.liftOffset(of: e))) }
+            if followers == nil { motion.shifts.append(Track(liftOffset(of: e))) }
             motion.held = seen[ObjectIdentifier(root)] ?? Held()
             moving[id] = motion
             var sinks: String?
@@ -334,8 +336,8 @@ final class Transitions {
         }
     }
 
-    private static func liftOffset(of e: Element) -> CGPoint {
-        let center = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2), shown = Painter.window(e).apply(center), own = Painter.pose(e, nil).apply(center)
+    private func liftOffset(of e: Element) -> CGPoint {
+        let center = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2), shown = Painter.window(e, nil, scrollPaths).apply(center), own = Painter.pose(e, nil, scrollPaths).apply(center)
         return CGPoint(x: shown.x - own.x, y: shown.y - own.y)
     }
 

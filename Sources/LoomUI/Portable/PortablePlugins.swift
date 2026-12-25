@@ -5,9 +5,10 @@ import LoomCore
 public typealias LoomPluginTransform = LoomTransform3D
 
 extension LoomView {
-    func attachPlugins() {
+    func attachPlugins(for document: Document) {
         plugins.forEach { $0.detach(self) }
-        plugins = LoomPluginHostPlan.orderedByRenderOrder(LoomPlugins.factories.compactMap { $0(self, runtime.document) }) { $0.renderOrder }
+        let own: [LoomViewPlugin] = document.hasScrollPaths ? [LoomScrollPaths(view: self)] : []
+        plugins = LoomPluginHostPlan.orderedByRenderOrder(own + LoomPlugins.factories.compactMap { $0(self, document) }) { $0.renderOrder }
         pluginScrolls.map(removeScrollObserver)
         pluginScrolls = plugins.isEmpty ? nil : addScrollObserver(strips: true) { [weak self] scroll in
             guard let self else { return }

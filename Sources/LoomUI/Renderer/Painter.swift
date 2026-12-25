@@ -83,7 +83,7 @@ public final class Painter {
               GlassLook.isGlass(element.style.backdrop) else { return false }
         var current = element
         while true {
-            guard !current.style.hidden, current.style.opacity > 0,
+            guard !current.style.hidden, scrollPaths?.shift(of: current, look(current).scrollPath, on: .zero)?.opacity ?? Double(current.style.opacity) > 0,
                   !concealed.contains(where: { $0.element === current }) else { return false }
             if current === root { return true }
             guard let parent = current.parent, parent.children.contains(where: { $0 === current }),
@@ -219,6 +219,7 @@ public final class Painter {
     let tabs: TabGroup?
     private var raisedTabs: TabGroup?
     let rowPins: RowPins?
+    let scrollPaths: ScrollPaths?
     var embed: ((String, Element, Canvas, CGRect, Radii, Area) -> Bool)?
     var scene: ((Element, Canvas, CGRect, Radii, Area) -> Void)?
     var game: ((Element, Canvas, CGRect, Area) -> Bool)?
@@ -279,10 +280,11 @@ public final class Painter {
         self.type = type
         self.images = images
         animations = Animations(document)
-        tilts = PointerTilts(document)
         cubes = Cubes(document)
         tabs = TabGroup(document)
         rowPins = document.uses(.rowPin) ? RowPins() : nil
+        scrollPaths = document.uses(.scrollPath) ? ScrollPaths() : nil
+        tilts = PointerTilts(document, scrollPaths)
         loweredPaths = document.uses(.belowNatives) ? document.memoized("loweredPaths") { document.paths(to: document.nodes.map { $0.prop(.belowNatives) != nil }) } : []
         raisingPaths = document.uses(.zIndex) ? document.memoized("raisingPaths") { document.paths(to: document.nodes.map { $0.prop(.zIndex) != nil }) } : []
         pinsHeaders = document.uses(.sticky)
@@ -291,7 +293,7 @@ public final class Painter {
         usesMask = document.uses(.mask)
         repeats = document.uses(.replicate)
         headers = LoomHeaderPins(document)
-        transitions = Transitions(document)
+        transitions = Transitions(document, scrollPaths)
         portableFills = PortableFills(document)
     }
 
@@ -614,18 +616,22 @@ public final class Painter {
         return bodies?.placement(of: e)?.pose(turn, frame) ?? turn.pose(frame)
     }
 
-    static func window(_ e: Element, _ bodies: ElementBodies? = nil) -> Affine {
-        var pose = pose(e, bodies), child = e
+    static func pose(_ e: Element, _ bodies: ElementBodies?, _ paths: ScrollPaths?) -> Affine {
+        paths?.placed(e, pose(e, bodies), by: LoomScrollPath(e), in: e.frame) ?? pose(e, bodies)
+    }
+
+    static func window(_ e: Element, _ bodies: ElementBodies? = nil, _ paths: ScrollPaths? = nil) -> Affine {
+        var pose = pose(e, bodies, paths), child = e
         while let x = child.parent {
             pose = pose.pinned(child, in: x).inside(x, bodies)
-            if !x.kind.isTransparent { pose = pose.then(self.pose(x, bodies)) }
+            if !x.kind.isTransparent { pose = pose.then(self.pose(x, bodies, paths)) }
             child = x
         }
         return pose
     }
 
-    static func content(_ e: Element, _ bodies: ElementBodies?) -> Affine {
-        Affine().inside(e, bodies).then(window(e, bodies))
+    static func content(_ e: Element, _ bodies: ElementBodies?, _ paths: ScrollPaths?) -> Affine {
+        Affine().inside(e, bodies).then(window(e, bodies, paths))
     }
 
     func pose(_ e: Element, stableAnchor: CGPoint? = nil) -> Affine {
@@ -633,15 +639,16 @@ public final class Painter {
             let turned = e.clickTurnFrame
             let shift = Affine.translation(Double(e.frame.minX - turned.minX), Double(e.frame.minY - turned.minY))
             if let own = stablePanelPose(e, in: turned, anchor: shift.apply(stableAnchor)) {
-                return shifted(e, turned.origin == e.frame.origin ? own : shift.then(own))
+                return shifted(e, turned.origin == e.frame.origin ? own : shift.then(own), in: e.frame)
             }
         }
-        return shifted(e, Self.pose(e, bodies))
+        return shifted(e, Self.pose(e, bodies), in: e.frame)
     }
 
     func layer(_ e: Element, stableAnchor: CGPoint? = nil) -> Affine {
-        if let stableAnchor, let own = stablePanelPose(e, in: e.layerFrame, anchor: stableAnchor) { return shifted(e, own) }
-        return shifted(e, Self.pose(e, in: e.layerFrame, bodies))
+        let frame = e.layerFrame
+        if let stableAnchor, let own = stablePanelPose(e, in: frame, anchor: stableAnchor) { return shifted(e, own, in: frame) }
+        return shifted(e, Self.pose(e, in: frame, bodies), in: frame)
     }
 
     private func stablePanelPose(_ e: Element, in rect: CGRect, anchor: CGPoint) -> Affine? {
@@ -665,8 +672,10 @@ public final class Painter {
 
     func inside(_ e: Element, _ look: Look, _ p: CGPoint) -> CGPoint? {
         guard let tilt = Self.tilt(e, look, bodies) else { return pose(e).inverse?.apply(p) }
-        let shift = swipes.offset(e), drop = rowPins?.shift(of: e) ?? 0
-        return tilt.back(Double(p.x), Double(p.y) - Double(drop)).map { CGPoint(x: $0.x - Double(shift), y: $0.y) }
+        let path = scrollPaths?.shift(of: e, look.scrollPath, on: e.layerFrame.offsetBy(dx: -e.frame.minX, dy: -e.frame.minY))
+        let shift = swipes.offset(e), drop = rowPins?.shift(of: e) ?? 0, from = path?.move.inverse?.apply(p) ?? p
+        guard let flat = tilt.back(Double(from.x), Double(from.y) - Double(drop)), let own = (path?.scaled ?? Affine()).inverse?.apply(flat.x, flat.y) else { return nil }
+        return CGPoint(x: own.x - Double(shift), y: own.y)
     }
 
     func isTilted(_ e: Element) -> Bool {
@@ -682,8 +691,9 @@ public final class Painter {
         return e.kind.isTransparent ? own : inside(e, look(e), own)
     }
 
-    private func shifted(_ e: Element, _ pose: Affine) -> Affine {
-        let offset = swipes.offset(e), own = offset == 0 ? pose : Affine.translation(Double(offset), 0).then(pose)
+    func shifted(_ e: Element, _ pose: Affine, in frame: CGRect) -> Affine {
+        let offset = swipes.offset(e), placed = scrollPaths?.placed(e, pose, by: look(e).scrollPath, in: frame) ?? pose
+        let own = offset == 0 ? placed : Affine.translation(Double(offset), 0).then(placed)
         return rowPins?.shift(of: e).map { own.then(.translation(0, Double($0))) } ?? own
     }
 
@@ -1075,7 +1085,8 @@ public final class Painter {
             if side.moving { again(1.0 / 60) }
             guard side.face.shows(turned) else { return }
         }
-        c.alpha *= pulsed(e) ?? side?.face.opacity ?? shown?.opacity ?? look.opacity
+        let path = scrollPaths?.shift(of: e, look.scrollPath, on: CGRect(origin: .zero, size: frame.size))
+        c.alpha *= pulsed(e) ?? side?.face.opacity ?? path?.opacity ?? shown?.opacity ?? look.opacity
         if let moving { c.alpha *= moving.opacity }
         if replays, moving != nil || frame.origin != e.layerFrame.origin { replays = false }
         let tilt = tilts.tilt(e, palette, type.generation)
@@ -1088,13 +1099,14 @@ public final class Painter {
         guard c.alpha > 0.001 || moving != nil && !drawsGone && animations.matchesViews else { return }
         var bend: Homography?
         if turned != nil || shown != nil || swipe != nil || tab != nil || pin != nil || look.moves(e) {
-            let posture = shown?.turn, own = turned ?? pose(e, posture, frame)
-            c.t = (tab.map { own.then($0.pose.affine(e, frame)) } ?? own).then(.translation(0, Double(pin?.shift ?? 0))).then(canvas.t)
+            let posture = shown?.turn, own = turned ?? pose(e, posture, frame), under = Affine.translation(0, Double(pin?.shift ?? 0)).then(path?.move ?? Affine()).then(canvas.t)
+            c.t = (tab.map { own.then($0.pose.affine(e, frame)) } ?? own).then(under)
             if side != nil || posture?.isDeep ?? (look.hasMatrix || !e.style.rotation3D.isNull), bodies?.placement(of: e) == nil {
-                let rest = (tab?.pose.affine(e, frame) ?? .scale(1, 1)).then(.translation(0, Double(pin?.shift ?? 0))).then(canvas.t)
+                let rest = (tab?.pose.affine(e, frame) ?? .scale(1, 1)).then(under)
                 bend = .bend(own, side.map { $0.face.whole(frame) } ?? (posture ?? Turn(e)).whole(frame), before: rest)
             }
             if posture?.matrix != nil || look.hasMatrix, own.inverse == nil { return }
+            if let path { c.t = path.scaled.then(c.t) }
         } else {
             c.t = canvas.t.moved(frame.origin.x.native, frame.origin.y.native)
         }
@@ -1521,8 +1533,8 @@ public final class Painter {
     }
 
     private func card(_ reorder: Reorder) -> (rect: CGRect, radii: Radii)? {
-        guard let card = reorder.roundedCard, let back = Self.content(reorder.container, bodies).inverse else { return nil }
-        return (Self.window(card, bodies).then(back).bounds(CGRect(origin: .zero, size: card.frame.size)), Radii(card.style, card.frame.size))
+        guard let card = reorder.roundedCard, let back = Self.content(reorder.container, bodies, scrollPaths).inverse else { return nil }
+        return (Self.window(card, bodies, scrollPaths).then(back).bounds(CGRect(origin: .zero, size: card.frame.size)), Radii(card.style, card.frame.size))
     }
 
     private func gap(_ reorder: Reorder, _ canvas: Canvas) {
@@ -2385,7 +2397,7 @@ public final class Painter {
     }
 
     private func endsOutside(_ e: Element) -> Bool {
-        !Self.window(e, bodies).area(CGRect(origin: .zero, size: e.frame.size)).touches(Area(CGRect(origin: .zero, size: screen)), within: 60)
+        !Self.window(e, bodies, scrollPaths).area(CGRect(origin: .zero, size: e.frame.size)).touches(Area(CGRect(origin: .zero, size: screen)), within: 60)
     }
 
     func hosted(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?, first: FirstPicture.Request? = nil) -> Bool {

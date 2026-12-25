@@ -29,6 +29,7 @@ final class PointerTilts {
     }
 
     private let nodes: Set<Int32>
+    private let scrollPaths: ScrollPaths?
     private var driver: LoomPointerTransformDriver<Host>?
     private var tick: ((Double) -> Void)?
     private var lastStepTime: Double?
@@ -41,7 +42,8 @@ final class PointerTilts {
     var scale = 1.0
     var bodies: ElementBodies?
 
-    init(_ document: Document) {
+    init(_ document: Document, _ scrollPaths: ScrollPaths?) {
+        self.scrollPaths = scrollPaths
         nodes = document.uses(.pointerTransform) ? document.memoized("tiltedNodes") { document.nodes(using: .pointerTransform) } : []
         if !nodes.isEmpty { driver = LoomPointerTransformDriver(host: Host(self), frozen: false) }
     }
@@ -145,7 +147,7 @@ final class PointerTilts {
     private func localPoint(_ point: CGPoint, for reference: Element) -> CGPoint? {
         let id = ObjectIdentifier(reference)
         if let cached = locals[id] { return cached }
-        let local = (reference.layoutParent.map { Painter.content($0, bodies).inverse?.apply(point) } ?? point)
+        let local = (reference.layoutParent.map { Painter.content($0, bodies, scrollPaths).inverse?.apply(point) } ?? point)
             .map { CGPoint(x: $0.x, y: $0.y - PinnedRow.shift(of: reference)) }
         locals[id] = local
         return local

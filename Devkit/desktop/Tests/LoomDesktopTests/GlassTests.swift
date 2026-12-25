@@ -170,6 +170,24 @@ final class GlassTests: XCTestCase {
         XCTAssertEqual(try passes(spacing: 0, [box(20, 20), box(200, 20), rect].joined(separator: "\n")).count, 1)
     }
 
+    func testGlassAndTheViewsBetweenItStandWhereTheirPathsPutThem() throws {
+        let rect = "Rect().fill(\"#FF0000\").frame(width: 100, height: 60).offset(x: 180, y: 500).scrollPath(offset: 0, at: [0, 100], x: [180, 180], y: [500, 10])"
+        let screen = try screen(page("""
+        ScrollView { Rect().frame(width: 10, height: 900) }.frame(width: 400, height: 300).id("scroll")
+        ZStack(alignment: .topLeading) { \([box(20, 20), rect, box(200, 20)].joined(separator: "\n")) }.frame(width: 400, height: 300).glassGroup(spacing: 0)
+        \(box(20, 240)).scrollPath(offset: 0, at: [0, 100], x: [20, 300], y: [240, 150], scale: [1, 0.5])
+        """))
+        XCTAssertEqual(programs.count, 2)
+        let rest = bounds(programs[1])
+        programs = []
+        try XCTUnwrap(screen.element(withId: "scroll")).scrollOffset.y = 100
+        draw(screen)
+        XCTAssertEqual(programs.count, 3)
+        let moved = try bounds(XCTUnwrap(programs.last))
+        XCTAssertEqual([moved.midX, moved.midY], [315, 160])
+        XCTAssertEqual(moved.width, rest.width / 2, accuracy: 6)
+    }
+
     func testStillGlassIsBuiltOnceAndAsksForNoFrame() throws {
         let screen = try screen(page(box(100, 80, 200, 120)))
         XCTAssertEqual(screen.painter.glass.builds, 1)

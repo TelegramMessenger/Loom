@@ -15,6 +15,7 @@ final class Reorder: RowDrag {
     var cancelHold: (() -> Void)?
     private let session: LoomLayoutSession
     private let bodies: ElementBodies?
+    private let scrollPaths: ScrollPaths?
     private let pressedContent: Affine
     private var pointer: CGPoint?
     private var settling: Slide?
@@ -22,9 +23,9 @@ final class Reorder: RowDrag {
     private var cornersSliding: Slide?
     private var slides: [ObjectIdentifier: Slide] = [:]
 
-    init?(_ loop: Element, _ row: Element, session: LoomLayoutSession, bodies: ElementBodies?, at p: CGPoint) {
-        guard let container = row.layoutChildren.first?.layoutParent, let back = Painter.content(container, bodies).inverse else { return nil }
-        (self.session, self.bodies, pressedContent) = (session, bodies, back)
+    init?(_ loop: Element, _ row: Element, session: LoomLayoutSession, bodies: ElementBodies?, scrollPaths: ScrollPaths?, at p: CGPoint) {
+        guard let container = row.layoutChildren.first?.layoutParent, let back = Painter.content(container, bodies, scrollPaths).inverse else { return nil }
+        (self.session, self.bodies, self.scrollPaths, pressedContent) = (session, bodies, scrollPaths, back)
         super.init(loop, row, in: session.runtime, down: back.apply(p), slot: Self.slot(row))
     }
 
@@ -41,7 +42,7 @@ final class Reorder: RowDrag {
         return slot.isNull ? .zero : slot
     }
 
-    private func content(_ p: CGPoint) -> CGPoint { Painter.content(container, bodies).inverse?.apply(p) ?? p }
+    private func content(_ p: CGPoint) -> CGPoint { Painter.content(container, bodies, scrollPaths).inverse?.apply(p) ?? p }
 
     func startsLift(at p: CGPoint) -> Bool { drag.startsLift(at: pressedContent.apply(p)) }
 
@@ -52,7 +53,7 @@ final class Reorder: RowDrag {
 
     private var target: CGPoint {
         guard let pointer else { return slot.origin }
-        let edge = scroll.map { content(Painter.content($0, bodies).apply(.zero)) }
+        let edge = scroll.map { content(Painter.content($0, bodies, scrollPaths).apply(.zero)) }
         return drag.position(at: content(pointer), from: drag.origin, contentStart: drag.horizontal ? edge?.x : edge?.y ?? content(.zero).y)
     }
 

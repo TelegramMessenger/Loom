@@ -155,6 +155,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     var refusesWheel: ((CGPoint, HostWheel) -> Bool)?
     var declinesWheel: ((CGPoint, HostWheel) -> Bool)?
     var holdingScreen: (() -> Screen?)?
+    lazy var scrollPathPage: () -> Screen? = { [weak self] in self }
     var wheelPath = WheelPath()
     var movesUnderPointer = false { didSet { if movesUnderPointer, !drawing { asksForFrame() } } }
     var asksForFrame: () -> Void = { loom_host_redraw() }
@@ -604,6 +605,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             pins.update(self)
             root = runtime.root
         }
+        painter.scrollPaths?.follow(self)
         let swiping = painter.swipes.update(root: root)
         if parent == nil {
             GlassHost.size = size
@@ -683,7 +685,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         let looksAgain = movesUnderPointer && pressedChild == nil
         if looksAgain { movesUnderPointer = false }
-        if looksAgain || nested.values.contains(where: { $0.painter.rowPins?.moved == true }), let p = hoveredChild == nil ? pointer : childPointer { hoverAfterScroll(p) }
+        let followersMoved = painter.scrollPaths?.moved == true || nested.values.contains { $0.painter.rowPins?.moved == true || $0.painter.scrollPaths?.moved == true }
+        if looksAgain || followersMoved, let p = hoveredChild == nil ? pointer : childPointer { hoverAfterScroll(p) }
         if pinches.values.contains(where: { route in route.child.map { child in !nested.values.contains { $0 === child } } == true }) { cancelPinch() }
         if hoveredChild == nil, let pointer {
             let drawsAgainSoon = swiping || scrolling || !slides.isEmpty || [wake, painter.paced].contains { $0.map { $0 <= 1.0 / 30 } == true }
@@ -1343,7 +1346,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func pressRow(at p: CGPoint) {
         guard let (loop, row) = hit(p, { _ in true })?.element.reorderableRow else { return }
         if let control = hit(p, Self.interactive)?.element, RowDrag.leavesPress(to: control.kind) { return }
-        guard let reorder = Reorder(loop, row, session: session, bodies: painter.bodies, at: p) else { return }
+        guard let reorder = Reorder(loop, row, session: session, bodies: painter.bodies, scrollPaths: painter.scrollPaths, at: p) else { return }
         painter.reorder = reorder
         guard reorder.drag.hold else { return }
         reorder.cancelHold = clock.schedule(LoomPointerPress.holdDelay) { [weak self, weak reorder] in

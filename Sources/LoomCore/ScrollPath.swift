@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public struct LoomScrollPath: Equatable {
     public struct Pose: Equatable {
@@ -6,6 +7,23 @@ public struct LoomScrollPath: Equatable {
         public var y: CGFloat = 0
         public var scale: CGFloat = 1
         public var opacity: CGFloat = 1
+    }
+
+    public struct Change: Equatable {
+        public let move: CGPoint
+        public let scale: CGFloat
+        public let opacity: CGFloat?
+
+        init(from base: Pose, to shown: Pose) {
+            move = CGPoint(x: shown.x - base.x, y: shown.y - base.y)
+            scale = base.scale > 0 ? shown.scale / base.scale : 1
+            opacity = shown.opacity == base.opacity ? nil : shown.opacity
+        }
+
+        public func carrying(_ pose: CGAffineTransform, about corner: CGPoint) -> CGAffineTransform {
+            CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: corner.x * (1 - scale), ty: corner.y * (1 - scale))
+                .concatenating(pose).concatenating(CGAffineTransform(translationX: move.x, y: move.y))
+        }
     }
 
     public struct Track: Equatable {
@@ -18,8 +36,11 @@ public struct LoomScrollPath: Equatable {
     public let offset: CGFloat
     public let stops: [CGFloat]
     public let poses: [Pose]
+    public let isMirrored: Bool
 
-    public init?(_ value: Value) {
+    public init?(_ element: Element) { self.init(element.style.scrollPath, mirrored: element.mirroredInParent) }
+
+    public init?(_ value: Value, mirrored: Bool = false) {
         guard case let .record(fields) = value, let offset = fields["offset"]?.asFiniteDouble,
               let stops = LoomScrollPath.numbers(fields["at"]), !stops.isEmpty,
               zip(stops, stops.dropFirst()).allSatisfy({ $0 < $1 }) else { return nil }
@@ -29,10 +50,16 @@ public struct LoomScrollPath: Equatable {
             guard let list = LoomScrollPath.numbers(value), list.count == stops.count else { return nil }
             for index in list.indices { poses[index][keyPath: key] = list[index] }
         }
+        if mirrored { for index in poses.indices { poses[index].x = -poses[index].x } }
         self.offset = CGFloat(offset)
         self.stops = stops
         self.poses = poses
+        isMirrored = mirrored
     }
+
+    public var fades: Bool { poses.contains { $0.opacity != poses[0].opacity } }
+
+    public func corner(of size: CGSize) -> CGPoint { CGPoint(x: isMirrored ? size.width : 0, y: 0) }
 
     private static func numbers(_ value: Value?) -> [CGFloat]? {
         guard let list = value?.asList else { return nil }
@@ -62,13 +89,17 @@ public struct LoomScrollPath: Equatable {
         return track(times: [0, 1], poses: [shown, shown])
     }
 
+    public func change(at offset: CGFloat) -> Change? {
+        let base = pose(at: self.offset), shown = pose(at: offset)
+        return shown == base ? nil : Change(from: base, to: shown)
+    }
+
     private func track(times: [TimeInterval], poses shown: [Pose]) -> Track? {
         let base = pose(at: offset)
         guard shown.contains(where: { $0 != base }) else { return nil }
-        let scales = base.scale > 0 && shown.contains { $0.scale != base.scale }
-        let opacities = shown.contains { $0.opacity != base.opacity }
-        return Track(times: times, moves: shown.map { CGPoint(x: $0.x - base.x, y: $0.y - base.y) },
-                     scales: scales ? shown.map { $0.scale / base.scale } : nil,
-                     opacities: opacities ? shown.map(\.opacity) : nil)
+        let changes = shown.map { Change(from: base, to: $0) }
+        return Track(times: times, moves: changes.map(\.move),
+                     scales: changes.contains { $0.scale != 1 } ? changes.map(\.scale) : nil,
+                     opacities: changes.contains { $0.opacity != nil } ? shown.map(\.opacity) : nil)
     }
 }

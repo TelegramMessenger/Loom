@@ -209,6 +209,14 @@ final class RowReplayTests: XCTestCase {
         XCTAssertNotEqual(shown.picture, try scrolled(row, reuses: true).picture)
     }
 
+    func testARowIsPaintedInEveryFrameWhileAPathMovesAViewInIt() throws {
+        let row = "Rect().fill(\"red\").frame(width: 30, height: 12)", path = ".scrollPath(offset: 0, at: [0, 100], x: [0, 40])"
+        let painted = try scrolled(row + path, reuses: false), shown = try scrolled(row + path, reuses: true)
+        XCTAssertEqual(shown.picture, painted.picture)
+        XCTAssertNotEqual(shown.picture, try scrolled(row, reuses: true).picture)
+        XCTAssertGreaterThan(try scrolled(row, reuses: true).replayed, 0)
+    }
+
     func testARowWithAMatrixIsPaintedInEveryFrame() throws {
         for matrix in ["[1.1, 0, 0, 1.1, 8, 0]", "[1, 0.1, 0, 0.9, 0, 0]"] {
             let change = ".transform(matrix: \(matrix))"

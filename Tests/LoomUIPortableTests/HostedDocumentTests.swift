@@ -194,4 +194,40 @@ final class HostedDocumentTests: XCTestCase {
         _ = page.session.runtime.flush()
         XCTAssertFalse(page.document.click(at: CGPoint(x: 20, y: 20)))
     }
+
+    func testAScrollPathCarriesTheViewAndEverythingInIt() throws {
+        let page = try Page("""
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) { Rect().frame(width: 20, height: 10).margin(leading: 10, top: 10).id("child") }.frame(width: 40, height: 40)
+                .offset(x: 10, y: 100).scrollPath(offset: 0, at: [0, 200], x: [10, 50], y: [100, 0], scale: [1, 0.5], opacity: [1, 0.2]).id("view")
+        }.frame(width: 200, height: 200)
+        """)
+        let view = try XCTUnwrap(page.document.element(id: "view")), child = try XCTUnwrap(page.document.element(id: "child"))
+        Poses.poses["view"] = LoomTransform3D.identity.translatedBy(x: 10, y: 100, z: 0)
+        Poses.notePose(view, true)
+        var document = page.document
+        for (offset, place, opacity) in [(nil, CGRect(x: 20, y: 110, width: 20, height: 10), 1), (0, CGRect(x: 20, y: 110, width: 20, height: 10), 1),
+                                         (200, CGRect(x: 55, y: 5, width: 10, height: 5), 0.2)] as [(CGFloat?, CGRect, CGFloat)] {
+            document.pageOffset = offset
+            XCTAssertEqual(document.posedFrame(of: child), place)
+            XCTAssertEqual(document.posedLayer(of: child).frame, place)
+            XCTAssertEqual(document.opacity(of: view, atRest: 1), opacity)
+            XCTAssertEqual(document.opacity(of: child, atRest: 0.5), 0.5)
+        }
+    }
+
+    func testAPathScalesBeforeTheOwnPoseOfTheViewAndMovesAfterIt() throws {
+        let page = try Page("""
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) { Rect().frame(width: 10, height: 10).id("child") }.frame(width: 40, height: 40)
+                .scrollPath(offset: 0, at: [0, 100], x: [0, 30], scale: [1, 0.5]).id("view")
+        }.frame(width: 200, height: 200)
+        """)
+        let view = try XCTUnwrap(page.document.element(id: "view")), child = try XCTUnwrap(page.document.element(id: "child"))
+        Poses.poses["view"] = LoomTransform3D(affine: CGAffineTransform(scaleX: -1, y: 1))
+        Poses.notePose(view, true)
+        var document = page.document
+        document.pageOffset = 100
+        XCTAssertEqual(document.posedFrame(of: child), CGRect(x: 65, y: 0, width: 5, height: 5))
+    }
 }
