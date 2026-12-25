@@ -1,8 +1,10 @@
+import LoomCore
+
 public enum LoomTexturePixels {
-    static let shaderSideLimit = 2048
+    static let shaderSideLimit = LoomShaderTextureSpec.sideLimit
 
     static func validShaderSize(_ width: Int, _ height: Int) -> Bool {
-        (1...shaderSideLimit).contains(width) && (1...shaderSideLimit).contains(height) && width * height <= 1_048_576
+        LoomShaderTextureSpec.valid(width, height)
     }
 
     public static func bufferSize(height: Int, bytesPerRow: Int) -> Int? {
