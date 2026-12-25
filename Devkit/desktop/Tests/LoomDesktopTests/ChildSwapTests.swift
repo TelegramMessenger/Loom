@@ -68,7 +68,7 @@ final class ChildSwapTests: XCTestCase {
 
     func testAPushedContainerTakesItsWholeViewAlong() throws {
         let pages = ##"ZStack { if on { Rect().fill("#ff3b30").frame(width: 30, height: 20) } else { Rect().fill("#3478f6").frame(width: 40, height: 10) } }.frame(width: 40, height: 20)"##
-        for modifiers in ["", ".clip()", ##".background("#c8e6c9").cornerRadius(6).border("#2e7d32", 2)"##, ##".shadow(color: "#000000", radius: 6, x: 0, y: 3, opacity: 0.6)"##, ".opacity(0.5)", ".rotation(20)"] {
+        for modifiers in ["", ".clip()", ##".background("#c8e6c9").cornerRadius(6).border("#2e7d32", 2)"##, ##".shadow(color: "#000000", radius: 6, x: 0, y: 3, opacity: 0.6)"##, ".opacity(0.5)", ".rotation(20)", ".glass().cornerRadius(8)"] {
             for (name, progress) in [("pushFromLeft", 0.25), ("pushFromRight", 0.75), ("moveInFromTop", 0.25)] {
                 let transition = LoomContentTransition.container(name, animation: 0, rightToLeft: false)
                 try SwapPicture.assertMoves("\(pages)\(modifiers).contentTransition(\"\(name)\")", transition, by: CGSize(width: 40, height: 20), at: progress)
