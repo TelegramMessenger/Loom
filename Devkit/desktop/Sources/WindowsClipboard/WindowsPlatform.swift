@@ -171,18 +171,18 @@ public final class WindowsPlatform: HostServices {
     }
 
     #if os(Windows)
-    private static var drained = false
+    public static func drain() { loom_host_run_main_queue() }
 
-    public static func drain() {
-        drained = false
-        DispatchQueue.main.async { drained = true }
-        var message = MSG(), quit: WPARAM?
-        for _ in 0..<16 where !drained && !keysWait {
-            if PeekMessageW(&message, nil, UINT(WM_QUIT), UINT(WM_QUIT), UINT(PM_REMOVE)) { quit = message.wParam }
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
+    public static func leavingMessages<Result>(_ turn: () -> Result) -> Result {
+        let taken = UINT(WM_APP), thread = HWND(bitPattern: -1)
+        PostThreadMessageW(GetCurrentThreadId(), taken, 0, 0)
+        defer {
+            var message = MSG()
+            if PeekMessageW(&message, thread, taken, taken, UINT(PM_NOREMOVE)), message.message == taken {
+                PeekMessageW(&message, thread, taken, taken, UINT(PM_REMOVE))
+            }
         }
-        if let quit { PostQuitMessage(Int32(truncatingIfNeeded: quit)) }
-        if !drained { loom_host_signal() }
+        return turn()
     }
 
     public static var keysWait: Bool {

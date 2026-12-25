@@ -10,7 +10,7 @@ pub(super) use below::{mix_below, paint_below};
 pub(in crate::desktop) use below::{Look, Place, Texels};
 pub(super) use flat::{cut_corners, flatten};
 use still::EDGE_CELLS;
-use super::{Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, stage};
+use super::{Contours, Group as Layer, Fill, PathStyleKey, Shape, Step, Stop, as_painted, corners, hidden, layer, loom_glass_supported, media, rect, stage};
 use crate::desktop::{
     blend::{self, Blend, Tint},
     blur::{self, blur, blur_last},
@@ -109,9 +109,7 @@ const GRID: f32 = 64.;
 
 pub(super) struct Drawn {
     item: usize,
-    style: PathStyleKey,
-    steps: Vec<Step>,
-    dash: Vec<f32>,
+    contours: Rc<Contours>,
 }
 
 #[derive(Clone)]
@@ -284,9 +282,9 @@ impl Layers {
         self.clips.clear();
     }
 
-    pub(super) fn record(&mut self, holds: bool, item: usize, style: PathStyleKey, steps: &[Step], dash: &[Pixels]) {
+    pub(super) fn record(&mut self, holds: bool, item: usize, contours: &Rc<Contours>) {
         if holds || !self.open.is_empty() {
-            self.drawn.push(Drawn { item, style, steps: steps.to_vec(), dash: dash.iter().map(|d| f32::from(*d)).collect() });
+            self.drawn.push(Drawn { item, contours: Rc::clone(contours) });
         }
     }
 
@@ -562,7 +560,7 @@ impl Group {
             *clip == boundless()
                 && match part {
                     Part::Quad(_, radii, Ink::Solid(_), border, _) => even || *border == 0. && sides(radii) == [0.; 4],
-                    Part::Path(index, _, Ink::Solid(_)) => even || matches!(layers.drawn[*index].style, PathStyleKey::Fill(_)),
+                    Part::Path(index, _, Ink::Solid(_)) => even || matches!(layers.drawn[*index].contours.style, PathStyleKey::Fill(_)),
                     Part::Picture(_, _, radii, _, data) => (upright && !layers.made(data) || conics.holds(data)) && sides(radii) == [0.; 4] || even && conics.holds(data),
                     _ => false,
                 }
@@ -601,7 +599,7 @@ impl Group {
                     ink.sign(key);
                 }
                 Part::Path(index, bounds, ink) => {
-                    let drawn = &drawn[*index];
+                    let drawn = &drawn[*index].contours;
                     let (kind, width, miter) = match drawn.style {
                         PathStyleKey::Fill(even_odd) => (u32::from(even_odd), 0, 0),
                         PathStyleKey::Stroke { width, cap, join, miter } => (2 + cap * 4 + join * 16, width, miter),
@@ -642,7 +640,8 @@ impl Group {
                         Layer::Over(opacity) => (3, *opacity),
                         Layer::Erase => (4, 0.),
                         Layer::Outside => (5, 0.),
-                        Layer::Mix(blend, opacity) => (6 + blend.code(), *opacity),
+                        Layer::Cross(progress) => (6, *progress),
+                        Layer::Mix(blend, opacity) => (7 + blend.code(), *opacity),
                     };
                     key.extend([8, kind, opacity.to_bits()]);
                     place(bounds, key);
@@ -765,7 +764,7 @@ impl Group {
                     }
                 }
                 Part::Path(index, bounds, ink) => {
-                    let drawn = &drawn[*index];
+                    let drawn = &drawn[*index].contours;
                     let (Some(path), Some(paint)) = (outline(&drawn.steps), ink.paint(bounds)) else { continue };
                     match drawn.style {
                         PathStyleKey::Fill(even_odd) => map.fill_path(&path, &paint, rule(even_odd), view, mask),
@@ -947,6 +946,13 @@ fn combine(map: &mut Pixmap, layer: Layer, kept: &[Pixmap]) {
                         *drawn = [0, 1, 2, 3].map(|i| (f32::from(first[i]) * inv + f32::from(second[i]) * alpha + 0.5) as u8);
                     }
                 }
+            }
+        }
+        Layer::Cross(progress) => {
+            for ((drawn, first), second) in pixels.iter_mut().zip(first).zip(kept[1].data().as_chunks::<4>().0) {
+                let top = [0, 1, 2, 3].map(|i| f32::from(second[i]) * (1. - progress) + f32::from(drawn[i]) * progress);
+                let inv = 1. - top[3] / 255.;
+                *drawn = [0, 1, 2, 3].map(|i| (top[i] + f32::from(first[i]) * inv + 0.5) as u8);
             }
         }
         Layer::Over(opacity) => {
@@ -1739,6 +1745,10 @@ fn begin_layer(bend: bool) {
         let outer = bend.then(|| std::mem::take(&mut s.clips));
         s.layers.open.push(Capture { start: s.frame.items.len(), outer });
     });
+}
+
+pub(super) fn is_quick(area: &Bounds<Pixels>, scale: f32) -> bool {
+    f32::from(area.size.width) * f32::from(area.size.height) * scale * scale <= MOVING_AREA
 }
 
 fn stepped(resolution: f32) -> f32 {
@@ -3708,12 +3718,7 @@ mod tests {
             }).collect();
             assert_eq!(indices, expected_drawn);
             assert!(s.layers.drawn.windows(2).all(|w| w[0].item < w[1].item));
-            let missing_one: Vec<Drawn> = s.layers.drawn.iter().skip(1).map(|d| Drawn {
-                item: d.item,
-                style: d.style,
-                steps: d.steps.clone(),
-                dash: d.dash.clone(),
-            }).collect();
+            let missing_one: Vec<Drawn> = s.layers.drawn.iter().skip(1).map(|d| Drawn { item: d.item, contours: Rc::clone(&d.contours) }).collect();
             assert!(Group::gather(&s.frame.items[2..], 2, &s.frame.stops, &missing_one).is_none());
             group.parts.len()
         });
@@ -3745,9 +3750,9 @@ mod tests {
         assert!(loom_shade_end(0., 3., 1., 0x00ff0080));
         STAGE.with_borrow(|s| assert!(s.layers.drawn.is_empty()));
         stage(|s| {
-            let style = PathStyleKey::Fill(false);
+            let contours = Contours::new(PathStyleKey::Fill(false), &[], &[]);
             for item in [2, 7, 10, 15, 22, 30] {
-                s.layers.drawn.push(Drawn { item, style, steps: Vec::new(), dash: Vec::new() });
+                s.layers.drawn.push(Drawn { item, contours: Rc::clone(&contours) });
             }
             s.layers.shift(10);
             let shifted: Vec<usize> = s.layers.drawn.iter().map(|d| d.item).collect();
@@ -4306,7 +4311,7 @@ mod mixing {
         let side = levels.len() as u32;
         let first = Pixmap::from_vec(first_bytes, IntSize::from_wh(side, side).unwrap()).unwrap();
         let second = Pixmap::from_vec(second_bytes, IntSize::from_wh(side, side).unwrap()).unwrap();
-        for (index, layer) in [Layer::Mask, Layer::Over(1.), Layer::Over(0.5), Layer::Erase, Layer::Outside, Layer::Keep { clears: false }].into_iter().enumerate() {
+        for (index, layer) in [Layer::Mask, Layer::Over(1.), Layer::Over(0.5), Layer::Cross(0.25), Layer::Erase, Layer::Outside, Layer::Keep { clears: false }].into_iter().enumerate() {
             let mut fast = Pixmap::from_vec(drawn_bytes.clone(), IntSize::from_wh(side, side).unwrap()).unwrap();
             combine(&mut fast, layer, &[first.clone(), second.clone()]);
             let mut reference = drawn_bytes.clone();
@@ -4317,6 +4322,10 @@ mod mixing {
                         Layer::Keep { .. } | Layer::Mix(..) => f32::from(d[i]),
                         Layer::Mask => f32::from(f[i]) * (1. - alpha) + f32::from(s[i]) * alpha,
                         Layer::Over(opacity) => f32::from(d[i]) * opacity + f32::from(f[i]) * (1. - alpha * opacity),
+                        Layer::Cross(progress) => {
+                            let top = |v: u8, s: u8| f32::from(s) * (1. - progress) + f32::from(v) * progress;
+                            top(d[i], s[i]) + f32::from(f[i]) * (1. - top(d[3], s[3]) / 255.)
+                        }
                         Layer::Erase => f32::from(f[i]) * (1. - alpha),
                         Layer::Outside => f32::from(d[i]) * (1. - f32::from(f[3]) / 255.),
                     };
