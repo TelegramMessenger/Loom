@@ -1,4 +1,5 @@
 import Foundation
+import LoomWireBytes
 
 public struct DecodeError: Error, CustomStringConvertible {
     public let message: String
@@ -167,15 +168,7 @@ struct Reader {
 
     @inline(__always)
     static func word(_ bytes: [UInt8], _ start: Int) -> UInt64 {
-        precondition(start >= 0 && start < bytes.count - 7)
-        return UInt64(bytes[start])
-            | UInt64(bytes[start &+ 1]) << 8
-            | UInt64(bytes[start &+ 2]) << 16
-            | UInt64(bytes[start &+ 3]) << 24
-            | UInt64(bytes[start &+ 4]) << 32
-            | UInt64(bytes[start &+ 5]) << 40
-            | UInt64(bytes[start &+ 6]) << 48
-            | UInt64(bytes[start &+ 7]) << 56
+        LoomWireBytes.u64(bytes, at: start)
     }
 
     static func equalEnd(_ bytes: [UInt8], _ a: Int, _ b: Int, _ length: Int) -> Int {
@@ -202,12 +195,6 @@ struct Reader {
             place += 1
         }
         return hash
-    }
-
-    static func isASCII(_ bytes: [UInt8], _ start: Int, _ end: Int) -> Bool {
-        var bits: UInt8 = 0
-        for i in start..<end { bits |= bytes[i] }
-        return bits < 0x80
     }
 
     mutating func chargeInstructions(_ count: Int) throws {
@@ -697,17 +684,7 @@ extension Document {
         for _ in 0..<stringCount {
             let len = try r.uint(max: min(r.bytes.count, LoomRuntimeLimits.stringBytes))
             guard len <= r.bytes.count - r.pos else { throw r.fail("string past end") }
-            let slice = r.bytes[r.pos..<r.pos + len]
-            let s: String
-            if Reader.isASCII(r.bytes, r.pos, r.pos + len) {
-                s = String(decoding: slice, as: UTF8.self)
-            } else if slice.starts(with: [0xEF, 0xBB, 0xBF]) {
-                guard let f = String(bytes: slice, encoding: .utf8) else { throw r.fail("bad utf8") }
-                s = f
-            } else {
-                s = String(decoding: slice, as: UTF8.self)
-                guard s.utf8.elementsEqual(slice) else { throw r.fail("bad utf8") }
-            }
+            guard let s = LoomWireBytes.text(r.bytes[r.pos..<r.pos + len]) else { throw r.fail("bad utf8") }
             r.pos += len
             r.strings.append(s)
         }

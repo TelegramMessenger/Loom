@@ -85,10 +85,8 @@ public enum LoomAssetValuePayload {
         let words = LoomWireBytes.words32(bytes, in: body..<poolStart)
         let pool = [UInt8](bytes[poolStart...])
         func string(_ offset: Int, _ length: Int) throws -> String {
-            guard offset <= poolCount, length <= poolCount - offset else { throw Failure.malformed }
-            let part = pool[offset..<(offset + length)]
-            let text = String(decoding: part, as: UTF8.self)
-            guard part.elementsEqual([UInt8](text.utf8)) else { throw Failure.malformed }
+            guard offset <= poolCount, length <= poolCount - offset,
+                  let text = LoomWireBytes.text(pool[offset..<(offset + length)]) else { throw Failure.malformed }
             return text
         }
 
