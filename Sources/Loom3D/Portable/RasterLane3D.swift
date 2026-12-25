@@ -294,32 +294,40 @@ final class RasterLane3D {
         }
     }
 
-    private static func layCenter(_ paint: PanelBrush3D, _ t: RasterTriangle3D, top: Int, bottom: Int, width: Int,
+    private static func layCenter(_ frame: RasterFrame3D, _ panel: inout PanelBrush3D, _ t: RasterTriangle3D, top: Int, bottom: Int,
                                   _ buffer: inout AsciiBuffer3D, _ pixels: inout [UInt8], _ start: Int) {
+        var isTurned = false
         centers(t, top: top, bottom: bottom) { y, across, base in
-            let row = start + (y - top) * width
-            let weight = t.weight + t.weightY * Float(y - Int(t.minY))
-            for x in across {
-                let i = row + Int(x), dx = Float(x - t.minX), z = base + t.depth.y * (dx + 0.5)
-                guard z < buffer.depth[i] else { continue }
-                let (color, info) = paint.ascii(weight + t.weightX * dx)
-                guard color.w > 0 else { continue }
-                buffer.depth[i] = max(0, z)
-                buffer.info[i] = info
-                let under = SIMD4(pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3])
-                put(paint.blend(color, over: under), &pixels, i * 4)
+            let row = start + (y - top) * frame.width
+            let weight = RasterQuad3D(F4(t.weight + t.weightY * Float(y - Int(t.minY)), 0)), step = RasterQuad3D(F4(t.weightX, 0))
+            for x in stride(from: Int(across.lowerBound), through: Int(across.upperBound), by: 4) {
+                let i = row + x, dx = SIMD4<Float>(0, 1, 2, 3) + Float(x - Int(t.minX)), z = base + t.depth.y * (dx + 0.5)
+                var under = SIMD4<UInt32>.zero, closer = SIMDMask<SIMD4<Int32>>(repeating: false)
+                for s in 0..<min(4, Int(across.upperBound) - x + 1) where z[s] < buffer.depth[i + s] {
+                    let at = (i + s) * 4
+                    (under[s], closer[s]) = (packed(SIMD4(pixels[at], pixels[at + 1], pixels[at + 2], pixels[at + 3])), true)
+                }
+                guard any(closer) else { continue }
+                if !isTurned { panel.turn(to: t, frame) }
+                isTurned = true
+                let made = panel.ascii(frame, weight + step * dx, over: under, seen: closer)
+                for s in 0..<4 where made.seen[s] {
+                    buffer.depth[i + s] = max(0, z[s])
+                    buffer.info[i + s] = unpacked(made.infos[s])
+                    put(unpacked(made.colors[s]), &pixels, (i + s) * 4)
+                }
             }
         }
     }
 
     @inline(__always)
-    private static func rows(_ t: RasterTriangle3D, top: Int, bottom: Int) -> Range<Int> {
+    static func rows(_ t: RasterTriangle3D, top: Int, bottom: Int) -> Range<Int> {
         let first = max(top, Int(t.minY))
         return first..<max(first, min(bottom, Int(t.maxY) + 1))
     }
 
     @inline(__always)
-    private static func span(_ t: RasterTriangle3D, _ y: Int) -> (from: SIMD4<Int32>, to: SIMD4<Int32>, depth: SIMD4<Float>) {
+    static func span(_ t: RasterTriangle3D, _ y: Int) -> (from: SIMD4<Int32>, to: SIMD4<Int32>, depth: SIMD4<Float>) {
         let low = Double(t.minX), high = Double(t.maxX) + 1, lines = Double(y) + SIMD4(0.125, 0.375, 0.625, 0.875)
         let spread = samplesX * t.depth.y + samplesY * t.depth.z
         var left = SIMD4(repeating: low), right = SIMD4(repeating: high)
@@ -494,13 +502,21 @@ final class RasterLane3D {
                 }
             }
         }
-        for id in ids where id >= edge {
-            let t = frame.triangles[Int(id)]
-            if id < frame.firstEmission {
-                lay(PanelBrush3D(frame, t), t, top: top, bottom: bottom, width: frame.width, &depth, &samples)
-            } else {
-                lay(RasterSpriteBrush3D(frame, t), t, top: top, bottom: bottom, width: frame.width, &depth, &samples)
+        if let first = ids.first(where: { $0 >= edge && $0 < frame.firstEmission }) {
+            var panel = frame.panelBrush(frame.triangles[Int(first)].surface)
+            for id in ids where id >= edge && id < frame.firstEmission {
+                let t = frame.triangles[Int(id)]
+                if panel.surface != t.surface {
+                    panel.flush(frame, &depth, &samples)
+                    panel = frame.panelBrush(t.surface)
+                }
+                panel.lay(frame, t, top: top, bottom: bottom, &depth, &samples)
             }
+            panel.flush(frame, &depth, &samples)
+        }
+        for id in ids where id >= frame.firstEmission {
+            let t = frame.triangles[Int(id)]
+            lay(RasterSpriteBrush3D(frame, t), t, top: top, bottom: bottom, width: frame.width, &depth, &samples)
         }
         if frame.emissions.first?.linear == true {
             for i in 0..<count {
@@ -513,8 +529,8 @@ final class RasterLane3D {
         }
     }
 
-    private static func lay<Paint: RasterOverlay3D>(_ paint: Paint, _ t: RasterTriangle3D, top: Int, bottom: Int, width: Int,
-                                                    _ depth: inout [SIMD4<Float>], _ samples: inout [SIMD4<UInt32>]) {
+    private static func lay(_ paint: RasterSpriteBrush3D, _ t: RasterTriangle3D, top: Int, bottom: Int, width: Int,
+                            _ depth: inout [SIMD4<Float>], _ samples: inout [SIMD4<UInt32>]) {
         for y in rows(t, top: top, bottom: bottom) {
             let (from, to, base) = span(t, y), first = from.min(), last = to.max(), row = (y - top) * width
             guard first <= last else { continue }
@@ -522,11 +538,10 @@ final class RasterLane3D {
             for x in first...last {
                 let i = row + Int(x), at = SIMD4(repeating: x)
                 let dx = Float(x - t.minX), z = base + t.depth.y * dx
-                let covered = (at .>= from) .& (at .<= to) .& (Paint.writesDepth ? z .< depth[i] : z .<= depth[i])
+                let covered = (at .>= from) .& (at .<= to) .& (z .<= depth[i])
                 guard any(covered) else { continue }
                 let source = paint.color(weight + t.weightX * dx)
                 guard source.w > 0 else { continue }
-                if Paint.writesDepth { depth[i] = depth[i].replacing(with: z, where: covered) }
                 samples[i] = mixed(samples[i], where: covered) { paint.blend(source, over: $0) }
             }
         }
@@ -678,9 +693,13 @@ final class RasterLane3D {
             }
             shadeAscii(frame, top: top, bottom: bottom, buffer.owner, &buffer.info, &pixels, start)
             frame.grass?.drawAscii(frame, top: top, bottom: bottom, start: start, buffer: &buffer, pixels: &pixels)
-            for index in ids[first...] {
-                let t = frame.triangles[Int(index)]
-                layCenter(PanelBrush3D(frame, t), t, top: top, bottom: bottom, width: frame.width, &buffer, &pixels, start)
+            if first < ids.endIndex {
+                var panel = frame.panelBrush(frame.triangles[Int(ids[first])].surface)
+                for index in ids[first...] {
+                    let t = frame.triangles[Int(index)]
+                    if panel.surface != t.surface { panel = frame.panelBrush(t.surface) }
+                    layCenter(frame, &panel, t, top: top, bottom: bottom, &buffer, &pixels, start)
+                }
             }
             start += area
         }
