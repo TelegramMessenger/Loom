@@ -165,10 +165,9 @@ fn placed(group: Group, bounds: Bounds<Pixels>) -> Item {
     Item { clip: bounds, shape: Shape::Group(group, bounds), curve: CornerCurve::Circular }
 }
 
-fn masked(region: Bounds<Pixels>, mask: (Bounds<Pixels>, Corners<Pixels>, CornerCurve), alpha: f32) -> [Item; 3] {
-    let (bounds, radii, curve) = mask;
-    let shape = Shape::Quad(bounds, radii, Fill::Solid(Hsla { h: 0., s: 0., l: 0., a: alpha }), Edges::default(), Hsla::transparent_black());
-    [placed(Group::Keep { clears: true }, region), Item { clip: region, shape, curve }, placed(Group::Mask, region)]
+fn sheet(area: Bounds<Pixels>, color: Hsla) -> Item {
+    let shape = Shape::Quad(area, Corners::default(), Fill::Solid(color), Edges::default(), Hsla::transparent_black());
+    Item { clip: area, shape, curve: CornerCurve::Circular }
 }
 
 impl Stage {
@@ -199,9 +198,7 @@ impl Stage {
         if let Group::Over(opacity) = group
             && let Some(color) = self.plain(start, &area)
         {
-            let veil = Fill::Solid(Hsla { a: 1. - opacity, ..color });
-            let shape = Shape::Quad(area, Corners::default(), veil, Edges::default(), Hsla::transparent_black());
-            self.frame.items.push(Item { clip: area, shape, curve: CornerCurve::Circular });
+            self.frame.items.push(sheet(area, Hsla { a: 1. - opacity, ..color }));
             return true;
         }
         if !self.keeps_groups() && !(matches!(group, Group::Mix(..)) && self.layers.is_open()) {
@@ -271,20 +268,25 @@ pub fn loom_mix_end(mode: u32, linear: bool, opacity: f32) -> bool {
 pub fn loom_cross_end(progress: f32) -> bool {
     stage(|s| {
         let Some((new, old)) = s.layering.fades.pop().zip(s.layering.fades.pop()) else { return false };
-        let is_valid = progress > 0. && progress <= 1.;
-        if old >= s.frame.items.len() {
+        let (is_valid, end) = (progress > 0. && progress <= 1., s.frame.items.len());
+        if old >= end {
             return is_valid;
         }
-        let covered = if is_valid { covered(&s.frame.items[old..]) } else { None };
+        let covered = if is_valid && old < new && new < end { covered(&s.frame.items[old..]) } else { None };
         let is_done = covered.and_then(|(whole, _)| s.region(whole)).is_some_and(|region| {
-            s.keep(new, true, region);
-            s.frame.items.extend(masked(region, (region, Corners::default(), CornerCurve::Circular), progress));
-            if !s.keeps_groups() {
-                return soft::flatten(s, old, None, &[], 1.);
+            let area = whole_pixels(region, s.scale.max(1.));
+            let ground = if s.keeps_groups() { s.plain(old, &area) } else { None };
+            if let Some(color) = ground {
+                s.frame.items.insert(new, sheet(area, color));
+                s.layers.shift(new);
+                s.keep(new, false, region);
+                s.frame.items.push(placed(Group::Over(progress), region));
+                return true;
             }
+            s.keep(new, true, region);
             s.keep(old, true, region);
-            s.frame.items.push(placed(Group::Over(1.), region));
-            true
+            s.frame.items.push(placed(Group::Cross(progress), region));
+            s.keeps_groups() || soft::is_quick(&area, s.scale) && soft::flatten(s, old, None, &[], 1.)
         });
         if !is_done {
             s.frame.items.truncate(old);
@@ -316,10 +318,12 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
             return soft::cut_corners(s, start, clip, soft::sides(&radii));
         }
         let bands = if s.layers.start().is_some() { vec![clip] } else { bands(clip, &radii, curve, s.scale) };
+        let black = Fill::Solid(Hsla { h: 0., s: 0., l: 0., a: 1. });
         for band in bands {
             let Some(region) = s.region(band) else { continue };
             s.keep(start, false, region);
-            s.frame.items.extend(masked(region, (clip, radii, curve), 1.));
+            let shape = Item { clip: region, shape: Shape::Quad(clip, radii, black, Edges::default(), Hsla::transparent_black()), curve };
+            s.frame.items.extend([placed(Group::Keep { clears: true }, region), shape, placed(Group::Mask, region)]);
         }
     });
 }
@@ -722,13 +726,20 @@ mod tests {
         pictures((10., 10.), (30., 20.));
         assert!(loom_cross_end(0.25));
         let (region, kept) = (rect(9., 9., 62., 52.), Group::Keep { clears: true });
-        assert_eq!(groups(), [(1, kept, region), (3, kept, region), (5, kept, region), (7, Group::Mask, region), (8, Group::Over(1.), region)]);
-        assert!(STAGE.with_borrow(|s| matches!(s.frame.items[6].shape, Shape::Quad(bounds, _, Fill::Solid(veil), ..) if bounds == region && veil.a == 0.25)));
+        assert_eq!(groups(), [(1, kept, region), (3, kept, region), (5, Group::Cross(0.25), region)]);
         let drawn = count();
         for progress in [0., -0.5, 1.5, f32::NAN] {
             pictures((10., 10.), (30., 20.));
             assert!(!loom_cross_end(progress));
             assert_eq!(count(), drawn, "{progress}");
+        }
+        for has_old in [true, false] {
+            assert!(loom_fade_begin());
+            if has_old { square(10., 10.) }
+            assert!(loom_fade_begin());
+            if !has_old { square(10., 10.) }
+            assert!(!loom_cross_end(0.5));
+            assert_eq!(count(), drawn, "{has_old}");
         }
         assert!(loom_fade_begin() && loom_fade_begin());
         assert!(loom_cross_end(0.5));
@@ -736,6 +747,31 @@ mod tests {
         assert!(loom_cross_end(0.5));
         assert_eq!(count(), drawn);
         assert!(!loom_cross_end(0.5));
+
+        reset();
+        start();
+        loom_quad(0., 0., 200., 200., 0., 0., 0., 0., 0x204060ff, 0., 0);
+        pictures((10., 10.), (30., 20.));
+        assert!(loom_cross_end(0.25));
+        assert_eq!(groups(), [(2, Group::Keep { clears: false }, region), (5, Group::Over(0.25), region)]);
+        assert_eq!(STAGE.with_borrow(|s| plain_color(&s.frame.items[3], &region)), Some(gpui::rgba(0x204060ff).into()));
+        reset();
+    }
+
+    #[test]
+    fn without_effects_only_a_small_cross_fade_is_mixed() {
+        let _guard = exclusive();
+        for (side, is_mixed) in [(200., true), (400., false)] {
+            reset();
+            begin(rect(0., 0., 400., 400.), 2.);
+            set_window_effects(false);
+            loom_fade_begin();
+            loom_quad(0., 0., side, side, 0., 0., 0., 0., 0xff0000ff, 0., 0);
+            loom_fade_begin();
+            loom_quad(0., 0., side, side, 0., 0., 0., 0., 0x0000ffff, 0., 0);
+            assert_eq!((loom_cross_end(0.5), count()), (is_mixed, usize::from(is_mixed)));
+        }
+        set_window_effects(true);
         reset();
     }
 
@@ -805,7 +841,6 @@ mod shots {
 
     thread_local! {
         static LOOK: Cell<(bool, u32, f32)> = const { Cell::new((false, 0, 0.)) };
-        static HAS_EFFECTS: Cell<bool> = const { Cell::new(true) };
     }
 
     fn faded_words() {
@@ -846,7 +881,6 @@ mod shots {
     #[test]
     fn a_cross_fade_is_the_mix_of_both_pictures() {
         fn crossed() {
-            quad(0., 0., 60., 0x204060ff);
             assert!(loom_fade_begin());
             quad(4., 4., 32., 0xff0000ff);
             quad(4., 4., 8., 0x00ff0080);
@@ -854,14 +888,21 @@ mod shots {
             quad(20., 4., 32., 0xffffffff);
             assert!(loom_cross_end(0.25));
         }
-        for (name, effects) in [("group", true), ("software", false)] {
-            HAS_EFFECTS.set(effects);
-            let shot = shot(name, 60., || {
-                if !HAS_EFFECTS.get() {
-                    crate::desktop::glass::set_window_effects(false);
-                }
-                crossed();
-            });
+        fn on_one_ground() {
+            quad(0., 0., 60., 0x204060ff);
+            crossed();
+        }
+        fn on_two_grounds() {
+            quad(0., 0., 60., 0x204060ff);
+            quad(0., 0., 30., 0x204060ff);
+            crossed();
+        }
+        fn without_effects() {
+            crate::desktop::glass::set_window_effects(false);
+            on_one_ground();
+        }
+        for (name, draw) in [("one-ground", on_one_ground as fn()), ("two-grounds", on_two_grounds), ("software", without_effects)] {
+            let shot = shot(name, 60., draw);
             for (x, y, color) in [(56., 30., 0x204060), (8., 8., 0x687018), (14., 14., 0xc71018), (28., 14., 0xff4040), (44., 14., 0x587088)] {
                 near(&shot, x, y, color, 2).unwrap();
             }
