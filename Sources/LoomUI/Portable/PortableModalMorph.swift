@@ -33,7 +33,7 @@ final class LoomModalBubble: LoomDocumentModalMorphing {
         lens.takeSubview(content)
         content.frame = CGRect(origin: .zero, size: content.frame.size)
         live?.layer.isHidden = false
-        player.play(show: show, finish: finish, completion: request.completion)
+        player.play(in: host, show: show, finish: finish, completion: request.completion)
     }
 
     private var views: [LoomHostView] { [shadow, bubble] + (border.map { [$0] } ?? []) }
@@ -59,7 +59,7 @@ final class LoomModalBubble: LoomDocumentModalMorphing {
         bubble.backgroundColor = request.background.flatMap { $0.copy(alpha: $0.alpha * frame.backgroundOpacity) } ?? .clear
         let size = player.contentSize, scale = CGSize(width: frame.contentScale, height: frame.contentScale)
         lens.frame = CGRect(x: frame.contentPosition.x - size.width / 2, y: frame.contentPosition.y - size.height / 2, width: size.width, height: size.height)
-        lens.pose = { (nil, .zero, scale) }
+        lens.pose = { LoomHostViewPose(opacity: nil, offset: .zero, scale: scale) }
         lens.alphaValue = frame.contentOpacity
         (picture.bounds, picture.position, picture.opacity) = (frame.controlBounds, frame.controlPosition, Float(frame.controlOpacity))
         draw(frame, corners, in: shadow, shadow: frame.shadowOpacity, line: 0)
