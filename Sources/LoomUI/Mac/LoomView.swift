@@ -810,7 +810,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var controlTimelineStop: (() -> Void)?
     private var lastLiveNatives = Set<ObjectIdentifier>()
     private var nativeAppearSuppressed = false
-    private var eventPassed = false
+    var eventPassed = false
     private var reusableMedia: [String: [LoomNativeControl]] = [:]
     private var nativeOrder: [ObjectIdentifier: Int]?
     var spriteViews: [ObjectIdentifier: LoomSpriteView] = [:]
@@ -2904,25 +2904,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     func fieldId(_ e: Element) -> String? {
         LoomFocusTraversal.fieldId(e)
-    }
-
-    public func passEvent() {
-        eventPassed = true
-    }
-
-    @discardableResult
-    public func handleTaking(_ name: String, _ arguments: [Value] = [], directInput: Bool = false) -> Bool {
-        guard runtime.document.handlers.contains(where: { $0.name == name }) else { return false }
-        let outer = eventPassed
-        eventPassed = false
-        let taken = handle(name, arguments, directInput: directInput) && !eventPassed
-        eventPassed = outer
-        return taken
-    }
-
-    public func fieldKey(_ name: String, send: Bool) -> Bool {
-        guard runtime.document.handlers.contains(where: { $0.name == "fieldKey" }), let id = focusedFieldId else { return false }
-        return handleTaking("fieldKey", [.string(name), .string(id), .bool(send)])
     }
 
     public func paste(_ text: String) -> Bool {

@@ -45,7 +45,6 @@ public extension LoomView {
         if let field, focusField(id: field) { surface.fieldSelection = selection }
     }
 
-    static let keyFieldKeyCodes: [UInt16] = [48, 123, 124]
     static func keyModifiers(_ flags: LoomModifierFlags) -> Value { flags.names }
 
     @discardableResult

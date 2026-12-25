@@ -85,12 +85,6 @@ public extension LoomView {
     }
     var focusesKeyField: Bool { focusedInput.map { [.timePicker, .codeField, .keyEntry].contains($0.kind) } == true }
     var focusesCodeField: Bool { focusedInput?.kind == .codeField }
-    func keyFieldTakes(_ keyCode: UInt16) -> Bool { [48, 123, 124].contains(keyCode) && focusesKeyField }
-
-    func fieldKey(_ name: String, send: Bool) -> Bool {
-        guard let id = focusedFieldId else { return false }
-        return handleTaking("fieldKey", [.string(name), .string(id), .bool(send)])
-    }
 
     func isRendered(_ element: Element) -> Bool { committed && element.isShown(in: runtime.root) && element.isOnShownPage }
 
@@ -288,21 +282,6 @@ public extension LoomView {
     internal func focusTarget(of element: Element) -> LoomViewInput {
         if let current = window?.focusTarget as? LoomViewInput, current.view === self, current.element === element { return current }
         return LoomViewInput(element, in: self)
-    }
-
-    func passEvent() {
-        eventPassed = true
-        surface.passEvent()
-    }
-
-    @discardableResult
-    func handleTaking(_ name: String, _ arguments: [Value] = [], directInput: Bool = false) -> Bool {
-        guard runtime.document.handlers.contains(where: { $0.name == name }) else { return false }
-        let outer = eventPassed
-        eventPassed = false
-        let taken = handle(name, arguments, directInput: directInput) && !eventPassed
-        eventPassed = outer
-        return taken
     }
 }
 
