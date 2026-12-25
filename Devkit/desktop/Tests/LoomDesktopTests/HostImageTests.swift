@@ -1,4 +1,4 @@
-#if LOOM_CAPTURE && (os(Linux) || os(Windows))
+#if LOOM_CAPTURE && LOOM_PORTABLE
 @testable import LoomDesktop
 import CLoomHost
 import LoomCompiler
@@ -42,7 +42,7 @@ final class HostImageTests: XCTestCase {
     private func solid(_ color: [UInt8]) throws -> LoomPixelImage {
         let width = 48
         let pixels = (0..<width * 24).flatMap { _ in color }
-        return try XCTUnwrap(LoomPixelImage(width: width, height: 24, bytesPerRow: width * 4, pixels: pixels))
+        return try XCTUnwrap(LoomPixelImage.made(width: width, height: 24, bytesPerRow: width * 4, pixels: pixels))
     }
 
     private let document = """
@@ -193,6 +193,25 @@ final class HostImageTests: XCTestCase {
             let picture = try withExtendedLifetime(stage) { try capture() }
             XCTAssertTrue(picture.rgb(210, 48) == (220, 30, 20), "\(width)x\(height)")
             XCTAssertTrue(picture.rgb(238, 48) == (40, 90, 200), "\(width)x\(height)")
+        }
+    }
+
+    func testThePictureOfALayerFillsTheFrameItsGravityGivesIt() throws {
+        let pixels = (0 ..< 64 * 64).flatMap { $0 % 64 < 32 ? [20, 30, 220, 255] : [200, 90, 40, 255] as [UInt8] }
+        let gravities: [(LoomLayerGravity, edge: (Int, Int, Int), middle: (Int, Int, Int))] = [
+            (.resize, (220, 30, 20), (220, 30, 20)), (.resizeAspect, (239, 239, 243), (220, 30, 20)), (.resizeAspectFill, (220, 30, 20), (220, 30, 20))
+        ]
+        for (gravity, edge, middle) in gravities {
+            let window = LoomViewWindow(size: size), layer = SimpleLayer(frame: CGRect(origin: .zero, size: size)), stage = try DesktopStage(window, title: "Layer")
+            layer.contents = LoomPixelImage(width: 64, height: 64, bytesPerRow: 256, pixels: pixels)
+            layer.contentsGravity = gravity
+            let view = LoomLayerView(layer)
+            view.frame = layer.frame
+            window.root.addSubview(view)
+            stage.show()
+            let picture = try withExtendedLifetime(stage) { try capture() }
+            XCTAssertTrue(picture.rgb(8, 48) == edge, "\(gravity)")
+            XCTAssertTrue(picture.rgb(184, 48) == middle, "\(gravity)")
         }
     }
 

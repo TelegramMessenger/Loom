@@ -1,4 +1,4 @@
-#if os(Linux) || os(Windows)
+#if LOOM_PORTABLE
 @testable import LoomDesktop
 import LoomCompiler
 import LoomCore
@@ -72,7 +72,7 @@ final class NativeContainerStageTests: XCTestCase {
 
     private func pictured(_ frame: CGRect) -> SimpleLayer {
         let layer = SimpleLayer(frame: frame)
-        layer.contents = LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 255, count: 16))
+        layer.contents = LoomPixelImage.made(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 255, count: 16))
         return layer
     }
 
@@ -101,6 +101,21 @@ final class NativeContainerStageTests: XCTestCase {
         _ = try show(root, ".frame(width: 200, height: 100).cornerRadius(20)")
         XCTAssertEqual(pictures().map { $0["radius"] }, [.double(20), .double(0)])
         XCTAssertEqual(root.cornerRadius, 0)
+    }
+
+    func testAMirroredContainerTurnsTheRoundedCornersOfItsPartsOver() throws {
+        let root = SimpleLayer(), card = SimpleLayer(frame: CGRect(x: 10, y: 5, width: 60, height: 60)), mark = pictured(CGRect(x: 2, y: 0, width: 58, height: 20))
+        (card.cornerRadius, card.masksToBounds, card.maskedCorners) = (12, true, .layerMinXMinYCorner)
+        card.addSublayer(mark)
+        root.addSublayer(card)
+        let view = try show(root, ".frame(width: 200, height: 100).scaleX(side)")
+        func clip() -> [Double] { numbers(pictures().first?["clips"]?.asList?.first?.fields, "x", "y", "width", "height", "radiusTL", "radiusTR", "radiusBL", "radiusBR") }
+        XCTAssertEqual(clip(), [110, 55, 60, 60, 12, 0, 0, 0])
+        (card.borderWidth, card.borderColor) = (2, LoomColor(red: 1, green: 0, blue: 0, alpha: 1))
+        draw()
+        XCTAssertEqual(pictures().map { $0["clips"]?.asList?.count }, [1, 0])
+        mirror(view)
+        XCTAssertEqual(clip(), [230, 55, 60, 60, 0, 12, 0, 0])
     }
 }
 #endif
