@@ -13,6 +13,7 @@ public final class HostNotificationBus: DesktopNotificationBus {
     private var lastID: UInt32 = 0
     private var names: [String] = []
     private var questions: [UInt32: ([String]?) -> Void] = [:]
+    private var inhibitions: [UInt32: (Bool?) -> Void] = [:]
     private var replies: [UInt32: (UInt32?) -> Void] = [:]
     private var handlers: [UInt32: (DesktopNotificationSignal) -> Void] = [:]
 
@@ -49,6 +50,15 @@ public final class HostNotificationBus: DesktopNotificationBus {
             return id
         }
         if !loom_notifications_capabilities(id) { lock.withLock { questions.removeValue(forKey: id) }?(nil) }
+    }
+
+    public func isInhibited(_ reply: @escaping (Bool?) -> Void) {
+        let id = lock.withLock {
+            let id = nextID()
+            inhibitions[id] = reply
+            return id
+        }
+        if !loom_notifications_inhibited(id) { lock.withLock { inhibitions.removeValue(forKey: id) }?(nil) }
     }
 
     public func notify(_ call: DesktopNotificationCall, replaces: UInt32, reply: @escaping (UInt32?) -> Void) {
@@ -104,15 +114,19 @@ public final class HostNotificationBus: DesktopNotificationBus {
             send(.replied(id, text: text))
         case 7:
             send(.serverChanged)
+        case 9:
+            lock.withLock { inhibitions.removeValue(forKey: id) }?(code == 0 ? nil : code == 2)
         default:
-            let (questions, replies) = lock.withLock {
+            let (questions, inhibitions, replies) = lock.withLock {
                 defer {
                     self.questions = [:]
+                    self.inhibitions = [:]
                     self.replies = [:]
                 }
-                return (Array(self.questions.values), Array(self.replies.values))
+                return (Array(self.questions.values), Array(self.inhibitions.values), Array(self.replies.values))
             }
             questions.forEach { $0(nil) }
+            inhibitions.forEach { $0(nil) }
             replies.forEach { $0(nil) }
             send(.serverChanged)
         }

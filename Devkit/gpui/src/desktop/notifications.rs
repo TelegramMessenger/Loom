@@ -22,6 +22,7 @@ type Event = extern "C" fn(u32, u32, u32, char_p::Raw);
 
 enum Call {
     Capabilities(u32),
+    Inhibited(u32),
     Notify(u32),
 }
 
@@ -72,6 +73,10 @@ fn capabilities(message: &Message) -> Option<Vec<String>> {
     (names.len() <= COUNT_LIMIT && names.iter().all(|name| accepts(name))).then_some(names)
 }
 
+fn inhibited(message: &Message) -> Option<bool> {
+    bool::try_from(message.body().deserialize::<Value<'_>>().ok()?).ok()
+}
+
 fn signal(member: &str, message: &Message) -> Option<Signal> {
     let body = message.body();
     if body.data().len() > BODY_LIMIT {
@@ -100,6 +105,10 @@ fn receive(event: Event, message: &Message) {
                         emit(event, 1, id, 0, name);
                     }
                     emit(event, 2, id, names.is_some() as u32, "");
+                }
+                Some(Call::Inhibited(id)) => {
+                    let inhibited = replied.then(|| inhibited(message)).flatten();
+                    emit(event, 9, id, inhibited.map_or(0, |on| 1 + on as u32), "");
                 }
                 Some(Call::Notify(id)) => {
                     let shown = replied.then(|| message.body().deserialize::<u32>().ok()).flatten().unwrap_or(0);
@@ -168,10 +177,10 @@ fn connect(connection: Connection, event: Event) -> zbus::Result<()> {
     Ok(())
 }
 
-fn call<B: serde::Serialize + zbus::zvariant::DynamicType>(n: &mut Notifications, member: &str, reply: Option<Call>, body: &B) -> Option<Call> {
+fn call<B: serde::Serialize + zbus::zvariant::DynamicType>(n: &mut Notifications, interface: &str, member: &str, reply: Option<Call>, body: &B) -> Option<Call> {
     let message = Message::method_call(PATH, member)
         .and_then(|call| call.destination(SERVICE))
-        .and_then(|call| call.interface(SERVICE))
+        .and_then(|call| call.interface(interface))
         .and_then(|call| if reply.is_some() { Ok(call) } else { call.with_flags(Flags::NoReplyExpected) })
         .and_then(|call| call.build(body));
     let Ok(message) = message else { return reply };
@@ -192,7 +201,13 @@ pub fn loom_notifications_connect(event: extern "C" fn(u32, u32, u32, char_p::Ra
 
 #[ffi_export]
 pub fn loom_notifications_capabilities(id: u32) -> bool {
-    notifications(|n| call(n, "GetCapabilities", Some(Call::Capabilities(id)), &()).is_none()) == Some(true)
+    notifications(|n| call(n, SERVICE, "GetCapabilities", Some(Call::Capabilities(id)), &()).is_none()) == Some(true)
+}
+
+#[ffi_export]
+pub fn loom_notifications_inhibited(id: u32) -> bool {
+    let arguments = (SERVICE, "Inhibited");
+    notifications(|n| call(n, "org.freedesktop.DBus.Properties", "Get", Some(Call::Inhibited(id)), &arguments).is_none()) == Some(true)
 }
 
 #[ffi_export]
@@ -215,13 +230,13 @@ pub fn loom_notifications_send(id: u32, replaces: u32, summary: char_p::Ref<'_>,
     notifications(|n| {
         let (actions, hints) = (std::mem::take(&mut n.actions), std::mem::take(&mut n.hints));
         let arguments = ("Telegram", replaces, "telegram", summary.to_str(), body.to_str(), actions, hints, -1i32);
-        call(n, "Notify", Some(Call::Notify(id)), &arguments).is_none()
+        call(n, SERVICE, "Notify", Some(Call::Notify(id)), &arguments).is_none()
     }) == Some(true)
 }
 
 #[ffi_export]
 pub fn loom_notifications_close(id: u32) {
-    notifications(|n| call(n, "CloseNotification", None, &(id,)));
+    notifications(|n| call(n, SERVICE, "CloseNotification", None, &(id,)));
 }
 
 #[cfg(test)]
@@ -250,6 +265,14 @@ mod tests {
         assert_eq!(parsed("NotificationClosed", &(7u32,)), None);
         assert_eq!(parsed("Unknown", &(7u32, 2u32)), None);
         assert_eq!(parsed("NotificationReplied", &(7u32, "a".repeat(TEXT_LIMIT + 1))), None);
+    }
+
+    #[test]
+    fn inhibited_is_a_flag_or_unknown() {
+        for (value, expected) in [(Value::from(true), Some(true)), (Value::from(false), Some(false)), (Value::from("true"), None)] {
+            assert_eq!(inhibited(&message("A", &value)), expected);
+        }
+        assert_eq!(inhibited(&message("A", &true)), None);
     }
 
     #[test]

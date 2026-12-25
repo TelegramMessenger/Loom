@@ -854,6 +854,7 @@ bool loom_portal_open_file(const char *_Nonnull path, bool reveal);
 bool loom_portal_show_items(const char *_Nonnull uris);
 bool loom_notifications_connect(void (*_Nonnull event)(uint32_t kind, uint32_t id, uint32_t code, const char *_Nonnull text));
 bool loom_notifications_capabilities(uint32_t id);
+bool loom_notifications_inhibited(uint32_t id);
 void loom_notifications_action(const char *_Nonnull name, const char *_Nonnull title);
 void loom_notifications_text(const char *_Nonnull name, const char *_Nonnull text);
 void loom_notifications_flag(const char *_Nonnull name, bool on);
