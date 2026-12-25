@@ -2979,43 +2979,43 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func shake(id: String, silent: Bool = false) {
         if scheduled { update(force: false) }
-        guard let e = textInputElement(id: id) else {
-            shakeElement(id: id, silent: silent)
+        guard let root = runtime.root else {
+            if !silent { LoomView.beep() }
             return
         }
-        if e.kind == .timePicker {
-            if let layer = e.renderObject as? CALayer { LoomView.addShake(to: layer) }
-            if !silent { LoomView.beep() }
-        } else if e.kind == .keyEntry {
-            if !silent { LoomView.beep() }
-        } else if e.kind == .codeField, let field = e.renderObject as? CodeFieldLayer {
-            field.view = self
-            if silent {
-                field.focusAndShakeEmpty()
-            } else {
+        switch LoomShakeMotion.plan(id: id, in: root, silent: silent) {
+        case .none:
+            break
+        case .beep:
+            LoomView.beep()
+        case let .element(e, beep):
+            if let field = e.renderObject as? CodeFieldLayer {
+                field.view = self
                 LoomView.addShake(to: field)
+            } else if let layer = e.renderObject as? CALayer {
+                LoomView.addShake(to: layer)
+            }
+            if beep { LoomView.beep() }
+        case let .codeFieldEmptyCell(e):
+            if let field = e.renderObject as? CodeFieldLayer {
+                field.view = self
+                field.focusAndShakeEmpty()
+            }
+        case let .input(e, isSilent):
+            if let input = materializedInput(e) {
+                if isSilent { input.shake(silent: true) } else { input.shake() }
+            } else if !isSilent {
                 LoomView.beep()
             }
-        } else if let input = materializedInput(e) {
-            if silent { input.shake(silent: true) } else { input.shake() }
-        } else if !silent {
-            LoomView.beep()
-        }
-    }
-
-    private func shakeElement(id: String, silent: Bool) {
-        if let layer = element(id: id)?.renderObject as? CALayer {
-            LoomView.addShake(to: layer)
-        }
-        if !silent {
-            LoomView.beep()
+        case .whole:
+            break
         }
     }
 
     public func shakeWhole(id: String) {
         if scheduled { update(force: false) }
-        guard let container = element(id: id) else {
-            NSSound.beep()
+        guard let root = runtime.root, case let .whole(container, beep) = LoomShakeMotion.wholePlan(id: id, in: root) else {
+            LoomView.beep()
             return
         }
         func shakeLayers(_ e: Element) {
@@ -3027,14 +3027,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         shakeLayers(container)
         for (key, control) in natives {
-            guard let e = renderer.controls[key] else { continue }
-            var p: Element? = e
-            while let x = p, x !== container { p = x.parent }
-            guard p != nil else { continue }
+            guard let e = renderer.controls[key], LoomShakeMotion.isDescendant(e, of: container) else { continue }
             if control.view.layer == nil { control.view.wantsLayer = true }
             if let viewLayer = control.view.layer { LoomView.addShake(to: viewLayer) }
         }
-        NSSound.beep()
+        if beep { LoomView.beep() }
     }
 
     static func addShake(to layer: CALayer) {

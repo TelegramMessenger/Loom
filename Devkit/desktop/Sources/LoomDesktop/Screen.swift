@@ -219,7 +219,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private var unrevealed: Element?
     private(set) weak var focused: Element?
     private var wantedFocus: (id: String, selectAll: Bool)?
-    var wantedShakes: [String: Bool] = [:]
+    var wantedShakes: [String: WantedShake] = [:]
     private weak var leaving: Field?
     var nested: [String: Screen] = [:]
     private var nestedBefore: [String: Screen] = [:]
@@ -570,7 +570,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !wantedShakes.isEmpty {
             let wanted = wantedShakes
             wantedShakes = [:]
-            for (id, silent) in wanted { shake(id, silent: silent) }
+            for (id, item) in wanted { shake(id, whole: item.whole, silent: item.silent) }
             root = layout(in: size)
         }
         if startSlides(at: time) { root = layout(in: size) }
