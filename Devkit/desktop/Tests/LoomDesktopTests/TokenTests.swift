@@ -297,6 +297,17 @@ final class TokenTests: XCTestCase {
         XCTAssertEqual(events, ["change a"])
     }
 
+    func testReturnOfATokenFieldWithoutATapStillReachesTheKeyOfItsCard() throws {
+        var returns = 0
+        let screen = try open(Self.plain)
+        screen.returned = { returns += 1 }
+        defer { screen.returned = nil }
+        screen.focus(on: "t")
+        press(screen, "enter")
+        XCTAssertEqual(returns, 1)
+        XCTAssertEqual(events, [])
+    }
+
     func testOnlyAPlainBackspaceAsksToRemoveWhatIsBeforeAnEmptyTokenField() throws {
         let screen = try open(Self.plain, people: 0)
         screen.focus(on: "t")

@@ -3939,7 +3939,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if !command, !word, hostTakes(name) { return }
         if e.kind == .codeField, name != "escape" { return codeKey(name, e, field, modifiers: modifiers) }
-        if !word, !command, !extending || name == "backspace" || name == "enter", stepTokens(field, e, name) { return }
+        if !word, !command, !extending || name == "backspace" || name == "enter", stepTokens(field, e, name) { if name == "enter", e.style.onTap == nil { returned?() }; return }
         let edit = field.edit, selection = edit.selection
         let layout = FieldLayout(e, type, field: field, texts: painter.texts)
         func left() -> Int { far ? layout.edge(edit.caret, end: false).offset : word ? field.word(from: edit.caret, forward: false) : edit.before(edit.caret) }
