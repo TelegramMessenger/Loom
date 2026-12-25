@@ -10,7 +10,6 @@ final class LinuxPlatformTests: XCTestCase {
         let platform = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle())
         XCTAssertTrue(platform.mediaControls === base.mediaControls)
         XCTAssertTrue(platform.accessibility === base.accessibility)
-        XCTAssertTrue(platform.capturePermissions === base.capturePermissions)
         XCTAssertTrue(platform.location === base.location)
         XCTAssertTrue(platform.userVerification === base.userVerification)
         XCTAssertTrue(platform.mapSnapshots === base.mapSnapshots)
@@ -119,6 +118,24 @@ final class LinuxPlatformTests: XCTestCase {
             XCTAssertEqual(permissions.status(of: .video), code == 0 ? .granted : .denied)
         }
         XCTAssertEqual(Set(bus.cameraTokens).count, 2)
+    }
+
+    func testWithoutAPortalTheMicrophoneIsGrantedAndTheCameraAsksTheInstalledService() {
+        let installed = Platform.current
+        defer { Platform.install(installed) }
+        for camera in [PlatformPermissionStatus.granted, .denied] {
+            Platform.install(Platform.headless(capturePermissions: HeadlessCapturePermissions(statuses: [.video: camera])))
+            let permissions = LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle()).capturePermissions
+            for (device, status) in [(PlatformCaptureDevice.audio, PlatformPermissionStatus.granted), (.video, camera)] {
+                XCTAssertEqual(permissions.status(of: device), status)
+                let answered = expectation(description: "answer")
+                permissions.request(device) {
+                    XCTAssertEqual($0, status == .granted)
+                    answered.fulfill()
+                }
+                wait(for: [answered], timeout: 5)
+            }
+        }
     }
 
     func testMemoryWarningsOfThePortalReachTheMainQueueAndWakeTheWindow() {

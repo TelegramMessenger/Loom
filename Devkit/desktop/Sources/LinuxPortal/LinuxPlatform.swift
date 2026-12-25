@@ -64,7 +64,7 @@ public final class LinuxPlatform: PlatformServicing {
         filePanels = portal.map { PortalFilePanels(bus: $0) } ?? base.filePanels
         location = portal.map { PortalLocation(bus: $0) } ?? base.location
         network = portal.map { PortalNetwork(bus: SettlingNetworkBus($0), address: address) } ?? base.network
-        capturePermissions = portal.map { PortalCapturePermissions(bus: $0) } ?? base.capturePermissions
+        capturePermissions = portal.map { PortalCapturePermissions(bus: $0) } ?? CapturePermissionsWithoutPortal(camera: base.capturePermissions)
         camera = HostCamera(portal: portal != nil)
         self.notifications = notifications.map { DesktopNotificationCenter(bus: $0) } ?? base.notifications
         screens = monitors.map { LinuxScreens(source: $0) } ?? base.screens
