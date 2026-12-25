@@ -226,7 +226,14 @@ final class GlideTests: XCTestCase {
         let host = fling(screen, dy: -32)
         run(host, frames: 3)
         screen.send("more")
-        run(host)
+        var steps: [CGFloat] = []
+        for _ in 0..<90 {
+            let before = offset(screen, "list")
+            run(host, frames: 1)
+            steps.append(offset(screen, "list") - before)
+        }
+        XCTAssertEqual(steps[0], 56, accuracy: 2)
+        XCTAssertTrue(zip(steps, steps.dropFirst()).allSatisfy { $1 <= $0 + 1 && $1 >= 0 })
         XCTAssertEqual(offset(screen, "list"), 12 * 32 + 1000, accuracy: 2)
     }
 

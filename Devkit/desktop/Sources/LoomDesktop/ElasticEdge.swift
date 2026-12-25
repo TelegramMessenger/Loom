@@ -68,7 +68,7 @@ extension Screen {
     }
 
     func bounceEdge(_ e: Element, at p: CGPoint, by dy: Double, since last: Double?) {
-        guard !reducesMotion, ElasticEdge.allows(e, atTop: dy > 0) else { return }
+        guard !reducesMotion, ElasticEdge.allows(e, atTop: dy > 0), dy > 0 ? e.scrollOffset.y <= 0 : e.scrollOffset.y >= e.maxScrollOffset else { return }
         let step = last.map { min(0.1, max(1.0 / 240, clock.now - $0)) } ?? 1.0 / 60
         dropEdge()
         var edge = ElasticEdge(e, at: p)
