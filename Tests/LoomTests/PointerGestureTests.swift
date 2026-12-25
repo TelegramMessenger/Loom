@@ -159,6 +159,17 @@ final class PointerGestureTests: XCTestCase {
         XCTAssertFalse(host.gestures.isActive)
     }
 
+    func testAMissedPinchDoesNotTakeOverAnActiveRotation() throws {
+        let host = try surface(".onMagnify { log = log + [magnification] }.onRotate { log = log + [degrees] }")
+        XCTAssertTrue(host.gestureRotate(at: inside, phase: .began, degrees: 10))
+        XCTAssertFalse(host.gestureMagnify(at: outside, phase: .began, magnification: 1))
+        XCTAssertFalse(host.gestureMagnify(at: inside, phase: .changed, magnification: 2))
+        XCTAssertFalse(host.gestureMagnify(at: inside, phase: .cancelled, magnification: 0))
+        XCTAssertTrue(host.gestureRotate(at: outside, phase: .ended, degrees: 15))
+        XCTAssertEqual(host.list("log"), [.double(10), .double(15)])
+        XCTAssertFalse(host.gestures.isActive)
+    }
+
     func testPinchesAreNotMonitoredWithoutAWindow() throws {
         let host = try surface(".onDrag { }.onMagnify { scale = scale * (1.0 + magnification) }")
         host.isInWindow = false

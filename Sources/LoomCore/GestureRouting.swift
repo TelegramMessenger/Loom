@@ -49,11 +49,7 @@ package extension LoomGestureHost {
     }
 
     func routePinch(_ event: LoomPinchEvent) -> Bool {
-        let handled: Bool
-        switch event.kind {
-        case .magnify: handled = gestureMagnify(at: event.location, phase: event.phase, magnification: event.amount)
-        case .rotate: handled = gestureRotate(at: event.location, phase: event.phase, degrees: event.amount)
-        }
+        let handled = gesturePinch(event)
         updatePinchRouting()
         return handled
     }
