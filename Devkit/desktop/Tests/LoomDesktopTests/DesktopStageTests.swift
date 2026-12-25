@@ -5153,6 +5153,49 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(heard, last + 1)
     }
 
+    func testFreezesAndSuspendsPointerTransformsMatchTheHostRules() throws {
+        let source = "ZStack { Rect().fill(\"#ff0000\").frame(width: 200, height: 100).pointerTransform(reference: \"card\", pitch: 6.5, yaw: 6.5, perspective: 800, returnSpring: 0).id(\"face\") }.frame(width: 200, height: 100).id(\"card\")"
+        let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 100, y: 100, width: 200, height: 100), trust: .app)
+        try show(view)
+        let card = try XCTUnwrap(view.surface as? Screen)
+        mouse(0, 290, 110, 0, 0, 0)
+        for _ in 0..<12 { draw(after: 1.0 / 60) }
+        let held = try XCTUnwrap(view.pointerState(of: "face"))
+        XCTAssertGreaterThan(held.hover, 0)
+        XCTAssertGreaterThan(held.x, 0)
+        view.freezesPointerTransforms = true
+        draw(after: 1.0 / 60)
+        XCTAssertNil(card.painter.wake)
+        mouse(0, 110, 190, 0, 0, 0)
+        XCTAssertFalse(card.awaitsFrame)
+        for _ in 0..<60 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(view.pointerState(of: "face"), held)
+        view.freezesPointerTransforms = false
+        XCTAssertTrue(card.awaitsFrame)
+        for _ in 0..<240 { draw(after: 1.0 / 60) }
+        let resumed = try XCTUnwrap(view.pointerState(of: "face"))
+        XCTAssertLessThan(resumed.x, 0)
+        XCTAssertGreaterThan(resumed.y, 0)
+        XCTAssertEqual(resumed.hover, 1, accuracy: 0.01)
+        view.suspendsPointerTransforms = true
+        XCTAssertTrue(card.awaitsFrame)
+        for _ in 0..<300 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+        XCTAssertNil(card.painter.wake)
+        mouse(0, 290, 110, 0, 0, 0)
+        XCTAssertFalse(card.awaitsFrame)
+        for _ in 0..<60 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+        view.suspendsPointerTransforms = false
+        for _ in 0..<5 { draw(after: 1.0 / 60) }
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+        mouse(0, 290, 110, 0, 0, 0)
+        for _ in 0..<120 { draw(after: 1.0 / 60) }
+        XCTAssertGreaterThan(try XCTUnwrap(view.pointerState(of: "face")).hover, 0.5)
+        view.isHidden = true
+        XCTAssertEqual(try XCTUnwrap(view.pointerState(of: "face")).hover, 0)
+    }
+
     func testAHostedDocumentLeavesThePointerToItsHost() throws {
         let view = LoomView(document: try LoomCompiler.compile("Rect().frame(width: 40, height: 40)"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 100, y: 100, width: 40, height: 40), trust: .app)
         var points: [CGPoint] = [], wheels = 0

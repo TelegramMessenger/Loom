@@ -11,94 +11,130 @@ final class PointerTilts {
         var moving: Bool
     }
 
-    private final class Binding {
-        weak var element: Element?
-        let link: ElementLink
-        weak var reference: Element?
-        var value = Value.null
-        var rest = Value.null
-        var controls = LoomPointerTransformControls()
-        var spec = LoomPointerTransformSpec(value: .null)
-        var state = LoomPointerTransformState()
-        var colors: [Ink] = []
-        var generation = -1
-        var paint = 0
-        var ran = false
-        var seen = SIMD4<Double>.zero
-
-        init(_ e: Element) {
-            element = e
-            link = e.link
+    private final class Host: LoomPointerTransformHost {
+        private weak var owner: PointerTilts?
+        init(_ owner: PointerTilts) { self.owner = owner }
+        var isAttached: Bool { owner != nil }
+        var reducesMotion: Bool { owner?.reducesMotion == true }
+        var framePeriod: Double { 0 }
+        func startFrames(_ tick: @escaping (Double) -> Void) -> () -> Void {
+            owner?.tick = tick
+            return { [weak owner] in owner?.tick = nil; owner?.lastStepTime = nil }
         }
+        func commit(disablingActions: Bool, _ changes: () -> Void) { changes() }
+        func localPoint(_ point: CGPoint, for reference: Element) -> CGPoint? { owner?.localPoint(point, for: reference) }
+        func metrics(of layer: Element) -> (size: CGSize, scale: CGFloat) { (size: layer.layerFrame.size, scale: CGFloat(owner?.scale ?? 1)) }
+        func apply(_ binding: LoomPointerTransformBinding<Element>, throttled: Bool) {}
+        func posesChanged() { owner?.moved = true }
     }
 
     private let nodes: Set<Int32>
-    private var bindings: [ObjectIdentifier: Binding] = [:]
-    private var targets: [ObjectIdentifier: SIMD3<Double>] = [:]
-    private var rolls: [String: Double] = [:]
-    private var moved = false
-    private var paint = 0
+    private var driver: LoomPointerTransformDriver<Host>?
+    private var tick: ((Double) -> Void)?
+    private var lastStepTime: Double?
     private var time = 0.0
-    private var elapsed = 0.0
-    private var reducesMotion = false
+    private var visited: Set<ObjectIdentifier> = []
+    private var locals: [ObjectIdentifier: CGPoint?] = [:]
+    private var moved = false
+    private(set) var reducesMotion = false
     private(set) var specifications = 0
-    var pointer: CGPoint?
     var scale = 1.0
     var bodies: ElementBodies?
 
     init(_ document: Document) {
         nodes = document.uses(.pointerTransform) ? document.memoized("tiltedNodes") { document.nodes(using: .pointerTransform) } : []
+        if !nodes.isEmpty { driver = LoomPointerTransformDriver(host: Host(self), frozen: false) }
     }
 
-    var isEmpty: Bool { nodes.isEmpty }
+    var isEmpty: Bool { driver == nil }
+    var isFrozen: Bool { driver?.isFrozen == true }
+    var isSuspended: Bool { driver?.isSuspended == true }
+    var isRunning: Bool { driver?.isRunning == true }
+
+    var pointer: CGPoint? {
+        get { driver?.point }
+        set {
+            guard let driver else { return }
+            locals.removeAll(keepingCapacity: true)
+            driver.move(to: newValue)
+        }
+    }
+
+    func setFrozen(_ value: Bool) { driver?.setFrozen(value) }
+    func setSuspended(_ value: Bool) { driver?.setSuspended(value) }
+
+    @discardableResult
+    func reset() -> Bool {
+        locals.removeAll(keepingCapacity: true)
+        guard let driver, driver.reset() else { return false }
+        moved = true
+        return true
+    }
 
     func begin(at time: Double, reducesMotion: Bool) {
-        guard !nodes.isEmpty else { return }
-        bindings = bindings.filter { $0.value.paint == paint }
-        targets.removeAll(keepingCapacity: true)
-        paint += 1
-        elapsed = min(0.1, max(0, time - self.time))
+        guard let driver else { return }
+        visited.removeAll(keepingCapacity: true)
+        locals.removeAll(keepingCapacity: true)
         self.time = time
-        self.reducesMotion = reducesMotion
+        if self.reducesMotion != reducesMotion {
+            self.reducesMotion = reducesMotion
+            if reducesMotion, driver.reset() { moved = true }
+        }
+        if !reducesMotion { driver.reaim() }
+        if let tick {
+            if let last = lastStepTime {
+                if time > last {
+                    lastStepTime = time
+                    tick(time - last)
+                }
+            } else {
+                lastStepTime = time
+            }
+        }
+    }
+
+    func end() {
+        guard let driver else { return }
+        driver.prune { visited.contains(ObjectIdentifier($0)) }
+        if tick != nil, lastStepTime == nil { lastStepTime = time }
     }
 
     func tilt(_ e: Element, _ palette: Palette, _ generation: Int) -> Tilt? {
-        guard !nodes.isEmpty, nodes.contains(e.node), case let .record(fields) = e.style.pointerTransform, let reference = LoomPointerTransformSpec.reference(in: e.style.pointerTransform, from: e) else { return nil }
-        let binding = bind(e, to: reference)
-        if binding.value != e.style.pointerTransform || binding.generation != generation {
-            let (rest, controls) = LoomPointerTransformControls.split(e.style.pointerTransform)
-            binding.value = e.style.pointerTransform
-            binding.controls = controls
-            if binding.rest != rest || binding.generation != generation {
-                binding.rest = rest
-                binding.spec = LoomPointerTransformSpec(value: rest)
-                binding.colors = Self.colors(fields["colors"], palette)
-                binding.generation = generation
-                specifications += 1
-            }
+        guard let driver, nodes.contains(e.node) else { return nil }
+        let previous = driver.binding(of: e)
+        let plan = LoomPointerBindingPlan.make(for: e, layer: e, previous: previous, paletteGeneration: generation) { ref in
+            palette.ink(ref).map { LoomColor.loomSRGB(red: CGFloat($0.r), green: CGFloat($0.g), blue: CGFloat($0.b), alpha: CGFloat($0.a)) }
         }
-        _ = binding.state.apply(binding.controls)
-        advance(binding, toward: reference)
-        note(binding)
-        let state = binding.state, spec = binding.spec, anchor = e.style.transformAnchor, size = e.layerFrame.size
-        let pose = state.compose(spec: spec, size: size, backingScale: CGFloat(scale))
-        return Tilt(matrix: pose.transform.map { Self.flat($0, size: size, anchor: anchor, turns: spec.rotate != 0) },
-                    whole: pose.transform.flatMap { Homography(tilted: $0)?.around(Double(size.width * anchor.x), Double(size.height * anchor.y)) },
-                    color: state.colorIndex(spec: spec, count: binding.colors.count).map { binding.colors[$0] },
-                    visible: pose.shiftVisible || !spec.hidesWithoutShift, moving: state.moving)
+        let binding: LoomPointerTransformBinding<Element>
+        switch plan {
+        case .remove:
+            driver.remove(e)
+            return nil
+        case let .update(existing, controls, _):
+            binding = existing
+            driver.update(existing, controls)
+        case let .replace(made, controls, _):
+            let prior = previous.map { SIMD4($0.state.pose, $0.state.roll) } ?? .zero
+            specifications += 1
+            binding = made
+            driver.bind(made, controls, to: e)
+            if SIMD4(made.state.pose, made.state.roll) != prior { moved = true }
+        }
+        visited.insert(ObjectIdentifier(e))
+        let spec = binding.spec, anchor = e.style.transformAnchor, size = e.layerFrame.size
+        return Tilt(matrix: binding.transform.map { Self.flat($0, size: size, anchor: anchor, turns: spec.rotate != 0) },
+                    whole: binding.transform.flatMap { Homography(tilted: $0)?.around(Double(size.width * anchor.x), Double(size.height * anchor.y)) },
+                    color: binding.color.flatMap(Ink.init),
+                    visible: binding.shiftVisible || !spec.hidesWithoutShift, moving: driver.isRunning && binding.state.moving)
     }
 
     func pose(of e: Element) -> (state: LoomPointerTransformState, spec: LoomPointerTransformSpec)? {
-        bindings[ObjectIdentifier(e)].flatMap { $0.element === e && $0.link === e.link ? ($0.state, $0.spec) : nil }
+        driver?.binding(of: e).map { ($0.state, $0.spec) }
     }
 
     @discardableResult
     func setRoll(_ roll: Double, reference: String) -> Bool {
-        guard !nodes.isEmpty else { return false }
-        rolls[reference] = roll == 0 ? nil : roll
-        let turned = bindings.values.filter { $0.reference?.style.id == reference && $0.state.setRoll(roll) }
-        for binding in turned where !binding.state.moving { note(binding) }
-        return !turned.isEmpty
+        driver?.setRoll(roll, reference: reference) == true
     }
 
     func takeMoved() -> Bool {
@@ -106,55 +142,13 @@ final class PointerTilts {
         return moved
     }
 
-    private func note(_ binding: Binding) {
-        let now = SIMD4(binding.state.pose, binding.state.roll)
-        guard now != binding.seen else { return }
-        binding.seen = now
-        moved = true
-    }
-
-    private static func colors(_ value: Value?, _ palette: Palette) -> [Ink] {
-        guard let items = value?.asList, LoomPointerTransformsPlan.validColorListCount(items.count) else { return [] }
-        let inks = items.compactMap { ColorRef($0).flatMap { palette.ink($0) } }
-        return inks.count == items.count ? inks : []
-    }
-
-    private func bind(_ e: Element, to reference: Element) -> Binding {
-        let id = ObjectIdentifier(e)
-        if let known = bindings[id], known.element === e, known.link === e.link, known.reference === reference { return known }
-        let made = Binding(e)
-        if let peer = bindings.values.first(where: { $0.reference === reference }) {
-            made.state.adopt(peer.state)
-            made.ran = peer.ran && peer.paint != paint
-        }
-        made.reference = reference
-        if let roll = rolls[reference.style.id] { made.state.setRoll(roll) }
-        bindings[id] = made
-        return made
-    }
-
-    private func advance(_ binding: Binding, toward reference: Element) {
-        guard binding.paint != paint else { return }
-        binding.paint = paint
-        if reducesMotion {
-            binding.state.reset()
-        } else {
-            binding.state.target = binding.state.suspended ? .zero : target(reference)
-            if binding.ran, binding.state.moving { binding.state.step(spec: binding.spec, dt: elapsed) }
-        }
-        binding.ran = binding.state.moving
-    }
-
-    private func target(_ reference: Element) -> SIMD3<Double> {
+    private func localPoint(_ point: CGPoint, for reference: Element) -> CGPoint? {
         let id = ObjectIdentifier(reference)
-        if let known = targets[id] { return known }
-        var state = LoomPointerTransformState()
-        if let pointer, !reference.style.hidden, !reference.style.disabled {
-            let point = reference.layoutParent.map { Painter.content($0, bodies).inverse?.apply(pointer) } ?? pointer
-            if let point = point.map({ CGPoint(x: $0.x, y: $0.y - PinnedRow.shift(of: reference)) }) { state.aimNormalized(localPoint: point, frame: reference.frame) }
-        }
-        targets[id] = state.target
-        return state.target
+        if let cached = locals[id] { return cached }
+        let local = (reference.layoutParent.map { Painter.content($0, bodies).inverse?.apply(point) } ?? point)
+            .map { CGPoint(x: $0.x, y: $0.y - PinnedRow.shift(of: reference)) }
+        locals[id] = local
+        return local
     }
 
     static func flat(_ m: LoomTransform3D, size: CGSize, anchor: CGPoint, turns: Bool) -> Affine {

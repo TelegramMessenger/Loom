@@ -21,6 +21,10 @@ public enum LoomPointerTransformsPlan {
         hadColors
     }
 
+    public static func shouldClearBackground(hadColors: Bool, hasColors: Bool) -> Bool {
+        hadColors && !hasColors
+    }
+
     public static func shouldReplaceBackgroundColor(hasColor: Bool, hasShader: Bool, colorsEqual: @autoclosure () -> Bool) -> Bool {
         hasColor && !hasShader && !colorsEqual()
     }

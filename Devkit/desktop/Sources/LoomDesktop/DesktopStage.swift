@@ -394,6 +394,39 @@ extension Screen: LoomViewSurface {
         loom_host_redraw()
     }
 
+    var freezesPointerTransforms: Bool {
+        get { painter.tilts.isFrozen }
+        set {
+            guard painter.tilts.isFrozen != newValue else { return }
+            painter.tilts.setFrozen(newValue)
+            let changed = painter.tilts.takeMoved()
+            if changed { hostingView?.pointerPosesChanged() }
+            if changed || (!newValue && painter.tilts.isRunning) {
+                awaitsFrame = true
+                loom_host_redraw()
+            }
+        }
+    }
+
+    var suspendsPointerTransforms: Bool {
+        get { painter.tilts.isSuspended }
+        set {
+            guard painter.tilts.isSuspended != newValue else { return }
+            painter.tilts.setSuspended(newValue)
+            if newValue, painter.tilts.isRunning {
+                awaitsFrame = true
+                loom_host_redraw()
+            }
+        }
+    }
+
+    func resetPointerTransforms() {
+        guard painter.tilts.reset() else { return }
+        tiltsMoved()
+        awaitsFrame = true
+        loom_host_redraw()
+    }
+
     func tiltsMoved() { if painter.tilts.takeMoved() { hostingView?.pointerPosesChanged() } }
     func isLifted(_ element: Element) -> Bool { painter.flights?.holdsBack(element) == true }
 

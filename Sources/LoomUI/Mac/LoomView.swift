@@ -94,8 +94,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var onEmit: ((String, [Value]) -> Void)?
     public var suspendsPointerTransforms = false {
         didSet {
-            guard suspendsPointerTransforms != oldValue, suspendsPointerTransforms else { return }
-            renderer.pointerTransforms?.move(to: nil)
+            guard suspendsPointerTransforms != oldValue else { return }
+            renderer.pointerTransforms?.setSuspended(suspendsPointerTransforms)
         }
     }
     public var freezesPointerTransforms = false {
@@ -3436,7 +3436,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func updateHover(_ p: CGPoint?, scrolled scroll: Element? = nil) {
-        renderer.pointerTransforms?.move(to: suspendsPointerTransforms ? nil : p)
+        renderer.pointerTransforms?.move(to: p)
         var found = hoverTargets(at: p)
         if runtime.hoverHandlers,
            hoverHandler.update(found.action, cause: scroll == nil ? .move : .content, leavingAt: { old in p.map { hoverLocal(old, $0) } },

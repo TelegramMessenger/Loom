@@ -330,6 +330,7 @@ final class Painter {
         }
         beganAhead = false
         tilts.begin(at: time, reducesMotion: reducesMotion)
+        defer { tilts.end() }
         cubes.begin(at: time)
         animations.reordered = reorder.flatMap { $0.drag.isActive ? $0.container : nil }
         let exact = followed?.hostRules.fractionalFrameIDs ?? []
