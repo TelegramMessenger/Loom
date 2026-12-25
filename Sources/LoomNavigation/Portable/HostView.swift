@@ -81,6 +81,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public var masksToBounds = true { didSet { LoomHostMotion.requestFrame() } }
     public var cornerRadius: CGFloat = 0 { didSet { LoomHostMotion.requestFrame() } }
     public var viewport: CGRect? { didSet { if viewport != oldValue { LoomHostMotion.requestFrame() } } }
+    public var roundedClips: [LoomRoundedClip] = [] { didSet { if roundedClips != oldValue { LoomHostMotion.requestFrame() } } }
     public var maskedCorners = CACornerMask.all { didSet { LoomHostMotion.requestFrame() } }
     open var backgroundColor: LoomColor = .clear { didSet { LoomHostMotion.requestFrame() } }
     private let motion = LoomHostMotion.timeline.makeLayer()
@@ -362,7 +363,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
         let appears = !isHidden && superview.isHiddenOrHasHiddenAncestor
         superview.subviews.removeAll { $0 === self }
         self.superview = nil
-        viewport = nil
+        (viewport, roundedClips) = (nil, [])
         move(to: nil)
         if appears { report(false) }
         stopSliding()
@@ -513,10 +514,14 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public static let didBecomeKeyNotification = Notification.Name("LoomViewWindowDidBecomeKey")
     public static let didResignKeyNotification = Notification.Name("LoomViewWindowDidResignKey")
     public static let didChangeFocusNotification = Notification.Name("LoomViewWindowDidChangeFocus")
+    public static let didChangeFrameScreenNotification = Notification.Name("LoomViewWindowDidChangeFrameScreen")
     public let root: LoomHostView
     public let router = LoomWindowRouter(endsSwipeWithOwner: true)
     public var blocksSwipe: ((LoomViewWindow) -> Bool)?
     public weak var system: LoomWindowSystem?
+    public weak var frameScreen: LoomFrameScreen? {
+        didSet { if frameScreen !== oldValue { NotificationCenter.default.post(name: Self.didChangeFrameScreenNotification, object: self) } }
+    }
     open var title = "" { didSet { if title != oldValue { system?.titleChanged(of: self) } } }
     public var isMovable = true
     public var contentView: LoomHostView? { root }

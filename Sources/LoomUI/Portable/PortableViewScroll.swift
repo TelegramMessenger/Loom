@@ -6,12 +6,14 @@ import LoomNavigation
 final class LoomViewScrolling {
     struct Move {
         weak var scroll: Element?
-        let from: CGFloat
-        let to: CGFloat
+        var from: CGFloat
+        var to: CGFloat
+        let asked: CGFloat
+        let endsAtBottom: Bool
         var shown: CGFloat
-        let start: Double
-        let duration: Double
-        let progress: (Double) -> Double
+        var start: Double
+        var duration: Double
+        var progress: (Double) -> Double
         var completions: [(Bool) -> Void]
 
         func finish(_ landed: Bool) {
@@ -48,6 +50,38 @@ final class LoomViewScrolling {
 
     func index(of element: Element) -> Int? {
         moves.firstIndex { $0.scroll === element }
+    }
+
+    func pause() -> [(move: Move, at: LoomPausedScroll)] {
+        var paused: [(move: Move, at: LoomPausedScroll)] = []
+        moves.removeAll { move in
+            guard let scroll = move.scroll, scroll.scrollOffset.y == move.shown else { return false }
+            paused.append((move, LoomPausedScroll(scroll, endsAtBottom: move.endsAtBottom, target: move.to, end: move.start + move.duration)))
+            return true
+        }
+        return paused
+    }
+
+    func resume(_ paused: [(move: Move, at: LoomPausedScroll)], now: Double) {
+        for (var move, at) in paused {
+            guard index(of: at.scroll) == nil else {
+                move.finish(false)
+                continue
+            }
+            let shift = at.scroll.scrollOffset.y - at.pausedAt
+            move.shown += shift
+            if abs(at.destination - move.to - shift) <= 0.01 {
+                move.from += shift
+            } else {
+                move.from = move.shown
+                if case let .fly(_, duration) = at.next(at: now) {
+                    let curve = LoomTimingCurve(.named("easeOut"))
+                    (move.start, move.duration, move.progress) = (now, duration, { curve.value(at: $0 / duration) })
+                }
+            }
+            move.to = at.destination
+            moves.append(move)
+        }
     }
 }
 
@@ -96,7 +130,7 @@ public extension LoomView {
             return completion?(true) ?? ()
         }
         let curve = timing.map(LoomTimingCurve.init), spring = LoomScrollNavigationPlan.spring(duration: duration)
-        scrolling.moves.append(LoomViewScrolling.Move(scroll: element, from: from, to: target, shown: from, start: LoomHostMotion.now(), duration: duration,
+        scrolling.moves.append(LoomViewScrolling.Move(scroll: element, from: from, to: target, asked: target, endsAtBottom: target >= element.maxScrollOffset - LoomScrollNavigationPlan.settleTolerance, shown: from, start: LoomHostMotion.now(), duration: duration,
                                                       progress: { time in curve?.value(at: time / duration) ?? spring.progress(at: time) }, completions: completion.map { [$0] } ?? []))
         replaced?.finish(false)
         LoomHostMotion.requestFrame()
@@ -118,6 +152,10 @@ public extension LoomView {
     }
 
     func visualScrollOffset(of element: Element) -> CGPoint { element.scrollOffset }
+    func restingScrollOffset(of element: Element) -> CGFloat {
+        guard let index = scrolling.index(of: element), scrolling.moves[index].shown == element.scrollOffset.y else { return element.scrollOffset.y }
+        return scrolling.moves[index].to
+    }
 
     func scroll(_ element: Element, by dy: CGFloat) { scrollByUser(element, by: dy) }
 
@@ -226,7 +264,7 @@ public extension LoomView {
             show(scroll, at: min(max(0, done ? move.to : move.from + (move.to - move.from) * CGFloat(move.progress(elapsed))), scroll.maxScrollOffset))
             move.shown = scroll.scrollOffset.y
             if done {
-                ended.append((move, LoomScrollNavigationPlan.isSettled(move.shown, target: move.to)))
+                ended.append((move, LoomScrollNavigationPlan.isSettled(move.shown, target: move.asked)))
             } else {
                 scrolling.moves.append(move)
             }
