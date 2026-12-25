@@ -5797,6 +5797,33 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertTrue(try keeps())
     }
 
+    func testAPressOnAPageThatTakesNoFocusLeavesTheFieldItsKeyboard() throws {
+        let root = LoomHostView(frame: CGRect(origin: .zero, size: size))
+        func page(_ source: String, at y: CGFloat) throws -> LoomView {
+            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: y, width: 200, height: 40), trust: .app)
+            root.addSubview(view)
+            return view
+        }
+        let search = try page("state query = \"\"\nTextField(\"Search\", text: $query).frame(width: 200, height: 30).id(\"query\")", at: 0)
+        let tabs = try page("state chosen = 0\nHStack(spacing: 0) { Rect().fill(.accent).frame(width: 60, height: 30).onTap { chosen = chosen + 1 }.id(\"tab\") Rect().frame(width: 60, height: 30).id(\"gap\") }", at: 50)
+        let name = try page("state name = \"\"\nTextField(\"Name\", text: $name).frame(width: 200, height: 30).id(\"name\")", at: 90)
+        name.acceptsFocus = false
+        try show(root)
+        for (takes, taps) in [(true, 1), (false, 2)] {
+            tabs.acceptsFocus = takes
+            for part in ["gap", "tab"] {
+                try click("query", in: search)
+                XCTAssertEqual(search.focusedFieldId, "query")
+                try click(part, in: tabs)
+                XCTAssertEqual(search.focusedFieldId == "query", !takes, part)
+            }
+            XCTAssertEqual(tabs.runtime.value(of: "chosen"), .int(taps))
+        }
+        try click("name", in: name)
+        XCTAssertEqual(name.focusedFieldId, "name")
+        XCTAssertNotEqual(search.focusedFieldId, "query")
+    }
+
     func testATapMarkedForTheWindowIgnoresWhatCoversItAtTheRelease() throws {
         let source = """
         state taps = 0
