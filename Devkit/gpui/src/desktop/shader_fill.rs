@@ -51,7 +51,7 @@ pub fn effect(id: u32, shade: &Shade<'_>, content: &Content<'_>) -> Option<Vec<u
     let frame = Frame { size: shade.size, time: shade.time, arguments: shade.arguments };
     let grid = Grid { columns: content.columns, rows: content.rows, origin: content.origin, density: content.density };
     let moves = program.moves_pixels();
-    draw(&program, &frame, &grid, Pictures { content: Some(content), source: Some(content), inputs: [None; 2] }, |color| if moves { content.sample([color[0], color[1]]) } else { color }, false, true)
+    draw(&program, &frame, &grid, Pictures { content: Some(content), source: Some(content), inputs: shade.inputs.each_ref().map(Option::as_ref) }, |color| if moves { content.sample([color[0], color[1]]) } else { color }, false, true)
 }
 
 #[ffi_export]
@@ -128,7 +128,7 @@ fn taps(from: usize, to: usize, goes_on: bool) -> Vec<(usize, Vec<f32>)> {
     }).collect()
 }
 
-fn resized(cells: Vec<Color>, columns: usize, [wide, high]: [usize; 2], goes_on: bool) -> Vec<Color> {
+pub fn resized(cells: Vec<Color>, columns: usize, [wide, high]: [usize; 2], goes_on: bool) -> Vec<Color> {
     let rows = cells.len() / columns;
     if (columns, rows) == (wide, high) {
         return cells;
@@ -282,7 +282,7 @@ mod tests {
         let draw = |words: &[u32]| {
             let id = loom_program_open(words.into());
             let kind = Kind::new((1 << 16) + id).unwrap();
-            let shown = Shade { kind, time: 0., size: [4.; 2], arguments: [[0.; 4]; 8], starts: &[], columns: 0, passes: &[] }.draw(&content);
+            let shown = Shade { kind, time: 0., size: [4.; 2], arguments: [[0.; 4]; 8], starts: &[], columns: 0, passes: &[], inputs: shader_texture::Inputs::default() }.draw(&content);
             loom_program_close(id);
             shown
         };

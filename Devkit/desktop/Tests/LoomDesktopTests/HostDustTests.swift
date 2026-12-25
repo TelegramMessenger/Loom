@@ -3,6 +3,7 @@ import CLoomHost
 import LoomCompiler
 import LoomCore
 @testable import LoomDesktop
+@testable import LoomRenderer
 @testable import LoomNavigation
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
@@ -25,7 +26,7 @@ final class HostDustTests: XCTestCase {
 
     override func tearDown() {
         Desktop.drawsFrames = drew
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
         LoomHostMotion.onNeedsFrame = nil
         LoomDustLayer.drawsSpecks = nil
@@ -36,7 +37,7 @@ final class HostDustTests: XCTestCase {
 
     private func cover(_ words: [CGRect]) {
         let area = words.reduce(Float(0)) { $0 + Float($1.width * $1.height) }
-        SpoilerDust.update(dust, rect: CGRect(origin: .zero, size: size), color: .loomSRGB(red: 1, green: 0, blue: 0, alpha: 1), wordRects: words, birthRate: area * SpoilerDustPlan.wordDensity)
+        SpoilerDust.update(dust, rect: CGRect(origin: .zero, size: size), color: .loomSRGB(red: 1, green: 0, blue: 0, alpha: 1), wordRects: words, birthRate: area * Float(SpoilerDustPlan.wordDensity))
     }
 
     private func show() throws {

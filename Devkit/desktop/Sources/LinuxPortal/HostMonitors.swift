@@ -1,17 +1,18 @@
 import CLoomHost
 import Foundation
+import HostInput
 import PlatformLinux
 import PlatformServices
 
 final class HostMonitors: LinuxDisplaySource {
+    private static let changes = HostObservers()
     private static let lock = NSLock()
     private static var listed: [LinuxMonitor] = []
-    private static var changed: (() -> Void)?
 
     private init() {}
 
     static func connect() -> HostMonitors? {
-        loom_monitors_observe { HostMonitors.lock.withLock { HostMonitors.changed }?() } ? HostMonitors() : nil
+        loom_monitors_observe { HostMonitors.changes.notify() } ? HostMonitors() : nil
     }
 
     func currentMonitors() -> [LinuxMonitor] {
@@ -26,9 +27,16 @@ final class HostMonitors: LinuxDisplaySource {
         }
     }
 
-    func observeDisplayChanges(_ handler: @escaping () -> Void) -> PlatformObservation {
-        Self.lock.withLock { Self.changed = handler }
-        return PlatformBlockObservation { HostMonitors.lock.withLock { HostMonitors.changed = nil } }
+    func observeDisplayChanges(_ handler: @escaping () -> Void) -> PlatformObservation { Self.changes.add(handler) }
+}
+
+extension LinuxDisplaySource {
+    func makeScreens(front: @escaping () -> LoomArea = loom_monitors_front) -> HostScreens {
+        let store = LinuxScreens(source: self)
+        return HostScreens(store) {
+            let area = LinuxRect(front())
+            return area.isEmpty ? nil : store.screen(for: area)
+        }
     }
 }
 

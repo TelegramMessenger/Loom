@@ -127,7 +127,7 @@ impl Reader<'_> {
             Op::Load => self.holds(target, count) && self.holds(from[1], 1) && self.holds(from[0], count.checked_add(from[2])?),
             Op::Store => self.holds(target, count.checked_add(from[2])?) && self.holds(from[1], 1) && self.holds(from[0], count),
             Op::Offset => count == 1 && self.holds(target, 1) && self.holds(from[0], 1) && (1..=256).contains(&from[1]) && from[2] <= 16,
-            Op::Sample => count == 4 && self.holds(target, 4) && self.holds(from[0], 2) && from[1] < 4,
+            Op::Sample => count == 4 && self.holds(target, 4) && self.holds(from[0], 2) && from[1] < 4 && (from[2] == 0 || from[1] > 1 && self.holds(from[2] - 1, 1)),
             Op::Dot => self.holds(target, 1) && self.holds(from[0], count) && self.holds(from[1], count),
             _ => op.operands() > 0 && self.holds(target, count) && (0..op.operands()).all(|i| self.holds(from[i], span(i))),
         };
@@ -210,13 +210,17 @@ pub struct Pictures<'a> {
 }
 
 impl Pictures<'_> {
-    fn sample(&self, picture: usize, at: [f32; 2]) -> Color {
+    fn sample(&self, picture: usize, at: [f32; 2], level: f32) -> Color {
         match picture {
             0 => self.content.map(|content| content.sample(at)),
             1 => self.source.map(|source| source.sample(at)),
-            _ => self.inputs[picture - 2].map(|input| input.sample(at)),
+            _ => self.inputs[picture - 2].map(|input| input.sample(at, level)),
         }
         .unwrap_or_default()
+    }
+
+    fn reduced(&self, picture: usize) -> Option<&Texture> {
+        self.inputs.get(picture.checked_sub(2)?).copied().flatten().filter(|input| input.is_reduced())
     }
 }
 
@@ -489,8 +493,16 @@ impl Machine<'_> {
             }
             Op::Sample => {
                 let [x, y] = [self.registers[a], self.registers[a + 1]];
+                let reduced = self.pictures.reduced(b);
+                let place = |lane: usize| [f(x[lane]), f(y[lane])];
+                let change = |from: usize, to: usize| -> [f32; 2] { from_fn(|axis| place(to)[axis] - place(from)[axis]) };
+                let level = |lane: usize| match (reduced, c.checked_sub(1)) {
+                    (None, _) => 0.,
+                    (Some(_), Some(level)) => f(self.registers[level][lane]),
+                    (Some(input), None) => input.level(change(lane & !1, lane | 1), change(lane % ACROSS, lane % ACROSS + ACROSS)),
+                };
                 let colors: [Color; LANES] = from_fn(|lane| {
-                    if active >> lane & 1 == 1 { self.pictures.sample(b, [f(x[lane]), f(y[lane])]) } else { [0.; 4] }
+                    if active >> lane & 1 == 1 { self.pictures.sample(b, place(lane), level(lane)) } else { [0.; 4] }
                 });
                 for i in 0..4 {
                     self.registers[target + i] = from_fn(|lane| colors[lane][i].to_bits());
@@ -735,6 +747,8 @@ mod tests {
             entry(vec![step(Op::Load, 1, 0, [FIRST, 60, 0, 4])]),
             entry(vec![step(Op::Store, 2, 0, [60, 0, 0, u32::MAX])]),
             entry(vec![step(Op::Sample, 4, 0, [FIRST, 0, 4, 0])]),
+            entry(vec![step(Op::Sample, 4, 0, [FIRST, 0, 0, 1])]),
+            entry(vec![step(Op::Sample, 4, 0, [FIRST, 0, 2, 65])]),
             entry(vec![vec![Op::Call as u32, 0]]),
             entry(vec![vec![Op::Exit as u32]]),
             entry(vec![vec![Op::Loop as u32, FIRST, 0, 1025, 1, end]]),

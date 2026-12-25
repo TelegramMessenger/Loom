@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -26,7 +27,7 @@ final class HostedFileDragTests: XCTestCase {
 
     override func tearDown() {
         (FileDrag.add, FileDrag.show, Desktop.drawsFrames) = system
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         LoomView.makeSurface = nil
         super.tearDown()
     }

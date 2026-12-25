@@ -1,5 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
+@testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
 import LoomCore
@@ -13,6 +14,7 @@ final class OpeningPressStageTests: XCTestCase {
         var screen: Screen? { nil }
         var shown: [Screen] { [] }
         var stage: DesktopStage? { nil }
+        var announcements = Announcements()
         var redraws = 0
 
         func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
@@ -63,7 +65,7 @@ final class OpeningPressStageTests: XCTestCase {
     override func tearDown() {
         for active in [true, false, true] { LoomPortableInput.shared.isActive = active }
         LoomMenuPresenter.closeAll()
-        (Desktop.layers, Desktop.screen, Desktop.back, Desktop.stage) = ([], nil, nil, nil)
+        Desktop.endDocuments()
         Screen.isWindowActive = loom_host_active
         LoomView.makeSurface = nil
         LoomHostMotion.onNeedsFrame = nil

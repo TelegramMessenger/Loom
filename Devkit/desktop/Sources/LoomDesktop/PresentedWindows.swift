@@ -2,6 +2,7 @@
 import CLoomHost
 import Foundation
 import LoomNavigation
+import LoomRenderer
 @_spi(LoomDesktop) import LoomUI
 
 final class PresentedWindows: LoomWindowPresenter {
@@ -114,7 +115,7 @@ final class PresentedWindows: LoomWindowPresenter {
     private func forget(_ window: LoomViewWindow) {
         let owner = shown.removeValue(forKey: ObjectIdentifier(window))?.owner
         if window === main { main = nil }
-        if window.isKeyWindow, let owner { Desktop.redraw(owner) }
+        if window.isKeyWindow, let owner { RenderWindows.redraw(owner) }
         window.isKeyWindow = false
     }
 
@@ -132,38 +133,5 @@ final class PresentedWindows: LoomWindowPresenter {
 
 extension HostWindow {
     var presented: LoomPresentedWindow? { stage?.window as? LoomPresentedWindow }
-}
-
-extension LoomRenderWindow {
-    func whenOpen(_ work: () -> Void) {
-        perform { if loom_host_select_window(id) == id { work() } }
-    }
-}
-
-extension Desktop {
-    static var isActive: Bool { windows.count > 1 ? loom_app_active() : Screen.isWindowActive() }
-
-    static func redraw(_ window: LoomHostWindow) {
-        if let host = windows.values.first(where: { $0.stage?.window === window }) {
-            loom_host_redraw_window(host.id)
-        } else if (window as? LoomViewWindow)?.system != nil {
-            redrawWindows()
-        }
-    }
-
-    static func redrawWindows() {
-        guard windows.count > 1 else { return loom_host_redraw() }
-        for window in windows.values { window.whenOpen { loom_host_redraw() } }
-    }
-}
-
-extension Screen {
-    func redraw() {
-        if let window = hostingView?.window { Desktop.redraw(window) } else { loom_host_redraw() }
-    }
-}
-#else
-extension Screen {
-    func redraw() { loom_host_redraw() }
 }
 #endif

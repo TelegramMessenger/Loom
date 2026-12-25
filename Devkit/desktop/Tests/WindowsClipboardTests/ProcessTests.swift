@@ -52,7 +52,7 @@ final class ProcessTests: XCTestCase {
     func testAWindowOnAScreenIsDescribedInLogicalPixels() throws {
         let bounds = WindowsRect(left: -6000, top: -5000, right: -2000, bottom: -3000)
         let monitor = WindowsMonitor(devicePath: "far", bounds: bounds, workArea: bounds, dpi: 192, refreshRate: 60, isPrimary: true)
-        let screens = WindowsClipboard.WindowsScreens { [(monitor, true)] }
+        let screens = HostDisplays { [(monitor, true)] }.makeScreens()
         let window = try open(style: Int32(bitPattern: UInt32(WS_POPUP)))
         let number = Int(bitPattern: window)
         XCTAssertNil(screens.windowInfo(number: number))
@@ -62,7 +62,7 @@ final class ProcessTests: XCTestCase {
                                                                               frame: CGRect(x: 1000, y: 460, width: 40, height: 40)))
         SetWindowTextW(window, Array("Новое окно 👋".utf16) + [0])
         XCTAssertEqual(screens.windowInfo(number: number)?.title, "Новое окно 👋")
-        XCTAssertNil(WindowsClipboard.WindowsScreens().windowInfo(number: number))
+        XCTAssertNil(HostDisplays().makeScreens().windowInfo(number: number))
         ShowWindow(window, SW_SHOWMINNOACTIVE)
         XCTAssertNil(screens.windowInfo(number: number))
         let floating = try open(style: Int32(bitPattern: UInt32(WS_POPUP)) | WS_VISIBLE, extended: WS_EX_TOPMOST)

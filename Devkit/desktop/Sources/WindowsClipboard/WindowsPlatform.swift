@@ -16,6 +16,7 @@ public final class WindowsPlatform: HostServices {
     public let base: PlatformServicing
     private let helpers: PlatformServicing
     private let host: WindowsHostApplication?
+    private let clipboard: Clipboard
     public let notifications: PlatformNotifications
     public let pasteboard: PlatformPasteboard
     public let screens: PlatformScreens
@@ -106,7 +107,8 @@ public final class WindowsPlatform: HostServices {
             return WindowsAccessibility(appearance: $0, assistive: source)
             #endif
         } ?? base.accessibility
-        pasteboard = WindowsPasteboard(Clipboard(owner))
+        clipboard = Clipboard(owner)
+        pasteboard = WindowsPasteboard(transport: ClipboardTransport(clipboard))
         #if os(Windows)
         let microphoneHost = microphone ?? HostMicrophone()
         devices = WindowsCaptureDevices(microphone: microphoneHost)
@@ -115,7 +117,7 @@ public final class WindowsPlatform: HostServices {
                                      thumbnails: WindowsFileThumbnails(shell: HostFileThumbnails()), deliver: Self.onMain)
         shell.linkHandler = links
         workspace = shell
-        screens = WindowsScreens()
+        screens = HostDisplays().makeScreens()
         captureProtection = WindowsCaptureProtection(build: ProcessInfo.processInfo.operatingSystemVersion.patchVersion) { loom_shield_window(UInt64($0), $1) }
         filePanels = WindowsFilePanels(driver: HostFileDialogs(), deliver: Self.onMain)
         let previewBus = filePreviews ?? HostFilePreviews(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 })
@@ -198,9 +200,7 @@ public final class WindowsPlatform: HostServices {
     public func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { helpers.isolatedService(helper) }
 
     public static func copy(_ text: String) -> Bool {
-        let board = Platform.current.pasteboard
-        if let native = board as? WindowsPasteboard { return native.copyText(text) }
-        return board.copy(text)
+        (Platform.current as? WindowsPlatform)?.clipboard.copy(text) ?? Platform.current.pasteboard.copy(text)
     }
 
     #if os(Windows)
@@ -238,7 +238,7 @@ public final class WindowsPlatform: HostServices {
                                        links: program.map { WindowsLinkHandler(executable: $0, registry: HostRegistry()) }, microphone: microphone, address: address,
                                        base: (Platform.current as? WindowsPlatform)?.base ?? Platform.current, isolatedHelpers: ProcessIsolatedBackend(directory: IsolatedHelper.programs))
         Platform.install(platform)
-        (platform.screens as? WindowsScreens)?.follow()
+        HostDisplays.follow()
     }
     #endif
 }

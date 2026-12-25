@@ -146,8 +146,7 @@ public struct LoomRowPinHeldState {
         return changes
     }
 
-    public mutating func report(_ now: [String: Bool], to runtime: LoomRuntime) -> Bool {
-        let changes = update(now)
+    public static func report(_ changes: [LoomRowPinHeldChange], to runtime: LoomRuntime) -> Bool {
         guard !changes.isEmpty, runtime.hasHandler("rowPinHeld") else { return false }
         for change in changes {
             runtime.handle("rowPinHeld", [.string(change.id), .bool(change.held), .bool(change.away)])

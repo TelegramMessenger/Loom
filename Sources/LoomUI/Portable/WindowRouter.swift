@@ -80,7 +80,10 @@ extension LoomViewWindow: LoomRoutedWindow {
     }
 
     private func route(_ event: LoomInputEvent) -> Bool {
-        guard event.eventKind != .keyDown else { return router.key(event, isKeyWindow: { isKeyWindow }) == .invoked || focusedTextInput?.takesKey(event) == true }
+        if event.eventKind == .keyDown {
+            if LoomKeyNames.navigation(event.keyCode) == "escape", cancelTextDrag() { return true }
+            return router.key(event, isKeyWindow: { isKeyWindow }) == .invoked || focusedTextInput?.takesKey(event) == true
+        }
         guard event.eventKind != .keyUp else { return false }
         guard event.eventKind != .modifiersChanged else { return router.pointer(event, blocksSwipe: { false }) }
         if event.eventKind == .exited { pointerLeft(at: event.locationInWindow) } else { mouseLocationOutsideOfEventStream = event.locationInWindow }

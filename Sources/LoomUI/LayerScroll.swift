@@ -80,15 +80,7 @@ final class LoomLayerScrollMotion {
         return s
     }
 
-    private func bounces(_ e: Element) -> Bool {
-        guard let view else { return false }
-        return view.scrollElasticity != .none && e.style.elastic != .none
-    }
-
-    func bounces(_ e: Element, top: Bool) -> Bool {
-        guard bounces(e) else { return false }
-        return top ? e.style.elastic.top : e.style.elastic.bottom
-    }
+    func track(_ e: Element) -> LoomScrollStretch.Track { .init(e, bounces: view.map { $0.scrollElasticity != .none } ?? false) }
 
     func wheel(_ event: LoomInputEvent, at p: CGPoint, scrolling target: Element?) -> Bool {
         defer { refreshHover() }

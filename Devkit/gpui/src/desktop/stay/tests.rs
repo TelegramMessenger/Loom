@@ -210,9 +210,9 @@ fn a_hidden_window_keeps_the_place_it_had() {
             if shown {
                 HIDDEN.take();
             }
-            cx.update_window(main, |_, window, _| {
+            cx.update_window(main, |_, window, cx| {
                 window.toggle_fullscreen();
-                place::report(window);
+                place::report(window, cx);
             })
             .unwrap();
             assert_eq!(GOT.get(), reports);

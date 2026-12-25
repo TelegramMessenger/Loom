@@ -3,29 +3,14 @@ import Foundation
 import LoomCore
 import LoomNavigation
 
-public protocol LoomDocumentTextInput: AnyObject {
+public protocol LoomDocumentTextInput: LoomDocumentTextInputBase {
     var string: String { get }
-    var selection: NSRange { get }
-    var markedRange: NSRange { get }
-    var accessibility: LoomEditorAccessibility { get }
-    func setAccessibilityLabel(_ label: String?)
-    func accessibilitySelect(_ range: NSRange)
-    func accessibilityRect(for range: NSRange) -> CGRect
-    func insert(_ text: String, replacing range: NSRange)
-    func mark(_ text: String, selecting selection: NSRange, replacing range: NSRange)
-    func unmark()
     func paste(_ text: String)
     func select(_ range: NSRange)
-    func rect(for proposedRange: NSRange) -> (rect: CGRect, range: NSRange)?
-    func index(at point: CGPoint) -> Int
-    func handleKey(_ event: LoomInputEvent) -> Bool
     func performCommand(_ name: String) -> Bool
 }
 
 public extension LoomDocumentTextInput {
-    func setAccessibilityLabel(_ label: String?) {}
-    func handleKey(_ event: LoomInputEvent) -> Bool { false }
-
     var selectedText: String {
         if let editor = self as? LoomTextEditor { return editor.exportedText(in: editor.selection).string }
         let text = accessibility
@@ -72,6 +57,10 @@ extension LoomViewWindow {
     public var isPressingText: Bool { pressedTextInput != nil }
 
     public func textInput(at point: CGPoint) -> LoomView? { chain(from: root.hitTest(point)).lazy.compactMap { $0 as? LoomView }.first { $0.documentTextInput != nil } }
+
+    public func cancelTextDrag() -> Bool {
+        isPressingText && (LoomPortableInput.shared.pressedText?.documentTextInput as? LoomTypesetEditor)?.cancelTextDrag() == true
+    }
 
     func takesTextPress(_ event: LoomInputEvent) -> Bool? {
         guard event.eventKind == .primaryDragged || event.eventKind == .primaryUp, isPressingText else { return nil }

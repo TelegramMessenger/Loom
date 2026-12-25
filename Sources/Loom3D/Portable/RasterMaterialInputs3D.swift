@@ -9,6 +9,8 @@ final class RasterMaterialInputs3D: MaterialInputs3D {
         private let width, height: Int
         private var image: SceneSprite3D?
         private var sampler: RasterSampler3D?
+        private var space: LoomTextureReservation?
+        private var lacksSpace = false
 
         init?(_ spec: LoomShaderTextureSpec) {
             self.spec = spec
@@ -20,13 +22,20 @@ final class RasterMaterialInputs3D: MaterialInputs3D {
             case let .values(list, w, h):
                 guard let space = LoomTextureReservation(width: w, height: h) else { return nil }
                 (storage, width, height, values) = (space, w, h, list)
-            case .asset: (storage, width, height, values) = (nil, 0, 0, [])
-            case .element, .glyphs: return nil
+            case .asset, .element: (storage, width, height, values) = (nil, 0, 0, [])
+            case .glyphs: return nil
             }
         }
 
-        func use(_ next: SceneSprite3D?) {
+        func use(_ next: SceneSprite3D?, arrived: () -> Void = {}) {
             guard image !== next else { return }
+            (image, sampler, space) = (nil, nil, nil)
+            if case .element = spec.source, let picture = next?.levels.first {
+                space = LoomTextureReservation(width: picture.width, height: picture.height, mipmapped: spec.filter == .trilinear)
+                guard space != nil else { return lacksSpace = true }
+                if lacksSpace { arrived() }
+                lacksSpace = false
+            }
             image = next
             sampler = next.map { RasterSampler3D($0, spec, decodes: false) }
         }
@@ -55,10 +64,10 @@ final class RasterMaterialInputs3D: MaterialInputs3D {
         var images = false
         for (index, spec) in specs.enumerated() {
             switch spec.source {
-            case .asset: images = true
+            case .asset, .element: images = true
             case .values, .noise:
                 if slots[index] == nil { waiting[index] = spec }
-            case .element, .glyphs: break
+            case .glyphs: break
             }
         }
         hasImages = images
@@ -75,9 +84,13 @@ final class RasterMaterialInputs3D: MaterialInputs3D {
         }
     }
 
-    func loadImages(_ load: (String) -> SceneSprite3D?) {
+    func loadImages(_ load: (String) -> SceneSprite3D?, element: (String) -> SceneSprite3D? = { _ in nil }) {
         for case let slot? in slots {
-            if case let .asset(name) = slot.spec.source { slot.use(load(name)) }
+            switch slot.spec.source {
+            case let .asset(name): slot.use(load(name))
+            case let .element(id): slot.use(element(id), arrived: changed)
+            case .noise, .values, .glyphs: break
+            }
         }
     }
 

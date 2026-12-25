@@ -1,4 +1,5 @@
 @testable import LoomDesktop
+@testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -138,6 +139,151 @@ final class GlideTests: XCTestCase {
         XCTAssertEqual(glide(window, dy: -20), 3)
         XCTAssertEqual(offset(child, "inner"), 150)
         XCTAssertEqual(offset(window, "outer"), 0)
+    }
+
+    private func fling(_ screen: Screen, dx: Double = 0, dy: Double) -> HostWindow {
+        let host = HostWindow(id: 9)
+        host.screen = screen
+        HostWindow.glidesAfterLift = true
+        move(host, dx: dx, dy: dy)
+        XCTAssertFalse(host.lift())
+        return host
+    }
+
+    private func move(_ host: HostWindow, dx: Double = 0, dy: Double, times: Int = 12) {
+        for _ in 0..<times {
+            now += 0.008
+            host.scrolled(point, dx: dx, dy: dy, precise: true)
+            _ = host.screen?.scroll(point, dx: dx, dy: dy, precise: true)
+        }
+        now += 0.008
+    }
+
+    private func run(_ host: HostWindow, frames: Int = 90) {
+        for _ in 0..<frames {
+            now += 1.0 / 60
+            host.glide(at: now)
+            host.screen?.frame(size, scale: 1, time: now)
+        }
+    }
+
+    private let long = "ScrollView { Rect().frame(width: 200, height: 9000) }.id(\"list\")"
+
+    private func glides(_ element: Element, in screen: Screen) -> Bool { screen.glideOwner.map { $0.element === element && $0.time != nil } ?? false }
+
+    func testAFlickRunsOnAsOnTheMac() throws {
+        for (dy, way) in [(-8.0, 158.0), (-16, 397), (-32, 1000)] {
+            let screen = try open(long), host = fling(screen, dy: dy)
+            run(host, frames: 18)
+            XCTAssertTrue(glides(try XCTUnwrap(screen.runtime.root.find("list")), in: screen) || way < 200)
+            run(host)
+            XCTAssertEqual(offset(screen, "list"), -12 * dy + way, accuracy: 2)
+            XCTAssertFalse(glides(try XCTUnwrap(screen.runtime.root.find("list")), in: screen))
+        }
+    }
+
+    func testAWheelDoesNotGlide() throws {
+        let screen = try open(long), host = HostWindow(id: 9)
+        host.screen = screen
+        HostWindow.glidesAfterLift = true
+        for _ in 0..<5 {
+            now += 0.016
+            host.scrolled(point, dx: 0, dy: -40, precise: false)
+            _ = screen.scroll(point, dx: 0, dy: -40, precise: false)
+        }
+        run(host)
+        XCTAssertEqual(offset(screen, "list"), 200)
+        move(host, dy: -16)
+        run(host)
+        XCTAssertEqual(offset(screen, "list"), 200 + 12 * 16)
+        XCTAssertFalse(host.lift())
+        run(host)
+        XCTAssertEqual(offset(screen, "list"), 200 + 12 * 16)
+    }
+
+    func testAGlideThatIsCaughtOrTurnedStaysThere() throws {
+        let screen = try open(long), host = fling(screen, dy: -32)
+        run(host, frames: 6)
+        let caught = offset(screen, "list")
+        XCTAssertGreaterThan(caught, 12 * 32 + 200)
+        host.stopGlide()
+        run(host)
+        XCTAssertEqual(offset(screen, "list"), caught)
+        move(host, dy: -32)
+        XCTAssertFalse(host.lift())
+        run(host, frames: 6)
+        let turned = offset(screen, "list")
+        move(host, dy: 4, times: 6)
+        XCTAssertEqual(offset(screen, "list"), turned - 24)
+        XCTAssertFalse(host.lift())
+        run(host)
+        XCTAssertLessThan(offset(screen, "list"), turned - 24 - 50)
+    }
+
+    func testAScrollOfTheDocumentEndsAGlide() throws {
+        let screen = try open("""
+        import scroll
+        on top() { scroll.toOffset("list", 50, false) }
+        \(long)
+        """), host = fling(screen, dy: -32)
+        run(host, frames: 6)
+        XCTAssertGreaterThan(offset(screen, "list"), 600)
+        screen.send("top")
+        run(host)
+        XCTAssertEqual(offset(screen, "list"), 50)
+    }
+
+    func testAGlideRunsIntoRowsThatArrive() throws {
+        let screen = try open("""
+        state rows = 20
+        on more() { rows = 60 }
+        ScrollView { VStack(spacing: 0) { for row in range(rows) { Rect().frame(width: 200, height: 40) } } }.id("list")
+        """)
+        let host = fling(screen, dy: -32)
+        run(host, frames: 3)
+        screen.send("more")
+        var steps: [CGFloat] = []
+        for _ in 0..<90 {
+            let before = offset(screen, "list")
+            run(host, frames: 1)
+            steps.append(offset(screen, "list") - before)
+        }
+        XCTAssertEqual(steps[0], 56, accuracy: 2)
+        XCTAssertTrue(zip(steps, steps.dropFirst()).allSatisfy { $1 <= $0 + 1 && $1 >= 0 })
+        XCTAssertEqual(offset(screen, "list"), 12 * 32 + 1000, accuracy: 2)
+    }
+
+    func testAFlickBouncesAtTheEnd() throws {
+        let screen = try open("ScrollView { Rect().frame(width: 200, height: 700) }.id(\"list\")"), host = fling(screen, dy: -32)
+        var furthest: CGFloat = 0
+        for _ in 0..<90 {
+            run(host, frames: 1)
+            furthest = max(furthest, offset(screen, "list"))
+        }
+        XCTAssertGreaterThan(furthest, 515)
+        XCTAssertLessThan(furthest, 540)
+        XCTAssertEqual(offset(screen, "list"), 500)
+    }
+
+    func testAFlickWithReducedMotionStops() throws {
+        let known = LoomStandardLibrary.reduceMotionOverride
+        defer { LoomStandardLibrary.reduceMotionOverride = known }
+        LoomStandardLibrary.reduceMotionOverride = true
+        let screen = try open(long), host = HostWindow(id: 9)
+        host.screen = screen
+        move(host, dy: -32)
+        XCTAssertTrue(host.lift())
+        run(host)
+        XCTAssertEqual(offset(screen, "list"), 12 * 32)
+    }
+
+    func testAFlickTellsAViewItsMomentumAndItsEnd() throws {
+        let screen = try open("Rect().frame(width: 200, height: 200).onScroll { emit(\"wheel\", phase + \"/\" + momentumPhase) }"), host = fling(screen, dy: -16)
+        run(host)
+        XCTAssertEqual(events.filter { $0 == "wheel ended/" }.count, 1)
+        XCTAssertEqual(events.filter { $0 == "wheel /began" }.count, 1)
+        XCTAssertGreaterThan(events.filter { $0 == "wheel /changed" }.count, 20)
+        XCTAssertEqual(events.last, "wheel /ended")
     }
 
     func testAPagerSettlesWhenTheFingersLift() throws {
