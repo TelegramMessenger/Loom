@@ -131,6 +131,7 @@ final class Painter {
     private var held: [Held] = []
     private var lifted: [Held] = []
     private var front: (root: Element, canvas: Canvas)?
+    var holdsParts: Bool { awaitsRaised || !lifted.isEmpty }
     private var heldClips: [Held.Clip] = []
     var presentedElements: (() -> [Element])?
     private var presented: Set<ObjectIdentifier> = []
@@ -390,6 +391,8 @@ final class Painter {
         presented = next
         rows.removeAll()
     }
+
+    func skipTurn() { turn &+= 2 }
 
     func isPresented(_ e: Element) -> Bool { presented.contains(ObjectIdentifier(e)) }
 
@@ -1834,7 +1837,7 @@ final class Painter {
         if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: s.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
         if let roll = shown.roll, s.glyphRange.isNull {
             c.backgrounds(of: placed)
-            for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c) }
+            for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c, in: shown) }
         } else if let morph = shown.morph {
             for step in morph.letters.steps(at: time) {
                 draw(step, of: step.isNew ? morph.letters.new : morph.letters.old, in: step.isNew ? placed : morph.old, e, c, visible)
@@ -1854,10 +1857,11 @@ final class Painter {
         again(1.0 / 60)
     }
 
-    func draw(_ glyph: LoomCounterRoll.Glyph, of placed: Typesetter.Placed, _ c: Canvas) {
+    func draw(_ glyph: LoomCounterRoll.Glyph, of placed: Typesetter.Placed, _ c: Canvas, in shown: ShownContent? = nil) {
         guard var span = placed.content.spans.first, let baseline = placed.block.baselines.first else { return }
         span.text = glyph.text
-        let block = type.block(Typesetter.Key(spans: [span], width: .infinity, limit: 1, lineHeight: placed.content.lineHeight, secret: placed.content.secret))
+        let key = Typesetter.Key(spans: [span], width: .infinity, limit: 1, lineHeight: placed.content.lineHeight, secret: placed.content.secret)
+        let block = shown?.glyph(key, type) ?? type.block(key)
         let left = Double(placed.origin.x) + placed.block.lead(0, width: placed.width, align: placed.align) + glyph.x
         let x = left + glyph.advance / 2, y = Double(placed.origin.y) + baseline - span.face.size * Self.capHeight / 2
         let pose = LoomContentPose(offset: glyph.pose.offset * (placed.block.ascent + placed.block.descent), scale: glyph.pose.scale, opacity: glyph.pose.opacity)

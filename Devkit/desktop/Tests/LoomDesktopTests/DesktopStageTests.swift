@@ -318,6 +318,25 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertLessThan(CGFloat(try XCTUnwrap(columns.max())), 6 + ceil(label.size.width))
     }
 
+    func testAViewLetsGoOfASecretBeforeTheNextFrameAlsoAfterItsDocumentChanged() throws {
+        for changes in [false, true] {
+            let window = LoomViewWindow(size: CGSize(width: 200, height: 40)), source = "HStack { Text(\"\").secretText(\"phrase.0\").id(\"word\") }"
+            let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, trust: .app)
+            window.root.addSubview(view)
+            let stage = try DesktopStage(window, title: "Secret"), type = try XCTUnwrap(view.surface as? Screen).type
+            view.setSecretText("abandon", for: "phrase.0")
+            type.recorded = []
+            view.updateIfPending()
+            stage.screen.frame(window.root.frame.size, scale: 1, time: 0)
+            let drawn = type.recorded?.map(\.id) ?? []
+            type.recorded = nil
+            XCTAssertTrue(drawn.contains { loom_text_ascent($0) > 0 })
+            if changes { view.update(context: view.context, document: try LoomCompiler.compile(source.replacingOccurrences(of: "HStack", with: "VStack"))) }
+            view.setSecretText(nil, for: "phrase.0")
+            XCTAssertEqual(drawn.filter { loom_text_ascent($0) > 0 }.count, 0, "changes: \(changes)")
+        }
+    }
+
     func testAnElementHasItsOwnPicture() throws {
         let window = LoomViewWindow(size: CGSize(width: 60, height: 40)), source = "HStack(spacing: 0) { Rect().fill(\"#0000ff\").frame(width: 20, height: 40) VStack(spacing: 0) { Rect().fill(\"#ff0000\").frame(width: 10, height: 5) Rect().fill(\"#00ff00\").frame(width: 10, height: 5) }.id(\"part\") }"
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, trust: .app)
@@ -1437,6 +1456,91 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(try colors(points), ["green", "red", "blue"])
         view.isHidden = true
         XCTAssertEqual(try colors(points), ["green", "red", "blue"])
+    }
+
+    private func presentedCounter(_ text: String, _ order: LoomHostView.Order) throws -> (view: LoomView, screen: Screen, word: Element) {
+        let drew = Desktop.drawsFrames
+        addTeardownBlock { Desktop.drawsFrames = drew }
+        prepareDesktopText()
+        Desktop.drawsFrames = true
+        let view = LoomView(document: try LoomCompiler.compile("""
+        state open = "a1234"
+        ZStack(alignment: .topLeading) {
+            ZStack(alignment: .topLeading) { \(text).counter().id("word") }.frame(width: 100, height: 40).background("#00ff00").id("part")
+        }.frame(width: 200, height: 200, alignment: .topLeading)
+        """), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 300)), host = LoomPresentationHost(frame: CGRect(x: 50, y: 210, width: 100, height: 40))
+        page.addSubview(view)
+        page.addSubview(host, positioned: order, relativeTo: view)
+        try show(page)
+        view.setPresentationHosts([(try XCTUnwrap(view.element(id: "part")), host)])
+        settle()
+        return (view, try XCTUnwrap(view.surface as? Screen), try XCTUnwrap(view.element(id: "word")))
+    }
+
+    private func texts(of view: LoomView, showing secret: String?, _ draw: () -> Void) throws -> [UInt32] {
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        screen.type.recorded = []
+        defer { screen.type.recorded = nil }
+        view.setSecretText(secret, for: "code")
+        draw()
+        return screen.type.recorded?.map(\.id) ?? []
+    }
+
+    private func kept(_ texts: [UInt32]) -> Int { texts.filter { loom_text_ascent($0) > 0 }.count }
+
+    private func isRolling(_ word: Element, on screen: Screen) -> Bool { screen.painter.look(word).changes?.roll?.isRunning(at: screen.painter.time) == true }
+
+    func testASecretInAPresentedElementRollsBeforeItIsForgotten() throws {
+        for order in [LoomHostView.Order.above, .below] {
+            let (view, screen, word) = try presentedCounter("Text(\"\").secretText(\"code\")", order)
+            let old = try texts(of: view, showing: "a1234", settle)
+            XCTAssertGreaterThan(kept(old), 0, "\(order)")
+            let new = try texts(of: view, showing: "a1734") { draw(after: 0.02) }
+            XCTAssertGreaterThan(kept(new), 0, "\(order)")
+            for _ in 0..<3 {
+                XCTAssertTrue(isRolling(word, on: screen), "\(order)")
+                draw(after: 0.02)
+            }
+            settle()
+            XCTAssertFalse(isRolling(word, on: screen), "\(order)")
+            XCTAssertEqual(kept(old), 0, "\(order)")
+            XCTAssertGreaterThan(kept(new), 0, "\(order)")
+            _ = try texts(of: view, showing: nil, settle)
+            settle()
+            XCTAssertEqual(kept(new), 0, "\(order)")
+        }
+    }
+
+    func testASecretInAPresentedElementIsForgottenWhileItsViewIsHidden() throws {
+        for order in [LoomHostView.Order.above, .below] {
+            let (view, screen, word) = try presentedCounter("Text(\"\").secretText(\"code\")", order)
+            let old = try texts(of: view, showing: "a1234", settle), next = try texts(of: view, showing: "a1734") { draw(after: 0.02) }
+            XCTAssertTrue(isRolling(word, on: screen), "\(order)")
+            view.isHidden = true
+            draw(after: 0.02)
+            XCTAssertFalse(isRolling(word, on: screen), "\(order)")
+            settle()
+            XCTAssertEqual(kept(old), 0, "\(order)")
+            let last = try texts(of: view, showing: "a1834", settle)
+            XCTAssertEqual(kept(next), 0, "\(order)")
+            XCTAssertGreaterThan(kept(last), 0, "\(order)")
+            _ = try texts(of: view, showing: nil, settle)
+            settle()
+            XCTAssertEqual(kept(last), 0, "\(order)")
+        }
+    }
+
+    func testARollInAPresentedElementEndsWhenItsViewIsHidden() throws {
+        for order in [LoomHostView.Order.above, .below] {
+            let (view, screen, word) = try presentedCounter("Text(open)", order)
+            view.runtime.set("open", .string("a1734"))
+            draw(after: 0.02)
+            XCTAssertTrue(isRolling(word, on: screen), "\(order)")
+            view.isHidden = true
+            draw(after: 0.02)
+            XCTAssertFalse(isRolling(word, on: screen), "\(order)")
+        }
     }
 
     func testAProtectedPresentedElementKeepsTheWindowOutOfCaptures() throws {

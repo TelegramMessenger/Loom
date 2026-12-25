@@ -827,7 +827,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         let retired = runtime, secrets = retired.secretSlotNames
         var state: [String: Value] = [:]
         for slot in retired.document.state where !secrets.contains(slot.name) { state[slot.name] = retired.value(of: slot.name) }
-        let swipe = surface.allowsSwipe, secretTexts = surface.secretTexts, textRules = surface.textRules, cursor = surface.pointerCursor
+        let old = surface, swipe = old.allowsSwipe, secretTexts = old.secretTexts, textRules = old.textRules, cursor = old.pointerCursor
         retired.stopSources()
         retired.cancelPendingAwaits()
         retired.delegate = nil
@@ -837,7 +837,10 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         contextEnvironment = ContextEnvironment(context)
         surface = Self.surface(environment: contextEnvironment, for: next, context: context, state: state, trust: trust, gradientSpaces: gradientSpaces)
         surface.report(to: self)
-        for (name, text) in secretTexts { surface.setSecretText(text, for: name) }
+        for (name, text) in secretTexts {
+            old.setSecretText(nil, for: name)
+            surface.setSecretText(text, for: name)
+        }
         for (name, field) in secretFields { surface.bindSecretField(name, field) }
         retired.replacement = runtime
         dropRenderedText()

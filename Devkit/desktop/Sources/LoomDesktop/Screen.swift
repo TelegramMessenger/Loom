@@ -182,6 +182,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     #if os(Linux) || os(Windows)
     private var carried: Carried?
     #endif
+    private var holdsOldSecrets = false
     private var shown = false
     private var drawing = false
     private weak var frameRoot: Screen?
@@ -418,12 +419,27 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func setSecretText(_ text: String?, for name: String) {
         guard !name.isEmpty, type.setSecret(text, for: name) else { return }
+        holdsOldSecrets = true
+        for known in type.secretTexts.values where known.name == name {
+            known.element?.textLayout = nil
+            (known.element?.renderObject as? Look)?.forgetText()
+        }
         func relayout(_ e: Element) {
             if e.kind == .text, e.style.secretText == name { e.invalidateLayout() }
         }
         relayout(runtime.root)
         runtime.root.forEachDescendant(relayout)
         loom_host_redraw()
+    }
+
+    private func forgetOldSecrets(isAhead: Bool = false) {
+        guard holdsOldSecrets else { return }
+        holdsOldSecrets = isAhead
+        let turn = isAhead ? painter.turn - 1 : painter.turn
+        for known in type.secretTexts.values {
+            guard let look = known.element?.renderObject as? Look else { continue }
+            if look.forgetUndrawnText(generation: type.generation, turn: turn) { holdsOldSecrets = true }
+        }
     }
 
     func count(_ slot: String) -> Int { runtime.value(of: slot)?.asList?.count ?? 0 }
@@ -596,7 +612,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         painter.embed = embedded.map { find in { [weak self, weak rootScreen] name, element, canvas, rect, radii in
             if let self, let layer = self.raised[name] {
                 let isAhead = layer.presented != nil && rootScreen.map(layer.screen.isDrawn) != true
-                if isAhead { self.paintedAhead.append(layer.screen) }
+                if isAhead, !self.paintedAhead.contains(where: { $0 === layer.screen }) {
+                    self.paintedAhead.append(layer.screen)
+                    if !self.nestedBefore.values.contains(where: { $0 === layer.screen }) { layer.screen.painter.skipTurn() }
+                }
                 self.paint(layer, in: rect, radii, on: canvas, betweenFrames: isAhead)
                 return true
             }
@@ -787,6 +806,11 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         lifted.values.forEach { $0.painter.finishLifted() }
         raised.values.forEach { $0.screen.painter.finishRaised() }
         nested.values.forEach { $0.painter.finishRaised() }
+        func forget(_ child: Screen) { child.forgetOldSecrets(isAhead: paintedAhead.contains { $0 === child }) }
+        lifted.values.forEach(forget)
+        raised.values.forEach { forget($0.screen) }
+        nested.values.forEach(forget)
+        if !painter.holdsParts { forgetOldSecrets() }
         if paintedAhead.contains(where: { $0.painter.wasAwake && $0.painter.wake == nil && $0.painter.paced == nil }) { loom_host_wake(0) }
         paintedAhead = []
         drawnPointer = pointerLook

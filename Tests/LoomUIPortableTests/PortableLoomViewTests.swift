@@ -751,6 +751,7 @@ final class PortableLoomViewTests: XCTestCase {
         let first = surface
         view.update(context: view.context, document: try LoomCompiler.compile("state word = \"\"\nText(word).secretText(\"phrase.0\")"))
         XCTAssertFalse(surface === first)
+        XCTAssertEqual(first.secretTexts, [:])
         XCTAssertEqual(surface.secretTexts, ["phrase.0": "abandon"])
         XCTAssertEqual(view.runtime.value(of: "word"), "")
         view.setSecretText(nil, for: "phrase.0")

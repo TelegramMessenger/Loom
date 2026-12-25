@@ -617,6 +617,7 @@ final class TextRasterizer {
     }
 
     func store(_ key: Key, _ image: CGImage, box: TextBox) {
+        guard !box.key.secret else { return }
         box.rasterized = true
         if let host = box.key.host as? RegisteredHostTextIdentity {
             if image.bytesPerRow * image.height <= 256 * 1024 {
@@ -697,7 +698,7 @@ final class TextRasterizer {
         let key = TextRasterizer.key(box, color, size, scale, inset, align, space, mode: 3)
         if let cached = cache.get(key, owner: box.rasterOwner) { return cached }
         let image = TextRasterizer.draw(box, color: color, size: size, scale: scale, inset: inset, align: align, space: space)
-        cache.set(key, image, owner: box.rasterOwner)
+        if !box.key.secret { cache.set(key, image, owner: box.rasterOwner) }
         return image
     }
 

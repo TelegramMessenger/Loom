@@ -1842,7 +1842,7 @@ public final class TextSystem: TextMeasurer {
     func box(for k: TextKey) -> TextBox {
         if let b = cached(k, width: .greatestFiniteMagnitude) { hits += 1; return b }
         let b = layout(k, width: .greatestFiniteMagnitude, generation: nil) ?? TextBox(key: k, width: .greatestFiniteMagnitude, lines: [], origins: [], size: .zero)
-        insert(b, generation: nil)
+        if !k.secret { insert(b, generation: nil) }
         return b
     }
 
