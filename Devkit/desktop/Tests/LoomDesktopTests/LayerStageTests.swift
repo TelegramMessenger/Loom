@@ -686,6 +686,30 @@ final class LayerStageTests: XCTestCase {
         }
     }
 
+    func testANarrowPartAtARoundCornerIsCutByTheWholeCorner() throws {
+        let blue = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1), parts = [CGRect(x: 0, y: 0, width: 94, height: 100), CGRect(x: 94, y: 0, width: 6, height: 100)]
+        let picture = try XCTUnwrap(LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: (0 ..< 4).flatMap { _ in [255, 0, 0, 255] as [UInt8] }))
+        for (isLayer, isPicture) in [(false, false), (true, false), (true, true)] {
+            let back = LoomHostView(frame: CGRect(origin: .zero, size: size)), card = LoomHostView(frame: CGRect(x: 100, y: 50, width: 100, height: 100)), target = try XCTUnwrap(card.layer)
+            back.backgroundColor = .white
+            back.addSubview(card)
+            (target.cornerRadius, target.masksToBounds) = (30, true)
+            for frame in parts {
+                if isLayer {
+                    let part = SimpleLayer(frame: frame)
+                    if isPicture { part.contents = picture } else { part.backgroundColor = blue }
+                    target.addSublayer(part)
+                } else {
+                    let part = LoomHostView(frame: frame)
+                    part.backgroundColor = blue
+                    card.addSubview(part)
+                }
+            }
+            try show(back)
+            XCTAssertEqual(try colors([(190, 55), (190, 62), (197, 62), (197, 72), (197, 128), (197, 138), (110, 55), (110, 62)]), ["clear", "blue", "clear", "blue", "blue", "clear", "clear", "blue"], "\(isLayer) \(isPicture)")
+        }
+    }
+
     func testAFaintViewKeepsItsColoursWhileItsBoundsPlay() throws {
         try staged { back, pass in
             let card = LoomView(document: try LoomCompiler.compile("meta background = \"clear\"\nZStack(alignment: .topLeading) { Rect().fill(\"#0000ff\").frame(width: 100, height: 160) }.frame(width: 200, height: 160, alignment: .topLeading)"),

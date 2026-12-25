@@ -1,5 +1,5 @@
 use super::{Fill, Group, Item, LoomSpeck, Shape, Stage, corners, group::MAX_DEPTH, loom_glass_supported, on_pixels, rect, soft, stage, text};
-use crate::desktop::{blend::Blend, blur::REACH};
+use crate::desktop::{blend::Blend, blur::REACH, media::Draw};
 use gpui::{Bounds, CornerCurve, Corners, Edges, Hsla, Pixels, Point, point, px, size};
 use safer_ffi::prelude::*;
 
@@ -112,6 +112,15 @@ impl Corner {
         let y = f32::from((self.center.y - ink.top()).max(ink.bottom() - self.center.y));
         x.hypot(y) <= f32::from(self.square.size.width) - edge
     }
+
+    fn rounds(&self, draw: &Draw, slack: f32) -> bool {
+        let seen = draw.bounds.intersect(&draw.image);
+        let radius = f32::from((self.radius)(&draw.radii).min(seen.size.width.min(seen.size.height) / 2.));
+        let x = f32::from(if self.center.x > self.square.left() { self.center.x - seen.left() } else { seen.right() - self.center.x });
+        let y = f32::from(if self.center.y > self.square.top() { self.center.y - seen.top() } else { seen.bottom() - self.center.y });
+        let (limit, distance) = (f32::from(self.square.size.width) + slack, (x - radius).max(0.).hypot((y - radius).max(0.)));
+        radius > 0. && x.max(y) <= limit && (distance == 0. || distance + radius <= limit)
+    }
 }
 
 fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>, curve: CornerCurve, scale: f32) -> bool {
@@ -126,7 +135,7 @@ fn sticks_out(item: &Item, clip: &Bounds<Pixels>, radii: &Corners<Pixels>, curve
     Corner::all(clip, radii).any(|corner| {
         corner.square.intersects(&ink)
             && !(curve == CornerCurve::Circular && corner.holds(&ink, edge))
-            && !matches!(&item.shape, Shape::Image(draw) if (corner.radius)(&draw.radii) > Pixels::ZERO)
+            && !matches!(&item.shape, Shape::Image(draw) if corner.rounds(draw, edge / 4.))
     })
 }
 
@@ -632,6 +641,41 @@ mod tests {
                 }
                 assert!(kept > 0 && cut > 0, "{radius} {kept} {cut}");
             }
+        }
+        reset();
+    }
+
+    #[test]
+    fn a_picture_without_room_for_its_corner_is_cut() {
+        let _guard = exclusive();
+        let data = soft::bitmap(1, 1, vec![255; 4]).unwrap();
+        let is_cut = |[x, y, w, h]: [f32; 4], radius: f32| {
+            reset();
+            start();
+            loom_clip_push(100., 100., 100., 80.);
+            loom_round_begin();
+            let place = rect(x, y, w, h);
+            super::super::image(Draw { bounds: place, image: place, radii: corners(0., radius, 0., 0.), opacity: 1., data: data.clone() });
+            loom_round_end(100., 100., 100., 80., 0., 20., 0., 0., false);
+            loom_clip_pop();
+            !groups().is_empty()
+        };
+        for (place, radius, expected) in [
+            ([100., 100., 100., 80.], 20., false),
+            ([160., 100., 40., 80.], 20., false),
+            ([161., 100., 39., 80.], 20., false),
+            ([170., 100., 30., 80.], 20., true),
+            ([194., 100., 6., 80.], 20., true),
+            ([100., 100., 100., 6.], 20., true),
+            ([140., 100., 60., 60.], 100., false),
+            ([152., 104., 44., 44.], 22., false),
+            ([150., 101., 49., 49.], 6., true),
+            ([100., 80., 110., 80.], 8., true),
+            ([110., 100., 120., 120.], 60., true),
+            ([100., 100., 100., 80.], 0., true),
+            ([110., 130., 90., 50.], 0., false),
+        ] {
+            assert_eq!(is_cut(place, radius), expected, "{place:?} {radius}");
         }
         reset();
     }

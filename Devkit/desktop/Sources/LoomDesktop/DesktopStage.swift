@@ -906,7 +906,7 @@ final class DesktopStage: LoomWindowSystem {
                 for index in members.indices { members[index].cut(by: round) }
                 return
             }
-            let own = shape
+            let own = shape.fitted(to: clip.size)
             var rest = round
             if turn == 0, !round.isContinuous {
                 let places = Rounding(rect: round.rect).shared(with: clip)
