@@ -82,18 +82,18 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertEqual(screen.accessNodes().count, 0)
     }
 
-    func testTextFadesFromTheShownTextWhenInterrupted() throws {
+    func testAChangeDuringASwapStartsAgainFromTheLastText() throws {
         let stage = try Stage("state text = \"one\"\nVStack { Text(text).contentTransition(\"fade\") }")
         XCTAssertNil(stage.paint(at: 0))
         stage.set("text", "two")
         XCTAssertNotNil(stage.paint(at: 1))
         XCTAssertNotNil(stage.paint(at: 1.1))
-        let before = try XCTUnwrap(stage.shown().swap)
+        XCTAssertEqual(try stage.shown().swap?.old.placed.string, "one")
         stage.set("text", "three")
         XCTAssertNotNil(stage.paint(at: 1.1))
-        let after = try XCTUnwrap(stage.shown().swap).leaving(at: 1.1)
-        XCTAssertEqual(after.map(\.content.placed.string), ["one", "two"])
-        XCTAssertEqual(after.map(\.pose), [before.leaving(at: 1.1)[0].pose, before.entering(at: 1.1)])
+        XCTAssertEqual(try stage.shown().swap?.old.placed.string, "two")
+        XCTAssertEqual(try stage.shown().swap?.progress(at: 1.1), 0)
+        XCTAssertNotNil(stage.paint(at: 1.3))
         XCTAssertNil(stage.paint(at: 1.4))
         XCTAssertNil(try stage.shown().swap)
     }
@@ -106,7 +106,7 @@ final class ContentTransitionTests: XCTestCase {
         stage.set("text", "three")
         stage.set("moves", true)
         XCTAssertNotNil(stage.paint(at: 2))
-        XCTAssertEqual(try stage.shown().swap?.leaving(at: 2).map(\.content.placed.string), ["two"])
+        XCTAssertEqual(try stage.shown().swap?.old.placed.string, "two")
     }
 
     func testAStreamKeepsTheSharedWordsAndRevealsTheRest() throws {
@@ -166,7 +166,7 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertNil(mixed.paint(at: 1.1))
     }
 
-    func testReducedMotionDoesNotMoveContent() throws {
+    func testReducedMotionStopsNumbersAndLeavesTheRestToTheDocument() throws {
         let stage = try Stage("state n = 1\nVStack { Text(\"\\(n)\").counter() Text(\"\\(n)\").contentTransition(\"pushNumeric\") }")
         stage.painter.reducesMotion = true
         XCTAssertNil(stage.paint(at: 0))
@@ -177,39 +177,49 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertNil(push.paint(at: 0))
         push.set("n", 2)
         XCTAssertNotNil(push.paint(at: 1))
-        XCTAssertEqual(try push.shown().swap?.entering(at: 1), LoomContentPose(opacity: 0))
+        XCTAssertEqual(try push.shown().swap?.transition.move, .push(from: .bottom))
     }
 
-    func testChangedTextDoesNotMoveTwiceInsideAnAnimatedFrame() throws {
+    func testAChangedTextTakesItsWholeViewAlong() throws {
         prepareDesktopText()
-        for (modifier, moves) in [("", true), (".animation(duration: 1)", false)] {
-            let stage = try Stage("state text = \"a long line\"\nVStack { Text(text).contentTransition(\"fade\")\(modifier) }.fillWidth()")
-            XCTAssertNil(stage.paint(at: 0))
-            stage.set("text", "x")
-            XCTAssertNotNil(stage.paint(at: 1))
-            let shown = try stage.shown(), leaving = try XCTUnwrap(shown.swap?.leaving(at: 1).first)
-            XCTAssertEqual(leaving.content.origin != shown.frame.origin, moves, modifier)
+        for modifiers in [
+            "", ##".background("#d0e0ff").cornerRadius(6).border(on ? "#2e7d32" : "#ff3b30", 2)"##, ##".shadow(color: "#ff0000", radius: 3, x: 0, y: 2, opacity: 1)"##, ".rotation(30)", ".scale(1.5)", ".opacity(0.5)",
+            ##".foreground(on ? "#ff3b30" : "#34c759")"##, ".offset(x: on ? 20 : -20)",
+        ] {
+            for (name, progress) in [("push", 0.25), ("pushUp", 0.75)] {
+                let transition = try XCTUnwrap(LoomContentTransition.text(name, from: "One", to: "Two", reducesMotion: false))
+                try SwapPicture.assertMoves("Text(on ? \"Two\" : \"One\").fontSize(16).frame(width: 40, height: 24)\(modifiers).contentTransition(\"\(name)\")", transition, by: CGSize(width: 40, height: 24), at: progress)
+            }
         }
     }
 
-    func testLeavingTextStaysInPlaceWhenItsViewMovesAgain() throws {
-        let stage = try Stage("""
-        state text = "one"
-        state moved = false
-        VStack { Text(text).contentTransition("fade").frame(width: text == "two" ? 100 : 20).offset(x: moved ? 30 : 0).animation(duration: 1, curve: "linear") }.fillWidth()
-        """)
-        func places(at time: Double) throws -> [CGPoint] {
-            XCTAssertNotNil(stage.paint(at: time))
-            let shown = try stage.shown()
-            return try XCTUnwrap(shown.swap).leaving(at: time).map { CGPoint(x: $0.content.origin.x - shown.frame.minX, y: $0.content.origin.y - shown.frame.minY) }
+    func testAFadeMixesBothPictures() throws {
+        prepareDesktopText()
+        let fade = try XCTUnwrap(LoomContentTransition.text("fade", from: "a", to: "b", reducesMotion: false))
+        for (old, new, modifiers) in [("Total 124", "Total 125", ""), ("One", "Eleven", ##".padding(6).background(on ? "#ffd0d0" : "#d0e0ff")"##), ("One", "", "")] {
+            try SwapPicture.assertMixes("Text(on ? \"\(new)\" : \"\(old)\").fontSize(16)\(modifiers).contentTransition(\"fade\")", fade)
         }
+        let crossfade = try XCTUnwrap(LoomContentTransition.image(0.4, from: .plain, to: .plain, hosted: false))
+        try SwapPicture.assertMixes(##"Image(on ? "new" : "old").frame(width: 40, height: 40).background("#d0e0ff").crossfade(0.4, hosted: true)"##, crossfade)
+    }
+
+    func testATextThatIsDrawnTwiceKeepsItsSwap() throws {
+        let stage = try Stage("state text = \"one\"\nVStack { Text(text).contentTransition(\"push\").replicate(2, x: 40) }")
         XCTAssertNil(stage.paint(at: 0))
         stage.set("text", "two")
-        XCTAssertEqual(try places(at: 1), [.zero])
-        stage.set("text", "three")
-        XCTAssertEqual(try places(at: 1.05), [.zero, .zero])
-        stage.set("moved", true)
-        XCTAssertEqual(try places(at: 1.1), [.zero, .zero])
+        XCTAssertNotNil(stage.paint(at: 1))
+        XCTAssertNotNil(stage.paint(at: 1.1))
+        XCTAssertEqual(try stage.shown().swap?.old.placed.string, "one")
+    }
+
+    func testATextOutsideTheWindowSwapsWithoutFrames() throws {
+        let stage = try Stage("state text = \"one\"\nVStack { Text(text).contentTransition(\"push\").offset(x: 400) }")
+        XCTAssertNil(stage.paint(at: 0))
+        stage.set("text", "two")
+        XCTAssertNil(stage.paint(at: 1))
+        XCTAssertNotNil(try stage.shown().swap)
+        XCTAssertNil(stage.paint(at: 2))
+        XCTAssertNil(try stage.shown().swap)
     }
 
     func testACounterKeepsItsPlaceWhenItsViewMovesAgain() throws {
@@ -279,10 +289,10 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertEqual(painted(at: 0), ["a 1.0"])
         screen.show(["on": true])
         XCTAssertEqual(painted(at: 1), ["a 1.0"])
-        XCTAssertEqual(painted(at: 1.075), ["a 0.75", "b 0.25"])
+        XCTAssertEqual(painted(at: 1.075), ["a 1.0", "b 1.0"])
         screen.show(["on": false])
-        XCTAssertEqual(painted(at: 1.075), ["a 0.75", "b 0.25"])
-        XCTAssertEqual(painted(at: 1.195), ["a 0.45", "b 0.15", "a 0.4"])
+        XCTAssertEqual(painted(at: 1.075), ["b 1.0"])
+        XCTAssertEqual(painted(at: 1.195), ["b 1.0", "a 1.0"])
         XCTAssertEqual(painted(at: 1.5), ["a 1.0"])
     }
 
@@ -320,7 +330,7 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertEqual(painted(at: 0), initial)
         screen.show(["tall": true])
         XCTAssertEqual(painted(at: 1), initial)
-        XCTAssertEqual(painted(at: 1.15), [Layer(name: "wide", size: wide, opacity: 0.5), Layer(name: "tall", size: tall, opacity: 0.5)])
+        XCTAssertEqual(painted(at: 1.15), [Layer(name: "wide", size: wide, opacity: 1), Layer(name: "tall", size: tall, opacity: 1)])
         XCTAssertEqual(painted(at: 1.4), [Layer(name: "tall", size: tall, opacity: 1)])
     }
 

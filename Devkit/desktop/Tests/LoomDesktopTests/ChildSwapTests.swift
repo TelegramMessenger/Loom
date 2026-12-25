@@ -39,7 +39,6 @@ final class ChildSwapTests: XCTestCase {
         turn(screen, to: 1, at: 1)
         let swapped = try children(screen)
         XCTAssertTrue(swapped.old.contains { $0.element === first && $0.isGone })
-        XCTAssertEqual(swapped.entered.map { $0.style.id }, ["new"])
         XCTAssertNotNil(screen.painter.wake)
         screen.frame(size, scale: 1, time: 1.1)
         XCTAssertNotNil(swapped.swap)
@@ -67,6 +66,26 @@ final class ChildSwapTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(swapped.swap).isRunning(at: 1.24), false)
     }
 
+    func testAPushedContainerTakesItsWholeViewAlong() throws {
+        let pages = ##"ZStack { if on { Rect().fill("#ff3b30").frame(width: 30, height: 20) } else { Rect().fill("#3478f6").frame(width: 40, height: 10) } }.frame(width: 40, height: 20)"##
+        for modifiers in ["", ".clip()", ##".background("#c8e6c9").cornerRadius(6).border("#2e7d32", 2)"##, ##".shadow(color: "#000000", radius: 6, x: 0, y: 3, opacity: 0.6)"##, ".opacity(0.5)", ".rotation(20)"] {
+            for (name, progress) in [("pushFromLeft", 0.25), ("pushFromRight", 0.75), ("moveInFromTop", 0.25)] {
+                let transition = LoomContentTransition.container(name, animation: 0, rightToLeft: false)
+                try SwapPicture.assertMoves("\(pages)\(modifiers).contentTransition(\"\(name)\")", transition, by: CGSize(width: 40, height: 20), at: progress)
+            }
+        }
+    }
+
+    func testAFadedContainerMixesBothPictures() throws {
+        for (name, old, new, modifiers) in [
+            ("fade", "#3478f6", "#ff3b30", ""), ("fadeWithDefaultTiming", "#3478f680", "#ff3b3080", ##".padding(10).background("#c8e6c9").cornerRadius(10).clip()"##),
+            ("fade", "#3478f6", "#ff3b30", ##".opacity(0.5).shadow(color: "#000000", radius: 6, x: 0, y: 3, opacity: 0.6)"##),
+        ] {
+            let pages = "if on { Rect().fill(\"\(new)\").frame(width: 60, height: 40) } else { Rect().fill(\"\(old)\").frame(width: 40, height: 50) }"
+            try SwapPicture.assertMixes("ZStack { Rect().fill(\"#c8e6c9\").frame(width: 80, height: 30); \(pages) }\(modifiers).contentTransition(\"\(name)\")", .container(name, animation: 0, rightToLeft: false))
+        }
+    }
+
     func testAnEmptyNameSwapsAtOnce() throws {
         let screen = try open("")
         turn(screen, to: 1, at: 1)
@@ -85,7 +104,6 @@ final class ChildSwapTests: XCTestCase {
         let screen = try open("pushFromRight", beside: "Rect().fill(.red).frame(width: 10, height: 10).id(\"stays\")")
         turn(screen, to: 1, at: 1)
         XCTAssertEqual(try children(screen).old.map(\.isGone), [false, true])
-        XCTAssertEqual(try children(screen).entered.map { $0.style.id }, ["new"])
     }
 
     func testAMovingChildLeavesWithTheOldPageFromItsOldPlace() throws {
@@ -110,7 +128,7 @@ final class ChildSwapTests: XCTestCase {
                 _ = screen.runtime.handle("turn", [])
                 drawn = []
                 screen.frame(size, scale: 1, time: 1)
-                XCTAssertEqual(drawn.first, 10, transition + stays)
+                XCTAssertEqual(transition == "pushFromRight" ? drawn.last : drawn.first, 10, transition + stays)
                 guard transition == "moveInFromTop" else { continue }
                 drawn = []
                 screen.frame(size, scale: 1, time: 1.5)
@@ -169,7 +187,7 @@ final class ChildSwapTests: XCTestCase {
         XCTAssertNotEqual(old, new)
         for transition in ["fade", "pushFromRight", "moveInFromTop"] {
             let start = try shot(transition, turn), half = try shot(transition, turn, .wait(5))
-            XCTAssertEqual(start == old, transition == "fade", transition)
+            XCTAssertEqual(start, old, transition)
             XCTAssertEqual(Set([start, half, new]).count, 3, transition)
             XCTAssertEqual(try shot(transition, turn, .wait(11)), new, transition)
         }

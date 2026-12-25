@@ -1002,24 +1002,7 @@ final class Renderer {
     }
 
     static func containerTransition(_ e: Element) -> CATransition {
-        let swap = LoomContainerSwap(e.style.contentTransition, animation: e.style.animation, rightToLeft: e.rightToLeft)
-        let t = CATransition()
-        t.duration = swap.duration
-        if swap.easesOut { t.timingFunction = CAMediaTimingFunction(name: .easeOut) }
-        switch swap.move {
-        case .fade:
-            t.type = .fade
-        case .pushFromLeft:
-            t.type = .push
-            t.subtype = .fromLeft
-        case .pushFromRight:
-            t.type = .push
-            t.subtype = .fromRight
-        case .moveInFromTop:
-            t.type = .moveIn
-            t.subtype = .fromTop
-        }
-        return t
+        CATransition(.container(e.style.contentTransition, animation: e.style.animation, rightToLeft: e.rightToLeft))
     }
 
     static func sideOpacity(from: Float?, to: Float?, curve: LoomTransition.Side.Curve?, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {

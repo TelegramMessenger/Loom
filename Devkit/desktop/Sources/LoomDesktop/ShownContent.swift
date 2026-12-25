@@ -11,16 +11,17 @@ final class ShownContent {
         let placed: Typesetter.Placed
         let count: String?
         let frame: CGRect
+        let look: Shown
     }
 
     private var link: ElementLink
     private var turn = 0
     private var text: Text?
     private(set) var face: Face?
-    private(set) var swap: LoomContentSwap<(placed: Typesetter.Placed, origin: CGPoint)>?
+    private(set) var swap: LoomContentSwap<(placed: Typesetter.Placed, look: Shown)>?
     private(set) var morph: (letters: LoomTextMorph, old: Typesetter.Placed)?
     private(set) var stream: StreamedText?
-    private(set) var fade: LoomContentSwap<Face>?
+    private(set) var fade: LoomContentSwap<Face?>?
     private(set) var roll: LoomCounterRoll? {
         didSet { if roll == nil { secretGlyphs = [:] } }
     }
@@ -45,19 +46,19 @@ final class ShownContent {
         return follows
     }
 
-    func show(_ next: Typesetter.Placed, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: Bool, splits: Bool, at time: Double) -> Bool {
+    func show(_ next: Typesetter.Placed, _ look: Shown, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: Bool, splits: Bool, at time: Double) -> Bool {
         guard turn != self.turn || link !== e.link || text?.placed.isLaid(like: next) != true else { return false }
         let s = e.style, follows = follows(e, turn), before = text
         let count = before?.placed.isLaid(like: next) == true ? before?.count : s.counterCount
-        let shown = Text(placed: next, count: count, frame: e.frame.offsetBy(dx: s.offsetX, dy: s.offsetY))
-        let old = moves ? before.map { Text(placed: $0.placed, count: $0.count, frame: shown.frame) } : before
+        let shown = Text(placed: next, count: count, frame: e.frame.offsetBy(dx: s.offsetX, dy: s.offsetY), look: look)
+        let old = moves ? before.map { Text(placed: $0.placed, count: $0.count, frame: shown.frame, look: $0.look) } : before
         text = shown
         if !follows || swap?.isRunning(at: time) == false { swap = nil }
         if !follows || morph?.letters.isRunning(at: time) == false { morph = nil }
         if !follows || roll?.isRunning(at: time) == false { roll = nil }
         if !secretGlyphs.isEmpty { secretGlyphs = secretGlyphs.filter { $0.value.turn == turn - 1 } }
         if !follows || s.contentTransition != "stream" || reducesMotion || stream?.isRunning(at: time) == false { stream = nil }
-        if swap == nil, roll == nil, stream == nil {
+        if roll == nil, stream == nil {
             carried = .zero
         } else if moves, let before {
             carried.x += shown.frame.minX - before.frame.minX
@@ -85,10 +86,7 @@ final class ShownContent {
                 return true
             }
             guard let transition = LoomContentTransition.text(s.contentTransition, from: old.placed.string, to: next.string, reducesMotion: reducesMotion) else { return true }
-            var swap = swap ?? LoomContentSwap()
-            let origin = LoomContentTransition.origin(leaving: old.frame, for: shown.frame)
-            swap.replace((old.placed, CGPoint(x: origin.x - carried.x, y: origin.y - carried.y)), with: transition, at: time)
-            self.swap = swap
+            swap = LoomContentSwap(from: (old.placed, old.look), transition, at: time)
         } else if !next.matches(old.placed) || reducesMotion {
             roll = nil
         } else if next.string != old.placed.string {
@@ -124,6 +122,7 @@ final class ShownContent {
     }
 
     func show(_ next: Face, _ e: Element, _ images: Images, turn: Int, at time: Double) -> Bool {
+        guard turn != self.turn || link !== e.link else { return false }
         let follows = follows(e, turn)
         if !follows || fade?.isRunning(at: time) == false { fade = nil }
         guard next != face else { return false }
@@ -133,9 +132,7 @@ final class ShownContent {
             return false
         }
         if !next.name.isEmpty, images.loading(next.name) { return false }
-        var fade = fade ?? LoomContentSwap()
-        fade.replace(wasEmpty ? nil : face, with: transition, at: time)
-        (self.face, self.fade) = (next, fade)
+        (self.face, fade) = (next, LoomContentSwap(from: wasEmpty ? nil : face, transition, at: time))
         return true
     }
 }

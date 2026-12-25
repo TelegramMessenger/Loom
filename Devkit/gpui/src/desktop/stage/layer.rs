@@ -165,6 +165,12 @@ fn placed(group: Group, bounds: Bounds<Pixels>) -> Item {
     Item { clip: bounds, shape: Shape::Group(group, bounds), curve: CornerCurve::Circular }
 }
 
+fn masked(region: Bounds<Pixels>, mask: (Bounds<Pixels>, Corners<Pixels>, CornerCurve), alpha: f32) -> [Item; 3] {
+    let (bounds, radii, curve) = mask;
+    let shape = Shape::Quad(bounds, radii, Fill::Solid(Hsla { h: 0., s: 0., l: 0., a: alpha }), Edges::default(), Hsla::transparent_black());
+    [placed(Group::Keep { clears: true }, region), Item { clip: region, shape, curve }, placed(Group::Mask, region)]
+}
+
 impl Stage {
     pub(super) fn depth(&self) -> usize {
         self.layering.fades.len() + self.layering.rounds.len() + self.groups.len()
@@ -262,6 +268,33 @@ pub fn loom_mix_end(mode: u32, linear: bool, opacity: f32) -> bool {
 }
 
 #[ffi_export]
+pub fn loom_cross_end(progress: f32) -> bool {
+    stage(|s| {
+        let Some((new, old)) = s.layering.fades.pop().zip(s.layering.fades.pop()) else { return false };
+        let is_valid = progress > 0. && progress <= 1.;
+        if old >= s.frame.items.len() {
+            return is_valid;
+        }
+        let covered = if is_valid { covered(&s.frame.items[old..]) } else { None };
+        let is_done = covered.and_then(|(whole, _)| s.region(whole)).is_some_and(|region| {
+            s.keep(new, true, region);
+            s.frame.items.extend(masked(region, (region, Corners::default(), CornerCurve::Circular), progress));
+            if !s.keeps_groups() {
+                return soft::flatten(s, old, None, &[], 1.);
+            }
+            s.keep(old, true, region);
+            s.frame.items.push(placed(Group::Over(1.), region));
+            true
+        });
+        if !is_done {
+            s.frame.items.truncate(old);
+            s.layers.forget(old);
+        }
+        is_done
+    })
+}
+
+#[ffi_export]
 pub fn loom_round_begin() {
     stage(|s| {
         let start = s.frame.items.len();
@@ -283,12 +316,10 @@ pub fn loom_round_end(x: f32, y: f32, w: f32, h: f32, a: f32, b: f32, c: f32, d:
             return soft::cut_corners(s, start, clip, soft::sides(&radii));
         }
         let bands = if s.layers.start().is_some() { vec![clip] } else { bands(clip, &radii, curve, s.scale) };
-        let black = Fill::Solid(Hsla { h: 0., s: 0., l: 0., a: 1. });
         for band in bands {
             let Some(region) = s.region(band) else { continue };
             s.keep(start, false, region);
-            let shape = Item { clip: region, shape: Shape::Quad(clip, radii, black, Edges::default(), Hsla::transparent_black()), curve };
-            s.frame.items.extend([placed(Group::Keep { clears: true }, region), shape, placed(Group::Mask, region)]);
+            s.frame.items.extend(masked(region, (clip, radii, curve), 1.));
         }
     });
 }
@@ -677,6 +708,38 @@ mod tests {
     }
 
     #[test]
+    fn a_cross_fade_keeps_both_pictures_in_the_area_that_they_cover() {
+        let _guard = exclusive();
+        reset();
+        start();
+        let pictures = |old: (f32, f32), new: (f32, f32)| {
+            assert!(loom_fade_begin());
+            square(old.0, old.1);
+            assert!(loom_fade_begin());
+            square(new.0, new.1);
+        };
+        square(300., 300.);
+        pictures((10., 10.), (30., 20.));
+        assert!(loom_cross_end(0.25));
+        let (region, kept) = (rect(9., 9., 62., 52.), Group::Keep { clears: true });
+        assert_eq!(groups(), [(1, kept, region), (3, kept, region), (5, kept, region), (7, Group::Mask, region), (8, Group::Over(1.), region)]);
+        assert!(STAGE.with_borrow(|s| matches!(s.frame.items[6].shape, Shape::Quad(bounds, _, Fill::Solid(veil), ..) if bounds == region && veil.a == 0.25)));
+        let drawn = count();
+        for progress in [0., -0.5, 1.5, f32::NAN] {
+            pictures((10., 10.), (30., 20.));
+            assert!(!loom_cross_end(progress));
+            assert_eq!(count(), drawn, "{progress}");
+        }
+        assert!(loom_fade_begin() && loom_fade_begin());
+        assert!(loom_cross_end(0.5));
+        pictures((500., 10.), (10., 500.));
+        assert!(loom_cross_end(0.5));
+        assert_eq!(count(), drawn);
+        assert!(!loom_cross_end(0.5));
+        reset();
+    }
+
+    #[test]
     fn nested_layers_stop_at_the_deepest_level() {
         let _guard = exclusive();
         reset();
@@ -742,6 +805,7 @@ mod shots {
 
     thread_local! {
         static LOOK: Cell<(bool, u32, f32)> = const { Cell::new((false, 0, 0.)) };
+        static HAS_EFFECTS: Cell<bool> = const { Cell::new(true) };
     }
 
     fn faded_words() {
@@ -775,6 +839,31 @@ mod shots {
                 let most = plain.pixels().zip(grouped.pixels()).flat_map(|(a, b)| a.0.into_iter().zip(b.0)).map(|(a, b)| a.abs_diff(b)).max().unwrap();
                 assert!(most <= 1, "{behind:08x} {opacity} {most}");
                 assert!(plain.pixels().any(|pixel| pixel != plain.get_pixel(0, 0)));
+            }
+        }
+    }
+
+    #[test]
+    fn a_cross_fade_is_the_mix_of_both_pictures() {
+        fn crossed() {
+            quad(0., 0., 60., 0x204060ff);
+            assert!(loom_fade_begin());
+            quad(4., 4., 32., 0xff0000ff);
+            quad(4., 4., 8., 0x00ff0080);
+            assert!(loom_fade_begin());
+            quad(20., 4., 32., 0xffffffff);
+            assert!(loom_cross_end(0.25));
+        }
+        for (name, effects) in [("group", true), ("software", false)] {
+            HAS_EFFECTS.set(effects);
+            let shot = shot(name, 60., || {
+                if !HAS_EFFECTS.get() {
+                    crate::desktop::glass::set_window_effects(false);
+                }
+                crossed();
+            });
+            for (x, y, color) in [(56., 30., 0x204060), (8., 8., 0x687018), (14., 14., 0xc71018), (28., 14., 0xff4040), (44., 14., 0x587088)] {
+                near(&shot, x, y, color, 2).unwrap();
             }
         }
     }

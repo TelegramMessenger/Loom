@@ -620,9 +620,9 @@ final class Painter {
         target.map { e === $0 || e.isDescendant(of: $0) } ?? false
     }
 
-    private var entering: (children: [Element], opacity: Double)?
     private var goneForeground: ColorRef?
     private var drawsGone = false
+    private var swapSide: (element: Element, old: Shown?)?
     private var isBetweenFrames = false
 
     private func foreground(_ e: Element) -> ColorRef? { e.effectiveForeground ?? goneForeground }
@@ -639,17 +639,80 @@ final class Painter {
             }
             return
         }
-        let (old, new) = swap.poses(at: time), width = Double(bounds.width), height = Double(bounds.height), outer = entering
-        drawOld(children, of: e, canvas.moved(old.x * width, old.y * height, opacity: old.opacity), visible, onlyGone: swap.fades)
-        entering = swap.fades ? (children.entered, new.opacity) : nil
-        drawChildren(e, swap.fades ? canvas : canvas.moved(new.x * width, new.y * height, opacity: new.opacity), visible)
-        entering = outer
+        if oldSide(e) != nil { drawOld(children, of: e, canvas, visible) } else { drawChildren(e, canvas, visible) }
     }
 
-    private func drawOld(_ children: SwappedChildren, of e: Element, _ canvas: Canvas, _ visible: Area, onlyGone: Bool = false) {
+    private func oldSide(_ e: Element) -> Shown? { swapSide?.element === e ? swapSide?.old : nil }
+
+    private func swap(_ e: Element, _ look: Look) -> (move: LoomSwapMove, progress: Double, old: Shown)? {
+        if let children = look.children {
+            children.follow(e, inLayer(e), turn: turn, at: time)
+            guard let swap = children.swap, !swap.flips, let old = children.look else { return nil }
+            return (swap.move, swap.progress(at: time), old)
+        }
+        guard e.kind == .text, e.style.counter.isEmpty, let shown = look.changes, look.path == nil, e.style.roll == .null, type.hosted(e) == nil else { return nil }
+        let view = e.layerFrame.size
+        follow(placed(e, look, Self.inner(CGRect(origin: .zero, size: view), look.padding), view), e, shown)
+        guard let swap = shown.swap else { return nil }
+        contentSteps += 1
+        return (swap.transition.move, swap.progress(at: time), swap.old.look)
+    }
+
+    private func inLayer(_ e: Element) -> Shown {
+        var shown = model(e)
+        let lead = e.leadInLayer
+        shown.frame = shown.frame.offsetBy(dx: lead.x, dy: lead.y)
+        return shown
+    }
+
+    private func follow(_ placed: Typesetter.Placed, _ e: Element, _ shown: ShownContent) {
+        if shown.show(placed, inLayer(e), e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: e.style.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
+    }
+
+    private func drawSides(_ e: Element, _ look: Look, _ swap: (move: LoomSwapMove, progress: Double, old: Shown), _ canvas: Canvas, _ visible: Area, raised: Bool) {
+        let outer = (isCalm, replays, swapSide)
+        (isCalm, replays) = (false, false)
+        defer { (isCalm, replays, swapSide) = outer }
+        var old = swap.old
+        let lead = e.leadInLayer
+        old.frame = old.frame.offsetBy(dx: -lead.x, dy: -lead.y)
+        func paint(_ old: Shown?) -> (Canvas) -> Void {
+            {
+                self.swapSide = (e, old)
+                self.drawAfresh(e, look, $0, visible, raised: raised)
+            }
+        }
+        cross(swap.move, swap.progress, by: (animated(e, deferringWake: true).look?.frame ?? e.layerFrame).size, on: canvas, from: paint(old), to: paint(nil))
+    }
+
+    private func cross(_ move: LoomSwapMove, _ progress: Double, by size: CGSize, on canvas: Canvas, from old: (Canvas) -> Void, to new: (Canvas) -> Void) {
+        guard progress > 0 else { return old(canvas) }
+        let poses = move.poses(at: progress, across: size), (seen, scrolled) = (showsGuarded, strips.count)
+        func paint(_ picture: (Canvas) -> Void, _ pose: LoomSwapMove.Pose) {
+            let canvas = canvas.moved(pose.x, pose.y, opacity: pose.opacity)
+            if pose.opacity < 1, canvas.faded({ canvas in glass.capture { picture(canvas) } }) { return }
+            rewind(seen, scrolled)
+            picture(canvas)
+        }
+        switch move {
+        case .fade:
+            if canvas.crossed(progress, from: { canvas in glass.capture { old(canvas) } }, to: { canvas in glass.capture { new(canvas) } }) { return }
+            rewind(seen, scrolled)
+            paint(old, poses.old)
+            paint(new, poses.new)
+        case .push:
+            paint(new, poses.new)
+            paint(old, poses.old)
+        case .moveIn:
+            paint(old, poses.old)
+            paint(new, poses.new)
+        }
+    }
+
+    private func drawOld(_ children: SwappedChildren, of e: Element, _ canvas: Canvas, _ visible: Area) {
         let outer = (goneForeground, drawsGone), scrolled = strips.count, canvas = viewed(e, canvas)
         goneForeground = foreground(e)
-        for child in children.old where child.isGone || !onlyGone {
+        for child in children.old {
             let look = look(child.element), now = (child.isGone ? nil : animated(child.element)?.frame.origin) ?? child.element.layerFrame.origin
             guard !look.skipped else { continue }
             drawsGone = outer.1 || child.isGone
@@ -866,6 +929,7 @@ final class Painter {
         if let flights, flights.holdsBack(e) { return }
         if !concealed.isEmpty, concealed.contains(where: { $0.element === e }) { return }
         if !rowMoves.isEmpty, carried(e, canvas, { drawAfresh(e, look, $0, visible, raised: raised) }) { return }
+        if swapSide?.element !== e, let swap = swap(e, look) { return drawSides(e, look, swap, canvas, visible, raised: raised) }
         var canvas = look.isFractional && !canvas.isShifted ? shaken(e, canvas).anchored(above: e) : shaken(e, canvas), c = canvas
         if isCalm, look.isPlain, !canvas.isShifted, look.children == nil, !isGuarded, swells.isEmpty, externalGlassPresses.isEmpty, !e.rightToLeft, canvas.t.isEven, animations.leaves(e) {
             let frame = e.layerFrame, leaf = !e.hasChildren
@@ -876,12 +940,12 @@ final class Painter {
             return paint(e, look, nil, c, bounds, look.radii(e, frame.size), resting: c.place, visible)
         }
         if !raised, let tabs, tabs.pickup === e { return }
-        arrive(e, in: canvas.place)
+        if oldSide(e) == nil { arrive(e, in: canvas.place) }
         let moving = transitions.pose(e)
         if let offset = moving?.offset { canvas.t = canvas.t.moved(Double(offset.x), Double(offset.y)) }
         if raisedTabs == nil, let tabs, e === tabs.container, e !== tabs.group { drawMarker(tabs, canvas.moved(Double(e.frame.minX), Double(e.frame.minY), opacity: 1)) }
         let leaf = !e.hasChildren
-        let (shown, wakesUnlessCulled) = animated(e, deferringWake: leaf)
+        let (shown, wakesUnlessCulled) = oldSide(e).map { (Moving($0), false) } ?? animated(e, deferringWake: leaf)
         var culled = false
         defer { if wakesUnlessCulled, !culled { again(1.0 / 60) } }
         let swipe = swipes.swipe(e), tab = tabs?.pose(of: e, at: time), pin = rowPins?.pose(of: e, at: time)
@@ -893,7 +957,6 @@ final class Painter {
             guard side.face.shows(turned) else { return }
         }
         c.alpha *= pulsed(e) ?? side?.face.opacity ?? shown?.opacity ?? look.opacity
-        if let entering, entering.children.contains(where: { $0 === e }) { c.alpha *= entering.opacity }
         if let moving { c.alpha *= moving.opacity }
         if replays, moving != nil || frame.origin != e.layerFrame.origin { replays = false }
         let tilt = tilts.tilt(e, palette, type.generation)
@@ -942,7 +1005,7 @@ final class Painter {
         if !swells.isEmpty, let press = pressState(e) { c.t = Self.swell(press.scale, frame.size).then(c.t) }
         let bounds = CGRect(origin: .zero, size: frame.size)
         let area = c.t.area(bounds)
-        if !drawsGone, !isBetweenFrames, animations.matches(e) {
+        if !drawsGone, !isBetweenFrames, animations.matches(e), oldSide(e) == nil {
             spoil()
             animations.note(e, c.place.bounds(bounds), e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size))
         }
@@ -954,14 +1017,11 @@ final class Painter {
         let wasGuarded = isGuarded
         isGuarded = wasGuarded || look.guarded
         defer { isGuarded = wasGuarded }
-        if let children = look.children {
-            children.follow(e, turn: turn, at: time)
-            if children.swap != nil { again(1.0 / 60) }
-            if let card = children.swap?.card(at: time) {
-                let turn = Turn(card), pose = turn.pose(bounds)
-                bend = .bend(pose, turn.whole(bounds), before: c.t, bend)
-                c.t = pose.then(c.t)
-            }
+        if swapSide?.element === e || look.children?.swap != nil { again(1.0 / 60) }
+        if let card = look.children?.swap?.card(at: time) {
+            let turn = Turn(card), pose = turn.pose(bounds)
+            bend = .bend(pose, turn.whole(bounds), before: c.t, bend)
+            c.t = pose.then(c.t)
         }
         if isGuarded, !showsGuarded { showsGuarded = c.t.area(bounds).touches(visible) || c.reaches(visible, bounds, bend) }
         let radii = e.kind == .circle ? look.radii(e, frame.size) : shown?.radii.clamped(frame.size) ?? look.radii(e, frame.size)
@@ -1739,6 +1799,7 @@ final class Painter {
         let inner = Self.inner(CGRect(origin: .zero, size: bounds.size), padding)
         switch e.kind {
         case .text:
+            if oldSide(e) != nil, let old = look.changes?.swap?.old { return draw(old.placed, e, c) }
             defer { paintFound(e, c) }
             guard let letters = shown?.letters else { return text(e, look, c, inner, bounds.size, visible) }
             draw(letters, e, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, c, inner)
@@ -1870,10 +1931,7 @@ final class Painter {
                 draw(hosted, at: placed.origin, ink: palette.ink(e.effectiveForeground, "text"), c)
             }
         }
-        let s = e.style, text = look.text(e, type, width: inner.width, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, isGone: drawsGone), content = text.content, block = text.block
-        let dy = max(0, Double((inner.height - block.size.height) / 2).rounded())
-        let y = Double(inner.minY) + dy, x = Double(inner.minX)
-        let placed = Typesetter.Placed(content: content, block: block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: x, y: y), view: s.counter.isEmpty ? view : nil)
+        let s = e.style, placed = placed(e, look, inner, view)
         if selection != nil { c.cut(to: placed.cut) { drawSelection(e, $0) } }
         if let path = look.path {
             let run = look.pathText ?? TextAlongPath()
@@ -1887,7 +1945,7 @@ final class Painter {
         if s.roll != .null || look.roll != nil, rolls(placed, e, look, c) { return }
         if physicsLetters?(e, placed, c, visible) == true { return }
         guard let shown = look.changes else { return draw(placed, e, c) }
-        if shown.show(placed, e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: s.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
+        if !s.counter.isEmpty { follow(placed, e, shown) }
         if let roll = shown.roll, s.glyphRange.isNull {
             c.backgrounds(of: placed)
             for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c, in: shown) }
@@ -1897,17 +1955,17 @@ final class Painter {
             }
         } else if let stream = shown.stream {
             draw(stream, placed, e, shown.frame, c)
-        } else if let swap = shown.swap {
-            for (old, pose) in swap.leaving(at: time) {
-                draw(old.placed, e, c.moved(Double(old.origin.x - shown.frame.minX), Double(old.origin.y - shown.frame.minY) + pose.offset * Double(e.frame.height), opacity: pose.opacity))
-            }
-            let pose = swap.entering(at: time)
-            if pose.opacity > 0 { draw(placed, e, c.moved(0, pose.offset * Double(e.frame.height), opacity: pose.opacity)) }
         } else {
             return draw(placed, e, c)
         }
         contentSteps += 1
         again(1.0 / 60)
+    }
+
+    private func placed(_ e: Element, _ look: Look, _ inner: CGRect, _ view: CGSize) -> Typesetter.Placed {
+        let s = e.style, text = look.text(e, type, width: inner.width, ink: s.counter.isEmpty ? state(of: e)?.tint : nil, isGone: drawsGone)
+        let y = inner.minY + max(0, ((inner.height - text.block.size.height) / 2).rounded())
+        return Typesetter.Placed(content: text.content, block: text.block, align: s.textAlign, width: Double(inner.width), origin: CGPoint(x: inner.minX, y: y), view: s.counter.isEmpty ? view : nil)
     }
 
     func draw(_ glyph: LoomCounterRoll.Glyph, of placed: Typesetter.Placed, _ c: Canvas, in shown: ShownContent? = nil) {
@@ -2017,9 +2075,9 @@ final class Painter {
         if shown.show(next, e, images, turn: turn, at: time) { contentSteps += 1 }
         if shown.face != next { spoil() }
         guard let swap = shown.fade else { return paint(shown.face ?? next, on: c) }
-        for (old, pose) in swap.leaving(at: time) { paint(old, on: c.moved(0, 0, opacity: pose.opacity), leaves: true) }
-        let entering = swap.entering(at: time).opacity
-        if entering > 0 { paint(shown.face ?? next, on: c.moved(0, 0, opacity: entering)) }
+        cross(swap.transition.move, swap.progress(at: time), by: rect.size, on: c, from: {
+            if let old = swap.old { paint(old, on: $0, leaves: true) }
+        }, to: { paint(shown.face ?? next, on: $0) })
         contentSteps += 1
         again(1.0 / 60)
     }
