@@ -76,6 +76,20 @@ final class ChildSwapTests: XCTestCase {
         }
     }
 
+    func testAPushedPageLeavesFromItsOldPlaceInARowThatGrows() throws {
+        for name in ["pushFromLeft", "moveInFromTop"] {
+            let page = "ZStack { if on { Rect().fill(\"#ff3b30\") } else { Rect().fill(\"#3478f6\") } }.frame(width: 40, height: 20).contentTransition(\"\(name)\")"
+            let row = "HStack(spacing: 0) { \(page) Rect().fill(\"#ffffff00\").frame(width: on ? 50 : 10, height: 10) }"
+            try SwapPicture.assertMoves(row, .container(name, animation: 0, rightToLeft: false), by: CGSize(width: 40, height: 20), at: 0.75)
+        }
+    }
+
+    func testAPushTravelsTheWidthOfThatMoment() throws {
+        let transition = LoomContentTransition.container("pushFromRight", animation: 0.4, rightToLeft: false), square = ".frame(width: 20, height: 20)"
+        let page = "ZStack(alignment: .leading) { if on { Rect().fill(\"#ff3b30\")\(square) } else { Rect().fill(\"#3478f6\")\(square) } }.frame(width: on ? 80 : 40, height: 20)"
+        try SwapPicture.assertMoves("HStack(spacing: 0) { \(page).contentTransition(\"pushFromRight\").animation(\"linear\", duration: 0.4) Spacer() }", transition, by: CGSize(width: 50, height: 20), at: transition.progress(at: 0.1))
+    }
+
     func testAFadedContainerMixesBothPictures() throws {
         for (name, old, new, modifiers) in [
             ("fade", "#3478f6", "#ff3b30", ""), ("fadeWithDefaultTiming", "#3478f680", "#ff3b3080", ##".padding(10).background("#c8e6c9").cornerRadius(10).clip()"##),

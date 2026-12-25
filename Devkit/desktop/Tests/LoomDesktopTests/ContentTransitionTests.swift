@@ -219,7 +219,7 @@ final class ContentTransitionTests: XCTestCase {
     }
 
     func testATextThatIsDrawnTwiceKeepsItsSwap() throws {
-        let stage = try Stage("state text = \"one\"\nVStack { Text(text).contentTransition(\"push\").replicate(2, x: 40) }")
+        let stage = try Stage("state text = \"one\"\nVStack { VStack { Text(text).contentTransition(\"push\") }.replicate(2, x: 40) }")
         XCTAssertNil(stage.paint(at: 0))
         stage.set("text", "two")
         XCTAssertNotNil(stage.paint(at: 1))
@@ -309,6 +309,22 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertEqual(painted(at: 1.075), ["b 1.0"])
         XCTAssertEqual(painted(at: 1.195), ["b 1.0", "a 1.0"])
         XCTAssertEqual(painted(at: 1.5), ["a 1.0"])
+    }
+
+    func testAnImageThatIsDrawnTwiceKeepsItsFade() throws {
+        let size = CGSize(width: 200, height: 100), source = "state on = false\nVStack { VStack { Image(on ? \"b\" : \"a\").crossfade(0.3, hosted: true).frame(width: 20, height: 20) }.replicate(2, x: 30) }"
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        var drawn: [String] = []
+        screen.draw { name, _, _ in
+            drawn.append(name)
+            return true
+        }
+        for time in [0, 1, 1.1] {
+            if time == 1 { screen.show(["on": true]) }
+            drawn = []
+            screen.frame(size, scale: 1, time: time)
+        }
+        XCTAssertEqual(drawn, ["a", "b", "a", "b"])
     }
 
     func testCrossfadingSymbolsKeepTheirOwnSize() throws {
