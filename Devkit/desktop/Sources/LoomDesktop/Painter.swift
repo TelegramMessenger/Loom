@@ -167,6 +167,7 @@ final class Painter {
     var replayed = 0
     var lively: Set<ObjectIdentifier> = []
     var layers: [ObjectIdentifier: (element: Element?, parts: [LayerPart])] = [:]
+    var dusts: [String: LayerPart] = [:]
     var rowsShown = 0
     var isListing = false
     var ancestry: (parent: ObjectIdentifier, turn: Int, isHovered: Bool, foreground: ColorRef?)?
@@ -1758,8 +1759,8 @@ final class Painter {
                 c.vector(vector, inner, current: palette.ink(foreground(e), "text"), tint: palette.ink(s.tint), stroke: stroke, clipToFrame: true)
             }
         case .media:
-            if let layer = layers[ObjectIdentifier(e)] {
-                func draw(_ c: Canvas) { layer.parts.forEach { $0.draw(on: c, at: bounds.origin, time: time) } }
+            if let parts = layers[ObjectIdentifier(e)]?.parts ?? dusts[Self.source(e)].map({ [$0] }) {
+                func draw(_ c: Canvas) { self.draw(parts, c, at: bounds.origin) }
                 return e.style.clip ? c.clipping(bounds, radii, draw) : draw(c)
             }
             asking(e, look, shown: bounds.size) { media(e, c, inner, radii) }
@@ -1802,6 +1803,13 @@ final class Painter {
             c.clipping(bounds, Radii()) { drawParticles(e, $0, particles) }
         } else {
             drawParticles(e, c, particles)
+        }
+    }
+
+    private func draw(_ parts: [LayerPart], _ c: Canvas, at origin: CGPoint) {
+        for part in parts {
+            if part.dust != nil { spoil() }
+            if part.draw(on: c, at: origin, in: window, time: time) { again(Dust.frame) }
         }
     }
 
