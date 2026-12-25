@@ -38,6 +38,14 @@ public struct LoomNamedAction: Equatable {
     }
 }
 
+public extension Element {
+    var takesSliderSteps: Bool { kind == .slider && !style.disabled && isInteractive }
+    func takesAccessibilityActions(interactive: Bool, trust: LoomTrust, link: Bool, hasAdjustables: Bool) -> (press: Bool, adjust: Bool, edit: Bool) {
+        let steps = takesSliderSteps || kind == .stepSlider && interactive
+        return ((trust == .app && style.onAccessibilityPress != nil || link) ? !style.disabled : interactive, steps || hasAdjustables && style.onAccessibilityAdjust != nil && !style.disabled, steps)
+    }
+}
+
 public enum LoomSwipeAction {
     public static func offered(to e: Element) -> (row: Element, options: [LoomSwipeOptionFields])? {
         var row: Element? = e

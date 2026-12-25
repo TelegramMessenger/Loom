@@ -1,21 +1,12 @@
 import LoomCore
 
-
-extension Element {
-    var takesSliderSteps: Bool { kind == .slider && !style.disabled && isInteractive }
-}
-
 extension LoomAccessibilityHost {
-    func isAdjustable(_ e: Element) -> Bool {
-        runtime.hasAdjustables && e.style.onAccessibilityAdjust != nil && !e.style.disabled
-    }
-
     func takesAccessibilityAdjust(_ e: Element) -> Bool {
-        e.takesSliderSteps || (e.kind == .stepSlider && isInteractive(e)) || isAdjustable(e)
+        e.takesAccessibilityActions(interactive: isInteractive(e), trust: trust, link: false, hasAdjustables: runtime.hasAdjustables).adjust
     }
 
     func takesAccessibilityPress(_ e: Element) -> Bool {
-        accessibilityPressAction(for: e) != nil || singleLink(e) != nil ? !e.style.disabled : isInteractive(e)
+        e.takesAccessibilityActions(interactive: isInteractive(e), trust: trust, link: singleLink(e) != nil, hasAdjustables: runtime.hasAdjustables).press
     }
 
     func localizedAction(_ key: String, _ fallback: String) -> String {

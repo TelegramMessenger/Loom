@@ -4111,7 +4111,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if e.kind == .codeField { return action == .focus && node.part > 0 ? focus(e, cell: Int(node.part) - 1) : () }
         switch action {
         case .press:
-            if let press = s.onAccessibilityPress { return runtime.perform(action: press, on: e, directInput: true) }
+            if let press = runtime.trust == .app ? s.onAccessibilityPress : nil { return runtime.perform(action: press, on: e, directInput: true) }
             guard Self.interactive(e) else { return }
             if e.kind == .searchField { return focus(e) }
             if e.kind == .tokenField, node.part > 0 { return token(node).map { choose($0, of: e) } ?? () }
