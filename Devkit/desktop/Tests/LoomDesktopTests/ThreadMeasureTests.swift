@@ -173,7 +173,7 @@ final class ThreadMeasureTests: XCTestCase {
             _ = shaper.clusters(of: "line \(waits.count)", style: style)
             waits.append(Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1e6)
             if ProcessInfo.processInfo.environment["LOOM_MEASURE_IDLE"] != nil { done.wait(); break }
-            usleep(500)
+            Thread.sleep(forTimeInterval: 0.0005)
         }
         waits.sort()
         if let status = try? String(contentsOfFile: "/proc/self/status", encoding: .utf8) {
