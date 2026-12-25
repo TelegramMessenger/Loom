@@ -54,7 +54,7 @@ final class OpeningPressStageTests: XCTestCase {
     private var view: LoomView!
     private var menu: LoomMenuPresenter!
     private var opensMenu = true, isActive = true
-    private var events: [String] = [], picked: [[Int]] = []
+    private var events: [String] = [], picked: [[Int]] = [], titles = ["Reply", "Copy", "Delete"]
 
     override func setUp() {
         super.setUp()
@@ -112,7 +112,7 @@ final class OpeningPressStageTests: XCTestCase {
 
     private func showMenu(_ rows: Document, _ event: LoomInputEvent?) {
         guard let event, let context = view?.context else { return XCTFail("The tap runs inside a press") }
-        menu = LoomMenuPresenter(entries: ["Reply", "Copy", "Delete"].map { LoomMenuEntry(title: $0) }, style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
+        menu = LoomMenuPresenter(entries: titles.map { LoomMenuEntry(title: $0) }, style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
             LoomView(document: rows, context: context, initialState: ["items": items], trust: .app, rendersInitially: false)
         }
         menu.onPick = { [unowned self] in picked.append($0) }
@@ -176,12 +176,12 @@ final class OpeningPressStageTests: XCTestCase {
         XCTAssertTrue(menu.isClosed)
     }
 
-    private func typeAndChooseAboveAField(throughWindow: Bool) throws {
+    private func openMenuAboveAField(throughWindow: Bool) throws -> (LoomView, LoomTypesetEditor) {
         try open()
         let field = LoomView(document: try LoomCompiler.compile("Rect()"), frame: CGRect(x: 20, y: 350, width: 300, height: 40), trust: .app), editor = LoomTypesetEditor()
         window.root.addSubview(field)
         editor.attach(to: field)
-        defer { editor.detach() }
+        addTeardownBlock { editor.detach() }
         up(try pressOpener())
         settle()
         if throughWindow {
@@ -190,6 +190,11 @@ final class OpeningPressStageTests: XCTestCase {
         }
         XCTAssertTrue(window.makeFirstResponder(field))
         settle()
+        return (field, editor)
+    }
+
+    private func typeAndChooseAboveAField(throughWindow: Bool) throws {
+        let (field, editor) = try openMenuAboveAField(throughWindow: throughWindow)
         typeText(0, session: 0, text: "d")
         XCTAssertEqual(menu.levels.first?.selected, 2)
         XCTAssertEqual(editor.string, "")
@@ -203,6 +208,54 @@ final class OpeningPressStageTests: XCTestCase {
 
     func testAnOpenMenuTakesTheLettersAndAClickInItLeavesTheKeyboardInTheField() throws { try typeAndChooseAboveAField(throughWindow: false) }
     func testAMenuThatHearsTheKeysOfTheWindowTakesTheLettersToo() throws { try typeAndChooseAboveAField(throughWindow: true) }
+
+    func testASpaceOverAnOpenMenuBelongsToTheNameOfARowAndNotToTheField() throws {
+        titles = ["Copy", "Copy Link", "Delete"]
+        for throughWindow in [false, true] {
+            picked = []
+            let (_, editor) = try openMenuAboveAField(throughWindow: throughWindow)
+            typeText(0, session: 0, text: " ")
+            typeText(Screen.repeatedText, session: 0, text: " ")
+            XCTAssertNil(menu.levels.first?.selected)
+            for letter in "copy l" { typeText(0, session: 0, text: String(letter)) }
+            XCTAssertEqual(menu.levels.first?.selected, 1)
+            XCTAssertEqual(editor.string, "")
+            LoomDesktop.key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "enter"))), 0)
+            settle()
+            XCTAssertEqual(picked, [[1]])
+            typeText(0, session: 0, text: " ")
+            XCTAssertEqual(editor.string, " ")
+        }
+    }
+
+    func testTextOfAnInputMethodOverAnOpenMenuFindsARowAndNotTheField() throws {
+        titles = ["复制", "全选"]
+        for throughWindow in [false, true] {
+            picked = []
+            let (_, editor) = try openMenuAboveAField(throughWindow: throughWindow), session = Screen.nextSession() - 1
+            for text in ["q", "quan"] { typeText(1, session: session, text: text, selected: text.count..<text.count) }
+            XCTAssertEqual(editor.string, "")
+            typeText(0, session: session, text: "全选")
+            XCTAssertEqual(menu.levels.first?.selected, 1)
+            XCTAssertEqual(editor.string, "")
+            LoomDesktop.key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "enter"))), 0)
+            settle()
+            XCTAssertEqual(picked, [[1]])
+            typeText(1, session: session, text: "q", selected: 1..<1)
+            XCTAssertEqual(editor.string, "q")
+        }
+    }
+
+    func testACompositionUnderWayStaysInTheFieldWhenAMenuOpens() throws {
+        titles = ["复制", "全选"]
+        let (_, editor) = try openMenuAboveAField(throughWindow: false), session = Screen.nextSession() - 1
+        XCTAssertTrue(stage.takesText(1, session: session, text: "q", selected: 1..<1))
+        typeText(1, session: session, text: "quan", selected: 4..<4)
+        XCTAssertEqual(editor.string, "quan")
+        typeText(0, session: session, text: "全")
+        XCTAssertEqual(editor.string, "全")
+        XCTAssertNil(menu.levels.first?.selected)
+    }
 
     func testAPageBelowHearsNoKeysWhileAMenuIsOpenAndNothingHasTheKeyboard() throws {
         try open("on key(name) { emit(\"page\", name) }\n" + Self.page)

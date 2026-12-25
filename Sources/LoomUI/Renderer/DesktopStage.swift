@@ -1678,8 +1678,23 @@ public final class DesktopStage: LoomWindowSystem {
         return LoomPortableInput.shared.offer(event) || (window.focusTarget as? LoomView)?.pluginTakesKey(event, down: true) == true
     }
 
+    private var menuHearsText: Bool {
+        LoomMenuPresenter.isShown && !screen.showsMenu && editing?.input.markedRange.location ?? NSNotFound == NSNotFound
+            && RenderWindows.current.screen?.isComposingText != true && typing?.text.composed.isEmpty != false
+    }
+
     public func offersLetter(_ name: String, modifiers: UInt32) -> Bool {
-        offersKey(name, modifiers: modifiers) || LoomMenuPresenter.isShown && takesKey(name, modifiers: modifiers)
+        offersKey(name, modifiers: modifiers) || menuHearsText && takesKey(name, modifiers: modifiers)
+    }
+
+    public func menuTakesText(_ kind: UInt32, _ text: String) -> Bool {
+        guard menuHearsText else { return false }
+        if kind == 1 { return true }
+        let isSpace = text == " "
+        guard kind == 0 || kind == Screen.repeatedText, isSpace || !LoomMenuNavigation.typed(text).isEmpty else { return false }
+        let event = Input(.keyDown, in: window, at: window.mouseLocationOutsideOfEventStream)
+        (event.keyCode, event.characters, event.isARepeat) = (isSpace ? 49 : LoomKeyNames.otherLetter, text, kind != 0)
+        return window.send(event)
     }
 
     public func forgetOfferedKey() { offeredKey = nil }
@@ -1974,6 +1989,7 @@ public final class DesktopStage {
     public func takesKey(_: String, modifiers _: UInt32) -> Bool { false }
     public func offersKey(_: String, modifiers _: UInt32) -> Bool { false }
     public func offersLetter(_: String, modifiers _: UInt32) -> Bool { false }
+    public func menuTakesText(_: UInt32, _: String) -> Bool { false }
     public func forgetOfferedKey() {}
     public func offersKeyUp(_: String) -> Bool { false }
     public func offersWheel(_: CGPoint, dx _: Double, dy _: Double) -> Bool { false }

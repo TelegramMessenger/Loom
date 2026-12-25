@@ -217,7 +217,7 @@ func letterOffered(_ kind: UInt32, _ text: String) -> Bool {
 
 func typeText(_ kind: UInt32, session: UInt32, range: Range<Int>? = nil, text: String, selected: Range<Int>? = nil) {
     defer { RunLoopAlarm.follow() }
-    if letterOffered(kind, text) { return }
+    if letterOffered(kind, text) || Desktop.stage?.menuTakesText(kind, text) == true { return }
     if Desktop.stage?.takesText(kind, session: session, range: range, text: text, selected: selected) == true { return }
     Desktop.screen?.edit(kind, session: session, range: range, text: text, selected: selected)
 }
