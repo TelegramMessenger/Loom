@@ -574,11 +574,11 @@ impl Drop for Screen {
     }
 }
 
-const NAMED: [&str; 55] = [
+const NAMED: [&str; 56] = [
     "enter", "backspace", "delete", "left", "right", "up", "down", "home", "end", "tab", "escape", "pageup", "pagedown", "a",
     "c", "x", "z", "space", "b", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t", "u", "w",
     "y", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "menu", ",", "/",
-    "-", "=", "\\",
+    "-", "=", "\\", "f11",
 ];
 
 fn letter_shortcut(modifiers: Modifiers) -> bool {
@@ -593,6 +593,7 @@ fn code(key: &str, modifiers: Modifiers) -> Option<u32> {
         13..17 => letter_shortcut(modifiers),
         17 => !modifiers.alt && !field::active(),
         49 => true,
+        55 => modifiers == Modifiers::none(),
         39..49 if cfg!(target_os = "macos") && modifiers.control => true,
         _ => letter_shortcut(modifiers),
     };
@@ -2136,6 +2137,15 @@ mod tests {
     fn the_menu_key_and_shift_f10_reach_the_screen() {
         assert_eq!(received(&["menu", "shift-f10"]), [[Received::Key("menu", 0)], [Received::Key("menu", 0)]]);
         assert!(received(&["f10", "ctrl-f10", "alt-f10", "ctrl-shift-f10"]).iter().all(Vec::is_empty));
+    }
+
+    #[test]
+    fn f11_reaches_the_screen_without_modifiers() {
+        assert_eq!(received(&["f11"]), [[Received::Key("f11", 0)]]);
+        field::loom_host_field(1, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+        assert_eq!(received(&["f11"]), [[Received::Key("f11", 0)]]);
+        field::reset();
+        assert!(received(&["shift-f11", "ctrl-f11", "alt-f11", "alt-f4", "f5"]).iter().all(Vec::is_empty));
     }
 
     #[cfg(target_os = "macos")]

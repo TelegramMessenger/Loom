@@ -203,7 +203,7 @@ func key(_ kind: UInt32, _ code: UInt32, _ modifiers: UInt32) {
         if let stage = Desktop.stage, stage.asksFocusedViewFirst, let screen = Desktop.screen, screen === stage.screen, screen.editing, name != "escape", Screen.fieldKey(name) != nil {
             return screen.key(name, modifiers: modifiers) { stage.takesKey(name, modifiers: modifiers) }
         }
-        if modifiers & 14 != 0 || isTyping || name == "escape", Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
+        if modifiers & 14 != 0 || isTyping || name == "escape" || Int(code) >= Screen.editKeys.count, Desktop.stage?.takesKey(name, modifiers: modifiers) == true { return }
         if Int(code) >= Screen.editKeys.count { return }
         if Desktop.screen?.editing != true {
             if Desktop.screen?.takes(name, modifiers: modifiers) == true { return }

@@ -1223,6 +1223,15 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(seen, ["w 2 w", "tab 1 -", "escape 0 -", "w 8 w", "tab 2 -"], "Ctrl is Command off the Mac, except in Ctrl+Tab")
     }
 
+    func testF11ReachesTheHandlersOfTheWindow() throws {
+        _ = try startList()
+        var seen: [Bool] = []
+        LoomView.windowBridge.setKeyHandler(window, self, 103, .low, nil) { event in seen.append(event.isARepeat); return .invoked }
+        let code = UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: "f11")))
+        for modifiers: UInt32 in [0, 32] { key(0, code, modifiers) }
+        XCTAssertEqual(seen, [false, true])
+    }
+
     func testAClickOpensAPageThatSlidesInAndTheBarGoesBack() throws {
         let root = try startList()
         XCTAssertTrue(root.document.surface is Screen)

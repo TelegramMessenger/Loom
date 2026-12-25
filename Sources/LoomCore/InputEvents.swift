@@ -97,7 +97,7 @@ public enum LoomKeyNames {
 
     private static let codes: [String: UInt16] = {
         var codes: [String: UInt16] = ["left": 123, "right": 124, "down": 125, "up": 126, "escape": 53, "pageup": 116, "pagedown": 121, "home": 115, "end": 119,
-                                       "enter": 36, "backspace": 51, "delete": 117, "space": 49, "tab": 48, "-": 27, "=": 24, "[": 33, "]": 30, ",": 43, ".": 47, "/": 44, ";": 41, "'": 39, "`": 50, "\\": 42]
+                                       "enter": 36, "backspace": 51, "delete": 117, "space": 49, "tab": 48, "-": 27, "=": 24, "[": 33, "]": 30, ",": 43, ".": 47, "/": 44, ";": 41, "'": 39, "`": 50, "\\": 42, "f11": 103]
         for (index, letter) in "asdfhgzxcv bqweryt123465=97-80]ou[ip lj'k;\\,/nm.".enumerated() where letter.isLetter || letter.isNumber { codes[String(letter)] = UInt16(index) }
         return codes
     }()
