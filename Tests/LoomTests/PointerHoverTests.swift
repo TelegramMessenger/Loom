@@ -31,7 +31,7 @@ final class PointerHoverTests: XCTestCase {
         Rect().id("color").hoverColor(.highlight)
         Rect().id("content")
         Slider(0).id("scrub").onScrub { emit("s") }
-        Segments(selection: 0, options: ["a", "b"]).id("segments")
+        Segments(titles: ["a", "b"], value: 0).id("segments")
         Chart(type: .line, series: [], x: []).id("chart")
     }
     """
@@ -54,7 +54,7 @@ final class PointerHoverTests: XCTestCase {
             Rect().id("last").onHover { emit("a") }
             Slider(0).id("quiet")
             Slider(0).id("offbar").onScrub { emit("s") }.disabled(true)
-            Segments(selection: 0, options: ["a", "b"]).id("plain")
+            Segments(titles: ["a", "b"], value: 0).id("plain")
             Chart(type: .line, series: [], x: []).id("offchart").disabled(true)
         }
         """)
