@@ -227,6 +227,28 @@ final class BlendTests: XCTestCase {
         }
     }
 
+    func testAHiddenCutoutInsideAGroupChangesNothing() throws {
+        func scene(_ cutter: String) -> String { over("#0000ff", "ZStack { Rect().fill(\"#ff0000\").frame(width: 34, height: 20); \(cutter) }.frame(width: 20, height: 20)") }
+        let cutter = "Rect().fill(\"#00ff00\").frame(width: 10, height: 10).blend(\"destinationOut\")", plain = try shot(scene(""))
+        XCTAssertEqual(try shot(scene("Group { \(cutter) }.hidden(true)")), plain)
+        XCTAssertNotEqual(try shot(scene("Group { \(cutter) }")), plain)
+    }
+
+    func testACutoutAlsoCutsAmongViewsWithAnOrderOfTheirOwn() throws {
+        func scene(_ order: String, _ wrap: (String) -> String) -> String {
+            let cutter = wrap("Rect().fill(\"#00ff00\").frame(width: 10, height: 10).blend(\"destinationOut\")")
+            return over("#0000ff", "ZStack { Rect().fill(\"#ff0000\").frame(width: 20, height: 20)\(order); \(cutter) }.frame(width: 20, height: 20)")
+        }
+        let direct = try shot(scene("") { $0 })
+        for order in [".zIndex(0)", ".zIndex(-1)"] {
+            XCTAssertEqual(try shot(scene(order) { $0 }), direct, order)
+            XCTAssertEqual(try shot(scene(order) { "if true { \($0) }" }), direct, order)
+        }
+        let uncut = try shot(scene(".zIndex(1)") { _ in "" })
+        XCTAssertNotEqual(direct, uncut)
+        XCTAssertEqual(try shot(scene(".zIndex(1)") { $0 }), uncut)
+    }
+
     func testAMixedViewIsCutByTheCornersOfItsParent() throws {
         func rows(_ heights: [Int], _ blend: String) -> String {
             let rows = heights.map { "Rect().fill(\"#ff0000\").frame(width: 40, height: \($0))\(blend)" }.joined(separator: "\n")
