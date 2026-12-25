@@ -1251,6 +1251,7 @@ public final class LoomRuntime {
         set { storedRealizedTooltipCount = newValue }
     }
     private var pointerCensusCounts = [Int](repeating: 0, count: 5)
+    private var totalPointerCensus = 0
     package var pointerCensus: PointerCensus {
         var census: PointerCensus = []
         for i in pointerCensusCounts.indices where pointerCensusCounts[i] > 0 { census.insert(PointerCensus(rawValue: 1 << i)) }
@@ -1865,6 +1866,7 @@ public final class LoomRuntime {
     }
 
     private var parkedLazyRows: [ObjectIdentifier: [ParkedLazyRow]] = [:]
+    private var retiringLazyRows: [ObjectIdentifier: (list: Element, count: Int)] = [:]
     private var parkedLazyRowWindows: [ObjectIdentifier: Int] = [:]
     private var lazyRowHasConditionals: [Int32: Bool] = [:]
     private var structureProbeScopes: [LocalScope] = []
@@ -2124,6 +2126,45 @@ public final class LoomRuntime {
         swap(&children, &e.storedChildren)
         parkLazyRow(row, list: e)
         mark(e, .children, sameRowOrder: true)
+    }
+
+    private func removeReconciledLazyRow(_ row: Element, list: Element, changed: SlotSet) {
+        let count = removeCounting(row)
+        dropGeometryTargets(in: row)
+        guard lazyRowResources == nil, !row.subtreeDeps.intersects(changed) else { return }
+        guard !document.hasAppearanceHandlers || !(row.keepsScope || handlesAppearance(row)) else { return }
+        guard !runsExclusiveAction(row) else { return }
+        retiringLazyRows[ObjectIdentifier(row)] = (list, count)
+    }
+
+    private static func hasNoRenderObject(_ e: Element) -> Bool {
+        guard e.renderObject == nil else { return false }
+        for child in e.children where !hasNoRenderObject(child) { return false }
+        return true
+    }
+
+    public func parkDetachedLazyRows(_ removed: [Element]) {
+        guard !retiringLazyRows.isEmpty else { return }
+        var retiring: [ObjectIdentifier: (list: Element, count: Int)] = [:]
+        swap(&retiring, &retiringLazyRows)
+        guard !removed.isEmpty else { return }
+        for row in removed {
+            guard let entry = retiring.removeValue(forKey: ObjectIdentifier(row)) else { continue }
+            let list = entry.list
+            guard list.lazyState.isRegisteredLazyList, list.rowCount > 0, row.parent == nil,
+                  !row.subtreeDeps.intersects(activeSlotChanges), !row.subtreeDeps.intersects(changedSlots),
+                  LoomRuntime.hasNoRenderObject(row) else { continue }
+            let id = ObjectIdentifier(list)
+            let structure = rowTemplateHasConditionals(list.node) ? lazyRowStructure(row) : .empty
+            var pool = parkedLazyRows.removeValue(forKey: id) ?? []
+            let limit = parkedLazyRowLimit(for: list)
+            if pool.count < limit {
+                pool.append(ParkedLazyRow(row: row, structure: structure, elementCount: entry.count))
+            } else {
+                discardNestedParkedLazyRows(row)
+            }
+            parkedLazyRows[id] = pool
+        }
     }
 
     private func parkLazyRow(_ row: Element, list: Element) {
@@ -4932,6 +4973,7 @@ public final class LoomRuntime {
                 }
             }
             let saved = beginMarks()
+            if !retiringLazyRows.isEmpty { retiringLazyRows.removeAll(keepingCapacity: true) }
             let outerChanges = activeSlotChanges
             activeSlotChanges.formUnion(changed)
             update(root, changed: changed, localsChanged: false)
@@ -5723,7 +5765,9 @@ public final class LoomRuntime {
         guard census != old else { return }
         for i in pointerCensusCounts.indices {
             let flag = PointerCensus(rawValue: 1 << i)
-            pointerCensusCounts[i] += (census.contains(flag) ? 1 : 0) - (old.contains(flag) ? 1 : 0)
+            let delta = (census.contains(flag) ? 1 : 0) - (old.contains(flag) ? 1 : 0)
+            pointerCensusCounts[i] += delta
+            totalPointerCensus += delta
         }
     }
 
@@ -6235,7 +6279,7 @@ public final class LoomRuntime {
 
     private func unregisterSubtree(_ e: Element) -> Int {
         if realizedTooltipCount > 0 && !e.storedStyle.tooltip.isEmpty { realizedTooltipCount -= 1 }
-        countPointerCensus(from: PointerCensus(of: e), to: [])
+        if totalPointerCensus > 0 { countPointerCensus(from: PointerCensus(of: e), to: []) }
         if !e.selectorKeys.isEmpty {
             var keys: [(slot: Int, key: Value)] = []
             swap(&keys, &e.selectorKeys)
@@ -7515,7 +7559,7 @@ public final class LoomRuntime {
                 e.insertedSpan = lower <= upper ? lower...upper : nil
             }
         }
-        old.forEachRemaining { remove($0.0) }
+        old.forEachRemaining { removeReconciledLazyRow($0.0, list: e, changed: changed) }
         e.lazyRows = rows
         e.rowHeights = heights
         e.children = children
@@ -8234,12 +8278,14 @@ public final class LoomRuntime {
         var middle = RowKeyQueues<(Element, Int)>(capacity: max(0, min(e.children.count, oldEnd - p)))
         var oldFirst = Int.max, oldLast = -1
         var locals = rowLocals(e, node: node, item: .null, index: 0)
+        var middleCount = 0
         for row in e.children {
             guard row.locals.count == indexSlot + 1, let i = row.locals[indexSlot].asInt, i >= 0, i < m, e.lazyRows?[i] === row else { return false }
             oldFirst = min(oldFirst, i)
             oldLast = max(oldLast, i)
             if i >= p && i < oldEnd {
                 middle.append(row.key, (row, i))
+                middleCount += 1
                 continue
             }
             let j = i < p ? i : i + delta
@@ -8259,6 +8305,8 @@ public final class LoomRuntime {
                 inserted = true
                 if hasHeightHint(e) { for j in p..<newEnd { middleHeights[j - p] = hintedHeight(e, items[j]) } }
             } else {
+                let canBreakEarly = !hasHeightHint(e) && (node.prop(.key) == nil || ListKeyExtractor.pure(node: node, exprs: exprs) != nil)
+                var matchedMiddle = 0
                 for j in p..<newEnd {
                     locals[itemSlot] = items[j]
                     locals[indexSlot] = .int(j)
@@ -8274,10 +8322,15 @@ public final class LoomRuntime {
                     let hinted = hasHeightHint(e) && !LazyEdit.same(row.locals[itemSlot], items[j]) ? hintedHeight(e, items[j]) : 0
                     middleHeights[j - p] = hinted > 0 ? hinted : e.rowHeights[i]
                     if hinted > 0 { row.subtreeNeedsLayout = true }
+                    matchedMiddle += 1
+                    if canBreakEarly, matchedMiddle == middleCount, j + 1 < newEnd {
+                        inserted = true
+                        break
+                    }
                 }
             }
         }
-        middle.forEachRemaining { remove($0.0) }
+        middle.forEachRemaining { removeReconciledLazyRow($0.0, list: e, changed: changed) }
         var firstMatched = Int.max, lastMatched = -1
         var children: [Element] = []
         children.reserveCapacity(kept.count)
