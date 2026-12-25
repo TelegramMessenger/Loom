@@ -2730,10 +2730,16 @@ mod tests {
         gpui_platform::application().run(|cx| {
             let screens = cx.displays();
             let overlap = screens.iter().enumerate().any(|(at, screen)| screens[..at].iter().any(|other| other.bounds().intersects(&screen.bounds())));
+            let recovered = cx.primary_display().map(|screen| {
+                let work = screen.visible_bounds();
+                (screen, work, place::LoomWindowPlace { state: 0, x: 100_000., y: 0., width: work.size.width.into(), height: 8192. })
+            });
             cx.spawn(async move |cx| {
-                for screen in screens.into_iter().filter(|_| !overlap) {
+                let kept = screens.into_iter().filter(|_| !overlap).map(|screen| {
                     let left = Bounds::centered_at(screen.visible_bounds().center(), size(px(500.), px(400.)));
-                    let place = place::LoomWindowPlace { state: 0, x: left.origin.x.into(), y: left.origin.y.into(), width: 500., height: 400. };
+                    (screen, left, place::LoomWindowPlace { state: 0, x: left.origin.x.into(), y: left.origin.y.into(), width: 500., height: 400. })
+                });
+                for (screen, left, place) in kept.chain(recovered) {
                     let window = cx.update(|cx| {
                         place::loom_host_place_window(90, place);
                         let options = options(90, String::new(), size(px(300.), px(200.)), None, cx);
