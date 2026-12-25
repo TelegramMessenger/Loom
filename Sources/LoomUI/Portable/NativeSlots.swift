@@ -126,3 +126,40 @@ open class LoomHostedControl: LoomHostProvider {
     open func frame(for rect: CGRect) -> CGRect { keepsSize ? CGRect(origin: rect.origin, size: nativeHost.frame.size) : rect }
     open func update(_ element: Element, theme: LoomTheme, animated: Bool) { apply?(element) }
 }
+
+public class LoomNativeContainer: LoomNativeMotionControl {
+    public let control: LoomNativeControl
+    let container: LoomNativeContainerView
+
+    public static func wrapping(_ control: LoomNativeControl) -> LoomNativeContainer {
+        control is LoomNativePlaybackControl ? LoomNativePlaybackContainer(control) : LoomNativeContainer(control)
+    }
+
+    fileprivate init(_ control: LoomNativeControl) {
+        self.control = control
+        container = Self.makeContainer(control)
+    }
+
+    public var view: LoomPlatformView { container }
+    public var mountHost: LoomHost { container }
+    public var hitPolicy: LoomNativeHitPolicy { control.hitPolicy }
+    public var followsAncestorOpacity: Bool { control.followsAncestorOpacity }
+    public var followsAncestorMotion: Bool { control.followsAncestorMotion }
+    public var clipsToScrollViewport: Bool { control.clipsToScrollViewport }
+    public func frame(for rect: CGRect) -> CGRect { control.frame(for: rect) }
+
+    public func update(_ element: Element, theme: LoomTheme, animated: Bool) {
+        control.update(element, theme: theme, animated: animated)
+        let style = element.style
+        container.setMirror(LoomNativeContainerPlan.mirrorScale(scaleX: style.scaleX, scaleY: style.scaleY))
+        let corners = LoomCornerGeometry(style.corners, fallback: style.cornerRadius)
+        let largest = corners.map { max($0.topLeading, $0.topTrailing, $0.bottomLeading, $0.bottomTrailing) }
+        let radius = LoomNativeContainerPlan.resolvedCornerRadius(maxCornerRadius: largest, fallback: style.cornerRadius)
+        applyCorners(style, radius: radius, animated: animated)
+    }
+}
+
+final class LoomNativePlaybackContainer: LoomNativeContainer, LoomNativePlaybackControl {
+    var playsInBackgroundWindow: Bool { (control as? LoomNativePlaybackControl)?.playsInBackgroundWindow ?? false }
+    func setPlayable(_ playable: Bool) { (control as? LoomNativePlaybackControl)?.setPlayable(playable) }
+}

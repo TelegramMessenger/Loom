@@ -10,6 +10,15 @@ final class LoomDocumentModalImageStore<Image> {
     }
 }
 
+extension LoomDocumentModalImageStore where Image == LoomPixelImage {
+    func context(_ context: LoomUIContext) -> LoomUIContext {
+        var context = context
+        base = context.theme.images
+        context.theme.images = { [weak self] in self?.image(named: $0) }
+        return context
+    }
+}
+
 enum LoomDocumentModalViewPolicy {
     static func passesThrough(redirectsMouse: Bool, hitsChrome: Bool) -> Bool {
         redirectsMouse && hitsChrome

@@ -28,46 +28,22 @@ public final class LoomNativeContainerView: LoomHostView {
         super.frameSizeDidChange(from: previous)
         if let content, content.superview === self { content.frame = bounds }
     }
+
+    func setMirror(_ scale: CGPoint) { mirror = scale }
 }
 
-public class LoomNativeContainer: LoomNativeMotionControl {
-    public let control: LoomNativeControl
-    private let container: LoomNativeContainerView
-
-    public static func wrapping(_ control: LoomNativeControl) -> LoomNativeContainer {
-        control is LoomNativePlaybackControl ? LoomNativePlaybackContainer(control) : LoomNativeContainer(control)
-    }
-
-    fileprivate init(_ control: LoomNativeControl) {
-        self.control = control
-        container = LoomNativeContainerView(control.mountHost.hostView, takesHits: control.hitPolicy != .none)
-    }
-
-    public var view: LoomHostView { container }
-    public var mountHost: LoomHost { container }
-    public var hitPolicy: LoomNativeHitPolicy { control.hitPolicy }
-    public var followsAncestorOpacity: Bool { control.followsAncestorOpacity }
-    public var followsAncestorMotion: Bool { control.followsAncestorMotion }
-    public var clipsToScrollViewport: Bool { control.clipsToScrollViewport }
-    public func frame(for rect: CGRect) -> CGRect { control.frame(for: rect) }
-
-    public func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        control.update(element, theme: theme, animated: animated)
-        let style = element.style, corners = LoomCornerGeometry(style.corners, fallback: style.cornerRadius)
-        container.mirror = LoomNativeContainerPlan.mirrorScale(scaleX: style.scaleX, scaleY: style.scaleY)
-        let largest = corners.map { max($0.topLeading, $0.topTrailing, $0.bottomLeading, $0.bottomTrailing) }
-        let radius = LoomNativeContainerPlan.resolvedCornerRadius(maxCornerRadius: largest, fallback: style.cornerRadius)
-        if container.cornerRadius != radius { container.cornerRadius = radius }
+extension LoomNativeContainer {
+    static func makeContainer(_ control: LoomNativeControl) -> LoomNativeContainerView {
+        LoomNativeContainerView(control.mountHost.hostView, takesHits: control.hitPolicy != .none)
     }
 
     public func move(to frame: CGRect, curve: LoomCurve?) {
         if let content = control.mountHost.hostView, content.superview === container { content.place(in: CGRect(origin: .zero, size: frame.size), curve) }
         container.place(in: frame, curve)
     }
-}
 
-final class LoomNativePlaybackContainer: LoomNativeContainer, LoomNativePlaybackControl {
-    var playsInBackgroundWindow: Bool { (control as? LoomNativePlaybackControl)?.playsInBackgroundWindow ?? false }
-    func setPlayable(_ playable: Bool) { (control as? LoomNativePlaybackControl)?.setPlayable(playable) }
+    func applyCorners(_ style: ElementStyle, radius: CGFloat, animated: Bool) {
+        if container.cornerRadius != radius { container.cornerRadius = radius }
+    }
 }
 #endif
