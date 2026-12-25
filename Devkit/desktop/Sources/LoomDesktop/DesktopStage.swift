@@ -1742,7 +1742,27 @@ final class DesktopStage: LoomWindowSystem {
         let isHeld = window.isPressingText || LoomView.holdsOpeningPress && button == (kind == 0 ? 1 : 0)
         if kind == 1 || !isHeld, paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
+        if kind == 1, button == 2, pastesSelection(at: p) { return true }
+        let pressed = kind == 2 && button == 0 ? editor(window.pressedTextInput) : nil
+        defer { pressed.map(offerSelection) }
         return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3 && !showsMenu
+    }
+
+    private func offerSelection(of editor: Editor) {
+        let selected = editor.input.selectedText
+        if !selected.isEmpty { Screen.offerSelection?(selected) }
+    }
+
+    private func pastesSelection(at p: CGPoint) -> Bool {
+        guard let paste = Screen.pasteSelection, let (view, input) = editor(window.textInput(at: p)), (input as? LoomTextEditor)?.isEditable != false else { return false }
+        window.makeFirstResponder(view)
+        guard window.focusTarget === view else { return false }
+        input.unmark()
+        input.select(NSRange(location: input.index(at: view.convert(p, from: nil)), length: 0))
+        guard publishText(on: screen) else { return true }
+        paste()
+        loom_host_redraw()
+        return true
     }
 
     func handling(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32, _ body: () -> Void) {
@@ -1775,8 +1795,8 @@ final class DesktopStage: LoomWindowSystem {
     private static func event(_ kind: UInt32, button: UInt32) -> LoomEventKind {
         switch kind {
         case 0: return button == 0 ? .moved : button == 1 ? .primaryDragged : button == 2 ? .secondaryDragged : .otherDragged
-        case 1: return button == 1 ? .secondaryDown : .primaryDown
-        case 2: return button == 1 ? .secondaryUp : .primaryUp
+        case 1: return button == 0 ? .primaryDown : button == 1 ? .secondaryDown : .otherDown
+        case 2: return button == 0 ? .primaryUp : button == 1 ? .secondaryUp : .otherUp
         default: return .exited
         }
     }
