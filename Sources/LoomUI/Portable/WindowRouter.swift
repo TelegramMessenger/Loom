@@ -47,7 +47,15 @@ extension LoomViewWindow: LoomRoutedWindow {
         }
     }
 
-    public func send(_ event: LoomInputEvent) -> Bool { LoomPortableInput.shared.deliver(event, to: route) }
+    public func send(_ event: LoomInputEvent) -> Bool {
+        if (self as? LoomPresentedWindow)?.ignoresMouseEvents == true {
+            switch event.eventKind {
+            case .keyDown, .keyUp, .modifiersChanged, .other: break
+            default: return false
+            }
+        }
+        return LoomPortableInput.shared.deliver(event, to: route)
+    }
 
     private static let longestChain = 8
 
