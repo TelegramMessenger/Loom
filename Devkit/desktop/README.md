@@ -266,6 +266,8 @@ exit(try program.run(window, title: "App") ? 0 : 1)
 
 It takes the options `--shot`, `--click`, `--key`, `--wait` and the others that act on a window, and refuses a screen file.
 
+When the window can't open, `run` prints the reason and returns `false`. Without a display that is so too, unless `GPUI_HEADLESS` asks for a window that nobody sees.
+
 Copy the folder `zoneinfo` next to your program to give it newer time zone data than Foundation has. Create `LoomHostProgram` before you use a time zone: ICU reads the folder only once.
 
 With `program.staysInTray = true` the close button hides the first window while the program has an icon in the tray, and the program goes on. Everything that activates the program brings the window back at its place: a click on the icon, its menu, a second start. Without an icon, or when the panel that shows it is gone, closing ends the program as before, and a window hidden earlier comes back. Other windows close as usual, and the application's `quit` ends the program. On Wayland, where a program can't take its window away, the window is minimized instead. If the desktop can't do that, or the window is asked to close once more, it closes. On macOS the setting does nothing.
