@@ -44,10 +44,11 @@ public final class LoomCodeEditorView: LoomHostView {
     private(set) var isFocused = false
     private(set) var hoveredRange: NSRange?
     private var layoutPlan: CodeLayout
-    private var ink = CodeEditorInk(isDark: false)
+    private var ink = CodeEditorInk(isDark: false) { didSet { tokenColors = [:] } }
+    private var tokenColors: [LoomCodeToken.Kind: Value] = [:]
     private var marks = CodeDiagnosticMarks([], in: "")
     private var diagnostics: [LoomCodeDiagnostic] = []
-    private var highlighted: [LoomCodeToken] = []
+    private var highlighted = CodeTokenPages()
     private var brackets: (Int, Int)?
     var completionSource = CodeCompletionSource()
     private var popup: Popup?
@@ -143,11 +144,10 @@ public final class LoomCodeEditorView: LoomHostView {
         guard isEditable else { return }
         focus()
         if let library, !library.isEmpty { edit(refreshes: false) { $0.importLibrary(library) } }
-        edit(refreshes: false) { $0.insertSnippet(template) }
-        refreshHelp()
+        edit(refreshes: false, helps: true) { $0.insertSnippet(template) }
     }
 
-    public func tokens() -> [LoomCodeToken] { highlighted }
+    public func tokens() -> [LoomCodeToken] { highlighted.tokens() }
 
     private func wearTheme() {
         let nearest = theme ?? sequence(first: superview) { $0?.superview }.lazy.compactMap { ($0 as? LoomView)?.theme }.first
@@ -164,15 +164,13 @@ public final class LoomCodeEditorView: LoomHostView {
 
     private func highlight() {
         if matches != nil { findMatches(view.runtime.value(of: "query")?.asString ?? "") }
-        highlighted = Self.classify(buffer.text, language: language, libraries: completionSource.libraryNames)
+        highlighted = CodeTokenPages(buffer.text, syntax: language.syntax, libraries: completionSource.libraryNames)
         matchBrackets()
     }
 
     private func matchBrackets() {
         brackets = buffer.matchingBrackets { offset in
-            let index = highlighted.firstPosition { NSMaxRange($0.range) > offset }
-            guard index < highlighted.count, highlighted[index].range.location <= offset else { return false }
-            return [.string, .key, .comment, .interpolation].contains(highlighted[index].kind)
+            highlighted.kind(at: offset).map { [.string, .key, .comment, .interpolation].contains($0) } ?? false
         }
     }
 
@@ -184,22 +182,22 @@ public final class LoomCodeEditorView: LoomHostView {
         revealCaret()
     }
 
-    private func edit(refreshes: Bool = true, _ change: (inout CodeBuffer) -> Void) {
+    private func edit(refreshes: Bool = true, helps: Bool = false, _ change: (inout CodeBuffer) -> Void) {
         guard isEditable else { return }
-        let before = buffer.text
         change(&buffer)
+        let edit = buffer.takeChange()
         goal = nil
         hideHover()
-        if buffer.text != before {
+        if let edit {
             (diagnostics, marks) = ([], CodeDiagnosticMarks([], in: ""))
-            relayout()
-            highlight()
-        } else {
-            matchBrackets()
+            layoutPlan.replace(edit, in: buffer)
+            highlighted.replace(NSRange(location: edit.location, length: edit.removed), with: edit.inserted, in: buffer.text)
+            if matches != nil { findMatches(view.runtime.value(of: "query")?.asString ?? "") }
         }
-        revealCaret()
-        if buffer.text != before { onChange?(buffer.text) }
-        if refreshes { refreshCompletion(force: false) }
+        matchBrackets()
+        if !refreshes && !helps || !showsCaret { revealCaret() }
+        if edit != nil { onChange?(buffer.text) }
+        if refreshes { refreshCompletion(force: false) } else if helps { refreshHelp() }
     }
 
     private func undo() {
@@ -292,8 +290,7 @@ public final class LoomCodeEditorView: LoomHostView {
         case "tab": edit(refreshes: false) { $0.indent() }
         case "delete":
             let refreshes = popup != nil
-            edit(refreshes: refreshes) { $0.delete(far ? .lineStart : word ? .wordLeft : .left) }
-            if !refreshes { refreshHelp() }
+            edit(refreshes: refreshes, helps: !refreshes) { $0.delete(far ? .lineStart : word ? .wordLeft : .left) }
         case "forwardDelete": edit(refreshes: false) { $0.delete(far ? .lineEnd : word ? .wordRight : .right) }
         case "left": select { $0.move(far ? .lineStart : word ? .wordLeft : .left, extending: extending) }
         case "right": select { $0.move(far ? .lineEnd : word ? .wordRight : .right, extending: extending) }
@@ -401,6 +398,11 @@ public final class LoomCodeEditorView: LoomHostView {
 
     private var caretFrame: CGRect { layoutPlan.caret(at: buffer.head, line: buffer.lines.line(forOffset: buffer.head)) }
 
+    private var showsCaret: Bool {
+        let caret = caretFrame.offsetBy(dx: 0, dy: Self.inset.height), shown = shownArea
+        return caret.minY - Self.inset.height >= shown.minY && caret.maxY + Self.inset.height <= shown.maxY
+    }
+
     private func revealCaret() {
         publish()
         let caret = caretFrame.offsetBy(dx: 0, dy: Self.inset.height), shown = shownArea
@@ -462,12 +464,12 @@ public final class LoomCodeEditorView: LoomHostView {
         popup = nil
         defer { publish() }
         guard isEditable, buffer.selection.length == 0 else { return }
-        guard force || canComplete(at: buffer.head) else { return refreshHelp() }
+        guard force || canComplete(at: buffer.head) else { return updateHelp() }
         let (range, items) = completions(buffer.text, cursor: buffer.head)
         let partial = (buffer.text as NSString).substring(with: range), before = character(range.location - 1)
         let isNumber = character(range.location - 2).flatMap(Unicode.Scalar.init)?.properties.numericType != nil
         let triggers = before == 46 && !isNumber || before == 36 || before == 34 && LoomCompletion.isInString(buffer.text, at: buffer.head)
-        if items.isEmpty || items.count == 1 && items[0].label == partial || !force && partial.isEmpty && !triggers { return refreshHelp() }
+        if items.isEmpty || items.count == 1 && items[0].label == partial || !force && partial.isEmpty && !triggers { return updateHelp() }
         hideHover()
         hideHelp()
         popup = Popup(list: CompletionList(items: Array(items.prefix(Self.maximumCompletions)), range: range, partial: partial))
@@ -484,14 +486,18 @@ public final class LoomCodeEditorView: LoomHostView {
     }
 
     private func refreshHelp() {
+        updateHelp()
+        publish()
+    }
+
+    private func updateHelp() {
         guard language == .loom, popup == nil, buffer.selection.length == 0,
               let help = LoomCompletion.signatureHelp(buffer.text, cursor: buffer.head, data: indexedCompletion) else {
             if helpAnchor?.isSignature == true { hideHelp() }
-            return publish()
+            return
         }
         helpAnchor = (buffer.head, true)
         view.runtime.set("help", ink.blocks(help))
-        publish()
     }
 
     private func hover(_ inside: Bool, at point: CGPoint) {
@@ -536,7 +542,7 @@ public final class LoomCodeEditorView: LoomHostView {
             state.set("caret", shown)
             state.set("caretMoves", .int((state.value(of: "caretMoves")?.asInt ?? 0) + 1))
         }
-        let characters = LoomKeyEntry(text: buffer.text).characterRange(buffer.selection)
+        let characters = buffer.selectedCharacters
         state.set("text", .string(buffer.text))
         state.set("selection", [.int(characters.lowerBound), .int(characters.upperBound)])
         let current = matches?.firstIndex(of: buffer.selection).map { $0 + 1 } ?? 0
@@ -555,18 +561,25 @@ public final class LoomCodeEditorView: LoomHostView {
 
     private func spans(_ range: Range<Int>) -> [Value] {
         var spans: [Value] = [], start = range.lowerBound
-        func add(to end: Int, _ color: String) {
+        let plain = Value.string(ink.text)
+        func add(to end: Int, _ color: Value) {
             guard end > start else { return }
-            spans.append(["text": .string(layoutPlan.string(start..<end)), "color": .string(color)])
+            spans.append(["text": .string(layoutPlan.string(start..<end)), "color": color])
             start = end
         }
-        for token in highlighted[highlighted.firstPosition { NSMaxRange($0.range) > range.lowerBound }...] {
-            guard token.range.location < range.upperBound else { break }
-            add(to: token.range.location, ink.text)
-            add(to: min(range.upperBound, NSMaxRange(token.range)), ink.color(token.kind))
+        for token in highlighted.tokens(in: range) {
+            add(to: token.range.location, plain)
+            add(to: min(range.upperBound, NSMaxRange(token.range)), color(token.kind))
         }
-        add(to: range.upperBound, ink.text)
+        add(to: range.upperBound, plain)
         return spans
+    }
+
+    private func color(_ kind: LoomCodeToken.Kind) -> Value {
+        if let known = tokenColors[kind] { return known }
+        let color = Value.string(ink.color(kind))
+        tokenColors[kind] = color
+        return color
     }
 
     private func number(ofRow row: Int) -> Value? {
@@ -708,17 +721,6 @@ public final class LoomCodeEditorView: LoomHostView {
         var size = helpAnchor.isSignature ? EditorPopupLayout.signatureSize(width: width, fittingHeight: fitting) : EditorPopupLayout.documentationSize(fittingHeight: fitting)
         size = CGSize(width: width, height: min(size.height, bounds.height))
         state.set("helpFrame", Self.record(place(helpAnchor.isSignature ? .signature : .documentation, size: size, at: helpAnchor.offset)))
-    }
-}
-
-private extension Array {
-    func firstPosition(where matches: (Element) -> Bool) -> Int {
-        var low = 0, high = count
-        while low < high {
-            let middle = (low + high) / 2
-            if matches(self[middle]) { high = middle } else { low = middle + 1 }
-        }
-        return low
     }
 }
 #endif
