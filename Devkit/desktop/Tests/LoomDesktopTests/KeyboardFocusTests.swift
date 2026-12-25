@@ -186,6 +186,19 @@ final class KeyboardFocusTests: XCTestCase {
         XCTAssertEqual(offset(), 0)
     }
 
+    func testTabStopsAtAColorPickerWithAHandlerAsOnTheMac() throws {
+        let screen = try open("""
+        state tint = "#ff0000"
+        VStack(spacing: 0) {
+            ColorPicker(color: tint).frame(width: 100, height: 40).id("plain")
+            ColorPicker(color: tint).frame(width: 100, height: 40).onTap { emit("tap") }.id("tapped")
+        }
+        """)
+        _ = press(screen, "tab")
+        XCTAssertEqual(focusedID(screen), "tapped")
+        XCTAssertEqual(press(screen, "space"), ["tap"])
+    }
+
     func testAScreenReaderSeesTheFocusedControl() throws {
         let screen = try open("VStack { Button(\"One\") { }; Button(\"Two\") { } }")
         _ = press(screen, "tab", "tab")

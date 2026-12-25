@@ -131,15 +131,16 @@ public enum LoomFocusTraversal {
         }
     }
 
-    package static func ring(around e: Element, in runtime: LoomRuntime) -> (frame: CGRect, radius: CGFloat)? {
-        let frame = focusFrame(e)
+    public static func ring(around e: Element, in runtime: LoomRuntime, drawn: ((Element) -> CGRect)? = nil) -> (frame: CGRect, radius: CGFloat)? {
+        let place = drawn ?? focusFrame
+        let frame = place(e)
         var ring = frame.insetBy(dx: -3, dy: -3)
         let radius = max(4, min(e.style.cornerRadius + 3, ring.height / 2))
         var visible = LoomLazyAnchor.isAttached(e, in: runtime) && !sequence(first: e, next: { $0.parent }).contains { $0.style.hidden }
         var current = e.layoutParent
         while visible, let ancestor = current {
             if ancestor.kind.isScroll {
-                let viewport = focusFrame(ancestor)
+                let viewport = place(ancestor)
                 visible = viewport.intersects(frame)
                 ring = ring.intersection(viewport.insetBy(dx: -3, dy: -3))
             }
