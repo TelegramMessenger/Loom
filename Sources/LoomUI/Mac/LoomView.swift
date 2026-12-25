@@ -341,9 +341,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     var scrollMotionStep = false
     var tooltipSyncDue: CFTimeInterval = 0
     var tooltipSyncScheduled = false
-    weak var pagerTarget: Element?
     var revealsHeldLayouts = false
-    var paging = LoomPaging()
+    let paging = LoomViewPaging()
 
     var scrollInsets: (top: CGFloat, bottom: CGFloat)?
     var footerInset: CGFloat = 0 {
@@ -1892,7 +1891,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         var removed = result.removed
         let movedRows = Set(result.lazyRowMoves.compactMap { $0.row.map(ObjectIdentifier.init) })
         var listMoves = LoomNotedListMoves()
-        if animatesEnteringListMoves || tracksListMoveRows || listMoveBackdrop != nil { listMoves.note(result.lazyRowMoves, isDrawn: hasRowProjection) }
+        if animatesEnteringListMoves || tracksListMoveRows { listMoves.note(result.lazyRowMoves, isDrawn: hasRowProjection) }
         layoutEngine.rowsResized = false
         let scope = LoomUpdateScope(isForced: force, isResized: contentResized, insetsChanged: insetsChanged)
         let resizesRootAlone = scope.onlyResizes && committed && !requestedForce && !renderer.rescaling && result.isEmpty
@@ -2004,7 +2003,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if animation > 0 {
             if tracksListMoveRows { fadeInListMoves(crossfades, duration: animation) }
             if !crossfadesListMoves {
-                if animatesEnteringListMoves, !fadesOffscreenListMoves { animateEnteringListMoves(listMoves.entrances(in: runtime), duration: animation) }
+                if !fadesOffscreenListMoves { animateEnteringListMoves(listMoves.entrances(in: runtime), duration: animation) }
                 if liftsMoves {
                     listMoves.note(result.lazyRowMoves)
                     liftListMoves(listMoves.rows(in: runtime))
@@ -4385,7 +4384,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func scrollWheel(with event: NSEvent, at p: CGPoint) {
         pendingReveal = nil
-        if runtime.hasSwallowsScroll, !paging.isPaging, topmostHit(at: p, hasGuard: { $0.style.swallowsScroll }) { return }
+        if runtime.hasSwallowsScroll, !paging.gesture.isPaging, topmostHit(at: p, hasGuard: { $0.style.swallowsScroll }) { return }
         if runtime.scrollHandlers, gestureScroll(event, at: p) { return }
         if handleRevealScrollWheel(event, at: p) {
             if event.phase == .mayBegin, shouldScroll?(event) ?? true { _ = layerScrollMotion.wheel(event, at: p, scrolling: nil) }

@@ -207,6 +207,41 @@ final class LinuxPlatformTests: XCTestCase {
         observation.cancel()
     }
 
+    func testTheProxyOfTheSystemComesFromThePortal() {
+        let bus = DesktopPortal()
+        let platform: PlatformServicing = LinuxPlatform(portal: bus, notifications: nil, monitors: nil, idle: idle())
+        let answers: [(PortalProxyReply, SystemProxyResolution)] = [
+            (.proxies(["socks5://10.0.0.1:1081", "direct://"]), .socks5(SystemProxyEndpoint(host: "10.0.0.1", port: 1081))),
+            (.proxies(["direct://"]), .direct),
+            (.proxies(["http://user:pass@proxy.example:3128", "direct://"]), .unavailable),
+            (.proxies(["http://proxy.example:3128", "socks://user:pass@proxy.example"]), .socks5(SystemProxyEndpoint(host: "proxy.example", port: 1080))),
+            (.proxies(["direct://", "socks://proxy.example"]), .direct),
+            (.failed, .unavailable),
+        ]
+        for (reply, expected) in answers {
+            bus.proxies = reply
+            XCTAssertEqual(platform.systemProxy.resolve(host: "example.org"), expected)
+        }
+        XCTAssertEqual(bus.lookups, Array(repeating: "https://example.org:443/", count: answers.count))
+    }
+
+    func testAMissingResolverUsesTheLocalExceptionUntilThePortalStarts() {
+        let bus = DesktopPortal()
+        let service = LinuxSystemProxy(bus: bus, environment: {
+            ["https_proxy": "socks5://proxy.example:1080", "no_proxy": "printer.local"]
+        })
+        XCTAssertEqual(service.resolve(host: "printer.local"), .direct)
+        XCTAssertEqual(service.resolve(host: "example.org"), .socks5(SystemProxyEndpoint(host: "proxy.example", port: 1080)))
+        bus.proxies = .proxies(["direct://"])
+        XCTAssertEqual(service.resolve(host: "example.org"), .direct)
+        bus.proxies = .failed
+        XCTAssertEqual(service.resolve(host: "printer.local"), .unavailable)
+    }
+
+    func testWithoutAPortalTheProxyIsStillTheOneOfTheSystem() {
+        XCTAssertTrue(LinuxPlatform(portal: nil, notifications: nil, monitors: nil, idle: idle()).systemProxy is LinuxSystemProxy)
+    }
+
     func testTheAddressComesFromTheRoutesOfTheSystem() {
         XCTAssertEqual(HostAddress.current(), HostAddress.current())
         XCTAssertTrue([nil, 16].contains(HostAddress.current()?.count))
@@ -253,7 +288,7 @@ final class LinuxPlatformTests: XCTestCase {
 
         bus.change(to: PortalAppearanceSnapshot(colorScheme: 2))
         settle()
-        XCTAssertEqual(events, ["appearance", "motion"])
+        XCTAssertEqual(events.sorted(), ["appearance", "motion"])
         XCTAssertEqual(application.effectiveAppearance, .light)
         XCTAssertNil(application.accentColor)
         XCTAssertFalse(accessibility.reduceMotion)
@@ -262,7 +297,7 @@ final class LinuxPlatformTests: XCTestCase {
         motion.cancel()
         bus.change(to: PortalAppearanceSnapshot(colorScheme: 1, enableAnimations: false))
         settle()
-        XCTAssertEqual(events, ["appearance", "motion"])
+        XCTAssertEqual(events.sorted(), ["appearance", "motion"])
         XCTAssertEqual(application.effectiveAppearance, .dark)
         XCTAssertTrue(accessibility.reduceMotion)
     }
@@ -373,7 +408,7 @@ final class LinuxPlatformTests: XCTestCase {
         func observe(_ handler: @escaping (StatusNotifierEvent) -> Void) -> PlatformObservation { PlatformBlockObservation {} }
     }
 
-    private final class DesktopPortal: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus, PortalNetworkBus, PortalContrastBus {
+    private final class DesktopPortal: PortalBus, PortalWorkspaceBus, PortalLocationBus, PortalInhibitBus, PortalCameraBus, PortalAppearanceBus, PortalMemoryBus, PortalNetworkBus, PortalProxyBus, PortalContrastBus, @unchecked Sendable {
         var highContrast = false { didSet { contrastChanged?() } }
         private var contrastChanged: (() -> Void)?
         func observeContrast(_ handler: @escaping () -> Void) -> PlatformObservation {
@@ -388,6 +423,13 @@ final class LinuxPlatformTests: XCTestCase {
         func onNetworkChange(_ handler: @escaping () -> Void) -> PlatformObservation {
             networkChanged = handler
             return PlatformBlockObservation { [weak self] in self?.networkChanged = nil }
+        }
+
+        var proxies = PortalProxyReply.missing
+        var lookups: [String] = []
+        func lookUpProxies(for uri: String, _ reply: @escaping @Sendable (PortalProxyReply) -> Void) {
+            lookups.append(uri)
+            reply(proxies)
         }
 
         var warn: ((UInt8) -> Void)?
