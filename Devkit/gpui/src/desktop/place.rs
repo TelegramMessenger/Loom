@@ -36,14 +36,25 @@ struct Start {
     floats: bool,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Screen {
+    pub id: DisplayId,
+    pub frame: Bounds<Pixels>,
+    pub work: Bounds<Pixels>,
+    pub offset: Point<Pixels>,
+}
+
 #[derive(Default)]
 pub struct Kept {
+    display: Option<DisplayId>,
     last: Option<LoomWindowPlace>,
     corner: Option<Point<Pixels>>,
     turning: Option<(bool, Instant)>,
 }
 
 thread_local! {
+    pub static SCREENS: RefCell<Vec<Screen>> = const { RefCell::new(Vec::new()) };
+    static DISPLAY: Cell<Option<DisplayId>> = const { Cell::new(None) };
     static CHANGED: Cell<Option<extern "C" fn(LoomWindowPlace)>> = const { Cell::new(None) };
     static MOVED: Cell<Option<extern "C" fn(f32, f32)>> = const { Cell::new(None) };
     static STARTS: RefCell<HashMap<u32, Start>> = RefCell::default();
@@ -54,6 +65,7 @@ thread_local! {
 }
 
 pub fn swap(kept: &mut Kept) {
+    kept.display = DISPLAY.replace(kept.display);
     kept.last = LAST.replace(kept.last);
     kept.corner = CORNER.replace(kept.corner);
     kept.turning = TURNING.replace(kept.turning);
@@ -70,10 +82,14 @@ impl LoomWindowPlace {
         Self { state, x: origin.x.into(), y: origin.y.into(), width: size.width.into(), height: size.height.into() }
     }
 
-    fn frame(self) -> Option<Bounds<Pixels>> {
+    pub fn bounds(self) -> Option<Bounds<Pixels>> {
         let numbers = [self.x, self.y, self.width, self.height];
         (numbers.into_iter().all(f32::is_finite) && self.width > 0. && self.height > 0.)
-            .then(|| Bounds::new(point(px(self.x), px(self.y)), size(px(self.width.min(MOST)), px(self.height.min(MOST)))))
+            .then(|| Bounds::new(point(px(self.x), px(self.y)), size(px(self.width), px(self.height))))
+    }
+
+    fn frame(self) -> Option<Bounds<Pixels>> {
+        self.bounds().map(|bounds| Bounds::new(bounds.origin, bounds.size.min(&size(px(MOST), px(MOST)))))
     }
 }
 
@@ -89,19 +105,65 @@ fn reachable(frame: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> bool {
     })
 }
 
-fn settled(frame: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> Bounds<Pixels> {
-    match screens.first() {
-        Some(screen) if !reachable(frame, screens) => Bounds::centered_at(screen.center(), frame.size.min(&screen.size)),
-        _ => frame,
-    }
+fn covered(frame: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> bool {
+    let mut xs = std::iter::once(frame.left()).chain(screens.iter().map(|screen| screen.right()));
+    let ys = std::iter::once(frame.top()).chain(screens.iter().map(|screen| screen.bottom()));
+    xs.all(|x| ys.clone().all(|y| {
+        let corner = point(x, y);
+        !frame.contains(&corner) || screens.iter().any(|screen| screen.contains(&corner))
+    }))
 }
 
-fn holder(frame: Bounds<Pixels>, screens: &[(DisplayId, Bounds<Pixels>)]) -> Option<DisplayId> {
-    let shared = screens.iter().map(|(id, screen)| {
-        let size = frame.intersect(screen).size;
-        (*id, f32::from(size.width) * f32::from(size.height))
+fn settled(frame: Bounds<Pixels>, screens: &[Bounds<Pixels>]) -> Bounds<Pixels> {
+    let Some(main) = screens.first() else { return frame };
+    if !reachable(frame, screens) {
+        return Bounds::centered_at(main.center(), frame.size.min(&main.size));
+    }
+    let screen = most(frame, screens.iter().map(|screen| (screen, *screen))).unwrap_or(main);
+    let size = frame.size.min(&screen.size);
+    if size == frame.size || covered(frame, screens) {
+        return frame;
+    }
+    let limit = point(screen.right() - size.width, screen.bottom() - size.height);
+    Bounds::new(frame.origin.clamp(&screen.origin, &limit), size)
+}
+
+fn most<T>(frame: Bounds<Pixels>, screens: impl Iterator<Item = (T, Bounds<Pixels>)>) -> Option<T> {
+    let shared = screens.map(|(id, screen)| {
+        let size = frame.intersect(&screen).size;
+        (id, f32::from(size.width) * f32::from(size.height))
     });
     shared.filter(|(_, area)| *area > 0.).reduce(|most, next| if next.1 > most.1 { next } else { most }).map(|(id, _)| id)
+}
+
+fn located(frame: Bounds<Pixels>, screens: &[Screen]) -> (Bounds<Pixels>, Option<DisplayId>) {
+    let screen = most(frame, screens.iter().map(|screen| (screen, screen.frame)));
+    let offset = screen.map(|screen| screen.offset).unwrap_or_default();
+    (Bounds::new(frame.origin + offset, frame.size), screen.map(|screen| screen.id))
+}
+
+pub fn destination(frame: Bounds<Pixels>) -> (Bounds<Pixels>, Option<DisplayId>) {
+    SCREENS.with_borrow(|screens| located(frame, screens))
+}
+
+fn listed(cx: &App) -> Vec<Screen> {
+    let screens = SCREENS.with_borrow(Vec::clone);
+    if !screens.is_empty() {
+        return screens;
+    }
+    cx.primary_display().into_iter().chain(cx.displays())
+        .map(|screen| Screen { id: screen.id(), frame: screen.bounds(), work: screen.visible_bounds(), offset: Point::default() }).collect()
+}
+
+fn offset(window: &Window, cx: &App) -> Point<Pixels> {
+    SCREENS.with_borrow(|screens| {
+        if screens.is_empty() {
+            return Point::default();
+        }
+        let id = DISPLAY.get().or_else(|| window.display(cx).map(|display| display.id()));
+        DISPLAY.set(id);
+        screens.iter().find(|screen| Some(screen.id) == id).map(|screen| screen.offset).unwrap_or_default()
+    })
 }
 
 pub fn title_bar(id: u32, title: String) -> TitlebarOptions {
@@ -151,9 +213,11 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
         return (WindowBounds::Windowed(Bounds::centered(near, extent.max(&least), cx)), start.minimum, near);
     };
     frame.size = frame.size.max(&least).max(&size(px(LEAST), px(LEAST)));
-    let screens: Vec<_> = cx.primary_display().into_iter().chain(cx.displays()).map(|display| (display.id(), display.bounds())).collect();
-    let frame = settled(frame, &screens.iter().map(|(_, screen)| *screen).collect::<Vec<_>>());
-    let display = if cfg!(target_os = "windows") { holder(frame, &screens) } else { None };
+    let screens = listed(cx);
+    let mut frame = settled(frame, &screens.iter().map(|screen| screen.work).collect::<Vec<_>>());
+    frame.size = frame.size.max(&least);
+    let (frame, display) = located(frame, &screens);
+    let display = display.filter(|_| cfg!(target_os = "windows"));
     let bounds = match state {
         1 => WindowBounds::Maximized(frame),
         2 => WindowBounds::Fullscreen(frame),
@@ -164,7 +228,7 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
 
 #[cfg(target_os = "linux")]
 pub fn on_screen(frame: Bounds<Pixels>, cx: &App) -> Bounds<Pixels> {
-    let screens: Vec<_> = cx.primary_display().into_iter().chain(cx.displays()).map(|display| display.bounds()).collect();
+    let screens: Vec<_> = cx.primary_display().into_iter().chain(cx.displays()).map(|display| display.visible_bounds()).collect();
     settled(frame, &screens)
 }
 
@@ -177,25 +241,34 @@ pub fn move_asked(cx: &mut App) {
         let Some(place) = moves.get(&id) else { return };
         let Some(mut frame) = place.frame() else { return };
         frame.size = frame.size + window.bounds().size - window.viewport_size();
-        window.set_bounds(frame, None);
+        let (frame, display) = destination(frame);
+        window.set_bounds(frame, display);
     });
 }
 
-pub fn report(window: &Window) {
+pub fn moved(window: &Window, cx: &App) {
+    DISPLAY.set(None);
+    report(window, cx);
+}
+
+pub fn report(window: &Window, cx: &App) {
     if TURNING.get().is_some_and(|(wanted, _)| wanted == window.is_fullscreen()) {
         TURNING.set(None);
     }
     if super::stay::hides_current() {
         return;
     }
-    let corner = window.bounds().origin;
+    let offset = offset(window, cx);
+    let corner = window.bounds().origin - offset;
     if let Some(moved) = MOVED.get()
         && CORNER.replace(Some(corner)) != Some(corner)
     {
         moved(corner.x.into(), corner.y.into());
     }
     let Some(changed) = CHANGED.get() else { return };
-    let place = LoomWindowPlace::of(window.window_bounds());
+    let mut place = LoomWindowPlace::of(window.window_bounds());
+    place.x -= f32::from(offset.x);
+    place.y -= f32::from(offset.y);
     if LAST.replace(Some(place)) != Some(place) {
         changed(place);
     }
@@ -203,6 +276,8 @@ pub fn report(window: &Window) {
 
 #[cfg(all(test, feature = "capture"))]
 pub fn forget() {
+    SCREENS.take();
+    DISPLAY.set(None);
     CHANGED.set(None);
     LAST.set(None);
     MOVED.set(None);
@@ -290,6 +365,10 @@ mod tests {
         Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
     }
 
+    fn screen(id: DisplayId, frame: Bounds<Pixels>, shift: f32) -> Screen {
+        Screen { id, frame, work: frame, offset: point(px(shift), px(0.)) }
+    }
+
     #[test]
     fn a_window_off_every_screen_comes_back() {
         let screens = [bounds(0., 0., 1000., 800.), bounds(1000., 0., 1000., 800.)];
@@ -305,14 +384,110 @@ mod tests {
     }
 
     #[test]
+    fn a_large_window_fits_the_work_area_after_undocking() {
+        let laptop = bounds(0., 0., 1920., 1080.);
+        assert_eq!(settled(bounds(60., 40., 2300., 1300.), &[laptop]), laptop);
+        let work = bounds(48., 40., 1872., 1040.);
+        assert_eq!(settled(bounds(60., 90., 2300., 600.), &[work]), bounds(48., 90., 1872., 600.));
+        assert_eq!(settled(bounds(1600., 60., 500., 1300.), &[work]), bounds(1420., 40., 500., 1040.));
+        for kept in [bounds(60., 700., 500., 600.), bounds(48., 40., 936., 1040.)] {
+            assert_eq!(settled(kept, &[work]), kept);
+        }
+    }
+
+    #[test]
+    fn a_window_can_span_screens_but_not_a_gap_between_them() {
+        let main = bounds(0., 0., 1000., 800.);
+        let side = bounds(1000., 0., 1200., 900.);
+        let frame = bounds(600., 100., 1500., 600.);
+        assert_eq!(settled(frame, &[main, side]), frame);
+        let gap = bounds(1100., 0., 1200., 900.);
+        assert_eq!(settled(frame, &[main, main, gap]), bounds(1100., 100., 1200., 600.));
+        let below = bounds(0., 800., 1000., 800.);
+        let tall = bounds(100., 300., 500., 1200.);
+        assert_eq!(settled(tall, &[main, below]), tall);
+    }
+
+    #[test]
+    fn a_large_restore_frame_fits_in_every_window_state() {
+        TestAppContext::single().update(|cx| {
+            let work = cx.primary_display().unwrap().visible_bounds();
+            for state in 0..=2 {
+                loom_host_place_window(90, LoomWindowPlace { state, x: 60., y: 40., width: 2300., height: 1300. });
+                let (window, _, _) = opening(90, extent(500., 400.), None, cx);
+                assert_eq!(LoomWindowPlace::of(window).state, state);
+                assert_eq!(window.get_bounds(), work);
+            }
+            loom_host_limit_window(90, 2000., 500.);
+            loom_host_place_window(90, LoomWindowPlace { state: 0, x: 60., y: 40., width: 2300., height: 1300. });
+            let (window, least, _) = opening(90, extent(500., 400.), None, cx);
+            assert_eq!(least, Some(extent(2000., 500.)));
+            assert_eq!(window.get_bounds(), bounds(0., 0., 2000., 1080.));
+        });
+    }
+
+    #[test]
     fn a_window_belongs_to_the_screen_that_holds_most_of_it() {
         let [main, side] = [DisplayId::new(1), DisplayId::new(2)];
-        let screens = [(main, bounds(0., 0., 1920., 1080.)), (side, bounds(-1080., -509., 1080., 1920.))];
-        assert_eq!(holder(bounds(100., 100., 500., 400.), &screens), Some(main));
-        assert_eq!(holder(bounds(-790., 227., 500., 400.), &screens), Some(side));
-        assert_eq!(holder(bounds(-300., 100., 500., 400.), &screens), Some(side));
-        assert_eq!(holder(bounds(-250., 100., 500., 400.), &screens), Some(main));
-        assert_eq!(holder(bounds(5000., 100., 500., 400.), &screens), None);
+        let screens = [screen(main, bounds(0., 0., 1920., 1080.), 0.), screen(side, bounds(-1080., -509., 1080., 1920.), 0.)];
+        for (frame, id) in [
+            (bounds(100., 100., 500., 400.), Some(main)),
+            (bounds(-790., 227., 500., 400.), Some(side)),
+            (bounds(-300., 100., 500., 400.), Some(side)),
+            (bounds(-250., 100., 500., 400.), Some(main)),
+            (bounds(5000., 100., 500., 400.), None),
+        ] {
+            assert_eq!(located(frame, &screens), (frame, id));
+        }
+    }
+
+    #[test]
+    fn a_window_opens_and_moves_to_the_middle_of_a_screen_of_another_scale() {
+        TestAppContext::single().update(|cx| {
+            let [main, side] = [DisplayId::new(1), DisplayId::new(2)];
+            for shift in [1920., -960.] {
+                let work = bounds(1920., 0., 1920., 1040.);
+                let second = Screen { work, ..screen(side, bounds(1920., 0., 1920., 1080.), shift) };
+                SCREENS.set(vec![screen(main, bounds(0., 0., 1920., 1080.), 0.), second]);
+                let call = LoomWindowPlace { state: 0, x: 2520., y: 290., width: 720., height: 500. };
+                let there = bounds(2520. + shift, 290., 720., 500.);
+                loom_host_place_window(90, call);
+                let (window, _, display) = opening(90, extent(500., 400.), None, cx);
+                assert_eq!((window.get_bounds(), display), (there, cfg!(target_os = "windows").then_some(side)));
+                assert_eq!(destination(call.frame().unwrap()), (there, Some(side)));
+                loom_host_place_window(90, LoomWindowPlace { x: 1960., y: 20., width: 2300., height: 1300., ..call });
+                let (window, _, _) = opening(90, extent(500., 400.), None, cx);
+                assert_eq!(window.get_bounds(), bounds(1920. + shift, 0., 1920., 1040.));
+            }
+            SCREENS.take();
+        });
+    }
+
+    #[test]
+    fn a_place_is_told_in_the_coordinates_of_the_screens_of_the_app() {
+        thread_local! { static TOLD: RefCell<Vec<[f32; 2]>> = const { RefCell::new(Vec::new()) }; }
+        extern "C" fn changed(place: LoomWindowPlace) {
+            TOLD.with_borrow_mut(|told| told.push([place.x, place.y]));
+        }
+        extern "C" fn corner(x: f32, y: f32) {
+            TOLD.with_borrow_mut(|told| told.push([x, y]));
+        }
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|_, _| gpui::Empty);
+        cx.update_window(window.into(), |_, window, cx| {
+            let id = window.display(cx).unwrap().id();
+            CHANGED.set(Some(changed));
+            MOVED.set(Some(corner));
+            window.set_bounds(bounds(1000., 20., 400., 300.), None);
+            SCREENS.set(vec![screen(id, bounds(1920., 0., 1920., 1080.), -960.)]);
+            moved(window, cx);
+            SCREENS.take();
+            moved(window, cx);
+        })
+        .unwrap();
+        CHANGED.set(None);
+        MOVED.set(None);
+        assert_eq!(TOLD.take(), [[1960., 20.], [1960., 20.], [1000., 20.], [1000., 20.]]);
     }
 
     #[test]
@@ -388,16 +563,16 @@ mod tests {
         MOVED.set(Some(moved));
         let mut cx = TestAppContext::single();
         let window = cx.add_window(|_, _| gpui::Empty);
-        cx.update_window(window.into(), |_, window, _| {
+        cx.update_window(window.into(), |_, window, cx| {
             window.set_bounds(bounds(30., -400., 400., 300.), None);
-            report(window);
-            report(window);
+            report(window, cx);
+            report(window, cx);
             CHANGED.set(Some(changed));
             window.set_bounds(bounds(1920., -400., 400., 300.), None);
             window.toggle_fullscreen();
-            report(window);
+            report(window, cx);
             window.toggle_fullscreen();
-            report(window);
+            report(window, cx);
         })
         .unwrap();
         CHANGED.set(None);
@@ -421,18 +596,18 @@ mod tests {
         CHANGED.set(Some(changed));
         let mut cx = TestAppContext::single();
         let window = cx.add_window(|_, _| gpui::Empty);
-        cx.update_window(window.into(), |_, window, _| {
-            report(window);
+        cx.update_window(window.into(), |_, window, cx| {
+            report(window, cx);
             turn(window, Some(false));
             assert!(!window.is_fullscreen());
             turn(window, Some(true));
             turn(window, Some(true));
             assert!(window.is_fullscreen());
-            report(window);
-            report(window);
+            report(window, cx);
+            report(window, cx);
             turn(window, None);
             assert!(!window.is_fullscreen());
-            report(window);
+            report(window, cx);
         })
         .unwrap();
         CHANGED.set(None);

@@ -16,6 +16,7 @@ public final class WindowsPlatform: HostServices {
     public let base: PlatformServicing
     private let helpers: PlatformServicing
     private let host: WindowsHostApplication?
+    private let clipboard: Clipboard
     public let notifications: PlatformNotifications
     public let pasteboard: PlatformPasteboard
     public let screens: PlatformScreens
@@ -42,31 +43,27 @@ public final class WindowsPlatform: HostServices {
     public let capturePermissions: PlatformCapturePermissions
     #if os(Windows)
     private let devices: WindowsCaptureDevices
-    public static var makeCameraLayer: () -> PlatformVideoSurface = { HiddenPreview() }
     public var captureDevices: PlatformCaptureDevices { devices }
 
     public func makeCameraSession(uniqueID: String) -> PlatformCameraSession? {
         devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: HostCapture())
     }
 
-    public func makeStoryCamera() -> PlatformStoryCamera? {
-        let layer = Self.makeCameraLayer()
-        return PortableStoryCamera(previewLayer: layer, surface: layer, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession,
-                                   makePhoto: { [base] in CameraStill($0)?.jpeg(base) })
+    private var recording: CameraRecording {
+        CameraRecording(base: base, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession)
     }
+
+    public func makeStoryCamera() -> PlatformStoryCamera? { recording.storyCamera() }
 
     public func cameraVideoRecorder(queue: DispatchQueue) -> PlatformCameraVideoRecorder? {
         PortableCameraRecorder(queue: queue, makeWriter: HostMovieWriter.init)
     }
 
-    public var videoMessageMovies: PlatformVideoMessageMovies? {
-        PortableVideoMessageMovies(makeLayer: Self.makeCameraLayer, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession,
-                                   makeWriter: HostMovieWriter.init, join: HostMovieJoin.start)
-    }
+    public var videoMessageMovies: PlatformVideoMessageMovies? { recording.roundMessages(makeWriter: HostMovieWriter.init, join: HostMovieJoin.start) }
 
-    public func makeMediaPlayer() -> PlatformMediaPlayer? { PortableMediaPlayer(surface: Self.makeCameraLayer()) { HostFilm($0, $1, $2, $3) } }
+    public func makeMediaPlayer() -> PlatformMediaPlayer? { PortableMediaPlayer(surface: CameraRecording.makeLayer()) { HostFilm($0, $1, $2, $3) } }
     public func makeLoopingVideoPlayer(url: URL, range: PlatformMediaRange?) -> PlatformLoopingVideoPlayer? {
-        PortableLoopingVideoPlayer(url: url, range: range, surface: Self.makeCameraLayer()) { HostFilm($0, $1, $2, $3) }
+        PortableLoopingVideoPlayer(url: url, range: range, surface: CameraRecording.makeLayer()) { HostFilm($0, $1, $2, $3) }
     }
 
     public func makeVideoEncoder(_ configuration: PlatformVideoEncoderConfiguration) -> PlatformVideoEncoder? { HostVideoEncoder(configuration) }
@@ -77,6 +74,7 @@ public final class WindowsPlatform: HostServices {
     public let userVerification: PlatformUserVerification
     public let webViews: PlatformWebViews?
     #if os(Windows)
+    public var systemProxy: PlatformSystemProxy { WindowsSystemProxy.system }
     public var biometricsAvailable: Bool { userVerification.biometry.isAvailable }
     #else
     public var biometricsAvailable: Bool { base.biometricsAvailable }
@@ -109,7 +107,8 @@ public final class WindowsPlatform: HostServices {
             return WindowsAccessibility(appearance: $0, assistive: source)
             #endif
         } ?? base.accessibility
-        pasteboard = WindowsPasteboard(Clipboard(owner))
+        clipboard = Clipboard(owner)
+        pasteboard = WindowsPasteboard(transport: ClipboardTransport(clipboard))
         #if os(Windows)
         let microphoneHost = microphone ?? HostMicrophone()
         devices = WindowsCaptureDevices(microphone: microphoneHost)
@@ -118,7 +117,7 @@ public final class WindowsPlatform: HostServices {
                                      thumbnails: WindowsFileThumbnails(shell: HostFileThumbnails()), deliver: Self.onMain)
         shell.linkHandler = links
         workspace = shell
-        screens = WindowsScreens()
+        screens = HostDisplays().makeScreens()
         captureProtection = WindowsCaptureProtection(build: ProcessInfo.processInfo.operatingSystemVersion.patchVersion) { loom_shield_window(UInt64($0), $1) }
         filePanels = WindowsFilePanels(driver: HostFileDialogs(), deliver: Self.onMain)
         let previewBus = filePreviews ?? HostFilePreviews(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 })
@@ -201,9 +200,7 @@ public final class WindowsPlatform: HostServices {
     public func isolatedService(_ helper: IsolatedHelper) -> IsolatedService { helpers.isolatedService(helper) }
 
     public static func copy(_ text: String) -> Bool {
-        let board = Platform.current.pasteboard
-        if let native = board as? WindowsPasteboard { return native.copyText(text) }
-        return board.copy(text)
+        (Platform.current as? WindowsPlatform)?.clipboard.copy(text) ?? Platform.current.pasteboard.copy(text)
     }
 
     #if os(Windows)
@@ -241,7 +238,7 @@ public final class WindowsPlatform: HostServices {
                                        links: program.map { WindowsLinkHandler(executable: $0, registry: HostRegistry()) }, microphone: microphone, address: address,
                                        base: (Platform.current as? WindowsPlatform)?.base ?? Platform.current, isolatedHelpers: ProcessIsolatedBackend(directory: IsolatedHelper.programs))
         Platform.install(platform)
-        (platform.screens as? WindowsScreens)?.follow()
+        HostDisplays.follow()
     }
     #endif
 }

@@ -3544,58 +3544,6 @@ public final class LoomRuntime {
     }
 
     @discardableResult
-    public func setListSnapshot(_ slotName: String, previous: [Value], next: [Value], changedRows: Range<Int>) -> Bool {
-        guard !isPreparingLazyRowResource, let slot = document.slot(named: slotName) else { return false }
-        let value = Value.list(next)
-        let target = ListTarget(slot: slot, field: nil)
-        guard trust == .app, LoomListOps.enabled, !changedSlots.contains(slot),
-              case let .list(current) = slots[slot], LazyEdit.sameListStorage(current, previous),
-              current.count == next.count, changedRows.lowerBound >= 0, changedRows.upperBound <= next.count,
-              let lists = boundLists[target], !lists.isEmpty, lazyRowResources == nil else {
-            return set(slot: slot, value)
-        }
-
-        var ops: [ResolvedListOp] = []
-        for index in changedRows {
-            let old = current[index], new = next[index]
-            if LazyEdit.same(old, new) { continue }
-            for list in lists.values {
-                let node = nodes[Int(list.node)]
-                guard !rowKeyNeedsEval(node) else { return set(slot: slot, value) }
-                var locals = rowLocals(list, node: node, item: old, index: index)
-                let key = rowKey(node, locals: locals, item: old)
-                locals[locals.count - 2] = new
-                if key != rowKey(node, locals: locals, item: new) { return set(slot: slot, value) }
-            }
-            let fields: [String]?
-            if case let .record(a) = old, case let .record(b) = new {
-                let keys = Self.changedKeys(a, b)
-                if keys.isEmpty { continue }
-                fields = keys
-            } else {
-                if old == new { continue }
-                fields = nil
-            }
-            ops.append(.update(at: index, item: new, changedFields: fields))
-        }
-        guard !ops.isEmpty else { return false }
-
-        let wasClean = changedSlots.isEmpty
-        if let mainState = offMainMain, !mainState.suppressInvalidation { invalidateOffMainSlot(slot, mainState) }
-        #if DEBUG || LOOM_DIAGNOSTICS
-        if diagnostics != nil { observeState(slot, value, replacing: slots[slot]) }
-        #endif
-        slots[slot] = value
-        keyIndices.removeValue(forKey: target)
-        setBoundListValues(for: target, to: value)
-        pendingListOps[target] = PendingListOpBatch(oldCount: current.count, ops: ops, structural: false, rekeyedLists: [])
-        noteChangedSlot(slot)
-        if current.count >= LazyEdit.discardMinimum { LazyEdit.discard(current) }
-        if wasClean { delegate?.loomRuntimeNeedsFlush(self) }
-        return true
-    }
-
-    @discardableResult
     public func applyListOps(_ slotName: String, _ ops: [LoomListOp]) -> Bool {
         guard let s = document.slot(named: slotName) else { return false }
         return applyListOps(slot: s, field: nil, ops)
@@ -5913,123 +5861,133 @@ public final class LoomRuntime {
         }
     }
 
+    private enum PropertyPass {
+        case mount, reevaluate, incremental
+    }
+
     @inline(__always)
-    private func applyProp(_ e: Element, _ i: Int, _ key: PropKey, _ v: Value, initial: Bool, dirty: inout Dirty, inherited: inout Bool, parentChange: inout ParentLayoutChange, census: inout PointerCensus?) {
-            if !initial && e.values[i] == v { return }
-            if !initial, pendingAnimation > 0 { willChange?(e) }
-            if !initial, key == .changeOf { noteValueChange(e, dynamicIndex: i, old: e.values[i], new: v) }
+    private func applyProp(_ e: Element, _ i: Int, _ key: PropKey, _ v: Value, pass: PropertyPass, dirty: inout Dirty, inherited: inout Bool, parentChange: inout ParentLayoutChange, census: inout PointerCensus?) {
+        let initial = pass == .mount
+        let incremental = pass == .incremental
+        if incremental {
+            if e.values[i] == v { return }
+            if pendingAnimation > 0 { willChange?(e) }
+            if key == .changeOf { noteValueChange(e, dynamicIndex: i, old: e.values[i], new: v) }
             if !e.values.isEmpty { e.setValue(i, v) }
-            if !initial, key == .id, e.kind == .scroll { scrollTargetGeneration &+= 1 }
-            switch key {
-            case .loadMore:
-                updateLoadMore(e, v)
-                if !initial { dirty.formUnion(.paint) }
-            case .scrollBinding, .geometryBinding:
+            if key == .id, e.kind == .scroll { scrollTargetGeneration &+= 1 }
+        }
+        switch key {
+        case .loadMore:
+            updateLoadMore(e, v)
+            if !initial { dirty.formUnion(.paint) }
+        case .scrollBinding, .geometryBinding:
+            e.updateStyle { $0.apply(key, v) }
+        case .tooltip:
+            updateTooltip(e, v)
+            if !initial { dirty.formUnion(.paint) }
+        case .busy:
+            if v.isTruthy != e.storedStyle.busy {
                 e.updateStyle { $0.apply(key, v) }
-            case .tooltip:
-                updateTooltip(e, v)
+                busyGeneration &+= 1
+                if v.isTruthy { hasBeenBusy = true }
                 if !initial { dirty.formUnion(.paint) }
-            case .busy:
-                if v.isTruthy != e.storedStyle.busy {
-                    e.updateStyle { $0.apply(key, v) }
-                    busyGeneration &+= 1
-                    if v.isTruthy { hasBeenBusy = true }
-                    if !initial { dirty.formUnion(.paint) }
-                }
-            case .condition, .items, .key, .rowHeight, .changeOf, .onChangeOf:
-                return
-            case .binding:
-                e.updateStyle { $0.apply(.value, v) }
-                if e.kind == .textField || e.kind == .text {
-                    e.updateStyle { $0.apply(.text, v) }
-                    dirty.formUnion(.paintLayout)
-                } else if e.kind.isFieldInput {
-                    e.updateStyle { $0.apply(.text, v) }
-                    dirty.formUnion(.paint)
-                } else {
-                    dirty.formUnion(hasPagers && e.isPager ? .paintLayout : .paint)
-                }
-            case .value where hasPagers && e.isPager:
-                e.updateStyle { $0.apply(.value, v) }
-                if !initial { dirty.formUnion(.paintLayout) }
-            case .svg:
-                let index = v.asInt ?? -1
-                e.updateStyle { $0.vector = index >= 0 && index < document.vectors.count ? document.vectors[index] : nil }
+            }
+        case .condition, .items, .key, .rowHeight, .changeOf, .onChangeOf:
+            return
+        case .binding:
+            e.updateStyle { $0.apply(.value, v) }
+            if e.kind == .textField || e.kind == .text {
+                e.updateStyle { $0.apply(.text, v) }
                 dirty.formUnion(.paintLayout)
-            case .spans where !initial && e.kind == .text && e.bit(Element.measuredBit)
-                && e.storedStyle.markdown.isEmpty && e.storedStyle.kerning == 0
-                && !e.storedStyle.strikethrough && !e.storedStyle.underline
-                && e.storedStyle.truncation != 1 && e.storedStyle.truncation != 2
-                && e.storedStyle.secretText.isEmpty && e.storedStyle.counter.isEmpty
-                && e.storedStyle.contentTransition.isEmpty && e.storedStyle.roll == .null && e.storedStyle.alongPath == .null
-                && LoomSpans.isPaintOnlyHighlightChange(from: e.storedStyle.spans, to: v):
-                e.updateStyle { $0.apply(.spans, v) }
+            } else if e.kind.isFieldInput {
+                e.updateStyle { $0.apply(.text, v) }
                 dirty.formUnion(.paint)
-            case .opacity:
-                e.updateOpacity(v)
-                if !initial { dirty.formUnion(.opacity) }
-            case .anchor where e.kind == .scroll:
-                let wasBottom = e.anchorsBottom
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(wasBottom == e.anchorsBottom ? .paint : .paintLayout) }
-            case .spacing where e.kind == .hlist || (e.kind == .list && !e.storedStyle.gridMode):
-                e.updateStyle { $0.apply(key, v) }
-                for rows in lazyLists where rows.layoutParent === e {
-                    rows.reflowFrom = 0
-                    rows.reflowThrough = Int.max
-                }
-                dirty.formUnion(.paintLayout)
-            case .value where e.kind == .image:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(e.storedStyle.checkmark.isEmpty ? .paint : .transform) }
-            case .image where e.kind == .image && e.storedStyle.width != nil && e.storedStyle.height != nil:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(.paint) }
-            case .value where e.kind == .slider && e.storedStyle.linear != .null:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .linear where e.kind == .slider && e.storedStyle.linear != .null && v != .null:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .playback where e.kind == .slider && e.storedStyle.linear != .null:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .chartRange where e.kind == .chart || e.kind == .chartPreview:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .cube:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .transform, .rotation3D:
-                let old = key == .transform ? e.style.transform : e.style.rotation3D
-                if !initial {
-                    if old != .null && v != .null && e.kind != .scene3D {
-                        dirty.formUnion(.transform)
-                    } else {
-                        dirty.formUnion(key.affectsLayout ? .paintLayout : .paint)
-                        parentChange.recordBeforeApplying(key, to: e)
-                    }
-                }
-                e.updateStyle { $0.apply(key, v) }
-            case .scale, .scaleX, .scaleY, .rotation, .offsetX, .offsetY:
-                e.updatePose(key, v)
-                if !initial { dirty.formUnion(key.affectsLayout ? .paintLayout : .transform) }
-            case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures, .lineHeight, .lineHeightPoints, .foreground:
-                e.updateStyle { $0.apply(key, v) }
-                if !initial {
-                    dirty.formUnion(key.affectsLayout ? .paintLayout : .paint)
-                    inherited = true
-                }
-            default:
-                if census == nil { census = PointerCensus(of: e) }
-                if !initial {
+            } else {
+                dirty.formUnion(hasPagers && e.isPager ? .paintLayout : .paint)
+            }
+        case .value where hasPagers && e.isPager:
+            e.updateStyle { $0.apply(.value, v) }
+            if !initial { dirty.formUnion(.paintLayout) }
+        case .svg:
+            let index = v.asInt ?? -1
+            e.updateStyle { $0.vector = index >= 0 && index < document.vectors.count ? document.vectors[index] : nil }
+            dirty.formUnion(.paintLayout)
+        case .spans where !initial && e.kind == .text && e.bit(Element.measuredBit)
+            && e.storedStyle.markdown.isEmpty && e.storedStyle.kerning == 0
+            && !e.storedStyle.strikethrough && !e.storedStyle.underline
+            && e.storedStyle.truncation != 1 && e.storedStyle.truncation != 2
+            && e.storedStyle.secretText.isEmpty && e.storedStyle.counter.isEmpty
+            && e.storedStyle.contentTransition.isEmpty && e.storedStyle.roll == .null && e.storedStyle.alongPath == .null
+            && LoomSpans.isPaintOnlyHighlightChange(from: e.storedStyle.spans, to: v):
+            e.updateStyle { $0.apply(.spans, v) }
+            dirty.formUnion(.paint)
+        case .opacity:
+            if incremental { e.updateOpacity(v) }
+            else { e.updateStyle { $0.apply(key, v) } }
+            if !initial { dirty.formUnion(.opacity) }
+        case .anchor where incremental && e.kind == .scroll:
+            let wasBottom = e.anchorsBottom
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(wasBottom == e.anchorsBottom ? .paint : .paintLayout) }
+        case .spacing where incremental && (e.kind == .hlist || (e.kind == .list && !e.storedStyle.gridMode)):
+            e.updateStyle { $0.apply(key, v) }
+            for rows in lazyLists where rows.layoutParent === e {
+                rows.reflowFrom = 0
+                rows.reflowThrough = Int.max
+            }
+            dirty.formUnion(.paintLayout)
+        case .value where e.kind == .image:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(e.storedStyle.checkmark.isEmpty ? .paint : .transform) }
+        case .image where incremental && e.kind == .image && e.storedStyle.width != nil && e.storedStyle.height != nil:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(.paint) }
+        case .value where e.kind == .slider && e.storedStyle.linear != .null:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(.transform) }
+        case .linear where e.kind == .slider && e.storedStyle.linear != .null && v != .null:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(.transform) }
+        case .playback where e.kind == .slider && e.storedStyle.linear != .null:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(.transform) }
+        case .chartRange where incremental && (e.kind == .chart || e.kind == .chartPreview):
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(.transform) }
+        case .cube:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { dirty.formUnion(.transform) }
+        case .transform where incremental, .rotation3D where incremental:
+            let old = key == .transform ? e.style.transform : e.style.rotation3D
+            if !initial {
+                if old != .null && v != .null && e.kind != .scene3D {
+                    dirty.formUnion(.transform)
+                } else {
                     dirty.formUnion(key.affectsLayout ? .paintLayout : .paint)
                     parentChange.recordBeforeApplying(key, to: e)
                 }
-                e.updateStyle { $0.apply(key, v) }
-                if !initial { reapplyOverlapping(e, key, after: i) }
             }
+            e.updateStyle { $0.apply(key, v) }
+        case .scale, .scaleX, .scaleY, .rotation, .offsetX, .offsetY:
+            if incremental { e.updatePose(key, v) }
+            else { e.updateStyle { $0.apply(key, v) } }
+            if !initial { dirty.formUnion(key.affectsLayout ? .paintLayout : .transform) }
+        case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures, .lineHeight, .lineHeightPoints, .foreground:
+            e.updateStyle { $0.apply(key, v) }
+            if !initial {
+                dirty.formUnion(key.affectsLayout ? .paintLayout : .paint)
+                inherited = true
             }
+        default:
+            if census == nil { census = PointerCensus(of: e) }
+            if !initial {
+                dirty.formUnion(key.affectsLayout ? .paintLayout : .paint)
+                parentChange.recordBeforeApplying(key, to: e)
+            }
+            e.updateStyle { $0.apply(key, v) }
+            if !initial { reapplyOverlapping(e, key, after: i) }
+        }
+    }
 
     private func reapplyOverlapping(_ e: Element, _ key: PropKey, after index: Int) {
         let overlapping = key.overlapping
@@ -6080,7 +6038,7 @@ public final class LoomRuntime {
                 v = eval(x, e.locals)
             }
             var step = Dirty(rawValue: 0)
-            applyProp(e, i, d.key, v, initial: false, dirty: &step, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
+            applyProp(e, i, d.key, v, pass: .incremental, dirty: &step, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
             if step.contains(.paint) { paint |= d.key == .shader ? Element.shaderPaint : d.key == .background ? Element.backgroundPaint : d.key == .text && e.kind == .text ? Element.textPaint : Element.otherPaint }
             dirty.formUnion(step)
         }
@@ -6217,90 +6175,10 @@ public final class LoomRuntime {
                 if !initial, p.key == .changeOf { noteValueChange(e, dynamicIndex: slot, old: e.values[slot], new: v) }
                 if !e.values.isEmpty { e.setValue(slot, v) }
             }
-            switch p.key {
-            case .loadMore:
-                updateLoadMore(e, v)
-                if !initial { dirty.formUnion(.paint) }
-            case .scrollBinding, .geometryBinding:
-                e.updateStyle { $0.apply(p.key, v) }
-                if initial && !registeredGeometry {
-                    geometryTargets.append(LoomGeometryTarget(e))
-                    registeredGeometry = true
-                }
-            case .tooltip:
-                updateTooltip(e, v)
-                if !initial { dirty.formUnion(.paint) }
-            case .busy:
-                if v.isTruthy != e.storedStyle.busy {
-                    e.updateStyle { $0.apply(p.key, v) }
-                    busyGeneration &+= 1
-                    if v.isTruthy { hasBeenBusy = true }
-                    if !initial { dirty.formUnion(.paint) }
-                }
-            case .condition, .items, .key, .rowHeight, .changeOf, .onChangeOf:
-                continue
-            case .binding:
-                e.updateStyle { $0.apply(.value, v) }
-                if e.kind == .textField || e.kind == .text {
-                    e.updateStyle { $0.apply(.text, v) }
-                    dirty.formUnion(.paintLayout)
-                } else if e.kind.isFieldInput {
-                    e.updateStyle { $0.apply(.text, v) }
-                    dirty.formUnion(.paint)
-                } else {
-                    dirty.formUnion(hasPagers && e.isPager ? .paintLayout : .paint)
-                }
-            case .value where hasPagers && e.isPager:
-                e.updateStyle { $0.apply(.value, v) }
-                if !initial { dirty.formUnion(.paintLayout) }
-            case .svg:
-                let index = v.asInt ?? -1
-                e.updateStyle { $0.vector = index >= 0 && index < document.vectors.count ? document.vectors[index] : nil }
-                dirty.formUnion(.paintLayout)
-            case .spans where !initial && e.kind == .text && e.bit(Element.measuredBit)
-                && e.storedStyle.markdown.isEmpty && e.storedStyle.kerning == 0
-                && !e.storedStyle.strikethrough && !e.storedStyle.underline
-                && e.storedStyle.truncation != 1 && e.storedStyle.truncation != 2
-                && e.storedStyle.secretText.isEmpty && e.storedStyle.counter.isEmpty
-                && e.storedStyle.contentTransition.isEmpty && e.storedStyle.roll == .null && e.storedStyle.alongPath == .null
-                && LoomSpans.isPaintOnlyHighlightChange(from: e.storedStyle.spans, to: v):
-                e.updateStyle { $0.apply(.spans, v) }
-                dirty.formUnion(.paint)
-            case .opacity:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(.opacity) }
-            case .value where e.kind == .image:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(e.storedStyle.checkmark.isEmpty ? .paint : .transform) }
-            case .value where e.kind == .slider && e.storedStyle.linear != .null:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .linear where e.kind == .slider && e.storedStyle.linear != .null && v != .null:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .playback where e.kind == .slider && e.storedStyle.linear != .null:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .cube:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(.transform) }
-            case .scale, .scaleX, .scaleY, .rotation, .offsetX, .offsetY:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { dirty.formUnion(p.key.affectsLayout ? .paintLayout : .transform) }
-            case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures, .lineHeight, .lineHeightPoints, .foreground:
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial {
-                    dirty.formUnion(p.key.affectsLayout ? .paintLayout : .paint)
-                    inherited = true
-                }
-            default:
-                if censusBefore == nil { censusBefore = PointerCensus(of: e) }
-                if !initial {
-                    dirty.formUnion(p.key.affectsLayout ? .paintLayout : .paint)
-                    parentChange.recordBeforeApplying(p.key, to: e)
-                }
-                e.updateStyle { $0.apply(p.key, v) }
-                if !initial { reapplyOverlapping(e, p.key, after: slot) }
+            applyProp(e, slot, p.key, v, pass: initial ? .mount : .reevaluate, dirty: &dirty, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
+            if initial, !registeredGeometry, p.key == .scrollBinding || p.key == .geometryBinding {
+                geometryTargets.append(LoomGeometryTarget(e))
+                registeredGeometry = true
             }
         }
         if !initial && !dirty.isEmpty {
@@ -6914,7 +6792,7 @@ public final class LoomRuntime {
                 guard refreshing || (localsChanged && localAffected(x)) || affected(x, changed) else { continue }
                 v = eval(x, e.locals)
             }
-            applyProp(e, i, d.key, v, initial: false, dirty: &dirty, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
+            applyProp(e, i, d.key, v, pass: .incremental, dirty: &dirty, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
         }
         if !dirty.isEmpty {
             mark(e, dirty, parentChange: parentChange)
@@ -7136,6 +7014,29 @@ public final class LoomRuntime {
         }
     }
 
+    private struct RowUpdates {
+        private(set) var rows: [Element] = []
+        private var fields: [ObjectIdentifier: [String]?] = [:]
+
+        func contains(_ row: Element) -> Bool { fields[ObjectIdentifier(row)] != nil }
+        func changedFields(_ row: Element) -> [String]? { fields[ObjectIdentifier(row)] ?? nil }
+
+        mutating func record(_ row: Element, fields changed: [String]?) {
+            let id = ObjectIdentifier(row)
+            guard let existing = fields[id] else {
+                fields[id] = .some(changed)
+                rows.append(row)
+                return
+            }
+            guard var merged = existing, let changed else {
+                fields[id] = .some(nil)
+                return
+            }
+            for field in changed where !merged.contains(field) { merged.append(field) }
+            fields[id] = .some(merged)
+        }
+    }
+
     private func applyLazyOps(_ e: Element, node: Node, batch: PendingListOpBatch, changed: SlotSet, localsChanged: Bool) -> Bool {
         guard e.isLazy, e.offsetsValid, e.displayOrder == nil, !localsChanged, !refreshing, !rowKeyNeedsEval(node),
               !batch.rekeyedLists.contains(ObjectIdentifier(e)) else { return false }
@@ -7188,25 +7089,13 @@ public final class LoomRuntime {
                 return true
             }
 
-            var updatedFields: [ObjectIdentifier: [String]?] = [:]
-            var updatedRows: [Element] = []
+            var updates = RowUpdates()
             for op in batch.ops {
                 guard case let .update(idx, item, fields) = op, idx >= 0, idx < oldCount else { continue }
                 if let row = st.lazyRows?[idx] {
                     row.scope.set(itemSlot, item)
                     row.key = rowKey(node, scope: row.scope, item: item)
-                    let id = ObjectIdentifier(row)
-                    if let existing = updatedFields[id] {
-                        if var merged = existing, let fields {
-                            for f in fields where !merged.contains(f) { merged.append(f) }
-                            updatedFields[id] = .some(merged)
-                        } else {
-                            updatedFields[id] = .some(nil)
-                        }
-                    } else {
-                        updatedFields[id] = .some(fields)
-                        updatedRows.append(row)
-                    }
+                    updates.record(row, fields: fields)
                 } else {
                     let oldH = st.rowHeights[idx]
                     let newH = hintedHeight(e, item)
@@ -7222,13 +7111,13 @@ public final class LoomRuntime {
                     }
                 }
             }
-            for row in updatedRows {
-                let fields = updatedFields[ObjectIdentifier(row)] ?? nil
+            for row in updates.rows {
+                let fields = updates.changedFields(row)
                 updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
             }
             if otherChanged {
                 Element.withEach(e.children) { row in
-                    if updatedFields[ObjectIdentifier(row)] == nil && row.subtreeDeps.intersects(changed) {
+                    if !updates.contains(row) && row.subtreeDeps.intersects(changed) {
                         let before = stats.evaluations
                         updateElement(row, changed: changed, localsChanged: false, force: false)
                         if stats.evaluations != before { stats.rowUpdates += 1 }
@@ -7261,23 +7150,7 @@ public final class LoomRuntime {
         var insertedLo = Int.max
         var insertedHi = -1
         var removedStash: [Value: [(row: Element, height: CGFloat)]] = [:]
-        var updatedFields: [ObjectIdentifier: [String]?] = [:]
-        var updatedRows: [Element] = []
-
-        func noteRowUpdate(_ row: Element, fields: [String]?) {
-            let id = ObjectIdentifier(row)
-            if let existing = updatedFields[id] {
-                if var merged = existing, let fields {
-                    for f in fields where !merged.contains(f) { merged.append(f) }
-                    updatedFields[id] = .some(merged)
-                } else {
-                    updatedFields[id] = .some(nil)
-                }
-            } else {
-                updatedFields[id] = .some(fields)
-                updatedRows.append(row)
-            }
-        }
+        var updates = RowUpdates()
 
         func recordRemoval(at idx: Int, row: Element?, height: CGFloat) {
             if let row { removedStash[row.key, default: []].append((row, height)) }
@@ -7310,7 +7183,7 @@ public final class LoomRuntime {
                     match.row.scope.set(itemSlot, item)
                     shiftLo = Swift.min(shiftLo, idx)
                     shiftHi = Int.max
-                    noteRowUpdate(match.row, fields: nil)
+                    updates.record(match.row, fields: nil)
                     if insertedLo <= insertedHi {
                         if idx <= insertedLo { insertedLo += 1 }
                         if idx <= insertedHi { insertedHi += 1 }
@@ -7399,7 +7272,7 @@ public final class LoomRuntime {
                 if let row = rows[idx] {
                     row.scope.set(itemSlot, item)
                     row.key = rowKey(node, scope: row.scope, item: item)
-                    noteRowUpdate(row, fields: fields)
+                    updates.record(row, fields: fields)
                 } else {
                     let oldH = heights[idx]
                     let newH = hintedHeight(e, item)
@@ -7458,8 +7331,8 @@ public final class LoomRuntime {
                 guard row.scope[indexSlot] != .int(idx) else { return }
                 row.scope.set(indexSlot, .int(idx))
                 if readsIndex {
-                    noteRowUpdate(row, fields: nil)
-                } else if actionsReadIndex, updatedFields[ObjectIdentifier(row)] == nil {
+                    updates.record(row, fields: nil)
+                } else if actionsReadIndex, !updates.contains(row) {
                     relocal(row, row.scope)
                 }
             }
@@ -7489,14 +7362,14 @@ public final class LoomRuntime {
             }
         }
 
-        for row in updatedRows {
+        for row in updates.rows {
             guard row.parent === e else { continue }
-            let fields = updatedFields[ObjectIdentifier(row)] ?? nil
+            let fields = updates.changedFields(row)
             updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
         }
         if otherChanged {
             Element.withEach(e.children) { row in
-                if updatedFields[ObjectIdentifier(row)] == nil && row.subtreeDeps.intersects(changed) {
+                if !updates.contains(row) && row.subtreeDeps.intersects(changed) {
                     let before = stats.evaluations
                     updateElement(row, changed: changed, localsChanged: false, force: false)
                     if stats.evaluations != before { stats.rowUpdates += 1 }
@@ -7553,33 +7426,21 @@ public final class LoomRuntime {
                 return true
             }
 
-            var updatedFields: [ObjectIdentifier: [String]?] = [:]
-            var updatedRows: [Element] = []
+            var updates = RowUpdates()
             for op in batch.ops {
                 guard case let .update(idx, item, fields) = op, idx >= 0, idx < e.children.count else { continue }
                 let row = e.children[idx]
                 row.scope.set(itemSlot, item)
                 row.key = rowKey(node, scope: row.scope, item: item)
-                let id = ObjectIdentifier(row)
-                if let existing = updatedFields[id] {
-                    if var merged = existing, let fields {
-                        for f in fields where !merged.contains(f) { merged.append(f) }
-                        updatedFields[id] = .some(merged)
-                    } else {
-                        updatedFields[id] = .some(nil)
-                    }
-                } else {
-                    updatedFields[id] = .some(fields)
-                    updatedRows.append(row)
-                }
+                updates.record(row, fields: fields)
             }
-            for row in updatedRows {
-                let fields = updatedFields[ObjectIdentifier(row)] ?? nil
+            for row in updates.rows {
+                let fields = updates.changedFields(row)
                 updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
             }
             if otherChanged {
                 Element.withEach(e.children) { c in
-                    if updatedFields[ObjectIdentifier(c)] == nil && c.subtreeDeps.intersects(changed) {
+                    if !updates.contains(c) && c.subtreeDeps.intersects(changed) {
                         let before = stats.evaluations
                         updateElement(c, changed: changed, localsChanged: false, force: false)
                         if stats.evaluations != before { stats.rowUpdates += 1 }
@@ -7592,26 +7453,10 @@ public final class LoomRuntime {
 
         var children = e.children
         var removedStash: [Value: [Element]] = [:]
-        var updatedFields: [ObjectIdentifier: [String]?] = [:]
+        var updates = RowUpdates()
         var insertedRows: Set<ObjectIdentifier> = []
-        var updatedRows: [Element] = []
         var shiftLo = Int.max
         var shiftHi = -1
-
-        func noteRowUpdate(_ row: Element, fields: [String]?) {
-            let id = ObjectIdentifier(row)
-            if let existing = updatedFields[id] {
-                if var merged = existing, let fields {
-                    for f in fields where !merged.contains(f) { merged.append(f) }
-                    updatedFields[id] = .some(merged)
-                } else {
-                    updatedFields[id] = .some(nil)
-                }
-            } else {
-                updatedFields[id] = .some(fields)
-                updatedRows.append(row)
-            }
-        }
 
         for op in batch.ops {
             switch op {
@@ -7640,7 +7485,7 @@ public final class LoomRuntime {
                     children.insert(row, at: idx)
                     shiftLo = Swift.min(shiftLo, idx)
                     shiftHi = Int.max
-                    noteRowUpdate(row, fields: nil)
+                    updates.record(row, fields: nil)
                 } else {
                     let savedLocal = localPatchLocal
                     localPatchLocal = -1
@@ -7657,7 +7502,7 @@ public final class LoomRuntime {
                 let row = children[idx]
                 row.scope.set(itemSlot, item)
                 row.key = rowKey(node, scope: row.scope, item: item)
-                noteRowUpdate(row, fields: fields)
+                updates.record(row, fields: fields)
             }
         }
 
@@ -7676,8 +7521,8 @@ public final class LoomRuntime {
                     guard row.scope[indexSlot] != .int(idx) else { continue }
                     row.scope.set(indexSlot, .int(idx))
                     if readsIndex {
-                        noteRowUpdate(row, fields: nil)
-                    } else if actionsReadIndex, updatedFields[ObjectIdentifier(row)] == nil {
+                        updates.record(row, fields: nil)
+                    } else if actionsReadIndex, !updates.contains(row) {
                         relocal(row, row.scope)
                     }
                 }
@@ -7685,17 +7530,17 @@ public final class LoomRuntime {
         }
 
         e.children = children
-        for row in updatedRows {
+        for row in updates.rows {
             guard row.parent === e else { continue }
             let id = ObjectIdentifier(row)
             let earlierValueChanges = valueChanges.count
-            updateRowWithPatch(row, itemSlot: itemSlot, fields: updatedFields[id] ?? nil, changed: changed)
+            updateRowWithPatch(row, itemSlot: itemSlot, fields: updates.changedFields(row), changed: changed)
             if insertedRows.contains(id) { valueChanges.removeSubrange(earlierValueChanges...) }
         }
         if otherChanged {
             Element.withEach(e.children) { row in
                 let id = ObjectIdentifier(row)
-                if updatedFields[id] == nil && row.subtreeDeps.intersects(changed) && !insertedRows.contains(id) {
+                if !updates.contains(row) && row.subtreeDeps.intersects(changed) && !insertedRows.contains(id) {
                     let before = stats.evaluations
                     updateElement(row, changed: changed, localsChanged: false, force: false)
                     if stats.evaluations != before { stats.rowUpdates += 1 }

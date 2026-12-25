@@ -37,9 +37,7 @@ extension LoomLayerScrollMotion {
     }
 
     func glidePlan(_ e: Element, _ layer: ScrollLayer, at t: TimeInterval, from y: CGFloat, velocity v: CGFloat) -> LoomGlidePlan {
-        LoomGlidePlan(at: t, from: y, velocity: v, maxY: e.maxScrollOffset, clipHeight: e.frame.height,
-                      bounceTop: bounces(e, top: true), bounceBottom: bounces(e, top: false), scale: layer.contentsScale,
-                      frames: glideFrames(at: t))
+        track(e).glide(at: t, from: y, velocity: v, scale: layer.contentsScale, frames: glideFrames(at: t))
     }
 
     func glideFrames(at t: TimeInterval) -> LoomGlideFrames {
@@ -166,9 +164,8 @@ extension LoomLayerScrollMotion {
     }
 
     private func updateLookahead(_ layer: ScrollLayer, _ plan: LoomGlidePlan, at t: TimeInterval, model y: CGFloat) {
-        layer.glideReach = lookahead(plan, at: t, model: y, fraction: glide.reachFraction)
         let now = min(t, glide.now?() ?? LoomHostClock.now)
-        layer.glideBehind = plan.offset(at: now) - y
+        layer.reachGlide(lookahead(plan, at: t, model: y, fraction: glide.reachFraction), behind: plan.offset(at: now) - y, from: y)
     }
 
     func rebaseGlide(_ e: Element, _ layer: ScrollLayer, by delta: CGFloat? = nil) {

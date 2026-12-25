@@ -3,6 +3,7 @@ import CLoomHost
 import Foundation
 import LoomCompiler
 import LoomCore
+import LoomRenderer
 #if LOOM_PORTABLE
 @_spi(LoomDesktop) import LoomTools
 #endif

@@ -4,11 +4,6 @@ import LoomCore
 import LoomGeometry
 import LoomNavigation
 
-public enum LoomLiveResizeEvent {
-    case began
-    case ended
-}
-
 public typealias LoomAccessibilitySubrole = LoomNavigation.LoomAccessibilitySubrole
 
 public struct LoomHostAccessibility {
@@ -31,7 +26,7 @@ public struct LoomHostAccessibility {
     public var reveal: (() -> Bool)?
     public init() {}
 
-    public func isWithheld(readsSensitive: Bool) -> Bool { role == "none" || role == "sensitive" && !readsSensitive }
+    public func isWithheld(readsSensitive: Bool) -> Bool { LoomAccessibilityRole.isWithheld(role, readsSensitive: readsSensitive) }
 }
 
 func inPaintOrder<Item>(_ items: [Item], _ depth: (Item) -> CGFloat) -> [Item] {

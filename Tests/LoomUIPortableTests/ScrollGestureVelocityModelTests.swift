@@ -1,4 +1,5 @@
 import XCTest
+@testable import LoomCore
 @testable import LoomUI
 
 private struct GestureFixtureFile: Decodable {

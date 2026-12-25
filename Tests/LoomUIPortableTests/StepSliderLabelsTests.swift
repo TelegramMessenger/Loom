@@ -66,7 +66,7 @@ final class StepSliderLabelsTests: XCTestCase {
         var state = LoomStepSliderState()
         _ = state.show(1, count: 4, changed: false, at: 0)
         let rest = state.lensPose(in: geometry, from: nil)
-        XCTAssertEqual(rest, LoomStepSliderLensPose(start: geometry.thumbRect(at: 1), frame: geometry.thumbRect(at: 1), isLifted: false))
+        XCTAssertEqual(rest, LoomThumbLensPose(start: geometry.thumbRect(at: 1), frame: geometry.thumbRect(at: 1), isLifted: false))
         XCTAssertEqual(rest.progress, 0)
         XCTAssertEqual(rest.thumbOpacity(covered: true), 1)
 

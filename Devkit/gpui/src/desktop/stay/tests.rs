@@ -173,7 +173,7 @@ fn a_program_that_quits_lets_its_window_close() {
 fn a_window_whose_screen_went_comes_back_on_another() {
     open(|cx, _| {
         cx.update(|cx| {
-            let screen = cx.primary_display().unwrap().bounds();
+            let screen = cx.primary_display().unwrap().visible_bounds();
             let kept = Bounds::new(screen.origin, size(px(300.), px(200.)));
             let lost = Bounds::new(gpui::point(screen.right() + px(50.), px(40.)), kept.size);
             assert_eq!(place::on_screen(kept, cx), kept);
@@ -210,9 +210,9 @@ fn a_hidden_window_keeps_the_place_it_had() {
             if shown {
                 HIDDEN.take();
             }
-            cx.update_window(main, |_, window, _| {
+            cx.update_window(main, |_, window, cx| {
                 window.toggle_fullscreen();
-                place::report(window);
+                place::report(window, cx);
             })
             .unwrap();
             assert_eq!(GOT.get(), reports);

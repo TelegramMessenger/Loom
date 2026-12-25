@@ -52,6 +52,7 @@ A host that ships compiled documents separately from its app, such as a screen-u
 | `LoomCore` | Values, bytecode, the binary codec and its limits, the reactive runtime, layout. No AppKit. |
 | `LoomCompiler` | Lexer, parser and code generator; library declarations and profiles; the embedded docs (`Sources/LoomCompiler/Docs`). |
 | `LoomUI` | `LoomView`, the renderer, the CoreText text system, themes, images, native controls, accessibility, `LoomSections`. |
+| `LoomRenderer` | Draws documents and views through the C display list of `CLoomHost`, on Linux and Windows and in LoomDesktop on the Mac (`Sources/LoomUI/Renderer`). `LoomUI` does not depend on it. A program gives it one `LoomRenderWindow` per window. |
 | `LoomNavigation` | `LoomNavigationController`, a generic stack of screens over `LoomNavigationStage`. |
 | `LoomTools` | The editor, the Demo gallery, developer commands and the `loom_*` agent tools. |
 | `LoomCommandLine`, `loomc` | The command line ([tools/cli.md](tools/cli.md)). |
@@ -71,11 +72,11 @@ Nothing in `LoomCore` or `LoomUI` depends on the physics, 3D or audio modules (`
 |---|---|
 | A rule or state without a view: text editing, gesture phases, layout, timing | `LoomCore` |
 | Windows, modals, navigation, menus of the host | `LoomUI` |
-| How a control, text or glass is drawn | the renderer: `LoomUI` on the Mac, `Screen` and `Painter` of LoomDesktop on Linux and Windows, with as few rules of its own as possible |
+| How a control, text or glass is drawn | the renderer: `LoomUI` on the Mac, `LoomRenderer` on Linux and Windows, with as few rules of its own as possible |
 | A window, clipboard, input method, notification, file dialog, display | the platform package behind `PlatformServices` |
 | Start options, live reload, `--check`, `--shot`, document tests | `LoomDesktop` |
 
-Before you write something for one platform, look for it in LoomUI and in the Mac's code. If it exists there, make it portable and split off only the step that differs. The renderer in LoomDesktop will move to LoomUI ([#3425](https://github.com/TelegramMessenger/Loom/issues/3425)).
+Before you write something for one platform, look for it in LoomUI and in the Mac's code. If it exists there, make it portable and split off only the step that differs.
 
 ## Host profile
 
@@ -174,7 +175,7 @@ Every `ScrollView` scrolls on layers; there is no `NSScrollView` behind a Loom s
 - **Observing.** `addLiveScrollObserver` reports a gesture's start and end; `visualScrollOffset(of:)` gives the presented offset. A document reads the offset with `ScrollView(offset: $y)`, and a view's size and top-left in the root (`width`, `height`, `rootX`, `rootY`; on a scroll also its offsets and content size) with `.geometry($g)`, written in the same update as the scroll or layout.
 - **Accessibility.** A scroll whose content overflows is an `AXScrollArea` with its visible children.
 - `shouldScroll` lets the host drop events (for example during a live swipe).
-- **Momentum on the render server, with NSScrollView's physics.** Trackpad scrolling uses ports of the classes a real `NSScrollView` uses, checked bit for bit against vectors recorded from them: the stretch under the finger is `ScrollRubberBandModel` (its rubber band filter, 0.075, in whole points), the release velocity is `ScrollGestureVelocityModel` (its scroll wheel monitor), and when the finger lifts the whole glide is planned at once in `LoomScrollMomentum` (its default momentum: a quartic to a whole-point destination and, at an edge, its bounce, which also snaps back a stretched release).
+- **Momentum on the render server, with NSScrollView's physics.** Trackpad scrolling uses ports of the classes a real `NSScrollView` uses, checked bit for bit against vectors recorded from them: the stretch under the finger is `ScrollRubberBandModel` (its rubber band filter, 0.075, in whole points), the release velocity is `ScrollGestureVelocityModel` (its scroll wheel monitor), and when the finger lifts the whole glide is planned at once in `LoomScrollMomentum` (its default momentum: a quartic to a whole-point destination and, at an edge, its bounce, which also snaps back a stretched release). `LoomGlidePlan`, `LoomScrollMomentum` and `ScrollRubberBandModel` are in LoomCore. On Linux and Windows LoomDesktop stretches and springs back an edge with them (`LoomScrollStretch`), and on Linux a lifted finger glides by the same plan (`LoomScrollFling`); Windows sends its own momentum.
   The plan is a discrete `CAKeyframeAnimation`, one value per display frame, on the scroll's content layer, its pinned headers and its native views' container, issued a short window ahead (`glideLookahead`, 0.25 s, ramped in over the first frames) and reissued as the window runs out, so the render server moves the content and a busy main thread doesn't stutter it.
   Each display frame the main thread only writes the matching model offset, so scroll observers, `.loadMore`, anchoring and lazy rows (realised ahead of the window) see the real position.
   Content that changes above the viewport rebases the plan without a jump.
@@ -278,17 +279,6 @@ LoomDesktop takes the same rules from `AlphaMorphologyPlan` in LoomCore and appl
 ## Pointer-driven transforms
 
 `.pointerTransform` maps absolute hover coordinates into the bounds of the element or a named ancestor. One per-view frame subscriber writes the composed matrices into the existing layers in one transaction. Pointer input does not write document state. Each layer may use its own parallax, rotation, perspective, depth and zoom and may forward the pose to a shader argument. The frame clock requests the fast display rate up to 120 Hz at app trust. Untrusted documents use the existing 30 Hz cap. See the [surface reference](../Sources/LoomCompiler/Docs/surface.md#pointertransform) for a layered example.
-
-## Inverting transforms
-
-`LoomTransform3D.checkedInverse()` returns nil when a transform has no usable 3D inverse. Nil doesn't mean the layer is invisible: a layer flattened along z has no inverse and is still on screen, while an edge-on layer has one. To map a pointer into a layer, intersect the layer's plane; passing z = 0 through the inverse is wrong for any tilted layer.
-
-Comparing the determinant with zero isn't enough, because rounding leaves most rotated singular transforms a tiny nonzero one. Two checks catch different cases:
-
-- **Cancellation.** The determinant must exceed 1e-12 of the summed magnitude of its 24 products. This catches two flattened axes, where the inverse can look moderate.
-- **Condition.** The summed magnitude of the entries times that of the inverse entries must stay below 1e12, with lengths measured in units of the transform's own largest offset, or of 1 when that is smaller. This catches a flattened layer that is turned and turned back, where one column holds only rounding noise. The unit keeps a long scroll from looking singular.
-
-A determinant below the smallest normal number and nonfinite values give nil too. The checks compare against rounding noise, so extreme inputs can still fall on the wrong side: a flattened layer whose noise is then scaled up along z by far more than 1000, or nested perspective layers with tiny scales or offsets of many perspective distances.
 
 ## Image sampling
 
