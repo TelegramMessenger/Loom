@@ -689,7 +689,6 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.swipeRules = LoomSwipeWheelRules(needsHorizontalStart: requiresHorizontalRevealStart, isInverted: revealScrollInverted ?? { LoomView.isScrollInverted }, claimed: onClaimedRevealScroll)
     }
 
-    /// A view with hosted players follows its visible rectangle too: the players may only start once it has a size, and nothing else tells the view that it has one.
     private func observeVisibleRect() {
         guard visibleRects.restart(attached: window != nil, hasCallback: onVisibleRectChange != nil || hostedLayers != nil) else { return }
         for view in sequence(first: self as LoomHostView, next: \.superview) {
