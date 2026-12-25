@@ -415,6 +415,7 @@ public enum PropKey: UInt16, CaseIterable {
     case rowHeight = 290
     case contentType = 291
     case rowPin = 292
+    case scrollPath = 293
 
     static let byName: [String: PropKey] = {
         var r: [String: PropKey] = [:]
@@ -477,7 +478,7 @@ public enum PropKey: UInt16, CaseIterable {
             return false
         case .onAppear, .onDisappear:
             return false
-        case .flightSource, .flightTarget, .onFlight, .rowPin:
+        case .flightSource, .flightTarget, .onFlight, .rowPin, .scrollPath:
             return false
         case .symbol:
             return false
@@ -852,7 +853,12 @@ public struct Document: Hashable {
     public var state: [StateSlot] { didSet { slotIndex = LoomSlotIndex(state) } }
     private var slotIndex: LoomSlotIndex
     public var exprs: [Expr] { didSet { facts = LoomDocumentFactsBox() } }
-    public var actions: [Action] { didSet { hasAsyncActions = actions.contains(where: \.isAsync) } }
+    public var actions: [Action] {
+        didSet {
+            hasAsyncActions = actions.contains(where: \.isAsync)
+            facts = LoomDocumentFactsBox()
+        }
+    }
     private(set) var hasAsyncActions: Bool
     public var nodes: [Node] { didSet { facts = LoomDocumentFactsBox() } }
     public var root: Int32 { didSet { facts = LoomDocumentFactsBox() } }
@@ -924,7 +930,11 @@ public struct Document: Hashable {
 
     package var hasRowPins: Bool { uses(.rowPin) }
 
+    package var hasScrollPaths: Bool { uses(.scrollPath) }
+
     public var hasFlightTargets: Bool { uses(.flightTarget) }
+
+    public var usesFractionalFrames: Bool { meta["pixelSnap"] != nil }
 
     private func findTooltipNodes() -> Set<Int32>? {
         var visited = [Bool](repeating: false, count: nodes.count)

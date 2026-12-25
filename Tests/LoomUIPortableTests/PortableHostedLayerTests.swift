@@ -9,6 +9,9 @@ import XCTest
 final class PortableHostedLayerTests: XCTestCase {
     private final class Sticker: LoomHostedArtwork {
         var spaces: [LoomColorSpace] = []
+        var events: [String] = []
+        override func hostChanged() { events.append(attachedHost == nil ? "detach" : "attach") }
+        override func playbackChanged() { events.append(isPlayable ? "play" : "pause") }
         override func arrange(_ element: Element, size: CGSize, scale: CGFloat, theme: LoomTheme) { spaces.append(colorSpace) }
     }
 
@@ -87,12 +90,17 @@ final class PortableHostedLayerTests: XCTestCase {
         #endif
         let view = LoomView(document: try LoomCompiler.compile("Rect()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 30, height: 20), trust: .app)
         let sticker = Sticker(), host = LoomHostView(frame: .zero)
+        XCTAssertIdentical(sticker.colorSpace, LoomRasterSpace.sRGB)
         sticker.update(view.runtime.root, size: CGSize(width: 8, height: 8), scale: 2, space: wide, theme: .light)
         XCTAssertEqual(sticker.colorSpace, wide)
         XCTAssertEqual(sticker.spaces, [wide])
         XCTAssertNil(sticker.host)
         sticker.attached(to: host)
         XCTAssertIdentical(sticker.host, host)
+        sticker.setPlayable(true)
+        sticker.setPlayable(false)
+        sticker.attached(to: nil)
+        XCTAssertEqual(sticker.events, ["attach", "play", "pause", "detach"])
         XCTAssertIdentical(sticker.layer.appKitLayer, sticker.layer)
         XCTAssertNil(view.runtime.root.appKitLayer)
         XCTAssertFalse(view.runtime.root.isMounted)
@@ -343,6 +351,87 @@ final class PortableHostedLayerTests: XCTestCase {
         XCTAssertEqual([Int(grid.bytes(20, 4).z), Int(grid.bytes(20, 4).x)], [0, 255])
     }
 
+    func testAHostedLayerKnowsTheRoundedCardsThatCutIt() throws {
+        let picture = Picture()
+        let view = try hosting("""
+        state radius = 10
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) { Media("sticker").frame(width: 40, height: 20); Rect().frame(width: 40, height: 20) }.frame(width: 40, height: 40).cornerRadius(radius, curve: "continuous").clip()
+        }.frame(width: 40, height: 40).cornerRadius(4)
+        """, picture)
+        let hosted = try XCTUnwrap(view.subviews.first)
+        let card = CGRect(x: 0, y: 0, width: 40, height: 40)
+        XCTAssertEqual(hosted.roundedClips, [LoomRoundedClip(card, corners: corners(10), isContinuous: true)])
+        view.runtime.set("radius", .double(90))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(hosted.roundedClips.map(\.corners), [corners(20)])
+        view.runtime.set("radius", .double(0))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(hosted.roundedClips, [])
+        view.runtime.set("radius", .double(10))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(hosted.roundedClips.count, 1)
+        hosted.removeFromSuperview()
+        XCTAssertEqual(hosted.roundedClips, [])
+    }
+
+    private func corners(_ radius: CGFloat) -> LoomCornerGeometry {
+        LoomCornerGeometry(topLeading: radius, topTrailing: radius, bottomLeading: radius, bottomTrailing: radius)
+    }
+
+    func testARoundedClipCutsOnlyWhatReachesIntoItsCorners() {
+        let clip = LoomRoundedClip(CGRect(x: 10, y: 10, width: 100, height: 100), corners: LoomCornerGeometry(topLeading: 20, topTrailing: 0, bottomLeading: 0, bottomTrailing: 10))
+        XCTAssertTrue(clip.cuts(CGRect(x: 0, y: 0, width: 200, height: 200)))
+        XCTAssertTrue(clip.cuts(CGRect(x: 10, y: 10, width: 5, height: 5)))
+        XCTAssertFalse(clip.cuts(CGRect(x: 17, y: 17, width: 20, height: 20)))
+        XCTAssertFalse(clip.cuts(CGRect(x: 60, y: 10, width: 50, height: 60)))
+        XCTAssertFalse(clip.cuts(CGRect(x: 10, y: 60, width: 60, height: 50)))
+        XCTAssertTrue(clip.cuts(CGRect(x: 60, y: 60, width: 80, height: 80)))
+        XCTAssertFalse(clip.cuts(CGRect(x: 200, y: 200, width: 10, height: 10)))
+        let smooth = LoomRoundedClip(clip.rect, corners: clip.corners, isContinuous: true)
+        XCTAssertTrue(smooth.cuts(CGRect(x: 35, y: 10, width: 20, height: 20)))
+        XCTAssertFalse(clip.cuts(CGRect(x: 35, y: 10, width: 20, height: 20)))
+        let doubled = clip.placed(at: CGPoint(x: 5, y: 0), scale: CGSize(width: 2, height: 2))
+        XCTAssertEqual(doubled.rect, CGRect(x: 25, y: 20, width: 200, height: 200))
+        XCTAssertEqual([doubled.corners.topLeading, doubled.corners.bottomTrailing], [40, 20])
+        XCTAssertNil(clip.radius(filling: clip.rect))
+        XCTAssertEqual(LoomRoundedClip(clip.rect, corners: corners(8)).radius(filling: clip.rect.offsetBy(dx: 0.2, dy: 0)), 8)
+        XCTAssertNil(LoomRoundedClip(clip.rect, corners: corners(8)).radius(filling: clip.rect.insetBy(dx: 0, dy: 3)))
+    }
+
+    func testAScaleMovesAHostedLayerWithoutArrangingItAgain() throws {
+        let picture = Picture()
+        try XCTUnwrap(picture.nativeContent as? SimpleLayer).backgroundColor = red
+        window.backingScaleFactor = 1
+        let view = try hosting("state zoom = 1.0\nMedia(\"sticker\").frame(width: 40, height: 40).scale(zoom).anchor(.topLeading)", picture)
+        let hosted = try XCTUnwrap(view.subviews.first as? LoomLayerView), arranged = picture.scales.count
+        view.runtime.set("zoom", .double(0.5))
+        view.updateNow()
+        XCTAssertEqual(hosted.frame, CGRect(x: 0, y: 0, width: 20, height: 20))
+        XCTAssertEqual(hosted.contentScale, CGSize(width: 0.5, height: 0.5))
+        XCTAssertEqual(picture.nativeContent.bounds.size, CGSize(width: 40, height: 40))
+        view.moveHostedLayers()
+        XCTAssertLessThanOrEqual(picture.scales.count, arranged + 1)
+        XCTAssertFalse(view.slotsLag)
+        let grid = try XCTUnwrap(LoomPixelGrid(view.drawingHostedLayers(over: try solid([0, 0, 255, 255], side: 40), scale: 1)))
+        XCTAssertEqual([grid.bytes(10, 10), grid.bytes(18, 18), grid.bytes(22, 10), grid.bytes(10, 22)].map { [Int($0.z), Int($0.x)] }, [[255, 0], [255, 0], [0, 255], [0, 255]])
+        view.runtime.set("zoom", .double(0))
+        view.updateNow()
+        XCTAssertEqual(hosted.contentScale, .zero)
+    }
+
+    func testAPosedLayerKnowsItsFrameAndWhatShowsOfIt() {
+        let still = LoomPosedLayer(size: CGSize(width: 40, height: 20), toView: CGAffineTransform(translationX: 10, y: 5))
+        XCTAssertEqual(still.frame, CGRect(x: 10, y: 5, width: 40, height: 20))
+        XCTAssertEqual(still.scale, CGSize(width: 1, height: 1))
+        XCTAssertEqual(still.visible(in: CGRect(x: 0, y: 0, width: 100, height: 50)), CGRect(x: -10, y: -5, width: 100, height: 50))
+        let halved = LoomPosedLayer(size: still.size, toView: CGAffineTransform(scaleX: 0.5, y: 0.25))
+        XCTAssertEqual(halved.frame, CGRect(x: 0, y: 0, width: 20, height: 5))
+        XCTAssertEqual(halved.visible(in: CGRect(x: 0, y: 0, width: 100, height: 50)), CGRect(x: 0, y: 0, width: 200, height: 200))
+        XCTAssertTrue(LoomPosedLayer(size: still.size, toView: CGAffineTransform(scaleX: 0, y: 1)).visible(in: still.frame).isNull)
+        XCTAssertEqual(LoomPosedLayer().scale, CGSize(width: 1, height: 1))
+    }
+
     func testAShrunkPictureFollowsTheMinificationFilter() throws {
         let columns = (0 ..< 64).flatMap { index -> [UInt8] in index % 2 == 0 ? [0, 0, 0, 255] : [255, 255, 255, 255] }
         let picture = try XCTUnwrap(LoomBitmap.image(columns, width: 8, height: 8, bytesPerRow: 32, space: LoomRasterSpace.sRGB))
@@ -515,7 +604,7 @@ final class PortableHostedLayerTests: XCTestCase {
         layer.borderColor = blue
         XCTAssertEqual(try pixel(layer, 38, 1), [0, 0, 255, 255])
         let ring = try XCTUnwrap(LoomPixelGrid(try XCTUnwrap(layer.paintedBorder?.image))), last = ring.width - 1
-        XCTAssertEqual([ring.bytes(0, 0).w, ring.bytes(last, 0).w, ring.bytes(0, last).w, ring.bytes(last, last).w], [0, 255, 255, 0])
+        XCTAssertEqual([ring.bytes(0, 0).w, ring.bytes(last, 0).w, ring.bytes(0, last).w, ring.bytes(last, last).w, ring.bytes(last / 6, last / 6).w, ring.bytes(last / 2, last / 2).w], [0, 255, 255, 0, 255, 0])
     }
 
     func testAGradientRunsBetweenItsPoints() throws {

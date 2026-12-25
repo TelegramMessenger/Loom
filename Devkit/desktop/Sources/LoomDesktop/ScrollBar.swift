@@ -2,39 +2,47 @@ import Foundation
 import LoomCore
 
 final class ScrollBar {
-    static let reach: CGFloat = 12
-
     struct Track {
-        private static let margin: CGFloat = 2
-        private static let shortest: CGFloat = 24
-
         let element: Element
         let top: CGFloat
         let length: CGFloat
-        let knobHeight: CGFloat
+        let style: LoomScrollIndicator.Style?
+        private let scroller: LoomScroller
 
         init?(_ e: Element) {
-            guard ScrollBar.scrolls(e), e.style.scrollIndicators, e.maxScrollOffset > 0 else { return nil }
-            let insets = e.shownScrollerInsets
+            guard ScrollBar.scrolls(e), e.style.scrollIndicators else { return nil }
             element = e
-            top = max(0, insets.top)
-            length = e.frame.height - top - max(0, insets.bottom)
-            guard length > Self.margin * 2 else { return nil }
-            knobHeight = min(length - Self.margin * 2, max(Self.shortest, length * e.frame.height / e.contentSize.height))
+            style = ScrollBar.style(for: e)
+            let shown = e.shownScrollerInsets, margin: CGFloat = e.kind == .tokenField ? 2 : 0
+            let insets: (top: CGFloat, bottom: CGFloat)
+            if let style {
+                insets = LoomScrollIndicator.trackInsets(scroller: shown, chrome: (e.contentInsetTop, e.contentInsetBottom), style: style)
+            } else {
+                insets = (max(0, shown.top), max(0, shown.bottom))
+            }
+            top = insets.top
+            length = e.frame.height - top - insets.bottom
+            scroller = LoomScroller(start: top + margin, track: length - margin * 2, visible: e.frame.height, content: e.contentSize.height)
+            guard length > margin * 2, scroller.isNeeded else { return nil }
         }
 
-        private var travel: CGFloat { length - Self.margin * 2 - knobHeight }
+        var knob: CGRect { rect(expanded: false) }
 
-        var knob: CGRect {
-            let progress = min(1, max(0, element.scrollOffset.y / element.maxScrollOffset))
-            return CGRect(x: element.frame.width - 8, y: top + Self.margin + travel * progress, width: 6, height: knobHeight)
+        func rect(expanded: Bool) -> CGRect {
+            let height = scroller.length(at: element.scrollOffset.y)
+            let width: CGFloat = element.kind == .tokenField ? (expanded ? 8 : 6) : LoomScrollIndicator.width(expanded: expanded, style: style)
+            return CGRect(x: element.frame.width - LoomScrollIndicator.inset(style: style) - width,
+                          y: scroller.position(at: element.scrollOffset.y, length: height), width: width, height: height)
         }
 
-        func contains(_ p: CGPoint) -> Bool { p.x >= element.frame.width - ScrollBar.reach && p.y >= top && p.y < top + length }
+        func contains(_ p: CGPoint) -> Bool {
+            let edge = element.frame.width - LoomScroller.reach
+            let left = style == nil ? edge : min(edge, knob.minX, rect(expanded: true).minX)
+            return p.x >= left && p.y >= top && p.y < top + length
+        }
 
         func offset(at y: CGFloat, grab: CGFloat) -> CGFloat {
-            guard travel > 0 else { return element.scrollOffset.y }
-            return min(1, max(0, (y - top - Self.margin - knobHeight * grab) / travel)) * element.maxScrollOffset
+            scroller.offset(dragging: y, grab: grab, length: scroller.length(at: element.scrollOffset.y))
         }
     }
 
@@ -75,6 +83,8 @@ final class ScrollBar {
 
     static func scrolls(_ e: Element) -> Bool { e.kind == .scroll || e.kind == .tokenField && !e.style.disabled }
 
+    static func style(for e: Element) -> LoomScrollIndicator.Style? { e.kind == .scroll ? LoomScrollIndicator.style : nil }
+
     static func covers(_ e: Element) -> Bool {
         let s = e.style
         return Screen.interactive(e) || e.kind == .media || s.onDrag != nil || s.background != nil || s.backdrop != .null || s.swallowsScroll
@@ -92,16 +102,13 @@ final class ScrollBar {
         let e = track.element, knob = track.knob
         isPressed = true
         pointer = p
-        if at.y >= knob.minY, at.y <= knob.maxY {
-            (held, grab) = (e, (at.y - knob.minY) / knob.height)
-            return (e, e.scrollOffset.y)
+        switch LoomScrollerPress(at: at.y, knob: knob.minY, length: knob.height, jumps: jumps, page: e.pageDistance) {
+        case let .holds(fraction, moves):
+            (held, grab) = (e, fraction)
+            return (e, moves ? track.offset(at: at.y, grab: fraction) : e.scrollOffset.y)
+        case let .pages(distance):
+            return (e, min(e.maxScrollOffset, max(0, e.scrollOffset.y + distance)))
         }
-        if jumps {
-            (held, grab) = (e, 0.5)
-            return (e, track.offset(at: at.y, grab: grab))
-        }
-        let page = max(1, e.frame.height - e.contentInsetTop - e.contentInsetBottom - 24)
-        return (e, min(e.maxScrollOffset, max(0, e.scrollOffset.y + (at.y < knob.minY ? -page : page))))
     }
 
     func offset(at y: CGFloat) -> CGFloat? {

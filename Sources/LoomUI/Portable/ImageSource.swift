@@ -66,6 +66,11 @@ public struct LoomImageOptions: Hashable {
 public protocol LoomInlineMedia: AnyObject {
     func setPlayable(_ playable: Bool)
 }
+
+extension LoomInlineMedia {
+    var inlineLayer: SimpleLayer? { (self as? LoomHostedLayer)?.mountLayer as? SimpleLayer }
+    func enter(_ host: LoomHost?) { (self as? LoomHostedLayer)?.mount(in: host) }
+}
 #endif
 
 public protocol LoomImageSource: AnyObject {
@@ -78,6 +83,7 @@ public protocol LoomImageSource: AnyObject {
     func imageSize(_ name: String, scale: CGFloat) -> CGSize?
     func contentIdentity(_ name: String) -> String
     func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> LoomPixelImage?
+    func hasReadyImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions) -> Bool
 }
 
 public extension LoomImageSource {
@@ -90,6 +96,8 @@ public extension LoomImageSource {
     func contentIdentity(_ name: String) -> String { name }
 
     func thumbnailImage(_ name: String, size: CGSize, scale: CGFloat) -> LoomPixelImage? { nil }
+
+    func hasReadyImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions) -> Bool { false }
 
     func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (_ image: LoomPixelImage?, _ animated: Bool) -> Void) -> LoomImageRequest? {
         loadImage(name, size: size, scale: scale, update: update)

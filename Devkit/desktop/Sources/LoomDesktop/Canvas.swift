@@ -70,6 +70,8 @@ struct Canvas {
     var blend: Blend?
     var frame: Affine?
     var isFlat = false
+    var isBetween = false
+    var isShifted = false
     var fade = 1.0
     var isExact = false
     var mixing: Element?
@@ -196,7 +198,7 @@ struct Canvas {
         loom_path_cubic(Float(a.x), Float(a.y), Float(b.x), Float(b.y), Float(p.x), Float(p.y))
     }
 
-    private func gradient(_ g: Gradient) {
+    func gradient(_ g: Gradient) {
         loom_gradient(Float(g.angle))
         for stop in g.stops { loom_gradient_stop(Float(stop.at), stop.ink.faded(alpha).packed) }
     }
@@ -249,7 +251,7 @@ struct Canvas {
         }
         let ink = (ink ?? .clear).faded(alpha)
         let dashed = border > 0 && dash.contains { $0 > 0 }
-        guard t.isStraight && !dashed && !isExact else {
+        guard t.isStraight && !dashed && !isExact && !isBetween else {
             outline(rect, radii)
             if ink.a > 0 || g != nil {
                 if let g { gradient(g) }
@@ -564,7 +566,14 @@ struct Canvas {
         return loom_fade_end(body(canvas) ? Float(alpha) : 0)
     }
 
-    func mixed(_ e: Element, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
+    func crossed(_ progress: Double, from old: (Canvas) -> Bool, to new: (Canvas) -> Bool) -> Bool {
+        guard supportsBlendCapture, loom_fade_begin() else { return false }
+        let holds = old(self)
+        guard loom_fade_begin() else { return loom_fade_end(0) }
+        return loom_cross_end(new(self) && holds ? Float(progress) : 0)
+    }
+
+    func mixed(_ e: Element?, _ blend: Blend, _ body: (Canvas) -> Bool) -> Bool {
         guard supportsBlendCapture, loom_fade_begin() else { return false }
         var canvas = self
         (canvas.alpha, canvas.fade, canvas.mixing) = (1, fade * alpha, e)

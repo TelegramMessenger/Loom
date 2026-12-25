@@ -27,8 +27,21 @@ public extension LoomView {
     static func releaseActivePointerLock() { releasePointerLocks() }
 
     func reload(context: LoomUIContext, document: Document, bindLazyRowResources: ((LoomView) -> Void)? = nil) {
+        guard runtime.document != document else {
+            update(context: context, document: document)
+            bindLazyRowResources?(self)
+            return
+        }
+        let field = focusedFieldId, selection = field == nil ? nil : surface.fieldSelection
+        for scroll in scrolling.moves.compactMap(\.scroll) { scroll.scrollOffset.y = restingScrollOffset(of: scroll) }
+        let state = LoomReloadState(runtime)
+        if field != nil { fieldFocused(nil) }
         update(context: context, document: document)
         bindLazyRowResources?(self)
+        updateNow()
+        state.hold(in: self, updateImmediately: true)
+        state.restore(in: self)
+        if let field, focusField(id: field) { surface.fieldSelection = selection }
     }
 
     static let keyFieldKeyCodes: [UInt16] = [48, 123, 124]
@@ -78,6 +91,7 @@ public extension LoomView {
 
     func shake(id: String, silent: Bool = false) {
         updateIfPending()
+        if let input = element(id: id).flatMap({ slots?.control(of: $0) }) as? LoomNativeTextInput { return input.shake(silent: silent) }
         surface.wantShake(id, silent: silent)
     }
 

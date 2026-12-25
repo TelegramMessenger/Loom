@@ -5,19 +5,25 @@ import LoomCoreAnimation
 import LoomGeometry
 
 package protocol LoomHostMotionPlayer: AnyObject {
+    var isWaiting: Bool { get }
     func advance(to time: TimeInterval) -> Bool
+}
+
+package extension LoomHostMotionPlayer {
+    var isWaiting: Bool { false }
 }
 
 public enum LoomHostMotion {
     package static let timeline = LoomAnimationTimeline()
     public static var now: () -> TimeInterval = { LoomHostClock.now }
     public static var onNeedsFrame: (() -> Void)?
-    public static var isRunning: Bool { timeline.hasAnimations || !players.isEmpty }
+    public static var later: (TimeInterval, @escaping () -> Void) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) }
+    public static var isRunning: Bool { timeline.hasAnimations || players.contains { !$0.isWaiting } }
     private static var players: [LoomHostMotionPlayer] = []
 
     package static func play(_ player: LoomHostMotionPlayer) {
         if !players.contains(where: { $0 === player }) { players.append(player) }
-        requestFrame()
+        if !player.isWaiting { requestFrame() }
     }
 
     package static func stop(_ player: LoomHostMotionPlayer) { players.removeAll { $0 === player } }
@@ -75,6 +81,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
     public var masksToBounds = true { didSet { LoomHostMotion.requestFrame() } }
     public var cornerRadius: CGFloat = 0 { didSet { LoomHostMotion.requestFrame() } }
     public var viewport: CGRect? { didSet { if viewport != oldValue { LoomHostMotion.requestFrame() } } }
+    public var roundedClips: [LoomRoundedClip] = [] { didSet { if roundedClips != oldValue { LoomHostMotion.requestFrame() } } }
     public var maskedCorners = CACornerMask.all { didSet { LoomHostMotion.requestFrame() } }
     open var backgroundColor: LoomColor = .clear { didSet { LoomHostMotion.requestFrame() } }
     private let motion = LoomHostMotion.timeline.makeLayer()
@@ -356,7 +363,7 @@ open class LoomHostView: NSObject, LoomFocusHost {
         let appears = !isHidden && superview.isHiddenOrHasHiddenAncestor
         superview.subviews.removeAll { $0 === self }
         self.superview = nil
-        viewport = nil
+        (viewport, roundedClips) = (nil, [])
         move(to: nil)
         if appears { report(false) }
         stopSliding()
@@ -494,6 +501,12 @@ public protocol LoomWindowSystem: AnyObject {
     func setCaptureExclusion(_ rect: CGRect?, of window: LoomViewWindow) -> Bool
     func isFullScreen(_ window: LoomViewWindow) -> Bool?
     func titleChanged(of window: LoomViewWindow)
+    func hasSheetOrMenu(_ window: LoomViewWindow) -> Bool
+    func perform(in window: LoomViewWindow, _ work: () -> Void)
+}
+
+public extension LoomWindowSystem {
+    func perform(in window: LoomViewWindow, _ work: () -> Void) { work() }
 }
 
 open class LoomViewWindow: NSObject, LoomHostWindow {
@@ -501,10 +514,14 @@ open class LoomViewWindow: NSObject, LoomHostWindow {
     public static let didBecomeKeyNotification = Notification.Name("LoomViewWindowDidBecomeKey")
     public static let didResignKeyNotification = Notification.Name("LoomViewWindowDidResignKey")
     public static let didChangeFocusNotification = Notification.Name("LoomViewWindowDidChangeFocus")
+    public static let didChangeFrameScreenNotification = Notification.Name("LoomViewWindowDidChangeFrameScreen")
     public let root: LoomHostView
     public let router = LoomWindowRouter(endsSwipeWithOwner: true)
     public var blocksSwipe: ((LoomViewWindow) -> Bool)?
     public weak var system: LoomWindowSystem?
+    public weak var frameScreen: LoomFrameScreen? {
+        didSet { if frameScreen !== oldValue { NotificationCenter.default.post(name: Self.didChangeFrameScreenNotification, object: self) } }
+    }
     open var title = "" { didSet { if title != oldValue { system?.titleChanged(of: self) } } }
     public var isMovable = true
     public var contentView: LoomHostView? { root }

@@ -62,6 +62,7 @@ public enum LoomFuzz {
         case spelling
         case zstandard
         case soundFile
+        case aseprite
 
         public static func list(_ names: String) -> [Target]? {
             let parts = names.split(separator: ",")
@@ -219,6 +220,21 @@ public enum LoomFuzz {
             animations: []
         ).encoded()
 
+        var smile = skinnedMesh
+        smile.morphTargets = [.init(positions: [0, 0, 1, 0, 0, 0, 0, 0, 0], normals: [0, 1, 0, 0, 0, 0, 0, 0, 0]), .init(positions: [0, 0, 0, 1, 0, 0, 0, 1, 0])]
+        smile.morphWeights = [0, 0.5]
+        let v3Morphs = ModelPreviewPayload(
+            meshes: [staticTri, smile],
+            materials: [mat],
+            textures: [tex],
+            skeleton: ModelPreviewPayload.Skeleton(joints: [j0, j1]),
+            animations: [clip],
+            morphClips: [
+                .init(name: "bend", duration: 1, tracks: [.init(meshIndex: 1, times: [0, 1], weights: [0, 0.5, 1, 0])]),
+                .init(name: "smile", duration: 0.5, tracks: [.init(meshIndex: 1, times: [0.25], weights: [1, 1])]),
+            ]
+        ).encoded()
+
         let hero = DemoCharacter3D.payload().encoded()
         let glow = ModelPreviewPayload.Emission(color: SIMD3(1, 0.5, 0), texture: 0, wrap: .init(u: .mirror))
         let coverages: [ModelPreviewPayload.Coverage] = [.mask(cutoff: 0.5), .blend, .opaque]
@@ -230,7 +246,7 @@ public enum LoomFuzz {
             textures: [tex],
             skeleton: ModelPreviewPayload.Skeleton(joints: [j0, j1])
         ).encoded()
-        return [v1, v2Small, v2StaticRig, hero, v3]
+        return [v1, v2Small, v2StaticRig, v3Morphs, hero, v3]
     }()
 
     static let extremeU32: [UInt32] = [
@@ -329,6 +345,7 @@ public enum LoomFuzz {
         case .spelling: return spellingInput(&rng)
         case .zstandard: return mutate(rng.pick(zstandardCorpus).frame, &rng)
         case .soundFile: return soundInput(&rng, iteration: iteration)
+        case .aseprite: return asepriteInput(&rng, iteration: iteration)
         }
     }
 
@@ -383,6 +400,8 @@ public enum LoomFuzz {
             executeZstandard(data)
         case .soundFile:
             executeSound(data)
+        case .aseprite:
+            executeAseprite(data)
         case .audioPayload:
             let bytes = (Data([0, 0, 0]) + data).dropFirst(3)
             for limits in [LoomAudioLimits.untrusted, .plugin, .standard] {
@@ -403,6 +422,7 @@ public enum LoomFuzz {
                         player.play(clip: clip.name, loop: rng.chance(50), blend: rng.chance(50) ? 0.15 : 0)
                         player.advance(dt: Float(rng.below(200)) * 0.01)
                         player.evaluatePose()
+                        applyMorphs(player)
                     }
                     if let first = asset.submeshes.first?.vertices.first {
                         _ = AnimationPlayer3D.skinPoint(
@@ -415,6 +435,14 @@ public enum LoomFuzz {
                     }
                 }
             }
+        }
+    }
+
+    static func applyMorphs(_ player: AnimationPlayer3D) {
+        for (i, submesh) in player.asset.submeshes.enumerated() {
+            var vertices: [ModelVertex3D] = []
+            submesh.morph?.apply(player.morphWeights(submesh: i), to: submesh.vertices, into: &vertices)
+            precondition(vertices.isEmpty || vertices.count == submesh.vertices.count)
         }
     }
 

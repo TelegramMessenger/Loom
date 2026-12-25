@@ -15,6 +15,7 @@ extension LoomLayerScrollMotion {
             guard let view, let e else { return }
             view.onGlidePath?(e)
             if !view.rowPinFollowers.isEmpty { view.notePinnedRowsGlide() }
+            view.plugin(LoomScrollPaths.self)?.follow()
         }
     }
 
@@ -264,6 +265,7 @@ extension LoomLayerScrollMotion {
         glide.release()
         latched = nil
         endLive(s, e)
+        view?.renderer.updatePostponedImages()
     }
 
     func resetGlide(_ e: Element) {

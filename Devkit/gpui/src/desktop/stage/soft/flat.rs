@@ -1,4 +1,4 @@
-use super::{Canvas, FLAT_AREA_PER_FRAME, Group, Held, MAX_TURNED_SIDE, STILL_AREA, TURNING_AREA, bitmap, edges, projected, rounded, seen};
+use super::{Canvas, FLAT_AREA_PER_FRAME, Group, Held, MAX_TURNED_SIDE, STILL_AREA, TURNING_AREA, bitmap, blended, edges, projected, rounded, seen};
 use crate::desktop::{
     media,
     stage::{Shape, Stage, layer::{is_on_grid, touches, whole_pixels}, rect},
@@ -33,7 +33,7 @@ fn sign_turn(key: &mut Vec<u32>, resolution: f32, [width, height]: [u32; 2], tur
     key.extend(turn.bits());
 }
 
-pub(super) fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn: Option<Placement>, clips: &[RoundedArea]) -> Option<Arc<RenderImage>> {
+pub(super) fn picture(s: &mut Stage, group: &mut Group, place: Bounds<Pixels>, turn: Option<Placement>, clips: &[RoundedArea]) -> Option<Arc<RenderImage>> {
     let (scale, [left, top, ..]) = (s.scale, edges(&place));
     let [width, height] = output_size(&place, scale);
     let size = if turn.is_some() { group.size(scale) } else { [width, height] };
@@ -43,6 +43,9 @@ pub(super) fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn:
         return None;
     }
     s.layers.flat_pixels = pixels;
+    if turn.is_none() {
+        group.step_letters(scale);
+    }
     let mut key = std::mem::take(&mut s.layers.scratch_key);
     group.write_key(&mut key, scale, 0., &s.layers.drawn);
     let content = key.len();
@@ -104,7 +107,7 @@ pub(super) fn picture(s: &mut Stage, group: &Group, place: Bounds<Pixels>, turn:
         let t = t.on_grid(x, y, scale);
         let turned = if t.is_flat() {
             let mut turned = Pixmap::new(width, height)?;
-            let paint = Paint { shader: Pattern::new(map.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., t.flat), anti_alias: true, ..Paint::default() };
+            let paint = Paint { shader: Pattern::new(map.as_ref(), SpreadMode::Pad, FilterQuality::Bilinear, 1., blended(t.flat)), anti_alias: true, ..Paint::default() };
             let path = PathBuilder::from_rect(Rect::from_xywh(0., 0., map.width() as f32, map.height() as f32)?).transform(t.flat)?;
             turned.fill_path(&path, &paint, FillRule::Winding, view, mask.as_ref());
             turned
@@ -154,7 +157,7 @@ pub(in crate::desktop::stage) fn flatten(s: &mut Stage, start: usize, turn: Opti
         if !is_drawable(&place, scale) {
             return false;
         }
-        let Some(data) = picture(s, &group, place, turn, clips) else { return false };
+        let Some(data) = picture(s, &mut group, place, turn, clips) else { return false };
         s.frame.items.truncate(start);
         s.layers.forget(start);
         s.push(Some(place), Shape::Image(media::Draw { opacity, ..media::Draw::whole(place, data) }));
@@ -189,7 +192,7 @@ pub(in crate::desktop::stage) fn cut_corners(s: &mut Stage, start: usize, clip: 
         }
         group.bounds = place;
         group.is_sharp = true;
-        let Some(data) = picture(s, &group, place, None, &[(clip, radii)]) else { return };
+        let Some(data) = picture(s, &mut group, place, None, &[(clip, radii)]) else { return };
         drawn.push((place, data));
     }
     if is_nested {

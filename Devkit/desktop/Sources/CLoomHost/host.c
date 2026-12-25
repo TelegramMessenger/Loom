@@ -47,6 +47,46 @@ bool loom_host_main_queue_waits(void) {
 }
 #endif
 
+#ifdef _WIN32
+#include <windows.h>
+
+HANDLE _dispatch_get_main_queue_handle_4CF(void);
+void _dispatch_main_queue_callback_4CF(void *context);
+
+void loom_host_run_main_queue(void) {
+    WaitForSingleObject(_dispatch_get_main_queue_handle_4CF(), 0);
+    _dispatch_main_queue_callback_4CF(NULL);
+}
+
+static PTP_WAIT main_queue_wait;
+static void (*main_queue_filled)(void);
+
+static void CALLBACK report_main_queue(PTP_CALLBACK_INSTANCE instance, void *context, PTP_WAIT wait, TP_WAIT_RESULT result) {
+    SetEvent(_dispatch_get_main_queue_handle_4CF());
+    main_queue_filled();
+}
+
+bool loom_host_watch_main_queue(void (*filled)(void)) {
+    if (!main_queue_wait) {
+        main_queue_filled = filled;
+        main_queue_wait = CreateThreadpoolWait(report_main_queue, NULL, NULL);
+    }
+    return main_queue_wait != NULL;
+}
+
+void loom_host_hold_main_queue(bool held) {
+    if (!main_queue_wait) {
+        return;
+    }
+    HANDLE queue = _dispatch_get_main_queue_handle_4CF();
+    SetThreadpoolWait(main_queue_wait, held ? NULL : queue, NULL);
+    if (held) {
+        WaitForThreadpoolWaitCallbacks(main_queue_wait, FALSE);
+        SetEvent(queue);
+    }
+}
+#endif
+
 #ifdef __ANDROID__
 void loom_specks(LoomSpecks specks) {
     for (size_t i = 0; i < specks.length; i++) {
@@ -65,6 +105,7 @@ bool loom_group_begin(float x, float y, float w, float h, bool clears) { return 
 void loom_group_next(void) { }
 bool loom_group_end(uint32_t kind, float opacity) { return false; }
 void loom_blend(uint32_t mode, bool linear) { }
+bool loom_path_cycle(LoomColors colors, double time, double every) { return false; }
 bool loom_glass_supported(void) { return 0; }
 bool loom_glass(LoomGlassProgram program) { return 0; }
 LoomLabelMask loom_label_mask(const char *_Nonnull text, const char *_Nonnull family, float size, float weight, uint32_t flags, float scale, float x, float y, bool light) { return (LoomLabelMask){0}; }

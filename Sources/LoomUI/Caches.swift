@@ -13,6 +13,7 @@ public enum LoomCaches {
 
     public static func purge() {
         TextRasterizer.shared.purge()
+        LoomBitmap.purgePools()
         LoomSharedTextBoxes.shared.removeAll()
         LoomGlyphInk.shared.purge()
         ImageLayer.cache.removeAll()
@@ -22,6 +23,7 @@ public enum LoomCaches {
         BareFlatTextKey.cache.removeAll()
         #if (DEBUG || LOOM_BENCH) && os(macOS)
         BareFlatTextKey.purgeScenes()
+        GPUIText.purge()
         #endif
         LoomImagePipeline.purge()
         LoomVectorRender.cache.removeAll()

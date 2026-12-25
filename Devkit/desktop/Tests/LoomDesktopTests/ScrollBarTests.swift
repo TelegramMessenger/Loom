@@ -62,14 +62,14 @@ final class ScrollBarTests: XCTestCase {
 
     func testTheKnobScrollsInProportionAlsoOutsideTheTrack() throws {
         let screen = try open(list()), scroll = try scroll(screen)
-        XCTAssertEqual(ScrollBar.Track(scroll)?.knob, CGRect(x: 192, y: 2, width: 6, height: 40))
-        press(screen, 195, 12)
+        XCTAssertEqual(ScrollBar.Track(scroll)?.knob, CGRect(x: 195, y: 0, width: 3, height: 40))
+        press(screen, 195, 10)
         XCTAssertEqual(scroll.scrollOffset.y, 0)
         drag(screen, 195, 90)
         XCTAssertEqual(scroll.scrollOffset.y, 400, accuracy: 0.01)
         step(screen)
         XCTAssertEqual(scroll.scrollOffset.y, 400, accuracy: 0.01)
-        drag(screen, 20, 51)
+        drag(screen, 20, 50)
         XCTAssertEqual(scroll.scrollOffset.y, 200, accuracy: 0.01)
         screen.exit()
         drag(screen, 400, 900)
@@ -117,11 +117,11 @@ final class ScrollBarTests: XCTestCase {
 
     func testInsetsShortenTheTrack() throws {
         let screen = try open(list(".scrollerInsets(top: 60, bottom: 36)")), scroll = try scroll(screen)
-        XCTAssertEqual(ScrollBar.Track(scroll)?.knob, CGRect(x: 192, y: 62, width: 6, height: 24))
+        XCTAssertEqual(ScrollBar.Track(scroll)?.knob, CGRect(x: 195, y: 60, width: 3, height: 24))
         press(screen, 195, 20)
         release(screen, 195, 20)
         XCTAssertEqual(events.last, "tap 0")
-        press(screen, 195, 74)
+        press(screen, 195, 72)
         drag(screen, 195, 112)
         XCTAssertEqual(scroll.scrollOffset.y, 400, accuracy: 0.01)
     }
@@ -131,7 +131,7 @@ final class ScrollBarTests: XCTestCase {
         press(screen, 5, 20)
         release(screen, 5, 20)
         XCTAssertEqual(events.last, "tap 0")
-        press(screen, 195, 12)
+        press(screen, 195, 10)
         drag(screen, 195, 90)
         XCTAssertEqual(scroll.scrollOffset.y, 400, accuracy: 0.01)
     }
@@ -158,7 +158,7 @@ final class ScrollBarTests: XCTestCase {
     func testALostButtonOrAMissingViewEndsTheDrag() throws {
         let screen = try open("state shown = true\nif shown { \(list()) } else { Rect().fillWidth().fillHeight().onTap { emit(\"below\") } }")
         let scroll = try scroll(screen)
-        press(screen, 195, 12)
+        press(screen, 195, 10)
         drag(screen, 195, 90)
         hover(screen, 100, 90)
         XCTAssertFalse(screen.bar.isPressed)
@@ -194,13 +194,137 @@ final class ScrollBarTests: XCTestCase {
             scrolls()
             frame()
             XCTAssertEqual(screen.indicator(scroll), 1)
-            now += 1.05
+            now += 1.15
             frame()
             XCTAssertEqual(screen.indicator(scroll), 0.5, accuracy: 0.001)
             now += 1
             frame()
             XCTAssertEqual(screen.indicator(scroll), 0)
         }
+    }
+
+    func testTheKnobShrinksWhileTheEdgeIsStretched() throws {
+        let screen = try open(list()), scroll = try scroll(screen)
+        screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: 40, precise: true)
+        XCTAssertLessThan(scroll.scrollOffset.y, 0)
+        let knob = try XCTUnwrap(ScrollBar.Track(scroll)).knob
+        XCTAssertEqual(knob.height, 40 + scroll.scrollOffset.y, accuracy: 0.01)
+        XCTAssertEqual(knob.minY, 0)
+    }
+
+    func testTheSkinShapesTheTrackAndKeepsDraggingOnIt() throws {
+        let saved = LoomScrollIndicator.style
+        defer { LoomScrollIndicator.style = saved }
+        LoomScrollIndicator.style = .init(width: 8, radius: 2, inset: 4, day: nil, night: nil, top: 6, bottom: 7, hoverWidth: 10)
+        let screen = try open(list(".scrollerInsets(top: 10, bottom: 40).contentInsets(top: 30, bottom: 20)")), scroll = try scroll(screen)
+        let track = try XCTUnwrap(ScrollBar.Track(scroll))
+        XCTAssertEqual(track.top, 36)
+        XCTAssertEqual(track.length, 117)
+        XCTAssertEqual(track.knob.minY, 36)
+        XCTAssertEqual(track.knob.minX, 188)
+        XCTAssertEqual(track.knob.width, 8)
+        XCTAssertEqual(track.rect(expanded: true).minX, 186)
+        XCTAssertEqual(track.rect(expanded: true).width, 10)
+        press(screen, 187, track.knob.midY)
+        XCTAssertTrue(screen.bar.shown === scroll)
+        drag(screen, 187, track.top + track.length / 2)
+        XCTAssertEqual(scroll.scrollOffset.y, scroll.maxScrollOffset / 2, accuracy: 0.01)
+        drag(screen, 187, track.top + track.length + 20)
+        XCTAssertEqual(scroll.scrollOffset.y, scroll.maxScrollOffset, accuracy: 0.01)
+        XCTAssertEqual(try XCTUnwrap(ScrollBar.Track(scroll)).knob.maxY, 153)
+        release(screen, 187, 190)
+        LoomScrollIndicator.style = nil
+        let plain = try XCTUnwrap(ScrollBar.Track(scroll))
+        XCTAssertEqual(plain.top, 10)
+        XCTAssertEqual(plain.knob.minX, 195)
+        XCTAssertEqual(plain.knob.width, 3)
+        XCTAssertEqual(plain.knob.maxY, 160, accuracy: 0.000001)
+        LoomScrollIndicator.style = .init(width: 14, radius: 2, inset: 4, day: nil, night: nil, hoverWidth: 5)
+        let narrowHover = try XCTUnwrap(ScrollBar.Track(scroll))
+        XCTAssertTrue(narrowHover.contains(CGPoint(x: 183, y: narrowHover.knob.midY)))
+    }
+
+    func testTheSkinSetsTheIndicatorClock() throws {
+        let saved = LoomScrollIndicator.style
+        defer { LoomScrollIndicator.style = saved }
+        LoomScrollIndicator.style = .init(width: 8, radius: 2, inset: 4, day: nil, night: nil, hold: 0.4, fade: 0.6)
+        let screen = try open(list()), scroll = try scroll(screen)
+        var now = 0.0
+        screen.clock.uptime = { now }
+        func frame(_ at: Double) {
+            now = at
+            screen.frame(size, scale: 1, time: now)
+        }
+        frame(10)
+        screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -20, precise: false)
+        frame(10)
+        XCTAssertEqual(screen.indicator(scroll), 1)
+        frame(10.3)
+        XCTAssertEqual(screen.indicator(scroll), 1)
+        frame(10.7)
+        XCTAssertEqual(screen.indicator(scroll), 0.5, accuracy: 0.001)
+        frame(11.1)
+        XCTAssertEqual(screen.indicator(scroll), 0)
+        hover(screen, 195, 100)
+        frame(15)
+        XCTAssertEqual(screen.indicator(scroll), 1)
+    }
+
+    private func indicatorPicture(_ theme: String, style: LoomScrollIndicator.Style?, expanded: Bool = false, age: Double = 0) throws -> TestPNG.Picture {
+        let saved = LoomScrollIndicator.style
+        defer { LoomScrollIndicator.style = saved }
+        LoomScrollIndicator.style = style
+        let stage = try PaintStage(list(), size, theme: theme)
+        let root = stage.session.layout(in: size)
+        var found: Element? = root.kind == .scroll ? root : nil
+        root.forEachDescendant { if $0.kind == .scroll { found = $0 } }
+        let scroll = try XCTUnwrap(found)
+        if expanded { _ = stage.painter.bar.show(scroll) } else { stage.painter.scrolled = (scroll, 0) }
+        return try XCTUnwrap(TestPNG.decode(try stage.shot(age)))
+    }
+
+    func testTheSkinPaintsDayAndNightColorsAndTheCornerRadius() throws {
+        let day = LoomColor.loomSRGB(red: 1, green: 0, blue: 0, alpha: 1)
+        let night = LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1)
+        func style(_ radius: CGFloat) -> LoomScrollIndicator.Style {
+            .init(width: 8, radius: radius, inset: 4, day: day, night: night, top: 6, hoverWidth: 10)
+        }
+        let square = try indicatorPicture("Day", style: style(0))
+        let round = try indicatorPicture("Day", style: style(4))
+        let dark = try indicatorPicture("Night", style: style(2))
+        XCTAssertTrue(square.rgb(192, 16) == (255, 0, 0))
+        XCTAssertTrue(round.rgb(192, 16) == (255, 0, 0))
+        XCTAssertTrue(dark.rgb(192, 16) == (0, 0, 255))
+        XCTAssertTrue(square.rgb(188, 6) == (255, 0, 0))
+        XCTAssertFalse(round.rgb(188, 6) == (255, 0, 0))
+        let wide = try indicatorPicture("Day", style: style(2), expanded: true)
+        XCTAssertTrue(wide.rgb(186, 16) == (255, 0, 0))
+        XCTAssertFalse(round.rgb(186, 16) == (255, 0, 0))
+    }
+
+    func testTheSkinUsesThePaletteForMissingColorsAndCombinesAlphaWithFade() throws {
+        var style = LoomScrollIndicator.Style(width: 8, radius: 2, inset: 4, day: nil, night: nil, hold: 1, fade: 1)
+        for theme in ["Day", "Night"] {
+            let palette = try Palette(file: nil, name: theme)
+            let text = palette.ink(.token("text"), "text").faded(0.35)
+            let previousInk = LoomColor.loomSRGB(red: text.r, green: text.g, blue: text.b, alpha: text.a)
+            let previous = LoomScrollIndicator.Style(width: LoomScroller.width, radius: LoomScroller.width / 2, inset: LoomScroller.inset, day: previousInk, night: previousInk)
+            XCTAssertEqual(try indicatorPicture(theme, style: nil).rgba, try indicatorPicture(theme, style: previous).rgba)
+            style.day = nil
+            style.night = nil
+            let fallback = try indicatorPicture(theme, style: style)
+            let ink = palette.ink(.token("secondary"), "secondary").opaque(0.6)
+            let color = LoomColor.loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a)
+            if theme == "Day" { style.day = color } else { style.night = color }
+            XCTAssertEqual(try indicatorPicture(theme, style: style).rgba, fallback.rgba)
+        }
+        style.day = .loomSRGB(red: 1, green: 0, blue: 0, alpha: 1)
+        let full = try indicatorPicture("Day", style: style)
+        let fading = try indicatorPicture("Day", style: style, age: 1.5)
+        style.day = .loomSRGB(red: 1, green: 0, blue: 0, alpha: 0.5)
+        let translucent = try indicatorPicture("Day", style: style)
+        XCTAssertEqual(fading.rgba, translucent.rgba)
+        XCTAssertFalse(full.rgb(192, 16) == translucent.rgb(192, 16))
     }
 
     func testAViewAboveTheBarKeepsThePress() throws {
@@ -241,12 +365,12 @@ final class ScrollBarTests: XCTestCase {
         let other = try open("Rect().fillWidth().fillHeight().onTap { emit(\"other\") }")
         window.embedded = { $0 == "screen:child" ? child : $0 == "screen:other" ? other : nil }
         step(window)
-        press(window, 95, 12)
+        press(window, 95, 10)
         drag(window, 150, 90)
         XCTAssertNotNil(child.bar.held)
         hover(window, 150, 90)
         XCTAssertNil(child.bar.held)
-        press(window, 195, 12)
+        press(window, 195, 10)
         drag(window, 50, 90)
         release(window, 50, 90)
         let outer = try XCTUnwrap(window.hit(CGPoint(x: 150, y: 100)) { $0.kind == .scroll }?.element)

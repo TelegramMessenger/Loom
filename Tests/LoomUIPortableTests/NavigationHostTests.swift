@@ -38,7 +38,7 @@ final class NavigationHostTests: XCTestCase {
     state trailingWidth = 0
     state blurEnabled = false
     state barLeading = 0
-    HStack { Rect().frame(width: 40, height: 40).onTap { emit("navigationBack") }.id("back") }.frame(height: 50)
+    HStack { Rect().frame(width: 40, height: 40).onTap { emit("navigationBack") }.id("back") Spacer() }.frame(height: 50)
     """
     private static let list = """
     state picked = ""
@@ -108,6 +108,21 @@ final class NavigationHostTests: XCTestCase {
         XCTAssertEqual(bar.frame.height, root.barHeight)
         guard case let .record(content)? = bar.runtime.value(of: "bar") else { return XCTFail("no bar content") }
         XCTAssertEqual(content["title"]?.asString, "Chats")
+    }
+
+    func testOpenPagesAndTheirBarsTurnWithTheInterface() throws {
+        defer { LoomView.setInterfaceRightToLeft(false) }
+        let next = try open("first")
+        settle()
+        XCTAssertEqual(try center(of: "back", in: XCTUnwrap(next.navigationBarSurface)).x, 20)
+        LoomView.setInterfaceRightToLeft(true)
+        XCTAssertEqual(try center(of: "back", in: XCTUnwrap(next.navigationBarSurface)).x, 380)
+        XCTAssertEqual(next.document.userInterfaceLayoutDirection, .rightToLeft)
+        XCTAssertEqual(root.document.userInterfaceLayoutDirection, .rightToLeft)
+        navigation.back()
+        settle()
+        XCTAssertTrue(navigation.controller === root)
+        XCTAssertEqual(root.view.frame.minX, 0)
     }
 
     func testAPushedScreenSlidesInAndItsBarGoesBack() throws {
@@ -201,6 +216,22 @@ final class NavigationHostTests: XCTestCase {
         XCTAssertEqual(navigation.stack.count, 2)
 
         navigation.viewDidAppear(false)
+        swipe([10, 100, 120])
+        XCTAssertTrue(navigation.controller === root)
+    }
+
+    func testAPageStaysWhileAMenuIsOpen() throws {
+        let next = try open("covered"), rows = try LoomCompiler.compile("state items = []\nstate selected = -1\nstate hovered = -1\nstate scrolls = false\nRect().frame(width: 160, height: 28)")
+        settle()
+        let menu = LoomMenuPresenter(entries: [LoomMenuEntry(title: "Copy")], style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
+            LoomView(document: rows, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["items": items], trust: .app, rendersInitially: false)
+        }
+        menu.show(event: HostEvent(.secondaryDown, in: window, at: CGPoint(x: 40, y: 200)), from: next.document)
+        XCTAssertFalse(menu.isClosed)
+        swipe([10, 100, 120])
+        XCTAssertTrue(navigation.controller === next)
+        XCTAssertFalse(window.router.isSwiping)
+        menu.close()
         swipe([10, 100, 120])
         XCTAssertTrue(navigation.controller === root)
     }
