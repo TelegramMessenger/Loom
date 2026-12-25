@@ -12,7 +12,7 @@ public final class LoomViewInput: LoomFocusObserver {
 
     public func focusChanged(_ focused: Bool) {
         guard focused, let view, let element else { return }
-        _ = view.surface.focusInput(element)
+        _ = view.surface.focusInput(element, selectAll: false)
     }
 }
 
@@ -269,10 +269,21 @@ public extension LoomView {
     func releasePointerLock() { surface.releasePointerLock() }
 
     @discardableResult
-    func focusField(id: String) -> Bool {
+    func focusField(id: String, selectAll: Bool = false) -> Bool {
         updateIfPending()
         guard let window, let input = element(id: id).flatMap(LoomInputLookup.input), !input.style.disabled else { return false }
-        return window.makeFirstResponder(inputTarget(of: input))
+        let target = inputTarget(of: input)
+        guard window.makeFirstResponder(target) else { return false }
+        if selectAll { selectText(of: target) }
+        return true
+    }
+
+    private func selectText(of target: LoomFocusTarget) {
+        if let input = target as? LoomViewInput, let element = input.element {
+            _ = input.view?.surface.focusInput(element, selectAll: true)
+        } else {
+            _ = (target as? LoomView)?.documentTextInput?.performCommand("selectAll:")
+        }
     }
 
     func firstTextInputResponder() -> LoomFocusTarget? {

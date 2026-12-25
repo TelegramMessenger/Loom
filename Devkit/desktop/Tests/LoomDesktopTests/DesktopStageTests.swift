@@ -148,7 +148,7 @@ final class DesktopStageTests: XCTestCase {
     func testATimePickerTakesTheFocusOfItsView() throws {
         let (stage, view, _) = try slotted("TimePicker(time: [\"hours\": 9, \"minutes\": 5]).frame(width: 90, height: 30).id(\"time\")")
         drawFrames(of: stage)
-        XCTAssertTrue(view.surface.focusInput(try XCTUnwrap(view.element(id: "time"))))
+        XCTAssertTrue(view.surface.focusInput(try XCTUnwrap(view.element(id: "time")), selectAll: false))
         XCTAssertNotNil((view.surface as? Screen)?.painter.timeEntry)
     }
 
@@ -4574,6 +4574,33 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertNil(view.focusedFieldId)
         XCTAssertTrue(view.focusField(id: "name"))
         XCTAssertEqual(view.focusedFieldId, "name")
+    }
+
+    func testAFocusedFieldCanSelectItsTextSoThatTypingReplacesIt() throws {
+        prepareDesktopText()
+        let source = """
+        state code = "+49"
+        state number = "151"
+        HStack {
+            TextField(text: $code).frame(width: 90, height: 30).id("code")
+            TextField(text: $number).frame(width: 90, height: 30).id("number")
+            TextField(text: $code).frame(width: 10, height: 30).disabled(true).id("off")
+        }
+        """
+        let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
+        try show(view)
+        let screen = try XCTUnwrap(view.surface as? Screen)
+        func type(_ text: String) -> [Value?] {
+            screen.edit(0, session: screen.painter.field?.session ?? 0, range: nil, text: text, selected: nil)
+            return ["code", "number"].map(view.runtime.value)
+        }
+        XCTAssertTrue(view.focusField(id: "code"))
+        XCTAssertEqual(type("1"), ["+491", "151"])
+        XCTAssertTrue(view.focusField(id: "code", selectAll: true))
+        XCTAssertEqual(type("+38"), ["+38", "151"])
+        XCTAssertTrue(view.focusField(id: "number", selectAll: true))
+        XCTAssertEqual(type("7"), ["+38", "7"])
+        XCTAssertFalse(view.focusField(id: "off", selectAll: true))
     }
 
     func testAnActionKnowsTheElementThatWasClicked() throws {

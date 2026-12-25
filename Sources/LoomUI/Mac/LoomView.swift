@@ -2865,7 +2865,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     @discardableResult
-    public func focusField(id: String) -> Bool {
+    public func focusField(id: String, selectAll: Bool = false) -> Bool {
+        guard focusInput(id: id) else { return false }
+        if selectAll { _ = window?.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil) }
+        return true
+    }
+
+    private func focusInput(id: String) -> Bool {
         guard !isPassivePreview else { return false }
         if scheduled { update(force: false) }
         guard let e = textInputElement(id: id), !e.style.disabled else { return false }
