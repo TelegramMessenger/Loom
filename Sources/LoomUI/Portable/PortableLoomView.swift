@@ -79,6 +79,7 @@ public protocol LoomViewSurface: AnyObject {
     func fade(_ ghost: AnyObject, as id: AnyHashable, in frame: CGRect, duration: Double)
     func removeGhosts(_ ids: Set<AnyHashable>)
     var textSelection: LoomSurfaceSelection? { get set }
+    var fieldSelection: Range<Int>? { get set }
     var textRules: LoomSurfaceTextRules { get set }
     func text(of element: Element) -> String?
     func text(at point: CGPoint) -> LoomSurfaceText?
@@ -159,6 +160,10 @@ public struct LoomSurfaceTextRules {
 }
 
 public extension LoomViewSurface {
+    var fieldSelection: Range<Int>? {
+        get { nil }
+        set {}
+    }
     var measuresText: Bool { true }
     func focusInput(_ element: Element) -> Bool { false }
     func showInputCaptureHint() {}

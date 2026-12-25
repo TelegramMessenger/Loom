@@ -314,6 +314,15 @@ extension Screen: LoomViewSurface {
         }
     }
 
+    var fieldSelection: Range<Int>? {
+        get { painter.field?.edit.selection }
+        set {
+            guard let newValue, let field = painter.field, newValue.upperBound <= field.edit.length else { return }
+            field.edit.select(newValue)
+            loom_host_redraw()
+        }
+    }
+
     var textSelection: LoomSurfaceSelection? {
         get {
             guard let selection = painter.selection, let element = selection.element else { return nil }

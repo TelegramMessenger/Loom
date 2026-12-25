@@ -1088,14 +1088,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let field = focusedFieldId
         let selection = field == nil ? nil : (window?.firstResponder as? NSText)?.selectedRange
         let state = LoomReloadState(runtime)
-        if let row = state.row { setScrollPosition(LoomScrollPosition(key: row.key, offset: row.offset), updateImmediately: false) }
+        state.hold(in: self, updateImmediately: false)
         update(context: context, document: document, bindLazyRowResources: bindLazyRowResources)
         updateNow()
-        if state.row != nil { setScrollPosition(nil) }
-        state.restoreScrolls(in: runtime) { scroll, offset in
-            self.scroll(scroll, byX: offset.x - scroll.scrollOffset.x)
-            if scroll.kind == .scroll { self.scroll(scroll, by: offset.y - scroll.scrollOffset.y) }
-        }
+        state.restore(in: self)
         if let field, focusField(id: field), let selection, let editor = window?.firstResponder as? NSText,
            NSMaxRange(selection) <= editor.string.utf16.count { editor.selectedRange = selection }
     }
