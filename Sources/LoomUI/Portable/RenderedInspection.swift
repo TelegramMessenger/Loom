@@ -1,6 +1,31 @@
 import Foundation
 import LoomCore
 
+public extension LoomView {
+    func element(id: String) -> Element? {
+        element(id: id, within: runtime.root)
+    }
+
+    func element(id: String, within root: Element) -> Element? {
+        func visit(_ element: Element) -> Element? {
+            if element.style.id == id { return element }
+            for child in element.children where element.hostsChosenAlternative(child) {
+                if let found = visit(child) { return found }
+            }
+            return nil
+        }
+        return visit(root)
+    }
+
+    func elements(where match: (Element) -> Bool, limit: Int = 256) -> [Element] {
+        RenderedInspection.elements(in: runtime.root, limit: limit, where: match)
+    }
+
+    func deepestRenderedElement(at point: CGPoint, where match: (Element) -> Bool) -> Element? {
+        RenderedInspection.hit(in: runtime.root, at: point, frame: renderedFrame, isRendered: isRendered, where: match)
+    }
+}
+
 protocol InspectionOutlineLayer: LoomHostLayer {
     var borderColor: LoomColor? { get set }
     var backgroundColor: LoomColor? { get set }

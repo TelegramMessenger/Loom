@@ -908,19 +908,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         if committed { updateNow() }
     }
 
-    public func element(id: String) -> Element? { element(id: id, within: runtime.root) }
     public func textLink(at point: CGPoint) -> (element: Element, target: String)? { surface.textLink(at: point) }
-
-    public func element(id: String, within root: Element) -> Element? {
-        func visit(_ element: Element) -> Element? {
-            if element.style.id == id { return element }
-            for child in element.children where element.hostsChosenAlternative(child) {
-                if let found = visit(child) { return found }
-            }
-            return nil
-        }
-        return visit(root)
-    }
 
     public func hostTooltips(_ rects: [CGRect], _ text: @escaping () -> String) -> AnyObject {
         let tips = LoomHostTooltips(rects, text)

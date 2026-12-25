@@ -2877,21 +2877,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     func nativeInput(for e: Element) -> LoomNativeTextInput? { natives[ObjectIdentifier(e)] as? LoomNativeTextInput }
 
-    public func element(id: String) -> Element? {
-        element(id: id, within: runtime.root)
-    }
-
-    public func element(id: String, within root: Element) -> Element? {
-        func visit(_ element: Element) -> Element? {
-            if element.style.id == id { return element }
-            for child in element.children where element.hostsChosenAlternative(child) {
-                if let found = visit(child) { return found }
-            }
-            return nil
-        }
-        return visit(root)
-    }
-
     private func textInputElement(id: String) -> Element? {
         element(id: id).flatMap(LoomInputLookup.input)
     }
