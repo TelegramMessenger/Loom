@@ -638,10 +638,12 @@ public protocol LoomWindowSystem: AnyObject {
     func titleChanged(of window: LoomViewWindow)
     func hasSheetOrMenu(_ window: LoomViewWindow) -> Bool
     func perform(in window: LoomViewWindow, _ work: () -> Void)
+    func isOpen(_ window: LoomViewWindow) -> Bool
 }
 
 public extension LoomWindowSystem {
     func perform(in window: LoomViewWindow, _ work: () -> Void) { work() }
+    func isOpen(_ window: LoomViewWindow) -> Bool { true }
 }
 
 open class LoomViewWindow: NSObject, LoomHostWindow {

@@ -457,10 +457,10 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas = Canvas()) {
         placement = Affine()
         painter.drift = .zero
-        frame(size, scale: scale, time: time, on: canvas, rootScreen: self, number: frameNumber &+ 1)
+        frame(size, scale: scale, time: time, on: canvas, visible: .everywhere, rootScreen: self, number: frameNumber &+ 1)
     }
 
-    private func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas, rootScreen: Screen, number: UInt64) {
+    private func frame(_ size: CGSize, scale: Double, time: Double, on canvas: Canvas, visible: Area, rootScreen: Screen, number: UInt64) {
         let resumingFrames = frameRoot !== rootScreen || number &- frameNumber > 1
         frameRoot = rootScreen
         frameNumber = number
@@ -477,7 +477,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         drawing = true
         defer { drawing = false }
         follow(scale: scale)
-        painter.embed = embedded.map { find in { [weak self, weak rootScreen] name, element, canvas, rect, radii in
+        painter.embed = embedded.map { find in { [weak self, weak rootScreen] name, element, canvas, rect, radii, visible in
             if let self, let layer = self.raised[name] {
                 if layer.presented != nil, let rootScreen { layer.screen.beginAhead(of: rootScreen, at: time) }
                 self.paint(layer, in: rect, radii, on: canvas, betweenFrames: false)
@@ -499,7 +499,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             canvas.clipping(rect, radii) { inner in
                 var inner = inner
                 inner.t = shift.then(canvas.t)
-                child.frame(rect.size, scale: scale, time: time, on: inner, rootScreen: rootScreen, number: number)
+                child.frame(rect.size, scale: scale, time: time, on: inner, visible: visible, rootScreen: rootScreen, number: number)
             }
             return true
         } }
@@ -672,7 +672,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         awaitsFrame = false
         painter.transitions.awaitsRows = session.awaitsRows
         painter.transitions.laterRows = session.takeLaterRows()
-        let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas) }
+        let wake = timed(.painter) { painter.paint(root, size: size, background: paintsBackground ? background : .clear, on: canvas, visible: visible) }
         lifted.values.forEach { $0.painter.finishLifted() }
         raised.values.forEach { $0.screen.painter.finishRaised() }
         for child in nested.values {
@@ -1984,7 +1984,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         }
         if let e = pressed, e.kind == .tokenField {
             guard let (hit, keepsFocus) = pressedToken, let (_, local) = self.hit(p, { $0 === e }), let over = token(e, at: local), over.token.part == hit.token.part else { return }
-            if hit.clears, over.clears { return remove(hit.token, from: e) }
+            if hit.onClear, over.onClear { return remove(hit.token, from: e) }
             return keepsFocus ? () : choose(hit.token.part, of: e)
         }
         guard let e = pressed, !Field.takes(e), e.kind != .slider, e.kind != .stepSlider, e.kind != .chartPreview else { return }
@@ -3578,6 +3578,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     func paste(_ text: String) {
         if painter.hostMenu != nil { return }
         if painter.field == nil, let child = nested.values.first(where: \.editing) { return child.paste(text) }
+        top.painter.menu = nil
         if let field = painter.field, let e = field.element, let taken = documentTakes(text, pastedInto: e) { guard !taken, settleField(field) else { return } }
         type(text)
     }
@@ -4052,7 +4053,7 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     func perform(_ node: Access.Node, _ action: Access.Action, value: Double, text: String) {
         guard node.panel === openPanel else { return }
-        if node.owner != nil { return performHosted(node, action, value: value) }
+        if node.owner != nil { return performHosted(node, action, value: value, text: text) }
         if node.panel != nil {
             if node.enabled || action == .reveal { node.act?(action, value) }
             return loom_host_redraw()

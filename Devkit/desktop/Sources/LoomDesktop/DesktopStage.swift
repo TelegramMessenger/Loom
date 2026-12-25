@@ -39,12 +39,19 @@ extension LoomPixelImage {
 extension Images {
     func wear(_ theme: LoomTheme) {
         isWatched = LoomImageNames.isWatched
+        func scale() -> CGFloat { max(1, theme.imageScale ?? System.backingScale) }
         wear(icons: theme.icons, pictures: theme.images.map { images in
-            { name in
-                guard let image = images(name), let pixels = LoomBitmap.packedRows(image) else { return nil }
-                return (pixels, image.width, Double(max(1, theme.imageScale ?? System.backingScale)))
+            { name in images(name).flatMap { Self.picture($0, scale()) } }
+        }, named: { name in
+            guard let image = LoomImageNames.named(name) else { return nil }
+            return image.vector.map(NamedPicture.vector) ?? image.cgImage(scale: scale()).flatMap { bitmap in
+                Self.picture(bitmap, CGFloat(bitmap.width) / max(1, image.size.width)).map { .bitmap($0) }
             }
         })
+    }
+
+    private static func picture(_ image: LoomPixelImage, _ scale: CGFloat) -> ThemePicture? {
+        LoomBitmap.packedRows(image).map { ($0, image.width, Double(scale)) }
     }
 }
 
@@ -54,14 +61,13 @@ struct PinchedView {
 
 private extension Face {
     func font(italic: Bool) -> LoomFont {
-        let weights = ["thin", "light", "regular", "medium", "semibold", "bold", "heavy", "black"], isMonospaced = family == Palette.monospaced
-        let name = weights.last { Palette.weight($0) <= weight } ?? "ultraLight"
+        let isMonospaced = family == Palette.monospaced, weight = LoomFontWeight(number: self.weight)
         #if canImport(CoreText)
         let font = (isMonospaced || family == Palette.system ? nil : LoomFont.named(family, size: CGFloat(size)))
-            ?? LoomTheme.light.font(FontSpec(size: CGFloat(size), weight: name, monospaced: isMonospaced ? true : nil, digits: tabular ? true : nil))
+            ?? LoomTheme.light.font(FontSpec(size: CGFloat(size), weight: weight.name, monospaced: isMonospaced ? true : nil, digits: tabular ? true : nil))
         return italic ? font.italicized() : font
         #else
-        var face = LoomFontFace(name: isMonospaced || family == Palette.system ? LoomFontFace.systemName : family, weight: LoomFontWeight(named: name))
+        var face = LoomFontFace(name: isMonospaced || family == Palette.system ? LoomFontFace.systemName : family, weight: weight)
         (face.isItalic, face.isMonospaced, face.hasFixedDigits, face.design) = (italic, isMonospaced, tabular, isMonospaced ? "monospaced" : "")
         return LoomFont(face: face, size: CGFloat(size))
         #endif
@@ -756,9 +762,14 @@ final class DesktopStage: LoomWindowSystem {
 
     private final class Loaded {
         let source: LoomImageSource
+        private static var clock: Double { LoomHostMotion.now() - Desktop.ahead }
+        let asked = Loaded.clock
         var picture: Picture?
         var request: LoomImageRequest?
+        var answered: Int?
         var turn = 0
+        var isOwed: Bool { answered == nil && request != nil && Loaded.clock - asked < Desktop.picturePatience }
+        var isLate: Bool { isOwed || answered == turn }
 
         init(_ source: LoomImageSource) { self.source = source }
 
@@ -1099,7 +1110,8 @@ final class DesktopStage: LoomWindowSystem {
     }
 
     private var bar: CGFloat {
-        CGFloat(loom_host_frame_inset(window.title, Ink(window.root.backgroundColor)?.packed ?? 0))
+        guard RenderWindows.current.stage === self, (window as? LoomPresentedWindow)?.canBecomeKey != false else { return 0 }
+        return CGFloat(loom_host_frame_inset(window.title, Ink(window.root.backgroundColor)?.packed ?? 0))
     }
 
     private func follow(_ size: CGSize) {
@@ -1459,6 +1471,13 @@ final class DesktopStage: LoomWindowSystem {
     private var isExcluded: Bool { window.captureExclusion != nil }
     private var resizeEnd: DispatchWorkItem?
 
+    func awaitsPictures() -> Bool {
+        let current = loaded.values.filter { $0.turn == turn }
+        guard current.contains(where: \.isLate) else { return false }
+        while current.contains(where: \.isOwed) { _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.02)) }
+        return true
+    }
+
     func picture(_ name: String, _ size: CGSize, of view: LoomView) -> HostPicture? {
         guard let source = view.images, source.handles(name) else { return nil }
         let scale = window.backingScaleFactor
@@ -1473,6 +1492,7 @@ final class DesktopStage: LoomWindowSystem {
         entry.request = source.loadImage(name, size: size, scale: scale) { [weak entry] image, _ in
             let show = {
                 guard let entry else { return }
+                entry.answered = entry.turn
                 entry.picture = image.map { image in
                     let picture = entry.picture ?? Picture()
                     picture.show(image)
@@ -1537,6 +1557,7 @@ final class DesktopStage: LoomWindowSystem {
     func perform(in _: LoomViewWindow, _ work: () -> Void) { if let host { host.perform(work) } else { work() } }
     func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { nil }
     func isFullScreen(_: LoomViewWindow) -> Bool? { host?.isFullScreen }
+    func isOpen(_: LoomViewWindow) -> Bool { host != nil }
     func hasSheetOrMenu(_: LoomViewWindow) -> Bool { screen.top.showsMenu }
 
     func titleChanged(of window: LoomViewWindow) {
@@ -1870,6 +1891,7 @@ final class DesktopStage {
     func scrollsPane(at _: CGPoint, dx _: Double, dy _: Double, modifiers _: UInt32) -> Bool { false }
     func settlePress() {}
     var isTyping: Bool { false }
+    func awaitsPictures() -> Bool { false }
     func takesPaste() -> Bool { false }
     var takesTyping: Bool { false }
     func yieldTyping(to _: Screen, selected _: String?) {}

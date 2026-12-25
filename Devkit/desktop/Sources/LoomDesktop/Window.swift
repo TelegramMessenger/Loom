@@ -25,6 +25,7 @@ enum Desktop {
     }
     static var tick: (() -> Double)?
     static var pause: ((Double) -> Void)?
+    static var picturePatience = 5.0
     static var problem: Error?
 
     static func now(at hostTime: Double) -> Double {
@@ -63,7 +64,8 @@ enum Desktop {
                                          { scroll($0, $1, $2, $3, $4) }, { key($0, $1, $2) }, { index in
                 deliverReplies()
                 guard Int(index) < Desktop.steps.count else {
-                    if Int(index) == Desktop.steps.count, index > 0 { return true }
+                    let extra = Int(index) - Desktop.steps.count
+                    if extra < 16, Desktop.stage?.awaitsPictures() == true || extra == 0 && index > 0 { return true }
                     saveTree()
                     cutPicture()
                     return false
