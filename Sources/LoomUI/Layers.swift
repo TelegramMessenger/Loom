@@ -2588,6 +2588,15 @@ final class ImageLayer: LoomLayer {
         request?.setViewportPriority(visible) == true
     }
 
+    var isReady: Bool {
+        guard let key = postponed?.key, let source else { return false }
+        return ImageLayer.isReady(key, in: source)
+    }
+
+    private static func isReady(_ k: LoomSourceImageKey, in source: LoomImageSource) -> Bool {
+        source.hasReadyImage(k.name, size: CGSize(width: k.width, height: k.height), scale: k.scale, options: k.options ?? LoomImageOptions())
+    }
+
     struct RenderKey: Hashable {
         let name: String
         let width: CGFloat
@@ -2644,6 +2653,7 @@ final class ImageLayer: LoomLayer {
     private var request: LoomImageRequest?
     private var generation = 0
     private var deliveredNow = false
+    private var notedName: String?
     private(set) var offersShown = true
     var released: Bool { picture.released }
     var swapFade: Double { picture.swapFade }
@@ -2807,6 +2817,10 @@ final class ImageLayer: LoomLayer {
         deliveredNow = false
         let deliver: (CGImage?, Bool) -> Void = { [weak self] image, animated in
             guard let self = self, self.generation == g, let animated = self.picture.accept(hasImage: image != nil, animated: animated) else { return }
+            if image != nil, self.notedName != name {
+                self.notedName = name
+                self.imageRenderer?.noteShown(imageNamed: name)
+            }
             let loading = LoomImageLoad.loading === self
             if loading {
                 self.deliveredNow = true
@@ -2844,7 +2858,7 @@ final class ImageLayer: LoomLayer {
                 picture.borrow(previous.key, for: k)
                 sourceTint = tint
             } else {
-                guard renderer.distantImagesResize, renderer.handedOffImage(for: k, source: source) == nil else { return false }
+                guard renderer.distantImagesResize || renderer.fliesPastImages(named: k.name) && !ImageLayer.isReady(k, in: source), renderer.handedOffImage(for: k, source: source) == nil else { return false }
             }
         }
         if picture.wait(for: k) { renderer.postpone(self) }
