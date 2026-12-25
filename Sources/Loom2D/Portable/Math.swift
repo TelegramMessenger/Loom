@@ -1,4 +1,5 @@
 import Foundation
+import LoomWorkers
 
 public typealias V2 = SIMD2<Float>
 
@@ -51,108 +52,23 @@ public struct P2Transform: Equatable {
     P2Transform(p: invRotate(a.q, b.p - a.p), q: invMulRot(a.q, b.q))
 }
 
-public struct P2AABB: Equatable {
+public struct P2AABB: Equatable, BoundingBox {
     public var lower: V2
     public var upper: V2
     public init(lower: V2, upper: V2) { self.lower = lower; self.upper = upper }
-    @inline(__always) func overlaps(_ b: P2AABB) -> Bool {
+    @usableFromInline @inline(__always) package func overlaps(_ b: P2AABB) -> Bool {
         !(b.lower.x > upper.x || b.lower.y > upper.y || lower.x > b.upper.x || lower.y > b.upper.y)
     }
-    @inline(__always) func contains(_ b: P2AABB) -> Bool {
+    @usableFromInline @inline(__always) package func contains(_ b: P2AABB) -> Bool {
         lower.x <= b.lower.x && lower.y <= b.lower.y && b.upper.x <= upper.x && b.upper.y <= upper.y
     }
-    @inline(__always) func union(_ b: P2AABB) -> P2AABB { P2AABB(lower: vmin(lower, b.lower), upper: vmax(upper, b.upper)) }
-    @inline(__always) var perimeter: Float { 2 * ((upper.x - lower.x) + (upper.y - lower.y)) }
+    @usableFromInline @inline(__always) package func union(_ b: P2AABB) -> P2AABB { P2AABB(lower: vmin(lower, b.lower), upper: vmax(upper, b.upper)) }
+    @usableFromInline @inline(__always) package var cost: Float { 2 * ((upper.x - lower.x) + (upper.y - lower.y)) }
     @inline(__always) func inflated(_ m: Float) -> P2AABB { P2AABB(lower: lower - V2(m, m), upper: upper + V2(m, m)) }
 }
 
-struct P2Softness {
-    var biasRate: Float
-    var massScale: Float
-    var impulseScale: Float
-
-    static let rigid = P2Softness(biasRate: 0, massScale: 1, impulseScale: 0)
-
-    init(biasRate: Float, massScale: Float, impulseScale: Float) {
-        self.biasRate = biasRate
-        self.massScale = massScale
-        self.impulseScale = impulseScale
-    }
-
-    init(hertz: Float, zeta: Float, h: Float) {
-        if hertz == 0 {
-            self = .rigid
-            return
-        }
-        let omega = 2 * Float.pi * hertz
-        let a1 = 2 * zeta + h * omega
-        let a2 = h * omega * a1
-        let a3 = 1 / (1 + a2)
-        self.init(biasRate: omega / a1, massScale: a2 * a3, impulseScale: a3)
-    }
-}
-
-struct P2Buffer<T> {
-    private(set) var base: UnsafeMutablePointer<T>
-    private(set) var count: Int = 0
-    private(set) var capacity: Int
-
-    init(capacity: Int = 16) {
-        self.capacity = max(capacity, 4)
-        base = UnsafeMutablePointer<T>.allocate(capacity: self.capacity)
-    }
-
-    func free() { base.deallocate() }
-
-    subscript(i: Int) -> T {
-        @inline(__always) get {
-            precondition(UInt(bitPattern: i) < UInt(count))
-            return base[i]
-        }
-        @inline(__always) nonmutating _modify {
-            precondition(UInt(bitPattern: i) < UInt(count))
-            yield &base[i]
-        }
-    }
-
-    subscript(i: Int32) -> T {
-        @inline(__always) get { self[Int(i)] }
-        @inline(__always) nonmutating set { self[Int(i)] = newValue }
-    }
-
-    @inline(__always) mutating func append(_ x: T) {
-        if count == capacity { grow(capacity * 2) }
-        (base + count).initialize(to: x)
-        count += 1
-    }
-
-    mutating func reserve(_ n: Int) { if n > capacity { grow(max(n, capacity * 2)) } }
-
-    mutating func resize(_ n: Int, _ fill: T) {
-        reserve(n)
-        if n > count { (base + count).initialize(repeating: fill, count: n - count) }
-        count = n
-    }
-
-    @inline(__always) mutating func removeAll() { count = 0 }
-
-    @inline(__always) mutating func removeLast() { count -= 1 }
-
-    @inline(__always) mutating func swapRemove(_ i: Int) {
-        count -= 1
-        if i != count { base[i] = base[count] }
-    }
-
-    private mutating func grow(_ n: Int) {
-        let p = UnsafeMutablePointer<T>.allocate(capacity: n)
-        p.moveInitialize(from: base, count: count)
-        base.deallocate()
-        base = p
-        capacity = n
-    }
-
-    var bytes: Int { capacity * MemoryLayout<T>.stride }
-}
+typealias P2Buffer = WorldBuffer
+typealias P2Softness = ContactSoftness
 
 struct P2PairMap {
     private var keys: [UInt64]

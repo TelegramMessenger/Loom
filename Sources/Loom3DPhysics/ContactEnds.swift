@@ -1,3 +1,5 @@
+import LoomWorkers
+
 struct P3ContactEnds {
     private struct Link {
         var next: Int32

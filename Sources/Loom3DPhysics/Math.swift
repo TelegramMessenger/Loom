@@ -1,5 +1,6 @@
 import Foundation
 import LoomSIMD
+import LoomWorkers
 
 public typealias V3 = SIMD3<Float>
 public typealias Quat = simd_quatf
@@ -81,19 +82,19 @@ public struct P3Transform: Equatable {
 
 let p3Identity = Quat(ix: 0, iy: 0, iz: 0, r: 1)
 
-public struct P3AABB: Equatable {
+public struct P3AABB: Equatable, BoundingBox {
     public var lower: V3
     public var upper: V3
     public init(lower: V3, upper: V3) { self.lower = lower; self.upper = upper }
-    @inline(__always) func overlaps(_ b: P3AABB) -> Bool {
+    @usableFromInline @inline(__always) package func overlaps(_ b: P3AABB) -> Bool {
         let a = simd_max(lower, b.lower), c = simd_min(upper, b.upper)
         return a.x <= c.x && a.y <= c.y && a.z <= c.z
     }
-    @inline(__always) func contains(_ b: P3AABB) -> Bool {
+    @usableFromInline @inline(__always) package func contains(_ b: P3AABB) -> Bool {
         lower.x <= b.lower.x && lower.y <= b.lower.y && lower.z <= b.lower.z && b.upper.x <= upper.x && b.upper.y <= upper.y && b.upper.z <= upper.z
     }
-    @inline(__always) func union(_ b: P3AABB) -> P3AABB { P3AABB(lower: simd_min(lower, b.lower), upper: simd_max(upper, b.upper)) }
-    @inline(__always) var area: Float {
+    @usableFromInline @inline(__always) package func union(_ b: P3AABB) -> P3AABB { P3AABB(lower: simd_min(lower, b.lower), upper: simd_max(upper, b.upper)) }
+    @usableFromInline @inline(__always) package var cost: Float {
         let d = upper - lower
         return 2 * (d.x * d.y + d.y * d.z + d.z * d.x)
     }
@@ -102,93 +103,8 @@ public struct P3AABB: Equatable {
     @inline(__always) var extents: V3 { (upper - lower) * 0.5 }
 }
 
-struct P3Softness {
-    var biasRate: Float
-    var massScale: Float
-    var impulseScale: Float
-
-    static let rigid = P3Softness(biasRate: 0, massScale: 1, impulseScale: 0)
-
-    init(biasRate: Float, massScale: Float, impulseScale: Float) {
-        self.biasRate = biasRate
-        self.massScale = massScale
-        self.impulseScale = impulseScale
-    }
-
-    init(hertz: Float, zeta: Float, h: Float) {
-        if hertz == 0 {
-            self = .rigid
-            return
-        }
-        let omega = 2 * Float.pi * hertz
-        let a1 = 2 * zeta + h * omega
-        let a2 = h * omega * a1
-        let a3 = 1 / (1 + a2)
-        self.init(biasRate: omega / a1, massScale: a2 * a3, impulseScale: a3)
-    }
-}
-
-struct P3Buffer<T> {
-    private(set) var base: UnsafeMutablePointer<T>
-    private(set) var count: Int = 0
-    private(set) var capacity: Int
-
-    init(capacity: Int = 16) {
-        self.capacity = max(capacity, 4)
-        base = UnsafeMutablePointer<T>.allocate(capacity: self.capacity)
-    }
-
-    func free() { base.deallocate() }
-
-    subscript(i: Int) -> T {
-        @inline(__always) get {
-            precondition(UInt(bitPattern: i) < UInt(count))
-            return base[i]
-        }
-        @inline(__always) nonmutating _modify {
-            precondition(UInt(bitPattern: i) < UInt(count))
-            yield &base[i]
-        }
-    }
-
-    subscript(i: Int32) -> T {
-        @inline(__always) get { self[Int(i)] }
-        @inline(__always) nonmutating _modify { yield &self[Int(i)] }
-    }
-
-    @inline(__always) mutating func append(_ x: T) {
-        if count == capacity { grow(capacity * 2) }
-        (base + count).initialize(to: x)
-        count += 1
-    }
-
-    mutating func reserve(_ n: Int) { if n > capacity { grow(max(n, capacity * 2)) } }
-
-    mutating func resize(_ n: Int, _ fill: T) {
-        reserve(n)
-        if n > count { (base + count).initialize(repeating: fill, count: n - count) }
-        count = n
-    }
-
-    @inline(__always) mutating func removeAll() { count = 0 }
-
-    @inline(__always) mutating func removeLast() { count -= 1 }
-
-    @inline(__always) mutating func swapRemove(_ i: Int) {
-        count -= 1
-        if i != count { base[i] = base[count] }
-    }
-
-    private mutating func grow(_ n: Int) {
-        let p = UnsafeMutablePointer<T>.allocate(capacity: n)
-        p.moveInitialize(from: base, count: count)
-        base.deallocate()
-        base = p
-        capacity = n
-    }
-
-    var bytes: Int { capacity * MemoryLayout<T>.stride }
-}
+typealias P3Buffer = WorldBuffer
+typealias P3Softness = ContactSoftness
 
 struct P3PairMap {
     private var keys: [UInt64]

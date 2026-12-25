@@ -1,4 +1,5 @@
 import Foundation
+import LoomWorkers
 
 
 typealias FW = SIMD4<Float>

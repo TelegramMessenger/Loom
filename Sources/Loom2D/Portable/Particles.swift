@@ -1,4 +1,5 @@
 import Foundation
+import LoomWorkers
 
 struct P2ParticleInstance {
     var px: Float, py: Float
