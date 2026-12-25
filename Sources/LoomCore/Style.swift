@@ -472,14 +472,21 @@ public enum LoomFontFeatures {
 public struct FontSpec: Hashable {
     public var style: String? = nil
     public var size: CGFloat? = nil
+    /// Index of `family` in `LoomFontFamilies`; it sits in the padding after `size`, so the struct stays 53 bytes.
+    public var familyIndex: UInt8 = 0
     public var featureSet: UInt16 = 0
     public var weight: String? = nil
     public var monospaced: Bool? = nil
     public var digits: Bool? = nil
     public var lineHeightBits: UInt16 = 0
     public var design: UInt8 = 0
+
     /// A font family chosen by its name: a run that names its font, or a font that a host put into a theme. Nothing else says which family a font is.
-    public var family: String? = nil
+    /// Kept as an index into a table of names (like `featureSet`), so the struct does not grow; the table is asked only when a family is set.
+    public var family: String? {
+        get { LoomFontFamilies.name(of: familyIndex) }
+        set { familyIndex = newValue.map { LoomFontFamilies.index(of: $0) } ?? 0 }
+    }
 
     public init(style: String? = nil, size: CGFloat? = nil, weight: String? = nil, monospaced: Bool? = nil, digits: Bool? = nil, lineHeightBits: UInt16 = 0, design: UInt8 = 0, features: String? = nil) {
         self.style = style
@@ -495,7 +502,7 @@ public struct FontSpec: Hashable {
     public func merged(with parent: FontSpec) -> FontSpec {
         var merged = FontSpec(style: style ?? parent.style, size: size ?? (style == nil ? parent.size : nil), weight: weight ?? (style == nil ? parent.weight : nil), monospaced: monospaced ?? parent.monospaced, digits: monospaced == nil ? digits ?? parent.digits : digits, lineHeightBits: lineHeightBits != 0 ? lineHeightBits : parent.lineHeightBits, design: design != 0 ? design : parent.design)
         merged.featureSet = featureSet != 0 ? featureSet : parent.featureSet
-        merged.family = family ?? parent.family
+        merged.familyIndex = familyIndex != 0 ? familyIndex : parent.familyIndex
         return merged
     }
 

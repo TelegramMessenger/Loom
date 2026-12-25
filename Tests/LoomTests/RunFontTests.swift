@@ -46,4 +46,55 @@ final class RunFontTests: XCTestCase {
         XCTAssertEqual(FontSpec(size: 11).merged(with: named).family, "Georgia")
         XCTAssertNotEqual(named, base)
     }
+
+    func testAFontWithAFamilyIsNotBiggerThanOneWithout() {
+        XCTAssertEqual(MemoryLayout<FontSpec>.size, 53)
+        var named = base
+        named.family = "Georgia"
+        XCTAssertEqual(named.family, "Georgia")
+        named.family = nil
+        XCTAssertNil(named.family)
+        XCTAssertEqual(named, base)
+    }
+
+    func testTheSameNameIsTheSameFontAndADifferentNameIsAnother() {
+        var a = base, b = base, c = base
+        a.family = "Fira Sans"
+        b.family = "Fira Sans"
+        c.family = "Fira Code"
+        XCTAssertEqual(a, b)
+        XCTAssertEqual(a.hashValue, b.hashValue)
+        XCTAssertNotEqual(a, c)
+        XCTAssertEqual(c.family, "Fira Code")
+        XCTAssertEqual(c.merged(with: a).family, "Fira Code", "the font's own family wins over the parent's")
+        XCTAssertEqual(FontSpec(size: 9).merged(with: a).family, "Fira Sans")
+    }
+
+    func testAFullTableKeepsWhatItHasAndGivesTheRestNoFamily() {
+        let table = LoomFontFamilies.Table(limit: 3)
+        let first = (0..<5).map { table.index(of: "family \($0)") }
+        XCTAssertEqual(first, [1, 2, 3, 0, 0])
+        XCTAssertEqual(table.index(of: "family 1"), 2, "a known name is still found when the table is full")
+        XCTAssertEqual(table.name(of: 3), "family 2")
+        XCTAssertNil(table.name(of: 0))
+        XCTAssertNil(table.name(of: 200))
+        XCTAssertEqual(table.index(of: ""), 0)
+    }
+
+    func testManyThreadsAskingForTheSameNamesAgreeOnTheIndices() {
+        let table = LoomFontFamilies.Table(limit: 255)
+        let names = (0..<40).map { "thread family \($0)" }
+        let lock = NSLock()
+        var results: [[UInt8]] = []
+        DispatchQueue.concurrentPerform(iterations: 8) { turn in
+            let ordered = turn % 2 == 0 ? names : names.reversed()
+            let got = Dictionary(uniqueKeysWithValues: zip(ordered, ordered.map { table.index(of: $0) }))
+            lock.lock()
+            results.append(names.map { got[$0]! })
+            lock.unlock()
+        }
+        XCTAssertEqual(Set(results).count, 1)
+        XCTAssertEqual(Set(results[0]).count, 40)
+        XCTAssertEqual(results[0].map { table.name(of: $0) }, names)
+    }
 }
