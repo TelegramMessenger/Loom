@@ -193,11 +193,11 @@ final class HorizontalReorderTests: XCTestCase {
 
     func testVoiceOverMovesEarlierAndLater() throws {
         let view = try makeView()
-        XCTAssertEqual(view.moveActions(for: try chip(view, "a")).map(\.name), ["Move Later"])
-        XCTAssertEqual(view.moveActions(for: try chip(view, "b")).map(\.name), ["Move Earlier", "Move Later"])
-        XCTAssertEqual(view.moveActions(for: try chip(view, "c")).map(\.name), ["Move Earlier"])
-        XCTAssertEqual(view.moveActions(for: try chip(view, "all")).map(\.name), [])
-        XCTAssertTrue(view.moveActions(for: try chip(view, "b")).last?.handler() ?? false)
+        XCTAssertEqual(view.customActions(for: try chip(view, "a")).map(\.name), ["Move Later"])
+        XCTAssertEqual(view.customActions(for: try chip(view, "b")).map(\.name), ["Move Earlier", "Move Later"])
+        XCTAssertEqual(view.customActions(for: try chip(view, "c")).map(\.name), ["Move Earlier"])
+        XCTAssertEqual(view.customActions(for: try chip(view, "all")).map(\.name), [])
+        XCTAssertTrue(view.customActions(for: try chip(view, "b")).last?.handler() ?? false)
         XCTAssertEqual(events, ["move:2,3"])
         XCTAssertEqual(try keys(view), ["all", "a", "c", "b", "add"])
     }

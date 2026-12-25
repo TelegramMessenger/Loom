@@ -72,7 +72,8 @@ public struct Access {
         var text: FieldSpeech?
         var speaks = false
         var allowed: Allowed = []
-        var names: [String] = []
+        var actions = LoomAccessibilityActions()
+        var names: [String] { actions.names }
         public var link: String?
         var panel: AnyObject?
         var owner: AnyObject?
@@ -87,7 +88,7 @@ public struct Access {
             if on == nil, range == nil, element.isInteractive, !Field.takes(element), !value.hasSuffix(loading) { node.value += value.isEmpty ? loading : ", " + loading }
             node.enabled = false
             node.allowed = []
-            node.names = []
+            node.actions = LoomAccessibilityActions()
             return node
         }
 
@@ -181,12 +182,11 @@ public struct Access {
             }
         }
         let inside = Self.clips(e) ? area.intersection(bounds(e)) : area
-        func add(_ nodes: [Node]) {
-            for var node in nodes {
-                cut(&node, to: area)
-                found.append(node)
-            }
+        func add(_ node: inout Node) {
+            cut(&node, to: area)
+            found.append(node)
         }
+        func add(_ nodes: [Node]) { for var node in nodes { add(&node) } }
         if let inner = embedded(e) { return found.append(contentsOf: inner.accessNodes(readsSensitive: readsSensitive, in: area.intersection(bounds(e)), isEmbedded: true)) }
         if hidesText, Field.takes(e) || [.text, .segments, .timePicker, .codeField, .tokenField].contains(e.kind) { return add(secret(e)) }
         if e.kind == .segments { return add(segments(e)) }
@@ -203,10 +203,9 @@ public struct Access {
             node.allowed.formUnion(allowed(e, link: node.link != nil))
             node.text = [.field, .area, .search].contains(node.role) ? fieldText(e) : nil
             if node.text != nil, !s.disabled { node.allowed.insert(.select) }
-            let swipes = LoomSwipeAction.offered(to: e)?.options.map(\.title) ?? []
-            node.names = screen.rowMoves(e).map(\.name) + LoomNamedAction.offered(by: e).map(\.name) + swipes + screen.chartSteps(e).map(\.name)
+            node.actions = LoomAccessibilityActions(for: e, moves: screen.rowMoves(e), charts: screen.chartSteps(e))
             if hidesText { (node.value, node.range) = ("", nil) }
-            add([node])
+            add(&node)
             if node.link == nil, text?.links.isEmpty == false { add(links(e)) }
             guard Self.exposesChildren(e) else {
                 guard let focus, LoomFocusTraversal.speaks(focus, inside: e, readsSensitive: readsSensitive) else { return }

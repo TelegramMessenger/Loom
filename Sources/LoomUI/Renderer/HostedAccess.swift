@@ -135,7 +135,7 @@ extension Screen {
         let isSecret = read.isSecure || isReadSecretly
         let role = isSecret ? .secret : read.role.flatMap(Access.Role.init(hosted:)) ?? (viewSpeech?().role).map(Access.Role.init) ?? .group
         var node = Access.Node(element: runtime.root, screen: self, role: role, frame: frame, label: read.label ?? "", help: read.help ?? "", enabled: read.isEnabled, focused: read.isFocused,
-                               selected: read.isSelected ? true : nil, names: read.isEnabled ? read.actions.map(\.name) : [], owner: owner)
+                               selected: read.isSelected ? true : nil, actions: .init(hostedNames: read.isEnabled ? read.actions.map(\.name) : []), owner: owner)
         if role.holdsState { node.on = (read.value as? Bool) ?? (read.value as? Int).map { $0 != 0 } ?? false } else if !isSecret, let value = read.value { node.value = value as? String ?? (value as? NSAttributedString)?.string ?? "\(value)" }
         if role == .text, !node.value.isEmpty {
             (node.label, node.value) = (node.label.isEmpty || node.label == node.value ? node.value : node.label + ", " + node.value, "")

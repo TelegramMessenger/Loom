@@ -4109,17 +4109,14 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             refresh(field)
             onFieldSync?(field, true)
         case .named:
-            let moves = rowMoves(e), names = LoomNamedAction.offered(by: e), swipe = LoomSwipeAction.offered(to: e), swipes = swipe?.options ?? [], charts = chartSteps(e)
-            guard let position = Int(exactly: value), node.names.indices.contains(position), moves.map(\.name) + names.map(\.name) + swipes.map(\.title) + charts.map(\.name) == node.names else { return }
-            if moves.indices.contains(position) { return moveRow(of: e, by: moves[position].offset) }
-            let index = position - moves.count
-            if names.indices.contains(index) {
-                runtime.perform(action: names[index].action, on: e, arguments: [.int(names[index].index)], directInput: true)
-            } else if swipes.indices.contains(index - names.count) {
-                guard let row = swipe?.row, let action = LoomSwipeAction.action(for: swipes[index - names.count].id, of: row) else { return }
-                runtime.perform(action: action, on: row, arguments: [.string(swipes[index - names.count].id)], directInput: true)
-            } else {
-                let step = charts[index - names.count - swipes.count].step
+            guard let command = node.actions.selection(at: value, matching: .init(for: e, moves: rowMoves(e), charts: chartSteps(e))) else { return }
+            switch command {
+            case let .move(offset): moveRow(of: e, by: offset)
+            case let .swipe(id, action):
+                guard let row = node.actions.row else { return }
+                runtime.perform(action: action, on: row, arguments: [.string(id)], directInput: true)
+            case let .named(named): runtime.perform(action: named.action, on: e, arguments: [.int(named.index)], directInput: true)
+            case let .chart(step):
                 if case let .series(series) = step { return legendTarget(e).toggle(index: series).map { showSeries($0, in: e) } ?? () }
                 if let range = ChartPreview.of(e).state.take(step) { choose(range, in: e) }
             }

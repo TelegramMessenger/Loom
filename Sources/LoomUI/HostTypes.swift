@@ -64,18 +64,6 @@ extension LoomSpinnerBinding {
     public static var presentToast: ((LoomHostWindow, Bool, @escaping () -> Void) -> (() -> Void)?)?
 }
 
-extension LoomView {
-    func moveActions(for e: Element) -> [LoomAccessibilityAction] {
-        guard let (group, actions) = reorderActions(for: e) else { return [] }
-        return actions.map { action in
-            LoomAccessibilityAction(name: action.name) { [weak self, weak group] in
-                guard let self, let group else { return false }
-                return self.accessibilityMove(group, by: action.offset)
-            }
-        }
-    }
-}
-
 extension LoomRasterSpace {
     static func of(_ window: LoomHostWindow?) -> CGColorSpace {
         guard let window else { return sRGB }

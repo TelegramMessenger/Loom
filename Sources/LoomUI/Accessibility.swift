@@ -60,7 +60,27 @@ extension LoomView {
     }
 
     func customActions(for e: Element) -> [LoomAccessibilityAction] {
-        let actions = moveActions(for: e) + swipeActions(for: e) + sliderActions(for: e) + segmentActions(for: e) + chartActions(for: e) + namedActions(for: e)
+        let moves = reorderActions(for: e)
+        let list = LoomAccessibilityActions(for: e, moves: moves?.actions ?? [], charts: chartSteps(for: e))
+        let actions = list.actions(controls: sliderActions(for: e) + segmentActions(for: e)) { [weak self, weak e, weak row = list.row, weak group = moves?.group] command, name in
+            guard let self, let e else { return false }
+            switch command {
+            case let .move(offset):
+                guard let group else { return false }
+                return self.accessibilityMove(group, by: offset)
+            case let .swipe(id, action):
+                guard let row, self.isAttached(row), row.style.onReveal == action,
+                      let swipe = LoomSwipeAction.labels(for: e, excluding: LoomNamedAction.offered(by: e)),
+                      swipe.row === row, swipe.options.contains(where: { $0.id == id && $0.title == name }) else { return false }
+                self.runtime.perform(action: action, on: row, arguments: [.string(id)])
+            case let .chart(step): return self.performChartStep(step, on: e)
+            case let .named(named):
+                guard named.isOffered(by: e) else { return false }
+                if self.wantsAccessibilityRowProxy(e), !self.isMountedAccessibilityRowProxy(e) { return false }
+                self.runtime.perform(action: named.action, on: e, arguments: [.int(named.index)])
+            }
+            return true
+        }
         guard runtime.hasBusy else { return actions }
         return actions.map { action in
             LoomAccessibilityAction(name: action.name) { [weak e] in e?.isInBusySubtree != true && action.handler() }
@@ -88,15 +108,6 @@ extension LoomView {
         }
     }
 
-    func chartActions(for e: Element) -> [LoomAccessibilityAction] {
-        chartSteps(for: e).map { name, step in
-            LoomAccessibilityAction(name: name) { [weak self, weak e] in
-                guard let self, let e else { return false }
-                return self.performChartStep(step, on: e)
-            }
-        }
-    }
-
     private func performChartStep(_ step: ChartAccessibility.Step, on e: Element) -> Bool {
         switch step {
         case .page, .period:
@@ -107,27 +118,5 @@ extension LoomView {
             applyChartVisible(e, ids)
         }
         return true
-    }
-
-    func swipeActions(for e: Element) -> [LoomAccessibilityAction] {
-        guard let (row, options) = LoomSwipeAction.offered(to: e) else { return [] }
-        return options.map { option in
-            LoomAccessibilityAction(name: option.title) { [weak self, weak row] in
-                guard let self, let row, self.isAttached(row), let action = LoomSwipeAction.action(for: option.id, of: row) else { return false }
-                self.runtime.perform(action: action, on: row, arguments: [.string(option.id)])
-                return true
-            }
-        }
-    }
-
-    func namedActions(for e: Element) -> [LoomAccessibilityAction] {
-        LoomNamedAction.offered(by: e).map { named in
-            LoomAccessibilityAction(name: named.name) { [weak self, weak e] in
-                guard let self, let e, named.isOffered(by: e) else { return false }
-                if self.wantsAccessibilityRowProxy(e), !self.isMountedAccessibilityRowProxy(e) { return false }
-                self.runtime.perform(action: named.action, on: e, arguments: [.int(named.index)])
-                return true
-            }
-        }
     }
 }
