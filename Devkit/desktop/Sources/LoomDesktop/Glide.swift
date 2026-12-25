@@ -7,6 +7,7 @@ struct HostWheel {
     var dy = 0.0
     var precise = true
     var momentum: LoomEventPhase = []
+    var touches: Bool { precise && momentum.isEmpty }
 }
 
 struct GlideOwner {
@@ -59,6 +60,7 @@ struct PageSwipe {
 
 extension Screen {
     func cancelScroll() {
+        Self.touchedScroll = nil
         endScrollGesture(.cancelled)
         releaseEdge()
         scrollRouter.reset()

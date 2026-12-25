@@ -1,6 +1,5 @@
 #![allow(unsafe_code)]
 
-pub mod encoders;
 mod pictures;
 pub mod assistive;
 pub mod hello;
@@ -8,6 +7,7 @@ pub mod passkey_creation;
 pub mod preview;
 pub mod raw_input;
 pub mod resources;
+pub mod session;
 pub mod speech;
 pub mod spelling;
 pub mod text;
