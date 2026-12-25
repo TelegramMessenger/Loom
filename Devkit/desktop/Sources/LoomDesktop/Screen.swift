@@ -2065,20 +2065,20 @@ final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if let selected = painter.selection, !selected.range.isEmpty, let text = selected.element, let pressed = hit(p, Self.interactive)?.element,
            textHost?.keepsTextSelection(in: text, pressing: pressed) == true { return false }
         let found = hit(p) { takesText($0) || Self.interactive($0) }.flatMap { $0.element.style.selectable && Self.enabledText($0.element) ? $0 : nil }
-        guard maySelect?() != false, let (e, local) = found, pressTarget(p, Self.outranksText) == nil else {
-            painter.selection = nil
-            return false
-        }
-        let placed = type.selectable(e)
-        if extending, painter.selection?.element === e {
-            pressedLink = nil
-            painter.selection?.grow(to: placed.offset(local, under: false))
-            selectionGrew = true
-            return true
+        let pressed = pressTarget(p, Self.outranksText) == nil ? found : nil
+        if extending, maySelect?() != false, let selection = painter.selection, let e = selection.element, let local = inside(p, of: e) {
+            let isOnText = pressed?.element === e, placed = type.selectable(e)
+            if isOnText || !selection.range.isEmpty {
+                if placed.extends(to: local) { painter.selection?.grow(to: placed.offset(local, under: false)) }
+                if isOnText { (pressedLink, selectionGrew) = (nil, true) }
+                return isOnText
+            }
         }
         painter.selection = nil
+        guard maySelect?() != false, let (e, local) = pressed else { return false }
+        let placed = type.selectable(e)
         guard placed.covers(local) else { return false }
-        let unit: TextSelection.Unit = clicks < 2 ? .character : clicks == 2 ? e.style.selectWhole ? .whole : .word : .paragraph
+        let unit = LoomTextPress.unit(clicks: clicks, selectsWhole: e.style.selectWhole)
         let link = unit == .word ? type.marks(e, at: local, slop: 1).first { $0.link != nil } : nil
         painter.selection = link.map { TextSelection(e, placed.text, placed.span(of: $0), by: .word) }
             ?? TextSelection(e, placed.text, at: placed.offset(local, under: clicks > 1), by: unit)
