@@ -445,86 +445,97 @@ struct KCompiler {
         }
     }
 
+    private mutating func finishLoad(_ key: KMemo, _ instruction: KI, hoisted: Bool = false) throws -> Int32 {
+        if hoisted {
+            try hoist(key, instruction)
+        } else {
+            try emit(instruction)
+            remember(key, instruction.d)
+        }
+        return instruction.d
+    }
+
+    private mutating func load(_ k: KV, scalar: Bool) throws -> Int32 {
+        switch k {
+        case let .local(l):
+            let key = KMemo(base: 1, a: l, b: 0, access: 0, param: 0, scalar: scalar)
+            if let x = recall(key) { return x }
+            let d = scalar ? try newS() : try newV()
+            return try finishLoad(key, KI(op: scalar ? .localS : .localV, d: d, a: l), hoisted: true)
+        case let .slot(s):
+            if volatileSlots.contains(s) { throw KFail() }
+            let key = KMemo(base: 2, a: s, b: 0, access: 0, param: 0, scalar: scalar)
+            if let x = recall(key) { return x }
+            let d = scalar ? try newS() : try newV()
+            return try finishLoad(key, KI(op: scalar ? .slotS : .slotV, d: d, a: s), hoisted: true)
+        case let .lidx(l, i):
+            let key = KMemo(base: 9, a: l, b: i, access: 0, param: 0, scalar: scalar)
+            if let x = recall(key) { return x }
+            let d = scalar ? try newS() : try newV()
+            return try finishLoad(key, KI(op: scalar ? .listIndexS : .listIndexV, d: d, a: l, b: i))
+        case let .field(base, s):
+            guard let (bk, ba, bb) = baseKey(base) else { return try load(.field(.v(try toBox(base)), s), scalar: scalar) }
+            let key = KMemo(base: bk, a: ba, b: bb, access: 1, param: s, scalar: scalar)
+            if let x = recall(key) { return x }
+            let d = scalar ? try newS() : try newV()
+            switch base {
+            case let .local(l):
+                return try finishLoad(key, KI(op: scalar ? .localFieldS : .localFieldV, d: d, a: l, c: newCache(), e: s), hoisted: true)
+            case let .slot(x):
+                return try finishLoad(key, KI(op: scalar ? .slotFieldS : .slotFieldV, d: d, a: x, c: newCache(), e: s), hoisted: !volatileSlots.contains(x))
+            case let .selem(x, k):
+                return try finishLoad(key, KI(op: scalar ? .slotElemFieldS : .slotElemFieldV, d: d, a: x, b: k, c: newCache(), e: s))
+            case let .elem(l, i) where scalar && nest >= 2:
+                columns += 1
+                return try finishLoad(key, KI(op: .elemColS, d: d, a: l, b: i, c: columns - 1, e: s))
+            case let .elem(l, i):
+                return try finishLoad(key, KI(op: scalar ? .elemFieldS : .elemFieldV, d: d, a: l, b: i, c: newCache(), e: s))
+            default:
+                return try finishLoad(key, KI(op: scalar ? .fieldS : .fieldV, d: d, a: try toBox(base), c: newCache(), e: s))
+            }
+        case let .indexK(base, n):
+            if case let .slot(x) = base, volatileSlots.contains(x) {
+                let item = KV.selem(x, try operand(.c(.int(Int(n)))))
+                return scalar ? try toScalar(item) : try toBox(item)
+            }
+            guard let (bk, ba, bb) = baseKey(base) else { return try load(.indexK(.v(try toBox(base)), n), scalar: scalar) }
+            let key = KMemo(base: bk, a: ba, b: bb, access: 2, param: n, scalar: scalar)
+            if let x = recall(key) { return x }
+            let d = scalar ? try newS() : try newV()
+            if case let .local(l) = base {
+                return try finishLoad(key, KI(op: scalar ? .localIndexKS : .localIndexKV, d: d, a: l, c: n))
+            }
+            return try finishLoad(key, KI(op: scalar ? .indexKS : .indexKV, d: d, a: try toBox(base), c: n))
+        default:
+            throw KFail()
+        }
+    }
+
     mutating func toBox(_ k: KV) throws -> Int32 {
         switch k {
         case let .v(r): return r
         case let .c(v):
-            let key = KMemo(base: 0, a: constant(v), b: 0, access: 0, param: 0, scalar: false)
+            let index = constant(v)
+            let key = KMemo(base: 0, a: index, b: 0, access: 0, param: 0, scalar: false)
             if let r = recall(key) { return r }
             let d = try newV()
-            try emit(KI(op: .vconst, d: d, a: key.a))
             if case .string = v { strings.insert(d) }
-            remember(key, d)
-            return d
+            return try finishLoad(key, KI(op: .vconst, d: d, a: index))
         case let .s(r):
             let key = KMemo(base: 5, a: r, b: 0, access: 0, param: 0, scalar: false)
             if let x = recall(key) { return x }
             let d = try newV()
-            try emit(KI(op: .box, d: d, a: r))
-            remember(key, d)
-            return d
-        case let .local(l):
-            let key = KMemo(base: 1, a: l, b: 0, access: 0, param: 0, scalar: false)
-            if let x = recall(key) { return x }
-            let d = try newV()
-            try hoist(key, KI(op: .localV, d: d, a: l))
-            return d
-        case let .slot(s):
-            if volatileSlots.contains(s) { throw KFail() }
-            let key = KMemo(base: 2, a: s, b: 0, access: 0, param: 0, scalar: false)
-            if let x = recall(key) { return x }
-            let d = try newV()
-            try hoist(key, KI(op: .slotV, d: d, a: s))
-            return d
+            return try finishLoad(key, KI(op: .box, d: d, a: r))
         case let .selem(s, k):
             let key = KMemo(base: 7, a: s, b: k, access: 0, param: 0, scalar: false)
             if let x = recall(key) { return x }
             let d = try newV()
-            try emit(KI(op: .slotIndexV, d: d, a: s, b: k))
-            remember(key, d)
-            return d
-        case let .lidx(l, k):
-            let key = KMemo(base: 9, a: l, b: k, access: 0, param: 0, scalar: false)
-            if let x = recall(key) { return x }
-            let d = try newV()
-            try emit(KI(op: .listIndexV, d: d, a: l, b: k))
-            remember(key, d)
-            return d
+            return try finishLoad(key, KI(op: .slotIndexV, d: d, a: s, b: k))
         case let .elem(l, i):
             let key = KMemo(base: 4, a: l, b: i, access: 0, param: 0, scalar: false)
             if let x = recall(key) { return x }
             let d = try newV()
-            try emit(KI(op: .elemV, d: d, a: l, b: i))
-            remember(key, d)
-            return d
-        case let .field(base, s):
-            guard let (bk, ba, bb) = baseKey(base) else { return try toBox(.field(.v(try toBox(base)), s)) }
-            let key = KMemo(base: bk, a: ba, b: bb, access: 1, param: s, scalar: false)
-            if let x = recall(key) { return x }
-            let d = try newV()
-            switch base {
-            case let .local(l): try hoist(key, KI(op: .localFieldV, d: d, a: l, c: newCache(), e: s))
-            case let .slot(x) where volatileSlots.contains(x): try emit(KI(op: .slotFieldV, d: d, a: x, c: newCache(), e: s))
-            case let .slot(x): try hoist(key, KI(op: .slotFieldV, d: d, a: x, c: newCache(), e: s))
-            case let .selem(x, k): try emit(KI(op: .slotElemFieldV, d: d, a: x, b: k, c: newCache(), e: s))
-            case let .elem(l, i): try emit(KI(op: .elemFieldV, d: d, a: l, b: i, c: newCache(), e: s))
-            default: try emit(KI(op: .fieldV, d: d, a: try toBox(base), c: newCache(), e: s))
-            }
-            remember(key, d)
-            return d
-        case let .indexK(base, n):
-            if case let .slot(x) = base, volatileSlots.contains(x) { return try toBox(.selem(x, try operand(.c(.int(Int(n)))))) }
-            guard let (bk, ba, bb) = baseKey(base) else { return try toBox(.indexK(.v(try toBox(base)), n)) }
-            let key = KMemo(base: bk, a: ba, b: bb, access: 2, param: n, scalar: false)
-            if let x = recall(key) { return x }
-            let d = try newV()
-            if case let .local(l) = base {
-                try emit(KI(op: .localIndexKV, d: d, a: l, c: n))
-            } else {
-                try emit(KI(op: .indexKV, d: d, a: try toBox(base), c: n))
-            }
-            remember(key, d)
-            return d
+            return try finishLoad(key, KI(op: .elemV, d: d, a: l, b: i))
         case let .tuple(items):
             let start = try operandList(items)
             let d = try newV()
@@ -541,6 +552,8 @@ struct KCompiler {
             let d = try newV()
             try emit(KI(op: .callV, d: d, a: start, b: Int32(args.count), c: Int32(Builtin.range.rawValue)))
             return d
+        case .local, .slot, .lidx, .field, .indexK:
+            return try load(k, scalar: false)
         }
     }
 
@@ -555,63 +568,11 @@ struct KCompiler {
             let key = KMemo(base: 3, a: r, b: 0, access: 0, param: 0, scalar: true)
             if let x = recall(key) { return x }
             let d = try newS()
-            try emit(KI(op: .unbox, d: d, a: r))
-            remember(key, d)
-            return d
-        case let .local(l):
-            let key = KMemo(base: 1, a: l, b: 0, access: 0, param: 0, scalar: true)
-            if let x = recall(key) { return x }
-            let d = try newS()
-            try hoist(key, KI(op: .localS, d: d, a: l))
-            return d
-        case let .slot(s):
-            if volatileSlots.contains(s) { throw KFail() }
-            let key = KMemo(base: 2, a: s, b: 0, access: 0, param: 0, scalar: true)
-            if let x = recall(key) { return x }
-            let d = try newS()
-            try hoist(key, KI(op: .slotS, d: d, a: s))
-            return d
+            return try finishLoad(key, KI(op: .unbox, d: d, a: r))
         case .elem, .selem:
-            let b = try toBox(k)
-            return try toScalar(.v(b))
-        case let .lidx(l, i):
-            let key = KMemo(base: 9, a: l, b: i, access: 0, param: 0, scalar: true)
-            if let x = recall(key) { return x }
-            let d = try newS()
-            try emit(KI(op: .listIndexS, d: d, a: l, b: i))
-            remember(key, d)
-            return d
-        case let .field(base, s):
-            guard let (bk, ba, bb) = baseKey(base) else { return try toScalar(.field(.v(try toBox(base)), s)) }
-            let key = KMemo(base: bk, a: ba, b: bb, access: 1, param: s, scalar: true)
-            if let x = recall(key) { return x }
-            let d = try newS()
-            switch base {
-            case let .local(l): try hoist(key, KI(op: .localFieldS, d: d, a: l, c: newCache(), e: s))
-            case let .slot(x) where volatileSlots.contains(x): try emit(KI(op: .slotFieldS, d: d, a: x, c: newCache(), e: s))
-            case let .slot(x): try hoist(key, KI(op: .slotFieldS, d: d, a: x, c: newCache(), e: s))
-            case let .selem(x, k): try emit(KI(op: .slotElemFieldS, d: d, a: x, b: k, c: newCache(), e: s))
-            case let .elem(l, i) where nest >= 2:
-                columns += 1
-                try emit(KI(op: .elemColS, d: d, a: l, b: i, c: columns - 1, e: s))
-            case let .elem(l, i): try emit(KI(op: .elemFieldS, d: d, a: l, b: i, c: newCache(), e: s))
-            default: try emit(KI(op: .fieldS, d: d, a: try toBox(base), c: newCache(), e: s))
-            }
-            remember(key, d)
-            return d
-        case let .indexK(base, n):
-            if case let .slot(x) = base, volatileSlots.contains(x) { return try toScalar(.selem(x, try operand(.c(.int(Int(n)))))) }
-            guard let (bk, ba, bb) = baseKey(base) else { return try toScalar(.indexK(.v(try toBox(base)), n)) }
-            let key = KMemo(base: bk, a: ba, b: bb, access: 2, param: n, scalar: true)
-            if let x = recall(key) { return x }
-            let d = try newS()
-            if case let .local(l) = base {
-                try emit(KI(op: .localIndexKS, d: d, a: l, c: n))
-            } else {
-                try emit(KI(op: .indexKS, d: d, a: try toBox(base), c: n))
-            }
-            remember(key, d)
-            return d
+            return try toScalar(.v(try toBox(k)))
+        case .local, .slot, .lidx, .field, .indexK:
+            return try load(k, scalar: true)
         }
     }
 
@@ -958,6 +919,37 @@ struct KCompiler {
         return (false, try toBox(k))
     }
 
+    private mutating func compileBranch(_ code0: [Instr], _ range: Range<Int>, _ env: KEnv) throws -> (value: KV, code: [KI], cost: Int, stores: Int) {
+        code = []
+        pushScope()
+        cost = 0
+        var branchEnv = env
+        let value = try run(code0, range.lowerBound, range.upperBound, &branchEnv)
+        let branchCost = cost
+        let buffer = code
+        popScope()
+        return (value, buffer, branchCost, branchEnv.stores)
+    }
+
+    private mutating func fillBranch(_ value: KV, _ target: KMerge, _ buffer: [KI] = []) throws -> [KI] {
+        code = buffer
+        pushScope()
+        try fill(value, target)
+        popScope()
+        return code
+    }
+
+    private mutating func emitBranches(jump: KOp, reg: Int32, taken: [KI], fallback: [KI]) throws {
+        let skip = code.count
+        try emit(KI(op: jump, a: 0, b: reg))
+        try relocate(taken, by: code.count)
+        let end = code.count
+        try emit(KI(op: .jmp, a: 0))
+        code[skip].a = Int32(code.count)
+        try relocate(fallback, by: code.count)
+        code[end].a = Int32(code.count)
+    }
+
     private mutating func ternary(_ cond: KV, _ code0: [Instr], _ a: Range<Int>, _ b: Range<Int>, _ env: inout KEnv) throws -> KV {
         if case let .c(v) = cond {
             let r = v.isTruthy ? a : b
@@ -966,44 +958,15 @@ struct KCompiler {
         let (scalar, reg) = try condition(cond)
         let before = cost
         let saved = code
-        code = []
-        pushScope()
-        cost = 0
-        var envA = env
-        let x = try run(code0, a.lowerBound, a.upperBound, &envA)
-        let costA = cost
-        var bufA = code
-        popScope()
-        code = []
-        pushScope()
-        cost = 0
-        var envB = env
-        let y = try run(code0, b.lowerBound, b.upperBound, &envB)
-        let costB = cost
-        var bufB = code
-        popScope()
-        guard envA.stores == env.stores, envB.stores == env.stores else { throw KFail() }
-        let p = try plan(x, y)
-        code = bufA
-        pushScope()
-        try fill(x, p)
-        popScope()
-        bufA = code
-        code = bufB
-        pushScope()
-        try fill(y, p)
-        popScope()
-        bufB = code
+        let first = try compileBranch(code0, a, env)
+        let second = try compileBranch(code0, b, env)
+        guard first.stores == env.stores, second.stores == env.stores else { throw KFail() }
+        let p = try plan(first.value, second.value)
+        let bufA = try fillBranch(first.value, p, first.code)
+        let bufB = try fillBranch(second.value, p, second.code)
         code = saved
-        cost = before + 2 + Swift.max(costA, costB)
-        let jf = code.count
-        try emit(KI(op: scalar ? .jmpF : .jmpFV, a: 0, b: reg))
-        try relocate(bufA, by: code.count)
-        let j = code.count
-        try emit(KI(op: .jmp, a: 0))
-        code[jf].a = Int32(code.count)
-        try relocate(bufB, by: code.count)
-        code[j].a = Int32(code.count)
+        cost = before + 2 + Swift.max(first.cost, second.cost)
+        try emitBranches(jump: scalar ? .jmpF : .jmpFV, reg: reg, taken: bufA, fallback: bufB)
         return merged(p)
     }
 
@@ -1030,37 +993,15 @@ struct KCompiler {
         let (scalar, reg) = try condition(test)
         let before = cost
         let saved = code
-        code = []
-        pushScope()
-        cost = 0
-        var envRight = env
-        let y = try run(code0, right.lowerBound, right.upperBound, &envRight)
-        let costRight = cost
-        var evaluated = code
-        popScope()
-        guard envRight.stores == env.stores else { throw KFail() }
-        let p = try plan(left, y)
-        code = evaluated
-        pushScope()
-        try fill(y, p)
-        popScope()
-        evaluated = code
-        code = []
-        pushScope()
-        try fill(left, p)
-        popScope()
-        let kept = code
+        let branch = try compileBranch(code0, right, env)
+        guard branch.stores == env.stores else { throw KFail() }
+        let p = try plan(left, branch.value)
+        let evaluated = try fillBranch(branch.value, p, branch.code)
+        let kept = try fillBranch(left, p)
         code = saved
-        cost = before + 1 + costRight
-        let skip = code.count
+        cost = before + 1 + branch.cost
         let jump: KOp = jumpsWhenTrue ? (scalar ? .jmpT : .jmpTV) : (scalar ? .jmpF : .jmpFV)
-        try emit(KI(op: jump, a: 0, b: reg))
-        try relocate(evaluated, by: code.count)
-        let end = code.count
-        try emit(KI(op: .jmp, a: 0))
-        code[skip].a = Int32(code.count)
-        try relocate(kept, by: code.count)
-        code[end].a = Int32(code.count)
+        try emitBranches(jump: jump, reg: reg, taken: evaluated, fallback: kept)
         return merged(p)
     }
 
