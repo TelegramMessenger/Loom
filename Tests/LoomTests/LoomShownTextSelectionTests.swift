@@ -19,6 +19,17 @@ final class LoomShownTextSelectionTests: XCTestCase {
         }
     }
 
+    func testASCIIWordBoundariesMatchFoundation() throws {
+        let alphanumerics = CharacterSet.alphanumerics
+        for unit in UInt16(0)..<0x80 {
+            let scalar = try XCTUnwrap(Unicode.Scalar(unit))
+            let text = "a" + String(scalar) + "b"
+            let isWord = scalar == "_" || alphanumerics.contains(scalar)
+            XCTAssertEqual(LoomShownTextSelection.word(in: text as NSString, atUTF16: 1), isWord ? NSRange(location: 0, length: 3) : NSRange(location: 1, length: 1), String(unit))
+            XCTAssertEqual(LoomShownTextSelection.word(in: text, atUTF8: 1), isWord ? 0..<3 : 1..<2, String(unit))
+        }
+    }
+
     func testDesktopUsesMacWordBoundaries() {
         for (text, left, punctuation, right) in [("don't", "don", "'", "t"), ("It\u{2019}s", "It", "\u{2019}", "s"), ("3.14", "3", ".", "14"), ("example.com", "example", ".", "com")] {
             let ns = text as NSString

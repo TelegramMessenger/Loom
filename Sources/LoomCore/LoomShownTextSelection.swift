@@ -2,16 +2,24 @@ import Foundation
 
 public enum LoomShownTextSelection {
     private static func isWordUnit(_ unit: UInt16, alphanumerics: CharacterSet) -> Bool {
+        if unit < 0x80 {
+            switch unit {
+            case 0x30...0x39, 0x41...0x5A, 0x5F, 0x61...0x7A: return true
+            default: return false
+            }
+        }
         let scalar = Unicode.Scalar(unit) ?? "\u{FFFD}"
-        return scalar == "_" || scalar == "\u{FFFD}" || alphanumerics.contains(scalar)
+        return scalar == "\u{FFFD}" || alphanumerics.contains(scalar)
     }
 
     public static func word(in string: NSString, atUTF16 offset: Int) -> NSRange? {
         let length = string.length
         guard offset >= 0, offset < length else { return nil }
         let single = NSRange(location: offset, length: 1)
-        if Unicode.Scalar(string.character(at: offset)) == nil, string.substring(with: single).isEmpty { return nil }
+        let initial = string.character(at: offset)
         let alphanumerics = CharacterSet.alphanumerics
+        guard isWordUnit(initial, alphanumerics: alphanumerics) else { return single }
+        if Unicode.Scalar(initial) == nil, string.substring(with: single).isEmpty { return nil }
         let found = span(at: offset, in: 0..<length, before: { $0 - 1 }, after: { $0 + 1 }, matches: { isWordUnit(string.character(at: $0), alphanumerics: alphanumerics) })
         return NSRange(location: found.lowerBound, length: found.count)
     }
@@ -23,7 +31,9 @@ public enum LoomShownTextSelection {
         let index = text.index(before: text.index(after: at))
         let units = text.utf16
         let alphanumerics = CharacterSet.alphanumerics
-        let found = span(at: index, in: units.startIndex..<units.endIndex, before: units.index(before:), after: units.index(after:), matches: { isWordUnit(units[$0], alphanumerics: alphanumerics) })
+        let found = isWordUnit(units[index], alphanumerics: alphanumerics)
+            ? span(at: index, in: units.startIndex..<units.endIndex, before: units.index(before:), after: units.index(after:), matches: { isWordUnit(units[$0], alphanumerics: alphanumerics) })
+            : index..<units.index(after: index)
         let low = found.lowerBound.samePosition(in: text) ?? text.index(before: text.index(after: found.lowerBound))
         let high = found.upperBound.samePosition(in: text) ?? text.index(after: found.upperBound)
         return bytes.distance(from: bytes.startIndex, to: low)..<bytes.distance(from: bytes.startIndex, to: high)
@@ -31,7 +41,6 @@ public enum LoomShownTextSelection {
 
     private static func span<Index: Comparable>(at index: Index, in bounds: Range<Index>, before: (Index) -> Index, after: (Index) -> Index, matches: (Index) -> Bool) -> Range<Index> {
         var low = index, high = after(index)
-        guard matches(index) else { return low..<high }
         while low > bounds.lowerBound, matches(before(low)) { low = before(low) }
         while high < bounds.upperBound, matches(high) { high = after(high) }
         return low..<high
