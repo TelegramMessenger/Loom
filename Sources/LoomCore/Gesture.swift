@@ -94,50 +94,40 @@ package extension LoomGestureHost {
     }
 
     func gestureMagnify(at p: CGPoint, phase: LoomEventPhase, magnification: CGFloat) -> Bool {
-        guard runtime.pinchHandlers else { return false }
-        gestures.pinchPoint = p
-        let ended = phase == .ended || phase == .cancelled
-        if !ended, phase == .began || !gestures.magnifyResolved {
-            gestures.magnifyResolved = true
-            gestures.magnifyTarget = LoomPinchRule.target(
-                active: activePointerTarget { LoomPinchRule.action(.magnify, on: $0) != nil },
-                hit: { hit(runtime.root, p) { LoomPinchRule.action(.magnify, on: $0) != nil && !$0.style.disabled }?.0 },
-                isBelowControl: { controlAbove($0, at: p, scrollOnly: false) })
-        }
-        let target = gestures.magnifyTarget
-        if ended {
-            gestures.magnifyTarget = nil
-            gestures.magnifyResolved = false
-        }
-        guard let e = target, let action = e.style.onMagnify else { return false }
-        tracksPointer = true
-        let local = localPoint(p, in: e)
-        runtime.perform(action: action, on: e, arguments: LoomPinchRule.arguments(Double(magnification), ended: ended, x: Double(local.x), y: Double(local.y), cancelled: phase == .cancelled))
-        updateNow()
-        tracksPointer = false
-        return true
+        gesturePinch(.magnify, at: p, phase: phase, amount: magnification)
     }
 
     func gestureRotate(at p: CGPoint, phase: LoomEventPhase, degrees: CGFloat) -> Bool {
+        gesturePinch(.rotate, at: p, phase: phase, amount: degrees)
+    }
+
+    private func gesturePinch(_ kind: LoomEventKind, at p: CGPoint, phase: LoomEventPhase, amount: CGFloat) -> Bool {
         guard runtime.pinchHandlers else { return false }
         gestures.pinchPoint = p
         let ended = phase == .ended || phase == .cancelled
-        if !ended, phase == .began || !gestures.rotateResolved {
-            gestures.rotateResolved = true
-            gestures.rotateTarget = LoomPinchRule.target(
-                active: activePointerTarget { LoomPinchRule.action(.rotate, on: $0) != nil },
-                hit: { hit(runtime.root, p) { LoomPinchRule.action(.rotate, on: $0) != nil && !$0.style.disabled }?.0 },
+        let isRotate = kind == .rotate
+        if !ended, phase == .began || !(isRotate ? gestures.rotateResolved : gestures.magnifyResolved) {
+            if isRotate { gestures.rotateResolved = true } else { gestures.magnifyResolved = true }
+            let resolved = LoomPinchRule.target(
+                active: activePointerTarget { LoomPinchRule.action(kind, on: $0) != nil },
+                hit: { hit(runtime.root, p) { LoomPinchRule.action(kind, on: $0) != nil && !$0.style.disabled }?.0 },
                 isBelowControl: { controlAbove($0, at: p, scrollOnly: false) })
+            if isRotate { gestures.rotateTarget = resolved } else { gestures.magnifyTarget = resolved }
         }
-        let target = gestures.rotateTarget
+        let target = isRotate ? gestures.rotateTarget : gestures.magnifyTarget
         if ended {
-            gestures.rotateTarget = nil
-            gestures.rotateResolved = false
+            if isRotate {
+                gestures.rotateTarget = nil
+                gestures.rotateResolved = false
+            } else {
+                gestures.magnifyTarget = nil
+                gestures.magnifyResolved = false
+            }
         }
-        guard let e = target, let action = e.style.onRotate else { return false }
+        guard let e = target, let action = LoomPinchRule.action(kind, on: e) else { return false }
         tracksPointer = true
         let local = localPoint(p, in: e)
-        runtime.perform(action: action, on: e, arguments: LoomPinchRule.arguments(Double(degrees), ended: ended, x: Double(local.x), y: Double(local.y), cancelled: phase == .cancelled))
+        runtime.perform(action: action, on: e, arguments: LoomPinchRule.arguments(Double(amount), ended: ended, x: Double(local.x), y: Double(local.y), cancelled: phase == .cancelled))
         updateNow()
         tracksPointer = false
         return true
