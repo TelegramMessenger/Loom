@@ -1171,7 +1171,7 @@ final class DesktopStage: LoomWindowSystem {
             let visible = CGRect(x: near.minX / scale.width, y: near.minY / scale.height, width: near.width / scale.width, height: near.height / scale.height)
             for layer in document.contextPaintLayers(visible: visible) { collect(layer, at: frame.origin, scale: scale, clip: inner, opacity: opacity, into: &placed) }
         }
-        if let view = view as? LoomLayerView { collect(view.hosted, at: frame.origin, scale: scale, clip: inner, opacity: opacity, into: &placed) }
+        if let view = view as? LoomLayerView { collect(view.hosted, at: frame.origin, scale: CGSize(width: scale.width * view.contentScale.width, height: scale.height * view.contentScale.height), clip: inner, opacity: opacity, into: &placed) }
         for child in subviews {
             if let lifted = liftedDocument, !Self.isSunk(child) {
                 placed.append(lifted)
@@ -1190,9 +1190,9 @@ final class DesktopStage: LoomWindowSystem {
     private func putInPlace(_ document: LoomView) -> Set<ObjectIdentifier> {
         guard document.paintsDocument, document.surface is Screen else { return [] }
         var standing: Set<ObjectIdentifier> = []
-        for (element, view) in document.hostedLayersInPlace where !view.isHidden && view.shownMask == nil && !Self.isSunk(view) {
+        for (element, view, visible) in document.hostedLayersInPlace where !view.isHidden && view.shownMask == nil && !Self.isSunk(view) {
             var parts: [Placed] = []
-            collect(view.hosted, at: .zero, clip: document.bounds.offsetBy(dx: -view.frame.minX, dy: -view.frame.minY), opacity: 1, into: &parts)
+            collect(view.hosted, at: .zero, clip: visible, opacity: 1, into: &parts)
             guard parts.allSatisfy({ $0.mask == nil && $0.document == nil && $0.pane == nil }) else { continue }
             standing.insert(ObjectIdentifier(view))
             inPlace[ObjectIdentifier(document), default: []].append((element, parts))

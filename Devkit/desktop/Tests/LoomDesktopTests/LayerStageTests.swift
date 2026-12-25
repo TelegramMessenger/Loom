@@ -500,6 +500,51 @@ final class LayerStageTests: XCTestCase {
         XCTAssertEqual(try colors(corners), ["blue", "blue", "blue", "blue"])
     }
 
+    private final class Sized: LoomLayerProvider {
+        let layer = SimpleLayer()
+        var sizes: [CGSize] = []
+        var nativeContent: LoomHostLayer { layer }
+        init() { layer.backgroundColor = LoomColor(red: 0, green: 0, blue: 1, alpha: 1) }
+        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) { sizes.append(size) }
+    }
+
+    func testAHostedLayerTakesTheTransformsAroundItOnce() throws {
+        let points = [(200, 150), (152, 150), (174, 150), (178, 150), (222, 150), (228, 150), (200, 112), (200, 128), (200, 132), (200, 168), (200, 172)]
+        let halved = [true, false, false, true, true, false, false, false, true, true, false]
+        let cases: [(own: String, outer: String, shown: [Bool])] = [
+            ("", "", points.map { _ in true }),
+            (".scale(0.5)", "", halved),
+            ("", ".scale(0.5)", halved),
+            (".rotation(90)", "", [true, false] + points.dropFirst(2).map { _ in true }),
+            (".scale(x: 0.5, y: 1)", ".scale(x: 1, y: 0.5)", halved),
+        ]
+        for (own, outer, shown) in cases { for isBelow in [false, true] {
+            let film = Sized(), source = """
+            ZStack(alignment: .topLeading) {
+                ZStack { Media("film").frame(width: 100, height: 80)\(own) }.frame(width: 100, height: 80)\(outer).margin(leading: 150, top: 110)
+            }.fillWidth().fillHeight()
+            """
+            let page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+            page.hostedLayers = { $0.kind == .media ? film : nil }
+            page.updateNow()
+            let place = try XCTUnwrap(film.layer.superlayer)
+            if isBelow { place.zPosition = -1 }
+            try show(page)
+            XCTAssertEqual(try colors(points).map { $0 == "blue" }, shown, "\(own)\(outer) \(isBelow)")
+            XCTAssertEqual(Set(film.sizes.map { "\($0.width) \($0.height)" }), ["100.0 80.0"], own + outer)
+        } }
+    }
+
+    func testAScaledHostedLayerIsDrawnWholeAtTheEdgeOfTheWindow() throws {
+        let film = Sized(), source = """
+        ZStack(alignment: .topLeading) { Media("film").frame(width: 1000, height: 80).scale(0.3).anchor(.topLeading) }.fillWidth().fillHeight()
+        """
+        let page = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: size), trust: .app)
+        page.hostedLayers = { $0.kind == .media ? film : nil }
+        try show(page)
+        XCTAssertEqual(try colors([(10, 10), (290, 10), (290, 20), (310, 10), (10, 30)]).map { $0 == "blue" }, [true, true, true, false, false])
+    }
+
     func testAMirroredRevealClipsAViewAndItsDocument() throws {
         let frames = LoomKeyframes(values: ["maskWidth": [40, 200], "maskHeight": [40, 160], "maskRadius": [20, 0]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear"))
         let points = [(190, 130), (210, 130), (181, 111), (150, 130), (145, 85), (105, 55)]

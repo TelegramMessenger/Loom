@@ -1248,7 +1248,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var slotsLag: Bool {
         guard committed, slots != nil || hostedLayers != nil else { return false }
         return mountedHierarchy != hierarchy || mounted.contains { slots?.isPlaced($0, at: place(of: $0)) == false }
-            || mountedLayers.contains { $0.isCurrent && $0.place != place(of: $0.element) }
+            || mountedLayers.contains { $0.isCurrent && $0.posed != posedLayer(of: $0.element) }
     }
 
     func followScrolling() {

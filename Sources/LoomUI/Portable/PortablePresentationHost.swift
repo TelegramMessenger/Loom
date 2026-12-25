@@ -68,6 +68,8 @@ extension LoomView {
         presentation(of: element)?.element.map { hosted.posedLayerFrame(of: element, in: $0) } ?? hosted.posedLayerFrame(of: element)
     }
 
+    func posedLayer(of element: Element) -> LoomPosedLayer { hosted.posedLayer(of: element, in: presentation(of: element)?.element) }
+
     func hostedPath(of element: Element) -> [Element] {
         let root = presentation(of: element)?.element
         var path = [element]
