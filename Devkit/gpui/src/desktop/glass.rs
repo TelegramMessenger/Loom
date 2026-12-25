@@ -554,7 +554,7 @@ pub fn loom_label_mask(
         Some(system) if text.len() <= MAX_LABEL && !text.is_empty() => {
             scratch.bind_system(&system);
             let mut face = text::text_font(scratch.shared_family(family.to_str()), weight, flags, 0.);
-            text::add_flags(&mut face, text);
+            text::add_fallbacks(&mut face, text);
             let label = Label {
                 text,
                 face,

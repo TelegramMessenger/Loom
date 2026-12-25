@@ -15,15 +15,19 @@ a20caf8286023a6a7a85e40b1d2a4ae9fc3e3b1f9eda8f4c542dd4986af67bb1  IBMPlexSans-Se
 91c25c350d3cac39da2736d74f7ba37ef648f5237a4e330a240615bc8d8c4360  license.txt
 ```
 
-# Country flags of the Windows client
+# Country flags and new emoji of the Windows client
 
-The emoji font of Windows has no country flags: it shows 🇩🇪 as the letters "DE". `LoomFlags.ttf` holds only the 259 flags of Noto Color Emoji, as flat color layers (`COLR` version 0) that DirectWrite draws. Only text with such a pair of letters asks for it, and only the Windows build includes it. The licence is the SIL Open Font License in [flags-license.txt](flags-license.txt).
+The emoji font of Windows has no country flags: it shows 🇩🇪 as the letters "DE". `LoomFlags.ttf` holds only the 259 flags of Noto Color Emoji. The emoji font of Windows 10 also ends at Unicode 12 and shows newer emoji such as 🫶 as empty boxes. `LoomEmoji.ttf` holds only the 236 emoji of Noto Color Emoji that are made of characters since Unicode 13, and the five skin tones. New sequences that contain an older character, such as wrestlers with skin tones, are left out.
 
-[flags.py](flags.py) makes it from [`2D/fonts/Noto-COLRv1.ttf`](https://github.com/googlefonts/noto-emoji/blob/v2026-09-24-unicode18_0/2D/fonts/Noto-COLRv1.ttf) of the release v2026-09-24-unicode18_0 with fontTools 4.69.1: `python flags.py Noto-COLRv1.ttf LoomFlags.ttf`. It leaves out the soft shading over the cloth and shapes under 16 of 1,024 units.
+Both are flat color layers (`COLR` version 0) that DirectWrite draws. Only text with a pair of country letters asks for the flags, and only text with an emoji that the font of this Windows lacks asks for the emoji. Only the Windows build includes them. The licence of both is the SIL Open Font License in [flags-license.txt](flags-license.txt).
+
+[emoji.py](emoji.py) makes them from [`2D/fonts/Noto-COLRv1.ttf`](https://github.com/googlefonts/noto-emoji/blob/v2026-09-24-unicode18_0/2D/fonts/Noto-COLRv1.ttf) of the release v2026-09-24-unicode18_0 and [`emoji-test.txt`](https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt) of Unicode 18 with fontTools 4.69.1: `python emoji.py Noto-COLRv1.ttf emoji-test.txt LoomFlags.ttf LoomEmoji.ttf`. It leaves out soft shading and shapes under 16 of 1,024 units.
 
 SHA-256:
 
 ```
 b8e25ea68db82f9e4d0aee921f4420be2be39887bd5c893a2ad98710531f9d0c  Noto-COLRv1.ttf
+8f3735cda1f92a779d78af67cf86066bb1f07143dc22f2ac29394d9bc57ab21a  emoji-test.txt
 145bda48f2d9344240026fec631423685a54ee1cd8ae9cd570641f0e53d85b7d  LoomFlags.ttf
+870abeedb6468479451f095e2e5cda264792596fc3c022f1ab97a26f88e18cd9  LoomEmoji.ttf
 ```

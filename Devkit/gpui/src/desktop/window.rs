@@ -904,7 +904,7 @@ pub(super) fn bundled_fonts() -> Vec<std::borrow::Cow<'static, [u8]>> {
         include_bytes!("../../fonts/IBMPlexSans-SemiBoldItalic.ttf"),
     ];
     #[cfg(target_os = "windows")]
-    let fonts: &[&'static [u8]] = &[include_bytes!("../../fonts/LoomFlags.ttf")];
+    let fonts: &[&'static [u8]] = &[include_bytes!("../../fonts/LoomFlags.ttf"), include_bytes!("../../fonts/LoomEmoji.ttf")];
     #[cfg(target_os = "macos")]
     let fonts: &[&'static [u8]] = &[];
     fonts.iter().copied().map(Into::into).collect()

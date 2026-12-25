@@ -16,7 +16,7 @@ use std::{
     hash::{Hash, Hasher},
     ops::Range,
     rc::Rc,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 use unicode_bidi::{BidiClass, BidiDataSource, BidiInfo, HardcodedBidiData, Level, ParagraphBidiInfo, ParagraphInfo, bidi_class};
 
@@ -1966,14 +1966,33 @@ pub fn loom_text_begin() {
     });
 }
 
-pub(super) fn add_flags(face: &mut Font, text: &str) {
-    if cfg!(target_os = "windows") && text.contains(|c| matches!(c, '\u{1F1E6}'..='\u{1F1FF}')) {
-        face.fallbacks = Some(FontFallbacks::from_fonts(vec!["Loom Flags".into()]));
+pub(super) fn add_fallbacks(face: &mut Font, text: &str) {
+    if !cfg!(target_os = "windows") {
+        return;
+    }
+    let has_flag = text.contains(|c| matches!(c, '\u{1F1E6}'..='\u{1F1FF}'));
+    let fonts: Vec<String> = [(has_flag, "Loom Flags"), (text.contains(is_missing_emoji), "Loom Emoji")].into_iter().filter(|(needed, _)| *needed).map(|(_, name)| name.into()).collect();
+    if !fonts.is_empty() {
+        face.fallbacks = Some(FontFallbacks::from_fonts(fonts));
     }
 }
 
+fn is_missing_emoji(c: char) -> bool {
+    static MISSING: OnceLock<Vec<char>> = OnceLock::new();
+    let newer = '\u{1F6D0}'..='\u{1FAFF}';
+    if !newer.contains(&c) {
+        return false;
+    }
+    let find = |system: Rc<WindowTextSystem>| {
+        let [ours, windows] = ["Loom Emoji", "Segoe UI Emoji"].map(|family| system.resolve_font(&font(family)));
+        let has = |face, c| system.advance(face, px(1.), c).is_ok();
+        newer.filter(|&c| has(ours, c) && !has(windows, c)).collect()
+    };
+    MISSING.get().or_else(|| system().map(|system| MISSING.get_or_init(|| find(system)))).is_some_and(|missing| missing.binary_search(&c).is_ok())
+}
+
 fn push(text: &str, mut style: Style) {
-    add_flags(&mut style.font, text);
+    add_fallbacks(&mut style.font, text);
     STATE.with_borrow_mut(|s| {
         if text.is_empty() || s.text.len() + text.len() > MAX_TEXT {
             return;
@@ -2228,7 +2247,7 @@ pub fn loom_text_shape(text: char_p::Ref<'_>, family: char_p::Ref<'_>, size: f32
         return 0;
     }
     let mut style = text_style(family, size, weight, flags, 0, 0., kern);
-    add_flags(&mut style.font, text);
+    add_fallbacks(&mut style.font, text);
     let spans = [Span { range: 0..text.len(), style }];
     let shaper = Shaper::new(&system, text, &spans);
     STATE.with_borrow_mut(|s| {
@@ -2879,6 +2898,19 @@ pub mod tests {
         let count = loom_text_shape(c"a🇩🇪🇧🇷 b".into(), c"Segoe UI".into(), 20., 400., 0, 0.);
         let flags: Vec<_> = (0..count).map(|index| loom_text_cluster(index)).filter(|c| c.color && c.advance > 0.).map(|c| (c.start, c.length)).collect();
         assert_eq!(flags, [(1, 4), (5, 4)]);
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn an_emoji_that_the_font_of_windows_lacks_is_drawn_in_color() {
+        install(bundled());
+        for emoji in ["🥲", "🫶", "🫶🏻", "🫱🏻\u{200d}🫲🏿", "👍🏻", "👩\u{200d}👩\u{200d}👧", "❤\u{fe0f}"] {
+            let text = std::ffi::CString::new(format!("a{emoji}🫠👍🏿 b")).unwrap();
+            let count = loom_text_shape(text.as_c_str().into(), c"Segoe UI".into(), 20., 400., 0, 0.);
+            let drawn: Vec<_> = (0..count).map(|index| loom_text_cluster(index)).filter(|c| c.color && c.advance > 0.).map(|c| (c.start, c.length)).collect();
+            let length = emoji.encode_utf16().count() as u32;
+            assert_eq!(drawn, [(1, length), (1 + length, 2), (3 + length, 4)], "{emoji}");
+        }
     }
 
     #[test]
