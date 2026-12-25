@@ -286,68 +286,18 @@ public extension LoomLayerSlot {
     }
 }
 
-public class LoomNativeContainer: LoomNativeMotionControl {
-    public let control: LoomNativeControl
-    private let slot: LoomLayerSlot
-    private var container: LoomNativeContainerView { slot.slotView }
+extension LoomNativeContainerView {
+    static func holding(_ control: LoomNativeControl) -> LoomNativeContainerView { LoomLayerSlot(control).slotView }
 
-    public static func wrapping(_ control: LoomNativeControl) -> LoomNativeContainer {
-        control is LoomNativePlaybackControl ? LoomNativePlaybackContainer(control) : LoomNativeContainer(control)
-    }
-
-    fileprivate init(_ control: LoomNativeControl) {
-        self.control = control
-        slot = LoomLayerSlot(control)
-    }
-
-    public var view: NSView { container }
-    public var hitPolicy: LoomNativeHitPolicy { control.hitPolicy }
-    public var followsAncestorOpacity: Bool { control.followsAncestorOpacity }
-    public var followsAncestorMotion: Bool { control.followsAncestorMotion }
-    public var clipsToScrollViewport: Bool { control.clipsToScrollViewport }
-    public func frame(for rect: CGRect) -> CGRect { control.frame(for: rect) }
-
-    public func update(_ element: Element, theme: LoomTheme, animated: Bool) {
-        control.update(element, theme: theme, animated: animated)
-        let style = element.style
-        container.setMirror(LoomNativeContainerPlan.mirrorScale(scaleX: style.scaleX, scaleY: style.scaleY))
-        round(style, animated: animated)
-    }
-
-    public func move(to frame: CGRect, curve: LoomCurve?) {
-        guard let layer = container.layer else {
-            container.frame = frame
+    func move(to frame: CGRect, curve: LoomCurve?, with control: LoomNativeControl) {
+        guard let layer else {
+            self.frame = frame
             return
         }
         var targets: [(CALayer, [LoomLayerProperty])] = [(layer, [.position, .bounds, .sublayerTransform])]
         if let inner = control.view.layer { targets.append((inner, [.position, .bounds])) }
-        LoomCurve.update(targets, curve: curve) { container.frame = frame }
+        LoomCurve.update(targets, curve: curve) { self.frame = frame }
     }
-
-    private func round(_ style: ElementStyle, animated: Bool) {
-        guard let layer = container.layer else { return }
-        let corners = LoomCornerRadii(style.corners, fallback: style.cornerRadius)
-        let maxCorner = corners.map { max($0.topLeading, $0.topTrailing, $0.bottomLeading, $0.bottomTrailing) }
-        let radius = LoomNativeContainerPlan.resolvedCornerRadius(maxCornerRadius: maxCorner, fallback: style.cornerRadius)
-        let mask = corners?.maskedCorners ?? LoomCornerRadii.all
-        if layer.maskedCorners != mask { layer.maskedCorners = mask }
-        layer.loomContinuousCorners = corners?.continuous ?? false
-        let current = layer.cornerRadius
-        guard current != radius else { return }
-        let from = (layer.presentation() ?? layer).cornerRadius
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.cornerRadius = radius
-        CATransaction.commit()
-        guard LoomNativeContainerPlan.shouldAnimateCornerRadius(current: current, next: radius, animated: animated, animationDuration: style.animation) else { return }
-        let curve = style.animationCurve ?? LoomCurve(kind: .timing("default"), duration: style.animation, delay: 0)
-        layer.add(curve.animation(keyPath: "cornerRadius", from: from, to: radius), forKey: "cornerRadius")
-    }
-}
-
-final class LoomNativePlaybackContainer: LoomNativeContainer, LoomNativePlaybackControl {
-    var playsInBackgroundWindow: Bool { (control as? LoomNativePlaybackControl)?.playsInBackgroundWindow ?? false }
-    func setPlayable(_ playable: Bool) { (control as? LoomNativePlaybackControl)?.setPlayable(playable) }
 }
 
 public final class LoomModalView: LoomPresentationSlot, ModalHost {

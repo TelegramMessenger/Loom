@@ -252,9 +252,9 @@ public extension LoomView {
     internal func takesPointer(_ event: LoomInputEvent) -> Bool {
         let point = convert(event.locationInWindow, from: nil)
         switch event.eventKind {
-        case .primaryDown, .primaryDragged, .primaryUp: return pluginTakes(event, at: point) || onHostPrimaryPointer?(event, point) == true
+        case .primaryDown, .primaryDragged, .primaryUp: return pluginTakes(event) || onHostPrimaryPointer?(event, point) == true
         case .secondaryDown, .secondaryUp: return onHostSecondaryPointer?(event, point) == true
-        case .scroll: return onHostScrollWheel?(event) == true || shouldScroll?(event) == false
+        case .scroll: return takesWheel(event) || shouldScroll?(event) == false
         default: return false
         }
     }

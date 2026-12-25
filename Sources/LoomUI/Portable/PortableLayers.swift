@@ -125,6 +125,10 @@ open class SimpleLayer: LoomHostLayer {
     public var isOpaque = false
     var isHeldFromCapture = false
     public var cornerCurve = CornerCurve.continuous
+    public var loomContinuousCorners: Bool {
+        get { cornerCurve == .continuous }
+        set { cornerCurve = newValue ? .continuous : .circular }
+    }
     public var compositingFilter: String?
     open var zPosition: CGFloat = 0 { didSet { if zPosition != oldValue { changed() } } }
     public private(set) var affineTransform = LoomTransform.identity

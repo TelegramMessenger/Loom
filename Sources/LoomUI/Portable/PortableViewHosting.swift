@@ -62,12 +62,12 @@ public extension LoomView {
 
     func mouseMoved(with event: LoomInputEvent) {
         _ = surfaceTakes(event)
-        onHostPointerMove?(convert(event.locationInWindow, from: nil))
+        pointerMoved(to: convert(event.locationInWindow, from: nil))
     }
 
     func mouseExited(with event: LoomInputEvent) {
         _ = surfaceTakes(event)
-        onHostPointerMove?(nil)
+        pointerMoved(to: nil)
     }
 
     func preferLayerBackedListRendering() {}
