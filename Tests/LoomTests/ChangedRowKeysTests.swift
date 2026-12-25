@@ -438,4 +438,141 @@ final class ChangedRowKeysTests: XCTestCase {
             XCTAssertEqual(texts(list), ["b0", "b1"], "lazy \(lazy)")
         }
     }
+
+    private func folders(_ order: String) -> Value {
+        .list(order.map { .record(["id": .string(String($0)), "n": 0]) })
+    }
+
+    private func folderList(lazy: Bool) throws -> (LoomRuntime, Element) {
+        let rows = "for i in range(count(folders)) key folders[i].id { Text(folders[i].id + str(folders[i].n)) }.onMove { log = from }"
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("""
+        state folders = []
+        state log = 0
+        \(lazy ? "ScrollView { List { \(rows) } }" : "VStack { \(rows) }")
+        """), initialState: ["folders": folders("abcdefgh")], trust: .app)
+        return (runtime, try XCTUnwrap(loop(runtime.root)))
+    }
+
+    private func shown(_ runtime: LoomRuntime, _ list: Element) throws -> String {
+        let rows = list.isLazy ? try (0..<list.rowCount).map { try XCTUnwrap(runtime.realize(list, row: $0)) } : list.children
+        return rows.flatMap(texts).compactMap(\.first).map(String.init).joined()
+    }
+
+    func testAMoveOfRowsThatLeftTheScreenIsNotAppliedTwice() throws {
+        let (runtime, list) = try folderList(lazy: true)
+        for i in 0..<8 { _ = runtime.realize(list, row: i) }
+        _ = runtime.flush()
+        XCTAssertTrue(runtime.moveRow(list, from: 0, to: 2))
+        for i in 0..<4 { runtime.unrealize(list, row: i) }
+        change(runtime, ("folders", folders("bcadefgh")))
+        XCTAssertNil(list.displayOrder)
+        XCTAssertEqual(try shown(runtime, list), "bcadefgh")
+        XCTAssertTrue(runtime.moveRow(list, from: 0, to: 2))
+        for i in 0..<8 { runtime.unrealize(list, row: i) }
+        change(runtime, ("folders", folders("cabdefgh")))
+        XCTAssertEqual(try shown(runtime, list), "cabdefgh")
+    }
+
+    func testAMoveIsNotAppliedTwiceWhenTheRecordsAreAlreadyOnTheirWay() throws {
+        for lazy in [false, true] {
+            let (runtime, list) = try folderList(lazy: lazy)
+            _ = try shown(runtime, list)
+            _ = runtime.flush()
+            runtime.set("folders", folders("bcadefgh"))
+            XCTAssertTrue(runtime.moveRow(list, from: 0, to: 2))
+            _ = runtime.flush()
+            XCTAssertEqual(try shown(runtime, list), "bcadefgh", "lazy \(lazy)")
+        }
+    }
+
+    func testAMovedOrderStaysWhileTheRecordsKeepTheirKeys() throws {
+        for lazy in [false, true] {
+            let (runtime, list) = try folderList(lazy: lazy)
+            _ = try shown(runtime, list)
+            _ = runtime.flush()
+            XCTAssertTrue(runtime.moveRow(list, from: 0, to: 2))
+            _ = try shown(runtime, list)
+            let rows = list.children
+            guard case var .list(items) = folders("abcdefgh") else { return XCTFail() }
+            items[1] = .record(["id": "b", "n": 5])
+            change(runtime, ("folders", .list(items)))
+            XCTAssertEqual(try shown(runtime, list), "bcadefgh", "lazy \(lazy)")
+            XCTAssertEqual(texts(list).first, "b5", "lazy \(lazy)")
+            XCTAssertTrue(zip(rows, list.children).allSatisfy { $0 === $1 }, "lazy \(lazy)")
+        }
+    }
+
+    func testARefreshDuringADragKeepsTheOrderOfRowsKeyedByTheirNumber() throws {
+        for held in [false, true] {
+            let runtime = try runtime("""
+            state tabs = ["a", "b", "c"]
+            VStack { for t, i in tabs key i { Text(t + str(i)) }.onMove { tabs = [tabs[1], tabs[2], tabs[0]] } }
+            """)
+            let list = try XCTUnwrap(loop(runtime.root))
+            if held { runtime.holdDisplayOrder(of: list) }
+            XCTAssertTrue(runtime.moveRow(list, from: 0, to: 2))
+            _ = runtime.flush()
+            let rows = list.children
+            XCTAssertEqual(texts(list), ["b0", "c1", "a2"], "held \(held)")
+            runtime.refreshEnvironment()
+            _ = runtime.flush()
+            XCTAssertEqual(texts(list), ["b0", "c1", "a2"], "held \(held)")
+            XCTAssertTrue(zip(rows, list.children).allSatisfy { $0 === $1 }, "held \(held)")
+            runtime.releaseDisplayOrder()
+            runtime.performMove(list, from: 0, to: 2)
+            _ = runtime.flush()
+            XCTAssertEqual(texts(list), ["b0", "c1", "a2"], "held \(held)")
+            XCTAssertNil(list.displayOrder, "held \(held)")
+        }
+    }
+
+    func testNewKeysOfAnUntrustedListFitTheElementLimit() throws {
+        for key in ["\\(wave)_\\(i)", "\\(i < 30 ? 0 : wave)_\\(i)", "\\(wave)_\\(59 - i)"] {
+            let document = try LoomCompiler.compile("""
+            state wave = 0
+            VStack { for i in range(60) key "\(key)" { HStack { Text("\\(wave):\\(i)") } } }
+            """)
+            let runtime = LoomRuntime(document: document, trust: .untrusted, maximumElements: 200)
+            let list = try XCTUnwrap(loop(runtime.root))
+            for wave in 1...5 {
+                change(runtime, ("wave", .int(wave)))
+                XCTAssertEqual(texts(list), (0..<60).map { "\(wave):\($0)" }, key)
+            }
+            XCTAssertEqual(runtime.liveElements, 182, key)
+        }
+    }
+
+    func testRowsMatchedByKeyStayWhenTheElementLimitIsNear() throws {
+        let document = try LoomCompiler.compile("""
+        state shift = 0
+        VStack { for i in range(60) key i + shift { HStack { Text("\\(i)") } } }
+        """)
+        let runtime = LoomRuntime(document: document, trust: .untrusted, maximumElements: 200)
+        let list = try XCTUnwrap(loop(runtime.root)), before = list.children
+        change(runtime, ("shift", 20))
+        XCTAssertEqual(texts(list), (0..<60).map(String.init))
+        XCTAssertTrue(zip(before[20...], list.children).allSatisfy { $0 === $1 })
+        change(runtime, ("shift", 0))
+        XCTAssertEqual(texts(list), (0..<60).map(String.init))
+        XCTAssertTrue(zip(before[20...], list.children[20...]).allSatisfy { $0 === $1 })
+    }
+
+    func testGridRowsAndPinnedHeadersFollowTheirKeys() throws {
+        let runtime = try runtime("""
+        state wave = 0
+        ScrollView { LazyGrid(columns: 3) { for i in range(9) key "\\(wave)_\\(i)" { Text("\\(wave):\\(i)") } } }
+        ScrollView { List { for i in range(6) key "\\(wave)_\\(i)" { if i % 3 == 0 { Text("h\\(wave)").sticky() } else { Text("\\(wave):\\(i)") } } } }
+        """)
+        for list in runtime.lazyForEaches { for i in 0..<list.rowCount { _ = runtime.realize(list, row: i) } }
+        _ = runtime.flush()
+        let before = runtime.lazyForEaches.map(\.children)
+        change(runtime, ("wave", 1))
+        for (list, old) in zip(runtime.lazyForEaches, before) {
+            for i in 0..<list.rowCount { _ = runtime.realize(list, row: i) }
+            XCTAssertEqual(list.children.map(\.key), (0..<list.rowCount).map { .string("1_\($0)") })
+            XCTAssertTrue(texts(list).allSatisfy { $0.contains("1") })
+            XCTAssertTrue(zip(old, list.children).allSatisfy { $0 !== $1 })
+        }
+        XCTAssertEqual(runtime.lazyForEaches.count, 2)
+    }
 }
