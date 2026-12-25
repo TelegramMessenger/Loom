@@ -446,7 +446,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private var chartScrubTracking: (element: Element, dragged: Bool)?
     private var chartLegendPressed: ChartLegendPress?
     private weak var hoveredNativeChart: Element?
-    private var firedOnPress = false
     private(set) weak var hovered: Element?
     private weak var hoveredSegments: SegmentsLayer?
     private let hoverHandler = LoomHoverHandler()
@@ -467,16 +466,14 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private final class WindowPointerPress {
         weak var window: NSWindow?
-        let checksWindowHit: Bool
+        var press: LoomPointerPress
         private let windowOrigin: CGPoint?
-        private var travel: LoomPressTravel
         private var windowMoved = false
         private var moveObserver: NSObjectProtocol?
 
-        init(window: NSWindow?, start: CGPoint, checksWindowHit: Bool) {
+        init(window: NSWindow?, press: LoomPointerPress) {
             self.window = window
-            travel = LoomPressTravel(from: start)
-            self.checksWindowHit = checksWindowHit
+            self.press = press
             windowOrigin = window?.frame.origin
             if let window {
                 moveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: window, queue: .main) { [weak self] _ in
@@ -491,17 +488,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
 
         var hasDragged: Bool {
-            travel.isDrag || windowMoved || window?.frame.origin != windowOrigin
-        }
-
-        func trackDrag(to point: CGPoint, threshold: CGFloat) {
-            travel.move(to: point, threshold: threshold)
+            press.isDrag || windowMoved || window?.frame.origin != windowOrigin
         }
     }
 
     private var windowPointerPress: WindowPointerPress?
     private var longPress: DispatchWorkItem?
-    private var firedLongPress = false
     public internal(set) weak var activeElement: Element?
     public private(set) var activationEvent: NSEvent?
     public static var buttonPointer = false
@@ -1010,7 +1002,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func nativeChanged(_ e: Element, _ value: Value) {
-        if e.kind == .searchField || e.kind == .keyEntry {
+        if LoomNativeControlChange.flushes(e) {
             flushingNow { applyNative(e, value) }
         } else {
             applyNative(e, value)
@@ -1018,50 +1010,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     private func applyNative(_ e: Element, _ value: Value) {
-        if !e.style.secretField.isEmpty {
-            performSecretEdit(e, value)
-            return
-        }
-        if e.kind == .tokenField, case let .record(fields) = value, let removed = fields["removed"] {
-            if let a = e.style.onRemove { runtime.perform(action: a, on: e, arguments: [removed]) }
-            return
-        }
-        if e.kind == .codeField, case let .record(fields) = value, let code = fields["code"] {
-            if e.style.binding != nil {
-                runtime.writeBinding(e, code, newValue: value)
-            } else if let a = e.style.onChange {
-                runtime.perform(action: a, on: e, arguments: [value])
-            }
-            return
-        }
-        if e.kind == .textField, case let .record(fields) = value, let text = fields["text"] {
-            if e.style.binding != nil {
-                runtime.writeBinding(e, text, newValue: value)
-            } else if let a = e.style.onChange {
-                runtime.perform(action: a, on: e, arguments: [value])
-            }
-            return
-        }
-        if e.style.binding != nil {
-            runtime.writeBinding(e, value)
-            return
-        }
-        if let a = e.style.onChange {
-            runtime.perform(action: a, on: e, arguments: [value])
-            return
-        }
-        if e.kind == .toggle || e.kind == .segments, let a = e.style.onTap {
-            runtime.perform(action: a, on: e, arguments: e.kind == .toggle ? tapPointArguments(e, nil) : [value])
-            return
-        }
-        var p = e.parent
-        while let x = p {
-            if let a = x.style.onTap {
-                runtime.perform(action: a, on: x, arguments: tapPointArguments(x, nil))
-                return
-            }
-            p = x.parent
-        }
+        LoomNativeControlChange.apply(value, to: e, in: runtime) { tapPointArguments($0, nil) }
     }
 
     @discardableResult
@@ -1273,22 +1222,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func syncShaderLibrary() {
-        var meta = runtime.document.meta
-        var shaders = LoomShaderCode.shaders(in: meta)
-        let portableOnly = trust != .app || !LoomShaders.allowsDocumentPrograms
-        if portableOnly {
-            shaders = shaders.compactMap(LoomShaderCode.portable)
-            meta["shaderLibrary"] = nil
-        }
-        renderer.portableShaders = trust == .app ? [] : Set(shaders.map(\.name))
-        if shaders.isEmpty || !LoomShaders.isAvailable {
-            renderer.shaderLibrary = nil
-        } else {
-            renderer.shaderLibrary = LoomShaders.library(for: meta, shaders: shaders, portableOnly: portableOnly) { [weak self] in
-                guard let self else { return }
-                self.renderer.detach(self.runtime.root)
-                self.update(force: true)
-            }
+        renderer.loadShaders(of: runtime.document) { [weak self] in
+            guard let self else { return }
+            self.renderer.detach(self.runtime.root)
+            self.update(force: true)
         }
     }
 
@@ -2190,9 +2127,18 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         func collect(_ e: Element) {
             guard e.touched, !e.style.hidden else { return }
             if e.kind == .text, let k = textSystem.needsShaping(e), canShapeInBackground(k) {
-                let widths = textSystem.learnedWidths(e.node)
-                if !isLiveResizing, widths.count == 1, !layoutEngine.asksNaturalWidth(e) { exact.insert(jobs.count) }
-                jobs.append((k, widths))
+                if !e.awaitsMeasure, let old = e.textLayout as? TextBox {
+                    if old.width < .greatestFiniteMagnitude {
+                        exact.insert(jobs.count)
+                        jobs.append((k, [old.width]))
+                    } else {
+                        jobs.append((k, []))
+                    }
+                } else {
+                    let widths = textSystem.learnedWidths(e.node)
+                    if !isLiveResizing, widths.count == 1, !layoutEngine.asksNaturalWidth(e) { exact.insert(jobs.count) }
+                    jobs.append((k, widths))
+                }
                 owners.append(e)
             }
             (e.isPager ? layoutEngine.pagesToShape(in: e) : e.children).forEach(collect)
@@ -2218,6 +2164,41 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             m.element.invalidateLayout()
         }
         layoutEngine.layout(runtime.root, in: size)
+    }
+
+    private func shapeRowsInParallel(_ rows: [Element], minimum: Int = TextSystem.parallelMinimum) {
+        var jobs: [(key: TextKey, widths: [CGFloat])] = []
+        var exact: Set<Int> = []
+        var owners: [Element] = []
+        func collect(_ e: Element) {
+            guard e.touched, !e.style.hidden else { return }
+            if e.kind == .text, let k = textSystem.needsShaping(e), canShapeInBackground(k) {
+                if !e.awaitsMeasure, let old = e.textLayout as? TextBox {
+                    if old.width < .greatestFiniteMagnitude {
+                        exact.insert(jobs.count)
+                        jobs.append((k, [old.width]))
+                    } else {
+                        jobs.append((k, []))
+                    }
+                    owners.append(e)
+                } else if !layoutEngine.asksNaturalWidth(e) {
+                    let widths = textSystem.learnedWidths(e.node)
+                    if !isLiveResizing, widths.count == 1 {
+                        exact.insert(jobs.count)
+                        jobs.append((k, widths))
+                        owners.append(e)
+                    } else if widths.isEmpty {
+                        jobs.append((k, widths))
+                        owners.append(e)
+                    }
+                }
+            }
+            for c in e.children { collect(c) }
+        }
+        for row in rows { collect(row) }
+        if jobs.count >= minimum {
+            textSystem.prepare(jobs, exact: exact, attach: owners)
+        }
     }
 
     func syncNativesAfterPluginMove() {
@@ -2773,13 +2754,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             (n as? LoomSearchFieldControl)?.onCommand = takesCommand
             input.onSubmit = { [weak self, weak e] text in
                 guard let self = self, let e = e else { return }
-                if !e.style.secretField.isEmpty {
-                    self.performSecretSubmit(e, text)
-                    return
-                }
-                guard let a = e.style.onTap else { return }
-                self.onFieldSubmit?(e)
-                self.runtime.perform(action: a, on: e, arguments: [.string(text)])
+                LoomNativeControlChange.submit(text, of: e, in: self.runtime, field: self.secretFields[e.style.secretField]) { self.onFieldSubmit?(e) }
             }
             attachSecretField(e, n)
         }
@@ -3433,7 +3408,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         longPress = nil
         if let e = pressed {
             pressed = nil
-            firedOnPress = false
             setPressed(e, false)
         }
         return true
@@ -3590,15 +3564,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func scheduleLongPress(_ e: Element, at p: CGPoint, windowPoint: CGPoint) {
         longPress?.cancel()
-        firedLongPress = false
-        guard e.style.onLongPress != nil, !e.style.disabled else { longPress = nil; return }
+        guard let delay = LoomPointerPress.holdDelay(of: e, otherwise: LoomView.longPressDelay) else { longPress = nil; return }
         pressPoint = p
         pointer = p
         let windowPress = windowPointerPress
         let item = DispatchWorkItem { [weak self, weak e, weak windowPress] in
-            guard let self, let e, self.pressed === e, let action = e.style.onLongPress, !e.style.disabled, !self.isBusy(e),
-                  let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
-            if windowPress.checksWindowHit {
+            guard let self, let e, self.pressed === e, let windowPress, self.windowPointerPress === windowPress, !windowPress.hasDragged else { return }
+            if windowPress.press.checksWindowHit {
                 guard let hit = self.windowPointerHit(e, in: windowPress.window) else { return }
                 let radius = LoomPressTravel.longPressTolerance * self.renderer.interfaceScale
                 let tolerance = CGRect(x: hit.cursor.x - radius, y: hit.cursor.y - radius, width: 2 * radius, height: 2 * radius)
@@ -3606,15 +3578,15 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             } else {
                 guard LoomPressTravel.isStill(self.pointer, from: self.pressPoint) else { return }
             }
-            self.firedLongPress = true
+            guard let action = windowPress.press.hold(e, isBusy: self.isBusy(e)) else { return }
             self.armDragAfterLongPress(e)
             self.runtime.perform(action: action, on: e)
         }
         longPress = item
-        LoomView.scheduleLongPressWork(e.style.longPressDelay ?? LoomView.longPressDelay, item)
+        LoomView.scheduleLongPressWork(delay, item)
     }
 
-    public static var longPressDelay: Double = 0.35
+    public static var longPressDelay = LoomPointerPress.holdDelay
     static var scheduleLongPressWork: (TimeInterval, DispatchWorkItem) -> Void = { delay, item in
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: item)
     }
@@ -3625,7 +3597,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         longPress = nil
         guard let e = pressed else { return }
         pressed = nil
-        firedOnPress = false
         setPressed(e, false)
     }
     private var glassPress: LoomGlassTouch?
@@ -3793,7 +3764,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             setPressed(stale, false)
         }
         dropToggle()
-        firedOnPress = false
         if pointerLockState == nil, runtime.lookHandlers {
             pointerLockMouseDown(event, at: p)
             if pointerLockState != nil { return }
@@ -3923,14 +3893,13 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             return
         }
         pressed = e
-        windowPointerPress = WindowPointerPress(window: window, start: event.locationInWindow, checksWindowHit: checksWindowPointer(e))
+        windowPointerPress = WindowPointerPress(window: window, press: LoomPointerPress(on: e, from: event.locationInWindow, checksWindowHit: checksWindowPointer(e)))
         setPressed(e, true)
         beginRipple(e, at: p)
         beginGlassPress(e, p)
         liftToggle(at: p)
         scheduleLongPress(e, at: p, windowPoint: event.locationInWindow)
         if e.style.tapOnPress {
-            firedOnPress = true
             LoomOpeningPress.dispatch(event, from: self) {
                 activate(e, at: hit(runtime.root, p, { $0 === e })?.1)
             }
@@ -3974,7 +3943,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         if pointerLockState != nil, routeCapturedPointer(event) { return }
         if LoomOpeningPress.consume(event, from: self) { return }
-        windowPointerPress?.trackDrag(to: event.locationInWindow, threshold: pressSlop * renderer.interfaceScale)
+        windowPointerPress?.press.move(to: event.locationInWindow, threshold: pressSlop * renderer.interfaceScale)
         if gestures.press != nil { gestures.pressedPoint = convert(event.locationInWindow, from: nil) }
         if selectionMouseDragged(event) {
             if textSelection.hasSelection {
@@ -4024,11 +3993,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if dragToggle(to: p) { return }
         if gestureMouseDragged(p, time: event.timestamp) {
             dropToggle()
-            if let e = pressed { pressed = nil; firedOnPress = false; setPressed(e, false) }
+            if let e = pressed { pressed = nil; setPressed(e, false) }
             return
         }
         if reorderMouseDragged(p) {
-            if let e = pressed { pressed = nil; firedOnPress = false; setPressed(e, false) }
+            if let e = pressed { pressed = nil; setPressed(e, false) }
             return
         }
         glassPress?.update(p, tracking: true, animated: false)
@@ -4190,21 +4159,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         longPress = nil
         guard let e = pressed else { return }
         pressed = nil
-        let releasesAfterActivation = Self.allowsPressScaling && scalesHostLayerOnPress && e.style.pressScale != 1
+        let releasesAfterActivation = LoomPressFeedback.releasesAfterActivation(e, allowed: Self.allowsPressScaling, scalesHost: scalesHostLayerOnPress)
         if !releasesAfterActivation { setPressed(e, false) }
         defer { if releasesAfterActivation { setPressed(e, false) } }
-        if dragged {
-            firedOnPress = false
-            firedLongPress = false
-            return
-        }
-        if firedLongPress {
-            firedLongPress = false
-            return
-        }
-        let activatesOnRelease = usesTableRowPointerActivation ? !e.style.tapOnPress : !firedOnPress
-        firedOnPress = false
-        guard activatesOnRelease else { return }
+        guard !dragged, windowPress?.press.isHeld != true else { return }
+        guard usesTableRowPointerActivation ? !e.style.tapOnPress : windowPress?.press.activatesOnPress != true else { return }
         let disabledButton = e.kind == .button && e.style.disabled
         if let toggleMotion, let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
             if case let .turn(side) = toggleMotion.release(toggle: t, in: e, shown: l.isOn, value: t.style.value != 0,
@@ -4218,7 +4177,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         }
         guard !disabledButton, windowPress?.hasDragged != true else { return }
         let point: CGPoint?
-        if let windowPress, windowPress.checksWindowHit {
+        if let windowPress, windowPress.press.checksWindowHit {
             guard !event.modifierFlags.contains(.control) else { return }
             point = windowPointerHit(e, in: windowPress.window, at: event.locationInWindow)?.local
         } else {
@@ -4571,36 +4530,65 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let expr: Expr
         let key: TextKey
         let widths: [CGFloat]
-        let spansInk: ColorRef?
+        let isSpans: Bool
+        let colors: [PropValue]?
+        let inherited: ColorRef
         let conditions: [(condition: PropValue, expected: Bool)]
-        var drawsAhead: Bool { widths.count == 1 && (spansInk != nil || !key.markdown.isEmpty) }
+        var drawsAhead: Bool { widths.count == 1 && colors != nil && (isSpans || !key.markdown.isEmpty) }
+
+        private func value(_ p: PropValue, _ slots: [Value], _ locals: [Value], _ env: LoomEnvironment?, _ program: [Expr]) -> Value? {
+            switch p {
+            case let .constant(constant): return constant
+            case let .binding(slot): return slots.indices.contains(Int(slot)) ? slots[Int(slot)] : nil
+            case let .expr(index): return program.indices.contains(Int(index)) ? VM.eval(program[Int(index)], slots: slots, locals: locals, env: env, program: program) : nil
+            case .action: return nil
+            }
+        }
+
+        func applies(_ slots: [Value], _ locals: [Value], _ env: LoomEnvironment?, _ program: [Expr], met: inout [PropValue: Bool]) -> Bool {
+            for (condition, expected) in conditions {
+                guard let actual = met[condition] ?? value(condition, slots, locals, env, program)?.isTruthy else { return false }
+                met[condition] = actual
+                guard actual == expected else { return false }
+            }
+            return true
+        }
+
+        func ink(_ slots: [Value], _ locals: [Value], _ env: LoomEnvironment?, _ program: [Expr]) -> ColorRef {
+            for color in colors ?? [] {
+                if let ink = value(color, slots, locals, env, program).flatMap(ColorRef.operand) { return ink }
+            }
+            return inherited
+        }
 
         func text(_ slots: [Value], _ locals: [Value], _ env: LoomEnvironment?, _ program: [Expr]) -> TextKey? {
             let value = VM.eval(expr, slots: slots, locals: locals, env: env, program: program)
-            guard let spansInk else {
+            guard isSpans else {
                 var key = key
                 key.text = value.text
+                if key.ink != nil { key.ink = ink(slots, locals, env, program) }
                 return key
             }
             guard !value.isNull, LoomHostText.id(value) == nil, LoomSpans.parse(value).images.isEmpty else { return nil }
-            return TextSystem.key(spans: value, from: key, ink: spansInk)
+            return TextSystem.key(spans: value, from: key, ink: ink(slots, locals, env, program))
         }
     }
     private struct WarmRangeKey: Hashable {
         let list: ObjectIdentifier
         let nodes: [Int32]
         let signature: [CGFloat]
+        let color: ColorRef?
     }
     private struct WarmState {
         var upTo: [WarmRangeKey: Int] = [:]
         var downTo: [WarmRangeKey: Int] = [:]
         var ranges: [ObjectIdentifier: WarmRangeKey] = [:]
-        var inputs: [ObjectIdentifier: (row: ObjectIdentifier, version: Int)] = [:]
+        var inputs: [ObjectIdentifier: (row: ObjectIdentifier, version: Int, color: ColorRef?)] = [:]
         var templates: [ObjectIdentifier: [WarmTemplate]] = [:]
         var drawn: [ObjectIdentifier: (glide: TimeInterval, rows: Range<Int>)] = [:]
 
         func viewportsAhead(_ id: ObjectIdentifier) -> Int {
-            templates[id]?.contains { $0.spansInk != nil } == true ? 3 : 4
+            templates[id]?.contains { $0.isSpans } == true ? 3 : 4
         }
     }
     private var warm = WarmState()
@@ -4626,7 +4614,8 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         swap(&w, &warm)
         defer { swap(&w, &warm) }
         let slack = viewportRows / 2
-        let sameInputs = w.inputs[id].map { $0.row == ObjectIdentifier(row) && $0.version == textSystem.learnedVersion } ?? false
+        let color = fe.effectiveForeground
+        let sameInputs = w.inputs[id].map { $0.row == ObjectIdentifier(row) && $0.version == textSystem.learnedVersion && $0.color == color } ?? false
         if sameInputs, let range = w.ranges[id], let up = w.upTo[range], let down = w.downTo[range], up >= index + viewportRows * w.viewportsAhead(id) - slack, down <= max(0, index - viewportRows * 3 + slack) { return }
         let templates: [WarmTemplate]
         if sameInputs, let cached = w.templates[id] {
@@ -4644,25 +4633,25 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                     }
                     let widths = textSystem.learnedWidths(d.node)
                     guard widths.count == 1, d.style.counter.isEmpty, d.style.secretText.isEmpty else { return }
-                    let ink: ColorRef = d.effectiveForeground ?? .token("text")
+                    let colors = runtime.warmTextColors(of: d, in: row)
                     guard let conditions = hasConditionals ? runtime.warmTextConditions(of: d, in: row) : [] else { return }
                     seen.insert(d.node)
-                    found.append(WarmTemplate(node: d.node, expr: x, key: TextSystem.key(text: "", like: d), widths: widths, spansInk: ink, conditions: conditions))
+                    found.append(WarmTemplate(node: d.node, expr: x, key: TextSystem.key(text: "", like: d), widths: widths, isSpans: true, colors: colors, inherited: (colors == nil ? d : fe).effectiveForeground ?? .token("text"), conditions: conditions))
                     return
                 }
                 guard let x = runtime.textExpr(of: d) else { return }
                 let key = TextSystem.key(text: "", like: d)
                 guard canShapeInBackground(key) else { return }
                 guard let conditions = hasConditionals ? runtime.warmTextConditions(of: d, in: row) : [] else { return }
+                let colors = runtime.warmTextColors(of: d, in: row)
                 seen.insert(d.node)
-                found.append(WarmTemplate(node: d.node, expr: x, key: key, widths: textSystem.learnedWidths(d.node), spansInk: nil, conditions: conditions))
+                found.append(WarmTemplate(node: d.node, expr: x, key: key, widths: textSystem.learnedWidths(d.node), isSpans: false, colors: colors, inherited: (colors == nil ? d : fe).effectiveForeground ?? .token("text"), conditions: conditions))
             }
-            w.inputs[id] = (ObjectIdentifier(row), textSystem.learnedVersion)
+            w.inputs[id] = (ObjectIdentifier(row), textSystem.learnedVersion, color)
             w.templates[id] = found
             templates = found
         }
         guard !templates.isEmpty else { return }
-        let hasConditions = templates.contains { !$0.conditions.isEmpty }
         var signature: [CGFloat] = []
         var nodes: [Int32] = []
         for t in templates {
@@ -4670,10 +4659,10 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             signature += t.widths
             signature.append(-1)
         }
-        let rangeKey = WarmRangeKey(list: id, nodes: nodes, signature: signature)
+        let rangeKey = WarmRangeKey(list: id, nodes: nodes, signature: signature, color: color)
         if w.ranges[id] != rangeKey {
             w.ranges[id] = rangeKey
-            let outdated = w.upTo.keys.filter { $0.list == id && $0.nodes == nodes && $0.signature != signature }
+            let outdated = w.upTo.keys.filter { $0.list == id && $0.nodes == nodes && $0 != rangeKey }
             for key in outdated {
                 w.upTo[key] = nil
                 w.downTo[key] = nil
@@ -4700,42 +4689,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             var wrapped: [(key: TextKey, width: CGFloat)] = []
             for (slots, rows) in jobs {
                 for locals in rows {
-                    var conditionValues: [PropValue: Bool]? = hasConditions ? [:] : nil
+                    var met: [PropValue: Bool] = [:]
                     for t in templates {
-                        if hasConditions {
-                            var matches = true
-                            for condition in t.conditions {
-                                let actual: Bool
-                                if let cached = conditionValues?[condition.condition] {
-                                    actual = cached
-                                } else {
-                                    var value: Value? = nil
-                                    switch condition.condition {
-                                    case let .constant(constant): value = constant
-                                    case let .binding(slot):
-                                        guard slots.indices.contains(Int(slot)) else { matches = false; break }
-                                        value = slots[Int(slot)]
-                                    case let .expr(index):
-                                        guard program.indices.contains(Int(index)) else { matches = false; break }
-                                        value = VM.eval(program[Int(index)], slots: slots, locals: locals, env: env, program: program)
-                                    case .action:
-                                        matches = false
-                                        break
-                                    }
-                                    if !matches { break }
-                                    guard let value else { matches = false; break }
-                                    actual = value.isTruthy
-                                    conditionValues?[condition.condition] = actual
-                                }
-                                if actual != condition.expected {
-                                    matches = false
-                                    break
-                                }
-                            }
-                            guard matches else { continue }
-                        }
+                        guard t.applies(slots, locals, env, program, met: &met) else { continue }
                         guard let key = t.text(slots, locals, env, program) else { continue }
-                        if t.spansInk == nil {
+                        if !t.isSpans {
                             keys.append((key, t.widths))
                         } else {
                             for width in t.widths { wrapped.append((key, width)) }
@@ -4756,7 +4714,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         let drawn = warm.drawn[id].flatMap { $0.glide == glide ? $0.rows : nil } ?? 0..<0
         let ranges = LoomDrawnRows.subtract(rows, drawn)
         guard !ranges.isEmpty else { return }
-        warm.drawn[id] = (glide, rows)
         var places: [Int32: TextRasterizer.Place] = [:]
         for row in fe.children where places.count < templates.count {
             row.forEachDescendant { e in
@@ -4765,28 +4722,37 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             }
         }
         guard !places.isEmpty else { return }
+        warm.drawn[id] = (glide, rows)
         var texts: [(place: TextRasterizer.Place, box: TextBox)] = []
         for row in ranges.joined() {
-            fe.lazyRows?[row]?.forEachDescendant { if let place = places[$0.node], let box = $0.textLayout as? TextBox { texts.append((place, box)) } }
+            fe.lazyRows?[row]?.forEachDescendant { e in
+                guard var place = places[e.node], let box = e.textLayout as? TextBox else { return }
+                place.color = theme.color(e.effectiveForeground, default: "text")
+                texts.append((place, box))
+            }
         }
         TextRasterizer.shared.drawAhead(texts)
         let sources = ranges.compactMap { runtime.rowTextSources(fe, range: $0) }.filter { !$0.rows.isEmpty }
         guard !sources.isEmpty else { return }
         let env = runtime.environment, program = runtime.document.exprs, text = textSystem, generation = text.currentGeneration, palette = text.theme.identity
         warmQueue.async { [weak self] in
-            var keys: [(place: TextRasterizer.Place, key: TextKey, width: CGFloat)] = []
+            var keys: [(place: TextRasterizer.Place, key: TextKey, width: CGFloat, ink: ColorRef)] = []
             for (slots, rows) in sources {
                 for locals in rows {
+                    var met: [PropValue: Bool] = [:]
                     for t in templates {
-                        guard let place = places[t.node], let key = t.text(slots, locals, env, program) else { continue }
-                        keys.append((place, key.hashingContentOnce(), t.widths[0]))
+                        guard let place = places[t.node], t.applies(slots, locals, env, program, met: &met), let key = t.text(slots, locals, env, program) else { continue }
+                        keys.append((place, key.hashingContentOnce(), t.widths[0], t.ink(slots, locals, env, program)))
                     }
                 }
             }
             DispatchQueue.main.async {
                 guard self?.layerScrollMotion.glide.plan?.anchorTime == glide, text.theme.identity == palette else { return }
-                TextRasterizer.shared.drawAhead(keys.compactMap { place, key, width in
-                    text.cached(key, width: width, generation: generation).map { (place, $0) }
+                TextRasterizer.shared.drawAhead(keys.compactMap { place, key, width, ink in
+                    guard let box = text.cached(key, width: width, generation: generation) else { return nil }
+                    var place = place
+                    place.color = text.theme.color(ink, default: "text")
+                    return (place, box)
                 })
             }
         }
@@ -5500,15 +5466,19 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
                 break
             }
             let t0 = CACurrentMediaTime()
-            guard realizeVisible(prefetch: prefetch, deadline: deadline, speculative: &speculative) else { break }
+            var newlyRealized: [Element] = []
+            guard realizeVisible(prefetch: prefetch, deadline: deadline, speculative: &speculative, newlyRealized: &newlyRealized) else { break }
             let r = flushRuntime()
             removed += r.removed
             let t1 = CACurrentMediaTime()
             let anchors = lazyAnchors()
             let pins = alignment == nil ? capturePins(limit: 1, only: only, excluding: excludingAnchors) : []
-            if !committed, startsWithColdTextCache {
+            if !committed && startsWithColdTextCache {
                 layoutShapingInParallel(bounds.size, minimum: 8)
             } else {
+                if newlyRealized.count >= 3 {
+                    shapeRowsInParallel(newlyRealized, minimum: 4)
+                }
                 layoutEngine.layout(runtime.root, in: bounds.size)
             }
             if keepAnchors(anchors) { prefetchNear = true }
@@ -5556,7 +5526,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return released ? flushRuntime().removed : []
     }
 
-    private func realizeVisible(prefetch: Bool, deadline: CFTimeInterval?, speculative: inout Int) -> Bool {
+    private func realizeVisible(prefetch: Bool, deadline: CFTimeInterval?, speculative: inout Int, newlyRealized: inout [Element]) -> Bool {
         let retained = retainedAccessibilityRow()
         var changed = retained?.created == true
         let lists = runtime.lazyForEaches
@@ -5592,14 +5562,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             let grid = fe.isLazyGrid
             let visibleTop = horizontal ? top : scroller.map { visibleOffsetY($0) - offsetY } ?? top
             if !horizontal, layoutEngine.visibleReflowOnly, layoutEngine.revisitRows(of: fe, from: min(top, visibleTop), to: max(top, visibleTop) + viewport) { changed = true }
-            if committed, prewarmsListText, !isLiveResizing, !layoutEngine.visibleReflowOnly, let first = LoomRowSearch.nearest(atOrAfter: visibleTop, in: offsets) {
+            if committed, prewarmsListText, !isLiveResizing, !layoutEngine.visibleReflowOnly,
+               visibleTop + viewport * 2 >= 0, visibleTop <= (offsets.last ?? 0) + fe.rowHeightEstimate + viewport * 2,
+               let first = LoomRowSearch.nearest(atOrAfter: visibleTop, in: offsets) {
                 let rowsPerViewport = max(4, Int(viewport / max(1, fe.rowHeightEstimate)) * (fe.gridGeometry?.columns ?? 1))
                 warmTexts(fe, around: first, viewportRows: rowsPerViewport)
             }
             var pinned = -1
             if !horizontal, fe.stickyRows != nil, let (r, _) = fe.stickyHeader(top: top + fe.stickyTopInset) {
                 pinned = r
-                if !fe.isLazyRowRealized(r), runtime.realize(fe, row: r) != nil { changed = true; prefetchNear = true }
+                if !fe.isLazyRowRealized(r), let created = runtime.realize(fe, row: r) { changed = true; prefetchNear = true; newlyRealized.append(created) }
             }
             var needed = LoomRowWindow(top: top, viewport: viewport, padding: lazyViewportPadding)
             if !horizontal, let scroller, let reach = (scroller.renderObject as? ScrollLayer)?.glideAhead(at: scroller.scrollOffset.y) {
@@ -5623,7 +5595,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             var i = first
             while needed.findMissing(&i, in: fe, offsets: offsets) {
                 if probe == nil { probe = !fe.rowHeightList.contains(where: LayoutEngine.measured) }
-                runtime.realize(fe, row: i)
+                if let created = runtime.realize(fe, row: i) { newlyRealized.append(created) }
                 changed = true
                 prefetchNear = true
                 if probe == true {
@@ -5653,7 +5625,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             var spread = LoomRowSpread(below: i, above: first - 1)
             while budget > 0, let (row, isBelow) = spread.next(in: fe, offsets: offsets, within: ahead) {
                 if overBudget() { break }
-                runtime.realize(fe, row: row)
+                if let created = runtime.realize(fe, row: row) { newlyRealized.append(created) }
                 budget -= 1
                 speculative += 1
                 changed = true
@@ -5952,14 +5924,15 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             needed.cover(from: reach.lowerBound, to: reach.upperBound, origin: origin)
         }
         let offsets = fe.rowOffsets
-        let near = e.scrollOffset.y - origin + layer.glideReach
+        let model = e.scrollOffset.y, near = model - origin + layer.glideReach
         let drawsAhead = TextLayer.drawsPictures && committed && prewarmsListText && !isLiveResizing && !layoutEngine.visibleReflowOnly && warm.templates[ObjectIdentifier(fe)]?.contains(where: \.drawsAhead) == true
         if drawsAhead, let row = LoomRowSearch.nearest(atOrAfter: near - min(max(layer.glideReach, -e.frame.height), e.frame.height), in: offsets) {
             warmTexts(fe, around: row, viewportRows: max(4, Int(e.frame.height / max(1, fe.rowHeightEstimate))))
         }
         defer {
             if drawsAhead, let next = layerScrollMotion.nextGlideStep {
-                drawTextsAhead(fe, from: near, to: next.reached - origin, viewport: e.frame.height, glide: next.glide)
+                let moved = e.scrollOffset.y - model
+                drawTextsAhead(fe, from: near + moved, to: next.reached - origin + moved, viewport: e.frame.height, glide: next.glide)
             }
         }
         guard let missing = needed.missing(in: fe, offsets: offsets, limit: LoomView.glideRowsPerFrame) else { return false }
@@ -6360,7 +6333,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if pointerLockState != nil, routeCapturedPointer(event) { return }
         if let stale = pressed, !LoomView.primaryButtonDown() {
             pressed = nil
-            firedOnPress = false
             setPressed(stale, false)
         }
         guard !isRepeatedPointerMove(event) else { return }

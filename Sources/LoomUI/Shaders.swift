@@ -1758,6 +1758,18 @@ extension LoomLayer {
 }
 
 extension Renderer {
+    func loadShaders(of document: Document, ready: @escaping () -> Void) {
+        var meta = document.meta
+        var shaders = LoomShaderCode.shaders(in: meta)
+        let portableOnly = trust != .app || !LoomShaders.allowsDocumentPrograms
+        if portableOnly {
+            shaders = shaders.compactMap(LoomShaderCode.portable)
+            meta["shaderLibrary"] = nil
+        }
+        portableShaders = trust == .app ? [] : Set(shaders.map(\.name))
+        shaderLibrary = shaders.isEmpty || !LoomShaders.isAvailable ? nil : LoomShaders.library(for: meta, shaders: shaders, portableOnly: portableOnly, ready: ready)
+    }
+
     func shadedFrameInRoot(_ l: CALayer, frame: CGRect) -> CGRect? {
         var x: CALayer? = l
         while let c = x, !(c is LoomShaderSource) { x = c.superlayer }
