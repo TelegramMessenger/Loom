@@ -20,6 +20,7 @@ public struct HostPicture {
     let id: UInt32
     var next: Double?
     var scale = 1.0
+    var isLent = false
 
     public init(id: UInt32, next: Double? = nil, scale: Double = 1.0) {
         (self.id, self.next, self.scale) = (id, next, scale)
@@ -402,6 +403,8 @@ public final class Images {
 
     public var host: ((String, CGSize) -> HostPicture?)?
     var hostHandles: (String) -> Bool = { _ in false }
+    var hostIdentity: (String) -> String? = { _ in nil }
+    var hostLoads: (String, CGSize) -> Bool = { _, _ in false }
     var isWatched: (String) -> Bool = { _ in false }
     var isDrawn: () -> Bool = { true }
     var asking: (_ name: String, _ isAsking: Bool) -> Void = { _, _ in }
@@ -440,6 +443,11 @@ public final class Images {
         if held?(name) == true { return true }
         guard case let .bitmap(id, _)? = art(name) else { return false }
         return probe(id).state == 0
+    }
+
+    func sameContent(_ one: String, _ other: String) -> Bool? {
+        guard let one = hostIdentity(one), let other = hostIdentity(other) else { return nil }
+        return one == other
     }
 
     static func compilePath(_ data: String) -> LoomVector? {

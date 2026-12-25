@@ -2184,7 +2184,7 @@ public final class Painter {
         }
         let next = face(e, e.style.image)
         guard let shown = look.changes else { return paint(next, on: c) }
-        if shown.show(next, e, images, turn: turn, at: time) { contentSteps += 1 }
+        if shown.show(next, e, images, size: restingSize ?? rect.size, turn: turn, at: time) { contentSteps += 1 }
         if shown.face != next { spoil() }
         guard let swap = shown.fade else { return paint(shown.face ?? next, on: c) }
         cross(swap.transition.move, swap.progress(at: time), by: rect.size, on: c, from: {
@@ -2390,7 +2390,7 @@ public final class Painter {
 
     func hosted(_ name: String, _ c: Canvas, _ rect: CGRect, _ radii: Radii, mode: String, tint: Ink?, first: FirstPicture.Request? = nil) -> Bool {
         let asked = restingSize ?? rect.size, flying = flights?.picture(named: name) ?? swipes.picture(named: name).map { HostPicture(id: $0) }
-        let picture = flying ?? images.host?(name, asked), held = flying == nil ? first?.picture(picture, turn: turn) : nil
+        let picture = flying ?? images.host?(name, asked), held = flying == nil ? first?.picture(picture?.isLent == true ? nil : picture, turn: turn) : nil
         guard let shown = held ?? picture else {
             let pending = images.hostHandles(name)
             recording?.pictures.append(RowRecording.Picture(id: 0, stamp: 0, hosted: (name, asked), isPending: pending))

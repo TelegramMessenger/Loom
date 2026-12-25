@@ -102,12 +102,9 @@ struct LoomSourceImageState<Image: AnyObject> {
         let resamples = sameContent && !blurs && key?.scale != next.scale
         let sameShade = key.map { $0.gray == next.gray && $0.greyTint == next.greyTint } ?? true
         let sameInk = sameShade && key?.tint == next.tint
-        var fade = 0.0
-        if !resamples, hasPicture, let crossfade, let key {
-            fade = key.name == next.name ? swapFade : sameContent && swapFade == 0 ? 0 : crossfade
-        }
-        return Change(key: next, firstName: key?.name == next.name && !blurs && sameInk ? firstName : nil, fade: fade, resamples: resamples,
-                      keepsPicture: !blurs, endsFade: !sameContent || blurs, offersPicture: sameShade, clearsWhilePending: !sameContent && fade == 0)
+        let swap = LoomSourceImageChange(crossfade: resamples ? nil : crossfade, hasPicture: hasPicture && key != nil, sameContent: sameContent, sameName: key?.name == next.name, waitingFade: swapFade)
+        return Change(key: next, firstName: key?.name == next.name && !blurs && sameInk ? firstName : nil, fade: swap.fade, resamples: resamples,
+                      keepsPicture: !blurs, endsFade: !sameContent || blurs, offersPicture: sameShade, clearsWhilePending: swap.clearsWhilePending)
     }
 
     mutating func start(_ change: Change) {

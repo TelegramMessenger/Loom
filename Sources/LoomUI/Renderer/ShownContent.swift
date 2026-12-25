@@ -131,11 +131,22 @@ final class ShownContent {
         return LoomCounterRoll.Line(segments: segments, edges: edges, width: width, origin: origin)
     }
 
-    func show(_ next: Face, _ e: Element, _ images: Images, turn: Int, at time: Double) -> Bool {
+    func show(_ next: Face, _ e: Element, _ images: Images, size: CGSize, turn: Int, at time: Double) -> Bool {
         guard turn != self.turn || link !== e.link else { return false }
         let follows = follows(e, turn)
         if !follows || fade?.isRunning(at: time) == false { fade = nil }
         guard next != face else { return false }
+        if follows, let face, size.width > 0, size.height > 0, let sameContent = images.sameContent(face.name, next.name) {
+            let change = LoomSourceImageChange(crossfade: e.style.crossfadesHosted ? e.style.crossfade : nil, hasPicture: images.host?(face.name, size) != nil,
+                                               sameContent: sameContent, sameName: face.name == next.name)
+            if !change.clearsWhilePending, images.hostLoads(next.name, size) { return false }
+            guard let transition = change.transition, images.host?(next.name, size) != nil else {
+                (self.face, fade) = (next, sameContent ? fade : nil)
+                return false
+            }
+            (self.face, fade) = (next, LoomContentSwap<Face?>(from: face, transition, at: time))
+            return true
+        }
         let wasEmpty = face.map { $0.name.isEmpty || images.awaits($0.name) } ?? true
         guard follows, let face, let transition = LoomContentTransition.image(e.style.crossfade, from: wasEmpty ? .none : images.kind(face.name), to: images.kind(next.name), hosted: e.style.crossfadesHosted) else {
             (self.face, fade) = (next, nil)

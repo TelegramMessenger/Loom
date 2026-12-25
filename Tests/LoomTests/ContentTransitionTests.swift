@@ -58,6 +58,32 @@ final class ContentTransitionTests: XCTestCase {
         XCTAssertNil(image(.plain, .plain, seconds: 0))
     }
 
+    func testAPictureOfTheSourceFadesOverAnOldOneOnlyForOtherContent() {
+        func change(_ crossfade: Double?, shown: Bool = true, same: Bool = false, name: Bool = false, waiting: Double = 0) -> LoomSourceImageChange {
+            LoomSourceImageChange(crossfade: crossfade, hasPicture: shown, sameContent: same || name, sameName: name, waitingFade: waiting)
+        }
+        let rows: [(change: LoomSourceImageChange, fade: Double, clears: Bool)] = [
+            (change(0.4), 0.4, false), (change(nil), 0, true), (change(0), 0, true), (change(0.4, shown: false), 0, true),
+            (change(0.4, same: true), 0, false), (change(nil, same: true), 0, false), (change(0.4, same: true, waiting: 0.7), 0.4, false),
+            (change(0.4, name: true), 0, false), (change(0.4, name: true, waiting: 0.7), 0.7, false), (change(nil, name: true, waiting: 0.7), 0, false)
+        ]
+        for (index, row) in rows.enumerated() {
+            XCTAssertEqual([row.change.fade, row.change.transition?.duration ?? 0], [row.fade, row.fade], "row \(index)")
+            XCTAssertEqual(row.change.clearsWhilePending, row.clears, "row \(index)")
+        }
+        XCTAssertEqual(change(0.4).transition, LoomContentTransition.image(0.4, from: .hosted, to: .hosted, hosted: true))
+        var looks = 0
+        func shown() -> Bool {
+            looks += 1
+            return true
+        }
+        _ = LoomSourceImageChange(crossfade: nil, hasPicture: shown(), sameContent: false, sameName: false)
+        _ = LoomSourceImageChange(crossfade: 0.4, hasPicture: shown(), sameContent: true, sameName: false)
+        XCTAssertEqual(looks, 0)
+        _ = LoomSourceImageChange(crossfade: 0.4, hasPicture: shown(), sameContent: false, sameName: false)
+        XCTAssertEqual(looks, 1)
+    }
+
     func testASwapRunsAlongItsCurve() throws {
         let push = LoomContentSwap(from: "a", try XCTUnwrap(text("push")), at: 5), picture = LoomContentSwap(from: "a", try XCTUnwrap(LoomContentTransition.image(0.4, from: .plain, to: .plain, hosted: false)), at: 5)
         XCTAssertEqual([push.progress(at: 5), push.progress(at: 5.22), picture.progress(at: 5), picture.progress(at: 5.4)], [0, 1, 0, 1])

@@ -29,14 +29,15 @@ final class HostImageTests: XCTestCase {
     }
 
     private static var nextFrame: ((Int) -> Bool)?
+    private static var time: Double?
 
     private func capture() throws -> TestPNG.Picture {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer {
-            Self.nextFrame = nil
+            (Self.nextFrame, Self.time) = (nil, nil)
             try? FileManager.default.removeItem(at: file)
         }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 2, { frame($0, $1, $2, $3) },
+        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 2, { frame($0, $1, $2, HostImageTests.time ?? $3) },
                                         { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { HostImageTests.nextFrame?(Int($0)) ?? false }))
         return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
     }
@@ -431,6 +432,7 @@ final class HostImageTests: XCTestCase {
             case (220, 30, 20): return "red"
             case (30, 180, 20): return "green"
             case (230..., 230..., 230...): return "empty"
+            case (60...200, 50...160, ..<40): return "mixed"
             case let other: return "\(other)"
             }
         }
@@ -808,6 +810,118 @@ final class HostImageTests: XCTestCase {
         XCTAssertEqual(try ink(), [0, 0, 0, 0])
         album.arrive(red, as: "late")
         XCTAssertEqual(try ink(), [20, 30, 220, 255])
+    }
+
+    private final class Peers: LoomImageSource {
+        private(set) var asked: [String] = []
+        private var pending: [String: [(LoomPixelImage?, Bool) -> Void]] = [:]
+
+        func handles(_ name: String) -> Bool { name.hasPrefix("peer:") }
+        func contentIdentity(_ name: String) -> String { String(name.prefix { $0 != "@" }) }
+        func imageSize(_ name: String, scale: CGFloat) -> CGSize? { nil }
+
+        func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
+            asked.append("\(name) \(Int(size.width))")
+            pending[name, default: []].append(update)
+            return LoomImageRequest {}
+        }
+
+        func deliver(_ picture: LoomPixelImage?, to name: String) { pending[name]?.forEach { $0(picture, false) } }
+    }
+
+    private enum Step {
+        case asks(String, side: Int = 40)
+        case arrives(String, String?)
+        case passes(Double)
+    }
+
+    private func shown(_ modifiers: String = "", over other: String = "", inRow: Bool = false, after steps: [Step]) throws -> (color: String, asked: [String], replayed: Int) {
+        let image = "Image(name).contentMode(\"stretch\").frame(width: side, height: 40)" + modifiers
+        let body = inRow ? "ScrollView { List(spacing: 0) { for i in range(9) key i { HStack(spacing: 0) { \(image) Spacer() } } } }" : "ZStack(alignment: .topLeading) { \(other) \(image) }"
+        let window = LoomViewWindow(size: size), peers = Peers(), (red, green) = try pictures()
+        try DesktopStage(window, title: "Peers").show()
+        let view = try show(.light, peers, in: window, source: "state name = \"peer:1\"\nstate side = 40\n\(body).fillWidth().fillHeight()")
+        Self.time = 1
+        Self.nextFrame = { index in
+            guard index < steps.count else { return false }
+            switch steps[index] {
+            case let .asks(name, side):
+                view.runtime.set("name", .string(name))
+                view.runtime.set("side", .int(side))
+            case let .arrives(name, color): peers.deliver(color.map { $0 == "red" ? red : green }, to: name)
+            case let .passes(seconds): HostImageTests.time = (HostImageTests.time ?? 0) + seconds
+            }
+            return true
+        }
+        return (seen(try capture(), 0)[0], peers.asked, (view.surface as? Screen)?.painter.replayed ?? 0)
+    }
+
+    func testANewVersionIsAskedForAndReplacesTheOldOneWithoutAFadeWhenItArrives() throws {
+        let hosted = ".crossfade(0.2, hosted: true)"
+        for (modifiers, inRow) in [("", false), ("", true), (hosted, false), (hosted, true), (".holdsFirst()", false)] {
+            let label = "\(modifiers) in a row: \(inRow)", waiting: [Step] = [.arrives("peer:1", "red"), .asks("peer:1@large")] + Array(repeating: .passes(0.25), count: 4)
+            let old = try shown(modifiers, inRow: inRow, after: waiting)
+            XCTAssertEqual(old.color, "red", label)
+            XCTAssertEqual(old.asked, ["peer:1 40", "peer:1@large 40"], label)
+            if inRow, modifiers.isEmpty { XCTAssertGreaterThan(old.replayed, 0, label) }
+            XCTAssertEqual(try shown(modifiers, inRow: inRow, after: waiting + [.arrives("peer:1@large", "green")]).color, "green", label)
+            XCTAssertEqual(try shown(modifiers, inRow: inRow, after: waiting + [.arrives("peer:1@large", nil)]).color, "empty", label)
+        }
+    }
+
+    func testAPictureStaysWhileItsNewSizeLoads() throws {
+        for inRow in [false, true] {
+            let waiting: [Step] = [.arrives("peer:1", "red"), .asks("peer:1", side: 48)] + Array(repeating: .passes(0.25), count: 4)
+            let old = try shown(inRow: inRow, after: waiting)
+            XCTAssertEqual(old.color, "red", "in a row: \(inRow)")
+            XCTAssertEqual(old.asked, ["peer:1 40", "peer:1 48"], "in a row: \(inRow)")
+            if inRow { XCTAssertGreaterThan(old.replayed, 0) }
+            XCTAssertEqual(try shown(inRow: inRow, after: waiting + [.arrives("peer:1", "green")]).color, "green", "in a row: \(inRow)")
+        }
+    }
+
+    func testAPendingVersionBorrowsThePictureOfItsNameElseOfItsSizeElseTheNewest() throws {
+        let other = "Image(\"peer:1\").contentMode(\"stretch\").frame(width: 50, height: 40).margin(leading: 60)"
+        let large: [Step] = [.arrives("peer:1", "red"), .asks("peer:1@large"), .arrives("peer:1@large", "green")]
+        let borrowed: [(Step, String)] = [(.asks("peer:1@large", side: 48), "green"), (.asks("peer:1@huge"), "green"), (.asks("peer:1@huge", side: 50), "red")]
+        for (next, color) in borrowed {
+            XCTAssertEqual(try shown(over: other, after: large + [next]).color, color, "\(next)")
+        }
+    }
+
+    func testAHostedCrossfadeWaitsForTheNextPictureAndThenFades() throws {
+        let hosted = ".crossfade(0.2, hosted: true)"
+        for inRow in [false, true] {
+            let waiting: [Step] = [.arrives("peer:1", "red"), .asks("peer:2"), .passes(1)]
+            func color(_ steps: Step...) throws -> String { try shown(hosted, inRow: inRow, after: waiting + steps).color }
+            XCTAssertEqual(try color(), "red", "in a row: \(inRow)")
+            XCTAssertEqual(try color(.arrives("peer:2", "green")), "red", "in a row: \(inRow)")
+            XCTAssertEqual(try color(.arrives("peer:2", "green"), .passes(0.1)), "mixed", "in a row: \(inRow)")
+            XCTAssertEqual(try color(.arrives("peer:2", "green"), .passes(0.3)), "green", "in a row: \(inRow)")
+            XCTAssertEqual(try color(.arrives("peer:2", nil)), "empty", "in a row: \(inRow)")
+        }
+        XCTAssertEqual(try shown(hosted, after: [.arrives("peer:1", "red"), .asks("peer:2", side: 0)]).asked, ["peer:1 40"])
+        XCTAssertEqual(try shown(hosted, after: [.asks("peer:2"), .arrives("peer:2", "green")]).color, "green")
+    }
+
+    func testANewVersionOfTheIncomingPictureKeepsItsFadeGoing() throws {
+        let fading: [Step] = [.arrives("peer:1", "red"), .asks("peer:2"), .arrives("peer:2", "green"), .passes(0.05), .asks("peer:2@large")]
+        XCTAssertEqual(try shown(".crossfade(0.2, hosted: true)", after: fading + [.arrives("peer:2@large", "green"), .passes(0.05)]).color, "mixed")
+    }
+
+    func testAnotherPictureWithoutAHostedFadeLeavesNothingWhileItLoads() throws {
+        for modifiers in ["", ".crossfade(0.2)"] {
+            let empty = try shown(modifiers, after: [.arrives("peer:1", "red"), .asks("peer:2", side: 48)])
+            XCTAssertEqual(empty.color, "empty", modifiers)
+            XCTAssertEqual(empty.asked, ["peer:1 40", "peer:2 48"], modifiers)
+        }
+    }
+
+    func testANewTintOfTheSamePictureDoesNotFade() throws {
+        let tinted = ".crossfade(0.2, hosted: true).tint(side == 40 ? \"#1eb414\" : \"#dc1e14\")"
+        let steps: [Step] = [.arrives("peer:1", "red"), .asks("peer:1", side: 48), .arrives("peer:1", "red"), .passes(0.1)]
+        XCTAssertEqual(try shown(tinted, after: Array(steps.prefix(1))).color, "green")
+        XCTAssertEqual(try shown(tinted, after: steps).color, "red")
     }
 }
 #endif
