@@ -1245,6 +1245,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         mountedLayers.contains { $0.element === element && $0.isCurrent }
     }
 
+    @_spi(LoomDesktop) public func inHitShape(_ element: Element, _ point: CGPoint) -> Bool {
+        let shape = element.kind == .media ? mountedLayers.first { $0.element === element && $0.isCurrent }?.hosted as? LoomHostedHitShape : nil
+        return element.inHitShape(point, hosted: shape?.takesPointer(at: point))
+    }
+
     @discardableResult
     public func releaseNative(for element: Element) -> LoomHostView? {
         guard let host = slots?.release(element) else { return nil }
@@ -1738,7 +1743,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     private func liesUnderAnElement(_ hit: LoomHostView, at local: CGPoint) -> Bool {
         guard hit !== self, !isPresented(hit) else { return false }
         if liesUnderRaisedContent(hit, at: local) { return true }
-        guard runtime.document.uses(.aboveNatives), LoomStillPoses.foregroundHit(runtime.root, local, isRaised: isRaisedOverAll) else { return false }
+        guard runtime.document.uses(.aboveNatives), LoomStillPoses.foregroundHit(runtime.root, local, shape: inHitShape, isRaised: isRaisedOverAll) else { return false }
         guard let slot = mounted.first(where: { nativeView(for: $0).map(hit.isDescendant) == true }) else { return true }
         return !sequence(first: slot, next: \.parent).contains(where: isRaisedOverAll)
     }
@@ -1793,7 +1798,7 @@ struct LoomStillPoses: LoomHitWalkHost, LoomPaintedHitHost {
 
     func hit(_ e: Element, _ p: CGPoint, _ match: (Element) -> Bool) -> (Element, CGPoint)? { surface.hit(p, match) }
 
-    static func inHitShape(_ e: Element, _ p: CGPoint) -> Bool { !e.style.roundHit || inHitCircle(e.frame.size, p) }
+    static func inHitShape(_ e: Element, _ p: CGPoint) -> Bool { e.inHitShape(p) }
 
     static func isPosed(_ e: Element) -> Bool {
         let s = e.style

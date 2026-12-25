@@ -84,6 +84,53 @@ final class HostedPointerTests: XCTestCase {
         return heard.filter { !$0.contains("hover") }
     }
 
+    private final class Gift: LoomHostedHitShape {
+        let mountLayer: LoomHostLayer = SimpleLayer(frame: .zero)
+        func mount(in host: LoomHost?) {}
+        func update(_ element: Element, size: CGSize, scale: CGFloat, space: LoomColorSpace, theme: LoomTheme) {}
+        func takesPointer(at point: CGPoint) -> Bool { point.x < 40 }
+    }
+
+    private func gifts(over content: String, hosted: [String: String] = [:]) throws {
+        let page = try show("""
+        ZStack {
+            \(content).fillWidth().fillHeight()
+            ZStack {
+                Media("gifts").fillWidth().fillHeight().onPress { emit("press") }.onDrag { emit("drag") }.dragThreshold(0)
+            }.fillWidth().fillHeight().aboveNatives().hitThrough()
+        }.fillWidth().fillHeight()
+        """, hosted)
+        page.hostedLayers = { $0.style.image == "gifts" ? Gift() : nil }
+        draw(3)
+    }
+
+    private func pressAndMove(_ x: Float) -> [String] {
+        heard = []
+        mouse(1, x, 50, 0, 1, 0)
+        mouse(0, x + 1, 50, 1, 1, 0)
+        mouse(2, x + 1, 50, 0, 1, 0)
+        draw()
+        return heard
+    }
+
+    func testAGapBetweenGiftsLetsThePageTakeATap() throws {
+        try gifts(over: #"Rect().onTap { emit("tap") }"#)
+        XCTAssertEqual(pressAndMove(80), ["page tap"])
+    }
+
+    func testAGapBetweenGiftsLetsAHostedViewTakeATap() throws {
+        try gifts(over: #"Media("kid")"#, hosted: ["kid": #"Rect().fillWidth().fillHeight().onTap { emit("tap") }"#])
+        XCTAssertEqual(pressAndMove(80), ["kid tap"])
+    }
+
+    func testAGiftTakesThePressAndDrag() throws {
+        try gifts(over: #"Rect().onTap { emit("tap") }"#)
+        let events = pressAndMove(20)
+        XCTAssertTrue(events.contains("page press"))
+        XCTAssertTrue(events.contains("page drag"))
+        XCTAssertFalse(events.contains("page tap"))
+    }
+
     private var cursor: UInt32 { stage.screen.pointerCursorKind }
 
     func testARowKeepsItsHoverOverTheViewItHosts() throws {

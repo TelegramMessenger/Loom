@@ -1,4 +1,15 @@
+import Foundation
+
 public extension Element {
+    func inHitShape(_ point: CGPoint, hosted: Bool? = nil) -> Bool {
+        hosted ?? (!style.roundHit || Self.inHitCircle(frame.size, point))
+    }
+
+    package static func inHitCircle(_ size: CGSize, _ point: CGPoint) -> Bool {
+        let radius = min(size.width, size.height) / 2, x = point.x - size.width / 2, y = point.y - size.height / 2
+        return x * x + y * y <= radius * radius
+    }
+
     var isInteractive: Bool {
         if style.disabled && style.onTap == nil { return false }
         switch kind {

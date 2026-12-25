@@ -904,10 +904,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
         }
         #endif
-        if e.style.roundHit {
-            let radius = min(e.frame.width, e.frame.height) / 2
-            guard hypot(local.x - e.frame.width / 2, local.y - e.frame.height / 2) <= radius else { return nil }
-        }
+        guard hostInHitShape(e, local) else { return nil }
         return match(e, local) ? (e, local) : nil
     }
 

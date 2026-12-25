@@ -56,7 +56,7 @@ extension LoomView {
         LoomPresentationPlan.route(around: element, in: presentationRoutes, outermost: true)
     }
 
-    static func foregroundHit(_ element: Element, _ point: CGPoint) -> Bool { LoomStillPoses.foregroundHit(element, point) }
+    func foregroundHit(_ element: Element, _ point: CGPoint) -> Bool { LoomStillPoses.foregroundHit(element, point, shape: inHitShape) }
 
     func renders(_ element: Element, in host: LoomPresentationHost) -> Bool {
         guard let route = presentation(of: element), route.element === element, route.host === host else { return false }
