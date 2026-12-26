@@ -330,12 +330,20 @@ struct Registered {
     icon: DestroyIconGuard,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Shell {
+    window: (usize, u32),
+    dpi: u32,
+}
+
 #[derive(Default)]
 struct Tray {
     items: HashMap<u32, Registered>,
     lost: HashSet<u32>,
-    shell: Option<(usize, u32)>,
+    shell: Option<Shell>,
     watched: Option<u32>,
+    poll_for_shell: bool,
+    broadcast_pending: bool,
     retrying: bool,
     #[cfg(test)]
     ticks: usize,
@@ -380,7 +388,7 @@ fn put(id: u32, registered: Registered) {
 
 fn report(owner: &HWND) {
     TRAY.with_borrow_mut(|tray| {
-        let retry = tray.shell.is_some() && !tray.lost.is_empty();
+        let retry = if tray.shell.is_some() { !tray.lost.is_empty() } else { tray.poll_for_shell };
         if retry && !tray.retrying {
             tray.retrying = owner.SetTimer(RETRY, RETRY_INTERVAL, None).is_ok();
         } else if !retry && tray.retrying {
@@ -388,8 +396,8 @@ fn report(owner: &HWND) {
             tray.retrying = false;
         }
         let shown = tray.items.len() > tray.lost.len();
-        if shown && tray.watched.is_none() {
-            tray.watched = tray.shell.and_then(|(_, pid)| watch_process(pid));
+        if (shown || tray.poll_for_shell) && tray.watched.is_none() {
+            tray.watched = tray.shell.and_then(|shell| watch_process(shell.window.1));
         }
         stay::icon_shown(shown && tray.watched.is_some());
     });
@@ -534,17 +542,22 @@ fn refresh(owner: &HWND) {
     }
 }
 
-fn shell_changed(owner: &HWND) {
-    let now = shell_window().map(|window| (window.ptr() as usize, window.GetWindowThreadProcessId().1));
-    follow(owner, now);
+fn current_shell() -> Option<Shell> {
+    let window = shell_window()?;
+    let pid = window.GetWindowThreadProcessId().1;
+    (pid != 0).then(|| Shell { window: (window.ptr() as usize, pid), dpi: window.GetDpiForWindow() })
 }
 
-fn follow(owner: &HWND, now: Option<(usize, u32)>) {
+fn shell_changed(owner: &HWND) {
+    follow(owner, current_shell());
+}
+
+fn follow(owner: &HWND, now: Option<Shell>) {
     let before = TRAY.with_borrow_mut(|tray| std::mem::replace(&mut tray.shell, now));
-    if before != now {
+    if before.map(|shell| shell.window) != now.map(|shell| shell.window) {
         TRAY.with_borrow_mut(|tray| {
             tray.lost = tray.items.keys().copied().collect();
-            if tray.watched != now.map(|(_, pid)| pid) {
+            if tray.watched != now.map(|shell| shell.window.1) {
                 tray.watched = None;
             }
         });
@@ -559,14 +572,21 @@ fn follow(owner: &HWND, now: Option<(usize, u32)>) {
         }
     }
     refresh(owner);
+    if now.is_some() && now != before {
+        taskbar::changed(true);
+    }
 }
 
 fn taskbar_created() {
-    on_tray(|owner| {
-        TRAY.with_borrow_mut(|tray| tray.size = (0, 0));
+    let now = current_shell();
+    if TRAY.with_borrow(|tray| tray.broadcast_pending || tray.shell == now) {
+        return;
+    }
+    let pending = on_tray(|owner| {
         shell_changed(owner);
-        taskbar::changed(true);
+        TRAY.with_borrow_mut(|tray| tray.broadcast_pending = false);
     });
+    TRAY.with_borrow_mut(|tray| tray.broadcast_pending = pending);
 }
 
 fn run(ready: Sender<WindowMain>) -> AnyResult<()> {
@@ -578,10 +598,12 @@ fn run(ready: Sender<WindowMain>) -> AnyResult<()> {
         size: (0, 0),
         ..Default::default()
     });
-    loom_win32_shell::session::on_broadcast(RegisterWindowMessage("TaskbarCreated")?, taskbar_created)?;
+    let broadcast = loom_win32_shell::session::on_broadcast(RegisterWindowMessage("TaskbarCreated")?, taskbar_created)?;
+    TRAY.with_borrow_mut(|tray| tray.poll_for_shell = !broadcast);
     let (created, called) = (window.clone(), window.clone());
     window.on().wm_create(move |_| {
         shell_changed(created.hwnd());
+        report(created.hwnd());
         let _ = ready.send(created.clone());
         Ok(0)
     });
@@ -598,7 +620,12 @@ fn run(ready: Sender<WindowMain>) -> AnyResult<()> {
     window.on().wm_timer(RETRY, || {
         #[cfg(test)]
         TRAY.with_borrow_mut(|tray| tray.ticks += 1);
-        on_tray(show_lost);
+        on_tray(|owner| {
+            shell_changed(owner);
+            if TRAY.with_borrow(|tray| tray.shell.is_some()) {
+                show_lost(owner);
+            }
+        });
         Ok(())
     });
     let result = window.run_main(Some(co::SW::HIDE)).map(|_| ());
@@ -976,10 +1003,32 @@ mod tests {
             assert_eq!(tray_state(), (0, 2));
             thread::sleep(Duration::from_millis(1300));
             assert_eq!(tray_state(), (0, 2));
-            taskbar_created();
+            assert!(on_tray(|_| taskbar_created()));
             wait_for_icon(1);
             assert!(is_shown(2));
             assert_eq!(*lock(&EVENTS), [LOST, TASKBAR]);
+            let (done, wait) = mpsc::channel();
+            assert!(on_tray(move |_| {
+                let quiet = (0..100).all(|_| {
+                    taskbar_created();
+                    !TRAY.with_borrow(|tray| tray.broadcast_pending)
+                });
+                let _ = done.send(quiet);
+            }));
+            assert!(wait.recv_timeout(WAIT).unwrap());
+            assert_quiet();
+
+            let (done, wait) = mpsc::channel();
+            assert!(on_tray(move |owner| {
+                TRAY.with_borrow_mut(|tray| tray.poll_for_shell = true);
+                follow(owner, None);
+                let _ = done.send(TRAY.with_borrow(|tray| tray.shell.is_none() && tray.retrying));
+            }));
+            assert!(wait.recv_timeout(WAIT).unwrap());
+            wait_for_icon(1);
+            assert!(is_shown(2));
+            assert_eq!(*lock(&EVENTS), [LOST, TASKBAR, LOST, TASKBAR]);
+            assert!(tray_state().0 > 0);
             assert_quiet();
         });
     }
