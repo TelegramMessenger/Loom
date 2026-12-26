@@ -8,6 +8,9 @@ import time
 parser = argparse.ArgumentParser(description="Replay the Swift soundFile and audioPayload input generators against both release readers.")
 parser.add_argument("build", type=Path, help="output of compare.py")
 parser.add_argument("--swift-tree", type=Path, help="independent Loom checkout containing the original fuzzer")
+generation = parser.add_mutually_exclusive_group()
+generation.add_argument("--prepare-only", action="store_true", help="compile the original Swift input generator and exit")
+generation.add_argument("--generator", type=Path, help="use an already built Swift input generator")
 parser.add_argument("--seconds", type=int, default=3600)
 parser.add_argument("--seed", type=int, default=360)
 parser.add_argument("--first", type=int, default=0)
@@ -50,7 +53,15 @@ directory.mkdir(exist_ok=True)
 (directory / "main.swift").write_text(driver)
 suffix = ".exe" if os.name == "nt" else ""
 generator = directory / ("generate" + suffix)
-subprocess.run([os.getenv("SWIFTC", "swiftc"), "-O", "-j", "6", "-module-cache-path", out / "modules", directory / "main.swift", "-o", generator], check=True, cwd=directory)
+if args.generator:
+    generator = args.generator.resolve()
+    if not generator.is_file():
+        parser.error(f"generator does not exist: {generator}")
+else:
+    subprocess.run([os.getenv("SWIFTC", "swiftc"), "-O", "-j", "6", "-module-cache-path", out / "modules", directory / "main.swift", "-o", generator], check=True, cwd=directory)
+if args.prepare_only:
+    print(generator)
+    raise SystemExit(0)
 programs = [out / ("swift-reference" + suffix), out / "target/release/examples" / ("compare" + suffix)]
 index = args.first
 accepted = refused = 0

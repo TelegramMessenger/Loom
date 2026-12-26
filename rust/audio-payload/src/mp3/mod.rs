@@ -576,6 +576,7 @@ pub fn decode_mp3(input: &[u8], limits: Limits) -> Result<Payload, Error> {
         f.header.rate(),
         f.channels,
         packets,
+        f.header.granules() * 576,
         f.skipped,
         f.end,
         input.len(),

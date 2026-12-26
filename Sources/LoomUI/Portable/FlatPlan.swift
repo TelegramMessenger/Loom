@@ -2,11 +2,11 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
-protocol FlatText {
+package protocol FlatText {
     var size: CGSize { get }
 }
 
-protocol FlatTheme {
+package protocol FlatTheme {
     associatedtype Text: FlatText
     associatedtype Shaper
     associatedtype Corners
@@ -22,7 +22,7 @@ protocol FlatTheme {
     static func prepared(_ vector: LoomVector) -> Prepared
 }
 
-enum FlatOp<Theme: FlatTheme> {
+package enum FlatOp<Theme: FlatTheme> {
     case fill(CGRect, LoomColor, CGFloat, ellipse: Bool)
     case drawnFill(CGRect, LoomColor, Theme.Corners)
     case stroke(CGRect, LoomColor, CGFloat, CGFloat)
@@ -67,14 +67,14 @@ enum FlatOp<Theme: FlatTheme> {
     }
 }
 
-struct FlatDrawing<Theme: FlatTheme> {
-    typealias Op = FlatOp<Theme>
+package struct FlatDrawing<Theme: FlatTheme> {
+    package typealias Op = FlatOp<Theme>
 
-    private(set) var ops: [Op] = []
+    package private(set) var ops: [Op] = []
     private(set) var overlays: [[Op]] = []
     private var levels = FlatLevels()
 
-    init() {}
+    package init() {}
 
     init(_ e: Element, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?, isLifted: (Element) -> Bool, skipRootBackground: Bool = false) {
         visit(e, origin: CGPoint(x: -e.frame.minX, y: -e.frame.minY), theme: theme, grid: grid, shaper: shaper, isLifted: isLifted, root: true, skipBackground: skipRootBackground)
@@ -129,7 +129,7 @@ struct FlatDrawing<Theme: FlatTheme> {
         for c in e.children { visit(c, origin: childOrigin, theme: theme, grid: grid, shaper: shaper, isLifted: isLifted) }
     }
 
-    private mutating func paint(_ e: Element, _ s: ElementStyle, in r: CGRect, alpha: CGFloat, roundsImage: Bool, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?, skipBackground: Bool = false) {
+    package mutating func paint(_ e: Element, _ s: ElementStyle, in r: CGRect, alpha: CGFloat, roundsImage: Bool, theme: Theme, grid: LoomInterfaceScale, shaper: Theme.Shaper?, skipBackground: Bool = false) {
         func color(_ c: LoomColor) -> LoomColor { alpha < 1 ? Theme.faded(c, by: alpha) : c }
         switch e.kind {
         case .circle:

@@ -35,6 +35,7 @@ pub mod contract;
 pub mod dump;
 mod error;
 pub mod features;
+pub mod formatter;
 mod lexer;
 pub mod libraries;
 mod parser;

@@ -12,15 +12,23 @@ fn case_name(value: impl Debug) -> String {
 
 fn quoted(s: &str) -> String {
     let mut out = String::from("\"");
-    for c in s.chars() {
+    for (index, c) in s.char_indices() {
         match c {
             '\0' => out.push_str("\\0"),
             '\t' => out.push_str("\\t"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
-            '"' | '\\' => {
+            '"' | '\\' | '\'' => {
                 out.push('\\');
                 out.push(c);
+            }
+            c if index == 0 && crate::text::extends(c) => {
+                let code = c as u32;
+                if code <= 0xffff {
+                    let _ = write!(out, "\\u{{{code:04X}}}");
+                } else {
+                    let _ = write!(out, "\\u{{{code:08X}}}");
+                }
             }
             c if c.is_control() => {
                 let _ = write!(out, "\\u{{{:02X}}}", c as u32);
@@ -41,7 +49,7 @@ fn value(v: &Value) -> String {
         Value::Null => "null".into(),
         Value::Bool(b) => format!("bool({b})"),
         Value::Int(i) => format!("int({i})"),
-        Value::Double(d) => format!("double({d:?})"),
+        Value::Double(d) => format!("double({})", crate::number::description(*d)),
         Value::String(s) => format!("string({})", quoted(s)),
         Value::List(items) => format!("list({})", array(items.iter().map(value))),
         Value::Record(r) => format!(

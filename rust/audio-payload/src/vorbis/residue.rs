@@ -8,6 +8,7 @@ pub(super) struct Residue {
     classes: usize,
     chooser: usize,
     choices: usize,
+    class_words: Vec<u8>,
     table: Vec<[Option<usize>; 8]>,
     passes: usize,
 }
@@ -62,7 +63,22 @@ impl Residue {
                     .ok_or(Error::BadFormat)?;
             }
         }
+        let mut class_words = Vec::new();
+        if classes > 1 && choices <= 8192 {
+            let count = choices
+                .checked_mul(book.dimensions)
+                .ok_or(Error::BadFormat)?;
+            class_words.resize(count, 0);
+            for (value, word) in class_words.chunks_exact_mut(book.dimensions).enumerate() {
+                let mut digit = value;
+                for place in word.iter_mut().rev() {
+                    *place = (digit % classes) as u8;
+                    digit /= classes;
+                }
+            }
+        }
         Ok(Self {
+            class_words,
             kind,
             start,
             end,
@@ -145,7 +161,10 @@ impl Residue {
                         if v >= self.choices {
                             return None;
                         }
-                        if self.classes > 1 {
+                        if !self.class_words.is_empty() {
+                            let start = v * step;
+                            row[p..end].copy_from_slice(&self.class_words[start..start + end - p]);
+                        } else if self.classes > 1 {
                             for k in (p..p + step).rev() {
                                 if k < parts {
                                     row[k] = (v % self.classes) as u8;
@@ -187,6 +206,33 @@ impl Residue {
                 }
             }
         } else {
+            fn add_words<const N: usize>(
+                b: &mut Bits<'_>,
+                book: &Book,
+                to: &mut [f32],
+            ) -> Option<()> {
+                let (groups, rest) = to.as_chunks_mut::<N>();
+                let values = book.values.as_chunks::<N>().0;
+                for samples in groups {
+                    let entry = &values[book.place(b)?];
+                    for k in 0..N {
+                        samples[k] += entry[k];
+                    }
+                }
+                if !rest.is_empty() {
+                    let entry = &values[book.place(b)?];
+                    for (sample, v) in rest.iter_mut().zip(entry) {
+                        *sample += v;
+                    }
+                }
+                Some(())
+            }
+            match dim {
+                2 => return add_words::<2>(b, book, to),
+                4 => return add_words::<4>(b, book, to),
+                8 => return add_words::<8>(b, book, to),
+                _ => {}
+            }
             for chunk in to.chunks_mut(dim) {
                 let entry = book.place(b)?;
                 for (s, &v) in chunk.iter_mut().zip(&book.values[entry * dim..]) {

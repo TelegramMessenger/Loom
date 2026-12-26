@@ -93,7 +93,7 @@ impl Codegen<'_> {
         Ok(self.intern(code))
     }
 
-    fn intern(&mut self, mut code: Vec<Instr>) -> i32 {
+    pub(super) fn intern(&mut self, mut code: Vec<Instr>) -> i32 {
         if code.iter().any(|i| matches!(i,Instr::Push(v) if !self.count_value(v))) {
             code.clear();
             code.push(Instr::Push(Value::Null));
@@ -112,7 +112,7 @@ impl Codegen<'_> {
         self.constant_into(e, scope, &mut code)
     }
 
-    fn constant_into(&mut self, e: &Ast, scope: &Scope, code: &mut Vec<Instr>) -> Result<Option<Value>> {
+    pub(super) fn constant_into(&mut self, e: &Ast, scope: &Scope, code: &mut Vec<Instr>) -> Result<Option<Value>> {
         if let Ast::Literal(value) = e {
             self.fold_exceeded = false;
             return Ok(Some(value.clone()));
@@ -180,6 +180,9 @@ impl Codegen<'_> {
                     self.emit(&length, &Scope::root(0), code)?;
                 } else if let Some(&slot) = self.slots.get(name).filter(|_| scope.module() == 0) {
                     code.push(Instr::Slot(slot));
+                } else if name == "focusedField" {
+                    self.uses_focus = true;
+                    code.push(Instr::Slot(self.file.state.len() as i32));
                 } else if !self.emit_module_constant(name, scope, code)? {
                     return Err(error(format!("unknown name {name}"), Some(*l)));
                 }

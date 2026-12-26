@@ -1,4 +1,3 @@
-use crate::view::is_role;
 use crate::{Prop, PropKey, PropValue, Value};
 
 use super::lint::edit_distance;
@@ -328,6 +327,116 @@ impl Codegen<'_> {
         }
         refuse(Kind::Modifier, &m.name, Some(m.loc))?;
         match m.name.as_str() {
+            "accessibilityAdjustable" => {
+                let (mut increment, mut decrement) = (None, None);
+                for a in &m.args {
+                    match (a.label.as_deref(), &a.value) {
+                        (Some("increment"), ArgValue::Action(block)) if increment.is_none() => {
+                            increment = Some(block.clone())
+                        }
+                        (Some("decrement"), ArgValue::Action(block)) if decrement.is_none() => {
+                            decrement = Some(block.clone())
+                        }
+                        _ => {
+                            return Err(error(
+                                "accessibilityAdjustable takes increment: { … } and decrement: { … }",
+                                a.loc.or(Some(m.loc)),
+                            ));
+                        }
+                    }
+                }
+                let (Some(yes), Some(no)) = (increment, decrement) else {
+                    return Err(error(
+                        "accessibilityAdjustable needs both increment: { … } and decrement: { … }",
+                        Some(m.loc),
+                    ));
+                };
+                return self.action_prop(
+                    PropKey::OnAccessibilityAdjust,
+                    &[Stmt::IfElse(Ast::Ident("#increment".into(), m.loc), yes, no)],
+                    scope,
+                    false,
+                    props,
+                );
+            }
+            "grayscale" => {
+                let usage = "grayscale takes linear: and applies to an Image; .colorEffect(\"grayscale\", amount) is the shader";
+                let [Arg { label: Some(label), value: ArgValue::Expr(e), .. }] = m.args.as_slice() else {
+                    return Err(error(usage, Some(m.loc)));
+                };
+                if label != "linear" {
+                    return Err(error(usage, Some(m.loc)));
+                }
+                props.push(Prop::new(PropKey::Grayscale, self.prop_value(e, scope)?));
+                return Ok(());
+            }
+            "glyphRange" => {
+                let [
+                    Arg { label: None, value: ArgValue::Expr(from), .. },
+                    Arg { label: None, value: ArgValue::Expr(to), .. },
+                ] = m.args.as_slice()
+                else {
+                    return Err(error(
+                        "glyphRange takes the first and the end UTF-16 index of the glyphs to draw: glyphRange(from, to)",
+                        Some(m.loc),
+                    ));
+                };
+                props.push(Prop::new(
+                    PropKey::GlyphRange,
+                    self.prop_value(&Ast::List(vec![from.clone(), to.clone()]), scope)?,
+                ));
+                return Ok(());
+            }
+            "renderingMode" | "hitShape" => {
+                let (first, second) =
+                    if m.name == "renderingMode" { ("original", "template") } else { ("circle", "rect") };
+                let invalid = || error(format!("{} takes \"{first}\" or \"{second}\"", m.name), Some(m.loc));
+                let [Arg { label: None, value: ArgValue::Expr(e), .. }] = m.args.as_slice() else {
+                    return Err(invalid());
+                };
+                if let Some(v) = self.constant(e, scope)?
+                    && v.as_str() != Some(first)
+                    && v.as_str() != Some(second)
+                {
+                    return Err(invalid());
+                }
+            }
+            "flightTarget" => {
+                let mut fields = Vec::new();
+                for (index, a) in m.args.iter().enumerate() {
+                    let place = a.loc.or(Some(m.loc));
+                    let ArgValue::Expr(e) = &a.value else {
+                        return Err(error("flightTarget takes values, not actions", place));
+                    };
+                    let label = a.label.as_deref().unwrap_or(if index == 0 { "id" } else { "" });
+                    if !matches!(label, "id" | "hold" | "content" | "standIn") {
+                        return Err(error(
+                            "flightTarget takes the flight id, hold: seconds, content: [x, y, w, h] and standIn: bool",
+                            place,
+                        ));
+                    }
+                    fields.push((label.to_owned(), e.clone()));
+                }
+                if !fields.iter().any(|(k, _)| k == "id") {
+                    return Err(error(
+                        "flightTarget needs the flight id: flightTarget(\"send\", hold: 0.5)",
+                        Some(m.loc),
+                    ));
+                }
+                props.push(Prop::new(PropKey::FlightTarget, self.prop_value(&Ast::Record(fields), scope)?));
+                return Ok(());
+            }
+            "secretText" => {
+                if let Some(index) = m.args.iter().position(|a| a.label.as_deref() == Some("format")) {
+                    let mut plain = m.clone();
+                    let arg = plain.args.remove(index);
+                    let (ArgValue::Expr(e), 1) = (arg.value, plain.args.len()) else {
+                        return Err(error("secretText takes a name, then format:", Some(m.loc)));
+                    };
+                    props.push(Prop::new(PropKey::SecretFormat, self.prop_value(&e, scope)?));
+                    return self.modifier(&plain, props, scope);
+                }
+            }
             "onChange" if m.args.iter().any(|a| a.label.as_deref() == Some("of")) => {
                 let usage = ".onChange(of: value) { … } takes one value and one action block, which reads newValue and oldValue";
                 let watched = m.args.iter().find(|a| a.label.as_deref() == Some("of"));
@@ -624,6 +733,8 @@ impl Codegen<'_> {
             let key = match a.label.as_deref() {
                 Some("shape") if shape => Some(PropKey::Mask),
                 Some(label) => match m.name.as_str() {
+                    "onLongPress" if label == "delay" => Some(PropKey::LongPressDelay),
+                    "onLongPress" => None,
                     "counter" => match label {
                         "count" => Some(PropKey::CounterCount),
                         "kerned" => Some(PropKey::CounterKerned),
@@ -692,17 +803,6 @@ impl Codegen<'_> {
                 props.push(Prop::new(PropKey::Binding, value));
             } else {
                 let value = self.prop_value(e, scope)?;
-                if k == PropKey::AccessibilityRole
-                    && let PropValue::Constant(Value::String(role)) = &value
-                    && !is_role(role)
-                {
-                    return Err(error(
-                        format!(
-                            "unknown role \"{role}\"; use button, checkBox, radioButton, switch, heading, staticText, link, image, slider, progressIndicator, group, groupWithChildren, buttonWithChildren, tabGroup or none"
-                        ),
-                        Some(m.loc),
-                    ));
-                }
                 if k == PropKey::BorderBackground
                     && let PropValue::Constant(v) = &value
                     && !matches!(v.as_str(), Some("inner" | "outer"))
@@ -747,11 +847,14 @@ impl Codegen<'_> {
         let names: &[&str] = match key {
             OnChange => &["newValue"],
             OnChangeOf => &["newValue", "oldValue"],
+            OnAccessibilityAdjust => &["#increment"],
             OnLink => &["url"],
-            OnDrag => &["dx", "dy", "ended", "x", "y"],
+            OnDrag => &["dx", "dy", "ended", "x", "y", "vx", "vy", "began", "modifiers"],
             OnReveal | OnAccessibilityAction => &["action"],
             OnSwipe => &["direction"],
             OnHover => &["hovering"],
+            OnFlight => &["landing"],
+            OnTextAction => &["phase", "id", "payload", "x", "y", "width", "height"],
             OnRemove => &["id"],
             OnFocus => &["focused", "responder", "animated"],
             OnDrop => &["kinds", "files", "text", "pasteboard"],
@@ -760,7 +863,9 @@ impl Codegen<'_> {
             OnPress => &["pressed", "x", "y"],
             OnMagnify => &["magnification", "ended", "x", "y", "cancelled"],
             OnRotate => &["degrees", "ended", "x", "y", "cancelled"],
-            OnScroll => &["dx", "dy", "phase", "momentum", "x", "y", "t", "precise", "modifiers"],
+            OnScroll => {
+                &["dx", "dy", "phase", "momentum", "x", "y", "t", "precise", "modifiers", "inverted", "momentumPhase"]
+            }
             OnLook => &["dx", "dy", "locked"],
             OnMove => &["from", "to"],
             OnScrub => &["phase", "value"],

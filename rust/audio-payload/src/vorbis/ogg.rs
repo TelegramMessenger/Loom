@@ -1,5 +1,5 @@
 use crate::Error;
-use std::{ops::Range, sync::LazyLock};
+use std::ops::Range;
 
 pub(super) struct Mark {
     pub packets: usize,
@@ -11,15 +11,56 @@ pub(super) struct File {
     pub packets: Vec<Range<usize>>,
     pub marks: Vec<Mark>,
 }
-static CRC: LazyLock<[u32; 256]> = LazyLock::new(|| {
-    std::array::from_fn(|i| {
-        let mut v = (i as u32) << 24;
-        for _ in 0..8 {
-            v = (v << 1) ^ if v & 0x80000000 != 0 { 0x04c11db7 } else { 0 };
+const CRC: [[u32; 256]; 8] = {
+    let mut table = [[0; 256]; 8];
+    let mut i = 0;
+    while i < 256 {
+        let mut value = (i as u32) << 24;
+        let mut bit = 0;
+        while bit < 8 {
+            value = (value << 1)
+                ^ if value & 0x80000000 != 0 {
+                    0x04c11db7
+                } else {
+                    0
+                };
+            bit += 1;
         }
-        v
-    })
-});
+        table[0][i] = value;
+        i += 1;
+    }
+    let mut stage = 1;
+    while stage < 8 {
+        let mut i = 0;
+        while i < 256 {
+            let old = table[stage - 1][i];
+            table[stage][i] = (old << 8) ^ table[0][(old >> 24) as usize];
+            i += 1;
+        }
+        stage += 1;
+    }
+    table
+};
+
+fn update_crc(mut crc: u32, bytes: &[u8]) -> u32 {
+    let (words, tail) = bytes.as_chunks::<8>();
+    for &[a, b, c, d, e, f, g, h] in words {
+        let [w, x, y, z] = crc.to_be_bytes();
+        crc = CRC[7][usize::from(a ^ w)]
+            ^ CRC[6][usize::from(b ^ x)]
+            ^ CRC[5][usize::from(c ^ y)]
+            ^ CRC[4][usize::from(d ^ z)]
+            ^ CRC[3][usize::from(e)]
+            ^ CRC[2][usize::from(f)]
+            ^ CRC[1][usize::from(g)]
+            ^ CRC[0][usize::from(h)];
+    }
+    for &b in tail {
+        crc = (crc << 8) ^ CRC[0][usize::from((crc >> 24) as u8 ^ b)];
+    }
+    crc
+}
+
 impl File {
     pub fn parse(input: &[u8]) -> Result<Self, Error> {
         let mut data = input;
@@ -69,11 +110,7 @@ impl File {
             if serial != Some(id) || over {
                 continue;
             }
-            let mut crc = 0u32;
-            for (i, &b) in page.iter().enumerate() {
-                let b = if (22..26).contains(&i) { 0 } else { b };
-                crc = (crc << 8) ^ CRC[usize::from((crc >> 24) as u8 ^ b)];
-            }
+            let crc = update_crc(update_crc(update_crc(0, &page[..22]), &[0; 4]), &page[26..]);
             let expected =
                 u32::from_le_bytes(head[22..26].try_into().map_err(|_| Error::Truncated)?);
             let seq = u32::from_le_bytes(head[18..22].try_into().map_err(|_| Error::Truncated)?);

@@ -405,7 +405,10 @@ pub fn decode_flac(input: &[u8], limits: Limits) -> Result<Payload, Error> {
     if total > longest {
         return Err(Error::LimitExceeded);
     }
-    let mut planes: Vec<Vec<f32>> = (0..channels).map(|_| Vec::new()).collect();
+    let capacity = total
+        .min(input.len().saturating_mul(8) / channels)
+        .min(1 << 20);
+    let mut planes = crate::track::planes(channels, capacity)?;
     let mut scratch = vec![vec![0i32; block]; channels];
     let mut last: Option<Header> = None;
     while if total > 0 {

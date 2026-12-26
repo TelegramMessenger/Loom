@@ -3,7 +3,7 @@ use crate::{Error, bits::Bits};
 pub(crate) struct Alac {
     pub(crate) rate: u32,
     pub(crate) channels: usize,
-    frame_length: usize,
+    pub(crate) frame_length: usize,
     depth: u32,
     multiplier: u64,
     history: u64,

@@ -32,6 +32,7 @@ impl Codec {
                     rate,
                     channels,
                     packets,
+                    1024,
                     skipped,
                     end,
                     file_size,
@@ -43,6 +44,7 @@ impl Codec {
                 rate,
                 channels,
                 packets,
+                d.frame_length,
                 skipped,
                 end,
                 file_size,
@@ -53,10 +55,28 @@ impl Codec {
     }
 }
 
+pub(crate) fn planes(channels: usize, capacity: usize) -> Result<Vec<Vec<f32>>, Error> {
+    (0..channels)
+        .map(|index| {
+            let size = if index == 0 {
+                capacity.checked_mul(channels).ok_or(Error::LimitExceeded)?
+            } else {
+                capacity
+            };
+            let mut plane = Vec::new();
+            plane
+                .try_reserve_exact(size)
+                .map_err(|_| Error::LimitExceeded)?;
+            Ok(plane)
+        })
+        .collect()
+}
+
 pub(crate) fn decode(
     rate: u32,
     channels: usize,
     packets: Vec<&[u8]>,
+    packet_frames: usize,
     skipped: usize,
     end: usize,
     file_size: usize,
@@ -87,7 +107,12 @@ pub(crate) fn decode(
     if unheard > longest {
         return Err(Error::LimitExceeded);
     }
-    let mut planes = vec![Vec::new(); channels];
+    let capacity = packets
+        .len()
+        .saturating_mul(packet_frames)
+        .min(longest.min(valid).saturating_add(packet_frames))
+        .min(1 << 20);
+    let mut planes = planes(channels, capacity)?;
     for packet in packets {
         read(packet, &mut planes)?;
         let silent = unheard.min(planes[0].len());
@@ -121,6 +146,16 @@ pub(crate) fn decode(
     for plane in iter {
         samples.extend_from_slice(&plane[..frames]);
     }
+    clip(&mut samples)?;
+    Ok(crate::Payload {
+        rate,
+        channels: channels as i64,
+        frames: frames as i64,
+        samples,
+    })
+}
+
+pub(crate) fn clip(samples: &mut [f32]) -> Result<(), Error> {
     let peak = samples.iter().fold(0u32, |peak, sample| {
         peak.max(sample.to_bits() & 0x7fff_ffff)
     });
@@ -128,14 +163,9 @@ pub(crate) fn decode(
         if peak >= f32::INFINITY.to_bits() {
             return Err(Error::BadSamples);
         }
-        for sample in &mut samples {
+        for sample in samples {
             *sample = sample.clamp(-4.0, 4.0);
         }
     }
-    Ok(crate::Payload {
-        rate,
-        channels: channels as i64,
-        frames: frames as i64,
-        samples,
-    })
+    Ok(())
 }
