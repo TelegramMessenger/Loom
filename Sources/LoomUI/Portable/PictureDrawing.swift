@@ -7,7 +7,7 @@ public struct LoomPictureDrawing {
     public enum Blend { case normal, copy, softLight, sourceIn, destinationIn, destinationOut, difference }
 
     public struct Mask: Equatable {
-        public enum Shape {
+        public enum Shape: Equatable {
             case image(LoomPixelImage, Quality)
             case roundedRect(cornerRadius: CGFloat)
             case path(String, box: CGSize)
@@ -16,16 +16,6 @@ public struct LoomPictureDrawing {
         public let shape: Shape
         public let rect: CGRect
         public let transform: CGAffineTransform
-
-        public static func == (lhs: Mask, rhs: Mask) -> Bool {
-            guard lhs.rect == rhs.rect, lhs.transform == rhs.transform else { return false }
-            switch (lhs.shape, rhs.shape) {
-            case let (.image(image, quality), .image(other, otherQuality)): return image === other && quality == otherQuality
-            case let (.roundedRect(radius), .roundedRect(other)): return radius == other
-            case let (.path(data, box), .path(other, otherBox)): return box == otherBox && data == other
-            default: return false
-            }
-        }
     }
 
     public enum Content {

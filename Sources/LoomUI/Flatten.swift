@@ -344,44 +344,6 @@ struct BareFlatTextKey: Hashable {
         self.space = space
     }
 
-    static func == (lhs: BareFlatTextKey, rhs: BareFlatTextKey) -> Bool {
-        lhs.boxSerial == rhs.boxSerial &&
-        lhs.width == rhs.width &&
-        lhs.height == rhs.height &&
-        lhs.rectX == rhs.rectX &&
-        lhs.rectY == rhs.rectY &&
-        lhs.rectWidth == rhs.rectWidth &&
-        lhs.rectHeight == rhs.rectHeight &&
-        lhs.scale == rhs.scale &&
-        lhs.align == rhs.align &&
-        lhs.palette == rhs.palette &&
-        lhs.insetTop == rhs.insetTop &&
-        lhs.insetLeading == rhs.insetLeading &&
-        lhs.insetBottom == rhs.insetBottom &&
-        lhs.insetTrailing == rhs.insetTrailing &&
-        lhs.color == rhs.color &&
-        lhs.space == rhs.space
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(boxSerial)
-        hasher.combine(width)
-        hasher.combine(height)
-        hasher.combine(rectX)
-        hasher.combine(rectY)
-        hasher.combine(rectWidth)
-        hasher.combine(rectHeight)
-        hasher.combine(scale)
-        hasher.combine(align)
-        hasher.combine(palette)
-        hasher.combine(insetTop)
-        hasher.combine(insetLeading)
-        hasher.combine(insetBottom)
-        hasher.combine(insetTrailing)
-        hasher.combine(CFHash(color))
-        hasher.combine(CFHash(space))
-    }
-
     func image(box: TextBox, rect: CGRect, inset: Insets, align: Align) -> CGImage? {
         if let hit = BareFlatTextKey.cache.get(self) { return hit }
         let ops: [DrawOp] = [.text(rect, box, color, inset, align)]

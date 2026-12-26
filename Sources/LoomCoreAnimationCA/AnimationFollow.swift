@@ -147,16 +147,13 @@ package final class LoomFollowHub {
 
 extension LoomFollowGeometry {
     package init?(source: CALayer, target: LoomFollowTarget) {
-        self.init(source: source, target: target.layer, space: target.space)
-    }
-
-    init?(source: CALayer, target: CALayer, space: CALayer) {
         guard let from = source.superlayer else { return nil }
+        let space = target.space
         let origin = space.convert(CGPoint.zero, from: from)
         let x = space.convert(CGPoint(x: 1, y: 0), from: from)
         let y = space.convert(CGPoint(x: 0, y: 1), from: from)
         let center = space.convert(source.position, from: from)
-        self.init(origin: origin, unitX: x, unitY: y, source: center, follower: target.position)
+        self.init(origin: origin, unitX: x, unitY: y, source: center, follower: target.layer.position)
     }
 }
 
@@ -234,15 +231,15 @@ package enum LoomNativeFollow {
         return true
     }
 
-    private static func blurs(_ animation: CAAnimation) -> Bool {
-        if let group = animation as? CAAnimationGroup { return group.animations?.contains(where: blurs) ?? false }
-        return (animation as? CAPropertyAnimation)?.keyPath == LoomBlur.keyPath
+    package static func animates(_ animation: CAAnimation, _ keyPath: String) -> Bool {
+        if let group = animation as? CAAnimationGroup { return group.animations?.contains { animates($0, keyPath) } ?? false }
+        return (animation as? CAPropertyAnimation)?.keyPath == keyPath
     }
 
     private static let followedBlurName = "loom.follow.blur"
 
     private static func followBlur(_ desired: [String: CAAnimation], on target: CALayer) {
-        let wants = desired.values.contains(where: blurs)
+        let wants = desired.values.contains { animates($0, LoomBlur.keyPath) }
         let installed = target.filters?.contains { ($0 as? NSObject)?.value(forKey: "name") as? String == "gaussianBlur" } ?? false
         if wants, !installed {
             target.filters = (target.filters ?? []) + [LoomBlur.filter(0)]
@@ -270,28 +267,14 @@ package enum LoomNativeFollow {
     }
 
     package static func matchedMirrors(position: CAAnimation, size: CAAnimation?, source: CALayer, target: LoomFollowTarget, stamp: LoomFollowStamp) -> LoomFollowedAnimations {
-        LoomFollowedAnimations(matchedTracks(position: position, size: size, source: source, target: target.layer, space: target.space, stamp: stamp))
-    }
-
-    private static func matchedTracks(position: CAAnimation, size: CAAnimation?, source: CALayer, target: CALayer, space: CALayer, stamp: LoomFollowStamp) -> [String: CAAnimation] {
         guard let basic = position as? CABasicAnimation, !basic.isAdditive, let from = (basic.fromValue as? NSValue)?.pointValue,
-              let g = LoomFollowGeometry(source: source, target: target, space: space) else { return [:] }
+              let g = LoomFollowGeometry(source: source, target: target) else { return LoomFollowedAnimations() }
         let endSize = source.bounds.size
         let startSize = ((size as? CABasicAnimation)?.fromValue as? NSValue)?.sizeValue ?? endSize
         var move = LoomFollowedMove()
         move.add(position: from, to: source.position)
         move.add(bounds: CGRect(origin: .zero, size: startSize), to: CGRect(origin: .zero, size: endSize), anchor: source.anchorPoint)
-        var result: [String: CAAnimation] = [:]
-        for (axis, offset) in move.startOffsets(in: g) {
-            guard let step = basic.copy() as? CABasicAnimation else { continue }
-            step.keyPath = axis.keyPath
-            step.fromValue = NSNumber(value: offset)
-            step.toValue = NSNumber(value: 0)
-            step.byValue = nil
-            step.isAdditive = true
-            result[axis.suffix] = retimed(step, original: basic, source: source, target: target, stamp: stamp)
-        }
-        return result
+        return additiveSteps(move, in: g, step: basic, original: basic, source: source, target: target.layer, stamp: stamp)
     }
 
     package static func moveStep(_ animation: CAAnimation?) -> CABasicAnimation? {
@@ -308,17 +291,13 @@ package enum LoomNativeFollow {
     }
 
     package static func moveMirrors(position: CAAnimation?, bounds: CAAnimation?, source: CALayer, target: LoomFollowTarget, stamp: LoomFollowStamp, aboutCenter: Bool) -> LoomFollowedAnimations {
-        LoomFollowedAnimations(moveTracks(position: position, bounds: bounds, source: source, target: target.layer, space: target.space, stamp: stamp, aboutCenter: aboutCenter))
-    }
-
-    private static func moveTracks(position: CAAnimation?, bounds: CAAnimation?, source: CALayer, target: CALayer, space: CALayer, stamp: LoomFollowStamp, aboutCenter: Bool) -> [String: CAAnimation] {
         let moved = moveStep(position)
         let sized = moveStep(bounds)
         guard let original = moved != nil ? position : bounds, let step = moved ?? sized,
-              let g = LoomFollowGeometry(source: source, target: target, space: space) else { return [:] }
+              let g = LoomFollowGeometry(source: source, target: target) else { return LoomFollowedAnimations() }
         var move = LoomFollowedMove()
         if let moved {
-            guard let from = (moved.fromValue as? NSValue)?.pointValue else { return [:] }
+            guard let from = (moved.fromValue as? NSValue)?.pointValue else { return LoomFollowedAnimations() }
             let rest = source.position
             if moved.isAdditive {
                 move.add(position: CGPoint(x: rest.x + from.x, y: rest.y + from.y), to: rest)
@@ -329,7 +308,11 @@ package enum LoomNativeFollow {
         if let sized, let from = (sized.fromValue as? NSValue)?.rectValue {
             move.add(bounds: from, to: (sized.toValue as? NSValue)?.rectValue ?? source.bounds, anchor: source.anchorPoint, aboutCenter: aboutCenter)
         }
-        var result: [String: CAAnimation] = [:]
+        return additiveSteps(move, in: g, step: step, original: original, source: source, target: target.layer, stamp: stamp)
+    }
+
+    private static func additiveSteps(_ move: LoomFollowedMove, in g: LoomFollowGeometry, step: CABasicAnimation, original: CAAnimation, source: CALayer, target: CALayer, stamp: LoomFollowStamp) -> LoomFollowedAnimations {
+        var result = LoomFollowedAnimations()
         for (axis, offset) in move.startOffsets(in: g) {
             guard let additive = step.copy() as? CABasicAnimation else { continue }
             additive.keyPath = axis.keyPath
@@ -343,53 +326,39 @@ package enum LoomNativeFollow {
                 wrapper.animations = [additive]
                 mirror = wrapper
             }
-            result[axis.suffix] = retimed(mirror, original: original, source: source, target: target, stamp: stamp)
+            result.tracks[axis.suffix] = retimed(mirror, original: original, source: source, target: target, stamp: stamp)
         }
         return result
     }
 
     package static func followPress(_ key: String, from source: CALayer, on target: LoomFollowTarget, mirrorKey: String) {
-        guard let animation = source.animation(forKey: key), let mirror = pressMirror(animation, source: source, target: target.layer, space: target.space) else { return }
-        target.layer.add(mirror, forKey: mirrorKey)
-    }
-
-    private static func pressMirror(_ animation: CAAnimation, source: CALayer, target: CALayer, space: CALayer) -> CAAnimation? {
-        guard let basic = animation as? CABasicAnimation, basic.keyPath == "transform.scale",
+        guard let basic = source.animation(forKey: key) as? CABasicAnimation, basic.keyPath == "transform.scale",
               let from = (basic.fromValue as? NSNumber).map({ CGFloat($0.doubleValue) }), let to = (basic.toValue as? NSNumber).map({ CGFloat($0.doubleValue) }),
-              let geometry = LoomFollowGeometry(source: source, target: target, space: space), let copy = basic.copy() as? CABasicAnimation else { return nil }
+              let geometry = LoomFollowGeometry(source: source, target: target), let copy = basic.copy() as? CABasicAnimation else { return }
         copy.keyPath = "transform"
         copy.fromValue = NSValue(caTransform3D: CATransform3D(geometry.scaled(x: from, y: from)))
         copy.toValue = NSValue(caTransform3D: CATransform3D(geometry.scaled(x: to, y: to)))
         copy.byValue = nil
         copy.isAdditive = true
         copy.delegate = nil
-        return copy
-    }
-
-    package static func animatesOpacity(_ animation: CAAnimation) -> Bool {
-        if let group = animation as? CAAnimationGroup { return group.animations?.contains(where: animatesOpacity) ?? false }
-        return (animation as? CAPropertyAnimation)?.keyPath == "opacity"
+        target.layer.add(copy, forKey: mirrorKey)
     }
 
     package static func mirrors(of animation: CAAnimation, from source: CALayer, to target: LoomFollowTarget, stamp: LoomFollowStamp, paths: Set<String>, opacityFactor: Float, repeating: Bool = false) -> LoomFollowedAnimations {
-        LoomFollowedAnimations(tracks(of: animation, from: source, to: target.layer, space: target.space, stamp: stamp, paths: paths, opacityFactor: opacityFactor, repeating: repeating))
-    }
-
-    private static func tracks(of animation: CAAnimation, from source: CALayer, to target: CALayer, space: CALayer, stamp: LoomFollowStamp, paths: Set<String>, opacityFactor: Float, repeating: Bool) -> [String: CAAnimation] {
-        guard let geometry = LoomFollowGeometry(source: source, target: target, space: space) else { return [:] }
-        var result: [String: CAAnimation] = [:]
+        guard let geometry = LoomFollowGeometry(source: source, target: target) else { return LoomFollowedAnimations() }
+        var result = LoomFollowedAnimations()
         if let group = animation as? CAAnimationGroup {
             for child in group.animations ?? [] {
-                for (suffix, converted) in single(child, source: source, target: target, geometry: geometry, paths: paths, factor: opacityFactor, repeating: repeating) {
+                for (suffix, converted) in single(child, source: source, geometry: geometry, paths: paths, factor: opacityFactor, repeating: repeating) {
                     guard let wrapper = group.copy() as? CAAnimationGroup else { continue }
                     wrapper.animations = [converted]
-                    result[suffix] = retimed(wrapper, original: group, source: source, target: target, stamp: stamp)
+                    result.tracks[suffix] = retimed(wrapper, original: group, source: source, target: target.layer, stamp: stamp)
                 }
             }
             return result
         }
-        for (suffix, converted) in single(animation, source: source, target: target, geometry: geometry, paths: paths, factor: opacityFactor, repeating: repeating) {
-            result[suffix] = retimed(converted, original: animation, source: source, target: target, stamp: stamp)
+        for (suffix, converted) in single(animation, source: source, geometry: geometry, paths: paths, factor: opacityFactor, repeating: repeating) {
+            result.tracks[suffix] = retimed(converted, original: animation, source: source, target: target.layer, stamp: stamp)
         }
         return result
     }
@@ -406,7 +375,7 @@ package enum LoomNativeFollow {
 
     private static func number(_ value: Any?) -> Double? { (value as? NSNumber)?.doubleValue }
 
-    private static func single(_ animation: CAAnimation, source: CALayer, target: CALayer, geometry g: LoomFollowGeometry, paths: Set<String>, factor: Float, repeating: Bool) -> [(String, CAAnimation)] {
+    private static func single(_ animation: CAAnimation, source: CALayer, geometry g: LoomFollowGeometry, paths: Set<String>, factor: Float, repeating: Bool) -> [(String, CAAnimation)] {
         guard isFollowable(animation, paths: paths, repeating: repeating), let property = animation as? CAPropertyAnimation, let path = property.keyPath,
               let copy = property.copy() as? CAPropertyAnimation else { return [] }
         switch path {

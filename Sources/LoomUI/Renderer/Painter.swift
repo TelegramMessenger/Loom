@@ -2421,7 +2421,7 @@ public final class Painter {
             if size.width > 0 { _ = c.image(picture.id, rect, picture: (LoomImagePlacement(mode) ?? .fit).rect(of: size, in: rect), radii, time: time, tint: tint) }
         }
         if let leaving = shown.leaving {
-            cross(.fade, leaving.arrival, by: rect.size, on: c, from: { paint(HostPicture(id: leaving.id, scale: shown.scale), on: $0) }, to: { paint(shown, on: $0) })
+            cross(.fade, leaving.arrival, by: rect.size, on: c, from: { paint(HostPicture(id: leaving.id, scale: leaving.scale), on: $0) }, to: { paint(shown, on: $0) })
             again(1.0 / 60)
         } else {
             paint(shown, on: c)

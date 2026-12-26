@@ -4,15 +4,6 @@ public enum LoomWallpaperMode: Equatable {
     case color(LoomColor)
     case gradient([LoomColor], rotation: CGFloat)
     case pattern(LoomPixelImage, size: CGSize, colors: [LoomColor], intensity: CGFloat, rotation: CGFloat)
-
-    public static func == (a: LoomWallpaperMode, b: LoomWallpaperMode) -> Bool {
-        switch (a, b) {
-        case let (.color(x), .color(y)): return x == y
-        case let (.gradient(x, r1), .gradient(y, r2)): return x == y && r1 == r2
-        case let (.pattern(i1, s1, c1, n1, r1), .pattern(i2, s2, c2, n2, r2)): return i1 === i2 && s1 == s2 && c1 == c2 && n1 == n2 && r1 == r2
-        default: return false
-        }
-    }
 }
 
 public struct LoomWallpaperPlan {

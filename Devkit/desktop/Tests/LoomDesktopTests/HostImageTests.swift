@@ -27,10 +27,11 @@ final class HostImageTests: XCTestCase {
 
     private var nextFrame: (Int) -> Bool = { _ in false }
     private var shownTime: Double?
+    private var shownScale: Float?
 
     private func capture() throws -> TestPNG.Picture {
-        defer { (nextFrame, shownTime) = ({ _ in false }, nil) }
-        return try XCTUnwrap(TestPNG.decode(captureData(size, 2, frame: shownTime == nil ? nil : { [size] in frame(Float(size.width), Float(size.height), Float($0), self.shownTime ?? 0) }, step: nextFrame)))
+        defer { (nextFrame, shownTime, shownScale) = ({ _ in false }, nil, nil) }
+        return try XCTUnwrap(TestPNG.decode(captureData(size, 2, frame: shownTime == nil ? nil : { [size] in frame(Float(size.width), Float(size.height), self.shownScale ?? Float($0), self.shownTime ?? 0) }, step: nextFrame)))
     }
 
     private func solid(_ color: [UInt8]) throws -> LoomPixelImage {
@@ -274,6 +275,7 @@ final class HostImageTests: XCTestCase {
 
     private final class Shaping: LoomImageSource {
         private let picture: LoomPixelImage
+        var isSilent = false
         init(_ picture: LoomPixelImage) { self.picture = picture }
         func handles(_ name: String) -> Bool { name == "portrait" }
         func appliesTransforms(_ name: String) -> Bool { true }
@@ -282,7 +284,7 @@ final class HostImageTests: XCTestCase {
             loadImage(name, size: size, scale: scale, options: LoomImageOptions(), update: update)
         }
         func loadImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
-            update(LoomImageTransform.apply(picture, size: size, scale: scale, options: options), false)
+            if !isSilent { update(LoomImageTransform.apply(picture, size: size, scale: scale, options: options), false) }
             return nil
         }
     }
@@ -881,34 +883,41 @@ final class HostImageTests: XCTestCase {
 
     private final class Peers: LoomImageSource {
         private(set) var asked: [String] = []
-        private var pending: [String: [(LoomPixelImage?, Bool) -> Void]] = [:]
+        private var pending: [(name: String, scale: CGFloat, update: (LoomPixelImage?, Bool) -> Void)] = []
+        private let answersEmpty: Bool
+
+        init(answersEmpty: Bool = false) { self.answersEmpty = answersEmpty }
 
         func handles(_ name: String) -> Bool { name.hasPrefix("peer:") }
         func contentIdentity(_ name: String) -> String { String(name.prefix { $0 != "@" }) }
         func imageSize(_ name: String, scale: CGFloat) -> CGSize? { nil }
 
         func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? {
-            asked.append("\(name) \(Int(size.width))")
-            pending[name, default: []].append(update)
+            asked.append("\(name) \(Int(size.width))" + (scale == 2 ? "" : " at \(scale)"))
+            pending.append((name, scale, update))
+            if answersEmpty { update(nil, false) }
             return LoomImageRequest {}
         }
 
-        func deliver(_ picture: LoomPixelImage?, to name: String, animated: Bool = false) { pending[name]?.forEach { $0(picture, animated) } }
+        func deliver(_ picture: LoomPixelImage?, to name: String, animated: Bool = false, at scale: CGFloat? = nil) {
+            for request in pending where request.name == name && request.scale == scale ?? request.scale { request.update(picture, animated) }
+        }
     }
 
     private enum Step {
         case asks(String, side: Int = 40)
         case arrives(String, String?, animated: Bool = false)
         case passes(Double)
+        case moves(Float)
     }
 
-    private func shown(_ modifiers: String = "", over other: String = "", inRow: Bool = false, after steps: [Step]) throws -> (color: String, asked: [String], replayed: Int, pixel: (r: Int, g: Int, b: Int), wake: Double?) {
+    private func shown(_ modifiers: String = "", over other: String = "", inRow: Bool = false, from scale: Float? = nil, answersEmpty: Bool = false, after steps: [Step]) throws -> (color: String, asked: [String], replayed: Int, pixel: (r: Int, g: Int, b: Int), wake: Double?) {
         let image = "Image(name).contentMode(\"stretch\").frame(width: side, height: 40)" + modifiers
         let body = inRow ? "ScrollView { List(spacing: 0) { for i in range(9) key i { HStack(spacing: 0) { \(image) Spacer() } } } }" : "ZStack(alignment: .topLeading) { \(other) \(image) }"
-        let window = LoomViewWindow(size: size), peers = Peers(), (red, green) = try pictures()
+        let window = LoomViewWindow(size: size), peers = Peers(answersEmpty: answersEmpty), (red, green) = try pictures()
         try DesktopStage(window, title: "Peers").show()
         let view = try show(.light, peers, in: window, source: "state name = \"peer:1\"\nstate side = 40\n\(body).fillWidth().fillHeight()")
-        shownTime = 1
+        (shownTime, shownScale) = (1, scale)
         LoomHostMotion.now = { self.shownTime ?? LoomHostClock.now }
         nextFrame = { index in
             guard index < steps.count else { return false }
@@ -916,8 +925,9 @@ final class HostImageTests: XCTestCase {
             case let .asks(name, side):
                 view.runtime.set("name", .string(name))
                 view.runtime.set("side", .int(side))
-            case let .arrives(name, color, animated): peers.deliver(color.map { $0 == "red" ? red : green }, to: name, animated: animated)
+            case let .arrives(name, color, animated): peers.deliver(color.map { $0 == "red" ? red : green }, to: name, animated: animated, at: self.shownScale.map { CGFloat($0) })
             case let .passes(seconds): self.shownTime = (self.shownTime ?? 0) + seconds
+            case let .moves(scale): self.shownScale = scale
             }
             return true
         }
@@ -947,6 +957,118 @@ final class HostImageTests: XCTestCase {
             if inRow { XCTAssertGreaterThan(old.replayed, 0) }
             XCTAssertEqual(try shown(inRow: inRow, after: waiting + [.arrives("peer:1", "green")]).color, "green", "in a row: \(inRow)")
         }
+    }
+
+    func testAPictureStaysWhileAnotherScaleLoadsAndIsReplacedWithoutAFade() throws {
+        for (inRow, answersEmpty) in [(false, false), (false, true), (true, false), (true, true)] {
+            let label = "in a row: \(inRow), empty at once: \(answersEmpty)", moved: [Step] = [.arrives("peer:1", "red"), .moves(2)]
+            func after(_ steps: Step...) throws -> (color: String, asked: [String], replayed: Int) {
+                let end = try shown(inRow: inRow, from: 1, answersEmpty: answersEmpty, after: moved + steps)
+                return (end.color, end.asked, end.replayed)
+            }
+            let waiting = try after(.passes(0.25), .passes(0.25), .passes(0.25), .passes(0.25))
+            XCTAssertEqual(waiting.color, "red", label)
+            XCTAssertEqual(waiting.asked, ["peer:1 40 at 1.0", "peer:1 40"], label)
+            if inRow { XCTAssertGreaterThan(waiting.replayed, 0, label) }
+            let further = try after(.passes(0.25), .moves(1.5), .passes(0.25))
+            XCTAssertEqual(further.color, "red", label)
+            XCTAssertEqual(further.asked, ["peer:1 40 at 1.0", "peer:1 40", "peer:1 40 at 1.5"], label)
+            XCTAssertEqual(try after(.moves(1.5), .arrives("peer:1", "green")).color, "green", label)
+            XCTAssertEqual(try after(.arrives("peer:1", nil)).color, "red", label)
+            XCTAssertEqual(try after(.arrives("peer:1", "green", animated: true)).color, "green", label)
+            XCTAssertEqual(try after(.arrives("peer:1", "green"), .arrives("peer:1", "red", animated: true), .passes(0.1)).color, "mixed", label)
+            XCTAssertEqual(try after(.arrives("peer:1", "green"), .arrives("peer:1", nil)).color, "empty", label)
+        }
+    }
+
+    func testARunningFadeOutlivesAnotherScale() throws {
+        let fading: [Step] = [.arrives("peer:1", "red"), .arrives("peer:1", "green", animated: true), .passes(0.1), .moves(2)]
+        func color(_ steps: Step...) throws -> String { try shown(from: 1, after: fading + steps).color }
+        XCTAssertEqual(try color(), "mixed")
+        XCTAssertEqual(try color(.arrives("peer:1", "green")), "mixed")
+        XCTAssertEqual(try color(.arrives("peer:1", "green"), .passes(0.2)), "green")
+    }
+
+    func testThePictureOfARowKeepsAPictureOfAnotherScaleAtItsSizeInPoints() throws {
+        let window = LoomViewWindow(size: size), peers = Peers(), (red, green) = try pictures()
+        try DesktopStage(window, title: "Row").show()
+        let row = "HStack(spacing: 0) { Image(\"peer:1\").contentMode(\"center\").frame(width: 48, height: 40) Spacer() }.id(\"row\\(i)\")"
+        let view = try show(.light, peers, in: window, source: "ScrollView { List(spacing: 0) { for i in range(9) key i { \(row) } } }.fillWidth().fillHeight()")
+        func draw(_ scale: Float) {
+            for _ in 0..<3 { frame(Float(size.width), Float(size.height), scale, LoomHostClock.now) }
+        }
+        func ink(_ x: Int, _ y: Int) throws -> [UInt8] {
+            let screen = try XCTUnwrap(view.surface as? Screen)
+            let element = try XCTUnwrap(view.element(id: "row0"))
+            let image = try XCTUnwrap(screen.picture(of: element, scale: 1))
+            return Array(image.pixels[(y * image.bytesPerRow + x * 4)...].prefix(4))
+        }
+        draw(1)
+        peers.deliver(red, to: "peer:1")
+        for scale in [1, 2, 1.5] as [Float] {
+            draw(scale)
+            XCTAssertEqual(try ink(4, 10), [20, 30, 220, 255], "\(scale)")
+            XCTAssertEqual(try ink(24, 20), [20, 30, 220, 255], "\(scale)")
+            XCTAssertEqual(try ink(24, 4), [0, 0, 0, 0], "\(scale)")
+        }
+        peers.deliver(green, to: "peer:1", at: 1.5)
+        draw(1.5)
+        XCTAssertEqual(try ink(24, 20), [20, 180, 30, 255])
+        XCTAssertEqual(try ink(4, 10), [0, 0, 0, 0])
+    }
+
+    func testAPictureOfAnotherScaleStaysOnlyAsLongAsItIsShown() throws {
+        let window = LoomViewWindow(size: size), peers = Peers(), (red, green) = try pictures()
+        let stage = try DesktopStage(window, title: "Kept")
+        stage.show()
+        let view = try show(.light, peers, in: window, source: shelf("peer:1"))
+        func draw(_ scale: Float, _ count: Int = 130) {
+            for _ in 0..<count { frame(Float(size.width), Float(size.height), scale, LoomHostClock.now) }
+        }
+        func picture() throws -> HostPicture { try XCTUnwrap(stage.picture("peer:1", CGSize(width: 28, height: 40), mode: "stretch", of: view)) }
+        draw(1, 1)
+        peers.deliver(red, to: "peer:1")
+        draw(1, 1)
+        let old = try picture()
+        XCTAssertFalse(old.isLent)
+        for scale in [2, 1.5] as [Float] {
+            draw(scale)
+            let shown = try picture()
+            XCTAssertEqual(shown.id, old.id, "\(scale)")
+            XCTAssertEqual(shown.scale, 1, "\(scale)")
+            XCTAssertTrue(shown.isLent, "\(scale)")
+        }
+        XCTAssertGreaterThan(loom_image_width(old.id), 0)
+        peers.deliver(green, to: "peer:1", at: 1.5)
+        draw(1.5)
+        let sharp = try picture()
+        XCTAssertNotEqual(sharp.id, old.id)
+        XCTAssertEqual(sharp.scale, 1.5)
+        XCTAssertFalse(sharp.isLent)
+        XCTAssertEqual(loom_image_width(old.id), 0)
+        XCTAssertGreaterThan(loom_image_width(sharp.id), 0)
+    }
+
+    func testEachContentModeKeepsItsOwnPictureWhileAnotherScaleLoads() throws {
+        let window = LoomViewWindow(size: size), shaping = Shaping(try solid([20, 30, 220, 255]))
+        try DesktopStage(window, title: "Modes").show()
+        let source = """
+        ZStack(alignment: .topLeading) {
+            Image("portrait").contentMode("fit").frame(width: 48, height: 48)
+            Image("portrait").contentMode("fill").frame(width: 48, height: 48).margin(leading: 56)
+        }.fillWidth().fillHeight()
+        """
+        _ = try show(.light, shaping, in: window, source: source)
+        (shownTime, shownScale) = (1, 1)
+        nextFrame = { index in
+            shaping.isSilent = true
+            self.shownScale = 2
+            return index == 0
+        }
+        let picture = try capture()
+        XCTAssertTrue(picture.rgb(48, 48) == (220, 30, 20))
+        XCTAssertTrue(picture.rgb(48, 8) == (255, 255, 255))
+        XCTAssertTrue(picture.rgb(160, 8) == (220, 30, 20))
     }
 
     func testBorrowedPictureSurvivesItsSourceForTheNextFrame() throws {
