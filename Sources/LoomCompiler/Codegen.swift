@@ -3703,29 +3703,38 @@ struct Codegen {
         return declaresLocals ? [.ifElse(cond: try exprRef(.literal(.bool(true)), scope), then: branch, otherwise: [])] : branch
     }
 
+    @discardableResult
+    mutating func addActionLocal(_ name: String, _ e: ExprAST, mutable: Bool, declaredType: LoomType?, continuation: Bool, to ops: inout [ActionOp], _ scope: inout Scope, _ loc: Location) throws -> (awaits: Bool, type: LoomType?) {
+        let declaredType = linkedType(declaredType, scope)
+        if let declaredType {
+            try validateType(declaredType, loc)
+            if !continuation || !containsAwait(e) { try requireType(e, declaredType, scope: scope, loc: loc) }
+        }
+        if let target = Self.closure(e, in: scope) {
+            guard !mutable else { throw error("a closure needs an immutable let binding", loc) }
+            let inner = Scope(parent: scope)
+            inner.params[name] = (target.expression, target.scope)
+            inner.lets.insert(name)
+            scope = inner
+            return (false, declaredType)
+        }
+        if continuation && containsAwait(e) { return (true, declaredType) }
+        guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
+        let slot = scope.localCount
+        let ref = try exprRef(e, scope)
+        ops.append(continuation ? .setLocal(index: slot, expr: ref) : .bind(expr: ref))
+        let inner = Scope(parent: scope)
+        inner.bindLocal(name, mutable: mutable, isLet: !mutable && loc.line > 0)
+        if let declaredType { inner.localTypes[name] = declaredType }
+        else if checksTypes { inner.localTypes[name] = inferredLocalType(continuation ? loweredExpressions[name] ?? e : e, mutable: mutable, scope) }
+        scope = inner
+        return (false, declaredType)
+    }
+
     mutating func addOps(of s: StmtAST, to ops: inout [ActionOp], _ scope: inout Scope) throws {
         switch s {
         case let .local(name, e, mutable, l, declaredType):
-            let declaredType = linkedType(declaredType, scope)
-            if let declaredType {
-                try validateType(declaredType, l)
-                try requireType(e, declaredType, scope: scope, loc: l)
-            }
-            if let target = Self.closure(e, in: scope) {
-                guard !mutable else { throw error("a closure needs an immutable let binding", l) }
-                let inner = Scope(parent: scope)
-                inner.params[name] = (target.expression, target.scope)
-                inner.lets.insert(name)
-                scope = inner
-                return
-            }
-            guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", l) }
-            ops.append(.bind(expr: try exprRef(e, scope)))
-            let inner = Scope(parent: scope)
-            inner.bindLocal(name, mutable: mutable, isLet: !mutable && l.line > 0)
-            if let declaredType { inner.localTypes[name] = declaredType }
-            else if checksTypes { inner.localTypes[name] = inferredLocalType(e, mutable: mutable, scope) }
-            scope = inner
+            try addActionLocal(name, e, mutable: mutable, declaredType: declaredType, continuation: false, to: &ops, &scope, l)
         case let .assign(name, e, l):
             if let local = scope.lookupMutable(name) {
                 ops.append(.setLocal(index: local, expr: try exprRef(e, scope)))
