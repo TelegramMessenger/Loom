@@ -2368,7 +2368,7 @@ impl Snapshot {
             let Some(outer) = s.visible_clip(Some(bounds)) else { return };
             let unlimited = boundless();
             for item in &self.items {
-                let clip = if item.clip == unlimited { outer } else { place.bounds(item.clip).intersect(&outer) };
+                let clip = if outer == unlimited || item.clip == unlimited { outer } else { place.bounds(item.clip).intersect(&outer) };
                 if clip.is_empty() || s.frame.items.len() >= super::MAX_ITEMS {
                     continue;
                 }
@@ -4028,7 +4028,9 @@ mod tests {
             let picture = media::loom_image_create();
             assert!(loom_snapshot_previous(picture, mark, end, 10., 20., 40. * before, 40. * before));
             let actual = snapshot_of([80., 60., 40., 40.], || {
+                loom_clip_push(80., 60., 40., 40.);
                 media::loom_snapshot_paint(picture, 80., 60., 40. * after, 40. * after, 1.);
+                loom_clip_pop();
             }).unwrap();
             let expected = snapshot_of([80., 60., 40., 40.], || draw(80., 60., after)).unwrap();
             assert!(actual == expected, "scale {before} to {after}");
