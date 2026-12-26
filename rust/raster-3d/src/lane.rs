@@ -251,6 +251,29 @@ impl Lane {
         }
     }
 
+    fn flat_band(&mut self, frame: &Pass<'_>, ids: &[u32], top: usize, rows: &mut [[u8; 4]]) {
+        let width = frame.width;
+        let height = if width >= 1024 { 4 } else { BAND };
+        let area = width * height;
+        self.depth.resize(area, [1.; 4]);
+        self.owner.resize(area, [0; 4]);
+        for (i, block) in rows.chunks_mut(area).enumerate() {
+            let start = top + i * height;
+            let end = start + block.len() / width;
+            self.depth[..block.len()].fill([1.; 4]);
+            self.owner[..block.len()].fill([frame.clear; 4]);
+            for &id in ids {
+                let t = frame.face(id);
+                if t.max_y >= start && t.min_y < end {
+                    self.cover(t, t.even.unwrap_or(frame.clear), width, start, end);
+                }
+            }
+            for (pixel, &four) in block.iter_mut().zip(&self.owner) {
+                *pixel = if four == [four[0]; 4] { four[0] } else { average(four) }.to_le_bytes();
+            }
+        }
+    }
+
     fn band(&mut self, frame: &Pass<'_>, top: usize, pixels: &mut [u8]) {
         let width = frame.width;
         let bottom = (top + BAND).min(frame.height);
@@ -268,7 +291,11 @@ impl Lane {
             && frame.first_panel == frame.first_emission
             && frame.first_emission == frame.triangles.len()
             && frame.first_blend == usize::MAX;
-        if direct && ids.len() <= MAX_RUNS {
+        if direct {
+            if ids.len() > MAX_RUNS {
+                self.flat_band(frame, ids, top, rows);
+                return;
+            }
             for (i, line) in rows.chunks_exact_mut(width).enumerate() {
                 draw_runs(frame, ids, top + i, line);
             }
@@ -278,22 +305,12 @@ impl Lane {
         self.depth.resize(area, [1.; 4]);
         self.owner.resize(area, [0; 4]);
         self.depth[..rows.len()].fill([1.; 4]);
-        self.owner[..rows.len()].fill([if direct { frame.clear } else { 0 }; 4]);
+        self.owner[..rows.len()].fill([0; 4]);
         let mut left = width;
         let mut end = 0;
-        let (solid, overlays) = if direct {
-            (ids.as_slice(), &[][..])
-        } else {
-            ids.split_at(ids.partition_point(|&id| (id as usize) < frame.first_blend.min(frame.first_panel)))
-        };
+        let (solid, overlays) =
+            ids.split_at(ids.partition_point(|&id| (id as usize) < frame.first_blend.min(frame.first_panel)));
         for &id in solid {
-            if direct {
-                let t = frame.face(id);
-                left = left.min(t.min_x);
-                end = end.max(t.max_x + 1);
-                self.cover(t, t.even.unwrap_or(frame.clear), width, top, bottom);
-                continue;
-            }
             let t = &frame.triangles[id as usize];
             left = left.min(t.min_x);
             end = end.max(t.max_x + 1);
@@ -303,16 +320,6 @@ impl Lane {
             } else {
                 self.cover(t, id + 1, width, top, bottom);
             }
-        }
-        if direct {
-            for (line, colors) in rows.chunks_exact_mut(width).zip(self.owner.chunks_exact(width)) {
-                line[..left].fill(frame.clear.to_le_bytes());
-                line[end..].fill(frame.clear.to_le_bytes());
-                for (pixel, &four) in line[left..end].iter_mut().zip(&colors[left..end]) {
-                    *pixel = if four == [four[0]; 4] { four[0] } else { average(four) }.to_le_bytes();
-                }
-            }
-            return;
         }
         if !overlays.is_empty() || cards {
             self.blend(frame, top, bottom, overlays, rows);
