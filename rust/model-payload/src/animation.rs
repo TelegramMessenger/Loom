@@ -1,3 +1,6 @@
+use loom_strings::canonical;
+use std::collections::HashSet;
+
 use super::{Error, Limits, Reader, Words, consume, valid_index};
 use Error::{LimitExceeded, Malformed};
 
@@ -113,7 +116,7 @@ pub(super) fn clips<'a>(
     valid: &mut bool,
 ) -> Result<Vec<Clip<'a>>, Error> {
     let mut clips = Vec::with_capacity(count);
-    let mut names = super::names::Names::default();
+    let mut names = HashSet::new();
     for _ in 0..count {
         let name = reader.name(limits)?;
         let duration = f32::from_bits(reader.word()?);
@@ -126,7 +129,7 @@ pub(super) fn clips<'a>(
             return Err(LimitExceeded);
         }
         reader.check_size(&[(track_count, 16), (event_count, 9)])?;
-        *valid &= valid_name(name) && names.insert(name);
+        *valid &= valid_name(name) && names.insert(canonical(name));
         let mut tracks = Vec::with_capacity(track_count);
         let mut seen = vec![false; joints];
         for _ in 0..track_count {

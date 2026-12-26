@@ -9,7 +9,6 @@ pub enum Error {
 
 mod animation;
 mod morph;
-mod names;
 mod surface;
 pub use animation::{Clip, Event, Joint, Track};
 pub use morph::{MorphClip, MorphTrack, Target};

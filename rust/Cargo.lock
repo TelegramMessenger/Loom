@@ -52,6 +52,9 @@ dependencies = [
 [[package]]
 name = "loom-model-payload"
 version = "0.1.0"
+dependencies = [
+ "loom-strings",
+]
 
 [[package]]
 name = "loom-motion"
@@ -105,6 +108,10 @@ version = "0.1.0"
 dependencies = [
  "loom-wire-bytes",
 ]
+
+[[package]]
+name = "loom-strings"
+version = "0.1.0"
 
 [[package]]
 name = "loom-svg"

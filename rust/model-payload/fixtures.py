@@ -35,7 +35,7 @@ def rig_cases():
                 for rotation in [(base,base,base,last),(last,base,base,base),(base,last,base,base)]:
                     yield animation_header(0) + joint(rotation)
     with_names = animation_header(2) + identity
-    folder = Path(__file__).resolve().parent / "unicode"
+    folder = Path(__file__).resolve().parents[1] / "strings/unicode"
     values = [chr(c) for c, in struct.iter_unpack("<I", (folder/"values.bin").read_bytes())]
     for c, start, length in struct.iter_unpack("<IHB", (folder/"indexes.bin").read_bytes()):
         yield with_names + clip(chr(c)) + clip("".join(values[start:start+length]))
