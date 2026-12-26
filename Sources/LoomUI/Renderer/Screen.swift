@@ -1566,6 +1566,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func down(_ p: CGPoint, button: UInt32, clicks: Int, modifiers: UInt32, keepingFocus: Bool? = nil) {
         cancelTextDrag()
+        RenderWindows.current.announcements.row = nil
         if button == 0 { pressedLink = nil }
         dismissTooltips()
         if let input = DocumentWindowInput(button: button, modifiers: modifiers) { announce(input, at: p) }
@@ -3349,6 +3350,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         let session = asked == 0 && kind == 0 ? heldSession ?? 0 : asked
         if let owner = owner(session), owner !== self { return owner.edit(kind, session: session, range: range, text: text, selected: selected) }
         if kind == 0, painter.timeEntry?.session == session { return type(text) }
+        if kind == 0 { RenderWindows.current.announcements.row = nil }
         if kind == 0, text.count == 1, typeIntoGame(text.lowercased(), isRepeat: isRepeat) { return loom_host_redraw() }
         guard let field = painter.field, field.session == session, let e = field.element else { return }
         guard !Field.secret(e) && e.kind != .codeField || kind == 0 || kind == 4 else { return }
@@ -3416,6 +3418,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func type(_ text: String) {
         hideTooltips()
+        RenderWindows.current.announcements.row = nil
         if let entry = painter.timeEntry, let e = entry.element {
             if let time = entry.type(text, busy: isBusy(e)) { change(e, time) }
             return
@@ -3704,6 +3707,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func key(_ name: String, modifiers: UInt32, window: (() -> Bool)? = nil) {
         hideTooltips()
+        (LoomPendingReveal.keyWalks, LoomPendingReveal.keyRow) = (modifiers & ~33 == 0 && name != "enter" && name != "escape", nil)
+        defer { (LoomPendingReveal.keyWalks, RenderWindows.current.announcements.row) = (false, LoomPendingReveal.keyRow) }
         let fieldBefore = painter.field?.element, selectedBefore = painter.field?.edit.selected
         defer { if painter.field?.element === fieldBefore { offerKeySelection(unless: selectedBefore) } }
         if painter.menu == nil, openMenu != nil { return top.key(name, modifiers: modifiers) }
@@ -3849,6 +3854,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         if !nodes.contains(where: \.focused), let current {
             let held = sequence(first: current, next: \.parent).lazy.map { e in nodes.indices.filter { (e === self.spoken ? sequence(first: nodes[$0].element, next: \.parent).contains { $0 === e } && nodes[$0].role != .text : nodes[$0].element === e) && nodes[$0].link == nil && nodes[$0].part < Access.actionPart } }.first { !$0.isEmpty }
             if let index = held?.first(where: { nodes[$0].on == true }) ?? held?.first { nodes[index].focused = true }
+        }
+        if !isEmbedded, let id = RenderWindows.current.announcements.row, nodes.contains(where: { $0.focused && Field.takes($0.element) }) {
+            let read = nodes.indices.filter { !nodes[$0].label.isEmpty && nodes[$0].link == nil && nodes[$0].part < Access.actionPart && sequence(first: nodes[$0].element, next: \.parent).contains { $0.style.id == id } }
+            if let told = read.first(where: { nodes[$0].element.style.id == id }) ?? (read.count == 1 ? read.first : nil) {
+                for index in nodes.indices { nodes[index].focused = index == told }
+            }
         }
         return nodes
     }
