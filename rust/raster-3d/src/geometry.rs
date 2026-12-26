@@ -323,16 +323,19 @@ impl Frame {
         })
     }
 
-    pub fn prepare(&mut self, scene: &Scene, width: usize, height: usize) -> Result<(), Error> {
-        if let Err(error) = self.setup(scene, width, height) {
-            self.cache.shapes.clear();
-            self.animates_clouds = false;
-            return Err(error);
+    pub fn prepare(&mut self, scene: &Scene, width: usize, height: usize) -> Result<bool, Error> {
+        let clear = self.clear;
+        match self.setup(scene, width, height) {
+            Ok(reused) => Ok(reused && self.clear == clear),
+            Err(error) => {
+                self.cache.shapes.clear();
+                self.animates_clouds = false;
+                Err(error)
+            }
         }
-        Ok(())
     }
 
-    fn setup(&mut self, scene: &Scene, width: usize, height: usize) -> Result<(), Error> {
+    fn setup(&mut self, scene: &Scene, width: usize, height: usize) -> Result<bool, Error> {
         let view = &scene.view;
         let eligible = !scene.instances.is_empty()
             && view.light.projection.is_none()
@@ -422,7 +425,7 @@ impl Frame {
                     self.flat &= t.even.is_some();
                 }
             }
-            return Ok(());
+            return Ok(compact);
         }
         self.flat = true;
         self.flat_color = None;
@@ -488,7 +491,7 @@ impl Frame {
                 color: i.color,
             }));
         }
-        Ok(())
+        Ok(false)
     }
 
     fn place_flat(&mut self, object: &Instance, projection: Matrix) -> Result<(), Error> {

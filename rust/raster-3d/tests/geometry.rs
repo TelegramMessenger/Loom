@@ -234,3 +234,35 @@ fn flat_mesh_scratch_matches_vertex_shading_across_edits() {
         assert!(actual.pixels == expected.pixels);
     }
 }
+
+#[test]
+fn repeated_flat_draws_invalidate_on_filters_errors_and_changes() {
+    use loom_raster_3d::SpriteLayer;
+    let mut scene = Scene { instances: vec![square(0.5, 0xff34_57af)], ..Default::default() };
+    let mut renderer = Renderer::default();
+    renderer.set_lanes(1);
+    for step in 0..13 {
+        match step {
+            2 => scene.view.vignette = 0.75,
+            3 => scene.view.vignette = 0.,
+            4 => scene.instances[0].transform[3][0] = 0.25,
+            5 => scene.view.background = 0xff98_2345,
+            6 => scene.view.view_proj[3][0] = -0.5,
+            7 => scene.instances[0].color = 0xff22_4466,
+            8 => scene.detail.sprites_in_front = Some(SpriteLayer::Sparse(vec![(37 * 29, [1.; 4])].into())),
+            9 => scene.detail.sprites_in_front = None,
+            10 => scene.view.ascii = true,
+            11 => scene.view.ascii = false,
+            _ => {}
+        }
+        let mut fresh = Renderer::default();
+        fresh.set_lanes(1);
+        let expected = fresh.draw(&scene, 37, 29);
+        let actual = renderer.draw(&scene, 37, 29);
+        match (actual, expected) {
+            (Ok(a), Ok(b)) => assert!(a.pixels == b.pixels && a.depth == b.depth && a.info == b.info, "step {step}"),
+            (Err(a), Err(b)) => assert_eq!(a, b),
+            _ => panic!("step {step}"),
+        }
+    }
+}

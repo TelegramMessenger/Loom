@@ -288,6 +288,7 @@ pub struct Renderer {
     vignette: vignette::Vignette,
     lanes: Vec<Lane>,
     requested: usize,
+    unfiltered: Option<(usize, bool)>,
     cores: Option<usize>,
     pixels: Vec<u8>,
     depth: Vec<f32>,
@@ -347,8 +348,18 @@ impl Renderer {
             return Err(Error::Limit);
         }
         let frame = Arc::get_mut(&mut self.frame).ok_or(Error::Worker)?;
-        frame.prepare(scene, width, height)?;
+        let previous = self.unfiltered.take();
+        let unchanged = frame.prepare(scene, width, height)?;
         frame.animates_clouds = scene.view.clouds_moving && frame.light.clouds.is_some() && frame.receives_sun(scene);
+        let mode = (self.requested, shared.is_some());
+        let unfiltered = !ascii
+            && scene.detail.sprites_in_front.is_none()
+            && scene.detail.sprites_behind.is_none()
+            && scene.view.vignette <= 0.;
+        if unchanged && unfiltered && previous == Some(mode) {
+            self.unfiltered = previous;
+            return Ok(self.image());
+        }
         resize(&mut self.pixels, area * 4, 0)?;
         if ascii {
             resize(&mut self.depth, area, 1.)?;
@@ -422,15 +433,21 @@ impl Renderer {
         } else {
             self.vignette = Default::default();
         }
-        Ok(Image {
-            width,
-            height,
+        self.unfiltered = unfiltered.then_some(mode);
+        Ok(self.image())
+    }
+
+    fn image(&self) -> Image<'_> {
+        let ascii = self.frame.ascii;
+        Image {
+            width: self.frame.width,
+            height: self.frame.height,
             pixels: &self.pixels,
             depth: &self.depth,
             info: &self.info,
             sets: if ascii { &self.ascii_sets.sets } else { &[] },
             tints: if ascii { &self.ascii_sets.tints } else { &[] },
-        })
+        }
     }
 }
 
