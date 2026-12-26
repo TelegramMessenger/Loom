@@ -374,6 +374,9 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
                 | "GlassWave"
                 | "VoiceBlob"
                 | "PieChart"
+                | "Chart"
+                | "ChartPreview"
+                | "ChartLegend"
         )
     {
         return Ok(());
