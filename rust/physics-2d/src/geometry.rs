@@ -174,6 +174,16 @@ impl Hull {
         hull
     }
 
+    pub(crate) fn from_poly(polygon: &Poly, centroid: V2) -> Self {
+        let mut hull = Self::new(&[], &[], polygon.radius, centroid);
+        hull.count = polygon.count.min(MAX_POLYGON_VERTICES);
+        for i in 0..hull.count {
+            hull.points[i] = polygon.v.get(i);
+            hull.normals[i] = polygon.n.get(i);
+        }
+        hull
+    }
+
     fn circle(center: V2, radius: f32) -> Self {
         Self::new(&[center], &[V2::new(0.0, 1.0)], radius, center)
     }
