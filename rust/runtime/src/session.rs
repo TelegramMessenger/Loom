@@ -231,6 +231,7 @@ struct FrameState {
 
 pub struct Session<'a> {
     has_appearance: bool,
+    appeared: Option<(u64, u64, usize, usize)>,
     compact_at: usize,
     projecting: bool,
     environment_revision: u64,
@@ -983,6 +984,7 @@ impl<'a> Session<'a> {
                 .properties
                 .iter()
                 .any(|p| matches!(p.key, 267 | 268)),
+            appeared: None,
             compact_at: frame.arena.compaction_threshold(),
             projecting: false,
             environment_revision: 1,

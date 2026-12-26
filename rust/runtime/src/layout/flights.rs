@@ -100,8 +100,8 @@ impl PageLayout {
         kept.extend(moving.iter().map(|m| m.target));
     }
 
-    pub(super) fn kept_elements(&self) -> Vec<u32> {
-        let mut kept: Vec<u32> = Vec::new();
+    pub(super) fn kept_elements_into(&self, kept: &mut Vec<u32>) {
+        kept.clear();
         for &id in &self.flights.kept {
             let mut e = self.live(id).unwrap_or(NIL);
             while e != NIL && !kept.contains(&e) {
@@ -109,7 +109,6 @@ impl PageLayout {
                 e = self.layout.tree.n(e).parent;
             }
         }
-        kept
     }
 
     pub fn move_scrolls<H: TextHost>(
@@ -196,26 +195,40 @@ impl PageLayout {
         Ok(None)
     }
 
+    fn pending_reveal(&mut self, list: u32) -> Option<u32> {
+        let tree = &mut self.layout.tree;
+        if !tree.is_live(list) || tree.host_kind(list) != Some(Kind::HList) {
+            return None;
+        }
+        let mut scroll = tree.host(list);
+        while let Some(e) = scroll.filter(|&e| tree.n(e).kind != Kind::HScroll) {
+            scroll = tree.host(e);
+        }
+        let scroll = scroll?;
+        let state = tree.scroll(scroll).copied()?;
+        let known = state.target == EMPTY_REVEAL || state.revealed == state.target;
+        if known || tree.find(scroll, state.target).is_some() || self.is_left_out(list, true) {
+            return None;
+        }
+        Some(scroll)
+    }
+
+    pub(super) fn has_unbuilt_reveal(&mut self) -> bool {
+        for index in 0..self.lists.len() {
+            let list = self.lists[index];
+            if self.pending_reveal(list).is_some() {
+                return true;
+            }
+        }
+        false
+    }
+
     pub(super) fn build_revealed(&mut self, session: &mut Session<'_>) -> Result<()> {
-        let across = |layout: &Self, e: u32| layout.layout.tree.host_kind(e) == Some(Kind::HList);
-        if !self.lists.iter().any(|&list| across(self, list)) {
+        if !self.has_unbuilt_reveal() {
             return Ok(());
         }
         for list in self.lists.clone() {
-            if !self.layout.tree.is_live(list) || !across(self, list) {
-                continue;
-            }
-            let tree = &mut self.layout.tree;
-            let mut scroll = tree.host(list);
-            while let Some(e) = scroll.filter(|&e| tree.n(e).kind != Kind::HScroll) {
-                scroll = tree.host(e);
-            }
-            let Some(scroll) = scroll else { continue };
-            let Some(state) = tree.scroll(scroll).copied() else { continue };
-            let known = state.target == EMPTY_REVEAL || state.revealed == state.target;
-            if known || tree.find(scroll, state.target).is_some() || self.is_left_out(list, true) {
-                continue;
-            }
+            let Some(scroll) = self.pending_reveal(list) else { continue };
             let id = self.text_of(session, scroll, REVEAL);
             let list = self.identity(list);
             self.build_row(session, &id, Some(list))?;

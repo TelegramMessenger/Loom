@@ -169,3 +169,40 @@ fn shown_rows_keep_their_place_when_rows_are_added_above_and_far_rows_are_measur
         [[11520, 0, 11120], [10840, 940, 9500], [12640, 940, 11300], [12120, 1580, 10140]]
     );
 }
+
+#[test]
+fn calm_scroll_without_new_rows_skips_relayout_and_still_fetches_across_window_edges() {
+    let data = bytes(CHAT);
+    let document = decode(&data, DecodeProfile::Bundled).unwrap();
+    let mut session = Session::open(document, Trust::App).unwrap();
+    let mut page = PageLayout::default();
+    page.layout.scale = 2.0;
+    page.row_keep = Some(4.0);
+    let mut host = Cells::default();
+    let viewport = Size { width: 300.0, height: 400.0 };
+    page.show(&mut session, &mut host, viewport).unwrap();
+    let list = scroll_of(&page, &session);
+    assert!(page.scroll_by(list, -100.0));
+    page.show(&mut session, &mut host, viewport).unwrap();
+    assert!(page.scroll_by(list, 60.0));
+    page.show(&mut session, &mut host, viewport).unwrap();
+    let counts = (page.layout.measure_count, page.layout.arrange_count, page.layout.move_count);
+    let start_y = page.layout.offset(list).y;
+    for delta in [-10.0, 10.0, -10.0, 10.0] {
+        assert!(page.scroll_by(list, delta));
+        page.show(&mut session, &mut host, viewport).unwrap();
+        assert_eq!(
+            field(session.values(), session.state()[0], "y") as f64,
+            page.layout.offset(list).y
+        );
+    }
+    assert_eq!(page.layout.offset(list).y, start_y);
+    assert_eq!(
+        (page.layout.measure_count, page.layout.arrange_count, page.layout.move_count),
+        counts
+    );
+    assert!(page.scroll_by(list, -1500.0));
+    page.show(&mut session, &mut host, viewport).unwrap();
+    assert!(page.layout.measure_count > counts.0);
+    assert!(page.layout.offset(list).y < start_y);
+}

@@ -40,7 +40,7 @@ fn inset(tree: &Tree, rows: u32) -> f64 {
 }
 
 impl Headers<'_> {
-    fn views(&self, e: u32, views: &mut Vec<u32>, mixed: &mut bool) {
+    fn views(&self, e: u32, first: &mut Option<u32>, bottom: &mut f64, mixed: &mut bool) {
         let tree = &self.layout.layout.tree;
         for &child in tree.children(e) {
             if tree.style(child).has(flag::HIDDEN) {
@@ -48,9 +48,13 @@ impl Headers<'_> {
             }
             let kind = tree.n(child).kind;
             if kind.transparent() && kind != Kind::ForEach {
-                self.views(child, views, mixed);
+                self.views(child, first, bottom, mixed);
             } else if self.nodes.contains(&self.layout.node(child)) {
-                views.push(child);
+                if first.is_none() {
+                    *first = Some(child);
+                }
+                let frame = tree.n(child).frame;
+                *bottom = bottom.max(frame.y + frame.height + tree.style(child).margin.bottom);
             } else {
                 *mixed = true;
             }
@@ -77,17 +81,14 @@ impl Headers<'_> {
         if !measured || row == NIL {
             return whole;
         }
-        let (mut views, mut mixed) = (Vec::new(), false);
-        self.views(row, &mut views, &mut mixed);
-        let (Some(&header), true, Some(first)) = (views.first(), mixed, first_shown(tree, row)) else {
+        let (mut header, mut bottom, mut mixed) = (None, f64::NEG_INFINITY, false);
+        self.views(row, &mut header, &mut bottom, &mut mixed);
+        let (Some(header), true, Some(first)) = (header, mixed, first_shown(tree, row)) else {
             return whole;
         };
         let above = |e: u32| tree.n(e).frame.y - tree.style(e).margin.top;
         let top = above(first);
-        let end = views.iter().fold(top, |end, &view| {
-            let frame = tree.n(view).frame;
-            end.max(frame.y + frame.height + tree.style(view).margin.bottom)
-        }) - top;
+        let end = bottom.max(top) - top;
         if !(end > 0.0 && end <= whole.end) {
             return whole;
         }

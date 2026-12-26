@@ -35,7 +35,7 @@ pub(super) struct Target {
     previous: Option<[f64; FIELDS]>,
 }
 
-struct Report {
+pub(super) struct Report {
     element: u32,
     offset: Option<(SlotId, f64)>,
     geometry: Option<(SlotId, [f64; FIELDS])>,
@@ -60,11 +60,19 @@ fn number(v: f64) -> Input<'static> {
     }
 }
 
-fn fields(values: &[f64; FIELDS], scrolls: bool) -> Vec<(&'static str, Input<'static>)> {
-    let all = 0..FIELDS;
-    all.filter(|at| scrolls || PLAIN.contains(at))
-        .map(|at| (SCROLL_NAMES[at], number(values[at])))
-        .collect()
+fn fields(values: &[f64; FIELDS], scrolls: bool) -> ([(&'static str, Input<'static>); FIELDS], usize) {
+    let mut out = [("", Input::Null); FIELDS];
+    if scrolls {
+        for at in 0..FIELDS {
+            out[at] = (SCROLL_NAMES[at], number(values[at]));
+        }
+        (out, FIELDS)
+    } else {
+        for (dst, &at) in PLAIN.iter().enumerate() {
+            out[dst] = (SCROLL_NAMES[at], number(values[at]));
+        }
+        (out, PLAIN.len())
+    }
 }
 
 fn slots(props: &[EvaluatedProperty]) -> [Option<SlotId>; 2] {
@@ -157,7 +165,8 @@ impl PageLayout {
     }
 
     pub(super) fn publish(&mut self, session: &mut Session<'_>) -> Result<bool> {
-        let mut reports = Vec::new();
+        let mut reports = std::mem::take(&mut self.scratch.reports);
+        reports.clear();
         for at in 0..self.targets.len() {
             let e = self.targets[at].element;
             if self.unseen(e) {
@@ -179,57 +188,68 @@ impl PageLayout {
                 target.previous = target.published.replace(now);
                 true
             });
+            let offset = target.scroll.filter(|&slot| !holds(session, slot, position)).map(|slot| (slot, position));
+            if offset.is_none() && geometry.is_none() {
+                continue;
+            }
             reports.push(Report {
                 element: e,
-                offset: target.scroll.map(|slot| (slot, position)),
+                offset,
                 geometry: geometry.map(|slot| (slot, now)),
                 argument: if scrolls { Ok(position) } else { Err(now) },
             });
         }
         let mut changed = false;
-        for report in &reports {
-            let before = session.revision();
-            if let Some((slot, position)) = report.offset
-                && !holds(session, slot, position)
-            {
-                session.step(&[Event::Set(slot, number(position))])?;
-                self.note(session);
-            }
-            if let Some((slot, values)) = &report.geometry {
-                let kind = self.layout.tree.n(report.element).kind;
-                let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
-                let record = fields(values, scrolls);
-                session.step(&[Event::Set(*slot, Input::Record(&record))])?;
-                self.note(session);
-            }
-            if session.revision() == before {
-                continue;
-            }
-            changed = true;
-            let identity = self.identity(report.element);
-            let found = session.instances().iter().position(|i| i.identity == identity);
-            let Some(instance) = found else { continue };
-            let handles = session.instances()[instance]
-                .properties
-                .slice(session.properties())
-                .is_some_and(|p| p.iter().any(|p| p.key == ON_CHANGE && p.action.is_some()));
-            if !handles {
-                continue;
-            }
-            let record;
-            let argument = match &report.argument {
-                Ok(position) => number(*position),
-                Err(values) => {
-                    record = fields(values, false);
-                    Input::Record(&record)
+        let result = (|| -> Result<()> {
+            for report in &reports {
+                let before = session.revision();
+                if let Some((slot, position)) = report.offset
+                    && !holds(session, slot, position)
+                {
+                    session.step(&[Event::Set(slot, number(position))])?;
+                    self.note(session);
                 }
-            };
-            session.step(&[Event::ActivateWith {
-                instance: instance as u32,
-                property: ON_CHANGE,
-                arguments: &[argument],
-            }])?;
-        }
+                if let Some((slot, values)) = &report.geometry {
+                    let kind = self.layout.tree.n(report.element).kind;
+                    let scrolls = matches!(kind, Kind::Scroll | Kind::HScroll);
+                    let (record, len) = fields(values, scrolls);
+                    session.step(&[Event::Set(*slot, Input::Record(&record[..len]))])?;
+                    self.note(session);
+                }
+                if session.revision() == before {
+                    continue;
+                }
+                changed = true;
+                let identity = self.identity(report.element);
+                let found = session.instances().iter().position(|i| i.identity == identity);
+                let Some(instance) = found else { continue };
+                let handles = session.instances()[instance]
+                    .properties
+                    .slice(session.properties())
+                    .is_some_and(|p| p.iter().any(|p| p.key == ON_CHANGE && p.action.is_some()));
+                if !handles {
+                    continue;
+                }
+                let record;
+                let argument = match &report.argument {
+                    Ok(position) => number(*position),
+                    Err(values) => {
+                        let (items, len) = fields(values, false);
+                        record = items;
+                        Input::Record(&record[..len])
+                    }
+                };
+                session.step(&[Event::ActivateWith {
+                    instance: instance as u32,
+                    property: ON_CHANGE,
+                    arguments: &[argument],
+                }])?;
+            }
+            Ok(())
+        })();
+        reports.clear();
+        self.scratch.reports = reports;
+        result?;
         Ok(changed)
     }
 }

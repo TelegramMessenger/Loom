@@ -115,6 +115,15 @@ impl Session<'_> {
         if !self.has_appearance {
             return Ok(false);
         }
+        let check = (
+            self.revision,
+            layout.serial(),
+            layout.layout.arrange_count,
+            layout.layout.move_count,
+        );
+        if self.appeared == Some(check) {
+            return Ok(false);
+        }
         let known: HashSet<_> = self.frame.views.iter().map(|v| v.id).collect();
         let mut remaining = crate::values::STATE_BYTES;
         let mut active = HashSet::new();
@@ -168,6 +177,7 @@ impl Session<'_> {
             .collect();
         if events.is_empty() {
             if leaving.is_empty() {
+                self.appeared = Some(check);
                 return Ok(false);
             }
             events.push(Event::Refresh);

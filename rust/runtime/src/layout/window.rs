@@ -57,7 +57,7 @@ pub(super) struct Window {
     pub across: bool,
 }
 
-struct PinnedRow {
+pub(super) struct PinnedRow {
     row: u32,
     identity: InstanceId,
     list: u32,
@@ -69,7 +69,7 @@ pub(super) struct Pin {
     offset: f64,
     edge: bool,
     furthest: f64,
-    rows: Vec<PinnedRow>,
+    pub(super) rows: Vec<PinnedRow>,
 }
 
 pub(super) fn position(tree: &Tree, scroll: u32) -> f64 {
@@ -168,6 +168,32 @@ fn first_kept(tree: &Tree, rows: u32, from: f64, asked: Option<f64>) -> usize {
     if is_grid(tree, rows) { state.row_start(row) } else { row }
 }
 
+fn keep_policy(tree: &Tree, rows: u32, margins: Margins, asked: Option<f64>) -> (f64, f64) {
+    let grid = is_grid(tree, rows);
+    let ahead = margins.ahead(grid);
+    match asked {
+        None => ((ahead + 1.0).max(LEAST_KEPT), 0.0),
+        Some(asked) => {
+            let asked = if grid { asked.min(LEAST_KEPT) } else { asked };
+            (ahead.max(asked.max(ROW_PADDING)), KEEP_SLACK)
+        }
+    }
+}
+
+fn release_bounds(
+    tree: &Tree,
+    rows: u32,
+    seen: &Window,
+    asked: Option<f64>,
+    viewports: f64,
+) -> (u32, u32) {
+    let first = first_kept(tree, rows, seen.top - seen.length * viewports, asked);
+    let limit = seen.top + seen.length * (1.0 + viewports);
+    let end = tree.rows(rows).offsets.partition_point(|&o| o <= limit);
+    (first as u32, end.max(first) as u32)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn release(
     tree: &Tree,
     rows: u32,
@@ -178,29 +204,15 @@ fn release(
     margins: Margins,
     asked: Option<f64>,
 ) {
-    let grid = is_grid(tree, rows);
-    let ahead = margins.ahead(grid);
-    let (keep, slack) = match asked {
-        None => ((ahead + 1.0).max(LEAST_KEPT), 0.0),
-        Some(asked) => {
-            let asked = if grid { asked.min(LEAST_KEPT) } else { asked };
-            (ahead.max(asked.max(ROW_PADDING)), KEEP_SLACK)
-        }
-    };
-    let bounds = |viewports: f64| {
-        let first = first_kept(tree, rows, seen.top - seen.length * viewports, asked);
-        let limit = seen.top + seen.length * (1.0 + viewports);
-        let end = tree.rows(rows).offsets.partition_point(|&o| o <= limit);
-        (first as u32, end.max(first) as u32)
-    };
-    let loose = bounds(keep + slack);
+    let (keep, slack) = keep_policy(tree, rows, margins, asked);
+    let loose = release_bounds(tree, rows, seen, asked, keep + slack);
     let (Some(&low), Some(&high)) = (built.first(), built.last()) else {
         return;
     };
     if low >= loose.0 && high < loose.1 {
         return;
     }
-    let (first, end) = bounds(keep);
+    let (first, end) = release_bounds(tree, rows, seen, asked, keep);
     let elements = &tree.rows(rows).elements;
     built.retain(|&row| {
         let element = elements[row as usize];
@@ -233,7 +245,7 @@ fn wanted(
     first as u32..end.max(first) as u32
 }
 
-struct Asked {
+pub(super) struct Asked {
     id: InstanceId,
     range: Range<u32>,
     retained: Vec<u32>,
@@ -259,6 +271,36 @@ pub(super) fn split(built: Vec<u32>, wanted: &Range<u32>) -> (Range<u32>, Vec<u3
     let mut rest = built;
     rest.drain(low..high);
     (range, rest)
+}
+
+fn split_slice(built: &[u32], wanted: &Range<u32>) -> (Range<u32>, Vec<u32>) {
+    let anchor = if wanted.is_empty() {
+        built.len().saturating_sub(1)
+    } else {
+        built.partition_point(|&row| row < wanted.start)
+    };
+    let Some(&row) = built.get(anchor) else {
+        return (0..0, Vec::new());
+    };
+    let (mut low, mut high) = (anchor, anchor + 1);
+    while low > 0 && built[low - 1] + 1 == built[low] {
+        low -= 1;
+    }
+    while high < built.len() && built[high - 1] + 1 == built[high] {
+        high += 1;
+    }
+    let range = row - (anchor - low) as u32..row + (high - anchor) as u32;
+    let mut rest = Vec::with_capacity(low + (built.len() - high));
+    rest.extend_from_slice(&built[..low]);
+    rest.extend_from_slice(&built[high..]);
+    (range, rest)
+}
+
+fn release_pins(pins: &mut Vec<Pin>, pool: &mut Vec<Vec<PinnedRow>>) {
+    for mut pin in pins.drain(..) {
+        pin.rows.clear();
+        pool.push(pin.rows);
+    }
 }
 
 impl PageLayout {
@@ -360,9 +402,16 @@ impl PageLayout {
         placed.then(|| state.offsets.get(index).map(|o| top + o)).flatten()
     }
 
-    pub(super) fn pins(&self, viewport: Size, limit: usize, except: &[Pin]) -> Vec<Pin> {
+    fn fill_pins(
+        &self,
+        viewport: Size,
+        limit: usize,
+        except: &[Pin],
+        pins: &mut Vec<Pin>,
+        pool: &mut Vec<Vec<PinnedRow>>,
+    ) {
+        release_pins(pins, pool);
         let tree = &self.layout.tree;
-        let mut pins: Vec<Pin> = Vec::new();
         let changed = limit == 1 || self.has_changes();
         for &rows in &self.lists {
             if !changed && tree.host_kind(rows) == Some(Kind::HList) {
@@ -386,6 +435,8 @@ impl PageLayout {
             };
             let at = pins.iter().position(|p| p.scroll == scroll).unwrap_or_else(|| {
                 let offset = position(tree, scroll);
+                let mut rows_buf = pool.pop().unwrap_or_default();
+                rows_buf.clear();
                 pins.push(Pin {
                     scroll,
                     offset,
@@ -397,7 +448,7 @@ impl PageLayout {
                         offset <= 0.5
                     },
                     furthest: furthest(tree, scroll),
-                    rows: Vec::new(),
+                    rows: rows_buf,
                 });
                 pins.len() - 1
             });
@@ -450,24 +501,31 @@ impl PageLayout {
                 });
             }
         }
-        for pin in &mut pins {
+        for pin in pins.iter_mut() {
             pin.rows.sort_by(|a, b| a.y.total_cmp(&b.y));
         }
-        pins
     }
 
-    fn survivor(&self, pin: &Pin) -> Option<(usize, f64)> {
-        let places = pin.rows.iter().enumerate();
-        let mut places =
-            places.filter_map(|(i, row)| self.row_top(row, pin.scroll).map(|y| (i, y)));
+    fn survivor(
+        &self,
+        pin: &Pin,
+        places: &mut Vec<(usize, f64)>,
+        starts: &mut Vec<f64>,
+    ) -> Option<(usize, f64)> {
+        let iter = pin
+            .rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| self.row_top(row, pin.scroll).map(|y| (i, y)));
         if pin.rows.len() == 1 || is_grid(&self.layout.tree, pin.rows.first()?.list) {
-            return places.next();
+            return iter.into_iter().next();
         }
-        let places: Vec<_> = places.collect();
+        places.clear();
+        places.extend(iter);
         if places.is_sorted_by(|a, b| a.1 <= b.1) {
             return places.first().copied();
         }
-        let mut starts: Vec<f64> = Vec::with_capacity(places.len());
+        starts.clear();
         let mut first = None;
         for &(index, y) in places.iter().rev() {
             let low = starts.partition_point(|&start| y <= start);
@@ -483,11 +541,16 @@ impl PageLayout {
         first
     }
 
-    pub(super) fn restore(&mut self, pin: &mut Pin) -> bool {
+    fn restore_with(
+        &mut self,
+        pin: &mut Pin,
+        places: &mut Vec<(usize, f64)>,
+        starts: &mut Vec<f64>,
+    ) -> bool {
         if pin.edge || !self.layout.tree.is_live(pin.scroll) {
             return false;
         }
-        let Some((index, y)) = self.survivor(pin) else { return false };
+        let Some((index, y)) = self.survivor(pin, places, starts) else { return false };
         let tree = &mut self.layout.tree;
         let limit = furthest(tree, pin.scroll);
         let across = tree.n(pin.scroll).kind == Kind::HScroll;
@@ -513,10 +576,13 @@ impl PageLayout {
         true
     }
 
-    fn ask(&self, session: &Session<'_>, viewport: Size, releases: bool) -> Vec<Asked> {
+    fn ask_into(&mut self, session: &Session<'_>, viewport: Size, releases: bool) {
+        let mut asked = std::mem::take(&mut self.scratch.asked);
+        let mut kept = std::mem::take(&mut self.scratch.kept);
+        let mut built = std::mem::take(&mut self.scratch.built);
+        asked.clear();
+        let mut kept_ready = false;
         let tree = &self.layout.tree;
-        let mut asked = Vec::new();
-        let kept = if releases { self.kept_elements() } else { Vec::new() };
         for &rows in &self.lists {
             let id = self.identity(rows);
             let Some((count, now)) = session.lazy_rows(id) else { continue };
@@ -525,22 +591,62 @@ impl PageLayout {
             }
             let retained = session.retained_rows(id).unwrap_or_default();
             let before = now.len() + retained.len();
-            let mut built = Vec::with_capacity(before);
+            let seen = self.window(rows, viewport);
+            let header = seen.as_ref().and_then(|seen| self.header(rows, seen));
+            let next = wanted(tree, rows, seen.as_ref(), before == 0, self.margins);
+            let low = match (retained.first().copied(), (!now.is_empty()).then_some(now.start)) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let high = match (
+                retained.last().copied(),
+                (!now.is_empty()).then_some(now.end.saturating_sub(1)),
+            ) {
+                (Some(a), Some(b)) => Some(a.max(b)),
+                (a, b) => a.or(b),
+            };
+            let maybe_release = releases
+                && seen.as_ref().is_some_and(|seen| {
+                    let (Some(low), Some(high)) = (low, high) else { return false };
+                    let (keep, slack) = keep_policy(tree, rows, self.margins, self.row_keep);
+                    let loose = release_bounds(tree, rows, seen, self.row_keep, keep + slack);
+                    low < loose.0 || high >= loose.1
+                });
+            let covered = next.is_empty() || (next.start >= now.start && next.end <= now.end);
+            let has_header =
+                header.is_none_or(|h| now.contains(&h) || retained.binary_search(&h).is_ok());
+            if !maybe_release && covered && has_header {
+                continue;
+            }
+            built.clear();
+            built.reserve(before);
             let split_at = retained.partition_point(|&row| row < now.start);
             built.extend_from_slice(&retained[..split_at]);
             built.extend(now);
             built.extend_from_slice(&retained[split_at..]);
-            let seen = self.window(rows, viewport);
-            let header = seen.as_ref().and_then(|seen| self.header(rows, seen));
-            if let Some(seen) = &seen
-                && releases
-            {
-                release(
-                    tree, rows, seen, &mut built, header, &kept, self.margins, self.row_keep,
-                );
+            let mut next = next;
+            if maybe_release {
+                if !kept_ready {
+                    self.kept_elements_into(&mut kept);
+                    kept_ready = true;
+                }
+                if let Some(seen) = &seen {
+                    release(
+                        tree,
+                        rows,
+                        seen,
+                        &mut built,
+                        header,
+                        &kept,
+                        self.margins,
+                        self.row_keep,
+                    );
+                }
+                if built.is_empty() && before != 0 {
+                    next = wanted(tree, rows, seen.as_ref(), true, self.margins);
+                }
             }
             let released = built.len() != before;
-            let next = wanted(tree, rows, seen.as_ref(), built.is_empty(), self.margins);
             let low = built.partition_point(|&row| row < next.start);
             let high = built.partition_point(|&row| row < next.end);
             let grown = high - low != next.len();
@@ -553,10 +659,12 @@ impl PageLayout {
             } else if !released && !grown {
                 continue;
             }
-            let (range, retained) = split(built, &next);
+            let (range, retained) = split_slice(&built, &next);
             asked.push(Asked { id, range, retained });
         }
-        asked
+        self.scratch.asked = asked;
+        self.scratch.kept = kept;
+        self.scratch.built = built;
     }
 
     pub fn show<H: TextHost>(
@@ -593,35 +701,86 @@ impl PageLayout {
         viewport: Size,
     ) -> Result<()> {
         self.note(session);
-        let mut held = self.pins(viewport, PINNED_ROWS, &[]);
-        self.flights.built = false;
-        self.learn(session)?;
-        self.sync(session)?;
-        self.build_revealed(session)?;
-        self.layout(session, host, viewport)?;
-        held.retain_mut(|pin| self.restore(pin));
-        let mut releases = true;
-        for _ in 0..SETTLING_ROUNDS {
-            let asked = self.ask(session, viewport, releases);
-            releases = false;
-            if asked.is_empty() {
+        let calm = !self.has_changes()
+            && self.revision == session.revision()
+            && self.learned == self.revision
+            && self.is_calm()
+            && self.laid == Some(self.layout_key(viewport))
+            && self.layout.tree.held.is_empty()
+            && self.layout.parked.is_empty()
+            && self.layout.tree.n(self.root()).kind != Kind::HScroll
+            && !self.has_unbuilt_reveal();
+        if calm {
+            self.ask_into(session, viewport, true);
+            if self.scratch.asked.is_empty() {
                 return Ok(());
             }
-            let windows = asked.iter();
-            let windows: Vec<_> = windows
-                .map(|asked| Event::RowsWith(asked.id, asked.range.clone(), &asked.retained))
-                .collect();
-            session.step(&windows)?;
-            self.note(session);
-            self.learn(session)?;
-            self.sync(session)?;
-            self.build_revealed(session)?;
-            let mut pins = self.pins(viewport, 1, &held);
-            self.layout(session, host, viewport)?;
-            for pin in held.iter_mut().chain(&mut pins) {
-                self.restore(pin);
-            }
         }
-        Err(Error::Limit("row rounds"))
+        let mut held = std::mem::take(&mut self.scratch.held);
+        let mut pool = std::mem::take(&mut self.scratch.pin_pool);
+        self.fill_pins(viewport, PINNED_ROWS, &[], &mut held, &mut pool);
+        let mut places = std::mem::take(&mut self.scratch.survivor_places);
+        let mut starts = std::mem::take(&mut self.scratch.survivor_starts);
+        let mut pins = std::mem::take(&mut self.scratch.pins);
+        let result = (|| -> Result<()> {
+            if !calm {
+                self.flights.built = false;
+                self.learn(session)?;
+                self.sync(session)?;
+                self.build_revealed(session)?;
+                self.layout(session, host, viewport)?;
+            }
+            held.retain_mut(|pin| {
+                if self.restore_with(pin, &mut places, &mut starts) {
+                    true
+                } else {
+                    pin.rows.clear();
+                    pool.push(std::mem::take(&mut pin.rows));
+                    false
+                }
+            });
+            let mut releases = !calm;
+            let mut has_asked = calm;
+            for _ in 0..SETTLING_ROUNDS {
+                if !has_asked {
+                    self.ask_into(session, viewport, releases);
+                    releases = false;
+                }
+                has_asked = false;
+                if self.scratch.asked.is_empty() {
+                    return Ok(());
+                }
+                let mut batch = std::mem::take(&mut self.scratch.asked);
+                let step_result = (|| -> Result<()> {
+                    let windows: Vec<_> = batch
+                        .iter()
+                        .map(|asked| Event::RowsWith(asked.id, asked.range.clone(), &asked.retained))
+                        .collect();
+                    session.step(&windows)?;
+                    self.note(session);
+                    Ok(())
+                })();
+                batch.clear();
+                self.scratch.asked = batch;
+                step_result?;
+                self.learn(session)?;
+                self.sync(session)?;
+                self.build_revealed(session)?;
+                self.fill_pins(viewport, 1, &held, &mut pins, &mut pool);
+                self.layout(session, host, viewport)?;
+                for pin in held.iter_mut().chain(pins.iter_mut()) {
+                    self.restore_with(pin, &mut places, &mut starts);
+                }
+            }
+            Err(Error::Limit("row rounds"))
+        })();
+        release_pins(&mut held, &mut pool);
+        release_pins(&mut pins, &mut pool);
+        self.scratch.held = held;
+        self.scratch.pins = pins;
+        self.scratch.pin_pool = pool;
+        self.scratch.survivor_places = places;
+        self.scratch.survivor_starts = starts;
+        result
     }
 }
