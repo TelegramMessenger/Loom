@@ -13,3 +13,4 @@ mod format;
 pub mod span_storage;
 mod builtin_table;
 pub mod identity;
+mod dependencies;

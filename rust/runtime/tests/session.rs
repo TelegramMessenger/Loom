@@ -161,3 +161,29 @@ fn reordered_rows_keep_each_duplicate_in_order_and_reinsertions_get_new_ids() {
         .unwrap();
     assert!(!before.contains(&rows(&session)[0]));
 }
+
+#[test]
+fn changing_a_scalar_slot_keeps_instances_and_ignores_an_equal_write() {
+    let data = bytes("4c4f4f4d040002000178000101030d00010201000901010001030001000100000000000700");
+    let mut session =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let storage = session.instances().as_ptr();
+    let values = session.properties().as_ptr();
+    session
+        .step(&[Event::Set(SlotId(0), Input::Int(27))])
+        .unwrap();
+    assert_eq!(session.instances().as_ptr(), storage);
+    assert_eq!(session.properties().as_ptr(), values);
+    assert_eq!(
+        session
+            .values()
+            .text(session.properties()[0].value)
+            .unwrap(),
+        "27"
+    );
+    let rev = session.revision();
+    session
+        .step(&[Event::Set(SlotId(0), Input::Int(27))])
+        .unwrap();
+    assert_eq!(session.revision(), rev);
+}

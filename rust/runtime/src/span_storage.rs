@@ -150,3 +150,13 @@ mod tests {
         assert_eq!(to.spans(index).unwrap().runs, &[run]);
     }
 }
+
+impl SpanStorage {
+    pub(crate) fn mark(&self) -> (usize, usize) {
+        (self.entries.len(), self.runs.len())
+    }
+    pub(crate) fn rewind(&mut self, mark: (usize, usize)) {
+        self.entries.truncate(mark.0);
+        self.runs.truncate(mark.1);
+    }
+}

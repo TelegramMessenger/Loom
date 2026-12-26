@@ -103,6 +103,8 @@ pub struct EvaluatedProperty {
 
 #[derive(Default)]
 struct FrameState {
+    dependencies: crate::dependencies::Dependencies,
+    structural: bool,
     arena: Arena,
     slots: Vec<Value>,
     instances: Vec<Instance>,
@@ -188,6 +190,7 @@ impl Turn<'_, '_> {
             return Err(Error::Limit("element depth"));
         }
         let node = *self.doc.tree.node(index).ok_or(Error::InvalidReference)?;
+        self.state.structural |= matches!(node.kind, 15 | 16 | 28);
         let mut locals = std::borrow::Cow::Borrowed(scope);
         if node.kind == 28 {
             locals.to_mut().resize(node.locals as usize, Value::Null);
@@ -201,6 +204,7 @@ impl Turn<'_, '_> {
         let mut condition = Value::Null;
         let mut items = Value::Null;
         for prop in props {
+            self.state.reads.clear();
             self.budget.charge(1)?;
             let mut action = None;
             let mut binding = None;
@@ -229,6 +233,13 @@ impl Turn<'_, '_> {
             }
             if prop.key == 39 {
                 items = value;
+            }
+            if !self.state.structural {
+                self.state.dependencies.add(
+                    self.state.properties.len(),
+                    prop.value,
+                    &mut self.state.reads,
+                );
             }
             self.state.properties.push(EvaluatedProperty {
                 key: prop.key,
@@ -449,9 +460,72 @@ impl<'a> Session<'a> {
         self.revision
     }
 
+    fn set_scalar_tree(&mut self, slot: SlotId, input: Input<'_>) -> Result<()> {
+        let index = slot.0 as usize;
+        let old = *self.frame.slots.get(index).ok_or(Error::InvalidReference)?;
+        let revision = self
+            .revision
+            .checked_add(1)
+            .ok_or(Error::Limit("revision"))?;
+        let mark = self.frame.arena.mark();
+        let result = (|| {
+            let value = input.value(&self.document.constants, &mut self.frame.arena)?;
+            if std::mem::discriminant(&old) == std::mem::discriminant(&value)
+                && self.values().equal(old, value)?
+            {
+                return Ok(None);
+            }
+            self.frame.slots[index] = value;
+            let mut turn = Turn {
+                doc: &self.document,
+                trust: self.trust,
+                state: &mut self.frame,
+                budget: Budget::frame(),
+            };
+            let mut patches = Vec::new();
+            for n in 0..turn.state.dependencies.affected(slot).len() {
+                let id = turn.state.dependencies.affected(slot)[n];
+                let consumer = turn.state.dependencies.consumer(id);
+                let property = consumer.property;
+                turn.state.reads.clear();
+                let value = match consumer.source {
+                    PropertyValue::Expression(expr) => turn.eval(expr, &[])?,
+                    PropertyValue::Binding(slot) => {
+                        turn.state.reads.push(slot);
+                        turn.state.slots[slot.0 as usize]
+                    }
+                    _ => return Err(Error::InvalidReference),
+                };
+                patches.push((id, property, value, turn.state.reads.clone()));
+            }
+            Ok(Some(patches))
+        })();
+        match result {
+            Ok(Some(patches)) => {
+                for (id, property, value, reads) in patches {
+                    self.frame.properties[property].value = value;
+                    self.frame.dependencies.replace(id, reads);
+                }
+                self.revision = revision;
+                Ok(())
+            }
+            other => {
+                self.frame.slots[index] = old;
+                self.frame.arena.rewind(mark);
+                other.map(|_| ())
+            }
+        }
+    }
+
     pub fn step(&mut self, events: &[Event<'_>]) -> Result<()> {
         if events.is_empty() {
             return Ok(());
+        }
+        if let [Event::Set(slot, input)] = events
+            && !self.frame.structural
+            && self.frame.arena.used_bytes() < crate::values::STATE_BYTES / 4
+        {
+            return self.set_scalar_tree(*slot, *input);
         }
         let mut next = FrameState::default();
         let mut remaining = crate::values::STATE_BYTES;
