@@ -1123,7 +1123,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         } else {
             takes = !child.ignoresPointer && (!child.passesThroughNonInteractive || child.hit(local, Self.interactive) != nil || child.child(local) != nil)
         }
-        return takes && child.isReached?(local) != false
+        return takes && (child.isReached?(local) != false || passed.last.map(holders)?.contains { $0 === child } == true)
     }
 
     public func local(_ p: CGPoint) -> CGPoint {

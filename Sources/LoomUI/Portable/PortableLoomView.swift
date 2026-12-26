@@ -1732,6 +1732,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         return !sequence(first: slot, next: \.parent).contains(where: isRaisedOverAll)
     }
 
+    @_spi(LoomDesktop) public func isReached(at local: CGPoint) -> Bool {
+        guard let hit = reachedHit(at: convert(local, to: nil)) else { return false }
+        let hosts = { [self] (e: Element) in nativeView(for: e).map(hit.isDescendant) == true }
+        return contentLayer.zPosition <= 0 || sequence(first: hit, next: \.superview).first { $0 is LoomView } === self
+            || deepestElement(at: local) { hosts($0) || $0.stopsClick(interactive: isInteractive) }.map(hosts) == false
+    }
+
     private func isRaisedOverAll(_ e: Element) -> Bool {
         guard case .root? = raisedSpace(of: e) else { return false }
         return true

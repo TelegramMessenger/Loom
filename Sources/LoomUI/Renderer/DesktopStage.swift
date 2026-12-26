@@ -1317,7 +1317,7 @@ public final class DesktopStage: LoomWindowSystem {
             view.updateIfPending()
             guard view.paintsDocument, let surface = view.surface as? Screen else { return nil }
             surface.passesThroughNonInteractive = view.passesThroughNonInteractive
-            if surface.isReached == nil { surface.isReached = { [weak view] point in view.map { $0.reachedHit(at: $0.convert(point, to: nil)) != nil } != false } }
+            if surface.isReached == nil { surface.isReached = { [weak view] point in view?.isReached(at: point) != false } }
             surface.routesKeys = view.routesKeys
             surface.routesShortcutKeys = view.routesShortcutKeys
             surface.isAccessibilityHidden = view.hidesElementsFromAccessibility || reachable.map { roots in !roots.contains { view.isDescendant(of: $0) } } == true
