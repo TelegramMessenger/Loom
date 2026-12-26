@@ -821,9 +821,13 @@ void loom_toasts_remove(const char *_Nonnull tag, const char *_Nonnull group);
 void loom_toasts_clear(void);
 size_t loom_clipboard_size(uint32_t format);
 bool loom_clipboard_read(uint32_t format, LoomClipboardBuffer bytes);
+bool loom_clipboard_read_prefix(uint32_t format, size_t size, LoomClipboardBuffer bytes);
 bool loom_clipboard_write(uint32_t format, LoomClipboardBytes bytes);
 static inline bool loom_read_bytes(uint32_t format, uint8_t *_Nonnull data, size_t length) {
     return loom_clipboard_read(format, (LoomClipboardBuffer){data, length});
+}
+static inline bool loom_read_clipboard_prefix(uint32_t format, size_t size, uint8_t *_Nonnull data, size_t length) {
+    return loom_clipboard_read_prefix(format, size, (LoomClipboardBuffer){data, length});
 }
 static inline int64_t loom_protect_bytes(bool opens, const uint8_t *_Nonnull data, size_t length, const uint8_t *_Nonnull entropy, size_t entropy_length) {
     return loom_protection_run(opens, (LoomClipboardBytes){data, length}, (LoomClipboardBytes){entropy, entropy_length});

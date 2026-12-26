@@ -17,22 +17,16 @@ final class NativeOwner: ClipboardOwner {
     }
 
     private static func format(_ id: UINT) -> Format? {
-        switch Int32(id) {
-        case CF_UNICODETEXT: return .text
-        case CF_HDROP: return .files
-        case CF_DIB: return .bitmap
-        default:
-            var name = [WCHAR](repeating: 0, count: 256)
-            let count = GetClipboardFormatNameW(id, &name, Int32(name.count))
-            return count > 0 ? .named(String(decoding: name.prefix(Int(count)), as: UTF16.self)) : nil
-        }
+        let standard = Format.standard(id)
+        if Format.standardFormats.contains(standard) { return standard }
+        var name = [WCHAR](repeating: 0, count: 256)
+        let count = GetClipboardFormatNameW(id, &name, Int32(name.count))
+        return count > 0 ? .named(String(decoding: name.prefix(Int(count)), as: UTF16.self)) : nil
     }
 
     private static func id(_ format: Format) -> UINT {
         switch format {
-        case .text: return UINT(CF_UNICODETEXT)
-        case .files: return UINT(CF_HDROP)
-        case .bitmap: return UINT(CF_DIB)
+        case let .standard(id): return id
         case let .named(name): return RegisterClipboardFormatW(Array(name.utf16) + [0])
         }
     }
@@ -61,9 +55,9 @@ final class NativeOwner: ClipboardOwner {
 
     func size(_ format: Format) -> Int { loom_clipboard_size(Self.id(format)) }
 
-    func read(_ format: Format, count: Int) -> [UInt8]? {
+    func read(_ format: Format, size: Int, count: Int) -> [UInt8]? {
         var bytes = [UInt8](repeating: 0, count: count)
-        return loom_read_bytes(Self.id(format), &bytes, count) ? bytes : nil
+        return loom_read_clipboard_prefix(Self.id(format), size, &bytes, count) ? bytes : nil
     }
 
     func publish(_ format: Format, bytes: [UInt8]) -> Bool {

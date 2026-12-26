@@ -126,11 +126,33 @@ final class PasteboardTransferTests: XCTestCase {
         XCTAssertEqual(owner.opens, 0)
     }
 
-    func testAPictureOfAnotherProgramIsHandedOnUnread() {
-        let owner = FakeOwner(), reader = board(owner), damaged = Data([0xff, 0, 0xab])
-        owner.offers = [.png: Array(damaged), .bitmap: Array(damaged)]
-        XCTAssertEqual(reader.data(forType: .png), damaged)
-        owner.offers = [.bitmap: Array(damaged)]
+    func testPictureFormatsKeepTheirPriorityAndTransparency() throws {
+        let owner = FakeOwner(), reader = board(owner), transport = ClipboardTransport(Clipboard(owner))
+        let flat = try XCTUnwrap(WindowsClipboardCodec.encodeDIB(width: 1, height: 1, premultipliedRGBA: Data([255, 127, 127, 255])))
+        let alpha = try XCTUnwrap(PlatformPNG.encode(width: 1, height: 1, premultipliedRGBA: [128, 0, 0, 128]))
+        let opaque = try XCTUnwrap(PlatformPNG.encode(width: 1, height: 1, premultipliedRGBA: [255, 127, 127, 255]))
+        func bitmapV5(size: UInt32 = 124, width: UInt32 = 1, height: UInt32 = .max) -> [UInt8] {
+            let words: [UInt32] = [size, width, height, 0x0020_0001, 3, 4, 0, 0, 0, 0, 0x00ff_0000, 0x0000_ff00, 0x0000_00ff, 0xff00_0000]
+            return words.flatMap { word in (0..<4).map { UInt8(truncatingIfNeeded: word >> ($0 * 8)) } }
+                + Array(repeating: 0, count: 68) + [0, 0, 255, 128]
+        }
+        owner.offers = [.bitmapV5: bitmapV5()]
+        XCTAssertEqual(reader.availableType(from: [.png]), .png, "A CF_DIBV5-only picture is discoverable")
+        XCTAssertEqual(reader.data(forType: .png), alpha, "CF_DIBV5 keeps its alpha")
+        owner.offers[.bitmap] = Array(flat)
+        XCTAssertEqual(reader.data(forType: .png), alpha, "CF_DIBV5 keeps its alpha")
+        owner.offers[.png] = Array(opaque)
+        XCTAssertEqual(reader.data(forType: .png), opaque, "PNG wins over CF_DIBV5")
+        let encoded = Data([0xff, 0, 0xab])
+        owner.offers[.png] = Array(encoded)
+        XCTAssertEqual(reader.data(forType: .png), encoded)
+        owner.offers[.png] = nil
+        for malformed in [bitmapV5(size: 40), bitmapV5(height: 0x8000_0000), bitmapV5(width: 0x7fff_ffff, height: 0x7fff_ffff)] {
+            owner.offers[.bitmapV5] = malformed
+            XCTAssertNil(transport.read(.dibV5))
+            XCTAssertEqual(reader.data(forType: .png), opaque, "CF_DIB remains the fallback for malformed CF_DIBV5")
+        }
+        owner.offers = [.bitmap: Array(encoded)]
         XCTAssertNil(reader.data(forType: .png))
     }
 
@@ -139,6 +161,7 @@ final class PasteboardTransferTests: XCTestCase {
         let limits: [(PlatformPasteboardType, Format, Int)] = [
             (.string, .text, 4 << 20), (.html, .named("HTML Format"), 4 << 20), (.rtf, .named("Rich Text Format"), 4 << 20), (.fileURL, .files, 4 << 20),
             (telegramText, .telegramText, 4 << 20), (.url, .url, 128 << 10), (.png, .png, 64 << 20), (.pdf, .named("Portable Document Format"), 64 << 20),
+            (.png, .bitmapV5, 64 << 20),
         ]
         for (type, format, limit) in limits {
             XCTAssertEqual(format.limit, limit)

@@ -1,6 +1,6 @@
 import Foundation
 
-extension WindowsFormat {
+enum WindowsFormat {
     static func validPath(_ path: String) -> Bool {
         guard path.utf16.count < 32768, !path.utf8.contains(where: { $0 < 32 || $0 == 47 }) else { return false }
         if path.utf8.starts(with: "\\\\".utf8) {

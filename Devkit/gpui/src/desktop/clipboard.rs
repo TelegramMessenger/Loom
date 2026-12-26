@@ -10,9 +10,16 @@ pub fn loom_clipboard_size(format: u32) -> usize {
 }
 
 #[ffi_export]
-pub fn loom_clipboard_read(format: u32, mut bytes: c_slice::Mut<'_, u8>) -> bool {
+pub fn loom_clipboard_read(format: u32, bytes: c_slice::Mut<'_, u8>) -> bool {
+    let size = bytes.len();
+    loom_clipboard_read_prefix(format, size, bytes)
+}
+
+#[ffi_export]
+pub fn loom_clipboard_read_prefix(format: u32, size: usize, mut bytes: c_slice::Mut<'_, u8>) -> bool {
     !bytes.is_empty()
-        && loom_clipboard_size(format) == bytes.len()
+        && bytes.len() <= size
+        && loom_clipboard_size(format) == size
         && raw::get(format, &mut bytes).ok() == Some(bytes.len())
 }
 

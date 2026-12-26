@@ -44,7 +44,6 @@ final class PlatformTests: XCTestCase {
         XCTAssertNil(host.pasteboard(named: "other").string(forType: .string))
         XCTAssertEqual(general.changeCount, count)
         XCTAssertEqual(general.string(forType: .string), "system 👋")
-        XCTAssertEqual(Clipboard(owner).text, "system 👋")
         XCTAssertEqual(host.screens.captureAvailable, host.screenSharing != nil)
     }
 
@@ -163,6 +162,7 @@ final class PlatformTests: XCTestCase {
         let expected = try XCTUnwrap(board.data(forType: .png))
         XCTAssertEqual(expected.prefix(8), Data([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
         XCTAssertEqual(owner.offers[.bitmap], Array(bitmap))
+        XCTAssertNil(owner.offers[.bitmapV5])
         XCTAssertNil(board.string(forType: .string))
         let revision = board.changeCount
         XCTAssertTrue(board.setString("caption", forType: .string))

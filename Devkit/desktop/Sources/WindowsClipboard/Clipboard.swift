@@ -1,14 +1,20 @@
 import Foundation
 
 enum Format: Hashable {
-    case text, files, bitmap
+    case standard(UInt32)
     case named(String)
+
+    static let text = standard(13)
+    static let files = standard(15)
+    static let bitmap = standard(8)
+    static let bitmapV5 = standard(17)
+    static let standardFormats: Set<Format> = [.text, .files, .bitmap, .bitmapV5]
 
     static let url = named("UniformResourceLocatorW")
     static let png = named("PNG")
     static let telegramText = named("TelegramTextPboardType")
     static let concealed = named("ExcludeClipboardContentFromMonitorProcessing")
-    private static let pictures: Set<Format> = [.bitmap, .png, named("JFIF"), named("image/jpeg"), named("image/tiff"), named("Portable Document Format")]
+    private static let pictures: Set<Format> = [.bitmap, .bitmapV5, .png, named("JFIF"), named("image/jpeg"), named("image/tiff"), named("Portable Document Format")]
 
     var limit: Int {
         if self == .url { return 128 << 10 }
@@ -23,7 +29,7 @@ protocol ClipboardOwner: AnyObject {
     func close() -> Bool
     func empty() -> Bool
     func size(_ format: Format) -> Int
-    func read(_ format: Format, count: Int) -> [UInt8]?
+    func read(_ format: Format, size: Int, count: Int) -> [UInt8]?
     func publish(_ format: Format, bytes: [UInt8]) -> Bool
 }
 
@@ -60,10 +66,21 @@ final class Clipboard {
         access {
             let sequence = owner.sequence, count = owner.size(format)
             guard count > 0, count <= format.limit, !cancelled(),
-                  let bytes = owner.read(format, count: count), bytes.count == count,
+                  format != .bitmapV5 || (bitmapV5Fits(size: count) && sequence == owner.sequence && !cancelled()),
+                  let bytes = owner.read(format, size: count, count: count), bytes.count == count,
                   sequence == owner.sequence, !cancelled() else { return nil }
             return bytes
         }
+    }
+
+    private func bitmapV5Fits(size: Int) -> Bool {
+        guard size >= 124, let header = owner.read(.bitmapV5, size: size, count: 12), header.count == 12 else { return false }
+        func field(_ offset: Int) -> Int64 {
+            let bits = (0..<4).reduce(UInt32(0)) { $0 | UInt32(header[offset + $1]) << ($1 * 8) }
+            return Int64(Int32(bitPattern: bits))
+        }
+        let width = field(4), height = abs(field(8))
+        return field(0) == 124 && width > 0 && height > 0 && width <= Int64(Format.bitmapV5.limit) / 4 / height
     }
 
     func publish(_ offers: [(format: Format, bytes: [UInt8])], expecting sequence: UInt32? = nil) -> Bool {
