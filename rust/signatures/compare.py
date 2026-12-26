@@ -182,6 +182,7 @@ text = "\n".join(line for _, line in cases) + "\n"
 extra = [str(args.time)] if args.time else []
 answers = [subprocess.run([program, *extra], input=text, text=True, capture_output=True, check=True).stdout.splitlines() for program in (swift, rust)]
 assert len(answers[0]) == len(answers[1]) == len(cases)
+records = {}
 totals = collections.defaultdict(lambda: [0, 0, 0, 0, 0])
 for (group, line), reference, answer in zip(cases, *answers):
     total = totals[group]
@@ -191,6 +192,7 @@ for (group, line), reference, answer in zip(cases, *answers):
         total[2] += float(answer)
         continue
     total[1] += reference.startswith("true")
+    records[group] = "record" if reference.split(" ")[1] else "no record"
     if reference != answer:
         yes, no = reference.split(" ")[0], answer.split(" ")[0]
         total[2 if (yes, no) == ("false", "true") else 3 if (yes, no) == ("true", "false") else 4] += 1
@@ -200,7 +202,7 @@ for group, total in totals.items():
     if args.time:
         print(f"{group}: {total[0]} signatures, Swift {total[1] / total[0]:.1f} µs, Rust {total[2] / total[0]:.1f} µs")
     elif args.odd:
-        print(f"{'yes' if total[1] else 'no ':3} {group}")
+        print(f"{'yes' if total[1] else 'no'}, {records[group]}: {group}")
     else:
         print(f"{group}: {total[0]} compared, {total[1]} accepted by Swift, only Rust accepts {total[2]}, only Swift accepts {total[3]}, other record {total[4]}")
 raise SystemExit(any(any(total[2:]) for total in totals.values()) and not args.time)

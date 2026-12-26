@@ -192,7 +192,7 @@ def odd_cases(recorded, content, dice):
             yield f"{depth} levels {kind} in an attribute", message(content, own, **signed(attribute(deep))), own
             pinned = certificate(key.info(), extra=deep)
             yield f"{depth} levels {kind} in the certificate", message(content, pinned, value), pinned
-            yield f"{depth} levels {kind} in another certificate", message(content, own, value, others=pinned), own
+            yield f"{depth} levels {kind} in another certificate", message(content, own, value, others=certificate(key.info(), b"\6", extra=deep)), own
     for count in (63, 64, 65):
         yield f"{count} revocations", message(content, own, value, revocations=der(0xa1, NULL * count)), own
         yield f"{count} digest algorithms", message(content, own, value, digests=der(0x31, name(SHA256, NULL) * count)), own
