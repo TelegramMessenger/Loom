@@ -66,7 +66,8 @@ def options(rng, kind):
 class Mixed:
     def __init__(self, workers, seed, steps):
         self.rng = rng = Random(seed)
-        self.s = Scene(f"mixed-{seed}", workers=workers, gravity=(rng.choice((0, 0, 2)), rng.choice((-10, -10, -30, 4))),
+        gravity = rng.choice((0, 0, 2)), rng.choice((-10, -10, -30, 4))
+        self.s = Scene(f"mixed-{seed}", workers=workers, gravity=gravity,
                        enable_sleep=rng.random() < 0.8, enable_continuous=rng.random() < 0.8,
                        time_to_sleep=rng.choice((0.1, 0.5)), sleep_threshold=rng.choice((0.05, 0.3)),
                        contact_push_max_velocity=rng.choice((3, 0.5)), restitution_threshold=rng.choice((1, 0.1)))

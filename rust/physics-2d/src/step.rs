@@ -101,7 +101,6 @@ impl World {
     fn solve(&mut self, dt: f32, substeps: i32) {
         let def = self.def;
         let h = dt / substeps as f32;
-        let inv_h = 1.0 / h;
         let contact_hertz = min(def.contact_hertz, 0.25 * substeps as f32 / dt);
         let soft = ContactSoftness::new(contact_hertz, def.contact_damping_ratio, h);
         let static_soft = ContactSoftness::new(2.0 * contact_hertz, def.contact_damping_ratio, h);
@@ -109,6 +108,21 @@ impl World {
         self.plan_velocities(h);
         self.prepare_joints(h, joint_soft);
         self.color_contacts();
+        let params = PrepareParams { soft, static_soft };
+        self.joint_plan.save(&self.joints, &self.states);
+        self.prepare_contacts(params);
+        self.run_substeps(h, substeps);
+        if self.joint_plan.needs_the_first_order(&self.states) {
+            self.joint_plan.go_back(self.active_joints.as_slice(), &mut self.joints, &mut self.states);
+            self.plan_velocities(h);
+            self.prepare_contacts(params);
+            self.run_substeps(h, substeps);
+        }
+        self.joint_plan.store(&mut self.joints);
+        solver::store_bundles(&mut self.contacts, &self.bundles, &self.bundle_points);
+    }
+
+    fn prepare_contacts(&mut self, params: PrepareParams) {
         solver::prepare_bundles(
             &self.states,
             &self.sims,
@@ -116,9 +130,12 @@ impl World {
             &self.coloring,
             &mut self.bundles,
             &mut self.bundle_points,
-            PrepareParams { soft, static_soft },
+            params,
         );
-        let kernels = self.kernels;
+    }
+
+    fn run_substeps(&mut self, h: f32, substeps: i32) {
+        let (def, kernels, inv_h) = (self.def, self.kernels, 1.0 / h);
         let (coloring, awake) = (&self.coloring, self.awake.as_slice());
         let (bundles, points) = (&mut self.bundles[..], &mut self.bundle_points[..]);
         let mut contacts = |stage, states: &mut [BodyState]| {
@@ -143,8 +160,6 @@ impl World {
             contacts(relax, states);
         }
         contacts(Stage::Restitution(Restitution { threshold: def.restitution_threshold }), states);
-        plan.store(joints);
-        solver::store_bundles(&mut self.contacts, &self.bundles, &self.bundle_points);
     }
 
     fn plan_velocities(&mut self, h: f32) {

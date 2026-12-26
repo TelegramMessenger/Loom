@@ -66,6 +66,7 @@ fn main() -> io::Result<()> {
     let (words, result) = script::words()?;
     let mut bench = Bench::default();
     script::records(&words, |op, input| bench.run(op, input))?;
+    script::write(&result, &bench.report())?;
     if std::env::var_os("PHASES").is_some() {
         let names = ["pairs", "collide", "solve", "finalize", "continuous", "sleep"];
         names.iter().zip(bench.phases).for_each(|(name, ms)| print!("{name} {ms:.1} "));
@@ -75,5 +76,5 @@ fn main() -> io::Result<()> {
         held.iter().for_each(|(name, bytes)| print!("{name} {}K, ", bytes / 1024));
         println!();
     }
-    script::write(&result, &bench.report())
+    Ok(())
 }

@@ -16,6 +16,7 @@ use crate::physics_buffer::PhysicsBuffer;
 use crate::physics_world::body_flags::{ALIVE, AWAKE, BULLET, DYNAMIC, FIXED_ROTATION, KINEMATIC, SLEEP_ENABLED};
 use crate::physics_world::{IslandState, contact_flags};
 use crate::shape_bounds::shape_aabb;
+use crate::quad_tree::QuadTree;
 use crate::solver::{Bundle, Kernels, PointW};
 use crate::step::Profile;
 use crate::types::{BodyDef, BodySim, BodyState, BodyType, Contact, ContactEvent, Shape, ShapeDef, shape_flags};
@@ -49,6 +50,8 @@ pub struct World {
     pub(crate) static_tree: BoxTree,
     pub(crate) dynamic_tree: BoxTree,
     pub(crate) moves: Vec<i32>,
+    pub(crate) quad_tree: QuadTree,
+    pub(crate) quad_stack: Vec<i32>,
     pub(crate) found_pairs: Vec<(i32, i32)>,
     pub(crate) query_results: PhysicsBuffer<i32>,
     pub(crate) awake: PhysicsBuffer<i32>,

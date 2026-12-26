@@ -5,7 +5,7 @@ fn held<T>(list: &Vec<T>) -> usize {
 }
 
 impl World {
-    pub fn memory_report(&self) -> [(&'static str, usize); 30] {
+    pub fn memory_report(&self) -> [(&'static str, usize); 31] {
         [
             ("states", held(&self.states)),
             ("sims", held(&self.sims)),
@@ -18,6 +18,7 @@ impl World {
             ("static_tree", self.static_tree.bytes()),
             ("dynamic_tree", self.dynamic_tree.bytes()),
             ("moves", held(&self.moves)),
+            ("quad_tree", self.quad_tree.bytes() + held(&self.quad_stack)),
             ("found_pairs", held(&self.found_pairs)),
             ("query_results", self.query_results.bytes()),
             ("awake", self.awake.bytes()),

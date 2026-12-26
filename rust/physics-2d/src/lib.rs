@@ -19,6 +19,7 @@ mod memory;
 pub mod pair_map;
 pub mod physics_buffer;
 pub mod physics_world;
+mod quad_tree;
 mod queries;
 mod shape_bounds;
 pub mod shape_cast;

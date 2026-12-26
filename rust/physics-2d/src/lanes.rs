@@ -183,7 +183,8 @@ pub fn nmad(a: F4, b: F4, c: F4) -> F4 {
 #[inline(always)]
 pub fn transpose(rows: [F4; LANES]) -> [F4; LANES] {
     let [a, b, c, d] = rows.map(|row| row.0);
-    [F4([a[0], b[0], c[0], d[0]]), F4([a[1], b[1], c[1], d[1]]), F4([a[2], b[2], c[2], d[2]]), F4([a[3], b[3], c[3], d[3]])]
+    let column = |i: usize| F4([a[i], b[i], c[i], d[i]]);
+    [column(0), column(1), column(2), column(3)]
 }
 
 pub trait Lanes:

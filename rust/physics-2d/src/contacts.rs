@@ -11,6 +11,8 @@ use crate::support::{ContactView, collide_result};
 use crate::types::{Contact, ContactEvent, shape_flags};
 use crate::world::{Bodies, StaticContact, World, should_collide};
 
+const MANY_MOVES: usize = 8;
+
 fn match_impulse(p: &mut ManifoldPoint, old: &Manifold) {
     let source = if old.count > 0 && old.p0.id == p.id {
         &old.p0
@@ -94,6 +96,9 @@ impl World {
         let moves = take(&mut self.moves);
         let mut found = take(&mut self.found_pairs);
         found.clear();
+        let mut stack = take(&mut self.quad_stack);
+        let many =
+            moves.len() * MANY_MOVES > self.dynamic_tree.leaf_count() && self.quad_tree.build(&self.dynamic_tree);
         for &s in &moves {
             let shape = &self.shapes[s as usize];
             if !shape.has(shape_flags::ALIVE) {
@@ -108,11 +113,16 @@ impl World {
                     found.push((s, t));
                 }
             };
-            self.dynamic_tree.visit(shape.fat, &mut candidate);
+            if many {
+                self.quad_tree.visit(shape.fat, &mut stack, &mut candidate);
+            } else {
+                self.dynamic_tree.visit(shape.fat, &mut candidate);
+            }
             if !shape.in_static_tree && !self.sims[shape.body as usize].is_static() {
                 self.static_tree.visit(shape.fat, &mut candidate);
             }
         }
+        self.quad_stack = stack;
         for &s in &moves {
             self.shapes[s as usize].flags &= !shape_flags::MOVED;
         }

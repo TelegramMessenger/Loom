@@ -5,6 +5,7 @@ use crate::joint_solver;
 use crate::joints::{Joint, JointType};
 use crate::lanes::{F4, I4, LANES, transpose};
 use crate::math::{V2, relative_angle};
+use crate::physics_world::body_flags::DYNAMIC;
 use crate::types::BodyState;
 
 const MOTOR: usize = 1;
@@ -96,10 +97,17 @@ impl Motion {
     }
 
     #[inline(always)]
-    fn scatter(self, states: &mut [BodyState], ids: I4, moves: u32) {
+    fn scatter(self, states: &mut [BodyState], ids: I4, moves: u32, fixed: u32) {
+        let mut writes = moves;
+        if fixed != 0 {
+            for lane in 0..LANES {
+                let finite = self.v.x.0[lane] * 0.0 + self.v.y.0[lane] * 0.0 + self.w.0[lane] * 0.0 == 0.0;
+                writes |= (fixed >> lane & u32::from(!finite)) << lane;
+            }
+        }
         let rows = transpose([self.v.x, self.v.y, self.w, self.flags]);
         for (lane, F4([x, y, w, flags])) in rows.into_iter().enumerate() {
-            if moves & (1 << lane) != 0 {
+            if writes & (1 << lane) != 0 {
                 let s = &mut states[ids.0[lane] as usize];
                 s.v = V2::new(x, y);
                 s.w = w;
@@ -129,6 +137,8 @@ struct RevoluteRow {
     joints: I4,
     moves_a: u32,
     moves_b: u32,
+    fixed_a: u32,
+    fixed_b: u32,
     kind: usize,
     count: usize,
     anchor_a: V2W,
@@ -164,8 +174,12 @@ impl RevoluteRow {
             row.joints.0[lane] = id;
             row.a.0[lane] = j.body_a;
             row.b.0[lane] = j.body_b;
-            row.moves_a |= u32::from(real && moves(j.m_a, j.i_a, &states[j.body_a as usize])) << lane;
-            row.moves_b |= u32::from(real && moves(j.m_b, j.i_b, &states[j.body_b as usize])) << lane;
+            let moves_a = moves(j.m_a, j.i_a, &states[j.body_a as usize]);
+            let moves_b = moves(j.m_b, j.i_b, &states[j.body_b as usize]);
+            row.moves_a |= u32::from(real && moves_a) << lane;
+            row.moves_b |= u32::from(real && moves_b) << lane;
+            row.fixed_a |= u32::from(real && !moves_a) << lane;
+            row.fixed_b |= u32::from(real && !moves_b) << lane;
             row.anchor_a.set(lane, j.anchor_a);
             row.anchor_b.set(lane, j.anchor_b);
             row.delta_center.set(lane, j.delta_center);
@@ -215,8 +229,8 @@ impl RevoluteRow {
         let rb = Place::gather(states, self.b).dq.rotate(self.anchor_b);
         let axial = self.motor_impulse + self.lower_impulse - self.upper_impulse;
         self.push(&mut a, &mut b, (ra, rb), self.linear_impulse, axial);
-        a.scatter(states, self.a, self.moves_a);
-        b.scatter(states, self.b, self.moves_b);
+        a.scatter(states, self.a, self.moves_a, self.fixed_a);
+        b.scatter(states, self.b, self.moves_b, self.fixed_b);
     }
 
     fn solve(&mut self, states: &mut [BodyState], use_bias: bool) {
@@ -248,8 +262,8 @@ impl RevoluteRow {
         a.w -= self.i_a * ra.cross(impulse);
         b.v = b.v + self.m_b * impulse;
         b.w += self.i_b * rb.cross(impulse);
-        a.scatter(states, self.a, self.moves_a);
-        b.scatter(states, self.b, self.moves_b);
+        a.scatter(states, self.a, self.moves_a, self.fixed_a);
+        b.scatter(states, self.b, self.moves_b, self.fixed_b);
     }
 
     #[inline(always)]
@@ -304,8 +318,9 @@ impl RevoluteRow {
 }
 
 fn moves(inv_mass: f32, inv_i: f32, state: &BodyState) -> bool {
-    let changes = |x: f32| (x + 0.0).to_bits() != x.to_bits();
-    inv_mass != 0.0 || inv_i != 0.0 || changes(state.v.x) || changes(state.v.y) || changes(state.w)
+    let changes = |x: f32| !x.is_finite() || (x + 0.0).to_bits() != x.to_bits();
+    let pushed = inv_mass != 0.0 || inv_i != 0.0 || state.flags & DYNAMIC != 0;
+    pushed || changes(state.v.x) || changes(state.v.y) || changes(state.w)
 }
 
 fn row_kind(j: &Joint) -> Option<usize> {
@@ -323,6 +338,19 @@ pub struct JointPlan {
     sorted: Vec<i32>,
     steps: Vec<i32>,
     rows: Vec<RevoluteRow>,
+    fixed: Vec<i32>,
+    speeds: Vec<(V2, f32)>,
+    impulses: Vec<Impulses>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Impulses {
+    linear: V2,
+    angular: f32,
+    spring: f32,
+    motor: f32,
+    lower: f32,
+    upper: f32,
 }
 
 impl JointPlan {
@@ -330,11 +358,15 @@ impl JointPlan {
         let words = self.last.capacity() + self.ends.capacity() + self.levels.capacity();
         (words + self.sorted.capacity() + self.steps.capacity()) * 4
             + self.rows.capacity() * size_of::<RevoluteRow>()
+            + self.fixed.capacity() * 4
+            + self.speeds.capacity() * size_of::<(V2, f32)>()
+            + self.impulses.capacity() * size_of::<Impulses>()
     }
 
     pub fn plan(&mut self, active: &[i32], joints: &[Joint], states: &[BodyState]) {
         self.steps.clear();
         self.rows.clear();
+        self.fixed.clear();
         if active.is_empty() {
             return;
         }
@@ -382,11 +414,11 @@ impl JointPlan {
             let (moves_a, moves_b) = (moves(j.m_a, j.i_a, &states[a]), moves(j.m_b, j.i_b, &states[b]));
             let after = |body: usize, moves: bool| if moves { self.last[body] } else { 0 };
             let level = after(a, moves_a).max(after(b, moves_b));
-            if moves_a {
-                self.last[a] = level + 1;
-            }
-            if moves_b {
-                self.last[b] = level + 1;
+            for (body, moves) in [(a, moves_a), (b, moves_b)] {
+                if !moves && self.last[body] == 0 {
+                    self.fixed.push(body as i32);
+                }
+                self.last[body] = level + 1;
             }
             if level as usize == self.ends.len() {
                 self.ends.push(0);
@@ -425,6 +457,52 @@ impl JointPlan {
                 self.rows[step as usize].solve(states, use_bias);
             }
         }
+    }
+
+    pub fn save(&mut self, joints: &[Joint], states: &[BodyState]) {
+        self.speeds.clear();
+        self.impulses.clear();
+        if self.fixed.is_empty() {
+            return;
+        }
+        self.speeds.extend(states.iter().map(|state| (state.v, state.w)));
+        self.impulses.extend(self.steps.iter().filter(|step| **step < 0).map(|step| {
+            let j = &joints[!step as usize];
+            Impulses {
+                linear: j.linear_impulse,
+                angular: j.angular_impulse,
+                spring: j.spring_impulse,
+                motor: j.motor_impulse,
+                lower: j.lower_impulse,
+                upper: j.upper_impulse,
+            }
+        }));
+    }
+
+    pub fn needs_the_first_order(&self, states: &[BodyState]) -> bool {
+        self.fixed.iter().any(|&i| {
+            let state = &states[i as usize];
+            !(state.v.x.is_finite() && state.v.y.is_finite() && state.w.is_finite())
+        })
+    }
+
+    pub fn go_back(&mut self, active: &[i32], joints: &mut [Joint], states: &mut [BodyState]) {
+        for (state, &(v, w)) in states.iter_mut().zip(&self.speeds) {
+            (state.v, state.w) = (v, w);
+        }
+        for (step, saved) in self.steps.iter().filter(|step| **step < 0).zip(&self.impulses) {
+            let j = &mut joints[!step as usize];
+            j.linear_impulse = saved.linear;
+            j.angular_impulse = saved.angular;
+            j.spring_impulse = saved.spring;
+            j.motor_impulse = saved.motor;
+            j.lower_impulse = saved.lower;
+            j.upper_impulse = saved.upper;
+        }
+        self.rows.clear();
+        self.fixed.clear();
+        self.steps.clear();
+        self.steps.extend(active.iter().map(|i| !i));
     }
 
     pub fn store(&self, joints: &mut [Joint]) {

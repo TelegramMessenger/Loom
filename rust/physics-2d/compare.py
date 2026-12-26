@@ -169,7 +169,8 @@ def compare_batch(out, programs, batch):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Compare Swift and Rust Loom 2D foundations bit for bit; any NaN equals any other NaN.")
+    about = "Compare Swift and Rust Loom 2D foundations bit for bit; any NaN equals any other NaN."
+    parser = argparse.ArgumentParser(description=about)
     parser.add_argument("out", type=Path, help="directory for cached builds and binary comparisons")
     args = parser.parse_args()
     out = args.out.resolve()
