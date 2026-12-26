@@ -681,6 +681,12 @@ impl<'a> Values<'a> {
         })
     }
 
+    pub(crate) fn number(self, v: Value) -> loom_numbers::Number {
+        v.scalar()
+            .or_else(|| self.double(v).map(loom_numbers::Number::Double))
+            .unwrap_or_default()
+    }
+
     pub fn double(self, v: Value) -> Option<f64> {
         match v {
             Value::Int(i) => Some(i as f64),

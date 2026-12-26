@@ -1,4 +1,7 @@
+use std::cmp::Ordering;
 use std::rc::Rc;
+
+use loom_numbers::Number;
 
 use crate::builtins;
 use crate::host::{Host, NoHost};
@@ -425,10 +428,7 @@ fn advance<'a>(
                 let v = pop(stack, bottom);
                 stack.push(match op {
                     UnaryOp::Not => Value::Bool(!v.is_truthy()),
-                    UnaryOp::Neg => match v {
-                        Value::Int(i) => Value::Int(0i64.wrapping_sub(i)),
-                        _ => Value::Double(-v.as_double().unwrap_or(0.0)),
-                    },
+                    UnaryOp::Neg => loom_numbers::negated(v.as_number()).into(),
                 });
             }
             Instr::Binary(op) => {
@@ -694,7 +694,8 @@ impl<'a> Walk<'a> {
             }
             EachOp::MinBy | EachOp::MaxBy => {
                 let better = self.best == Value::Null
-                    || compare(&r, &self.best).is_some_and(|c| if self.op == EachOp::MinBy { c < 0 } else { c > 0 });
+                    || compare(&r, &self.best)
+                        == Some(if self.op == EachOp::MinBy { Ordering::Less } else { Ordering::Greater });
                 if better {
                     self.best = r;
                     self.acc = item.clone();
@@ -743,10 +744,6 @@ pub(crate) fn entry(key: &Rc<str>, value: &Value) -> Value {
         Shape::of(vec![Rc::from("key"), Rc::from("value")]),
         vec![Value::String(key.clone()), value.clone()],
     ))
-}
-
-pub fn to_int(d: f64) -> Value {
-    if !d.is_finite() || d.abs() >= 9.2e18 { Value::Double(d) } else { Value::Int(d as i64) }
 }
 
 pub fn string(s: String) -> Value {
@@ -851,51 +848,20 @@ pub fn subscript(base: &Value, i: &Value) -> Value {
     }
 }
 
-fn numeric(a: &Value, b: &Value, i: fn(i64, i64) -> Option<i64>, d: fn(f64, f64) -> f64) -> Value {
-    if let (Value::Int(x), Value::Int(y)) = (a, b) {
-        return match i(*x, *y) {
-            Some(r) => Value::Int(r),
-            None => Value::Double(d(*x as f64, *y as f64)),
-        };
-    }
-    match (a.as_double(), b.as_double()) {
-        (Some(x), Some(y)) => Value::Double(d(x, y)),
-        _ => Value::Null,
-    }
-}
-
-pub fn int_exactly(d: f64) -> Option<i64> {
-    if d.fract() == 0.0 && (-9.223_372_036_854_776e18..9.223_372_036_854_776e18).contains(&d) {
-        Some(d as i64)
-    } else {
-        None
-    }
-}
-
-fn ordering<T: PartialOrd>(x: T, y: T) -> i32 {
-    if x < y {
-        -1
-    } else if x > y {
-        1
-    } else {
-        0
-    }
-}
-
-pub fn compare(a: &Value, b: &Value) -> Option<i32> {
+pub fn compare(a: &Value, b: &Value) -> Option<Ordering> {
     match (a, b) {
-        (Value::String(x), Value::String(y)) => Some(ordering(x, y)),
-        (Value::Int(x), Value::Int(y)) => Some(ordering(x, y)),
-        (Value::Int(x), Value::Double(y)) => Some(integer_double_order(*x, *y)),
-        (Value::Double(x), Value::Int(y)) => Some(-integer_double_order(*y, *x)),
-        _ => match (a.as_double(), b.as_double()) {
-            (Some(x), Some(y)) => Some(ordering(x, y)),
-            _ => None,
-        },
+        (Value::String(x), Value::String(y)) => Some(x.cmp(y)),
+        (Value::Int(x), Value::Int(y)) => Some(x.cmp(y)),
+        (Value::Int(x), Value::Double(y)) => loom_numbers::order(Number::Int(*x), Number::Double(*y)),
+        (Value::Double(x), Value::Int(y)) => loom_numbers::order(Number::Double(*x), Number::Int(*y)),
+        _ => loom_numbers::order(Number::Double(a.as_double()?), Number::Double(b.as_double()?)),
     }
 }
 
-pub fn sort_order(a: &Value, b: &Value) -> std::cmp::Ordering {
+pub fn sort_order(a: &Value, b: &Value) -> Ordering {
+    if let (Value::Int(x), Value::Int(y)) = (a, b) {
+        return x.cmp(y);
+    }
     fn class(v: &Value) -> u8 {
         match v {
             Value::String(_) => 1,
@@ -908,24 +874,7 @@ pub fn sort_order(a: &Value, b: &Value) -> std::cmp::Ordering {
     if x != y || x == 2 {
         return x.cmp(&y);
     }
-    compare(a, b).unwrap_or(0).cmp(&0)
-}
-
-fn integer_double_order(integer: i64, number: f64) -> i32 {
-    let rounded = integer as f64;
-    if rounded < number {
-        return -1;
-    }
-    if rounded > number {
-        return 1;
-    }
-    if rounded == number {
-        return match int_exactly(number) {
-            Some(exact) => ordering(integer, exact),
-            None => -1,
-        };
-    }
-    0
+    compare(a, b).unwrap_or(Ordering::Equal)
 }
 
 pub fn equal(a: &Value, b: &Value) -> bool {
@@ -934,7 +883,7 @@ pub fn equal(a: &Value, b: &Value) -> bool {
     }
     match (a, b) {
         (Value::Int(integer), Value::Double(number)) | (Value::Double(number), Value::Int(integer)) => {
-            int_exactly(*number) == Some(*integer)
+            loom_numbers::equal(Number::Int(*integer), Number::Double(*number))
         }
         (Value::List(x), Value::List(y)) => x.len() == y.len() && x.iter().zip(y.iter()).all(|(p, q)| equal(p, q)),
         (Value::Record(x), Value::Record(y)) => {
@@ -945,77 +894,16 @@ pub fn equal(a: &Value, b: &Value) -> bool {
 }
 
 pub fn binary(op: BinaryOp, a: &Value, b: &Value) -> Value {
-    let quick = match (a, b) {
-        (Value::Int(x), Value::Int(y)) => integers(op, *x, *y),
-        (Value::Double(x), Value::Double(y)) => doubles(op, *x, *y),
-        (Value::Int(x), Value::Double(y)) => mixed_comparison(op, *x, *y, true).or_else(|| doubles(op, *x as f64, *y)),
-        (Value::Double(x), Value::Int(y)) => mixed_comparison(op, *y, *x, false).or_else(|| doubles(op, *x, *y as f64)),
-        _ => None,
-    };
-    quick.unwrap_or_else(|| mixed(op, a, b))
-}
-
-fn mixed_comparison(op: BinaryOp, integer: i64, number: f64, integer_first: bool) -> Option<Value> {
-    use BinaryOp::*;
-    let order = || integer_double_order(integer, number);
-    Some(Value::Bool(match (op, integer_first) {
-        (Eq, _) => int_exactly(number) == Some(integer),
-        (Ne, _) => int_exactly(number) != Some(integer),
-        (Lt, true) | (Gt, false) => order() < 0,
-        (Le, true) | (Ge, false) => order() <= 0,
-        (Gt, true) | (Lt, false) => order() > 0,
-        (Ge, true) | (Le, false) => order() >= 0,
-        _ => return None,
-    }))
-}
-
-fn doubles(op: BinaryOp, x: f64, y: f64) -> Option<Value> {
-    use BinaryOp::*;
-    Some(match op {
-        Add => Value::Double(x + y),
-        Sub => Value::Double(x - y),
-        Mul => Value::Double(x * y),
-        Div => {
-            if y != 0.0 {
-                Value::Double(x / y)
-            } else {
-                Value::Null
-            }
-        }
-        Lt => Value::Bool(x < y),
-        Le => Value::Bool(x.partial_cmp(&y) != Some(std::cmp::Ordering::Greater)),
-        Gt => Value::Bool(x > y),
-        Ge => Value::Bool(x.partial_cmp(&y) != Some(std::cmp::Ordering::Less)),
-        Eq => Value::Bool(x == y),
-        Ne => Value::Bool(x != y),
-        _ => return None,
-    })
-}
-
-fn integers(op: BinaryOp, x: i64, y: i64) -> Option<Value> {
-    use BinaryOp::*;
-    Some(match op {
-        Add => Value::Int(x.checked_add(y)?),
-        Sub => Value::Int(x.checked_sub(y)?),
-        Mul => Value::Int(x.checked_mul(y)?),
-        Mod => {
-            if y == 0 || (x == i64::MIN && y == -1) {
-                Value::Null
-            } else {
-                Value::Int(x % y)
-            }
-        }
-        Eq => Value::Bool(x == y),
-        Ne => Value::Bool(x != y),
-        Lt => Value::Bool(x < y),
-        Le => Value::Bool(x <= y),
-        Gt => Value::Bool(x > y),
-        Ge => Value::Bool(x >= y),
-        And => Value::Int(if x != 0 { y } else { x }),
-        Or => Value::Int(if x != 0 { x } else { y }),
-        Coalesce => Value::Int(x),
-        Div => return None,
-    })
+    match (a, b) {
+        (Value::Int(x), Value::Int(y)) => loom_numbers::integers(op, *x, *y).into(),
+        (Value::Double(x), Value::Double(y)) => loom_numbers::doubles(op, *x, *y).into(),
+        (Value::Int(x), Value::Double(y)) => loom_numbers::binary(op, Number::Int(*x), Number::Double(*y)).into(),
+        (Value::Double(x), Value::Int(y)) => loom_numbers::binary(op, Number::Double(*x), Number::Int(*y)).into(),
+        _ => match (a.scalar(), b.scalar()) {
+            (Some(x), Some(y)) => loom_numbers::binary(op, x, y).into(),
+            _ => mixed(op, a, b),
+        },
+    }
 }
 
 fn mixed(op: BinaryOp, a: &Value, b: &Value) -> Value {
@@ -1035,42 +923,12 @@ fn mixed(op: BinaryOp, a: &Value, b: &Value) -> Value {
                 all.extend(y.iter().cloned());
                 return admitted(Value::list(all));
             }
-            numeric(a, b, i64::checked_add, |x, y| x + y)
+            Value::Null
         }
-        Sub => numeric(a, b, i64::checked_sub, |x, y| x - y),
-        Mul => numeric(a, b, i64::checked_mul, |x, y| x * y),
-        Div => {
-            if let (Value::Int(x), Value::Int(y)) = (a, b) {
-                if *y == 0 {
-                    return Value::Null;
-                }
-                if !(*x == i64::MIN && *y == -1) && x % y == 0 {
-                    return Value::Int(x / y);
-                }
-            }
-            match (a.as_double(), b.as_double()) {
-                (Some(x), Some(y)) if y != 0.0 => Value::Double(x / y),
-                _ => Value::Null,
-            }
-        }
-        Mod => {
-            if let (Value::Int(x), Value::Int(y)) = (a, b) {
-                if *y == 0 || (*x == i64::MIN && *y == -1) {
-                    return Value::Null;
-                }
-                return Value::Int(x % y);
-            }
-            match (a.as_double(), b.as_double()) {
-                (Some(x), Some(y)) if y != 0.0 => Value::Double(x % y),
-                _ => Value::Null,
-            }
-        }
+        Sub | Mul | Div | Mod => loom_numbers::binary(op, a.as_number(), b.as_number()).into(),
         Eq => Value::Bool(equal(a, b)),
         Ne => Value::Bool(!equal(a, b)),
-        Lt => Value::Bool(compare(a, b).unwrap_or(0) < 0),
-        Le => Value::Bool(compare(a, b).is_some_and(|c| c <= 0)),
-        Gt => Value::Bool(compare(a, b).unwrap_or(0) > 0),
-        Ge => Value::Bool(compare(a, b).is_some_and(|c| c >= 0)),
+        Lt | Le | Gt | Ge => Value::Bool(op.accepts(compare(a, b))),
         And => {
             if a.is_truthy() {
                 b.clone()
@@ -1123,6 +981,43 @@ mod tests {
             run_code(vec![Instr::Push(Value::Int(2)), Instr::Push(Value::Int(3)), Instr::Binary(BinaryOp::Add)]);
         assert_eq!(value, Value::Int(5));
         assert_eq!(work, 1);
+    }
+
+    #[test]
+    fn texts_and_lists_count_as_numbers_like_in_swift() {
+        let (text, list) = (|s| Value::string(s), Value::list(vec![Value::Int(1)]));
+        for (a, op, b, expected) in [
+            (text("5"), BinaryOp::Sub, Value::Int(3), Value::Double(2.0)),
+            (text("2"), BinaryOp::Mul, text("2.5"), Value::Double(5.0)),
+            (Value::Int(1), BinaryOp::Div, text("0"), Value::Null),
+            (text("x"), BinaryOp::Sub, Value::Int(1), Value::Null),
+            (list.clone(), BinaryOp::Add, Value::Int(1), Value::Null),
+            (text("10"), BinaryOp::Gt, Value::Int(9), Value::Bool(true)),
+            (text("9"), BinaryOp::Eq, Value::Int(9), Value::Bool(false)),
+        ] {
+            assert_eq!(binary(op, &a, &b), expected, "{a:?} {op:?} {b:?}");
+        }
+        for (value, expected) in [(text("5"), -5.0), (text("x"), -0.0), (list, -0.0)] {
+            let (negated, _) = run_code(vec![Instr::Push(value), Instr::Unary(UnaryOp::Neg)]);
+            assert_eq!(negated, Value::Double(expected));
+        }
+    }
+
+    #[test]
+    fn large_integers_stay_exact_like_in_swift() {
+        let past = Value::Int((1 << 53) + 1);
+        for (code, expected) in [
+            (vec![Instr::Push(Value::Int(i64::MIN)), Instr::Unary(UnaryOp::Neg)], Value::Double(9223372036854775808.0)),
+            (vec![Instr::Push(past.clone()), Instr::Call(Builtin::Round, 1)], past.clone()),
+            (vec![Instr::Push(past.clone()), Instr::Call(Builtin::Floor, 1)], past.clone()),
+            (vec![Instr::Push(past.clone()), Instr::Call(Builtin::Ceil, 1)], past),
+            (
+                vec![Instr::Push(Value::Int(3)), Instr::Push(Value::Int(39)), Instr::Call(Builtin::Pow, 2)],
+                Value::Int(4_052_555_153_018_976_267),
+            ),
+        ] {
+            assert_eq!(run_code(code.clone()).0, expected, "{code:?}");
+        }
     }
 
     #[test]

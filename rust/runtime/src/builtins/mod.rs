@@ -407,47 +407,22 @@ pub(crate) fn call(
 }
 
 fn number(v: Values<'_>, op: u8, a: Value, b: Value) -> Value {
-    if let Int(i) = a {
-        match op {
-            6 if i != i64::MIN => return Int(i.abs()),
-            7..=9 => return a,
-            38 => {
-                if let Int(e) = b {
-                    if let Ok(power) = u32::try_from(e) {
-                        if let Some(result) = i.checked_pow(power) {
-                            return Int(result);
-                        }
-                    }
-                }
-            }
-            _ => (),
-        }
-    }
-    let Some(x) = v.double(a) else { return Null };
-    let d = match op {
-        6 => x.abs(),
-        7 => x.round(),
-        8 => x.floor(),
-        9 => x.ceil(),
-        34 => x.sin(),
-        35 => x.cos(),
-        36 => x.tan(),
-        37 => return v.double(b).map_or(Null, |y| Double(x.atan2(y))),
-        38 => {
-            return v
-                .double(b)
-                .map(|y| x.powf(y))
-                .filter(|d| d.is_finite())
-                .map_or(Null, Double);
-        }
-        39 if x >= 0.0 => x.sqrt(),
+    use loom_numbers::{abs, atan2, ceil, cos, floor, pow, round, sin, sqrt, tan};
+    let a = v.number(a);
+    match op {
+        6 => abs(a),
+        7 => round(a),
+        8 => floor(a),
+        9 => ceil(a),
+        34 => sin(a),
+        35 => cos(a),
+        36 => tan(a),
+        37 => atan2(a, v.number(b)),
+        38 => pow(a, v.number(b)),
+        39 => sqrt(a),
         _ => return Null,
-    };
-    if (7..=9).contains(&op) && d.abs() < 9.2e18 {
-        Int(d as i64)
-    } else {
-        Double(d)
     }
+    .into()
 }
 
 #[cfg(test)]

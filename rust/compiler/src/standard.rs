@@ -4,7 +4,7 @@ use std::hash::{Hash, Hasher};
 use loom_wire_bytes::{decode_base64, sha256::digest};
 
 use crate::builtins::fill;
-use crate::vm::{COLLECTION_LIMIT, STRING_LIMIT, admitted, compare, equal, int_exactly};
+use crate::vm::{COLLECTION_LIMIT, STRING_LIMIT, admitted, compare, equal};
 use crate::{Builtin, Record, Value, date, json, limits, number, text};
 use loom_regex as regex;
 
@@ -26,7 +26,7 @@ impl Hash for ByNumber<'_> {
         match self.0 {
             Value::List(items) => each(items),
             Value::Record(record) => each(record.values()),
-            Value::Double(number) => match int_exactly(*number) {
+            Value::Double(number) => match loom_numbers::exact(*number) {
                 Some(integer) => Value::Int(integer).hash(state),
                 None => self.0.hash(state),
             },
@@ -38,7 +38,7 @@ impl Hash for ByNumber<'_> {
 fn exact_integer(v: &Value) -> Option<i64> {
     match v {
         Value::Int(n) => Some(*n),
-        Value::Double(d) if (*d >= i64::MIN as f64 && *d < -(i64::MIN as f64)) && d.fract() == 0.0 => Some(*d as i64),
+        Value::Double(d) => loom_numbers::exact(*d),
         _ => None,
     }
 }
@@ -154,12 +154,12 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
             else {
                 return Value::Null;
             };
-            if bounds > 0 {
+            if bounds.is_gt() {
                 return Value::Null;
             }
-            if low < 0 {
+            if low.is_lt() {
                 second.clone()
-            } else if high > 0 {
+            } else if high.is_gt() {
                 args[2].clone()
             } else {
                 first.clone()

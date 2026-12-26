@@ -6,13 +6,7 @@ use crate::values::{Arena, Result, Values};
 pub(super) fn exact_int(value: Value) -> Option<i64> {
     match value {
         Int(integer) => Some(integer),
-        Double(number)
-            if number >= i64::MIN as f64
-                && number < -(i64::MIN as f64)
-                && number.trunc() == number =>
-        {
-            Some(number as i64)
-        }
+        Double(number) => loom_numbers::exact(number),
         _ => None,
     }
 }

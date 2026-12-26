@@ -3374,6 +3374,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "loom-numbers"
+version = "0.1.0"
+
+[[package]]
 name = "loom-physics"
 version = "0.1.0"
 
@@ -3423,6 +3427,7 @@ dependencies = [
  "loom-game",
  "loom-glass",
  "loom-motion",
+ "loom-numbers",
  "loom-physics-2d",
  "loom-regex",
  "loom-scene-2d",

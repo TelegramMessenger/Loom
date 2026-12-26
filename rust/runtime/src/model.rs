@@ -1,3 +1,5 @@
+use loom_numbers::Number;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct StringId(pub u32);
 
@@ -39,6 +41,29 @@ pub enum Value {
 }
 
 const _: () = assert!(size_of::<Value>() <= 16);
+
+impl Value {
+    pub(crate) fn scalar(self) -> Option<Number> {
+        match self {
+            Value::Null => Some(Number::Null),
+            Value::Bool(b) => Some(Number::Bool(b)),
+            Value::Int(i) => Some(Number::Int(i)),
+            Value::Double(d) => Some(Number::Double(d)),
+            _ => None,
+        }
+    }
+}
+
+impl From<Number> for Value {
+    fn from(number: Number) -> Self {
+        match number {
+            Number::Null => Value::Null,
+            Number::Bool(b) => Value::Bool(b),
+            Number::Int(i) => Value::Int(i),
+            Number::Double(d) => Value::Double(d),
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PropertyValue {

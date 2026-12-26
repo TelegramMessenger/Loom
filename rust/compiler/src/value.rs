@@ -3,6 +3,8 @@ use std::fmt::Write;
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
+use loom_numbers::Number;
+
 use crate::number::{double_text, parse_double, parse_int};
 use crate::{Record, limits};
 
@@ -51,6 +53,20 @@ impl Value {
             Value::Record(r) => !r.is_empty(),
             Value::LongList(l) => l.len > 0,
         }
+    }
+
+    pub(crate) fn scalar(&self) -> Option<Number> {
+        match self {
+            Value::Null => Some(Number::Null),
+            Value::Bool(b) => Some(Number::Bool(*b)),
+            Value::Int(i) => Some(Number::Int(*i)),
+            Value::Double(d) => Some(Number::Double(*d)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn as_number(&self) -> Number {
+        self.scalar().or_else(|| self.as_double().map(Number::Double)).unwrap_or_default()
     }
 
     pub fn as_double(&self) -> Option<f64> {
@@ -185,6 +201,17 @@ fn append(value: &Value, out: &mut String, budget: &mut usize) {
         }
         Value::LongList(l) => emit(&format!("[{} rows]", l.len), out, budget),
         _ => emit(&value.text(), out, budget),
+    }
+}
+
+impl From<Number> for Value {
+    fn from(number: Number) -> Self {
+        match number {
+            Number::Null => Value::Null,
+            Number::Bool(b) => Value::Bool(b),
+            Number::Int(i) => Value::Int(i),
+            Number::Double(d) => Value::Double(d),
+        }
     }
 }
 

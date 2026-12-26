@@ -1,32 +1,24 @@
 use std::cmp::Ordering::{self, Equal, Greater, Less};
 
+use loom_numbers::BinaryOp::{self, *};
+use loom_numbers::Number;
+
 use crate::binary::Constants;
 use crate::model::Value::{self, *};
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STRING_BYTES, Values};
 
-fn mixed_order(i: i64, d: f64) -> Ordering {
-    let rounded = i as f64;
-    if rounded != d {
-        return rounded.partial_cmp(&d).unwrap_or(Equal);
-    }
-    if d >= 9223372036854775808.0 {
-        return Less;
-    }
-    i.cmp(&(d as i64))
-}
-
 impl Values<'_> {
     pub(crate) fn compare(self, a: Value, b: Value) -> Result<Option<Ordering>> {
-        Ok(Some(match (a, b) {
-            (Int(x), Int(y)) => x.cmp(&y),
-            (Int(i), Double(d)) => mixed_order(i, d),
-            (Double(d), Int(i)) => mixed_order(i, d).reverse(),
+        Ok(match (a, b) {
+            (Int(x), Int(y)) => Some(x.cmp(&y)),
+            (Int(x), Double(y)) => loom_numbers::order(Number::Int(x), Number::Double(y)),
+            (Double(x), Int(y)) => loom_numbers::order(Number::Double(x), Number::Int(y)),
             (String(x), String(y)) => {
                 let (x, y) = (self.string(x)?, self.string(y)?);
                 if x == y {
                     return Ok(Some(Equal));
                 }
-                if self.arena.forms.is_none() {
+                Some(if self.arena.forms.is_none() {
                     if loom_strings::equal(x, y) {
                         Equal
                     } else if loom_strings::less(x, y) {
@@ -36,15 +28,13 @@ impl Values<'_> {
                     }
                 } else {
                     self.canonical(x)?.cmp(&self.canonical(y)?)
-                }
+                })
             }
-            _ => {
-                let (Some(x), Some(y)) = (self.double(a), self.double(b)) else {
-                    return Ok(None);
-                };
-                x.partial_cmp(&y).unwrap_or(Equal)
-            }
-        }))
+            _ => match (self.double(a), self.double(b)) {
+                (Some(x), Some(y)) => loom_numbers::order(Number::Double(x), Number::Double(y)),
+                _ => None,
+            },
+        })
     }
 
     pub(crate) fn equal(self, a: Value, b: Value) -> Result<bool> {
@@ -89,7 +79,7 @@ impl Values<'_> {
                 });
             }
             (Int(i), Double(d)) | (Double(d), Int(i)) if numeric => {
-                return Ok(d.is_finite() && mixed_order(i, d) == Equal);
+                return Ok(loom_numbers::equal(Number::Int(i), Number::Double(d)));
             }
             (Spans(x), Spans(y)) => {
                 let (x, y) = (self.spans(x)?, self.spans(y)?);
@@ -211,22 +201,32 @@ pub(crate) fn binary(
     a: Value,
     b: Value,
 ) -> Result<Value> {
+    let code = op;
+    let op = *BinaryOp::ALL
+        .get(usize::from(code))
+        .ok_or(Error::InvalidReference)?;
+    match (a, b) {
+        (Int(x), Int(y)) => return Ok(loom_numbers::integers(op, x, y).into()),
+        (Double(x), Double(y)) => return Ok(loom_numbers::doubles(op, x, y).into()),
+        (Int(x), Double(y)) => {
+            return Ok(loom_numbers::binary(op, Number::Int(x), Number::Double(y)).into());
+        }
+        (Double(x), Int(y)) => {
+            return Ok(loom_numbers::binary(op, Number::Double(x), Number::Int(y)).into());
+        }
+        _ => {
+            if let (Some(x), Some(y)) = (a.scalar(), b.scalar()) {
+                return Ok(loom_numbers::binary(op, x, y).into());
+            }
+        }
+    }
     let values = Values { constants, arena };
     match op {
-        5 => return Ok(Bool(values.equivalent(a, b)?)),
-        6 => return Ok(Bool(!values.equivalent(a, b)?)),
-        7..=10 => {
-            let order = values.compare(a, b)?;
-            return Ok(Bool(matches!(
-                (op, order),
-                (7, Some(Less))
-                    | (8, Some(Less | Equal))
-                    | (9, Some(Greater))
-                    | (10, Some(Greater | Equal))
-            )));
-        }
-        11..=13 => return Ok(if values.decides(op, a)? { a } else { b }),
-        0 if matches!(a, String(_)) || matches!(b, String(_)) => {
+        Eq => return Ok(Bool(values.equivalent(a, b)?)),
+        Ne => return Ok(Bool(!values.equivalent(a, b)?)),
+        Lt | Le | Gt | Ge => return Ok(Bool(op.accepts(values.compare(a, b)?))),
+        And | Or | Coalesce => return Ok(if values.decides(code, a)? { a } else { b }),
+        Add if matches!(a, String(_)) || matches!(b, String(_)) => {
             let mut x = values.text(a)?;
             let y = values.text(b)?;
             if x.len() + y.len() > STRING_BYTES {
@@ -237,35 +237,58 @@ pub(crate) fn binary(
         }
         _ => {}
     }
-    if let (List(x), List(y), 0) = (a, b, op) {
+    if let (List(x), List(y), Add) = (a, b, op) {
         let (x, y) = (values.list(x)?, values.list(y)?);
         if x.len() + y.len() > COLLECTION_LIMIT {
             return Ok(Null);
         }
         return arena.list(&[x, y].concat());
     }
-    if let (Int(x), Int(y)) = (a, b) {
-        let exact = match op {
-            0 => x.checked_add(y),
-            1 => x.checked_sub(y),
-            2 => x.checked_mul(y),
-            3 if x.checked_rem(y) == Some(0) => x.checked_div(y),
-            4 => return Ok(x.checked_rem(y).map_or(Null, Int)),
-            _ => None,
+    Ok(loom_numbers::binary(op, values.number(a), values.number(b)).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn texts_and_lists_count_as_numbers_like_in_swift() {
+        let (constants, mut arena) = (Constants::default(), Arena::default());
+        let [five, two, half, zero, x, nine, ten] =
+            ["5", "2", "2.5", "0", "x", "9", "10"].map(|s| arena.string(s.into()).unwrap());
+        let list = arena.list(&[Int(1)]).unwrap();
+        for (a, op, b, expected) in [
+            (five, Sub, Int(3), Double(2.0)),
+            (two, Mul, half, Double(5.0)),
+            (Int(1), Div, zero, Null),
+            (x, Sub, Int(1), Null),
+            (list, Add, Int(1), Null),
+            (ten, Gt, Int(9), Bool(true)),
+            (nine, Eq, Int(9), Bool(false)),
+        ] {
+            let answer = binary(&constants, &mut arena, op as u8, a, b).unwrap();
+            assert_eq!(answer, expected, "{a:?} {op:?} {b:?}");
+        }
+        let values = Values {
+            constants: &constants,
+            arena: &arena,
         };
-        if let Some(i) = exact {
-            return Ok(Int(i));
+        for (value, expected) in [
+            (five, Number::Double(5.0)),
+            (x, Number::Null),
+            (list, Number::Null),
+        ] {
+            assert_eq!(values.number(value), expected);
         }
     }
-    let (Some(x), Some(y)) = (values.double(a), values.double(b)) else {
-        return Ok(Null);
-    };
-    Ok(match op {
-        0 => Double(x + y),
-        1 => Double(x - y),
-        2 => Double(x * y),
-        3 if y != 0.0 => Double(x / y),
-        4 if y != 0.0 => Double(x % y),
-        _ => Null,
-    })
+
+    #[test]
+    fn a_power_with_a_huge_exponent_stays_an_integer() {
+        let (constants, mut arena) = (Constants::default(), Arena::default());
+        for base in [-1, 0, 1] {
+            let arguments = [Int(base), Int(i64::MAX)];
+            let power = crate::builtins::call(&constants, &mut arena, 38, &arguments);
+            assert_eq!(power, Ok(Int(base)));
+        }
+    }
 }

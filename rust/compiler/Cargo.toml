@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 loom-game = { path = "../game" }
+loom-numbers = { path = "../numbers" }
 loom-regex = { path = "../regex" }
 loom-shader-program = { path = "../shader-program" }
 loom-svg = { path = "../svg" }

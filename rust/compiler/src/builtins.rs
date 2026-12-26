@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use crate::host::Host;
-use crate::vm::{self, COLLECTION_LIMIT, STRING_LIMIT, binary, compare, equal, field, sort_order, string, to_int};
+use crate::vm::{self, COLLECTION_LIMIT, STRING_LIMIT, binary, compare, equal, field, sort_order, string};
 use crate::{BinaryOp, Builtin, ColorRef, Value, standard, text};
 
 pub fn cost(f: Builtin, args: &[Value]) -> i64 {
@@ -163,7 +163,7 @@ fn precedes_ascii(lhs: &str, rhs: &str, upper_case: bool) -> bool {
 }
 
 fn ordered(a: &Value, b: &Value) -> std::cmp::Ordering {
-    compare(a, b).unwrap_or(0).cmp(&0)
+    compare(a, b).unwrap_or(std::cmp::Ordering::Equal)
 }
 
 pub(crate) fn ask(host: &mut dyn Host, f: Builtin, args: &[Value]) -> Value {
@@ -262,7 +262,7 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
             for item in values {
                 let code = match item {
                     Value::Int(i) => Some(*i),
-                    Value::Double(d) => vm::int_exactly(*d),
+                    Value::Double(d) => loom_numbers::exact(*d),
                     _ => None,
                 };
                 let Some(scalar) = code.and_then(|i| u32::try_from(i).ok()).and_then(char::from_u32) else {
@@ -306,13 +306,10 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
                 .cloned()
                 .unwrap_or_default()
         }
-        Abs => match a0 {
-            Value::Int(i) if *i != i64::MIN => Value::Int(i.abs()),
-            _ => a0.as_double().map(|d| Value::Double(d.abs())).unwrap_or_default(),
-        },
-        Round => a0.as_double().map(|d| to_int(d.round())).unwrap_or_default(),
-        Floor => a0.as_double().map(|d| to_int(d.floor())).unwrap_or_default(),
-        Ceil => a0.as_double().map(|d| to_int(d.ceil())).unwrap_or_default(),
+        Abs => loom_numbers::abs(a0.as_number()).into(),
+        Round => loom_numbers::round(a0.as_number()).into(),
+        Floor => loom_numbers::floor(a0.as_number()).into(),
+        Ceil => loom_numbers::ceil(a0.as_number()).into(),
         Fixed => {
             let digits = a1.as_int().unwrap_or(0).clamp(0, 10) as usize;
             Value::string(&fixed(a0.as_double().unwrap_or(0.0), digits))
@@ -521,28 +518,12 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
             let filler = pad.repeat(repetitions) + &tail;
             Value::string(&if f == PadStart { filler + &s } else { s.into_owned() + &filler })
         }
-        Sin => a0.as_double().map(|d| Value::Double(d.sin())).unwrap_or_default(),
-        Cos => a0.as_double().map(|d| Value::Double(d.cos())).unwrap_or_default(),
-        Tan => a0.as_double().map(|d| Value::Double(d.tan())).unwrap_or_default(),
-        Atan2 => match (a0.as_double(), a1.as_double()) {
-            (Some(y), Some(x)) => Value::Double(y.atan2(x)),
-            _ => Value::Null,
-        },
-        Sqrt => match a0.as_double() {
-            Some(x) if x >= 0.0 => Value::Double(x.sqrt()),
-            _ => Value::Null,
-        },
-        Pow => {
-            let (Some(x), Some(y)) = (a0.as_double(), a1.as_double()) else { return Value::Null };
-            let r = x.powf(y);
-            if let (Value::Int(_), Value::Int(e)) = (a0, a1)
-                && *e >= 0
-                && r.abs() < 9e15
-            {
-                return Value::Int(r as i64);
-            }
-            if r.is_finite() { Value::Double(r) } else { Value::Null }
-        }
+        Sin => loom_numbers::sin(a0.as_number()).into(),
+        Cos => loom_numbers::cos(a0.as_number()).into(),
+        Tan => loom_numbers::tan(a0.as_number()).into(),
+        Atan2 => loom_numbers::atan2(a0.as_number(), a1.as_number()).into(),
+        Sqrt => loom_numbers::sqrt(a0.as_number()).into(),
+        Pow => loom_numbers::pow(a0.as_number(), a1.as_number()).into(),
         Random => {
             let mut z = (a0.as_int().unwrap_or(0) as u64).wrapping_add(0x9E37_79B9_7F4A_7C15);
             z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);

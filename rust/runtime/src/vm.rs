@@ -338,8 +338,7 @@ impl Machine<'_, '_> {
                     let v = self.pop(base);
                     match (op, v) {
                         (0, _) => Value::Bool(!self.values().truth(v)?),
-                        (_, Value::Int(i)) if i != i64::MIN => Value::Int(-i),
-                        _ => Value::Double(-self.values().double(v).unwrap_or(0.0)),
+                        _ => loom_numbers::negated(self.values().number(v)).into(),
                     }
                 }
                 Binary(op) => {
