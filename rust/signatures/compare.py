@@ -64,10 +64,11 @@ for source in sources:
     copy.write_text(re.sub(r"^import Loom\w+\n", "", source.read_text(), flags=re.M))
     copies.append(copy)
 (out / "main.swift").write_text("import Dispatch\nimport Foundation\n" + driver)
-swift = out / "swift-reference"
+suffix = ".exe" if os.name == "nt" else ""
+swift = out / f"swift-reference{suffix}"
 subprocess.run(["swiftc", "-O", "-swift-version", "5", "-package-name", "Loom", *copies, out / "main.swift", "-o", swift], check=True)
 subprocess.run(["cargo", "build", "--locked", "--release", "--example", "compare", "--target-dir", out / "target"], cwd=crate, check=True)
-rust = out / "target/release/examples" / ("compare.exe" if os.name == "nt" else "compare")
+rust = out / "target/release/examples" / f"compare{suffix}"
 
 messages = json.loads((fixtures / "cms-signatures.json").read_text())
 content = base64.b64decode(messages["digest"])

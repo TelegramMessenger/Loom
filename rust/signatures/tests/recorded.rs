@@ -115,6 +115,49 @@ fn unusual_moduli_and_large_curve_signatures_get_their_answers() {
     }
 }
 
+#[test]
+fn records_have_the_bytes_that_swift_wrote() {
+    let root = fixture("cms-signatures.json");
+    let records = fixture("../../rust/signatures/tests/records-from-swift.json");
+    for (name, expected) in records.fields() {
+        let message = root["messages"][name.as_str()]["message"].base64();
+        let record = record(&message).unwrap();
+        assert_eq!(record.encoded(), expected.base64(), "{name}");
+    }
+    assert_eq!(records.fields().len(), 8);
+}
+
+#[test]
+fn compressed_points_are_refused() {
+    let vectors = fixture("wycheproof-signatures.json");
+    let edges = fixture("signature-edge-cases.json");
+    let first = |tests: &[Value], answer: usize| tests.iter().position(|test| test[answer].flag());
+    let mut cases = Vec::new();
+    for (name, curve) in [("p256", Curve::P256), ("p384", Curve::P384)] {
+        let mut groups = vectors["groups"].items().iter();
+        let group = groups
+            .find(|group| group["algorithm"].text() == name)
+            .unwrap();
+        let tests = group["tests"].items();
+        let test = &tests[first(tests, 3).unwrap()];
+        let (digest, signature) = (digest(&test[1].base64()).to_vec(), test[2].base64());
+        cases.push((curve, group["key"].base64(), digest, signature));
+    }
+    let tests = edges["p521"].items();
+    let test = &tests[first(tests, 4).unwrap()];
+    let [point, digest, signature] = [1, 2, 3].map(|index| test[index].base64());
+    cases.push((Curve::P521, point, digest, signature));
+    for (curve, point, digest, signature) in cases {
+        let (r, s) = integers(&signature).unwrap();
+        assert!(curve.verify(r, s, &digest, &point), "{curve:?}");
+        for form in [2, 3] {
+            let mut compressed = point[..=point.len() / 2].to_vec();
+            compressed[0] = form;
+            assert!(!curve.verify(r, s, &digest, &compressed), "{curve:?}");
+        }
+    }
+}
+
 fn hex(text: &str) -> Vec<u8> {
     (0..text.len())
         .step_by(2)

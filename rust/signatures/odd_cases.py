@@ -117,8 +117,8 @@ def certificate(info, serial=b"\x05", issuer=der(0x30, der(0x0c, b"Issuer")), ex
 
 
 def message(content, pinned, value, kind=RSA, serial=b"\x05", issuer=der(0x30, der(0x0c, b"Issuer")), attributes=b"", unsigned=b"",
-            digests=None, revocations=b"", others=b""):
-    signer = der(0x30, integer(1), der(0x30, issuer, der(0x02, serial)), name(SHA256, NULL), attributes, name(kind), der(0x04, value), unsigned)
+            digests=None, revocations=b"", others=b"", identity=None):
+    signer = der(0x30, integer(1), identity or der(0x30, issuer, der(0x02, serial)), name(SHA256, NULL), attributes, name(kind), der(0x04, value), unsigned)
     body = der(0x30, integer(1), digests or der(0x31, name(SHA256, NULL)), der(0x30, der(0x06, DATA), der(0xa0, der(0x04, content))),
                der(0xa0, pinned, others), revocations, der(0x31, signer))
     return der(0x30, der(0x06, SIGNED), der(0xa0, body))
@@ -167,6 +167,13 @@ def odd_cases(recorded, content, dice):
     pinned = certificate(key.info(), issuer=issuer)
     yield "issuer with a long length", message(content, pinned, value, issuer=issuer), pinned
     yield "the same issuer, written shorter", message(content, pinned, value), pinned
+
+    inner = {"right": der(0x04, b"key"), "other": der(0x04, b"yek"), "of another type": der(0x02, b"key"), "cut": b"\x04\x09key", "with more after it": der(0x04, b"key") + NULL}
+    for first in inner:
+        for second in inner:
+            both = b"".join(der(0x30, der(0x06, b"\x55\x1d\x0e"), der(0x04, inner[kind])) for kind in (first, second))
+            pinned = certificate(key.info(), extra=der(0xa3, der(0x30, both)))
+            yield f"two key identifiers, {first}, then {second}", message(content, pinned, value, identity=der(0x80, b"key")), pinned
 
     def signed(*attributes, wrap=der):
         required = [der(0x30, der(0x06, TYPE), der(0x31, der(0x06, DATA))), der(0x30, der(0x06, DIGEST), der(0x31, der(0x04, hashlib.sha256(content).digest())))]

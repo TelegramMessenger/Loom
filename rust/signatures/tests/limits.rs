@@ -43,6 +43,7 @@ struct Signer {
     content: Vec<u8>,
     key: Vec<u8>,
     value: Vec<u8>,
+    identity: Vec<u8>,
 }
 
 impl Signer {
@@ -59,6 +60,7 @@ impl Signer {
             content: root["digest"].base64(),
             key: certificate[at..at + 294].to_vec(),
             value: message[message.len() - 256..].to_vec(),
+            identity: list(0x30, &[&issuer(), &[0x02, 0x01, 0x05]]),
         }
     }
 
@@ -78,11 +80,10 @@ impl Signer {
         extra: &[u8],
     ) -> Vec<u8> {
         let one = [0x02, 0x01, 0x01];
-        let identity = list(0x30, &[&issuer(), &[0x02, 0x01, 0x05]]);
         let value = der(0x04, value);
         let signer = [
             &one[..],
-            &identity,
+            &self.identity,
             &name(SHA256),
             attributes,
             &name(RSA),
@@ -218,4 +219,21 @@ fn rsa_keys_have_their_sizes_and_exponents() {
         assert_eq!(is_valid, key[4].flag(), "{}", key[0].text());
     }
     assert_eq!(keys.items().len(), 8);
+}
+
+#[test]
+fn a_damaged_key_identifier_is_skipped() {
+    let mut signer = Signer::recorded();
+    signer.identity = der(0x80, b"key");
+    let extension =
+        |value: &[u8]| list(0x30, &[&[0x06, 0x03, 0x55, 0x1d, 0x0e], &der(0x04, value)]);
+    let (right, other) = (extension(b"\x04\x03key"), extension(b"\x04\x03yek"));
+    let damaged = [extension(b"\x02\x03key"), extension(b"\x04\x09key")];
+    let accepts = |both: [&[u8]; 2]| signer.accepts_certificate(&der(0xa3, &list(0x30, &both)));
+    for damaged in &damaged {
+        assert!(accepts([damaged, &right]));
+        assert!(accepts([&right, damaged]));
+        assert!(!accepts([damaged, &other]));
+    }
+    assert!(!accepts([&other, &right]));
 }
