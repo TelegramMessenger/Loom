@@ -1,7 +1,8 @@
 use crate::{
-    BAND, Frame, Instance, Matrix, Projected, Scene,
+    BAND, Frame, Instance, Matrix, Scene,
     geometry::Edge,
     lane::{X, average},
+    math::transform,
 };
 use std::ops::Range;
 
@@ -154,24 +155,58 @@ impl Layers {
         true
     }
 
-    pub fn add(&mut self, obj: &Instance, vertices: &[Projected], color: u32, half: [f32; 2]) -> bool {
+    pub fn add(&mut self, obj: &Instance, whole: Matrix, color: u32, half: [f32; 2]) -> bool {
         let mut low = [f64::INFINITY; 3];
         let mut high = [f64::NEG_INFINITY; 3];
         let mut top = usize::MAX;
         let mut bottom = 0;
         let mut tol = 2e-6f64;
-        self.points.clear();
+
         self.pending.clear();
         self.slots.fill(0);
-        for v in vertices {
-            let [x, y, z, _] = v.screen;
-            if v.code & !15 != 0 || x.abs() > 4096. || y.abs() > 4096. || z > 0.9999 {
+        let [a, b, c, d] = self.basis;
+        let [hw, hh] = half.map(|x| 1. / f64::from(x));
+        let mut min_w = f64::INFINITY;
+        let vertices = obj.mesh.vertices();
+        self.points.resize(vertices.len(), Point { xy: [0.; 2], z: 0., corner: false });
+        for (v, p) in vertices.iter().zip(&mut self.points) {
+            let [x, y, z] = v.position;
+            let [x, y, clip_z, w] = transform(whole, [x, y, z, 1.]);
+            let inv = 1. / w;
+            let z = clip_z * inv;
+            let sx = (x * inv + 1.) * half[0] * 256.;
+            let sy = (1. - y * inv) * half[1] * 256.;
+            if !(w.is_finite()
+                & (w > 0.)
+                & (x.abs() <= 8. * w)
+                & (y.abs() <= 8. * w)
+                & (sx.abs() <= 1048576.)
+                & (sy.abs() <= 1048576.)
+                & (clip_z >= 0.)
+                & (clip_z <= w)
+                & inv.is_finite()
+                & (z <= 0.9999))
+            {
                 return false;
             }
-            let x8 = (x * 256.) as i32 & 255;
-            let y8 = (y * 256.) as i32 & 255;
-            let corner = matches!((x8, y8), (96, 32) | (224, 96) | (32, 160) | (160, 224));
-            self.points.push(Point { xy: [x as f64, y as f64], z: z as f64, corner });
+            let nearest = |v: f32| (v as f64 + 0.5f64.copysign(v as f64)) as i32;
+            let ix = nearest(sx);
+            let iy = nearest(sy);
+            let corner = matches!((ix & 255, iy & 255), (96, 32) | (224, 96) | (32, 160) | (160, 224));
+            let x = ix as f64 / 256.;
+            let y = iy as f64 / 256.;
+            let z = f64::from(z);
+            *p = Point { xy: [x, y], z, corner };
+            let nx = x * hw - 1.;
+            let ny = 1. - y * hh;
+            let h: [f64; 4] = std::array::from_fn(|i| a[i] * nx + b[i] * ny + c[i] * z + d[i]);
+            min_w = min_w.min(h[3]);
+            let inv = 1. / h[3];
+            for i in 0..3 {
+                let value = h[i] * inv;
+                low[i] = low[i].min(value);
+                high[i] = high[i].max(value);
+            }
         }
         let exceptions = self.exceptions.len();
         let edges = self.edges.len();
@@ -245,31 +280,18 @@ impl Layers {
         if self.edges.len() - edges > obj.mesh.indices().len() / 2 || self.exceptions.len() > 4096 {
             return false;
         }
-        let [a, b, c, d] = self.basis;
-        let [hw, hh] = half.map(f64::from);
-        for p in &self.points {
-            let x = p.xy[0] / hw - 1.;
-            let y = 1. - p.xy[1] / hh;
-            let h: [f64; 4] = std::array::from_fn(|i| a[i] * x + b[i] * y + c[i] * p.z + d[i]);
-            for delta in [-tol, tol] {
-                let denom = h[3] + delta * c[3];
-                if !denom.is_finite() || denom < 1e-5 {
-                    return false;
-                }
-                let inv = 1. / denom;
-                for i in 0..3 {
-                    let value = (h[i] + delta * c[i]) * inv;
-                    low[i] = low[i].min(value);
-                    high[i] = high[i].max(value);
-                }
-            }
+        let denom = min_w - tol * c[3].abs();
+        if denom < 1e-5 {
+            return false;
         }
         for i in 0..3 {
             if !(low[i] >= -1000. && high[i] <= 1000.) {
                 return false;
             }
-            low[i] -= 0.0002;
-            high[i] += 0.0002;
+            let reach = low[i].abs().max(high[i].abs());
+            let pad = 0.0002 + tol * (c[i].abs() + reach * c[3].abs()) / denom;
+            low[i] -= pad;
+            high[i] += pad;
         }
         self.layers.push(Layer {
             low,

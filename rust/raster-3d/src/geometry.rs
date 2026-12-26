@@ -281,6 +281,11 @@ pub(crate) struct Frame {
     clipped: Vec<Projected>,
 }
 
+fn flat_color(object: &Instance) -> Option<u32> {
+    let rgb = |color: u32| xyz(color.to_le_bytes().map(|v| v as f32 / 255.));
+    object.mesh.0.flat_color.map(|color| pack(mul(rgb(color), rgb(object.color))))
+}
+
 impl Frame {
     pub fn bytes(&self) -> usize {
         (self.vertices.capacity() + self.polygon.capacity() + self.clipped.capacity()) * size_of::<Projected>()
@@ -447,7 +452,7 @@ impl Frame {
             return Err(Error::Limit);
         }
         self.layers.clear();
-        if compact && self.prepare_layers(scene, budget)? {
+        if compact && self.prepare_layers(scene, budget) {
             self.surfaces.extend(scene.instances.iter().map(|i| i.surface.clone()));
         } else {
             self.layers.clear();
@@ -502,17 +507,18 @@ impl Frame {
         Ok(false)
     }
 
-    fn prepare_layers(&mut self, scene: &Scene, budget: usize) -> Result<bool, Error> {
+    fn prepare_layers(&mut self, scene: &Scene, budget: usize) -> bool {
         if !self.layers.begin(scene, budget, self.bands.len()) {
-            return Ok(false);
+            return false;
         }
         for object in &scene.instances {
-            self.place_flat(object, scene.view.view_proj)?;
-            if !self.layers.add(object, &self.vertices, self.flat_color.unwrap_or(self.clear), self.half) {
-                return Ok(false);
+            self.flat_color = flat_color(object);
+            let whole = object.transform.map(|col| transform(scene.view.view_proj, col));
+            if !self.layers.add(object, whole, self.flat_color.unwrap_or(self.clear), self.half) {
+                return false;
             }
         }
-        Ok(self.layers.finish(&mut self.bands))
+        self.layers.finish(&mut self.bands)
     }
 
     fn place_flat(&mut self, object: &Instance, projection: Matrix) -> Result<(), Error> {
@@ -520,8 +526,7 @@ impl Frame {
         if self.discarded + vertices.len() > MAX_TRIANGLES * 3 {
             return Err(Error::Limit);
         }
-        let rgb = |color: u32| xyz(color.to_le_bytes().map(|v| v as f32 / 255.));
-        self.flat_color = object.mesh.0.flat_color.map(|color| pack(mul(rgb(color), rgb(object.color))));
+        self.flat_color = flat_color(object);
         let whole = object.transform.map(|col| transform(projection, col));
         if self.vertices.len() < vertices.len() {
             self.vertices.try_reserve(vertices.len() - self.vertices.len()).map_err(|_| Error::Limit)?;
