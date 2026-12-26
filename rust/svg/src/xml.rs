@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -18,7 +19,8 @@ pub(crate) struct Element<'a> {
     pub parent: Option<usize>,
     pub text: String,
     pub raw_d: Option<(usize, usize)>,
-    pub english: Option<bool>,
+    pub english: Cell<Option<bool>>,
+    pub choice: Cell<Option<Option<usize>>>,
 }
 
 impl<'a> Element<'a> {
@@ -30,14 +32,21 @@ impl<'a> Element<'a> {
             parent: None,
             text: String::new(),
             raw_d: None,
-            english: None,
+            english: Cell::new(None),
+            choice: Cell::new(None),
         }
     }
 
     pub fn is_for_english(&self) -> bool {
-        if let Some(known) = self.english {
+        if let Some(known) = self.english.get() {
             return known;
         }
+        let english = self.speaks_english();
+        self.english.set(Some(english));
+        english
+    }
+
+    fn speaks_english(&self) -> bool {
         let Some(languages) = self.attrs.others.get("systemLanguage") else {
             return true;
         };
@@ -643,4 +652,17 @@ pub(crate) fn parse(
         has_style: reader.has_style,
         expanded_bytes: reader.expanded_bytes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_language_of_an_element_is_read_once() {
+        let source = r#"<svg><g systemLanguage="fr, en"/></svg>"#;
+        let document = super::parse(source, 16, 16, 1024).unwrap();
+        let group = &document.elements[document.elements[document.root].children[0]];
+        assert_eq!(group.english.get(), None);
+        assert!(group.is_for_english());
+        assert_eq!(group.english.get(), Some(true));
+    }
 }

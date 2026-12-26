@@ -359,3 +359,22 @@ pub fn compile_counting(
         warnings: builder.warnings,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn built(source: &str) -> Builder<'_> {
+        build(source, Limits::APP, true, &mut 0).unwrap()
+    }
+
+    #[test]
+    fn the_choice_of_a_switch_and_its_language_are_read_once() {
+        let source = r##"<svg viewBox="0 0 9 9"><switch id="s"><g systemLanguage="en"/></switch><use href="#s"/></svg>"##;
+        let builder = built(source);
+        let switch = builder.tree.iter().find(|e| e.name == "switch").unwrap();
+        let group = &builder.tree[switch.children[0]];
+        assert_eq!(switch.choice.get(), Some(Some(switch.children[0])));
+        assert_eq!(group.english.get(), Some(true));
+    }
+}

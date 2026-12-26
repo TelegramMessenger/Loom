@@ -56,6 +56,15 @@ fn unsupported(name: &str) -> Option<&'static str> {
 
 impl<'a> Builder<'a> {
     fn switch_choice(&self, e: usize) -> Vec<usize> {
+        if let Some(known) = self.tree[e].choice.get() {
+            return known.into_iter().collect();
+        }
+        let chosen = self.chosen(e);
+        self.tree[e].choice.set(Some(chosen));
+        chosen.into_iter().collect()
+    }
+
+    fn chosen(&self, e: usize) -> Option<usize> {
         let mut eligible = self.tree[e].children.iter().copied().filter(|&c| {
             let child = &self.tree[c];
             child.attrs.named("requiredExtensions").is_none()
@@ -66,8 +75,6 @@ impl<'a> Builder<'a> {
         eligible
             .find(|&c| DRAWABLE.contains(&self.tree[c].name.as_ref()))
             .or(first)
-            .into_iter()
-            .collect()
     }
 
     pub fn element(
@@ -703,7 +710,7 @@ impl<'a> Builder<'a> {
         let mut g = Element::new("g".into(), Attributes::default());
         g.attrs = attrs;
         g.children = children;
-        g.english = english;
+        g.english.set(english);
         self.tree.push(g);
         self.tree.len() - 1
     }
