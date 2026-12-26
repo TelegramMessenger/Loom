@@ -600,6 +600,7 @@ pub struct StyleTable {
     hashes: Vec<u64>,
     buckets: Vec<u32>,
     free: Vec<u32>,
+    default_id: Option<u32>,
 }
 
 impl StyleTable {
@@ -618,6 +619,15 @@ impl StyleTable {
 
     pub fn retain(&mut self, id: u32) -> u32 {
         self.uses[id as usize] += 1;
+        id
+    }
+
+    pub fn intern_default(&mut self) -> u32 {
+        if let Some(id) = self.default_id {
+            return self.retain(id);
+        }
+        let id = self.intern(LayoutStyle::default());
+        self.default_id = Some(id);
         id
     }
 
@@ -664,6 +674,9 @@ impl StyleTable {
         *uses -= 1;
         if *uses != 0 {
             return;
+        }
+        if self.default_id == Some(id) {
+            self.default_id = None;
         }
         let mask = self.buckets.len() - 1;
         let mut hole = self.hashes[id as usize] as usize & mask;

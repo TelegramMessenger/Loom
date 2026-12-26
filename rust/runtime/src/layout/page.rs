@@ -718,7 +718,7 @@ impl PageLayout {
 
     pub(super) fn create(&mut self, instance: &Instance) -> u32 {
         let kind = Kind::from_code(instance.kind).unwrap_or(Kind::Group);
-        let e = self.layout.tree.create(kind, LayoutStyle::default());
+        let e = self.layout.tree.create_default(kind);
         let bound = Bound {
             identity: instance.identity,
             node: instance.node.0,

@@ -27,12 +27,28 @@ impl Dependencies {
     }
 
     pub(crate) fn follow(&mut self, to: impl Fn(u32, usize) -> Option<(u32, usize)>) {
+        if self.consumers.is_empty() {
+            return;
+        }
+        let mut prev = 0;
+        let mut sorted = true;
         self.consumers.retain_mut(|consumer| {
             let to = to(consumer.instance, consumer.property);
-            (consumer.instance, consumer.property) = to.unwrap_or_default();
-            to.is_some()
+            if let Some((instance, property)) = to {
+                if property < prev {
+                    sorted = false;
+                }
+                prev = property;
+                consumer.instance = instance;
+                consumer.property = property;
+                true
+            } else {
+                false
+            }
         });
-        self.consumers.sort_by_key(|consumer| consumer.property);
+        if !sorted {
+            self.consumers.sort_by_key(|consumer| consumer.property);
+        }
         self.by_slot.iter_mut().for_each(Vec::clear);
         for (index, consumer) in self.consumers.iter().enumerate() {
             for slot in &consumer.reads {

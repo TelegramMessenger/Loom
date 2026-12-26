@@ -424,6 +424,15 @@ impl Tree {
 
     pub fn create(&mut self, kind: Kind, style: LayoutStyle) -> u32 {
         let style = self.styles.intern(style);
+        self.create_with_style(kind, style)
+    }
+
+    pub fn create_default(&mut self, kind: Kind) -> u32 {
+        let style = self.styles.intern_default();
+        self.create_with_style(kind, style)
+    }
+
+    fn create_with_style(&mut self, kind: Kind, style: u32) -> u32 {
         let node = Node {
             proposal: Size::default(),
             answer: Size::default(),
@@ -464,7 +473,9 @@ impl Tree {
     }
 
     pub fn remove(&mut self, e: u32) {
-        let mut stack = vec![e];
+        let mut stack = std::mem::take(&mut self.scratch);
+        stack.clear();
+        stack.push(e);
         while let Some(e) = stack.pop() {
             if !self.is_live(e) {
                 continue;
@@ -492,6 +503,7 @@ impl Tree {
             *self.m(e) = node;
             self.retired.push(e);
         }
+        self.scratch = stack;
     }
 
     pub fn recycle(&mut self) {

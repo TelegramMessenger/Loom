@@ -127,3 +127,40 @@ fn a_window_that_fails_leaves_the_page_as_it_was() {
     session.step(&[Event::Rows(id, 4..12)]).unwrap();
     assert_eq!(session.lazy_rows(id), Some((count, 4..12)));
 }
+
+#[test]
+fn sliding_forward_and_backward_with_retained_rows_matches_full_build() {
+    for (number, bytes) in pages().iter().enumerate() {
+        let open = || Session::open(decode(bytes, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+        let (mut moved, mut built) = (open(), open());
+        let known = lists(&moved);
+        let Some(&(id, count)) = known.iter().max_by_key(|&&(_, c)| c) else {
+            continue;
+        };
+        if count < 12 {
+            continue;
+        }
+        let width = 6u32.min(count / 2);
+        let mut steps: Vec<(std::ops::Range<u32>, Vec<u32>)> = Vec::new();
+        let mut start = 0;
+        while start + width <= count.min(30) {
+            let retained = if start >= 2 { vec![0] } else { vec![] };
+            steps.push((start..start + width, retained));
+            start += 2;
+        }
+        while start >= 2 {
+            start -= 2;
+            let retained = if start >= 2 { vec![0] } else { vec![] };
+            steps.push((start..start + width, retained));
+        }
+        steps.push((0..0, vec![]));
+        steps.push((2..2 + width, vec![0, count - 1]));
+        for (at, (range, retained)) in steps.into_iter().enumerate() {
+            let events = [Event::RowsWith(id, range, &retained)];
+            moved.step(&events).unwrap();
+            built.step(&events).unwrap();
+            built.step(&[Event::Refresh]).unwrap();
+            same(&moved, &built, &format!("page {number} slide step {at}"));
+        }
+    }
+}
