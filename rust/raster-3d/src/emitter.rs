@@ -1,6 +1,7 @@
 use crate::geometry::{INVALID, NEAR, WIDE};
 use crate::math::{add, cross, dot, mul, scale, sub, transform, unit, xyz};
 use crate::{Error, Frame, Projected, Scene, Surface, Texture, Triangle, View, gloss};
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct Emitter {
@@ -261,6 +262,45 @@ impl Frame {
             }
             self.emissions.push(emission);
             available -= area;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum SpriteLayer {
+    Pixels(Arc<[[f32; 4]]>),
+    Sparse(Arc<[(u32, [f32; 4])]>),
+}
+
+impl SpriteLayer {
+    pub(crate) fn composite(&self, rgba: &mut [u8], front: bool) -> Result<(), Error> {
+        let pixels = rgba.as_chunks_mut::<4>().0;
+        let mix = |pixel: &mut [u8; 4], source: [f32; 4]| {
+            if !source.iter().all(|x| x.is_finite()) {
+                return;
+            }
+            let a = source[3].clamp(0., 1.);
+            if a == 0. {
+                return;
+            }
+            let source = source.map(|v| v.min(a));
+            let target = pixel.map(|c| c as f32 / 255.);
+            let (over, under) = if front { (source, target) } else { (target, source) };
+            *pixel = add(over, scale(under, 1. - over[3])).map(|v| (v.clamp(0., 1.) * 255. + 0.5) as u8);
+        };
+        match self {
+            Self::Pixels(layer) if layer.len() == pixels.len() => {
+                for (pixel, &value) in pixels.iter_mut().zip(layer.iter()) {
+                    mix(pixel, value);
+                }
+            }
+            Self::Sparse(layer) if layer.len() <= pixels.len() => {
+                for &(index, value) in layer.iter() {
+                    mix(pixels.get_mut(index as usize).ok_or(Error::InvalidSize)?, value);
+                }
+            }
+            _ => return Err(Error::InvalidSize),
         }
         Ok(())
     }

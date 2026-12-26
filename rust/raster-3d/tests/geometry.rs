@@ -173,3 +173,12 @@ fn clouds_animate_only_when_the_sun_reaches_a_lit_surface() {
     renderer.draw(&scene, 2, 2).expect("night");
     assert!(!renderer.animates_clouds());
 }
+
+#[test]
+fn ascii_node_defaults_and_packed_indices_use_the_swift_layout() {
+    let mut table = AsciiSets::default();
+    assert_eq!(table.index_node([1., 0., 0., 1.], [1., 1., 1., 0.]), 0);
+    for i in 1..8 {
+        assert_eq!(table.bits([i as f32, 0., 0., 0.], [0.; 4]), ((i & 3) << 26) | ((i >> 2) << 31));
+    }
+}

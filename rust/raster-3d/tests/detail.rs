@@ -180,3 +180,19 @@ fn water_rejects_nonfinite_parameters() {
         assert_eq!(water.waves([0.; 2], 1., 1., value), 0.);
     }
 }
+
+#[test]
+fn placed_layers_composite_behind_and_in_front_before_vignette() {
+    use loom_raster_3d::SpriteLayer;
+    let mut scene = Scene::default();
+    scene.view.background = 0x8000_00ff;
+    scene.detail.sprites_behind = Some(SpriteLayer::Pixels(vec![[0., 0., 1., 1.]; 2].into()));
+    scene.detail.sprites_in_front = Some(SpriteLayer::Sparse(vec![(1, [0., 1., 0., 1.])].into()));
+    let mut renderer = Renderer::default();
+    let image = renderer.draw(&scene, 2, 1).expect("layers");
+    assert_eq!(image.pixels, [128, 0, 127, 255, 0, 255, 0, 255]);
+    scene.detail.sprites_in_front = Some(SpriteLayer::Sparse(vec![(2, [1.; 4])].into()));
+    assert!(renderer.draw(&scene, 2, 1).is_err());
+    scene.view.ascii = true;
+    assert_eq!(renderer.draw(&scene, 2, 1).expect("ASCII").pixels, [128, 0, 0, 255, 128, 0, 0, 255]);
+}

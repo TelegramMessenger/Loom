@@ -25,7 +25,7 @@ use lane::Lane;
 use std::{fmt, sync::Arc, thread};
 
 pub use cards::{DetailLimits, Details, ParticleCard};
-pub use emitter::Emitter;
+pub use emitter::{Emitter, SpriteLayer};
 pub use gloss::{Gloss, GlossMap};
 pub use glyph::{Glyph, GlyphMaterial, LiveGlyphs};
 pub use grass::{GrassBlade, GrassField, Phases};
@@ -34,7 +34,7 @@ pub use math::{IDENTITY, Matrix};
 pub use model::Binding;
 pub use panel::Panel;
 pub use shadow::{ShadowMap, ShadowProjection};
-pub use texture::{Filter, Texture, Wrap, WrapMode};
+pub use texture::{Filter, ScalarTexture, Texture, Wrap, WrapMode};
 pub use water::Water;
 
 pub const MAX_SIDE: usize = 16_384;
@@ -224,6 +224,13 @@ impl Default for AsciiSets {
     }
 }
 impl AsciiSets {
+    pub fn index_node(&mut self, key: [f32; 4], tint: [f32; 4]) -> u8 {
+        if key == DEFAULT_SET && tint[3] == 0. { 0 } else { self.index(key, tint) }
+    }
+    pub fn bits(&mut self, key: [f32; 4], tint: [f32; 4]) -> u32 {
+        let index = u32::from(self.index(key, tint));
+        (index & 3) << 26 | (index >> 2) << 31
+    }
     pub fn index(&mut self, key: [f32; 4], tint: [f32; 4]) -> u8 {
         if let Some(id) = (0..self.count).find(|&i| self.sets[i] == key && self.tints[i] == tint) {
             return id as u8;
@@ -393,6 +400,14 @@ impl Renderer {
                     }
                     Ok(())
                 })?;
+            }
+        }
+        if !ascii {
+            if let Some(layer) = &scene.detail.sprites_behind {
+                layer.composite(&mut self.pixels, false)?;
+            }
+            if let Some(layer) = &scene.detail.sprites_in_front {
+                layer.composite(&mut self.pixels, true)?;
             }
         }
         if !ascii && scene.view.vignette > 0. {

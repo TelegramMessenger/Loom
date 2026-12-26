@@ -46,6 +46,8 @@ pub struct Details {
     pub particles: Vec<ParticleCard>,
     pub panels: Vec<Panel>,
     pub emitters: Vec<Emitter>,
+    pub sprites_behind: Option<crate::SpriteLayer>,
+    pub sprites_in_front: Option<crate::SpriteLayer>,
 }
 
 impl Details {

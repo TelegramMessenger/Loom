@@ -184,3 +184,42 @@ fn contact_selection_prefers_the_nearest_four_and_keeps_ties_in_order() {
     assert!(light.consider_contact([-10., 0., -10.], [10., 1., 10.], target));
     assert_eq!(light.contacts, [Contact::new([0., 0.45, 0.], [0., 0.55, 0.], 0.45)]);
 }
+
+#[test]
+fn shader_values_and_seeded_noise_match_swift() {
+    use loom_raster_3d::ScalarTexture;
+    let values = ScalarTexture::new(2, 1, vec![0.25, -1.5]).expect("values");
+    let noise = ScalarTexture::noise(4, 2, 7, Filter::Linear).expect("noise");
+    for (uv, value, red) in [
+        ([0.375, 0.5], 0.25, 0.8862745),
+        ([0.625, 0.75], -1.5, 0.36078432),
+        ([0.31, 0.61], 0.25, 0.6731294),
+        ([-1.25, 0.25], 0., 0.23921569),
+    ] {
+        assert_eq!(values.sample(uv, WrapMode::Zero), [value, 0., 0., 1.]);
+        assert_eq!(noise.sample(uv, WrapMode::Clamp), [red, 0., 0., 1.]);
+    }
+    assert_eq!(values.sample([f32::NAN, 0.5], WrapMode::Repeat), [0.; 4]);
+    assert!(ScalarTexture::new(1, 1, vec![f32::INFINITY]).is_err());
+    assert!(ScalarTexture::new(2, 1, vec![1.]).is_err());
+    assert!(ScalarTexture::new(257, 256, vec![0.; 257 * 256]).is_err());
+    assert!(ScalarTexture::noise(257, 256, 7, Filter::Nearest).is_ok());
+    assert!(ScalarTexture::noise(1, 1, 7, Filter::Trilinear).is_err());
+    for (w, h) in [(0, 1), (1, usize::MAX), (2048, 513)] {
+        assert!(ScalarTexture::noise(w, h, 7, Filter::Nearest).is_err());
+    }
+}
+
+#[test]
+fn shader_lod_clamps_and_blends_fractional_levels_like_swift() {
+    let texture = Texture::sprite(2, 1, vec![255, 0, 0, 255, 0, 255, 0, 255]).expect("pair");
+    let sample = |lod| texture.sample_lod([0.25, 0.5], lod, WrapMode::Clamp, Filter::Trilinear, false);
+    for lod in [-1., 0., f32::NAN] {
+        assert_eq!(sample(lod), [1., 0., 0., 1.]);
+    }
+    assert_eq!(sample(0.25), [0.8754902, 0.1254902, 0., 1.]);
+    assert_eq!(sample(0.5), [0.7509804, 0.2509804, 0., 1.]);
+    for lod in [1., 2., f32::INFINITY] {
+        assert_eq!(sample(lod), [128. / 255., 128. / 255., 0., 1.]);
+    }
+}

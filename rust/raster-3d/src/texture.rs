@@ -25,6 +25,61 @@ pub enum Filter {
     Trilinear,
 }
 
+fn shader_size(width: usize, height: usize) -> Result<usize, Error> {
+    if !(1..=2048).contains(&width) || !(1..=2048).contains(&height) || width * height > 1_048_576 {
+        return Err(Error::InvalidTexture);
+    }
+    Ok(width * height)
+}
+
+#[derive(Clone, Debug)]
+pub struct ScalarTexture {
+    width: usize,
+    height: usize,
+    values: Arc<[f32]>,
+    nearest: bool,
+}
+
+impl ScalarTexture {
+    pub fn new(width: usize, height: usize, values: Vec<f32>) -> Result<Self, Error> {
+        let size = shader_size(width, height)?;
+        if size > 65_536 || size != values.len() || !values.iter().all(|x| x.is_finite()) {
+            return Err(Error::InvalidTexture);
+        }
+        Ok(Self { width, height, values: values.into(), nearest: true })
+    }
+
+    pub fn noise(width: usize, height: usize, mut seed: u32, filter: Filter) -> Result<Self, Error> {
+        let size = shader_size(width, height)?;
+        if filter == Filter::Trilinear {
+            return Err(Error::InvalidTexture);
+        }
+        let values = (0..size)
+            .map(|_| {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                (seed >> 24) as f32 / 255.
+            })
+            .collect();
+        Ok(Self { width, height, values, nearest: filter == Filter::Nearest })
+    }
+
+    pub fn sample(&self, uv: [f32; 2], wrap: WrapMode) -> [f32; 4] {
+        if !uv.into_iter().all(f32::is_finite) {
+            return [0.; 4];
+        }
+        let x = Axis::new(uv[0], self.width, wrap);
+        let y = Axis::new(uv[1], self.height, wrap);
+        let value = |i, j| if i < self.width && j < self.height { self.values[j * self.width + i] } else { 0. };
+        let red = if self.nearest {
+            value(x.nearest(), y.nearest())
+        } else {
+            let row = |j| value(x.a, j) * (1. - x.fraction) + value(x.b, j) * x.fraction;
+            row(y.a) * (1. - y.fraction) + row(y.b) * y.fraction
+        };
+        [red, 0., 0., 1.]
+    }
+}
+
 #[derive(Debug)]
 struct Page {
     width: usize,
@@ -45,9 +100,7 @@ impl Texture {
     }
 
     pub fn sprite(width: usize, height: usize, rgba: Vec<u8>) -> Result<Self, Error> {
-        if width > 2048 || height > 2048 || width * height > 1_048_576 {
-            return Err(Error::InvalidTexture);
-        }
+        shader_size(width, height)?;
         Self::build(width, height, rgba, true)
     }
 
@@ -130,6 +183,22 @@ impl Texture {
         filter: Filter,
         decodes: bool,
     ) -> [f32; 4] {
+        if filter != Filter::Trilinear || self.levels() <= 1 {
+            return self.sample_lod(uv, 0., wrap, filter, decodes);
+        }
+        let spread = |v: [f32; 2]| {
+            let x = v[0] * self.width() as f32;
+            let y = v[1] * self.height() as f32;
+            x * x + y * y
+        };
+        let x = spread(across);
+        let y = spread(down);
+        let squared = if x < y { y } else { x };
+        let lod = if squared > 1. { 0.5 * squared.log2() } else { 0. };
+        self.sample_lod(uv, lod, wrap, filter, decodes)
+    }
+
+    pub fn sample_lod(&self, uv: [f32; 2], lod: f32, wrap: WrapMode, filter: Filter, decodes: bool) -> [f32; 4] {
         if !uv.into_iter().all(f32::is_finite) {
             return [0.; 4];
         }
@@ -143,18 +212,10 @@ impl Texture {
                 page.bilinear(x, y, color)
             }
         };
-        if filter != Filter::Trilinear || self.levels() <= 1 {
+        if filter != Filter::Trilinear || self.levels() <= 1 || lod.is_nan() || lod <= 0. {
             return sample(&self.pages[0]);
         }
-        let spread = |v: [f32; 2]| {
-            let x = v[0] * self.width() as f32;
-            let y = v[1] * self.height() as f32;
-            x * x + y * y
-        };
-        let x = spread(across);
-        let y = spread(down);
-        let squared = if x < y { y } else { x };
-        let lod = if squared > 1. { (0.5 * squared.log2()).min((self.levels() - 1) as f32) } else { 0. };
+        let lod = lod.min((self.levels() - 1) as f32);
         let level = lod as usize;
         let first = sample(&self.pages[level]);
         if level as f32 == lod {
