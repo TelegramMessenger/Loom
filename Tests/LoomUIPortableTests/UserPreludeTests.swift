@@ -10,15 +10,9 @@ final class UserPreludeTests: XCTestCase {
         private var main = 0
         private var background = 0
         func record() {
-            lock.lock()
-            if Thread.isMainThread { main += 1 } else { background += 1 }
-            lock.unlock()
+            lock.withLock { if Thread.isMainThread { main += 1 } else { background += 1 } }
         }
-        var counts: (main: Int, background: Int) {
-            lock.lock()
-            defer { lock.unlock() }
-            return (main, background)
-        }
+        var counts: (main: Int, background: Int) { lock.withLock { (main, background) } }
     }
 
     let key = Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &* 11 &+ 5) })
@@ -402,10 +396,7 @@ final class UserPreludeTests: XCTestCase {
         let lock = NSLock()
         var failures = 4
         LoomCompilation.compile = { source, prelude, libraries, trust in
-            lock.lock()
-            let down = failures > 0
-            failures -= 1
-            lock.unlock()
+            let down = lock.withLock { defer { failures -= 1 }; return failures > 0 }
             if down { throw LoomCompilation.Failure(message: "the Loom compiler service is restarting", transient: true) }
             return try installed(source, prelude, libraries, trust)
         }
@@ -417,9 +408,7 @@ final class UserPreludeTests: XCTestCase {
         XCTAssertEqual(store.status(id: "settings.main"), .applied)
         served["settings.main"] = "update-1"
         sources["settings.main"] = "state on = false\nText(pageInset * 2)"
-        lock.lock()
-        failures = 1
-        lock.unlock()
+        lock.withLock { failures = 1 }
         settle(store) { $0.refresh() }
         XCTAssertEqual(store.status(id: "settings.main"), .applied)
     }
@@ -530,17 +519,11 @@ final class UserPreludeTests: XCTestCase {
         }
         let lock = NSLock()
         var delivered: Set<String> = []
-        store.deliver = { ids in
-            lock.lock()
-            delivered.formUnion(ids)
-            lock.unlock()
-        }
+        store.deliver = { ids in lock.withLock { delivered.formUnion(ids) } }
         let bundled = try bundled("settings.main")
         XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: bundled).1, .userPreludeFallback(componentsFile, LoomUserPrelude.missingReason))
         XCTAssertTrue(store.waitUntilIdle())
-        lock.lock()
-        defer { lock.unlock() }
-        XCTAssertEqual(delivered, ["settings.main"])
+        XCTAssertEqual(lock.withLock { delivered }, ["settings.main"])
     }
 
     func testWithoutAnInstallKeyCopiesAreSignedForThisSessionOnly() throws {
@@ -633,11 +616,7 @@ final class UserPreludeTests: XCTestCase {
         servedSources = sources
         var delivered: [String] = [], subscribed: Set<String> = []
         let lock = NSLock()
-        store.deliver = { ids in
-            lock.lock()
-            delivered += ids.intersection(subscribed)
-            lock.unlock()
-        }
+        store.deliver = { ids in lock.withLock { delivered += ids.intersection(subscribed) } }
         store.openingBudget = 10
         let resolver = install(store, waits: false), main = try bundled("settings.main")
         XCTAssertEqual(reached.wait(timeout: .now() + 10), .success)
@@ -662,9 +641,7 @@ final class UserPreludeTests: XCTestCase {
         for _ in slow { gate.signal() }
         let end = Date(timeIntervalSinceNow: 10)
         while pages.contains(where: { store.status(id: $0.0) != .applied }), Date() < end { Thread.sleep(forTimeInterval: 0.01) }
-        lock.lock()
-        subscribed = Set(slow)
-        lock.unlock()
+        lock.withLock { subscribed = Set(slow) }
         XCTAssertTrue(store.waitUntilIdle())
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertTrue(Set(delivered).isSuperset(of: slow.dropFirst()), "\(delivered)")
@@ -683,6 +660,23 @@ final class UserPreludeTests: XCTestCase {
         XCTAssertEqual(origin, .userPrelude(componentsFile))
         XCTAssertEqual(text(document), "80")
         XCTAssertEqual(store.compiles, 5)
+    }
+
+    func testOpeningAChangedScreenKeepsTheRestOfTheWarmUp() throws {
+        let ids = (10..<40).map { "page.n\($0)" }, gate = DispatchSemaphore(value: 0), compile = LoomCompilation.compile
+        for id in ids { sources[id] = "Text(pageInset)" }
+        let (store, resolver) = try installed(), page = try bundled("page")
+        for id in ids { (sources[id], served[id]) = ("Text(pageInset * 2)", "update-1") }
+        LoomCompilation.compile = { source, prelude, libraries, trust in
+            gate.wait()
+            gate.signal()
+            return try compile(source, prelude, libraries, trust)
+        }
+        store.refresh()
+        XCTAssertEqual(resolver.resolve(id: ids[0], bundled: page).1, .userPreludeFallback(componentsFile, LoomUserPrelude.changedReason))
+        gate.signal()
+        XCTAssertTrue(store.waitUntilIdle())
+        XCTAssertEqual(ids.filter { resolver.resolve(id: $0, bundled: page).1 != .userPrelude(componentsFile) }, [])
     }
 
     func testAScreenCompilesAgainOnceItsSourcesComeBack() throws {

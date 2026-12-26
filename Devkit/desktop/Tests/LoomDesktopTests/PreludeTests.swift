@@ -7,9 +7,8 @@ import XCTest
 
 final class PreludeTests: XCTestCase {
     private func prelude(_ files: [String: String]) throws -> Prelude {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let folder = try temporaryFolder()
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("families"), withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
         for (name, text) in files { try Data(text.utf8).write(to: folder.appendingPathComponent(name)) }
         return try Prelude(folder.appendingPathComponent("prelude.loom"))
     }
@@ -147,8 +146,7 @@ final class PreludeTests: XCTestCase {
     }
 
     func testScreensShareOnePreparedPreludeUntilItChanges() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try FileManager.default.createDirectory(at: folder.appendingPathComponent("families"), withIntermediateDirectories: true)
         func write(_ name: String, _ text: String) throws -> URL {
             let file = folder.appendingPathComponent(name)

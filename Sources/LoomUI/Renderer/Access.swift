@@ -323,7 +323,7 @@ public struct Access {
 
 extension Access: LoomAccessibilityReader {
     public var hasAdjustables: Bool { screen.runtime.hasAdjustables }
-    public func pressAction(for e: Element) -> Int32? { (screen.runtime.trust == .app ? e.style.onAccessibilityPress : nil) ?? e.style.onTap }
+    public func pressAction(for e: Element) -> Int32? { e.accessibilityPressAction(trust: screen.runtime.trust) ?? e.style.onTap }
     public func isReadable(_ e: Element) -> Bool { !embedded(e).isEmpty || shownRole(e) != nil }
     public func offersTextActions(_ e: Element) -> Bool { type.hosted(e)?.actions.isEmpty == false && LoomTextActionRules.handler(of: e) != nil }
     public func secretText(_ e: Element) -> String? { type.secret(e.style) }

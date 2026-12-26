@@ -89,11 +89,14 @@ final class RowPinPlanTests: XCTestCase {
         let list = rows([30, 24, 500])
         let date = try spec(["from": .int(0), "to": .int(2)])
         let topic = try spec(["from": .int(1), "to": .int(2), "level": .int(1)])
-        let plan = LoomRowPinPlan([(date, 30), (topic, 24)], rows: list, viewport: 400)
+        let photo = try spec(["from": .int(0), "to": .int(1), "edge": .string("bottom"), "line": .double(12)])
+        let plan = LoomRowPinPlan([(date, 30), (topic, 24), (photo, 36)], rows: list, viewport: 400)
         let items = try plan.items.map { try XCTUnwrap($0) }
-        XCTAssertEqual(items.map { plan.isHeld($0, at: 0) }, [false, false])
-        XCTAssertEqual(items.map { plan.top($0, at: 100) - 100 }, [0, 30])
-        XCTAssertEqual(items.map { plan.isHeld($0, at: 100) }, [true, true])
+        XCTAssertEqual(items[1].leaders, [0])
+        XCTAssertEqual(items.prefix(2).map { plan.isHeld($0, at: 0) }, [false, false])
+        XCTAssertEqual(plan.top(items[1], at: 0), 30)
+        XCTAssertEqual(items.prefix(2).map { plan.top($0, at: 100) - 100 }, [0, 30])
+        XCTAssertEqual(items.prefix(2).map { plan.isHeld($0, at: 100) }, [true, true])
     }
 
     func testAGlideFollowsTheHeldTopAtEverySample() throws {

@@ -22,7 +22,6 @@ pub struct TextInput {
     shown: Shown,
     applied: u64,
     acknowledged: u64,
-    is_hidden: bool,
 }
 
 pub enum Press {
@@ -132,8 +131,7 @@ impl TextInput {
             }
             ImeCommand::Dismiss { session, seq, .. } => {
                 self.applied = self.applied.max(*seq);
-                if *session == self.session && !self.is_hidden {
-                    self.is_hidden = true;
+                if *session == self.session {
                     activity::show_keyboard(false);
                 }
                 Some(Press::Rest)
@@ -181,9 +179,8 @@ impl TextInput {
         }
     }
 
-    pub fn show_again(&mut self) {
-        if self.is_active() && self.is_hidden {
-            self.is_hidden = false;
+    pub fn show_again(&self) {
+        if self.is_active() {
             activity::show_keyboard(true);
         }
     }
@@ -206,7 +203,7 @@ impl TextInput {
         if is_new {
             self.last_session += 1;
             self.session = self.last_session;
-            (self.focus, self.flags, self.is_hidden) = (focus, flags, false);
+            (self.focus, self.flags) = (focus, flags);
         }
         if is_new || self.shown != next || self.acknowledged != self.applied {
             self.shown = next;

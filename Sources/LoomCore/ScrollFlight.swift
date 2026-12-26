@@ -14,9 +14,18 @@ package struct LoomScrollFlight {
         (self.to, self.shown, self.endsAtBottom, self.parts) = (to, shown, endsAtBottom, parts)
     }
 
+    package static func curve(horizontal: Bool, duration: Double = LoomRevealMotion.duration) -> LoomCurve {
+        horizontal ? LoomSlideMotion.curve(over: duration) : LoomScrollNavigationPlan.spring(duration: duration)
+    }
+
     package var end: Double { parts.reduce(0) { max($0, $1.start + $1.curve.duration) } }
     package func place(at time: Double) -> CGFloat {
         parts.reduce(to) { $0 + $1.way * CGFloat(1 - $1.curve.progress(at: time - $1.start)) }
+    }
+
+    package func step(for scroll: Element, at time: Double, reducesMotion: Bool = false) -> (offset: CGFloat, done: Bool) {
+        let done = reducesMotion || time >= end
+        return (scroll.clampedScrollOffset(done ? to : place(at: time)), done)
     }
 
     package func destination(in scroll: Element, aim: CGFloat? = nil) -> CGFloat {

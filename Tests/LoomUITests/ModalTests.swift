@@ -150,6 +150,7 @@ final class ModalTests: XCTestCase {
         XCTAssertEqual(source.layer?.opacity, 0, "the source is held while the modal is open")
         XCTAssertNil(modal.containerView.layer?.animation(forKey: "position"), "a morph replaces the bottom-to-centre motion")
         XCTAssertTrue(modal.view.subviews.contains { $0.layer?.animation(forKey: "modalMorph.position") != nil })
+        XCTAssertTrue(modal.view.subviews.contains { $0.layer?.sublayers?.contains { $0.cornerRadius == 10 && $0.masksToBounds } == true }, "the picture of the source keeps its corners")
         waitForModal { !modal.containerView.isHidden && modal.view.subviews.allSatisfy { $0.layer?.animation(forKey: "modalMorph.position") == nil } }
         XCTAssertTrue(modal.view.subviews.allSatisfy { $0.layer?.animation(forKey: "modalMorph.position") == nil })
         XCTAssertFalse(modal.containerView.isHidden)

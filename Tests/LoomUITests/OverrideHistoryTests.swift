@@ -667,7 +667,7 @@ final class OverrideHistoryTests: XCTestCase {
         func keys(_ result: [String: Any]) -> Set<String> { Set(result.keys).subtracting(["ok"]) }
         func check(_ result: [String: Any], _ label: String) {
             XCTAssertEqual(result["ok"] as? Bool, true, "\(label): \(result)")
-            XCTAssertEqual(keys(result), ["edit", "write"].contains(label) ? move.union(["changes", "transaction"]) : move, label)
+            XCTAssertEqual(keys(result), ["edit", "write"].contains(label) ? move.union(["changes", "transaction", "findings"]) : move, label)
             XCTAssertNotNil(result["diff"] as? String, label)
             XCTAssertNotNil(result["version"] as? Int, label)
             XCTAssertNotNil(result["versions"] as? Int, label)

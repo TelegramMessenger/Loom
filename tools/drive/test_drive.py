@@ -93,6 +93,41 @@ class DriverTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "ambiguous"):
             drive.resolve(rows, "@0.0.0")
 
+    def test_cli_keeps_new_findings_from_each_step(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "fixture.loom"
+            file.write_text("""
+import json
+import sys
+
+opened = dict(rule="clipped", element="title", detail="open")
+action = dict(rule="overlap", element="menu", detail="after tap")
+later = dict(rule="inset", element="menu", detail="third tap")
+rows = [dict(depth=0, kind="button", id="next", path="@0",
+             text="Next", visible=True, tappable=True, frame=[0, 0, 80, 30])]
+count = 0
+for line in sys.stdin:
+    request = json.loads(line)
+    count += int(request.get("action") == "tap")
+    findings = [opened] if count == 0 else [opened, action] if count < 3 else [action, later] if count == 3 else []
+    print(json.dumps(dict(rows=rows, missing=[], findings=findings, changed=[],
+                          events=[], calls=[], sample={}, frames=[])), flush=True)
+""", encoding="utf-8")
+            def run(*args):
+                result = subprocess.run([sys.executable, "-B", drive.__file__, str(file), *args],
+                                        env={**os.environ, "LOOM_DESKTOP": sys.executable},
+                                        capture_output=True, encoding="utf-8", timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout
+            opening = json.loads(run("--json"))["findings"]
+            self.assertEqual([item["rule"] for item in opening], ["clipped"])
+            steps = json.dumps([{"press": "next"}] * 4)
+            report = json.loads(run("--json", "--steps", steps))
+            self.assertEqual(len(report["steps"]), 4)
+            self.assertEqual([item["rule"] for item in report["findings"]], ["overlap", "inset"])
+            plain = run("--steps", steps)
+            self.assertIn('Review {"overlap": 1, "inset": 1}', plain)
+
     def test_cli_reports_paths_that_can_be_pressed(self):
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "fixture.loom"

@@ -245,6 +245,7 @@ def drive(command, setup, steps, frames=False, focus=None, motion=None, replay=N
                 report["elements"] = current
             else:
                 report["steps"] = []
+                report["findings"] = []
             initial = session.findings
             for index, step in enumerate(steps):
                 session.effects.clear()
@@ -270,7 +271,8 @@ def drive(command, setup, steps, frames=False, focus=None, motion=None, replay=N
                 if motion:
                     report["steps"][-1]["motion"] = trace
                 current = after
-                report["findings"] = [item for item in session.findings if item not in initial]
+                report["findings"].extend(item for item in session.findings
+                                          if item not in initial and item not in report["findings"])
             process.stdin.close()
             if process.wait():
                 raise ValueError("LoomDesktop could not finish this page")

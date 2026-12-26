@@ -27,9 +27,7 @@ final class BoxLookTests: ScreenTestCase {
 
     private func box(_ screen: Screen, in size: CGSize? = nil) throws -> BoxLook? {
         screen.frame(size ?? self.size, scale: 1, time: 0)
-        var found: Element?
-        screen.runtime.root.forEachDescendant { if $0.style.id == "box" { found = $0 } }
-        guard case let .custom(box) = try screen.painter.look(XCTUnwrap(found)).surface else { return nil }
+        guard case let .custom(box) = try screen.painter.look(XCTUnwrap(screen.element(withId: "box"))).surface else { return nil }
         return box
     }
 

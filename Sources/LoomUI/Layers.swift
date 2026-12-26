@@ -3722,7 +3722,8 @@ final class ScrollLayer: LoomLayer {
     override func configure(_ e: Element, theme: LoomTheme) {
         let style = LoomScrollIndicator.style
         indicator.backgroundColor = LoomScrollIndicator.color(dark: theme.isDark, style: style) ?? LoomTheme.faded(theme.color(nil, default: "secondary"), to: 0.6)
-        if !indicatorExpanded, indicator.cornerRadius != restingRadius { indicator.cornerRadius = restingRadius }
+        let radius = LoomScrollIndicator.radius(width: LoomScrollIndicator.width(expanded: false, style: style), expanded: false, style: style)
+        if !indicatorExpanded, indicator.cornerRadius != radius { indicator.cornerRadius = radius }
     }
 
     func apply(offset: CGPoint, contentSize: CGSize) {
@@ -3745,17 +3746,11 @@ final class ScrollLayer: LoomLayer {
         if indicator.frame != knob { indicator.frame = knob }
     }
 
-    static let scrollerHitWidth = LoomScroller.reach
     static let knobWidth = LoomScroller.width
     static let expandedKnobWidth = LoomScroller.hoverWidth
     static let squeezedKnob = LoomScroller.squeezed
 
     private(set) var indicatorExpanded = false
-
-    private var restingRadius: CGFloat {
-        let style = LoomScrollIndicator.style
-        return LoomScrollIndicator.radius(width: LoomScrollIndicator.width(expanded: false, style: style), expanded: false, style: style)
-    }
 
     func setIndicatorExpanded(_ expanded: Bool) {
         guard indicatorExpanded != expanded else { return }
@@ -3763,7 +3758,7 @@ final class ScrollLayer: LoomLayer {
         let target = knobRect(offset: lastOffset.y, contentSize: lastContentSize)
         let from = indicator.presentation()?.frame ?? indicator.frame
         indicator.frame = target
-        indicator.cornerRadius = expanded ? target.width / 2 : restingRadius
+        indicator.cornerRadius = LoomScrollIndicator.radius(width: target.width, expanded: expanded, style: LoomScrollIndicator.style)
         if target != .zero, from != .zero, from != target {
             let bounds = CABasicAnimation(keyPath: "bounds")
             bounds.fromValue = NSValue(rect: CGRect(origin: .zero, size: from.size))
@@ -3787,20 +3782,14 @@ final class ScrollLayer: LoomLayer {
         LoomScrollIndicator.trackInsets(scroller: (scrollerInsets.top, scrollerInsets.bottom), chrome: (chromeInsets.top, chromeInsets.bottom), style: LoomScrollIndicator.style)
     }
 
-    func scroller(contentSize: CGSize) -> LoomScroller {
-        let insets = trackInsets, h = bounds.height
-        return LoomScroller(start: insets.top, track: max(LoomScroller.shortest, h - insets.top - insets.bottom), visible: h, content: contentSize.height)
+    func scrollTrack(contentSize: CGSize) -> LoomScrollTrack? {
+        LoomScrollTrack(width: bounds.width, height: bounds.height, contentHeight: contentSize.height,
+                        scrollerInsets: (scrollerInsets.top, scrollerInsets.bottom), chromeInsets: (chromeInsets.top, chromeInsets.bottom),
+                        style: LoomScrollIndicator.style, minimumTrack: LoomScroller.shortest)
     }
 
     func knobRect(offset: CGFloat, contentSize: CGSize, rounded: Bool = true) -> CGRect {
-        let s = rounded ? max(1, contentsScale) : 1024
-        guard contentSize.height > bounds.height else { return .zero }
-        let scroller = scroller(contentSize: contentSize)
-        let ih = (scroller.length(at: offset) * s).rounded() / s
-        let y = (scroller.position(at: offset, length: ih) * s).rounded() / s
-        let style = LoomScrollIndicator.style
-        let w = LoomScrollIndicator.width(expanded: indicatorExpanded, style: style)
-        return CGRect(x: bounds.width - LoomScrollIndicator.inset(style: style) - w, y: y, width: w, height: ih)
+        scrollTrack(contentSize: contentSize)?.rect(at: offset, expanded: indicatorExpanded, scale: rounded ? max(1, contentsScale) : 1024) ?? .zero
     }
 
     func showIndicator() {
@@ -4065,7 +4054,7 @@ final class ScrollLayer: LoomLayer {
         if glided { glideChanged?() }
     }
 
-    var indicatorScrollable: Bool { !horizontal && showsIndicator && scroller(contentSize: lastContentSize).isNeeded }
+    var indicatorScrollable: Bool { !horizontal && showsIndicator && scrollTrack(contentSize: lastContentSize) != nil }
 
     static var indicatorClock: () -> CFTimeInterval = CACurrentMediaTime
     static var scheduleIndicatorWork: (CFTimeInterval, @escaping () -> Void) -> Void = { delay, work in

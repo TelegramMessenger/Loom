@@ -554,6 +554,7 @@ struct SVGBuilder {
     var innerClips: [(reference: String, transform: CGAffineTransform)] = []
     var expanding: Set<ObjectIdentifier> = []
     var useDepth = 0
+    var clipDepth = 0
     var markerContext: VectorNode?
     var contextPaints: (fill: SVGPaint, stroke: SVGPaint)?
     var boxClipDepth = 0
@@ -1799,10 +1800,12 @@ struct SVGBuilder {
         let key = paintKey(target, userSpace: userSpace), id = ObjectIdentifier(target)
         if let i = clipIndex[key] { return i }
         guard !expanding.contains(id) else { warn("a clip-path cycle is ignored"); return -1 }
+        guard clipDepth < limits.maxUseDepth else { throw SVGError(message: "clip paths nested deeper than \(limits.maxUseDepth)") }
         expanding.insert(id)
+        clipDepth += 1
         let siblings = innerClips
         innerClips = []
-        defer { expanding.remove(id); innerClips = siblings }
+        defer { expanding.remove(id); clipDepth -= 1; innerClips = siblings }
         let own = transform(target.attrs)
         var around = try clips(props(target)[.clipPath], moved: own)
         var k = VectorClip()
@@ -1816,7 +1819,7 @@ struct SVGBuilder {
         try clipShapes(target.children, style: base, pending: .identity, depth: 0)
         k.end = Int32(c.clipNodes.count)
         if k.end - k.start == 1 {
-            for inner in innerClips { around += try clips(inner.reference, moved: inner.transform.concatenating(own), userSpace: userSpace) }
+            for inner in innerClips { around = try clips(inner.reference, moved: inner.transform.concatenating(own), userSpace: userSpace, after: around) }
         } else if !innerClips.isEmpty {
             warn("clip-path on one of several shapes in a clipPath is ignored")
         }
@@ -1832,10 +1835,12 @@ struct SVGBuilder {
         return Int32(c.clips.count - 1)
     }
 
-    mutating func clips(_ reference: String?, moved transform: CGAffineTransform, userSpace: Bool = true) throws -> [Int32] {
+    mutating func clips(_ reference: String?, moved transform: CGAffineTransform, userSpace: Bool = true, after around: [Int32] = []) throws -> [Int32] {
         let index = try clipReference(reference)
-        guard index >= 0 else { return [] }
-        return try ((outerClips[index] ?? []) + [index]).map { index in
+        guard index >= 0 else { return around }
+        let own = (outerClips[index] ?? []) + [index]
+        guard around.count + own.count <= limits.maxClips else { throw SVGError(message: "more than \(limits.maxClips) clip paths") }
+        return try around + own.map { index in
             var clip = c.clips[Int(index)]
             guard clip.userSpace, !transform.isIdentity || !userSpace else { return index }
             clip.userSpace = userSpace

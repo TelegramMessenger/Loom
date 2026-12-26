@@ -6,10 +6,6 @@ final class PointerHoverTests: XCTestCase {
     private typealias Questions = LoomHoverTargets.Questions
     private let everything: Questions = [.action, .color, .content, .scrub, .segments, .chart]
 
-    private func runtime(_ body: String) throws -> LoomRuntime {
-        LoomRuntime(document: try LoomCompiler.compile(body), trust: .app)
-    }
-
     private func elements(_ runtime: LoomRuntime) -> [Element] {
         var found: [Element] = []
         runtime.root.forEachDescendant { if !$0.style.id.isEmpty { found.append($0) } }
@@ -76,6 +72,10 @@ final class PointerHoverTests: XCTestCase {
         }
         XCTAssertEqual(shape(true, "crosshair", true, true, true), "pointingHand")
         XCTAssertEqual(shape(false, "crosshair", true, true, true), "crosshair")
+        XCTAssertEqual(shape(false, "unknown", true, true, true), "pointingHand")
+        XCTAssertEqual(LoomPointerShape.textAction("iBeam"), "iBeam")
+        XCTAssertEqual(LoomPointerShape.textAction("unknown"), "pointingHand")
+        XCTAssertNil(LoomPointerShape.textAction(nil))
         XCTAssertEqual(shape(false, nil, true, true, true), "pointingHand")
         XCTAssertEqual(shape(false, nil, false, true, false), "iBeam")
         XCTAssertEqual(shape(false, nil, false, false, true), "iBeam")

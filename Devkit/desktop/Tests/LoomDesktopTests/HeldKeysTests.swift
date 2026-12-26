@@ -18,13 +18,11 @@ final class HeldKeysTests: ScreenTestCase {
     private static let scene = "Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])) { Mesh(.box) }.frame(width: 320, height: 160)"
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        folder = try temporaryFolder()
     }
 
-    override func tearDownWithError() throws {
+    override func tearDown() {
         Desktop.endDocuments()
-        try FileManager.default.removeItem(at: folder)
     }
 
     private func record(_ screen: Screen) {

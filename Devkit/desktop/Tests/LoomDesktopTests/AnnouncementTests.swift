@@ -4,10 +4,10 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class AnnouncementTests: XCTestCase {
-    private func screen() throws -> Screen {
-        try Screen(document: LoomCompiler.compile("Text(\"Chat\")"), title: "", size: CGSize(width: 100, height: 60), state: [:])
-    }
+final class AnnouncementTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 100, height: 60) }
+
+    private func screen() throws -> Screen { try make("Text(\"Chat\")") }
 
     func testEachAnnouncementIsALiveTextOfItsOwnForTwoSeconds() throws {
         let screen = try screen()

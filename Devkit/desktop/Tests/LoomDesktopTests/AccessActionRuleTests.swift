@@ -73,4 +73,31 @@ final class AccessActionRuleTests: ScreenTestCase {
         XCTAssertFalse(try node(screen, "Adjust").allowed.contains(.press))
         XCTAssertEqual(try node(screen, "Locked").allowed, .reveal)
     }
+
+    func testADisabledViewDoesNotRunAccessibilityPressOrFocusFields() throws {
+        let source = """
+        state taps = 0
+        state presses = 0
+        state query = ""
+        VStack(spacing: 0) {
+            Rect().frame(width: 80, height: 40).accessibilityLabel("Both").onTap { taps += 1 }.onAccessibilityPress { presses += 1 }.disabled(true)
+            SearchField("Find", text: $query).frame(width: 120, height: 32).accessibilityLabel("Search").onTap { taps += 1 }.disabled(true)
+        }
+        """
+        let trusted = try open(source)
+        let both = try node(trusted, "Both")
+        XCTAssertFalse(both.allowed.contains(.press))
+        trusted.perform(both, .press, value: .nan, text: "")
+        XCTAssertEqual(trusted.runtime.value(of: "presses")?.asInt, 0)
+        XCTAssertEqual(trusted.runtime.value(of: "taps")?.asInt, 0)
+        let search = try node(trusted, "Search")
+        trusted.perform(search, .press, value: .nan, text: "")
+        XCTAssertNil(trusted.painter.field)
+        let untrusted = try open(source, trust: .user)
+        let fallback = try node(untrusted, "Both")
+        XCTAssertTrue(fallback.allowed.contains(.press))
+        untrusted.perform(fallback, .press, value: .nan, text: "")
+        XCTAssertEqual(untrusted.runtime.value(of: "taps")?.asInt, 1)
+        XCTAssertEqual(untrusted.runtime.value(of: "presses")?.asInt, 0)
+    }
 }

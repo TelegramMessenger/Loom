@@ -8,17 +8,6 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 200, height: 100) }
     override var holdsClock: Bool { true }
 
-    private func make(_ source: String, _ size: CGSize) throws -> Screen {
-        let screen = try make(source)
-        return screen
-    }
-
-    private func open(_ source: String, _ size: CGSize? = nil) throws -> Screen {
-        let screen = try make(source, size ?? self.size)
-        screen.frame(size ?? self.size, scale: 1, time: 0)
-        return screen
-    }
-
     private func press(_ screen: Screen, _ keys: String...) -> [String] {
         events = []
         for key in keys {
@@ -365,7 +354,7 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     }
 
     private func run(_ source: String, _ keys: String...) throws -> Screen {
-        let screen = try make(source, size)
+        let screen = try make(source, size: size)
         let file = temporaryFile(".png")
         XCTAssertTrue(try Desktop.run(screen, Options(["key.loom"] + keys.flatMap { ["--key", $0] } + ["--shot", file.path])))
         return screen
@@ -450,8 +439,8 @@ final class KeyboardFocusTests: DesktopTextTestCase {
     func testTheEditMenuOpensUnderTheCaretInAnEmbeddedScreenToo() throws {
         prepareDesktopText()
         let size = CGSize(width: 400, height: 600)
-        let window = try open("VStack(spacing: 0) { Rect().frame(width: 400, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }", size)
-        let child = try open(nameField, size)
+        let window = try open("VStack(spacing: 0) { Rect().frame(width: 400, height: 20); Media(\"screen:child\").fillWidth().fillHeight() }", size: size)
+        let child = try open(nameField, size: size)
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.frame(size, scale: 1, time: 0)
         XCTAssertTrue(child.focus(on: "name"))

@@ -4,10 +4,6 @@ import LoomCompiler
 import XCTest
 
 final class AccessibilityRulesTests: XCTestCase {
-    private func root(_ source: String) throws -> Element {
-        try LoomRuntime(document: LoomCompiler.compile(source)).root
-    }
-
     func testWithheldAndNestedChildrenRoles() {
         XCTAssertTrue(LoomAccessibilityRole.isWithheld("none", readsSensitive: true))
         XCTAssertTrue(LoomAccessibilityRole.isWithheld("sensitive", readsSensitive: false))

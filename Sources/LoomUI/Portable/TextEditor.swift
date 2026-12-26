@@ -38,7 +38,7 @@ public class LoomTextEditor: NSObject {
     public var typingAttributes: [NSAttributedString.Key: Any]
     public var defaultAttributes: [NSAttributedString.Key: Any]
     public var textInset = CGSize.zero { didSet { layout() } }
-    public var isEditable = true { didSet { refresh() } }
+    public var isEditable = true { didSet { restartBlink(); refresh() } }
     public var allowsRichPaste = false
     public var caretWidth: CGFloat = 1 { didSet { refresh() } }
     public var caretBlinkInterval: TimeInterval = 0.5 { didSet { restartBlink() } }
@@ -168,8 +168,18 @@ public class LoomTextEditor: NSObject {
         view.onHostLayout = nil
         view.onHostScrollWheel = nil
         self.view = nil
+        stopAutoscrolling()
+        stopBounce()
         setFocused(false)
         didDetach(from: view)
+    }
+
+    func startTimer(interval: TimeInterval, _ step: @escaping (LoomTextEditor) -> Void) -> Timer {
+        let timer = Timer(fire: Date(timeIntervalSinceNow: interval), interval: interval, repeats: true) { [weak self] _ in
+            if let self { step(self) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        return timer
     }
 
     var viewport: CGSize? { view?.bounds.size }
@@ -177,6 +187,10 @@ public class LoomTextEditor: NSObject {
     var canPaste: Bool { false }
     func didAttach(to _: LoomView) {}
     func didDetach(from _: LoomView) {}
+    func visibilityChanged() {
+        restartBlink()
+        publishPaint()
+    }
     func routePointer(_ event: LoomInputEvent, at point: CGPoint) -> Bool { press(event, at: point) }
     func location(of event: LoomInputEvent) -> CGPoint { view?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow }
     func isVisible(_ point: CGPoint) -> Bool { view?.visibleRect.contains(point) == true }
@@ -321,10 +335,8 @@ public class LoomTextEditor: NSObject {
             guard commitMarkedText(forDeletion: true) else { return true }
             guard selection.length > 0 else { return wasMarked }
             return deleteText(in: selection, kind: .other, copying: name == "cut:")
-        case "paste:":
-            return paste(rich: allowsRichPaste)
-        case "pasteAsPlainText:":
-            return paste(rich: false)
+        case "paste:", "pasteAsPlainText:":
+            return paste(rich: name == "paste:" && allowsRichPaste)
         case "undo:", "redo:":
             guard isEditable else { return false }
             unmark()
@@ -469,8 +481,7 @@ public class LoomTextEditor: NSObject {
         guard isEditable else { return false }
         unmark()
         if pasteIsHandled() { return true }
-        guard let text = pastedText(rich: rich) else { return false }
-        return edit(.other, replacing: selection, with: text, checks: true)
+        return pastedText(rich: rich).map { insertPasted($0) } ?? false
     }
 
     func insertPasted(_ text: NSAttributedString) -> Bool {
@@ -514,7 +525,7 @@ public class LoomTextEditor: NSObject {
 
     func selectionDidChange() {
         if recheckSkippedWord() { needsFullRedraw = true }
-        if blinkTimer != nil { restartBlink() }
+        restartBlink()
         refreshSelection()
         onSelectionChange?()
         guard viewport != nil else { return }

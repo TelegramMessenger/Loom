@@ -197,11 +197,11 @@ public final class LoomSections {
         case .none: break
         case let .begin(delta):
             catchSettle()
-            track(delta * sign)
-        case let .track(delta): track(delta * sign)
+            track(CGFloat(delta) * sign)
+        case let .track(delta): track(CGFloat(delta) * sign)
         case .cancel: settle(to: selectedIndex, animated: true)
         case let .release(velocity):
-            let target = pages.target(width: bounds.width, velocity: velocity * sign)
+            let target = pages.target(width: bounds.width, velocity: CGFloat(velocity) * sign)
             if target != selectedIndex, let requestSelection {
                 requestSelection(target)
             } else {

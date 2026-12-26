@@ -726,11 +726,13 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         onHostHide?()
         surface.resetPointerTransforms()
         refreshInlinePlayback()
+        (documentTextInput as? LoomTextEditor)?.visibilityChanged()
     }
 
     public override func viewDidUnhide() {
         onHostUnhide?()
         refreshInlinePlayback()
+        (documentTextInput as? LoomTextEditor)?.visibilityChanged()
     }
 
     private static func surface(environment: LoomEnvironment, for document: Document, context: LoomUIContext, state: [String: Value], trust: LoomTrust,
@@ -1655,6 +1657,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         followsKeyWindow()
         observeControlFocus()
         observeVisibleRect()
+        (documentTextInput as? LoomTextEditor)?.visibilityChanged()
         plugins.forEach { $0.windowChanged(self) }
         notifyWindowAttachment()
     }

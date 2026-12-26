@@ -6,9 +6,7 @@ final class ControlReportsTests: XCTestCase {
     private func open(_ view: String) throws -> (LoomRuntime, Element) {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("state v = 0\nstate log = \"\"\nVStack { \(view).id(\"it\") }"))
         runtime.flush()
-        var found: Element?
-        runtime.root.forEachDescendant { if $0.style.id == "it" { found = $0 } }
-        return (runtime, try XCTUnwrap(found))
+        return (runtime, try XCTUnwrap(LoomInputLookup.element(id: "it", in: runtime.root)))
     }
 
     func testAValueGoesToTheBindingOrElseToTheAction() throws {

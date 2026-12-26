@@ -7,13 +7,10 @@ final class ScenePictureTests: XCTestCase {
     private var folder = URL(fileURLWithPath: "")
 
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        folder = try temporaryFolder()
         try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNgYGD4//8/AAYBAv4CsjmuAAAAAElFTkSuQmCC")).write(to: folder.appendingPathComponent("two.png"))
         try Data(#"{"two": "two.png", "lost": "lost.png"}"#.utf8).write(to: folder.appendingPathComponent("media.json"))
     }
-
-    override func tearDown() { try? FileManager.default.removeItem(at: folder) }
 
     private func shot(_ view: String) throws -> Data {
         let page = folder.appendingPathComponent("page.loom"), picture = folder.appendingPathComponent("out.png")

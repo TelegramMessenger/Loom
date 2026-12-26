@@ -6,11 +6,9 @@ final class HostedMotionPlanTests: XCTestCase {
     private let size = CGSize(width: 80, height: 30)
 
     private func root(_ modifiers: String) throws -> Element {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile("VStack { Media(\"clip\").id(\"clip\") }\(modifiers)"))
-        return try XCTUnwrap(find("clip", runtime.root)?.parent)
+        let tree = try LoomTests.root("VStack { Media(\"clip\").id(\"clip\") }\(modifiers)")
+        return try XCTUnwrap(LoomInputLookup.element(id: "clip", in: tree)?.parent)
     }
-
-    private func find(_ id: String, _ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap { self.find(id, $0) }.first }
 
     private func enter(_ name: String, _ owner: Element, flipped: Bool = true) -> LoomHostedMotion? {
         LoomHostedMotion(entering: LoomTransition(name).enter, of: owner, size: size, flipped: flipped)
@@ -84,9 +82,9 @@ final class HostedMotionPlanTests: XCTestCase {
 
     func testTheNearestViewWithBothSidesOwnsTheMotion() throws {
         let owner = try root(".transition(\"grow|shrink\").animation(duration: 0.6, curve: \"easeIn\")")
-        let clip = try XCTUnwrap(find("clip", owner))
+        let clip = try XCTUnwrap(LoomInputLookup.element(id: "clip", in: owner))
         XCTAssertTrue(LoomHostedMotion.owner(of: clip) === owner)
-        XCTAssertNil(LoomHostedMotion.owner(of: try XCTUnwrap(find("clip", try root(".transition(\"grow\")")))))
+        XCTAssertNil(LoomHostedMotion.owner(of: try XCTUnwrap(LoomInputLookup.element(id: "clip", in: try root(".transition(\"grow\")")))))
         XCTAssertEqual(LoomHostedMotion.moveCurve(of: owner)?.duration, 0.6)
         XCTAssertNil(LoomHostedMotion.moveCurve(of: clip))
         XCTAssertEqual(enter("fade", owner)?.fade, .init(duration: 0.6, timing: .named("easeIn")))

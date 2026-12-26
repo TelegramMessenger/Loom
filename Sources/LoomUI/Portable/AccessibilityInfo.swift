@@ -74,7 +74,7 @@ private struct LoomAccessibilityHostReader<Host: LoomAccessibilityHost>: LoomAcc
 
 extension LoomAccessibilityHost {
     func accessibilityPressAction(for element: Element) -> Int32? {
-        trust == .app ? element.style.onAccessibilityPress : nil
+        element.accessibilityPressAction(trust: trust)
     }
 
     private var reader: LoomAccessibilityHostReader<Self> { LoomAccessibilityHostReader(host: self) }

@@ -16,6 +16,7 @@ struct ShaderPicture {
 
 final class DocumentShader {
     static let firstCode: UInt32 = 1 << 16
+    static let mostWork = 2e7
 
     let id: UInt32
     let kind: LoomShaderKind
@@ -42,6 +43,10 @@ final class DocumentShader {
             return nil
         }
         cost = Double(loom_program_cost(id))
+        guard cost <= Self.mostWork else {
+            Log.note("shader \(info.name) needs too much work for one pixel")
+            return nil
+        }
     }
 
     func picture(width: Int, height: Int, size: CGSize, arguments: [SIMD4<Float>], time: Float, inputs: [BoundInput] = [], over before: ShaderPicture? = nil, rows: Range<Int>? = nil, covers: Bool = true) -> ShaderPicture? {

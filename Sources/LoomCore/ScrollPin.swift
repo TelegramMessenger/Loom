@@ -85,8 +85,7 @@ package struct LoomScrollPin {
 
     mutating func restore(excluding moved: Set<ObjectIdentifier> = []) -> Bool {
         guard takesRows, let (index, y) = survivor(excluding: moved) else { return false }
-        scroll.scrollPosition = target(keeping: index, at: y)
-        if scroll.kind == .scroll { scroll.sticksToBottom = scroll.scrollOffset.y >= scroll.maxScrollOffset - 0.5 }
+        scroll.settleScroll(at: target(keeping: index, at: y))
         rows = [rows[index]]
         return true
     }

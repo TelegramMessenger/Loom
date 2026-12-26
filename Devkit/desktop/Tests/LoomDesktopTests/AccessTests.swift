@@ -7,8 +7,7 @@ final class AccessTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 300, height: 200) }
 
     private func perform(_ screen: Screen, _ label: String, _ action: Access.Action, value: Double = .nan, text: String = "") throws {
-        let node = try XCTUnwrap(screen.accessNodes().first { $0.label == label })
-        screen.perform(node, action, value: value, text: text)
+        screen.perform(try node(screen, label), action, value: value, text: text)
         screen.frame(size, scale: 1, time: 0)
     }
 

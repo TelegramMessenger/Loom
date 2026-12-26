@@ -3,18 +3,12 @@ import LoomCore
 import XCTest
 
 final class InputLookupTests: XCTestCase {
-    private var runtimes: [LoomRuntime] = []
-
     private func root(_ source: String) throws -> Element {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
-        runtimes.append(runtime)
-        return try XCTUnwrap(runtime.root)
+        try LoomTests.root(source, trust: .app)
     }
 
     private func element(_ id: String, in root: Element) throws -> Element {
-        var found: Element?
-        root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found, id)
+        try XCTUnwrap(root.descendant(id: id), id)
     }
 
     func testAnIdNamesTheInputOrTheFirstTextFieldInside() throws {

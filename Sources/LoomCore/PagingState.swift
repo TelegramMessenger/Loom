@@ -38,6 +38,7 @@ public struct LoomPagingState {
 
     private var gesture: Gesture?
     private var swallowsMomentum = false
+    package var selectedAtStart: Int?
 
     public init() {}
 
@@ -46,6 +47,7 @@ public struct LoomPagingState {
     public mutating func reset() {
         gesture = nil
         swallowsMomentum = false
+        selectedAtStart = nil
     }
 
     public static func fingerDelta(scrollingDeltaX: Double, inverted: Bool) -> Double {
@@ -143,5 +145,31 @@ public struct LoomPagingState {
         guard !disabled, startedAt == selected, selected >= 0, selected < count, width > 0 else { return selected }
         let destination = target(selected: selected, offset: offset, width: width, velocity: velocity)
         return (0..<count).contains(destination) ? destination : selected
+    }
+
+    package mutating func handle(_ event: LoomInputEvent, inverted: Bool, canBegin: (CGFloat) -> Bool) -> (consumed: Bool, step: Step) {
+        let phase = event.eventPhase, momentum = event.eventMomentum
+        return handle(momentumActive: !momentum.isEmpty, momentumEnded: momentum.contains(.ended) || momentum.contains(.cancelled),
+                      phaseEmpty: phase.isEmpty, phaseBegins: phase.contains(.mayBegin) || phase.contains(.began),
+                      phaseBegan: phase.contains(.began), phaseEnded: phase.contains(.ended), phaseCancelled: phase.contains(.cancelled),
+                      scrollingDeltaX: Double(event.scrollingDeltaX), scrollingDeltaY: Double(event.scrollingDeltaY),
+                      timestamp: event.timestamp, inverted: inverted, canBegin: { canBegin(CGFloat($0)) })
+    }
+
+    package mutating func releaseTarget(selected: Int, count: Int, disabled: Bool, offset: CGFloat, width: CGFloat, velocity: CGFloat) -> Int {
+        defer { selectedAtStart = nil }
+        return Self.releaseTarget(startedAt: selectedAtStart, selected: selected, count: count, disabled: disabled,
+                                  offset: Double(offset), width: Double(width), velocity: Double(velocity))
+    }
+
+    package mutating func record(delta: Double, at now: TimeInterval) {
+        var list = gesture?.samples ?? []
+        list.append(Sample(timestamp: now, delta: delta))
+        list.removeAll { now - $0.timestamp > Self.velocityWindow }
+        gesture = Gesture(axis: .horizontal, samples: list)
+    }
+
+    package mutating func finish(selected: Int, count: Int, disabled: Bool, offset: CGFloat, width: CGFloat, at now: TimeInterval) -> Int {
+        releaseTarget(selected: selected, count: count, disabled: disabled, offset: offset, width: width, velocity: CGFloat(Self.velocity(at: now, samples: gesture?.samples ?? [])))
     }
 }
