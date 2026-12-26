@@ -5,6 +5,7 @@ mod grid_path;
 mod mesh;
 mod nav;
 mod number;
+mod rows;
 
 pub use grid_path::{BLOCKED, GridPathfinder, MAX_CELLS, line_is_clear};
 pub use mesh::{MAX_POLYGON_POINTS, MAX_POLYGONS, NavMesh};

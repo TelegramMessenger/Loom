@@ -141,7 +141,7 @@ impl NavGrid {
         let mut goals = field.visible_cells(b, radius, room_b, |_| true);
         let has_exit = !goals.is_empty();
         let (aim, slack) = if has_exit {
-            (field.index_of(b), field.frame.cell * DIAGONAL)
+            (field.cell_at(b).index, field.frame.cell * DIAGONAL)
         } else {
             goals.push(field.nearest_walkable(b, radius)? as u32);
             (goals[0] as usize, 0.0)
@@ -277,12 +277,12 @@ impl NavGrid {
         let field = &mut self.field;
         let (radius, point) = (field.radius(radius), field.frame.clamp(point));
         if field.open.is_empty() {
-            let index = field.index_of(point);
-            let room = field.clearance[index];
+            let cell = field.cell_at(point);
+            let room = cell.room;
             let tolerance = field.frame.tolerance(room, radius);
             let spare = f64::from(room) - f64::from(radius);
             let certain = spare.abs() - tolerance;
-            if certain > 0.0 && certain * certain > field.offset(point, index) {
+            if certain > 0.0 && certain * certain > field.offset(point, cell) {
                 return if spare > 0.0 {
                     Some(point)
                 } else {

@@ -5,7 +5,7 @@ use super::{
     shape::{Canvas, SIZE_LIMIT, box_distance, is_valid},
     sweep::{Sweep, are_covered},
 };
-use crate::Point;
+use crate::{Point, rows::Rows};
 
 const RADIUS_CELLS: f32 = 4.0;
 pub(super) const DIAGONAL: f32 = std::f32::consts::SQRT_2;
@@ -17,6 +17,7 @@ pub(super) struct Frame {
     pub cell: f32,
     pub columns: usize,
     pub rows: usize,
+    pub split: Rows,
     sample: Point,
     inverse: f32,
 }
@@ -65,6 +66,37 @@ impl Frame {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct CellAt {
+    pub column: usize,
+    pub row: usize,
+    pub index: usize,
+    pub center: Point,
+    pub room: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Solid {
+    x: f32,
+    z: f32,
+    cosine: f32,
+    sine: f32,
+    half_width: f32,
+    half_depth: f32,
+    radius: f32,
+}
+
+impl Solid {
+    fn new(shape: &NavShape) -> Self {
+        let &NavShape { x, z, cosine, sine, half_width, half_depth, .. } = shape;
+        if shape.kind == NavShapeKind::Circle {
+            Self { x, z, cosine, sine, half_width: 0.0, half_depth: 0.0, radius: half_width }
+        } else {
+            Self { x, z, cosine, sine, half_width, half_depth, radius: 0.0 }
+        }
+    }
+}
+
 pub(super) struct Field {
     pub(super) frame: Frame,
     pub(super) cap: f32,
@@ -75,6 +107,7 @@ pub(super) struct Field {
     pub(super) clearance: Vec<f32>,
     pub(super) blocked: Vec<NavShape>,
     pub(super) open: Vec<NavShape>,
+    solids: Vec<Solid>,
     blocked_footprints: Vec<Footprint>,
     open_footprints: Vec<Footprint>,
     buckets: Buckets,
@@ -93,7 +126,7 @@ fn side(size: f32, cell: f32) -> usize {
 
 #[inline(always)]
 fn floor_to(value: f32, last: usize) -> usize {
-    if value >= last as f32 { last } else { value as usize }
+    if value >= last as f32 { last } else { (value as i32).max(0) as usize }
 }
 
 impl Field {
@@ -117,6 +150,7 @@ impl Field {
             cell,
             columns,
             rows,
+            split: Rows::new(columns),
             sample,
             inverse: if is_power_of_two { 1.0 / cell } else { 0.0 },
         };
@@ -133,6 +167,7 @@ impl Field {
             clearance: vec![max_radius + cell; count],
             blocked: Vec::new(),
             open: Vec::new(),
+            solids: Vec::new(),
             blocked_footprints: Vec::new(),
             open_footprints: Vec::new(),
             buckets: Buckets::new(columns, rows),
@@ -148,7 +183,15 @@ impl Field {
 
     #[inline(always)]
     pub(super) fn center(&self, index: usize) -> Point {
-        [self.xs[index % self.frame.columns], self.zs[index / self.frame.columns]]
+        let [column, row] = self.frame.split.split(index as u32);
+        [self.xs[column as usize], self.zs[row as usize]]
+    }
+
+    #[inline(always)]
+    pub(super) fn cell_at(&self, point: Point) -> CellAt {
+        let (column, row) = (self.frame.column(point[0]), self.frame.row(point[1]));
+        let index = row * self.frame.columns + column;
+        CellAt { column, row, index, center: [self.xs[column], self.zs[row]], room: self.clearance[index] }
     }
 
     fn footprint(&self, shape: &NavShape, pad: f32) -> Footprint {
@@ -177,6 +220,8 @@ impl Field {
         let keeps_buckets = self.version > 0 && next_blocked.keeps_buckets && next_open.keeps_buckets;
         (self.blocked, self.blocked_footprints) = (next_blocked.shapes, next_blocked.footprints);
         (self.open, self.open_footprints) = (next_open.shapes, next_open.footprints);
+        self.solids.clear();
+        self.solids.extend(self.blocked.iter().map(Solid::new));
         let largest = self.blocked.iter().map(|shape| shape.extent_x + shape.extent_z).fold(self.frame.far(), f32::max);
         self.tolerance = f64::from(largest) * 2e-6;
         if !keeps_buckets {
@@ -275,29 +320,20 @@ impl Field {
     }
 
     pub(super) fn evaluate(&mut self, point: Point) -> f32 {
+        self.evaluate_at(point, self.cell_at(point))
+    }
+
+    pub(super) fn evaluate_at(&mut self, point: Point, cell: CellAt) -> f32 {
         self.work += 1;
         let [x, z] = point;
-        let (blocked, open) = self.buckets_at(x, z);
+        let (blocked, open) = self.buckets.at(cell.row / SPAN * self.buckets.columns + cell.column / SPAN);
         let mut value = self.cap;
         for item in blocked {
-            let shape = &self.blocked[*item as usize];
-            let (dx, dz, gap) = (x - shape.x, z - shape.z, max(value, 0.0));
-            let is_circle = shape.kind == NavShapeKind::Circle;
-            let reach = if is_circle { gap } else { gap * 1.415 } + 1e-4;
-            if (dx.abs() > shape.extent_x + reach) | (dz.abs() > shape.extent_z + reach) {
-                continue;
-            }
-            if is_circle {
-                if value + shape.half_width >= 0.0 {
-                    value = min(value, (dx * dx + dz * dz).sqrt() - shape.half_width);
-                }
-                continue;
-            }
+            let shape = &self.solids[*item as usize];
+            let (dx, dz) = (x - shape.x, z - shape.z);
             let lx = (dx * shape.cosine - dz * shape.sine).abs() - shape.half_width;
             let lz = (dx * shape.sine + dz * shape.cosine).abs() - shape.half_depth;
-            if (lx <= value) & (lz <= value) {
-                value = min(value, box_distance(lx, lz));
-            }
+            value = min(value, box_distance(lx, lz) - shape.radius);
         }
         for item in open {
             let shape = &self.open[*item as usize - self.blocked.len()];

@@ -197,14 +197,12 @@ impl Searcher {
         let frame = field.frame;
         let stamp = self.start(field.clearance.len());
         let Self { records, queue, .. } = self;
-        let columns = frame.columns;
-        let heuristic = Heuristic {
-            i: (query.aim % columns) as u32,
-            j: (query.aim / columns) as u32,
-            cell: frame.cell,
-            slack: query.slack,
+        let [i, j] = frame.split.split(query.aim as u32);
+        let heuristic = Heuristic { i, j, cell: frame.cell, slack: query.slack };
+        let score = |index: usize| {
+            let [i, j] = frame.split.split(index as u32);
+            heuristic.at(i as usize, j as usize)
         };
-        let score = |index: usize| heuristic.at(index % columns, index / columns);
         let first = starts[0] as usize;
         let per_unit = 16.0 / frame.cell;
         queue.start(score(first), per_unit);
@@ -227,8 +225,7 @@ impl Searcher {
             }
             record.cost = f32::NEG_INFINITY;
             expanded += 1;
-            let j = (node / columns as u32) as usize;
-            let i = index - j * columns;
+            let [i, j] = frame.split.split(node).map(|side| side as usize);
             if TRACKS_BEST {
                 let (x, z) = (field.xs[i] - query.target[0], field.zs[j] - query.target[1]);
                 best.note(index, x * x + z * z, cost);

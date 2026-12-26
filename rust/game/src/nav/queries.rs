@@ -1,4 +1,4 @@
-use super::field::Field;
+use super::field::{CellAt, Field};
 use crate::Point;
 
 struct Nearest {
@@ -16,20 +16,16 @@ impl Nearest {
 }
 
 impl Field {
-    pub fn index_of(&self, point: Point) -> usize {
-        self.frame.row(point[1]) * self.frame.columns + self.frame.column(point[0])
-    }
-
-    pub fn offset(&self, point: Point, index: usize) -> f64 {
-        let center = self.center(index);
-        let (dx, dz) = (f64::from(point[0]) - f64::from(center[0]), f64::from(point[1]) - f64::from(center[1]));
+    #[inline(always)]
+    pub fn offset(&self, point: Point, cell: CellAt) -> f64 {
+        let dx = f64::from(point[0]) - f64::from(cell.center[0]);
+        let dz = f64::from(point[1]) - f64::from(cell.center[1]);
         (dx * dx + dz * dz) * 1.001
     }
 
-    fn is_well_inside(&self, point: Point, index: usize, radius: f32) -> bool {
-        let room = self.clearance[index];
-        let spare = f64::from(room) - f64::from(radius) - self.frame.tolerance(room, radius);
-        spare > 0.0 && spare * spare > self.offset(point, index)
+    fn is_well_inside(&self, point: Point, cell: CellAt, radius: f32) -> bool {
+        let spare = f64::from(cell.room) - f64::from(radius) - self.frame.tolerance(cell.room, radius);
+        spare > 0.0 && spare * spare > self.offset(point, cell)
     }
 
     fn around(&self, point: Point) -> impl Iterator<Item = usize> + use<> {
@@ -80,24 +76,24 @@ impl Field {
     }
 
     pub fn is_joined(&mut self, a: Point, b: Point, radius: f32, labels: &[i32]) -> bool {
-        let (index_a, index_b) = (self.index_of(a), self.index_of(b));
-        let label = labels[index_a];
-        let is_inside = label >= 0 && self.is_well_inside(a, index_a, radius);
-        if is_inside && label == labels[index_b] && self.is_well_inside(b, index_b, radius) {
+        let (cell_a, cell_b) = (self.cell_at(a), self.cell_at(b));
+        let label = labels[cell_a.index];
+        let is_inside = label >= 0 && self.is_well_inside(a, cell_a, radius);
+        if is_inside && label == labels[cell_b.index] && self.is_well_inside(b, cell_b, radius) {
             return true;
         }
-        let room_b = self.evaluate(b);
+        let room_b = self.evaluate_at(b, cell_b);
         if room_b < radius {
             return false;
         }
-        let room_a = self.evaluate(a);
+        let room_a = self.evaluate_at(a, cell_a);
         let is_free = room_a >= radius;
         let spare = f64::from(super::min(room_a, room_b)) - f64::from(radius);
         let (dx, dz) = (f64::from(b[0]) - f64::from(a[0]), f64::from(b[1]) - f64::from(a[1]));
         if is_free && 4.0 * spare * spare >= dx * dx + dz * dz {
             return true;
         }
-        let start = if is_free && is_inside { Some(index_a) } else { self.start_cell(a, radius, room_a) };
+        let start = if is_free && is_inside { Some(cell_a.index) } else { self.start_cell(a, radius, room_a) };
         if let Some(start) = start {
             let label = labels[start];
             if label >= 0 && self.has_exit(b, radius, room_b, labels, label) {
