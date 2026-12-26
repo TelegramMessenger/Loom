@@ -415,6 +415,15 @@ def computing(pick):
         yield f"inputs {pick.randrange(1, 9)} {' '.join(pick.choice(('take', 'take', f'back {pick.randrange(9)}')) for _ in range(30))}"
 
 
+def pauses():
+    for frames in (1, 2, 1952):
+        samples = struct.pack(f"<{frames}f", *(math.sin(index * 1.7 + 1) for index in range(frames))).hex()
+        for first in range(1948, 1954):
+            for second in range(4):
+                yield from ("new", "graph 0", "attach 0", f"clip 0 1 48000 {samples}", "player 0 0 spatial", f"load 0 0 1 {double(0)}", "play 0",
+                            f"render {first}", f"render {second}", "pause 0", f"rate 0 {single(0.75)}", "play 0", "render 9")
+
+
 def answers(program, lines):
     data = subprocess.run([program], input="\n".join(lines).encode(), stdout=subprocess.PIPE, check=True).stdout
     found, place = [], 0
@@ -448,6 +457,9 @@ def compare(name, lines):
 reference, crated = build()
 computed = compare("computing", list(computing(random.Random(args.seed))))
 print(f"{len(computed)} sounds, tables, bearings, placements and plans, {sum(map(len, computed)) // 4} values: the same bits")
+paused = list(pauses())
+values = sum(map(len, compare("pauses", paused))) // 4
+print(f"{paused.count('new')} sounds that pause where the window ends, {values} samples: the same bits")
 samples = heard = full = 0
 for number in range(args.scripts):
     strange = (0, 0, 0.02, 0.2)[number % 4]
