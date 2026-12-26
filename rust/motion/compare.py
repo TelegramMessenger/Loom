@@ -70,8 +70,8 @@ def build():
     for owner, name, starts in CUT:
         text = (sources / f"{name}.swift").read_text()
         found = "\n".join(declaration(text, start) for start in starts)
-        if "scroll: Element" in found:
-            found = found.replace(declaration(found, "public init(_ scroll: Element"), "")
+        for start in re.findall(r"^ *public (?:init|func).*: Element\b.*$", found, flags=re.M):
+            found = found.replace(declaration(found, start), "")
         cut += f"{owner} {{\n{found}}}\n\n" if owner else found + "\n"
     files.append(folder / "cut.swift")
     files[-1].write_text(cut)
