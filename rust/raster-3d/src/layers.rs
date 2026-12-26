@@ -164,6 +164,7 @@ impl Layers {
         let mut tol = 2e-6f64;
 
         self.pending.clear();
+        self.pending.reserve(obj.mesh.indices().len());
         self.slots.fill(0);
         let [a, b, c, d] = self.basis;
         let [hw, hh] = half.map(|x| 1. / f64::from(x));
@@ -202,12 +203,18 @@ impl Layers {
             let nx = x * hw - 1.;
             let ny = 1. - y * hh;
             let h: [f64; 4] = std::array::from_fn(|i| a[i] * nx + b[i] * ny + c[i] * z + d[i]);
-            min_w = min_w.min(h[3]);
+            if h[3] < min_w {
+                min_w = h[3];
+            }
             let inv = 1. / h[3];
             for i in 0..3 {
                 let value = h[i] * inv;
-                low[i] = low[i].min(value);
-                high[i] = high[i].max(value);
+                if value < low[i] {
+                    low[i] = value;
+                }
+                if value > high[i] {
+                    high[i] = value;
+                }
             }
         }
         let exceptions = self.exceptions.len();
@@ -222,12 +229,15 @@ impl Layers {
             if area <= 0. {
                 continue;
             }
-            let w = x.max(u.max(s)) - x.min(u.min(s));
-            let h = y.max(v.max(t)) - y.min(v.min(t));
-            let dz = p.z.max(q.z.max(r.z)) - p.z.min(q.z.min(r.z));
+            let extent = |a: f64, b: f64, c: f64| ((a - b).abs() + (b - c).abs() + (c - a).abs()) * 0.5;
+            let w = extent(x, u, s);
+            let h = extent(y, v, t);
+            let dz = extent(p.z, q.z, r.z);
             let error = (2e-10 * (w + h) + 2e-6 * dz * (w + 1.) * (h + 1.)) / area;
-            tol = tol.max(error + 1e-6);
-            if p.corner || q.corner || r.corner {
+            if error + 1e-6 > tol {
+                tol = error + 1e-6;
+            }
+            if p.corner | q.corner | r.corner {
                 let first = row(y.min(v.min(t)));
                 let end = row(y.max(v.max(t))) + 1;
                 top = top.min(first);
