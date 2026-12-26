@@ -246,6 +246,27 @@ final class AsyncCompilerTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(awaits[1].4, 0)
     }
 
+    func testAwaitWithOrWithoutResultKeepsResumeTimeoutAndCatch() throws {
+        for call in ["api.fetch(1)", "all(api.fetch(1), api.fetch(2))", "race(api.fetch(1), api.fetch(2))"] {
+            for binding in ["", "let value = "] {
+                let doc = try compile("import api\non load { try { \(binding)await(timeout: 4) \(call); emit(\"done\") } catch { emit(\"failed\") } }\nText(\"\")")
+                let awaits = allOps(in: try Document(data: doc.encoded())).compactMap { op -> (Int32, Int32, Int32, Int32)? in
+                    switch op {
+                    case let .awaitHost(_, _, timeout, result, resume, _, onError), let .awaitGroup(_, _, timeout, result, resume, _, onError):
+                        return (timeout, result, resume, onError)
+                    default: return nil
+                    }
+                }
+                XCTAssertEqual(awaits.count, 1)
+                let (timeout, result, resume, onError) = try XCTUnwrap(awaits.first)
+                XCTAssertEqual(result >= 0, !binding.isEmpty)
+                XCTAssertGreaterThanOrEqual(timeout, 0)
+                XCTAssertGreaterThanOrEqual(resume, 0)
+                XCTAssertGreaterThanOrEqual(onError, 0)
+            }
+        }
+    }
+
     func testDualKindOverloadsCoexist() throws {
         let doc = try compile("""
         import api
