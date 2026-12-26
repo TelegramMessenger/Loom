@@ -20,6 +20,8 @@ def joint(rotation):
 def clip(text):
     return name(text) + words(0, 0, 0)
 
+new_in_swift_6_4 = [*range(0x1acf, 0x1ade), *range(0x1ae0, 0x1aec), 0x10efa, 0x10efb, 0x1e6e3, 0x1e6e6, 0x1e6ee, 0x1e6ef, 0x1e6f5]
+
 def rig_cases():
     identity = joint((0, 0, 0, 1))
     for count in (0, 1, 16, 17, 64, 65):
@@ -40,6 +42,8 @@ def rig_cases():
     for c, start, length in struct.iter_unpack("<IHB", (folder/"indexes.bin").read_bytes()):
         yield with_names + clip(chr(c)) + clip("".join(values[start:start+length]))
     for c, combining in struct.iter_unpack("<IB", (folder/"classes.bin").read_bytes()):
+        if c in new_in_swift_6_4:
+            continue
         mark = chr(c)
         other = "\u0334" if combining == 230 else "\u0301"
         yield with_names + clip("z"+mark+other) + clip("z"+other+mark)

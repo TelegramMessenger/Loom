@@ -1,0 +1,152 @@
+use loom_strings::{canonical, equal, less, order};
+use std::cmp::Ordering;
+
+const NEW_IN_SWIFT_6_4: [u32; 34] = [
+    0x1ACF, 0x1AD0, 0x1AD1, 0x1AD2, 0x1AD3, 0x1AD4, 0x1AD5, 0x1AD6, 0x1AD7, 0x1AD8, 0x1AD9, 0x1ADA, 0x1ADB, 0x1ADC,
+    0x1ADD, 0x1AE0, 0x1AE1, 0x1AE2, 0x1AE3, 0x1AE4, 0x1AE5, 0x1AE6, 0x1AE7, 0x1AE8, 0x1AE9, 0x1AEA, 0x1AEB, 0x10EFA,
+    0x10EFB, 0x1E6E3, 0x1E6E6, 0x1E6EE, 0x1E6EF, 0x1E6F5,
+];
+
+fn check(a: &str, b: &str, same: bool, before: bool, after: bool) {
+    assert_eq!((equal(a, b), less(a, b), less(b, a)), (same, before, after), "{a:?} {b:?}");
+    assert_eq!(canonical(a) == canonical(b), same, "{a:?} {b:?}");
+}
+
+#[test]
+fn both_forms_of_a_letter_are_one() {
+    for (a, b) in [
+        ("\u{e9}", "e\u{301}"),
+        ("\u{439}", "\u{438}\u{306}"),
+        ("\u{ac01}", "\u{1100}\u{1161}\u{11a8}"),
+        ("\u{ac01}", "\u{ac00}\u{11a8}"),
+        ("\u{212b}", "A\u{30a}"),
+        ("q\u{307}\u{323}", "q\u{323}\u{307}"),
+        ("\u{1e69}", "s\u{307}\u{323}"),
+    ] {
+        check(a, b, true, false, false);
+    }
+    check("\u{fb01}", "fi", false, false, true);
+    check("e\u{301}", "f", false, false, true);
+    check("e", "e\u{301}", false, true, false);
+}
+
+#[test]
+fn text_that_is_already_composed_is_borrowed() {
+    for text in ["", "walk", "caf\u{e9}", "\u{439}\u{43e}\u{434}", "\u{6839}\u{ac00}"] {
+        assert!(matches!(canonical(text), std::borrow::Cow::Borrowed(_)));
+    }
+    assert_eq!(canonical("cafe\u{301}"), "caf\u{e9}");
+}
+
+#[test]
+fn marks_that_unicode_17_added_are_reordered_as_in_swift_6_4_and_not_as_in_6_2() {
+    for mark in NEW_IN_SWIFT_6_4.map(|value| char::from_u32(value).unwrap()) {
+        check(&format!("a{mark}\u{334}"), &format!("a\u{334}{mark}"), true, false, false);
+    }
+}
+
+#[test]
+fn a_text_that_begins_with_the_other_is_ordered_by_its_bytes_as_in_swift() {
+    check("A\u{300}", "\u{c0}a", false, false, false);
+    check("A\u{300}", "\u{c0}ab", false, true, false);
+    check("A\u{300}b", "\u{c0}", false, false, true);
+}
+
+#[test]
+fn three_tibetan_vowels_keep_the_marks_before_them_as_in_swift() {
+    check("\u{fb1}\u{f81}", "\u{fb1}\u{f71}\u{f80}", true, false, false);
+    check("\u{f80}\u{f81}", "\u{f71}\u{f80}\u{f80}", false, false, true);
+}
+
+#[test]
+fn a_letter_that_begins_with_a_joining_part_joins_the_letter_before() {
+    check("\u{113c2}\u{113c5}", "\u{113c5}\u{113c2}", true, false, false);
+}
+
+#[test]
+fn a_long_row_of_marks_takes_no_quadratic_time() {
+    let marks = |a: &str, b: &str| format!("a{}{}", a.repeat(500_000), b.repeat(500_000));
+    assert!(equal(&marks("\u{301}", "\u{323}"), &marks("\u{323}", "\u{301}")));
+}
+
+#[test]
+fn less_goes_in_a_ring_as_in_swift_and_order_does_not() {
+    let ring = ["\u{ac00}b", "\u{1100}\u{1161}", "\u{1100}\u{1161}a"];
+    for i in 0..3 {
+        check(ring[i], ring[(i + 1) % 3], false, true, false);
+    }
+    let mut sorted = ring;
+    sorted.sort_by(|a, b| order(a, b));
+    assert_eq!(sorted, [ring[1], ring[2], ring[0]]);
+}
+
+#[test]
+fn order_sorts_a_thousand_texts_in_both_forms() {
+    let letters = ["\u{ac00}", "\u{1100}\u{1161}", "\u{e9}", "e\u{301}", "a", "b"];
+    let mut state = 3947_u32;
+    let mut letter = || {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        letters[(state >> 16) as usize % letters.len()]
+    };
+    let texts: Vec<String> = (0..1000).map(|i| (0..1 + i % 4).map(|_| letter()).collect()).collect();
+    let (mut stable, mut unstable) = (texts.clone(), texts);
+    stable.sort_by(|a, b| order(a, b));
+    unstable.sort_unstable_by(|a, b| order(a, b));
+    for (a, b) in stable.iter().zip(&unstable) {
+        assert!(equal(a, b));
+    }
+    for pair in stable.windows(2) {
+        assert!(canonical(&pair[0]) <= canonical(&pair[1]));
+        assert_eq!(order(&pair[0], &pair[1]) == Ordering::Equal, equal(&pair[0], &pair[1]));
+    }
+}
+
+#[test]
+fn only_korean_parts_inside_the_limits_join() {
+    for (parts, whole) in [
+        ("\u{1100}\u{1161}\u{11a8}", "\u{ac01}"),
+        ("\u{1112}\u{1175}", "\u{d788}"),
+        ("\u{1112}\u{1175}\u{11c2}", "\u{d7a3}"),
+        ("\u{d788}\u{11c2}", "\u{d7a3}"),
+    ] {
+        assert_eq!(canonical(parts), whole);
+    }
+    for apart in [
+        "\u{10ff}\u{1161}",
+        "\u{1113}\u{1161}",
+        "\u{1100}\u{1160}",
+        "\u{1100}\u{1176}",
+        "\u{ac00}\u{11a7}",
+        "\u{ac00}\u{11c3}",
+        "\u{ac01}\u{11a8}",
+        "\u{d7a4}\u{11a8}",
+    ] {
+        assert_eq!(canonical(apart), apart);
+    }
+}
+
+#[test]
+fn a_mark_does_not_join_over_a_mark_of_its_class() {
+    assert_eq!(canonical("a\u{305}\u{301}"), "a\u{305}\u{301}");
+    assert_eq!(canonical("a\u{334}\u{301}"), "\u{e1}\u{334}");
+    check("a\u{305}\u{301}", "\u{e1}\u{305}", false, true, false);
+}
+
+#[test]
+fn marks_of_one_class_keep_their_places() {
+    let marks = "\u{301}\u{300}\u{302}".repeat(40);
+    assert_eq!(canonical(&format!("q{marks}\u{334}")), format!("q\u{334}{marks}"));
+    check("q\u{301}\u{300}", "q\u{300}\u{301}", false, false, true);
+}
+
+#[test]
+fn a_difference_in_a_mark_is_compared_with_its_letter() {
+    check("a\u{306}", "a\u{308}", false, false, true);
+    check("xa\u{306}", "xa\u{308}", false, false, true);
+}
+
+#[test]
+fn a_common_letter_before_the_difference_does_not_hide_a_mark() {
+    check("xe\u{301}", "x\u{e9}", true, false, false);
+    check("xe\u{301}", "xf", false, false, true);
+}

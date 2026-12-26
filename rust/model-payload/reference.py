@@ -12,10 +12,10 @@ args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(exist_ok=True, parents=True)
 sources = args.swift_tree.resolve() / "Sources"
-fuzz = (sources / "LoomFuzz/Fuzz.swift").read_text()
+fuzz = (sources / "LoomFuzz/Fuzz.swift").read_text(encoding="utf-8")
 rng = fuzz[fuzz.index("public struct LoomFuzzRng"):fuzz.index("public enum LoomFuzz")]
 corpus = fuzz[fuzz.index("    static let modelPayloadCorpus:"):fuzz.index("    public static func input(_ target:")]
-demo = (sources / "Loom3D/Portable/DemoCharacter3D.swift").read_text()
+demo = (sources / "Loom3D/Portable/DemoCharacter3D.swift").read_text(encoding="utf-8")
 demo = demo[:demo.index("    public static func register(")].replace("import LoomModelPayload", "") + "}\n"
 driver = demo + rng + "enum Reference {\n" + corpus + "}\n" + r"""
 let arguments = CommandLine.arguments
@@ -42,7 +42,7 @@ if arguments.count == 4 {
     }
 }
 """
-(out / "main.swift").write_text(driver)
+(out / "main.swift").write_text(driver, encoding="utf-8")
 compiler = [os.environ.get("SWIFTC", "swiftc"), "-O", "-j", "6", "-package-name", "Loom", "-module-cache-path", out / "modules", "-I", out]
 if args.target:
     compiler.extend(["-target", args.target])
