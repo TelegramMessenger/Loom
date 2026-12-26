@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod tests;
+
 use crate::{Cell, bucket_queue::BucketQueue, rows::Rows};
 
 pub const MAX_CELLS: usize = 1 << 20;

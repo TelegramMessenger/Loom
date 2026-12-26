@@ -309,29 +309,6 @@ final class PathfindingTests: XCTestCase {
         return cells
     }
 
-    func testPathHeapPopsByScoreThenCostThenNode() {
-        var random = Random(state: 11)
-        for round in 1...60 {
-            var heap = LoomPathHeap()
-            var waiting: [(score: Float, cost: Float, node: Int32)] = []
-            for _ in 0..<(round * 12) {
-                if waiting.isEmpty || random.next() % 5 < 3 {
-                    let score = Float(random.next() % 9) * 0.5, cost = Float(random.next() % 7) * 0.25, node = Int32(random.next() % 40)
-                    heap.push(node: node, score: score, cost: cost)
-                    let index = waiting.firstIndex { ($0.score, cost, $0.node) > (score, $0.cost, node) } ?? waiting.count
-                    waiting.insert((score, cost, node), at: index)
-                } else {
-                    let expected = waiting.removeFirst(), entry = heap.pop()
-                    XCTAssertEqual(entry.node, expected.node)
-                    XCTAssertEqual(entry.cost, expected.cost)
-                }
-                XCTAssertEqual(heap.isEmpty, waiting.isEmpty)
-            }
-            heap.removeAll()
-            XCTAssertTrue(heap.isEmpty)
-        }
-    }
-
     func testGridDeterminism() {
         let cells = maze(size: 64, seed: 7)
         let first = LoomGridPathfinder(), second = LoomGridPathfinder()
@@ -343,22 +320,6 @@ final class PathfindingTests: XCTestCase {
         XCTAssertEqual(foundA, foundC)
         XCTAssertEqual(a, b)
         XCTAssertEqual(a, c)
-    }
-
-    func testGridScratchCapacitiesStableAfterWarmUp() {
-        let cells = maze(size: 128, seed: 11)
-        let finder = LoomGridPathfinder()
-        var path: [SIMD2<Int32>] = []
-        _ = finder.findPath(width: 128, height: 128, blocked: cells, from: [0, 0], to: [127, 127], smooth: true, into: &path)
-        let capacities = finder.scratchCapacities
-        let pathCapacity = path.capacity
-        for _ in 0..<100 {
-            _ = finder.findPath(width: 128, height: 128, blocked: cells, from: [0, 0], to: [127, 127], smooth: true, into: &path)
-            XCTAssertEqual(finder.scratchCapacities, capacities)
-            XCTAssertEqual(path.capacity, pathCapacity)
-        }
-        _ = finder.findPath(width: 16, height: 16, blocked: cells, from: [0, 0], to: [15, 15], into: &path)
-        XCTAssertEqual(finder.scratchCapacities, capacities)
     }
 
     func testGridPerformanceMaze256() {

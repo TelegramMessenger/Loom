@@ -3247,6 +3247,7 @@ version = "0.1.0"
 name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
+ "loom-game",
  "loom-physics-ffi",
  "loom-render",
  "loom-runtime",
@@ -3256,6 +3257,14 @@ dependencies = [
 [[package]]
 name = "loom-charts"
 version = "0.1.0"
+
+[[package]]
+name = "loom-game"
+version = "0.1.0"
+dependencies = [
+ "loom-strings",
+ "loom-wire-bytes",
+]
 
 [[package]]
 name = "loom-gpui"

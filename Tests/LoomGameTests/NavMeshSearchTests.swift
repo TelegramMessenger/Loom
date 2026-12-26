@@ -75,21 +75,4 @@ final class NavMeshSearchTests: XCTestCase {
         XCTAssertEqual(portals.count, mesh.portalCount * 2)
         XCTAssertTrue(portals.values.allSatisfy { $0 == 0 })
     }
-
-    func testHeapPopsByScoreThenHigherCostThenNode() {
-        var random = Random(state: 31), heap = LoomPathHeap()
-        var expected: [(node: Int32, score: Float, cost: Float)] = []
-        for _ in 0..<400 {
-            let score = Float(random.next() % 12), item = (Int32(random.next() % 50), score, min(score, Float(random.next() % 6)))
-            expected.append(item)
-            heap.push(node: item.0, score: item.1, cost: item.2)
-        }
-        expected.sort { ($0.score, -$0.cost, $0.node) < ($1.score, -$1.cost, $1.node) }
-        for item in expected {
-            let popped = heap.pop()
-            XCTAssertEqual(popped.node, item.node)
-            XCTAssertEqual(popped.cost, item.cost)
-        }
-        XCTAssertTrue(heap.isEmpty)
-    }
 }

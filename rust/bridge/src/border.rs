@@ -1,8 +1,10 @@
 #![allow(unsafe_code)]
 
 use crate::{
-    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, find, free, read,
-    spelling,
+    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, find, free,
+    grid_path::{self, LoomGridPath, LoomGridQuestion},
+    nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
+    read, spelling,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -71,13 +73,16 @@ fn fill<I: Number, O: Number>(
     length: usize,
     work: impl FnOnce(&[I], &mut [O]) -> bool,
 ) -> u32 {
-    let none = NonNull::<u8>::dangling().as_ptr();
     fill_from_two(
         (input, count),
-        (none, 0),
+        (no_input(), 0),
         (output, length),
         |input, _, output| work(input, output),
     )
+}
+
+fn no_input() -> *const u8 {
+    NonNull::dangling().as_ptr()
 }
 
 fn fill_from_two<I: Number, J: Number, O: Number>(
@@ -225,6 +230,143 @@ extern "C" fn loom_bridge_free(id: u64) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn loom_spelling_words(text: *const u16, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || lend(text, length, spelling::words))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_grid_path_new() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, grid_path::new)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_grid_path_find(
+    id: u64,
+    blocked: *const u8,
+    length: usize,
+    question: LoomGridQuestion,
+) -> LoomGridPath {
+    guard(LoomGridPath::default(), || {
+        lend(blocked, length, |blocked| {
+            grid_path::find_path(id, blocked, &question)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_grid_path_cells(id: u64, cells: *mut i32, length: usize) -> u32 {
+    fill(no_input(), 0, cells, length, |_, cells| {
+        grid_path::cells(id, cells)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_grid_path_line_is_clear(
+    blocked: *const u8,
+    length: usize,
+    question: LoomGridQuestion,
+) -> bool {
+    guard(false, || {
+        lend(blocked, length, |blocked| {
+            grid_path::line_is_clear(blocked, &question)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_new(frame: LoomNavFrame) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || nav_grid::new(&frame))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_frame(id: u64) -> LoomNavFrame {
+    guard(LoomNavFrame::default(), || nav_grid::frame(id))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_update(
+    id: u64,
+    shapes: *const f32,
+    length: usize,
+    blocked: usize,
+) -> LoomNavAnswer {
+    guard(LoomNavAnswer::default(), || {
+        lend(shapes, length, |shapes| {
+            nav_grid::update(id, shapes, blocked)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_shapes(id: u64, open: bool) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || nav_grid::shapes(id, open))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_clearances(id: u64, clearances: *mut f32, length: usize) -> u32 {
+    fill(no_input(), 0, clearances, length, |_, clearances| {
+        nav_grid::clearances(id, clearances)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_clearance(id: u64, x: f32, z: f32) -> LoomNavAnswer {
+    guard(LoomNavAnswer::default(), || nav_grid::clearance(id, [x, z]))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_path(
+    id: u64,
+    segment: LoomNavSegment,
+    expanded: i64,
+    smoothing: i64,
+) -> LoomNavAnswer {
+    guard(LoomNavAnswer::default(), || {
+        nav_grid::path(id, &segment, expanded, smoothing)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_points(id: u64, points: *mut f32, length: usize) -> u32 {
+    fill(no_input(), 0, points, length, |_, points| {
+        nav_grid::points(id, points)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_reachable(id: u64, segment: LoomNavSegment) -> LoomNavAnswer {
+    guard(LoomNavAnswer::default(), || {
+        nav_grid::reachable(id, &segment)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_nearest_free(id: u64, x: f32, z: f32, radius: f32) -> LoomNavAnswer {
+    guard(LoomNavAnswer::default(), || {
+        nav_grid::nearest_free(id, [x, z], radius)
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_is_clear(
+    id: u64,
+    segment: LoomNavSegment,
+    from_room: f32,
+    to_room: f32,
+) -> LoomNavAnswer {
+    guard(LoomNavAnswer::default(), || {
+        nav_grid::is_clear(id, &segment, [from_room, to_room])
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_nav_grid_cells(
+    id: u64,
+    segment: LoomNavSegment,
+    cells: *mut i32,
+    length: usize,
+) -> u32 {
+    fill(no_input(), 0, cells, length, |_, cells| {
+        nav_grid::cells(id, &segment, cells)
+    })
 }
 
 #[unsafe(no_mangle)]

@@ -1,7 +1,9 @@
 #![deny(unsafe_code)]
 
 mod border;
+mod grid_path;
 mod mac_display;
+mod nav_grid;
 mod page;
 pub use page::with_page_snapshot;
 mod spelling;

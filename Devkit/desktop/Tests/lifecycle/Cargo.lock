@@ -3145,6 +3145,7 @@ dependencies = [
 name = "loom-bridge"
 version = "0.1.0"
 dependencies = [
+ "loom-game",
  "loom-spelling",
 ]
 
@@ -3153,6 +3154,14 @@ name = "loom-desktop-lifecycle"
 version = "0.1.0"
 dependencies = [
  "loom-gpui",
+]
+
+[[package]]
+name = "loom-game"
+version = "0.1.0"
+dependencies = [
+ "loom-strings",
+ "loom-wire-bytes",
 ]
 
 [[package]]
@@ -3208,6 +3217,14 @@ dependencies = [
 
 [[package]]
 name = "loom-spelling"
+version = "0.1.0"
+
+[[package]]
+name = "loom-strings"
+version = "0.1.0"
+
+[[package]]
+name = "loom-wire-bytes"
 version = "0.1.0"
 
 [[package]]
