@@ -944,7 +944,7 @@ final class PageTests: DocumentsCase {
         let page = try search()
         try toggleSearch()
         XCTAssertTrue(page.isSearching)
-        _ = try capture {
+        _ = try paintedData(size) { _ in
             self.draw()
             guard let text = page.screen.elementFrame("total") else { return }
             for kind: UInt32 in 1...2 { mouse(kind, Float(text.minX + 2), Float(64 + text.midY), 0, 2, 0) }
@@ -962,7 +962,7 @@ final class PageTests: DocumentsCase {
         for selects in [false, true] {
             let page = try search("on key(name) { if name == \"search\" { searching = !searching } else { ui.pass() } }", pass: true)
             if selects {
-                _ = try capture {
+                _ = try paintedData(size) { _ in
                     self.draw()
                     guard let text = page.screen.elementFrame("total") else { return }
                     for kind: UInt32 in 1...2 { mouse(kind, Float(text.minX + 2), Float(64 + text.midY), 0, 2, 0) }
