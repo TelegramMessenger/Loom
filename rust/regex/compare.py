@@ -278,6 +278,14 @@ def long():
             yield line("t", source, sample[:rng.randrange(400)])
 
 
+def groups():
+    for source in ("[a-z]+(@)[a-z]+", "[a-z]+(@)([a-z]*)", "([a-z]+)@[a-z]*", "[a-z]+(@[a-z])", "([a-z]*@)[0-9]?$"):
+        for sample in ("ab@cd @ ef@gh", "@", "a@", "@b", "aЖ@b1", "ab@cd " * 40 + "x@7"):
+            for group in range(4):
+                yield line("e", source, sample, group=group)
+                yield line("f", source, sample, 64, group)
+
+
 def loops():
     sources = ["(b?)*" * 6 + "()+" * 20 + "c|a", "(b?)*" * 5 + "(b?)+" * 10 + "c|a"]
     for _ in range(200):
@@ -328,7 +336,7 @@ def show(case, answers):
 
 failures = 0
 with concurrent.futures.ThreadPoolExecutor(4) as pool:
-    for name, cases in (("written", written()), ("limits", limits()), ("random", generated(args.cases)), ("heavy", heavy()), ("loops", loops()), ("long", long()), ("categories", categories())):
+    for name, cases in (("written", written()), ("limits", limits()), ("random", generated(args.cases)), ("heavy", heavy()), ("groups", groups()), ("loops", loops()), ("long", long()), ("categories", categories())):
         cases = list(cases)
         parts = [cases[at:at + 2000] for at in range(0, len(cases), 2000)]
         answers = [[answer for part in pool.map(lambda part: ask(program, part), parts) for answer in part] for program in programs]

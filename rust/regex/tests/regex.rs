@@ -49,6 +49,14 @@ fn returns_the_requested_group() {
     assert_eq!(extract("abc", "(a|b*)*c", 1), Some(""));
     assert_eq!(find_all("aXbX", "(a)X|bX", 32, 1), Some(vec!["a"]));
     assert_eq!(find_all("ab", "(a)b", 32, 2), Some(vec![]));
+    for (pattern, group, parts) in [
+        ("[a-z]+(@)[a-z]+", 1, ["@", "@"]),
+        ("[a-z]+(@)([a-z]*)", 1, ["@", "@"]),
+        ("[a-z]+(@)([a-z]*)", 2, ["cd", "gh"]),
+        ("([a-z]+)@[a-z]*", 1, ["ab", "ef"]),
+    ] {
+        assert_eq!(find_all("ab@cd @ ef@gh", pattern, 32, group), Some(parts.to_vec()), "{pattern}");
+    }
 }
 
 #[test]

@@ -190,6 +190,7 @@ impl Class {
         Some(Class::with(ascii(self) | ascii(other), wide, None))
     }
 
+    #[inline]
     pub(crate) fn step(&self, text: &[u8], at: usize) -> Option<usize> {
         let byte = *text.get(at)?;
         if byte < 128 {
