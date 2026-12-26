@@ -15,6 +15,10 @@ name = "loom-physics"
 version = "0.1.0"
 
 [[package]]
+name = "loom-raster-3d"
+version = "0.1.0"
+
+[[package]]
 name = "loom-render"
 version = "0.1.0"
 dependencies = [
