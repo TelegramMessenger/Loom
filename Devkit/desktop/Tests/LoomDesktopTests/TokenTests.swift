@@ -66,14 +66,9 @@ final class TokenTests: DesktopTextTestCase {
 
     private func frame(_ screen: Screen, _ index: Int) -> CGRect { tokens(screen).dropFirst(index).first?.frame ?? .zero }
 
-    private func body(_ screen: Screen, _ index: Int) -> CGPoint {
+    private func point(_ screen: Screen, _ index: Int, clear: Bool = false) -> CGPoint {
         let frame = frame(screen, index)
-        return CGPoint(x: frame.minX + 4, y: frame.midY)
-    }
-
-    private func clear(_ screen: Screen, _ index: Int) -> CGPoint {
-        let frame = frame(screen, index)
-        return CGPoint(x: frame.maxX - 14.5, y: frame.midY)
+        return CGPoint(x: clear ? frame.maxX - 14.5 : frame.minX + 4, y: frame.midY)
     }
 
     func testTokenMotionWakesOnlyWhileMovingAndShakesTheFailedPart() throws {
@@ -93,7 +88,7 @@ final class TokenTests: DesktopTextTestCase {
         }
         screen.frame(size, scale: 1, time: 3)
         XCTAssertNil(screen.painter.wake)
-        let retired = body(screen, 1)
+        let retired = point(screen, 1)
         screen.send("drop", [.int(3)])
         screen.frame(size, scale: 1, time: 4)
         XCTAssertEqual(screen.painter.wake, 1.0 / 60)
@@ -203,7 +198,7 @@ final class TokenTests: DesktopTextTestCase {
         press(screen, "end")
         let id = try XCTUnwrap(session)
         XCTAssertEqual(screen.caret(id, 0..<0)?.width, 0)
-        click(screen, clear(screen, 0))
+        click(screen, point(screen, 0, clear: true))
         XCTAssertGreaterThan(try XCTUnwrap(screen.caret(id, 0..<0)).width, 0)
     }
 
@@ -238,7 +233,7 @@ final class TokenTests: DesktopTextTestCase {
 
     func testAClickedTokenTakesFocusAndBackspace() throws {
         let screen = try openTokens(Self.plain, query: "abc")
-        click(screen, body(screen, 1), selects: ["P2"])
+        click(screen, point(screen, 1), selects: ["P2"])
         XCTAssertTrue(screen.editing)
         press(screen, "backspace", selects: ["P3"])
         XCTAssertEqual(events, ["remove 2"])
@@ -251,15 +246,15 @@ final class TokenTests: DesktopTextTestCase {
 
     func testTheClearGlyphRemovesItsTokenWhenPressedAndReleasedOnIt() throws {
         let screen = try openTokens(Self.plain)
-        click(screen, clear(screen, 1), releasedAt: clear(screen, 0))
-        click(screen, clear(screen, 1), releasedAt: CGPoint(x: 150, y: 100))
+        click(screen, point(screen, 1, clear: true), releasedAt: point(screen, 0, clear: true))
+        click(screen, point(screen, 1, clear: true), releasedAt: CGPoint(x: 150, y: 100))
         XCTAssertEqual(events, [])
         XCTAssertFalse(screen.editing)
-        click(screen, clear(screen, 1))
+        click(screen, point(screen, 1, clear: true))
         XCTAssertEqual(events, ["remove 2"])
         XCTAssertEqual(tokens(screen).map(\.label), ["P1", "P3"])
         XCTAssertFalse(screen.editing)
-        click(screen, clear(screen, 0), releasedAt: body(screen, 0))
+        click(screen, point(screen, 0, clear: true), releasedAt: point(screen, 0))
         XCTAssertEqual(events, ["remove 2"])
         XCTAssertEqual(selected(screen), ["P1"])
     }
@@ -276,33 +271,33 @@ final class TokenTests: DesktopTextTestCase {
         """)
         func focused() -> [String] { screen.accessNodes().filter(\.focused).map(\.label) }
         screen.focus(on: "other")
-        click(screen, clear(screen, 0))
+        click(screen, point(screen, 0, clear: true))
         XCTAssertEqual(tokens(screen).map(\.label), ["P2", "P3"])
         XCTAssertEqual(focused(), ["Other"])
-        click(screen, body(screen, 0), releasedAt: CGPoint(x: 150, y: 150))
+        click(screen, point(screen, 0), releasedAt: CGPoint(x: 150, y: 150))
         XCTAssertEqual(focused(), ["Other"])
-        click(screen, body(screen, 0))
+        click(screen, point(screen, 0))
         XCTAssertEqual(focused(), ["Find"])
         XCTAssertEqual(selected(screen), ["P2"])
     }
 
     func testAPressDoesNotRemoveATokenThatReplacedThePressedOne() throws {
         let screen = try openTokens(Self.plain, people: 1)
-        screen.down(clear(screen, 0), button: 0, clicks: 1, modifiers: 0)
+        screen.down(point(screen, 0, clear: true), button: 0, clicks: 1, modifiers: 0)
         for name in ["drop", "add"] {
             send(screen, name, [.int(1)])
         }
         XCTAssertEqual(tokens(screen).map(\.label), ["Added"])
-        screen.up(clear(screen, 0), button: 0, clicks: 1, modifiers: 0)
+        screen.up(point(screen, 0, clear: true), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(events, [])
     }
 
     func testReturningToTheTextDeselectsTheToken() throws {
         let screen = try openTokens(Self.plain)
-        click(screen, body(screen, 0), selects: ["P1"])
+        click(screen, point(screen, 0), selects: ["P1"])
         let text = try field(screen)
         click(screen, CGPoint(x: text.frame.midX, y: text.frame.midY), selects: [])
-        click(screen, body(screen, 0), selects: ["P1"])
+        click(screen, point(screen, 0), selects: ["P1"])
         screen.perform(text, .focus, value: .nan, text: "")
         XCTAssertEqual(selected(screen), [])
         press(screen, "backspace", selects: ["P3"])
@@ -320,7 +315,7 @@ final class TokenTests: DesktopTextTestCase {
             let screen = try openTokens(Self.plain)
             var session: UInt64?
             screen.onFieldSync = { field, _ in session = field?.editor.sessionID }
-            click(screen, body(screen, 1), selects: ["P2"])
+            click(screen, point(screen, 1), selects: ["P2"])
             try command(screen, XCTUnwrap(session))
             XCTAssertEqual(selected(screen), [], "\(index)")
         }
@@ -358,7 +353,7 @@ final class TokenTests: DesktopTextTestCase {
         var time = 0.0, told = 0
         screen.clock.uptime = { time }
         screen.frame(size, scale: 1, time: 0)
-        click(screen, body(screen, 1), selects: ["P2"])
+        click(screen, point(screen, 1), selects: ["P2"])
         let focused = try XCTUnwrap(screen.painter.field), since = focused.since
         screen.onFieldSync = { _, _ in told += 1 }
         time = 3
@@ -392,7 +387,7 @@ final class TokenTests: DesktopTextTestCase {
             moved = true
             return screen?.focus(on: "other") == true
         }
-        click(screen, body(screen, 0))
+        click(screen, point(screen, 0))
         XCTAssertTrue(moved)
         type(screen, "d")
         XCTAssertEqual(screen.runtime.value(of: "other"), .string("abcd"))
@@ -475,8 +470,8 @@ final class TokenTests: DesktopTextTestCase {
     func testADisabledOrBusyFieldKeepsItsTokens() throws {
         for state in [".disabled(true)", ".busy(true)"] {
             let screen = try openTokens(Self.plain + state)
-            click(screen, clear(screen, 0))
-            click(screen, body(screen, 1))
+            click(screen, point(screen, 0, clear: true))
+            click(screen, point(screen, 1))
             XCTAssertEqual(events, [], state)
             XCTAssertEqual(selected(screen), [], state)
             XCTAssertFalse(screen.editing, state)
@@ -501,7 +496,7 @@ final class TokenTests: DesktopTextTestCase {
 
     func testAScreenThatDeclinesFocusSelectsNoToken() throws {
         let (window, child) = try embedded(takesFocus: false)
-        click(window, body(window, 1))
+        click(window, point(window, 1))
         XCTAssertFalse(child.editing)
         XCTAssertEqual(selected(window), [])
         XCTAssertEqual(window.accessNodes().filter(\.focused).map(\.label), ["Outer"])
@@ -509,10 +504,10 @@ final class TokenTests: DesktopTextTestCase {
 
     func testAFieldThatDeclinesFocusStillLosesTokensThroughTheirGlyphs() throws {
         let screen = try openTokens(Self.plain + ".takesFocus(false)")
-        click(screen, body(screen, 1))
+        click(screen, point(screen, 1))
         XCTAssertFalse(screen.editing)
         XCTAssertEqual(selected(screen), [])
-        click(screen, clear(screen, 1))
+        click(screen, point(screen, 1, clear: true))
         XCTAssertEqual(events, ["remove 2"])
         XCTAssertFalse(screen.editing)
     }
@@ -651,7 +646,7 @@ final class TokenTests: DesktopTextTestCase {
             }
             let index = try XCTUnwrap(tokens(screen).firstIndex { $0.frame != .zero })
             XCTAssertGreaterThan(index, 0)
-            click(screen, body(screen, index), selects: ["P\(index + 1)"])
+            click(screen, point(screen, index), selects: ["P\(index + 1)"])
             for _ in index..<39 { press(screen, "right") }
             XCTAssertEqual(selected(screen), ["P40"])
             XCTAssertEqual(frame(screen, 39).maxY, 104)
@@ -850,7 +845,7 @@ final class TokenTests: DesktopTextTestCase {
     func testScreenReadersDoNotScrollToARemovedToken() throws {
         let screen = try openTokens(Self.plain, people: 40, named: false), field = try element(screen, "t"), removed = tokens(screen)[1]
         XCTAssertEqual(tokens(screen)[28].frame, .zero)
-        click(screen, clear(screen, 1))
+        click(screen, point(screen, 1, clear: true))
         XCTAssertEqual(events, ["remove 2"])
         screen.perform(removed, .reveal, value: .nan, text: "")
         XCTAssertEqual(field.scrollOffset.y, 0)

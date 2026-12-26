@@ -200,25 +200,33 @@ extension Painter {
             if !list.moving.isEmpty { again(1.0 / 60) }
         }
         let selected = field?.element === e ? field?.token : nil
-        let accent = palette.ink(.token("accent"), "accent"), red = palette.ink(.token("red"), "red"), text = palette.ink(.token("accentText"), "accentText")
-        let chosen = palette.colors["accentSelect"] ?? accent.shaded(0.85), chosenRed = Ink(red.r + 0.1, red.g + 0.1, red.b + 0.1, red.a)
+        let accent = palette.ink(.token("accent"), "accent"), text = palette.ink(.token("accentText"), "accentText")
+        let failed = list.failed, red = failed.isEmpty ? accent : palette.ink(.token("red"), "red")
         let clear = LoomSearchFieldIcons<SearchIcon>.clearImage(themeImage: searchImage, glyph: .glyph(.clear, text)).tinted(text.faded(0.7))
         c.clipping(bounds, Radii()) { clipped in
             let content = clipped.moved(Double(origin.x), Double(origin.y))
-            let moving = !list.moving.isEmpty, failed = list.failed
-            func draw(_ token: TokenList.Token) {
-                let motion = moving ? list.moving[token.part] : nil
-                let shown = motion.map { CGRect(origin: $0.position.value(at: time), size: token.frame.size) } ?? token.frame
-                guard shown.intersects(visible) else { return }
-                let isFailed = failed.contains(token.id), isSelected = token.part == selected
-                let base = isFailed && !reducesMotion ? shaken(e, cell: Int(token.part), content) : content
-                let inner = motion?.canvas(base, for: token.frame, at: shown.origin, time: time) ?? base
-                inner.fill(token.frame, Radii(Double(token.frame.height) / 2), isSelected ? isFailed ? chosenRed : chosen : isFailed ? red : accent)
+            func draw(_ token: TokenList.Token, _ inner: Canvas) {
+                var color = failed.contains(token.id) ? red : accent
+                if token.part == selected { color = failed.contains(token.id) ? Ink(red.r + 0.1, red.g + 0.1, red.b + 0.1, red.a) : palette.colors["accentSelect"] ?? accent.shaded(0.85) }
+                inner.fill(token.frame, Radii(Double(token.frame.height) / 2), color)
                 inner.text(token.label, x: Double(token.text.x), y: Double(token.text.y), width: Double(token.label.size.width), align: .start, tint: text)
                 icon(clear, inner, token.clear)
             }
-            list.leaving.forEach(draw)
-            list.tokens.forEach(draw)
+            if list.moving.isEmpty && shakes.isEmpty {
+                for token in list.tokens where token.frame.maxY >= visible.minY {
+                    if token.frame.minY > visible.maxY { break }
+                    draw(token, content)
+                }
+            } else {
+                func present(_ token: TokenList.Token) {
+                    let motion = list.moving[token.part], point = motion?.position.value(at: time) ?? token.frame.origin
+                    guard CGRect(origin: point, size: token.frame.size).intersects(visible) else { return }
+                    let base = failed.contains(token.id) && !reducesMotion ? shaken(e, cell: Int(token.part), content) : content
+                    draw(token, motion?.canvas(base, for: token.frame, at: point, time: time) ?? base)
+                }
+                list.leaving.forEach(present)
+                list.tokens.forEach(present)
+            }
             input(clipped)
         }
     }
