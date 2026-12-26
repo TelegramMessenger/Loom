@@ -1,15 +1,18 @@
 import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Compare the Rust and the Swift version: every answer, then the time.")
 parser.add_argument("out", type=Path, help="directory for the Swift reference programs")
-parser.add_argument("--part", choices=["grid", "nav", "mesh"], help="only one part")
+parser.add_argument("--part", choices=["grid", "nav", "mesh", "tiles"], help="only one part")
 parser.add_argument("--maps", type=int, default=60000, help="random maps for the path finding on cells")
 parser.add_argument("--grids", type=int, default=3000, help="random navigation grids")
 parser.add_argument("--meshes", type=int, default=40000, help="random navigation meshes")
-parser.add_argument("--seed", type=int, default=1, help="start of the random navigation grids and meshes")
+parser.add_argument("--tiles", type=int, default=20000, help="random tile maps")
+parser.add_argument("--seed", type=int, default=1, help="start of the random navigation grids, meshes and tile maps")
+parser.add_argument("--limit", type=int, default=1800, help="seconds until a program that does not end is reported")
 arguments = parser.parse_args()
 crate = Path(__file__).resolve().parent
 arguments.out.mkdir(parents=True, exist_ok=True)
@@ -28,16 +31,22 @@ def programs(part, *sources):
     main, swift, name = folder / "main.swift", folder / "reference", f"compare_{part}"
     main.write_text((crate / f"reference/{part}.swift").read_text())
     files = [copied(folder, source) for source in sources]
-    if part == "mesh" and sys.platform != "darwin":
+    if part in ("mesh", "tiles") and sys.platform != "darwin":
         files += (crate.parents[1] / "Sources/LoomPortableSIMD").glob("*.swift")
-    subprocess.run(["swiftc", "-O", "-wmo", *files, main, "-o", swift], check=True)
-    cargo = ["cargo", "run", "--quiet", "--release", "--manifest-path", crate / "Cargo.toml", "--example", name, "--"]
-    return [swift], cargo
+    subprocess.run(["swiftc", "-O", "-wmo", "-package-name", "loom", *files, main, "-o", swift], check=True)
+    cargo = ["cargo", "build", "--quiet", "--release", "--message-format", "json", "--manifest-path", crate / "Cargo.toml", "--example", name]
+    built = [json.loads(line) for line in subprocess.run(cargo, text=True, stdout=subprocess.PIPE, check=True).stdout.splitlines()]
+    return [swift], [next(entry["executable"] for entry in built if entry.get("executable"))]
 
 
 def lines(program, *options):
     command = [*program, *map(str, options)]
-    return subprocess.run(command, text=True, stdout=subprocess.PIPE, check=True).stdout.splitlines()
+    try:
+        done = subprocess.run(command, text=True, stdout=subprocess.PIPE, check=True, timeout=arguments.limit)
+    except subprocess.TimeoutExpired as stopped:
+        answered = len((stopped.stdout or b"").splitlines())
+        raise SystemExit(f"{Path(program[0]).name} did not end in {arguments.limit} s, after {answered} lines")
+    return done.stdout.splitlines()
 
 
 def same(swift, rust, *options):
@@ -90,6 +99,32 @@ def compare_mesh():
     table(swift, rust)
 
 
-for part, compare in (("grid", compare_grid), ("nav", compare_nav), ("mesh", compare_mesh)):
+def compare_tiles():
+    swift, rust = programs("tiles", "Tilemap", "TileColliders", "Sprites")
+    old, new = lines(swift, arguments.tiles, arguments.seed), lines(rust, arguments.tiles, arguments.seed)
+    loose = {number for number, line in enumerate(old) if line.endswith(" loose")}
+    for number, (expected, actual) in enumerate(zip(old, new)):
+        if number in loose:
+            expected = "decode none"
+        if expected != actual:
+            raise SystemExit(f"Line {number + 1}\nSwift: {expected}\nRust:  {actual}")
+    if len(old) != len(new) or not old:
+        raise SystemExit("A version stopped too early")
+    answers = [line.split() for line in old]
+    kinds = [answer[0] for answer in answers]
+    counted = ", ".join(f"{kinds.count(kind)} {kind}" for kind in ("whole", "area", "chunk", "ask", "blocked", "encode", "decode", "ascii"))
+    print(f"{arguments.tiles} tile maps, {counted}, no difference")
+    found = [list(map(int, answer[1:7])) for answer in answers if answer[0] in ("whole", "area", "chunk")]
+    names = ("solids", "one-ways", "polygons", "triggers", "tiles", "NaN coordinates compared only as NaN")
+    print("compared: " + ", ".join(f"{sum(column)} {name}" for name, column in zip(names, zip(*found))))
+    print(f"without any collider: {sum(not any(numbers) for numbers in found)} of {len(found)}")
+    refused = [answer[0] for answer in answers if answer[1:2] in (["none"], ["refused"])]
+    print(f"refused by both: {refused.count('decode')} decode, {refused.count('ascii')} ascii")
+    accepted = sum(old[number] != "decode none loose" for number in loose)
+    print(f"left out: {len(loose)} texts that only Foundation reads as Base64, {accepted} of them with an answer in Swift, all refused in Rust")
+    table(swift, rust)
+
+
+for part, compare in (("grid", compare_grid), ("nav", compare_nav), ("mesh", compare_mesh), ("tiles", compare_tiles)):
     if arguments.part in (None, part):
         compare()
