@@ -1,7 +1,8 @@
 use std::ops::Range;
 
 use crate::data::{ChartData, Series};
-use crate::number::{max, min, positive, prefix_end};
+use crate::number::{max, min, prefix_end};
+use crate::sample::Totals;
 use crate::spread::{BLOCK, Spread};
 use crate::types::{ChartKind, Error, Span};
 
@@ -77,29 +78,22 @@ pub fn y_range(
                 return Ok((only.min_max(window).map_or(UNIT, |(_, high)| from_zero(high * weight)), None));
             }
             let end = window.end.min(data.len());
-            let bounded = end.saturating_sub(window.start) >= BLOCK * 4
-                && active().all(|(series, _)| series.values().len() > (BLOCK * 4).max((end - 1) / BLOCK * BLOCK));
-            let mut highest = 0.0;
-            let mut index = window.start;
-            while index < end {
-                let next = end.min((index / BLOCK + 1) * BLOCK);
-                let bound = || {
-                    active().fold(0.0, |bound, (series, weight)| {
-                        let peak = series.blocks()[index / BLOCK].high;
-                        if peak > 0.0 { bound + peak * weight } else { bound }
-                    })
-                };
-                if !bounded || bound() > highest {
-                    let mut sums = [0.0; BLOCK];
-                    for (series, weight) in active() {
-                        let values = series.values().get(index..next).ok_or(Error::ShortSeries)?;
-                        for (sum, value) in sums.iter_mut().zip(values) {
-                            *sum += positive(*value) * weight;
-                        }
-                    }
-                    highest = max(highest, Spread::of(&sums[..next - index]).high);
-                }
-                index = next;
+            if window.start >= end {
+                return Ok((UNIT, None));
+            }
+            let mut totals = Totals::default();
+            totals.reset(data, weight, end);
+            let shortest = active().map(|(series, _)| series.values().len()).min().unwrap_or(end);
+            if shortest >= end {
+                return Ok((from_zero(totals.highest(data, window.start..end)), None));
+            }
+            let last = (end - 1) / BLOCK;
+            if end - window.start < BLOCK * 4 || shortest <= BLOCK * last.max(4) {
+                return Err(Error::ShortSeries);
+            }
+            let highest = totals.highest(data, window.start..last * BLOCK);
+            if totals.bounds_of(data, last).high > max(0.0, highest) {
+                return Err(Error::ShortSeries);
             }
             Ok((from_zero(highest), None))
         }

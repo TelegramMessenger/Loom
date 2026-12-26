@@ -1,9 +1,12 @@
 use std::ops::Range;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::number::{max, min};
-use crate::spread::{BLOCK, Spread, summaries};
+use crate::spread::{BLOCK, Block, Spread};
 use crate::types::ChartKind;
+
+const GROUP: usize = 64;
 
 static REVISION: AtomicU64 = AtomicU64::new(0);
 
@@ -11,13 +14,13 @@ static REVISION: AtomicU64 = AtomicU64::new(0);
 pub struct Series {
     name: String,
     values: Vec<f64>,
-    blocks: Vec<Spread>,
+    groups: Vec<OnceLock<Vec<Block>>>,
 }
 
 impl Series {
     pub fn new(name: impl Into<String>, values: Vec<f64>) -> Self {
-        let blocks = summaries(&values);
-        Self { name: name.into(), values, blocks }
+        let groups = vec![OnceLock::new(); values.len().div_ceil(GROUP * BLOCK)];
+        Self { name: name.into(), values, groups }
     }
 
     pub fn name(&self) -> &str {
@@ -28,8 +31,25 @@ impl Series {
         &self.values
     }
 
-    pub(crate) fn blocks(&self) -> &[Spread] {
-        &self.blocks
+    #[inline]
+    pub(crate) fn block(&self, index: usize) -> Block {
+        let group = index / GROUP;
+        let blocks = self.groups[group].get_or_init(|| {
+            let start = group * GROUP * BLOCK;
+            self.values[start..self.values.len().min(start + GROUP * BLOCK)].chunks(BLOCK).map(Block::new).collect()
+        });
+        blocks[index % GROUP]
+    }
+
+    pub(crate) fn is_positive(&self, range: &Range<usize>) -> bool {
+        (range.start / BLOCK..range.end.div_ceil(BLOCK)).all(|index| {
+            let block = self.block(index);
+            !block.has_gaps && block.spread.low >= 0.0
+        })
+    }
+
+    pub(crate) fn has_positive(&self, range: &Range<usize>) -> bool {
+        (range.start / BLOCK..range.end.div_ceil(BLOCK)).any(|index| self.block(index).spread.high > 0.0)
     }
 
     pub fn min_max(&self, window: Range<usize>) -> Option<(f64, f64)> {
@@ -42,7 +62,7 @@ impl Series {
         while index < end {
             let next = end.min((index / BLOCK + 1) * BLOCK);
             spread.add(if next - index == BLOCK {
-                self.blocks[index / BLOCK]
+                self.block(index / BLOCK).spread
             } else {
                 Spread::signed(&self.values[index..next])
             });
@@ -73,7 +93,7 @@ impl ChartData {
         };
         let ascending = x.first().is_some_and(|x| x.is_finite())
             && x.last().is_some_and(|x| x.is_finite())
-            && x.windows(2).all(|pair| pair[0] <= pair[1]);
+            && x.iter().zip(&x[1..]).fold(true, |ascending, (x, next)| ascending & (x <= next));
         Self { x, series, step_interval, ascending, revision: REVISION.fetch_add(1, Ordering::Relaxed) }
     }
 

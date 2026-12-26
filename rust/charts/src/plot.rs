@@ -1,6 +1,6 @@
 use crate::data::ChartData;
 use crate::number::{max, positive, prefix_end, to_int};
-use crate::sample::{BarSlot, BarSlots, Columns, Stack, check_length, visit_samples};
+use crate::sample::{BarSlot, BarSlots, Columns, Stack, check_length, samples};
 use crate::scale::visible_window;
 use crate::types::{ChartKind, Error, Span};
 
@@ -65,15 +65,23 @@ struct BarKey {
 #[derive(Default)]
 pub struct PlotLayout {
     runs: Vec<usize>,
+    samples: Vec<usize>,
     points: Vec<Point>,
     stack: Stack,
     columns: Vec<f64>,
     lines: [Vec<f64>; 2],
     bars: BarSlots,
     bar_key: Option<BarKey>,
-    spans: Vec<(f64, f64)>,
+    spans: Vec<BarSpan>,
     tops: Vec<(f64, f64)>,
     rects: Vec<Rect>,
+}
+
+#[derive(Clone, Copy)]
+struct BarSpan {
+    left: f64,
+    width: f64,
+    stride: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -133,9 +141,9 @@ impl PlotLayout {
                     }
                     let map = map(if index == 1 { input.right.unwrap_or(input.left) } else { input.left });
                     let (x, y) = (data.x(), series.values());
-                    let shown = window.start..window.end.min(y.len());
-                    self.points.clear();
-                    let short = shown.end < window.end;
+                    let end = window.end.min(y.len());
+                    let shown = window.start.min(end)..end;
+                    let short = end < window.end;
                     let mut own = Vec::new();
                     let runs = match plan {
                         Some(plan) if short && shown.len() > columns => {
@@ -145,28 +153,30 @@ impl PlotLayout {
                         Some(_) if !short => Some(&self.runs),
                         _ => None,
                     };
-                    let points = &mut self.points;
-                    let mut previous = 0.0;
-                    let mut add = |sample: usize| {
-                        let point = Point { x: map.x(x[sample]), y: map.y(y[sample]) };
-                        if let Some(step) = step {
-                            if points.is_empty() {
-                                previous = map.x(x[sample] - step);
-                            }
-                            points.push(Point { x: previous, y: point.y });
+                    let samples = runs.map(|runs| samples(series, runs, step.is_some(), &mut self.samples));
+                    let count = samples.map_or(shown.len(), <[usize]>::len);
+                    let point = |place: usize| {
+                        let index = samples.map_or(shown.start + place, |samples| samples[place]);
+                        Point { x: map.x(x[index]), y: map.y(y[index]) }
+                    };
+                    let count = if step.is_some() { count * 2 } else { count };
+                    self.points.resize(self.points.len().max(count), Point::default());
+                    let points = &mut self.points[..count];
+                    if let (Some(step), false) = (step, shown.is_empty()) {
+                        let mut previous = map.x(x[shown.start] - step);
+                        for (place, pair) in points.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+                            let point = point(place);
+                            *pair = [Point { x: previous, y: point.y }, point];
                             previous = point.x;
                         }
-                        points.push(point);
-                    };
-                    match runs {
-                        Some(runs) => visit_samples(series, runs, step.is_some(), add),
-                        None => shown.for_each(&mut add),
+                    } else {
+                        points.iter_mut().enumerate().for_each(|(place, spot)| *spot = point(place));
                     }
-                    let [first, .., last] = self.points[..] else { continue };
+                    let [first, .., last] = *points else { continue };
                     let floor = |x: f64| Point { x, y: size.height };
                     let filled = input.kind == ChartKind::Area && !input.preview;
                     let underlay = filled.then(|| [floor(last.x), floor(first.x)]);
-                    visit(SeriesPath { series: index, shape: Shape::Line { points: &self.points, stroke, underlay } });
+                    visit(SeriesPath { series: index, shape: Shape::Line { points, stroke, underlay } });
                 }
                 Ok(())
             }
@@ -241,50 +251,52 @@ impl PlotLayout {
             .hovered
             .filter(|index| *index < data.len())
             .and_then(|index| slot_holding(data.x()[index], index, slots));
-        self.spans.clear();
-        self.spans.extend(slots.iter().map(|slot| {
-            let left = map.x(slot.x - slot.width);
-            (left, max(1.0, map.x(slot.x) - left))
-        }));
         let stacked = input.kind == ChartKind::StackedBars;
         let extra = if input.preview { 0.3 } else { 0.35 };
         let count = input.weights[..data.series().len()].iter().filter(|weight| **weight > FAINT).count() as f64;
+        self.spans.clear();
+        self.spans.extend(slots.iter().map(|slot| {
+            let left = map.x(slot.x - slot.width);
+            let width = max(1.0, map.x(slot.x) - left);
+            if stacked {
+                return BarSpan { left, width: width + extra, stride: 0.0 };
+            }
+            let gap = if width > 4.0 { 1.0 } else { 0.0 };
+            let bar = max(1.0, (width - gap * (count + 1.0)) / max(1.0, count));
+            BarSpan { left: left + gap, width: bar, stride: bar + gap }
+        }));
+        self.rects.resize(slots.len(), Rect::default());
         self.tops.clear();
         self.tops.resize(if stacked { slots.len() } else { 0 }, (0.0, map.y(0.0)));
         let active = data.series().iter().enumerate().filter(|(index, _)| input.weights[*index] > FAINT);
         for (order, (index, series)) in active.enumerate() {
             let weight = input.weights[index];
-            self.rects.clear();
-            let mut highlight = None;
-            for (place, slot) in slots.iter().enumerate() {
-                let value = positive(series.values()[slot.index]) * weight;
+            let values = series.values();
+            let (mut drawn, mut highlight) = (0, None);
+            for (place, (slot, span)) in slots.iter().zip(&self.spans).enumerate() {
+                let value = positive(values[slot.index]) * weight;
                 let is_tall = value > 0.0;
                 if !is_tall {
                     continue;
                 }
-                let (left, width) = self.spans[place];
-                let rect = if stacked {
+                let (top, bottom) = if stacked {
                     let (sum, bottom) = self.tops[place];
                     let top = map.y(sum + value);
                     self.tops[place] = (sum + value, top);
-                    Rect { x: left, y: top, width: width + extra, height: max(0.5, bottom - top) }
+                    (top, bottom)
                 } else {
-                    let gap = if width > 4.0 { 1.0 } else { 0.0 };
-                    let bar = max(1.0, (width - gap * (count + 1.0)) / max(1.0, count));
-                    let top = map.y(value);
-                    Rect {
-                        x: left + gap + order as f64 * (bar + gap),
-                        y: top,
-                        width: bar,
-                        height: max(0.5, map.height - top),
-                    }
+                    (map.y(value), map.height)
                 };
+                let x = if stacked { span.left } else { span.left + order as f64 * span.stride };
+                let rect = Rect { x, y: top, width: span.width, height: max(0.5, bottom - top) };
                 if hovered == Some(place) {
                     highlight = Some(rect);
                 }
-                self.rects.push(rect);
+                self.rects[drawn] = rect;
+                drawn += 1;
             }
-            visit(SeriesPath { series: index, shape: Shape::Bars { rects: &self.rects, highlight } });
+            let rects = &self.rects[..drawn];
+            visit(SeriesPath { series: index, shape: Shape::Bars { rects, highlight } });
         }
         Ok(())
     }

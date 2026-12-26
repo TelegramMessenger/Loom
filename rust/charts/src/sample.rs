@@ -2,11 +2,12 @@ use std::ops::Range;
 
 use crate::data::{ChartData, Series};
 use crate::number::{max, positive, prefix_end};
-use crate::spread::{Spread, extrema, position};
+use crate::spread::{BLOCK, Spread, extrema, gain_of_finite_products, position};
 use crate::types::Error;
 
 const CHUNK: usize = 512;
 const HIDDEN: f64 = 0.001;
+const SHARE_ERROR: f64 = 1e-14;
 
 pub(crate) fn weight_of(weights: &[f64], index: usize) -> f64 {
     weights.get(index).copied().unwrap_or(1.0)
@@ -89,31 +90,31 @@ fn gallop(mut low: usize, mut high: usize, guess: usize, holds: impl Fn(usize) -
     prefix_end(low, high, holds)
 }
 
-pub(crate) fn visit_samples(series: &Series, runs: &[usize], endpoints: bool, mut visit: impl FnMut(usize)) {
-    let values = series.values();
-    let mut last = usize::MAX;
+pub(crate) fn samples<'a>(series: &Series, runs: &[usize], endpoints: bool, room: &'a mut Vec<usize>) -> &'a [usize] {
+    let start = runs[0];
+    room.resize(room.len().max(runs.len() * if endpoints { 4 } else { 2 }), 0);
+    room[0] = start;
+    let (mut count, mut last) = (1, start);
     let mut push = |index: usize| {
-        if index != last {
-            visit(index);
-            last = index;
-        }
+        room[count] = index;
+        count += usize::from(index != last);
+        last = index;
     };
-    push(runs[0]);
     for run in runs.windows(2) {
         let (start, end) = (run[0], run[1]);
-        if endpoints || end - start == 1 {
+        let (low, high) = extrema(series, start..end);
+        if endpoints {
             push(start);
         }
-        if end - start > 1 {
-            let (low, high) = extrema(values, series.blocks(), start..end);
-            push(low.min(high));
-            push(low.max(high));
-        }
+        push(low.min(high));
+        push(low.max(high));
         if endpoints {
             push(end - 1);
         }
     }
     push(runs[runs.len() - 1] - 1);
+    room.truncate(count);
+    room
 }
 
 pub fn column_samples(
@@ -129,101 +130,220 @@ pub fn column_samples(
     let window = window.start..window.end.min(data.len()).min(series.values().len());
     match Columns::new(lower_x, upper_x, columns) {
         Some(plan) if window.len() > columns => {
-            let (mut runs, mut samples) = (Vec::new(), Vec::new());
+            let (mut runs, mut room) = (Vec::new(), Vec::new());
             plan.runs(data, window, &mut runs);
-            visit_samples(series, &runs, endpoints, |index| samples.push(index));
-            samples
+            samples(series, &runs, endpoints, &mut room);
+            room
         }
         _ => window.collect(),
     }
 }
 
-fn add_positive(sums: &mut [f64], values: &[f64], weight: f64) {
-    for (sum, value) in sums.iter_mut().zip(values) {
-        *sum += positive(*value) * weight;
+fn has_part(data: &ChartData, &(layer, weight): &(usize, f64), range: &Range<usize>) -> bool {
+    !weight.is_finite() || data.series()[layer].has_positive(range)
+}
+
+fn add_layers(sums: &mut [f64], data: &ChartData, layers: &[(usize, f64)], start: usize, mut is_first: bool) {
+    let range = start..start + sums.len();
+    let mut layers = layers.iter().copied().filter(|layer| has_part(data, layer, &range));
+    loop {
+        let mut group = [(0, 0.0); 4];
+        let count = group.iter_mut().zip(&mut layers).map(|(place, layer)| *place = layer).count();
+        let group = &group[..count];
+        if count == 0 {
+            if is_first {
+                sums.fill(0.0);
+            }
+            return;
+        }
+        let is_plain = group.iter().all(|&(layer, weight)| weight == 1.0 && data.series()[layer].is_positive(&range));
+        let layer = |&(layer, weight): &(usize, f64)| (&data.series()[layer].values()[range.clone()], weight);
+        if is_plain {
+            add_group(sums, group.iter().map(layer), is_first, |value, _| value);
+        } else {
+            add_group(sums, group.iter().map(layer), is_first, |value, weight| positive(value) * weight);
+        }
+        is_first = false;
     }
+}
+
+fn add_group<'a>(
+    sums: &mut [f64],
+    mut layers: impl ExactSizeIterator<Item = (&'a [f64], f64)>,
+    mut is_first: bool,
+    term: impl Fn(f64, f64) -> f64,
+) {
+    if layers.len() == 4
+        && let (Some(a), Some(b), Some(c), Some(d)) = (layers.next(), layers.next(), layers.next(), layers.next())
+    {
+        for ((((sum, w), x), y), z) in sums.iter_mut().zip(a.0).zip(b.0).zip(c.0).zip(d.0) {
+            *sum = if is_first { 0.0 } else { *sum } + term(*w, a.1) + term(*x, b.1) + term(*y, c.1) + term(*z, d.1);
+        }
+        return;
+    }
+    for (values, weight) in layers {
+        for (sum, value) in sums.iter_mut().zip(values) {
+            *sum = if is_first { 0.0 } else { *sum } + term(*value, weight);
+        }
+        is_first = false;
+    }
+}
+
+struct Extrema {
+    spread: Spread,
+    low: Range<usize>,
+    high: Range<usize>,
+}
+
+impl Extrema {
+    fn add(&mut self, values: &[f64], part: Range<usize>) {
+        let Spread { low, high } = Spread::of(values);
+        if low < self.spread.low || low == self.spread.low && part.start < self.low.start {
+            (self.spread.low, self.low) = (low, part.clone());
+        }
+        if high > self.spread.high || high == self.spread.high && part.start < self.high.start {
+            (self.spread.high, self.high) = (high, part);
+        }
+    }
+}
+
+fn position_by(bounds: &[Spread], wins: impl Fn(&Spread, &Spread) -> bool) -> usize {
+    (1..bounds.len()).fold(0, |best, index| if wins(&bounds[index], &bounds[best]) { index } else { best })
 }
 
 #[derive(Default)]
-struct Totals {
+pub(crate) struct Totals {
     layers: Vec<(usize, f64)>,
     sums: Vec<f64>,
     start: usize,
+    count: usize,
     end: usize,
+    bounds: Vec<Spread>,
+    shares: Vec<f64>,
+    heights: Vec<f64>,
     row: Vec<f64>,
     widest: Vec<f64>,
-    heights: Vec<f64>,
+    spreads: Vec<Option<Spread>>,
 }
 
 impl Totals {
-    fn reset(&mut self, data: &ChartData, weights: &[f64], end: usize) {
+    pub fn reset(&mut self, data: &ChartData, weight: impl Fn(usize) -> f64, end: usize) {
         self.layers.clear();
-        self.layers.extend(
-            (0..data.series().len())
-                .map(|index| (index, weight_of(weights, index)))
-                .filter(|(_, weight)| *weight > HIDDEN),
-        );
-        self.sums.clear();
-        (self.start, self.end) = (0, end);
+        let layers = (0..data.series().len()).map(|index| (index, weight(index)));
+        self.layers.extend(layers.filter(|(_, weight)| *weight > HIDDEN));
+        (self.start, self.count, self.end) = (0, 0, end);
     }
 
-    fn cover(&mut self, data: &ChartData, range: &Range<usize>) -> Range<usize> {
-        if range.start < self.start || range.end > self.start + self.sums.len() {
+    fn sums(&mut self, data: &ChartData, range: Range<usize>, ahead: usize) -> &[f64] {
+        if range.start < self.start || range.end > self.start + self.count {
             self.start = range.start;
-            let count = range.len().max(CHUNK.min(self.end - self.start));
-            self.sums.clear();
-            self.sums.resize(count, 0.0);
-            for &(layer, weight) in &self.layers {
-                add_positive(&mut self.sums, &data.series()[layer].values()[self.start..self.start + count], weight);
+            self.count = range.len().max(ahead.min(self.end - self.start));
+            self.sums.resize(self.sums.len().max(self.count), 0.0);
+            add_layers(&mut self.sums[..self.count], data, &self.layers, self.start, true);
+        }
+        &self.sums[range.start - self.start..range.end - self.start]
+    }
+
+    pub fn highest(&mut self, data: &ChartData, range: Range<usize>) -> f64 {
+        self.extrema(data, range, false).spread.high
+    }
+
+    pub fn bounds_of(&self, data: &ChartData, block: usize) -> Spread {
+        let part = |value: f64, weight: f64| if value > 0.0 { value * weight } else { 0.0 };
+        let mut bounds = Spread { low: 0.0, high: 0.0 };
+        for &(layer, weight) in &self.layers {
+            let summary = data.series()[layer].block(block);
+            if !summary.has_gaps {
+                bounds.low += part(summary.spread.low, weight);
+            }
+            bounds.high += part(summary.spread.high, weight);
+        }
+        bounds
+    }
+
+    fn extrema(&mut self, data: &ChartData, range: Range<usize>, needs_low: bool) -> Extrema {
+        let nothing = range.start..range.start;
+        let mut found = Extrema { spread: Spread::EMPTY, low: nothing.clone(), high: nothing };
+        if range.len() <= 2 * BLOCK {
+            found.add(self.sums(data, range.clone(), CHUNK), range);
+            return found;
+        }
+        let blocks = range.start / BLOCK..range.end.div_ceil(BLOCK);
+        let part = |block: usize| range.start.max(block * BLOCK)..range.end.min((block + 1) * BLOCK);
+        let mut bounds = std::mem::take(&mut self.bounds);
+        bounds.clear();
+        bounds.extend(blocks.clone().map(|block| self.bounds_of(data, block)));
+        let highest = position_by(&bounds, |a, b| a.high > b.high);
+        let lowest = if needs_low { position_by(&bounds, |a, b| a.low < b.low) } else { highest };
+        let at_once = (self.layers.len() / 16).clamp(1, CHUNK / BLOCK);
+        for place in [highest, lowest].into_iter().chain(0..bounds.len()) {
+            let part = part(blocks.start + place);
+            let can_win = |Spread { low, high }: Spread| {
+                let is_higher = high > found.spread.high || high == found.spread.high && part.start < found.high.start;
+                let is_lower = low < found.spread.low || low == found.spread.low && part.start < found.low.start;
+                is_higher || needs_low && is_lower
+            };
+            if can_win(bounds[place]) {
+                let next = &bounds[place + 1..bounds.len().min(place + at_once)];
+                let ahead = next.iter().take_while(|bounds| can_win(**bounds)).count();
+                found.add(self.sums(data, part.clone(), part.len() + ahead * BLOCK), part);
+                bounds[place] = Spread::EMPTY;
             }
         }
-        range.start - self.start..range.end - self.start
+        self.bounds = bounds;
+        found
     }
 
-    fn first_peak(&mut self, data: &ChartData, range: Range<usize>) -> usize {
-        let row = self.cover(data, &range);
-        let sums = &self.sums[row];
-        let high = Spread::of(sums).high;
-        range.start + if high > -1.0 { position(sums, high) } else { 0 }
+    fn place(&mut self, data: &ChartData, part: Range<usize>, value: f64) -> usize {
+        part.start + position(self.sums(data, part, 0), value)
     }
 
-    fn extrema(&mut self, data: &ChartData, range: Range<usize>, normalized: bool) -> Option<(usize, usize)> {
-        let row = self.cover(data, &range);
-        let sums = &self.sums[row];
-        let mut spread = Spread::of(sums);
-        let mut heights = sums;
-        if normalized || spread.high == spread.low {
-            self.heights.clear();
-            self.heights.resize(sums.len(), 0.0);
-            self.row.resize(sums.len(), 0.0);
-            self.widest.resize(sums.len(), 0.0);
-            let gain = |spread: Spread| spread.high - spread.low;
-            let mut widest: Option<Spread> = None;
-            for (order, &(layer, weight)) in self.layers.iter().enumerate() {
-                add_positive(&mut self.heights, &data.series()[layer].values()[range.clone()], weight);
+    fn find_widest(&mut self, data: &ChartData, edges: &[usize], normalized: bool) {
+        let range = edges[0]..edges[edges.len() - 1];
+        self.shares.clear();
+        let mut has_bounds = normalized;
+        if normalized {
+            self.sums(data, range.clone(), 0);
+            let share = |total: &f64| if *total > 0.0 { 1.0 / total } else { 0.0 };
+            let totals = &self.sums[range.start - self.start..range.end - self.start];
+            self.shares.extend(totals.iter().map(share));
+            let is_finite = |values: &[f64]| values.iter().fold(true, |finite, value| finite & value.is_finite());
+            has_bounds = is_finite(totals) && is_finite(&self.shares);
+        }
+        self.heights.clear();
+        self.heights.resize(range.len(), 0.0);
+        self.row.resize(range.len(), 0.0);
+        self.widest.resize(range.len(), 0.0);
+        self.spreads.clear();
+        self.spreads.resize(edges.len() - 1, None);
+        let has_part = |layer: &&(usize, f64)| has_part(data, layer, &range);
+        let count = self.layers.iter().filter(has_part).count();
+        for (order, layer) in self.layers.iter().filter(has_part).enumerate() {
+            add_layers(&mut self.heights, data, std::slice::from_ref(layer), range.start, false);
+            let is_last = order + 1 == count;
+            for (widest, edge) in self.spreads.iter_mut().zip(edges.windows(2)) {
+                let part = edge[0] - range.start..edge[1] - range.start;
+                let gain = widest.map_or(f64::NEG_INFINITY, |widest: Spread| widest.gain());
+                if has_bounds
+                    && gain_of_finite_products(&self.heights[part.clone()], &self.shares[part.clone()]) + SHARE_ERROR
+                        < gain
+                {
+                    continue;
+                }
+                let row = &mut self.row[part.clone()];
+                row.copy_from_slice(&self.heights[part.clone()]);
                 if normalized {
-                    for ((share, height), total) in self.row.iter_mut().zip(&self.heights).zip(sums) {
-                        *share = if *total > 0.0 { height / total } else { 0.0 };
+                    for (share, total) in row.iter_mut().zip(&self.sums[edge[0] - self.start..edge[1] - self.start]) {
+                        *share = if *total > 0.0 { *share / total } else { 0.0 };
                     }
-                } else {
-                    self.row.copy_from_slice(&self.heights);
                 }
-                let next = Spread::of(&self.row);
-                let wins = if order + 1 == self.layers.len() {
-                    !widest.is_some_and(|best| gain(best) > gain(next))
-                } else {
-                    gain(next) > widest.map_or(f64::NEG_INFINITY, gain)
-                };
-                if wins {
-                    std::mem::swap(&mut self.row, &mut self.widest);
-                    widest = Some(next);
+                let next = Spread::of(row);
+                if next.gain() > gain || is_last && !(widest.is_some() && gain > next.gain()) {
+                    self.widest[part].copy_from_slice(row);
+                    *widest = Some(next);
                 }
             }
-            spread = widest?;
-            heights = &self.widest;
         }
-        (spread.high > spread.low)
-            .then(|| (range.start + position(heights, spread.low), range.start + position(heights, spread.high)))
     }
 }
 
@@ -231,6 +351,7 @@ impl Totals {
 pub(crate) struct Stack {
     totals: Totals,
     window: Range<usize>,
+    edges: Vec<usize>,
     pub indices: Vec<usize>,
     pub heights: Vec<f64>,
     scale: Vec<f64>,
@@ -257,12 +378,7 @@ impl Stack {
         self.choose(data, weights, budget.max(16), normalized);
         self.heights.resize(self.indices.len(), 0.0);
         if normalized {
-            for (index, series) in data.series().iter().enumerate() {
-                self.add(series, weight_of(weights, index));
-            }
-            self.scale.clear();
-            self.scale.extend(self.heights.iter().map(|total| if *total > 0.0 { 100.0 / total } else { 0.0 }));
-            self.heights.fill(0.0);
+            self.scale.iter_mut().for_each(|total| *total = if *total > 0.0 { 100.0 / *total } else { 0.0 });
             self.normalized = true;
         }
         Ok(())
@@ -274,7 +390,11 @@ impl Stack {
         let values = series.values();
         if weight > HIDDEN {
             match (self.normalized, whole) {
-                (false, true) => add_positive(&mut self.heights, &values[self.window.clone()], weight),
+                (false, true) => {
+                    for (height, value) in heights.zip(&values[self.window.clone()]) {
+                        *height += positive(*value) * weight;
+                    }
+                }
                 (false, false) => {
                     for (height, index) in heights.zip(&self.indices) {
                         *height += positive(values[*index]) * weight;
@@ -296,38 +416,67 @@ impl Stack {
 
     fn choose(&mut self, data: &ChartData, weights: &[f64], budget: usize, normalized: bool) {
         let window = self.window.clone();
+        self.totals.reset(data, |index| weight_of(weights, index), window.end);
+        self.scale.clear();
         if window.len() <= budget {
-            self.indices.extend(window);
+            self.indices.extend(window.clone());
+            if normalized {
+                self.scale.extend_from_slice(self.totals.sums(data, window, 0));
+            }
             return;
         }
-        self.totals.reset(data, weights, window.end);
         let pairs = (budget - 2) / 2;
         let interior = window.len() - 2 - budget % 2;
+        let edge = |pair: usize| window.start + 1 + interior / pairs * pair + pair.min(interior % pairs);
         self.indices.push(window.start);
-        let mut start = window.start + 1;
-        for pair in 0..pairs {
-            let end = start + interior / pairs + usize::from(pair < interior % pairs);
-            let found = if end - start > 2 && !self.totals.layers.is_empty() {
-                self.totals.extrema(data, start..end, normalized)
-            } else {
-                None
-            };
-            match found {
-                Some((low, high)) => {
-                    let (first, last) = (low.min(high), low.max(high));
-                    if self.indices.last() != Some(&first) {
-                        self.indices.push(first);
-                    }
-                    if last != first {
-                        self.indices.push(last);
-                    }
+        let mut pair = 0;
+        while pair < pairs {
+            self.edges.clear();
+            self.edges.push(edge(pair));
+            pair += 1;
+            self.edges.push(edge(pair));
+            if normalized {
+                while pair < pairs && edge(pair + 1) - self.edges[0] <= CHUNK {
+                    pair += 1;
+                    self.edges.push(edge(pair));
                 }
-                None => self.indices.extend([start, end - 1]),
+                let end = if pair == pairs { window.end } else { edge(pair) };
+                let start = self.indices.get(self.scale.len()).map_or(self.edges[0], |index| *index);
+                self.totals.sums(data, start..end, 0);
+            } else {
+                let Extrema { spread, low, high } = self.totals.extrema(data, self.edges[0]..self.edges[1], true);
+                if spread.high != spread.low {
+                    let (low, high) =
+                        (self.totals.place(data, low, spread.low), self.totals.place(data, high, spread.high));
+                    self.indices.extend(ordered(self.edges[0]..self.edges[1], spread, low, high));
+                    continue;
+                }
             }
-            start = end;
+            self.totals.find_widest(data, &self.edges, normalized);
+            for (spread, edge) in self.totals.spreads.iter().zip(self.edges.windows(2)) {
+                let spread = spread.unwrap_or(Spread::EMPTY);
+                let part = &self.totals.widest[edge[0] - self.edges[0]..edge[1] - self.edges[0]];
+                let (low, high) = (edge[0] + position(part, spread.low), edge[0] + position(part, spread.high));
+                self.indices.extend(ordered(edge[0]..edge[1], spread, low, high));
+            }
+            if normalized {
+                self.keep_totals();
+            }
         }
-        self.indices.extend(start..window.end);
+        self.indices.extend(edge(pairs)..window.end);
+        if normalized {
+            self.keep_totals();
+        }
     }
+
+    fn keep_totals(&mut self) {
+        let Totals { sums, start, .. } = &self.totals;
+        self.scale.extend(self.indices[self.scale.len()..].iter().map(|index| sums[index - start]));
+    }
+}
+
+fn ordered(range: Range<usize>, spread: Spread, low: usize, high: usize) -> [usize; 2] {
+    if spread.high > spread.low { [low.min(high), low.max(high)] } else { [range.start, range.end - 1] }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -399,7 +548,7 @@ impl BarSlots {
             return Ok(());
         }
         check_length(data, weights, HIDDEN, window.end)?;
-        self.totals.reset(data, weights, window.end);
+        self.totals.reset(data, |index| weight_of(weights, index), window.end);
         let stride = window.len() as f64 / buckets as f64;
         for bucket in 0..buckets {
             let start = window.start + (bucket as f64 * stride) as usize;
@@ -410,7 +559,8 @@ impl BarSlots {
             }
             let right = x[end - 1];
             let left = if start > 0 { x[start - 1] } else { x[start] - step_interval };
-            let index = self.totals.first_peak(data, start..end);
+            let Extrema { spread, high, .. } = self.totals.extrema(data, start..end, false);
+            let index = self.totals.place(data, high, spread.high);
             self.slots.push(BarSlot { index, x: right, width: max(1e-9, right - left) });
         }
         Ok(())

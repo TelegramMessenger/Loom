@@ -137,6 +137,8 @@ def tested():
         case.data(x, rows)
         case.pie([1] * len(rows), weights)
     case.data(list(range(10000)), [[math.sin(index * .037) * 500 + index % 97 * 3.5 for index in range(10000)]])
+    for start, end in ((8073, 9999), (0, 4101), (4000, 8305), (8073, 9999)):
+        case.add("columns", start, end, num(start), num(end), 9)
     for window in ((0, 10000), (13, 9876), (64, 128), (63, 257), (4000, 4200), (9950, 10000)):
         case.limits(LINE, [1], None, window)
     case.data([-2, 0, .1, .2, .9, 1, 1.1, 1.9, 2, 4], [[3, 0, 30, -20, 10, 50, -40, 15, 10, 5]])
@@ -144,6 +146,12 @@ def tested():
     case.add("columns", 2, 5, num(0), num(2), 8)
     case.data([0, .5, NAN, 1.5, 2], [[1, 2, 3, 4, 5]])
     case.add("columns", 0, 5, num(0), num(2), 2)
+    for count, period, few in ((700, 1, (1, 2, 3)), (700, 7, (0., -0., 5., -5.)), (700, 3, (INF, 4, NAN)), (700, 5, (-INF, NAN, -4)), (700, 1, (INF,)),
+                               (700, 1, (-INF, NAN)), (700, 64, (5, 1, 9, 1, 9, NAN)), (700, 65, (NAN, -0., 0., 1)), (643, 13, (2, 2, NAN, 8, 8, -1)), (643, 31, (3, INF, -INF, 7))):
+        case.data(list(range(count)), [[few[index // period * 5 % len(few)] for index in range(count)], [few[index * index // period % len(few)] for index in range(count)]])
+        for start in (0, 1, 23, 40, 63, 64, 65, 100, 127):
+            for length in (24, 63, 64, 65, 127, 128, 129, 191, 192, 200, 260, 510):
+                case.add("columns", start, start + length, num(start), num(start + length), 1)
     x = list(range(5003))
     a, b = [-3] * 5003, [0] * 5003
     a[259], b[260], b[1166], a[4998] = 16, 8, 7, 10
@@ -196,6 +204,11 @@ def tested():
     case.data(x, [a, hidden, b])
     case.limits(STACKED_AREA, [], [.5, .001, 1], (4, 405))
     case.add("stack", num(.5, .001, 1), 4, 405, 16, False)
+    for count, short in ((256, 200), (300, 256), (300, 257), (300, 299), (320, 257)):
+        for end in (1, 90):
+            case.data(list(range(count)), [[50, *[-1] * (count - 1)], [2] * (short - 1) + [end]])
+            for weights in ([1, 1], [INF, 1], [1, INF]):
+                case.limits(STACKED_AREA, [], weights, (0, count))
     a, b, c = [4] * 401, [3] * 401, [5] * 401
     b[9], c[9], b[13], c[13], a[17], b[17], c[17] = 8, 0, 0, 8, 400, 300, 500
     case.data(long[:401], [a, b, c])

@@ -1,13 +1,12 @@
 use std::f64::consts::PI;
 use std::ops::Range;
 
-use crate::data::ChartData;
+use crate::data::{ChartData, Series};
 use crate::number::max;
 use crate::plot::Point;
 use crate::scale::visible_window;
+use crate::spread::BLOCK;
 use crate::types::{Error, Span};
-
-const TOGETHER: usize = 4;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PieSlice {
@@ -51,17 +50,15 @@ pub fn pie_slices(
         .map(|(index, series)| Layer {
             index,
             weight: weight(index),
+            series,
             values: series.values().get(window.start..window.end.min(series.values().len())).unwrap_or(&[]),
         })
         .filter(|layer| layer.weight.is_finite() && layer.weight > 0.001)
         .collect();
-    let mut sums: Vec<f64> = layers
-        .chunks(TOGETHER)
-        .flat_map(|layers| {
-            let values = std::array::from_fn(|index| layers[index % layers.len()].values);
-            totals(values).into_iter().zip(layers).map(|(total, layer)| total * layer.weight)
-        })
-        .collect();
+    let (groups, rest) = layers.as_chunks::<8>();
+    let mut sums = Vec::with_capacity(layers.len());
+    groups.iter().for_each(|group| add_sums::<8>(group, window.start, &mut sums));
+    rest.chunks(4).for_each(|group| add_sums::<4>(group, window.start, &mut sums));
     let mut shares = None;
     let mut total = sums.iter().fold(0.0, |total, sum| total + sum);
     if !total.is_finite() {
@@ -98,6 +95,7 @@ pub fn pie_slices(
 struct Layer<'a> {
     index: usize,
     weight: f64,
+    series: &'a Series,
     values: &'a [f64],
 }
 
@@ -142,21 +140,58 @@ fn usable(value: f64) -> f64 {
     if value > 0.0 && value < f64::INFINITY { value } else { 0.0 }
 }
 
-fn totals(values: [&[f64]; TOGETHER]) -> [f64; TOGETHER] {
-    let common = values.iter().map(|values| values.len()).min().unwrap_or(0);
-    let heads = values.map(|values| &values[..common]);
-    let mut totals = [0.0; TOGETHER];
-    for index in 0..common {
-        for (total, head) in totals.iter_mut().zip(&heads) {
-            *total += usable(head[index]);
+const ZEROS: [f64; BLOCK] = [0.0; BLOCK];
+
+fn add_sums<const LANES: usize>(layers: &[Layer], start: usize, sums: &mut Vec<f64>) {
+    let lanes: [&Layer; LANES] = std::array::from_fn(|lane| &layers[lane % layers.len()]);
+    let common = layers.iter().map(|layer| layer.values.len()).min().unwrap_or(0);
+    let mut totals = [0.0; LANES];
+    let mut index = 0;
+    if common < BLOCK {
+        add_rows(&mut totals, lanes.map(|layer| &layer.values[..common]), usable);
+        index = common;
+    }
+    while index < common {
+        let next = common.min(index + BLOCK - (start + index) % BLOCK);
+        let mut is_plain = true;
+        let values = lanes.map(|layer| {
+            let summary = layer.series.block((start + index) / BLOCK);
+            let block = summary.spread;
+            let is_clear = !summary.has_gaps;
+            if is_clear && block.high <= 0.0 {
+                return &ZEROS[..next - index];
+            }
+            is_plain &= is_clear && block.low >= 0.0 && block.high < f64::INFINITY;
+            &layer.values[index..next]
+        });
+        if is_plain {
+            add_rows(&mut totals, values, |value| value);
+        } else {
+            add_rows(&mut totals, values, usable);
+        }
+        index = next;
+    }
+    for (layer, total) in layers.iter().zip(totals) {
+        let total = layer.values[common..].iter().fold(total, |total, value| total + usable(*value));
+        sums.push(total * layer.weight);
+    }
+}
+
+fn add_rows<const LANES: usize>(totals: &mut [f64; LANES], values: [&[f64]; LANES], term: impl Fn(f64) -> f64) {
+    let (rows, rest) = values[0].as_chunks::<8>();
+    for index in 0..rows.len() {
+        let rows = values.map(|values| &values.as_chunks::<8>().0[index]);
+        for row in 0..8 {
+            for (total, values) in totals.iter_mut().zip(&rows) {
+                *total += term(values[row]);
+            }
         }
     }
-    for lane in 0..TOGETHER {
-        for value in &values[lane][common..] {
-            totals[lane] += usable(*value);
+    for index in values[0].len() - rest.len()..values[0].len() {
+        for (total, values) in totals.iter_mut().zip(&values) {
+            *total += term(values[index]);
         }
     }
-    totals
 }
 
 pub fn hit_pie(point: Point, center: Point, radius: f64, slices: &[PieSlice]) -> Option<usize> {
