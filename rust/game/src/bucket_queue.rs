@@ -1,6 +1,6 @@
 const RING: usize = 1024;
-const PER_UNIT: f32 = 16.0;
 const NONE: u32 = u32::MAX;
+const NOTHING: u128 = u128::MAX;
 
 #[derive(Clone, Copy)]
 struct Waiting {
@@ -11,6 +11,7 @@ struct Waiting {
 }
 
 pub(crate) struct BucketQueue {
+    held: u128,
     sorted: Vec<u128>,
     late: Vec<u128>,
     far: Vec<Waiting>,
@@ -23,6 +24,7 @@ pub(crate) struct BucketQueue {
 impl Default for BucketQueue {
     fn default() -> Self {
         Self {
+            held: NOTHING,
             sorted: Vec::new(),
             late: Vec::new(),
             far: Vec::new(),
@@ -39,7 +41,8 @@ fn key(node: u32, score: f32, cost: f32) -> u128 {
 }
 
 impl BucketQueue {
-    pub(crate) fn start(&mut self, score: f32) {
+    pub(crate) fn start(&mut self, score: f32, per_unit: f32) {
+        self.held = NOTHING;
         self.sorted.clear();
         self.late.clear();
         self.far.clear();
@@ -48,15 +51,20 @@ impl BucketQueue {
             self.heads.fill(NONE);
             self.waiting = 0;
         }
-        self.current = (score * PER_UNIT) as u32;
+        self.current = (score * per_unit) as u32;
     }
 
     #[inline]
-    pub(crate) fn push(&mut self, node: u32, score: f32, cost: f32) {
-        let bucket = (score * PER_UNIT) as u32;
+    pub(crate) fn push(&mut self, node: u32, score: f32, cost: f32, per_unit: f32) {
+        let bucket = (score * per_unit) as u32;
         if bucket <= self.current {
-            self.late.push(key(node, score, cost));
-            rise(&mut self.late);
+            let entry = key(node, score, cost);
+            let worse = entry.max(self.held);
+            self.held = entry.min(self.held);
+            if worse != NOTHING {
+                self.late.push(worse);
+                rise(&mut self.late);
+            }
             return;
         }
         let head = &mut self.heads[bucket as usize % RING];
@@ -74,25 +82,28 @@ impl BucketQueue {
 
     #[inline]
     pub(crate) fn pop(&mut self) -> Option<(u32, f32)> {
-        if self.sorted.is_empty() && self.late.is_empty() {
+        if self.held == NOTHING && self.sorted.is_empty() && self.late.is_empty() {
             self.advance()?;
         }
-        let first = match (self.sorted.last(), self.late.first()) {
-            (Some(sorted), Some(late)) if late < sorted => self.pop_late()?,
-            (None, _) => self.pop_late()?,
-            _ => self.sorted.pop()?,
-        };
+        let sorted = self.sorted.last().copied().unwrap_or(NOTHING);
+        let late = self.late.first().copied().unwrap_or(NOTHING);
+        let first = self.held.min(sorted).min(late);
+        if first == self.held {
+            self.held = NOTHING;
+        } else if first == sorted {
+            self.sorted.pop();
+        } else {
+            self.drop_late();
+        }
         Some((first as u32, f32::from_bits(!((first >> 32) as u32))))
     }
 
-    fn pop_late(&mut self) -> Option<u128> {
-        let last = self.late.pop()?;
-        let Some(top) = self.late.first_mut() else {
-            return Some(last);
-        };
-        let first = std::mem::replace(top, last);
-        sink(&mut self.late);
-        Some(first)
+    fn drop_late(&mut self) {
+        let last = self.late.pop();
+        if let Some((top, last)) = self.late.first_mut().zip(last) {
+            *top = last;
+            sink(&mut self.late);
+        }
     }
 
     fn advance(&mut self) -> Option<()> {
