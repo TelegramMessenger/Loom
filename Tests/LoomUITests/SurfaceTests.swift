@@ -92,7 +92,7 @@ final class SurfaceTests: XCTestCase {
         state sprite = false
         VStack {
             Particles(birthRate: 20).frame(width: 80, height: 80).id("ca")
-            if sprite { Particles(engine: "spritekit", birthRate: 20, colors: ["red", "blue"], scales: [1, 0.2], field: "vortex").frame(width: 80, height: 80).id("sk") }
+            if sprite { Particles(engine: "spritekit", birthRate: 20, yAcceleration: 5, colors: ["red", "blue"], scales: [1, 0.2], field: "vortex").frame(width: 80, height: 80).id("sk") }
         }
         """)
         XCTAssertNotNil(try layer(view, "ca").surface?.emitter)
@@ -105,6 +105,8 @@ final class SurfaceTests: XCTestCase {
         let emitter = try XCTUnwrap(sprite.scene?.children.compactMap { $0 as? SKEmitterNode }.first)
         XCTAssertNotNil(emitter.particleColorSequence)
         XCTAssertNotNil(emitter.particleScaleSequence)
+        XCTAssertEqual(emitter.emissionAngle, .pi / 2, accuracy: 1e-6)
+        XCTAssertEqual(emitter.yAcceleration, -5, accuracy: 1e-6)
         XCTAssertEqual(sprite.scene?.children.filter { $0 is SKFieldNode }.count, 1)
         XCTAssertTrue(sprite.isPaused, "a window that isn't on screen keeps SpriteKit paused")
         view.runtime.set("sprite", .bool(false))

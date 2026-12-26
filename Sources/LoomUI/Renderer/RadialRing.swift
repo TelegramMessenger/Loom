@@ -1,6 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
+import LoomCoreAnimation
 import LoomGeometry
 
 final class RadialRing {
@@ -15,6 +16,7 @@ final class RadialRing {
     private(set) var model = RadialProgressModel()
     private var requests = RadialRequests<Shape>()
     private var spin: RadialSpin?
+    private var pause = LoomPausedLoop()
 
     static func of(_ e: Element) -> RadialRing {
         e.drawn(by: RadialRing())
@@ -38,42 +40,54 @@ final class RadialRing {
         } else {
             model.advance(to: time)
         }
-        spin = RadialSpin(model.frames(from: time))
+        let next = RadialSpin(model.frames(from: time))
+        if next?.begin != spin?.begin { pause = LoomPausedLoop() }
+        spin = next
     }
 
-    func turns(at time: Double) -> Bool { spin.map { time < $0.begin + $0.duration } == true }
+    func follow(_ pauses: Bool, at time: Double) { pause.follow(pauses && spin?.duration == .infinity, at: time) }
 
-    func angle(at time: Double) -> Double { spin?.angle(at: time) ?? 0 }
+    func turns(at time: Double) -> Bool { !pause.isPaused && spin.map { time < $0.begin + $0.duration } == true }
+
+    func angle(at time: Double) -> Double { spin?.angle(at: pause.time(at: time)) ?? 0 }
 }
 
 final class InfiniteRing {
     private(set) var motion = InfiniteProgressMotion()
+    private(set) var pause = LoomPausedLoop()
 
     static func of(_ e: Element) -> InfiniteRing {
         e.drawn(by: InfiniteRing())
     }
 
-    func update(_ e: Element, at time: Double) {
+    func update(_ e: Element, at time: Double, pauses: Bool) {
         let s = e.style
-        if motion.apply(InfiniteProgressMotion.Style(progress: s.progress, lineWidth: s.lineWidth, inset: s.inset)) != .none { _ = motion.sweep(at: time, moving: true) }
+        pause.follow(pauses, at: time)
+        if motion.apply(InfiniteProgressMotion.Style(progress: s.progress, lineWidth: s.lineWidth, inset: s.inset)) != .none { _ = motion.sweep(at: pause.time(at: time), moving: true) }
+        if pauses { motion.land() }
     }
+
+    func moves(at time: Double) -> Bool { !pause.isPaused && motion.moves(at: pause.time(at: time)) }
+
+    func arc(at time: Double) -> InfiniteProgressArc { motion.arc(at: pause.time(at: time)) }
 }
 
 extension Painter {
     func infinite(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ visible: Area) {
         let s = e.style, ring = InfiniteRing.of(e), now = animations.clock(e, at: time)
-        ring.update(e, at: animations.clock(e, at: time + animations.lag))
-        let circle = InfiniteProgressRing(size: bounds.size, style: ring.motion.style), arc = ring.motion.arc(at: now), top = Double(arc.turn) - .pi / 2
+        ring.update(e, at: animations.clock(e, at: time + animations.lag), pauses: animations.pausesLoops(e))
+        let circle = InfiniteProgressRing(size: bounds.size, style: ring.motion.style), arc = ring.arc(at: now), top = Double(arc.turn) - .pi / 2
         let ink = palette.ink(s.foreground ?? s.tint, "accent")
         guard circle.radius > 0, circle.lineWidth > 0, ink.a * c.alpha > 0 else { return }
         c.arc(circle.center, Double(circle.radius), top + Double(arc.start) * 2 * .pi, top + Double(arc.end) * 2 * .pi, width: Double(circle.lineWidth), ink)
-        guard ring.motion.moves(at: now), !animations.stands(e), !c.t.area(bounds).shared(visible).isEmpty, !RenderWindows.current.isOccluded else { return }
-        if let sweep = ring.motion.sweep, sweep.from != sweep.to, now < sweep.begin + sweep.duration { again(1.0 / 60) } else { pace(1.0 / 60) }
+        guard ring.moves(at: now), !animations.stands(e), !c.t.area(bounds).shared(visible).isEmpty, !RenderWindows.current.isOccluded else { return }
+        if let sweep = ring.motion.sweep, sweep.from != sweep.to, ring.pause.time(at: now) < sweep.begin + sweep.duration { again(1.0 / 60) } else { pace(1.0 / 60) }
     }
 
     func radial(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let s = e.style, d = bounds.width, half = Double(d) / 2, ring = RadialRing.of(e)
         ring.update(e, scale: scale, at: time, reducesMotion: reducesMotion)
+        ring.follow(animations.pausesLoops(e), at: time)
         let frame = ring.model.frame(at: time), body = frame.body, arc = frame.ring
         let ink = palette.ink(s.foreground ?? s.tint, "white"), lineWidth = s.lineWidth ?? 2
         let disc = CGRect(x: 0, y: 0, width: d, height: d)

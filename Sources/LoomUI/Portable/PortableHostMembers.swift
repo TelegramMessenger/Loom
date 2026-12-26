@@ -150,12 +150,23 @@ extension LoomView {
         return sequence(first: element) { $0.layoutParent }.contains { $0.style.id == id }
     }
 
+    @_spi(LoomDesktop) public func pausesLoops(in element: Element) -> Bool {
+        guard documentLayer != nil else { return isInactiveForPause(element) }
+        guard let mount = viewAround as? LoomLayerView, let document = mount.superview as? LoomView, let holder = mount.hosted.hostedMount?.element else { return false }
+        return document.pausesLoops(in: holder)
+    }
+
+    func inactivePauseChanged() {
+        syncHostedPlayback()
+        if let window { LoomHostMotion.requestFrame(in: window) }
+    }
+
     func followsKeyWindow() {
         let key = [LoomViewWindow.didBecomeKeyNotification, LoomViewWindow.didResignKeyNotification]
         let visibility = [LoomViewWindow.didChangeOcclusionStateNotification, LoomViewWindow.didMiniaturizeNotification, LoomViewWindow.didDeminiaturizeNotification]
         for name in key + visibility {
             guard pausesWhenInactive || visibility.contains(name), let window else { windowObservations.stop(name); continue }
-            windowObservations.watch(name, of: window) { [weak self] in self?.syncHostedPlayback() }
+            windowObservations.watch(name, of: window) { [weak self] in key.contains(name) ? self?.inactivePauseChanged() : self?.syncHostedPlayback() }
         }
         guard let window else { return windowObservations.stop(LoomPresentedWindow.willCloseNotification) }
         windowObservations.watch(LoomPresentedWindow.willCloseNotification, of: window) { [weak self] in self?.runtime.endTimers() }

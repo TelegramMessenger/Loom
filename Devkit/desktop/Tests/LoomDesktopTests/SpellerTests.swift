@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomSpelling
@@ -117,4 +116,3 @@ final class SpellerTests: XCTestCase {
         XCTAssertThrowsError(try Options(["--spell", "a", "--size", "10x10"]))
     }
 }
-#endif

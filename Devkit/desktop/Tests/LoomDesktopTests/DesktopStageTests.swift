@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -7071,4 +7070,3 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(seen, ["last", "first", "last"])
     }
 }
-#endif

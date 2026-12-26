@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -176,4 +175,3 @@ final class DocumentPictureTests: XCTestCase {
         XCTAssertNil(try ink(words).renderedImage(scale: 1, over: paper))
     }
 }
-#endif

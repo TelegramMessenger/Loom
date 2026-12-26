@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -1197,4 +1196,3 @@ final class LayerStageTests: XCTestCase {
         XCTAssertEqual(press(100) { view.removeKeyframes() }, 3)
     }
 }
-#endif

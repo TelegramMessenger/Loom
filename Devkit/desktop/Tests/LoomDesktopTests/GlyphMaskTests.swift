@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCore
@@ -83,4 +82,3 @@ final class GlyphMaskTests: DesktopStageTextTestCase {
         XCTAssertNil(LoomGlyphMask.make("8", font: font(34), scale: 9))
     }
 }
-#endif

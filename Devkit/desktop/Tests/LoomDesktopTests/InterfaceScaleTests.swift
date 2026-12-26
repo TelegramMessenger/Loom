@@ -3,9 +3,7 @@
 import CLoomHost
 import LoomCompiler
 import LoomCore
-#if LOOM_PORTABLE
 import LoomNavigation
-#endif
 import XCTest
 
 final class InterfaceScaleTests: DesktopTextTestCase {
@@ -122,7 +120,6 @@ final class InterfaceScaleTests: DesktopTextTestCase {
         }
     }
 
-    #if LOOM_PORTABLE
     func testThePercentOfTheAppReachesItsWindow() throws {
         DesktopStage.install()
         defer {
@@ -142,5 +139,4 @@ final class InterfaceScaleTests: DesktopTextTestCase {
             XCTAssertEqual(window.root.frame.size, CGSize(width: width, height: width / 2))
         }
     }
-    #endif
 }

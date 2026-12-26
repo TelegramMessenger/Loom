@@ -100,6 +100,7 @@ extension Screen: LoomViewSurface {
         images.hostIdentity = { [weak self] name in self?.hostingView?.images.flatMap { $0.handles(name) ? $0.contentIdentity(name) : nil } }
         painter.presentedElements = { [weak self] in self?.hostingView?.presentedElements ?? [] }
         painter.hostsContent = { [weak self] element in self?.hostingView?.hostsContent(of: element) == true }
+        painter.animations.pausesLoops = { [weak self] element in self?.hostingView?.pausesLoops(in: element) == true }
         hostTooltip = { [weak self] point in self?.hostingView?.hostTooltips(at: point) }
         images.hostSize = { [weak self] name in
             guard let view = self?.hostingView else { return nil }

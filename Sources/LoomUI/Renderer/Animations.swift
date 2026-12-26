@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomCoreAnimation
 import LoomGeometry
 
 protocol Blended: Equatable {
@@ -542,6 +543,8 @@ private final class DesktopKeyframes {
     let gradientAngle: LoomKeyframeTrack?
     let letters: LoomLetterTrack?
     private var retiming: LoomKeyframeRetiming?
+    private let loops: Bool
+    private var pause = LoomPausedLoop()
 
     init(_ frames: LoomKeyframes, limits: LoomMotionLimits, for element: Element, at now: Double, mediaOffset: Double, on clock: (Double) -> Double) {
         let k = limits.limited(frames)
@@ -549,6 +552,7 @@ private final class DesktopKeyframes {
         matrices = MatrixTrack(k)
         let isSampled = k.sampled && k.canBeSampled(scrubbed: element.style.scrub != nil)
         retiming = isSampled && k.followsTimeline ? element.timelineAncestor.map { LoomKeyframeRetiming(by: $0) } : nil
+        loops = !isSampled && LoomInactivePausePolicy.repeatsForever(repeatCount: k.repeatCount, repeatDuration: 0)
         movesMask = ElementMask.isPath(element) && k.movesShape
         reveals = k.values["reveal"] != nil
         path = movesMask || !element.style.pathData.isEmpty ? PathTrack(k) : nil
@@ -584,20 +588,26 @@ private final class DesktopKeyframes {
         letters = LoomLetterTrack(k, for: element, isSampled: isSampled, y: channels["y"])
     }
 
-    func isPlayed(at now: Double) -> Bool { clock.progress(at: now) == nil && retiming?.isRunning != true }
+    var isPaused: Bool { pause.isPaused }
+
+    func follow(_ pauses: Bool, at now: Double) { pause.follow(pauses && loops, at: now) }
+
+    private func progress(at now: Double) -> Double? { clock.progress(at: pause.time(at: now)) }
+
+    func isPlayed(at now: Double) -> Bool { progress(at: now) == nil && retiming?.isRunning != true }
 
     func rest(at now: Double) -> Double? {
-        guard onlyNumbers, let progress = clock.progress(at: now) else { return nil }
+        guard onlyNumbers, let progress = progress(at: now) else { return nil }
         var end = 1.0
         for track in tracks.values {
             guard let rest = track.rest(from: progress) else { return nil }
             end = min(end, rest)
         }
-        return clock.wait(for: end, at: now)
+        return clock.wait(for: end, at: pause.time(at: now))
     }
 
     func apply(_ e: Element, to look: inout Shown, palette: Palette, at now: Double, host: Double, ends: Bool) -> Bool {
-        let scrub = e.style.scrub.map { Double($0) }, own = scrub ?? clock.progress(at: now)
+        let scrub = e.style.scrub.map { Double($0) }, own = scrub ?? progress(at: now)
         let plays = play(e, to: &look, palette: palette, at: own)
         var moment = own.map { LoomKeyframeMoment.own($0) }
         if var timed = retiming {
@@ -826,6 +836,7 @@ final class Animations {
     private var pace: Pace?
     weak var reordered: Element?
     var holdsStill: ((Element) -> Bool)?
+    var pausesLoops: (Element) -> Bool = { _ in false }
 
     init(_ document: Document) {
         nodes = document.uses(.animation, .colorAnimation, .keyframes, .matchedGeometry) ? document.memoized("animatedNodes") {
@@ -1052,6 +1063,11 @@ final class Animations {
         return motion.frames?.onlyOpacityAndRectMask == true
     }
 
+    func isPaused(_ e: Element) -> Bool {
+        guard let motion = found(e), !motion.running, motion.settling == nil else { return false }
+        return motion.frames?.isPaused == true
+    }
+
     func pause(of e: Element) -> Double? {
         guard timed.isEmpty, lag == 0, let motion = motions[ObjectIdentifier(e)], !motion.running, motion.settling == nil else { return nil }
         return motion.frames?.rest(at: time)
@@ -1086,7 +1102,11 @@ final class Animations {
     }
 
     func shown(_ e: Element, _ known: Known, _ rest: Rest, palette: Palette, reduced: Bool, _ model: () -> Shown) -> (look: Moving, running: Bool) {
-        let s = e.style, now = self.time, time = clock(e, at: now), host = now - lag + mediaOffset, ends = lag == 0 && tail == 0
+        let s = e.style, now = self.time, played = clock(e, at: now), host = now - lag + mediaOffset, ends = lag == 0 && tail == 0
+        let pauses = pausesLoops(e)
+        known.motion?.frames?.follow(pauses, at: local(e, now))
+        let isPaused = pauses && sequence(first: e, next: { $0.layoutParent }).contains { motions[ObjectIdentifier($0)]?.frames?.isPaused == true }
+        let time = isPaused ? Double.infinity : played
         func present(_ motion: Motion, _ model: Shown, running: Bool) -> (Moving, Bool) {
             guard !reduced else {
                 (motion.frames, motion.settling, motion.stamp) = (nil, nil, nil)
@@ -1101,14 +1121,15 @@ final class Animations {
             if motion.stamp != rest.stamp, motion.frames?.source != s.keyframes || motion.frames?.movesMask == false && ElementMask.isPath(e) && s.keyframes?.movesShape == true {
                 if let old = motion.frames {
                     var left = output
-                    motion.settling = !still && old.apply(e, to: &left, palette: palette, at: time, host: host, ends: false) ? SettlingKeyframes(leaving: old.source, limits: limits, shown: left, at: time) : nil
+                    motion.settling = !still && !isPaused && old.apply(e, to: &left, palette: palette, at: played, host: host, ends: false) ? SettlingKeyframes(leaving: old.source, limits: limits, shown: left, at: time) : nil
                     output = model
                     _ = motion.settling?.apply(to: &output, at: time)
                 }
                 motion.frames = s.keyframes.map { DesktopKeyframes($0, limits: limits, for: e, at: now, mediaOffset: mediaOffset) { local(e, $0) } }
+                motion.frames?.follow(pauses, at: local(e, now))
             }
             motion.stamp = rest.stamp
-            let playing = motion.frames?.apply(e, to: &output, palette: palette, at: time, host: host, ends: ends) == true
+            let playing = motion.frames?.apply(e, to: &output, palette: palette, at: played, host: host, ends: ends) == true
             return (Moving(output), playing || motion.settling != nil || running)
         }
         let first = known.motion == nil ? model() : nil
@@ -1121,8 +1142,8 @@ final class Animations {
         motion.rest = nil
         guard lag == 0 else { return present(motion, motion.look(model(), at: time), running: motion.running) }
         let tail = trail(e, time)
-        let lands = still || tracking, own = s.animation > 0
-        let curve = curves(s).move
+        let lands = still || tracking || isPaused, own = s.animation > 0
+        let curve = lands ? nil : curves(s).move
         if owns(e) { motion.lent = !own && (curve != nil || motion.lent && motion.running) }
         let keeps = motion.lent && !lands
         let center = CGPoint(x: rest.frame.midX, y: rest.frame.midY)
@@ -1145,7 +1166,7 @@ final class Animations {
         let look = first ?? model()
         var out = look
         out.frame = frame
-        let dress = curves(s).dress
+        let dress = lands ? nil : curves(s).dress
         if first != nil, look.shadow == nil, s.borderSides.isNull {
             (out.opacity, out.border) = (max(0, min(1, look.opacity)), max(0, look.border))
             out.radii = motion.radii.aim(look.radii, arrives ? curve : dress, at: time, keeps: keeps, tail: tail)
@@ -1155,7 +1176,7 @@ final class Animations {
         }
         let recolor = lands ? nil : s.colorCurve ?? dress
         let state = look.fill.state || motion.fill.target.state
-        let hover = still || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: limits.seconds(s.animation), delay: 0)
+        let hover = still || isPaused || s.animation <= 0 ? nil : LoomCurve(kind: .timing("easeOut"), duration: limits.seconds(s.animation), delay: 0)
         out.opacity = max(0, min(1, motion.opacity.aim(look.opacity, dress, at: time, keeps: keeps, tail: tail)))
         if motion.turn.running || motion.turn.target != look.turn { out.turn = motion.turn.aim(look.turn, dress, at: time, keeps: keeps, tail: tail) }
         out.radii = motion.radii.aim(look.radii, arrives ? curve : dress, at: time, keeps: keeps, tail: tail)

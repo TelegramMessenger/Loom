@@ -25,15 +25,15 @@ public final class LoomSpriteSimulation {
         var steps = 0
         var partial = 0.0
 
-        init(_ emission: SpriteEmission, seed: UInt64, number: Int, at born: Double, center: Vector) {
+        init(_ emission: LoomParticleCell, spread: CGSize, seed: UInt64, number: Int, at born: Double, center: Vector) {
             var random = LoomParticleRandom(seed, number: number)
-            func offset(_ range: CGFloat) -> Double { (random.unit() - 0.5) * Double(range) }
+            func offset(_ range: Double) -> Double { (random.unit() - 0.5) * range }
             self.number = number
             self.born = born
             lifetime = min(600, emission.lifetime + offset(emission.lifetimeRange))
-            position = center + Vector(offset(emission.spread.width), offset(emission.spread.height))
-            let angle = emission.angle + offset(emission.angleRange)
-            velocity = Vector(cos(angle), -sin(angle)) * (emission.speed + offset(emission.speedRange))
+            position = center + Vector(offset(spread.width), offset(spread.height))
+            let angle = -emission.direction + offset(emission.emissionRange)
+            velocity = Vector(cos(angle), -sin(angle)) * (emission.velocity + offset(emission.velocityRange))
             rotation = -offset(emission.spinRange)
             scale = emission.scale + offset(emission.scaleRange)
             alpha = min(1, max(0, 1 + offset(emission.alphaRange)))
@@ -87,7 +87,8 @@ public final class LoomSpriteSimulation {
     private let scales: SpriteTrack?
     private let alphas: SpriteTrack?
     private let seed: UInt64
-    private let emission: SpriteEmission
+    private let emission: LoomParticleCell
+    private let spread: CGSize
     private let field: LoomSpriteFieldPlan?
     private let count: Int
     private let rate: Double
@@ -116,10 +117,11 @@ public final class LoomSpriteSimulation {
         scales = particles.scales?.bounded
         alphas = particles.alphas?.bounded
         emission = particles.emission
+        spread = particles.spread
         field = LoomSpriteFieldPlan(options)
         self.limit = max(1, min(limit, 5000))
         let budget = SpriteLimit(particles: Float(self.limit))
-        count = budget.count(emission.count)
+        count = budget.count(particles.count)
         let longest = min(600, emission.lifetime + abs(emission.lifetimeRange) / 2)
         rate = budget.birthRate(emission.birthRate, lifetime: longest)
         playback.birthRate = rate
@@ -132,7 +134,7 @@ public final class LoomSpriteSimulation {
         let previous = center ?? origin
         center = origin
         advance(options, at: now, previous: previous, center: origin)
-        let acceleration = SIMD2<Double>(emission.acceleration.x, -emission.acceleration.y)
+        let acceleration = SIMD2<Double>(emission.xAcceleration, emission.yAcceleration)
         for i in live.indices {
             let age = max(0, now - live[i].born)
             let p = live[i].point(at: age, acceleration: acceleration, center: previous, moved: previous != origin, field: field)
@@ -172,7 +174,7 @@ public final class LoomSpriteSimulation {
         while emitted < end {
             let born = offset + Double(emitted) / rate
             let origin = born < now ? previous : center
-            let particle = Particle(emission, seed: seed, number: emitted, at: born, center: origin)
+            let particle = Particle(emission, spread: spread, seed: seed, number: emitted, at: born, center: origin)
             emitted += 1
             if live.count < limit, particle.lifetime > 0, now < particle.born + particle.lifetime { live.append(particle) }
         }

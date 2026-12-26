@@ -270,7 +270,7 @@ extension LoomView {
             affected = true
         }
         guard affected, committed else { return }
-        finishChildDocumentsChange()
+        redrawAll()
     }
 
     func observeVisibleRect() {

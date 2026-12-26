@@ -2,10 +2,8 @@
 @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
-#if LOOM_PORTABLE
 import LoomNavigation
 @testable import LoomUI
-#endif
 import XCTest
 
 final class FingerDragTests: ScreenTestCase {
@@ -188,7 +186,6 @@ final class FingerDragTests: ScreenTestCase {
         XCTAssertTrue(finger(1, 100, 10))
     }
 
-    #if LOOM_PORTABLE
     func testAViewOfTheAppIsAskedAtItsOwnPlace() throws {
         let drew = Desktop.drawsFrames, before = LoomView.makeSurface, window = LoomViewWindow(size: size)
         addTeardownBlock { (LoomView.makeSurface, Desktop.drawsFrames) = (before, drew) }
@@ -226,5 +223,4 @@ final class FingerDragTests: ScreenTestCase {
         XCTAssertFalse(finger(3, 100, 120))
         XCTAssertEqual(events, ["drag 20 false", "drag 20 true"])
     }
-    #endif
 }

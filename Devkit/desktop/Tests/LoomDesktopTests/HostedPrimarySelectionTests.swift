@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -161,4 +160,3 @@ final class HostedPrimarySelectionTests: XCTestCase {
         XCTAssertEqual(kinds, [.primaryDown, .primaryDragged, .primaryUp])
     }
 }
-#endif

@@ -29,7 +29,9 @@ struct SpriteParticles {
     }
 
     var place: SpritePlace { SpritePlace(x: number("x", 0.5), y: number("y", 0.5)) }
-    var emission: SpriteEmission { SpriteEmission(read: number) }
+    var emission: LoomParticleCell { LoomParticleCell(options, image: image) }
+    var spread: CGSize { CGSize(width: number("rangeX", 0), height: number("rangeY", 0)) }
+    var count: Int { Int(max(0, min(number("count", 0), 1_000_000))) }
     var scales: SpriteTrack? { track("scales") }
     var alphas: SpriteTrack? { track("alphas") }
 
@@ -63,47 +65,6 @@ struct SpritePlace: Equatable {
     var y: CGFloat = 0.5
 
     func position(in size: CGSize) -> CGPoint { CGPoint(x: size.width * x, y: size.height * (1 - y)) }
-}
-
-struct SpriteEmission: Equatable {
-    var birthRate: CGFloat
-    var lifetime: CGFloat
-    var lifetimeRange: CGFloat
-    var speed: CGFloat
-    var speedRange: CGFloat
-    var angle: CGFloat
-    var angleRange: CGFloat
-    var spin: CGFloat
-    var spinRange: CGFloat
-    var scale: CGFloat
-    var scaleRange: CGFloat
-    var scaleSpeed: CGFloat
-    var alphaSpeed: CGFloat
-    var alphaRange: CGFloat
-    var acceleration: CGPoint
-    var spread: CGSize
-    var count: Int
-
-    init(read number: (String, CGFloat) -> CGFloat) {
-        func radians(_ key: String, _ fallback: CGFloat = 0) -> CGFloat { number(key, fallback) * .pi / 180 }
-        birthRate = number("birthRate", 10)
-        lifetime = number("lifetime", 2)
-        lifetimeRange = number("lifetimeRange", 0)
-        speed = number("velocity", 40)
-        speedRange = number("velocityRange", 0)
-        angle = -radians("direction", -90)
-        angleRange = radians("emissionRange")
-        spin = radians("spin")
-        spinRange = radians("spinRange")
-        scale = number("scale", 1)
-        scaleRange = number("scaleRange", 0)
-        scaleSpeed = number("scaleSpeed", 0)
-        alphaSpeed = number("alphaSpeed", 0)
-        alphaRange = number("alphaRange", 0)
-        acceleration = CGPoint(x: number("xAcceleration", 0), y: -number("yAcceleration", 0))
-        spread = CGSize(width: number("rangeX", 0), height: number("rangeY", 0))
-        count = Int(max(0, min(number("count", 0), 1_000_000)))
-    }
 }
 
 struct SpriteLimit {

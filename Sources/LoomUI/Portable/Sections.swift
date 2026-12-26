@@ -7,7 +7,7 @@ private final class LoomSectionSlotSource {
 }
 
 public final class LoomSections {
-    public static let settleDuration: TimeInterval = LoomPaging.settleDuration
+    public static let settleDuration: TimeInterval = LoomPagingState.settleDuration
 
     public let view: LoomView
     public var selectedIndex: Int { pages.selected }

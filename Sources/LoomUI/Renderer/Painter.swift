@@ -570,6 +570,7 @@ public final class Painter {
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
         made.roll = (kept as? Look)?.roll
         made.tiles = (kept as? Look)?.tiles
+        made.pause = (kept as? Look)?.pause ?? made.pause
         if e.kind == .image, e.style.holdsFirst {
             let first = (kept as? Look)?.first
             made.first = first?.link === e.link ? first : FirstPicture(e)
@@ -1597,7 +1598,7 @@ public final class Painter {
             return (nil, nil)
         }
         animations.play(e, rest, opacity: shown.look.opacity)
-        if shown.running, !animations.stands(e) {
+        if shown.running, !animations.stands(e), !animations.isPaused(e) {
             let wake = max(1.0 / 60, animations.pause(of: e) ?? 0)
             if deferringWake, animations.canSleepWhenCulled(e) { return (shown.look, wake) }
             again(wake)
@@ -1786,8 +1787,10 @@ public final class Painter {
             paint(wallpaper, e, c, bounds, radii)
         } else if let shimmer {
             spoil()
-            shimmer.paint(c, bounds, radii, at: isFixture ? nil : time - animations.lag)
-            if !isFixture, let next = shimmer.nextFrame(at: time - animations.lag), !c.t.area(bounds).shared(visible).isEmpty { again(next) }
+            resolved.pause.follow(animations.pausesLoops(e), at: time)
+            let now = resolved.pause.time(at: time - animations.lag)
+            shimmer.paint(c, bounds, radii, at: isFixture ? nil : now)
+            if !isFixture, !resolved.pause.isPaused, let next = shimmer.nextFrame(at: now), !c.t.area(bounds).shared(visible).isEmpty { again(next) }
         } else {
             c.fill(bounds, radii, baked ? nil : ink, gradient: gradient)
         }
@@ -1936,7 +1939,7 @@ public final class Painter {
         case .slider: slider(e, c, e.style.vertical ? bounds : inner)
         case .stepSlider: steps(e, c)
         case .progress: progress(e, c, inner)
-        case .spinner: spinnerFins(c, inner, palette.ink(DesktopSpinner.colorRef(e), "text"))
+        case .spinner: spinnerFins(e, &look.pause, c, inner, palette.ink(DesktopSpinner.colorRef(e), "text"))
         case .infiniteProgress: infinite(e, c, bounds, visible)
         case .radialProgress: radial(e, c, bounds)
         case .pieChart: pieChart(e, c, bounds)

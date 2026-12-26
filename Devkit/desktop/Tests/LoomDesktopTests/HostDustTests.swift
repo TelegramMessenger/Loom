@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 import LoomCompiler
 import LoomCore
 @testable import LoomDesktop
@@ -159,4 +158,3 @@ final class HostDustTests: XCTestCase {
         XCTAssertTrue(dust.picture === picture)
     }
 }
-#endif
