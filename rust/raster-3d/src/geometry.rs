@@ -690,6 +690,9 @@ impl Frame {
         };
         if let Some(color) = self.flat_color {
             face.even = Some(color);
+            if id == self.faces.capacity() && id >= 4096 {
+                self.faces.try_reserve_exact(id / 4).map_err(|_| Error::Limit)?;
+            }
             self.faces.push(face);
         } else {
             let flat = self.uniform(surface, corners, turned);
