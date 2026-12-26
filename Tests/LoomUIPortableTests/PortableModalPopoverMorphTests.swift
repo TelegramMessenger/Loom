@@ -7,30 +7,19 @@ import LoomCoreAnimation
 @testable import LoomUI
 import XCTest
 
-final class PortableModalPopoverMorphTests: XCTestCase {
-    private final class SourceView: LoomHostView, LoomMorphHoldObserving, LoomMorphCornerProviding {
-        var holds: [Bool] = []
-        var morphCornerRadius: CGFloat = 0
-        var morphCorners: LoomPlatformCorners = .all
-        func morphHoldDidChange(_ isHeld: Bool) { holds.append(isHeld) }
-    }
-
-    private final class LiveLandingSource: LoomHostView, LoomMorphLiveLandingSource {
-        let morphLandingLayer: LoomPlatformLayer? = SimpleLayer()
-    }
-
-    private final class TrackedPage: LoomHostView {
-        var windowMoves = 0
-        override func viewDidMoveToWindow() { windowMoves += 1 }
-    }
+final class PortableModalPopoverMorphTests: HeldMotionTestCase {
+    private typealias SourceView = TestMorphSourceView
+    private typealias LiveLandingSource = TestLiveLandingSource
+    private typealias TrackedPage = TestTrackedPage
+    override var motionSteps: Int { 20 }
 
     private let window = LoomPresentedWindow(size: CGSize(width: 320, height: 240))
     private var root: LoomHostView { window.root }
-    private var time = 0.0
     private var savedReduceMotion = LoomModalView.reduceMotion
     private var savedMorphReduceMotion = LoomModalMorph.reduceMotion
 
     override func setUp() {
+        super.setUp()
         savedReduceMotion = LoomModalView.reduceMotion
         savedMorphReduceMotion = LoomModalMorph.reduceMotion
         LoomModalView.reduceMotion = { false }
@@ -39,8 +28,6 @@ final class PortableModalPopoverMorphTests: XCTestCase {
         LoomModalMorphContext.clear()
         LoomPortableInput.shared.isActive = true
         window.isKeyWindow = true
-        time = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in time }
     }
 
     override func tearDown() {
@@ -50,15 +37,7 @@ final class PortableModalPopoverMorphTests: XCTestCase {
         LoomModalMorph.reduceMotion = savedMorphReduceMotion
         LoomModalMorphContext.clear()
         pass(2)
-        LoomHostMotion.now = { LoomHostClock.now }
-    }
-
-    private func pass(_ seconds: Double, steps: Int = 20) {
-        let count = max(1, steps)
-        for _ in 0 ..< count {
-            time += seconds / Double(count)
-            LoomHostMotion.advance(to: time)
-        }
+        super.tearDown()
     }
 
     private func page(_ source: String = "Rect().fill(.background)", frame: CGRect = CGRect(x: 0, y: 0, width: 320, height: 240)) throws -> LoomView {

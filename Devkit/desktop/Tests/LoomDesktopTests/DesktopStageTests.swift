@@ -7055,4 +7055,47 @@ final class DesktopStageTests: XCTestCase {
         }
         XCTAssertEqual(seen, ["last", "first", "last"])
     }
+
+    func testDesktopStageReportsComposingForFieldAndEditorAndResetsCursorForModal() throws {
+        prepareDesktopText()
+        DesktopStage.install()
+        let size = CGSize(width: 400, height: 300)
+        let fieldView = LoomView(document: try LoomCompiler.compile("state text = \"\"\nTextField(text: $text).fillWidth().frame(height: 40).id(\"field\")"),
+                                 frame: CGRect(x: 20, y: 20, width: 200, height: 40), trust: .app)
+        let editorView = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"),
+                                  frame: CGRect(x: 20, y: 100, width: 200, height: 80), trust: .app)
+        let window = LoomViewWindow(size: size)
+        window.root.addSubview(fieldView)
+        window.root.addSubview(editorView)
+        let stage = try DesktopStage(window, title: "IME")
+        stage.show()
+        defer { Desktop.leaveStage() }
+        let editor = LoomTypesetEditor()
+        editor.caretBlinkInterval = 0
+        editor.attach(to: editorView)
+        defer { editor.detach() }
+        stageFrames(size, 4, step: 0.5)
+
+        let fieldScreen = try XCTUnwrap(fieldView.surface as? Screen)
+        fieldScreen.click(CGPoint(x: 40, y: 20))
+        stageFrames(size, 2, step: 0.5)
+        XCTAssertFalse(window.isComposing)
+        let fieldSession = try XCTUnwrap(fieldScreen.painter.field?.session)
+        fieldScreen.edit(1, session: fieldSession, range: nil, text: "に", selected: 1..<1)
+        XCTAssertTrue(stage.isComposingText)
+        XCTAssertTrue(window.isComposing)
+        fieldScreen.edit(0, session: fieldSession, range: nil, text: "に", selected: nil)
+        XCTAssertFalse(stage.isComposingText)
+        XCTAssertFalse(window.isComposing)
+
+        window.makeFirstResponder(editorView)
+        editor.mark("漢", selecting: NSRange(location: 1, length: 0), replacing: NSRange(location: NSNotFound, length: 0))
+        XCTAssertTrue(window.isComposing)
+        editor.unmark()
+        XCTAssertFalse(window.isComposing)
+
+        let renderWindow = TestRenderWindow()
+        renderWindow.perform { LoomModalMorph.arrowCursor() }
+        XCTAssertEqual(renderWindow.cursors, [UInt32(LOOM_CURSOR_ARROW)])
+    }
 }

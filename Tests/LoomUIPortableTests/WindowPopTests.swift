@@ -7,7 +7,7 @@ import LoomGeometry
 @testable import LoomUI
 import XCTest
 
-final class WindowPopTests: XCTestCase {
+final class WindowPopTests: HeldMotionTestCase {
     private final class Presenter: LoomWindowPresenter {
         var log: [String] = []
         func present(_ window: LoomPresentedWindow) { log.append("present") }
@@ -16,30 +16,16 @@ final class WindowPopTests: XCTestCase {
         func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool) {}
     }
 
-    private final class System: LoomWindowSystem {
-        var isOpen = false
-        func isOpen(_: LoomViewWindow) -> Bool { isOpen }
-        func isOccluded(_: LoomViewWindow) -> Bool? { nil }
-        func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { nil }
-        func setCaptureExclusion(_: CGRect?, of _: LoomViewWindow) -> Bool { false }
-        func isFullScreen(_: LoomViewWindow) -> Bool? { nil }
-        func titleChanged(of _: LoomViewWindow) {}
-        func hasSheetOrMenu(_: LoomViewWindow) -> Bool { false }
-    }
-
     private let presenter = Presenter()
     private let window = LoomPresentedWindow(size: CGSize(width: 201, height: 100))
     private let content = LoomHostView(frame: .zero)
     private let later = LoomHostMotion.later, reducesMotion = LoomWindowPop.reducesMotion
-    private var clock = 0.0
     private var alarms: [(at: Double, ring: () -> Void)] = []
     private var ends = 0
 
     override func setUp() {
         super.setUp()
-        clock = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in clock }
-        LoomHostMotion.later = { [unowned self] delay, ring in alarms.append((clock + delay, ring)) }
+        LoomHostMotion.later = { [unowned self] delay, ring in alarms.append((now + delay, ring)) }
         LoomPresentedWindow.presenter = presenter
         LoomWindowPop.reducesMotion = { false }
         window.isVisible = false
@@ -47,22 +33,18 @@ final class WindowPopTests: XCTestCase {
     }
 
     override func tearDown() {
-        clock += 100
-        LoomHostMotion.advance(to: clock)
+        pass(100)
         turn()
-        (LoomHostMotion.now, LoomHostMotion.later) = ({ LoomHostClock.now }, later)
+        LoomHostMotion.later = later
         LoomPresentedWindow.presenter = nil
         LoomWindowPop.reducesMotion = reducesMotion
         super.tearDown()
     }
 
-    private func frame(after seconds: Double) {
-        clock += seconds
-        LoomHostMotion.advance(to: clock)
-    }
+    private func frame(after seconds: Double) { pass(seconds) }
 
     private func turn() {
-        while let next = alarms.indices.filter({ alarms[$0].at <= clock }).min(by: { alarms[$0].at < alarms[$1].at }) { alarms.remove(at: next).ring() }
+        while let next = alarms.indices.filter({ alarms[$0].at <= now }).min(by: { alarms[$0].at < alarms[$1].at }) { alarms.remove(at: next).ring() }
     }
 
     private func assertShown(opacity: Double, scale: CGFloat, line: UInt = #line) {
@@ -129,10 +111,10 @@ final class WindowPopTests: XCTestCase {
     func testAWindowLeavesOnTimeWithoutFrames() {
         open()
         hide()
-        clock += 0.29
+        now += 0.29
         turn()
         XCTAssertTrue(window.isVisible)
-        clock += 0.011
+        now += 0.011
         turn()
         XCTAssertFalse(window.isVisible)
         XCTAssertEqual(ends, 1)
@@ -208,7 +190,7 @@ final class WindowPopTests: XCTestCase {
     }
 
     func testAWindowStartsToSettleWithItsFirstFrame() {
-        let system = System()
+        let system = TestWindowSystem(open: false)
         window.system = system
         LoomWindowPop.show(window, content: content)
         XCTAssertEqual(window.root.shownOpacity, 0)
@@ -216,7 +198,7 @@ final class WindowPopTests: XCTestCase {
         frame(after: 0.5)
         turn()
         XCTAssertEqual(window.root.shownOpacity, 0)
-        system.isOpen = true
+        system.open = true
         frame(after: 0.1)
         assertShown(opacity: 0, scale: 1.04)
         XCTAssertTrue(LoomHostMotion.isRunning)
@@ -227,12 +209,12 @@ final class WindowPopTests: XCTestCase {
     }
 
     func testAWindowThatIsClosedBeforeItsFirstFrameIsNeverSeen() {
-        let system = System()
+        let system = TestWindowSystem(open: false)
         window.system = system
         LoomWindowPop.show(window, content: content)
         frame(after: 0.1)
         hide()
-        system.isOpen = true
+        system.open = true
         for _ in 0 ..< 2 {
             frame(after: 0.1)
             XCTAssertEqual(window.root.shownOpacity, 0)
@@ -246,13 +228,13 @@ final class WindowPopTests: XCTestCase {
     }
 
     func testClosingBeforeTheFirstFrameCancelsTheWait() {
-        let system = System()
+        let system = TestWindowSystem(open: false)
         window.system = system
         LoomWindowPop.show(window, content: content)
         window.close()
         assertAtRest()
         window.orderFront(nil)
-        system.isOpen = true
+        system.open = true
         frame(after: 1)
         assertAtRest()
     }

@@ -6,7 +6,7 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class ShakeWholeTests: XCTestCase {
+final class ShakeWholeTests: HeldMotionTestCase {
     private final class Surface: LoomViewSurface {
         let session: LoomLayoutSession
         var inputCaptureHint: String?
@@ -39,33 +39,28 @@ final class ShakeWholeTests: XCTestCase {
 
     private var inputs: [String: ShakeInput] = [:]
     private var surface: Surface?
-    private var time = 5.0
     private var beeps = 0
     private var savedSurface: ((LoomViewSurfaceRequest) -> LoomViewSurface?)?
-    private var savedNow: (() -> TimeInterval)?
     private var savedBeep: (() -> Void)?
 
     override func setUp() {
         super.setUp()
         inputs = [:]
         surface = nil
-        time = 5.0
+        now = 5.0
         beeps = 0
         savedSurface = LoomView.makeSurface
-        savedNow = LoomHostMotion.now
         savedBeep = LoomModalMorph.beep
         LoomView.makeSurface = { [weak self] request in
             let made = Surface(request)
             self?.surface = made
             return made
         }
-        LoomHostMotion.now = { [unowned self] in self.time }
         LoomModalMorph.beep = { [unowned self] in self.beeps += 1 }
     }
 
     override func tearDown() {
         LoomView.makeSurface = savedSurface
-        if let savedNow { LoomHostMotion.now = savedNow }
         if let savedBeep { LoomModalMorph.beep = savedBeep }
         surface = nil
         inputs = [:]
@@ -121,11 +116,9 @@ final class ShakeWholeTests: XCTestCase {
         XCTAssertEqual(outside.field.pose?()?.offset.x ?? 0, 0)
         XCTAssertTrue(inside.shakes.isEmpty)
         XCTAssertFalse(window.focusTarget === inside.field)
-        time += LoomShakeMotion.step
-        LoomHostMotion.advance(to: time)
+        pass(LoomShakeMotion.step)
         XCTAssertEqual(inside.field.pose?()?.offset.x ?? 0, LoomShakeMotion.distance, accuracy: 0.2)
-        time += LoomShakeMotion.duration
-        LoomHostMotion.advance(to: time)
+        pass(LoomShakeMotion.duration)
         XCTAssertEqual(inside.field.pose?()?.offset.x ?? 0, 0)
     }
 

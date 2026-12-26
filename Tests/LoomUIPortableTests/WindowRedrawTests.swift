@@ -7,19 +7,22 @@ import LoomNavigation
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
-final class WindowRedrawTests: XCTestCase {
+final class WindowRedrawTests: HeldMotionTestCase {
+    private var time: Double { get { now } set { now = newValue } }
     private let first = LoomViewWindow(size: CGSize(width: 100, height: 100)), second = LoomViewWindow(size: CGSize(width: 100, height: 100))
-    private let now = LoomHostMotion.now, asks = LoomHostMotion.onNeedsFrame, asksWindow = LoomHostMotion.onNeedsWindowFrame
-    private var time = 0.0, everywhere = 0, asked: [ObjectIdentifier] = []
+    private let asks = LoomHostMotion.onNeedsFrame, asksWindow = LoomHostMotion.onNeedsWindowFrame
+    private var everywhere = 0, asked: [ObjectIdentifier] = []
 
     override func setUp() {
-        time = max(LoomHostMotion.latest, LoomHostClock.now)
-        LoomHostMotion.now = { [unowned self] in time }
+        super.setUp()
         LoomHostMotion.onNeedsFrame = { [unowned self] in everywhere += 1 }
         LoomHostMotion.onNeedsWindowFrame = { [unowned self] in asked.append(ObjectIdentifier($0)) }
     }
 
-    override func tearDown() { (LoomHostMotion.now, LoomHostMotion.onNeedsFrame, LoomHostMotion.onNeedsWindowFrame) = (now, asks, asksWindow) }
+    override func tearDown() {
+        (LoomHostMotion.onNeedsFrame, LoomHostMotion.onNeedsWindowFrame) = (asks, asksWindow)
+        super.tearDown()
+    }
 
     private func windows(_ change: () -> Void) -> Set<ObjectIdentifier> {
         (everywhere, asked) = (0, [])
@@ -34,10 +37,7 @@ final class WindowRedrawTests: XCTestCase {
         return layer
     }
 
-    private func advance(by seconds: Double) {
-        time += seconds
-        LoomHostMotion.advance(to: time)
-    }
+    private func advance(by seconds: Double) { pass(seconds) }
 
     private func moves(_ window: LoomViewWindow) -> Bool { LoomHostMotion.isRunning(in: window) }
 

@@ -6,19 +6,18 @@ import LoomCore
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
-final class PortableModalViewTests: XCTestCase {
+final class PortableModalViewTests: HeldMotionTestCase {
+    override var motionSteps: Int { 10 }
     private let window = LoomPresentedWindow(size: CGSize(width: 800, height: 500))
     private var root: LoomHostView { window.root }
     private let size = CGSize(width: 200, height: 100)
-    private var time = 0.0
     private var savedMotion = LoomModalView.reduceMotion
 
     override func setUp() {
+        super.setUp()
         savedMotion = LoomModalView.reduceMotion
         LoomModalView.reduceMotion = { false }
         LoomModalView.stack = ModalStack()
-        time = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in time }
     }
 
     override func tearDown() {
@@ -27,14 +26,7 @@ final class PortableModalViewTests: XCTestCase {
         (LoomModalView.installWindowEscapeHandler, LoomModalView.isExternalOverlayRoot) = (nil, nil)
         LoomModalView.stack = ModalStack()
         LoomModalView.reduceMotion = savedMotion
-        LoomHostMotion.now = { LoomHostClock.now }
-    }
-
-    private func pass(_ seconds: Double) {
-        for _ in 0 ..< 10 {
-            time += seconds / 10
-            LoomHostMotion.advance(to: time)
-        }
+        super.tearDown()
     }
 
     private func content() -> LoomHostView { LoomHostView(frame: .zero) }
@@ -421,6 +413,28 @@ final class PortableModalViewTests: XCTestCase {
         pass(0.6)
         XCTAssertNil(modal)
         XCTAssertNil(content)
+    }
+
+    func testComposingTextKeepsModalOpenOnEscape() throws {
+        let modal = modal()
+        let editorView = try view("Rect().fillWidth().fillHeight()")
+        let editor = LoomTypesetEditor()
+        editor.attach(to: editorView)
+        modal.content.addSubview(editorView)
+        window.makeFirstResponder(editorView)
+        editor.mark("あ", selecting: NSRange(location: 1, length: 0), replacing: NSRange(location: NSNotFound, length: 0))
+        XCTAssertFalse(key(53))
+        XCTAssertFalse(modal.isClosing)
+        editor.unmark()
+        let system = TestWindowSystem()
+        system.isComposingText = true
+        window.system = system
+        XCTAssertFalse(key(53))
+        XCTAssertFalse(modal.isClosing)
+        system.isComposingText = false
+        XCTAssertTrue(key(53))
+        XCTAssertTrue(modal.isClosing)
+        editor.detach()
     }
 }
 #endif
