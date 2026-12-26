@@ -299,7 +299,9 @@ impl Page {
             settings.cast::<ICoreWebView2Settings3>()?.SetAreBrowserAcceleratorKeysEnabled(self.options.inspectable)?;
             let forms: ICoreWebView2Settings4 = settings.cast()?;
             forms.SetIsPasswordAutosaveEnabled(false)?;
-            forms.SetIsGeneralAutofillEnabled(false)
+            forms.SetIsGeneralAutofillEnabled(false)?;
+            settings.cast::<ICoreWebView2Settings5>()?.SetIsPinchZoomEnabled(false)?;
+            settings.cast::<ICoreWebView2Settings6>()?.SetIsSwipeNavigationEnabled(false)
         }
     }
 
@@ -483,6 +485,9 @@ impl Page {
                     args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
                     let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
                     args.PermissionKind(&mut kind)?;
+                    if kind == COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ {
+                        return args.SetState(COREWEBVIEW2_PERMISSION_STATE_DEFAULT);
+                    }
                     let wait = args.GetDeferral()?;
                     let reply = Box::new(move |answer: Option<bool>| {
                         let _ = args.SetState(match answer {
