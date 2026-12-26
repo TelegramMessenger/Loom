@@ -213,6 +213,38 @@ func answer(_ kind: UInt8, _ bytes: [UInt8]) -> [UInt8] {
     case UInt8(ascii: "v"):
         let limits = limits(&input)
         do { describe(try LoomVector.decode(input.rest(), limits: limits), &output) } catch { return Array("!\(error)".utf8) }
+    case UInt8(ascii: "t"):
+        var spec = LoomTextPathSpec(.record([:]))!
+        let box = CGRect(x: input.double(), y: input.double(), width: input.double(), height: input.double())
+        if input.u8() == 0 { spec.rect = box }
+        (spec.radius, spec.offset, spec.speed, spec.inset, spec.copies) = (input.double(), input.double(), input.double(), input.double(), Int(input.i32()))
+        let animate = input.u8() != 0, carried = input.double()
+        let clusters = (0..<input.count()).map { _ in LoomTextPathLayout.ClusterSpec(distance: input.double(), copy: Int(input.i32())) }
+        var state = LoomTextPathLayout.State()
+        let plan = state.place(spec: spec, bounds: box, animate: animate, carried: carried, now: 0, clusters: clusters)!
+        output.double(plan.carried)
+        for place in plan.placements { for value in [place.point.x, place.point.y, place.angle] { output.double(value) } }
+        if let animation = plan.animation {
+            output.line("\(animation.steps)")
+            output.double(animation.duration)
+            for (step, point) in animation.points.enumerated() { for value in [point.x, point.y, animation.angles[step]] { output.double(value) } }
+            for offset in animation.timeOffsets { output.double(offset) }
+        }
+    case UInt8(ascii: "g"):
+        let lines = Int(input.i32()), height = input.double(), origin = CGPoint(x: input.double(), y: input.double()), centered = input.u8() != 0
+        let copies = Int(input.i32()), tracking = input.double()
+        var pens: [LoomTextPathLayout.PenKey: LoomTextPathLayout.Pen] = [:]
+        for _ in 0..<input.count() {
+            pens[.init(line: Int(input.i32()), location: Int(input.i32()))] = .init(x: input.double(), advance: input.double(), lineStart: input.double())
+        }
+        let glyphs = (0..<input.count()).map { _ in
+            LoomTextPathLayout.GlyphInput(line: Int(input.i32()), location: Int(input.i32()), frame: CGRect(x: input.double(), y: input.double(), width: input.double(), height: input.double()),
+                                          origin: CGPoint(x: input.double(), y: input.double()))
+        }
+        for layout in LoomTextPathLayout.clusterLayouts(lineCount: lines, boxHeight: height, atlasOrigin: origin, pens: pens, glyphs: glyphs, centered: centered, copies: copies, tracking: tracking) {
+            output.line("\(layout.glyphIndex) \(layout.copy)")
+            for value in [layout.center.x, layout.center.y, layout.anchorPoint.x, layout.anchorPoint.y, layout.distance] { output.double(value) }
+        }
     case UInt8(ascii: "l"):
         do {
             let table = try LoomVectorTable(bytes: bytes, limits: .untrusted)

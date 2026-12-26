@@ -10,7 +10,7 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Give Rust and Swift the same paths, pictures and tables and compare every bit and refusal.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
-parser.add_argument("parts", nargs="*", help="only these parts: paths, pictures, tables, effects")
+parser.add_argument("parts", nargs="*", help="only these parts: paths, pictures, tables, effects, texts")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
@@ -192,6 +192,27 @@ def arc_cases():
 
 def fit_cases():
     return [doubles(*(real(1000.0) for _ in range(6))) for _ in range(60_000)]
+
+
+def text_path_case():
+    wide = lambda: real(rng.choice([10.0, 1000.0, 1e6]))
+    side = lambda: abs(rng.uniform(0, 400)) if rng.random() < 0.8 else rng.choice([0.0, 1.0, -30.0, wide()])
+    head = doubles(rng.choice([0.0, wide()]), rng.choice([0.0, wide()]), side(), side()) + bytes([rng.randrange(2)])
+    numbers = [rng.choice([0.0, rng.uniform(0, 60), wide()]), wide(), rng.choice([0.0, rng.uniform(0, 500), wide()]), rng.choice([0.0, 3.0, wide()])]
+    copies = rng.choice([1, 2, 4, 8, rng.randrange(-2, 9)])
+    clusters = [doubles(wide() if rng.random() < 0.2 else rng.uniform(0, 2000)) + struct.pack("<i", rng.randrange(max(copies, 1))) for _ in range(rng.randrange(40))]
+    return head + doubles(*numbers) + struct.pack("<iB", copies, rng.randrange(2)) + doubles(wide()) + struct.pack("<I", len(clusters)) + b"".join(clusters)
+
+
+def glyphs_case():
+    finite = lambda: next(value for value in iter(lambda: real(500.0), None) if abs(value) < 1e300)
+    keys = [(rng.randrange(-1, 4), location) for location in range(rng.randrange(30))]
+    rng.shuffle(keys)
+    pens = [struct.pack("<2i", *key) + doubles(finite(), real(), finite()) for key in keys]
+    glyphs = [struct.pack("<2i", *(rng.choice(keys) if keys and rng.random() < 0.9 else (rng.randrange(4), rng.randrange(40)))) + doubles(real(), real(), real(), real(), real(), real())
+              for _ in range(rng.randrange(40))]
+    head = struct.pack("<i", rng.randrange(-1, 5)) + doubles(real(), real(), real()) + struct.pack("<Bi", rng.randrange(2), rng.randrange(-1, 5)) + doubles(real())
+    return head + struct.pack("<I", len(pens)) + b"".join(pens) + struct.pack("<I", len(glyphs)) + b"".join(glyphs)
 
 
 def index(limit):
@@ -377,8 +398,13 @@ def compare_tables():
     compare("scaling of SVG text", [(b"s", (escaped.replace('\\"', '"') or raw).encode()) for escaped, raw in known] + [(b"s", svg()) for _ in range(60_000)])
 
 
+def compare_texts():
+    compare("text on a path", [(b"t", text_path_case()) for _ in range(20_000)])
+    compare("letters of a text", [(b"g", glyphs_case()) for _ in range(20_000)])
+
+
 build()
-for part, run in (("paths", compare_paths), ("pictures", compare_pictures), ("tables", compare_tables), ("effects", compare_effects)):
+for part, run in (("paths", compare_paths), ("pictures", compare_pictures), ("tables", compare_tables), ("effects", compare_effects), ("texts", compare_texts)):
     if part in args.parts or not args.parts:
         rng.seed(f"3954 {part}")
         run()

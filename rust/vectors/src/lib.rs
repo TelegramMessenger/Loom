@@ -5,5 +5,6 @@ pub mod geometry;
 pub mod number;
 pub mod path;
 pub mod table;
+pub mod text_path;
 pub mod vector;
 pub mod vector_effect;

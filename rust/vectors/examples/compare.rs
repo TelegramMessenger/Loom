@@ -3,6 +3,7 @@ use loom_vectors::geometry::{Point, Rect, Transform};
 use loom_vectors::number::read_number;
 use loom_vectors::path::{self, ArcSegment, Path, PathSink};
 use loom_vectors::table::{self, Entry, Scaling, Table};
+use loom_vectors::text_path::{Cluster, Glyph, Pen, Place, TextBox, TextPath, layouts};
 use loom_vectors::vector::{Clip, Gradient, Limits, Node, Paint, Picture, digest};
 use loom_vectors::vector_effect::{VectorEffect, VectorShadow};
 use std::io::Write;
@@ -46,6 +47,11 @@ impl<'a> Input<'a> {
 
     fn point(&mut self) -> Point {
         [self.double(), self.double()]
+    }
+
+    fn rect(&mut self) -> Rect {
+        let ([x, y], [width, height]) = (self.point(), self.point());
+        Rect { x, y, width, height }
     }
 
     fn list<Item>(&mut self, mut item: impl FnMut(&mut Self) -> Item) -> Vec<Item> {
@@ -169,6 +175,11 @@ impl Output {
         }
     }
 
+    fn place(&mut self, place: &Place) {
+        self.points(&[place.point]);
+        self.double(place.angle);
+    }
+
     fn line(&mut self, text: impl std::fmt::Display) {
         writeln!(self.0, "{text}").unwrap();
     }
@@ -279,8 +290,50 @@ fn answer(kind: u8, bytes: &[u8]) -> Vec<u8> {
             });
         }
         b'f' => {
-            let ([x, y], [width, height]) = (input.point(), input.point());
-            output.transform(Transform::fit(Rect { x, y, width, height }, input.double(), input.double()));
+            output.transform(Transform::fit(input.rect(), input.double(), input.double()));
+        }
+        b't' => {
+            let mut rect = input.rect();
+            if input.flag() {
+                (rect.x, rect.y) = (0.0, 0.0);
+            }
+            let ([radius, offset], [speed, inset]) = (input.point(), input.point());
+            let path = TextPath { rect, radius, offset, speed, inset, copies: input.i32().into() };
+            let (is_animated, carried) = (input.flag(), input.double());
+            let clusters = input.list(|input| Cluster { distance: input.double(), copy: input.i32().into() });
+            let plan = path.plan(&clusters, is_animated, carried);
+            output.double(plan.carried);
+            plan.places.iter().for_each(|place| output.place(place));
+            if let Some(animation) = plan.animation {
+                output.line(animation.steps.len() - 1);
+                output.double(animation.duration);
+                animation.steps.iter().for_each(|place| output.place(place));
+                animation.offsets.iter().for_each(|offset| output.double(*offset));
+            }
+        }
+        b'g' => {
+            let lines = input.i32().into();
+            let (height, origin, is_centered) = (input.double(), input.point(), input.flag());
+            let text = TextBox { lines, height, origin, is_centered };
+            let (copies, tracking) = (input.i32().max(0) as usize, input.double());
+            let pens = input.list(|input| Pen {
+                line: input.i32().into(),
+                location: input.i32().into(),
+                x: input.double(),
+                advance: input.double(),
+                line_start: input.double(),
+            });
+            let glyphs = input.list(|input| Glyph {
+                line: input.i32().into(),
+                location: input.i32().into(),
+                frame: input.rect(),
+                origin: input.point(),
+            });
+            for layout in layouts(&text, &pens, &glyphs, copies, tracking) {
+                output.line(format_args!("{} {}", layout.glyph, layout.copy));
+                output.points(&[layout.center, layout.anchor]);
+                output.double(layout.distance);
+            }
         }
         b'x' => {
             let (width, height) = (input.u32() as usize, input.u32() as usize);
