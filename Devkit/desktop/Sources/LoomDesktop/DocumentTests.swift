@@ -11,14 +11,15 @@ enum DesktopDocumentTests {
     private static var active = false
     private static var renderFrame: ((Float, Float, Float, Double) -> Void)?
 
-    private static func withHost<T>(scale: Double, _ body: @escaping () throws -> T) throws -> T {
+    private static func withHost<T>(scale: Double, picture: URL? = nil, size: CGSize? = nil, _ body: @escaping () throws -> T) throws -> T {
         guard !active else { throw Failure("a desktop test run is already active") }
         active = true
         defer { active = false }
         var result: T?
-        try ScreenCheck.host(scale: scale) {
+        try ScreenCheck.host(scale: picture == nil ? scale : 1, picture: picture, size: size ?? CGSize(width: 16, height: 16), frame: { DesktopDocumentTests.renderFrame?($0, $1, $2, $3) }) {
+            guard result == nil else { return false }
             result = try body()
-            return false
+            return picture != nil
         }
         guard let result else { throw Failure("could not start the headless desktop test host") }
         return result
@@ -61,17 +62,22 @@ enum DesktopDocumentTests {
     }
 
     static func drive(_ file: URL, options: Options) throws {
-        let finished = try withHost(scale: options.scale) {
-            let prepared = try prepare(file, options: options)
-            var (scenario, moves) = try LoomScreenDriver.open(prepared.scenario)
-            let data = options.checkData?.first
-            if data == "long" {
-                scenario = ScreenPictureSet.Variant(dark: scenario.theme == "dark", wide: false, long: true, rtl: scenario.rightToLeft).scenario(scenario, document: prepared.document)
-            } else if let data {
-                guard ["none", "many"].contains(data) else { throw Failure("expected none, many or long") }
-                scenario.state = CheckData.state(data, document: prepared.document, mock: scenario.state, many: 12).state
-            }
+        let prepared = try prepare(file, options: options)
+        var (scenario, moves) = try LoomScreenDriver.open(prepared.scenario)
+        let data = options.checkData?.first
+        if data == "long" {
+            scenario = ScreenPictureSet.Variant(dark: scenario.theme == "dark", wide: false, long: true, rtl: scenario.rightToLeft).scenario(scenario, document: prepared.document)
+        } else if let data {
+            guard ["none", "many"].contains(data) else { throw Failure("expected none, many or long") }
+            scenario.state = CheckData.state(data, document: prepared.document, mock: scenario.state, many: 12).state
+        }
+        var shown: DesktopTestScreen?
+        renderFrame = options.out == nil ? nil : { _, _, _, _ in shown?.update() }
+        defer { renderFrame = nil }
+        let size = try options.out.map { _ in try LoomTestState(scenario, for: prepared.document, registry: prepared.registry, recordCalls: false).size(for: prepared.document) }
+        try withHost(scale: options.scale, picture: options.out, size: size) {
             let session = try DesktopTestScreen(prepared.document, registry: prepared.registry, scenario: scenario, options: options, moves: moves)
+            shown = session
             let screen = session.screen
             if data == "long" { screen.environment.strings = screen.environment.strings.mapValues(ScreenPictureSet.Variant.longer) }
             if moves { screen.painter.watch = DrawingWatch() }
@@ -81,13 +87,6 @@ enum DesktopDocumentTests {
                 guard let found = hit?.element else { return true }
                 return !sequence(first: found, next: \.parent).contains { $0 === target }
             }
-            return session
-        }
-        if let file = options.out {
-            renderFrame = { _, _, _, _ in finished.update() }
-            defer { renderFrame = nil }
-            let size = finished.screen.size
-            guard capture(file, Float(size.width), Float(size.height), 1) else { throw Failure("frame capture failed") }
         }
     }
 
