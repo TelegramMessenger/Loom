@@ -13,17 +13,8 @@ mod tests;
 pub use grid::{NavGrid, NavPath};
 pub use shape::{COORDINATE_LIMIT, NavShape, NavShapeKind, SIZE_LIMIT};
 
+use crate::number::{max, min};
 use std::ops::Range;
-
-#[inline(always)]
-fn max(a: f32, b: f32) -> f32 {
-    if b >= a { b } else { a }
-}
-
-#[inline(always)]
-fn min(a: f32, b: f32) -> f32 {
-    if b < a { b } else { a }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Rect {
