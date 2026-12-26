@@ -28,10 +28,8 @@ struct SpellingSimilarity {
             if best.count > limit { best.removeLast() }
         }
         for root in roots() {
-            let start = words.offset(root), end = words.offset(root + 1)
             rootWord.removeAll(keepingCapacity: true)
-            rootWord.reserveCapacity(end - start)
-            for at in start ..< end { rootWord.append(words.letters[at]) }
+            rootWord.append(contentsOf: words[root])
             offer(rootWord)
             for flag in flags.flags(words.flags(root)) {
                 for tree in trees {
@@ -66,9 +64,7 @@ struct SpellingSimilarity {
             mask |= 1 &<< UInt64(bit)
             if i > 0 { wantedBigrams |= SpellingWords.bigramBit(wanted[i - 1], letter) }
             let place: Int
-            if slotPlace[bit] != 0, slotLetter[bit] == letter {
-                place = Int(slotPlace[bit])
-            } else if let found = unique.firstIndex(of: letter) {
+            if let found = unique.firstIndex(of: letter) {
                 place = found + 1
             } else {
                 unique.append(letter)
@@ -132,8 +128,7 @@ struct SpellingSimilarity {
             }
         }
         var floor = 0, floorWord = Int.max
-        let deltas = [0, -1, 1, -2, -3, 2, -4, -5, 3, -6, -7, -8]
-        for delta in deltas {
+        for delta in [0, -1, 1, -2, -3, 2, -4, -5, 3, -6, -7, -8] {
             let length = wantedCount + delta
             guard length >= 1, length <= maxStoredLen else { continue }
             let bucketStart = simBuckets[length], bucketEnd = simBuckets[length + 1]
@@ -160,61 +155,31 @@ struct SpellingSimilarity {
                 let index = Int(simWords[pos])
                 let wordStart = Int(ends[index] & endMask)
                 var last = placeOf(letters[wordStart])
-                var score = 0
-                if last == firstGoal {
-                    score = 1
-                    var offset = 1
-                    let prefixLimit = min(length, wantedCount)
-                    while offset < prefixLimit {
-                        let place = placeOf(letters[wordStart &+ offset])
-                        if (fastShift ? (follows[last] & (1 &<< UInt64(place))) : (follows[last] & (1 << UInt64(place)))) != 0 { score &+= 3 }
-                        last = place
-                        if place != goal[offset] {
-                            offset &+= 1
-                            break
-                        }
-                        score &+= 1
-                        offset &+= 1
-                    }
-                    while offset < length {
-                        let place = placeOf(letters[wordStart &+ offset])
-                        if (fastShift ? (follows[last] & (1 &<< UInt64(place))) : (follows[last] & (1 << UInt64(place)))) != 0 { score &+= 3 }
-                        last = place
-                        offset &+= 1
-                    }
-                } else {
-                    for offset in 1 ..< length {
-                        let place = placeOf(letters[wordStart &+ offset])
-                        if (fastShift ? (follows[last] & (1 &<< UInt64(place))) : (follows[last] & (1 << UInt64(place)))) != 0 { score &+= 3 }
-                        last = place
-                    }
+                var score = last == firstGoal ? 1 : 0
+                var same = last == firstGoal ? min(length, wantedCount) : 0
+                for offset in 1 ..< length {
+                    let place = placeOf(letters[wordStart &+ offset])
+                    if (fastShift ? (follows[last] & (1 &<< UInt64(place))) : (follows[last] & (1 << UInt64(place)))) != 0 { score &+= 3 }
+                    last = place
+                    if offset < same { if place == goal[offset] { score &+= 1 } else { same = 0 } }
                 }
                 score = score &* 4 &- pen
                 guard score > floor || (ranked.count == Self.mostRoots && score == floor && index < floorWord) else { continue }
                 if ranked.count < Self.mostRoots {
                     ranked.append((index, score))
-                    if ranked.count == Self.mostRoots {
-                        for i in (0 ..< Self.mostRoots / 2).reversed() { siftDown(i) }
-                        floor = ranked[0].score
-                        floorWord = ranked[0].word
-                        minBigrams = neededBigrams(floor, pen)
-                        if minBigrams > maxPossibleBigrams { break }
-                        maxStrange = minBigrams == 0 ? 2 : min(2, maxPossibleBigrams - minBigrams)
-                        maxMiss = maxPossibleBigrams - minBigrams
-                    }
+                    guard ranked.count == Self.mostRoots else { continue }
+                    for i in (0 ..< Self.mostRoots / 2).reversed() { siftDown(i) }
                 } else {
                     ranked[0] = (index, score)
                     siftDown(0)
-                    let newFloor = ranked[0].score
-                    floorWord = ranked[0].word
-                    if newFloor != floor {
-                        floor = newFloor
-                        minBigrams = neededBigrams(floor, pen)
-                        if minBigrams > maxPossibleBigrams { break }
-                        maxStrange = minBigrams == 0 ? 2 : min(2, maxPossibleBigrams - minBigrams)
-                        maxMiss = maxPossibleBigrams - minBigrams
-                    }
                 }
+                floorWord = ranked[0].word
+                guard ranked[0].score != floor else { continue }
+                floor = ranked[0].score
+                minBigrams = neededBigrams(floor, pen)
+                if minBigrams > maxPossibleBigrams { break }
+                maxStrange = minBigrams == 0 ? 2 : min(2, maxPossibleBigrams - minBigrams)
+                maxMiss = maxPossibleBigrams - minBigrams
             }
         }
         ranked.sort { $0.score == $1.score ? $0.word < $1.word : $0.score > $1.score }

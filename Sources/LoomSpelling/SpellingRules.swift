@@ -80,6 +80,7 @@ struct SpellingRules: Sendable {
     var forbidsTriple = false
     var simplifiesTriple = false
     var moreSuffixes = false
+    var opensAtHyphen = false
     var seams: [Seam] = []
     var patterns: [[Step]] = []
 
@@ -230,6 +231,7 @@ struct SpellingRules: Sendable {
         guard fields.count > 1 else { return }
         let value = fields[1], flag = { [sets] in sets.flag(value) }
         switch name {
+        case "LANG": if isFirst { opensAtHyphen = value.elementsEqual("hu".utf8) || value.starts(with: "hu_".utf8) }
         case "AF": if !isFirst { sets.addAlias(value) }
         case "TRY": tried = Array(encoding.letters(value).prefix(Self.longestLine))
         case "KEY": keys = Array(encoding.letters(value).prefix(Self.longestLine))
@@ -274,13 +276,8 @@ struct SpellingRules: Sendable {
     }
 
     private mutating func addBreak(_ letters: [UInt16]) {
-        if letters.count > 1, letters[0] == 0x5E {
-            breaks.append(Break(letters: Array(letters.dropFirst()), place: .start))
-        } else if letters.count > 1, letters[letters.count - 1] == 0x24 {
-            breaks.append(Break(letters: Array(letters.dropLast()), place: .end))
-        } else {
-            breaks.append(Break(letters: letters, place: .middle))
-        }
+        let place: Break.Place = letters.count < 2 ? .middle : letters.first == 0x5E ? .start : letters.last == 0x24 ? .end : .middle
+        breaks.append(Break(letters: Array(letters.dropFirst(place == .start ? 1 : 0).dropLast(place == .end ? 1 : 0)), place: place))
     }
 
     mutating func addReplacement(_ from: [UInt16], _ to: [UInt16]) {

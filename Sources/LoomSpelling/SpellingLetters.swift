@@ -32,15 +32,9 @@ struct SpellingLetters: Sendable {
 
     func upper(_ word: [UInt16]) -> [UInt16] { word.map(upper) }
 
-    func title(_ word: [UInt16]) -> [UInt16] {
-        guard let first = word.first else { return word }
-        return [upper(first)] + word.dropFirst()
-    }
+    func title(_ word: [UInt16]) -> [UInt16] { word.prefix(1).map(upper) + word.dropFirst() }
 
-    func untitled(_ word: [UInt16]) -> [UInt16] {
-        guard let first = word.first else { return word }
-        return [lower(first)] + word.dropFirst()
-    }
+    func untitled(_ word: [UInt16]) -> [UInt16] { word.prefix(1).map(lower) + word.dropFirst() }
 
     func shape(_ word: [UInt16]) -> Shape {
         var at = 0

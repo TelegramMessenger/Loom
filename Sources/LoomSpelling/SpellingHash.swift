@@ -19,9 +19,7 @@ struct SpellingHash {
     mutating func remove(_ letter: UInt16) { value = value &* Self.inverse &- UInt64(letter) &- 1 }
 
     func followed(by tail: SpellingTail) -> SpellingHash {
-        var result = self
-        result.value = value &* tail.scale &+ tail.shift
-        return result
+        SpellingHash(value: value &* tail.scale &+ tail.shift)
     }
 }
 

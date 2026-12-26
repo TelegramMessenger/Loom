@@ -2,6 +2,7 @@ extension SpellingReader {
     struct Part {
         let start: Int
         let end: Int
+        let stem: Int
         let set: UInt32
         let edges: UInt32
         let isPlain: Bool
@@ -13,7 +14,7 @@ extension SpellingReader {
     static let mostParts = 32
 
     func joins(_ word: [UInt16], capital: Bool) -> Bool {
-        guard dictionary.rules.joins, word.count >= 2 * dictionary.rules.compoundLeast, word.count <= LoomSpellingDictionary.longestWord else { return false }
+        guard dictionary.rules.joins, !(dictionary.rules.opensAtHyphen && word.last == 0x2D), word.count >= 2 * dictionary.rules.compoundLeast, word.count <= LoomSpellingDictionary.longestWord else { return false }
         var known: [Int: [Part]] = [:]
         checked = [:]
         if dictionary.rules.compound != 0 || dictionary.rules.compoundFirst != 0 || dictionary.rules.compoundLast != 0, joined(word, from: 0, after: [], capital: capital, &known), !isReplaceable(word, 0 ..< word.count) { return true }
@@ -21,9 +22,9 @@ extension SpellingReader {
     }
 
     private func parts(_ word: [UInt16], _ start: Int, _ end: Int, _ place: Place, _ known: inout [Int: [Part]]) -> [Part] {
-        let key = (start * 256 + end) * 4 + (place == .first ? 0 : place == .middle ? 1 : 2)
+        let key = (start * 256 + end) * 4 + (place == .last ? 2 : place == .middle ? 1 : 0)
         if let found = known[key] { return found }
-        let wanted = place == .first ? dictionary.rules.compoundFirst : place == .middle ? dictionary.rules.compoundMiddle : dictionary.rules.compoundLast
+        let wanted = place == .first || place == .opening ? dictionary.rules.compoundFirst : place == .middle ? dictionary.rules.compoundMiddle : dictionary.rules.compoundLast
         var search = PartSearch(dictionary: dictionary, place: place, wanted: wanted, start: start, end: end)
         each(word, start ..< end, &search)
         known[key] = search.parts
@@ -37,14 +38,18 @@ extension SpellingReader {
         let start: Int
         let end: Int
         var parts: [Part] = []
+        private static let beforeHyphen = Array("FGH".utf16)
 
         mutating func take(_ reading: Reading) -> Bool {
             let set = dictionary.words.flags(reading.word), isPlain = reading.prefix < 0 && reading.suffix < 0
+            let entry = Reading(word: reading.word, prefix: reading.prefix, suffix: reading.inner < 0 ? reading.suffix : reading.inner)
             guard !dictionary.has(set, dictionary.rules.forbidden), !dictionary.has(set, SpellingFlagSets.hidden),
-                  dictionary.marks(reading, dictionary.rules.compound) || dictionary.marks(reading, wanted), dictionary.fits(reading, place) else { return false }
-            if place != .last, dictionary.has(set, dictionary.rules.compoundForbid) { return false }
+                  dictionary.marks(entry, dictionary.rules.compound) || dictionary.marks(entry, wanted) || place == .opening && isPlain && Self.beforeHyphen.contains(where: { dictionary.has(set, $0) }), dictionary.fits(reading, place) else { return false }
+            if place == .first || place == .middle, dictionary.has(set, dictionary.rules.compoundForbid) { return false }
             let edges = reading.suffix >= 0 ? dictionary.rules.suffixes.affixes[reading.suffix].next : reading.prefix >= 0 ? dictionary.rules.prefixes.affixes[reading.prefix].next : 0
-            parts.append(Part(start: start, end: end, set: set, edges: edges, isPlain: isPlain, forcesCapital: dictionary.marks(reading, dictionary.rules.forcesCapital),
+            let ending = reading.suffix >= 0 ? dictionary.rules.suffixes.affixes[reading.suffix] : nil
+            let stem = place == .last ? end : reading.prefix >= 0 || ending?.strip.isEmpty == false ? start : end - (ending?.add.count ?? 0)
+            parts.append(Part(start: start, end: end, stem: stem, set: set, edges: edges, isPlain: isPlain, forcesCapital: dictionary.marks(reading, dictionary.rules.forcesCapital),
                               words: dictionary.wordCount(reading), endingSyllables: place == .last ? dictionary.endingSyllables(reading) : 0))
             return parts.count >= 8
         }
@@ -54,12 +59,12 @@ extension SpellingReader {
         guard spend(), earlier.count < Self.mostParts else { return false }
         if let last = earlier.last, word.count - start >= dictionary.rules.compoundLeast {
             for part in parts(word, start, word.count, .last, &known) where meets(word, last, part) && (capital || !part.forcesCapital) {
-                if allows(word, earlier + [part]), !splitsWord(word, earlier, part) { return true }
+                if isOpen || allows(word, earlier + [part]) && !splitsWord(word, earlier, part) { return true }
             }
         }
         var end = start + dictionary.rules.compoundLeast
         while end + dictionary.rules.compoundLeast <= word.count + (dictionary.rules.simplifiesTriple ? 1 : 0), end <= word.count {
-            for part in parts(word, start, end, earlier.isEmpty ? .first : .middle, &known) where earlier.last.map({ meets(word, $0, part) }) ?? true {
+            for part in parts(word, start, end, earlier.isEmpty ? isOpen ? .opening : .first : .middle, &known) where earlier.last.map({ meets(word, $0, part) }) ?? true {
                 if end < word.count, joined(word, from: end, after: earlier + [part], capital: capital, &known) { return true }
                 if dictionary.rules.simplifiesTriple, end - start > 1, word[end - 1] == word[end - 2], end - 1 > start, joined(word, from: end - 1, after: earlier + [part], capital: capital, &known) { return true }
                 if isTired { return false }
@@ -70,17 +75,12 @@ extension SpellingReader {
     }
 
     private func meets(_ word: [UInt16], _ first: Part, _ second: Part) -> Bool {
-        let overlaps = second.start < first.end
+        let edge = word[first.end - 1], next = word[second.start]
         if dictionary.rules.forbidsRepeated, word[first.start ..< first.end] == word[second.start ..< second.end] { return false }
-        if dictionary.rules.forbidsCapitals {
-            let edge = word[first.end - 1], next = word[second.start]
-            if edge != 0x2D, next != 0x2D, dictionary.rules.letters.isUpper(edge) || dictionary.rules.letters.isUpper(next) { return false }
-        }
-        if dictionary.rules.forbidsTriple, !overlaps {
-            let edge = word[first.end - 1], next = word[second.start]
-            if edge == next, first.end - 1 > first.start && word[first.end - 2] == edge || second.start + 1 < second.end && word[second.start + 1] == edge { return false }
-        }
-        if dictionary.rules.forbidsReplaceable, isReplaceable(word, first.start ..< second.end) { return false }
+        if dictionary.rules.forbidsCapitals, edge != 0x2D, next != 0x2D, dictionary.rules.letters.isUpper(edge) || dictionary.rules.letters.isUpper(next) { return false }
+        if dictionary.rules.forbidsTriple, second.start >= first.end, edge == next,
+           first.end - 1 > first.start && word[first.end - 2] == edge || second.start + 1 < second.end && word[second.start + 1] == edge { return false }
+        if second.stem > second.start, isReplaceable(word, first.start ..< second.stem) { return false }
         guard spend(1 + dictionary.rules.seams.count / 16) else { return false }
         for seam in dictionary.rules.seams where seam.joined.isEmpty {
             guard word[first.start ..< first.end].count >= seam.end.count, word[first.end - seam.end.count ..< first.end].elementsEqual(seam.end),
@@ -113,7 +113,7 @@ extension SpellingReader {
 
     private func hasReplacement(_ word: [UInt16]) -> Bool {
         dictionary.rules.replacements.matches(in: word) { spend($0) }.contains { entry, start in
-            spend() && look(SpellingReplacements.apply(entry, to: word, at: start)).answer == .known
+            !entry.atStart && !entry.atEnd && spend() && look(SpellingReplacements.apply(entry, to: word, at: start)).answer == .known
         }
     }
 

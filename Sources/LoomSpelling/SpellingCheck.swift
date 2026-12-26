@@ -100,7 +100,7 @@ extension SpellingReader {
                 }
             }
             guard made.count + mask.nonzeroBitCount == low.count else { continue }
-            if look(made).answer == .known || look(dictionary.rules.letters.title(made)).answer == .known || joins(made, capital: true) { return true }
+            for word in [made, dictionary.rules.letters.title(made)] where look(word).answer == .known || joins(word, capital: true) { return true }
         }
         return false
     }
@@ -117,10 +117,17 @@ extension SpellingReader {
         guard !cuts.isEmpty else { return false }
         var starts = [0]
         for (end, next) in cuts {
-            if starts.contains(where: { $0 < end && verdict(Array(word[$0 ..< end])) == .known || $0 < end && Self.isNumber(Array(word[$0 ..< end])) }) { starts.append(next) }
+            let opens = dictionary.rules.opensAtHyphen && word[end ..< next].elementsEqual([0x2D])
+            if starts.contains(where: { $0 < end && (isRight(word[$0 ..< end], opens: opens) || opens && isRight(word[$0 ..< next])) }) { starts.append(next) }
             if isTired { return false }
         }
-        return starts.dropFirst().contains { $0 < word.count && (verdict(Array(word[$0...])) == .known || Self.isNumber(Array(word[$0...]))) }
+        return starts.dropFirst().contains { $0 < word.count && isRight(word[$0...]) }
+    }
+
+    private func isRight(_ part: ArraySlice<UInt16>, opens: Bool = false) -> Bool {
+        isOpen = opens
+        defer { isOpen = false }
+        return verdict(Array(part)) == .known || Self.isNumber(Array(part))
     }
 
     private func whole(_ word: [UInt16], _ depth: Int) -> Bool { !word.isEmpty && (verdict(word) == .known || splits(word, depth: depth + 1)) }

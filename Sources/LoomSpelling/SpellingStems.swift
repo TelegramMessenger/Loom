@@ -146,13 +146,11 @@ extension LoomSpellingDictionary {
     func has(_ set: UInt32, _ flag: UInt16) -> Bool { flags.contains(set, flag) }
 
     func marks(_ reading: SpellingReader.Reading, _ flag: UInt16) -> Bool {
-        guard flag != 0 else { return false }
-        return has(words.flags(reading.word), flag) || marksAffix(reading, flag)
+        has(words.flags(reading.word), flag) || marksAffix(reading, flag)
     }
 
     func marksAffix(_ reading: SpellingReader.Reading, _ flag: UInt16) -> Bool {
-        guard flag != 0 else { return false }
-        return reading.prefix >= 0 && has(rules.prefixes.affixes[reading.prefix].next, flag)
+        reading.prefix >= 0 && has(rules.prefixes.affixes[reading.prefix].next, flag)
             || reading.suffix >= 0 && has(rules.suffixes.affixes[reading.suffix].next, flag)
             || reading.inner >= 0 && has(rules.suffixes.affixes[reading.inner].next, flag)
     }
@@ -164,16 +162,17 @@ extension LoomSpellingDictionary {
             let prefix = hasPrefix ? rules.prefixes.affixes[reading.prefix].next : 0
             let suffix = hasSuffix ? rules.suffixes.affixes[reading.suffix].next : 0
             let inner = reading.inner >= 0 ? rules.suffixes.affixes[reading.inner].next : 0
-            if rules.circumfix != 0, has(prefix, rules.circumfix) != (has(suffix, rules.circumfix) || has(inner, rules.circumfix)) { return false }
+            if rules.circumfix != 0, hasSuffix, has(prefix, rules.circumfix) != has(reading.inner >= 0 ? inner : suffix, rules.circumfix) { return false }
             if rules.needsAffix != 0, !hasPrefix || has(prefix, rules.needsAffix), !hasSuffix || has(suffix, rules.needsAffix) { return false }
             if place == .alone {
                 if marksAffix(reading, rules.onlyInCompound) { return false }
             } else {
-                if marksAffix(reading, rules.compoundForbid) { return false }
+                if reading.inner >= 0, place != .last, !rules.moreSuffixes { return false }
+                if place == .opening { return true }
+                if rules.compoundForbid != 0, has(prefix, rules.compoundForbid) || has(inner, rules.compoundForbid) || place != .last && has(suffix, rules.compoundForbid) { return false }
                 if place == .last, hasSuffix, has(suffix, rules.onlyInCompound) { return false }
                 if hasSuffix, place != .last, !has(suffix, rules.compoundPermit) { return false }
                 if hasPrefix, place != .first, !has(prefix, rules.compoundPermit) { return false }
-                if reading.inner >= 0, place != .last, !rules.moreSuffixes { return false }
             }
         } else if has(set, rules.needsAffix) {
             return false

@@ -81,9 +81,62 @@ final class SpellingDictionaryTests: XCTestCase {
         check(dictionary, right: "alapszik szikkép képalap szikképalap", wrong: "alapszikkép képalapszik")
     }
 
+    func testHungarianCompoundsBeforeAHyphenHaveFewerRules() throws {
+        let affixes = """
+        SET UTF-8
+        LANG hu_HU
+        COMPOUNDFLAG Y
+        BREAK 2
+        BREAK -
+        BREAK –
+        COMPOUNDFORBIDFLAG %
+        COMPOUNDPERMITFLAG @
+        COMPOUNDWORDMAX 2
+        COMPOUNDSYLLABLE 6 aáeéiíoóöőuúüű
+        SFX S Y 1
+        SFX S 0 s/Y .
+        SFX K Y 2
+        SFX K 0 k/%@T .
+        SFX K 0 zik/T .
+        SFX T Y 1
+        SFX T 0 at .
+
+        """, words = "11\nelektromos/F\nhálózati/G\nvörös/H\nfizetési/I\nautó/YK\noperáció/S\nrendszer/Y\ntöltő/Y%\nváz/Y\nautóváz\nírnyelv-\n"
+        let dictionary = try SpellingSamples.dictionary(affixes, words)
+        check(dictionary, right: "elektromosautó-töltő Hálózatirendszer-töltő VÖRÖSAUTÓ-VÁZ operációsrendszer-autó írnyelv-töltő váz-írnyelv-autó", wrong: "elektromosautó operációsrendszer írnyelv töltő-írnyelv")
+        check(dictionary, right: "elektromosautórendszer-váz elektromosautóváz-töltő elektromosautótöltő-váz töltőautó-váz", wrong: "elektromostöltőautó-váz elektromosautótöltő fizetésiautó-váz töltő-elektromosautó elektromosautó–váz")
+        check(dictionary, right: "vázautók vázautózik vázautózikat váz–autó", wrong: "vázautókat autókváz")
+        check(try SpellingSamples.dictionary(affixes.replacingOccurrences(of: "hu_HU", with: "hun_HU"), words), right: "vázautó-töltő", wrong: "elektromosautó-váz írnyelv-töltő")
+    }
+
+    func testReplacementsForbidACompoundOnlyWithoutAnchors() throws {
+        let dictionary = try SpellingSamples.dictionary("""
+        SET UTF-8
+        COMPOUNDFLAG c
+        COMPOUNDPERMITFLAG p
+        CHECKCOMPOUNDREP
+        REP 6
+        REP ^ind ud
+        REP gang$ gænge
+        REP j g
+        REP e en
+        REP d t
+        REP g k
+        SFX E Y 2
+        SFX E 0 e/cp [^a]
+        SFX E a e/cp a
+        """, "15\nind/c\ngang/c\nudgang\nindgænge\nvej/c\nnet/c\nvegnet\nfod/c\nnot/E\ntype/c\nfodnoten\nmad/c\nmatnot\nuga/E\nfoduk\n")
+        check(dictionary, right: "indgang vejgang fodnotetype fodugetype", wrong: "vejnet vejnettype madnotetype fodnote")
+    }
+
+    func testCapitalsAndTripleLettersInACompoundAndHyphensAtItsEdges() throws {
+        let dictionary = try SpellingSamples.dictionary("SET UTF-8\nCOMPOUNDFLAG c\nCHECKCOMPOUNDCASE\nCHECKCOMPOUNDTRIPLE\nSIMPLIFIEDTRIPLE\nBREAK 2\nBREAK ^-\nBREAK -$\n", "4\nball/c\nlauf/c\nNet/c\nstop-/c\n")
+        check(dictionary, right: "ballauf Netlauf stop-Net -ball ball-", wrong: "balllauf laufNet ball-lauf")
+    }
+
     func testTheLastPartOfACompoundTakesTwoSuffixes() throws {
-        let affixes = "SET UTF-8\nCOMPOUNDMIN 3\nCOMPOUNDFLAG c\nCOMPOUNDPERMITFLAG p\nSFX A Y 1\nSFX A 0 er/Bcp .\nSFX B Y 1\nSFX B 0 s/cp .\n", words = "2\nwork/Ac\nhome/c\n"
-        check(try SpellingSamples.dictionary(affixes, words), right: "homework homeworker homeworkers workerhome", wrong: "workershome")
+        let affixes = "SET UTF-8\nCOMPOUNDMIN 3\nCOMPOUNDFLAG c\nCOMPOUNDPERMITFLAG p\nSFX A Y 1\nSFX A 0 er/Bcp .\nSFX B Y 1\nSFX B 0 s/cp .\n", words = "3\nwork/Ac\nhome/c\nhelp/D\n"
+        check(try SpellingSamples.dictionary(affixes + "SFX D Y 1\nSFX D 0 er/B .\n", words), right: "homework homeworker homeworkers workerhome helpers", wrong: "workershome homehelpers")
         check(try SpellingSamples.dictionary(affixes + "COMPOUNDMORESUFFIXES\n", words), right: "homeworkers workershome", wrong: "")
     }
 
@@ -94,8 +147,8 @@ final class SpellingDictionaryTests: XCTestCase {
     }
 
     func testCapitalSharpS() throws {
-        let dictionary = try SpellingSamples.dictionary("SET UTF-8\nCHECKSHARPS\nKEEPCASE k\n", "2\nstraße\nmaß/k\n")
-        check(dictionary, right: "straße Straße STRASSE Maß MASS", wrong: "strasse STRAßEN MASSE")
+        let dictionary = try SpellingSamples.dictionary("SET UTF-8\nCHECKSHARPS\nKEEPCASE k\nCOMPOUNDFLAG c\n", "4\nstraße\nmaß/k\nFuß/c\nball/c\n")
+        check(dictionary, right: "straße Straße STRASSE Maß MASS Fußball FUSSBALL", wrong: "strasse STRAßEN MASSE Fussball FUSBALL")
     }
 
     func testAliasesTwoLetterFlagsAndTwoSuffixes() throws {
@@ -115,17 +168,21 @@ final class SpellingDictionaryTests: XCTestCase {
         check(dictionary, right: "work worker workers working", wrong: "works workings workerer")
     }
 
-    func testCircumfixesNeedBothEnds() throws {
+    func testEndingsOfACircumfixNeedItsStart() throws {
         let dictionary = try SpellingSamples.dictionary("""
         SET UTF-8
         CIRCUMFIX X
+        COMPOUNDFLAG c
         PFX A Y 1
-        PFX A 0 ge/X .
+        PFX A 0 ge/Xcp .
+        COMPOUNDPERMITFLAG p
         SFX B Y 2
-        SFX B 0 t/X .
-        SFX B 0 e .
-        """, "1\nlach/AB\n")
-        check(dictionary, right: "lach lache gelacht", wrong: "gelach lacht gelache")
+        SFX B 0 t/XC .
+        SFX B 0 e/C .
+        SFX C Y 1
+        SFX C 0 n/X .
+        """, "2\nlach/AB\nhaus/c\n")
+        check(dictionary, right: "lach lache lachen gelacht gelachtn gelach hausgelach hausgelachhaus", wrong: "lacht lachtn gelache gelachen hauslach")
     }
 
     func testIgnoredLettersStayInConditions() throws {
