@@ -184,6 +184,18 @@ def odd_cases(recorded, content, dice):
         yield f"unsigned attributes with {title}", message(content, own, value, unsigned=der(0xa1, extra)), own
         pinned = certificate(key.info(), extra=extra)
         yield f"certificate with {title}", message(content, pinned, value), pinned
+    deep = {"200 levels with length": nested(200, der), "200 levels without length": nested(200, ber)}
+    for count in (64, 65, 300):
+        deep[f"{count} elements in a list with length"] = der(0x30, NULL * count)
+        deep[f"{count} elements in a list without length"] = ber(0x30, NULL * count)
+        deep[f"{count} elements two lists down, without length"] = ber(0x30, ber(0x30, NULL * count))
+        deep[f"{count} elements in a list without length, inside one with length"] = der(0x30, ber(0x30, NULL * count))
+    for title, extra in deep.items():
+        yield f"revocations: {title}", message(content, own, value, revocations=der(0xa1, extra)), own
+        yield f"attribute: {title}", message(content, own, **signed(attribute(extra))), own
+        pinned = certificate(key.info(), extra=extra)
+        yield f"certificate: {title}", message(content, pinned, value), pinned
+        yield f"another certificate: {title}", message(content, own, value, others=certificate(key.info(), b"\6", extra=extra)), own
     for wrap in (der, ber):
         kind = "without length" if wrap is ber else "with length"
         for depth in range(1, 21):

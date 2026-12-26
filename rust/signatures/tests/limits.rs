@@ -130,6 +130,10 @@ fn endless(depth: usize) -> Vec<u8> {
     [&[0x30, 0x80].repeat(depth), NULL, &[0, 0].repeat(depth)].concat()
 }
 
+fn nested(depth: usize) -> Vec<u8> {
+    (0..depth).fold(NULL.to_vec(), |value, _| der(0x30, &value))
+}
+
 #[test]
 fn messages_end_at_32768_bytes() {
     let signer = Signer::recorded();
@@ -175,6 +179,9 @@ fn lists_end_at_64_elements() {
     let signer = Signer::recorded();
     assert!(signer.accepts_revocations(&NULL.repeat(64)));
     assert!(!signer.accepts_revocations(&NULL.repeat(65)));
+    let unread = [&[0x30, 0x80][..], &NULL.repeat(65), &[0, 0]].concat();
+    assert!(signer.accepts_revocations(&unread));
+    assert!(signer.accepts_certificate(&unread));
     assert!(signer.accepts_certificate(&NULL.repeat(64 - 7)));
     assert!(!signer.accepts_certificate(&NULL.repeat(65 - 7)));
 }
@@ -195,6 +202,8 @@ fn elements_nest_to_a_depth_of_16() {
     let signer = Signer::recorded();
     assert!(signer.accepts_revocations(&endless(12)));
     assert!(!signer.accepts_revocations(&endless(13)));
+    assert!(signer.accepts_revocations(&nested(200)));
+    assert!(signer.accepts_certificate(&nested(200)));
     assert!(signer.accepts_certificate(&endless(14)));
     assert!(!signer.accepts_certificate(&endless(15)));
 }

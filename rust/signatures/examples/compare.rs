@@ -57,7 +57,9 @@ fn check(kind: &str, bytes: &[Vec<u8>]) -> String {
 fn decode(text: &str) -> Vec<u8> {
     let digit = |byte: u8| (byte as char).to_digit(16).unwrap() as u8;
     text.as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| digit(pair[0]) << 4 | digit(pair[1]))
         .collect()
 }
