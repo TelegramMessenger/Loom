@@ -6,7 +6,7 @@ What Loom is, the build loop, what works without a host, what a document cannot 
 
 ## Mental model
 
-Loom is a declarative UI engine for macOS. A `.loom` file in a small SwiftUI-like language compiles to a validated, data-only document that renders natively with Core Animation layers.
+Loom is a declarative UI engine for macOS, Linux and Windows. A `.loom` file in a small SwiftUI-like language compiles to a validated, data-only document that renders natively: with Core Animation layers on macOS, through GPUI on Linux and Windows.
 
 1. A document is one `.loom` file: `state` slots, optional `component`s, `func`s, `type`s and `on` handlers, and a root view tree.
 2. State slots are the contract with the host. The host sets them; actions change them; `emit("event", …)` sends events out (the `state` topic).

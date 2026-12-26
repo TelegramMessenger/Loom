@@ -30,12 +30,15 @@ final class LoopKernelTests: XCTestCase {
     on w15(dt) { for i in range(count(recs)) { recs[i].x = recs[i].x ?? 0; recs[i].n = [recs[i].x, dt] } }
     state items = [["k": 1, "s": "a"], ["k": 2.5, "s": "b"], ["k": "z", "s": "c"], ["k": 4, "s": "d"]]
     state nums = map(range(20), i => i * 0.5)
+    state deep = map(range(8), i => ["x": i])
     on m1(dt) { ents = map(ents, e => ["x": e.x + e.vx * dt, "y": e.y, "vx": e.vx, "vy": e.vy, "tag": e.tag]) }
     on m2(dt) { nums = map(nums, g => g * 2 % 7 + dt) }
     on m3(dt) { recs = map(recs, r => (r.x ?? 0) > 3 ? ["x": (r.x ?? 0) - 1] : ["x": (r.x ?? 0) + 1, "z": 1]) }
     on m4(dt) { items = map(items, it => ["k": it.k + 1, "s": it.s]) }
     on m5(dt) { nums = map(nums, g => g + count(nums) * 0) }
     on m6(dt) { ents = map(ents, e => ["x": e.x, "y": e.y, "vx": e.vx, "vy": e.vy, "tag": e.tag]) }
+    on m7(dt) { deep = map(deep, r => ["x": r.x + 1, "n": [r.x, dt]]) }
+    on m8(dt) { recs = map(recs, r => ["w": r.x]) }
     VStack { Text("loops") }
     """
 
@@ -71,7 +74,7 @@ final class LoopKernelTests: XCTestCase {
             ("w1", [.double(0.25)]), ("w2", [.double(0.5)]), ("w3", [.int(1)]), ("w4", [.double(0.5)]), ("w5", [.int(0)]),
             ("w6", [.int(0)]), ("w7", [.double(0.5)]), ("w8", [.int(0)]), ("w9", [.int(50)]), ("w10", [.int(0)]),
             ("w11", [.int(0)]), ("w12", [.int(0)]), ("w13", [.int(0)]), ("w14", [.int(0)]), ("w15", [.double(1.5)]), ("w16", [.double(0.75)]), ("w17", [.double(0.5)]),
-            ("m1", [.double(0.5)]), ("m2", [.double(0.25)]), ("m3", [.int(0)]), ("m4", [.int(0)]), ("m5", [.int(0)]), ("m6", [.int(0)]),
+            ("m1", [.double(0.5)]), ("m2", [.double(0.25)]), ("m3", [.int(0)]), ("m4", [.int(0)]), ("m5", [.int(0)]), ("m6", [.int(0)]), ("m7", [.int(2)]), ("m8", [.int(0)]),
         ]
         for round in 0..<30 {
             for (name, args) in handlers {
@@ -151,6 +154,8 @@ final class LoopKernelTests: XCTestCase {
         state ents = map(range(40), i => ["x": i, "v": 1])
         on step(dt) { for i in range(count(ents)) { ents[i].x = ents[i].x + ents[i].v * dt } }
         on same(dt) { for i in range(count(ents)) { ents[i].v = 1 } }
+        on reshape(dt) { for i in range(count(ents)) { ents[i] = ["x": i, "n": [dt]] } }
+        on nest(dt) { ents = map(ents, e => ["x": e.x, "n": [dt]]) }
         VStack { Text("\\(ents[3].x)") }
         """, trust: .app)
         let flushes = Flushes()
@@ -167,6 +172,21 @@ final class LoopKernelTests: XCTestCase {
         XCTAssertEqual(flushes.count, 5)
         XCTAssertEqual(rt.loopKernels.count, 2)
         XCTAssertEqual(rt.value(of: "ents")?.asList?[3], .record(["x": .int(8), "v": .int(1)]))
+        for name in ["reshape", "nest"] {
+            for n in 1...18 {
+                rt.handle(name, [.int(n)])
+                _ = rt.flush()
+            }
+            let before = flushes.count
+            for _ in 1...2 {
+                rt.handle(name, [.int(4)])
+                XCTAssertEqual(flushes.count, before + 1, name)
+                _ = rt.flush()
+            }
+        }
+        XCTAssertEqual(rt.loopKernels.values.filter { $0.kernel.code.contains { $0.op == .stRec } }.map(\.deopts), [0])
+        XCTAssertEqual(rt.inPlaceKernels.values.map(\.deopts), [0])
+        XCTAssertEqual(rt.value(of: "ents")?.asList?[3], .record(["x": .int(3), "n": .list([.int(4)])]))
     }
 
     func testLoopKernelFallbackKeepsConditionallyAssignedLocals() throws {

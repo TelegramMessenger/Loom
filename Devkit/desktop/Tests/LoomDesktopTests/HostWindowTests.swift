@@ -1,16 +1,12 @@
 import LoomCompiler
-import LoomCore
 import XCTest
 @testable import LoomDesktop
 @testable import LoomRenderer
 
-final class HostWindowTests: XCTestCase {
-    private var folder = URL(fileURLWithPath: "/")
-    private var retitle: (String) -> Void = { _ in }
-
+final class HostWindowTests: DocumentsCase {
     override func setUpWithError() throws {
-        folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try super.setUpWithError()
+        size = CGSize(width: 400, height: 300)
         try write("page", #"""
         title "Page"
         state name = "Anna"
@@ -39,31 +35,9 @@ final class HostWindowTests: XCTestCase {
         meta presentation = "modal"
         Text("Card").frame(width: 100, height: 40).id("text")
         """#)
-        retitle = Desktop.retitle
+        time = 1
+        addTeardownBlock { [retitle = Desktop.retitle] in Desktop.retitle = retitle }
         Desktop.screen = try Desktop.start(with: Screen(Options([path("page")])))
-        draw()
-    }
-
-    override func tearDown() {
-        for (id, window) in Desktop.windows where id != 0 {
-            window.perform { Desktop.endDocuments() }
-            Desktop.windows[id] = nil
-        }
-        Desktop.window = Desktop.main
-        Desktop.endDocuments()
-        Desktop.retitle = retitle
-        try? FileManager.default.removeItem(at: folder)
-    }
-
-    private func path(_ name: String) -> String { folder.appendingPathComponent(name + ".loom").path }
-
-    private func write(_ name: String, _ source: String) throws { try source.write(toFile: path(name), atomically: true, encoding: .utf8) }
-
-    private func draw() { frame(400, 300, 1, 1) }
-
-    private func tap(_ id: String) throws {
-        let p = try XCTUnwrap(XCTUnwrap(Desktop.holder(of: id)).tapPoint(id))
-        for kind: UInt32 in 0...2 { mouse(kind, Float(p.x), Float(p.y), 0, 1, 0) }
         draw()
     }
 

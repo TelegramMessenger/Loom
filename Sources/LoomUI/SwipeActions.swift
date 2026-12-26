@@ -17,17 +17,6 @@ public struct LoomRevealIcon {
 
 public typealias LoomRevealIconFactory = (_ action: String, _ color: CGColor, _ maxSide: CGFloat, _ displayScale: CGFloat) -> LoomRevealIcon?
 
-final class LoomSwipeDragSession {
-    weak var element: Element?
-    let width: CGFloat
-    var samples = LoomSwipeSamples()
-
-    init(element: Element, width: CGFloat) {
-        self.element = element
-        self.width = width
-    }
-}
-
 struct LoomSwipeHeldEvent {
     let event: LoomInputEvent
     let point: CGPoint
@@ -602,44 +591,14 @@ extension LoomView {
         deepestElement(at: p) { $0.kind == .hscroll && !$0.style.pager && $0.contentSize.width > $0.frame.width + 1 } != nil
     }
 
-    static func isSwipeDrag(_ e: Element) -> Bool {
-        guard case let .record(options) = e.style.reveal else { return false }
-        return LoomSwipeOptionLists.drags(options)
-    }
-
-    private func beginSwipeDrag(_ e: Element, direction: CGFloat) -> Bool {
-        guard case let .record(options) = e.style.reveal, !e.style.disabled, e.style.onReveal != nil,
-              LoomSwipeOptionLists.allowsDrag(options, direction: direction, rightToLeft: e.rightToLeft) else { return false }
-        if let s = revealSession {
-            revealSession = nil
-            closeOther(s, CACurrentMediaTime())
-        }
-        if swipeDrag != nil { finishSwipeDrag(cancelled: true) }
-        let session = LoomSwipeDragSession(element: e, width: rect(of: e).width)
-        swipeDrag = session
-        session.samples.add(0, at: revealSampleClock())
-        emitSwipeDrag(session, phase: "began", translation: 0, velocity: 0)
-        return true
-    }
-
-    private func updateSwipeDrag(_ s: LoomSwipeDragSession, translation: CGFloat, velocity: CGFloat?) {
-        let now = revealSampleClock()
-        s.samples.add(translation, at: now)
-        emitSwipeDrag(s, phase: "changed", translation: translation, velocity: velocity ?? s.samples.velocity(at: now))
+    private func performSwipeDrag(_ action: Int32, _ e: Element, _ arguments: [Value]) {
+        runtime.perform(action: action, on: e, arguments: arguments)
     }
 
     func finishSwipeDrag(translation: CGFloat? = nil, velocity: CGFloat? = nil, cancelled: Bool) {
         guard let s = swipeDrag else { return }
         swipeDrag = nil
-        let now = revealSampleClock()
-        let v = velocity ?? s.samples.velocity(at: now)
-        emitSwipeDrag(s, phase: cancelled ? "cancelled" : "ended", translation: translation ?? s.samples.translation, velocity: v)
-    }
-
-    private func emitSwipeDrag(_ s: LoomSwipeDragSession, phase: String, translation: CGFloat, velocity: CGFloat) {
-        guard let e = s.element, let action = e.style.onReveal else { return }
-        let report = LoomSwipeSamples.report(phase: phase, translation: translation, velocity: velocity, width: s.width, rightToLeft: e.rightToLeft)
-        runtime.perform(action: action, on: e, arguments: [report])
+        s.finish(translation: translation, velocity: velocity, cancelled: cancelled, at: revealSampleClock(), perform: performSwipeDrag)
     }
 
     public var isRevealActive: Bool { revealSession != nil }
@@ -654,7 +613,18 @@ extension LoomView {
     }
 
     @discardableResult func beginReveal(_ e: Element, direction: CGFloat) -> Bool {
-        if LoomView.isSwipeDrag(e) { return beginSwipeDrag(e, direction: direction) }
+        if case let .record(options) = e.style.reveal, LoomSwipeOptionLists.drags(options) {
+            guard e.swipeFields != nil, LoomSwipeOptionLists.allowsDrag(options, direction: direction, rightToLeft: e.rightToLeft) else { return false }
+            if let s = revealSession {
+                revealSession = nil
+                closeOther(s, CACurrentMediaTime())
+            }
+            if swipeDrag != nil { finishSwipeDrag(cancelled: true) }
+            let session = LoomSwipeDragSession(width: rect(of: e).width) { [weak e] in e }
+            swipeDrag = session
+            session.begin(at: revealSampleClock(), perform: performSwipeDrag)
+            return true
+        }
         let now = CACurrentMediaTime()
         let row = e.renderObject as? CALayer
         if let s = revealSession, s.element !== e || s.row !== row {
@@ -691,7 +661,7 @@ extension LoomView {
 
     public func updateReveal(translation: CGFloat, velocity: CGFloat? = nil) {
         if let d = swipeDrag {
-            updateSwipeDrag(d, translation: translation, velocity: velocity)
+            d.move(translation, velocity: velocity, at: revealSampleClock(), perform: performSwipeDrag)
             return
         }
         guard let s = revealSession, s.motion.state == .dragging else { return }

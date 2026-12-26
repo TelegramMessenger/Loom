@@ -6,7 +6,7 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class InterfaceDirectionTests: XCTestCase {
+final class InterfaceDirectionTests: HeldMotionTestCase {
     private static let row = """
     HStack(spacing: 0) { Rect().frame(width: 30, height: 10).id("first") if env.rtl { Rect().frame(width: 10, height: 10).id("turned") } Spacer() }.fillWidth()
     """

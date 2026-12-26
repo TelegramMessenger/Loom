@@ -9,6 +9,7 @@ public struct ChartPreviewState {
     private var interactiveVisibleOverride: [String]?
     private var selection = ChartRangeSelection()
     private var configuredRange: Value = .null
+    private var configuredVisible: Value = .null
     private var pieZoom: ChartPieZoom?
     public var pieData: ChartData? { pieZoom?.data }
     private var drag: ChartPreviewInteraction.Drag?
@@ -16,6 +17,10 @@ public struct ChartPreviewState {
     public var isPaged: Bool { isPieZoomed || options.paged }
 
     public init() {}
+
+    public func matches(data: ChartData, type: ChartType, options: ChartOptions, range: Value, visible: Value) -> Bool {
+        data == self.data && type == chartType && options == self.options && range == configuredRange && visible == configuredVisible
+    }
 
     public mutating func configure(data nextData: ChartData, type nextType: ChartType, options nextOptions: ChartOptions,
                             range value: Value, visible: Value) -> Bool {
@@ -29,6 +34,7 @@ public struct ChartPreviewState {
         self.chartType = nextType
         self.options = nextOptions
         configuredRange = value
+        configuredVisible = visible
         selection.configure(ChartRange.parse(configuredRange, minRange: options.minRange), zoomed: options.zoomed, changedData: changedData)
         visibleMask = ChartInteractiveModel.visibility(visible, overrideIDs: interactiveVisibleOverride, series: nextData.series)
         return changedData

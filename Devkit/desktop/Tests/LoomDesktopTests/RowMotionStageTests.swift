@@ -108,8 +108,7 @@ final class RowMotionStageTests: DesktopStageTestCase {
         shown = time
         let hostTime = hostStart + time
         LoomHostMotion.now = { hostTime }
-        stage.arrange(in: size, scale: 1, time: start + time)
-        stage.screen.frame(size, scale: 1, time: start + time)
+        stage.draw(in: size, at: start + time)
     }
 
     private func check(_ tops: [Int], at time: Double, after change: (() -> Void)? = nil, line: UInt = #line) throws {

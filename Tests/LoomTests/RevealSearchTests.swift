@@ -75,6 +75,12 @@ final class RevealSearchTests: XCTestCase {
         }
     }
 
+    func testARowAtTheEndOfALongChoiceIsFound() throws {
+        let kinds = (0..<40).map { "if row == \($0) { Text(\"Row\").id(\"row-\" + row) }" }.joined(separator: " else ")
+        let runtime = LoomRuntime(document: try LoomCompiler.compile("List { for row in range(40) key row { \(kinds) } }"), trust: .app)
+        for row in [39, 35, 1] { XCTAssertEqual(runtime.realizeRow(withId: "row-\(row)").flatMap(runtime.rowKey), .int(row)) }
+    }
+
     func testAnIDThatLosesOrChangesItsStartIsFound() throws {
         func key(of asked: String, _ id: String, _ start: Value, _ cells: [Value]) throws -> Value? {
             let rows: [Value] = [.record(["key": 0, "start": "other", "cells": ["1", "2"]]), .record(["key": 1, "start": start, "cells": .list(cells)])]

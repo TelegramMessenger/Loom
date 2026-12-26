@@ -37,6 +37,7 @@ final class StepSliderLayer: LoomLayer {
     private var colors: Palette?
     private var images: ((String) -> CGImage?)?
     private var mirrored = false
+    private var laidOutScale: CGFloat = 0
     private var textsMirrored = false
     var now: () -> CFTimeInterval = { CACurrentMediaTime() }
     var schedule: (TimeInterval, DispatchWorkItem) -> Void = { DispatchQueue.main.asyncAfter(deadline: .now() + $0, execute: $1) }
@@ -74,7 +75,7 @@ final class StepSliderLayer: LoomLayer {
         let nextColors = Palette(accent: theme.color(nil, default: "accent"), gray: theme.color(nil, default: "secondary"), text: theme.color(nil, default: "text"), card: theme.color(nil, default: "card"), border: theme.color(nil, default: "separator"))
         let nextBox = e.textLayout as? StepSliderBox
         let nextMirrored = e.style.flipsForRightToLeft
-        let changed = nextOptions != options || nextTitled != titled || insets != e.style.logicalPadding || box !== nextBox || colors != nextColors || nextMirrored != mirrored
+        let changed = nextOptions != options || nextTitled != titled || insets != e.style.logicalPadding || box !== nextBox || colors != nextColors || nextMirrored != mirrored || contentsScale != laidOutScale
         mirrored = nextMirrored
         options = nextOptions
         titled = nextTitled
@@ -94,6 +95,7 @@ final class StepSliderLayer: LoomLayer {
         let markerWidths = (box?.markers ?? []).map { $0.size.width }
         let g = LoomStepSliderGeometry(size: bounds.size, count: options.count, insets: insets, titled: titled, markerWidths: markerWidths, scale: contentsScale)
         geometry = g
+        laidOutScale = contentsScale
         LoomLayerTransaction.begin(animated: false)
         lensHost.bounds = bounds
         lensHost.position = .zero

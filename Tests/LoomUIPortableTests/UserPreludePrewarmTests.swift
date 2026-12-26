@@ -24,8 +24,7 @@ extension UserPreludeTests {
         var data = try Data(contentsOf: url)
         data[data.count - 1] ^= 0xff
         try data.write(to: url)
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed(components: nil)
         XCTAssertEqual(store.status(id: "settings.main"), .applied, "the warm-up trusts the signed header and leaves the body for the first open")
         let bundled = try bundled("settings.main")
         let counts = try counted(store) {
@@ -51,8 +50,7 @@ extension UserPreludeTests {
         data = LoomUserPrelude.lengthPrefix(json.count) + json + data.subdata(in: (4 + length)..<data.count)
         try data.write(to: url)
         let compiles = counter.counts.background
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed(components: nil)
         XCTAssertEqual(store.status(id: "settings.main"), .applied)
         XCTAssertEqual(counter.counts.background, compiles + 1, "an unsigned header is ignored and the screen compiles again")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: try bundled("settings.main")).0), "40")
@@ -114,9 +112,7 @@ extension UserPreludeTests {
         let main = "state on = false\nstate next = \"\"\nText(pageInset).onTap { next = \"settings.rows\" }"
         sources["settings.main"] = main
         servedSources["settings.main"] = main
-        try writeComponents("let pageInset = 40\nlet rowInset = 9")
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed(components: "let pageInset = 40\nlet rowInset = 9")
         _ = resolver.resolve(id: "settings.main", bundled: try bundled("settings.main"))
         XCTAssertTrue(store.waitUntilIdle())
         XCTAssertEqual(store.counters.prewarms, 1)
@@ -133,9 +129,7 @@ extension UserPreludeTests {
         let main = "state on = false\nstate next = \"\"\nText(pageInset).onTap { next = \"settings.rows\" }"
         sources["settings.main"] = main
         servedSources["settings.main"] = main
-        try writeComponents("let pageInset = 40\nlet rowInset = 9")
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed(components: "let pageInset = 40\nlet rowInset = 9")
         let opened = try bundled("settings.main")
         func scans(_ document: Document? = nil) -> Int {
             let before = store.childScanCount
@@ -187,9 +181,7 @@ extension UserPreludeTests {
         let main = "state on = false\nstate next = \"\"\nText(pageInset).onTap { next = \"settings.rows\" }"
         sources["settings.main"] = main
         servedSources["settings.main"] = main
-        try writeComponents("let pageInset = 40\nlet rowInset = 9")
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed(components: "let pageInset = 40\nlet rowInset = 9")
         let opened = try bundled("settings.main")
         let rows = try bundled("settings.rows")
         func prewarm() {
@@ -214,8 +206,7 @@ extension UserPreludeTests {
         LoomScreenResolver.activeSkin = {
             LoomScreenResolver.Skin(prelude: skinned, source: source, isLocked: { _ in false }, replacement: { _ in nil }, failed: { _ in false })
         }
-        store.componentsChanged()
-        XCTAssertTrue(store.waitUntilIdle())
+        settle(store) { $0.componentsChanged() }
         prewarm()
         XCTAssertEqual(text(resolver.resolve(id: "settings.rows", bundled: rows).0), "3", "a skin switch drops every prewarmed copy")
     }
@@ -228,8 +219,7 @@ extension UserPreludeTests {
         LoomScreenResolver.activeSkin = { skin }
         defer { LoomScreenResolver.activeSkin = nil }
         let before = counter.counts.background
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed(components: nil)
         XCTAssertGreaterThan(counter.counts.background, before, "the screen that names the changed component compiles once")
         XCTAssertEqual(store.status(id: "settings.rows"), .applied)
         let rows = try bundled("settings.rows")

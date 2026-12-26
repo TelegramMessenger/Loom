@@ -910,6 +910,16 @@ fn visible_tail(all: &[Item], viewport: Bounds<Pixels>, scale: f32) -> &[Item] {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    static PAINTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub fn painted_items() -> usize {
+    PAINTED.get()
+}
+
 fn clip_run_end(items: &[Item], start: usize) -> usize {
     let clip = items[start].clip;
     let mut end = start + 1;
@@ -947,6 +957,8 @@ impl Scene {
             let run = &items[i..end];
             window.with_content_mask(Some(ContentMask { bounds: clip }), |window| {
                 for (at, item) in (i..).zip(run).filter(|(_, item)| !item.is_outside()) {
+                    #[cfg(test)]
+                    PAINTED.set(PAINTED.get() + 1);
                     let turned = turning.next_if(|cycling| cycling.item == at).map(|cycling| cycling.color(self.colors(), self.time));
                     let mut paint = |window: &mut Window| match item.curve {
                         _ if let (Shape::Path(outline, _), Some(color)) = (&item.shape, turned) => outline.paint(&Fill::Solid(color), stops, window),

@@ -23,9 +23,20 @@ enum Content {
     Other,
     Offbeat,
     Gone,
+    Parts,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    Block([f32; 4], f32, u32),
+    Line([f32; 4], u32),
+    Cut([f32; 4]),
+    Faded,
+    Mixed([f32; 4], u32),
 }
 
 thread_local! {
+    static PARTS: RefCell<Vec<Part>> = const { RefCell::new(Vec::new()) };
     static CONTENT: Cell<Content> = const { Cell::new(Content::Bare) };
     static STAGED: Cell<u32> = const { Cell::new(0) };
     static PLAYED: Cell<bool> = const { Cell::new(false) };
@@ -45,6 +56,34 @@ fn wheel(x: f32, y: f32, time: f64, every: f64, colors: &[u32]) {
         loom_path_line(x + 7. * first as f32 + 3., y + 14.);
         PLAYED.set(PLAYED.get() & loom_path_cycle(ring[first..][..colors.len()].into(), time, every));
         loom_path_stroke(ring[first + turn], 3.3, 1, 1);
+    }
+}
+
+fn show(part: &Part) {
+    match *part {
+        Part::Block([x, y, w, h], radius, color) => loom_quad(x, y, w, h, radius, radius, radius, radius, color, 0., 0),
+        Part::Line([x, y, w, h], color) => {
+            loom_path_begin();
+            loom_path_move(x, y);
+            loom_path_line(x + w, y + h);
+            loom_path_stroke(color, 3., 1, 1);
+        }
+        Part::Cut([x, y, w, h]) => {
+            loom_clip_push(x, y, w, h);
+            block(x - 4., y - 4., w, h, 0xff8040c0);
+            block(x + 6., y + 6., w, h, 0x4080ffc0);
+            loom_clip_pop();
+        }
+        Part::Faded => {
+            loom_fade_begin();
+            block(4., 4., 30., 40., 0x208020ff);
+            block(24., 4., 30., 40., 0x802020ff);
+            loom_fade_end(0.4);
+        }
+        Part::Mixed([x, y, w, h], color) => {
+            loom_blend(1, false);
+            loom_quad(x, y, w, h, 0., 0., 0., 0., color, 0., 0);
+        }
     }
 }
 
@@ -134,6 +173,7 @@ extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
             loom_path_stroke(COLORS[turn] & 0xffffff00 | 0x40, 3.3, 1, 1);
         }
         Content::Gone => {}
+        Content::Parts => PARTS.with_borrow(|parts| parts.iter().for_each(show)),
     }
     if !PLAYED.get() {
         let every = if content == Content::Two { 0.01 } else { EVERY };
@@ -368,4 +408,84 @@ fn every_step_is_staged_while_a_screen_reader_listens() {
     stand.repaint();
     (1..=4).for_each(|step| stand.pass(moment(step)));
     assert!(stand.painted().0 - before.0 >= 5);
+}
+
+impl Stand {
+    fn change(&mut self, parts: &[Part]) -> usize {
+        PARTS.set(parts.to_vec());
+        loom_host_redraw();
+        self.cx.update_window(self.window, |_, window, cx| settle(window, cx)).unwrap();
+        let before = painted_items();
+        self.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+        painted_items() - before
+    }
+}
+
+fn whole(parts: &[Part], scale: f32) -> Vec<u8> {
+    PARTS.set(parts.to_vec());
+    Stand::new(Content::Parts, scale).pixels()
+}
+
+#[test]
+fn a_blinking_block_paints_only_itself() {
+    let _guard = exclusive();
+    let still: Vec<Part> = (0..60).map(|at| Part::Block([(at % 10) as f32 * 11., (at / 10) as f32 * 12., 9., 9.], 2., 0x3390ec80)).collect();
+    let caret = |shown: bool| if shown { [&still[..40], &[Part::Block([30., 30., 2., 14.], 0., 0xff0000ff)], &still[40..]].concat() } else { still.clone() };
+    let shots = [false, true].map(|shown| whole(&caret(shown), 2.));
+    PARTS.set(still.clone());
+    let mut stand = Stand::new(Content::Parts, 2.);
+    let counts: Vec<usize> = (0..8).map(|blink| {
+        let count = stand.change(&caret(blink % 2 == 0));
+        assert!(stand.pixels() == shots[usize::from(blink % 2 == 0)], "blink {blink}");
+        count
+    }).collect();
+    assert!(counts[0] > 60 && counts[1..].iter().all(|count| *count <= 2), "{counts:?}");
+}
+
+#[test]
+fn a_changed_part_shows_what_a_whole_frame_shows() {
+    let _guard = exclusive();
+    let mut seed = 0x9e37_79b9_u32;
+    let mut next = move |most: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed % most
+    };
+    let mut part = move || {
+        let mut at = |most: u32| next(most) as f32;
+        let area = [at(100), at(70), 4. + at(50), 4. + at(40)];
+        let color = next(0xffffff) << 8 | [0xff, 0xff, 0x80, 0x30][next(4) as usize];
+        (match next(12) {
+            0 => Part::Faded,
+            1 => Part::Cut(area),
+            2 => Part::Mixed(area, color),
+            3 | 4 => Part::Line(area, color),
+            _ => Part::Block(area, [0., 0., 6.][next(3) as usize], color),
+        }, next(1 << 16) as usize)
+    };
+    let mut kept = 0;
+    for scale in [1., 1.5, 2.] {
+        let mut parts: Vec<Part> = (0..40).map(|_| part().0).collect();
+        PARTS.set(parts.clone());
+        let mut stand = Stand::new(Content::Parts, scale);
+        let mut shown = Vec::new();
+        for step in 0..160 {
+            let (new, at) = part();
+            let place = if step % 16 == 0 { at % parts.len() } else { 17 + at % 3 };
+            match at % 5 {
+                0 => parts.insert(place, new),
+                1 if parts.len() > 30 => _ = parts.remove(place),
+                _ => parts[place] = new,
+            }
+            let count = stand.change(&parts);
+            kept += usize::from(count < parts.len() / 2);
+            shown.push((parts.clone(), stand.pixels()));
+        }
+        drop(stand);
+        for (step, (parts, pixels)) in shown.into_iter().enumerate() {
+            assert!(pixels == whole(&parts, scale), "step {step} at {scale}");
+        }
+    }
+    assert!(kept > 60, "{kept}");
 }

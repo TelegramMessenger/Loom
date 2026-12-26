@@ -176,8 +176,8 @@ final class SliderDirectionTests: LoomUITestCase {
         let layer = try XCTUnwrap(view.element(id: "slider")?.renderObject as? StepSliderLayer)
         let superlayer = try XCTUnwrap(layer.superlayer)
         let line = layer.convert(layer.accentLine.frame, to: superlayer)
-        XCTAssertEqual(line.minX - layer.frame.minX, 20, accuracy: 0.001)
-        XCTAssertEqual(layer.frame.maxX - line.maxX, 60, accuracy: 0.001)
+        XCTAssertEqual(line.minX - layer.frame.minX, 36, accuracy: 0.001)
+        XCTAssertEqual(layer.frame.maxX - line.maxX, 76, accuracy: 0.001)
     }
 }
 

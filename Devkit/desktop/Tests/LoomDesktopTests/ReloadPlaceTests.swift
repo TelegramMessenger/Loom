@@ -56,8 +56,7 @@ final class ReloadPlaceTests: XCTestCase {
 
     private func draw() {
         for _ in 0..<3 {
-            stage.arrange(in: size, scale: 1, time: 0)
-            stage.screen.frame(size, scale: 1, time: 0)
+            stage.draw(in: size)
         }
     }
 

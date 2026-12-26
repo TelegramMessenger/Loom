@@ -66,7 +66,7 @@ A host calls `Desktop.openWindow(screen)`. Work that changes a screen of another
 
 `HostWindow.place` is the frame of a window and whether it is maximized or full screen, and `placeChanged` hears each change. A maximized or full screen window keeps the frame it returns to. `openWindow(screen, at: place, minimumSize: size)` opens a window there, and `Desktop.main.start(at:minimumSize:)` does it for the first window before `Desktop.run`. A frame that no screen shows, or whose top is above the screen, opens in the middle of the main one. A frame that is larger than the part of its screen without the taskbar is cut to that part, as on macOS, unless the screens beside it hold the rest. Wayland hides the position of a window from programs, so only the size and the state come back there. On X11 the window manager can choose the position of a window that opened maximized or full screen and then left that state. A desktop can ignore a size, a position or a minimum size.
 
-`emit("fullScreen", true)` and `emit("fullScreen", false)` turn full screen on and off for the window of the document, and `emit("fullScreen")` toggles it. It needs `app` trust. A host calls `window.setFullScreen(_:)` on an open window, or opens it with a `fullScreen` place. A host on macOS can pass `buttons:` to `LoomHostProgram.run`: the document then covers the title bar, the buttons of the window stand at that point, and a press on the background moves the window. `--min-size WxH` limits the first window, and `--place file.json` opens it where it was and keeps its place in the file when LoomDesktop ends. `demo/fullscreen.loom` shows both.
+`emit("fullScreen", true)` and `emit("fullScreen", false)` turn full screen on and off for the window of the document, and `emit("fullScreen")` toggles it. It needs `app` trust. A host calls `window.setFullScreen(_:)` on an open window, or opens it with a `fullScreen` place. A host on macOS can pass `buttons:` to `LoomHostProgram.run`: the document then covers the title bar, the buttons of the window stand at that point, and a press on the background moves the window. `--min-size WxH` limits the first window, and `--place file.json` opens it where it was. LoomDesktop saves the frame and state 0.3 seconds after the last change and again at exit, including when Windows ends the session. A capture or an explicit `--size` leaves the file alone. `demo/fullscreen.loom` shows both.
 
 A compositor that draws no frame, as GNOME on Wayland does, leaves it to the program. The window of an app then has a bar of 36 points above its content with the title and the buttons that the settings of the desktop name. The bar moves the window, a double click maximizes it and a right click opens the window menu. A band of 5 points inside each free edge resizes it. In full screen there is no bar, and a maximized window has no resize bands. There is no shadow. The bar takes the background color of the window. A program that draws documents without a stage keeps its window as it was.
 
@@ -731,6 +731,10 @@ Run `/usr/bin/python3 Tests/session/linux.py swift test --filter SessionTests` i
 
 `Platform.current.secrets` keeps each secret in a file of its own under `%LOCALAPPDATA%\<app>\Secrets`, where `<app>` is the ID given to `WindowsPlatform.install(app:name:)`. Windows encrypts it for the signed-in user through `DataProtectionProvider`. A file copied to another user or renamed to another service or account doesn't open. The names of services and accounts are not encrypted.
 
+## Windows glass shaders
+
+Direct3D has no cache for compiled shaders, so LoomDesktop keeps those of the glass in `%LOCALAPPDATA%\<app>\Shaders`, and the second start has glass from its first frames. A damaged or missing file is compiled and written again. `cargo test --features capture --lib shader_tests -- --ignored` in `Devkit/gpui` opens a window and checks that the files are there.
+
 ## Windows signatures
 
 `Platform.current.codeSigning` is `WindowsCodeSigning` of PlatformServices. It checks an RSA or ECDSA signature over SHA-256 with the certificate that the caller gives, and reads the signer of a program from its embedded Authenticode signature. LoomDesktop starts no helpers from signed folders, so `service` returns `nil`.
@@ -769,7 +773,7 @@ A running preview has a thread of its own. A window is drawn with `PrintWindow`,
 
 A page keeps its data in the `Web` folder of the app. A private one uses InPrivate mode. Pages with an own scheme have a folder of their own, because WebView2 fixes the schemes for each folder. Saved passwords, autofill, downloads, sign-in dialogs of servers and links into other programs are off. A page asks again for the camera and the microphone each time.
 
-A click or Tab gives the keys to the page. Tab goes into the page when nothing in Loom has the focus, and comes back after the last field of the page. A press beside the page takes the keys back, and a page that had them gets them again when the window becomes active.
+A click or Tab gives the keys to the page. Tab goes into the page when nothing in Loom has the focus, and comes back after the last field of the page. A press beside the page takes the keys back, and a page that had them gets them again when the window becomes active. `LOOM_KEYBOARD_SMOKE=1` lets `WebPaneTests` check that on Windows with a window of its own, which it minimises and covers with a message box.
 
 The handlers of the window hear a press anywhere in the page, also in a frame. On Windows it comes from `WM_PARENTNOTIFY`, so a script can't fake one.
 

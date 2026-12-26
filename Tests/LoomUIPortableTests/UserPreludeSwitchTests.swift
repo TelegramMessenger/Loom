@@ -60,14 +60,12 @@ extension UserPreludeTests {
         let first = active
         LoomScreenResolver.activeSkin = { active }
         defer { LoomScreenResolver.activeSkin = nil }
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed(components: nil)
         let main = try bundled("settings.main")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: main).0), "23")
 
         active = nil
-        store.componentsChanged()
-        XCTAssertTrue(store.waitUntilIdle())
+        settle(store) { $0.componentsChanged() }
         XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: main).1, .bundled)
         let compiled = store.compiles
 
@@ -128,8 +126,7 @@ extension UserPreludeTests {
         _ = install(store)
         for inset in 21...25 {
             active = skin(inset: inset, file: "s\(inset)")
-            store.componentsChanged()
-            XCTAssertTrue(store.waitUntilIdle())
+            settle(store) { $0.componentsChanged() }
         }
         XCTAssertEqual(store.stashedKeys.count, 2)
     }
@@ -148,8 +145,7 @@ extension UserPreludeTests {
                       screens: { [weak self] completion in completion(self?.screens()) }, warm: false)
         XCTAssertTrue(store.isPrimed)
         XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: main).1, .userPrelude(skinFile), "the first frame takes the last build's copy")
-        store.refresh()
-        XCTAssertTrue(store.waitUntilIdle())
+        settle(store) { $0.refresh() }
         XCTAssertGreaterThan(store.compiles, 0, "the warm-up compiles again for the new build")
         let (document, origin) = resolver.resolve(id: "settings.main", bundled: main)
         XCTAssertEqual(origin, .userPrelude(skinFile))
@@ -169,8 +165,7 @@ extension UserPreludeTests {
         defer { LoomScreenResolver.activeSkin = nil }
         for id in ["settings.locked", "settings.main"] { sources[id] = sources["player"] }
         servedSources = sources
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed(components: nil)
         let player = try bundled("player")
         for id in ["player", "settings.locked", "settings.main"] {
             let (document, origin) = resolver.resolve(id: id, bundled: player)
@@ -197,8 +192,7 @@ extension UserPreludeTests {
 
         let imported = skin("Skins/mine.tgskin", official: false)
         LoomScreenResolver.activeSkin = { imported }
-        store.componentsChanged()
-        XCTAssertTrue(store.waitUntilIdle())
+        settle(store) { $0.componentsChanged() }
         let failure = resolver.resolve(id: "player", bundled: player).1
         guard case .userPreludeFallback = failure else { return XCTFail("an imported skin never keeps it") }
         XCTAssertFalse(LoomScreenOrigin.userPrelude(imported.source).isOfficialSkin)

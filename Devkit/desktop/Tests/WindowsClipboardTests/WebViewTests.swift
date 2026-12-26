@@ -118,11 +118,16 @@ final class WebViewTests: XCTestCase {
 
     override func setUpWithError() throws { try XCTSkipUnless(HostWebViews.isAvailable, "WebView2 isn't installed") }
 
-    func testAPageLoadsInTheOrderOfTheContractAndSendsAMessage() {
-        let browser = Browser()
-        defer { browser.view.close() }
-        browser.load("one")
+    private func loaded(_ page: String, _ store: PlatformWebStore = .ephemeral) -> Browser {
+        let browser = Browser(store: store)
+        addTeardownBlock { browser.view.close() }
+        browser.load(page)
         browser.wait()
+        return browser
+    }
+
+    func testAPageLoadsInTheOrderOfTheContractAndSendsAMessage() {
+        let browser = loaded("one")
         XCTAssertEqual(browser.take().filter { !$0.hasPrefix("title") }, ["address one", "decide one", "started", "committed", "finished"])
         XCTAssertEqual(browser.messages, [PlatformWebMessage(body: ["event": "ready", "raw": "undefined"], isMainFrame: true, origin: PlatformWebOrigin(scheme: "site", host: "pages", port: nil))])
         XCTAssertEqual(browser.ask("return 2 + 3") as? Int, 5)
@@ -130,10 +135,7 @@ final class WebViewTests: XCTestCase {
     }
 
     func testALinkAFragmentAndTheHistory() {
-        let browser = Browser()
-        defer { browser.view.close() }
-        browser.load("one")
-        browser.wait()
+        let browser = loaded("one")
         _ = browser.take()
         browser.click("link")
         browser.wait()
@@ -149,10 +151,7 @@ final class WebViewTests: XCTestCase {
     }
 
     func testARefusedLinkStaysOnThePage() {
-        let browser = Browser()
-        defer { browser.view.close() }
-        browser.load("one")
-        browser.wait()
+        let browser = loaded("one")
         _ = browser.take()
         browser.allows = { _ in false }
         browser.click("link")
@@ -163,10 +162,7 @@ final class WebViewTests: XCTestCase {
     }
 
     func testAFrameAndASandboxedPageHaveNoOrigin() {
-        let browser = Browser()
-        defer { browser.view.close() }
-        browser.load("frame")
-        browser.wait()
+        let browser = loaded("frame")
         XCTAssertEqual(browser.messages, [PlatformWebMessage(body: ["event": "ready", "raw": "undefined"], isMainFrame: false, origin: nil)])
         _ = browser.take()
         browser.messages = []
@@ -176,10 +172,7 @@ final class WebViewTests: XCTestCase {
     }
 
     func testDialogsAreAnswered() {
-        let browser = Browser()
-        defer { browser.view.close() }
-        browser.load("ask")
-        browser.wait()
+        let browser = loaded("ask")
         XCTAssertTrue(browser.log.contains("confirm Sure?"))
         XCTAssertEqual(browser.messages.first?.fields, ["event": "trueobject"])
     }
@@ -187,10 +180,8 @@ final class WebViewTests: XCTestCase {
     func testStoresAreSeparateAndAPrivateOneKeepsNothing() {
         let id = Foundation.UUID()
         func value(_ store: PlatformWebStore, writes: Bool) -> String? {
-            let browser = Browser(store: store)
+            let browser = loaded("two", store)
             defer { browser.view.close() }
-            browser.load("two")
-            browser.wait()
             if writes { _ = browser.ask("localStorage.setItem('key', 'kept')") }
             return browser.ask("return String(localStorage.getItem('key'))") as? String
         }
@@ -202,73 +193,54 @@ final class WebViewTests: XCTestCase {
     }
 
     func testThePageFollowsItsPlaceInTheWindow() throws {
-        let name = Array("STATIC".utf16) + [0]
-        let window = try XCTUnwrap(CreateWindowExW(0, name, nil, DWORD(WS_OVERLAPPEDWINDOW), 0, 0, 400, 300, nil, nil, nil, nil))
-        defer { DestroyWindow(window) }
-        let browser = Browser()
-        browser.load("two")
-        browser.wait()
-        XCTAssertNil(GetWindow(window, UINT(GW_CHILD)))
-        let page = try XCTUnwrap(HostWebViews.lastPage)
-        page.settle(in: UInt64(UInt(bitPattern: window)), area: CGRect(x: 10, y: -20, width: 200, height: 100), clip: CGRect(x: 10, y: 0, width: 200, height: 80))
-        let pane = try XCTUnwrap(GetWindow(window, UINT(GW_CHILD)))
-        var rect = RECT()
-        GetClientRect(pane, &rect)
-        XCTAssertEqual([rect.right, rect.bottom], [200, 80])
-        XCTAssertEqual(try XCTUnwrap(browser.ask("return innerWidth * devicePixelRatio") as? Double), 200, accuracy: 2)
-        browser.view.close()
-        XCTAssertNil(GetWindow(window, UINT(GW_CHILD)))
+        try showing("two") { shown in
+            XCTAssertNil(GetWindow(shown.window, UINT(GW_CHILD)))
+            shown.settle(CGRect(x: 10, y: -20, width: 200, height: 100), clip: CGRect(x: 10, y: 0, width: 200, height: 80))
+            var rect = RECT()
+            GetClientRect(try XCTUnwrap(GetWindow(shown.window, UINT(GW_CHILD))), &rect)
+            XCTAssertEqual([rect.right, rect.bottom], [200, 80])
+            XCTAssertEqual(try XCTUnwrap(shown.browser.ask("return innerWidth * devicePixelRatio") as? Double), 200, accuracy: 2)
+            shown.browser.view.close()
+            XCTAssertNil(GetWindow(shown.window, UINT(GW_CHILD)))
+        }
     }
 
     func testKeysGoToThePageUntilTabOrTheAppTakesThem() throws {
-        let pane = Pane()
-        HostWebViews.makePane = { pane }
-        defer { HostWebViews.makePane = { nil } }
-        let window = try XCTUnwrap(CreateWindowExW(DWORD(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW), Array("STATIC".utf16) + [0], nil, DWORD(WS_POPUP) | DWORD(WS_VISIBLE), -4000, -4000, 400, 300, nil, nil, nil, nil))
-        defer { DestroyWindow(window) }
-        let browser = Browser()
-        defer { browser.view.close() }
-        browser.load("fields")
-        browser.wait()
-        let page = try XCTUnwrap(HostWebViews.lastPage)
-        page.settle(in: UInt64(UInt(bitPattern: window)), area: CGRect(x: 0, y: 0, width: 400, height: 300), clip: CGRect(x: 0, y: 0, width: 400, height: 300))
-        func active() -> String { browser.ask("return document.activeElement.id + '=' + document.activeElement.value") as? String ?? "" }
-        func until(_ done: () -> Bool, line: UInt = #line) {
-            let end = Date(timeIntervalSinceNow: 10)
-            while !done(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
-            XCTAssertTrue(done(), "\(pane.log) \(active())", line: line)
+        try typing(in: "fields") { typing in
+            let page = typing.page
+            func active() -> String { typing.browser.ask("return document.activeElement.id + '=' + document.activeElement.value") as? String ?? "" }
+            func until(_ done: () -> Bool, line: UInt = #line) {
+                let end = Date(timeIntervalSinceNow: 10)
+                while !done(), Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+                XCTAssertTrue(done(), "\(typing.pane.log) \(active())", line: line)
+            }
+            for unit in "ab".utf16 { PostMessageW(GetFocus(), UINT(WM_CHAR), WPARAM(unit), 1) }
+            until { active() == "first=ab" }
+            typing.press(VK_TAB)
+            until { active() == "last=" }
+            XCTAssertEqual(typing.pane.log, [])
+            typing.press(VK_TAB)
+            until { typing.pane.log == ["next"] && !page.hasFocus }
+            XCTAssertEqual(GetFocus(), typing.window)
+            page.focus(step: -1)
+            until { page.hasFocus && active() == "last=" }
+            page.unfocus()
+            until { !page.hasFocus }
+            XCTAssertEqual(GetFocus(), typing.window)
+            page.focus()
+            until { page.hasFocus }
+            typing.browser.view.close()
+            XCTAssertEqual(GetFocus(), typing.window)
         }
-        func type(_ text: String) { for unit in text.utf16 { PostMessageW(GetFocus(), UINT(WM_CHAR), WPARAM(unit), 1) } }
-        func tab() {
-            PostMessageW(GetFocus(), UINT(WM_KEYDOWN), WPARAM(VK_TAB), 1)
-            PostMessageW(GetFocus(), UINT(WM_KEYUP), WPARAM(VK_TAB), LPARAM(bitPattern: 0xC000_0001))
-        }
-
-        page.focus(step: 1)
-        until { page.hasFocus }
-        until { active() == "first=" }
-        type("ab")
-        until { active() == "first=ab" }
-        tab()
-        until { active() == "last=" }
-        XCTAssertEqual(pane.log, ["focus"])
-        tab()
-        until { pane.log == ["focus", "next"] && !page.hasFocus }
-        XCTAssertEqual(GetFocus(), window)
-        page.focus(step: -1)
-        until { page.hasFocus && active() == "last=" }
-        page.unfocus()
-        until { !page.hasFocus }
-        XCTAssertEqual(GetFocus(), window)
-        page.focus()
-        until { page.hasFocus }
-        browser.view.close()
-        XCTAssertEqual(GetFocus(), window)
     }
 
-    private struct Typing {
+    private struct Shown {
         let pane: Pane
         let browser: Browser
+        let page: HostWebPage
+        let window: HWND
+
+        func settle(_ area: CGRect, clip: CGRect) { page.settle(in: UInt64(UInt(bitPattern: window)), area: area, clip: clip) }
 
         func heard() -> String { browser.ask("return keys.splice(0).join(' ')") as? String ?? "" }
 
@@ -292,24 +264,47 @@ final class WebViewTests: XCTestCase {
         }
     }
 
-    private func typing(in name: String = "keys", _ body: (Typing) throws -> Void) throws {
+    private func showing(_ name: String, before: (Shown) -> Void = { _ in }, _ body: (Shown) throws -> Void) throws {
         let pane = Pane()
         HostWebViews.makePane = { pane }
         defer { HostWebViews.makePane = { nil } }
         let window = try XCTUnwrap(CreateWindowExW(DWORD(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW), Array("STATIC".utf16) + [0], nil, DWORD(WS_POPUP) | DWORD(WS_VISIBLE), -4000, -4000, 400, 300, nil, nil, nil, nil))
         defer { DestroyWindow(window) }
-        let browser = Browser()
+        let browser = Browser(), page = try XCTUnwrap(HostWebViews.lastPage)
         defer { browser.view.close() }
+        let shown = Shown(pane: pane, browser: browser, page: page, window: window)
+        before(shown)
         browser.load(name)
         browser.wait()
-        let page = try XCTUnwrap(HostWebViews.lastPage)
-        page.settle(in: UInt64(UInt(bitPattern: window)), area: CGRect(x: 0, y: 0, width: 400, height: 300), clip: CGRect(x: 0, y: 0, width: 400, height: 300))
-        page.focus(step: 1)
-        let end = Date(timeIntervalSinceNow: 10)
-        while !page.hasFocus, Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
-        XCTAssertEqual(browser.ask("return (document.activeElement.contentDocument || document).activeElement.id") as? String, "first")
-        pane.log = []
-        try body(Typing(pane: pane, browser: browser))
+        try body(shown)
+    }
+
+    private func typing(in name: String = "keys", _ body: (Shown) throws -> Void) throws {
+        try showing(name) { shown in
+            let all = CGRect(x: 0, y: 0, width: 400, height: 300), end = Date(timeIntervalSinceNow: 10)
+            shown.settle(all, clip: all)
+            SetActiveWindow(shown.window)
+            shown.page.focus(step: 1)
+            while !shown.page.hasFocus, Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
+            XCTAssertEqual(shown.browser.ask("return (document.activeElement.contentDocument || document).activeElement.id") as? String, "first")
+            XCTAssertEqual(shown.pane.log, ["focus"])
+            shown.pane.log = []
+            try body(shown)
+        }
+    }
+
+    func testAPageThatIsStillStartingLeavesTheKeysToTheApp() throws {
+        try showing("fields", before: { shown in
+            let all = CGRect(x: 0, y: 0, width: 400, height: 300)
+            SetActiveWindow(shown.window)
+            shown.settle(all, clip: all)
+            shown.page.focus()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
+            shown.page.unfocus()
+        }) { shown in
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.5))
+            XCTAssertEqual(shown.pane.log, [])
+        }
     }
 
     func testEscapeAsksTheAppBeforeThePage() throws {
@@ -385,36 +380,24 @@ final class WebViewTests: XCTestCase {
     }
 
     func testAPressAnywhereInThePageReachesItsPane() throws {
-        let pane = Pane()
-        pane.bounds = CGRect(x: 0, y: 0, width: 100, height: 50)
-        HostWebViews.makePane = { pane }
-        defer { HostWebViews.makePane = { nil } }
-        let window = try XCTUnwrap(CreateWindowExW(0, Array("STATIC".utf16) + [0], nil, DWORD(WS_OVERLAPPEDWINDOW), 0, 0, 400, 300, nil, nil, nil, nil))
-        defer { DestroyWindow(window) }
-        let browser = Browser()
-        browser.load("two")
-        browser.wait()
-        let page = try XCTUnwrap(HostWebViews.lastPage)
-        page.settle(in: UInt64(UInt(bitPattern: window)), area: CGRect(x: 10, y: -20, width: 200, height: 100), clip: CGRect(x: 10, y: 0, width: 200, height: 80))
-        let child = try XCTUnwrap(GetWindow(window, UINT(GW_CHILD)))
-        for (message, place) in [(WM_LBUTTONDOWN, 0x0014_001E), (WM_RBUTTONDOWN, 0x0000_0002), (WM_MBUTTONDOWN, 0), (WM_CREATE, 0)] {
-            SendMessageW(child, UINT(WM_PARENTNOTIFY), WPARAM(message), LPARAM(place))
+        try showing("two") { shown in
+            shown.pane.bounds = CGRect(x: 0, y: 0, width: 100, height: 50)
+            shown.settle(CGRect(x: 10, y: -20, width: 200, height: 100), clip: CGRect(x: 10, y: 0, width: 200, height: 80))
+            let child = try XCTUnwrap(GetWindow(shown.window, UINT(GW_CHILD)))
+            for (message, place) in [(WM_LBUTTONDOWN, 0x0014_001E), (WM_RBUTTONDOWN, 0x0000_0002), (WM_MBUTTONDOWN, 0), (WM_CREATE, 0)] {
+                SendMessageW(child, UINT(WM_PARENTNOTIFY), WPARAM(message), LPARAM(place))
+            }
+            XCTAssertEqual(shown.pane.log, [])
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
+            XCTAssertEqual(shown.pane.log, ["press 0 15,20", "press 1 1,10"])
         }
-        XCTAssertEqual(pane.log, [])
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.1))
-        XCTAssertEqual(pane.log, ["press 0 15,20", "press 1 1,10"])
-        browser.view.close()
     }
 
     func testThePageTellsWhenItsWindowChanges() throws {
-        let pane = Pane()
-        HostWebViews.makePane = { pane }
-        defer { HostWebViews.makePane = { nil } }
-        let browser = Browser()
-        defer { browser.view.close() }
-        let page = try XCTUnwrap(HostWebViews.lastPage)
-        page.windowChanged()
-        XCTAssertEqual(browser.windows.count, 1)
+        try showing("two") { shown in
+            shown.page.windowChanged()
+            XCTAssertEqual(shown.browser.windows.count, 1)
+        }
     }
 
     func testAnEngineThatCantStartFailsEveryLoad() throws {

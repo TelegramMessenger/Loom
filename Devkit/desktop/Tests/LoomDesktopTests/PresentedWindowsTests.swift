@@ -59,6 +59,11 @@ final class PresentedWindowsTests: XCTestCase {
         return window
     }
 
+    private func show(_ window: Window) throws -> HostWindow {
+        window.makeKeyAndOrderFront(nil)
+        return try XCTUnwrap(presenter.host(of: window))
+    }
+
     private func draw(_ host: HostWindow, _ width: Float = 100, _ height: Float = 40) { host.perform { frame(width, height, 1, 1) } }
     private func click(_ host: HostWindow) {
         host.perform { for kind: UInt32 in 0 ... 2 { mouse(kind, 50, 20, 0, 1, 0) } }
@@ -79,8 +84,7 @@ final class PresentedWindowsTests: XCTestCase {
                 }
             }
         }
-        window.makeKeyAndOrderFront(nil)
-        draw(try XCTUnwrap(presenter.host(of: window)))
+        draw(try show(window))
         window.makeFirstResponder(pane)
         XCTAssertTrue(pane.pageOffersKey("escape", modifiers: 32))
         XCTAssertTrue(pane.pageOffersKey("g", modifiers: 18))
@@ -97,8 +101,7 @@ final class PresentedWindowsTests: XCTestCase {
         var added = 0
         let window = try window { added += 1 }
         XCTAssertNil(presenter.host(of: window))
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         XCTAssertNotEqual(host.id, 0)
         XCTAssertTrue(Desktop.windows[host.id] === host)
         draw(host)
@@ -121,14 +124,12 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testAHiddenWindowLeavesAndComesBack() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let first = try XCTUnwrap(presenter.host(of: window))
+        let first = try show(window)
         draw(first)
         window.orderOut(nil)
         XCTAssertNil(presenter.host(of: window))
         XCTAssertNil(first.stage)
-        window.makeKeyAndOrderFront(nil)
-        let second = try XCTUnwrap(presenter.host(of: window))
+        let second = try show(window)
         XCTAssertFalse(second === first)
         XCTAssertEqual(second.presented, window)
     }
@@ -145,8 +146,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testTheUserClosesAWindowOnlyIfItAgrees() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         window.closeInterceptor = { true }
         XCTAssertFalse(presenter.allowsClosing(host))
         XCTAssertNotNil(presenter.host(of: window))
@@ -160,14 +160,14 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testAWindowThatAsksTheUserStaysUntilTheAnswer() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         window.closeInterceptor = { true }
         XCTAssertFalse(presenter.allowsClosing(host))
         XCTAssertFalse(presenter.allowsClosing(host))
         XCTAssertEqual(window.seen, ["shown"])
         window.closeInterceptor = nil
-        window.close()
+        XCTAssertFalse(presenter.hidesInTray(main), "there is no icon to come back from")
+        window.closeOrHide()
         XCTAssertEqual(window.seen, ["shown", "closing", "hidden"])
         XCTAssertNil(presenter.host(of: window))
         XCTAssertNil(host.stage)
@@ -178,8 +178,7 @@ final class PresentedWindowsTests: XCTestCase {
         var titles: [(UInt32, String)] = []
         let window = try window()
         window.title = "First"
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         Desktop.retitle = { titles.append((Desktop.window.id, $0)) }
         window.title = "Early"
         titles = []
@@ -193,8 +192,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testAWindowThatTheSystemClosesHearsItOnce() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         closeBySystem(host)
         host.wasClosed?()
         XCTAssertEqual(window.seen, ["shown", "closing", "hidden"])
@@ -206,8 +204,7 @@ final class PresentedWindowsTests: XCTestCase {
         var shown: Window?
         let window = try window { shown?.close() }
         shown = window
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         draw(host)
         click(host)
         XCTAssertEqual(window.seen, ["shown", "closing", "hidden"])
@@ -220,8 +217,7 @@ final class PresentedWindowsTests: XCTestCase {
         try {
             let window = try window()
             released = window
-            window.makeKeyAndOrderFront(nil)
-            draw(try XCTUnwrap(presenter.host(of: window)))
+            draw(try show(window))
         }()
         XCTAssertNotNil(released)
         released?.close()
@@ -273,8 +269,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testAWindowThatIsNotOpenYetIsProtectedByItsFirstFrameAndNoOtherWindowIs() throws {
         let window = try window(), asked = shields()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         window.setCaptureExclusion(CGRect(x: 0, y: 0, width: 10, height: 10))
         XCTAssertEqual(asked(), [])
         draw(host)
@@ -345,8 +340,7 @@ final class PresentedWindowsTests: XCTestCase {
         window.title = "Hidden"
         window.toggleFullScreen(nil)
         titles = []
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         draw(host)
         XCTAssertEqual(titles, ["Hidden"])
         XCTAssertEqual(places, [WindowPlace(frame: .zero), WindowPlace(frame: .zero, state: .fullScreen)])
@@ -362,8 +356,7 @@ final class PresentedWindowsTests: XCTestCase {
         Desktop.main.ended()
         Desktop.main.wasClosed?()
         XCTAssertFalse(main.isVisible)
-        main.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: main))
+        let host = try show(main)
         XCTAssertNotEqual(host.id, 0)
         draw(host, 300, 200)
         XCTAssertTrue(main.isKeyWindow)
@@ -514,8 +507,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testTheUserMovesAWindowAndTurnsItFullScreen() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         draw(host)
         host.moved(to: WindowPlace(frame: CGRect(x: 30, y: 40, width: 100, height: 40)))
         host.moved(to: WindowPlace(frame: CGRect(x: 30, y: 40, width: 100, height: 40), state: .fullScreen))
@@ -526,8 +518,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testThePointerIsFoundFromEveryWindowOnScreensOfDifferentHeight() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window))
+        let host = try show(window)
         draw(host)
         Desktop.main.stands(at: CGPoint(x: 100, y: 50))
         host.stands(at: CGPoint(x: 1920, y: -400))
@@ -541,8 +532,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     func testAWindowThatFillsItsScreenStandsAtTheCornerItIsSeenAt() throws {
         let window = try window()
-        window.makeKeyAndOrderFront(nil)
-        let host = try XCTUnwrap(presenter.host(of: window)), normal = CGRect(x: 230, y: 40, width: 100, height: 40)
+        let host = try show(window), normal = CGRect(x: 230, y: 40, width: 100, height: 40)
         draw(host)
         for state in [WindowPlace.State.maximized, .fullScreen] {
             host.stands(at: CGPoint(x: 230, y: 40))

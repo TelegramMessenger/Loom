@@ -51,8 +51,7 @@ extension UserPreludeTests {
         XCTAssertEqual(asked(), 0, "nothing lists or reads screen sources before the warm-up")
         XCTAssertEqual(counter.counts.main + counter.counts.background, before, "nothing compiles")
 
-        store.refresh()
-        XCTAssertTrue(store.waitUntilIdle())
+        settle(store) { $0.refresh() }
         XCTAssertEqual(store.compiles, 0)
         let (again, againOrigin) = resolver.resolve(id: "settings.main", bundled: main)
         XCTAssertEqual(againOrigin, .userPrelude(skinFile))

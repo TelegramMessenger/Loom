@@ -36,6 +36,7 @@ enum Way {
 
 thread_local! {
     static WANTED: Cell<bool> = const { Cell::new(false) };
+    static HIDES: Cell<bool> = const { Cell::new(false) };
     static ASKED: Cell<bool> = const { Cell::new(false) };
     static TURN: Cell<u64> = const { Cell::new(0) };
     static WAITS: Cell<Option<u64>> = const { Cell::new(None) };
@@ -49,6 +50,16 @@ static ICON: AtomicBool = AtomicBool::new(false);
 pub fn loom_host_stay_in_tray(wanted: bool) {
     WANTED.set(wanted);
     window::loom_host_signal();
+}
+
+#[ffi_export]
+pub fn loom_host_hide_in_tray() -> bool {
+    let hides = stays() && !is_hidden() && !QUITS.get();
+    if hides {
+        HIDES.set(true);
+        window::loom_host_signal();
+    }
+    hides
 }
 
 #[cfg_attr(target_os = "macos", allow(dead_code))]
@@ -169,6 +180,11 @@ pub fn comes_back(of_main: bool) -> bool {
 }
 
 pub fn settle(cx: &mut App) {
+    if HIDES.take()
+        && let Some(main) = panes::handle(MAIN)
+    {
+        let _ = main.update(cx, |_, window, _| takes_close(MAIN, window));
+    }
     let asked = ASKED.take();
     if !is_hidden() || QUITS.get() || !asked && stays() {
         return WAITS.set(None);

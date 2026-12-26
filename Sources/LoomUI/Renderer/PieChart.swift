@@ -22,20 +22,10 @@ final class PieChart {
     }
 
     func update(_ e: Element, _ palette: Palette, _ generation: Int, size: CGSize, pointer: CGPoint?, still: Bool, at time: Double) {
-        let key = Key(style: UInt64(e.styleStamp), palette: generation), model = key == self.key ? state.model : Self.model(e, palette)
+        let key = Key(style: UInt64(e.styleStamp), palette: generation)
+        let model = key == self.key ? state.model : State.Model(style: e.style, color: palette.ink, badge: { $0 }, particle: { $0 })
         self.key = key
         state.update(model: model, size: size, pointer: pointer, still: still, at: time)
-    }
-
-    private static func model(_ e: Element, _ palette: Palette) -> State.Model {
-        let s = e.style
-        var model = State.Model(items: State.Model.items(s.steps, color: { palette.ink($0, "accent") }, badge: { $0 }, particle: { $0 }))
-        model.text = s.text
-        model.stroke = palette.ink(s.borderColor, "background")
-        model.strokeWidth = s.lineWidth ?? 1
-        model.textColor = palette.ink(s.foreground, "text")
-        model.labelColor = palette.ink(s.tint, "white")
-        return model
     }
 
     func click(at point: CGPoint) -> String? { state.click(at: point) }
@@ -75,8 +65,8 @@ final class PieChart {
 extension Painter {
     func pieChart(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         guard bounds.width > 1, bounds.height > 1 else { return }
-        let chart = PieChart.of(e)
-        chart.update(e, palette, type.generation, size: bounds.size, pointer: hoveredChart === e ? chartPointer : nil, still: reducesMotion || isFixture, at: time)
+        let chart = PieChart.of(e), still = reducesMotion || isFixture
+        chart.update(e, palette, type.generation, size: bounds.size, pointer: hoveredChart === e ? chartPointer : nil, still: still, at: time)
         let state = chart.state, layout = state.layout, model = state.model, moved = c.moved(Double(layout.chartFrame.minX), Double(layout.chartFrame.minY), opacity: 1)
         for sector in state.sectors { slice(sector, model, layout, moved) }
         let drifts = !reducesMotion && glass.keyWindow() && model.items.contains { $0.particle.flatMap(images.art) != nil }, drifted = reducesMotion ? 0 : chart.drift.time(at: time, runs: drifts)
@@ -87,7 +77,7 @@ extension Painter {
             let (size, center) = layout.label(sector.middle, sector.radius), block = type.line(text, Self.pieFace(Double(size)), model.labelColor ?? Ink(1, 1, 1))
             moved.text(block, x: Double(center.x - block.size.width / 2), y: Double(center.y - block.size.height / 2), width: Double(block.size.width), align: .start)
         }
-        sum(chart, e, c)
+        sum(chart, e, c, still: still)
         for bubble in [state.leaving, state.bubble].compactMap({ $0 }) { badge(bubble.badge, at: bubble.origin, e, c.moved(0, 0, opacity: bubble.opacity(at: time))) }
         if chart.isMoving(at: time) { again(1.0 / 60) }
     }
@@ -150,11 +140,11 @@ extension Painter {
         }
     }
 
-    private func sum(_ chart: PieChart, _ e: Element, _ c: Canvas) {
+    private func sum(_ chart: PieChart, _ e: Element, _ c: Canvas, still: Bool) {
         let text = chart.state.model.text, ink = chart.state.model.textColor ?? palette.ink(nil, "text"), total = chart.fittedTotal(type)
         let origin = chart.state.layout.totalFrame(total.size).origin
         let edges = total.cells.map { Double($0.x) } + [total.cells.last.map { Double($0.x + $0.advance) } ?? 0]
-        chart.show(text, LoomCounterRoll.Line(segments: total.segments, edges: edges, width: Double(total.size.width), origin: Double(origin.x)), still: reducesMotion, at: time)
+        chart.show(text, LoomCounterRoll.Line(segments: total.segments, edges: edges, width: Double(total.size.width), origin: Double(origin.x)), still: still, at: time)
         guard let roll = chart.roll else {
             for cell in total.cells {
                 c.text(cell.glyph, x: Double(origin.x + cell.x), y: Double(origin.y), width: Double(cell.advance), align: .start, tint: ink)

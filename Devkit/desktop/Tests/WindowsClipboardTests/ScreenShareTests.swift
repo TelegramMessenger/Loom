@@ -1,5 +1,6 @@
 #if os(Windows) && LOOM_PLATFORM_SERVICES
 import Foundation
+import HostInput
 import PlatformServices
 import PlatformWindows
 import WinSDK
@@ -52,6 +53,13 @@ final class ScreenShareTests: XCTestCase {
             XCTAssertNotEqual(device.StateFlags & DWORD(DISPLAY_DEVICE_ATTACHED_TO_DESKTOP), 0)
             XCTAssertTrue(paths(attachedTo: characters(of: device.DeviceName)).contains(monitor.devicePath))
         }
+    }
+
+    func testAShareIsPreviewedInWhatTheProgramMakes() {
+        let former = WindowsPlatform.makeSharePreview, content = NSObject()
+        defer { WindowsPlatform.makeSharePreview = former }
+        WindowsPlatform.makeSharePreview = { (content, CameraRecording.makeLayer()) }
+        XCTAssertTrue(WindowsPlatform(FakeOwner()).screenSharing?.preview(of: "desktop_capturer_window_1", settings)?.content === content)
     }
 
     func testAWindowHasATitleAndAnswersUntilItCloses() throws {

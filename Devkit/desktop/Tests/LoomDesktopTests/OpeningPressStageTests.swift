@@ -8,21 +8,6 @@ import LoomNavigation
 import XCTest
 
 final class OpeningPressStageTests: DesktopStageTestCase {
-    private final class Pane: LoomHostView, PaintedPane {
-        var picture: UInt32?
-        let cursor: UInt32 = 0
-        var text: PaneText? { nil }
-        var heard: [UInt32] = []
-
-        func edit(_ change: PaneEdit) {}
-        func place(_ frame: CGRect, clip: CGRect, in window: UInt32) {}
-        func unplace() {}
-        func takeFocus(step: Int32) {}
-        func focusChanged(_ focused: Bool) {}
-        func mouse(_ kind: UInt32, at p: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32) { heard.append(kind) }
-        func scroll(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) {}
-    }
-
     private static let page = """
     ZStack(alignment: .topLeading) {
         Rect().frame(width: 60, height: 40).pressScale(0.9).tapOnPress().onTap { emit("open") }
@@ -55,17 +40,9 @@ final class OpeningPressStageTests: DesktopStageTestCase {
         super.tearDown()
     }
 
-    private func draw(after seconds: Double = 0) {
-        Desktop.ahead += seconds
-        frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-    }
+    private func draw() { frame(Float(size.width), Float(size.height), 1, LoomHostClock.now) }
 
-    private func settle() {
-        for _ in 0..<4 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            draw(after: 0.5)
-        }
-    }
+    private func settle() { stageFrames(size, 4, step: 0.5) }
 
     private func open(_ source: String = OpeningPressStageTests.page) throws {
         let rows = try LoomCompiler.compile(Self.rows)
@@ -82,9 +59,9 @@ final class OpeningPressStageTests: DesktopStageTestCase {
         settle()
     }
 
-    private func openBesideAWebPage() throws -> Pane {
+    private func openBesideAWebPage() throws -> TestSheet {
         try open()
-        let pane = Pane(frame: CGRect(x: 260, y: 40, width: 120, height: 300)), picture = loom_image_create()
+        let pane = TestSheet(frame: CGRect(x: 260, y: 40, width: 120, height: 300)), picture = loom_image_create()
         window.root.addSubview(pane)
         pane.picture = picture
         addTeardownBlock { loom_image_close(picture) }
@@ -285,6 +262,17 @@ final class OpeningPressStageTests: DesktopStageTestCase {
         settle()
         XCTAssertEqual(picked, [[1]])
         XCTAssertEqual(events, [])
+    }
+
+    func testAViewThatComesOrFadesIsDrawnInOneFrame() throws {
+        try open()
+        let host = TestRenderWindow(), caret = LoomHostView(frame: CGRect(x: 40, y: 10, width: 2, height: 16))
+        for change in [{ self.view.addSubview(caret) }, { caret.alphaValue = 0 }, { caret.removeFromSuperview() }] {
+            change()
+            host.redraws = 0
+            host.perform { draw() }
+            XCTAssertEqual(host.redraws, LoomHostMotion.isRunning(in: window) ? 1 : 0)
+        }
     }
 
     func testAReleaseBesideTheMenuKeepsItOpenAndEndsThePressedLook() throws {

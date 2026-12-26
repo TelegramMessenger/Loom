@@ -17,9 +17,7 @@ extension UserPreludeTests {
     }
 
     func testRepeatedOpensShareOneVerifiedDecodedDocument() throws {
-        try writeComponents("let pageInset = 40")
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed()
         let bundled = try bundled("settings.main")
         var documents: [Document] = []
         let counts = try counted(store) {
@@ -36,9 +34,7 @@ extension UserPreludeTests {
     }
 
     func testAnotherServedDocumentIsCheckedAgainWithoutDecoding() throws {
-        try writeComponents("let pageInset = 40")
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed()
         _ = resolver.resolve(id: "settings.main", bundled: try bundled("settings.main"))
         let counts = try counted(store) {
             XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: try bundled("settings.main")).1, .userPrelude(componentsFile))
@@ -50,9 +46,7 @@ extension UserPreludeTests {
     }
 
     func testTheComponentsFileReplacesRetainedDocuments() throws {
-        try writeComponents("let pageInset = 40")
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed()
         let bundled = try bundled("settings.main")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: bundled).0), "40")
         try writeComponents("let pageInset = 30")
@@ -61,16 +55,13 @@ extension UserPreludeTests {
         XCTAssertTrue(store.waitUntilIdle())
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: bundled).0), "30")
         try FileManager.default.removeItem(at: componentsFile)
-        store.componentsChanged()
-        XCTAssertTrue(store.waitUntilIdle())
+        settle(store) { $0.componentsChanged() }
         XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: bundled).0, bundled)
         XCTAssertEqual(store.retainedDocuments.count, 0)
     }
 
     func testASourceChangeReplacesTheRetainedDocument() throws {
-        try writeComponents("let pageInset = 40")
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed()
         let bundled = try bundled("settings.main")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: bundled).0), "40")
         sources["settings.main"] = "state on = false\nText(pageInset + 1)"
@@ -81,9 +72,7 @@ extension UserPreludeTests {
     }
 
     func testAServedScreenChangeIsNotAnsweredFromRetainedDocuments() throws {
-        try writeComponents("let pageInset = 40")
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed()
         let bundled = try bundled("settings.main")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: bundled).0), "40")
         served["settings.main"] = "update-1"
@@ -94,8 +83,7 @@ extension UserPreludeTests {
     }
 
     func testASkinSwitchReplacesRetainedDocuments() throws {
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed(components: nil)
         let source = directory.appendingPathComponent("test.tgskin")
         let bundled = try bundled("settings.main")
         defer { LoomScreenResolver.activeSkin = nil }
@@ -104,8 +92,7 @@ extension UserPreludeTests {
             LoomScreenResolver.activeSkin = {
                 LoomScreenResolver.Skin(prelude: text, source: source, isLocked: { _ in false }, replacement: { _ in nil }, failed: { _ in false })
             }
-            store.componentsChanged()
-            XCTAssertTrue(store.waitUntilIdle())
+            settle(store) { $0.componentsChanged() }
         }
         apply(23)
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: bundled).0), "23")
@@ -116,8 +103,7 @@ extension UserPreludeTests {
         apply(16)
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: bundled).0), "16")
         LoomScreenResolver.activeSkin = nil
-        store.componentsChanged()
-        XCTAssertTrue(store.waitUntilIdle())
+        settle(store) { $0.componentsChanged() }
         XCTAssertEqual(resolver.resolve(id: "settings.main", bundled: bundled).0, bundled)
         XCTAssertEqual(store.retainedDocuments.count, 0)
     }
@@ -157,9 +143,7 @@ extension UserPreludeTests {
     }
 
     func testMemoryPressureDropsRetainedDocuments() throws {
-        try writeComponents("let pageInset = 40")
-        let store = LoomUserPrelude()
-        let resolver = install(store)
+        let (store, resolver) = try installed()
         let main = try bundled("settings.main")
         XCTAssertEqual(text(resolver.resolve(id: "settings.main", bundled: main).0), "40")
         XCTAssertEqual(store.retainedDocuments.count, 1)

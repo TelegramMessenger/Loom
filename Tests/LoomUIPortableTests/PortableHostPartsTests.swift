@@ -350,5 +350,29 @@ final class PortableHostPartsTests: XCTestCase {
         wait(for: [changed], timeout: 10)
         withExtendedLifetime(subscription) {}
     }
+
+    func testAViewKeepsTheHandlersOfItsSlot() {
+        final class Content {}
+        var sizes = [CGSize](), windows = [Bool]()
+        weak var content: Content?
+        func made() -> LoomHostView {
+            let slot = LoomLayerSlot(), owned = Content()
+            content = owned
+            slot.onResize = { withExtendedLifetime(owned) {}; sizes.append($0) }
+            slot.onMove = { windows.append($0) }
+            return slot.view
+        }
+        autoreleasepool {
+            let view = made()
+            view.frame.size = CGSize(width: 20, height: 10)
+            view.frame.origin.x = 5
+            window.contentView?.addSubview(view)
+            XCTAssertNotNil(content)
+            view.removeFromSuperview()
+        }
+        XCTAssertEqual(sizes, [CGSize(width: 20, height: 10)])
+        XCTAssertEqual(windows, [true, true])
+        XCTAssertNil(content)
+    }
 }
 #endif

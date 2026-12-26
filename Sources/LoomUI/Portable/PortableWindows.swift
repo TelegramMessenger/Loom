@@ -7,6 +7,7 @@ import LoomNavigation
 public protocol LoomWindowPresenter: AnyObject {
     func present(_ window: LoomPresentedWindow)
     func withdraw(_ window: LoomPresentedWindow)
+    func hidesInTray(_ window: LoomPresentedWindow) -> Bool
     func activate(_ window: LoomPresentedWindow)
     func place(_ window: LoomPresentedWindow, _ frame: CGRect)
     func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool)
@@ -18,6 +19,7 @@ public protocol LoomWindowPresenter: AnyObject {
 }
 
 public extension LoomWindowPresenter {
+    func hidesInTray(_ window: LoomPresentedWindow) -> Bool { false }
     func activate(_ window: LoomPresentedWindow) {}
     var hasKeyWindow: Bool { true }
     func becameKey(_ window: LoomViewWindow) {}
@@ -85,6 +87,8 @@ open class LoomPresentedWindow: LoomViewWindow {
     open override func orderFrontRegardless() { show(true) }
     public func orderFront(_ sender: Any?) { show(true) }
     public func orderOut(_ sender: Any?) { show(false) }
+
+    public func closeOrHide() { if Self.presenter?.hidesInTray(self) != true { close() } }
 
     open func close() {
         guard closeInterceptor?() != true else { return }

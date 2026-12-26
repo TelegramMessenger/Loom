@@ -117,7 +117,7 @@ public final class HostWebPage {
         WindowsPlatform.onMain { [weak self] in
             guard let self else { return }
             isMovingFocus = false
-            guard HostWebViews.pages[id] === self, (focusStep != nil) != hasFocus else { return }
+            guard HostWebViews.pages[id] === self else { return }
             if let focusStep { loom_web_focus(id, focusStep) } else { loom_web_unfocus(id) }
         }
     }

@@ -16,12 +16,6 @@ final class OverrideSigningTests: XCTestCase {
         fetches = 0
     }
 
-    func tempDir() -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-signing-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
-    }
-
     func signer() -> LoomOverrideSigner {
         LoomOverrideSigner { [unowned self] in
             self.fetches += 1

@@ -68,6 +68,8 @@ const UNDRAWN: Duration = Duration::from_secs(2);
 thread_local! {
     static ATTEND: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static IDENTITY: RefCell<Option<String>> = const { RefCell::new(None) };
+    #[cfg(target_os = "windows")]
+    static SHADERS: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static PRESENCE: RefCell<Vec<extern "C" fn(bool, bool)>> = const { RefCell::new(Vec::new()) };
     static SCROLL_START: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
@@ -191,7 +193,6 @@ fn stage_frame(bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Opt
     stage::begin(bounds, window.scale_factor());
     let (w, h) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
     surface::set_visible(window.is_visible());
-    ACTIVE.set(window.is_window_active());
     place::report(window, cx);
     let drawn = surface::measure(w, h);
     if drawn {
@@ -328,8 +329,13 @@ fn restage(window: &mut Window, cx: &mut App) {
         surface::unchanged();
         settle(window, cx);
     } else {
-        NEXT.set(Some(Shown { scene, steps: None, ..shown }));
-        window.refresh();
+        let steps = (!window.is_a11y_active()).then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten().map(Rc::new);
+        if steps.is_some() {
+            cx.notify(shown.view);
+        } else {
+            window.refresh();
+        }
+        NEXT.set(Some(Shown { scene, steps, ..shown }));
     }
 }
 
@@ -1002,6 +1008,7 @@ pub fn load_fonts(cx: &mut App) {
 }
 
 fn report_presence(window: &Window) {
+    ACTIVE.set(window.is_window_active() && window.is_visible());
     let (active, visible) = panes::report(window);
     for changed in PRESENCE.with_borrow(Vec::clone) {
         changed(active, visible);
@@ -1113,6 +1120,12 @@ fn attend() {
 #[ffi_export]
 pub fn loom_host_identify(id: char_p::Ref<'_>) {
     IDENTITY.set(Some(id.to_str().to_owned()));
+}
+
+#[cfg(target_os = "windows")]
+#[ffi_export]
+pub fn loom_host_keep_shaders(folder: char_p::Ref<'_>) {
+    SHADERS.set(Some(folder.to_str().into()));
 }
 
 #[ffi_export]
@@ -1266,6 +1279,10 @@ pub fn loom_host_run(
         text::install_platform(platform.text_system());
         let app = gpui::Application::with_platform(platform).with_quit_mode(gpui::QuitMode::LastWindowClosed);
         app.run(move |cx: &mut App| {
+            #[cfg(target_os = "windows")]
+            if let Some(folder) = SHADERS.take() {
+                cx.set_shader_cache_directory(folder);
+            }
             load_fonts(cx);
             #[cfg(target_os = "windows")]
             super::displays::watch(cx);
@@ -1757,6 +1774,8 @@ pub fn loom_host_quit() {
     PENDING.with_borrow_mut(|p| p.quit = true);
 }
 
+#[cfg(all(test, target_os = "windows"))]
+mod shader_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod start_tests;
 #[cfg(all(test, target_os = "linux"))]
@@ -2890,9 +2909,9 @@ mod tests {
 
     #[test]
     fn requests_reach_a_window_that_draws_no_frames() {
-        thread_local! { static SEEN: RefCell<Vec<(bool, bool)>> = const { RefCell::new(Vec::new()) }; }
+        thread_local! { static SEEN: RefCell<Vec<(bool, bool, bool)>> = const { RefCell::new(Vec::new()) }; }
         extern "C" fn seen(active: bool, visible: bool) {
-            SEEN.with_borrow_mut(|s| s.push((active, visible)));
+            SEEN.with_borrow_mut(|s| s.push((active, visible, loom_host_active())));
         }
         loom_host_presence(seen);
         let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
@@ -2902,7 +2921,7 @@ mod tests {
         SEEN.take();
         cx.platform().window(any).unwrap().simulate_visibility_change(gpui::WindowVisibility::Hidden);
         gpui::VisualTestContext::from_window(any, &cx).deactivate_window();
-        assert_eq!(SEEN.take().last(), Some(&(false, false)));
+        assert_eq!(SEEN.take().last(), Some(&(false, false, false)));
 
         loom_host_hide();
         loom_host_activate();
@@ -2910,10 +2929,10 @@ mod tests {
         assert!(PENDING.with_borrow(|p| p.activate && p.attention && !p.hide && !p.redraw));
         cx.update_window(any, |_, window, cx| settle(window, cx)).unwrap();
         cx.run_until_parked();
-        assert_eq!(SEEN.take(), [(true, false)]);
+        assert_eq!(SEEN.take(), [(true, false, false)]);
         assert!(PENDING.with_borrow(|p| !p.activate && !p.attention && !p.hide));
         cx.platform().window(any).unwrap().simulate_visibility_change(gpui::WindowVisibility::Visible);
-        assert_eq!(SEEN.take(), [(true, true)]);
+        assert_eq!(SEEN.take(), [(true, true, true)]);
         PRESENCE.take();
     }
 

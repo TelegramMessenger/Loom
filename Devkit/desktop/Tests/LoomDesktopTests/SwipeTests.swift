@@ -654,19 +654,23 @@ final class SwipeTests: ScreenTestCase {
     }
 
     func testOnSwipeDragReportsItsPhases() throws {
-        let screen = try open("""
-        Rect().frame(width: 300, height: 200).onSwipeDrag(leading: true) { emit("drag", phase, progress, translation) }
-        """)
-        let p = CGPoint(x: 150, y: 25)
-        screen.scroll(p, dx: -30, dy: 0, precise: true)
-        XCTAssertFalse(screen.lift())
-        now += 1
-        screen.scroll(p, dx: 30, dy: 0, precise: true)
-        screen.scroll(p, dx: 45, dy: 0, precise: true)
-        XCTAssertTrue(screen.lift())
-        screen.scroll(p, dx: 30, dy: 0, precise: true)
-        screen.exit()
-        XCTAssertEqual(events, ["drag began 0 0", "drag changed 0.1 30", "drag changed 0.25 75", "drag ended 0.25 75", "drag began 0 0", "drag changed 0.1 30", "drag cancelled 0.1 30"])
+        for (width, progress) in [(CGFloat(300), "0.1"), (150, "0.2")] {
+            let screen = try open("""
+            Rect().fillWidth().frame(height: 200).onSwipeDrag(leading: true) { emit("drag", phase, progress, translation) }
+            """)
+            let p = CGPoint(x: 50, y: 25)
+            screen.scroll(p, dx: -30, dy: 0, precise: true)
+            XCTAssertFalse(screen.lift())
+            now += 1
+            screen.scroll(p, dx: 30, dy: 0, precise: true)
+            screen.frame(CGSize(width: width, height: 200), scale: 1, time: now)
+            XCTAssertEqual(screen.runtime.root.frame.width, width)
+            screen.scroll(p, dx: 45, dy: 0, precise: true)
+            XCTAssertTrue(screen.lift())
+            screen.scroll(p, dx: 30, dy: 0, precise: true)
+            screen.exit()
+            XCTAssertEqual(events, ["drag began 0 0", "drag changed 0.1 30", "drag changed 0.25 75", "drag ended 0.25 75", "drag began 0 0", "drag changed \(progress) 30", "drag cancelled \(progress) 30"])
+        }
     }
 
     func testAssistiveClientsGetTheOptionsAsActions() throws {

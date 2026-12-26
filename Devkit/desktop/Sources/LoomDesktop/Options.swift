@@ -110,6 +110,7 @@ struct Options {
     var overrides: URL?
     #endif
     var size: CGSize?
+    private(set) var hasExplicitSize = false
     var minimumSize: CGSize?
     var place: URL?
     var scale = 2.0
@@ -318,6 +319,7 @@ struct Options {
                 overrides = URL(fileURLWithPath: value)
             #endif
             case "--size":
+                hasExplicitSize = true
                 let v = try numbers(value, 2, argument)
                 size = CGSize(width: v[0], height: v[1])
             case "--min-size":

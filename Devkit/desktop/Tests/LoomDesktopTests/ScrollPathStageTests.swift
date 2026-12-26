@@ -87,8 +87,7 @@ final class ScrollPathStageTests: DesktopStageTestCase {
         time += 0.02
         let hostTime = hostStart + time
         LoomHostMotion.now = { hostTime }
-        stage.arrange(in: size, scale: 1, time: start + time)
-        stage.screen.frame(size, scale: 1, time: start + time)
+        stage.draw(in: size, at: start + time)
     }
 
     private func turnWheel(to offset: CGFloat) throws {

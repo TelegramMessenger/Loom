@@ -11,7 +11,7 @@ final class ScreenResolverTests: XCTestCase {
 
         func refuse(_ id: String) { refused.append(id) }
 
-        func lookup(id: String, bundled: Document, resolver: LoomScreenResolver) -> (Document, LoomScreenOrigin)? {
+        func lookup(id: String, bundled: Document, resolver: LoomScreenResolver, opening _: Bool) -> (Document, LoomScreenOrigin)? {
             asked.append(id)
             return answer
         }

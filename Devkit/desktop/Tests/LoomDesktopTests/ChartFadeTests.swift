@@ -92,4 +92,15 @@ final class ChartFadeTests: XCTestCase {
         XCTAssertNotNil(chart(reduced).zoom)
         XCTAssertNil(chart(reduced).fading(at: 1, still: false))
     }
+
+    func testReducedMotionDuringLoadingSkipsTheRevealFade() throws {
+        hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
+        let screen = try open()
+        send(screen, "load", at: 1)
+        LoomStandardLibrary.reduceMotionOverride = true
+        screen.frame(size, scale: 1, time: 1.5)
+        XCTAssertTrue(chart(screen).reducesMotion)
+        send(screen, "ready", at: 2)
+        XCTAssertNil(chart(screen).fading(at: 2.1, still: false))
+    }
 }

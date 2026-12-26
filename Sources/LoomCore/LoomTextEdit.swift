@@ -243,7 +243,7 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     private static func same(_ a: String, _ b: String) -> Bool {
-        a.utf8.count == b.utf8.count && Array(a.utf8) == Array(b.utf8)
+        a.utf8.elementsEqual(b.utf8)
     }
 
     private var snapshot: Snapshot { Snapshot(text: text, anchor: anchor, caret: caret) }
@@ -367,16 +367,10 @@ public struct LoomTextEdit: Equatable, Sendable {
     }
 
     public mutating func compose(_ range: Range<Int>) {
-        var range = snapped(range)
-        guard !range.isEmpty else { return unmark() }
-        let keepsDraft = marked?.clamped(to: range) == marked
-        if !keepsDraft, let draft = marked, let old = rejectedDraftOrigin {
-            let restored = compositionSource.flatMap { restoredRegion(range, outside: draft, replacing: $0, in: old.text) }
-            restore(old)
-            guard let restored else { return }
-            range = restored
-        }
-        let excess = keepsDraft ? nil : markedExcess
+        let next = snapped(range)
+        guard !next.isEmpty else { return unmark() }
+        let keepsDraft = marked?.clamped(to: next) == marked
+        guard let range = keepsDraft ? next : settle(moving: next, composing: true) else { return }
         if origin == nil {
             origin = snapshot
             compositionSource = range
@@ -388,31 +382,41 @@ public struct LoomTextEdit: Equatable, Sendable {
             compositionSource = nil
         }
         marked = range
-        if let excess { erase(excess) }
         if marked?.isEmpty == true { finish() }
     }
 
-    private var rejectedDraftOrigin: Snapshot? {
-        guard !allow.isEmpty, let draft = marked, let origin, !Self.same(origin.text, text),
-              !LoomTextFilter.allows(allow, self[draft]) else { return nil }
-        return origin
+    private mutating func settle(moving range: Range<Int>, composing: Bool) -> Range<Int>? {
+        guard let draft = marked, let origin, limit > 0 || !allow.isEmpty else { return range }
+        let raw = self[draft]
+        let checks = !allow.isEmpty && !Self.same(origin.text, text)
+        guard let admitted = LoomTextFilter.admitted(raw, by: checks ? allow : "") else {
+            defer { restore(origin) }
+            guard composing else { return nil }
+            return compositionSource.flatMap { restoredRegion(range, outside: draft, replacing: $0, in: origin.text) }
+        }
+        let made = fitted(admitted, draft)
+        guard made.utf16.count != draft.count || (checks && !Self.same(raw, made)) else { return range }
+        func moved(_ offset: Int) -> Int {
+            if offset <= draft.lowerBound { return offset }
+            if offset >= draft.upperBound { return offset - draft.count + made.utf16.count }
+            let units = offset - draft.lowerBound
+            if raw.utf16.count == admitted.utf16.count { return draft.lowerBound + min(units, made.utf16.count) }
+            let prefix = raw.utf16.prefix(units)
+            return draft.lowerBound + made.prefix(String(decoding: prefix, as: UTF16.self).count).utf16.count
+        }
+        splice(draft, made)
+        anchor = moved(anchor)
+        caret = moved(caret)
+        return moved(range.lowerBound)..<moved(range.upperBound)
     }
 
     private func restoredRegion(_ range: Range<Int>, outside draft: Range<Int>, replacing source: Range<Int>, in previousText: String) -> Range<Int>? {
         guard source.lowerBound == draft.lowerBound else { return nil }
-        let shift: Int
-        if range.upperBound <= draft.lowerBound {
-            shift = 0
-        } else if range.lowerBound >= draft.upperBound {
-            shift = source.upperBound - draft.upperBound
-        } else {
-            return nil
-        }
-        let previous = previousText.utf16
+        guard range.upperBound <= draft.lowerBound || range.lowerBound >= draft.upperBound else { return nil }
+        let shift = range.upperBound <= draft.lowerBound ? 0 : source.count - draft.count
         let start = range.lowerBound + shift, end = range.upperBound + shift
-        let lower = previous.index(previous.startIndex, offsetBy: start)
-        let upper = previous.index(lower, offsetBy: end - start)
-        guard lower.samePosition(in: previousText) != nil, upper.samePosition(in: previousText) != nil else { return nil }
+        guard String.Index(utf16Offset: start, in: previousText).samePosition(in: previousText) != nil,
+              String.Index(utf16Offset: end, in: previousText).samePosition(in: previousText) != nil else { return nil }
         return start..<end
     }
 
@@ -420,20 +424,9 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     mutating func unmark(moving range: Range<Int>) -> Range<Int> {
         guard marked != nil else { return range }
-        if let old = rejectedDraftOrigin {
-            restore(old)
-            return selection
-        }
-        let excess = markedExcess
-        if let excess { erase(excess) }
+        let moved = settle(moving: range, composing: false)
         finish()
-        return excess.map { Self.moved(range, erasing: $0) } ?? range
-    }
-
-    private var markedExcess: Range<Int>? {
-        guard let marked else { return nil }
-        let end = marked.lowerBound + fitted(self[marked], marked).utf16.count
-        return end < marked.upperBound ? end..<marked.upperBound : nil
+        return moved ?? selection
     }
 
     public mutating func cancel() {

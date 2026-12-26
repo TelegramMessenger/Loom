@@ -157,7 +157,7 @@ public struct ChartHoverState {
     public static func cartesian(at point: CGPoint, plotRect pr: CGRect, type: ChartType) -> ChartHoverState? {
         guard pr.insetBy(dx: -8, dy: 0).contains(point) else { return nil }
         let normX = pr.width > 0 ? Double((point.x - pr.minX) / pr.width) : 0
-        return ChartHoverState(normalizedX: normX, redrawsBars: type == .bars || type == .stackedBars)
+        return ChartHoverState(normalizedX: normX, redrawsBars: type.isBar)
     }
 
     public func index(data: ChartData, range: ClosedRange<Double>, stepMidpointOffset: Bool, leadingInterval: Double) -> Int? {

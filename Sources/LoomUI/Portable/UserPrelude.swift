@@ -18,31 +18,26 @@ public final class LoomUserPrelude {
         }
 
         func record(_ id: String, _ entry: Entry) {
-            lock.lock()
-            table.entries[id] = entry
-            table.ineligible.remove(id)
-            lock.unlock()
+            lock.locked {
+                table.entries[id] = entry
+                table.ineligible.remove(id)
+            }
         }
 
         func skip(_ id: String) {
-            lock.lock()
-            table.entries[id] = nil
-            table.ineligible.insert(id)
-            lock.unlock()
+            lock.locked {
+                table.entries[id] = nil
+                table.ineligible.insert(id)
+            }
         }
 
-        var result: Table {
-            lock.lock()
-            defer { lock.unlock() }
-            return table
-        }
+        var result: Table { lock.locked { table } }
 
         func finish() {
-            lock.lock()
-            let call = done ? nil : completion
-            done = true
-            completion = nil
-            lock.unlock()
+            let call: (() -> Void)? = lock.locked {
+                defer { (done, completion) = (true, nil) }
+                return done ? nil : completion
+            }
             if let call { DispatchQueue.main.async(execute: call) }
         }
     }
@@ -70,16 +65,10 @@ public final class LoomUserPrelude {
 
         private func record(_ module: LoomModuleSource) {
             let hash = LoomOverrideRecord.sha256(module.text)
-            lock.lock()
-            hashes[module.id] = hash
-            lock.unlock()
+            lock.locked { hashes[module.id] = hash }
         }
 
-        var recorded: [String: String] {
-            lock.lock()
-            defer { lock.unlock() }
-            return hashes
-        }
+        var recorded: [String: String] { lock.locked { hashes } }
     }
 
     private final class WorkList {
@@ -92,11 +81,11 @@ public final class LoomUserPrelude {
         }
 
         func next() -> Screen? {
-            lock.lock()
-            defer { lock.unlock() }
-            guard index < screens.count else { return nil }
-            index += 1
-            return screens[index - 1]
+            lock.locked {
+                guard index < screens.count else { return nil }
+                index += 1
+                return screens[index - 1]
+            }
         }
     }
 
@@ -105,18 +94,22 @@ public final class LoomUserPrelude {
         let workers = DispatchGroup()
         for _ in 0..<min(max(1, concurrency), screens.count) {
             workers.enter()
-            let worker = Thread {
+            start(name, priority: priority) {
                 defer { workers.leave() }
                 while !cancelled(), let screen = work.next() {
                     autoreleasepool { process(screen) }
                 }
             }
-            worker.name = "loom.user-prelude." + name
-            worker.stackSize = workerStackSize
-            worker.qualityOfService = priority
-            worker.start()
         }
         workers.wait()
+    }
+
+    private static func start(_ name: String, priority: QualityOfService, _ body: @escaping () -> Void) {
+        let worker = Thread(block: body)
+        worker.name = "loom.user-prelude." + name
+        worker.stackSize = workerStackSize
+        worker.qualityOfService = priority
+        worker.start()
     }
 
     private final class WarmPass {
@@ -129,39 +122,25 @@ public final class LoomUserPrelude {
             self.open = open
         }
 
-        func text(_ prelude: LoomPreludeText) -> String {
-            let id = ObjectIdentifier(prelude)
-            lock.lock()
-            if let known = texts[id] {
-                lock.unlock()
-                return known
-            }
-            lock.unlock()
-            let made = prelude.text
-            lock.lock()
-            defer { lock.unlock() }
-            if let known = texts[id] { return known }
-            texts[id] = made
-            return made
-        }
+        func text(_ prelude: LoomPreludeText) -> String { known(\.texts, ObjectIdentifier(prelude)) { prelude.text } ?? prelude.text }
 
         func moduleHash(_ path: String) -> String? {
-            lock.lock()
-            if let known = moduleHashes[path] {
-                lock.unlock()
-                return known
+            known(\.moduleHashes, path) { (try? Data(contentsOf: URL(fileURLWithPath: path))).map { LoomOverrideRecord.sha256($0) } }
+        }
+
+        private func known<Key: Hashable, Made>(_ all: ReferenceWritableKeyPath<WarmPass, [Key: Made]>, _ key: Key, _ make: () -> Made?) -> Made? {
+            if let known = lock.locked({ self[keyPath: all][key] }) { return known }
+            guard let made = make() else { return nil }
+            return lock.locked {
+                if let known = self[keyPath: all][key] { return known }
+                self[keyPath: all][key] = made
+                return made
             }
-            lock.unlock()
-            guard let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return nil }
-            let made = LoomOverrideRecord.sha256(data)
-            lock.lock()
-            moduleHashes[path] = made
-            lock.unlock()
-            return made
         }
     }
 
     public var maxConcurrent = 2
+    public var openingBudget: TimeInterval = 0.15
     public var restoresStaleLaunchIndex = false
     public var retryDelay: TimeInterval = 10
     public var onWarm: ((Summary) -> Void)?
@@ -182,6 +161,10 @@ public final class LoomUserPrelude {
     public var stashedCount = 3
     private var ineligible: Set<String> = []
     private var rewarming: Set<String> = []
+    private var queued: (generation: Int, screens: [String: Screen], compile: (Screen) -> Void)?
+    private var openingDeadline: DispatchTime?
+    private var late: Set<String> = []
+    private let openings = DispatchGroup(), openers = DispatchSemaphore(value: 2)
     private var unreadable: Set<String> = []
     private var retries = 0
     private var compileCount = 0
@@ -226,11 +209,7 @@ public final class LoomUserPrelude {
         for prelude in all { prelude.locked { prelude.dropAllRetained() } }
     }
 
-    private func locked<T>(_ body: () -> T) -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return body()
-    }
+    private func locked<T>(_ body: () -> T) -> T { lock.locked(body) }
 
     public var compiles: Int { locked { compileCount } }
 
@@ -246,17 +225,11 @@ public final class LoomUserPrelude {
 
     public var isInstalled: Bool { locked { host != nil } }
 
-    var retainedScreens: Int {
-        locked { entries.count + ineligible.count + rewarming.count }
-    }
+    var retainedScreens: Int { locked { entries.count + ineligible.count + rewarming.count } }
 
-    var retainedDocuments: (count: Int, cost: Int) {
-        locked { (resolved.count, resolved.cost) }
-    }
+    var retainedDocuments: (count: Int, cost: Int) { locked { (resolved.count, resolved.cost) } }
 
-    var childScanCount: Int {
-        locked { childScans }
-    }
+    var childScanCount: Int { locked { childScans } }
 
     public func install(resolver: LoomScreenResolver, abi: @escaping @autoclosure () -> String, cacheDirectory: @escaping @autoclosure () -> URL?, servedKey: @escaping (String) -> String, screens: @escaping (@escaping ([Screen]?) -> Void) -> Void, warm: Bool = true) {
         var resolver = resolver
@@ -319,17 +292,9 @@ public final class LoomUserPrelude {
     }
 
     public func status(id: String) -> Status {
-        lock.lock()
-        guard components != nil, let host, !ineligible.contains(id) else {
-            lock.unlock()
-            return .inactive
-        }
-        let entry = entries[id]
-        let unavailable = sourcesUnavailable
-        let url = components
-        lock.unlock()
-        if refusal(id: id, bundled: nil, resolver: host.resolver, source: url) != nil { return .inactive }
-        return Self.status(entry, unavailable: unavailable, servedKey: host.servedKey(id))
+        let known = locked { components == nil || ineligible.contains(id) ? nil : host.map { (host: $0, entry: entries[id], unavailable: sourcesUnavailable, url: components) } }
+        guard let known, refusal(id: id, bundled: nil, resolver: known.host.resolver, source: known.url) == nil else { return .inactive }
+        return Self.status(known.entry, unavailable: known.unavailable, servedKey: known.host.servedKey(id))
     }
 
     #if DEBUG
@@ -357,7 +322,7 @@ public final class LoomUserPrelude {
         return resolver.changeRefusal(id: id, bundled: bundled)
     }
 
-    func lookup(id: String, bundled: Document, resolver: LoomScreenResolver) -> (Document, LoomScreenOrigin)? {
+    func lookup(id: String, bundled: Document, resolver: LoomScreenResolver, opening: Bool) -> (Document, LoomScreenOrigin)? {
         lock.lock()
         guard let url = components, let host else {
             lock.unlock()
@@ -373,7 +338,7 @@ public final class LoomUserPrelude {
             if entry != nil { forget(id) }
             return nil
         }
-        guard let entry else {
+        guard let entry = entry ?? compileOpening(id, opening: opening) else {
             return (bundled, .userPreludeFallback(url, unavailable ? Self.sourcesUnavailableReason : Self.waitingReason))
         }
         guard entry.servedKey == host.servedKey(id) else {
@@ -409,6 +374,34 @@ public final class LoomUserPrelude {
         let verdict = Verdict(bundled: bundled.identityToken, trust: trust, states: bundled.state.count, refusesSensitive: refusesSensitive, checksSkin: checksSkin, problem: problem)
         locked { memo.verdict = verdict }
         return problem.map { (bundled, .userPreludeFallback(url, $0)) } ?? (document, .userPrelude(url))
+    }
+
+    private func takeQueued(_ id: String, entering group: DispatchGroup? = nil) -> (() -> Void)? {
+        locked {
+            guard let work = queued, work.generation == generation, let screen = queued?.screens.removeValue(forKey: id) else { return nil }
+            group?.enter()
+            return { autoreleasepool { work.compile(screen) } }
+        }
+    }
+
+    private func compileOpening(_ id: String, opening: Bool) -> Entry? {
+        guard Thread.isMainThread, opening || openingDeadline != nil, let compile = takeQueued(id, entering: openings) else { return nil }
+        let deadline = openingDeadline ?? .now() + openingBudget, done = DispatchSemaphore(value: 0)
+        if openingDeadline == nil { DispatchQueue.main.async { self.openingDeadline = nil } }
+        openingDeadline = deadline
+        late.insert(id)
+        Self.start("opening", priority: .userInteractive) { [self] in
+            openers.wait()
+            compile()
+            openers.signal()
+            openings.leave()
+            done.signal()
+            DispatchQueue.main.async { if self.late.remove(id) != nil { self.deliver?([id]) } }
+        }
+        _ = done.wait(timeout: deadline)
+        let entry = locked { entries[id] }
+        if entry != nil { late.remove(id) }
+        return entry
     }
 
     private func retained(id: String, entry: Entry, host: Host, use: Use = .open) -> Resolved? {
@@ -454,6 +447,11 @@ public final class LoomUserPrelude {
 
     private func dropAllRetained() { resolved.dropAll() }
 
+    private func clear() {
+        (entries, ineligible, rewarming, retries, queued) = ([:], [], [], 0, nil)
+        dropAllRetained()
+    }
+
     public func componentsChanged() {
         lock.lock()
         guard let host else {
@@ -463,18 +461,10 @@ public final class LoomUserPrelude {
         stashCurrent()
         generation += 1
         let changing = generation
-        entries = [:]
-        ineligible = []
-        rewarming = []
-        retries = 0
         preludeKey = nil
-        dropAllRetained()
+        clear()
         let wasActive = components != nil
-        if let url = host.resolver.componentsURL, FileManager.default.fileExists(atPath: url.path) {
-            components = url
-        } else {
-            components = nil
-        }
+        components = host.resolver.componentsURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
         lock.unlock()
         let user = activeComponents(host)
         let released: Bool = locked {
@@ -575,16 +565,14 @@ public final class LoomUserPrelude {
 
     public func prepare(_ skin: LoomScreenResolver.Skin, within timeout: TimeInterval?, priority: QualityOfService = .userInitiated, cancelled: @escaping () -> Bool = { false }, completion: @escaping () -> Void) {
         guard let host = locked({ self.host }), let text = skin.preludeText, host.resolver.userComponents() == nil else {
-            DispatchQueue.main.async(execute: completion)
-            return
+            return DispatchQueue.main.async(execute: completion)
         }
         let key = text.digest(after: "skin-v2\n")
         let open = subscribedIDs?() ?? []
         let seed = locked { known(key: key, url: skin.source) }
         let wanted = missing(open, in: seed)
         guard !wanted.isEmpty else {
-            DispatchQueue.main.async(execute: completion)
-            return
+            return DispatchQueue.main.async(execute: completion)
         }
         let preparation = Preparation(key: key, url: skin.source, seed: seed, completion: completion)
         if let timeout {
@@ -645,10 +633,7 @@ public final class LoomUserPrelude {
     }
 
     func refuse(_ id: String) {
-        lock.lock()
-        let known = components != nil && entries[id] != nil
-        lock.unlock()
-        if known { forget(id) }
+        if locked({ components != nil && entries[id] != nil }) { forget(id) }
     }
 
     private func forget(_ id: String) {
@@ -679,11 +664,7 @@ public final class LoomUserPrelude {
             if preludeKey != key || components != user.url {
                 if requestedGeneration == nil { self.generation += 1 }
                 stashCurrent()
-                entries = [:]
-                ineligible = []
-                rewarming = []
-                retries = 0
-                dropAllRetained()
+                clear()
                 preludeKey = key
                 components = user.url
                 ids = nil
@@ -712,12 +693,8 @@ public final class LoomUserPrelude {
             stashCurrent()
             components = nil
             preludeKey = nil
-            entries = [:]
-            ineligible = []
-            rewarming = []
-            retries = 0
             generation += 1
-            dropAllRetained()
+            clear()
             return wasActive ? ids : []
         }
         if !previous.isEmpty {
@@ -745,25 +722,33 @@ public final class LoomUserPrelude {
         let pass = WarmPass(open: open)
         if let directory = resolved(host).cacheDirectory { try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
         let tally = Tally()
-        func run(_ screens: [Screen], priority: QualityOfService, concurrency: Int) {
-            Self.run(screens, name: "compile", priority: priority, concurrency: concurrency, cancelled: { !self.isCurrent(generation) }) { screen in
-                tally.add(self.process(screen, skin: skin, prelude: prelude, preludeKey: preludeKey, generation: generation, host: host, pass: pass))
-            }
+        func compile(_ screen: Screen) {
+            tally.add(process(screen, skin: skin, prelude: prelude, preludeKey: preludeKey, generation: generation, host: host, pass: pass))
+        }
+        func run(_ screens: [Screen], priority: QualityOfService, concurrency: Int, process: @escaping (Screen) -> Void) {
+            Self.run(screens, name: "compile", priority: priority, concurrency: concurrency, cancelled: { !self.isCurrent(generation) }, process: process)
         }
         func advance(_ remaining: ArraySlice<Screen>) {
             if !remaining.isEmpty, self.isCurrent(generation) {
                 let batch = remaining.prefix(8)
-                run(Array(batch), priority: .background, concurrency: 1)
+                run(Array(batch), priority: .background, concurrency: 1) { ids == nil ? self.takeQueued($0.id)?() : compile($0) }
                 return self.queue.async { advance(remaining.dropFirst(batch.count)) }
             }
             defer { self.finish() }
+            locked { if queued?.generation == generation { queued = nil } }
+            openings.wait()
             skin?.preludeText?.pack()
             skin?.protectedPreludeText?.pack()
             guard self.isCurrent(generation) else { return }
             self.completeWarm(tally, count: wanted.count, host: host, full: ids == nil, started: started)
         }
-        run(wanted.filter { open.contains($0.id) }, priority: .utility, concurrency: maxConcurrent)
-        advance(wanted.filter { !open.contains($0.id) }[...])
+        let later = wanted.filter { !open.contains($0.id) }
+        if ids == nil {
+            let screens = Dictionary(later.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+            locked { if self.generation == generation { queued = (generation, screens, compile) } }
+        }
+        run(wanted.filter { open.contains($0.id) }, priority: .utility, concurrency: maxConcurrent, process: compile)
+        advance(later[...])
     }
 
     private func completeWarm(_ tally: Tally, count: Int, host: Host, full: Bool, started: Date) {
@@ -1079,6 +1064,14 @@ public final class LoomUserPrelude {
 }
 
 extension LoomUserPrelude: LoomPreludeLookup {}
+
+private extension NSLock {
+    func locked<T>(_ body: () -> T) -> T {
+        lock()
+        defer { unlock() }
+        return body()
+    }
+}
 
 extension LoomScreenResolver {
     public var userPrelude: LoomUserPrelude? {

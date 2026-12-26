@@ -196,8 +196,7 @@ final class CubeTests: XCTestCase {
         stage.arrange(in: stageSize, scale: 1, time: clock)
         view.updateNow()
         func placedPages() -> [[String: Value]] {
-            stage.arrange(in: stageSize, scale: 1, time: clock)
-            stage.screen.frame(stageSize, scale: 1, time: clock)
+            stage.draw(in: stageSize, at: clock)
             return (stage.screen.runtime.value(of: "views")?.asList ?? []).compactMap(\.fields).filter { !($0["fill"]?.asString ?? "").isEmpty && $0["hosts"] == .bool(false) }
         }
         let start = placedPages()

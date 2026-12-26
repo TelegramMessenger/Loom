@@ -106,9 +106,7 @@ struct ChartPlotPresentationPlan {
     let hasHighlight: Bool
     let strokeStyle: StrokeStyle
 
-    static func hoveredBarIndex(type: ChartType, hoveredIndex: Int?) -> Int? {
-        type == .bars || type == .stackedBars ? hoveredIndex : nil
-    }
+    static func hoveredBarIndex(type: ChartType, hoveredIndex: Int?) -> Int? { type.isBar ? hoveredIndex : nil }
 
     init(drawing: ChartPlotInput) {
         self.drawing = drawing

@@ -55,8 +55,7 @@ final class PagerWheelTests: XCTestCase {
 
     private func draw(at time: Double) {
         LoomHostMotion.now = { time }
-        stage.arrange(in: size, scale: 1, time: time)
-        stage.screen.frame(size, scale: 1, time: time)
+        stage.draw(in: size, at: time)
     }
 
     private func swipe(_ view: LoomView, _ travel: [CGFloat], from time: Double, y: CGFloat = 75) {

@@ -64,7 +64,7 @@ extension LoomTextEditor {
         blinkTimer = nil
         caretVisible = true
         guard focused, isInKeyWindow, caretBlinkInterval > 0, viewport != nil else { return }
-        let timer = Timer(timeInterval: caretBlinkInterval, repeats: true) { [weak self] _ in
+        let timer = Timer(fire: Date(timeIntervalSinceNow: caretBlinkInterval), interval: caretBlinkInterval, repeats: true) { [weak self] _ in
             self?.blinkCaret()
         }
         RunLoop.main.add(timer, forMode: .common)

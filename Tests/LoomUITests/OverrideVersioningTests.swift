@@ -47,12 +47,6 @@ final class OverrideVersioningTests: XCTestCase {
         LoomScreenResolver.versioning = LoomOverrideVersioning(flavour: "beta", build: build, abi: abi, revision: { [unowned self] in self.revision }, screen: { [unowned self] in self.served[$0] ?? "" })
     }
 
-    func tempDir() -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-versions-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
-    }
-
     func resolver(_ dir: URL) -> LoomScreenResolver {
         let signer = LoomOverrideSigner { [key] in key }
         return LoomScreenResolver(directory: dir, prelude: nil, signer: signer, requireSignatures: true)

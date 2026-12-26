@@ -95,15 +95,11 @@ public final class LinuxPlatform: HostServices {
         devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: camera)
     }
 
-    private var recording: CameraRecording {
-        CameraRecording(base: base, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession)
-    }
-
     private var openFilm: PlatformMovieOpener? {
         Self.filmEncoders.map { encoders in { PortableMovieWriter($0, $1, encoders) } }
     }
 
-    public func makeStoryCamera() -> PlatformStoryCamera? { recording.storyCamera() ?? base.makeStoryCamera() }
+    public func makeStoryCamera() -> PlatformStoryCamera? { storyCamera() }
 
     public func cameraVideoRecorder(queue: DispatchQueue) -> PlatformCameraVideoRecorder? {
         openFilm.map { PortableCameraRecorder(queue: queue, makeWriter: $0) } ?? base.cameraVideoRecorder(queue: queue)
@@ -111,7 +107,7 @@ public final class LinuxPlatform: HostServices {
 
     public var videoMessageMovies: PlatformVideoMessageMovies? {
         guard let editing = base.mediaEditing, let openFilm else { return base.videoMessageMovies }
-        return recording.roundMessages(makeWriter: openFilm) { HostFilmJoin.start(editing, $0, range: $1, to: $2, completion: $3) }
+        return roundMessages(makeWriter: openFilm) { HostFilmJoin.start(editing, $0, range: $1, to: $2, completion: $3) }
     }
 
     public static func copyThroughPasteboard() -> ((String) -> Bool)? {

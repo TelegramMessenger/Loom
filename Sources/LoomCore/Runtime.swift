@@ -7868,11 +7868,10 @@ public final class LoomRuntime {
     }
 
     private enum RevealPlan {
-        case view(PropValue?, [RevealPlan])
-        case conditional(PropValue?, [RevealPlan])
-        case bind(Int32, [Int], [RevealPlan])
-        case loop(Int32, PropValue?, [Expr], [RevealPlan])
-        case none
+        case view(PropValue?, [RevealPlan?])
+        case conditional(PropValue?, [RevealPlan?])
+        case bind(Int32, [Int], [RevealPlan?])
+        case loop(Int32, PropValue?, [Expr], [RevealPlan?])
     }
 
     private func canBegin(_ id: String, with start: Expr, _ locals: [Value]) -> Bool {
@@ -7909,8 +7908,7 @@ public final class LoomRuntime {
             }
             return starts
         }
-        func plan(_ i: Int32, depth: Int, lets: [Int32?]) -> RevealPlan {
-            guard depth < 32 else { return .none }
+        func plan(_ i: Int32, lets: [Int32?]) -> RevealPlan? {
             let node = nodes[Int(i)]
             let first = expressions.count, firstID = ids.count
             var lets = lets
@@ -7918,45 +7916,38 @@ public final class LoomRuntime {
                 lets = (0..<Int(node.locals)).map { $0 < lets.count ? lets[$0] : nil }
                 for prop in node.props { lets.append(origin(prop.value, lets)) }
             }
-            let children = node.children.map { plan($0, depth: depth + 1, lets: lets) }
-            let hasIDs = children.contains {
-                if case .none = $0 { return false }
-                return true
-            }
+            let children = node.children.map { plan($0, lets: lets) }
+            let hasIDs = children.contains { $0 != nil }
             switch node.kind {
             case .conditional:
-                guard hasIDs else { return .none }
+                guard hasIDs else { return nil }
                 let condition = node.prop(.condition)
                 note(condition)
                 return .conditional(condition, children)
             case .forEach:
-                guard hasIDs else { return .none }
+                guard hasIDs else { return nil }
                 let items = node.prop(.items)
                 note(items)
                 return .loop(i, items, starts(from: firstID, before: Int(node.locals)), children)
             case .bind:
-                guard hasIDs else { return .none }
+                guard hasIDs else { return nil }
                 guard resolveBindings else { return .view(nil, children) }
                 let required = requiredBindings(node, expressions: &expressions, from: first)
                 if required.isEmpty && children.count == 1 { return children[0] }
                 return .bind(i, required, children)
             default:
                 let id = possible(node.prop(.id), lets)
-                guard id != nil || hasIDs else { return .none }
+                guard id != nil || hasIDs else { return nil }
                 note(id)
                 return .view(id, children)
             }
         }
-        return list.children.compactMap { child in
-            let result = plan(child, depth: 0, lets: [])
-            if case .none = result { return nil }
-            return result
-        }
+        return list.children.compactMap { plan($0, lets: []) }
     }
 
     public func realizeRow(withId id: String, in only: Element? = nil) -> Element? {
         guard !isPreparingLazyRowResource else { return nil }
-        func carries(_ plan: RevealPlan, _ locals: inout [Value]) -> Bool {
+        func carries(_ plan: RevealPlan?, _ locals: inout [Value]) -> Bool {
             switch plan {
             case let .conditional(condition, children):
                 let cond: Value

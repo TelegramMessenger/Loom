@@ -388,6 +388,7 @@ bool loom_host_run(const char *_Nonnull title, float width, float height,
                    void (*_Nonnull scroll)(float x, float y, float dx, float dy, bool precise),
                    void (*_Nonnull key)(uint32_t kind, uint32_t code, uint32_t modifiers));
 void loom_host_identify(const char *_Nonnull id);
+void loom_host_keep_shaders(const char *_Nonnull folder);
 void loom_host_title(const char *_Nonnull text);
 void loom_host_on_window(void (*_Nonnull shown)(uint32_t id), void (*_Nonnull closed)(uint32_t id));
 void loom_host_open_window(uint32_t id, const char *_Nonnull title, float width, float height);
@@ -462,6 +463,7 @@ void loom_host_activate(void);
 void loom_host_activate_main(void);
 void loom_host_hide(void);
 void loom_host_stay_in_tray(bool wanted);
+bool loom_host_hide_in_tray(void);
 void loom_host_attention(void);
 void loom_host_wake(double seconds);
 void loom_host_pace(double seconds);

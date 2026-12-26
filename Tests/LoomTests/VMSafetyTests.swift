@@ -261,7 +261,7 @@ final class VMSafetyTests: XCTestCase {
                           .sumSlotFieldS, .sumSlotFieldV, .sortSlotFieldV, .filterSlotFieldDistanceS, .scanFieldV, .scanFieldS, .scanRowsV, .scanRowsS,
                           .slotIndexV, .slotElemFieldV, .slotElemFieldS, .stIndex, .stField, .astep, .lhead, .listIndexV, .listIndexS,
                           .elemColS, .cltF, .cleF, .cgtF, .cgeF, .mulAddL, .mulAddR, .mulSubL, .mulSubR, .subMulL, .subMulR,
-                          .addMulL, .addMulR, .mulMulL, .mulMulR, .smov2, .smovJ, .takeList, .putList, .recInto, .elemSet, .stRec, .deopt, .ret]
+                          .addMulL, .addMulR, .mulMulL, .mulMulR, .smov2, .smovJ, .takeList, .putList, .recInto, .elemSet, .stRec, .ret]
         func r() -> Int32 {
             switch Int.random(in: 0..<10, using: &rng) {
             case 0: return Int32.random(in: Int32.min...Int32.max, using: &rng)

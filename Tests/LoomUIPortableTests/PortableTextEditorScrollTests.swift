@@ -73,6 +73,7 @@ final class PortableTextEditorScrollTests: XCTestCase {
         defer { LoomPortableInput.shared.isActive = true }
         window.isKeyWindow = true
         editor.caretBlinkInterval = 0.5
+        _ = RunLoop.main.run(mode: .default, before: .distantPast)
         XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [1, 1])
         window.isKeyWindow = false
         XCTAssertEqual([editor.caretPaint().count, editor.blinkTimer == nil ? 0 : 1], [0, 0])

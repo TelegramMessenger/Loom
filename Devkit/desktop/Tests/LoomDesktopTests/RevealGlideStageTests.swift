@@ -57,8 +57,7 @@ final class RevealGlideStageTests: DesktopStageTestCase {
     private func frame(at time: Double) {
         let hostTime = hostStart + time
         LoomHostMotion.now = { hostTime }
-        stage.arrange(in: size, scale: 1, time: start + time)
-        stage.screen.frame(size, scale: 1, time: start + time)
+        stage.draw(in: size, at: start + time)
     }
 
     private func middle(_ id: String, in scroll: Element) -> Double {

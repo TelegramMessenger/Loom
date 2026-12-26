@@ -747,27 +747,33 @@ extension LoomCurve {
 }
 
 open class LoomLayerSlot {
+    private final class Place {
+        var resized: ((CGSize) -> Void)?, moved: ((Bool) -> Void)?
+        var size = CGSize.zero
+        weak var window: LoomViewWindow?
+        let observations = LoomHostObservations()
+    }
+
     public let view: LoomHostView
-    public var onResize: ((CGSize) -> Void)?
-    public var onMove: ((Bool) -> Void)?
-    private weak var lastWindow: LoomViewWindow?
-    private var size: CGSize
-    private let observations = LoomHostObservations()
+    private let place = Place()
+    public var onResize: ((CGSize) -> Void)? { get { place.resized } set { place.resized = newValue } }
+    public var onMove: ((Bool) -> Void)? { get { place.moved } set { place.moved = newValue } }
 
     public init(content: LoomHostView? = nil, flipped: Bool = true, interactive: Bool = false) {
         view = content ?? LoomHostView(frame: .zero)
-        size = view.frame.size
         view.isEventLess = !interactive
-        observations.watch(LoomHostView.frameDidChangeNotification, of: view) { [weak self] in
-            guard let self, self.size != self.view.frame.size else { return }
-            self.size = self.view.frame.size
-            self.onResize?(self.size)
+        view.layerSlotPlace = place
+        place.size = view.frame.size
+        place.observations.watch(LoomHostView.frameDidChangeNotification, of: view) { [weak place, weak view] in
+            guard let place, let size = view?.frame.size, place.size != size else { return }
+            place.size = size
+            place.resized?(size)
         }
-        observations.watch(LoomHostView.didMoveToWindowNotification, of: view) { [weak self] in
-            guard let self else { return }
-            let changed = self.lastWindow !== self.view.window
-            self.lastWindow = self.view.window
-            self.onMove?(changed)
+        place.observations.watch(LoomHostView.didMoveToWindowNotification, of: view) { [weak place, weak view] in
+            guard let place, let view else { return }
+            let changed = place.window !== view.window
+            place.window = view.window
+            place.moved?(changed)
         }
     }
 }

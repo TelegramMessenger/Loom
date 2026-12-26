@@ -263,11 +263,11 @@ final class ThumbLensTests: DesktopTextTestCase {
 
     func testTheLensStaysOnTheThumbOfASliderThatIsResized() throws {
         let screen = try open(slider), e = try find(.stepSlider, in: screen)
-        press(screen, 262)
+        press(screen, 256)
         draw(screen, at: 1)
         screen.frame(CGSize(width: 300, height: 70), scale: 1, time: 1.01)
         let look = try XCTUnwrap(try thumb(screen).lens.look(at: 1.01)).glass
-        XCTAssertEqual(screen.painter.track(e).center(2), 195, accuracy: 1)
+        XCTAssertEqual(screen.painter.track(e).center(2), 190, accuracy: 1)
         XCTAssertEqual(look.frame, lifted(screen.painter.track(e).thumbRect(at: 2)))
         XCTAssertFalse(look.moves)
     }

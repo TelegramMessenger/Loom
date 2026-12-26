@@ -88,6 +88,8 @@ final class PresentedWindows: LoomWindowPresenter {
         host.ended()
     }
 
+    func hidesInTray(_ window: LoomPresentedWindow) -> Bool { window === main && loom_host_hide_in_tray() }
+
     func activate(_ window: LoomPresentedWindow) {
         guard let host = host(of: window) else { return }
         becameKey(window)

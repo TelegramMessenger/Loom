@@ -226,6 +226,7 @@ open class LoomHostView: NSObject, LoomFocusHost, LoomMoving {
 
     package var backing: AnyObject?
     package var modalSurface: AnyObject?
+    package var layerSlotPlace: AnyObject?
     package var contextProvider: (() -> AnyObject?)?
     package var windowChanged: (() -> Void)?
     package var sizeChanged: ((CGSize) -> Void)?

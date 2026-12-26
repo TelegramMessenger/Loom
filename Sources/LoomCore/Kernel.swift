@@ -108,7 +108,7 @@ enum KOp: UInt8 {
     case elemColS, cltF, cleF, cgtF, cgeF
     case mulAddL, mulAddR, mulSubL, mulSubR, subMulL, subMulR, addMulL, addMulR, mulMulL, mulMulR, smov2, smovJ
     case takeList, putList, recInto, elemSet, stRec
-    case stMark, stDiff, stAdd, costV, charge, deopt, ret
+    case stMark, stDiff, stAdd, costV, charge, ret
 }
 
 struct KI {
@@ -292,16 +292,13 @@ enum KArr {
         return out
     }
 
-    @inline(__always)
-    static func hasCollection(_ n: Int, _ start: Int, _ operands: [Int32], _ v: borrowing KRegisterBuffer<Value>) -> Bool {
-        var j = start
-        let end = start + n
-        while j < end {
-            let o = operands[j]
-            if o >= 0, v[Int(o)].isCollection { return true }
-            j += 1
-        }
-        return false
+    static func record(_ shape: LoomShape, _ n: Int, _ start: Int, _ operands: [Int32], _ s: borrowing KRegisterBuffer<KS>, _ v: borrowing KRegisterBuffer<Value>, _ st: inout Int) -> Value {
+        var nested = false
+        let made = Value.record(LoomRecord(shape: shape, values: gather(n, start, operands, s, v, &nested)))
+        guard nested else { return made }
+        let nodes = LoomRuntimeLimits.consumed(made)
+        st += nodes >> 4
+        return nodes > LoomRuntimeLimits.valueNodes ? .null : made
     }
 }
 
@@ -497,7 +494,7 @@ final class Kernel {
             case .elemSet: ok = L(i.d) && O(i.a) && S(i.e)
             case .stRec: ok = OL(i.d, i.e) && O(i.b) && H(i.c, i.e)
             case .charge: ok = V(i.a)
-            case .deopt, .ret: ok = true
+            case .ret: ok = true
             }
             if !ok { return false }
             pc += 1
@@ -1427,16 +1424,9 @@ final class Kernel {
         case .sumV:
             let x = KArr.operand(i.a, s, v)
             v[d] = VM.binary(.add, v[d], x)
-        case .slotIndexV:
-            let key = KArr.operand(i.b, s, v)
-            v[d] = KLoopStore.element(f.slot(Int(i.a)), key)
         case .slotElemFieldV:
             let key = KArr.operand(i.b, s, v)
             v[d] = KLoopStore.elementField(f.slot(Int(i.a)), key, &cache[Int(i.c)], f.names, i.e)
-        case .slotElemFieldS:
-            let key = KArr.operand(i.b, s, v)
-            guard let x = KLoopStore.elementFieldS(f.slot(Int(i.a)), key, &cache[Int(i.c)], f.names, i.e) else { return false }
-            s[d] = x
         case .listIndexV:
             let k = s[Int(i.b)]
             let n = Int(i.a)
@@ -1446,38 +1436,9 @@ final class Kernel {
             } else {
                 v[d] = VM.subscriptValue(.list(l[n]), k.value)
             }
-        case .stIndex:
-            guard f.loop != nil else { return false }
-            var x: Value
-            if i.e != 0 {
-                x = .null
-                swap(&x, &v[Int(i.c)])
-            } else {
-                x = KArr.operand(i.c, s, v)
-            }
-            let key = KArr.operand(i.b, s, v)
-            return KLoopStore.storeIndex(&f.slots, i.a, key, x, &f.log)
         case .stRec:
-            guard f.loop != nil else { return false }
-            let n = Int(i.e), start = Int(i.d)
-            var nested = KArr.hasCollection(n, start, f.operands, v)
-            let key = KArr.operand(i.b, s, v)
-            let shape = f.shapes[Int(i.c)]
-            if !nested, let done = KLoopStore.storeRecord(&f.slots, i.a, key, shape, n, start, f.operands, s, v, &f.log) { return done }
-            var made = Value.record(LoomRecord(shape: shape, values: KArr.gather(n, start, f.operands, s, v, &nested)))
-            if nested {
-                let nodes = LoomRuntimeLimits.consumed(made)
-                st += nodes >> 4
-                if nodes > LoomRuntimeLimits.valueNodes { made = .null }
-            }
-            return KLoopStore.storeIndex(&f.slots, i.a, key, made, &f.log)
-        case .stField:
-            guard f.loop != nil, i.e >= 0, Int(i.e) < f.names.count else { return false }
-            let key = KArr.operand(i.b, s, v), x = KArr.operand(i.c, s, v)
-            return KLoopStore.storeField(&f.slots, i.a, key, x, f.names[Int(i.e)], &cache[Int(i.d)], &f.log)
-        case .astep:
-            guard f.loop != nil else { return false }
-            f.log.iterSteps += Int(i.c)
+            let made = KArr.record(f.shapes[Int(i.c)], Int(i.e), Int(i.d), f.operands, s, v, &st)
+            return KLoopStore.storeIndex(&f.slots, i.a, KArr.operand(i.b, s, v), made, &f.log)
         case .takeList:
             guard f.loop != nil else { return false }
             swap(&l[d], &f.target)
@@ -1489,29 +1450,10 @@ final class Kernel {
             KArr.loaded(d, &g, &f)
             f.log.started = false
         case .recInto:
-            guard f.loop != nil, let k = s[Int(i.e)].int, k >= 0, k < l[d].count else { return false }
-            let n = Int(i.b), start = Int(i.a)
-            var nested = KArr.hasCollection(n, start, f.operands, v)
-            let shape = f.shapes[Int(i.c)]
-            if !nested, KLoopStore.recordInto(&l[d][k], shape, n, start, f.operands, s, v, k, &f.log) {
-                KArr.loaded(d, &g, &f)
-                break
-            }
-            var made = Value.record(LoomRecord(shape: shape, values: KArr.gather(n, start, f.operands, s, v, &nested)))
-            if nested {
-                let nodes = LoomRuntimeLimits.consumed(made)
-                st += nodes >> 4
-                if nodes > LoomRuntimeLimits.valueNodes { made = .null }
-            }
+            guard let k = s[Int(i.e)].int else { return false }
+            let made = KArr.record(f.shapes[Int(i.c)], Int(i.b), Int(i.a), f.operands, s, v, &st)
             KLoopStore.elementSet(&l[d][k], made, k, &f.log)
             KArr.loaded(d, &g, &f)
-        case .elemSet:
-            guard f.loop != nil, let k = s[Int(i.e)].int, k >= 0, k < l[d].count else { return false }
-            let x = KArr.operand(i.a, s, v)
-            KLoopStore.elementSet(&l[d][k], x, k, &f.log)
-            KArr.loaded(d, &g, &f)
-        case .deopt, .ret:
-            return false
         default:
             return false
         }

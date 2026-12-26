@@ -24,6 +24,7 @@ public struct LoomStepSliderGeometry: Equatable {
     public static let liftedThumbSize = CGSize(width: 46, height: 28)
     package static let square: CGFloat = 10
     public static let dot: CGFloat = 4
+    package static let markerGap: CGFloat = 12
 
     public let size: CGSize
     public let count: Int
@@ -32,6 +33,8 @@ public struct LoomStepSliderGeometry: Equatable {
     private let top: CGFloat
     private let shift: CGFloat
     package let markerWidths: [CGFloat]
+    private let contentStart: CGFloat
+    private let contentEnd: CGFloat
     public let minX: CGFloat
     package let lineWidth: CGFloat
     public let per: CGFloat
@@ -46,12 +49,22 @@ public struct LoomStepSliderGeometry: Equatable {
         self.markerWidths = markerWidths
         let minWidth = markerWidths.first ?? 0
         let maxWidth = markerWidths.count > 1 ? markerWidths[1] : 0
-        let gap: CGFloat = markerWidths.isEmpty ? 0 : 20
-        lineWidth = max(0, size.width - (insets.leading + minWidth) - (insets.trailing + maxWidth) - gap * 2)
-        minX = insets.leading + minWidth + gap
+        let gap: CGFloat = markerWidths.isEmpty ? 0 : Self.markerGap
+        contentStart = insets.leading + minWidth + gap
+        contentEnd = size.width - insets.trailing - maxWidth - gap
+        let thumbHalf = Self.thumbSize.width / 2
+        let trackStart = contentStart + thumbHalf
+        let available = max(0, contentEnd - contentStart - thumbHalf * 2)
         let s = max(1, scale)
-        let even = lineWidth / CGFloat(max(1, count - 1))
+        let even = available / CGFloat(max(1, count - 1))
         per = even < Self.dot ? even : (even * s).rounded(.down) / s
+        if count > 1, even >= Self.dot {
+            lineWidth = per * CGFloat(count - 1)
+            minX = trackStart + ((max(0, available - lineWidth) / 2) * s).rounded(.down) / s
+        } else {
+            lineWidth = available
+            minX = available > 0 ? trackStart : (contentStart + contentEnd) / 2
+        }
     }
 
     private func focusX(_ width: CGFloat) -> CGFloat { ((size.width - width) / 2).rounded() }
@@ -93,7 +106,7 @@ public struct LoomStepSliderGeometry: Equatable {
     public var lineRect: CGRect { CGRect(x: minX, y: lineY, width: lineWidth, height: 2) }
 
     public func squareRect(_ index: Int) -> CGRect {
-        CGRect(x: center(index) - (index > 0 ? Self.square / 2 : 0), y: squareY, width: Self.square, height: Self.square)
+        CGRect(x: center(index) - Self.square / 2, y: squareY, width: Self.square, height: Self.square)
     }
 
     public func dotRect(_ index: Int) -> CGRect {
@@ -111,11 +124,17 @@ public struct LoomStepSliderGeometry: Equatable {
 
     public func titleRects(_ index: Int, title: CGSize, image: CGSize?) -> (title: CGRect, image: CGRect?) {
         let square = squareRect(index)
-        var x = min(max(square.minX - title.width / 2 + 4, minX), lineEnd - title.width)
-        if index == count - 1 { x = min(x, square.minX + 5 - title.width) }
         let y = square.minY - 15 - title.height
-        let icon = image.map { CGRect(x: x - $0.width + 4, y: y, width: $0.width, height: $0.height) }
-        return (CGRect(x: icon == nil ? x : x + 6, y: y, width: title.width, height: title.height), icon)
+        let minTitleX = min(contentStart, contentEnd)
+        let maxTitleX = max(contentStart, contentEnd)
+        if let image {
+            let total = image.width + 2 + title.width
+            let x = min(max(center(index) - total / 2, minTitleX), max(minTitleX, maxTitleX - total))
+            let icon = CGRect(x: x, y: y, width: image.width, height: image.height)
+            return (CGRect(x: icon.maxX + 2, y: y, width: title.width, height: title.height), icon)
+        }
+        let x = min(max(center(index) - title.width / 2, minTitleX), max(minTitleX, maxTitleX - title.width))
+        return (CGRect(x: x, y: y, width: title.width, height: title.height), nil)
     }
 
     public func thumbRect(at position: CGFloat) -> CGRect {

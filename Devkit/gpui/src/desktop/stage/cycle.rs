@@ -1,4 +1,4 @@
-use super::{Fill, Frame, Group, Outline, Scene, Shape, Stage, stage};
+use super::{Fill, Frame, Group, Item, Outline, Scene, Shape, Stage, stage};
 use crate::desktop::{group, panes, window::staged_at};
 use gpui::{AnyElement, App, AppContext, Bounds, Context, Entity, Hsla, IntoElement, Pixels, Render, StyleRefinement, Styled, Window, canvas, rgba};
 use safer_ffi::prelude::*;
@@ -48,13 +48,7 @@ impl Stage {
         let Frame { items, colors, cycles, .. } = &self.frame;
         let (mut at, mut depth) = (0, 0);
         cycles.iter().all(|cycling| {
-            for item in items.iter().take(cycling.item).skip(at) {
-                match item.shape {
-                    Shape::Group(Group::Keep { .. }, _) => depth += 1,
-                    Shape::Group(group, _) => depth = usize::saturating_sub(depth, group.reads()),
-                    _ => {}
-                }
-            }
+            depth = depth_after(items.get(at..cycling.item).unwrap_or_default(), depth);
             at = cycling.item;
             match items.get(at).map(|item| &item.shape) {
                 Some(Shape::Path(outline, Fill::Solid(color))) => {
@@ -74,6 +68,14 @@ impl Stage {
         self.frame.cycles.clear();
         next
     }
+}
+
+fn depth_after(items: &[Item], depth: usize) -> usize {
+    items.iter().fold(depth, |depth, item| match item.shape {
+        Shape::Group(Group::Keep { .. }, _) => depth + 1,
+        Shape::Group(group, _) => depth.saturating_sub(group.reads()),
+        _ => depth,
+    })
 }
 
 fn next_turn(cycles: &[Cycling], time: f64) -> Option<f64> {
@@ -127,6 +129,16 @@ impl Scene {
         Self { frame: self.frame.clone(), cursor: self.cursor, time }
     }
 
+    fn shared(&self, other: &Self) -> Option<(usize, usize)> {
+        if !self.cycles().is_empty() || !other.cycles().is_empty() || self.stops() != other.stops() {
+            return None;
+        }
+        let (items, others) = (self.items(), other.items());
+        let head = items.iter().zip(others).take_while(|(a, b)| a == b).count();
+        let tail = items[head..].iter().rev().zip(others[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+        Some((head.saturating_sub(1), tail))
+    }
+
     fn turning(&self) -> Vec<Range<usize>> {
         let mut turning: Vec<Range<usize>> = Vec::new();
         for Cycling { item, .. } in self.cycles() {
@@ -168,7 +180,26 @@ pub struct Steps {
 
 impl Steps {
     pub fn new(scene: &Scene, cx: &mut App) -> Self {
-        let turning = scene.turning();
+        Self::around(scene.turning(), scene, cx)
+    }
+
+    pub fn between(shown: &Scene, scene: &Scene, kept: Option<&Self>, cx: &mut App) -> Option<Self> {
+        let (head, tail) = scene.shared(shown)?;
+        let items = scene.items();
+        let kept = kept.and_then(|kept| Some((kept, kept.turning.first()?.start, shown.items().len() - kept.turning.last()?.end))).filter(|(_, start, rest)| *start <= head && *rest <= tail);
+        let (start, rest) = kept.map_or((head, tail), |(_, start, rest)| (start, rest));
+        let changed = start..items.len() - rest;
+        let is_plain = |item: &Item| matches!(item.shape, Shape::Quad(..) | Shape::Shadow(..) | Shape::Path(..) | Shape::Text(..) | Shape::Image(_) | Shape::Specks(_));
+        if changed.len() * 4 > items.len() || !items[changed.clone()].iter().all(is_plain) || depth_after(&items[..start], 0) > 0 {
+            return None;
+        }
+        Some(match kept {
+            Some((kept, ..)) => Self { stills: kept.stills.clone(), turning: vec![changed] },
+            None => Self::around(vec![changed], scene, cx),
+        })
+    }
+
+    fn around(turning: Vec<Range<usize>>, scene: &Scene, cx: &mut App) -> Self {
         let starts = std::iter::once(0).chain(turning.iter().map(|items| items.end));
         let ends = turning.iter().map(|items| items.start).chain([scene.items().len()]);
         let stills = starts.zip(ends).map(|(start, end)| cx.new(|_| Still { scene: scene.clone(), items: start..end })).collect();

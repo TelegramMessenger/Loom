@@ -8,7 +8,7 @@ How the engine is put together: the pipeline from source to layers, the modules,
 source.loom ──LoomCompiler──▶ Document ──encoded()──▶ .loomb bytes
                                   ▲                          │
                                   └──── Document(data:) ◀────┘  (bounded, validated)
-Document ──LoomRuntime──▶ Element tree ──LayoutEngine──▶ frames ──Renderer──▶ CALayers
+Document ──LoomRuntime──▶ Element tree ──LayoutEngine──▶ frames ──Renderer──▶ CALayers on macOS, GPUI on Linux and Windows
               ▲ state slots, actions                                   (LoomView hosts)
 ```
 
@@ -51,7 +51,7 @@ A host that ships compiled documents separately from its app, such as a screen-u
 |---|---|
 | `LoomCore` | Values, bytecode, the binary codec and its limits, the reactive runtime, layout. No AppKit. |
 | `LoomCompiler` | Lexer, parser and code generator; library declarations and profiles; the embedded docs (`Sources/LoomCompiler/Docs`). |
-| `LoomUI` | `LoomView`, the renderer, the CoreText text system, themes, images, native controls, accessibility, `LoomSections`. |
+| `LoomUI` | `LoomView`, the renderer of macOS, the text system, themes, images, native controls, accessibility, `LoomSections`. |
 | `LoomRenderer` | Draws documents and views through the C display list of `CLoomHost`, on Linux and Windows and in LoomDesktop on the Mac (`Sources/LoomUI/Renderer`). `LoomUI` does not depend on it. A program gives it one `LoomRenderWindow` per window. |
 | `LoomNavigation` | `LoomNavigationController`, a generic stack of screens over `LoomNavigationStage`. |
 | `LoomTools` | The editor, the Demo gallery, developer commands and the `loom_*` agent tools. |

@@ -9,6 +9,7 @@ impl Drop for Kept {
         HIDDEN.take();
         WANTED.set(false);
         QUITS.set(false);
+        HIDES.set(false);
         ASKED.set(false);
         WAITS.set(None);
         ICON.store(false, Ordering::Relaxed);
@@ -47,6 +48,20 @@ fn the_main_window_hides_only_when_wanted_and_with_an_icon() {
             (WANTED.set(wanted), ICON.store(icon, Ordering::Relaxed));
             assert_eq!(closes(cx, main), !(wanted && icon));
             assert_eq!(is_hidden(), wanted && icon);
+        });
+    }
+}
+
+#[test]
+fn the_program_hides_the_main_window_as_its_close_button_does() {
+    for (wanted, icon) in [(false, false), (true, false), (false, true), (true, true)] {
+        open(|cx, main| {
+            (WANTED.set(wanted), ICON.store(icon, Ordering::Relaxed));
+            assert_eq!(loom_host_hide_in_tray(), wanted && icon);
+            ask(cx, main);
+            assert_eq!(is_hidden(), wanted && icon);
+            assert!(panes::handle(MAIN).is_some());
+            assert!(!loom_host_hide_in_tray());
         });
     }
 }

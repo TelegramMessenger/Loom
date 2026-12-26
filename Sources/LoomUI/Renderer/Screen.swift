@@ -51,7 +51,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private lazy var openingMeta = document.openingMeta(state: state, environment: environment)
     private let shade: String?
     public private(set) var background = Ink.clear
-    private var updates: [String: Value]
+    var updates: [String: Value]
     public private(set) var size: CGSize
     private var pointer: CGPoint?
     private let hoverHandler = LoomHoverHandler(keepsElement: true)
@@ -425,7 +425,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
 
     public func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) {
         needsFlush?()
-        redraw()
+        if updates.isEmpty { redraw() }
     }
 
     public func loomFrames(maxFps: Double, _ tick: @escaping (Double) -> Void) -> () -> Void {
