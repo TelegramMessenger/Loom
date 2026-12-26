@@ -1,24 +1,18 @@
 import Foundation
 import LoomGeometry
-import LoomCore
-@_exported import struct LoomCore.LoomPinRows
-@_exported import struct LoomCore.LoomRowPinPlan
-@_exported import struct LoomCore.LoomRowPinSpec
-@_exported import struct LoomCore.LoomRowPinWindow
-@_exported import struct LoomCore.LoomSpanPin
 
-struct LoomScrollPin {
-    static let rowLimit = 160
+package struct LoomScrollPin {
+    package static let rowLimit = 160
 
-    let scroll: Element
-    var offset: CGFloat
-    let edge: Bool
-    let held: Bool
-    let populated: Bool
-    let maxBefore: CGFloat
-    private(set) var rows: [(row: Element, list: Element, y: CGFloat)] = []
+    package let scroll: Element
+    package var offset: CGFloat
+    package let edge: Bool
+    package let held: Bool
+    package let populated: Bool
+    package let maxBefore: CGFloat
+    package private(set) var rows: [(row: Element, list: Element, y: CGFloat)] = []
 
-    init(_ scroll: Element, held: Bool) {
+    package init(_ scroll: Element, held: Bool) {
         self.scroll = scroll
         self.held = held
         offset = scroll.scrollOffset.y
@@ -27,18 +21,18 @@ struct LoomScrollPin {
         maxBefore = scroll.maxScrollOffset
     }
 
-    var takesRows: Bool { !edge && !held }
-    var staysAtBottom: Bool { edge && scroll.anchorsBottom && populated }
-    var shift: CGFloat { scroll.scrollOffset.y - offset }
+    package var takesRows: Bool { !edge && !held }
+    package var staysAtBottom: Bool { edge && scroll.anchorsBottom && populated }
+    package var shift: CGFloat { scroll.scrollOffset.y - offset }
 
-    static func hasPlacedRows(_ list: Element) -> Bool {
+    package static func hasPlacedRows(_ list: Element) -> Bool {
         list.rowCount > 0 && list.offsetsLaidOut && list.rowOffsets.count == list.rowCount && list.rowHeightList.count == list.rowCount
     }
 
-    mutating func pinRows(of list: Element, top: CGFloat, shownOffset: CGFloat, settled: Element?, limit: Int) {
+    package mutating func pinRows(of list: Element, top: CGFloat, shownOffset: CGFloat, settled: Element?, sticky pinned: Element? = nil, limit: Int) {
         guard let built = list.lazyRows else { return }
         let offsets = list.rowOffsets
-        let sticky = list.pinnedRow?.row
+        let sticky = pinned ?? list.pinnedRow?.row
         if let settled, settled.parent === list, let index = settled.locals.last?.asInt, index >= 0, index < offsets.count,
            built[index] === settled, settled !== sticky {
             rows = [(settled, list, top + offsets[index])]
@@ -58,18 +52,37 @@ struct LoomScrollPin {
         }
     }
 
-    mutating func sortRows() {
+    package mutating func sortRows() {
         if rows.count > 1 { rows.sort { $0.y < $1.y } }
     }
 
-    func survivor(excluding moved: Set<ObjectIdentifier>) -> (index: Int, y: CGFloat)? {
-        LoomListAnchor.survivor(count: rows.count, inGrid: rows[0].list.isLazyGrid, excluding: moved, row: { rows[$0].row }, at: { place(of: rows[$0]) })
+    package func survivor(excluding moved: Set<ObjectIdentifier>) -> (index: Int, y: CGFloat)? {
+        LoomListAnchor.survivor(count: rows.count, inGrid: rows.first?.list.isLazyGrid == true, excluding: moved, row: { rows[$0].row }, at: { place(of: rows[$0]) })
     }
 
-    func target(keeping index: Int, at y: CGFloat) -> CGFloat {
+    package func target(keeping index: Int, at y: CGFloat) -> CGFloat {
         let overscrolled = scroll.elasticOffsets && (offset < 0 || offset > maxBefore + 0.5)
         let target = offset + (y - rows[index].y)
         return overscrolled ? target : min(max(0, target), scroll.maxScrollOffset)
+    }
+
+    var drift: CGFloat? {
+        rows.compactMap { pin in place(of: pin).map { $0 - pin.y } }.min { abs($0) < abs($1) }
+    }
+
+    func at(_ offset: CGFloat) -> LoomScrollPin {
+        guard offset != self.offset else { return self }
+        var pin = LoomScrollPin(scroll, held: held)
+        pin.rows = rows
+        return pin
+    }
+
+    mutating func restore(excluding moved: Set<ObjectIdentifier> = []) -> Bool {
+        guard takesRows, let (index, y) = survivor(excluding: moved) else { return false }
+        scroll.scrollOffset.y = target(keeping: index, at: y)
+        scroll.sticksToBottom = scroll.scrollOffset.y >= scroll.maxScrollOffset - 0.5
+        rows = [rows[index]]
+        return true
     }
 
     private func place(of pin: (row: Element, list: Element, y: CGFloat)) -> CGFloat? {
@@ -80,14 +93,14 @@ struct LoomScrollPin {
     }
 }
 
-struct LoomStripAnchor {
-    let scroll: Element
-    let rows: Element
-    let row: Int
-    let offset: CGFloat
-    let trailing: CGFloat?
+package struct LoomStripAnchor {
+    package let scroll: Element
+    package let rows: Element
+    package let row: Int
+    package let offset: CGFloat
+    package let trailing: CGFloat?
 
-    init?(_ rows: Element) {
+    package init?(_ rows: Element) {
         guard let list = rows.layoutParent, rows.rowCount > 0, rows.offsetsValid, rows.rowOffsets.count == rows.rowCount, list.kind == .hlist else { return nil }
         var lead = list.style.logicalPadding.leading
         var node = list
@@ -110,7 +123,7 @@ struct LoomStripAnchor {
         trailing = list.rightToLeft ? scroll.contentSize.width - scroll.scrollOffset.x : nil
     }
 
-    var target: CGFloat? {
+    package var target: CGFloat? {
         let offsets = rows.rowOffsets
         guard row < offsets.count, offsets[row] != offset else { return nil }
         let shift = offsets[row] - offset

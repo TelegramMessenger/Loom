@@ -277,4 +277,26 @@ final class ElasticEdgeTests: ScreenTestCase {
         frame(screen, after: 1)
         XCTAssertEqual(try offset(screen), 600)
     }
+
+    func testRowsThatArriveWhileAListIsPulledLeaveTheOthersWhereTheyAre() throws {
+        for (anchor, dy, first, last, kept) in [("(anchor: .bottom)", 60.0, 0, 60, 800.0), ("", -60, 40, 100, 0)] {
+            for lifts in [false, true] {
+                let screen = try open("""
+                state rows = range(40, 60)
+                on more() { rows = range(\(first), \(last)) }
+                ScrollView\(anchor) { List(spacing: 0) { for row in rows key row { Rect().frame(width: 200, height: 20) } } }.id("list").frame(width: 200, height: 200)
+                """)
+                for _ in 0..<12 { pull(screen, dy) }
+                let pulled = try offset(screen)
+                XCTAssertNotEqual(try list(screen).overscrollY, 0, anchor)
+                if lifts { XCTAssertTrue(screen.lift()) }
+                screen.send("more")
+                frame(screen, after: 0)
+                XCTAssertEqual(try offset(screen), pulled + CGFloat(kept), anchor)
+                pull(screen, dy / 60)
+                frame(screen, after: 3)
+                XCTAssertEqual(try offset(screen), pulled + CGFloat(kept - dy / 60), accuracy: 1, anchor)
+            }
+        }
+    }
 }
