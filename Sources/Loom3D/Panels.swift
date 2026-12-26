@@ -15,10 +15,6 @@ extension PanelPlacement {
 }
 
 extension LoomScenePlugin {
-    func panelOccluded(_ centre: F3, distance: Float) -> Bool {
-        scene.panelOccluded(centre, distance: distance, eye: eye)
-    }
-
     func placePanels() {
         guard let view, !scene.panels.isEmpty || !placements.isEmpty else { return }
         var next: [ObjectIdentifier: PanelPlacement] = [:]
@@ -31,7 +27,7 @@ extension LoomScenePlugin {
             guard f.width > 0, f.height > 0 else { continue }
             let p = PanelPlacement(size: size, panelWidth: n.panelWidth, frame: f, viewProj: viewProj, world: n.world,
                                    centre: n.worldPosition, eye: eye, shown: n.shown, panelDepth: n.panelDepth,
-                                   panelMode: n.panelMode, occluded: panelOccluded)
+                                   panelMode: n.panelMode) { scene.panelOccluded($0, distance: $1, eye: eye) }
             if p.behind && p.visible && n.panelMode == 0 { anyBehind = true }
             next[ObjectIdentifier(e)] = p
             order.append((e, p))
@@ -57,15 +53,9 @@ extension LoomScenePlugin {
     }
 
     func panelTarget(_ view: LoomView, at p: CGPoint) -> Element? {
-        guard usesPanels, !placements.isEmpty, let hit = view.interactiveElement(at: p) else { return nil }
-        var cursor: Element? = hit
-        while let e = cursor, e !== container {
-            if e.style.panel3d != .null, case let .record(node) = e.style.node3d {
-                return node["hoverable"]?.isTruthy == false ? nil : e
-            }
-            cursor = e.parent
-        }
-        return nil
+        guard usesPanels, !placements.isEmpty, let hit = view.interactiveElement(at: p),
+              let panel = core.panel(for: hit, stoppingAt: container), panel.hoverable else { return nil }
+        return panel.element
     }
 
     func updateBackdrop() {
@@ -229,12 +219,9 @@ extension LoomScenePlugin {
         renderer.setLinear(scene.linear)
         let scale = backingScale(view)
         let dimensions = renderer.resize(size, scale: scale, textureCap: scene.limits.textureBytes, tiltShift: tiltShift != nil)
-        guard dimensions.width > 0, dimensions.height > 0 else { return nil }
-        let (width, height) = ScenePluginPolicy.textureSize(width: dimensions.width, height: dimensions.height)
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: renderer.pixelFormat, width: width, height: height, mipmapped: false)
-        descriptor.usage = [.renderTarget, .shaderRead]
-        descriptor.storageMode = .managed
-        guard let texture = renderer.metal.device.makeTexture(descriptor: descriptor) else { return nil }
+        guard dimensions.width > 0, dimensions.height > 0,
+              let texture = makeRenderTarget(renderer, size: dimensions, storage: .managed) else { return nil }
+        let width = texture.width, height = texture.height
         let draws = stats.draws
         render(dt: 0, snapshot: texture)
         let rowBytes = LoomBitmap.rowBytes(width)
@@ -284,7 +271,7 @@ extension LoomScenePlugin {
         var frame = ascii
         frame?.scale = Float(r.layer.contentsScale)
         if frame != nil {
-            let (rects, level) = asciiDetailRects()
+            let (rects, level) = scene.asciiDetailRects(viewProj)
             frame?.fineRects = rects
             frame?.fineLevel = level
         }
@@ -316,17 +303,16 @@ extension LoomScenePlugin {
 
     @_spi(Benchmark) public var uploadedMeshBytes: Int { renderer?.metal.uploadedMeshBytes ?? 0 }
 
-    private func makeBenchmarkTexture(_ renderer: SceneRenderer) -> MTLTexture? {
-        let size = renderer.layer.drawableSize
+    private func makeRenderTarget(_ renderer: SceneRenderer, size: CGSize, storage: MTLStorageMode) -> MTLTexture? {
         let (width, height) = ScenePluginPolicy.textureSize(width: size.width, height: size.height)
         let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: renderer.pixelFormat, width: width, height: height, mipmapped: false)
         d.usage = [.renderTarget, .shaderRead]
-        d.storageMode = .private
+        d.storageMode = storage
         return renderer.metal.device.makeTexture(descriptor: d)
     }
 
     @_spi(Benchmark) public func gpuThroughput(frames: Int) -> (msPerFrame: Double, gpuMs: [Double]) {
-        guard let renderer, frames > 0, let target = makeBenchmarkTexture(renderer) else { return (0, []) }
+        guard let renderer, frames > 0, let target = makeRenderTarget(renderer, size: renderer.layer.drawableSize, storage: .private) else { return (0, []) }
         var gpu: [Double] = []
         renderer.waitIdle()
         let t0 = mediaTime()

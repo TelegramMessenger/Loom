@@ -19,7 +19,7 @@ enum ShaderEffect: String {
     }
 
     static func covers(_ e: Element) -> Bool {
-        #if os(Android)
+        #if LOOM_ANDROID_DEMO
         return false
         #else
         switch e.kind {

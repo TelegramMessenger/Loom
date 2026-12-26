@@ -651,7 +651,7 @@ public final class Painter {
     }
 
     private func stablePanelPose(_ e: Element, in rect: CGRect, anchor: CGPoint) -> Affine? {
-        #if !os(Android)
+        #if !LOOM_ANDROID_DEMO
         guard let panels = bodies as? ScenePanels, !e.style.panel3d.isNull else { return nil }
         let point = CGPoint(x: anchor.x + swipes.offset(e), y: anchor.y)
         if let placed = panels.placement(of: e, stableAnchor: point) { return placed.pose(Turn(e), rect) }
@@ -1741,7 +1741,7 @@ public final class Painter {
         let shader = e.kind == .rect && !hasStencil ? ShaderFill(s.shader) : nil
         let spaced = spaceInks != nil && s.gradient.fields?["space"]?.asString?.isEmpty == false
         let gradient = shader != nil ? nil : spaced ? spacedGradient(e, s.gradient, bounds, on: c) : Self.gradient(s.gradient, bounds, palette, shown: shown)
-        #if os(Android)
+        #if LOOM_ANDROID_DEMO
         if let gradient, let tint = gradient.stops.first?.ink, gradient.stops.allSatisfy({ $0.ink == tint }),
            let parent = e.parent, parent.style.mask.asString == "content", parent.children.count == 2,
            let mask = parent.children.first(where: { $0.style.maskContent }) {
@@ -1828,7 +1828,7 @@ public final class Painter {
         let rawInks = shown?.gradientColors ?? items.map { palette.ink(ColorRef($0), "clear") }
         let ordered = LoomGradientPlan.orderedStops(stops: shown?.gradientStops ?? plan.locations, colors: rawInks)
         let places = ordered.stops
-        #if !os(Android)
+        #if !LOOM_ANDROID_DEMO
         let inks = ordered.colors
         if plan.kind == .conic {
             let angle = shown?.gradientAngle.map(LoomGradientPlan.normalizedConicAngle) ?? plan.conicAngle

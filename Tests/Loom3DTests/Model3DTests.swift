@@ -8,11 +8,10 @@ import LoomUI
 import LoomModelPayload
 @testable import Loom3D
 
-final class Model3DTests: XCTestCase {
+final class Model3DTests: Loom3DTestCase {
 
     override func setUp() {
         super.setUp()
-        Loom3D.install()
         DemoCharacter3D.register()
     }
 
@@ -403,13 +402,7 @@ final class Model3DTests: XCTestCase {
             return lines.joined(separator: "\n")
         }
 
-        let visibleDoc = try LoomCompiler.compile(buildScene(zOffset: 0))
-        let window = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 320, height: 320), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let view = LoomView(document: visibleDoc, frame: NSRect(x: 0, y: 0, width: 320, height: 320), trust: .app)
-        window.contentView = view
-        view.updateNow()
-        let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
+        let (view, window, plugin) = try hosted(buildScene(zOffset: 0), size: CGSize(width: 320, height: 320))
 
         let firstAsset = try XCTUnwrap(plugin.scene.node("c0")?.modelAsset)
         for i in 1 ..< 50 {
@@ -424,14 +417,9 @@ final class Model3DTests: XCTestCase {
             XCTAssertLessThanOrEqual(plugin.stats.drawCalls, 2)
         }
         window.close()
+        withExtendedLifetime(view) {}
 
-        let offscreenDoc = try LoomCompiler.compile(buildScene(zOffset: 120))
-        let window2 = NSWindow(contentRect: NSRect(x: 40, y: 40, width: 320, height: 320), styleMask: [.borderless], backing: .buffered, defer: false)
-        window2.isReleasedWhenClosed = false
-        let view2 = LoomView(document: offscreenDoc, frame: NSRect(x: 0, y: 0, width: 320, height: 320), trust: .app)
-        window2.contentView = view2
-        view2.updateNow()
-        let plugin2 = try XCTUnwrap(view2.plugin(LoomScenePlugin.self))
+        let (view2, window2, plugin2) = try hosted(buildScene(zOffset: 120), size: CGSize(width: 320, height: 320))
         plugin2.tick(1.0 / 120.0)
         plugin2.waitForGPU()
         if plugin2.stats.metal {
@@ -440,25 +428,18 @@ final class Model3DTests: XCTestCase {
             XCTAssertEqual(plugin2.stats.drawCalls, 0)
         }
         window2.close()
+        withExtendedLifetime(view2) {}
     }
 
     func testModelAndPrimitiveShareTheSameDrawBudget() throws {
         Loom3D.registerModel(name: "mixed-budget.usdz", payload: twoBonePayload())
         defer { Loom3D.unregisterModel(name: "mixed-budget.usdz") }
-        let doc = try LoomCompiler.compile("""
+        let (view, _, plugin) = try hosted("""
         Scene3D(camera: .perspective(position: [0, 2, 6], target: [0, 1, 0]), shadows: false) {
             Model("mixed-budget.usdz").play("bend")
             Mesh(.plane)
         }.frame(width: 100, height: 100)
-        """)
-        let frame = NSRect(x: 40, y: 40, width: 100, height: 100)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        let view = LoomView(document: doc, frame: frame, trust: .app)
-        window.contentView = view
-        view.updateNow()
-        let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
+        """, size: CGSize(width: 100, height: 100))
         guard plugin.stats.metal else { throw XCTSkip("Metal is unavailable") }
         plugin.waitForGPU()
         plugin.scene.limits.triangles = 2
@@ -467,6 +448,7 @@ final class Model3DTests: XCTestCase {
         XCTAssertEqual(plugin.stats.triangles, 1)
         XCTAssertEqual(plugin.stats.instances, 1)
         XCTAssertEqual(plugin.stats.culled, 1)
+        withExtendedLifetime(view) {}
     }
 
     func testInterleavedModelAssetsKeepSubmeshAndBoneInstanceOrder() throws {

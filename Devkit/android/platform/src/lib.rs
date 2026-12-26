@@ -1,0 +1,25 @@
+mod activity;
+mod dispatcher;
+mod display;
+mod fonts;
+#[allow(dead_code)]
+#[path = "../../src/ime.rs"]
+mod ime;
+mod input;
+mod keys;
+mod platform;
+mod text_input;
+mod window;
+
+pub use activity::{app, cache_path, init, install_stamp};
+
+use gpui::{Platform, PlatformTextSystem};
+use std::{rc::Rc, sync::Arc};
+
+pub fn current_platform(_headless: bool) -> Rc<dyn Platform> {
+    Rc::new(platform::AndroidPlatform::new())
+}
+
+pub fn current_text_system() -> Arc<dyn PlatformTextSystem> {
+    fonts::system()
+}

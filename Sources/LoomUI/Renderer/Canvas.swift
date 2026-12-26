@@ -84,7 +84,7 @@ public struct Canvas {
     var isExact = false
     var mixing: Element?
     var viewport: Affine?
-    #if os(Android)
+    #if LOOM_ANDROID_DEMO
     var supportsBlendCapture = false
     #else
     var supportsBlendCapture = true
@@ -250,7 +250,7 @@ public struct Canvas {
             plain.blend = nil
             return plain.fill(rect, radii, ink, gradient: g, border: border, borderInk: borderInk, dash: dash)
         }
-        #if !os(Android)
+        #if !LOOM_ANDROID_DEMO
         if let g, let center = g.conic {
             guard let drawn = picture(rect, radii, g, center: center) else { return }
             if !drawn || border > 0 { fill(rect, radii, drawn ? nil : g.stops.last?.ink, border: border, borderInk: borderInk, dash: dash) }
@@ -285,7 +285,7 @@ public struct Canvas {
     }
 
     private func fill(_ rect: CGRect, _ radii: Radii, _ g: Gradient, _ radial: (center: CGPoint, radius: CGSize)) {
-        #if !os(Android)
+        #if !LOOM_ANDROID_DEMO
         if t.isStraight || isSmall(rect) || Self.leaves(rect, radii, radial, turned: true) {
             let w = rect.width, h = rect.height
             let center = CGPoint(x: (radial.center.x - rect.minX) / w, y: (radial.center.y - rect.minY) / h)
@@ -296,7 +296,7 @@ public struct Canvas {
         rings(rect, radii, g, radial)
     }
 
-    #if !os(Android)
+    #if !LOOM_ANDROID_DEMO
     private static let smallPicture = 65536.0
 
     private func isSmall(_ rect: CGRect) -> Bool {

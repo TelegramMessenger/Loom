@@ -31,7 +31,7 @@ struct ScrollBend {
     }()
 
     init?(_ size: CGSize, _ canvas: Canvas, _ clips: [RoundedClip]) {
-        #if os(Android)
+        #if LOOM_ANDROID_DEMO
         return nil
         #else
         let t = canvas.t

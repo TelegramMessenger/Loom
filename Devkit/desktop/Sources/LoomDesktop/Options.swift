@@ -2,7 +2,7 @@ import Foundation
 @_spi(LoomDesktop) import LoomCompiler
 import LoomCore
 import LoomRenderer
-#if !os(Android)
+#if !LOOM_ANDROID_DEMO
 import protocol LoomUI.LoomModelAssetSource
 #endif
 
@@ -32,7 +32,7 @@ struct Options {
     static let testUsage = ""
     #endif
 
-    #if os(Android)
+    #if LOOM_ANDROID_DEMO
     private static let modelsUsage = ""
     #else
     private static let modelsUsage = " [--models file.json]"
@@ -102,7 +102,7 @@ struct Options {
     var icons: URL?
     var strings: URL?
     var media: URL?
-    #if !os(Android)
+    #if !LOOM_ANDROID_DEMO
     var models: LoomModelAssetSource?
     #endif
     #if LOOM_PORTABLE
@@ -308,7 +308,7 @@ struct Options {
             case "--icons": icons = URL(fileURLWithPath: value)
             case "--strings": strings = URL(fileURLWithPath: value)
             case "--media": media = URL(fileURLWithPath: value)
-            #if !os(Android)
+            #if !LOOM_ANDROID_DEMO
             case "--models": models = try SceneModels(URL(fileURLWithPath: value))
             #endif
             #if LOOM_PORTABLE
@@ -547,7 +547,7 @@ struct Options {
         var next = try Options([file.path])
         (next.prelude, next.theme, next.explicitThemeName) = (prelude, theme, explicitThemeName)
         (next.icons, next.strings, next.media, next.watch) = (icons, strings, media, watch)
-        #if !os(Android)
+        #if !LOOM_ANDROID_DEMO
         next.models = models
         #endif
         #if LOOM_PORTABLE

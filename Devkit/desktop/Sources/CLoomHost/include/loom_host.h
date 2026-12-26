@@ -17,6 +17,11 @@ typedef struct {
     bool found;
 } LoomHostRect;
 
+#ifdef __ANDROID__
+bool loom_android_dark(void);
+LoomHostRect loom_android_insets(void);
+#endif
+
 typedef struct {
     float x, y, w, h;
     uint32_t role, flags;
@@ -100,7 +105,6 @@ void loom_group_next(void);
 bool loom_group_end(uint32_t kind, float opacity);
 void loom_gradient(float angle);
 void loom_gradient_stop(float at, uint32_t color);
-#ifndef __ANDROID__
 typedef struct {
     float cx, cy, rx, ry;
     float a, b, c, d, tx, ty;
@@ -111,7 +115,6 @@ typedef struct {
     float opacity;
 } LoomConic;
 bool loom_conic(float x, float y, float w, float h, LoomConic fill);
-#endif
 void loom_blend(uint32_t mode, bool linear);
 typedef struct { float x, y, w, h; uint32_t color; } LoomSpeck;
 typedef struct { const LoomSpeck *_Nonnull data; size_t length; } LoomSpecks;
@@ -470,7 +473,6 @@ void loom_host_wake(double seconds);
 void loom_host_pace(double seconds);
 void loom_host_link(double seconds);
 void loom_host_shield(bool wanted);
-#ifndef __ANDROID__
 typedef struct { const float *_Nonnull data; size_t length; } LoomAudioSamples;
 bool loom_audio_start(void (*_Nonnull fill)(uint32_t frames), void (*_Nonnull lost)(void));
 void loom_audio_pause(void);
@@ -479,7 +481,6 @@ void loom_audio_push(LoomAudioSamples samples);
 static inline void loom_audio_queue(const float *_Nonnull data, size_t length) {
     if (length > 0) { loom_audio_push((LoomAudioSamples){data, length}); }
 }
-#endif
 #if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
 bool loom_assistive_screen_reader(void);
 bool loom_assistive_observe(void (*_Nonnull changed)(void));
@@ -553,7 +554,7 @@ static inline void loom_start_bytes(uint32_t id, const uint8_t *_Nonnull data, s
 void loom_host_attend(void (*_Nonnull work)(void));
 void loom_host_signal(void);
 bool loom_host_asks(void);
-#if defined(__linux__) && !defined(__ANDROID__)
+#ifdef __linux__
 bool loom_host_watch_main_queue(void);
 bool loom_host_main_queue_waits(void);
 #endif

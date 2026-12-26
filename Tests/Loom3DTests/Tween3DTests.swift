@@ -6,18 +6,13 @@ import simd
 import LoomCompiler
 import LoomCore
 
-final class Tween3DTests: XCTestCase {
+final class Tween3DTests: Loom3DTestCase {
     override func setUp() {
-        Loom3D.install()
+        super.setUp()
         DemoRig3D.register(named: "rig.glb")
     }
 
-    func view(_ source: String) throws -> (LoomView, LoomScenePlugin) {
-        let v = try loomView(source, width: 300, height: 200)
-        v.startSources()
-        v.updateNow()
-        return (v, try XCTUnwrap(v.plugin(LoomScenePlugin.self)))
-    }
+    func view(_ source: String) throws -> (LoomView, LoomScenePlugin) { try loadScene(source, size: CGSize(width: 300, height: 200)) }
 
     func x(_ p: LoomScenePlugin, _ id: String = "a") -> Float { p.scene.node(id)?.worldPosition.x ?? .nan }
 

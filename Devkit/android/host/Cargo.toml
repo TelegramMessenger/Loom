@@ -1,0 +1,38 @@
+[package]
+name = "loomhost"
+version = "0.1.0"
+edition = "2024"
+publish = false
+build = "build.rs"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["desktop"]
+desktop = []
+
+[dependencies]
+android-activity = { version = "0.6", features = ["native-activity"] }
+android_logger = "0.15"
+anyhow = "1"
+cpal = "0.16"
+futures = "0.3"
+gpui = { git = "https://github.com/TelegramMessenger/gpui", rev = "c87410694e9d4970fdda3ee0517aae5455e21b25", default-features = false }
+gpui_platform = { path = "../platform" }
+icu_properties = { version = "2.3", default-features = false, features = ["compiled_data"] }
+icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
+image = { version = "0.25", default-features = false, features = ["ico", "png"] }
+libc = "0.2"
+log = "0.4"
+loom_media = { path = "../../media" }
+lyon_path = "1.0.19"
+raw-window-handle = "0.6"
+resvg = { version = "0.51", default-features = false }
+safer-ffi = { version = "0.1", default-features = false, features = ["std"] }
+tar = { version = "0.4", default-features = false }
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+unicode-bidi = "0.3.18"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(feature, values(\"capture\"))"] }

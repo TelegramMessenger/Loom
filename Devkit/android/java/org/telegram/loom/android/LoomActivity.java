@@ -146,6 +146,10 @@ public class LoomActivity extends NativeActivity {
         }
     }
 
+    protected boolean backHidesKeyboard() {
+        return activeSession != 0;
+    }
+
     public View getInputView() {
         return inputView;
     }
@@ -267,7 +271,7 @@ public class LoomActivity extends NativeActivity {
 
         @Override
         public boolean onKeyPreIme(int keyCode, KeyEvent event) {
-            if (keyCode == KeyEvent.KEYCODE_BACK && activeSession != 0) {
+            if (keyCode == KeyEvent.KEYCODE_BACK && backHidesKeyboard()) {
                 if (event.getAction() == KeyEvent.ACTION_UP) {
                     nativeDismissKeyboard(activeSession);
                 }

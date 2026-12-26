@@ -65,7 +65,7 @@ final class ScrollBar {
     }
 
     var canShow: Bool {
-        #if os(Android)
+        #if LOOM_ANDROID_DEMO
         return false
         #else
         return !isFrozen

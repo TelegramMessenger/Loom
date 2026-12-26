@@ -783,7 +783,7 @@ public enum LoomStandardLibrary {
             guard args.count == 3, case let .string(text) = args[0], case let .string(target) = args[1], case let .string(replacement) = args[2],
                   text.utf16.count <= 65_536, target.utf16.count <= 65_536, replacement.utf16.count <= 65_536 else { return .null }
             guard !target.isEmpty else { return .string(text) }
-            #if os(Linux) || os(Windows)
+            #if os(Linux) || os(Android) || os(Windows)
             let result = text.replacing(target, with: replacement)
             #else
             let result = text.replacingOccurrences(of: target, with: replacement)

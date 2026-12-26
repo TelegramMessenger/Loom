@@ -87,7 +87,7 @@ void loom_host_hold_main_queue(bool held) {
 }
 #endif
 
-#ifdef __ANDROID__
+#ifdef LOOM_ANDROID_DEMO
 void loom_specks(LoomSpecks specks) {
     for (size_t i = 0; i < specks.length; i++) {
         LoomSpeck speck = specks.data[i];

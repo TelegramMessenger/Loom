@@ -1,7 +1,7 @@
 import CLoomHost
 import Foundation
 import LoomCore
-#if os(Linux) || os(Windows)
+#if os(Linux) || os(Android) || os(Windows)
 import LoomUI
 
 extension Screen {
@@ -45,7 +45,7 @@ private extension LoomSegmentsTransition {
 final class TabGroup: LoomTabGroupSession {
     static var holdHand: (Bool) -> Void = { RenderWindows.current.hold(cursor: $0 ? UInt32(LOOM_CURSOR_CLOSED_HAND) : nil) }
 
-    #if os(Linux) || os(Windows)
+    #if os(Linux) || os(Android) || os(Windows)
     static var lensEnabled: () -> Bool = { LoomTabGroup.lensEnabled() }
     #else
     static var lensEnabled: () -> Bool = { true }

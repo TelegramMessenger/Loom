@@ -1,4 +1,4 @@
-#if os(Android)
+#if LOOM_ANDROID_DEMO
 import Foundation
 import CLoomHost
 import LoomCore

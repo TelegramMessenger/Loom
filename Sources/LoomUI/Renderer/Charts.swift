@@ -54,7 +54,7 @@ struct ChartSteps {
     }
 
     func send() {
-        #if os(Android)
+        #if LOOM_ANDROID_DEMO
         var at = 0
         for verb in verbs {
             if verb == Self.close { loom_path_close(); continue }

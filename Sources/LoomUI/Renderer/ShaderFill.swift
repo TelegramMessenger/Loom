@@ -9,7 +9,7 @@ enum ShaderFill: String {
         guard case let .record(fields) = shader, fields["fill"]?.isTruthy == true, fields["instances"] ?? .null == .null,
               let name = fields["value"]?.asString else { return nil }
         self.init(rawValue: name)
-        #if os(Android)
+        #if LOOM_ANDROID_DEMO
         if raster != nil { return nil }
         #endif
     }
@@ -24,7 +24,7 @@ enum ShaderFill: String {
     }
 }
 
-#if !os(Android)
+#if !LOOM_ANDROID_DEMO
 private extension LoomShaderPass {
     func blur() {
         let band = within ?? .zero
@@ -251,7 +251,7 @@ struct ShaderBlob {
 
 extension Canvas {
     fileprivate func softened(by passes: [LoomShaderPass], _ rect: CGRect, _ radii: Radii, _ paint: (Canvas, Radii) -> Void) {
-        #if !os(Android)
+        #if !LOOM_ANDROID_DEMO
         let whole = t.area(rect), (shown, corners) = shaped(rect, radii)
         if !passes.isEmpty, shown.width > 0, shown.height > 0 {
             loom_fill_begin(Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height))
@@ -273,7 +273,7 @@ extension Canvas {
         guard whole.width > 0, whole.height > 0 else { return true }
         func paint(_ shown: Area, _ corners: Radii, opacity: Double) -> Bool {
             guard shown.width > 0, shown.height > 0 else { return true }
-            #if !os(Android)
+            #if !LOOM_ANDROID_DEMO
             if !passes.isEmpty {
                 loom_fill_begin(Float(whole.left), Float(whole.top), Float(whole.width), Float(whole.height))
                 var source = self

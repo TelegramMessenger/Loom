@@ -2,6 +2,7 @@
 import PackageDescription
 import Foundation
 
+let androidLibrary = Context.environment["LOOM_ANDROID_HOST"]
 let library = Context.environment["LOOM_HOST_LIBRARY"] ?? Context.packageDirectory + "/../gpui/target/release"
 
 #if os(Windows)
@@ -37,7 +38,7 @@ let secondTestLink = hostLink
 guard Context.environment["LOOM_PORTABLE"] == "1" else {
     fatalError("LoomDesktop draws with the portable LoomUI: set LOOM_PORTABLE=1, or build with package.sh")
 }
-let measures: [Target.Dependency] = [.product(name: "LoomBenchSupport", package: "Loom")]
+let measures: [Target.Dependency] = androidLibrary == nil ? [.product(name: "LoomBenchSupport", package: "Loom")] : []
 #else
 let measures: [Target.Dependency] = []
 #endif
@@ -62,7 +63,7 @@ let package = Package(
             name: "LoomDesktop",
             dependencies: [cHost, renderer, documentHost, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom"), .product(name: "LoomCoreAnimation", package: "Loom"), .product(name: "LoomLayoutPlans", package: "Loom"), .product(name: "LoomNavigation", package: "Loom"), .product(name: "LoomBenchScenes", package: "Loom"), .product(name: "LoomAudio", package: "Loom"), .product(name: "LoomAudioPayload", package: "Loom"), .product(name: "LoomSpelling", package: "Loom"), .product(name: "Loom3D", package: "Loom"), .product(name: "Loom2D", package: "Loom")] + measures,
             swiftSettings: capture + portable,
-            linkerSettings: hostLibrary
+            linkerSettings: androidLibrary.map { [.unsafeFlags(["-L", $0]), .linkedLibrary("loomhost")] } ?? hostLibrary
         ),
     ]
 )
@@ -82,6 +83,7 @@ if let rust = Context.environment["LOOM_ANDROID"] {
             dependencies: [cHost, renderer, .product(name: "LoomCore", package: "Loom"), .product(name: "LoomCompiler", package: "Loom"), .product(name: "LoomGeometry", package: "Loom")],
             path: "Sources/LoomDesktop",
             exclude: ["HostWindow.swift", "Window.swift", "WindowPlace.swift", "Program"],
+            swiftSettings: [.define("LOOM_ANDROID_DEMO")],
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-u", "-Xlinker", "ANativeActivity_onCreate", rust]),
                 .linkedLibrary("android"), .linkedLibrary("log"), .linkedLibrary("dl"), .linkedLibrary("m")

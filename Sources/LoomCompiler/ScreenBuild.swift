@@ -124,7 +124,7 @@ public enum LoomScreenBuild {
         } catch {
             throw Failure(description: "\(file.path): error: \(error)")
         }
-        #if os(macOS)
+        #if os(macOS) && !LOOM_WITHOUT_METAL
         do {
             try LoomShaderBuild.embedLibrary(&document, file: file.path)
         } catch {
