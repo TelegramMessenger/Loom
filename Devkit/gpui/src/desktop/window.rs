@@ -672,6 +672,10 @@ fn canonical(stroke: &Keystroke, shift_held: bool, shifted: impl Fn(&str) -> Str
             NAMED[50..61].iter().chain(&NAMED[39..49]).copied().find(|base| shifted(base) == key)
                 .map_or((key, stroke.modifiers), |base| (base, Modifiers { shift: true, ..stroke.modifiers }))
         }
+        key if !shift_held && !stroke.modifiers.shift && letter_shortcut(stroke.modifiers) && (key == "'" || !NAMED.contains(&key)) => {
+            let with_shift = shifted(key);
+            (NAMED[39..49].iter().copied().find(|digit| *digit == with_shift).unwrap_or(key), stroke.modifiers)
+        }
         key => (key, stroke.modifiers),
     }
 }
@@ -2327,6 +2331,31 @@ mod tests {
         assert_eq!(received(&signs), sent(0));
         assert!(received(&["/", "shift-?", "ctrl-alt-["]).iter().all(Vec::is_empty));
         field::reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn control_and_a_number_key_send_the_digit_that_needs_shift() {
+        let (control, none) = (Modifiers::control(), Modifiers::none());
+        for (row, digits) in [("&é\"'(-è_çà", "12345-7890"), ("&é\"'(§è!çà", "1234567890"), ("+ěščřžýáíé", "1234567890"), ("+ľščťžýáíé", "1234567890"), ("ąčęėįšųū90", "ąčęėįšųū90")] {
+            let row: Vec<String> = row.chars().map(String::from).collect();
+            let layout = |key: &str| match row.iter().position(|sign| sign == key) {
+                Some(at) if row[9] != "0" => "1234567890"[at..=at].to_owned(),
+                _ => key.to_uppercase(),
+            };
+            for (sign, digit) in row.iter().zip(digits.chars().map(String::from)) {
+                let sent = |shift_held, modifiers| {
+                    let stroke = Keystroke { key: sign.clone(), key_char: None, modifiers };
+                    let (key, modifiers) = canonical(&stroke, shift_held, layout);
+                    (key.to_owned(), modifiers)
+                };
+                assert_eq!(sent(false, control), (digit, control));
+                for modifiers in [none, Modifiers::alt(), Modifiers { alt: true, ..control }, Modifiers::control_shift()] {
+                    assert_eq!(sent(false, modifiers), (sign.clone(), modifiers));
+                }
+                assert_eq!(sent(true, none), (sign.clone(), none));
+            }
+        }
     }
 
     #[test]
