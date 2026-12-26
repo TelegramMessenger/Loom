@@ -22,10 +22,16 @@ pub(crate) struct Projected {
 }
 
 impl Projected {
+    #[inline]
     fn classify(&mut self, half: [f32; 2]) {
         let [x, y, z, w] = self.clip;
-        if !self.clip.iter().chain(&self.world).chain(&self.normal).all(|x| x.is_finite()) {
+        let finite = |v: [f32; 3]| v[0].is_finite() & v[1].is_finite() & v[2].is_finite();
+        if !(finite(self.world) & finite(self.normal) & finite([x, y, z]) & w.is_finite()) {
             self.code = INVALID;
+            return;
+        }
+        if (x.abs() <= w) & (y.abs() <= w) & (z >= 0.) & (z <= w) {
+            self.project(half);
             return;
         }
         self.code = u8::from(x < -w)
@@ -40,6 +46,7 @@ impl Projected {
         }
     }
 
+    #[inline]
     fn project(&mut self, half: [f32; 2]) {
         let [x, y, z, w] = self.clip;
         let inv = 1. / w;
@@ -53,7 +60,7 @@ impl Projected {
             z * inv,
             inv,
         ];
-        if !self.screen.iter().all(|v| v.is_finite()) {
+        if !(self.screen[0].is_finite() & self.screen[1].is_finite() & self.screen[2].is_finite()) {
             self.code = INVALID;
         }
     }
@@ -99,6 +106,22 @@ impl Edge {
             Self { start: -offset / dx, slope: -dy / dx, side: if dx > 0. { Side::Left } else { Side::Right } }
         }
     }
+    fn ordered(mut e: [Self; 3]) -> [Self; 3] {
+        if !matches!(e[0].side, Side::Left) {
+            let index = if matches!(e[1].side, Side::Left) { 1 } else { 2 };
+            e.swap(0, index);
+        }
+        if !matches!(e[1].side, Side::Right) {
+            e.swap(1, 2);
+        }
+        e
+    }
+
+    #[inline]
+    pub fn crossings(self, y: [f64; 4], offsets: [f64; 4]) -> [f64; 4] {
+        std::array::from_fn(|i| self.start + self.slope * y[i] - offsets[i])
+    }
+
     #[inline]
     pub fn narrow(self, y: [f64; 4], offset: [f64; 4], left: &mut [f64; 4], right: &mut [f64; 4]) {
         let line = y.map(|sy| self.start + self.slope * sy);
@@ -473,6 +496,7 @@ impl Frame {
         Ok(base as u32)
     }
 
+    #[inline]
     pub fn push_vertex(&mut self, mut v: Projected) -> Result<u32, Error> {
         let id = self.vertices.len();
         if id >= MAX_TRIANGLES * 3 {
@@ -564,8 +588,8 @@ impl Frame {
         let bounds = |i: usize, last: usize| {
             let low = p[i].min(q[i].min(r[i])) - 0.875;
             let high = p[i].max(q[i].max(r[i])) - 0.125;
-            let start = low.ceil() as usize;
-            let end = (high as usize).min(last);
+            let start = low.ceil() as u32 as usize;
+            let end = (high as u32 as usize).min(last);
             (high >= 0. && start <= end).then_some((start, end))
         };
         let (Some((min_x, max_x)), Some((min_y, max_y))) = (bounds(0, self.width - 1), bounds(1, self.height - 1))
@@ -576,7 +600,8 @@ impl Frame {
         let down = [r[0] - q[0], p[0] - r[0], q[0] - p[0]].map(|x| x / area);
         let offset =
             [q[0] * r[1] - r[0] * q[1], r[0] * p[1] - p[0] * r[1], p[0] * q[1] - q[0] * p[1]].map(|x| x / area);
-        let start = std::array::from_fn(|i| across[i] * min_x as f64 + down[i] * min_y as f64 + offset[i]);
+        let start =
+            std::array::from_fn(|i| across[i] * min_x as i32 as f64 + down[i] * min_y as i32 as f64 + offset[i]);
         let corners = ids.map(|id| &self.vertices[id as usize]);
         let z = corners.map(|v| v.screen[2] as f64);
         let inv = corners.map(|v| v.screen[3] as f64);
@@ -605,7 +630,7 @@ impl Frame {
             max_x,
             min_y,
             max_y,
-            edges: [Edge::new(q, r), Edge::new(r, p), Edge::new(p, q)],
+            edges: Edge::ordered([Edge::new(q, r), Edge::new(r, p), Edge::new(p, q)]),
             depth,
             weight: std::array::from_fn(|i| ((start[i] + (across[i] + down[i]) * 0.5) * inv[i]) as f32),
             weight_x: std::array::from_fn(|i| (across[i] * inv[i]) as f32),

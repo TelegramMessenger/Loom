@@ -29,27 +29,28 @@ impl Triangle {
     #[inline]
     fn overlay(&self, x: usize, y: usize) -> [f32; 3] {
         let dx = (x - self.min_x) as f32;
-        let dy = (y - self.min_y) as f32;
+        let dy = (y - self.min_y) as u32 as f32;
         std::array::from_fn(|i| self.weight[i] + self.weight_y[i] * dy + self.weight_x[i] * dx)
     }
+    #[inline(always)]
     fn span(&self, y: usize) -> Span {
-        let low = self.min_x as f64;
-        let high = (self.max_x + 1) as f64;
-        let mut from = [low; 4];
-        let mut to = [high; 4];
-        let lines = Y.map(|sy| y as f64 + sy as f64);
-        for edge in self.edges {
-            edge.narrow(lines, X.map(f64::from), &mut from, &mut to)
-        }
+        let low = self.min_x as u32 as f64;
+        let high = (self.max_x + 1) as u32 as f64;
+        let lines = Y.map(|sy| y as u32 as f64 + sy as f64);
+        let offsets = X.map(f64::from);
+        let mut from = self.edges[0].crossings(lines, offsets);
+        let mut to = self.edges[1].crossings(lines, offsets);
+        self.edges[2].narrow(lines, offsets, &mut from, &mut to);
         let next = |x: f64| {
+            let x = if x < high { x } else { high };
+            let x = if x > low { x } else { low };
             const ONE: f64 = 4_503_599_627_370_496.;
             let rounded = x + ONE;
-            let above = if rounded - ONE < x { rounded + 1. } else { rounded };
-            above.to_bits() as i32
+            (rounded.to_bits() as i32) + i32::from(rounded - ONE < x)
         };
-        let left = from.map(|v| next(if v < high { v } else { high }));
-        let right = to.map(|v| next(if v > low { v } else { low }));
-        let origin = self.depth[0] + self.depth[2] * (y - self.min_y) as f32;
+        let left = from.map(next);
+        let right = to.map(next);
+        let origin = self.depth[0] + self.depth[2] * (y - self.min_y) as u32 as f32;
         let base = std::array::from_fn(|s| (X[s] * self.depth[1] + Y[s] * self.depth[2]) + origin);
         Span {
             first: left[0].min(left[1]).min(left[2].min(left[3])) as usize,
@@ -243,9 +244,10 @@ impl Lane {
         let bottom = (top + BAND).min(frame.height);
         let rows = pixels.as_chunks_mut::<4>().0;
         let ids = &frame.bands[top / BAND];
-        rows.fill(frame.clear.to_le_bytes());
+
         let cards = frame.cards.draws(top / BAND);
         if ids.is_empty() && !cards {
+            rows.fill(frame.clear.to_le_bytes());
             return;
         }
         self.depth[..rows.len()].fill([1.; 4]);
@@ -273,6 +275,8 @@ impl Lane {
         }
         if direct {
             for (line, colors) in rows.chunks_exact_mut(width).zip(self.owner.chunks_exact(width)) {
+                line[..left].fill(frame.clear.to_le_bytes());
+                line[end..].fill(frame.clear.to_le_bytes());
                 for (pixel, &four) in line[left..end].iter_mut().zip(&colors[left..end]) {
                     *pixel = if four == [four[0]; 4] { four[0] } else { average(four) }.to_le_bytes();
                 }
@@ -283,6 +287,7 @@ impl Lane {
             self.blend(frame, top, bottom, overlays, rows);
             return;
         }
+        rows.fill(frame.clear.to_le_bytes());
         for (i, (line, owners)) in rows.chunks_exact_mut(width).zip(self.owner.chunks_exact(width)).enumerate() {
             let y = top + i;
             let mut x = left;
@@ -393,9 +398,9 @@ impl Lane {
     }
 }
 
-#[inline(never)]
+#[inline]
 fn cover_span(span: &Span, slope: f32, min_x: usize, id: u32, depth: &mut [[f32; 4]], owner: &mut [[u32; 4]]) {
-    let mut across = (span.first - min_x) as f32;
+    let mut across = (span.first - min_x) as i32 as f32;
     for (x, (before, ids)) in (span.first as i32..).zip(depth.iter_mut().zip(owner)) {
         let z = span.base.map(|d| d + slope * across);
         let closer: [bool; 4] = std::array::from_fn(|s| (z[s] < before[s]) & (x >= span.left[s]) & (x < span.right[s]));

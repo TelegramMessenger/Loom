@@ -1,7 +1,7 @@
 use crate::{BAND, Error, Frame, Lane, Pass, Scene, resize};
 use std::sync::{
-    Arc,
-    mpsc::{Receiver, SyncSender, sync_channel},
+    Arc, Mutex,
+    mpsc::{Receiver, SyncSender, TrySendError, sync_channel},
 };
 use std::thread::{self, JoinHandle};
 
@@ -55,7 +55,8 @@ impl Output {
 }
 
 struct Worker {
-    jobs: Option<SyncSender<Job>>,
+    wake: Option<SyncSender<()>>,
+    job: Arc<Mutex<Option<Job>>>,
     returns: Receiver<Result<Output, Error>>,
     thread: Option<JoinHandle<()>>,
     output: Output,
@@ -63,13 +64,20 @@ struct Worker {
 
 impl Worker {
     fn new(index: usize) -> Result<Self, Error> {
-        let (jobs, inbox) = sync_channel::<Job>(1);
+        let (wake, inbox) = sync_channel(1);
+        let job = Arc::new(Mutex::new(None));
+        let slot = Arc::clone(&job);
         let (done, returns) = sync_channel(1);
         let thread = thread::Builder::new()
             .name(format!("raster-{index}"))
             .spawn(move || {
                 let mut lane = Lane::default();
-                while let Ok(Job { frame, scene, step, mut result }) = inbox.recv() {
+                while inbox.recv().is_ok() {
+                    let task = match slot.lock() {
+                        Ok(mut slot) => slot.take(),
+                        Err(_) => break,
+                    };
+                    let Some(Job { frame, scene, step, mut result }) = task else { continue };
                     let pass = Pass { frame: &frame, scene: &scene };
                     let status = result.draw(&pass, &mut lane, index, step);
                     drop(frame);
@@ -80,13 +88,13 @@ impl Worker {
                 }
             })
             .map_err(|_| Error::Worker)?;
-        Ok(Self { jobs: Some(jobs), returns, thread: Some(thread), output: Output::default() })
+        Ok(Self { wake: Some(wake), job, returns, thread: Some(thread), output: Output::default() })
     }
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.jobs.take();
+        self.wake.take();
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -123,24 +131,43 @@ impl crate::Renderer {
                 step: count,
                 result: std::mem::take(&mut worker.output),
             };
-            worker.jobs.as_ref().ok_or(Error::Worker)?.send(job).map_err(|_| Error::Worker)?;
+            *worker.job.lock().map_err(|_| Error::Worker)? = Some(job);
+            if let Err(TrySendError::Disconnected(_)) = worker.wake.as_ref().ok_or(Error::Worker)?.try_send(()) {
+                return Err(Error::Worker);
+            }
         }
         let block = frame.width * BAND;
         let size = frame.width * frame.height;
         let pass = Pass { frame, scene };
-        for band in (0..frame.bands.len()).step_by(count) {
-            let start = band * block;
-            let end = (start + block).min(size);
-            let range = if frame.ascii { start..end } else { 0..0 };
-            self.lanes[0].draw(
-                &pass,
-                band * BAND,
-                &mut self.pixels[start * 4..end * 4],
-                &mut self.depth[range.clone()],
-                &mut self.info[range],
-            );
+        let mut local = |index| {
+            for band in (index..frame.bands.len()).step_by(count) {
+                let start = band * block;
+                let end = (start + block).min(size);
+                let range = if frame.ascii { start..end } else { 0..0 };
+                self.lanes[0].draw(
+                    &pass,
+                    band * BAND,
+                    &mut self.pixels[start * 4..end * 4],
+                    &mut self.depth[range.clone()],
+                    &mut self.info[range],
+                );
+            }
+        };
+        local(0);
+        let mut pending = [false; crate::MAX_LANES];
+        for (i, worker) in self.pool.workers.iter_mut().enumerate() {
+            let unclaimed = worker.job.lock().map_err(|_| Error::Worker)?.take();
+            if let Some(job) = unclaimed {
+                worker.output = job.result;
+                local(i + 1);
+            } else {
+                pending[i] = true;
+            }
         }
         for (i, worker) in self.pool.workers.iter_mut().enumerate() {
+            if !pending[i] {
+                continue;
+            }
             let out = worker.returns.recv().map_err(|_| Error::Worker)??;
             for (slot, band) in (i + 1..frame.bands.len()).step_by(count).enumerate() {
                 let to = band * block;
