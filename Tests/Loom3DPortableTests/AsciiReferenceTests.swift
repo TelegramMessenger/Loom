@@ -60,8 +60,9 @@ final class AsciiReferenceTests: XCTestCase {
 
     func testThePictureFollowsItsFormulaForEveryLook() {
         var random = AsciiRandom(state: 2), modes = Set<Float>()
-        for look in 0..<48 {
-            let cols = 1 + random.below(5), rows = 1 + random.below(4), cell = SIMD2(4 + random.below(9), 6 + random.below(9))
+        for look in 0..<96 {
+            let isTiny = look >= 48, cols = 1 + random.below(5), rows = isTiny ? 1 : 1 + random.below(4)
+            let cell = isTiny ? SIMD2(4 * (1 + random.below(4)), 16) : SIMD2(4 + random.below(9), 6 + random.below(9))
             var input = asciiFrame(&random, cols: cols, rows: rows, width: cols * 6, height: rows * 8)
             (input.cellWidth, input.cellHeight, input.fineLevel) = (cell.x, cell.y, 1 + look % 4)
             input.config.crisp = look % 2 == 0
@@ -82,7 +83,7 @@ final class AsciiReferenceTests: XCTestCase {
             let fine = isDivided ? masks(SIMD2(max(2, cell.x / input.fineLevel), max(2, cell.y / input.fineLevel))) : nil
             let detail = cells(coarse.count { $0.mode == 0.5 } * input.fineLevel * input.fineLevel, [0])
             let image = AsciiImage3D(frame: input, atlas: masks(cell), coarse: coarse, fine: fine, detail: detail)
-            let width = max(1, cols * cell.x - random.below(cell.x)), height = max(1, rows * cell.y - random.below(cell.y))
+            let width = max(1, cols * cell.x - random.below(cell.x)), height = isTiny ? 1 + random.below(5) : max(1, rows * cell.y - random.below(cell.y))
             var pixels: [UInt8] = []
             image.compose(width: width, height: height, pixels: &pixels)
             XCTAssertEqual(pixels, Self.picture(image, width, height), "look \(look)")

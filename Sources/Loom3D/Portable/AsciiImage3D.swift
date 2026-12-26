@@ -167,7 +167,8 @@ struct AsciiImage3D {
         let grid = SIMD2(Float(frame.cols * cw), Float(frame.rows * ch))
         let vignette = frame.config.vignette * 0.225
         let hasVignette = vignette > 0
-        let inUnitRange = !hasVignette || vignette <= 0.5
+        let reach = crisp ? SIMD2(1 + Float(cw) / Float(width), 1 + Float(ch) / Float(height)) : SIMD2(1, 1)
+        let inUnitRange = !hasVignette || vignette * (reach.x * reach.x + reach.y * reach.y) <= 1
         let columns = (0..<width).map { Place($0, cell: cw, count: frame.cols, size: width) }
         let quads = (width + 3) / 4
         var colEdges4 = [F4](repeating: .zero, count: max(1, quads))

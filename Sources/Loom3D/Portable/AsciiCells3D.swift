@@ -22,11 +22,12 @@ private extension AsciiColor {
         guard strength > 0 else { return lab }
         let t = ((lab.x - 0.5) * 2.4).clamped(-1...1)
         if t == 0 { return lab }
-        let chroma = (lab.y * lab.y + lab.z * lab.z).squareRoot() + abs(t) * strength * 0.025
+        let own = (lab.y * lab.y + lab.z * lab.z).squareRoot(), gray = max(0, 1 - own * 500)
+        let chroma = own + abs(t) * strength * 0.025
         var hue = atan2(lab.z, lab.y)
         var delta = (t > 0 ? 1.4835 : 4.6251) - hue
         delta -= 6.2831853 * floor((delta + 3.1415927) / 6.2831853)
-        hue += delta * abs(t) * strength * 0.55
+        hue += delta * max(gray, abs(t) * strength * 0.55)
         return F3(lab.x, chroma * cos(hue), chroma * sin(hue))
     }
 }
@@ -116,14 +117,7 @@ private struct AsciiCellSamples {
     var detail: Int { styleCount(Int(AsciiNodeStyle.heroDetail.rawValue)) + styleCount(Int(AsciiNodeStyle.standardDetail.rawValue)) }
 
     @inline(__always)
-    var direction: Int {
-        let v0 = votesBits & 255, v1 = (votesBits >> 8) & 255, v2 = (votesBits >> 16) & 255, v3 = (votesBits >> 24) & 255
-        var best = 0, bestV = v0
-        if v1 > bestV { best = 1; bestV = v1 }
-        if v2 > bestV { best = 2; bestV = v2 }
-        if v3 > bestV { best = 3 }
-        return best
-    }
+    var direction: Int { (1..<4).reduce(0) { voteCount($1) > voteCount($0) ? $1 : $0 } }
 
     @inline(__always)
     func style(_ count: Int) -> AsciiNodeStyle {
@@ -833,7 +827,7 @@ private struct AsciiCellPass {
                 if glyph != glyphs.edgeStart + 1 {
                     let density = 0.5 - 0.43 * quiet
                     glyph = glyphs.quietStart + (seed < density ? (hash(cell + 5) < 0.6 ? 1 : 2) : 0)
-                    ink.x += (AsciiColor.fromLinearL(paper) + 0.16 - ink.x) * (0.45 * quiet)
+                    ink.x += (AsciiColor.fromLinear(paper).x + 0.16 - ink.x) * (0.45 * quiet)
                 }
                 paper = mix(paper, lit * max(config.shade, 0.1), 0.35 * quiet)
             }
@@ -869,7 +863,7 @@ private struct AsciiCellPass {
         }
         ink = nearestInk(ink)
         if fill > 0.25 && style != .glow {
-            let base = AsciiColor.fromLinearL(paper)
+            let base = AsciiColor.fromLinear(paper).x
             if base > 0.55 {
                 ink.x = min(ink.x, base - 0.3)
             } else if !(outlined && outline != nil) {
@@ -879,7 +873,7 @@ private struct AsciiCellPass {
             let maxChan = max(paper.x, max(paper.y, paper.z))
             let lim = (ink.x - 0.14) * 0.995
             if !(lim > 0 && maxChan <= lim * lim * lim) {
-                let base = AsciiColor.fromLinearL(paper)
+                let base = AsciiColor.fromLinear(paper).x
                 ink.x = max(ink.x, base + 0.14)
             }
         }
