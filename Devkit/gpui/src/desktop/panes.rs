@@ -359,7 +359,7 @@ pub fn loom_host_redraw_window(id: u32) {
 mod tests {
     use super::{super::text, *};
     use gpui::{
-        AppContext, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseMoveEvent, PlatformInput, TestAppContext, VisualTestContext, point, px, size,
+        AppContext, Bounds, InputHandler, KeyDownEvent, KeyUpEvent, Keystroke, MouseMoveEvent, PlatformInput, TestAppContext, VisualTestContext, point, px, size,
     };
 
     #[derive(Debug, PartialEq)]
@@ -481,6 +481,39 @@ mod tests {
             }
             scales::loom_host_scale_window(1, 1.);
         });
+    }
+
+    #[test]
+    fn a_window_is_scaled_once_for_each_screen_and_keeps_its_size() {
+        use super::super::place as screens;
+        thread_local! { static TOLD: RefCell<Vec<(u32, f32, f32)>> = RefCell::default(); }
+        extern "C" fn told(id: u32, width: f32, height: f32) {
+            TOLD.with_borrow_mut(|told| told.push((id, width, height)));
+            screens::loom_host_scale_window(id, 1.5);
+        }
+        let (left, right) = (DisplayId::new(1), DisplayId::new(2));
+        screens::loom_host_on_work_area(told);
+        two(|cx, first, second| {
+            assert_eq!(TOLD.take(), [(0, 1920., 1080.), (1, 1920., 1080.)]);
+            draw(cx, first);
+            draw(cx, second);
+            assert_eq!(GOT.take().iter().filter(|got| matches!(got, Got::Frame(..))).collect::<Vec<_>>(), [&Got::Frame(0, 320.), &Got::Frame(1, 200.)]);
+            cx.platform().simulate_display_added(right, None);
+            cx.platform().window(second).unwrap().simulate_scale_factor_change(2.);
+            for (x, screen, times) in [(1500., left, 0), (1760., left, 0), (1780., right, 1), (1775., right, 0), (1760., left, 1)] {
+                let frame = Bounds::new(point(px(x), px(40.)), size(px(300.), px(200.)));
+                cx.update_window(second, |_, window, _| window.set_bounds(frame, Some(screen))).unwrap();
+                cx.run_until_parked();
+                cx.update_window(second, |_, window, cx| screens::scale(1, window, cx)).unwrap();
+                cx.run_until_parked();
+                assert_eq!(TOLD.take(), vec![(1, 1920., 1080.); times], "at {x}");
+                assert_eq!(cx.update_window(second, |_, window, _| window.bounds()).unwrap(), frame);
+            }
+            cx.platform().simulate_display_removed(left);
+            assert!(TOLD.take().is_empty());
+        });
+        screens::forget();
+        [0, 1].into_iter().for_each(|id| screens::loom_host_scale_window(id, 1.));
     }
 
     #[test]

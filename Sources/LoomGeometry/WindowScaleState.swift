@@ -46,9 +46,8 @@ package struct LoomWindowScaleState {
         let previous = old ?? viewport
         let size = metrics.viewport(root)
         viewport = size
-        let resizes = LoomWindowScalePlan.shouldResizeSubviews(autoresizesSubviews: autoresizesSubviews, previous: previous, next: size)
-        return Resize(bounds: bounds == size ? nil : size,
-                      subviewsFrom: resizes ? LoomWindowScalePlan.resizeOldSize(frame: root, previous: previous, next: size) : nil)
+        let from = CGSize(width: root.width + previous.width - size.width, height: root.height + previous.height - size.height)
+        return Resize(bounds: bounds == size ? nil : size, subviewsFrom: autoresizesSubviews && previous != size ? from : nil)
     }
 
     package func needsAnotherPass(root: CGSize) -> Bool {

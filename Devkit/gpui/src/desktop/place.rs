@@ -56,6 +56,7 @@ thread_local! {
     static DISPLAY: Cell<Option<DisplayId>> = const { Cell::new(None) };
     static CHANGED: Cell<Option<extern "C" fn(LoomWindowPlace)>> = const { Cell::new(None) };
     static MOVED: Cell<Option<extern "C" fn(f32, f32)>> = const { Cell::new(None) };
+    static WORK_AREA: Cell<Option<extern "C" fn(u32, f32, f32)>> = const { Cell::new(None) };
     static STARTS: RefCell<HashMap<u32, Start>> = RefCell::default();
     static MOVES: RefCell<HashMap<u32, LoomWindowPlace>> = RefCell::default();
     static SCALES: RefCell<HashMap<u32, f32>> = RefCell::default();
@@ -230,6 +231,15 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
     (bounds, minimum, display)
 }
 
+pub fn tell_work_area(id: u32, window: &Window, cx: &App) {
+    if let Some(told) = WORK_AREA.get()
+        && let Some(display) = window.display(cx)
+    {
+        let work = display.visible_bounds().size;
+        told(id, work.width.into(), work.height.into());
+    }
+}
+
 pub fn scale(id: u32, window: &mut Window, cx: &mut App) {
     let wanted = SCALES.with_borrow(|scales| scales.get(&id).copied()).unwrap_or(1.);
     window.set_content_scale(wanted, cx);
@@ -303,6 +313,7 @@ pub fn forget() {
     LAST.set(None);
     MOVED.set(None);
     CORNER.set(None);
+    WORK_AREA.set(None);
 }
 
 pub fn turn(window: &Window, asked: Option<bool>) {
@@ -323,6 +334,11 @@ pub fn loom_host_on_place(changed: extern "C" fn(LoomWindowPlace)) {
 #[ffi_export]
 pub fn loom_host_on_corner(moved: extern "C" fn(f32, f32)) {
     MOVED.set(Some(moved));
+}
+
+#[ffi_export]
+pub fn loom_host_on_work_area(told: extern "C" fn(u32, f32, f32)) {
+    WORK_AREA.set(Some(told));
 }
 
 #[ffi_export]

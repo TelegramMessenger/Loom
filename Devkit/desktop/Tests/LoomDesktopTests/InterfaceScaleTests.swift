@@ -54,7 +54,7 @@ final class InterfaceScaleTests: DesktopTextTestCase {
     ]
 
     override func tearDown() {
-        Desktop.window.percent = 100
+        (Desktop.window.percent, Desktop.window.workArea) = (100, .zero)
         super.tearDown()
     }
 
@@ -101,10 +101,13 @@ final class InterfaceScaleTests: DesktopTextTestCase {
         }
     }
 
-    func testTheScaleChangesThePicture() throws {
-        let source = Self.scenes[0].source, window = CGSize(width: 600, height: 300)
-        let plain = try shot(open(source, window, night: false), percent: 100, monitor: 1, []), scaled = try shot(open(source, window, night: false), percent: 150, monitor: 1, [])
-        XCTAssertNotEqual(plain.rgba, scaled.rgba)
+    func testTheScaleChangesThePictureAndAutoFollowsTheScreenInPoints() throws {
+        let source = Self.scenes[1].source, window = CGSize(width: 600, height: 300)
+        for monitor in [1.0, 2.0] {
+            let shots = try [0, 110, 100].map { try shot(open(source, window, night: false), percent: $0, monitor: monitor, []).rgba }
+            XCTAssertTrue(shots[0] == shots[1], "a screen of \(Desktop.window.workArea) at \(monitor)")
+            XCTAssertTrue(shots[1] != shots[2], "at \(monitor)")
+        }
     }
 
     func testAMenuInTheCornerLiesWholeInTheScaledWindow() throws {
