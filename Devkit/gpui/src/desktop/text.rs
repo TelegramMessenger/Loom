@@ -352,6 +352,9 @@ thread_local! {
 
 static SHARED: Mutex<Option<Arc<dyn PlatformTextSystem>>> = Mutex::new(None);
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+mod registered;
+
 pub fn install(system: Rc<WindowTextSystem>) {
     STATE.with_borrow_mut(|s| s.system = Some(system));
 }
@@ -361,7 +364,13 @@ pub fn system() -> Option<Rc<WindowTextSystem>> {
 }
 
 pub fn install_platform(system: Arc<dyn PlatformTextSystem>) {
-    *SHARED.lock().unwrap_or_else(PoisonError::into_inner) = Some(system.clone());
+    let mut shared = SHARED.lock().unwrap_or_else(PoisonError::into_inner);
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    if shared.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &system)) {
+        registered::install(&system);
+    }
+    *shared = Some(system.clone());
+    drop(shared);
     STATE.with_borrow_mut(|s| s.platform = Some(system));
 }
 
@@ -370,6 +379,8 @@ fn shared() -> Arc<dyn PlatformTextSystem> {
     shared
         .get_or_insert_with(|| {
             let system = gpui_platform::current_text_system();
+            #[cfg(any(target_os = "linux", target_os = "windows"))]
+            registered::install(&system);
             let fonts = super::window::bundled_fonts();
             if let Err(e) = if fonts.is_empty() { Ok(()) } else { system.add_fonts(fonts) } {
                 eprintln!("Loom fonts: {e}");
@@ -2078,6 +2089,8 @@ fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color
 pub(super) fn text_font(family: SharedString, weight: f32, flags: u32, kern: f32) -> Font {
     let mut face: Font = font(family);
     face.weight = FontWeight(finite(weight).clamp(100., 900.));
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    registered::select(&mut face);
     if flags & 1 != 0 {
         face.style = FontStyle::Italic;
     }

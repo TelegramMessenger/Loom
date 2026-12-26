@@ -59,6 +59,15 @@ uint32_t loom_text_levels(const char *_Nonnull text);
 LoomTextLevel loom_text_level(uint32_t index);
 void loom_text_features(uint32_t set, const char *_Nonnull tags);
 LoomTextFace loom_text_face(const char *_Nonnull family, float size, float weight, uint32_t flags);
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+typedef struct {
+    LoomTextFace metrics;
+    float weight;
+    bool italic;
+} LoomRegisteredFont;
+void loom_text_register(const char *_Nonnull path);
+LoomRegisteredFont loom_text_registered(const char *_Nonnull name);
+#endif
 typedef struct {
     float left, right;
     uint32_t start, glyphs;

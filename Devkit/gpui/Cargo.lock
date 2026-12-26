@@ -3278,6 +3278,7 @@ dependencies = [
  "serde",
  "tiny-skia",
  "tiny-skia-path",
+ "ttf-parser",
  "unicode-bidi",
  "wayland-client",
  "wayland-protocols",

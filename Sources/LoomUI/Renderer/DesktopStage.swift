@@ -1109,6 +1109,9 @@ public final class DesktopStage: LoomWindowSystem {
         LoomTypesetEditor.copiesText = { Screen.copy($0) }
         LoomTypesetEditor.dragsText = { RenderWindows.current.dragText($0) }
         _ = TextQueries.install
+        #if os(Linux) || os(Windows)
+        if LoomFont.source == nil { LoomFont.source = DesktopFonts() }
+        #endif
         if LoomPictureBackends.current == nil { LoomPictureBackends.current = PicturePixels() }
         if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
         LoomHostMotion.now = { Shot.uptime + RenderWindows.ahead }
