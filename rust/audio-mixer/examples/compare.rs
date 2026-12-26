@@ -48,7 +48,7 @@ impl Fields<'_> {
 
     fn samples(&mut self) -> Outcome<Vec<f32>> {
         let mut samples = Vec::new();
-        for word in self.text()?.as_bytes().chunks_exact(8) {
+        for word in self.text()?.as_bytes().as_chunks::<8>().0 {
             let bits = u32::from_str_radix(str::from_utf8(word)?, 16)?;
             samples.push(f32::from_bits(bits.swap_bytes()));
         }

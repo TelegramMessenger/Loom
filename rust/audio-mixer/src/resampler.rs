@@ -96,7 +96,8 @@ impl Filter {
         let mut rows = Vec::with_capacity(phases * vectors);
         for phase in 1..=phases {
             let far = weights(width, phase as f64 / phases as f64, cutoff, sharpness);
-            for (near, far) in near.chunks_exact(LANES).zip(far.chunks_exact(LANES)) {
+            let lanes = near.as_chunks::<LANES>().0.iter();
+            for (near, far) in lanes.zip(far.as_chunks::<LANES>().0) {
                 rows.push(Row {
                     weights: from_fn(|lane| near[lane] as f32),
                     slopes: from_fn(|lane| (far[lane] - near[lane]) as f32),
@@ -160,10 +161,10 @@ impl Filter {
     ) {
         let count = output.iter().map(|output| output.len()).min().unwrap_or(0);
         let (mut place, stride) = (fraction as u64, stride as u64);
-        let mut sums = [[[0.0; 4]; BATCH]; CHANNELS];
+        let mut batch = [[[0.0; 4]; CHANNELS]; BATCH];
         for start in (0..count).step_by(BATCH) {
             let range = start..count.min(start + BATCH);
-            for index in 0..range.len().min(BATCH) {
+            for sums in batch.iter_mut().take(range.len()) {
                 let phase = (place & MASK) * self.phases;
                 let part = (phase & MASK) as f32 * (1.0 / WHOLE as f32);
                 let rows = rows((phase >> FRACTION_BITS) as usize);
@@ -173,15 +174,13 @@ impl Filter {
                         .as_chunks::<LANES>()
                         .0
                 });
-                let sum = weighed(rows, heard, part);
-                for channel in 0..CHANNELS {
-                    sums[channel][index] = sum[channel];
-                }
+                *sums = weighed(rows, heard, part);
                 place += stride;
             }
-            for (output, sums) in output.iter_mut().zip(&sums) {
-                for (value, sum) in output[range.clone()].iter_mut().zip(sums) {
-                    *value = (sum[0] + sum[2]) + (sum[1] + sum[3]);
+            for (channel, output) in output.iter_mut().enumerate() {
+                for (value, sums) in output[range.clone()].iter_mut().zip(&batch) {
+                    let [first, second, third, fourth] = sums[channel];
+                    *value = (first + third) + (second + fourth);
                 }
             }
         }

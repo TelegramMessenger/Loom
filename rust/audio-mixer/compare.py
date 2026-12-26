@@ -8,6 +8,7 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Compare the samples of the Rust and the Swift sound mixer bit by bit.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
+parser.add_argument("--swift-tree", type=Path, help="independent Loom checkout containing the reference Sources")
 parser.add_argument("--scripts", type=int, default=400, help="random scripts of commands to play")
 parser.add_argument("--seed", type=int, default=3963, help="seed of the first random script")
 parser.add_argument("--built", action="store_true", help="use the programs that an earlier run left in the directory")
@@ -15,7 +16,7 @@ args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-sources = crate.parents[1] / "Sources"
+sources = (args.swift_tree or crate.parents[1]).resolve() / "Sources"
 
 STUBS = {
     "LoomCore": "public enum LoomTrust: Hashable { case untrusted, user, app }\n",
@@ -344,6 +345,29 @@ class Script:
         elif what < 99 and self.graphs < 4:
             self.graph()
 
+    def turn(self, buffers):
+        pick = self.random
+        for _ in range(2):
+            self.clip()
+        self.graph()
+        for player in range(pick.choice((1, 2, 5, 9))):
+            self.add("player", player, 0, "spatial")
+            self.players.append(player)
+            self.start(player)
+        for _ in range(buffers):
+            for _ in range(pick.choice((0, 1, 1, 2, 4))):
+                player, what = pick.choice(self.players), pick.randrange(16)
+                if what < 6:
+                    self.add("binaural", player, pick.randrange(2))
+                elif what < 10:
+                    self.add("volume", player, single(pick.choice((0, 0, 0.5, 1, math.nan, math.inf))))
+                elif what < 13:
+                    self.add("position", player, point(pick.choice(((3, 0, 0), (-1, 0, 2), (0, 0, 0), (0, 0, -50)))))
+                else:
+                    self.add(*pick.choice((("pause", player), ("play", player), ("play", player), ("interrupt",))))
+            self.add("render", pick.choice((64, 100, 255, 256, 257, 480, 480, 512, 1500)))
+        return self.lines
+
     def play(self, buffers):
         pick = self.random
         for _ in range(pick.randrange(1, 7)):
@@ -424,7 +448,8 @@ print(f"{len(computed)} sounds, tables, bearings, placements and plans, {sum(map
 samples = heard = full = 0
 for number in range(args.scripts):
     strange = (0, 0, 0.02, 0.2)[number % 4]
-    script = Script(args.seed + number, strange).play(120)
+    script = Script(args.seed + number, strange)
+    script = script.turn(200) if number % 5 == 4 else script.play(120)
     for answer in compare(f"script {args.seed + number}", script):
         values = struct.unpack(f"<{len(answer) // 4}f", answer)
         samples += len(values)

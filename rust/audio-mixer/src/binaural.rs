@@ -140,9 +140,9 @@ impl<const N: usize> Moving<N> {
     fn run(&mut self, seen: &mut [[f32; PIECE]; N], count: usize) {
         let (mut now, step) = (self.now, self.step);
         for index in 0..count.min(PIECE) {
-            for lane in 0..N {
-                now[lane] += step[lane];
-                seen[lane][index] = now[lane];
+            now = from_fn(|lane| now[lane] + step[lane]);
+            for (seen, now) in seen.iter_mut().zip(now) {
+                seen[index] = now;
             }
         }
         self.now = now;
@@ -369,14 +369,14 @@ impl Lanes {
             let change: [f32; N] = from_fn(|lane| (sample[lane] - lows[lane]) * pole);
             let bass: [f32; N] = from_fn(|lane| lows[lane] + change[lane]);
             lows = from_fn(|lane| bass[lane] + change[lane]);
-            for lane in 0..N {
-                spare[lane][index] = bass[lane] + (sample[lane] - bass[lane]) * loss[lane];
+            let heard: [f32; N] =
+                from_fn(|lane| bass[lane] + (sample[lane] - bass[lane]) * loss[lane]);
+            for (piece, heard) in spare.iter_mut().zip(heard) {
+                piece[index] = heard;
             }
         }
-        for lane in 0..N {
-            self.rears.now[lane] = loss[lane];
-            self.rear_lows[lane] = lows[lane];
-        }
+        self.rears.now[..N].copy_from_slice(&loss);
+        self.rear_lows[..N].copy_from_slice(&lows);
     }
 
     fn hear<const N: usize>(

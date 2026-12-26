@@ -87,9 +87,9 @@ impl Block {
     }
 
     pub(crate) fn write(&self, output: &mut [f32]) {
-        for ((frame, left), right) in output.chunks_exact_mut(2).zip(&self.left).zip(&self.right) {
-            frame[0] = limited(*left);
-            frame[1] = limited(*right);
+        let frames = output.as_chunks_mut::<2>().0.iter_mut();
+        for ((frame, left), right) in frames.zip(&self.left).zip(&self.right) {
+            *frame = [limited(*left), limited(*right)];
         }
     }
 }
