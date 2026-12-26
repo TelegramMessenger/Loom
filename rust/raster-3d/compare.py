@@ -1,6 +1,7 @@
 import argparse
 import os
 from pathlib import Path
+from statistics import median
 import subprocess
 import tempfile
 
@@ -10,8 +11,9 @@ parser.add_argument("--cases", type=int, default=2048, help="number of seeded pi
 parser.add_argument("--save", type=Path, help="save the scene stream including Swift pixels")
 parser.add_argument("--replay", type=Path, help="compare a saved stream without building Swift")
 parser.add_argument("--bench", type=int, metavar="RUNS", help="also take medians of this many timed draws per case")
+parser.add_argument("--rounds", type=int, default=1, help="interleave benchmark rounds and take the median of medians")
 args = parser.parse_args()
-if args.cases < 0 or (args.bench is not None and not 1 <= args.bench <= 1000):
+if not 1 <= args.rounds <= 99 or args.cases < 0 or (args.bench is not None and not 1 <= args.bench <= 1000):
     parser.error("invalid case or benchmark count")
 if args.replay and (args.bench or args.save):
     parser.error("--replay is not compatible with --bench or --save")
@@ -64,6 +66,7 @@ def build_reference():
     write_changed(interface, "import Foundation\n" + declaration + "\n")
     objects.append(compile_module("LoomUI", [ui / "AudioHooks.swift", ui / "PortablePNG.swift",
                                              ui / "ShaderTextureSpec.swift", interface]))
+
     def link(target, renderer, flags):
         driver = crate / "reference.swift"
         if not target.exists() or any(p.stat().st_mtime > target.stat().st_mtime for p in (driver, renderer, *objects)):
@@ -99,9 +102,22 @@ def benchmark(runs):
             for lanes in ("1", "6"):
                 if data != subprocess.check_output([probe, "scene", *case, lanes]):
                     raise RuntimeError(f"Swift pixels changed with {lanes} lanes in {case}")
-                swift_ns, swift_bytes = map(int, subprocess.check_output([probe, "bench", *case, lanes, str(runs)]).split())
-                rust_ns, rust_bytes = map(int, subprocess.check_output([rust, "bench", lanes, str(runs), *mode], input=data).split())
-                pool_ns, pool_bytes = map(int, subprocess.check_output([rust, "pool", lanes, str(runs), *mode], input=data).split())
+                commands = [
+                    ([probe, "bench", *case, lanes, str(runs)], None),
+                    ([rust, "bench", lanes, str(runs), *mode], data),
+                    ([rust, "pool", lanes, str(runs), *mode], data),
+                ]
+                times = [[], [], []]
+                memory = [0, 0, 0]
+                for cycle in range(args.rounds):
+                    for offset in range(len(commands)):
+                        index = (cycle + offset) % len(commands)
+                        cmd, stream = commands[index]
+                        ns, retained = map(int, subprocess.check_output(cmd, input=stream).split())
+                        times[index].append(ns)
+                        memory[index] = max(memory[index], retained)
+                swift_ns, rust_ns, pool_ns = map(median, times)
+                swift_bytes, rust_bytes, pool_bytes = memory
                 print(f"{scene} {width}x{height} {lanes} {swift_ns/1e6:.3f} {rust_ns/1e6:.3f} "
                       f"{pool_ns/1e6:.3f} {swift_ns/pool_ns:.2f} {swift_bytes} {rust_bytes} {pool_bytes}", flush=True)
 

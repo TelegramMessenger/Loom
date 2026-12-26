@@ -284,6 +284,7 @@ pub struct Renderer {
     vignette: vignette::Vignette,
     lanes: Vec<Lane>,
     requested: usize,
+    cores: Option<usize>,
     pixels: Vec<u8>,
     depth: Vec<f32>,
     info: Vec<[u8; 4]>,
@@ -356,7 +357,7 @@ impl Renderer {
         let count = if self.requested != 0 {
             self.requested
         } else {
-            let cores = thread::available_parallelism().map_or(1, usize::from);
+            let cores = *self.cores.get_or_insert_with(|| thread::available_parallelism().map_or(1, usize::from));
             (area / 32768).clamp(1, MAX_LANES).min(cores)
         }
         .min(frame.bands.len());

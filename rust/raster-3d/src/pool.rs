@@ -20,6 +20,12 @@ struct Output {
     scratch: usize,
 }
 
+impl Frame {
+    fn active(&self, band: usize) -> bool {
+        self.ascii || !self.bands[band].is_empty() || self.cards.draws(band)
+    }
+}
+
 impl Output {
     fn bytes(&self) -> usize {
         self.pixels.capacity() + 4 * (self.depth.capacity() + self.info.capacity()) + self.scratch
@@ -27,7 +33,8 @@ impl Output {
 
     fn draw(&mut self, pass: &Pass<'_>, lane: &mut Lane, index: usize, step: usize) -> Result<(), Error> {
         let block = pass.width * BAND;
-        let size = (pass.bands.len() - index).div_ceil(step) * block;
+        let busy = (index..pass.bands.len()).step_by(step).filter(|&i| pass.active(i));
+        let size = busy.clone().count() * block;
         resize(&mut self.pixels, size * 4, 0)?;
         if pass.ascii {
             resize(&mut self.depth, size, 1.)?;
@@ -36,7 +43,7 @@ impl Output {
             self.depth = Vec::new();
             self.info = Vec::new();
         }
-        for (slot, band) in (index..pass.bands.len()).step_by(step).enumerate() {
+        for (slot, band) in busy.enumerate() {
             let n = block.min(pass.width * pass.height - band * block);
             let begin = slot * block;
             let end = begin + n;
@@ -169,15 +176,20 @@ impl crate::Renderer {
                 continue;
             }
             let out = worker.returns.recv().map_err(|_| Error::Worker)??;
-            for (slot, band) in (i + 1..frame.bands.len()).step_by(count).enumerate() {
+            let mut from = 0;
+            for band in (i + 1..frame.bands.len()).step_by(count) {
                 let to = band * block;
-                let from = slot * block;
                 let n = block.min(size - to);
+                if !frame.active(band) {
+                    self.pixels[to * 4..(to + n) * 4].as_chunks_mut::<4>().0.fill(frame.clear.to_le_bytes());
+                    continue;
+                }
                 self.pixels[to * 4..(to + n) * 4].copy_from_slice(&out.pixels[from * 4..(from + n) * 4]);
                 if frame.ascii {
                     self.depth[to..to + n].copy_from_slice(&out.depth[from..from + n]);
                     self.info[to..to + n].copy_from_slice(&out.info[from..from + n]);
                 }
+                from += block;
             }
             worker.output = out;
         }
