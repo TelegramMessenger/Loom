@@ -37,6 +37,9 @@ public struct LoomLayerState: Equatable {
 
 public final class LoomAnimationLayer {
     weak var timeline: LoomAnimationTimeline?
+    var place: UInt64 = 0
+
+    deinit { timeline?.forget(place) }
     public internal(set) var model: LoomLayerState
     public internal(set) var presentation: LoomLayerState
     public var isAttached: Bool { timeline != nil }

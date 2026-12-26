@@ -2,8 +2,8 @@
 
 use crate::mixer::{self, LoomMixerPlacement, LoomMixerPoint};
 use crate::{
-    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d, charts, find,
-    free,
+    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, ascii_3d, charts,
+    clock, find, free,
     grid_path::{self, LoomGridPath, LoomGridQuestion},
     nav_grid::{self, LoomNavAnswer, LoomNavFrame, LoomNavSegment},
     pixels, radial, read, regex, spelling, svg, text_tools, wire_bytes,
@@ -2787,4 +2787,18 @@ extern "C" fn loom_picture_layer_group(id: u64, operation: u32, opacity: f32) ->
 #[unsafe(no_mangle)]
 extern "C" fn loom_picture_layer_bitmap(id: u64) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || crate::picture_layer::bitmap(id))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_clock_timeline_new() -> u64 {
+    guard(0, clock::create)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_clock_timeline_free(handle: u64) -> bool {
+    guard(false, || clock::destroy(handle))
+}
+
+border! {
+    fill loom_clock_timeline_step = clock::step;
 }
