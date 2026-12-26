@@ -325,7 +325,7 @@ final class SceneRuntime3D {
     @discardableResult
     func drag(to point: CGPoint, local: CGPoint?, viewProj: M4) -> Bool {
         if let press = pendingTap {
-            let travel = max(press.travel, hypot(point.x - press.point.x, point.y - press.point.y))
+            let travel: CGFloat = max(press.travel, hypot(point.x - press.point.x, point.y - press.point.y))
             pendingTap = travel > Self.tapSlop ? nil : (press.point, travel)
         }
         guard let physics, physics.grabbed != nil else { return false }
