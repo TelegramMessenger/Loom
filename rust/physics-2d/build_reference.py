@@ -24,8 +24,8 @@ def environment():
     return env
 
 
-def build_swift(out, driver=True, *, world=False):
-    name = "swift-world" if world else "swift-reference"
+def build_swift(out, driver=True, *, kind="reference"):
+    name = f"swift-{kind}"
     if "LOOM_PHYSICS_REFERENCE" in os.environ:
         if not driver:
             return None
@@ -77,34 +77,41 @@ def build_swift(out, driver=True, *, world=False):
                    "-emit-module-path", module, "-o", product]
         if os.name == "nt":
             options.append("-static")
-        if name == "Loom2DCore":
+        if name == "Loom2DCore" and kind != "bench":
             options.append("-enable-testing")
         compile_unit(name, swiftc, options, inputs, [module, product])
         objects.append(product)
     if driver:
         directory = crate / "reference"
-        if world:
-            directory = directory / "world"
-        inputs = sorted(directory.glob("*.swift"))
-        compile_unit("world" if world else "reference", swiftc, [*flags, *objects, "-o", program], inputs, [program])
+        inputs = sorted((directory if kind == "reference" else directory / kind).glob("*.swift"))
+        if kind == "bench":
+            inputs.append(directory / "world" / "Script.swift")
+        compile_unit(kind, swiftc, [*flags, *objects, "-o", program], inputs, [program])
         return program
 
 
 def build_world(out):
-    return build_swift(out, world=True)
+    return build_swift(out, kind="world")
 
 
-def build_rust(out):
+def build_bench(out):
+    folder = out / "bench"
+    folder.mkdir(parents=True, exist_ok=True)
+    return build_swift(folder, kind="bench")
+
+
+def build_rust(out, example="compare"):
     target = out / "target"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target))
     subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml",
-                    "--example", "compare"], env=env, check=True, timeout=60)
-    return target / "release" / "examples" / ("compare" + exe)
+                    "--example", example], env=env, check=True, timeout=60)
+    return target / "release" / "examples" / (example + exe)
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Build or locate the two Swift reference programs.")
+    parser = argparse.ArgumentParser(description="Build or locate the three Swift programs.")
     parser.add_argument("out", type=Path)
     folder = parser.parse_args().out.resolve()
     print(build_swift(folder))
     print(build_world(folder))
+    print(build_bench(folder))

@@ -35,6 +35,7 @@ class Op(IntEnum):
     CAST = 26
     INTERPOLATE = 27
     CONFIGURE = 28
+    TURNS = 29
 
 
 class Command(NamedTuple):
@@ -187,6 +188,9 @@ class Scene:
 
     def motor(self, joint, speed):
         self._emit(Op.MOTOR, pack("<if", joint, speed))
+
+    def turns(self, body, angle):
+        self._emit(Op.TURNS, pack("<if", body, angle))
 
     def step(self, dt=1 / 60, substeps=4):
         self.number += 1

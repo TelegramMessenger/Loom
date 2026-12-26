@@ -83,6 +83,8 @@ struct Scene {
             world.setJointAnchorA(input.reference(joints), input.v2())
         case .motor:
             world.setMotorSpeed(input.reference(joints), input.f32())
+        case .turns:
+            world.restartTurns(of: input.reference(bodies), at: input.f32())
         case .step:
             world.step(input.f32(), substeps: Int(input.i32()))
             out.snapshot(world)

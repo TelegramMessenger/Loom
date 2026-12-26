@@ -7,6 +7,7 @@ from struct import unpack_from
 sys.dont_write_bytecode = True
 
 from build_reference import build_world
+from world_random import mixed
 from world_scenes import scenes
 from world_script import Op
 
@@ -149,6 +150,8 @@ def main():
     parser.add_argument("out", type=Path)
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--scene", action="append", help="select a named scene, repeatable")
+    parser.add_argument("--random", type=int, default=0, metavar="COUNT", help="add COUNT random scenes")
+    parser.add_argument("--seed", type=int, default=1000, help="seed of the first random scene")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--generate-only", action="store_true", help="write scripts without invoking either driver")
     mode.add_argument("--rust", type=Path, help="compare a Rust replay executable against Swift")
@@ -156,7 +159,8 @@ def main():
     out = args.out.resolve()
     folder = out / f"world-{args.workers}"
     folder.mkdir(parents=True, exist_ok=True)
-    scripts = {s.name: s for s in scenes(args.workers)}
+    extra = (mixed(args.workers, seed) for seed in range(args.seed, args.seed + args.random))
+    scripts = {s.name: s for s in (*scenes(args.workers), *extra)}
     if args.scene:
         for name in args.scene:
             if name not in scripts:

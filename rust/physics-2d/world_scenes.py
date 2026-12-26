@@ -1,6 +1,7 @@
 import math
 from random import Random
 
+from world_random import mixed
 from world_script import Scene, box, capsule, circle, polygon, segment
 
 
@@ -139,6 +140,61 @@ def sleep_wake(workers):
     s.steps(160)
     s.shape(base, box(4, 0.5, center=(0, 0.6)))
     s.steps(90)
+    tilt = s.body("tilt", kind="static", position=(-8, 0.5))
+    s.shape(tilt, box(3, 1))
+    s.shape(s.body("rider", position=(-8, 1.6)), box(0.5, 0.5))
+    s.steps(200)
+    s.transform(tilt, (-8, 0.5), 0.05)
+    s.snapshot()
+    s.steps(200)
+    s.transform(tilt, (-8, 0.4), 0.05)
+    s.snapshot()
+    s.steps(30)
+    return s
+
+
+def edges(workers):
+    s = Scene("tile-edges", workers=workers, max_bodies=70)
+    floor = s.body("tiles", kind="static")
+    for i in range(-20, 20):
+        s.shape(floor, box(1, 1, center=(i + 0.5, -0.5 + (i % 10 == 0) * 0.0004)), friction=0.2)
+    wall = s.body("wall", kind="static", position=(20, 0))
+    for i in range(14):
+        s.shape(wall, box(1, 1, center=(0.5, i + 0.5)), friction=0)
+    lane = s.body("moving-tiles", kind="kinematic", position=(-20, 6), velocity=(1, 0))
+    for i in range(12):
+        s.shape(lane, box(0.5, 0.3, center=(i * 0.5, 0)))
+    s.ground()
+    forms = box(0.3, 0.3), circle(0.2), box(0.6, 0.2, radius=0.03), capsule((-0.1, 0), (0.1, 0), 0.12)
+    for i in range(64):
+        body = s.body(f"slider-{i}", position=(i % 16 * 2.3 - 18, 0.3 + i // 16 * 1.7), angle=i % 3 * 0.3,
+                      velocity=((i % 9 - 4) * 5, -(i % 5) * 6), bullet=i % 7 == 0)
+        s.shape(body, forms[i % 4], friction=0.1, restitution=(i % 6 == 0) * 0.5)
+    s.body("one-more")
+    s.body("over-limit")
+    for i in range(300):
+        if i % 25 == 0:
+            for k in range(1, 6):
+                s.impulse(body - k * 3, (k * 0.4 - 1, 0.3))
+        s.step()
+    return s
+
+
+def turns(workers):
+    s = Scene("counted-turns", workers=workers, gravity=(0, -3))
+    a = s.body("hub", kind="static")
+    b = s.body("arm", position=(1, 0), angular_velocity=9)
+    s.shape(b, box(2, 0.2))
+    s.joint("revolute", a, b, local_anchor_b=(-1, 0), lower=-9, upper=11, enable_limit=True,
+            reference_angle=0.4, enable_motor=True, motor_speed=8, max_motor_torque=40)
+    c = s.body("tip", position=(2.5, 0))
+    s.shape(c, circle(0.2))
+    s.joint("revolute", b, c, local_anchor_a=(1.5, 0), lower=-2, upper=3, enable_limit=True)
+    for i in range(16):
+        s.steps(20)
+        for body, angle in ((a, i * 0.9 - 7), (b, 3.1415 - i), (c, (i - 8) * 1.7), (-1, 0), (b, math.nan)):
+            s.turns(body, angle)
+        s.transform(b, (math.cos(i), math.sin(i)), i)
     return s
 
 
@@ -336,9 +392,13 @@ def scenes(workers=1):
     yield bullets(workers, False)
     yield sleep_wake(workers)
     yield platforms(workers)
+    yield edges(workers)
+    yield turns(workers)
     yield lifecycle(workers)
     yield queries(workers)
     yield admission(workers)
     yield reconfigure(workers)
     for seed in (2, 17, 53, 101, 360, 65537):
         yield random_scene(workers, seed)
+    for seed in range(12):
+        yield mixed(workers, seed)
