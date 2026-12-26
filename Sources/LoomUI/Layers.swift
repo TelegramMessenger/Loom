@@ -2163,7 +2163,7 @@ final class TextLayer: LoomLayer {
         if !box.emojis.isEmpty || emoji != nil { updateEmoji(box) }
         let liveSelection = rasterSelection != nil && box.key.host == nil && box.spoilers.isEmpty
             && TextRasterizer.bitmapSize(size, scale: scale, outset: box.outset) == nil && usesLiveBacking(box)
-        if (rasterSelection != nil && !liveSelection) || !box.spoilers.isEmpty || box.hostDecoration?.clipsGlyphsToSelection == true {
+        if (rasterSelection != nil && !liveSelection) || !box.spoilers.isEmpty {
             applyGravity(0)
             if box.hostDecoration?.drawsLiveWithConcealedSpoilers == true, rasterSelection == nil, !revealed,
                revealing == nil, glyphs == nil, shader == nil, roll == nil, !holdsEmoji {

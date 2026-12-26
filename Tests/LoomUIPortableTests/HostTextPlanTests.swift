@@ -26,9 +26,9 @@ final class HostTextPlanTests: XCTestCase {
         LoomHostTextPlan(lines: lines, backgroundFills: backgroundFills, lineFills: lineFills, fills: fills, spoilers: spoilers, spoilerMaskBounds: maskBounds, decoration: decoration)
     }
 
-    private func drawn(_ plan: LoomHostTextPlan, _ spoiler: TextBox.SpoilerMode = .hidden, selection: [CGRect] = []) throws -> String {
+    private func drawn(_ plan: LoomHostTextPlan, _ spoiler: TextBox.SpoilerMode = .hidden) throws -> String {
         let context = try XCTUnwrap(LoomRasterSpace.context(width: 7, height: 1))
-        plan.draw(in: context, spoiler: spoiler, selection: { selection }) { _ in
+        plan.draw(in: context, spoiler: spoiler) { _ in
             context.setFillColor(blue)
             context.fill(CGRect(x: 2, y: 0, width: 4, height: 1))
         }
@@ -76,20 +76,6 @@ final class HostTextPlanTests: XCTestCase {
             context.fill(self.bar(0).rect)
         }
         XCTAssertEqual(try drawn(plan(spoilers: hidden, framed)), "mmmmmm.")
-    }
-
-    func testLettersThatFollowTheSelectionAreShownOnlyThere() throws {
-        let following = LoomHostTextDecoration(bounds: .zero, clipsGlyphsToSelection: true) { context, _, letters in
-            context.setFillColor(red)
-            context.fill(self.bar(0).rect)
-            letters()
-            context.setFillColor(magenta)
-            context.fill(self.bar(5).rect)
-        }
-        XCTAssertEqual(try drawn(plan(following)), "rrrrrm.")
-        XCTAssertEqual(try drawn(plan(following), selection: [CGRect(x: 3, y: 0, width: 1, height: 1)]), "rrrbrm.")
-        let free = LoomHostTextDecoration(bounds: .zero) { _, _, letters in letters() }
-        plan(free).draw(in: try XCTUnwrap(LoomRasterSpace.context(width: 7, height: 1)), spoiler: .hidden, selection: { XCTFail("asked for a selection"); return [] }) { _ in }
     }
 
     func testAHighlightLiesUnderTheLetters() throws {
@@ -157,8 +143,8 @@ final class HostTextTilesTests: XCTestCase {
                                                 fills: fills, spoilers: spoilers.map { (NSRange(location: 0, length: 1), $0) }, decoration: decoration, lineFills: lineFills))
     }
 
-    private func plain(clipsGlyphsToSelection: Bool = false) -> LoomHostTextDecoration {
-        LoomHostTextDecoration(bounds: .zero, clipsGlyphsToSelection: clipsGlyphsToSelection) { _, _, letters in letters() }
+    private func plain() -> LoomHostTextDecoration {
+        LoomHostTextDecoration(bounds: .zero) { _, _, letters in letters() }
     }
 
     private func colors(_ tile: (picture: Picture, frame: CGRect)?, _ y: Int) throws -> String {
@@ -174,7 +160,7 @@ final class HostTextTilesTests: XCTestCase {
             context.setFillColor(green)
             context.fill(CGRect(x: 5, y: 0, width: 2, height: 4))
         })
-        let shown = try XCTUnwrap(LoomHostTextTiles(text) { Picture($0) }.tiles(in: page, scale: 1, color: blue) { [] })
+        let shown = try XCTUnwrap(LoomHostTextTiles(text) { Picture($0) }.tiles(in: page, scale: 1, color: blue))
         XCTAssertEqual(shown.map(\.frame), [CGRect(x: -4, y: -6, width: 20, height: 40)])
         XCTAssertEqual(try colors(shown.first, -6), String(repeating: "r", count: 18) + "..")
         XCTAssertEqual(try colors(shown.first, 2), "rrrrbbbbbggbbbrrrr..")
@@ -186,7 +172,7 @@ final class HostTextTilesTests: XCTestCase {
     func testAMarkOutsideTheTextIsNotCut() throws {
         let mark = [(rect: CGRect(x: -7, y: 0, width: 4, height: 4), color: red)]
         for text in [try layout(fills: mark, plain()), try layout(lineFills: [mark], plain()), try layout(plain()).withFills([], backgroundFills: mark)] {
-            let shown = LoomHostTextTiles(text) { Picture($0) }.tiles(in: page, scale: 1, color: blue) { [] }?.first
+            let shown = LoomHostTextTiles(text) { Picture($0) }.tiles(in: page, scale: 1, color: blue)?.first
             XCTAssertEqual(shown?.frame, CGRect(x: -7, y: -3, width: 21, height: 26))
             XCTAssertEqual(try colors(shown, 2), "rrrr...bbbbbbbbbb....")
         }
@@ -196,7 +182,7 @@ final class HostTextTilesTests: XCTestCase {
 
     func testAPictureIsKeptUntilTheInkOrTheScaleChanges() throws {
         let tiles = LoomHostTextTiles(try layout(plain())) { Picture($0) }
-        func shown(_ color: LoomColor, scale: CGFloat = 1) throws -> (picture: Picture, frame: CGRect) { try XCTUnwrap(tiles.tiles(in: page, scale: scale, color: color) { [] }?.first) }
+        func shown(_ color: LoomColor, scale: CGFloat = 1) throws -> (picture: Picture, frame: CGRect) { try XCTUnwrap(tiles.tiles(in: page, scale: scale, color: color)?.first) }
         let first = try shown(blue)
         XCTAssertTrue(try shown(blue).picture === first.picture)
         XCTAssertEqual(backend.texts.count, 1)
@@ -208,19 +194,9 @@ final class HostTextTilesTests: XCTestCase {
         XCTAssertEqual(backend.texts.count, 3)
     }
 
-    func testOnlyATextThatFollowsTheSelectionIsDrawnAgainForIt() throws {
-        _ = LoomHostTextTiles(try layout(plain())) { Picture($0) }.tiles(in: page, scale: 1, color: blue) { XCTFail("asked for a selection"); return [] }
-        let tiles = LoomHostTextTiles(try layout(plain(clipsGlyphsToSelection: true))) { Picture($0) }
-        func shown(_ selection: [CGRect]) throws -> (picture: Picture, frame: CGRect) { try XCTUnwrap(tiles.tiles(in: page, scale: 1, color: blue) { selection }?.first) }
-        XCTAssertEqual(try colors(shown([]), 2), "................")
-        let part = [CGRect(x: 3, y: 0, width: 4, height: 20)], first = try shown(part)
-        XCTAssertEqual(try colors(first, 2), ".....bbbb.......")
-        XCTAssertTrue(try shown(part).picture === first.picture)
-    }
-
     func testOnlyThePartsNearTheWindowAreDrawnAndKept() throws {
         let tiles = LoomHostTextTiles(try layout(lines: 500, plain())) { Picture($0) }
-        func shown(_ y: CGFloat) throws -> [(picture: Picture, frame: CGRect)] { try XCTUnwrap(tiles.tiles(in: CGRect(x: 0, y: y, width: 20, height: 50), scale: 1, color: blue) { [] }) }
+        func shown(_ y: CGFloat) throws -> [(picture: Picture, frame: CGRect)] { try XCTUnwrap(tiles.tiles(in: CGRect(x: 0, y: y, width: 20, height: 50), scale: 1, color: blue)) }
         weak var first = try shown(0).first?.picture
         XCTAssertNotNil(first)
         XCTAssertLessThan(try XCTUnwrap(backend.texts.first).layout.lines.count, 60)
@@ -233,7 +209,7 @@ final class HostTextTilesTests: XCTestCase {
         XCTAssertEqual(try shown(20_000).count, 0)
         XCTAssertEqual(backend.texts.count, 3)
         let wide = LoomHostTextTiles(try layout(LoomHostTextDecoration(bounds: CGRect(x: 0, y: 0, width: 4000, height: 10)) { _, _, letters in letters() })) { Picture($0) }
-        func across(_ x: CGFloat) throws -> [(picture: Picture, frame: CGRect)] { try XCTUnwrap(wide.tiles(in: CGRect(x: x, y: 0, width: 30, height: 9), scale: 1, color: blue) { [] }) }
+        func across(_ x: CGFloat) throws -> [(picture: Picture, frame: CGRect)] { try XCTUnwrap(wide.tiles(in: CGRect(x: x, y: 0, width: 30, height: 9), scale: 1, color: blue)) }
         weak var left = try across(0).first?.picture
         XCTAssertEqual(try across(1000).map(\.frame), [CGRect(x: -2, y: -3, width: 1024, height: 26), CGRect(x: 1022, y: -3, width: 1024, height: 26)])
         XCTAssertNotNil(left)
@@ -244,13 +220,13 @@ final class HostTextTilesTests: XCTestCase {
     func testATextThatCannotBeDrawnIsNotTriedInEachFrame() throws {
         let text = try layout(plain()), tiles = LoomHostTextTiles(text) { Picture($0) }
         backend.fails = true
-        for _ in 0 ..< 2 { XCTAssertNil(tiles.tiles(in: page, scale: 1, color: blue) { [] }) }
+        for _ in 0 ..< 2 { XCTAssertNil(tiles.tiles(in: page, scale: 1, color: blue)) }
         XCTAssertEqual(backend.texts.count, 1)
         backend.fails = false
-        XCTAssertNotNil(tiles.tiles(in: page, scale: 1, color: red) { [] })
-        XCTAssertNil(LoomHostTextTiles<Picture>(text) { _ in nil }.tiles(in: page, scale: 1, color: blue) { [] })
+        XCTAssertNotNil(tiles.tiles(in: page, scale: 1, color: red))
+        XCTAssertNil(LoomHostTextTiles<Picture>(text) { _ in nil }.tiles(in: page, scale: 1, color: blue))
         let endless = try layout(LoomHostTextDecoration(bounds: CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 1)) { _, _, letters in letters() })
-        XCTAssertNil(LoomHostTextTiles(endless) { Picture($0) }.tiles(in: page, scale: 1, color: blue) { [] })
+        XCTAssertNil(LoomHostTextTiles(endless) { Picture($0) }.tiles(in: page, scale: 1, color: blue))
     }
 
     func testOnlyADecorationOrAMarkInHiddenWordsNeedsAPicture() throws {
@@ -259,7 +235,7 @@ final class HostTextTilesTests: XCTestCase {
         let marked = try layout(fills: marks, spoilers: hidden)
         for text in [marked, try layout(lineFills: [marks], spoilers: hidden), try layout(spoilers: hidden).withFills([], backgroundFills: marks)] { XCTAssertTrue(text.needsTiles) }
         XCTAssertTrue(try layout(plain()).needsTiles)
-        XCTAssertEqual(try colors(LoomHostTextTiles(marked) { Picture($0) }.tiles(in: page, scale: 1, color: blue) { [] }?.first, 2), "..rrr.....bb....")
+        XCTAssertEqual(try colors(LoomHostTextTiles(marked) { Picture($0) }.tiles(in: page, scale: 1, color: blue)?.first, 2), "..rrr.....bb....")
     }
 
     func testASceneInADecorationKeepsItsPlaceAndItsClip() throws {
@@ -272,7 +248,7 @@ final class HostTextTilesTests: XCTestCase {
             context.clip(to: CGRect(x: 0, y: 0, width: 10, height: 8))
             isDrawn = ink.draw(in: context, dirtyRect: CGRect(x: 0, y: 0, width: 6, height: 10))
         })
-        let shown = LoomHostTextTiles(text) { Picture($0) }.tiles(in: page, scale: 1, color: blue) { [] }?.first
+        let shown = LoomHostTextTiles(text) { Picture($0) }.tiles(in: page, scale: 1, color: blue)?.first
         XCTAssertTrue(isDrawn)
         XCTAssertEqual(backend.regions, [CGRect(x: 0, y: 0, width: 6, height: 8)])
         XCTAssertEqual(try [5, 6, 10, 11, 13, 14].map { try colors(shown, $0) },

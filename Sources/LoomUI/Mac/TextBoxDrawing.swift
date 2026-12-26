@@ -237,7 +237,7 @@ extension TextBox {
         if !quotes.isEmpty, spoiler != .only { drawQuotes(in: ctx) }
         let plan = LoomHostTextPlan(lines: min(lines.count, origins.count), backgroundFills: backgroundFills, lineFills: hostLineFills, fills: fills,
                                     spoilers: spoilers.isEmpty ? nil : spoilerRects(), spoilerMaskBounds: hostSpoilerMaskBounds, decoration: hostDecoration)
-        plan.draw(in: ctx, spoiler: spoiler, selection: { selection.map { selectionRects($0.range) } ?? [] }) { shown in
+        plan.draw(in: ctx, spoiler: spoiler) { shown in
             ctx.setFillColor(color)
             if shown.lowerBound == 0 { ctx.setStrokeColor(color) }
             for (line, origin) in zip(lines[shown], origins[shown]) {

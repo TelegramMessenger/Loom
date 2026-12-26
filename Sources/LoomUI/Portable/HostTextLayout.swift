@@ -286,7 +286,7 @@ public struct LoomHostTextLayout {
         var result = self
         result.decoration = LoomHostTextDecoration(
             bounds: bounds, cost: inner?.cost ?? 1024, selectionGeometry: inner?.selectionGeometry,
-            drawsLiveWithConcealedSpoilers: inner?.drawsLiveWithConcealedSpoilers ?? false, clipsGlyphsToSelection: inner?.clipsGlyphsToSelection ?? false
+            drawsLiveWithConcealedSpoilers: inner?.drawsLiveWithConcealedSpoilers ?? false
         ) { context, pass, drawGlyphs in
             if pass == .full {
                 context.setFillColor(color)
@@ -301,18 +301,6 @@ public struct LoomHostTextLayout {
         guard supported else { return self }
         var result = self
         result.selectionGeometry = geometry
-        return result
-    }
-
-    public func withGlyphsClippedToSelection() -> Self {
-        var result = self
-        let inner = decoration
-        result.decoration = LoomHostTextDecoration(bounds: inner?.bounds ?? CGRect(origin: .zero, size: size), cost: inner?.cost ?? 0,
-                                                  selectionGeometry: inner?.selectionGeometry,
-                                                  drawsLiveWithConcealedSpoilers: inner?.drawsLiveWithConcealedSpoilers ?? false,
-                                                  clipsGlyphsToSelection: true) { context, pass, draw in
-            if let inner { inner.draw(context, pass, draw) } else { draw() }
-        }
         return result
     }
 
@@ -356,23 +344,14 @@ public struct LoomHostTextDecoration {
     public let cost: Int
     let selectionGeometry: SelectionGeometry?
     let drawsLiveWithConcealedSpoilers: Bool
-    let clipsGlyphsToSelection: Bool
     public let draw: (LoomDrawingContext, Pass, () -> Void) -> Void
 
-    public init(bounds: CGRect, cost: Int = 1024, selectionGeometry: SelectionGeometry? = nil,
-                drawsLiveWithConcealedSpoilers: Bool = false, draw: @escaping (LoomDrawingContext, Pass, () -> Void) -> Void) {
-        self.init(bounds: bounds, cost: cost, selectionGeometry: selectionGeometry, drawsLiveWithConcealedSpoilers: drawsLiveWithConcealedSpoilers,
-                  clipsGlyphsToSelection: false, draw: draw)
-    }
-
-    public init(bounds: CGRect, cost: Int = 1024, selectionGeometry: SelectionGeometry? = nil,
-                drawsLiveWithConcealedSpoilers: Bool = false, clipsGlyphsToSelection: Bool,
+    public init(bounds: CGRect, cost: Int = 1024, selectionGeometry: SelectionGeometry? = nil, drawsLiveWithConcealedSpoilers: Bool = false,
                 draw: @escaping (LoomDrawingContext, Pass, () -> Void) -> Void) {
         self.bounds = bounds
         self.cost = max(0, cost)
         self.selectionGeometry = selectionGeometry
         self.drawsLiveWithConcealedSpoilers = drawsLiveWithConcealedSpoilers
-        self.clipsGlyphsToSelection = clipsGlyphsToSelection
         self.draw = draw
     }
 }

@@ -166,12 +166,6 @@ final class HostSpansTests: XCTestCase {
         let native = LoomCoreTextBackend.Label("private", font: font, kern: element.style.kerning)
         XCTAssertEqual(font.pointSize, 18)
         XCTAssertEqual(native.bridged.attribute(.kern, at: 0, effectiveRange: nil) as? CGFloat, 1.5)
-        let layout = try XCTUnwrap(native.layout(width: 180, lineLimit: 1))
-        let concealed = layout.withGlyphsClippedToSelection()
-        XCTAssertEqual(concealed.size, layout.size)
-        XCTAssertEqual(concealed.origins, layout.origins)
-        XCTAssertEqual(concealed.decoration?.clipsGlyphsToSelection, true)
-        XCTAssertNil(layout.decoration)
         XCTAssertEqual(element.style.embedState, .null)
     }
 

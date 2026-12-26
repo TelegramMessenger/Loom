@@ -279,36 +279,6 @@ final class HostTextRichTests: XCTestCase {
         XCTAssertEqual(alphaSum(only, in: tail, scale: 1), 0)
     }
 
-    func testHostTextSelectionClippingClearsGlyphsWithTheSelection() throws {
-        let text = "Hidden words here"
-        let decoration = LoomHostTextDecoration(bounds: .zero, clipsGlyphsToSelection: true) { _, _, glyphs in glyphs() }
-        let host = try XCTUnwrap(layout(text, decoration: decoration))
-        LoomHostText.shared.register("rich/clipped-selection", host)
-        let mounted = try view("rich/clipped-selection", text: text)
-        let element = try XCTUnwrap(mounted.element(id: "t"))
-        let layer = try XCTUnwrap(element.renderObject as? TextLayer)
-        let box = try textBox(mounted)
-        let range = NSRange(location: 0, length: 6)
-        let clip = try XCTUnwrap(box.selectionRects(range).first)
-        let bounds = CGRect(origin: .zero, size: host.size)
-        let tail = CGRect(x: clip.maxX + 2, y: 0, width: bounds.width - clip.maxX - 2, height: bounds.height)
-
-        let image = try XCTUnwrap(TextRasterizer.draw(box, color: NSColor.black.cgColor, size: host.size, scale: 2,
-                                                     inset: Insets(), align: .start, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                                     selection: (range, NSColor.clear.cgColor)))
-        XCTAssertGreaterThan(alphaSum(image, in: clip, scale: 2), 0)
-        XCTAssertEqual(alphaSum(image, in: tail, scale: 2), 0)
-
-        let initial = try XCTUnwrap(layer.image) as! CGImage
-        XCTAssertEqual(alphaSum(initial, in: bounds, scale: layer.contentsScale), 0)
-        mounted.setTextSelection(element, range)
-        let selected = try XCTUnwrap(layer.image) as! CGImage
-        XCTAssertGreaterThan(alphaSum(selected, in: clip, scale: layer.contentsScale), 0)
-        mounted.clearTextSelection()
-        let cleared = try XCTUnwrap(layer.image) as! CGImage
-        XCTAssertEqual(alphaSum(cleared, in: bounds, scale: layer.contentsScale), 0)
-    }
-
     func testDecorationWrapsTheGlyphPassAndWidensTheInk() throws {
         final class Calls { var passes: [LoomHostTextDecoration.Pass] = [] }
         let calls = Calls()

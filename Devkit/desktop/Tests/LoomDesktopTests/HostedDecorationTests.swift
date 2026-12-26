@@ -224,18 +224,5 @@ final class HostedDecorationTests: XCTestCase {
         XCTAssertEqual(replayed.picture, painted.picture)
         XCTAssertTrue(stride(from: 0, to: shown.count, by: 4).contains { shown[$0 ..< $0 + 3] == [255, 204, 204] })
     }
-
-    func testLettersThatFollowTheSelectionAreShownOnlyThere() throws {
-        let view = try view(layout(LoomHostTextDecoration(bounds: .zero, clipsGlyphsToSelection: true) { _, _, letters in letters() }))
-        let size = try layout().size, element = try XCTUnwrap(view.element(id: "text"))
-        func dark(_ from: CGFloat, _ to: CGFloat) throws -> Bool { try pixels(view.snapshotImage(scale: 1), CGRect(x: from, y: 0, width: to - from, height: size.height)).contains(where: isDark) }
-        XCTAssertFalse(try dark(0, size.width))
-        let part = NSRange(location: 0, length: 3), end = try XCTUnwrap(XCTUnwrap((view.surface as? Screen)?.type.hosted(element)).frames(part).last).maxX.rounded(.up)
-        view.setTextSelection(element, part)
-        XCTAssertTrue(try dark(0, end))
-        XCTAssertFalse(try dark(end, size.width))
-        view.clearTextSelection()
-        XCTAssertFalse(try dark(0, size.width))
-    }
 }
 #endif

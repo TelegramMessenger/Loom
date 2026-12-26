@@ -28,17 +28,6 @@ extension LoomView {
         return try body()
     }
 
-    @_spi(LoomTools) public var metalGlassStats: [String: Double] {
-        let b = renderer.metalGlass
-        let capture = b.groups.values.map(\.lastCaptureSeconds)
-        let gpu = b.groups.values.map(\.lastGPUSeconds) + b.controls.values.map(\.lastGPUSeconds)
-        let copied = b.groups.values.map(\.lastCopiedLayers)
-        return AutomationActionPolicy.metalGlassStats(groupCount: b.groups.count, sharedCount: b.groups.values.filter { $0.contentKey != nil }.count,
-                                                      controlCount: b.controls.count, captureSeconds: capture, gpuSeconds: gpu,
-                                                      copiedLayers: copied, passes: b.passes, watching: b.stopFrames != nil,
-                                                      busy: b.busy, idleFrames: b.idleFrames)
-    }
-
     func drawInspectionOutlines(_ groups: [RenderedInspection.Group]) {
         let host = content.sublayers?.first { $0.name == "loom.inspect" } ?? CALayer()
         if host.superlayer == nil {

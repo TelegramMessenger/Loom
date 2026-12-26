@@ -15,7 +15,7 @@ public struct HostedText {
     }
 
     typealias Tile = (picture: FlightPicture, frame: CGRect)
-    typealias Tiles = (_ visible: CGRect, _ scale: Double, _ ink: Ink, _ selection: () -> [CGRect]) -> [Tile]?
+    typealias Tiles = (_ visible: CGRect, _ scale: Double, _ ink: Ink) -> [Tile]?
 
     struct Placed: SelectableText {
         let hosted: HostedText
@@ -114,9 +114,7 @@ extension Painter {
             let corner = c.t.apply(origin)
             place = back.apply(CGPoint(x: (corner.x * c.scale).rounded() / c.scale, y: (corner.y * c.scale).rounded() / c.scale))
         }
-        let tiles = draw(back.bounds(visible.rect).offsetBy(dx: -place.x, dy: -place.y), c.scale, ink) {
-            selection.map { $0.element === e ? text.frames(text.text.units($0.range)) : [] } ?? []
-        }
+        let tiles = draw(back.bounds(visible.rect).offsetBy(dx: -place.x, dy: -place.y), c.scale, ink)
         return tiles?.map { ($0.picture, $0.frame.offsetBy(dx: place.x, dy: place.y)) }
     }
 
@@ -190,8 +188,8 @@ extension HostedText {
         }
         tiles = !layout.needsTiles ? nil : {
             let tiles = LoomHostTextTiles(layout) { FlightPicture($0) }
-            return { visible, scale, ink, selection in
-                tiles.tiles(in: visible, scale: CGFloat(scale), color: .loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a), selection: selection)
+            return { visible, scale, ink in
+                tiles.tiles(in: visible, scale: CGFloat(scale), color: .loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a))
             }
         }
         links = layout.links.compactMap { link in
