@@ -1,3 +1,4 @@
+import LoomCore
 import LoomGeometry
 @testable import LoomUI
 import XCTest
@@ -7,21 +8,21 @@ final class OverlayFrameTests: XCTestCase {
 
     func testTheFirstScreenWithEveryCentreIsChosen() {
         let near = CGRect(x: 100, y: 100, width: 50, height: 50), across = CGRect(x: 900, y: 100, width: 180, height: 50), far = CGRect(x: 1500, y: 100, width: 50, height: 50)
-        XCTAssertEqual(OverlayFrame.screen(holding: [near, across], of: [right, left]), left)
-        XCTAssertEqual(OverlayFrame.screen(holding: [far], of: [left, right]), right)
-        XCTAssertNil(OverlayFrame.screen(holding: [near, far], of: [left, right]))
-        XCTAssertNil(OverlayFrame.screen(holding: [], of: [left, right]))
-        XCTAssertNil(OverlayFrame.screen(holding: [near], of: []))
+        XCTAssertEqual(LoomOverlayFrame.screen(holding: [near, across], of: [right, left]), left)
+        XCTAssertEqual(LoomOverlayFrame.screen(holding: [far], of: [left, right]), right)
+        XCTAssertNil(LoomOverlayFrame.screen(holding: [near, far], of: [left, right]))
+        XCTAssertNil(LoomOverlayFrame.screen(holding: [], of: [left, right]))
+        XCTAssertNil(LoomOverlayFrame.screen(holding: [near], of: []))
     }
 
     func testTheFrameCoversEveryRectangleWithItsMarginInsideTheScreen() {
         let first = CGRect(x: 40, y: 300, width: 60, height: 60), second = CGRect(x: 400, y: 100, width: 200, height: 100)
-        XCTAssertEqual(OverlayFrame.span([first, second]), CGRect(x: 40, y: 100, width: 560, height: 260))
-        XCTAssertTrue(OverlayFrame.span([]).isNull)
-        XCTAssertEqual(OverlayFrame.onScreen(spanning: [first, second], margin: 0, screens: [left]), CGRect(x: 40, y: 100, width: 560, height: 260))
-        XCTAssertEqual(OverlayFrame.onScreen(spanning: [first, second], margin: 50, screens: [left]), CGRect(x: 0, y: 50, width: 650, height: 360))
-        XCTAssertNil(OverlayFrame.onScreen(spanning: [first], margin: -30, screens: [left]))
-        XCTAssertNil(OverlayFrame.onScreen(spanning: [first], margin: 0, screens: [right]))
+        XCTAssertEqual(LoomOverlayFrame.span([first, second]), CGRect(x: 40, y: 100, width: 560, height: 260))
+        XCTAssertTrue(LoomOverlayFrame.span([]).isNull)
+        XCTAssertEqual(LoomOverlayFrame.onScreen(spanning: [first, second], margin: 0, screens: [left]), CGRect(x: 40, y: 100, width: 560, height: 260))
+        XCTAssertEqual(LoomOverlayFrame.onScreen(spanning: [first, second], margin: 50, screens: [left]), CGRect(x: 0, y: 50, width: 650, height: 360))
+        XCTAssertNil(LoomOverlayFrame.onScreen(spanning: [first], margin: -30, screens: [left]))
+        XCTAssertNil(LoomOverlayFrame.onScreen(spanning: [first], margin: 0, screens: [right]))
     }
 
     func testAPivotSitsOnAWholePixelAndStaysPutWhileScaling() {

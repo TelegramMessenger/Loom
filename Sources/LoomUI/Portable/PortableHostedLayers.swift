@@ -187,7 +187,7 @@ extension LoomView {
         guard playsHostedLayers, playbackActive else { return nil }
         if documentLayer != nil { return bounds }
         let viewport = visibleRect
-        guard showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible), !viewport.isEmpty, !isInactiveForPause(element), LoomHostedPlayback.shows(element, in: viewport, rect: { rect(of: $0) }) else { return nil }
+        guard showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible), !viewport.isEmpty, window?.isForeground == true, LoomHostedPlayback.shows(element, in: viewport, rect: { rect(of: $0) }) else { return nil }
         return viewport
     }
 
@@ -285,18 +285,15 @@ extension LoomView {
     private func canPlay(_ mounted: LoomMountedLayer, in viewport: CGRect, dwell: Double) -> Bool {
         guard playsHostedLayers, playbackActive else { return false }
         if documentLayer != nil { return true }
-        let element = mounted.element
+        let element = mounted.element, ancestor = mounted.hosted.playbackVisibleAncestorID, plays = mounted.hosted.playsInBackgroundWindow || window?.isForeground == true
         guard !mounted.view.isHidden, !mounted.view.hosted.isHidden, mounted.layer?.isHidden == false else { return false }
-        let hasVisibleAncestor = mounted.hosted.playbackVisibleAncestorID != nil
-        if showsPresented(mounted.view) {
-            return LoomHostedPlayback.allowsWindow(playsInBackground: mounted.hosted.playsInBackgroundWindow, isInactive: isInactiveForPause(element), hasVisibleAncestor: hasVisibleAncestor)
-        }
+        if showsPresented(mounted.view) { return plays || ancestor != nil }
         guard showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible), !viewport.isEmpty, mounted.view.superview === self else { return false }
-        if let id = mounted.hosted.playbackVisibleAncestorID {
+        if let id = ancestor {
             guard let anchor = LoomHostedPlayback.visibleAncestor(of: element, id: id) else { return false }
             return LoomHostedPlayback.shows(anchor, in: viewport) { rect(of: $0) }
         }
-        guard LoomHostedPlayback.allowsWindow(playsInBackground: mounted.hosted.playsInBackgroundWindow, isInactive: isInactiveForPause(element), hasVisibleAncestor: false) else { return false }
+        guard plays else { return false }
         let area = LoomHostedPlayback.area(viewport, playing: mounted.isPlayable && dwell == 0)
         return LoomHostedPlayback.shows(element, in: area) { $0 === element ? mounted.view.frame : rect(of: $0) }
     }
@@ -332,9 +329,10 @@ extension LoomView {
 
 public extension LoomView {
     var pacesHostedStartsWhileScrolling: Bool {
-        get { hostedPace.follower != nil }
+        get { hostedPace.isOn }
         set {
             guard newValue != pacesHostedStartsWhileScrolling else { return }
+            hostedPace.isOn = newValue
             hostedPace.follower.map(removeScrollObserver)
             hostedPace.follower = newValue ? addScrollObserver { [weak self] in self?.hostedPace.note($0.scrollOffset, at: LoomHostMotion.now()) } : nil
             syncHostedPlayback()

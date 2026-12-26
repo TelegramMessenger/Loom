@@ -2753,7 +2753,14 @@ final class Renderer {
                     let folded = s.foldResiduals(committed: before.y)
                     s.addResidual(y: before.y - s.content.position.y + folded, curve: structuralCurve, offset: e.scrollOffset.y, counter: false)
                 }
-                if let shift = rowShift(id), shift != 0 {
+                if let shift = rowShift(id), shift != 0, s.horizontal {
+                    withoutLayerActions {
+                        for r in s.content.sublayers ?? [] {
+                            r.removeAnimation(forKey: "position")
+                            r.position.x += shift
+                        }
+                    }
+                } else if let shift = rowShift(id), shift != 0 {
                     for r in s.content.sublayers ?? [] where (r as? LoomLayer)?.owner == nil && r.animation(forKey: "retire") != nil { r.position.y += shift }
                 }
                 childVisible = s.presentedRect(offset: e.scrollOffset, size: frame.size)

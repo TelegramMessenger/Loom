@@ -17,6 +17,7 @@ final class WebViewTests: XCTestCase {
         "fields": "<title>Fields</title><input id=first><input id=last>",
         "keys": "<title>Keys</title><body style='height: 3000px'><input id=first><script>let kept = 0, keys = []; for (const kind of ['keydown', 'wheel']) addEventListener(kind, e => { keys.push((e.ctrlKey ? 'Ctrl+' : '') + (e.keyCode || kind)); if (e.keyCode == kept) e.preventDefault() }); addEventListener('paste', e => e.preventDefault())</script>",
         "framed": "<title>Framed</title><iframe src=keys></iframe>",
+        "paste": "<title>Paste</title><input id=first><button id=paste onclick=\"navigator.clipboard.readText().then(t => answer = 'read ' + t, e => answer = e.name)\">Paste</button><script>let answer = 'waiting'</script>",
         "ask": "<title>Ask</title><script>webkit.messageHandlers.app.postMessage({event: String(confirm('Sure?')) + typeof prompt('Name')})</script>",
     ]
 
@@ -307,6 +308,14 @@ final class WebViewTests: XCTestCase {
         }
     }
 
+    func testAPageMayAskForTheClipboard() throws {
+        try typing(in: "paste") { typing in
+            typing.browser.click("paste")
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 2))
+            XCTAssertEqual(typing.browser.ask("return answer") as? String, "waiting")
+        }
+    }
+
     func testEscapeAsksTheAppBeforeThePage() throws {
         try typing { typing in
             typing.press(VK_ESCAPE)
@@ -370,12 +379,14 @@ final class WebViewTests: XCTestCase {
         }
     }
 
-    func testCtrlAndTheWheelLeaveTheSizeOfThePage() throws {
+    func testCtrlTheWheelAndTwoFingersLeaveTheSizeOfThePage() throws {
         try typing { typing in
             let size = typing.browser.ask("return devicePixelRatio") as? Double
             for _ in 0 ..< 3 { typing.turnWheel() }
             XCTAssertTrue(typing.heard().contains("Ctrl+wheel"))
-            XCTAssertEqual(typing.browser.ask("return devicePixelRatio") as? Double, size)
+            loom_web_call(typing.page.id, 0, "Input.synthesizePinchGesture", #"{"x": 200, "y": 150, "scaleFactor": 2, "gestureSourceType": "mouse"}"#)
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 2))
+            XCTAssertEqual(typing.browser.ask("return devicePixelRatio * visualViewport.scale") as? Double, size)
         }
     }
 

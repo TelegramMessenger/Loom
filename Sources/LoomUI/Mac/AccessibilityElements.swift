@@ -348,7 +348,7 @@ extension LoomAccessibilityRole {
     var native: NSAccessibility.Role {
         switch self {
         case .button: return .button
-        case .checkBox: return .checkBox
+        case .checkBox, .toggle: return .checkBox
         case .radioButton: return .radioButton
         case .staticText: return .staticText
         case .link: return .link
@@ -381,7 +381,7 @@ extension LoomView {
 
     func linkChildren(of e: Element, parent: LoomAccessibilityElement) -> [Any]? {
         let actions = textActionAccessibilityChildren(of: e, parent: parent)
-        guard let text = accessibilityTextLinks(e), !text.links.isEmpty, singleLink(e, in: text) == nil else { return actions.isEmpty ? nil : actions }
+        guard let text = accessibilityTextLinks(e), !text.links.isEmpty, e.singleLink(in: text) == nil else { return actions.isEmpty ? nil : actions }
         let host = (e.textLayout as? TextBox)?.key.host
         return actions + text.links.map { link in
             let ax = LoomAccessibilityElement().adopted(by: self, e, parent: parent)

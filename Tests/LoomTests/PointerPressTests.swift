@@ -72,4 +72,24 @@ final class PointerPressTests: XCTestCase {
         press.move(to: CGPoint(x: 60, y: 60), threshold: LoomPressTravel.dragThreshold)
         XCTAssertFalse(press.allowsHold(at: start))
     }
+
+    func testHoldActivationAndKeyboardScrollRules() throws {
+        let doc = LoomRuntime(document: try LoomCompiler.compile("VStack { Segments(titles: [\"A\", \"B\"], selected: 0).onLongPress {}.id(\"seg\"); Button(\"Go\") {}.disabled(true).id(\"btn\"); HStack {}.disabled(true).onTap {}.id(\"row\"); ScrollView { Rect().frame(width: 100, height: 400) }.frame(width: 100, height: 100).hidden(true).id(\"hidden\"); ScrollView { Rect().frame(width: 100, height: 400) }.frame(width: 100, height: 100).id(\"shown\") }"))
+        _ = doc.flush()
+        LayoutEngine(measurer: ZeroMeasurer()).layout(doc.root, in: CGSize(width: 200, height: 300))
+        let seg = try XCTUnwrap(doc.root.descendant(id: "seg")), btn = try XCTUnwrap(doc.root.descendant(id: "btn")), row = try XCTUnwrap(doc.root.descendant(id: "row"))
+        XCTAssertFalse(LoomPointerPress.takesHold(seg))
+        XCTAssertNil(LoomPointerPress.holdDelay(of: seg))
+        XCTAssertTrue(LoomPointerPress.keepsDoubleClick(seg))
+        XCTAssertFalse(LoomPointerPress.canActivate(btn, isBusy: false))
+        XCTAssertFalse(LoomPointerPress.canActivate(row, isBusy: true))
+        XCTAssertTrue(LoomPointerPress.canActivate(row, isBusy: false))
+        var activated = 0
+        XCTAssertTrue(LoomFocusedControlKey.handle("space", on: seg, isBusy: false, clear: {}, activate: { activated += 1 }, adjust: { _ in }))
+        XCTAssertTrue(LoomFocusedControlKey.handle("space", on: row, isBusy: true, clear: {}, activate: { activated += 1 }, adjust: { _ in }))
+        XCTAssertEqual(activated, 0)
+        XCTAssertTrue(LoomFocusTraversal.firstScroll(in: doc.root) === doc.root.descendant(id: "shown"))
+        XCTAssertEqual(LoomFocusedControlKey.scrollStep(for: "down", back: false, page: 100, includesArrows: true), 40)
+        XCTAssertNil(LoomFocusedControlKey.scrollStep(for: "down", back: false, page: 100))
+    }
 }

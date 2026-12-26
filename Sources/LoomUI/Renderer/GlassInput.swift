@@ -7,7 +7,6 @@ extension Screen {
     public func scrollsTitles(_ e: Element) -> Bool { painter.scrollsTitles(e) }
 
     func pressGlass(_ e: Element, _ p: CGPoint) {
-        guard ![.segments, .chart, .chartLegend].contains(e.kind) else { return }
         pressOutsideGlass(e, at: p)
         endGlassPull(animated: false)
         guard !reducesMotion, case let .glass(target) = LoomGlassTouchPlan.answer(to: e) else { return }

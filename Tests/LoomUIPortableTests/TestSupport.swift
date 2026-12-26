@@ -66,6 +66,7 @@ func numbers(_ keys: [Int]) -> Value { .list(keys.map { .int($0) }) }
 
 class HeldMotionTestCase: XCTestCase {
     var now = 0.0
+    var motionSteps: Int { 1 }
 
     override func setUp() {
         super.setUp()
@@ -74,14 +75,120 @@ class HeldMotionTestCase: XCTestCase {
     }
 
     override func tearDown() {
-        pass(1000)
+        pass(1000, steps: 1)
         LoomHostMotion.now = { LoomHostClock.now }
         super.tearDown()
     }
 
-    func pass(_ seconds: Double) {
-        now += seconds
-        LoomHostMotion.advance(to: now)
+    func pass(_ seconds: Double, steps: Int? = nil) {
+        let count = max(1, steps ?? motionSteps)
+        for _ in 0 ..< count {
+            now += seconds / Double(count)
+            LoomHostMotion.advance(to: now)
+        }
+    }
+}
+
+final class TestPlaybackControl: LoomHostProvider, LoomNativePlaybackControl {
+    var playsInBackgroundWindow = false
+    var clipsToScrollViewport: Bool
+    var changes: [Bool] = []
+    let nativeHost: LoomHost = LoomHostView(frame: .zero)
+
+    init(clipsToScrollViewport: Bool = false) { self.clipsToScrollViewport = clipsToScrollViewport }
+    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
+    func setPlayable(_ playable: Bool) { changes.append(playable) }
+}
+
+final class TestMorphSourceView: LoomHostView, LoomMorphHoldObserving, LoomMorphCornerProviding {
+    var holds: [Bool] = []
+    var morphCornerRadius: CGFloat { get { cornerRadius } set { cornerRadius = newValue } }
+    var morphCorners: LoomPlatformCorners { get { maskedCorners } set { maskedCorners = newValue } }
+    func morphHoldDidChange(_ isHeld: Bool) { holds.append(isHeld) }
+}
+
+final class TestLiveLandingSource: LoomHostView, LoomMorphLiveLandingSource {
+    let morphLandingLayer: LoomPlatformLayer? = SimpleLayer()
+}
+
+final class TestTrackedPage: LoomHostView {
+    var windowMoves = 0
+    override func viewDidMoveToWindow() { windowMoves += 1 }
+}
+
+final class TestModalContent: LoomDocumentModalContent {
+    let page = TestTrackedPage(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
+    var view: LoomPlatformView { page }
+    let chrome: Document
+    var modalFrame: CGRect
+    var modalSize = CGSize(width: 300, height: 200)
+    var modalTraits = LoomDocumentModal.Traits()
+    var modalCornerRadius: CGFloat = 10
+    var modalBackgroundColor: LoomColor?
+    var events: [String] = []
+    var isDetached = false
+    var border: Double?
+    var handlesEscape = true
+    weak var modal: LoomDocumentModal?
+
+    init(_ chrome: Document, modalFrame: CGRect = CGRect(x: 0, y: 0, width: 300, height: 200), background: LoomColor? = nil, border: Double? = nil, handlesEscape: Bool = true) {
+        (self.chrome, self.modalFrame, self.modalBackgroundColor, self.border, self.handlesEscape) = (chrome, modalFrame, background, border, handlesEscape)
+    }
+
+    func modalChrome(bounds: CGSize) -> LoomDocumentModal.Chrome {
+        var state: [String: Value] = ["requested": LoomDocumentModal.requested(modalSize), "bw": .double(bounds.width), "bh": .double(bounds.height)]
+        if let border { state["line"] = .double(border) }
+        return .init(document: chrome, state: state, context: LoomUIContext(theme: .light, localize: { $0 }))
+    }
+
+    func modalAttach(_ modal: LoomDocumentModal?, window: LoomHostWindow) { self.modal = modal; isDetached = modal == nil; events.append(modal == nil ? "detach" : "attach") }
+    func modalLoad() { events.append("load") }
+    func modalWhenReady(_ ready: @escaping () -> Void) -> () -> Void { ready(); return {} }
+    func modalWillAppear() { events.append("willAppear") }
+    func modalDidAppear(_ animated: Bool) { events.append("didAppear") }
+    func modalWillDisappear() { events.append("willDisappear") }
+    func modalDidDisappear() { events.append("didDisappear") }
+    func modalMeasure(_ size: CGSize) {}
+    func modalLayout(_ frame: CGRect, duration: Double?, curve: String) { view.frame = frame }
+    func modalDidResize(_ size: CGSize, animated: Bool) { modalSize = size }
+
+    func modalPerform(_ action: String, _ arguments: [Value], in modal: LoomDocumentModal) -> LoomDocumentModal.KeyResult? {
+        events.append(action)
+        guard handlesEscape, action == "askEscape" else { return nil }
+        modal.dismiss()
+        return .invoked
+    }
+
+    func modalFirstResponder() -> LoomFocusTarget? { view }
+}
+
+final class TestWindowSystem: LoomWindowSystem {
+    var occluded: Bool?
+    var visibleFrame: CGRect?
+    var exclusionResult = true
+    var fullScreen: Bool?
+    var covers = false
+    var open = true
+    var isComposingText = false
+    var rects: [CGRect?] = []
+    var titles: [String] = []
+    var performed: [ObjectIdentifier] = []
+
+    init(occluded: Bool? = nil, visibleFrame: CGRect? = nil, open: Bool = true) {
+        (self.occluded, self.visibleFrame, self.open) = (occluded, visibleFrame, open)
+    }
+
+    func isOccluded(_: LoomViewWindow) -> Bool? { occluded }
+    func visibleScreenFrame(of _: LoomViewWindow) -> CGRect? { visibleFrame }
+    func setCaptureExclusion(_ rect: CGRect?, of _: LoomViewWindow) -> Bool { rects.append(rect); return exclusionResult }
+    func isFullScreen(_: LoomViewWindow) -> Bool? { fullScreen }
+    func titleChanged(of window: LoomViewWindow) { titles.append(window.title) }
+    func hasSheetOrMenu(_: LoomViewWindow) -> Bool { covers }
+    func isOpen(_: LoomViewWindow) -> Bool { open }
+
+    func perform(in window: LoomViewWindow, _ work: () -> Void) {
+        performed.append(ObjectIdentifier(window))
+        work()
     }
 }
 #endif

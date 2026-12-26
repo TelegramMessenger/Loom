@@ -5019,6 +5019,30 @@ public final class LoomRuntime {
         if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [newValue ?? value]) }
     }
 
+    @discardableResult
+    public func writeToggle(_ element: Element, to on: Bool, allowsChange: Bool = true, directInput: Bool = false) -> Bool {
+        switch LoomToggleDrag.write(to: element, side: on, allowsChange: allowsChange) {
+        case let .binding(value): writeBinding(element, .bool(value)); return true
+        case let .change(value):
+            if let a = element.storedStyle.onChange { perform(action: a, on: element, arguments: [.bool(value)], directInput: directInput) }
+            return false
+        case .tap: return true
+        }
+    }
+
+    @discardableResult
+    public func openLink(_ target: String, from element: Element, directInput: Bool = false) -> Bool {
+        var current: Element? = element
+        while let node = current {
+            if let action = node.style.onLink {
+                perform(action: action, on: node, arguments: [.string(target)], directInput: directInput)
+                return true
+            }
+            current = node.parent
+        }
+        return handle("link", [.string(target)])
+    }
+
     public func writeChartRange(_ element: Element, _ range: ClosedRange<Double>) {
         let value: Value = .list([.double(range.lowerBound), .double(range.upperBound)])
         if let slot = element.storedStyle.chartRangeBinding {

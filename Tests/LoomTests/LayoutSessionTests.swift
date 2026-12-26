@@ -1169,6 +1169,48 @@ final class LayoutSessionTests: XCTestCase {
         }
     }
 
+    func testAListKeepsItsItemsAlongEitherAxisWhenOthersComeOrGo() throws {
+        let cases: [(name: String, start: CGFloat, pull: CGFloat, items: ClosedRange<Int>, moves: CGFloat)] = [
+            ("ten arrive before", 410, 0, 90...199, 0), ("one leaves before", 410, 0, 101...199, 0), ("two arrive at the start of a list that stands there", 0, 0, 98...199, 82),
+            ("ten arrive after a list pulled past its end", .infinity, 30, 100...209, 0), ("ten arrive before it", .infinity, 30, 90...199, 0), ("one leaves before it", .infinity, 30, 101...199, 0),
+        ]
+        for (scroll, list, kind) in [("ScrollView", "List", NodeKind.scroll), ("ScrollView(.horizontal)", "List(.horizontal,", .hscroll)] {
+            for rightToLeft in [false, true] {
+                for (name, start, pull, items, moves) in cases {
+                    let session = try makeSession("""
+                    state first = 100
+                    state last = 199
+                    \(scroll) { \(list.hasSuffix(",") ? list : list + "(") spacing: 0) { for i in range(first, last + 1) key i { Rect().frame(width: 40 + i % 3, height: 40 + i % 3).id(str(i)) } } }
+                    """, [:])
+                    session.engine.rightToLeft = rightToLeft
+                    let size = CGSize(width: 200, height: 200), scroll = try first(kind, session.layout(in: size)), way: CGFloat = rightToLeft && kind == .hscroll ? -1 : 1
+                    for _ in 0..<6 {
+                        scroll.scrollPosition = scroll.clampedScrollOffset(way < 0 ? scroll.furthestScrollOffset - start : start)
+                        _ = session.layout(in: size)
+                    }
+                    scroll.elasticOffsets = pull != 0
+                    scroll.scrollPosition += pull * way
+                    _ = session.layout(in: size)
+                    func shown() -> [String: CGFloat] {
+                        var places: [String: CGFloat] = [:]
+                        scroll.forEachDescendant { e in
+                            guard !e.style.id.isEmpty else { return }
+                            let origin = sequence(first: e, next: \.layoutParent).prefix { $0 !== scroll }.reduce(CGFloat(0)) { $0 + (kind == .hscroll ? $1.frame.minX : $1.frame.minY) }
+                            if (-39..<200).contains(origin - scroll.scrollPosition) { places[e.style.id] = origin - scroll.scrollPosition }
+                        }
+                        return places
+                    }
+                    let before = shown().filter { items.contains(Int($0.key) ?? 0) }.mapValues { $0 + moves * way }.filter { (-39..<200).contains($0.value) }
+                    session.runtime.set("first", .int(items.lowerBound))
+                    session.runtime.set("last", .int(items.upperBound))
+                    _ = session.layout(in: size)
+                    XCTAssertGreaterThan(before.count, 2, name)
+                    XCTAssertEqual(shown().filter { before[$0.key] != nil }, before, "\(kind) \(rightToLeft) \(name)")
+                }
+            }
+        }
+    }
+
     func testAGridKeepsItsPlaceWhenItsFirstVisibleCellsLeave() throws {
         let source = """
         state photos = []

@@ -1,3 +1,5 @@
+import Foundation
+
 public enum LoomFocusedControlKey: Equatable {
     case activate
     case clear
@@ -20,6 +22,33 @@ public enum LoomFocusedControlKey: Equatable {
         case "up", "down":
             guard element.kind == .slider, element.style.vertical else { return nil }
             return .adjust(name == "up" ? 1 : -1)
+        default: return nil
+        }
+    }
+
+    public static func handle(_ name: String, on element: Element, isBusy: Bool,
+                              clear: () -> Void, activate: () -> Void, adjust: (Int) -> Void) -> Bool {
+        guard let action = action(for: name, on: element) else {
+            return consumesWhenBusy(name) && isBusy
+        }
+        switch action {
+        case .clear: clear()
+        case _ where isBusy: break
+        case .activate: if canActivate(element) { activate() }
+        case let .adjust(direction): if !element.style.disabled { adjust(direction) }
+        }
+        return true
+    }
+
+    public static func scrollStep(for name: String, back: Bool, page: CGFloat, includesArrows: Bool = false) -> CGFloat? {
+        switch name.lowercased() {
+        case "pageup": return -page
+        case "pagedown": return page
+        case "space": return back ? -page : page
+        case "home": return -.greatestFiniteMagnitude
+        case "end": return .greatestFiniteMagnitude
+        case "up" where includesArrows: return -40
+        case "down" where includesArrows: return 40
         default: return nil
         }
     }

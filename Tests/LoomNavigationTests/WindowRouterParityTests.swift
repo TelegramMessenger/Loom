@@ -3,21 +3,9 @@ import LoomCore
 @testable import LoomNavigation
 import XCTest
 
-private final class ParityEvent: LoomInputEvent {
-    let eventKind: LoomEventKind, keyCode: UInt16, eventModifiers: LoomModifierFlags, eventPhase: LoomEventPhase
-    let eventWindow: LoomHostWindow? = nil, eventMomentum: LoomEventPhase = [], rawScrollDelta = (x: 0.0, y: 0.0, count: 0)
-    let timestamp = 0.0, locationInWindow = CGPoint.zero, eventNumber = 0, clickCount = 0
-    let deltaX: CGFloat = 0, deltaY: CGFloat = 0, scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0
-    let hasPreciseScrollingDeltas = true, isDirectionInvertedFromDevice = true, magnification: CGFloat = 0, rotation: Float = 0
-    let isARepeat = false, characters: String? = nil, charactersIgnoringModifiers: String? = nil
-
-    init(_ kind: LoomEventKind = .keyDown, key: UInt16 = 0, modifiers: LoomModifierFlags = [], phase: LoomEventPhase = []) {
-        (eventKind, keyCode, eventModifiers, eventPhase) = (kind, key, modifiers, phase)
-    }
-}
-
+private typealias ParityEvent = WindowRouterTests.Event
 private final class ParityOwner {}
-private final class ParityTarget: LoomFocusTarget {}
+private typealias ParityTarget = WindowRouterTests.Target
 private final class ParityCounter { var value = 0 }
 
 private final class ReferenceWindowRouter {

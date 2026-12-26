@@ -6,7 +6,7 @@ import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 import XCTest
 
-final class PortableLoomViewTests: XCTestCase {
+final class PortableLoomViewTests: HeldMotionTestCase {
     private final class Surface: LoomViewSurface {
         let session: LoomLayoutSession
         var inputCaptureHint: String?
@@ -67,7 +67,6 @@ final class PortableLoomViewTests: XCTestCase {
 
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private var view: LoomView!
-    private var scrollTime = 0.0
     private var surface: Surface { view.surface as! Surface }
 
     override func setUpWithError() throws {
@@ -76,7 +75,7 @@ final class PortableLoomViewTests: XCTestCase {
         window.root.addSubview(view)
     }
 
-    override func tearDown() { LoomView.makeSurface = nil }
+    override func tearDown() { LoomView.makeSurface = nil; super.tearDown() }
 
     private func hit(_ x: CGFloat, _ y: CGFloat) -> LoomHostView? { window.root.hitTest(CGPoint(x: x + 10, y: y + 10)) }
 
@@ -584,9 +583,6 @@ final class PortableLoomViewTests: XCTestCase {
     }
 
     private func makeScroll() throws -> Element {
-        let now = LoomHostMotion.now
-        LoomHostMotion.now = { self.scrollTime }
-        addTeardownBlock { LoomHostMotion.now = now }
         view.update(context: view.context, document: try LoomCompiler.compile("""
         state height = 560
         ScrollView { Rect().frame(width: 100, height: height) }.fillWidth().fillHeight()
@@ -595,7 +591,7 @@ final class PortableLoomViewTests: XCTestCase {
     }
 
     private func advanceScroll(by interval: Double) {
-        scrollTime += interval
+        now += interval
         view.advanceScrolling()
     }
 
@@ -755,23 +751,17 @@ final class PortableLoomViewTests: XCTestCase {
         on play { plays = true }
         Rect().frame(width: 1, height: 1).id("carrier").keyframes(opacity: plays ? [0, 1] : [], x: plays ? [10, 0] : [], scale: plays ? [1, 2] : [], duration: 1, curve: "linear")
         """
-        var time = 10.0
-        let now = LoomHostMotion.now
-        LoomHostMotion.now = { time }
-        defer { LoomHostMotion.now = now }
         let player = LoomKeyframePlayer(document: try LoomCompiler.compile(source)), layer = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 10)), held = SimpleLayer(frame: layer.frame)
         var ended = 0
         XCTAssertTrue(player.play("play", [], [.play("carrier", on: layer), .hold("carrier", on: held)]) { ended += 1 })
         XCTAssertEqual(layer.shownOpacity, 0)
         XCTAssertEqual(layer.shownFrame, CGRect(x: 10, y: 0, width: 10, height: 10))
         XCTAssertTrue(LoomHostMotion.isRunning)
-        time += 0.5
-        LoomHostMotion.advance(to: time)
+        pass(0.5)
         XCTAssertEqual(layer.shownOpacity, 0.5, accuracy: 0.001)
         XCTAssertEqual(layer.shownFrame, CGRect(x: 2.5, y: -2.5, width: 15, height: 15))
         XCTAssertEqual(ended, 0)
-        time += 0.6
-        LoomHostMotion.advance(to: time)
+        pass(0.6)
         XCTAssertEqual(ended, 1)
         XCTAssertEqual(layer.shownFrame, layer.frame)
         XCTAssertEqual(held.shownFrame, CGRect(x: -5, y: -5, width: 20, height: 20))

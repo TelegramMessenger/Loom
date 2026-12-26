@@ -233,18 +233,18 @@ final class HostedPlaybackTests: XCTestCase {
                 }
             }
         }
-        let settled = firstVisible.filter { now - $0.value > LoomView.hostedStartDwell + 0.05 }.map { $0.key }
+        let settled = firstVisible.filter { now - $0.value > LoomHostedPace.dwell + 0.05 }.map { $0.key }
         XCTAssertFalse(settled.isEmpty)
         for key in settled {
             XCTAssertEqual(players[key]?.playable.last, true, "\(key) stayed visible while scrolling and starts before the scroll ends")
         }
-        XCTAssertLessThanOrEqual(maxStartsPerPass, LoomView.hostedStartsPerScrollPass, "starts while scrolling stay within the per-pass budget")
-        let fresh = firstVisible.filter { now - $0.value < LoomView.hostedStartDwell * 0.5 }.map { $0.key }
+        XCTAssertLessThanOrEqual(maxStartsPerPass, LoomHostedPace.startsPerPass, "starts while scrolling stay within the per-pass budget")
+        let fresh = firstVisible.filter { now - $0.value < LoomHostedPace.dwell * 0.5 }.map { $0.key }
         XCTAssertFalse(fresh.isEmpty)
         for key in fresh {
             XCTAssertNotEqual(players[key]?.playable.last, true, "\(key) just scrolled in and waits for the dwell")
         }
-        now += LoomView.hostedStartHold + 0.2
+        now += LoomHostedPace.hold + 0.2
         view.refreshInlinePlayback()
         for key in firstVisible.keys {
             XCTAssertEqual(players[key]?.playable.last, true, "\(key) plays once scrolling stops")
@@ -265,7 +265,7 @@ final class HostedPlaybackTests: XCTestCase {
             RunLoop.current.run(until: Date())
         }
         XCTAssertEqual(startsWhileFast, 0, "a scroll that carries a cell out before it could start starts nothing")
-        now += LoomView.hostedStartHold + 0.2
+        now += LoomHostedPace.hold + 0.2
         view.refreshInlinePlayback()
         var visible = 0
         for i in 0 ..< 200 {
@@ -312,13 +312,13 @@ final class HostedPlaybackTests: XCTestCase {
                 }
             }
         }
-        XCTAssertLessThanOrEqual(maxStartsPerPass, LoomView.hostedStartsPerScrollPass, "native starts while scrolling stay within the per-pass budget")
+        XCTAssertLessThanOrEqual(maxStartsPerPass, LoomHostedPace.startsPerPass, "native starts while scrolling stay within the per-pass budget")
         let leftViewport = shown.filter { !visible($0) }
         XCTAssertFalse(leftViewport.isEmpty)
         for key in leftViewport {
             XCTAssertEqual(players[key]?.playable.last, false, "\(key) left the viewport and stops")
         }
-        now += LoomView.hostedStartHold + 0.2
+        now += LoomHostedPace.hold + 0.2
         view.refreshInlinePlayback()
         for key in firstVisible.keys {
             XCTAssertEqual(players[key]?.playable.last, true, "\(key) plays once scrolling stops")
@@ -586,7 +586,7 @@ final class HostedPlaybackTests: XCTestCase {
                 playing = current
             }
             XCTAssertGreaterThan(kept, 100)
-            now += LoomView.hostedStartHold + 0.2
+            now += LoomHostedPace.hold + 0.2
             view.refreshInlinePlayback()
             for host in view.renderer.playingHosts where host.convert(host.bounds, to: view.layer).intersects(view.visibleRect) {
                 XCTAssertTrue(host.hostedPlaying)

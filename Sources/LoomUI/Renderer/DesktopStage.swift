@@ -1119,6 +1119,7 @@ public final class DesktopStage: LoomWindowSystem {
         LoomFlights.host = { FlightDeck(holding($0)?.screen) }
         LoomView.releasePointerLocks = { PointerLock.end() }
         LoomModalMorph.beep = { Screen.beep() }
+        LoomModalMorph.arrowCursor = { RenderWindows.current.show(cursor: UInt32(LOOM_CURSOR_ARROW)) }
     }
 
     private static var stages = LoomWeakSet<DesktopStage>()
@@ -1882,9 +1883,12 @@ public final class DesktopStage: LoomWindowSystem {
         return LoomPortableInput.shared.offer(event) || (window.focusTarget as? LoomView)?.pluginTakesKey(event, down: true) == true
     }
 
+    public var isComposingText: Bool {
+        editing?.input.markedRange.location ?? NSNotFound != NSNotFound || screen.isComposingText || typing?.text.composed.isEmpty == false
+    }
+
     private var menuHearsText: Bool {
-        LoomMenuPresenter.isShown && !screen.showsMenu && editing?.input.markedRange.location ?? NSNotFound == NSNotFound
-            && RenderWindows.current.screen?.isComposingText != true && typing?.text.composed.isEmpty != false
+        LoomMenuPresenter.isShown && !screen.showsMenu && !isComposingText && RenderWindows.current.screen?.isComposingText != true
     }
 
     public func offersLetter(_ name: String, modifiers: UInt32) -> Bool {

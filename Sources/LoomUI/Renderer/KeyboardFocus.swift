@@ -36,24 +36,11 @@ extension Screen {
 
     func operate(_ name: String) -> Bool {
         guard let e = focused, hostHasFocus else { return nestedScreens.contains { $0.operate(name) } }
-        guard let action = LoomFocusedControlKey.action(for: name, on: e) else {
-            return LoomFocusedControlKey.consumesWhenBusy(name) && isBusy(e)
-        }
-        hideTooltips()
-        loom_host_redraw()
-        switch action {
-        case .clear:
-            unfocus()
-        case _ where isBusy(e):
-            return true
-        case .activate:
-            guard LoomFocusedControlKey.canActivate(e) else { return true }
+        let taken = LoomFocusedControlKey.handle(name, on: e, isBusy: isBusy(e), clear: unfocus, activate: {
             let center = CGPoint(x: e.frame.width / 2, y: e.frame.height / 2)
             activate(e, center, window(e).apply(center), 0, flipping: e.kind == .toggle ? e : nil)
-        case let .adjust(direction):
-            guard !e.style.disabled else { return true }
-            step(e, by: direction)
-        }
-        return true
+        }, adjust: { step(e, by: $0) })
+        if taken { hideTooltips(); loom_host_redraw() }
+        return taken
     }
 }

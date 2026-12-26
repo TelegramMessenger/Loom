@@ -1,23 +1,20 @@
 import Foundation
 
-public struct LoomSpokenContent {
-    public enum State: Equatable {
-        case checkBox, radioButton, toggle
-
-        public init?(role name: String) {
-            guard !name.isEmpty else { return nil }
-            switch name {
-            case "checkBox", "checkbox": self = .checkBox
-            case "radioButton", "radio": self = .radioButton
-            case "switch": self = .toggle
-            default: return nil
-            }
+extension Value {
+    func spokenState(selected: Bool?) -> (isOn: Bool?, words: String?) {
+        if let selected { return (selected, asString) }
+        switch self {
+        case .null: return (nil, nil)
+        case .string("0"), .string("1"): return (self == .string("1"), nil)
+        default: return (isTruthy, asString)
         }
     }
+}
 
+public struct LoomSpokenContent {
     public private(set) var parts: [String] = []
     public private(set) var help = ""
-    public private(set) var state: (kind: State, on: Bool)?
+    public private(set) var state: (kind: LoomAccessibilityRole, on: Bool)?
 
     public init() {}
 
@@ -30,8 +27,8 @@ public struct LoomSpokenContent {
             let s = child.style
             if LoomAccessibilityRole.isWithheld(s.accessibilityRole, readsSensitive: readsSensitive()) { continue }
             if state == nil {
-                if let kind = State(role: s.accessibilityRole) {
-                    state = (kind, s.accessibilityValue == .null && !s.checkmark.isEmpty ? s.value != 0 : s.accessibilityValue.isTruthy)
+                if let kind = LoomAccessibilityRole(named: s.accessibilityRole), kind.holdsState {
+                    state = (kind, s.accessibilityValue.spokenState(selected: s.accessibilitySelected).isOn ?? (!s.checkmark.isEmpty && s.value != 0))
                 } else if child.kind == .toggle || (child.kind == .image && !s.checkmark.isEmpty) {
                     state = (child.kind == .toggle ? .toggle : .checkBox, s.value != 0)
                 }
@@ -50,10 +47,6 @@ public struct LoomSpokenContent {
 
     public func named(_ label: String) -> (label: String, details: [String]) {
         label.isEmpty ? (parts.first ?? "", Array(parts.dropFirst())) : (label, [])
-    }
-
-    public func isOn(_ value: Value) -> Bool {
-        value == .null ? state?.on ?? false : value.isTruthy
     }
 
     public static func isChevron(_ character: Character) -> Bool {

@@ -6,7 +6,7 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class PortableViewPictureTests: XCTestCase {
+final class PortableViewPictureTests: HeldMotionTestCase {
     private final class Surface: LoomViewSurface {
         let session: LoomLayoutSession
         var inputCaptureHint: String?
@@ -32,8 +32,8 @@ final class PortableViewPictureTests: XCTestCase {
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private var hosts: [LoomLayerHost] = []
 
-    override func setUp() { LoomView.makeSurface = { Surface($0) } }
-    override func tearDown() { LoomView.makeSurface = nil }
+    override func setUp() { super.setUp(); LoomView.makeSurface = { Surface($0) } }
+    override func tearDown() { LoomView.makeSurface = nil; super.tearDown() }
 
     private static func image(_ width: Int, _ height: Int, _ pixel: (Int, Int) -> [UInt8]) -> LoomPixelImage? {
         LoomBitmap.image((0 ..< height).flatMap { y in (0 ..< width).flatMap { pixel($0, y) } }, width: width, height: height, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB)
@@ -189,10 +189,6 @@ final class PortableViewPictureTests: XCTestCase {
     }
 
     func testANewPictureFadesInForAFifthOfASecond() throws {
-        let now = LoomHostMotion.now
-        defer { LoomHostMotion.now = now }
-        var time = 100.0
-        LoomHostMotion.now = { time }
         let view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 10)), layer = try XCTUnwrap(view.layer)
         layer.contents = Self.image(1, 1) { _, _ in [0, 200, 0, 255] }
         layer.animateContents()
@@ -200,12 +196,10 @@ final class PortableViewPictureTests: XCTestCase {
         window.root.addSubview(view)
         layer.animateContents()
         XCTAssertEqual(view.contentsFade?.progress, 0)
-        time += 0.05
-        LoomHostMotion.advance(to: time)
+        pass(0.05)
         XCTAssertEqual(try XCTUnwrap(view.contentsFade).progress, 0.25, accuracy: 0.001)
         XCTAssertTrue(LoomHostMotion.isRunning)
-        time += 0.2
-        LoomHostMotion.advance(to: time)
+        pass(0.2)
         XCTAssertNil(view.contentsFade)
         layer.animateContents()
         XCTAssertNotNil(view.contentsFade)
@@ -214,14 +208,10 @@ final class PortableViewPictureTests: XCTestCase {
     }
 
     func testAFadeStartsAgainWithTheNextPicture() throws {
-        let now = LoomHostMotion.now, wasRunning = LoomHostMotion.isRunning
-        defer { LoomHostMotion.now = now }
-        var time = 100.0
-        LoomHostMotion.now = { time }
+        let wasRunning = LoomHostMotion.isRunning
         let layer = try XCTUnwrap(whitePage().layer)
         func progress(after seconds: Double) -> Double? {
-            time += seconds
-            LoomHostMotion.advance(to: time)
+            pass(seconds)
             return layer.contentsFade.map { ($0.progress * 1000).rounded() / 1000 }
         }
         layer.contents = Self.image(1, 1) { _, _ in [0, 200, 0, 255] }
@@ -236,27 +226,18 @@ final class PortableViewPictureTests: XCTestCase {
     }
 
     func testAFadeEndsWhenItsViewLeavesTheWindow() throws {
-        let now = LoomHostMotion.now
-        defer { LoomHostMotion.now = now }
-        var time = 100.0
-        LoomHostMotion.now = { time }
         let page = whitePage(), view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 10))
         page.addSubview(view)
         view.layer?.contents = Self.image(1, 1) { _, _ in [0, 200, 0, 255] }
         view.layer?.animateContents()
         XCTAssertNotNil(view.contentsFade)
         view.removeFromSuperview()
-        time += 0.05
-        LoomHostMotion.advance(to: time)
+        pass(0.05)
         page.addSubview(view)
         XCTAssertNil(view.contentsFade)
     }
 
     func testAFadeDoesNotPaintAMaskedLayerAgain() throws {
-        let now = LoomHostMotion.now
-        defer { LoomHostMotion.now = now }
-        var time = 100.0
-        LoomHostMotion.now = { time }
         let layer = try XCTUnwrap(whitePage().layer), mask = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 30, height: 60)), whole = CGRect(x: 0, y: 0, width: 100, height: 100)
         layer.contents = Self.image(1, 1) { _, _ in [0, 200, 0, 255] }
         mask.backgroundColor = .white
@@ -265,8 +246,7 @@ final class PortableViewPictureTests: XCTestCase {
         XCTAssertNotNil(layer.flat)
         layer.animateContents()
         for part in [0.25, 0.5, 0.75] {
-            time += 0.05
-            LoomHostMotion.advance(to: time)
+            pass(0.05)
             XCTAssertEqual(try XCTUnwrap(layer.contentsFade).progress, part, accuracy: 0.001)
             XCTAssertNotNil(layer.flat)
         }
@@ -336,11 +316,7 @@ final class PortableViewPictureTests: XCTestCase {
     }
 
     func testAViewThatLeavesWhileItsPictureFadesInEndsTheMotion() throws {
-        let now = LoomHostMotion.now
-        defer { LoomHostMotion.now = now }
-        var time = 200.0
-        LoomHostMotion.now = { time }
-        LoomHostMotion.advance(to: time)
+        pass(0)
         XCTAssertFalse(LoomHostMotion.isRunning)
         var view: LoomHostView? = LoomHostView(frame: CGRect(x: 0, y: 0, width: 20, height: 10))
         weak var left = view
@@ -351,8 +327,7 @@ final class PortableViewPictureTests: XCTestCase {
         view?.removeFromSuperview()
         view = nil
         XCTAssertNil(left)
-        time += 0.3
-        LoomHostMotion.advance(to: time)
+        pass(0.3)
         XCTAssertFalse(LoomHostMotion.isRunning)
     }
 
@@ -588,15 +563,10 @@ final class PortableViewPictureTests: XCTestCase {
     }
 
     func testALayerIsPicturedAtThePlaceItsKeyframesHaveReached() throws {
-        let now = LoomHostMotion.now
-        defer { LoomHostMotion.now = now }
-        var time = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { time }
         let page = whitePage(), layer = filled(CGRect(x: 0, y: 0, width: 20, height: 20))
         page.addSubview(LoomLayerView(layer))
         XCTAssertTrue(LoomHostedKeyframes.run(["x": [0, 40], "duration": 1], on: layer, key: "slide"))
-        time += 0.9999
-        LoomHostMotion.advance(to: time)
+        pass(0.9999)
         XCTAssertEqual([try shown(page, 10, 10), try shown(page, 50, 10)], [white, green])
         layer.removeAllAnimations()
         XCTAssertEqual([try shown(page, 10, 10), try shown(page, 50, 10)], [green, white])

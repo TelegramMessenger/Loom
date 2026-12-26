@@ -135,7 +135,7 @@ public enum LoomPaintedPart {
 
     public var zPosition: CGFloat {
         switch self {
-        case let .view(view): return (view.backing as? LoomViewLayer)?.zPosition ?? 0
+        case let .view(view): return view.madeLayer?.zPosition ?? 0
         case let .layer(layer): return layer.zPosition
         }
     }
@@ -169,7 +169,7 @@ public extension LoomHostView {
         set { if newValue { _ = layer } }
     }
 
-    var paintedSubviews: [LoomHostView] { inPaintOrder(subviews) { ($0.backing as? LoomViewLayer)?.zPosition ?? 0 } }
+    var paintedSubviews: [LoomHostView] { inPaintOrder(subviews) { $0.madeLayer?.zPosition ?? 0 } }
 
     var paintedOverlays: [SimpleLayer] { (backing as? LoomViewLayer)?.paintedSublayers ?? [] }
 

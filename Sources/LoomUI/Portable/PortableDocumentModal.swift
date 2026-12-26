@@ -16,10 +16,11 @@ public enum LoomModalMorph {
     public static let allCorners = LoomPlatformCorners.all
     public static var reduceMotion: () -> Bool = { LoomPortableInput.shared.reducesMotion }
     public static var beep: () -> Void = {}
+    public static var arrowCursor: () -> Void = {}
 }
 
 extension LoomDocumentModal {
-    static let platform = PlatformHost(morph: engineMorph, hold: { hideSource($0) }, arrowCursor: {}, prepare: { _, attach in attach(); return {} }, controlShape: { LoomModalMorph.controlShape($0) })
+    static let platform = PlatformHost(morph: engineMorph, hold: { hideSource($0) }, arrowCursor: { LoomModalMorph.arrowCursor() }, prepare: { _, attach in attach(); return {} }, controlShape: { LoomModalMorph.controlShape($0) })
 
     static func engineMorph(_ request: MorphRequest) -> LoomDocumentModalMorphing? {
         if let bubble = LoomModalBubble(request) { return bubble }
@@ -44,7 +45,11 @@ extension LoomHost {
 }
 
 extension LoomHostWindow {
-    var isComposing: Bool { false }
+    var isComposing: Bool {
+        if let view = focusTarget as? LoomView, view.isComposingText { return true }
+        if let input = focusTarget as? LoomViewInput, input.view?.isComposingText == true { return true }
+        return (self as? LoomViewWindow)?.system?.isComposingText == true
+    }
 }
 
 public typealias LoomDocumentModalBase = LoomHostView
@@ -61,11 +66,10 @@ extension LoomDocumentModalView {
         return view
     }
 
+    func layerRect(_ rect: CGRect) -> CGRect { rect }
     func configureChrome() {}
     func attachContainerHost() { loomView.takeSubview(containerHost) }
     func prepareContentRefresh() { loomView.updateNow() }
     public static func joinRunLoopCommit() {}
-    func fly(_ content: LoomHostView, to rect: CGRect) {}
-    func fly(_ layer: SimpleLayer, from rect: CGRect, of source: LoomHostView, to destination: CGRect) {}
 }
 #endif

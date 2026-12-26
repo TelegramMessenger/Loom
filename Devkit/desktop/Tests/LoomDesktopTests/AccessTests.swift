@@ -106,11 +106,12 @@ final class AccessTests: ScreenTestCase {
         VStack {
             Toggle("Sounds", isOn: $on)
             Toggle("Sounds", isOn: $on).accessibilityLabel("Chat sounds")
+            Text("Alerts").accessibility(role: "switch", value: "0")
         }
         """).accessNodes()
-        XCTAssertEqual(nodes.map(\.label), ["Sounds", "Chat sounds"])
-        XCTAssertEqual(nodes.map(\.role), [.toggle, .toggle])
-        XCTAssertEqual(nodes.map(\.on), [true, true])
+        XCTAssertEqual(nodes.map(\.label), ["Sounds", "Chat sounds", "Alerts"])
+        XCTAssertEqual(nodes.map(\.role), [.toggle, .toggle, .toggle])
+        XCTAssertEqual(nodes.map(\.on), [true, true, false])
     }
 
     func testPlainLabelsAndFormattedLinks() throws {
@@ -619,6 +620,7 @@ final class AccessTests: ScreenTestCase {
                 HStack { Text("Members") }.onTap { }.accessibility(label: "Members", value: "3")
                 Toggle(isOn: $on).accessibilityLabel("Sound")
                 Slider(value: $level).accessibilityLabel("Volume")
+                Slider(value: $level).accessibility("Level", value: "half").busy(waiting)
                 TextField("Name", text: $name).onTap { }
                 Text("Plain")
             }.busy(waiting)
@@ -626,11 +628,11 @@ final class AccessTests: ScreenTestCase {
         }
         """)
         func values() -> [String] { screen.accessNodes().map { "\($0.label): \($0.value)" } }
-        XCTAssertEqual(values(), ["Send: Loading", "Members: 3, Loading", "Sound: ", "Volume: ", "Name: Ann", "Plain: ", "Stop: "])
-        let german = Access(screen: screen, type: screen.type, field: nil, timeEntry: nil, texts: screen.painter.texts, strings: ["VoiceOver.Common.Loading": "Lädt"], place: { _ in Affine() }, embedded: { _ in [] })
-        XCTAssertEqual(german.nodes(screen.runtime.root).prefix(2).map(\.value), ["Lädt", "3, Lädt"])
+        XCTAssertEqual(values(), ["Send: Loading", "Members: 3, Loading", "Sound: ", "Volume: ", "Level: half, Loading", "Name: Ann", "Plain: ", "Stop: "])
+        screen.environment.strings["VoiceOver.Common.Loading"] = "Lädt"
+        XCTAssertEqual(values().prefix(2), ["Send: Lädt", "Members: 3, Lädt"])
         try perform(screen, "Stop", .press)
-        XCTAssertEqual(values(), ["Send: ", "Members: 3", "Sound: ", "Volume: ", "Name: Ann", "Plain: ", "Stop: "])
+        XCTAssertEqual(values(), ["Send: ", "Members: 3", "Sound: ", "Volume: ", "Level: half", "Name: Ann", "Plain: ", "Stop: "])
     }
 
     func testBusyControlsReportOnlyAvailableActions() throws {

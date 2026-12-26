@@ -104,6 +104,20 @@ public enum LoomFocusTraversal {
         return items[(index + (forward ? 1 : -1) + items.count) % items.count]
     }
 
+    public static func firstScroll(in root: Element, isVisible: (Element) -> Bool = { !$0.style.hidden },
+                                   matches: (Element) -> Bool = { $0.kind == .scroll && $0.maxScrollOffset > 0 }) -> Element? {
+        guard isVisible(root) else { return nil }
+        if matches(root) { return root }
+        if root.isPager {
+            let pages = root.layoutChildren
+            return pages.indices.contains(root.selectedPage) ? firstScroll(in: pages[root.selectedPage], isVisible: isVisible, matches: matches) : nil
+        }
+        for child in root.children {
+            if let found = firstScroll(in: child, isVisible: isVisible, matches: matches) { return found }
+        }
+        return nil
+    }
+
     public static func absoluteFrame(_ e: Element) -> CGRect { e.layoutFrameInRoot }
 
     private static func focusFrame(_ e: Element) -> CGRect { e.frameInRoot(from: e.frame) }

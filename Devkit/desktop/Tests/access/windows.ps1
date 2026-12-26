@@ -82,12 +82,27 @@ try {
     Assert-State 'state false 40 1 0 none'
     (Get-Pattern $types::RadioButton 'Night' ([System.Windows.Automation.SelectionItemPattern])).Select()
     Assert-State 'state false 40 1 1 none'
+    (Get-Pattern $types::Button 'Like' ([System.Windows.Automation.InvokePattern])).Invoke()
+    (Get-Pattern $types::Button 'Like, Selected' ([System.Windows.Automation.InvokePattern])).Invoke()
+    $null = Wait-For { Find-Node $types::Button 'Like' } 'the button that is no longer selected'
+    foreach ($checked in 'Off', 'On', 'Off') {
+        $mute = Get-Pattern $types::MenuItem 'Mute' ([System.Windows.Automation.TogglePattern])
+        $null = Wait-For { $mute.Current.ToggleState -eq $checked } "the menu item that is $checked"
+        $mute.Toggle()
+    }
     (Get-Pattern $types::Hyperlink 'rules' ([System.Windows.Automation.InvokePattern])).Invoke()
     Assert-State 'state false 40 1 1 https://example.com/rules'
     (Get-Pattern $types::Button 'Alerts' ([System.Windows.Automation.TogglePattern])).Toggle()
     Assert-State 'state true 40 1 1 https://example.com/rules'
     (Get-Pattern $types::Slider 'Volume' ([System.Windows.Automation.RangeValuePattern])).SetValue(70)
     Assert-State 'state true 70 1 1 https://example.com/rules'
+    foreach ($name in 'Newest', 'Oldest', 'Newest') {
+        (Get-Pattern $types::RadioButton $name ([System.Windows.Automation.SelectionItemPattern])).Select()
+        $null = Wait-For {
+            $on = 'Newest', 'Oldest' | Where-Object { (Get-Pattern $types::RadioButton $_ ([System.Windows.Automation.SelectionItemPattern])).Current.IsSelected }
+            "$on" -eq $name
+        } "$name as the only one that is selected"
+    }
     (Find-Node $types::Edit 'Name').SetFocus()
     $null = Wait-For { (Find-Node $types::Edit 'Name').Current.HasKeyboardFocus } 'the focused field'
     $below = Find-Node $types::Button 'Below'

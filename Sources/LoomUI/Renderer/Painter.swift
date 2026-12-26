@@ -2569,8 +2569,10 @@ public final class Painter {
             c.t = Affine.translation(shift, 0).then(c.t)
         }
         c.clipping(layout.clip, Radii()) { inner in
+            let inFront = active != nil && glass.keyWindow()
             if let edit = active?.edit {
-                for rect in layout.rects(edit.selection) { inner.fill(rect, palette.ink(.token("accent"), "accent").faded(0.3)) }
+                let ink = inFront ? palette.ink(.token("accent"), "accent").faded(0.3) : Ink(rgb: palette.isDark ? 0x464646 : 0xdcdcdc)
+                for rect in layout.rects(edit.selection) { inner.fill(rect, ink) }
             }
             let dots = layout.dots
             for dot in dots { inner.fill(dot, Radii(Double(dot.width) / 2), Field.ink(e, palette)) }
@@ -2580,11 +2582,12 @@ public final class Painter {
             #endif
             if let spot = drop?.spot { inner.fill(layout.caret(spot.offset, at: spot), palette.ink(e.style.caretColor, "accent")) }
             guard let active else { return }
+            if active.blinks != inFront { (active.blinks, active.since) = (inFront, time) }
             let edit = active.edit, phase = max(0, time - active.since)
             for rect in layout.rects(edit.marked ?? 0..<0) {
                 inner.fill(CGRect(x: rect.minX, y: rect.maxY - 1, width: rect.width, height: 1), palette.ink(foreground(e), "text"))
             }
-            guard edit.selection.isEmpty, drop == nil else { return }
+            guard edit.selection.isEmpty, drop == nil, inFront else { return }
             if phase.truncatingRemainder(dividingBy: 1) < 0.5 { inner.fill(layout.caret(edit.caret), palette.ink(e.style.caretColor, "accent")) }
             again(0.5 - phase.truncatingRemainder(dividingBy: 0.5) + 0.01)
         }

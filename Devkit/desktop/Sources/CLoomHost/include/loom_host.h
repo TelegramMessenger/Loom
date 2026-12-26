@@ -447,6 +447,7 @@ bool loom_access_screen_reader(void);
 void loom_screen_reader_changed(bool running);
 #endif
 void loom_access_node(uint64_t id, uint32_t part, LoomAccessNode node, const char *_Nonnull label, const char *_Nonnull value, const char *_Nonnull help);
+void loom_access_selected_word(const char *_Nonnull word);
 void loom_access_action(const char *_Nonnull name);
 void loom_access_run(LoomAccessRun run);
 void loom_access_character(uint8_t bytes, bool starts_word, float x, float width);

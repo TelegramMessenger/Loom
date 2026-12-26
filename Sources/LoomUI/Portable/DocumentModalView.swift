@@ -180,6 +180,31 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
         loomView.forgetKeyframeMirrors()
     }
 
+    func takeOver(_ content: LoomPlatformView) -> CGRect {
+        let frame = content.convert(content.bounds, to: view)
+        view.addSubview(content)
+        content.frame = frame
+        return frame
+    }
+
+    func fly(_ content: LoomPlatformView, to rect: CGRect) {
+        let frame = takeOver(content)
+        play("fly", LoomDocumentModal.flight(layerRect(frame), layerRect(rect)), moving: [.flight], flight: content.layer, holdsLastFrame: true)
+    }
+
+    func fly(_ flying: LoomPlatformLayer, from rect: CGRect, of source: LoomPlatformView, to destination: CGRect) {
+        guard let layer else { return }
+        let start = layerRect(source.convert(rect, to: view)), end = layerRect(destination)
+        guard LoomDocumentModalDismissAction.shouldFlyLayer(oldRect: start) else { return }
+        LoomLayerTransaction.begin(animated: false)
+        flying.removeFromSuperlayer()
+        flying.anchorPoint = .zero
+        flying.frame = start
+        layer.addSublayer(flying)
+        play("fly", LoomDocumentModal.flight(start, end), moving: [.flight], flight: flying, holdsLastFrame: true)
+        LoomLayerTransaction.commit()
+    }
+
     private func makeMedia(_ element: Element) -> LoomNativeControl? {
         switch LoomDocumentModal.MediaSlot(element.style.image) {
         case .content: return contentControl

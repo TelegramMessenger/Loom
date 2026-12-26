@@ -346,6 +346,11 @@ final class FlightTests: XCTestCase {
         XCTAssertTrue(input.launchFlight("send"))
         XCTAssertTrue(input.launchFlight("send"))
         XCTAssertEqual(scene.window.flights?.held.count, 1, "a new flight replaces the one with its id")
+        let direct = LoomFlightLaunch(id: "send", frame: CGRect(x: 0, y: 0, width: 20, height: 20))
+        let picture = try XCTUnwrap(FlightPicture.taken(of: try element("field", in: input), in: input))
+        scene.window.openFlights().launch(direct, picture: picture, conceals: nil, from: input)
+        scene.window.openFlights().launch(direct, picture: picture, conceals: nil, from: input)
+        XCTAssertEqual(scene.window.flights?.held.count, 1)
         LoomStandardLibrary.reduceMotionOverride = true
         XCTAssertFalse(input.launchFlight("send"))
         XCTAssertFalse(input.isFlightPending("send"))

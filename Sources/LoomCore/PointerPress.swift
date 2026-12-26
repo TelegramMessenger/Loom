@@ -14,8 +14,21 @@ public struct LoomPointerPress {
         travel = LoomPressTravel(from: start)
     }
 
+    public static func takesHold(_ element: Element) -> Bool {
+        element.kind == .toggle || LoomPressFeedback.applies(to: element)
+    }
+
+    public static func keepsDoubleClick(_ element: Element) -> Bool {
+        element.kind == .textField || element.kind.isFieldInput
+            || [.segments, .stepSlider, .chart, .chartPreview, .chartLegend].contains(element.kind)
+    }
+
+    public static func canActivate(_ element: Element, isBusy: Bool) -> Bool {
+        !(element.kind == .button && element.style.disabled) && !isBusy
+    }
+
     public static func holdDelay(of element: Element, otherwise delay: Double = holdDelay) -> Double? {
-        element.style.onLongPress == nil || element.style.disabled ? nil : element.style.longPressDelay ?? delay
+        takesHold(element) && element.style.onLongPress != nil && !element.style.disabled ? element.style.longPressDelay ?? delay : nil
     }
 
     public var isDrag: Bool { travel.isDrag }

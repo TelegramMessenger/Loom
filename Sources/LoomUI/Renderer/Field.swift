@@ -94,6 +94,7 @@ public final class Field {
     var scroll = 0.0
     var revealed: [CGSize] = []
     var since: Double
+    var blinks = true
     #if LOOM_PORTABLE
     var spelling = FieldSpelling()
     #endif

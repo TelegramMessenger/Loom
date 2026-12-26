@@ -102,6 +102,26 @@ final class SplitHostTests: XCTestCase {
         XCTAssertTrue(try listIsAbove())
     }
 
+    func testAListThatComesBackLeavesTheTypingToTheChat() {
+        final class Chat: LoomScreenHost {
+            override func firstResponder() -> LoomFocusTarget? { view }
+        }
+        let window = LoomViewWindow(size: CGSize(width: 1000, height: 300)), split = LoomSplit(frame: window.root.bounds)
+        let list = LoomScreenHost(), chat = Chat(), profile = LoomScreenHost(), modal = NSObject(), width = LoomSplitProportion(min: 300, max: 300)
+        window.root.addSubview(split.view)
+        split.insert(pane: list, proportion: width, at: 0)
+        split.insert(pane: chat, proportion: LoomSplitProportion(min: 380, max: .greatestFiniteMagnitude), at: 1)
+        window.router.setResponder(with: modal, priority: .modal) { nil }
+        split.remove(pane: list)
+        split.insert(pane: list, proportion: width, at: 0)
+        XCTAssertTrue(window.router.front?.owner === modal)
+        window.router.removeResponder(of: modal)
+        window.applyResponder(for: nil)
+        XCTAssertTrue(window.focusTarget === chat.view)
+        split.insert(pane: profile, proportion: width, at: 2)
+        XCTAssertTrue(window.router.front?.owner === profile)
+    }
+
     func testTheDividerWidensTheListAndFoldsIt() {
         let columns = Columns(width: 1000)
         columns.drag(by: 80)

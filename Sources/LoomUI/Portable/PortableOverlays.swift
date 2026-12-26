@@ -62,6 +62,11 @@ extension LoomParabola {
         animate(layer, from: flight.from, to: flight.to, duration: duration, elevation: flight.elevation, peak: flight.scale, removeOnCompletion: false)
     }
 
+    static func finishOverlay(_ overlay: LoomPresentationHost?, completed: Bool, completion: ((Bool) -> Void)?) {
+        completion?(completed)
+        overlay?.removeFromSuperview()
+    }
+
     public static func animate(_ flying: SimpleLayer, from: CGPoint, to: CGPoint, duration: Double, elevation: CGFloat = 50,
                                peak: Double = 2, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
         let flight = OverlayEffectPlan.Flight(from: from, to: to, elevation: elevation, scale: peak), rest = flying.position

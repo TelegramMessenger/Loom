@@ -1,6 +1,4 @@
-@testable import LoomDesktop
 @testable import LoomRenderer
-import LoomCompiler
 import LoomCore
 import XCTest
 
@@ -44,6 +42,11 @@ final class TokenTests: DesktopTextTestCase {
             screen.key(key, modifiers: modifiers)
             screen.frame(size, scale: 1, time: 0)
         }
+    }
+
+    private func send(_ screen: Screen, _ name: String, _ arguments: [Value] = []) {
+        screen.send(name, arguments)
+        screen.frame(size, scale: 1, time: 0)
     }
 
     private func type(_ screen: Screen, _ text: String) {
@@ -227,8 +230,7 @@ final class TokenTests: DesktopTextTestCase {
         let screen = try open(Self.plain, people: 1)
         screen.down(clear(screen, 0), button: 0, clicks: 1, modifiers: 0)
         for name in ["drop", "add"] {
-            screen.send(name, [.int(1)])
-            screen.frame(size, scale: 1, time: 0)
+            send(screen, name, [.int(1)])
         }
         XCTAssertEqual(tokens(screen).map(\.label), ["Added"])
         screen.up(clear(screen, 0), button: 0, clicks: 1, modifiers: 0)
@@ -414,13 +416,20 @@ final class TokenTests: DesktopTextTestCase {
         XCTAssertEqual(selected(screen), [])
     }
 
-    func testArrowsFollowTheTextOfARightToLeftField() throws {
-        let screen = try open(Self.plain, query: "ab", rightToLeft: true)
-        screen.focus(on: "t")
-        press(screen, "home", "right")
-        XCTAssertEqual(selected(screen), [])
-        type(screen, "-")
-        XCTAssertEqual(query(screen), "query a-b")
+    func testArrowsFollowTheQueryWhenItRunsOppositeToTheWindow() throws {
+        for (mirrored, text, arrow, edited) in [(true, "ab", "right", "a-b"), (false, "אב", "left", "א-ב")] {
+            let screen = try open(Self.plain, query: text, rightToLeft: mirrored)
+            screen.focus(on: "t")
+            press(screen, "home", arrow)
+            XCTAssertEqual(selected(screen), [])
+            type(screen, "-")
+            XCTAssertEqual(query(screen), "query \(edited)")
+            press(screen, "home", arrow, "backspace")
+            XCTAssertEqual(events.last, "change -\(text.dropFirst())")
+            XCTAssertEqual(tokens(screen).count, 3)
+            press(screen, "home", "backspace", arrow)
+            XCTAssertEqual(selected(screen), ["P2"])
+        }
     }
 
     func testArrowsKeepTheirDirectionThroughARightToLeftField() throws {
@@ -486,15 +495,13 @@ final class TokenTests: DesktopTextTestCase {
         let screen = try open(Self.plain)
         screen.focus(on: "t")
         type(screen, "ann")
-        screen.send("add", [.int(9)])
-        screen.frame(size, scale: 1, time: 0)
+        send(screen, "add", [.int(9)])
         XCTAssertEqual(events, ["change ann", "change "])
         XCTAssertEqual(try field(screen).value, "")
         press(screen, "escape")
         screen.show(["query": .string("bob")])
         screen.frame(size, scale: 1, time: 0)
-        screen.send("add", [.int(10)])
-        screen.frame(size, scale: 1, time: 0)
+        send(screen, "add", [.int(10)])
         XCTAssertEqual(query(screen), "query ")
     }
 
@@ -502,13 +509,11 @@ final class TokenTests: DesktopTextTestCase {
         let screen = try open(Self.plain, query: "start")
         XCTAssertEqual(query(screen), "query start")
         screen.focus(on: "t")
-        screen.send("replace", [.int(9), .string("next")])
-        screen.frame(size, scale: 1, time: 0)
+        send(screen, "replace", [.int(9), .string("next")])
         XCTAssertEqual(try field(screen).value, "next")
         press(screen, "escape")
         events = []
-        screen.send("replace", [.int(10), .string("last")])
-        screen.frame(size, scale: 1, time: 0)
+        send(screen, "replace", [.int(10), .string("last")])
         XCTAssertEqual(events, [])
         XCTAssertEqual(query(screen), "query last")
     }
@@ -552,8 +557,7 @@ final class TokenTests: DesktopTextTestCase {
         """)
         screen.focus(on: "t")
         screen.type("a")
-        screen.type(",")
-        screen.frame(size, scale: 1, time: 0)
+        type(screen, ",")
         XCTAssertEqual(tokens(screen).map(\.label), ["A"])
         XCTAssertEqual(query(screen), "query ")
     }
@@ -561,14 +565,12 @@ final class TokenTests: DesktopTextTestCase {
     func testAnAddedTokenScrollsTheFieldTowardsItsEnd() throws {
         let screen = try open(Self.plain, people: 40, named: false)
         XCTAssertEqual(frame(screen, 14).minY, 56)
-        screen.send("add", [.int(41)])
-        screen.frame(size, scale: 1, time: 0)
+        send(screen, "add", [.int(41)])
         XCTAssertEqual(frame(screen, 0), .zero)
         XCTAssertEqual(frame(screen, 14).minY, 4)
         screen.focus(on: "t")
         screen.scroll(CGPoint(x: 100, y: 50), dx: 0, dy: 300, precise: false)
-        screen.send("add", [.int(42)])
-        screen.frame(size, scale: 1, time: 0)
+        send(screen, "add", [.int(42)])
         XCTAssertEqual(try field(screen).frame.maxY, 104)
     }
 
@@ -584,8 +586,7 @@ final class TokenTests: DesktopTextTestCase {
             if shown { Text("Added").onAppear { query = "next" } }
         }
         """)
-        screen.send("add")
-        screen.frame(size, scale: 1, time: 0)
+        send(screen, "add")
         XCTAssertEqual(tokens(screen).map(\.label), ["Ann"])
         XCTAssertEqual(query(screen), "query next")
     }
@@ -604,8 +605,7 @@ final class TokenTests: DesktopTextTestCase {
         """)
         screen.focus(on: "t")
         screen.type("ann,")
-        screen.key("tab", modifiers: 0)
-        screen.frame(size, scale: 1, time: 0)
+        press(screen, "tab")
         XCTAssertEqual(screen.accessNodes().filter(\.focused).map(\.label), ["Other"])
         XCTAssertEqual(tokens(screen).map(\.label), ["ann"])
         XCTAssertEqual(query(screen), "query ")
@@ -624,8 +624,7 @@ final class TokenTests: DesktopTextTestCase {
         press(screen, "left")
         XCTAssertEqual(selected(screen), ["Ann"])
         press(screen, "right")
-        screen.send("rename")
-        screen.frame(size, scale: 1, time: 0)
+        send(screen, "rename")
         XCTAssertEqual(selected(screen), ["Bo"])
         press(screen, "right")
         XCTAssertEqual(selected(screen), [])
@@ -645,8 +644,7 @@ final class TokenTests: DesktopTextTestCase {
         screen.focus(on: "t")
         type(screen, "c")
         XCTAssertEqual(query(screen), "query ab")
-        screen.send("add")
-        screen.frame(size, scale: 1, time: 0)
+        send(screen, "add")
         XCTAssertEqual(tokens(screen).map(\.label), ["Ann"])
         XCTAssertEqual(query(screen), "query ")
     }
@@ -662,8 +660,7 @@ final class TokenTests: DesktopTextTestCase {
             TextField("Plain", text: $query).frame(width: 200)
         }
         """)
-        screen.send("add", [.int(2)])
-        screen.frame(size, scale: 1, time: 0)
+        send(screen, "add", [.int(2)])
         XCTAssertEqual(tokens(screen).count, 0)
         XCTAssertEqual(query(screen), "query bo")
     }

@@ -195,9 +195,8 @@ extension LoomView {
 
     var freezesWindowParticles: Bool {
         guard let window else { return true }
-        let foreground = window.isKeyWindow || !window.canBecomeKey
         let shown = (LoomFrameClock.assumeVisible || window.occlusionState.contains(.visible)) && !window.isMiniaturized
-        return !(foreground && shown)
+        return !(window.isForeground && shown)
     }
 
     func refreshSpoilerPlayback() {
@@ -220,9 +219,7 @@ extension LoomView {
             return
         }
         let windowVisible = LoomFrameClock.assumeVisible || window.occlusionState.contains(.visible)
-        let foregroundWindow = LoomView.nativeEmojiPlayback
-            ? (window.isKeyWindow || !window.canBecomeKey) && windowVisible
-            : window.isKeyWindow
+        let foregroundWindow = window.isForeground && windowVisible
         let background = !foregroundWindow && renderer.playsInBackgroundWindow && windowVisible
         let playbackWindow = foregroundWindow || background
         renderer.backgroundPlayback = background
@@ -232,19 +229,18 @@ extension LoomView {
         }
         let visible = visibleRect
         let attachedViewport = visible.isEmpty ? nil : layer.convert(visible, to: content)
-        let scrolling = pacesHostedStartsWhileScrolling && renderer.hostedStartClock() - lastHostedScrollAt < LoomView.hostedStartHold
-        let outrunsStarts = scrolling && hostedScrollSpeed * (LoomView.hostedStartDwell + LoomView.hostedStartLead) > max(visible.width, visible.height)
-        renderer.hostedStartDwell = scrolling ? LoomView.hostedStartDwell : 0
-        renderer.hostedScrollVelocity = scrolling ? hostedScrollVelocity : .zero
-        renderer.hostedStartBudget = outrunsStarts ? 0 : scrolling ? LoomView.hostedStartsPerScrollPass : Int.max
+        let starts = hostedPace.starts(in: visible, at: renderer.hostedStartClock())
+        renderer.hostedStartDwell = starts.dwell
+        renderer.hostedScrollVelocity = hostedPace.velocity
+        renderer.hostedStartBudget = starts.budget
         renderer.heldHostedStarts = false
         if !renderer.nativePlayback.isEmpty { updateNativePlayback(visible: playbackWindow ? visible : nil) }
         renderer.updateInlinePlayback(visible: playbackWindow ? attachedViewport : nil, attachedViewport: attachedViewport)
-        if renderer.heldHostedStarts, !hostedStartRetryScheduled {
-            hostedStartRetryScheduled = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + LoomView.hostedStartDwell + 0.02) { [weak self] in
+        if renderer.heldHostedStarts, !hostedPace.retries {
+            hostedPace.retries = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + LoomHostedPace.dwell + 0.02) { [weak self] in
                 guard let self else { return }
-                self.hostedStartRetryScheduled = false
+                self.hostedPace.retries = false
                 self.refreshInlinePlayback()
             }
         }
@@ -303,30 +299,6 @@ extension LoomView {
         }
         return viewport
     }
-
-    func noteHostedScroll(_ offset: CGPoint) {
-        guard offset != hostedScrollOffset else { return }
-        let now = renderer.hostedStartClock()
-        let elapsed = now - lastHostedScrollAt
-        if let previous = hostedScrollOffset, elapsed < LoomView.hostedStartHold {
-            let interval = max(CGFloat(elapsed), 0.004)
-            let velocity = CGPoint(x: (offset.x - previous.x) / interval, y: (offset.y - previous.y) / interval)
-            hostedScrollVelocity = CGPoint(x: (hostedScrollVelocity.x + velocity.x) / 2, y: (hostedScrollVelocity.y + velocity.y) / 2)
-            hostedScrollSpeed = hypot(hostedScrollVelocity.x, hostedScrollVelocity.y)
-        } else {
-            hostedScrollVelocity = .zero
-            hostedScrollSpeed = 0
-        }
-        hostedScrollOffset = offset
-        lastHostedScrollAt = now
-    }
-
-    static let hostedStartHold: CFTimeInterval = 0.15
-    static let hostedStartLead: CFTimeInterval = 0.2
-    static let hostedStartDwell: CFTimeInterval = 0.08
-    static let hostedStartsPerScrollPass = 4
-
-    public static var nativeEmojiPlayback = ProcessInfo.processInfo.environment["TG_LOOM_NATIVE_EMOJI"] != "0"
 
     func refreshHostedGlass() {
         guard window != nil, !isHiddenOrHasHiddenAncestor, let layer else { return }

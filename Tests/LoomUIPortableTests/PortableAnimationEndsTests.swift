@@ -17,9 +17,7 @@ final class PortableAnimationEndsTests: HeldMotionTestCase {
 
     override func setUp() {
         super.setUp()
-        now = max(LoomHostClock.now, LoomHostMotion.latest)
         start = now
-        LoomHostMotion.now = { [unowned self] in self.now }
         window.root.addSubview(page)
         page.addSubview(card)
     }

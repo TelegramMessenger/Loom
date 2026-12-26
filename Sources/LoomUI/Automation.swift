@@ -57,16 +57,16 @@ extension LoomView {
     }
 
     @_spi(LoomTools) public func automationMove(_ element: Element, to index: Int) -> String? {
-        let row = reorderItem(containing: element)
-        let from = row.flatMap { reorderIndex($0.forEach, $0.group) }
-        let range: ClosedRange<Int>? = if let row, let from { moveRange(row.forEach, around: from) } else { nil }
+        let row = element.reorderableRow
+        let from = row.flatMap { $0.loop.reorderIndex(of: $0.row) }
+        let range: ClosedRange<Int>? = if let row, let from { moveRange(row.loop, around: from) } else { nil }
         switch AutomationActionPolicy.moveDecision(reordering: reorder != nil, busy: isBusy(element), hasRow: row != nil, from: from, range: range, index: index) {
         case let .failure(message): return message
         case .noChange: return nil
         case .proceed: break
         }
         guard let row, let from else { return nil }
-        let forEach = row.forEach
+        let forEach = row.loop
         guard runtime.moveRow(forEach, from: from, to: index) else { return "the loop refused the move" }
         updateForReorder(animation: 0, curve: nil)
         runtime.performMove(forEach, from: from, to: index)

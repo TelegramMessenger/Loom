@@ -178,7 +178,9 @@ final class StepSliderTests: XCTestCase {
             if busyAt < 0.42 { screen.show(["saving": .bool(true)]) }
             for time in [busyAt, 0.42, 1] {
                 screen.frame(size, scale: 1, time: time)
-                XCTAssertEqual(screen.accessNodes().first?.value, "Never")
+                let node = try XCTUnwrap(screen.accessNodes().first)
+                XCTAssertEqual(node.value, "Never, Loading")
+                XCTAssertEqual(node.range?.value, 3)
                 XCTAssertEqual(picked, time < 0.42 ? [] : ["3"])
             }
             screen.show(["step": .int(3), "saving": .bool(false)])

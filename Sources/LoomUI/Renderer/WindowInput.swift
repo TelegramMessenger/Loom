@@ -42,7 +42,7 @@ extension Screen {
 
     private func holdWindowScroll(at p: CGPoint) {
         if let cancel = windowScroll { cancel() } else { loom_host_redraw() }
-        scrollPoint = p
+        gestures.scrollPoint = p
         windowScroll = Self.endsScrollAtRest ? clock.schedule(scrollRouter.gestureTimeout) { [weak self] in self?.endWindowScroll(.ended) } : {}
     }
 
@@ -50,7 +50,7 @@ extension Screen {
         guard let cancel = windowScroll else { return }
         windowScroll = nil
         cancel()
-        report(.scroll(dx: 0, dy: 0, phase: phase, precise: true, momentum: false), at: scrollPoint)
+        report(.scroll(dx: 0, dy: 0, phase: phase, precise: true, momentum: false), at: gestures.scrollPoint)
     }
 
     private func report(_ input: DocumentWindowInput, at p: CGPoint) {
