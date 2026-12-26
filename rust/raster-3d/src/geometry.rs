@@ -8,6 +8,18 @@ pub(crate) const WIDE: u8 = 64;
 pub(crate) const INVALID: u8 = 128;
 
 #[derive(Default, Clone, Copy)]
+pub(crate) struct DiffuseVertex {
+    pub normal: [f32; 3],
+    pub color: [f32; 4],
+}
+
+impl From<&Projected> for DiffuseVertex {
+    fn from(v: &Projected) -> Self {
+        Self { normal: v.normal, color: v.color }
+    }
+}
+
+#[derive(Default, Clone, Copy)]
 pub(crate) struct Projected {
     pub clip: [f32; 4],
     pub world: [f32; 3],
@@ -253,6 +265,7 @@ pub(crate) struct Frame {
     pub eye: [f32; 3],
     pub light: Light,
     pub linear: bool,
+    pub diffuse_only: bool,
     pub shadow: ShadowMap,
     pub first_blend: usize,
     pub front: Option<bool>,
@@ -264,11 +277,12 @@ pub(crate) struct Frame {
     pub first_emission: usize,
     pub ascii: bool,
     pub vertices: Vec<Projected>,
+    pub diffuse: Vec<DiffuseVertex>,
     pub casters: Vec<[f32; 3]>,
     pub triangles: Vec<Triangle>,
     pub faces: Vec<Face>,
     pub layers: crate::layers::Layers,
-    flat_color: Option<u32>,
+    pub(super) flat_color: Option<u32>,
     discarded: usize,
     pub surfaces: Vec<Surface>,
     pub bands: Vec<Vec<u32>>,
@@ -290,6 +304,7 @@ impl Frame {
     pub fn bytes(&self) -> usize {
         (self.vertices.capacity() + self.polygon.capacity() + self.clipped.capacity()) * size_of::<Projected>()
             + self.cache.shapes.capacity() * size_of::<Shape>()
+            + self.diffuse.capacity() * size_of::<DiffuseVertex>()
             + self.casters.capacity() * 12
             + self.cards.bytes()
             + self.panels.capacity() * size_of::<crate::panel::Paint>()
@@ -330,6 +345,24 @@ impl Frame {
         })
     }
 
+    pub fn drop_sources(&mut self) {
+        self.panels.clear();
+        self.emissions.clear();
+        self.blends.clear();
+        if self.cache.shapes.is_empty()
+            || self.surfaces.iter().any(|s| {
+                s.texture.is_some()
+                    || s.normal_map.is_some()
+                    || s.finish_map.is_some()
+                    || s.emission_texture.is_some()
+                    || s.linear.is_some()
+            })
+        {
+            self.surfaces.clear();
+            self.cache.shapes.clear();
+        }
+    }
+
     pub fn prepare(&mut self, scene: &Scene, width: usize, height: usize) -> Result<bool, Error> {
         let clear = self.clear;
         match self.setup(scene, width, height) {
@@ -352,6 +385,7 @@ impl Frame {
             && scene.instances.len() <= 20_000
             && scene.instances.iter().all(|i| {
                 i.mesh.0.model.is_none()
+                    && i.surface.shader.is_none()
                     && i.surface.glyph.is_none()
                     && i.surface.coverage == Coverage::Opaque
                     && !i.mesh.indices().is_empty()
@@ -363,6 +397,23 @@ impl Frame {
                 && s.finish_map.is_none()
                 && s.emission == [0.; 3]
         };
+        self.diffuse_only = !view.linear
+            && !view.ascii
+            && !view.light.fogs()
+            && view.light.projection.is_none()
+            && scene.detail.panels.is_empty()
+            && scene.detail.emitters.is_empty()
+            && scene.instances.iter().all(|i| {
+                let s = &i.surface;
+                s.kind <= 1
+                    && s.glyph.is_none()
+                    && s.coverage == Coverage::Opaque
+                    && s.texture.is_none()
+                    && s.normal_map.is_none()
+                    && s.finish_map.is_none()
+                    && s.emission == [0.; 3]
+                    && view.light.is_uniform(s, None)
+            });
         self.cards.prepare(&scene.detail, view, width, height)?;
         let compact = eligible
             && !view.ascii
@@ -438,6 +489,12 @@ impl Frame {
         self.flat_color = None;
         self.faces.clear();
         self.discarded = 0;
+        self.diffuse.clear();
+        let diffuse_models = self.diffuse_only
+            && view.light.clouds.is_none()
+            && self.cards.cards.is_empty()
+            && scene.instances.len() > 1
+            && scene.instances.iter().all(|i| i.mesh.0.model.is_some() && i.surface.shader.is_none());
         self.vertices.clear();
         self.triangles.clear();
         self.surfaces.clear();
@@ -477,6 +534,11 @@ impl Frame {
                 self.add_surface(object, base, &scene.detail)?;
                 if compact {
                     self.discarded += self.vertices.len();
+                } else if diffuse_models {
+                    self.diffuse.try_reserve(self.vertices.len()).map_err(|_| Error::Limit)?;
+                    self.diffuse.extend(self.vertices.iter().map(DiffuseVertex::from));
+                    self.discarded = self.diffuse.len();
+                    self.vertices.clear();
                 }
             }
         }
@@ -568,7 +630,9 @@ impl Frame {
         for v in vertices {
             let [x, y, z] = v.position;
             let at = [x, y, z, 1.];
-            let mut color = if self.linear {
+            let mut color = if self.linear && object.mesh.0.model.is_some() {
+                [1.; 4]
+            } else if self.linear {
                 gloss::decode(v.color.to_le_bytes())
             } else {
                 v.color.to_le_bytes().map(|c| c as f32 / 255.)
@@ -734,7 +798,7 @@ impl Frame {
             face.even = even;
             self.flat &= even.is_some();
             self.triangles.push(Triangle {
-                vertices: ids,
+                vertices: ids.map(|i| i + self.diffuse.len() as u32),
                 surface: index,
                 turned,
                 fog_base,

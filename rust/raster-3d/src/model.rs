@@ -49,7 +49,7 @@ impl Binding {
 impl Frame {
     pub fn place_model(&mut self, object: &Instance, bindings: &[Binding], view: &View) -> Result<u32, Error> {
         let base = self.vertices.len();
-        if base + bindings.len() > MAX_TRIANGLES * 3 {
+        if self.diffuse.len() + base + bindings.len() > MAX_TRIANGLES * 3 {
             return Err(Error::Limit);
         }
         self.vertices.try_reserve(bindings.len()).map_err(|_| Error::Limit)?;

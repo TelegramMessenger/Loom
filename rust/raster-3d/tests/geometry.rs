@@ -280,3 +280,79 @@ fn repeated_flat_draws_invalidate_on_filters_errors_and_changes() {
         }
     }
 }
+
+#[test]
+fn material_colors_follow_coverage_and_can_only_resolve_the_requested_band() {
+    let mut renderer = Renderer::default();
+    let mut near = square(0.25, 0xff00_ff00);
+    near.surface.shader = Some(7..9);
+    let far = square(0.75, 0xff00_00ff);
+    let mut scene = Scene { instances: vec![far, near], ..Default::default() };
+    let prepared = renderer.materials(scene.clone(), 17, 19).unwrap();
+    let mut owners = vec![0; 17 * 3 * 4];
+    let mut pixels = vec![0; owners.len()];
+    let colors = vec![0xffaa_bbcc; owners.len()];
+    assert!(prepared.owners(6, 1, &mut owners).is_err());
+    assert!(prepared.owners(0, 2, &mut owners).is_err());
+    assert!(prepared.owners(0, 1, &mut owners[..12]).is_err());
+    assert!(prepared.resolve(0, 1, &colors, &mut pixels).is_err());
+    prepared.owners(0, 1, &mut owners).unwrap();
+    assert!(owners.iter().all(|&id| id == 8 || id == 9));
+    assert!(prepared.resolve(1, 1, &colors, &mut pixels).is_err());
+    prepared.resolve(0, 1, &colors, &mut pixels).unwrap();
+    assert!(pixels.as_chunks::<4>().0.iter().all(|&c| c == [0xcc, 0xbb, 0xaa, 0xff]));
+    assert!(prepared.resolve(0, 1, &colors, &mut pixels).is_err());
+    drop(prepared);
+    scene.instances[1].surface.shader = Some(7..8);
+    assert!(renderer.materials(scene, 17, 19).is_err());
+}
+
+#[test]
+fn diffuse_quads_and_the_general_shader_give_the_same_color_at_every_edge() {
+    let mut renderer = Renderer::default();
+    let mut scene = Scene::default();
+    let mut mesh = square(0.5, 0xff89_7305);
+    let mut vertices = mesh.mesh.vertices().to_vec();
+    for (i, v) in vertices.iter_mut().enumerate() {
+        v.normal = [i as f32 - 1., 0.25, 0.8];
+        v.color = [0xff00_11ff, 0xffff_ffff, 0x00ff_00ff, 0x3f12_19ff][i];
+    }
+    mesh.mesh = Mesh::new(vertices, mesh.mesh.indices().to_vec()).unwrap();
+    mesh.surface.kind = 1;
+    scene.instances.push(mesh);
+    for width in 1..34 {
+        scene.view.light.fog = None;
+        let image = renderer.draw(&scene, width, 35).unwrap().pixels.to_vec();
+        scene.view.light.fog = Some([100., 200.]);
+        assert_eq!(image, renderer.draw(&scene, width, 35).unwrap().pixels);
+    }
+}
+
+#[test]
+fn diffuse_models_keep_their_own_colors_after_clipping_and_mode_changes() {
+    let mut renderer = Renderer::default();
+    let mut scene = Scene::default();
+    for (index, color) in [0xff68_5432, 0xff56_cc40, 0xffca_0423].into_iter().enumerate() {
+        let mut part = square(0.8 - index as f32 * 0.2, color);
+        let mut vertices = part.mesh.vertices().to_vec();
+        vertices[0].position[2] = -0.1;
+        vertices[1].normal = [0., 1., 0.];
+        vertices[2].color = 0xffaa_88cc;
+        part.mesh = Mesh::model(vertices, part.mesh.indices().to_vec(), vec![Default::default(); 4]).unwrap();
+        part.surface.kind = 1;
+        part.transform[0][0] = 0.4;
+        part.transform[3][0] = index as f32 * 0.6 - 0.6;
+        scene.instances.push(part);
+    }
+    scene.view.light.ambient = [0.8, 0.7, 0.9];
+    for lanes in [1, 6] {
+        renderer.set_lanes(lanes);
+        scene.view.light.fog = None;
+        let pixels = renderer.draw(&scene, 79, 49).unwrap().pixels.to_vec();
+        assert!(pixels.as_chunks::<4>().0.windows(2).any(|p| p[0] != p[1]));
+        assert!(renderer.materials(scene.clone(), 79, 49).is_err());
+        scene.view.light.fog = Some([100., 200.]);
+        assert_eq!(pixels, renderer.draw(&scene, 79, 49).unwrap().pixels);
+        scene.instances.reverse();
+    }
+}
