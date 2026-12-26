@@ -66,6 +66,10 @@ name = "loom-physics"
 version = "0.1.0"
 
 [[package]]
+name = "loom-physics-2d"
+version = "0.1.0"
+
+[[package]]
 name = "loom-physics-ffi"
 version = "0.1.0"
 dependencies = [
