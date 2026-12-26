@@ -62,6 +62,7 @@ impl Triangle {
     }
 }
 
+#[derive(Clone, Copy, Default)]
 struct Span {
     first: usize,
     end: usize,
@@ -132,8 +133,6 @@ impl Lane {
             }
         } else {
             self.centers = Vec::new();
-            self.depth.resize(area, [1.; 4]);
-            self.owner.resize(area, [0; 4]);
             for (i, rgba) in pixels.chunks_mut(area * 4).enumerate() {
                 self.band(frame, top + i * BAND, rgba);
             }
@@ -250,13 +249,22 @@ impl Lane {
             rows.fill(frame.clear.to_le_bytes());
             return;
         }
-        self.depth[..rows.len()].fill([1.; 4]);
         let direct = frame.flat
             && !cards
             && !frame.linear
             && frame.first_panel == frame.first_emission
             && frame.first_emission == frame.triangles.len()
             && frame.first_blend == usize::MAX;
+        if direct && ids.len() <= MAX_RUNS {
+            for (i, line) in rows.chunks_exact_mut(width).enumerate() {
+                draw_runs(frame, ids, top + i, line);
+            }
+            return;
+        }
+        let area = width * BAND;
+        self.depth.resize(area, [1.; 4]);
+        self.owner.resize(area, [0; 4]);
+        self.depth[..rows.len()].fill([1.; 4]);
         self.owner[..rows.len()].fill([if direct { frame.clear } else { 0 }; 4]);
         let mut left = width;
         let mut end = 0;
@@ -410,5 +418,101 @@ fn cover_span(span: &Span, slope: f32, min_x: usize, id: u32, depth: &mut [[f32;
             (ids[s] & !mask) | (id & mask)
         });
         across += 1.;
+    }
+}
+
+const MAX_RUNS: usize = 24;
+
+#[derive(Clone, Copy, Default)]
+struct Run {
+    span: Span,
+    min_x: usize,
+    slope: f32,
+    color: u32,
+}
+
+impl Run {
+    fn solid(&self, first: usize, end: usize) -> Range<usize> {
+        let left = self.span.left.into_iter().max().unwrap_or_default() as usize;
+        let right = self.span.right.into_iter().min().unwrap_or_default() as usize;
+        let a = left.clamp(first, end);
+        let b = right.clamp(a, end);
+        if a < b {
+            let far = if self.slope > 0. { b - 1 } else { a };
+            let delta = self.slope * (far - self.min_x) as f32;
+            if self.span.base.iter().all(|z| z + delta < 1.) {
+                return a..b;
+            }
+        }
+        first..first
+    }
+}
+
+fn draw_runs(frame: &Pass<'_>, ids: &[u32], y: usize, line: &mut [[u8; 4]]) {
+    let mut runs = [Run::default(); MAX_RUNS];
+    let mut count = 0;
+    for &id in ids {
+        let t = &frame.triangles[id as usize];
+        if y < t.min_y || y > t.max_y {
+            continue;
+        }
+        let span = t.span(y);
+        if span.first < span.end {
+            runs[count] = Run { span, min_x: t.min_x, slope: t.depth[1], color: t.even.unwrap_or(frame.clear) };
+            count += 1;
+        }
+    }
+    let runs = &runs[..count];
+    let mut first = 0;
+    while first < line.len() {
+        let mut end = line.len();
+        let mut active = 0;
+        let mut single = None;
+        for run in runs {
+            if run.span.first > first {
+                end = end.min(run.span.first);
+            } else if run.span.end > first {
+                end = end.min(run.span.end);
+                active += 1;
+                single = Some(run);
+            }
+        }
+        if let Some(run) = single {
+            if active == 1 {
+                let solid = run.solid(first, end);
+                line[solid.clone()].fill(run.color.to_le_bytes());
+                let only = std::slice::from_ref(run);
+                resolve_runs(only, frame.clear, first, &mut line[first..solid.start]);
+                resolve_runs(only, frame.clear, solid.end, &mut line[solid.end..end]);
+            } else {
+                resolve_runs(runs, frame.clear, first, &mut line[first..end]);
+            }
+        } else {
+            line[first..end].fill(frame.clear.to_le_bytes());
+        }
+        first = end;
+    }
+}
+
+fn resolve_runs(runs: &[Run], clear: u32, first: usize, line: &mut [[u8; 4]]) {
+    for (i, pixel) in line.iter_mut().enumerate() {
+        let x = first + i;
+        let mut depth = [1.; 4];
+        let mut colors = [clear; 4];
+        for run in runs {
+            let span = &run.span;
+            if x < span.first || x >= span.end {
+                continue;
+            }
+            let across = run.slope * (x - run.min_x) as f32;
+            for s in 0..4 {
+                let z = span.base[s] + across;
+                if (x as i32) >= span.left[s] && (x as i32) < span.right[s] && z < depth[s] {
+                    depth[s] = z;
+                    colors[s] = run.color;
+                }
+            }
+        }
+        *pixel = average(colors).to_le_bytes();
     }
 }
