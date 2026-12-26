@@ -1,0 +1,177 @@
+let file = FileHandle(forWritingAtPath: CommandLine.arguments[1])!
+
+func cubeRoot(_ x: Float) -> Float { Float(cbrt(Double(x))) }
+
+class XCTestCase {}
+struct Missing: Error {}
+var passed = 0, failed = 0, wrong = 0
+
+func run(_ name: String, _ test: () throws -> Void) {
+    let before = wrong
+    do { try test() } catch { wrong += 1; print(name, error) }
+    if wrong == before { passed += 1 } else { failed += 1; print("Failed:", name) }
+}
+
+func finish() {
+    print("\(passed) Swift tests passed, \(failed) failed")
+    if failed > 0 { exit(1) }
+}
+
+func check(_ line: UInt, _ message: () -> String, _ test: () throws -> Bool) {
+    do { if try test() { return } } catch { print(error) }
+    wrong += 1
+    print("line \(line)", message())
+}
+
+func XCTAssertTrue(_ value: @autoclosure () throws -> Bool, _ message: @autoclosure () -> String = "", line: UInt = #line) {
+    check(line, { message() }) { try value() }
+}
+
+func XCTAssertEqual<T: Equatable>(_ a: @autoclosure () throws -> T, _ b: @autoclosure () throws -> T,
+                                  _ message: @autoclosure () -> String = "", line: UInt = #line) {
+    check(line, { message() }) { try a() == b() }
+}
+
+func XCTAssertEqual<T: FloatingPoint>(_ a: @autoclosure () throws -> T, _ b: @autoclosure () throws -> T, accuracy: T,
+                                      _ message: @autoclosure () -> String = "", line: UInt = #line) {
+    check(line, { message() }) { try abs(a() - b()) <= accuracy }
+}
+
+func XCTAssertGreaterThan<T: Comparable>(_ a: @autoclosure () throws -> T, _ b: @autoclosure () throws -> T,
+                                         _ message: @autoclosure () -> String = "", line: UInt = #line) {
+    check(line, { message() }) { try a() > b() }
+}
+
+func XCTAssertLessThan<T: Comparable>(_ a: @autoclosure () throws -> T, _ b: @autoclosure () throws -> T,
+                                      _ message: @autoclosure () -> String = "", line: UInt = #line) {
+    check(line, { message() }) { try a() < b() }
+}
+
+func XCTUnwrap<T>(_ value: @autoclosure () throws -> T?) throws -> T {
+    guard let value = try value() else { throw Missing() }
+    return value
+}
+
+struct Record {
+    var data = Data()
+
+    mutating func word(_ v: UInt32) {
+        withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) }
+    }
+
+    mutating func int(_ v: Int) { word(UInt32(v)) }
+    mutating func flag(_ v: Bool) { word(v ? 1 : 0) }
+    mutating func float(_ v: Float) { word(v.bitPattern) }
+    mutating func color(_ v: UInt32?) { flag(v != nil); word(v ?? 0) }
+    mutating func range(_ v: SIMD2<Float>?) { flag(v != nil); float(v?.x ?? 0); float(v?.y ?? 0) }
+
+    mutating func array<T>(_ values: [T]) {
+        int(values.count)
+        values.withUnsafeBytes { data.append(contentsOf: $0) }
+    }
+
+    mutating func frame(_ f: AsciiInput3D, _ g: AsciiGlyphSet) {
+        for v in [f.width, f.height, f.cols, f.rows, f.cellWidth, f.cellHeight, f.fineLevel] { int(v) }
+        float(f.time)
+        word(f.background)
+        word(f.fogColor)
+        for count in [g.ramp.count, g.water.count, g.grass.count, g.stars.count] { int(count) }
+        let c = f.config
+        flag(c.edges)
+        flag(c.animate)
+        for v in [c.stars, c.hueShift, c.shade, c.exposure, c.edgeThreshold, c.glow, c.quiet,
+                  c.outline, c.focus, c.groundDim, c.aerial] { float(v) }
+        range(c.fog)
+        range(c.aerialRange)
+        color(c.background)
+        color(c.horizon)
+        color(c.fogColor)
+        color(c.outlineColor)
+        array(c.palette)
+        array(f.sets)
+        array(f.tints)
+        array(f.fineRects)
+        array(f.pixels)
+        array(f.info)
+        array(f.depth)
+    }
+
+    mutating func cells(_ values: [AsciiCell3D]) {
+        int(values.count)
+        for cell in values {
+            word((cell.inkWord & 0xffffff) | UInt32(cell.glyph) << 24)
+            word((cell.paperWord & 0xffffff) | UInt32(cell.modeCode) << 24)
+        }
+    }
+}
+
+extension AsciiCells3D {
+    mutating func capture(_ f: AsciiInput3D, glyphs: AsciiGlyphSet) -> [AsciiCell3D] {
+        let cells = analyze(f, glyphs: glyphs)
+        let detail = refine(f, glyphs: glyphs, parent: cells)
+        var edges: [UInt8] = []
+        if !cells.isEmpty && (f.config.edges || f.config.outline > 0) {
+            var search = AsciiEdges3D(f)
+            search.find(into: &edges)
+        }
+        var record = Record()
+        record.frame(f, glyphs)
+        record.array(edges)
+        record.cells(cells)
+        record.cells(detail)
+        file.write(record.data)
+        return cells
+    }
+}
+
+func randomTables() {
+    var r = AsciiRandom(state: 0xa5c113d)
+    var analyzer = AsciiCells3D()
+    for k in 0..<3000 {
+        let cols = 1 + r.below(8), rows = 1 + r.below(6)
+        let width = k % 3 == 0 ? cols * 6 : cols + r.below(32)
+        let height = k % 3 == 0 ? rows * 8 : rows + r.below(24)
+        var f = asciiFrame(&r, cols: cols, rows: rows, width: width, height: height)
+        f.cellWidth = 2 + r.below(18)
+        f.cellHeight = 2 + r.below(26)
+        f.fineLevel = 1 + r.below(4)
+        f.fineRects = [F4(0, 0, Float(cols), Float(rows))]
+        f.time = r.unit() * 32
+        f.background = UInt32(r.below(1 << 24))
+        f.fogColor = UInt32(r.below(1 << 24))
+        if k % 2 == 0 { f.sets = [AsciiNodeSets.defaults]; f.tints = [] }
+        if k % 5 != 0 {
+            for i in f.info.indices {
+                f.info[i].y = k % 3 == 1 ? UInt8(k % 8) : UInt8((i / width + i % width / 3 + k) % 8)
+                if k % 13 == 0 { f.info[i].x = 255 }
+            }
+        }
+        if k % 7 == 0 {
+            for i in f.info.indices {
+                let gray = k % 14 == 0 ? UInt8(15) : UInt8(241)
+                for j in 0..<3 { f.pixels[i*4+j] = gray }
+            }
+        }
+        f.config.edges = k % 4 != 0
+        if k % 3 != 0 {
+            f.config.animate = r.below(2) == 1
+            f.config.edgeThreshold = max(0.02, r.unit())
+            f.config.stars = r.unit() * 0.25
+            f.config.shade = r.unit()
+            f.config.exposure = 0.05 + r.unit() * 3
+            f.config.glow = r.unit() * 4
+            f.config.quiet = r.unit()
+            f.config.focus = r.unit()
+            f.config.groundDim = r.unit()
+            f.config.hueShift = r.unit()
+            f.config.aerial = r.unit()
+            if k % 2 == 0 { f.config.fog = SIMD2(2, 18); f.config.horizon = 0xff8040 }
+            if k % 5 == 1 { f.config.outline = r.unit(); f.config.outlineColor = 0xbada55 }
+            if k % 5 == 2 { f.config.palette = (0..<16).map { _ in UInt32(r.below(1 << 24)) } }
+        }
+        let g = AsciiGlyphSet(config: f.config) { _ in k % 23 != 0 }
+        _ = analyzer.capture(f, glyphs: g)
+    }
+}
+
+randomTables()

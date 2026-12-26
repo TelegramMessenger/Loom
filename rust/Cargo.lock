@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "loom-ascii-3d"
+version = "0.1.0"
+
+[[package]]
 name = "loom-audio-payload"
 version = "0.1.0"
 
