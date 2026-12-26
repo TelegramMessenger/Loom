@@ -659,9 +659,6 @@ impl<'a> Reader<'a> {
                 return Ok(result);
             }
             shift += 7;
-            if shift > 63 {
-                return self.fail("varint too long");
-            }
         }
     }
 

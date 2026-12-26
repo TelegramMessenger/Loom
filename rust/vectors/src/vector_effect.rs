@@ -132,7 +132,7 @@ pub(crate) fn pack(effects: &[VectorEffect], nodes: &[Node]) -> Vec<f32> {
 }
 
 pub(crate) fn unpack(picture: &mut Picture) {
-    let Some(last) = picture.dashes.len().checked_sub(MARK.len() + 1).filter(|last| *last > 0) else {
+    let Some(last) = picture.dashes.len().checked_sub(MARK.len() + 1) else {
         return;
     };
     let Some(count) = picture.dashes.range(last, 3).and_then(|mut tail| {

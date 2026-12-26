@@ -1,5 +1,5 @@
 use loom_vectors::table::{self, Entry, Scaling, Table, scaling_of_svg};
-use loom_vectors::vector::{Limits, Node, Picture};
+use loom_vectors::vector::{Gradient, Limits, Node, Picture};
 use loom_vectors::vector_effect::{VectorEffect, VectorShadow};
 
 fn triangle() -> Picture<'static> {
@@ -49,6 +49,35 @@ fn limits_of_untrusted_pictures_stay() {
 }
 
 #[test]
+fn a_picture_may_use_all_of_a_limit() {
+    let with = |change: &dyn Fn(&mut Picture<'static>)| {
+        let mut picture = triangle();
+        change(&mut picture);
+        picture.validate(&Limits { max_points: 6, ..Limits::APP })
+    };
+    let shapes = |count| {
+        move |picture: &mut Picture<'static>| {
+            picture.nodes = (1..=count).map(|end| Node { end, verb_count: 4, ..Node::default() }).collect();
+        }
+    };
+    assert_eq!(with(&shapes(3)), Ok(()));
+    assert_eq!(with(&shapes(4)), Err("too many path references"));
+    assert_eq!(with(&|picture| picture.align = 9), Ok(()));
+    assert_eq!(with(&|picture| picture.align = 10), Err("bad alignment"));
+    let stops = |second| {
+        move |picture: &mut Picture<'static>| {
+            let stops = vec![(0.5, 1), (second, 2)];
+            let coordinates = [0.0; 6];
+            picture.gradients =
+                vec![Gradient { is_radial: false, is_user_space: false, spread: 0, transform: -1, coordinates, stops }]
+                    .into();
+        }
+    };
+    assert_eq!(with(&stops(0.5)), Ok(()));
+    assert_eq!(with(&stops(0.4)), Err("bad gradient offset"));
+}
+
+#[test]
 fn a_table_finds_its_pictures_by_name() {
     let picture = triangle().encode();
     let entry = |name, scaling| Entry { name, scaling, picture: &picture };
@@ -64,6 +93,9 @@ fn a_table_finds_its_pictures_by_name() {
     let same = [entry("a", Scaling::Vector), entry("a", Scaling::Vector)];
     assert_eq!(table::encode(&same).unwrap_err(), "duplicate vector name a");
     assert_eq!(table::encode(&[entry("../a", Scaling::Vector)]).unwrap_err(), "bad vector name ../a");
+    let long = "x".repeat(129);
+    assert!(table::encode(&[entry(&long[1..], Scaling::Vector)]).is_ok());
+    assert!(table::encode(&[entry(&long, Scaling::Vector)]).is_err());
 }
 
 #[test]
@@ -73,6 +105,7 @@ fn scaling_comes_from_the_root_element() {
         ("<svg width='a \" b' data-loom-scaling='raster'></svg>", Some(Scaling::Raster)),
         ("<!-- <svg data-loom-scaling=\"raster\"> --> <svg></svg>", Some(Scaling::Vector)),
         ("<svg><g data-loom-scaling=\"raster\"/></svg>", Some(Scaling::Vector)),
+        ("<!DOCTYPE svg [[ ]><svg> ]><svg data-loom-scaling=\"raster\"></svg>", Some(Scaling::Raster)),
         ("<svg data-loom-scaling=\"bitmap\"></svg>", None),
         ("<svg data-loom-scaling=\"raster></svg>", None),
     ] {

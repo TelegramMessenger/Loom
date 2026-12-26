@@ -39,15 +39,26 @@ fn broken_and_long_data_is_refused() {
     }
     assert!(Path::parse(format!("M0 0{}", "l1 1".repeat(16_383)).as_bytes()).is_some());
     assert!(Path::parse(format!("M0 0{}", " L1 1".repeat(14_000)).as_bytes()).is_none());
+    assert!(Path::parse(format!("M0 0{}", " ".repeat(65_532)).as_bytes()).is_some());
+    assert!(Path::parse(format!("M0 0{}", " ".repeat(65_533)).as_bytes()).is_none());
     assert!(Path::parse(format!("M1.{} 1", "0".repeat(16_382)).as_bytes()).is_some());
     assert!(Path::parse(format!("M1.{} 1", "0".repeat(16_383)).as_bytes()).is_none());
 }
 
 #[test]
 fn numbers_are_the_same_as_their_text() {
-    for text in
-        ["-0", "00012.50", "5.", "-.25", "53.3888407", "999999999.999999", "123456789.1234567", "900719.9254740993"]
-    {
+    assert_eq!(read("M1\u{c}2"), read("M1 2"));
+    for text in [
+        "-0",
+        "00012.50",
+        "5.",
+        "-.25",
+        "53.3888407",
+        "999999999.999999",
+        "123456789.1234567",
+        "900719.9254740993",
+        "1.8446744073709551617",
+    ] {
         let number: f64 = text.parse().unwrap();
         assert_eq!(read(&format!("M{text} 1")).unwrap().1[0][0].to_bits(), number.to_bits(), "{text}");
     }
