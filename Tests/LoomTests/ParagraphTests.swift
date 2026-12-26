@@ -440,6 +440,9 @@ final class ParagraphTests: XCTestCase {
         XCTAssertEqual(line.glyphs.map(\.range.location), [9, 8, 7, 6, 4, 5])
         let cut = line.truncated(maxWidth: 50, reserve: 0, truncation: .end) { content("…").breaker().rest(at: 0) }.line
         XCTAssertEqual(cut.glyphs.map { $0.isToken ? -1 : $0.range.location }, [-1, 7, 6, 4, 5])
+        let moved = line.moved(by: 3).truncated(maxWidth: 50, reserve: 0, truncation: .end) { content("…").breaker().rest(at: 0) }.line
+        XCTAssertEqual(moved.glyphs.map(\.isRightToLeft), cut.glyphs.map(\.isRightToLeft))
+        XCTAssertEqual(content("שלו\nab ").breaker().line(at: 4, count: 3).glyphs.map(\.x), [0, 10, 20])
     }
 
     func testTabsReachTheStopsOfTheirLine() {

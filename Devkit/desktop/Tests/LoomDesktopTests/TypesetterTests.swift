@@ -187,6 +187,7 @@ final class TypesetterTests: XCTestCase {
         let shaper = LabelShaper(try Palette(file: nil, name: "light")), done = expectation(description: "breaks"), text = "see https://t.me/a :) and 1/2"
         let breaks = shaper.lineBreaks(in: text)
         XCTAssertEqual(breaks, [4, 12, 17, 22, 26, 29])
+        XCTAssertEqual(shaper.readingParts(of: "שלום 12").map(\.level), [1, 2])
         DispatchQueue.global().async {
             XCTAssertEqual(shaper.lineBreaks(in: text), breaks)
             done.fulfill()
