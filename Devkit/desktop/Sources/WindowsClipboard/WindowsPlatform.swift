@@ -195,23 +195,20 @@ public final class WindowsPlatform: HostServices {
         WindowsIdleTime(lastInput: { UInt32(exactly: loom_idle_last_input()) }, ticks: { loom_idle_ticks() })
     }
 
+    static func place(_ name: String, of app: String) -> URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?.appendingPathComponent(app).appendingPathComponent(name)
+    }
+
     static func secrets(app: String, earlier: String? = nil) -> PlatformSecrets? {
-        func folder(_ app: String) -> PlatformSecrets? {
-            FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first.map {
-                WindowsSecrets(folder: $0.appendingPathComponent(app).appendingPathComponent("Secrets"), protection: HostDataProtection())
-            }
-        }
-        guard let own = folder(app) else { return nil }
-        guard let earlier, earlier != app, let old = folder(earlier),
-              let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else { return own }
-        return InheritedSecrets(own: own, earlier: old, taken: base.appendingPathComponent(app).appendingPathComponent("secrets-from-" + earlier))
+        func secrets(_ app: String) -> PlatformSecrets? { place("Secrets", of: app).map { WindowsSecrets(folder: $0, protection: HostDataProtection()) } }
+        guard let own = secrets(app) else { return nil }
+        guard let earlier, earlier != app, let old = secrets(earlier), let taken = place("secrets-from-" + earlier, of: app) else { return own }
+        return InheritedSecrets(own: own, earlier: old, taken: taken)
     }
 
     static func webViews(app: String) -> PlatformWebViews? {
         guard HostWebViews.isAvailable else { return nil }
-        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first.map {
-            WindowsWebViews(host: HostWebViews(folder: $0.appendingPathComponent(app).appendingPathComponent("Web")))
-        }
+        return place("Web", of: app).map { WindowsWebViews(host: HostWebViews(folder: $0)) }
     }
 
     public static var describeUnread: (Int32) -> String = { "\($0) unread" }
@@ -223,6 +220,7 @@ public final class WindowsPlatform: HostServices {
         let idle = systemIdleTime()
         WindowsPlatform.idle = idle
         loom_input_observe { WindowsPlatform.idle?.inputReceived() }
+        if let shaders = place("Shaders", of: app) { loom_host_keep_shaders(shaders.path) }
         let notifications = HostToastBus.connect(app: app, name: name, icon: icon).map { WindowsNotificationCenter(bus: $0, deliver: onMain) }
         let platform = WindowsPlatform(NativeOwner(), notifications: notifications, idle: { idle.current }, tray: NativeTray.shared,
                                        appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain),

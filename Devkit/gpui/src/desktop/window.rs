@@ -68,6 +68,8 @@ const UNDRAWN: Duration = Duration::from_secs(2);
 thread_local! {
     static ATTEND: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static IDENTITY: RefCell<Option<String>> = const { RefCell::new(None) };
+    #[cfg(target_os = "windows")]
+    static SHADERS: RefCell<Option<std::path::PathBuf>> = const { RefCell::new(None) };
     static PASTE: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
     static PRESENCE: RefCell<Vec<extern "C" fn(bool, bool)>> = const { RefCell::new(Vec::new()) };
     static SCROLL_START: Cell<Option<extern "C" fn()>> = const { Cell::new(None) };
@@ -1115,6 +1117,12 @@ pub fn loom_host_identify(id: char_p::Ref<'_>) {
     IDENTITY.set(Some(id.to_str().to_owned()));
 }
 
+#[cfg(target_os = "windows")]
+#[ffi_export]
+pub fn loom_host_keep_shaders(folder: char_p::Ref<'_>) {
+    SHADERS.set(Some(folder.to_str().into()));
+}
+
 #[ffi_export]
 pub fn loom_host_title(text: char_p::Ref<'_>) {
     PENDING.with_borrow_mut(|p| p.title = Some(text.to_str().to_owned()));
@@ -1266,6 +1274,10 @@ pub fn loom_host_run(
         text::install_platform(platform.text_system());
         let app = gpui::Application::with_platform(platform).with_quit_mode(gpui::QuitMode::LastWindowClosed);
         app.run(move |cx: &mut App| {
+            #[cfg(target_os = "windows")]
+            if let Some(folder) = SHADERS.take() {
+                cx.set_shader_cache_directory(folder);
+            }
             load_fonts(cx);
             #[cfg(target_os = "windows")]
             super::displays::watch(cx);
@@ -1757,6 +1769,8 @@ pub fn loom_host_quit() {
     PENDING.with_borrow_mut(|p| p.quit = true);
 }
 
+#[cfg(all(test, target_os = "windows"))]
+mod shader_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod start_tests;
 #[cfg(all(test, target_os = "linux"))]

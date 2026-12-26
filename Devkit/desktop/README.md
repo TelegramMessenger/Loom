@@ -731,6 +731,10 @@ Run `/usr/bin/python3 Tests/session/linux.py swift test --filter SessionTests` i
 
 `Platform.current.secrets` keeps each secret in a file of its own under `%LOCALAPPDATA%\<app>\Secrets`, where `<app>` is the ID given to `WindowsPlatform.install(app:name:)`. Windows encrypts it for the signed-in user through `DataProtectionProvider`. A file copied to another user or renamed to another service or account doesn't open. The names of services and accounts are not encrypted.
 
+## Windows glass shaders
+
+Direct3D has no cache for compiled shaders, so LoomDesktop keeps those of the glass in `%LOCALAPPDATA%\<app>\Shaders`, and the second start has glass from its first frames. A damaged or missing file is compiled and written again. `cargo test --features capture --lib shader_tests -- --ignored` in `Devkit/gpui` opens a window and checks that the files are there.
+
 ## Windows signatures
 
 `Platform.current.codeSigning` is `WindowsCodeSigning` of PlatformServices. It checks an RSA or ECDSA signature over SHA-256 with the certificate that the caller gives, and reads the signer of a program from its embedded Authenticode signature. LoomDesktop starts no helpers from signed folders, so `service` returns `nil`.
