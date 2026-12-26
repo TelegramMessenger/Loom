@@ -326,9 +326,32 @@ fn mapped(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
 
 fn model_maps(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
     use loom_raster_3d::{Binding, Coverage, Gloss, IDENTITY, Light, Texture, Wrap, WrapMode};
-    if input.count()? == 0 {
+    let mode = input.count()?;
+    if mode == 0 {
         return Ok(());
     }
+    let mut transform = IDENTITY;
+    let mut style = 0;
+    let mut set = 0;
+    let mut bones = Vec::new();
+    if mode == 2 {
+        transform = input.matrix()?;
+        scene.view.right = input.vector()?;
+        scene.view.up = input.vector()?;
+        style = input.byte()?;
+        set = scene.ascii_sets.index(input.vector()?, input.vector()?);
+        for _ in 0..input.count()? {
+            bones.push(input.matrix()?);
+        }
+        for _ in 0..input.count()? {
+            let a = input.vector()?;
+            let radius = input.float()?;
+            let b = input.vector()?;
+            input.float()?;
+            scene.view.light.contacts.push(loom_raster_3d::Contact::new(a, b, radius));
+        }
+    }
+    let pose = Arc::from(bones);
     let linear = input.count()? != 0;
     if linear {
         scene.view.linear = true;
@@ -386,7 +409,15 @@ fn model_maps(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
                 ..Gloss::default()
             });
         }
+        let mut skinned = false;
+        if mode == 2 {
+            surface.culls &= input.byte()? == 0;
+            skinned = input.byte()? != 0;
+            surface.ascii_style = style;
+            surface.ascii_set = set;
+        }
         let mut vertices = Vec::new();
+        let mut bindings = Vec::new();
         for _ in 0..input.count()? {
             vertices.push(Vertex {
                 position: input.vector()?,
@@ -394,6 +425,16 @@ fn model_maps(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
                 color: input.word()?,
                 uv: input.vector()?,
             });
+            if mode == 2 {
+                let mut joints = [0; 4];
+                for joint in &mut joints {
+                    *joint = input.word()?.try_into()?;
+                }
+                let weights = input.vector()?;
+                let packed = input.word()?;
+                let card = [packed as i16, (packed >> 16) as i16];
+                bindings.push(Binding { joints, weights, card });
+            }
         }
         let mut indices = Vec::new();
         for _ in 0..input.count()? {
@@ -402,10 +443,11 @@ fn model_maps(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
         let mesh = if linear {
             Mesh::new(vertices, indices)?
         } else {
-            let bindings = vec![Binding::default(); vertices.len()];
+            bindings.resize(vertices.len(), Binding::default());
             Mesh::model(vertices, indices, bindings)?
         };
-        scene.instances.push(Instance { mesh, color, surface, transform: IDENTITY });
+        let mesh = if skinned { mesh.posed(Arc::clone(&pose))? } else { mesh };
+        scene.instances.push(Instance { mesh, color, surface, transform });
     }
     Ok(())
 }

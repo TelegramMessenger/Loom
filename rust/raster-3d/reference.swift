@@ -219,8 +219,8 @@ struct Picture {
         }
         data.count(maps == nil ? 0 : 1)
         maps?.write(to: &data)
-        data.count(model == nil ? 0 : 1)
-        model?.write(to: &data)
+        data.count(model == nil ? 0 : model?.rig == nil ? 1 : 2)
+        model?.write(to: &data, view)
         data.count(detail == nil ? 0 : 1)
         detail?.write(to: &data)
     }
@@ -512,10 +512,11 @@ struct ModelMaps {
     let asset: Model3DAsset
     let textures: [ModelPreviewPayload.Texture]
     var linear = false
+    var rig: Node3D?
 
     func paint(_ raster: Prepared, _ view: SceneView3D) {
-        let scene = Scene3DModel(), node = Node3D(Element(node: 0, kind: .rect, scope: .empty))
-        node.become(.model)
+        let scene = Scene3DModel(), node = rig ?? Node3D(Element(node: 0, kind: .rect, scope: .empty))
+        if rig == nil { node.become(.model) }
         node.modelAsset = asset
         node.hasBounds = true
         node.lo = asset.lo
@@ -530,7 +531,22 @@ struct ModelMaps {
         }
     }
 
-    func write(to data: inout Data) {
+    func write(to data: inout Data, _ view: SceneView3D) {
+        if let node = rig {
+            data.matrix(node.instance)
+            data.vector(view.right)
+            data.vector(view.up)
+            data.append(node.asciiStyle)
+            data.vector(F4(node.asciiExposure, node.asciiFill, node.asciiEdges ? 0 : 1, node.asciiDetail))
+            data.vector(node.asciiTint)
+            let pose = node.animPlayer?.skinMatrices ?? []
+            data.count(pose.count)
+            for transform in pose { data.matrix(transform) }
+            let contacts = view.lighting.contacts
+            data.count(contacts.count)
+            let packed = contacts.packed
+            for i in 0..<(contacts.count * 8) { data.float(packed[i]) }
+        }
         data.count(linear ? 1 : 0)
         data.count(textures.count)
         for image in textures {
@@ -558,6 +574,10 @@ struct ModelMaps {
             case let .mask(cutoff): data.count(1); data.float(cutoff)
             case .blend: data.count(2)
             }
+            if rig != nil {
+                data.append(mesh.hasCards ? 1 : 0)
+                data.append(mesh.isSkinned ? 1 : 0)
+            }
             data.count(mesh.vertices.count)
             for v in mesh.vertices {
                 data.vector(F3(v.px, v.py, v.pz))
@@ -565,6 +585,11 @@ struct ModelMaps {
                 data.word(linear ? 0xffff_ffff : ~v.pad1)
                 data.float(v.u)
                 data.float(v.v)
+                if rig != nil {
+                    for joint in [v.j0, v.j1, v.j2, v.j3] { data.word(UInt32(joint)) }
+                    data.vector(F4(v.w0, v.w1, v.w2, v.w3))
+                    data.word(v.pad0)
+                }
             }
             data.count(mesh.indices.count)
             for index in mesh.indices { data.word(index) }
@@ -627,6 +652,73 @@ func models(_ random: inout Random) -> [Picture] {
         }
     }
     return result
+}
+
+func rigged(_ send: (Picture) -> Void) {
+    typealias Payload = ModelPreviewPayload
+    let skeleton = Payload.Skeleton(joints: [
+        .init(name: "root", parentIndex: -1, bindTranslation: F3(-0.2, 0.1, 0.3)),
+        .init(name: "left", parentIndex: 0, bindRotation: F4(0, 0.28, 0, 0.96)),
+        .init(name: "right", parentIndex: 0, bindTranslation: F3(0.7, 0.2, 0.4), bindScale: F3(1.1, 0.8, 1.5)),
+        .init(name: "tip", parentIndex: 2, bindRotation: F4(0, 0, 0.6, 0.8))
+    ])
+    var random = Random(state: 6328)
+    let normals: [Float] = Array(repeating: [0, 0, 1], count: 4).flatMap { $0 }
+    let quad: [UInt32] = [0, 1, 2, 0, 2, 3]
+    let backdrop = Payload.Mesh(positions: [-3, -3, -1, 3, -3, -1, 3, 3, -1, -3, 3, -1],
+                                normals: normals, texcoords: [], indices: quad, material: 1)
+    let wall = Payload.Material(color: F4(1, 0.93, 0.84, 1), metalness: 0, roughness: 1, texture: -1,
+                                lighting: .lambert, isDoubleSided: false)
+    for i in 0..<48 {
+        let cards = i % 3 != 0, skins = i % 3 != 1, shadows = i & 4 != 0
+        let offsets: [Float] = [-0.8, -0.5, 0.8, -0.5, 0.8, 0.5, -0.8, 0.5]
+        let positions: [Float] = cards ? Array(repeating: 0, count: 12) : [-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]
+        let joints: [UInt16] = Array(repeating: [0, 1, 2, 3], count: 4).flatMap { $0 }
+        let weights: [Float] = [1, 0, 0, 0, 0.75, 0.25, 0, 0, 0.1, 0.2, 0.3, 0.4, 0, 0, 0.8, 0.2]
+        let mesh = Payload.Mesh(positions: positions, normals: normals, texcoords: [], indices: quad, material: 0,
+                                jointIndices: skins ? joints : [], jointWeights: skins ? weights : [], cards: cards ? offsets : [])
+        let material = Payload.Material(color: F4(0.16, 0.7, 0.4, 1), metalness: 0.32, roughness: 0.61, texture: -1,
+                                        lighting: i % 2 == 0 ? .lambert : .physicallyBased, isDoubleSided: i % 5 == 1)
+        let payload = Payload(meshes: shadows ? [mesh, backdrop] : [mesh], materials: [material, wall],
+                              textures: [], skeleton: skins ? skeleton : nil)
+        let asset = try! Model3DAsset(id: "rig", payload: payload)
+        let node = Node3D(Element(node: 0, kind: .rect, scope: .empty))
+        node.become(.model)
+        if skins { node.animPlayer = AnimationPlayer3D(asset: asset) }
+        node.instance = M3D.trs(F3(random.signed(0.3), random.signed(0.3), 0),
+                                F3(random.signed(23), random.signed(33), random.signed(45)), F3(1.2, 0.85, 1))
+        node.asciiStyle = UInt8(i % 8)
+        node.asciiExposure = 1.5
+        node.asciiFill = random.next()
+        node.asciiEdges = i % 2 == 0
+        node.asciiDetail = Float(1 + i % 4)
+        node.asciiTint = F4(0.6, -0.1, 0.05, random.next())
+        let eye = F3(random.signed(3), random.signed(2), 5)
+        var view = camera(eye, size: i % 2 == 0 ? 5 : nil)
+        view.right = simd_normalize(simd_cross(F3(0, 1, 0), eye))
+        view.up = simd_cross(simd_normalize(eye), view.right)
+        view.ascii = i & 8 != 0
+        if skins && i & 2 != 0 {
+            node.modelAsset = asset
+            node.hasBounds = true
+            node.lo = F3(-0.4, -1, 0.25)
+            node.hi = F3(0.4, 1, 1.05)
+            let point = Node3D(Element(node: 1, kind: .rect, scope: .empty))
+            point.become(.light)
+            point.lightKind = .point
+            point.range = 8
+            point.lightColor = F3(0.95, 0.82, 0.64)
+            point.intensity = 1.2
+            point.world = M3D.trs(F3(0.3, 1, 3), .zero, F3(repeating: 1))
+            view.lighting = SceneLighting3D(i & 1 == 0 ? [node] : [node, point], contactTarget: .zero)
+            precondition(view.lighting.contacts.count == 1)
+        }
+        if shadows {
+            view.shadow = SceneShadows3D.fit(direction: view.lighting.direction, viewProj: view.viewProj,
+                                             distance: 7, ortho: i % 2 == 0, fogFar: nil)
+        }
+        send(Picture(width: 96, height: 96, view: view, model: ModelMaps(asset: asset, textures: [], rig: node)))
+    }
 }
 
 struct DetailCase {
@@ -917,6 +1009,7 @@ if args.first == "compare" {
     lighting { $0.send(raster) }
     for picture in mapped() { picture.send(raster) }
     for picture in details() { picture.send(raster) }
+    rigged { $0.send(raster) }
     var random = Random()
     for i in 0..<(Int(args[1]) ?? 0) { randomScene(i, &random).send(raster) }
 } else {
