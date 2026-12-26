@@ -10,6 +10,7 @@ pub const FASTEST: f64 = 16.0;
 const LANES: usize = 8;
 const BATCH: usize = 32;
 const PHASES: usize = 128;
+const WIDEST: usize = 40;
 const STEPS_PER_OCTAVE: f64 = 8.0;
 const NEARLY_ONE: f64 = 1.0027;
 const TRANSITION: f64 = 5.4;
@@ -134,6 +135,9 @@ impl Filter {
         stride: i64,
         output: [&mut [f32]; CHANNELS],
     ) {
+        if stride as u64 & MASK == 0 {
+            return self.read_evenly(windows, fraction, stride, output);
+        }
         let table = self.rows.as_chunks::<2>().0.first_chunk::<{ PHASES }>();
         if let Some(table) = table.filter(|_| self.number == 0) {
             let rows = |phase: usize| &table[phase % PHASES][..];
@@ -146,6 +150,41 @@ impl Filter {
             let vectors = self.half * 2 / LANES;
             let rows = |phase: usize| &self.rows[phase * vectors..][..vectors];
             self.convert(vectors, rows, windows, fraction, stride, output);
+        }
+    }
+
+    fn read_evenly<const CHANNELS: usize>(
+        &self,
+        windows: [&[f32]; CHANNELS],
+        fraction: i64,
+        stride: i64,
+        output: [&mut [f32]; CHANNELS],
+    ) {
+        let vectors = self.half * 2 / LANES;
+        let phase = (fraction as u64 & MASK) * self.phases;
+        let part = (phase & MASK) as f32 * (1.0 / WHOLE as f32);
+        let rows = &self.rows[(phase >> FRACTION_BITS) as usize * vectors..][..vectors];
+        let mut weights = [[0.0; LANES]; WIDEST];
+        for (weights, row) in weights.iter_mut().zip(rows) {
+            *weights = from_fn(|lane| row.weights[lane] + row.slopes[lane] * part);
+        }
+        let weights = &weights[..vectors];
+        let start = (fraction as u64 >> FRACTION_BITS) as usize;
+        let stride = (stride as u64 >> FRACTION_BITS) as usize;
+        for (window, output) in windows.into_iter().zip(output) {
+            let heard = |frame: usize| {
+                window[start + frame * stride..][..vectors * LANES]
+                    .as_chunks::<LANES>()
+                    .0
+            };
+            let (pairs, last) = output.as_chunks_mut::<2>();
+            let done = pairs.len() * 2;
+            for (index, pair) in pairs.iter_mut().enumerate() {
+                *pair = summed(weights, [heard(index * 2), heard(index * 2 + 1)]);
+            }
+            if let [value] = last {
+                [*value] = summed(weights, [heard(done)]);
+            }
         }
     }
 
@@ -185,6 +224,28 @@ impl Filter {
             }
         }
     }
+}
+
+#[inline(always)]
+fn summed<const FRAMES: usize>(weights: &[Lanes], heard: [&[Lanes]; FRAMES]) -> [f32; FRAMES] {
+    let heard = heard.map(|heard| &heard[..weights.len()]);
+    let mut sums = [[0.0; LANES]; FRAMES];
+    for (index, weights) in weights.iter().enumerate() {
+        for (sum, heard) in sums.iter_mut().zip(heard) {
+            for lane in 0..LANES {
+                let sample = weights[lane] * heard[index][lane];
+                sum[lane] = if index == 0 {
+                    sample
+                } else {
+                    sum[lane] + sample
+                };
+            }
+        }
+    }
+    sums.map(|sum| {
+        let near: [f32; 4] = from_fn(|lane| sum[lane] + sum[lane + 4]);
+        (near[0] + near[2]) + (near[1] + near[3])
+    })
 }
 
 #[inline(always)]
