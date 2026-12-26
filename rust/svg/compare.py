@@ -557,10 +557,20 @@ def compare(out, count, seed):
                 different.append((mode, text, decoded(a), decoded(b)))
         if len(different) > 200:
             break
+    unstable = []
+    hashed = {k: v for k, v in env.items() if k != "SWIFT_DETERMINISTIC_HASHING"}
+    for case in list(different):
+        mode, text, _, b = case
+        line = f"{mode} {text.encode('utf-8', 'replace').hex()}\n"
+        answers = {decoded(run(swift, [line], hashed)[0]) for _ in range(40)}
+        if len(answers) > 1 and b in answers:
+            different.remove(case)
+            unstable.append(case)
+    (out / "unstable.txt").write_text("".join(f"mode {m}\n{t!r}\n\n" for m, t, _, _ in unstable), errors="replace")
     written = out / "differences.txt"
     written.write_text("".join(f"mode {m}\n{t!r}\nswift {a}\nrust  {b}\n\n" for m, t, a, b in sorted(different, key=lambda d: len(d[1]))), errors="replace")
     (out / "kinds.txt").write_text("".join(f"{v} {k}\n" for k, v in sorted(kinds.items(), key=lambda i: -i[1])))
-    print(f"seed {seed}: {len(cases)} inputs, {accepted} accepted ({drawn} with drawing), {refused} refused, {crashed} crashed Swift, {len(kinds)} kinds of message, {len(different)} differences")
+    print(f"seed {seed}: {len(cases)} inputs, {accepted} accepted ({drawn} with drawing), {refused} refused, {crashed} crashed Swift, {len(kinds)} kinds of message, {len(different)} differences, {len(unstable)} more where Swift itself answers differently from run to run")
 
 
 def bench(out, swift_only):
