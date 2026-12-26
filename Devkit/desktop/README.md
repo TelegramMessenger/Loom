@@ -481,7 +481,7 @@ swift test --filter LoomDesktopTests
 
 `swift test` needs `libloom_gpui` on the library search path, built with the capture feature.
 
-`Tests/parity/check.py` draws every screen fixture of a Telegram checkout with Core Animation and with GPUI, day and night, and compares the pictures. A picture matches when at most 2% of its pixels differ by more than 40 in a channel. Core Animation's pictures are kept and drawn again when their screens or the command line tool change. `--glass metal` compares the glass that GPUI draws with LoomUI's Metal glass, and `--sheets` saves both pictures with their difference:
+`Tests/parity/check.py` draws every screen fixture of a Telegram checkout with Core Animation and with GPUI, day and night, and compares the pictures. A picture matches when at most 2% of its pixels differ by more than 40 in a channel. Core Animation's pictures are cached only when the reference inputs are known: run the executable named `loomc-telegram` with `LOOM_LAYOUT_RESOURCES` set to the absolute `packages/LoomTelegram/Sources/LoomTelegram/Resources` directory of the tested checkout. The cache includes the contents of the screens, related resources, theme, strings and command line tool. Otherwise the references are drawn again on every run rather than reusing pictures with unknown source provenance. Use a fresh `--work` directory if system fonts or display settings change. `--glass metal` compares the glass that GPUI draws with LoomUI's Metal glass, and `--sheets` saves both pictures with their difference:
 
 ```sh
 python3 -B Tests/parity/check.py ../telegram-macos --cli loomc-telegram --desktop dist/LoomDesktop --work out/parity --glass metal --sheets
