@@ -124,7 +124,7 @@ public final class WindowsPlatform: HostServices {
             return (layer, layer)
         }, schedule: HostScreenShare.repeating)
         captureProtection = WindowsCaptureProtection(build: ProcessInfo.processInfo.operatingSystemVersion.patchVersion) { loom_shield_window(UInt64($0), $1) }
-        filePanels = WindowsFilePanels(driver: HostFileDialogs(), deliver: Self.onMain)
+        filePanels = WindowsFilePanels(driver: HostFileDialogs(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 }), deliver: Self.onMain)
         let previewBus = filePreviews ?? HostFilePreviews(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 })
         self.filePreviews = WindowsFilePreviews(bus: previewBus, workspace: workspace, deliver: Self.onMain)
         sharing = DesktopSharing(transport: HostShare())
