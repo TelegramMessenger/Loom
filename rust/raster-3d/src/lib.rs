@@ -8,6 +8,7 @@ mod gloss;
 mod glyph;
 mod grass;
 mod lane;
+mod layers;
 mod lighting;
 mod material;
 pub mod math;

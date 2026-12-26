@@ -267,6 +267,7 @@ pub(crate) struct Frame {
     pub casters: Vec<[f32; 3]>,
     pub triangles: Vec<Triangle>,
     pub faces: Vec<Face>,
+    pub layers: crate::layers::Layers,
     flat_color: Option<u32>,
     discarded: usize,
     pub surfaces: Vec<Surface>,
@@ -291,6 +292,7 @@ impl Frame {
             + self.blends.bytes()
             + self.shadow.bytes()
             + self.light.bytes()
+            + self.layers.bytes()
             + self.faces.capacity() * size_of::<Face>()
             + self.triangles.capacity() * size_of::<Triangle>()
             + self.surfaces.capacity() * size_of::<Surface>()
@@ -444,27 +446,33 @@ impl Frame {
         if scene.instances.len() > 20_000 {
             return Err(Error::Limit);
         }
-        for object in &scene.instances {
-            let indices = object.mesh.indices();
-            let count = indices.len() / 3;
-            if count == 0 || count > budget {
-                continue;
-            }
-            budget -= count;
-            self.casters.clear();
-            let base = if compact {
-                self.place_flat(object, view.view_proj)?;
-                0
-            } else if !self.linear
-                && let Some(bindings) = &object.mesh.0.model
-            {
-                self.place_model(object, bindings, view)?
-            } else {
-                self.place(object, view.view_proj)?
-            };
-            self.add_surface(object, base, &scene.detail)?;
-            if compact {
-                self.discarded += self.vertices.len();
+        self.layers.clear();
+        if compact && self.prepare_layers(scene, budget)? {
+            self.surfaces.extend(scene.instances.iter().map(|i| i.surface.clone()));
+        } else {
+            self.layers.clear();
+            for object in &scene.instances {
+                let indices = object.mesh.indices();
+                let count = indices.len() / 3;
+                if count == 0 || count > budget {
+                    continue;
+                }
+                budget -= count;
+                self.casters.clear();
+                let base = if compact {
+                    self.place_flat(object, view.view_proj)?;
+                    0
+                } else if !self.linear
+                    && let Some(bindings) = &object.mesh.0.model
+                {
+                    self.place_model(object, bindings, view)?
+                } else {
+                    self.place(object, view.view_proj)?
+                };
+                self.add_surface(object, base, &scene.detail)?;
+                if compact {
+                    self.discarded += self.vertices.len();
+                }
             }
         }
         if compact {
@@ -492,6 +500,19 @@ impl Frame {
             }));
         }
         Ok(false)
+    }
+
+    fn prepare_layers(&mut self, scene: &Scene, budget: usize) -> Result<bool, Error> {
+        if !self.layers.begin(scene, budget, self.bands.len()) {
+            return Ok(false);
+        }
+        for object in &scene.instances {
+            self.place_flat(object, scene.view.view_proj)?;
+            if !self.layers.add(object, &self.vertices, self.flat_color.unwrap_or(self.clear), self.half) {
+                return Ok(false);
+            }
+        }
+        Ok(self.layers.finish(&mut self.bands))
     }
 
     fn place_flat(&mut self, object: &Instance, projection: Matrix) -> Result<(), Error> {

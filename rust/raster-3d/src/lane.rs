@@ -2,7 +2,7 @@ use crate::geometry::Face;
 use crate::{BAND, Coverage, Pass, Triangle, blend, gloss, material::opacity};
 use std::ops::Range;
 
-const X: [f32; 4] = [0.375, 0.875, 0.125, 0.625];
+pub(crate) const X: [f32; 4] = [0.375, 0.875, 0.125, 0.625];
 const Y: [f32; 4] = [0.125, 0.375, 0.625, 0.875];
 
 #[derive(Default)]
@@ -11,6 +11,7 @@ pub(crate) struct Lane {
     owner: Vec<[u32; 4]>,
     centers: Vec<u32>,
     samples: Vec<[u32; 4]>,
+    events: crate::layers::Events,
 }
 
 impl Triangle {
@@ -75,7 +76,7 @@ struct Span {
 }
 
 #[inline]
-fn average(colors: [u32; 4]) -> u32 {
+pub(crate) fn average(colors: [u32; 4]) -> u32 {
     let mut rb = 0x0002_0002;
     let mut ga = rb;
     for c in colors {
@@ -123,7 +124,9 @@ impl Pass<'_> {
 
 impl Lane {
     pub fn bytes(&self) -> usize {
-        16 * (self.depth.capacity() + self.owner.capacity() + self.samples.capacity()) + 4 * self.centers.capacity()
+        self.events.bytes()
+            + 16 * (self.depth.capacity() + self.owner.capacity() + self.samples.capacity())
+            + 4 * self.centers.capacity()
     }
 
     pub fn draw(&mut self, frame: &Pass<'_>, top: usize, pixels: &mut [u8], depth: &mut [f32], info: &mut [[u8; 4]]) {
@@ -283,6 +286,10 @@ impl Lane {
         let cards = frame.cards.draws(top / BAND);
         if ids.is_empty() && !cards {
             rows.fill(frame.clear.to_le_bytes());
+            return;
+        }
+        if frame.layers.active() {
+            self.events.paint(frame, ids, top, rows);
             return;
         }
         let direct = frame.flat

@@ -1,0 +1,377 @@
+use crate::{
+    BAND, Frame, Instance, Matrix, Projected, Scene,
+    geometry::Edge,
+    lane::{X, average},
+};
+use std::ops::Range;
+
+type Basis = [[f64; 4]; 4];
+
+fn basis(view: Matrix) -> Option<Basis> {
+    let mut a = view.map(|col| col.map(f64::from));
+    let mut b = crate::IDENTITY.map(|col| col.map(f64::from));
+    for i in 0..4 {
+        let pivot = (i..4).max_by(|&j, &k| a[j][i].abs().total_cmp(&a[k][i].abs()))?;
+        a.swap(i, pivot);
+        b.swap(i, pivot);
+        let d = a[i][i];
+        if d == 0. || !d.is_finite() {
+            return None;
+        }
+        a[i] = a[i].map(|x| x / d);
+        b[i] = b[i].map(|x| x / d);
+        for j in 0..4 {
+            if j != i {
+                let d = a[j][i];
+                for k in 0..4 {
+                    a[j][k] -= d * a[i][k];
+                    b[j][k] -= d * b[i][k];
+                }
+            }
+        }
+    }
+    let scale = b.iter().flatten().fold(0f64, |m, v| m.max(v.abs()));
+    if b.iter().flatten().any(|v| !v.is_finite()) || !scale.is_finite() || scale == 0. {
+        return None;
+    }
+    Some(b.map(|col| col.map(|v| v / scale)))
+}
+
+#[derive(Default)]
+pub(crate) struct Layers {
+    basis: Basis,
+    layers: Vec<Layer>,
+    edges: Vec<Boundary>,
+    exceptions: Vec<Exception>,
+    points: Vec<Point>,
+    pending: Vec<[u32; 2]>,
+    slots: Vec<u32>,
+}
+
+#[derive(Clone, Copy)]
+struct Point {
+    xy: [f64; 2],
+    z: f64,
+    corner: bool,
+}
+
+struct Layer {
+    low: [f64; 3],
+    high: [f64; 3],
+    edges: Range<usize>,
+    exceptions: Range<usize>,
+    rows: Range<usize>,
+    color: u32,
+}
+
+struct Boundary {
+    start: f64,
+    slope: f64,
+    rows: Range<usize>,
+    right: i32,
+}
+
+struct Exception {
+    edges: [Edge; 3],
+    rows: Range<usize>,
+}
+
+fn order(layers: &mut [Layer], z: [f64; 4], depth: usize) -> bool {
+    if layers.len() < 2 {
+        return true;
+    }
+    if depth == 32 {
+        return false;
+    }
+    for i in [2, 1, 0] {
+        layers.sort_unstable_by(|a, b| a.low[i].total_cmp(&b.low[i]));
+        let mut high = layers[0].high[i];
+        let mut split = 0usize;
+        let mut plane = 0.;
+        for (j, l) in layers.iter().enumerate().skip(1) {
+            if high < l.low[i] && (split == 0 || j.abs_diff(layers.len() / 2) < split.abs_diff(layers.len() / 2)) {
+                plane = (high + l.low[i]) * 0.5;
+                split = j;
+            }
+            high = high.max(l.high[i]);
+        }
+        if split != 0 {
+            let (left, right) = layers.split_at_mut(split);
+            let reverse = z[i] > plane * z[3];
+            let n = right.len();
+            if !order(left, z, depth + 1) || !order(right, z, depth + 1) {
+                return false;
+            }
+            if reverse {
+                layers.rotate_right(n);
+            }
+            return true;
+        }
+    }
+    false
+}
+
+impl Layers {
+    pub fn bytes(&self) -> usize {
+        self.layers.capacity() * size_of::<Layer>()
+            + self.edges.capacity() * size_of::<Boundary>()
+            + self.exceptions.capacity() * size_of::<Exception>()
+            + self.points.capacity() * size_of::<Point>()
+            + self.pending.capacity() * 8
+            + self.slots.capacity() * 4
+    }
+
+    pub fn clear(&mut self) {
+        self.layers.clear();
+        self.edges.clear();
+        self.exceptions.clear();
+    }
+
+    pub fn active(&self) -> bool {
+        !self.layers.is_empty()
+    }
+
+    pub fn begin(&mut self, scene: &Scene, budget: usize, bands: usize) -> bool {
+        if scene.instances.len() > 2048 {
+            return false;
+        }
+        let mut count = 0;
+        for obj in &scene.instances {
+            let n = obj.mesh.indices().len() / 3;
+            if !obj.surface.culls || !(96..=4096).contains(&n) || obj.mesh.vertices().len() > 4096 {
+                return false;
+            }
+            count += n;
+        }
+        if count > budget.min(262144) || count * bands > 64 * 1024 * 1024 {
+            return false;
+        }
+        let Some(b) = basis(scene.view.view_proj) else {
+            return false;
+        };
+        self.basis = b;
+        self.slots.resize(2048, 0);
+        true
+    }
+
+    pub fn add(&mut self, obj: &Instance, vertices: &[Projected], color: u32, half: [f32; 2]) -> bool {
+        let mut low = [f64::INFINITY; 3];
+        let mut high = [f64::NEG_INFINITY; 3];
+        let mut top = usize::MAX;
+        let mut bottom = 0;
+        let mut tol = 2e-6f64;
+        self.points.clear();
+        self.pending.clear();
+        self.slots.fill(0);
+        for v in vertices {
+            let [x, y, z, _] = v.screen;
+            if v.code & !15 != 0 || x.abs() > 4096. || y.abs() > 4096. || z > 0.9999 {
+                return false;
+            }
+            let x8 = (x * 256.) as i32 & 255;
+            let y8 = (y * 256.) as i32 & 255;
+            let corner = matches!((x8, y8), (96, 32) | (224, 96) | (32, 160) | (160, 224));
+            self.points.push(Point { xy: [x as f64, y as f64], z: z as f64, corner });
+        }
+        let exceptions = self.exceptions.len();
+        let edges = self.edges.len();
+        let row = |y: f64| ((y * 256.) as i32 + 31).max(0) as usize / 64;
+        for &[a, b, c] in obj.mesh.indices().as_chunks::<3>().0 {
+            let [p, q, r] = [a, c, b].map(|i| self.points[i as usize]);
+            let [x, y] = p.xy;
+            let [u, v] = q.xy;
+            let [s, t] = r.xy;
+            let area = (u - x) * (t - y) - (v - y) * (s - x);
+            if area <= 0. {
+                continue;
+            }
+            let w = x.max(u.max(s)) - x.min(u.min(s));
+            let h = y.max(v.max(t)) - y.min(v.min(t));
+            let dz = p.z.max(q.z.max(r.z)) - p.z.min(q.z.min(r.z));
+            let error = (2e-10 * (w + h) + 2e-6 * dz * (w + 1.) * (h + 1.)) / area;
+            tol = tol.max(error + 1e-6);
+            if p.corner || q.corner || r.corner {
+                let first = row(y.min(v.min(t)));
+                let end = row(y.max(v.max(t))) + 1;
+                top = top.min(first);
+                bottom = bottom.max(end);
+                self.exceptions.push(Exception {
+                    edges: [Edge::new(p.xy, q.xy), Edge::new(q.xy, r.xy), Edge::new(r.xy, p.xy)],
+                    rows: first..end,
+                });
+                continue;
+            }
+            for [i, j] in [[a, c], [c, b], [b, a]] {
+                let key = i.min(j).wrapping_mul(397) ^ i.max(j).wrapping_mul(47);
+                let slot = &mut self.slots[key as usize & 2047];
+                if *slot != 0 {
+                    let link = &mut self.pending[*slot as usize - 1];
+                    if *link == [j, i] {
+                        *link = [0, 0];
+                        *slot = 0;
+                        continue;
+                    }
+                }
+                self.pending.push([i, j]);
+                *slot = self.pending.len() as u32;
+            }
+        }
+        if tol >= 0.0001 {
+            return false;
+        }
+        for &[i, j] in &self.pending {
+            if i == j {
+                continue;
+            }
+            let [x, y] = self.points[i as usize].xy;
+            let [u, v] = self.points[j as usize].xy;
+            let first = row(y.min(v));
+            let end = row(y.max(v));
+            if first >= end {
+                continue;
+            }
+            top = top.min(first);
+            bottom = bottom.max(end);
+            self.edges.push(Boundary {
+                start: -(v * x - u * y) / (y - v),
+                slope: -(u - x) / (y - v),
+                rows: first..end,
+                right: i32::from(y < v),
+            });
+        }
+        if top >= bottom {
+            return true;
+        }
+        if self.edges.len() - edges > obj.mesh.indices().len() / 2 || self.exceptions.len() > 4096 {
+            return false;
+        }
+        let [a, b, c, d] = self.basis;
+        let [hw, hh] = half.map(f64::from);
+        for p in &self.points {
+            let x = p.xy[0] / hw - 1.;
+            let y = 1. - p.xy[1] / hh;
+            let h: [f64; 4] = std::array::from_fn(|i| a[i] * x + b[i] * y + c[i] * p.z + d[i]);
+            for delta in [-tol, tol] {
+                let denom = h[3] + delta * c[3];
+                if !denom.is_finite() || denom < 1e-5 {
+                    return false;
+                }
+                let inv = 1. / denom;
+                for i in 0..3 {
+                    let value = (h[i] + delta * c[i]) * inv;
+                    low[i] = low[i].min(value);
+                    high[i] = high[i].max(value);
+                }
+            }
+        }
+        for i in 0..3 {
+            if !(low[i] >= -1000. && high[i] <= 1000.) {
+                return false;
+            }
+            low[i] -= 0.0002;
+            high[i] += 0.0002;
+        }
+        self.layers.push(Layer {
+            low,
+            high,
+            edges: edges..self.edges.len(),
+            exceptions: exceptions..self.exceptions.len(),
+            rows: top..bottom,
+            color,
+        });
+        true
+    }
+
+    pub fn finish(&mut self, bands: &mut [Vec<u32>]) -> bool {
+        if !order(&mut self.layers, self.basis[2], 0) {
+            return false;
+        }
+        for (i, l) in self.layers.iter().enumerate() {
+            let first = (l.rows.start / (4 * BAND)).min(bands.len());
+            let end = l.rows.end.div_ceil(4 * BAND).min(bands.len());
+            for band in &mut bands[first..end] {
+                band.push(i as u32);
+            }
+        }
+        true
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Events {
+    rows: Vec<Vec<i32>>,
+    colors: Vec<u32>,
+}
+
+impl Events {
+    pub fn bytes(&self) -> usize {
+        self.colors.capacity() * 4
+            + self.rows.capacity() * size_of::<Vec<i32>>()
+            + self.rows.iter().map(|r| r.capacity() * 4).sum::<usize>()
+    }
+    pub fn paint(&mut self, frame: &Frame, ids: &[u32], top: usize, pixels: &mut [[u8; 4]]) {
+        let width = frame.width;
+        let start = top * 4;
+        let end = start + pixels.len() / width * 4;
+        self.rows.resize_with(BAND * 4, Vec::new);
+        self.colors.resize(width * BAND * 4, frame.clear);
+        self.colors[..pixels.len() * 4].fill(frame.clear);
+        let at = |s: usize| s as u32 as f64 * 0.25 + 0.125;
+        let whole = |x: f64| {
+            let i = x as i32;
+            (i.saturating_add(i32::from((i as f64) < x))).clamp(0, width as i32)
+        };
+        for &id in ids {
+            let l = &frame.layers.layers[id as usize];
+            for edge in &frame.layers.edges[l.edges.clone()] {
+                for s in edge.rows.start.max(start)..edge.rows.end.min(end) {
+                    let x = edge.start + edge.slope * at(s) - X[s % 4] as f64;
+                    self.rows[s - start].push(whole(x) * 2 + edge.right);
+                }
+            }
+            for tri in &frame.layers.exceptions[l.exceptions.clone()] {
+                for s in tri.rows.start.max(start)..tri.rows.end.min(end) {
+                    let mut left = 0.;
+                    let mut right = width as f64;
+                    for e in tri.edges {
+                        e.clip(at(s), X[s % 4] as f64, &mut left, &mut right);
+                    }
+                    let a = whole(left);
+                    let b = whole(right);
+                    if a < b {
+                        self.rows[s - start].extend([a * 2, b * 2 + 1]);
+                    }
+                }
+            }
+            for s in l.rows.start.max(start)..l.rows.end.min(end) {
+                let row = s - start;
+                let events = &mut self.rows[row];
+                if events.is_empty() {
+                    continue;
+                }
+                events.sort_unstable();
+                let mut level = 0;
+                let mut first = 0;
+                for &event in events.iter() {
+                    let x = event as usize / 2;
+                    if level == 0 {
+                        first = x;
+                    }
+                    level += 1 - 2 * (event & 1);
+                    if level == 0 {
+                        self.colors[row * width + first..row * width + x].fill(l.color);
+                    }
+                }
+                events.clear();
+            }
+        }
+        for (line, block) in pixels.chunks_exact_mut(width).zip(self.colors.chunks_exact(width * 4)) {
+            let (a, rest) = block.split_at(width);
+            let (b, rest) = rest.split_at(width);
+            let (c, d) = rest.split_at(width);
+            for ((((pixel, &a), &b), &c), &d) in line.iter_mut().zip(a).zip(b).zip(c).zip(d) {
+                *pixel = average([a, b, c, d]).to_le_bytes();
+            }
+        }
+    }
+}
