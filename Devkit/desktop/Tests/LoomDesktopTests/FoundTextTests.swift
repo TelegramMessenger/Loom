@@ -4,10 +4,8 @@ import Foundation
 import LoomCompiler
 import LoomCore
 import XCTest
-#if LOOM_PORTABLE
 import LoomNavigation
 @testable import LoomUI
-#endif
 
 final class FoundTextTests: XCTestCase {
     private typealias Glyph = (range: NSRange, rect: CGRect, line: Int)
@@ -171,7 +169,6 @@ final class FoundTextTests: XCTestCase {
         XCTAssertTrue(screen.painter.found.isEmpty)
     }
 
-    #if LOOM_PORTABLE
     private final class Pictures: LoomImageSource {
         var asked = 0
         func handles(_ name: String) -> Bool { name == "photo" }
@@ -277,5 +274,4 @@ final class FoundTextTests: XCTestCase {
         let next = view.renderedTextSnapshot()
         XCTAssertLessThan(try XCTUnwrap(view.rects(for: try XCTUnwrap(next.matches("needle").first)).first).minY, place.minY)
     }
-    #endif
 }

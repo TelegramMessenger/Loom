@@ -2,9 +2,7 @@
 @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
-#if LOOM_PORTABLE
 import LoomUI
-#endif
 import XCTest
 
 final class SwipeTests: XCTestCase {
@@ -132,7 +130,6 @@ final class SwipeTests: XCTestCase {
         XCTAssertEqual(heard, Array(repeating: -16, count: 10))
     }
 
-    #if LOOM_PORTABLE
     func testAHostSeesClosesAndForbidsAnOpenRow() throws {
         let screen = try list()
         XCTAssertFalse(screen.holdsSwipedRow)
@@ -180,7 +177,6 @@ final class SwipeTests: XCTestCase {
         XCTAssertEqual(shown, ["row0", nil])
         XCTAssertEqual(playing, ["pin true", "pin false"])
     }
-    #endif
 
     func testTheWheelFindsTheScrollViewUncoveredWhenASwipeClosesImmediately() throws {
         let screen = try open("""

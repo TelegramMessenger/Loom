@@ -2,10 +2,8 @@
 @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
-#if LOOM_PORTABLE
 import LoomNavigation
 import LoomUI
-#endif
 import XCTest
 
 final class CubeTests: XCTestCase {
@@ -156,7 +154,6 @@ final class CubeTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(middle["two"]).alpha, 0.5, accuracy: 1e-6)
     }
 
-    #if LOOM_PORTABLE
     private final class HostedPage: LoomHostFramedControl {
         let view = LoomHostView(frame: .zero)
         var mountHost: LoomHost { view }
@@ -235,5 +232,4 @@ final class CubeTests: XCTestCase {
         XCTAssertEqual(endFirst["opacity"]?.asDouble ?? 0, 1, accuracy: 1e-4)
         XCTAssertEqual(LoomHostMotion.isRunning(in: window), LoomHostMotion.isRunning(in: LoomViewWindow(size: stageSize)))
     }
-    #endif
 }

@@ -50,7 +50,6 @@ public extension LoomView {
         set { LoomAppearance.listBackgroundColor = newValue }
     }
     static var windowBridge = LoomWindowBridge.routed
-    static var isWindowLiveSwiping: (LoomPlatformWindow) -> Bool { { windowBridge.inLiveSwiping($0) } }
 }
 
 extension LoomPlatformWindow {

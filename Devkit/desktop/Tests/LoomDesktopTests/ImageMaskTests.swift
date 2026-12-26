@@ -3,9 +3,7 @@
 import LoomCompiler
 import LoomCore
 import XCTest
-#if LOOM_PORTABLE
 import LoomUI
-#endif
 
 final class ImageMaskTests: XCTestCase {
     private let content = """
@@ -50,7 +48,6 @@ final class ImageMaskTests: XCTestCase {
         }
     }
 
-    #if LOOM_PORTABLE
     func testThemeBitmapMaskKeepsAlphaInDayAndNight() throws {
         let width = 120, height = 90
         let name = "theme:RibbonMask"
@@ -136,7 +133,6 @@ final class ImageMaskTests: XCTestCase {
             XCTAssertGreaterThan(Double(texels.filter { $0 == SIMD4(repeating: 255) }.count), 0.95 * 200 * 60 * scale * scale, "\(scale)")
         }
     }
-    #endif
 
     func testMissingImageAndUnsupportedVectorSliceLeaveContentVisible() throws {
         try withIcon { icons in
