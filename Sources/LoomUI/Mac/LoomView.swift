@@ -3954,26 +3954,16 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     private func slide(_ e: Element, _ local: CGPoint) {
         guard !e.style.disabled else { return }
         let (f, width) = sliderFraction(e, local)
-        let preview = LoomSeekBar.scrubValue(e, atX: local.x, width: width, trackFraction: f)
-        switch LoomSeekBar.dragStep(for: e, fraction: f, preview: preview) {
-        case .none:
-            return
+        let layer = e.renderObject as? BarLayer, bar = layer?.linear, isDragging = dragging === e
+        let result = scrubState.drag(e, atX: local.x, width: width, fraction: f, tracksHover: bar != nil && isDragging)
+        if let event = result.hover { runtime.report(event) }
+        switch result.step {
+        case .none: return
         case let .seekPreview(fraction, value):
-            if let l = e.renderObject as? BarLayer, let bar = l.linear {
-                guard dragging === e else { return }
-                if let event = scrubState.updateHoverValue(on: e, to: value) { runtime.report(event) }
-                runtime.reportScrub(.move, value, of: e)
-                bar.scrub(CGFloat(fraction), bounds: l.bounds, scale: l.contentsScale)
-            } else {
-                runtime.reportScrub(.move, value, of: e)
-            }
-        case let .seekLive(value):
-            if (e.renderObject as? BarLayer)?.linear != nil, dragging === e,
-               let event = scrubState.updateHoverValue(on: e, to: preview) {
-                runtime.report(event)
-            }
-            setSlider(e, value)
-        case let .knob(value), let .step(value):
+            guard bar == nil || isDragging else { return }
+            runtime.reportScrub(.move, value, of: e)
+            if let layer { bar?.scrub(CGFloat(fraction), bounds: layer.bounds, scale: layer.contentsScale) }
+        case let .seekLive(value), let .knob(value), let .step(value):
             setSlider(e, value)
         }
     }
@@ -5463,11 +5453,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func colorPickerMouseDown(_ p: CGPoint) -> Bool {
         guard let l = colorPicker(at: p), let e = l.owner else { return false }
-        colorPickerTracking = e
-        if e.style.disabled {
+        if e.style.disabled || isBusy(e) {
             l.cancelTracking()
             return true
         }
+        colorPickerTracking = e
         nativeChanged(e, .string(l.press(at: l.convert(p, from: content))))
         return true
     }
