@@ -110,8 +110,8 @@ extension LoomAccessibilityHost {
         var role = reader.role(of: e, parsedText: &parsedText) ?? (e.style.onTap == nil ? .group : .button)
         if e.kind == .image, !e.style.checkmark.isEmpty { role = LoomAccessibilityRole(named: e.style.accessibilityRole) ?? .checkBox }
         let spoken = reader.spoken(e, role: role, parsed: parsedText)
-        if let state = spoken.state { role = LoomAccessibilityRole(state) }
-        var info = LoomAccessibilityInfo(role: role, label: spoken.label, value: spoken.value.map { .text($0) }, help: spoken.help.isEmpty ? nil : spoken.help, enabled: !e.style.disabled)
+        if let state = spoken.state { role = state }
+        var info = LoomAccessibilityInfo(role: role == .toggle ? .checkBox : role, label: spoken.label, value: spoken.value.map { .text($0) }, help: spoken.help.isEmpty ? nil : spoken.help, enabled: !e.style.disabled)
         if let isOn = spoken.isOn { (info.label, info.value) = (spoken.labelWithValue, .state(isOn)) }
         if info.value == nil, let number = spoken.number { info.value = .number(number) }
         if e.kind == .text, info.value == nil, role == .staticText { info.value = .text(info.label) }

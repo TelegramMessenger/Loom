@@ -133,7 +133,7 @@ extension Screen {
 
     private func node(_ read: LoomHostAccessibility, owner: AnyObject, frame: CGRect) -> Access.Node {
         let isSecret = read.isSecure || isReadSecretly
-        let role = isSecret ? .secret : read.role.flatMap(Access.Role.init(hosted:)) ?? (viewSpeech?().role).map(Access.Role.init) ?? .group
+        let role = isSecret ? .secret : (read.role.flatMap(LoomAccessibilityRole.init(hosted:)) ?? viewSpeech?().role).map(Access.Role.init) ?? .group
         var node = Access.Node(element: runtime.root, screen: self, role: role, frame: frame, label: read.label ?? "", help: read.help ?? "", enabled: read.isEnabled, focused: read.isFocused,
                                selected: read.isSelected ? true : nil, actions: .init(hostedNames: read.isEnabled ? read.actions.map(\.name) : []), owner: owner)
         if role.holdsState { node.on = (read.value as? Bool) ?? (read.value as? Int).map { $0 != 0 } ?? false } else if !isSecret, let value = read.value { node.value = value as? String ?? (value as? NSAttributedString)?.string ?? "\(value)" }
@@ -161,10 +161,10 @@ extension Screen {
     }
 }
 
-private extension Access.Role {
+private extension LoomAccessibilityRole {
     init?(hosted name: String) {
         switch name {
-        case "busyIndicator": self = .progress
+        case "busyIndicator": self = .progressIndicator
         case "incrementor": self = .slider
         default: self.init(named: name)
         }

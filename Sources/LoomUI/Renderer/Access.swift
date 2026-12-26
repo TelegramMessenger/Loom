@@ -6,19 +6,12 @@ public struct Access {
     public enum Role: UInt32 {
         case group, button, checkBox, radioButton, text, link, image, slider, progress, meter, field, area, search, secret, radioGroup, row, menuItem, tabGroup, tab, toggle, scrollBar
 
-        init(_ state: LoomSpokenContent.State) {
-            switch state {
-            case .checkBox: self = .checkBox
-            case .radioButton: self = .radioButton
-            case .toggle: self = .toggle
-            }
-        }
-
         init(_ role: LoomAccessibilityRole) {
             switch role {
             case .button: self = .button
             case .checkBox: self = .checkBox
             case .radioButton: self = .radioButton
+            case .toggle: self = .toggle
             case .staticText: self = .text
             case .link: self = .link
             case .image: self = .image
@@ -31,16 +24,6 @@ public struct Access {
             case .tabGroup: self = .tabGroup
             case .textField: self = .field
             case .radioGroup: self = .radioGroup
-            }
-        }
-
-        init?(named name: String) {
-            if let state = LoomSpokenContent.State(role: name) {
-                self.init(state)
-            } else if let role = LoomAccessibilityRole(named: name) {
-                self.init(role)
-            } else {
-                return nil
             }
         }
 
@@ -107,9 +90,12 @@ public struct Access {
             return flags
         }
 
+        var selectedWord: String? { selected == true ? screen?.spokenWord("Selected") : nil }
+
         func send() {
             loom_access_node(id, part, LoomAccessNode(x: Float(frame.minX), y: Float(frame.minY), w: Float(frame.width), h: Float(frame.height), role: role.rawValue, flags: flags,
                                                       value: range?.value ?? 0, low: range?.low ?? 0, high: range?.high ?? 0, jump: jump), Self.clean(label), Self.clean(value), Self.clean(help))
+            if let selectedWord { loom_access_selected_word(Self.clean(selectedWord)) }
             for name in names { loom_access_action(Self.clean(name)) }
             text?.send()
         }
@@ -127,7 +113,6 @@ public struct Access {
     let timeEntry: TimeEntry?
     var focus: Element?
     let texts: FieldTexts
-    let strings: [String: String]
     public var readsSensitive = false
     public var hidesText = false
     var leavesOut: (Element) -> Bool = { _ in false }
@@ -175,7 +160,7 @@ public struct Access {
         let start = found.count
         defer {
             if s.busy {
-                let loading = strings["VoiceOver.Common.Loading"] ?? "Loading"
+                let loading = screen.spokenWord("Loading")
                 for i in start..<found.count { found[i] = found[i].waiting(loading) }
             }
         }
@@ -261,7 +246,7 @@ public struct Access {
 
     private func shownRole(_ e: Element) -> Role? {
         let s = e.style
-        if let role = Role(named: s.accessibilityRole) { return role }
+        if let role = LoomAccessibilityRole(named: s.accessibilityRole) { return Role(role) }
         switch e.kind {
         case .text:
             let held: LoomAccessibilityRole? = e !== focus ? nil : pressAction(for: e) != nil ? .button : e.singleLink(in: styledText(e)) == nil ? .staticText : .link

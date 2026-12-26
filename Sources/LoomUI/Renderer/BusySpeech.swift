@@ -2,7 +2,7 @@ import CLoomHost
 import LoomCore
 
 struct BusySpeech {
-    enum Word { case loading, done }
+    enum Word: String { case loading = "Loading", done = "Done" }
 
     static let delay = 0.25
     static let staysDone = 2.0
@@ -50,10 +50,10 @@ extension Screen {
             screen.busySpeech.update(busy: busy, generation: screen.runtime.busyGeneration, isCovered: screen.isCovered(readsSensitive: readsSensitive), at: time)
             next = [next, screen.busySpeech.next].compactMap { $0 }.min()
             guard let word = screen.busySpeech.word else { continue }
-            let strings = screen.environment.strings
-            let label = word == .loading ? strings["VoiceOver.Common.Loading"] ?? "Loading" : strings["VoiceOver.Common.Done"] ?? "Done"
-            nodes.append(Access.Node(element: screen.runtime.root, screen: screen, part: .max, role: .text, label: label, speaks: true))
+            nodes.append(Access.Node(element: screen.runtime.root, screen: screen, part: .max, role: .text, label: screen.spokenWord(word.rawValue), speaks: true))
         }
         return (nodes, next)
     }
+
+    func spokenWord(_ word: String) -> String { LoomAppText("VoiceOver.Common." + word, word).text(localized) }
 }
