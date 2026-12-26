@@ -6088,12 +6088,8 @@ final class DesktopStageTests: XCTestCase {
     }
 
     func testTheClearButtonOfASearchFieldIsSpoken() throws {
-        let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
-        let field = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30), style: .init(background: .clear, searchImage: image, clearImage: image, placeholder: "Search", textColor: .black, placeholderColor: .black))
         let chrome = "state shown = true\non searchChrome(value, animated) { }\nHStack(spacing: 0) { Media(\"search.editor\").fillWidth().height(30); if shown { Rect().frame(width: 20, height: 20).accessibility(role: \"none\").id(\"search-clear\") } }"
-        let presentation = field.makeLoomPresentation(document: try LoomCompiler.compile(chrome))
-        presentation.frame = CGRect(x: 40, y: 20, width: 200, height: 30)
-        try show(presentation)
+        let (field, presentation) = try shownSearchField(chrome, origin: CGPoint(x: 40, y: 20))
         func clear() -> Access.Node? { stage.screen.accessNodes().first { $0.label == "Clear" } }
         field.focus()
         field.setString("ab")
@@ -6116,19 +6112,22 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertNil(clear())
     }
 
-    private func shownSearchField() throws -> LoomSearchField {
+    private func shownSearchField(_ chrome: String = "state chrome = null\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { }\non searchPointerUp(x, y) { }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")", origin: CGPoint = .zero) throws -> (LoomSearchField, LoomView) {
         let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
         let field = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30),
                                     style: .init(background: .clear, searchImage: image, clearImage: image, placeholder: "Search", textColor: .black, placeholderColor: .black))
-        let chrome = "state chrome = null\non searchChrome(value, animated) { chrome = value }\non searchResize(animated) { }\non searchPointerDown(x, y) { }\non searchPointerUp(x, y) { }\nMedia(\"search.editor\").fillWidth().fillHeight().id(\"editor\")"
         let presentation = field.makeLoomPresentation(document: try LoomCompiler.compile(chrome))
-        presentation.frame = CGRect(x: 0, y: 0, width: 200, height: 30)
+        presentation.frame = CGRect(origin: origin, size: CGSize(width: 200, height: 30))
         try show(presentation)
-        return field
+        return (field, presentation)
     }
 
     func testTheCommandKeysOfASearchFieldReachItsApp() throws {
-        let field = try shownSearchField()
+        let (field, _) = try shownSearchField()
+        func press(_ name: String, _ modifiers: UInt32 = 0) throws {
+            try self.press(name, modifiers)
+            settle()
+        }
         var asked: [LoomFieldCommand] = [], takesThem = true
         field.onEditCommand = { asked.append($0); return takesThem }
         field.focus()
@@ -6170,7 +6169,7 @@ final class DesktopStageTests: XCTestCase {
 
     func testTheTextOfASearchFieldStartsAtTheEdgeItsFirstLetterAsksFor() throws {
         defer { LoomView.setInterfaceRightToLeft(false) }
-        let field = try shownSearchField()
+        let (field, _) = try shownSearchField()
         field.focus()
         settle()
         let editor = try XCTUnwrap((field.textInput as? LoomViewInput)?.view?.surface as? Screen)
