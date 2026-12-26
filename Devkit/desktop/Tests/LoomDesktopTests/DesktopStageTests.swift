@@ -1673,15 +1673,13 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAHostedViewKnowsWhichOfItsElementsAreShown() throws {
-        let document = try LoomCompiler.compile(#"""
+        let view = try shownView(#"""
         state isHidden = false
         VStack(spacing: 0) {
             VStack { Text("note").id("note") }.frame(height: 20).hidden(isHidden)
             ScrollView { List(spacing: 0) { for i in range(0, 1000) key i { Rect().fillWidth().frame(height: 50).id("row" + str(i)) } } }.id("feed").fillWidth().fillHeight()
         }
         """#)
-        let view = LoomView(document: document, context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        try show(view)
         let feed = try XCTUnwrap(view.scrollElement(id: "feed")), note = try XCTUnwrap(view.element(id: "note")), first = try XCTUnwrap(view.element(id: "row0"))
         XCTAssertTrue(view.isRendered(note) && view.isRendered(first))
         view.runtime.set("isHidden", .bool(true))
@@ -1693,9 +1691,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAHostedViewHearsWhenTheUserScrollsAndGlides() throws {
-        let document = try LoomCompiler.compile(#"Scroll { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50) } } }.id("feed").fillWidth().fillHeight()"#)
-        let view = LoomView(document: document, context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        try show(view)
+        let view = try shownView(#"Scroll { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50) } } }.id("feed").fillWidth().fillHeight()"#)
         let feed = try XCTUnwrap(view.scrollElement(id: "feed"))
         var heard: [String] = []
         view.addLiveScrollObserver { heard.append($1 ? "started" : "ended \($0 === feed)") }
@@ -1724,13 +1720,11 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAWheelTellsTheDocumentButNotTheHostThatItScrolls() throws {
-        let document = try LoomCompiler.compile(#"""
+        let view = try shownView(#"""
         state phases = []
         on liveScroll(phase) { phases = phases + [phase] }
         Scroll { VStack { for i in range(40) key i { Rect().fillWidth().frame(height: 50) } } }.id("feed").fillWidth().fillHeight()
         """#)
-        let view = LoomView(document: document, context: context(.standard), frame: CGRect(origin: .zero, size: size), trust: .app)
-        try show(view)
         let feed = try XCTUnwrap(view.scrollElement(id: "feed"))
         var heard: [Bool] = []
         view.addLiveScrollObserver { heard.append($1) }
@@ -4120,42 +4114,44 @@ final class DesktopStageTests: LayerWindowTestCase {
 
     func testVideoLeavesWithItsPage() throws {
         size = CGSize(width: 100, height: 60)
-        for path in ["commands", "raster", "nativeCommands", "nativeRaster", "layer", "hostedLayer", "protected", "hiddenVideo", "hiddenLayer"] {
+        let nested = ["subview", "wrapped", "protectedVideo", "protectedView", "hidden", "transparent"]
+        for path in ["commands", "raster", "nativeCommands", "nativeRaster", "layer", "hostedLayer", "protected", "hiddenVideo", "hiddenLayer"] + nested {
+            let visible = !["hidden", "transparent"].contains(path), protected = ["protected", "hiddenVideo", "hiddenLayer", "protectedVideo", "protectedView"].contains(path)
             let background = ["raster", "nativeRaster"].contains(path) ? #"Rect().gradient(colors: ["accent", "card"])"# : "Rect().fill(.white)"
             let source = """
             state next = false
-            ZStack {
-                ZStack {
-                    if next { Rect().fill(.blue) }
-                    else { ZStack {
-                        \(background)
-                        Media("video").frame(width: 100, height: 60).playback(["clock": false])\(path == "protected" ? ".preventsCapture()" : "")
-                        Rect().fill(.black).frame(width: 4, height: 4).aboveNatives()
-                    }.clip() }
-                }.contentTransition("pushFromRight").id("swap")
-            }.frame(width: 100, height: 60)\(["layer", "hostedLayer"].contains(path) ? ".opacity(0.9)" : "")
+            ZStack { ZStack {
+                if next { Rect().fill(.blue) } else { ZStack {
+                    \(background)
+                    Media("video").frame(width: 100, height: 60).playback(["clock": false])\(path == "protected" ? ".preventsCapture()" : "")
+                    Rect().fill(.black).frame(width: 4, height: 4).aboveNatives()
+                }.clip() }
+            }.contentTransition("pushFromRight").id("swap") }.frame(width: 100, height: 60)\(["layer", "hostedLayer"].contains(path) ? ".opacity(0.9)" : "")
             """
             for steps in 1...3 {
                 let video = LoomEffects.videoLayer(), view = try hosted(source)
                 weak var player: AnyObject?
+                func track<T: AnyObject>(_ item: T) -> T { player = item; return item }
                 video.contents = picture(50)
-                video.preventsCapture = ["hiddenVideo", "hiddenLayer"].contains(path)
+                video.preventsCapture = ["hiddenVideo", "hiddenLayer", "protectedVideo"].contains(path)
                 if ["commands", "raster", "hostedLayer", "hiddenLayer"].contains(path) {
-                    view.hostedLayers = { _ in
-                        let film = LoomHostedArtwork(video)
-                        player = film
-                        return film
-                    }
+                    view.hostedLayers = { _ in track(LoomHostedArtwork(video)) }
                 } else {
-                    let host = LoomHostView(frame: view.bounds), surface = SimpleLayer(frame: view.bounds)
+                    let host = LoomHostView(frame: view.bounds)
                     video.frame = view.bounds
-                    surface.addSublayer(video)
-                    host.layer?.addSublayer(surface)
-                    view.media = { _, _ in
-                        let slot = LoomViewSlot(host)
-                        player = slot
-                        return slot
+                    if nested.contains(path) {
+                        let parent = path == "subview" ? host : LoomHostView(frame: view.bounds)
+                        if parent !== host { host.addSubview(parent) }
+                        host.backgroundColor = .white
+                        parent.preventsCapture = path == "protectedView"
+                        (parent.isHidden, parent.alphaValue) = (path == "hidden", path == "transparent" ? 0 : 1)
+                        parent.addSubview(LoomLayerView(video))
+                    } else {
+                        let surface = SimpleLayer(frame: view.bounds)
+                        surface.addSublayer(video)
+                        host.layer?.addSublayer(surface)
                     }
+                    view.media = { _, _ in track(LoomViewSlot(host)) }
                 }
                 try show(view)
                 let swap = try XCTUnwrap((view.element(id: "swap")?.renderObject as? Look)?.children)
@@ -4168,12 +4164,16 @@ final class DesktopStageTests: LayerWindowTestCase {
                         view.runtime.set("next", .bool(true))
                         view.updateNow()
                         XCTAssertNil(player, path)
+                        if nested.contains(path) {
+                            XCTAssertEqual(swap.range == nil, visible, path)
+                            XCTAssertEqual(swap.videos.isEmpty, protected || !visible, path)
+                        }
                     }
                     Desktop.ahead += 0.06
                     return true
                 }
                 let pixel = try XCTUnwrap(TestPNG.decode(shot)).rgb(20, 30)
-                XCTAssertEqual(pixel.r - pixel.g > 160, steps == 1 || !["protected", "hiddenVideo", "hiddenLayer"].contains(path), "\(path) \(steps) \(pixel)")
+                XCTAssertEqual(pixel.r - pixel.g > 160, visible && (steps == 1 || !protected), "\(path) \(steps) \(pixel)")
             }
         }
     }
