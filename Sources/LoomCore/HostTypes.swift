@@ -52,6 +52,8 @@ package struct LoomFocusReturn {
         self.host = proxy?.focusHost ?? host
     }
 
+    package func isField(of page: LoomHost) -> Bool { host.map { $0 !== page && $0.isInside(page) } ?? false }
+
     package func target(in window: LoomHostWindow, allowing accepts: (LoomFocusHost) -> Bool) -> LoomFocusTarget? {
         guard let host, host.frameWindow === window, !host.isHiddenOrHasHiddenAncestor, accepts(host) else { return nil }
         if let proxy { return proxy.resolvedFocus }

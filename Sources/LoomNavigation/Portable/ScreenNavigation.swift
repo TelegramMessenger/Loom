@@ -42,7 +42,7 @@ struct ScreenFocus {
     var count: Int { memories.count }
 
     mutating func remember(_ focus: LoomFocusReturn, for screen: AnyObject, page: LoomHost) {
-        guard let host = focus.host, host !== page, host.isInside(page) else { return }
+        guard focus.isField(of: page) else { return }
         memories[ObjectIdentifier(screen)] = focus
     }
 

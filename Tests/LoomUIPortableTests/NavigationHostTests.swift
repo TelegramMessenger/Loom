@@ -12,6 +12,7 @@ final class NavigationHostTests: HeldMotionTestCase {
         var events: [String] = []
         var allowsBack = true
         var kept = (left: CGFloat(0), top: CGFloat(0))
+        var usualField: String?
 
         override var stake: (keepLeft: CGFloat, keepTop: () -> CGFloat) { (kept.left, { [kept] in kept.top }) }
 
@@ -27,6 +28,7 @@ final class NavigationHostTests: HeldMotionTestCase {
         }
 
         override var enableBack: Bool { true }
+        override func firstResponder() -> LoomFocusTarget? { usualField.flatMap(document.textInputResponder) }
         override func invokeNavigationBack() -> Bool { allowsBack }
         override func viewWillAppear(_ animated: Bool) { super.viewWillAppear(animated); events.append("willAppear") }
         override func viewDidAppear(_ animated: Bool) { super.viewDidAppear(animated); events.append("didAppear") }
@@ -83,10 +85,11 @@ final class NavigationHostTests: HeldMotionTestCase {
         return CGPoint(x: rect.midX, y: rect.midY)
     }
 
-    private func open(_ name: String) throws -> Screen {
+    private func open(_ name: String, settles: Bool = true) throws -> Screen {
         let screen = try Screen(name, Self.detail)
         screen.didSetReady = true
         navigation.push(screen)
+        if settles { settle() }
         return screen
     }
 
@@ -104,7 +107,6 @@ final class NavigationHostTests: HeldMotionTestCase {
     func testOpenPagesAndTheirBarsTurnWithTheInterface() throws {
         defer { LoomView.setInterfaceRightToLeft(false) }
         let next = try open("first")
-        settle()
         XCTAssertEqual(try center(of: "back", in: XCTUnwrap(next.navigationBarSurface)).x, 20)
         LoomView.setInterfaceRightToLeft(true)
         XCTAssertEqual(try center(of: "back", in: XCTUnwrap(next.navigationBarSurface)).x, 380)
@@ -134,7 +136,7 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testAPushedScreenSlidesInAndItsBarGoesBack() throws {
         root.document.onEmit = { [unowned self] name, arguments in
-            if name == "open" { _ = try? open(arguments.first?.asString ?? "") }
+            if name == "open" { _ = try? open(arguments.first?.asString ?? "", settles: false) }
         }
         let point = root.document.convert(try center(of: "first", in: root.document), to: nil)
         let hit = try XCTUnwrap(window.root.hitTest(point) as? LoomView)
@@ -205,7 +207,6 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testDisappearingDuringASwipeReleasesTheWindowAndKeepsThePage() throws {
         let next = try open("swiped")
-        settle()
         let page = try XCTUnwrap(next.page?.view)
         drag([10, 100, 120])
         XCTAssertGreaterThan(page.shownFrame.minX, 100)
@@ -229,7 +230,6 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testAPageStaysWhileAMenuIsOpen() throws {
         let next = try open("covered"), rows = try LoomCompiler.compile("state items = []\nstate selected = -1\nstate hovered = -1\nstate scrolls = false\nRect().frame(width: 160, height: 28)")
-        settle()
         let menu = LoomMenuPresenter(entries: [LoomMenuEntry(title: "Copy")], style: .init(backdrop: .veil, dark: false, fill: .white)) { items in
             LoomView(document: rows, context: LoomUIContext(theme: .light, localize: { $0 }), initialState: ["items": items], trust: .app, rendersInitially: false)
         }
@@ -245,7 +245,6 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testRemovingAnotherOwnerLeavesTheSwipeAlone() throws {
         let next = try open("swiped")
-        settle()
         drag([10, 100, 120])
         LoomView.windowBridge.removeAllHandlers(window, next)
         XCTAssertTrue(window.router.isSwiping)
@@ -266,7 +265,6 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testRemovingHandlersDuringCancellationDoesNotCancelTwice() throws {
         let next = try open("swiped")
-        settle()
         let page = try XCTUnwrap(next.page?.view)
         drag([10, 20, 20])
         XCTAssertEqual(finishWhileDisappearing(next, with: .cancelled), [.cancelled])
@@ -278,7 +276,6 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testRemovingHandlersDuringCommitDoesNotCancel() throws {
         let next = try open("swiped")
-        settle()
         drag([10, 100, 120])
         XCTAssertEqual(finishWhileDisappearing(next, with: .ended), [.committed])
         XCTAssertTrue(navigation.controller === root)
@@ -286,7 +283,6 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testRemovingHandlersDuringCommitStillAllowsAVetoToCancel() throws {
         let next = try open("swiped")
-        settle()
         next.allowsBack = false
         drag([10, 100, 120])
         XCTAssertEqual(finishWhileDisappearing(next, with: .ended), [.committed, .cancelled])
@@ -298,7 +294,6 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testASwipeAcrossThePageGoesBack() throws {
         let next = try open("swiped")
-        settle()
         swipe([10, 100, 120])
         XCTAssertTrue(navigation.controller === root)
         settle()
@@ -308,7 +303,6 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testAShortSwipeReturnsToThePage() throws {
         let next = try open("swiped")
-        settle()
         swipe([10, 20, 20])
         settle()
         XCTAssertTrue(navigation.controller === next)
@@ -319,7 +313,6 @@ final class NavigationHostTests: HeldMotionTestCase {
 
     func testEscapeGoesBackOnlyInTheKeyWindow() throws {
         _ = try open("keys")
-        settle()
         let event = Input()
         (event.eventKind, event.keyCode) = (.keyDown, 53)
         window.isKeyWindow = false
@@ -330,24 +323,26 @@ final class NavigationHostTests: HeldMotionTestCase {
     }
 
     func testAFieldGetsItsFocusBackWithItsPage() throws {
-        let form = try Screen("Form", "state name = \"\"\nVStack { TextField(text: $name).frame(width: 200, height: 30).id(\"name\") }")
+        let form = try Screen("Form", "state name = \"\"\nstate query = \"\"\nVStack { TextField(text: $name).frame(width: 200, height: 30).id(\"name\") TextField(text: $query).frame(width: 200, height: 30).id(\"query\") }")
         form.didSetReady = true
+        form.usualField = "query"
         navigation.push(form)
         settle()
-        XCTAssertTrue(form.document.focusField(id: "name"))
-        _ = try open("next")
-        settle()
-        XCTAssertNil(form.document.window)
-        XCTAssertFalse(window.focusTarget is LoomViewInput)
-        navigation.back()
-        settle()
-        XCTAssertTrue(navigation.controller === form)
-        XCTAssertEqual(form.document.focusedFieldId, "name")
+        for (left, taken, kept) in [("name", nil, "name"), ("name", "query", "name"), ("query", "name", "name")] {
+            XCTAssertTrue(form.document.focusField(id: left))
+            _ = try open("next")
+            XCTAssertNil(form.document.window)
+            XCTAssertFalse(window.focusTarget is LoomViewInput)
+            navigation.back()
+            if let taken { XCTAssertTrue(form.document.focusField(id: taken)) }
+            settle()
+            XCTAssertTrue(navigation.controller === form)
+            XCTAssertEqual(form.document.focusedFieldId, kept)
+        }
     }
 
     func testAResizedWindowLaysOutTheVisiblePage() throws {
         let next = try open("wide")
-        settle()
         navigation.view.frame = CGRect(x: 0, y: 0, width: 700, height: 500)
         XCTAssertEqual(next.view.frame.size, CGSize(width: 700, height: 500))
         XCTAssertEqual(next.document.runtime.root.frame.width, 700)
