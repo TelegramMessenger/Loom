@@ -3754,11 +3754,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         case "right": move(steps ? right() : selection.upperBound)
         case "home", "up", "end", "down":
             let back = name == "home" || name == "up"
-            #if os(Windows)
-            if command, edit.multiline, name == "up" || name == "down" {
+            if LoomSystem.current == .windows, command, edit.multiline, name == "up" || name == "down" {
                 return move(LoomFieldCaret.paragraphStep(in: edit.text as NSString, from: edit.caret, forward: !back))
             }
-            #endif
             guard !command else { return move(back ? 0 : edit.length) }
             if name == "up" || name == "down" { return step(back ? -1 : 1) }
             move(to: layout.edge(extending ? edit.caret : back ? selection.lowerBound : selection.upperBound, end: !back))

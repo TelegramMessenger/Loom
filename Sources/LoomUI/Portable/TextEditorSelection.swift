@@ -32,8 +32,7 @@ extension LoomTextEditor {
             let right = base == "moveWordRight:"
             return Movement(vertical: false) { editor in editor.wordTarget(forward: right != editor.isRightToLeftParagraph(at: editor.head)) }
         case "moveWordBackward:", "moveWordForward:":
-            let forward = base == "moveWordForward:"
-            return Movement(vertical: false) { editor in editor.wordTarget(forward: forward) }
+            return Movement(vertical: false) { editor in editor.wordTarget(forward: base == "moveWordForward:") }
         case "moveToBeginningOfLine:":
             return Movement(vertical: false) { editor in editor.lineRange(at: editor.head, upstream: editor.isUpstream(at: editor.head)).location }
         case "moveToEndOfLine:":
