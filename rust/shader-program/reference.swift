@@ -100,7 +100,7 @@ func main() throws {
         try placed(programs)
     case "bench":
         let a = CommandLine.arguments
-        try bench(Data(contentsOf: URL(fileURLWithPath: a[2])), Int(a[3])!, Int(a[4])!, Int(a[5])!)
+        try bench(Data(contentsOf: URL(fileURLWithPath: a[2])), Int(a[3])!, Int(a[4])!, Int(a[5])!, Int(a[6])!)
     default:
         let limits = CommandLine.arguments.contains("--bundled") ? DecodeLimits.bundled : DecodeLimits()
         while let line = readLine() {
@@ -168,7 +168,7 @@ func cpuTime() -> UInt64? {
     return UInt64(value)
 }
 
-func bench(_ data: Data, _ width: Int, _ height: Int, _ repeats: Int) throws {
+func bench(_ data: Data, _ width: Int, _ height: Int, _ repeats: Int, _ batch: Int) throws {
     let p = try read(data)
     let machine = try LoomShaderMachine(p)
     machine.set(.size, SIMD4(Float(width), Float(height), 0, 0))
@@ -176,30 +176,32 @@ func bench(_ data: Data, _ width: Int, _ height: Int, _ repeats: Int) throws {
     machine.set(.scale, SIMD4(1,0,0,0))
     for i in 0..<4 { machine.setArgument(i, SIMD4(0.15 * Float(i+1), 0.3, 0.7, 1)) }
     let points = SIMDMask<SIMD4<Int32>>(repeating: true)
-    for frame in 0...repeats {
+    for group in 0...repeats {
         var checksum: UInt64 = 0
         let cpu = cpuTime()
         let begin = DispatchTime.now().uptimeNanoseconds
-        if width == 0 {
-            for _ in 0..<height {
-                let item = try read(data)
-                checksum &+= UInt64(item.functions.count)
-            }
-        } else {
-            machine.set(.time, SIMD4(Float(frame) * 0.125, 0, 0, 0))
-            for y in 0..<height {
-                for x in stride(from: 0, to: width, by: 4) {
-                    machine.set(.position, lanes: SIMD4<Float>(0.5, 1.5, 2.5, 3.5) + Float(x), SIMD4(repeating: Float(y) + 0.5))
-                    let v = machine.run(points)
-                    for i in 0..<4 {
-                        checksum &+= UInt64(v.x[i].bitPattern) &+ UInt64(v.y[i].bitPattern) &+ UInt64(v.z[i].bitPattern) &+ UInt64(v.w[i].bitPattern)
+        for frame in (group * batch)..<((group + 1) * batch) {
+            if width == 0 {
+                for _ in 0..<height {
+                    let item = try read(data)
+                    checksum &+= UInt64(item.functions.count)
+                }
+            } else {
+                machine.set(.time, SIMD4(Float(frame) * 0.125, 0, 0, 0))
+                for y in 0..<height {
+                    for x in stride(from: 0, to: width, by: 4) {
+                        machine.set(.position, lanes: SIMD4<Float>(0.5, 1.5, 2.5, 3.5) + Float(x), SIMD4(repeating: Float(y) + 0.5))
+                        let v = machine.run(points)
+                        for i in 0..<4 {
+                            checksum &+= UInt64(v.x[i].bitPattern) &+ UInt64(v.y[i].bitPattern) &+ UInt64(v.z[i].bitPattern) &+ UInt64(v.w[i].bitPattern)
+                        }
                     }
                 }
             }
         }
         let elapsed = DispatchTime.now().uptimeNanoseconds - begin
         let ns = cpu.flatMap { start in cpuTime().map { $0 - start } } ?? elapsed
-        if frame > 0 { print(elapsed, checksum, machine.bytes, ns, highWater()) }
+        if group > 0 { print(elapsed, checksum, machine.bytes, ns, highWater()) }
     }
 }
 
