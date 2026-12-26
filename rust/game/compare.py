@@ -6,12 +6,13 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Compare the Rust and the Swift version: every answer, then the time.")
 parser.add_argument("out", type=Path, help="directory for the Swift reference programs")
-parser.add_argument("--part", choices=["grid", "nav", "mesh", "tiles"], help="only one part")
+parser.add_argument("--part", choices=["grid", "nav", "mesh", "tiles", "frames"], help="only one part")
 parser.add_argument("--maps", type=int, default=60000, help="random maps for the path finding on cells")
 parser.add_argument("--grids", type=int, default=3000, help="random navigation grids")
 parser.add_argument("--meshes", type=int, default=40000, help="random navigation meshes")
 parser.add_argument("--tiles", type=int, default=20000, help="random tile maps")
-parser.add_argument("--seed", type=int, default=1, help="start of the random navigation grids, meshes and tile maps")
+parser.add_argument("--runs", type=int, default=3000, help="random runs of the camera, clock, sprites, pixel art and platformer")
+parser.add_argument("--seed", type=int, default=1, help="start of the random navigation grids, meshes, tile maps and runs")
 parser.add_argument("--limit", type=int, default=1800, help="seconds until a program that does not end is reported")
 arguments = parser.parse_args()
 crate = Path(__file__).resolve().parent
@@ -31,10 +32,10 @@ def programs(part, *sources):
     main, swift, name = folder / "main.swift", folder / "reference", f"compare_{part}"
     main.write_text((crate / f"reference/{part}.swift").read_text())
     files = [copied(folder, source) for source in sources]
-    if part in ("mesh", "tiles") and sys.platform != "darwin":
+    if part in ("mesh", "tiles", "frames") and sys.platform != "darwin":
         files += (crate.parents[1] / "Sources/LoomPortableSIMD").glob("*.swift")
     subprocess.run(["swiftc", "-O", "-wmo", "-package-name", "loom", *files, main, "-o", swift], check=True)
-    cargo = ["cargo", "build", "--quiet", "--release", "--message-format", "json", "--manifest-path", crate / "Cargo.toml", "--example", name]
+    cargo = ["cargo", "build", "--quiet", "--release", "--message-format", "json-render-diagnostics", "--manifest-path", crate / "Cargo.toml", "--example", name]
     built = [json.loads(line) for line in subprocess.run(cargo, text=True, stdout=subprocess.PIPE, check=True).stdout.splitlines()]
     return [swift], [next(entry["executable"] for entry in built if entry.get("executable"))]
 
@@ -73,8 +74,8 @@ def compare_grid():
         print(f"{side:>4} {walls:>5}% {kinds:>6} {expanded:>9} {old:>10.2f} {new:>9.2f} {old / new:>6.2f} {old_slow:>11.2f} {new_slow:>9.2f}")
 
 
-def table(swift, rust):
-    print("scene              Swift us    Rust us  times  Swift worst   Rust worst")
+def table(swift, rust, unit="us"):
+    print(f"scene              Swift {unit}    Rust {unit}  times  Swift worst   Rust worst")
     for before, after in zip(lines(swift, "all", 1), lines(rust, "all", 1), strict=True):
         name, old, old_slow = before.split()
         new, new_slow = map(float, after.split()[1:])
@@ -125,6 +126,36 @@ def compare_tiles():
     table(swift, rust)
 
 
-for part, compare in (("grid", compare_grid), ("nav", compare_nav), ("mesh", compare_mesh), ("tiles", compare_tiles)):
+def compare_frames():
+    swift, rust = programs("frames", "Camera", "FixedClock", "Sprites", "PixelArt", "Platformer")
+    swift_lines, new = lines(swift, arguments.runs, arguments.seed), lines(rust, arguments.runs, arguments.seed)
+    place, unsure = 0, 0
+    for line in swift_lines:
+        if line.startswith("camera unsure"):
+            place, unsure = place + 4 - int(line.split()[2]), unsure + 1
+            continue
+        if place >= len(new) or line != new[place]:
+            raise SystemExit(f"Swift: {line}\nRust:  {new[place] if place < len(new) else 'stopped too early'} (line {place + 1})")
+        place += 1
+    if place != len(new) or not new:
+        raise SystemExit("A version stopped too early")
+    old = [line.split(" ") for line in swift_lines]
+    kinds = [answer[0] for answer in old]
+    counted = ", ".join(f"{kinds.count(kind)} {kind}" for kind in ("camera", "clock", "sprites", "parse", "encode", "decode", "rgba", "color", "platformer"))
+    print(f"{arguments.runs} runs of each, lines: {counted}, no difference")
+    ends = [list(map(int, answer[1:])) for number, answer in enumerate(old) if answer[0] == "platformer" and kinds[number + 1 : number + 2] != ["platformer"]]
+    names = ("casts", "frames on the ground", "jumps", "landings", "frames at a wall", "frames of dropping")
+    print("platformer: " + ", ".join(f"{sum(column)} {name}" for name, column in zip(names, zip(*ends))))
+    nans = sum(int(answer[-2]) for answer in old if answer[0] in ("camera", "clock", "sprites", "platformer") and answer[1] != "unsure")
+    print(f"NaN compared only as NaN: {nans} numbers, counted again on each line of a run")
+    refused = [answer[0] for answer in old if answer[1:2] in (["none"], ["refused"])]
+    print(f"refused by both: {refused.count('parse')} parse, {refused.count('decode')} decode, {refused.count('color')} color")
+    print(f"left out: the rest of {unsure} of {arguments.runs} camera runs from the first NaN at the bounds, where Swift differs between macOS and other systems")
+    if sys.platform != "darwin":
+        print("0 and -0 of the camera count as equal, Swift keeps another one at the bounds than on macOS")
+    table(swift, rust, "ns")
+
+
+for part, compare in (("grid", compare_grid), ("nav", compare_nav), ("mesh", compare_mesh), ("tiles", compare_tiles), ("frames", compare_frames)):
     if arguments.part in (None, part):
         compare()
