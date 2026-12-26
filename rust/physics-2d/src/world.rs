@@ -6,6 +6,7 @@ use crate::box_tree::BoxTree;
 use crate::collision::{AABB_MARGIN, Poly, SPECULATIVE_DISTANCE};
 use crate::contact_coloring::ContactColoring;
 use crate::geometry::{Geometry, Hull, MAX_POLYGON_VERTICES};
+use crate::joint_plan::JointPlan;
 use crate::joints::Joint;
 use crate::math::{
     Aabb, Transform, V2, angle, cross, cross_sv, dot, length_squared, max, min, nlerp_rotation, rotate, rotation,
@@ -64,6 +65,7 @@ pub struct World {
     pub(crate) joints: Vec<Joint>,
     pub(crate) free_joints: Vec<i32>,
     pub(crate) active_joints: PhysicsBuffer<i32>,
+    pub(crate) joint_plan: JointPlan,
     pub(crate) islands: BodyIslands,
     pub(crate) begin_events: Vec<ContactEvent>,
     pub(crate) end_events: Vec<ContactEvent>,

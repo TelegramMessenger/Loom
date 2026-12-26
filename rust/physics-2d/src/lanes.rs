@@ -57,6 +57,16 @@ impl F4 {
     pub fn clamp(self, lo: Self, hi: Self) -> Self {
         self.max(lo).min(hi)
     }
+
+    #[inline(always)]
+    pub fn flipped(self) -> Self {
+        each!(i => -self.0[i])
+    }
+
+    #[inline(always)]
+    pub fn or_zero(self, divisor: Self) -> Self {
+        each!(i => if divisor.0[i] != 0.0 { self.0[i] } else { divisor.0[i] })
+    }
 }
 
 impl Add for F4 {

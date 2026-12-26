@@ -5,7 +5,6 @@ use crate::body_islands::IslandWorld;
 use crate::collision::{AABB_MARGIN, SPECULATIVE_DISTANCE};
 use crate::contact_coloring::OVERFLOW;
 use crate::contact_softness::ContactSoftness;
-use crate::joint_solver;
 use crate::joints::JointType;
 use crate::math::{PI, V2, integrate_rotation, length, length_squared, min, mul_rot, normalize, vmax, vmin};
 use crate::physics_world::body_flags::{ALIVE, AWAKE, BULLET, DYNAMIC, KINEMATIC, SLEEP_ENABLED};
@@ -126,24 +125,25 @@ impl World {
             kernels.run(stage, coloring, Rows { bundles: &mut *bundles, points: &mut *points }, states)
         };
         let states = &mut self.states[..];
-        let (joints, active) = (&mut self.joints[..], self.active_joints.as_slice());
+        let (joints, plan) = (&mut self.joints[..], &mut self.joint_plan);
         let push = Stage::Solve(Solve { inv_h, max_bias: def.contact_push_max_velocity, use_bias: true });
         let relax = Stage::Solve(Solve { inv_h, max_bias: 0.0, use_bias: false });
         for _ in 0..substeps {
             integrate_velocities(states, awake, &self.velocity_steps, 0.25 * PI * inv_h, def.max_linear_speed);
-            joint_solver::warm_start(joints, active, states);
+            plan.warm_start(joints, states);
             contacts(Stage::WarmStart, states);
-            joint_solver::solve(joints, active, states, true);
+            plan.solve(joints, states, true);
             contacts(push, states);
             for &i in awake {
                 let state = &mut states[i as usize];
                 state.dq = integrate_rotation(state.dq, h * state.w);
                 state.dp += h * state.v;
             }
-            joint_solver::solve(joints, active, states, false);
+            plan.solve(joints, states, false);
             contacts(relax, states);
         }
         contacts(Stage::Restitution(Restitution { threshold: def.restitution_threshold }), states);
+        plan.store(joints);
         solver::store_bundles(&mut self.contacts, &self.bundles, &self.bundle_points);
     }
 

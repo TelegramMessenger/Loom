@@ -10,6 +10,7 @@ mod contacts;
 mod continuous;
 pub mod distance;
 pub mod geometry;
+mod joint_plan;
 mod joint_solver;
 pub mod joints;
 pub mod lanes;

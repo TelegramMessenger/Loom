@@ -31,7 +31,7 @@ impl World {
             ("sweeps", held(&self.sweeps)),
             ("static_contacts", held(&self.static_contacts) + held(&self.last_static_contact)),
             ("joints", held(&self.joints) + held(&self.free_joints)),
-            ("active_joints", self.active_joints.bytes()),
+            ("active_joints", self.active_joints.bytes() + self.joint_plan.bytes()),
             ("islands", self.islands.bytes()),
             ("begin_events", held(&self.begin_events)),
             ("end_events", held(&self.end_events)),

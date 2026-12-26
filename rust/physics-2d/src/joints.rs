@@ -474,11 +474,14 @@ impl World {
             j.anchor_b = rotate(sb.q, j.local_b - sb.local_center);
             j.axis_a = rotate(sa.q, j.local_axis_a);
             j.delta_center = sb.c - if j.kind == JointType::Mouse { j.target } else { sa.c };
-            let known = if j.kind == JointType::Revolute && j.enable_limit { j.delta_angle } else { 0.0 };
-            j.delta_angle = known + wrapped(relative_angle(sb.q, sa.q) - j.reference_angle - known);
+            if j.kind != JointType::Revolute || j.enable_limit {
+                let known = if j.kind == JointType::Revolute { j.delta_angle } else { 0.0 };
+                j.delta_angle = known + wrapped(relative_angle(sb.q, sa.q) - j.reference_angle - known);
+            }
             let k = j.i_a + j.i_b;
             j.axial_mass = if k > 0.0 { 1.0 / k } else { 0.0 };
             j.prepare_softness(soft, h);
         }
+        self.joint_plan.plan(self.active_joints.as_slice(), &self.joints, &self.states);
     }
 }

@@ -38,18 +38,26 @@ impl Terms {
     }
 }
 
-impl Motion {
-    #[inline]
-    fn load(a: &BodyState, b: &BodyState) -> Self {
-        Self { va: a.v, wa: a.w, vb: b.v, wb: b.w }
-    }
+#[derive(Clone, Copy)]
+struct Placed {
+    dp: V2,
+    dq: V2,
+}
 
-    #[inline]
+#[inline(always)]
+fn load(states: &[BodyState], a: usize, b: usize) -> (Motion, Placed, Placed) {
+    let (a, b) = (&states[a], &states[b]);
+    let motion = Motion { va: a.v, wa: a.w, vb: b.v, wb: b.w };
+    (motion, Placed { dp: a.dp, dq: a.dq }, Placed { dp: b.dp, dq: b.dq })
+}
+
+impl Motion {
+    #[inline(always)]
     fn store(self, states: &mut [BodyState], a: usize, b: usize) {
-        states[a].v = self.va;
-        states[a].w = self.wa;
-        states[b].v = self.vb;
-        states[b].w = self.wb;
+        let state = &mut states[a];
+        (state.v, state.w) = (self.va, self.wa);
+        let state = &mut states[b];
+        (state.v, state.w) = (self.vb, self.wb);
     }
 
     #[inline]
@@ -94,34 +102,31 @@ fn point_mass(j: &Joint, ra: V2, rb: V2, b: V2) -> V2 {
     solve22(k11, k12, k22, b)
 }
 
-pub fn warm_start(rows: &[Joint], active: &[i32], states: &mut [BodyState]) {
-    for &i in active {
-        let j = &rows[i as usize];
-        let (a, b) = (j.body_a as usize, j.body_b as usize);
-        let ra = rotate(states[a].dq, j.anchor_a);
-        let rb = rotate(states[b].dq, j.anchor_b);
-        let mut p = j.linear_impulse;
-        let mut axial = 0.0;
-        match j.kind {
-            JointType::Revolute => axial = j.motor_impulse + j.lower_impulse - j.upper_impulse,
-            JointType::Distance => {
-                let d = states[b].dp - states[a].dp + j.delta_center + rb - ra;
-                let axis = normalize(d);
-                p = (j.linear_impulse.x + j.spring_impulse + j.lower_impulse - j.upper_impulse) * axis;
-            }
-            JointType::Weld | JointType::Motor | JointType::Mouse => axial = j.angular_impulse,
-            JointType::Prismatic | JointType::Wheel => {
-                warm_start_axis(j, states, ra, rb);
-                continue;
-            }
+pub fn warm_start(j: &Joint, states: &mut [BodyState]) {
+    let (a, b) = (j.body_a as usize, j.body_b as usize);
+    let ra = rotate(states[a].dq, j.anchor_a);
+    let rb = rotate(states[b].dq, j.anchor_b);
+    let mut p = j.linear_impulse;
+    let mut axial = 0.0;
+    match j.kind {
+        JointType::Revolute => axial = j.motor_impulse + j.lower_impulse - j.upper_impulse,
+        JointType::Distance => {
+            let d = states[b].dp - states[a].dp + j.delta_center + rb - ra;
+            let axis = normalize(d);
+            p = (j.linear_impulse.x + j.spring_impulse + j.lower_impulse - j.upper_impulse) * axis;
         }
-        if j.kind != JointType::Mouse {
-            states[a].v -= j.m_a * p;
-            states[a].w -= j.i_a * (cross(ra, p) + axial);
+        JointType::Weld | JointType::Motor | JointType::Mouse => axial = j.angular_impulse,
+        JointType::Prismatic | JointType::Wheel => {
+            warm_start_axis(j, states, ra, rb);
+            return;
         }
-        states[b].v += j.m_b * p;
-        states[b].w += j.i_b * (cross(rb, p) + axial);
     }
+    if j.kind != JointType::Mouse {
+        states[a].v -= j.m_a * p;
+        states[a].w -= j.i_a * (cross(ra, p) + axial);
+    }
+    states[b].v += j.m_b * p;
+    states[b].w += j.i_b * (cross(rb, p) + axial);
 }
 
 fn warm_start_axis(j: &Joint, states: &mut [BodyState], ra: V2, rb: V2) {
@@ -143,24 +148,21 @@ fn warm_start_axis(j: &Joint, states: &mut [BodyState], ra: V2, rb: V2) {
     states[b].w += j.i_b * (axial * a2 + across * s2 + angular);
 }
 
-pub fn solve(rows: &mut [Joint], active: &[i32], states: &mut [BodyState], use_bias: bool) {
-    for &i in active {
-        let j = &mut rows[i as usize];
-        match j.kind {
-            JointType::Revolute => solve_revolute(j, use_bias, states),
-            JointType::Distance => solve_distance(j, use_bias, states),
-            JointType::Weld => solve_weld(j, use_bias, states),
-            JointType::Mouse => solve_mouse(j, states),
-            JointType::Motor => solve_motor(j, states),
-            JointType::Prismatic | JointType::Wheel => solve_axis(j, use_bias, states),
-        }
+pub fn solve(j: &mut Joint, states: &mut [BodyState], use_bias: bool) {
+    match j.kind {
+        JointType::Revolute => solve_revolute(j, use_bias, states),
+        JointType::Distance => solve_distance(j, use_bias, states),
+        JointType::Weld => solve_weld(j, use_bias, states),
+        JointType::Mouse => solve_mouse(j, states),
+        JointType::Motor => solve_motor(j, states),
+        JointType::Prismatic | JointType::Wheel => solve_axis(j, use_bias, states),
     }
 }
 
 fn point_constraint(
     j: &mut Joint,
     m: &mut Motion,
-    (a, b): (&BodyState, &BodyState),
+    (a, b): (&Placed, &Placed),
     soft: ContactSoftness,
     use_bias: bool,
 ) {
@@ -182,8 +184,7 @@ fn point_constraint(
 
 fn solve_revolute(j: &mut Joint, use_bias: bool, states: &mut [BodyState]) {
     let (a, b) = (j.body_a as usize, j.body_b as usize);
-    let (sa, sb) = (states[a], states[b]);
-    let mut m = Motion::load(&sa, &sb);
+    let (mut m, sa, sb) = load(states, a, b);
     let fixed_rotation = j.i_a + j.i_b == 0.0;
     if j.enable_motor && !fixed_rotation {
         let cdot = m.wb - m.wa - j.motor_speed;
@@ -216,8 +217,7 @@ fn solve_revolute(j: &mut Joint, use_bias: bool, states: &mut [BodyState]) {
 
 fn solve_weld(j: &mut Joint, use_bias: bool, states: &mut [BodyState]) {
     let (a, b) = (j.body_a as usize, j.body_b as usize);
-    let (sa, sb) = (states[a], states[b]);
-    let mut m = Motion::load(&sa, &sb);
+    let (mut m, sa, sb) = load(states, a, b);
     let t = if use_bias || j.angular_hertz > 0.0 {
         Terms::soft(j.angular_softness, relative_angle(sb.dq, sa.dq) + j.delta_angle)
     } else {
@@ -233,8 +233,7 @@ fn solve_weld(j: &mut Joint, use_bias: bool, states: &mut [BodyState]) {
 
 fn solve_distance(j: &mut Joint, use_bias: bool, states: &mut [BodyState]) {
     let (a, b) = (j.body_a as usize, j.body_b as usize);
-    let (sa, sb) = (states[a], states[b]);
-    let mut m = Motion::load(&sa, &sb);
+    let (mut m, sa, sb) = load(states, a, b);
     let ra = rotate(sa.dq, j.anchor_a);
     let rb = rotate(sb.dq, j.anchor_b);
     let d = sb.dp - sa.dp + j.delta_center + rb - ra;
@@ -319,8 +318,7 @@ fn held_impulse(j: &mut Joint, impulse: V2, most: f32) -> V2 {
 
 fn solve_motor(j: &mut Joint, states: &mut [BodyState]) {
     let (a, b) = (j.body_a as usize, j.body_b as usize);
-    let (sa, sb) = (states[a], states[b]);
-    let mut m = Motion::load(&sa, &sb);
+    let (mut m, sa, sb) = load(states, a, b);
     let c = relative_angle(sb.dq, sa.dq) + j.delta_angle - j.angular_offset;
     let s = j.angular_softness;
     let cdot = m.wb - m.wa;
@@ -364,8 +362,7 @@ impl Axis {
 
 fn solve_axis(j: &mut Joint, use_bias: bool, states: &mut [BodyState]) {
     let (a, b) = (j.body_a as usize, j.body_b as usize);
-    let (sa, sb) = (states[a], states[b]);
-    let mut m = Motion::load(&sa, &sb);
+    let (mut m, sa, sb) = load(states, a, b);
     let ra = rotate(sa.dq, j.anchor_a);
     let rb = rotate(sb.dq, j.anchor_b);
     let d = sb.dp - sa.dp + j.delta_center + rb - ra;

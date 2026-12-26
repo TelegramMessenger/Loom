@@ -180,6 +180,31 @@ def edges(workers):
     return s
 
 
+def ropes(workers):
+    s = Scene("ropes", workers=workers)
+    s.shape(s.ground(), box(80, 1, center=(0, -9)))
+    beam = s.body("beam", kind="kinematic", velocity=(0.5, 0), angular_velocity=-0.1)
+    joints = []
+    for rope in range(14):
+        x = rope * 1.5 - 10
+        last = beam if rope % 3 else s.body(f"hook-{rope}", kind="static", position=(x, 0))
+        for i in range(9):
+            body = s.body(f"link-{rope}-{i}", position=(x + i * 0.5 + 0.25, -0.02 * i), fixed_rotation=rope == 13)
+            s.shape(body, capsule((-0.2, 0), (0.2, 0), 0.06), density=1 + rope % 4)
+            start = (x, 0) if i == 0 and rope % 3 else (0, 0) if i == 0 else (0.25, 0)
+            kind = "weld" if i == 4 and rope % 5 == 2 else "revolute"
+            joints.append(s.joint(kind, last, body, local_anchor_a=start, local_anchor_b=(-0.25, 0),
+                                  lower=-0.4, upper=0.3 + rope * 0.05, enable_limit=rope % 4 > 1,
+                                  enable_motor=rope % 2 == 1, motor_speed=rope - 6, max_motor_torque=0.2 * rope))
+            last = body
+    for i in range(24):
+        s.steps(12)
+        s.impulse(1 + i % 14 * 9 + i % 7, (2 - i % 5, 3))
+        if i % 6 == 5:
+            s.destroy_joint(joints[i * 5])
+    return s
+
+
 def turns(workers):
     s = Scene("counted-turns", workers=workers, gravity=(0, -3))
     a = s.body("hub", kind="static")
@@ -394,6 +419,7 @@ def scenes(workers=1):
     yield platforms(workers)
     yield edges(workers)
     yield turns(workers)
+    yield ropes(workers)
     yield lifecycle(workers)
     yield queries(workers)
     yield admission(workers)
