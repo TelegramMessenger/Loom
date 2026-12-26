@@ -207,18 +207,12 @@ impl Layers {
             let nx = x * hw - 1.;
             let ny = 1. - y * hh;
             let h: [f64; 4] = std::array::from_fn(|i| a[i] * nx + b[i] * ny + c[i] * z + d[i]);
-            if h[3] < min_w {
-                min_w = h[3];
-            }
+            min_w = min_w.min(h[3]);
             let inv = 1. / h[3];
             for i in 0..3 {
                 let value = h[i] * inv;
-                if value < low[i] {
-                    low[i] = value;
-                }
-                if value > high[i] {
-                    high[i] = value;
-                }
+                low[i] = low[i].min(value);
+                high[i] = high[i].max(value);
             }
         }
         Some(Bounds { low, high, min_w })
