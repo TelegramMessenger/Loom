@@ -33,11 +33,6 @@ final class ScrollState {
         swap(&list, &rowHeights)
     }
 
-    func replaceRowHeights(_ heights: [CGFloat]) {
-        var list = heights
-        swap(&list, &rowHeights)
-    }
-
     var insetTop: CGFloat = 0
     var insetBottom: CGFloat = 0
     var contentSize: CGSize = CGSize.zero
@@ -448,17 +443,8 @@ public final class Element {
         get { scroll?.rowOffsets ?? [] }
         _modify {
             let s = scrollState
-            var values: [CGFloat] = []
-            swap(&values, &s.rowOffsets)
-            defer {
-                swap(&values, &s.rowOffsets)
-                s.rowsPlaced = false
-            }
-            yield &values
-        }
-        set {
-            scrollState.rowOffsets = newValue
-            scrollState.rowsPlaced = false
+            defer { s.rowsPlaced = false }
+            yield &s.rowOffsets
         }
     }
     public var rowHeightList: [CGFloat] { scroll?.rowHeights ?? [] }
@@ -466,17 +452,8 @@ public final class Element {
         get { scroll?.rowHeights ?? [] }
         _modify {
             let s = scrollState
-            var values: [CGFloat] = []
-            swap(&values, &s.rowHeights)
-            defer {
-                swap(&values, &s.rowHeights)
-                s.rowsPlaced = false
-            }
-            yield &values
-        }
-        set {
-            scrollState.replaceRowHeights(newValue)
-            scrollState.rowsPlaced = false
+            defer { s.rowsPlaced = false }
+            yield &s.rowHeights
         }
     }
     var lazyState: ScrollState { scrollState }

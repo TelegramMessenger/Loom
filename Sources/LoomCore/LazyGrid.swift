@@ -303,7 +303,7 @@ extension LayoutEngine {
         let g = GridGeometry.of(e, width: inner.width)
         let s = c.lazyState
         let count = s.lazyRows?.count ?? 0
-        if s.rowHeights.count != count { s.replaceRowHeights([CGFloat](repeating: 0, count: count)) }
+        if s.rowHeights.count != count { s.rowHeights = [CGFloat](repeating: 0, count: count) }
         let prev = s.grid
         let geometryChanged = prev != g
         if geometryChanged {

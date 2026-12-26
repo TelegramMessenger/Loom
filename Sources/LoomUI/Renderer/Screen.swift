@@ -2521,7 +2521,12 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     public func apply(_ step: ScrollStep, to e: Element, fromAction: Bool = false) {
-        if !fromAction { scrollActions.cancel(e) }
+        if !fromAction {
+            scrollActions.cancel(e)
+            #if LOOM_PORTABLE
+            hostingView?.preservePendingScroll(e)
+            #endif
+        }
         slides[ObjectIdentifier(e)] = nil
         _ = e.takeRevealAnimation()
         if step.axis == .vertical {
@@ -3984,13 +3989,11 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     private func page(_ name: String, back: Bool, repeats: Bool) {
         guard let e = scrollForKeys(), let step = LoomFocusedControlKey.scrollStep(for: name, back: back, page: e.pageDistance, includesArrows: true) else { return }
         let end = min(max(0, (scrollActions.destination(of: e) ?? e.scrollOffset.y) + step), e.maxScrollOffset)
-        painter.scrolled = (e, clock.now)
         if !repeats, name != "up", name != "down" {
+            painter.scrolled = (e, clock.now)
             return scrollActions.glide(e, to: name == "home" ? .anchor("top", offset: 0) : name == "end" ? .anchor("bottom", offset: 0) : .offset(end))
         }
-        scrollActions.cancel(e)
-        e.scrollOffset.y = end
-        e.sticksToBottom = e.scrollOffset.y >= e.maxScrollOffset - 0.5
+        apply(ScrollStep(to: end, of: e), to: e)
     }
 }
 
