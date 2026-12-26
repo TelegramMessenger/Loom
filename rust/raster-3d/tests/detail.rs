@@ -196,3 +196,29 @@ fn placed_layers_composite_behind_and_in_front_before_vignette() {
     scene.view.ascii = true;
     assert_eq!(renderer.draw(&scene, 2, 1).expect("ASCII").pixels, [128, 0, 0, 255, 128, 0, 0, 255]);
 }
+
+#[test]
+fn panel_shade_and_bevel_follow_the_swift_limits() {
+    let mut scene = Scene::default();
+    let mut panel = Panel::new(Texture::new(1, 1, vec![220, 100, 50, 255]).expect("panel"));
+    panel.world[3][2] = 0.4;
+    panel.lit = true;
+    let mut renderer = Renderer::default();
+    for (value, shade) in [(f32::NAN, 0.), (f32::INFINITY, 1.), (f32::NEG_INFINITY, 0.)] {
+        let normalized = panel.clone().with_shade(value);
+        assert_eq!(normalized.shade, shade);
+        scene.detail.panels = vec![normalized];
+        let expected = renderer.draw(&scene, 16, 16).expect("normalized").pixels.to_vec();
+        assert!(expected.iter().any(|&v| v != 0));
+        if !value.is_nan() {
+            scene.detail.panels[0].shade = value;
+            assert_eq!(renderer.draw(&scene, 16, 16).expect("infinity").pixels, expected);
+        }
+        scene.detail.panels[0].bevel = value;
+        let image = renderer.draw(&scene, 16, 16).expect("bevel");
+        assert!(image.pixels.iter().any(|&v| v != 0));
+        if value != f32::INFINITY {
+            assert_eq!(image.pixels, expected);
+        }
+    }
+}

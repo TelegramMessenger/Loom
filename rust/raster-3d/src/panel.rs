@@ -17,6 +17,11 @@ pub struct Panel {
 }
 
 impl Panel {
+    pub fn with_shade(mut self, shade: f32) -> Self {
+        self.shade = if shade > 0. { shade.min(1.) } else { 0. };
+        self
+    }
+
     pub fn new(picture: Texture) -> Self {
         Self {
             extent: [picture.width() as f32, picture.height() as f32],
@@ -204,10 +209,7 @@ impl Frame {
             if panel.picture.width().max(panel.picture.height()) > 1 << 22 {
                 return Err(Error::InvalidTexture);
             }
-            if !panel.bevel.is_finite()
-                || !panel.shade.is_finite()
-                || !panel.world.iter().flatten().chain(&panel.extent).all(|v| v.is_finite())
-            {
+            if panel.shade.is_nan() || !panel.world.iter().flatten().chain(&panel.extent).all(|v| v.is_finite()) {
                 continue;
             }
             let surface = Surface {

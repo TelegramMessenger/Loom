@@ -32,7 +32,7 @@ fn draw() -> Result<(), loom_raster_3d::Error> {
 }
 ```
 
-Matrices contain four columns. Clip depth runs from zero to W. The first row of a picture is the top row. Packed colors are RGBA in little-endian byte order. Supply unpremultiplied background colors and premultiplied RGBA panel pictures. Model UVs use the source model convention. Ordinary meshes use raster UVs.
+Matrices contain four columns. Clip depth runs from zero to W. The first row of a picture is the top row. Packed colors are RGBA in little-endian byte order. Use `Panel::with_shade` for a Swift panel value. It clamps the blend to 0 through 1 and maps NaN to zero. A raw NaN in the public shade field still marks an invalid panel. Supply unpremultiplied background colors and premultiplied RGBA panel pictures. Model UVs use the source model convention. Ordinary meshes use raster UVs.
 
 The returned image borrows the renderer. It contains premultiplied RGBA bytes. In ASCII mode it also contains centre-sample depth, four metadata bytes per pixel and eight entries each for sets and tints. The Swift ASCII pass selects and draws the letters. `animates_grass` and `animates_clouds` describe the latest prepared frame.
 

@@ -1041,12 +1041,27 @@ func details() -> [Picture] {
 let raster = SceneRaster3D()
 let args = Array(CommandLine.arguments.dropFirst())
 if args.first == "compare" {
-    for value in args.dropFirst(2) where value != "--padded-terrain" {
+    for value in args.dropFirst(2) where !value.hasPrefix("--") {
         guard let strength = Float(value) else { throw CocoaError(.fileReadCorruptFile) }
         var view = SceneView3D()
         view.background = 0xffab_35ee
         view.vignette = strength
         Picture(width: 5, height: 7, view: view).send(raster)
+    }
+    if args.contains("--panel-limits") {
+        let image = PanelPicture3D(width: 1, height: 1, extent: CGSize(width: 1, height: 1), texels: [SIMD4(220, 100, 50, 255)])!
+        for value in [Float.nan, .infinity, -.infinity] {
+            for (shade, bevel) in [(value, 0), (0.25, value)] as [(Float, Float)] {
+                let panel = Node3D(Element(node: 0, kind: .rect, scope: .empty))
+                panel.color = 0xffffffff
+                panel.panelShade = shade
+                var detail = DetailCase()
+                detail.panels = [PanelQuad3D(node: panel, world: M3D.identity, bevel: bevel, picture: image)]
+                var picture = Picture(width: 16, height: 16, view: camera(F3(0, 0, 3), aspect: 1, size: 2))
+                picture.detail = detail
+                picture.send(raster)
+            }
+        }
     }
     geometry { $0.send(raster) }
     denseGeometry { $0.send(raster) }

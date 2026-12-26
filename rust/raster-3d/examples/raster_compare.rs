@@ -564,11 +564,10 @@ fn details(input: &mut Input<'_>, scene: &mut Scene) -> Result<()> {
             world,
             color,
             bevel,
-            shade,
             lit,
             ascii_style,
             casts: true,
-            ..Panel::new(image(input, false)?)
+            ..Panel::new(image(input, false)?).with_shade(shade)
         });
     }
     if input.count()? != 0 {
