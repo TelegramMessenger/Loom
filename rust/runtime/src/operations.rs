@@ -58,6 +58,23 @@ impl Values<'_> {
             (Int(i), Double(d)) | (Double(d), Int(i)) if numeric => {
                 return Ok(d.is_finite() && mixed_order(i, d) == Equal);
             }
+            (Spans(x), Spans(y)) => {
+                let (x, y) = (self.spans(x)?, self.spans(y)?);
+                if self.string(x.text)? != self.string(y.text)?
+                    || x.runs.len() != y.runs.len()
+                    || x.plain != y.plain
+                {
+                    return Ok(false);
+                }
+                for (a, b) in x.runs.iter().zip(y.runs) {
+                    if (a.location, a.length) != (b.location, b.length)
+                        || !self.equality(a.attributes, b.attributes, false, left, depth + 1)?
+                    {
+                        return Ok(false);
+                    }
+                }
+                return Ok(true);
+            }
             (List(x), List(y)) => (self.list(x)?, self.list(y)?),
             (Record(x), Record(y)) => {
                 let (kx, xs) = self.record(x)?;

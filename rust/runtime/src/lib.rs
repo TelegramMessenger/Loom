@@ -10,3 +10,5 @@ mod builtins;
 mod vm;
 pub mod session;
 mod format;
+pub mod span_storage;
+mod builtin_table;
