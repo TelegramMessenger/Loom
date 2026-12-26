@@ -1,0 +1,131 @@
+use loom_animation_clock::{
+    Change, Completion, Easing, FrameClockRegistry, FramePacer, Keyframe, Kind, LayerId, LayerState, Output, Preset, Property,
+    Segment, StrokeKeyframes, Timeline, Timing,
+};
+
+fn linear(duration: f64) -> Timing {
+    Timing::new(Kind::Timing(Preset::Linear), duration, 0.0)
+}
+
+fn move_to(layer: LayerId, destination: f64, timing: Timing, token: u64) -> Change<'static> {
+    Change {
+        layer,
+        property: Property::PositionX,
+        destination,
+        timing: Some(timing),
+        keyframes: &[],
+        segments: None,
+        token: Some(token),
+    }
+}
+
+#[test]
+fn spring_response_and_bounce_stay_inside_their_limits() {
+    let slow = Timing::spring(1e9, 0.0, 0.0);
+    let capped = Timing::spring(Timing::MAXIMUM_RESPONSE, 0.0, 0.0);
+    assert_eq!(slow.kind, capped.kind);
+    assert_eq!(Timing::spring(1.0, 5.0, -3.0).delay, 0.0);
+    assert!(!Timing::spring(f64::NAN, 0.0, 0.0).is_playable());
+}
+
+#[test]
+fn timings_that_cannot_play_are_refused() {
+    assert!(linear(1.0).is_playable());
+    assert!(!Timing::new(Kind::Timing(Preset::Linear), 1.0, -0.5).is_playable());
+    assert!(!Timing::new(Kind::Bezier(1.5, 0.0, 0.5, 1.0), 1.0, 0.0).is_playable());
+    let spring = Kind::Spring { mass: 0.0, stiffness: 1.0, damping: 1.0, spring_duration: 0.0 };
+    assert!(!Timing::new(spring, 1.0, 0.0).is_playable());
+    assert_eq!(linear(2.0).progress(1.0), 0.5);
+    assert_eq!(linear(2.0).progress(3.0), 1.0);
+}
+
+#[test]
+fn stroke_keyframes_need_both_ends_and_rising_times() {
+    let segments = vec![Segment::Hold, Segment::Eased(Easing::EASE_OUT)];
+    let values = vec![1.0, 2.0, 3.0];
+    assert!(StrokeKeyframes::new(vec![0.0, 0.5, 1.0], values.clone(), segments.clone()).is_some());
+    assert!(StrokeKeyframes::new(vec![0.0, 0.5, 0.5], values.clone(), segments.clone()).is_none());
+    assert!(StrokeKeyframes::new(vec![0.1, 0.5, 1.0], values.clone(), segments.clone()).is_none());
+    assert!(StrokeKeyframes::new(vec![0.0, 1.0], vec![1.0, f64::NAN], vec![Segment::Linear]).is_none());
+    assert!(Easing::new(1.5, 0.0, 0.5, 1.0).is_none());
+    let keys = StrokeKeyframes::new(vec![0.0, 0.5, 1.0], values, segments).unwrap();
+    assert_eq!(keys.value(0.25), Some(1.0));
+    assert_eq!(keys.value(0.5), Some(2.0));
+    assert_eq!(keys.value(f64::NAN), None);
+}
+
+#[test]
+fn a_pacer_halves_under_load_and_returns_when_calm() {
+    let (period, mut now, mut pacer) = (1.0 / 120.0, 1.0, FramePacer::default());
+    for _ in 0..40 {
+        now += period;
+        pacer.frame(now, period, now + period, period * 0.3, period);
+    }
+    assert_eq!(pacer.divisor, 1);
+    for _ in 0..40 {
+        now += period * 2.0;
+        pacer.frame(now, period, now + period, period * 1.5, period);
+    }
+    assert!(pacer.divisor > 1);
+    for _ in 0..2000 {
+        let paced = period * pacer.divisor as f64;
+        now += paced;
+        pacer.frame(now, paced, now + paced, period * 0.1, period);
+    }
+    assert_eq!(pacer.divisor, 1);
+}
+
+#[test]
+fn a_timeline_finishes_replaces_and_cancels() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState::default());
+    let mut out = Output::default();
+    timeline.commit(0.0, &[move_to(layer, 100.0, linear(1.0), 1)], &mut out);
+    assert!(timeline.has_animations());
+    out.clear();
+    timeline.advance(0.5, &mut out);
+    assert_eq!(out.updates.len(), 1);
+    assert!((timeline.presentation(layer, Property::PositionX) - 50.0).abs() < 1e-9);
+    out.clear();
+    timeline.commit(0.5, &[move_to(layer, 0.0, linear(1.0), 2)], &mut out);
+    assert_eq!(out.completions, [Completion { token: 1, finished: false }]);
+    out.clear();
+    timeline.advance(2.0, &mut out);
+    assert_eq!(out.completions, [Completion { token: 2, finished: true }]);
+    assert!(!timeline.has_animations());
+    assert_eq!(timeline.presentation(layer, Property::PositionX), 0.0);
+    out.clear();
+    timeline.advance(3.0, &mut out);
+    assert!(out.updates.is_empty() && out.completions.is_empty());
+}
+
+#[test]
+fn a_timeline_refuses_what_cannot_play() {
+    let mut timeline = Timeline::new();
+    let layer = timeline.make_layer(LayerState { position_x: f64::NAN, ..LayerState::default() });
+    assert_eq!(timeline.presentation(layer, Property::PositionX), 0.0);
+    let mut out = Output::default();
+    timeline.commit(f64::NAN, &[move_to(layer, 1.0, linear(1.0), 7)], &mut out);
+    assert_eq!(out.completions, [Completion { token: 7, finished: false }]);
+    out.clear();
+    let frames = [Keyframe { time: 0.6, value: 1.0 }, Keyframe { time: 0.4, value: 2.0 }];
+    let change = Change { keyframes: &frames, ..move_to(layer, 1.0, linear(1.0), 8) };
+    timeline.commit(0.0, &[change], &mut out);
+    assert_eq!(out.completions, [Completion { token: 8, finished: false }]);
+    assert!(!timeline.has_animations());
+    timeline.remove(layer, &mut out);
+    assert!(!timeline.is_attached(layer));
+}
+
+#[test]
+fn a_subscriber_removed_during_a_delivery_still_gets_its_turn() {
+    let mut registry = FrameClockRegistry::new();
+    let (first, second) = (registry.add(0.0, false, None), registry.add(0.0, false, None));
+    let ids = registry.begin_delivery();
+    registry.remove(second);
+    assert_eq!(registry.count(), 1);
+    let ticked: Vec<usize> = ids.into_iter().filter(|&id| registry.notify(id, 5.0).is_some()).collect();
+    registry.end_delivery();
+    assert_eq!(ticked, [first, second]);
+    assert!(registry.notify(second, 6.0).is_none());
+}
