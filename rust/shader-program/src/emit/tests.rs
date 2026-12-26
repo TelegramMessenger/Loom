@@ -1,0 +1,107 @@
+use super::*;
+use Expr::*;
+
+#[test]
+fn shared_emitter_edge_cases() {
+    let ints = Type::vector(Scalar::Int, 2);
+    let mut x = Expr::Intrinsic(crate::Intrinsic::Mod, vec![Float(1.5), Float(0.5)]);
+    x = Expr::Intrinsic(crate::Intrinsic::Fmod, vec![x, Float(0.25)]);
+    for k in [crate::Intrinsic::Round, crate::Intrinsic::Rsqrt, crate::Intrinsic::Degrees, crate::Intrinsic::Radians] {
+        x = Expr::Intrinsic(k, vec![x])
+    }
+    let y = Convert(Scalar::Float, Box::new(Call(0, vec![Int(i32::MIN)])));
+    let z = Expr::Intrinsic(
+        crate::Intrinsic::Dfdx,
+        vec![Expr::Intrinsic(crate::Intrinsic::Dfdy, vec![Input(crate::Input::Scale)])],
+    );
+    let w = Swizzle(
+        Box::new(Sample(Image::Input0, Box::new(Input(crate::Input::Position)), Some(Box::new(Float(1.))))),
+        vec![0],
+    );
+    let mut body = vec![
+        Stmt::Assign(1, vec![], Construct(Type::matrix(2), vec![Float(1.)])),
+        Stmt::Assign(
+            1,
+            vec![PathStep::Index(Int(0)), PathStep::Swizzle(vec![1, 0])],
+            Construct(Type::FLOAT2, vec![Float(2.), Float(3.)]),
+        ),
+        Stmt::Assign(
+            2,
+            vec![],
+            Binary(
+                crate::Binary::ShiftLeft,
+                Box::new(Construct(ints, vec![Int(1), Int(2)])),
+                Box::new(Construct(ints, vec![Int(3), Int(4)])),
+            ),
+        ),
+    ];
+    for (lane, e) in [x, y, z, w].into_iter().enumerate() {
+        body.push(Stmt::Assign(0, vec![PathStep::Swizzle(vec![lane as u8])], e))
+    }
+    body.push(Stmt::Result(Some(Local(0))));
+    let p = Program {
+        kind: Kind::Fill,
+        globals: vec![Type::FLOAT, Type { count: 2, ..Type::FLOAT }],
+        global_values: vec![vec![Float(1e-5)], vec![Float(2.), Float(3.25)]],
+        functions: vec![
+            Function {
+                parameters: 1,
+                locals: vec![Type::INT, Type::BOOL, Type { count: 3, ..Type::FLOAT }],
+                returns: Type::INT,
+                body: vec![
+                    Stmt::Assign(1, vec![], Bool(true)),
+                    Stmt::Assign(2, vec![PathStep::Index(Uint(1))], Float(4.)),
+                    Stmt::Assign(2, vec![PathStep::Index(Local(0))], Float(5.)),
+                    Stmt::Branch(Local(1), vec![Stmt::Result(None)], vec![]),
+                    Stmt::Result(Some(Binary(crate::Binary::Divide, Box::new(Int(i32::MIN)), Box::new(Local(0))))),
+                ],
+            },
+            Function { parameters: 0, locals: vec![Type::FLOAT4, Type::matrix(2), ints], returns: Type::FLOAT4, body },
+        ],
+    };
+    assert!(p.validate().is_err());
+    assert_eq!(
+        Emitter::new(&p, Target::Metal("edge")).module().unwrap(),
+        include_str!("../../tests/fixtures/edge.metal")
+    );
+    assert_eq!(Emitter::new(&p, Target::Wgsl).module().unwrap(), include_str!("../../tests/fixtures/edge.wgsl"));
+}
+
+fn fill(x: Expr) -> Program {
+    Program {
+        kind: Kind::Fill,
+        globals: vec![],
+        global_values: vec![],
+        functions: vec![Function {
+            parameters: 0,
+            locals: vec![],
+            returns: Type::FLOAT4,
+            body: vec![Stmt::Result(Some(Construct(Type::FLOAT4, vec![x])))],
+        }],
+    }
+}
+
+#[test]
+fn names_and_float_spelling() {
+    let p = fill(Float(-0.));
+    for name in ["", "3d", "a;", "a\n", "аб", "a-b", &"a".repeat(65)] {
+        assert!(p.metal_source(name).is_err())
+    }
+    assert!(p.metal_source(&"_".repeat(64)).unwrap().contains("half4(float4(-0.0f))"));
+    assert_eq!(expr::float(0.0001), "0.0001f");
+    assert_eq!(expr::float(1e-5), "1e-05f");
+    assert_eq!(expr::float(16777216.), "16777216.0f");
+    assert_eq!(expr::float(16777218.), "1.6777218e+07f");
+    assert_eq!(expr::float(f32::from_bits(1)), "1e-45f");
+}
+
+#[test]
+fn bounded_emission_of_repeated_operands() {
+    let mut x = Float(1.);
+    for _ in 0..32 {
+        x = Expr::Intrinsic(crate::Intrinsic::Round, vec![x])
+    }
+    let p = fill(x);
+    assert!(p.metal_source("s").unwrap().len() < 500);
+    assert_eq!(p.wgsl_source().unwrap_err(), "shader source is too large");
+}

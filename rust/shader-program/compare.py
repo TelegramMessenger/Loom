@@ -144,6 +144,43 @@ def check_placed(swift, rust):
     print("Dense and sparse placed sprites", lines - 5, "pixels, 5 coverage and allocation checks", flush=True)
 
 
+def floats(swift):
+    template, = compiled(swift, [("float", "s", "LOOM_FILL(s) { return half4(1.25); }")])
+    marker = struct.pack("<d", 1.25)
+    if template.count(marker) != 1:
+        raise ValueError("missing float in stored program")
+    rng = random.Random(0xA710)
+    bits = [0, 0x80000000, 1, 0x80000001, 0x7f7fffff, 0xff7fffff, 0x800000, 0x7fffff, 0x4b800000, 0x4b800001]
+    for n in range(-45, 39):
+        value, = struct.unpack("<I", struct.pack("<f", 10. ** n))
+        bits.extend([value-1, value, value+1])
+    while len(bits) < 4096:
+        x = rng.getrandbits(32)
+        if (x & 0x7f800000) != 0x7f800000:
+            bits.append(x)
+    for x in bits:
+        f, = struct.unpack("<f", struct.pack("<I", x))
+        yield template.replace(marker, struct.pack("<d", f))
+
+
+def check_gpu(swift, rust, programs):
+    sizes = Counter()
+    for start in range(0, len(programs), 128):
+        batch = programs[start:start+128]
+        pairs = run_pair(swift, rust, ["gpu"], batch)
+        for i, (data, (a, b)) in enumerate(zip(batch, pairs, strict=True)):
+            for target, x, y in zip(("Metal", "WGSL"), a.split(), b.split(), strict=True):
+                left = base64.b64decode(x, validate=True)
+                right = bytes.fromhex(y.decode())
+                if left != right:
+                    pos = next((j for j, (u, v) in enumerate(zip(left, right)) if u != v), min(len(left), len(right)))
+                    around = slice(max(0, pos-35), pos+85)
+                    raise ValueError(f"{target} shader {start+i} at byte {pos}, {data[:80].hex()}\n"
+                                     f"Swift {left[around]!r}\nRust  {right[around]!r}")
+                sizes[target] += len(left)
+    print("Sources", len(programs), "pairs in bytes", dict(sizes), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
@@ -155,6 +192,10 @@ def main():
     if not args.no_build:
         build(out, (args.scratch or out / "build").resolve())
     swift, rust = out / ("swift" + exe), out / "target/release/examples" / ("compare" + exe)
+    edge = subprocess.check_output([swift, "edge"], cwd=root).splitlines()
+    for suffix, reference in zip(("metal", "wgsl"), edge, strict=True):
+        if base64.b64decode(reference) != (crate / "tests/fixtures" / ("edge." + suffix)).read_bytes():
+            raise ValueError("shared emitter fixture changed in Swift")
     cases = list(corpus(swift))
     programs = [p for tag, p in cases if tag in ("test", "document", "random")]
     valid = compare(swift, rust, itertools.chain(cases, marked(programs), damaged(programs)))
@@ -165,6 +206,7 @@ def main():
     large = [data for data, work in valid if work > 1e6]
     if large:
         check_cpu(swift, rust, large, 1)
+    check_gpu(swift, rust, [data for data, _ in valid] + probes + list(floats(swift)))
 
 
 if __name__ == "__main__":

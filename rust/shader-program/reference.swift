@@ -41,8 +41,19 @@ func capture(_ source: String, name: String) throws -> LoomShaderProgram {
     return p
 }
 
+func captureEdge(_ p: LoomShaderProgram) {
+    if CommandLine.arguments[1] == "edge" {
+        print(Data(p.metalSource(name: "edge").utf8).base64EncodedString())
+        print(Data(p.wgslSource().utf8).base64EncodedString())
+    } else {
+        print("edge", stored(p.value).base64EncodedString())
+    }
+}
+
 func main() throws {
     switch CommandLine.arguments[1] {
+    case "edge":
+        try ShaderLanguageTests().testSharedEmitterCoversAllTargetEdgeCases()
     case "benchmarks":
         for (name, source) in try ShaderLanguageTests.builtInCorpus() where ["loom_gradient", "loom_aurora", "loom_meshGradient"].contains(name) {
             print(name, stored(try LoomShaderLanguage.compile(source, name: name).value).base64EncodedString())

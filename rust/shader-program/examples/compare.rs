@@ -14,6 +14,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         match Program::decode(&bytes) {
             Ok(p) if args.get(1).is_some_and(|s| s == "placed") => sprites.push(p),
             Err(e) => writeln!(out, "!{e}")?,
+            Ok(p) if args.get(1).is_some_and(|s| s == "gpu") => {
+                for (i, text) in [p.metal_source("s")?, p.wgsl_source()?].iter().enumerate() {
+                    if i > 0 {
+                        write!(out, " ")?
+                    }
+                    for byte in text.bytes() {
+                        write!(out, "{byte:02x}")?
+                    }
+                }
+                writeln!(out)?;
+            }
             Ok(p) if args.get(1).is_some_and(|s| s == "cpu") => {
                 let rounds = args.get(2).ok_or("rounds")?.parse()?;
                 match cpu::<8>(&p, rounds) {

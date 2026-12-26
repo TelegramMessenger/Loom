@@ -18,7 +18,7 @@ def fixtures():
     language = language.replace("if let program = try? LoomShaderProgram(value: v) {",
                                 'print("mutation", stored(v).base64EncodedString())\n            if let program = try? LoomShaderProgram(value: v) {')
     language = language.replace('let metal = program.metalSource(name: "edge")',
-                                'print("edge", stored(program.value).base64EncodedString())\n        let metal = program.metalSource(name: "edge")')
+                                'captureEdge(program)\n        let metal = program.metalSource(name: "edge")')
     machine = machine[:machine.index("    private func chain")]
     desktop = (root / "Devkit/desktop/Tests/LoomDesktopTests/DocumentShaderTests.swift").read_text(encoding="utf-8")
     generator = desktop[desktop.index("    private struct Rng"):desktop.index("    private func picture")]
