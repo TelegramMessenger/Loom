@@ -67,6 +67,60 @@ fn unpack(data: Vec<u8>, compression: &str, expected: usize) -> Result<Vec<u8>> 
         _ => Err(format!("compression {compression} is not supported")),
     }
 }
+static DIGITS: [u8; 256] = {
+    let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut table = [0x80; 256];
+    let mut value = 0;
+    while value < letters.len() {
+        table[letters[value] as usize] = value as u8;
+        value += 1;
+    }
+    table
+};
+fn words(text: &[u8], count: usize) -> Option<Vec<u32>> {
+    let groups = count.checked_mul(4)?.div_ceil(3);
+    if text.len() != groups.checked_mul(4)? {
+        return None;
+    }
+    let blocks = count / 3;
+    let (head, tail) = text.split_at(blocks * 16);
+    let mut words = Vec::with_capacity(count);
+    let mut seen = 0;
+    for block in head.as_chunks::<16>().0 {
+        let mut bytes = [0u8; 12];
+        for (group, out) in block
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(bytes.as_chunks_mut::<3>().0)
+        {
+            let [a, b, c, d] = group.map(|letter| DIGITS[usize::from(letter)]);
+            seen |= a | b | c | d;
+            let bits = u32::from(a) << 18 | u32::from(b) << 12 | u32::from(c) << 6 | u32::from(d);
+            *out = [(bits >> 16) as u8, (bits >> 8) as u8, bits as u8];
+        }
+        words.extend(
+            bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .copied()
+                .map(u32::from_le_bytes),
+        );
+    }
+    let rest = decode_base64(tail).filter(|_| seen & 0x80 == 0)?;
+    if rest.len() != (count - blocks * 3) * 4 {
+        return None;
+    }
+    words.extend(
+        rest.as_chunks::<4>()
+            .0
+            .iter()
+            .copied()
+            .map(u32::from_le_bytes),
+    );
+    Some(words)
+}
 pub fn gids(layer: &Object<'_>, count: usize) -> Result<Vec<u32>> {
     let data = layer.get("data").ok_or("tile layer has no data")?;
     let encoding = layer.text("encoding")?.unwrap_or("csv");
@@ -99,11 +153,20 @@ pub fn gids(layer: &Object<'_>, count: usize) -> Result<Vec<u32>> {
     let text = data
         .as_str()
         .ok_or("base64 tile layer data must be a string")?;
-    let encoded: Vec<_> = text
-        .bytes()
-        .filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
-        .collect();
-    let data = decode_base64(&encoded).ok_or("tile layer data is not valid base64")?;
+    if matches!(layer.text("compression"), Ok(None | Some("")))
+        && let Some(words) = words(text.as_bytes(), count)
+    {
+        return Ok(words);
+    }
+    let data = decode_base64(text.as_bytes())
+        .or_else(|| {
+            let filtered: Vec<u8> = text
+                .bytes()
+                .filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+                .collect();
+            decode_base64(&filtered)
+        })
+        .ok_or("tile layer data is not valid base64")?;
     let expected = count * 4;
     let bytes = unpack(data, layer.text("compression")?.unwrap_or(""), expected)?;
     if bytes.len() != expected {
@@ -119,4 +182,57 @@ pub fn gids(layer: &Object<'_>, count: usize) -> Result<Vec<u32>> {
         .copied()
         .map(u32::from_le_bytes)
         .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::words;
+
+    fn encode(bytes: &[u8]) -> Vec<u8> {
+        let letters = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut text = Vec::new();
+        for chunk in bytes.chunks(3) {
+            let bits = chunk
+                .iter()
+                .enumerate()
+                .fold(0u32, |sum, (i, b)| sum | u32::from(*b) << (16 - 8 * i));
+            for i in 0..4 {
+                text.push(if i <= chunk.len() {
+                    letters[(bits >> (18 - 6 * i) & 63) as usize]
+                } else {
+                    b'='
+                });
+            }
+        }
+        text
+    }
+
+    #[test]
+    fn plain_base64_reads_straight_into_words() {
+        let mut state = 0x1234_5678_9abc_def0_u64;
+        for count in 0..40usize {
+            let expected: Vec<u32> = (0..count)
+                .map(|_| {
+                    state = state
+                        .wrapping_mul(6364136223846793005)
+                        .wrapping_add(1442695040888963407);
+                    (state >> 32) as u32
+                })
+                .collect();
+            let bytes: Vec<u8> = expected.iter().flat_map(|w| w.to_le_bytes()).collect();
+            let text = encode(&bytes);
+            assert_eq!(words(&text, count), Some(expected), "{count}");
+            assert_eq!(words(&text, count + 1), None);
+            if let Some(last) = text.len().checked_sub(1) {
+                for at in [0, last / 2, last] {
+                    let mut broken = text.clone();
+                    broken[at] = b'*';
+                    assert_eq!(words(&broken, count), None);
+                }
+                let mut spaced = text.clone();
+                spaced.insert(last / 2, b' ');
+                assert_eq!(words(&spaced, count), None);
+            }
+        }
+    }
 }

@@ -82,6 +82,8 @@ if args.count == 3 {
 swift = [os.environ.get("SWIFTC","swiftc"),"-O","-j","6","-package-name","Loom","-I",out,"-module-cache-path",out/"modules"]
 if args.target:
     swift.extend(["-target",args.target])
+if sys.platform=="darwin":
+    swift.extend(["-Xfrontend","-solver-expression-time-threshold=60","-Xfrontend","-solver-scope-threshold=100000000","-Xfrontend","-solver-memory-threshold=4000000000"])
 objects = []
 modules = ["LoomSIMD","LoomWireBytes","LoomGame"]
 if sys.platform!="darwin":

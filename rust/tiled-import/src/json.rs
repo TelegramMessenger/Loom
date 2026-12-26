@@ -23,8 +23,9 @@ fn cells(reader: &mut Scanner<'_>, bytes: &[u8]) -> Option<Vec<u32>> {
     } else {
         values.reserve(2048);
     }
+    let mut short = true;
     loop {
-        while let Some(chunk) = tail.get(i..)?.first_chunk::<16>() {
+        while short && let Some(chunk) = tail.get(i..)?.first_chunk::<16>() {
             let mut batch = [0u32; 8];
             let mut invalid = false;
             for (v, pair) in batch.iter_mut().zip(chunk.as_chunks::<2>().0) {
@@ -43,14 +44,45 @@ fn cells(reader: &mut Scanner<'_>, bytes: &[u8]) -> Option<Vec<u32>> {
             return None;
         }
         let mut n = u32::from(first);
-        i += 1;
-        if first != 0 {
-            while let Some(d @ b'0'..=b'9') = tail.get(i) {
-                n = n.checked_mul(10)?.checked_add(u32::from(*d - b'0'))?;
+        let begin = i;
+        if let Some(word) = tail.get(i..)?.first_chunk::<8>() {
+            let word = u64::from_le_bytes(*word);
+            let marked = (word ^ 0x3030_3030_3030_3030).wrapping_add(0x7676_7676_7676_7676)
+                | (word ^ 0x3030_3030_3030_3030);
+            let stop = (marked & 0x8080_8080_8080_8080).trailing_zeros() / 8;
+            if first == 0 && stop > 1 {
+                return None;
+            }
+            if stop > 0 && stop < 8 {
+                let padded = (word & 0x0f0f_0f0f_0f0f_0f0f) << (8 * (8 - stop));
+                let pairs = padded.wrapping_mul(2561) >> 8;
+                let quads = (pairs & 0x00ff_00ff_00ff_00ff).wrapping_mul(6553601) >> 16;
+                n = ((quads & 0x0000_ffff_0000_ffff).wrapping_mul(42949672960001) >> 32) as u32;
+                i += stop as usize;
+            } else {
                 i += 1;
+                if first != 0 {
+                    while let Some(d @ b'0'..=b'9') = tail.get(i) {
+                        n = n.checked_mul(10)?.checked_add(u32::from(*d - b'0'))?;
+                        i += 1;
+                    }
+                }
+            }
+        } else {
+            i += 1;
+            if first != 0 {
+                while let Some(d @ b'0'..=b'9') = tail.get(i) {
+                    n = n.checked_mul(10)?.checked_add(u32::from(*d - b'0'))?;
+                    i += 1;
+                }
             }
         }
         values.push(n);
+        short = i - begin == 1;
+        if tail.get(i) == Some(&b',') && tail.get(i + 1).is_some_and(u8::is_ascii_digit) {
+            i += 1;
+            continue;
+        }
         while matches!(tail.get(i), Some(b' ' | b'\t' | b'\r' | b'\n')) {
             i += 1
         }
@@ -275,5 +307,51 @@ impl<'a> Fields<'a> for Object<'a> {
             return Err(format!("{k} must be an integer"));
         }
         Ok(Some(n as usize))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Value, parse_json};
+
+    fn cells(text: &str) -> Option<Vec<u32>> {
+        match parse_json(format!("{{\"data\":[{text}]}}").as_bytes())? {
+            Value::Object(mut map) => match map.remove("data")? {
+                Value::Cells(_, values) => Some(values.take()),
+                Value::Array(list) => list.iter().map(|v| v.number().map(|n| n as u32)).collect(),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn digit_runs_of_every_length_read_exactly() {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut values = Vec::new();
+        for length in 1..=10u32 {
+            for _ in 0..300 {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let top = 10u64.pow(length);
+                let bottom = if length == 1 { 0 } else { top / 10 };
+                values.push((bottom + (state >> 20) % (top - bottom)).min(u32::MAX.into()) as u32);
+            }
+        }
+        values.extend([0, 7, 0, 99_999_999, 100_000_000, u32::MAX, 10, 1]);
+        for tail in ["", " ", ",\n"] {
+            let text = values
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            assert_eq!(cells(&format!("{text}{tail}")), Some(values.clone()));
+        }
+        assert_eq!(cells("1,2,3 , 4"), Some(vec![1, 2, 3, 4]));
+        assert_eq!(cells("12345678,9"), Some(vec![12_345_678, 9]));
+        assert_eq!(cells("00,1"), None);
+        assert_eq!(cells("01,1"), None);
+        assert_eq!(cells("0,00000000"), None);
     }
 }
