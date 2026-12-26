@@ -77,9 +77,24 @@ pub struct Machine<const N: usize = 8> {
 
 #[derive(Clone, Copy, Default)]
 struct Flow {
+    started: u32,
     active: u32,
     skipped: u32,
     left: u32,
+}
+
+impl Flow {
+    fn new(active: u32) -> Self {
+        Self { started: active, active, ..Self::default() }
+    }
+
+    fn nested(self) -> Self {
+        Self { started: self.started, active: self.active, ..Self::default() }
+    }
+
+    fn store_mask<const N: usize>(self) -> u32 {
+        if self.active == self.started { u32::MAX >> (32 - N) } else { self.active }
+    }
 }
 
 impl<const N: usize> Machine<N> {
@@ -142,11 +157,11 @@ impl<const N: usize> Machine<N> {
         }
         let body = self.entry().body.clone();
         if self.dirty {
-            let mut flow = Flow { active: u32::MAX, ..Flow::default() };
+            let mut flow = Flow::new(u32::MAX >> (32 - N));
             run(&self.prepare, 0..self.prepare.len(), &self.frames, &mut self.registers, &mut flow, sampler);
             self.dirty = false;
         }
-        let mut flow = Flow { active, ..Flow::default() };
+        let mut flow = Flow::new(active);
         run(&self.code, body, &self.frames, &mut self.registers, &mut flow, sampler);
     }
     pub fn run_with(&mut self, mask: u32, sampler: &mut Sampler<'_>) -> [Lanes<N>; 4] {
@@ -204,7 +219,7 @@ fn flags<const N: usize>(x: Lanes<N>) -> u32 {
 }
 #[inline]
 fn store<const N: usize>(r: &mut [Lanes<N>], dst: usize, src: usize, n: usize, mask: u32) {
-    if mask == u32::MAX >> (32 - N) || mask == u32::MAX {
+    if mask == u32::MAX >> (32 - N) {
         match n {
             1 => r[dst] = r[src],
             2 => {
@@ -238,12 +253,17 @@ fn run<const N: usize>(
         let op = &code[pc];
         pc += 1;
         match *op {
-            Op::Eval(k, dst, args) => k.run(r, dst, args),
+            Op::Eval(k, dst, args) => {
+                k.run(r, dst, args);
+                if flow.active != u32::MAX >> (32 - N) {
+                    k.masked(r, dst, args, flow.active)
+                }
+            }
             Op::Product { dst, a, b, size, rows, cols } => math::product(r, dst, a, b, size, rows, cols),
             Op::Geometry(k, dst, args, n) => math::geometry(r, dst, k, args, n),
             Op::Gather { dst, base, index } => {
                 let indices = r[index.at];
-                if indices.iter().all(|x| x.to_bits() == indices[0].to_bits()) {
+                if flow.started == 1 || indices.iter().all(|x| x.to_bits() == indices[0].to_bits()) {
                     let start = base + index.offset(indices[0]);
                     r.copy_within(start..start + index.width, dst);
                     continue;
@@ -264,16 +284,18 @@ fn run<const N: usize>(
                     }
                 }
             }
-            Op::Store(dst, src, n) => store(r, dst, src, n, flow.active),
+            Op::Store(dst, src, n) => store(r, dst, src, n, flow.store_mask::<N>()),
             Op::Scatter(ref assignment) => {
-                let mut mask = flow.active;
+                let offsets: [usize; N] = std::array::from_fn(|i| {
+                    let lane = if flow.started == 1 { 0 } else { i };
+                    assignment.steps.iter().fold(assignment.dst, |at, step| at + step.offset(r[step.at][lane]))
+                });
+                let mut mask =
+                    if offsets.iter().all(|&at| at == offsets[0]) { flow.store_mask::<N>() } else { flow.active };
                 while mask != 0 {
                     let i = mask.trailing_zeros() as usize;
                     mask &= mask - 1;
-                    let mut at = assignment.dst;
-                    for step in &assignment.steps {
-                        at += step.offset(r[step.at][i])
-                    }
+                    let at = offsets[i];
                     let mut values = [0.; 16];
                     for (k, v) in values.iter_mut().take(assignment.map.len()).enumerate() {
                         *v = r[assignment.src + k][i]
@@ -295,10 +317,10 @@ fn run<const N: usize>(
                 pc = end;
             }
             Op::Loop { at, start, count, step, end } => {
-                let mut inner = Flow { active: flow.active, ..Flow::default() };
+                let mut inner = flow.nested();
                 for k in 0..count {
                     let value = f32::from_bits(start.wrapping_add((k as i32).wrapping_mul(step)) as u32);
-                    if inner.active == u32::MAX >> (32 - N) {
+                    if inner.active == inner.started {
                         r[at] = [value; N]
                     } else {
                         for (i, lane) in r[at].iter_mut().enumerate() {
@@ -326,7 +348,7 @@ fn run<const N: usize>(
             Op::Call { function, dst } => {
                 let f = &frames[function];
                 r[f.clear..f.result + f.width].fill([0.; N]);
-                let mut called = Flow { active: flow.active, ..Flow::default() };
+                let mut called = flow.nested();
                 run(code, f.body.clone(), frames, r, &mut called, sample);
                 r.copy_within(f.result..f.result + f.width, dst);
             }

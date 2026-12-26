@@ -165,3 +165,24 @@ fn deepest_worker_call_chain() {
     let job = std::thread::Builder::new().stack_size(size).spawn(move || m.run(255)).unwrap();
     assert_eq!(job.join().unwrap(), [[1.; 8]; 4]);
 }
+
+#[test]
+fn masked_runs_retain_the_whole_store_until_a_lane_branches() {
+    let cond = op(Binary::Greater, x(), Expr::Float(0.));
+    for (e, expected) in [
+        (x(), [-2., -4.]),
+        (Expr::Intrinsic(Intrinsic::Sin, vec![x()]), [0., 0.]),
+        (Expr::Convert(Scalar::Float, Box::new(Expr::Convert(Scalar::Int, Box::new(x())))), [0., 0.]),
+        (Expr::Select(Box::new(cond.clone()), Box::new(x()), Box::new(Expr::Float(22.))), [-2., -4.]),
+    ] {
+        let p = program(vec![], vec![Stmt::Branch(cond.clone(), vec![color(e)], vec![])]);
+        let mut m = Machine::<4>::new(&p).unwrap();
+        m.set_lanes(Input::Position, &[[5., 6., 7., 8.]]);
+        m.run(15);
+        m.set_lanes(Input::Position, &[[1., -2., 3., -4.]]);
+        m.run(5);
+        m.set_lanes(Input::Position, &[[-9.; 4]]);
+        let v = m.run(10)[0];
+        assert_eq!([v[1], v[3]], expected);
+    }
+}

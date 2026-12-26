@@ -162,7 +162,7 @@ impl Builder<'_> {
         }
     }
     fn eval(&mut self, k: Kernel, dst: usize, args: [usize; 3], arity: usize) {
-        let stable = args[..arity].iter().all(|&a| self.stable[a]);
+        let stable = !k.active_only() && args[..arity].iter().all(|&a| self.stable[a]);
         self.emit(Op::Eval(k, dst, args), dst, 1, stable)
     }
     fn copy(&mut self, dst: usize, src: usize, n: usize) {

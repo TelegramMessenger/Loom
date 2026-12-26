@@ -254,6 +254,10 @@ def main():
     check_limits(swift, rust)
     check_memory(swift, rust)
     probes = compiled(swift, list(operations()))
+    condition = "abs(position.x) > 2"
+    values = ["position.x", "sin(position.x)", "float(int(position.x))", f"{condition} ? position.x : 22.0"]
+    partial = [("partial return", "s", f"LOOM_FILL(s) {{ if ({condition}) {{ return half4({e}); }} }}") for e in values]
+    probes.extend(compiled(swift, partial))
     check_cpu(swift, rust, probes, 148)
     check_cpu(swift, rust, [data for data, work in valid if work <= 1e6], 12)
     large = [data for data, work in valid if work > 1e6]

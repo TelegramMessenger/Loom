@@ -43,6 +43,42 @@ fn first_nan(x: f32, value: f32) -> f32 {
 }
 
 impl Kernel {
+    pub(super) fn active_only(self) -> bool {
+        use I::*;
+        matches!(
+            self,
+            Self::Convert(S::Float, S::Int | S::Uint)
+                | Self::Convert(S::Uint, S::Float)
+                | Self::RemainderMask(_)
+                | Self::Binary(B::Divide | B::Remainder, S::Int | S::Uint)
+                | Self::Intrinsic(
+                    Exp | Exp2 | Log | Log2 | Sin | Cos | Tan | Asin | Acos | Atan | Sinh | Cosh | Tanh | Pow | Atan2,
+                    _
+                )
+        )
+    }
+
+    pub(super) fn masked<const N: usize>(self, r: &mut [Lanes<N>], dst: usize, [a, b, c]: [usize; 3], active: u32) {
+        match self {
+            Self::Select => {
+                let taken = flags(r[a]) & active;
+                if taken == 0 || taken == active {
+                    r[dst] = r[if taken == 0 { c } else { b }]
+                }
+            }
+            Self::Binary(B::And, _) if flags(r[a]) & active == 0 => r[dst] = [0.; N],
+            Self::Binary(B::Or, _) if flags(r[a]) & active == active => r[dst] = [1.; N],
+            _ if self.active_only() => {
+                for (i, v) in r[dst].iter_mut().enumerate() {
+                    if active & (1 << i) == 0 {
+                        *v = 0.;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
     #[inline(always)]
     pub(super) fn run<const N: usize>(self, r: &mut [Lanes<N>], dst: usize, [a, b, c]: [usize; 3]) {
         use Kernel::*;

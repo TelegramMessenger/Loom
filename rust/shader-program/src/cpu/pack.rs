@@ -90,6 +90,9 @@ pub(super) fn pack(
     let mut first = vec![usize::MAX; values.len()];
     let mut last = vec![0; values.len()];
     for (pc, op) in prepare.iter_mut().chain(code.iter_mut()).enumerate() {
+        if let Op::Sample(_, dst, ..) = op {
+            fixed[*dst] = true;
+        }
         op.visit(|i| {
             let group = owners[*i];
             first[group] = first[group].min(pc);
