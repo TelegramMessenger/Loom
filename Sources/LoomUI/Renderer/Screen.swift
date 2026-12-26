@@ -938,11 +938,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
     }
 
     static func mask(_ flags: LoomModifierFlags) -> UInt32 {
-        #if os(macOS)
-        let command: UInt32 = 24
-        #else
-        let command: UInt32 = flags.contains(.control) ? 24 : 18
-        #endif
+        let command: UInt32 = LoomSystem.current == .mac || flags.contains(.control) ? 24 : 18
         return ([(.shift, 1), (.control, 2), (.option, 4), (.command, command)] as [(LoomModifierFlags, UInt32)]).reduce(0) { flags.contains($1.0) ? $0 | $1.1 : $0 }
     }
 
