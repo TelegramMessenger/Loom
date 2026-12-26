@@ -234,85 +234,57 @@ final class LoomArgumentReads {
         Int64(index) << 32 | Int64(Swift.min(limit, Int(Int32.max)))
     }
 
+    private func resolvedReads(_ base: LoomReads, calls: [(callee: Int32, position: Int, argc: Int)]) -> LoomReads {
+        var read = base
+        for call in calls where !read.whole {
+            read.formUnion(reads(call.callee, argc: call.argc, position: call.position))
+        }
+        return read
+    }
+
+    private func visitLocals(_ index: Int32, limit: Int, onInvalid: (Int?) -> Bool, visit: (Int, LoomReads, [(callee: Int32, position: Int, argc: Int)]) -> Void) -> Bool {
+        var seen = Set<Int64>()
+        func walk(_ index: Int32, limit: Int, depth: Int) -> Bool {
+            guard depth < LoomReadFlow.depthLimit, index >= 0, Int(index) < exprs.count else { return onInvalid(nil) }
+            guard seen.insert(LoomArgumentReads.visitKey(index, limit)).inserted else { return true }
+            let code = exprs[Int(index)].code
+            guard let uses = LoomReadFlow.uses(code) else { return onInvalid(limit) }
+            for (pc, instruction) in code.enumerated() {
+                switch instruction {
+                case let .local(l) where Int(l) < limit: visit(Int(l), uses[pc].reads, uses[pc].calls)
+                case let .localField(l, site) where Int(l) < limit: visit(Int(l), LoomReads(fields: [site.name]), [])
+                case let .localIndex(l, _) where Int(l) < limit: visit(Int(l), .everything, [])
+                case let .store(l) where Int(l) < limit: visit(Int(l), .everything, [])
+                case let .each(_, body, base):
+                    if !walk(body, limit: Swift.min(limit, Int(base)), depth: depth + 1) { return false }
+                default: break
+                }
+            }
+            return true
+        }
+        return walk(index, limit: limit, depth: 0)
+    }
+
     private func analyse(_ f: Int32, argc: Int) -> ([LoomReads], [(param: Int, callee: Int32, position: Int, argc: Int)]) {
         var reads = [LoomReads](repeating: LoomReads(), count: argc)
         var delegated: [(param: Int, callee: Int32, position: Int, argc: Int)] = []
-        var seen = Set<Int64>()
-        func visit(_ index: Int32, limit: Int, depth: Int) {
-            guard depth < LoomReadFlow.depthLimit, index >= 0, Int(index) < exprs.count else {
-                for k in reads.indices { reads[k] = .everything }
-                return
-            }
-            guard seen.insert(LoomArgumentReads.visitKey(index, limit)).inserted else { return }
-            let code = exprs[Int(index)].code
-            guard let uses = LoomReadFlow.uses(code) else {
-                for k in 0..<Swift.min(limit, argc) { reads[k] = .everything }
-                return
-            }
-            for (pc, instruction) in code.enumerated() {
-                switch instruction {
-                case let .local(l) where Int(l) < limit && Int(l) < argc:
-                    let use = uses[pc]
-                    reads[Int(l)].formUnion(use.reads)
-                    for call in use.calls { delegated.append((Int(l), call.callee, call.position, call.argc)) }
-                case let .store(l) where Int(l) < limit && Int(l) < argc:
-                    reads[Int(l)] = .everything
-                case let .localField(l, site) where Int(l) < limit && Int(l) < argc:
-                    reads[Int(l)].add(field: site.name)
-                case let .localIndex(l, _) where Int(l) < limit && Int(l) < argc:
-                    reads[Int(l)] = .everything
-                case let .each(_, body, base):
-                    visit(body, limit: Swift.min(limit, Int(base)), depth: depth + 1)
-                default:
-                    break
-                }
-            }
+        _ = visitLocals(f, limit: argc, onInvalid: { limit in
+            for k in 0..<(limit.map { Swift.min($0, argc) } ?? argc) { reads[k] = .everything }
+            return true
+        }) { local, read, calls in
+            reads[local].formUnion(read)
+            for call in calls { delegated.append((local, call.callee, call.position, call.argc)) }
         }
-        visit(f, limit: argc, depth: 0)
         return (reads, delegated)
     }
 
     func localReads(_ index: Int32) -> [(local: Int, reads: LoomReads)]? {
         var out: [(local: Int, reads: LoomReads)] = []
-        func note(_ local: Int, _ reads: LoomReads) {
-            if let k = out.firstIndex(where: { $0.local == local }) {
-                out[k].reads.formUnion(reads)
-            } else {
-                out.append((local, reads))
-            }
+        let ok = visitLocals(index, limit: Int.max, onInvalid: { _ in false }) { local, read, calls in
+            let resolved = resolvedReads(read, calls: calls)
+            if let k = out.firstIndex(where: { $0.local == local }) { out[k].reads.formUnion(resolved) } else { out.append((local, resolved)) }
         }
-        var seen = Set<Int64>()
-        func visit(_ index: Int32, limit: Int, depth: Int) -> Bool {
-            guard depth < LoomReadFlow.depthLimit, index >= 0, Int(index) < exprs.count else { return false }
-            guard seen.insert(LoomArgumentReads.visitKey(index, limit)).inserted else { return true }
-            let code = exprs[Int(index)].code
-            guard let uses = LoomReadFlow.uses(code) else { return false }
-            for (pc, instruction) in code.enumerated() {
-                switch instruction {
-                case let .local(l) where Int(l) < limit:
-                    var reads = uses[pc].reads
-                    for call in uses[pc].calls where !reads.whole {
-                        reads.formUnion(self.reads(call.callee, argc: call.argc, position: call.position))
-                    }
-                    note(Int(l), reads)
-                case let .localField(l, site) where Int(l) < limit:
-                    var reads = LoomReads()
-                    reads.add(field: site.name)
-                    note(Int(l), reads)
-                case let .localIndex(l, _) where Int(l) < limit:
-                    note(Int(l), .everything)
-                case let .store(l) where Int(l) < limit:
-                    note(Int(l), .everything)
-                case let .each(_, body, base):
-                    if !visit(body, limit: Swift.min(limit, Int(base)), depth: depth + 1) { return false }
-                default:
-                    break
-                }
-            }
-            return true
-        }
-        guard visit(index, limit: Int.max, depth: 0) else { return nil }
-        return out
+        return ok ? out : nil
     }
 
     private var slotDepsMemo: [Int32: ExprFieldDeps] = [:]
@@ -335,10 +307,7 @@ final class LoomArgumentReads {
         for (pc, instruction) in ex.code.enumerated() {
             switch instruction {
             case let .slot(s):
-                var read = uses[pc].reads
-                for call in uses[pc].calls where !read.whole {
-                    read.formUnion(reads(call.callee, argc: call.argc, position: call.position))
-                }
+                let read = resolvedReads(uses[pc].reads, calls: uses[pc].calls)
                 if read.whole {
                     whole.insert(Int(s))
                 } else {
