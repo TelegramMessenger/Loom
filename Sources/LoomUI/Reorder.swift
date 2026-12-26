@@ -61,25 +61,17 @@ final class LoomReorder: RowDrag {
 extension LoomView {
     public var isReordering: Bool { reorder != nil }
 
-    func reorderItem(at p: CGPoint) -> (forEach: Element, group: Element)? {
+    func reorderItem(at p: CGPoint) -> (loop: Element, row: Element)? {
         guard let (e, _) = hit(runtime.root, p, { _ in true }) else { return nil }
         if let (control, _) = hit(runtime.root, p, isInteractive), RowDrag.leavesPress(to: control.kind) { return nil }
-        return reorderItem(containing: e)
+        return e.reorderableRow
     }
-
-    func reorderItem(containing e: Element) -> (forEach: Element, group: Element)? {
-        e.reorderableRow.map { (forEach: $0.loop, group: $0.row) }
-    }
-
-    func reorderIndex(_ fe: Element, _ group: Element) -> Int? { fe.reorderIndex(of: group) }
 
     func moveRange(_ fe: Element, around index: Int) -> ClosedRange<Int>? { fe.movableRange(around: index) }
 
     func slotRect(_ group: Element) -> CGRect? {
         ReorderLiftMath.unionSlotRect(group.layoutChildren.map(frameInRoot))
     }
-
-    static func lineIsHorizontal(_ container: Element) -> Bool { container.rowLineIsHorizontal }
 
     func reorderMouseDown(_ p: CGPoint) {
         reorder?.holding?.cancel()
@@ -300,14 +292,14 @@ extension LoomView {
     }
 
     func reorderActions(for e: Element) -> (group: Element, actions: [ReorderMove.Action])? {
-        guard reorder == nil, let (fe, group) = reorderItem(containing: e), let index = reorderIndex(fe, group), let range = moveRange(fe, around: index) else { return nil }
-        let horizontal = group.layoutChildren.first?.layoutParent.map(LoomView.lineIsHorizontal) ?? false
+        guard reorder == nil, let (fe, group) = e.reorderableRow, let index = fe.reorderIndex(of: group), let range = moveRange(fe, around: index) else { return nil }
+        let horizontal = group.layoutChildren.first?.layoutParent?.rowLineIsHorizontal ?? false
         let actions = ReorderMove.actions(from: index, in: range, horizontal: horizontal) { runtime.environment?.localized($0) }
         return (group, actions)
     }
 
     func accessibilityMove(_ group: Element, by offset: Int) -> Bool {
-        guard reorder == nil, let fe = group.parent, fe.kind == .forEach, fe.style.onMove != nil, let from = reorderIndex(fe, group) else { return false }
+        guard reorder == nil, let fe = group.parent, fe.kind == .forEach, fe.style.onMove != nil, let from = fe.reorderIndex(of: group) else { return false }
         guard let range = moveRange(fe, around: from), let to = ReorderMove.destination(from: from, by: offset, in: range),
               runtime.moveRow(fe, from: from, to: to) else { return false }
         updateForReorder(animation: 0, curve: nil)

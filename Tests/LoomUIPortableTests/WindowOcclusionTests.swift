@@ -144,8 +144,6 @@ final class WindowOcclusionTests: XCTestCase {
         window.isVisible = true
         XCTAssertTrue(artwork.isPlayable)
         window.isKeyWindow = false
-        XCTAssertTrue(artwork.isPlayable)
-        view.pausesWhenInactive = true
         XCTAssertFalse(artwork.isPlayable)
         window.isKeyWindow = true
         XCTAssertTrue(artwork.isPlayable)

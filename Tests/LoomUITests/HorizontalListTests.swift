@@ -129,6 +129,39 @@ final class HorizontalListTests: XCTestCase {
         }
     }
 
+    func testAScrolledStripKeepsItsColumnsWhenOthersArrive() throws {
+        guard case let .list(items) = Self.items(110) else { return XCTFail() }
+        for (rightToLeft, animation) in [(false, 0), (false, 0.2), (true, 0), (true, 0.2)] {
+            for (pull, from, to) in [(nil, 0, 100), (30, 0, 100), (30, 10, 110)] as [(CGFloat?, Int, Int)] {
+                let (view, window) = try make(.list(Array(items[10..<100])), rightToLeft: rightToLeft)
+                defer { window.close() }
+                view.structuralAnimation = animation
+                let fe = try XCTUnwrap(view.runtime.lazyForEaches.first), s = try XCTUnwrap(strip(view)), way: CGFloat = rightToLeft ? -1 : 1
+                view.scroll(s, byX: way * (pull == nil ? 1_290 : 9_999))
+                s.elasticOffsets = pull != nil
+                s.scrollOffset.x += way * (pull ?? 0)
+                view.updateNow()
+                func columns() -> [Int: (x: CGFloat, layer: CALayer?)] {
+                    var shown: [Int: (x: CGFloat, layer: CALayer?)] = [:]
+                    for case let row? in fe.lazyRows ?? [] {
+                        guard let id = view.runtime.rowKey(of: row)?.asInt, let e = row.children.first, (-59..<400).contains(e.frame.minX - s.scrollOffset.x) else { continue }
+                        shown[id] = (e.frame.minX - s.scrollOffset.x, e.renderObject as? CALayer)
+                    }
+                    return shown
+                }
+                let before = columns(), name = "\(rightToLeft) \(animation) \(String(describing: pull)) \(from)"
+                view.runtime.set("items", .list(Array(items[from..<to])))
+                view.updateNow()
+                let after = columns()
+                XCTAssertGreaterThan(before.count, 5, name)
+                for (id, column) in before {
+                    XCTAssertEqual(try XCTUnwrap(after[id], name).x, column.x, accuracy: 0.01, name)
+                    XCTAssertNil(after[id]?.layer?.animation(forKey: "position"), name)
+                }
+            }
+        }
+    }
+
     func testAnimatedInsertSlidesColumns() throws {
         let (view, window) = try make(Self.items(20))
         defer { window.close() }

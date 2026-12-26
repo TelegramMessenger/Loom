@@ -231,13 +231,7 @@ public final class LoomSplit {
     }
 
     public func add(pane: LoomSplitPane, proportion: LoomSplitProportion) {
-        pane.splitPanePrepare(frame: CGRect(x: 0, y: 0, width: proportion.min, height: frame.height))
-        let entry = Entry(pane: pane, proportion: proportion, slot: nextSlot())
-        mounted.append(entry)
-        render()
-        pane.splitPaneWillAppear(false)
-        entries.append(entry)
-        pane.splitPaneDidAppear(false)
+        insert(pane: pane, proportion: proportion, at: entries.count)
     }
 
     public func insert(pane: LoomSplitPane, proportion: LoomSplitProportion, at index: Int) {
@@ -253,7 +247,7 @@ public final class LoomSplit {
         render()
         pane.splitPaneWillAppear(false)
         entries.insert(entry, at: clamped)
-        pane.splitPaneDidAppear(false)
+        LoomView.windowBridge.keepingFront(clamped < entries.count - 1 ? view.window : nil) { pane.splitPaneDidAppear(false) }
         needsLayout = true
     }
 
@@ -586,10 +580,6 @@ public final class LoomSplit {
         }
         trailingAnimatesChange = animated && !change.resumes && window != nil && !inLiveResize
         needsLayout = true
-    }
-
-    public func additionalWidthForTrailing(width: CGFloat, minimumLeadingWidth: CGFloat) -> CGFloat {
-        Swift.max(0, width + minimumLeadingWidth - lastPaneAvailableWidth)
     }
 
     public func canShowTrailing(width: CGFloat, minimumLeadingWidth: CGFloat) -> Bool {

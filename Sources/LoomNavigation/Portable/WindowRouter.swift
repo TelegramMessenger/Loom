@@ -80,18 +80,14 @@ public final class LoomWindowRouter {
 
     public func removeShortcut(_ command: String, of owner: AnyObject) { shortcuts[command]?.removeAll { $0.owner == nil || $0.owner === owner } }
 
-    private static func live<Action>(_ handlers: [Handler<Action>]) -> [Handler<Action>] {
-        handlers.contains { $0.owner == nil } ? handlers.filter { $0.owner != nil } : handlers
-    }
-
     private func bound(to event: LoomInputEvent) -> [ShortcutHandler] {
         let names = commands(event)
-        guard names.count > 1 else { return names.first.flatMap { shortcuts[$0] }.map(Self.live) ?? [] }
-        return Self.live(names.flatMap { shortcuts[$0] ?? [] }).sorted(by: Handler.runsBefore)
+        guard names.count > 1 else { return Self.handlers(names.first.flatMap { shortcuts[$0] } ?? [], without: nil) }
+        return Self.handlers(names.flatMap { shortcuts[$0] ?? [] }, without: nil).sorted(by: Handler.runsBefore)
     }
 
     public func perform(shortcut command: String, event: LoomInputEvent? = nil) -> KeyHandlerResult {
-        for handler in Self.live(shortcuts[command] ?? []) {
+        for handler in Self.handlers(shortcuts[command] ?? [], without: nil) {
             let result = handler.action(event)
             if result != .rejected { return result }
         }
@@ -120,6 +116,14 @@ public final class LoomWindowRouter {
 
     package var front: (owner: AnyObject, lastField: LoomFocusReturn?)? {
         responders.lazy.compactMap { handler in handler.owner.map { ($0, handler.action.lastField) } }.first
+    }
+
+    package func keepingFront(_ register: () -> Void) {
+        let known = order
+        register()
+        let added = responders.filter { $0.order > known }
+        responders.removeAll { $0.order > known }
+        for handler in added { responders.insert(handler, at: responders.firstIndex { $0.priority < handler.priority } ?? responders.count) }
     }
 
     package func keep(_ field: LoomFocusReturn, for owner: AnyObject) {

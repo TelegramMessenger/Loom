@@ -16,68 +16,46 @@ final class LoomFlightLanding: LoomFlightLandingEntry {
     }
 }
 
-public enum LoomFlights {
-    public static let ghostPrefix = LoomFlightRecord.ghostPrefix
-    public static let didChangeNotification = Notification.Name("LoomFlightsDidChange")
-    public static var reduceMotion: () -> Bool = { LoomView.input.reducesMotion }
+private final class MacFlightHost: LoomFlightHost {
+    private weak var window: LoomHostWindow?
 
+    init(_ window: LoomHostWindow) { self.window = window }
+
+    func launch(_ launch: LoomFlightLaunch) -> Bool { self.launch(launch, known: [], concealsElement: nil) }
+
+    func launch(_ launch: LoomFlightLaunch, known: [LoomFlightWeakElement], concealsElement: Element?) -> Bool {
+        guard let window else { return false }
+        let record = LoomFlights.registry.launch(launch, in: window, known: known, concealedElement: concealsElement)
+        if launch.parks { record.parked = LoomFlights.park(launch, in: window) }
+        if let source = launch.conceals?.appKitLayer { LoomLayerConceal.hide([source], key: LoomFlights.concealKey) }
+        LoomFlights.notifyChanged()
+        let expected = record.serial
+        DispatchQueue.main.asyncAfter(deadline: .now() + launch.wait) {
+            guard let current = LoomFlights.pending.first(where: { $0.serial == expected }) else { return }
+            LoomFlights.drop(current, animated: true)
+        }
+        return true
+    }
+
+    func cancel(_ id: String, animated: Bool) {
+        for record in LoomFlights.pending where record.isFlight(id, in: window) { LoomFlights.drop(record, animated: animated) }
+        for landing in LoomFlights.landings where landing.record.isFlight(id, in: window) { LoomFlights.land(landing) }
+    }
+
+    func isPending(_ id: String) -> Bool { LoomFlights.registry.isPending(id, in: window) }
+    func isLanding(_ id: String) -> Bool { LoomFlights.registry.isLanding(id, in: window) }
+}
+
+extension LoomFlights {
     static var registry = LoomFlightRegistry<LoomFlightLanding>()
     static var pending: [LoomFlightRecord] { registry.pending }
     static var landings: [LoomFlightLanding] { registry.landings }
     static let concealKey = "loom.flight.conceal"
 
-    public static func isActive(_ id: String, in window: LoomHostWindow?) -> Bool {
-        registry.isPending(id, in: window) || registry.isLanding(id, in: window)
-    }
-
-    public static func isPending(_ id: String, in window: LoomHostWindow?) -> Bool {
-        registry.isPending(id, in: window)
-    }
-
-    public static func isLanding(_ id: String, in window: LoomHostWindow?) -> Bool {
-        registry.isLanding(id, in: window)
-    }
+    static func defaultHost(_ window: LoomHostWindow) -> LoomFlightHost? { MacFlightHost(window) }
 
     static func ghost(named name: String) -> LoomPixelImage? {
         registry.snapshot(named: name)
-    }
-
-    @discardableResult
-    public static func launch(_ launch: LoomFlightLaunch, in window: LoomHostWindow) -> Bool {
-        cancel(launch.id, in: window, animated: false)
-        guard !reduceMotion(), launch.isVisible else { return false }
-        var known: [LoomFlightWeakElement] = []
-        if let content = contentView(of: window) {
-            for view in loomViews(in: content) where view.runtime.document.hasFlightTargets {
-                guard let root = view.runtime.root else { continue }
-                known += LoomFlightWeakElement.targets(of: launch.id, in: root)
-            }
-        }
-        let record = registry.launch(launch, in: window, known: known)
-        if launch.parks { record.parked = park(launch, in: window) }
-        if let source = launch.conceals?.appKitLayer { LoomLayerConceal.hide([source], key: concealKey) }
-        changed()
-        let expected = record.serial
-        DispatchQueue.main.asyncAfter(deadline: .now() + launch.wait) {
-            guard let current = pending.first(where: { $0.serial == expected }) else { return }
-            drop(current, animated: true)
-        }
-        return true
-    }
-
-    public static func cancel(_ id: String, in window: LoomHostWindow?, animated: Bool) {
-        for record in pending where record.isFlight(id, in: window) { drop(record, animated: animated) }
-        for landing in landings where landing.record.isFlight(id, in: window) { land(landing) }
-    }
-
-    static func loomViews(in root: LoomHost) -> [LoomView] {
-        var found: [LoomView] = []
-        var stack = [root]
-        while let view = stack.popLast() {
-            if let loom = view as? LoomView { found.append(loom) }
-            stack.append(contentsOf: view.childHosts)
-        }
-        return found
     }
 
     static func reveal(_ record: LoomFlightRecord) {
@@ -97,7 +75,7 @@ public enum LoomFlights {
         }
         reveal(record)
         releaseOverlay(record.window)
-        changed()
+        notifyChanged()
     }
 
     static func land(_ landing: LoomFlightLanding) {
@@ -110,30 +88,14 @@ public enum LoomFlights {
             reveal(landing.record)
         }
         releaseOverlay(landing.record.window)
-        changed()
-    }
-
-    static func changed() {
-        NotificationCenter.default.post(name: didChangeNotification, object: nil)
+        notifyChanged()
     }
 }
 
 extension LoomView {
-    @discardableResult
-    public func launchFlight(_ id: String, snapshot: LoomPixelImage? = nil, snapshotFrame: CGRect? = nil, anchors: [String: CGPoint] = [:],
-                             parks: Bool = false, timeout: Double = 1, drop: LoomFlightDrop = .fade, conceals: Bool = false) -> Bool {
-        guard let window, let root = runtime.root, let (source, local) = LoomFlightLaunch.prepare(id: id, in: root, localFrame: layoutFrame) else { return false }
-        let frame = convert(local, to: nil)
-        var image = snapshot
-        let layer = (source.renderObject as? LoomHostLayer)?.appKitLayer
-        if image == nil, let layer {
-            image = LoomView.renderSnapshot([LoomSnapshotLayer(layer, frame: local)], union: local, scale: max(1, renderer.scale))
-        }
-        let launch = LoomFlightLaunch(id: id, frame: frame, cornerRadius: source.style.cornerRadius, snapshot: image,
-                                      snapshotFrame: snapshotFrame.map { convert($0, to: nil) },
-                                      anchors: anchors.mapValues { convert($0, to: nil) }, parks: parks, timeout: timeout,
-                                      drop: drop, conceals: conceals ? layer : nil)
-        return LoomFlights.launch(launch, in: window)
+    func flightSnapshot(of source: Element, local: CGRect) -> LoomPixelImage? {
+        guard let layer = (source.renderObject as? LoomHostLayer)?.appKitLayer else { return nil }
+        return LoomView.renderSnapshot([LoomSnapshotLayer(layer, frame: local)], union: local, scale: max(1, renderer.scale))
     }
 
     func setFlightPresentation(_ element: Element, host: LoomPresentationHost?) {
@@ -191,7 +153,7 @@ extension LoomView {
             }
         }
         LoomLayerTransaction.commit()
-        LoomFlights.changed()
+        LoomFlights.notifyChanged()
     }
 
     private func followFlights() {

@@ -304,7 +304,7 @@ extension LoomView {
     func glideRowStats(_ scroll: Element, shown: CGFloat) -> String {
         var rows = 0, unrealized = 0, noLayer = 0, unpaintedFlatRows = 0
         for fe in runtime.lazyForEaches {
-            guard let (s, top) = verticalListTop(fe), s === scroll, fe.rowOffsets.count == fe.rowCount, fe.rowHeightList.count == fe.rowCount else { continue }
+            guard let (s, top) = fe.verticalListPlace, s === scroll, fe.rowOffsets.count == fe.rowCount, fe.rowHeightList.count == fe.rowCount else { continue }
             let lo = shown - top, hi = lo + scroll.frame.height
             let offsets = fe.rowOffsets, heights = fe.rowHeightList
             let a = (0..<offsets.count).prefixEnd { offsets[$0] + heights[$0] <= lo }

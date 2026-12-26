@@ -153,6 +153,26 @@ final class PortableLayerTests: XCTestCase {
         XCTAssertEqual(order(host, names), "|BzCwx")
     }
 
+    func testHostedLayerZPositionOrdersPaintedPartsAndSubviews() {
+        let host = LoomView(document: try! LoomCompiler.compile("Spacer()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        let back = SimpleLayer(), front = SimpleLayer(), middle = LoomHostView()
+        back.zPosition = -1
+        front.zPosition = 2
+        let backView = LoomLayerView(back), frontView = LoomLayerView(front)
+        host.addSubview(frontView)
+        host.addSubview(middle)
+        host.addSubview(backView)
+        XCTAssertEqual(host.paintedSubviews.map(ObjectIdentifier.init), [backView, middle, frontView].map(ObjectIdentifier.init))
+        let overlay = SimpleLayer()
+        host.layer?.addSublayer(overlay)
+        let over = host.paintedParts.over
+        XCTAssertEqual(over.map(\.zPosition), [-1, 0, 0, 2])
+        XCTAssertEqual(over.compactMap { part -> ObjectIdentifier? in
+            if case let .view(view) = part { return ObjectIdentifier(view) }
+            return nil
+        }, [backView, middle, frontView].map(ObjectIdentifier.init))
+    }
+
     func testALayerUnderADocumentIsPaintedBeforeIt() throws {
         let view = LoomView(document: try LoomCompiler.compile("Spacer()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40))
         let below = SimpleLayer(), above = SimpleLayer(), names = [ObjectIdentifier(below): "b", ObjectIdentifier(above): "a"]

@@ -74,6 +74,10 @@ struct LoomHostedRange {
     }
 }
 
+extension LoomPlatformWindow {
+    var isForeground: Bool { isKeyWindow || !canBecomeKey }
+}
+
 enum LoomHostedPlayback {
     static func area(_ visible: CGRect, playing: Bool) -> CGRect {
         playing ? visible.insetBy(dx: -visible.width * 0.5, dy: -max(200, visible.height * 0.5)) : visible
@@ -115,10 +119,6 @@ enum LoomHostedPlayback {
         while let current = candidate, current.style.id != id { candidate = current.parent }
         return candidate
     }
-
-    static func allowsWindow(playsInBackground: Bool, isInactive: Bool, hasVisibleAncestor: Bool) -> Bool {
-        hasVisibleAncestor || playsInBackground || !isInactive
-    }
 }
 
 final class LoomHostedPace {
@@ -127,6 +127,7 @@ final class LoomHostedPace {
     static let dwell = 0.08
     static let startsPerPass = 4
 
+    var isOn = false
     var follower: Int?
     var retries = false
     private(set) var velocity = CGPoint.zero
@@ -145,7 +146,7 @@ final class LoomHostedPace {
     }
 
     func starts(in visible: CGRect, at now: Double) -> LoomHostedStarts {
-        guard follower != nil, now - time < Self.hold else { return LoomHostedStarts(dwell: 0, budget: .max) { now } }
+        guard isOn, now - time < Self.hold else { return LoomHostedStarts(dwell: 0, budget: .max) { now } }
         let outruns = hypot(velocity.x, velocity.y) * CGFloat(Self.dwell + Self.lead) > max(visible.width, visible.height)
         return LoomHostedStarts(dwell: Self.dwell, budget: outruns ? 0 : Self.startsPerPass) { now }
     }

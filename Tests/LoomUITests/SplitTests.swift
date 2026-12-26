@@ -688,7 +688,6 @@ final class SplitTests: XCTestCase {
         XCTAssertEqual(pane.view.superview?.frame, NSRect(x: 142, y: 0, width: 358, height: 650))
         XCTAssertNotNil(split.view.element(id: "backdrop"))
         XCTAssertNotNil(split.backdropFrame)
-        XCTAssertEqual(split.additionalWidthForTrailing(width: 358, minimumLeadingWidth: 380), 238)
     }
 
     func testTheOverlayBackdropDimsExactlyItsPlanRectWhileTheWindowResizes() throws {

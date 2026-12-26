@@ -73,7 +73,6 @@ final class HostedLayerPlaybackTests: XCTestCase {
         window.root.addSubview(view)
         XCTAssertFalse(preview.isPlayable)
         XCTAssertFalse(missing.isPlayable)
-        view.pausesWhenInactive = true
         window.isKeyWindow = false
         let feed = try XCTUnwrap(view.element(id: "feed"))
         let tile = try XCTUnwrap(view.element(id: "tile"))
@@ -93,6 +92,10 @@ final class HostedLayerPlaybackTests: XCTestCase {
         scroll(20)
         XCTAssertFalse(preview.isPlayable)
         scroll(21)
+        XCTAssertTrue(preview.isPlayable)
+        let host = LoomPresentationHost(frame: window.root.bounds), row = try XCTUnwrap(view.element(id: "row"))
+        window.root.addSubview(host)
+        view.setPresentationHosts([(row, host)])
         XCTAssertTrue(preview.isPlayable)
         view.removeFromSuperview()
         XCTAssertFalse(preview.isPlayable)
@@ -128,7 +131,6 @@ final class HostedLayerPlaybackTests: XCTestCase {
         """) { _ in player }
         window.root.addSubview(view)
         player.changes.removeAll()
-        view.pausesWhenInactive = true
         window.isKeyWindow = false
         view.updateNow()
         XCTAssertTrue(player.changes.isEmpty)

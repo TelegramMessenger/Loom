@@ -107,6 +107,7 @@ public final class Flights {
     func isLanding(_ id: String) -> Bool { registry.isLanding(id, in: self) }
 
     func launch(_ launch: LoomFlightLaunch, picture: FlightPicture?, conceals source: Element?, known extra: [LoomFlightWeakElement] = [], from screen: Screen) {
+        cancel(launch.id, animated: false, at: screen.clock.now)
         let documents = screen.top.documents.filter { $0.document.hasFlightTargets }
         let known = LoomFlightWeakElement.merged([extra] + documents.map { LoomFlightWeakElement.targets(of: launch.id, in: $0.runtime.root) })
         let record = registry.launch(launch, picture: picture, in: self, known: known, concealedElement: source)

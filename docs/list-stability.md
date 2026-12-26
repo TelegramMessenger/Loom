@@ -32,7 +32,7 @@ Which anchor is picked depends on where the scroll view is:
 - **During animations** the viewport used to pick candidates is the presented one: the model offset plus the content's running residual.
 - **Clamping.** When content above the anchor shrinks and the offset clamps at 0 or at the bottom, the remaining difference animates. A held position whose target clamps is rebased to the row's actual place, so a later page load never yanks it.
 - **Every settle.** The same anchoring runs after an update, a scroll event and an idle prefetch pass. Rows realised above the viewport with heights other than the estimate are compensated in the pass that measures them.
-- **Horizontal lists** anchor on a row index and offset.
+- **Horizontal lists** follow the same rules along x, from the leading edge in both writing directions: at the start new items push the others along, further on the first visible item stays. A strip with `reveal:` follows the revealed item instead.
 
 ## Motion: every retarget is additive
 
@@ -152,7 +152,7 @@ Chat-like scroll views open at the bottom, place short content at the bottom, an
 - A held `setScrollPosition` stays until the user scrolls or the host navigates; clear it (`setScrollPosition(nil)`) when the reason for holding is gone.
 - A wrong `rowHeightHint` is corrected when the row is realised and animates like a resize; return nil rather than guessing.
 - Use `contentOffset(of:in:)`, not `element(id:)`, to find a section inside one scroll.
-- Horizontal lists anchor on a row index and offset, and sticky headers are vertical only.
+- Sticky headers are vertical only.
 
 ## Testing
 

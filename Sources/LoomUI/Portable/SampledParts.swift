@@ -30,7 +30,7 @@ struct LoomSampledParts<Layer: LoomSampledLayer> {
     }
 
     func track(on layer: Layer, of element: Element, longest: Double, most: Float, begin: (Double?) -> Double) -> Track {
-        let timed = keyframes.limited(duration: longest, repeats: most)
+        let timed = LoomMotionLimits(duration: longest, repeats: most).limited(keyframes)
         let track = Track(layer: layer, start: begin(keyframes.since) + timed.delay, keyframes: timed, channels: channels, frameKeys: frameKeys, frames: frames)
         if timed.followsTimeline { track.clock = element.timelineAncestor }
         return track

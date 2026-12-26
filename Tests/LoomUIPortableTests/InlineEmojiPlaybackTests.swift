@@ -57,6 +57,10 @@ final class InlineEmojiPlaybackTests: XCTestCase {
         XCTAssertEqual(media.playback.last, false)
         view.playsHostedLayers = true
         XCTAssertEqual(media.playback.last, true)
+        window.isKeyWindow = false
+        XCTAssertEqual(media.playback.last, false)
+        window.isKeyWindow = true
+        XCTAssertEqual(media.playback.last, true)
         view.removeFromSuperview()
         XCTAssertEqual(media.playback.last, false)
         XCTAssertEqual(source.media.count, 1)

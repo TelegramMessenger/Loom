@@ -13,6 +13,7 @@ final class InactivePauseTests: DesktopStageTextTestCase {
         var shown: [Screen] { [] }
         var stage: DesktopStage? { nil }
         var announcements = Announcements()
+        var isActive = false
         var asked: Double?
 
         func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
@@ -34,6 +35,7 @@ final class InactivePauseTests: DesktopStageTextTestCase {
         super.setUp()
         HeldClock.catchUp()
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
+        hold(GlassHost.capturing, false) { GlassHost.capturing = $0 }
         hold(RenderWindows.current, frames) { RenderWindows.current = $0 }
         hold(LoomHostMotion.onNeedsWindowFrame, { [unowned self] in if $0 === window { asks += 1 } }) { LoomHostMotion.onNeedsWindowFrame = $0 }
     }
@@ -226,6 +228,33 @@ final class InactivePauseTests: DesktopStageTextTestCase {
         view.updateNow()
         XCTAssertEqual(try length(at: 2.1), 0.75, accuracy: 0.001)
         XCTAssertNil(frames.asked)
+    }
+
+    func testAFieldHidesItsCaretAndGreysItsSelectionInAWindowThatIsNotInFront() throws {
+        let fields = ["TextField(\"\", text: $text)", "SearchField(\"\", text: $text, chrome: false)"]
+        for (source, theme, grey) in fields.flatMap({ [($0, LoomTheme.light, 0xdc), ($0, LoomTheme.dark, 0x46)] }) {
+            let view = try show("state text = \"HHHH\"\n" + column("\(source).frame(width: 120, height: 30).id(\"field\")"))
+            view.theme = theme
+            XCTAssertTrue(view.focusField(id: "field"))
+            let screen = try XCTUnwrap(view.surface as? Screen), field = try XCTUnwrap(screen.painter.field)
+            func shown(at time: Double, inFront: Bool, selecting range: Range<Int> = 4 ..< 4) throws -> [UInt8] {
+                frames.isActive = inFront
+                field.edit.select(range)
+                draw(at: time)
+                XCTAssertEqual(frames.asked != nil, inFront && range.isEmpty, "\(source) at \(time)")
+                return try picture("field", of: view).pixels
+            }
+            func isGrey(_ pixels: [UInt8]) -> Bool {
+                stride(from: 0, to: pixels.count, by: 4).contains { at in pixels[at + 3] == 255 && pixels[at ..< at + 3].allSatisfy { abs(Int($0) - grey) < 3 } }
+            }
+            let bare = try shown(at: 0.1, inFront: false), caret = try shown(at: 3, inFront: true)
+            XCTAssertFalse(caret == bare, source)
+            XCTAssertTrue(try shown(at: 3.7, inFront: true) == bare, source)
+            XCTAssertTrue(try shown(at: 3.8, inFront: false) == bare, source)
+            XCTAssertTrue(try shown(at: 4.7, inFront: true) == caret, source)
+            XCTAssertFalse(try isGrey(shown(at: 5, inFront: true, selecting: 0 ..< 4)), source)
+            XCTAssertTrue(try isGrey(shown(at: 5.1, inFront: false, selecting: 0 ..< 4)), source)
+        }
     }
 
     func testMarksOfADocumentInALayerFollowTheViewThatShowsIt() throws {

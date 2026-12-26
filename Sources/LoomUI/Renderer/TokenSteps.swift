@@ -12,7 +12,7 @@ extension Screen {
         let list = type.tokens(e), selection = field.edit.selection
         var tokens = list.kept
         let selected = field.token.flatMap { part in tokens.firstIndex { $0.part == part } }
-        let step = LoomTokenStep(list.key(name, selected: selected != nil, typed: !field.edit.text.isEmpty), enabled: true,
+        let step = LoomTokenStep(list.key(name, selected: selected != nil, text: field.edit.text), enabled: true,
                                  text: NSRange(location: selection.lowerBound, length: selection.count), selected: selected, count: tokens.count,
                                  removesAtStart: e.style.onRemove != nil && e.style.stepCount == 0)
         guard step.handled else { return false }

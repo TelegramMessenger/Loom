@@ -10,7 +10,7 @@ final class RowMoves {
         let curve: LoomTimingCurve
 
         func value(to end: CGFloat, at time: Double) -> CGFloat? {
-            time - start < duration ? end + (from - end) * CGFloat(1 - curve.value(at: max(0, time - start) / duration)) : nil
+            duration > 0 && time - start < duration ? end + (from - end) * CGFloat(1 - curve.value(at: max(0, time - start) / duration)) : nil
         }
     }
 
@@ -31,7 +31,9 @@ final class RowMoves {
 
         func opacity(at time: Double) -> Double {
             let passed = max(0, time - start)
-            return 1 - min(1, max(0, curve?.progress(at: passed) ?? RowMoves.fade.value(at: passed / duration)))
+            if let curve { return 1 - min(1, max(0, curve.progress(at: passed))) }
+            guard duration > 0 else { return 0 }
+            return 1 - min(1, max(0, RowMoves.fade.value(at: passed / duration)))
         }
     }
 
@@ -88,6 +90,7 @@ final class RowMoves {
     }
 
     func add(_ picture: FlightPicture, as id: AnyHashable, in frame: CGRect, duration: Double, at time: Double) { ghosts[id] = Ghost(picture: picture, frame: frame, start: time, duration: duration) }
+    func ghostOpacity(for id: AnyHashable, at time: Double) -> Double? { ghosts[id]?.opacity(at: time) }
     public func removeGhosts(_ ids: Set<AnyHashable>) {
         if !ghosts.isEmpty { ghosts = ghosts.filter { !ids.contains($0.key) } }
     }
