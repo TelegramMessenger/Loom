@@ -1,0 +1,222 @@
+use crate::grid::{Color, Level, color, levels, mix, times};
+use crate::runs::Runs;
+use crate::strips::{share, workers};
+use std::ops::Range;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Area {
+    pub columns: Range<i64>,
+    pub rows: Range<i64>,
+}
+
+impl Area {
+    pub(crate) fn shared(&self, other: &Self) -> Self {
+        let within = |a: &Range<i64>, b: &Range<i64>| {
+            let start = a.start.max(b.start);
+            start..a.end.min(b.end).max(start)
+        };
+        Self { columns: within(&self.columns, &other.columns), rows: within(&self.rows, &other.rows) }
+    }
+
+    pub(crate) fn joined(&self, other: &Self) -> Self {
+        if self.is_empty() {
+            return other.clone();
+        }
+        if other.is_empty() {
+            return self.clone();
+        }
+        let around = |a: &Range<i64>, b: &Range<i64>| a.start.min(b.start)..a.end.max(b.end);
+        Self { columns: around(&self.columns, &other.columns), rows: around(&self.rows, &other.rows) }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.columns.is_empty() || self.rows.is_empty()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Canvas {
+    whole: Area,
+    used: Area,
+    pixels: Vec<Level>,
+}
+
+impl Canvas {
+    pub fn new(left: i64, top: i64, width: usize, height: usize) -> Option<Self> {
+        let right = left.checked_add_unsigned(u64::try_from(width).ok()?)?;
+        let bottom = top.checked_add_unsigned(u64::try_from(height).ok()?)?;
+        let count = width.checked_mul(height).filter(|&count| (1..=1 << 28).contains(&count))?;
+        let whole = Area { columns: left..right, rows: top..bottom };
+        let used = Area { columns: left..left, rows: top..top };
+        Some(Self { whole, used, pixels: vec![[0; 4]; count] })
+    }
+
+    pub fn empty(&self) -> Self {
+        let (left, top) = (self.whole.columns.start, self.whole.rows.start);
+        let used = Area { columns: left..left, rows: top..top };
+        Self { whole: self.whole.clone(), used, pixels: vec![[0; 4]; self.pixels.len()] }
+    }
+
+    pub fn whole(&self) -> &Area {
+        &self.whole
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        self.pixels.as_flattened()
+    }
+
+    pub fn is_clear(&self) -> bool {
+        self.used.rows.clone().all(|row| self.line(row, &self.used.columns).iter().all(|level| *level == [0; 4]))
+    }
+
+    fn width(&self) -> usize {
+        (self.whole.columns.end - self.whole.columns.start) as usize
+    }
+
+    fn place(&self, row: i64, columns: &Range<i64>) -> Range<usize> {
+        let start = (row - self.whole.rows.start) as usize * self.width();
+        let left = self.whole.columns.start;
+        start + (columns.start - left) as usize..start + (columns.end - left) as usize
+    }
+
+    pub(crate) fn line(&self, row: i64, columns: &Range<i64>) -> &[Level] {
+        &self.pixels[self.place(row, columns)]
+    }
+
+    fn part(&self, area: &Area) -> Area {
+        self.whole.shared(area)
+    }
+
+    pub(crate) fn change(&mut self, area: &Area, work: impl Fn(i64, i64, &mut [Level]) + Sync) {
+        let area = self.part(area);
+        if area.is_empty() {
+            return;
+        }
+        self.used = self.used.joined(&area);
+        let width = self.width();
+        let rows = (area.rows.end - area.rows.start) as usize;
+        let columns = self.place(self.whole.rows.start, &area.columns);
+        let first = self.place(area.rows.start, &self.whole.columns).start;
+        let workers = workers(rows * columns.len(), rows);
+        let count = rows.div_ceil(workers);
+        let lines = self.pixels[first..][..rows * width].chunks_mut(count * width);
+        share(lines.enumerate(), workers, |(index, lines)| {
+            for (row, line) in (area.rows.start + (index * count) as i64..).zip(lines.chunks_exact_mut(width)) {
+                work(row, area.columns.start, &mut line[columns.clone()]);
+            }
+        });
+    }
+
+    pub fn replace(&mut self, area: &Area, other: &Self) {
+        self.change(&other.part(area), |row, first, line| {
+            line.copy_from_slice(other.line(row, &(first..first + line.len() as i64)));
+        });
+    }
+
+    pub fn fill(&mut self, source: [f32; 4], coverage: &Runs) {
+        if !(source[3] > 0.0 && coverage.is_sound()) {
+            return;
+        }
+        self.change_runs(coverage, |_, _, value, out| over_color(out, times(source, value)));
+    }
+
+    pub(crate) fn change_runs(&mut self, coverage: &Runs, work: impl Fn(i64, i64, f32, &mut [Level]) + Sync) {
+        self.change(&coverage.area(), |row, first, line| {
+            let last = first + line.len() as i64;
+            for run in coverage.row(row) {
+                let columns = run.start.max(first)..run.end.min(last);
+                if !columns.is_empty() {
+                    let place = (columns.start - first) as usize..(columns.end - first) as usize;
+                    work(row, columns.start, run.value, &mut line[place]);
+                }
+            }
+        });
+    }
+
+    pub fn composite(&mut self, other: &Self, opacity: f32) {
+        self.change(&other.used, |row, first, line| {
+            over_levels(line, other.line(row, &(first..first + line.len() as i64)), opacity);
+        });
+    }
+
+    pub fn keep(&mut self, coverage: &Runs) {
+        if !coverage.is_sound() {
+            return;
+        }
+        self.change(&self.used.clone(), |row, first, line| {
+            let (last, mut next) = (first + line.len() as i64, 0);
+            for run in coverage.row(row) {
+                let columns = run.start.max(first)..run.end.min(last);
+                if columns.is_empty() {
+                    continue;
+                }
+                let (start, end) = ((columns.start - first) as usize, (columns.end - first) as usize);
+                line[next.min(start)..start].fill([0; 4]);
+                line[start..end].iter_mut().for_each(|level| *level = faded(*level, run.value));
+                next = end;
+            }
+            line[next..].fill([0; 4]);
+        });
+    }
+
+    pub fn keep_alpha(&mut self, stencil: &Self) {
+        self.change(&self.used.clone(), |row, first, line| {
+            let stencil = stencil.line(row, &(first..first + line.len() as i64));
+            for (level, [_, _, _, alpha]) in line.iter_mut().zip(stencil) {
+                *level = faded(*level, f32::from(*alpha) / 255.0);
+            }
+        });
+    }
+
+    pub fn cross(&mut self, old: &Self, part: f32) {
+        self.change(&self.used.joined(&old.used), |row, first, line| {
+            let old = old.line(row, &(first..first + line.len() as i64));
+            for (level, &old) in line.iter_mut().zip(old) {
+                *level = levels(times(mix(color(old), color(*level), part), 255.0));
+            }
+        });
+    }
+}
+
+#[inline(always)]
+fn over(source: Color, under: Level) -> Level {
+    let (under, rest) = (color(under), 1.0 - source[3]);
+    levels(std::array::from_fn(|channel| (source[channel] + under[channel] * rest) * 255.0))
+}
+
+pub(crate) fn over_color(out: &mut [Level], source: Color) {
+    if source[3] == 1.0 {
+        out.fill(levels(times(source, 255.0)));
+    } else if source[3] > 0.0 {
+        out.iter_mut().for_each(|out| *out = over(source, *out));
+    }
+}
+
+pub(crate) fn over_colors(out: &mut [Level], sources: impl Iterator<Item = Color>) {
+    for (out, source) in out.iter_mut().zip(sources) {
+        *out = if source[3] > 0.0 { over(source, *out) } else { *out };
+    }
+}
+
+pub(crate) fn over_levels(out: &mut [Level], sources: &[Level], opacity: f32) {
+    if opacity == 1.0 {
+        for (out, &source) in out.iter_mut().zip(sources) {
+            *out = match source[3] {
+                255 => source,
+                0 => *out,
+                _ => over(color(source), *out),
+            };
+        }
+    } else {
+        over_colors(out, sources.iter().map(|&source| times(color(source), opacity)));
+    }
+}
+
+#[inline(always)]
+fn faded(level: Level, part: f32) -> Level {
+    if part < 1.0 {
+        if part > 0.0 { levels(color(level).map(|value| value * part * 255.0)) } else { [0; 4] }
+    } else {
+        level
+    }
+}

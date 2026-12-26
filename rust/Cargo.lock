@@ -241,6 +241,10 @@ name = "loom-physics"
 version = "0.1.0"
 
 [[package]]
+name = "loom-pixels"
+version = "0.1.0"
+
+[[package]]
 name = "loom-regex"
 version = "0.1.0"
 

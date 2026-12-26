@@ -1,0 +1,190 @@
+use crate::number::{least, most};
+use crate::strips::{Block, across, down, share, workers};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Blur {
+    pub radius: f32,
+    pub radius_y: f32,
+    pub within: Option<[f32; 4]>,
+    pub extends_edges: bool,
+    pub linear_light: bool,
+    pub size: [f64; 2],
+    pub scale: f64,
+}
+
+pub fn floats(bytes: &[u8], width: usize, height: usize, stride: usize) -> Option<Vec<f32>> {
+    let row = width.checked_mul(4).filter(|&row| row > 0 && row <= stride)?;
+    let count = row.checked_mul(height).filter(|&count| count > 0)?;
+    if bytes.len() < row || height - 1 > (bytes.len() - row) / stride {
+        return None;
+    }
+    let mut result = Vec::with_capacity(count);
+    for y in 0..height {
+        result.extend(bytes[y * stride..][..row].iter().map(|&byte| f32::from(byte) / 255.0));
+    }
+    Some(result)
+}
+
+pub fn bytes(floats: &[f32]) -> Vec<u8> {
+    floats.iter().map(|value| most(0.0, least(255.0, (value * 255.0).round())) as u8).collect()
+}
+
+fn is_full(pixels: &[f32], width: usize, height: usize) -> bool {
+    !pixels.is_empty() && width.checked_mul(height).and_then(|count| count.checked_mul(4)) == Some(pixels.len())
+}
+
+pub fn blur(pixels: &mut [f32], width: usize, height: usize, look: &Blur) -> bool {
+    if !is_full(pixels, width, height) {
+        return false;
+    }
+    let scale = look.scale as f32;
+    let side = |points: f64| most(1.0, (points * look.scale).ceil()) as f32;
+    let sigma_x = look.radius * scale * width as f32 / side(look.size[0]);
+    let sigma_y = look.radius_y * scale * height as f32 / side(look.size[1]);
+    if !(most(sigma_x, sigma_y) > 0.01 || look.within.is_some()) {
+        return true;
+    }
+    if look.linear_light {
+        to_linear(pixels);
+    }
+    if let Some(within) = look.within {
+        extend(pixels, width, height, within);
+    }
+    convolve(pixels, width, height, true, &kernel(sigma_x), look.extends_edges);
+    convolve(pixels, width, height, false, &kernel(sigma_y), look.extends_edges);
+    if look.linear_light {
+        to_gamma(pixels);
+    }
+    true
+}
+
+pub fn kernel(sigma: f32) -> Vec<f32> {
+    if !sigma.is_finite() || sigma <= 0.01 {
+        return vec![1.0];
+    }
+    let reach = least(4096.0, most(1.0, (sigma * 3.0).ceil())) as i64;
+    let spread = f64::from(2.0 * sigma * sigma);
+    let weights: Vec<f32> = (-reach..=reach).map(|k| (-((k * k) as f64) / spread).exp() as f32).collect();
+    let total = weights.iter().fold(0.0, |total: f32, weight| total + weight);
+    weights.iter().map(|weight| weight / total).collect()
+}
+
+pub fn extend(pixels: &mut [f32], width: usize, height: usize, within: [f32; 4]) -> bool {
+    if !is_full(pixels, width, height) {
+        return false;
+    }
+    let edge = |value: f32, limit: usize, fallback: usize| {
+        if value.is_finite() {
+            most(0.0, least(limit as f32, value)) as usize
+        } else if value > 0.0 {
+            limit
+        } else if value < 0.0 {
+            0
+        } else {
+            fallback
+        }
+    };
+    let (last_x, last_y) = (width - 1, height - 1);
+    let left = edge((within[0] * width as f32).round(), last_x, 0);
+    let top = edge((within[1] * height as f32).round(), last_y, 0);
+    let right = left.max(edge((within[2] * width as f32 - 0.5).floor(), last_x, last_x));
+    let bottom = top.max(edge((within[3] * height as f32 - 0.5).floor(), last_y, last_y));
+    let row = width * 4;
+    for line in pixels.chunks_exact_mut(row).skip(top).take(bottom - top + 1) {
+        let (line, _) = line.as_chunks_mut::<4>();
+        let (first, last) = (line[left], line[right]);
+        line[..left].fill(first);
+        line[right + 1..].fill(last);
+    }
+    for y in 0..top {
+        pixels.copy_within(top * row..(top + 1) * row, y * row);
+    }
+    for y in bottom + 1..height {
+        pixels.copy_within(bottom * row..(bottom + 1) * row, y * row);
+    }
+    true
+}
+
+pub fn convolve(
+    pixels: &mut [f32],
+    width: usize,
+    height: usize,
+    horizontal: bool,
+    kernel: &[f32],
+    extends_edges: bool,
+) -> bool {
+    if !is_full(pixels, width, height) {
+        return false;
+    }
+    if kernel.len() > 1 {
+        let before = kernel.len() / 2;
+        let edges = (before, kernel.len() - 1 - before);
+        let sum = |source: &mut [Floats], target: &mut [Floats]| {
+            if extends_edges {
+                let end = before + target.len();
+                let (first, last) = (source[before], source[end - 1]);
+                source[..before].fill(first);
+                source[end..].fill(last);
+            }
+            weighted_sums(source, target, kernel);
+        };
+        let pixels = pixels.as_chunks_mut().0;
+        if horizontal {
+            across::<f32, LANES>(pixels, width, edges, sum);
+        } else {
+            down::<f32, LANES>(pixels, width, edges, sum);
+        }
+    }
+    true
+}
+
+const LANES: usize = 8;
+
+type Floats = Block<f32, LANES>;
+
+fn weighted_sums(source: &[Floats], target: &mut [Floats], kernel: &[f32]) {
+    for (window, out) in source.windows(kernel.len()).zip(target) {
+        let mut sums = [0.0f32; LANES * 4];
+        for (block, weight) in window.iter().zip(kernel) {
+            for (sum, value) in sums.iter_mut().zip(block.as_flattened()) {
+                *sum += value * weight;
+            }
+        }
+        out.as_flattened_mut().copy_from_slice(&sums);
+    }
+}
+
+fn each_color(pixels: &mut [f32], change: impl Fn(f32) -> f32 + Sync) {
+    let count = pixels.len() / 4;
+    let workers = workers(count, count);
+    share(pixels.chunks_mut(count.div_ceil(workers) * 4), workers, |part| {
+        for [red, green, blue, alpha] in part.as_chunks_mut::<4>().0 {
+            if *alpha > 0.0 {
+                for channel in [red, green, blue] {
+                    *channel = change(*channel / *alpha) * *alpha;
+                }
+            }
+        }
+    });
+}
+
+fn to_linear(pixels: &mut [f32]) {
+    let steps: Vec<f32> = (0..=255).map(|step| linear(step as f32 / 255.0)).collect();
+    each_color(pixels, |value| {
+        let value = least(1.0, value);
+        let step = (most(0.0, value) * 255.0).round() as usize;
+        if step as f32 / 255.0 == value { steps[step] } else { linear(value) }
+    });
+}
+
+fn to_gamma(pixels: &mut [f32]) {
+    each_color(pixels, |value| gamma(most(0.0, least(1.0, value))));
+}
+
+fn linear(c: f32) -> f32 {
+    if c <= 0.04045 { c / 12.92 } else { f64::from((c + 0.055) / 1.055).powf(2.4) as f32 }
+}
+
+fn gamma(c: f32) -> f32 {
+    if c <= 0.0031308 { c * 12.92 } else { (1.055 * f64::from(c).powf(1.0 / 2.4) - 0.055) as f32 }
+}
