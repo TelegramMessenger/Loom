@@ -1,3 +1,4 @@
+import argparse
 import hashlib
 import os
 import subprocess
@@ -23,7 +24,16 @@ def environment():
     return env
 
 
-def build_swift(out, driver=True):
+def build_swift(out, driver=True, *, world=False):
+    name = "swift-world" if world else "swift-reference"
+    if "LOOM_PHYSICS_REFERENCE" in os.environ:
+        if not driver:
+            return None
+        program = Path(os.environ["LOOM_PHYSICS_REFERENCE"]).resolve() / (name + exe)
+        if not program.is_file():
+            raise FileNotFoundError(f"Missing prebuilt Swift program: {program}")
+        return program
+    program = out / (name + exe)
     env = environment()
     atomics = sources / "Loom2DAtomics"
     header = atomics / "include" / "Loom2DAtomics.h"
@@ -72,10 +82,16 @@ def build_swift(out, driver=True):
         compile_unit(name, swiftc, options, inputs, [module, product])
         objects.append(product)
     if driver:
-        program = out / ("swift-reference" + exe)
-        inputs = sorted((crate / "reference").glob("*.swift"))
-        compile_unit("reference", swiftc, [*flags, *objects, "-o", program], inputs, [program])
+        directory = crate / "reference"
+        if world:
+            directory = directory / "world"
+        inputs = sorted(directory.glob("*.swift"))
+        compile_unit("world" if world else "reference", swiftc, [*flags, *objects, "-o", program], inputs, [program])
         return program
+
+
+def build_world(out):
+    return build_swift(out, world=True)
 
 
 def build_rust(out):
@@ -84,3 +100,11 @@ def build_rust(out):
     subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml",
                     "--example", "compare"], env=env, check=True, timeout=60)
     return target / "release" / "examples" / ("compare" + exe)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Build or locate the two Swift reference programs.")
+    parser.add_argument("out", type=Path)
+    folder = parser.parse_args().out.resolve()
+    print(build_swift(folder))
+    print(build_world(folder))
