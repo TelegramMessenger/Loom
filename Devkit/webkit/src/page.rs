@@ -536,11 +536,7 @@ impl Page {
         let action = decision.downcast_ref::<NavigationPolicyDecision>().and_then(|decision| decision.navigation_action());
         let Some(mut action) = action else { return decision.ignore() };
         let url = action.request().and_then(|request| request.uri()).unwrap_or_default();
-        let is_link = match action.navigation_type() {
-            NavigationType::LinkClicked => true,
-            NavigationType::BackForward | NavigationType::Reload => false,
-            _ => action.is_user_gesture(),
-        };
+        let is_link = action.navigation_type() == NavigationType::LinkClicked;
         let kind = json!({"url": url.as_str(), "link": is_link, "redirect": action.is_redirect(), "window": kind == PolicyDecisionType::NewWindowAction});
         self.ask("decide", kind, Question::Decision(decision.clone()));
     }
