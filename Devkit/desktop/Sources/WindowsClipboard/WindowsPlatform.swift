@@ -11,6 +11,7 @@ import PlatformWindows
 
 public final class WindowsPlatform: HostServices {
     #if os(Windows)
+    package static var makeSharePreview: () -> PlatformShareSurface? = { nil }
     private static var idle: WindowsIdleTime?
     #endif
     public let base: PlatformServicing
@@ -20,12 +21,9 @@ public final class WindowsPlatform: HostServices {
     public let notifications: PlatformNotifications
     public let pasteboard: PlatformPasteboard
     public let screens: PlatformScreens
-    public let screenSharing: PlatformScreenSharing?
-    public let captureProtection: PlatformCaptureProtection
     public let workspace: PlatformWorkspace
     public let filePanels: PlatformFilePanels
     public let filePreviews: PlatformFilePreviews?
-    public let sharing: PlatformSharing
     public let mediaControls: PlatformMediaControls
     public let input: PlatformInput
     public let network: PlatformNetwork
@@ -33,16 +31,20 @@ public final class WindowsPlatform: HostServices {
     public let memoryPressure: PlatformMemoryPressure
     public let application: PlatformApplication
     public let sounds: PlatformSounds
-    public let audio: PlatformAudio
-    public let speech: PlatformSpeech
     public let callSound: PlatformCallSound
     public let processUsage: PlatformProcessUsage
     public let accessibility: PlatformAccessibility
     public let secrets: PlatformSecrets
-    public let codeSigning: PlatformCodeSigning
     public let cursor: PlatformCursor
     public let capturePermissions: PlatformCapturePermissions
     #if os(Windows)
+    public let screenSharing: PlatformScreenSharing?
+    public let captureProtection: PlatformCaptureProtection
+    public let sharing: PlatformSharing
+    public let audio: PlatformAudio
+    public let speech: PlatformSpeech
+    public let codeSigning: PlatformCodeSigning
+    public let passkeys: PlatformPasskeys
     private let devices: WindowsCaptureDevices
     public var captureDevices: PlatformCaptureDevices { devices }
 
@@ -50,17 +52,13 @@ public final class WindowsPlatform: HostServices {
         devices.makeCameraSession(uniqueID: uniqueID, permissions: capturePermissions, host: HostCapture())
     }
 
-    private var recording: CameraRecording {
-        CameraRecording(base: base, devices: devices, permissions: capturePermissions, makeSession: makeCameraSession)
-    }
-
-    public func makeStoryCamera() -> PlatformStoryCamera? { recording.storyCamera() }
+    public func makeStoryCamera() -> PlatformStoryCamera? { storyCamera() }
 
     public func cameraVideoRecorder(queue: DispatchQueue) -> PlatformCameraVideoRecorder? {
         PortableCameraRecorder(queue: queue, makeWriter: HostMovieWriter.init)
     }
 
-    public var videoMessageMovies: PlatformVideoMessageMovies? { recording.roundMessages(makeWriter: HostMovieWriter.init, join: HostMovieJoin.start) }
+    public var videoMessageMovies: PlatformVideoMessageMovies? { roundMessages(makeWriter: HostMovieWriter.init, join: HostMovieJoin.start) }
 
     public func makeMediaPlayer() -> PlatformMediaPlayer? { PortableMediaPlayer(surface: CameraRecording.makeLayer()) { HostFilm($0, $1, $2, $3) } }
     public func makeLoopingVideoPlayer(url: URL, range: PlatformMediaRange?) -> PlatformLoopingVideoPlayer? {
@@ -80,7 +78,6 @@ public final class WindowsPlatform: HostServices {
     #else
     public var biometricsAvailable: Bool { base.biometricsAvailable }
     #endif
-    public let passkeys: PlatformPasskeys
 
     init(_ owner: ClipboardOwner, notifications: PlatformNotifications? = nil, idle: (() -> TimeInterval)? = nil, tray: TrayOwner? = nil, appearance: WindowsAppearanceCenter? = nil, taskbar: Taskbar? = nil,
          secrets: PlatformSecrets? = nil, webViews: PlatformWebViews? = nil, keyboard: WindowsKeyboardLanguages? = nil, shortcuts: DesktopShortcutMonitor? = nil, assistive: WindowsAssistiveSource? = nil,
@@ -119,10 +116,7 @@ public final class WindowsPlatform: HostServices {
         shell.linkHandler = links
         workspace = shell
         screens = HostDisplays().makeScreens()
-        screenSharing = WindowsScreenSharing(host: HostScreenShare(), makeSurface: {
-            let layer = CameraRecording.makeLayer()
-            return (layer, layer)
-        }, schedule: HostScreenShare.repeating)
+        screenSharing = WindowsScreenSharing(host: HostScreenShare(), makeSurface: Self.makeSharePreview, schedule: { Self.repeating(every: 2, $0) })
         captureProtection = WindowsCaptureProtection(build: ProcessInfo.processInfo.operatingSystemVersion.patchVersion) { loom_shield_window(UInt64($0), $1) }
         filePanels = WindowsFilePanels(driver: HostFileDialogs(), deliver: Self.onMain)
         let previewBus = filePreviews ?? HostFilePreviews(window: { [weak appHost] in appHost?.activeWindowHandle ?? 0 })
@@ -131,7 +125,7 @@ public final class WindowsPlatform: HostServices {
         mediaControls = WindowsMediaControls(host: HostMediaControls())
         network = WindowsNetwork(source: HostNetwork(), address: address)
         power = WindowsPower(source: HostPower())
-        memoryPressure = WindowsMemoryPressure(source: HostMemory(), schedule: HostMemory.repeating)
+        memoryPressure = WindowsMemoryPressure(source: HostMemory(), schedule: { Self.repeating(every: 10, $0) })
         capturePermissions = WindowsCapturePermissions(host: HostCapture(), deliver: Self.onMain)
         location = WindowsLocation(host: HostLocation(), onMain: Self.onMain)
         processUsage = WindowsProcessUsage(times: HostProcessUsage.times, privateBytes: HostProcessUsage.privateBytes)
@@ -147,11 +141,8 @@ public final class WindowsPlatform: HostServices {
         #else
         workspace = base.workspace
         screens = base.screens
-        screenSharing = base.screenSharing
-        captureProtection = base.captureProtection
         filePanels = base.filePanels
         self.filePreviews = filePreviews.map { [workspace] in WindowsFilePreviews(bus: $0, workspace: workspace) } ?? base.filePreviews
-        sharing = base.sharing
         mediaControls = base.mediaControls
         network = base.network
         power = base.power
@@ -159,13 +150,9 @@ public final class WindowsPlatform: HostServices {
         capturePermissions = base.capturePermissions
         location = base.location
         sounds = base.sounds
-        audio = base.audio
-        codeSigning = base.codeSigning
-        speech = base.speech
         self.callSound = callSound.map { WindowsCallSound(host: $0, microphone: microphone) } ?? base.callSound
         userVerification = base.userVerification
         processUsage = base.processUsage
-        passkeys = base.passkeys
         cursor = HostCursor(over: base.cursor)
         #endif
     }
@@ -181,6 +168,13 @@ public final class WindowsPlatform: HostServices {
     static func onMain(_ work: @escaping () -> Void) {
         DispatchQueue.main.async(execute: work)
         loom_host_signal()
+    }
+
+    static func repeating(every seconds: TimeInterval, _ read: @escaping () -> Void) -> PlatformObservation {
+        PlatformBlockObservation.repeating(every: seconds) {
+            read()
+            loom_host_signal()
+        }
     }
     #endif
 

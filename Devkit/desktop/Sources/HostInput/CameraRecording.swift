@@ -7,26 +7,19 @@ package final class HiddenPreview: PlatformVideoSurface {
     package func clear() {}
 }
 
-package struct CameraRecording {
+package enum CameraRecording {
     package static var makeLayer: () -> PlatformVideoSurface = { HiddenPreview() }
+}
 
-    private let base: PlatformServicing
-    private let devices: PlatformCaptureDevices
-    private let permissions: PlatformCapturePermissions
-    private let makeSession: (String) -> PlatformCameraSession?
-
-    package init(base: PlatformServicing, devices: PlatformCaptureDevices, permissions: PlatformCapturePermissions, makeSession: @escaping (String) -> PlatformCameraSession?) {
-        (self.base, self.devices, self.permissions, self.makeSession) = (base, devices, permissions, makeSession)
-    }
-
-    package func storyCamera() -> PlatformStoryCamera {
-        let layer = Self.makeLayer()
-        return PortableStoryCamera(previewLayer: layer, surface: layer, devices: devices, permissions: permissions, makeSession: makeSession,
+package extension HostServices {
+    func storyCamera() -> PlatformStoryCamera {
+        let layer = CameraRecording.makeLayer()
+        return PortableStoryCamera(previewLayer: layer, surface: layer, devices: captureDevices, permissions: capturePermissions, makeSession: makeCameraSession,
                                    makePhoto: { [base] in CameraStill($0)?.jpeg(base) })
     }
 
-    package func roundMessages(makeWriter: @escaping PlatformMovieOpener, join: @escaping PortableVideoMessageMovies.Join) -> PlatformVideoMessageMovies {
-        PortableVideoMessageMovies(makeLayer: Self.makeLayer, devices: devices, permissions: permissions, makeSession: makeSession, makeWriter: makeWriter, join: join)
+    func roundMessages(makeWriter: @escaping PlatformMovieOpener, join: @escaping PortableVideoMessageMovies.Join) -> PlatformVideoMessageMovies {
+        PortableVideoMessageMovies(makeLayer: CameraRecording.makeLayer, devices: captureDevices, permissions: capturePermissions, makeSession: makeCameraSession, makeWriter: makeWriter, join: join)
     }
 }
 #endif

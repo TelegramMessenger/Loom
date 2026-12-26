@@ -45,6 +45,7 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(general.changeCount, count)
         XCTAssertEqual(general.string(forType: .string), "system 👋")
         XCTAssertEqual(Clipboard(owner).text, "system 👋")
+        XCTAssertEqual(host.screens.captureAvailable, host.screenSharing != nil)
     }
 
     func testServicesWithoutAWindowsVersionComeFromTheInstalledPlatform() {
@@ -54,7 +55,7 @@ final class PlatformTests: XCTestCase {
         XCTAssertTrue(platform.userVerification is WindowsUserVerification)
         XCTAssertEqual(platform.biometricsAvailable, platform.userVerification.biometry.isAvailable)
         XCTAssertTrue(platform.filePreviews is WindowsFilePreviews)
-        XCTAssertTrue(platform.screenSharing is WindowsScreenSharing && platform.screens.captureAvailable)
+        XCTAssertTrue(platform.screenSharing is WindowsScreenSharing && !platform.screens.captureAvailable)
         #else
         XCTAssertTrue(platform.userVerification === base.userVerification)
         XCTAssertEqual(platform.biometricsAvailable, base.biometricsAvailable)

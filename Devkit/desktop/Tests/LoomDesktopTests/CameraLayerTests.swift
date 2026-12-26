@@ -49,5 +49,13 @@ final class CameraLayerTests: XCTestCase {
         settle()
         XCTAssertNil(layer.picture)
     }
+
+    func testAShareIsShownWholeInItsTile() throws {
+        let layer = CameraLayer(), tile = try XCTUnwrap(layer.fitted().content as? LoomHost)
+        tile.frame = CGRect(x: 0, y: 0, width: 48, height: 48)
+        layer.show(try frame(200))
+        settle()
+        XCTAssertEqual(layer.pictureFrame, CGRect(x: 0, y: 12, width: 48, height: 24))
+    }
 }
 #endif

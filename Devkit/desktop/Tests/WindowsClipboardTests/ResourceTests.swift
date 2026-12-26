@@ -52,7 +52,7 @@ final class ResourceTests: XCTestCase {
         XCTAssertGreaterThan(status.commitLimit, 1 << 30)
         XCTAssertTrue((1 << 20..<status.commitLimit).contains(status.availableCommit))
         let read = expectation(description: "read")
-        let readings = HostMemory.repeating { read.fulfill() }
+        let readings = WindowsPlatform.repeating(every: 10) { read.fulfill() }
         let notifications = source.observeLowMemory {}
         wait(for: [read], timeout: 5)
         notifications.cancel()

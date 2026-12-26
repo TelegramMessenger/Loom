@@ -24,7 +24,7 @@ final class HostDisplays: WindowsDisplaySource {
 
     func makeScreens() -> HostScreens {
         let store = WindowsScreens(source: self, windows: HostProcessShell())
-        return HostScreens(store, capturesWithoutAsking: true) { [list] in
+        return HostScreens(store) { [list] in
             list().first(where: \.isActive).flatMap { store.screen(for: $0.monitor.bounds) }
         }
     }
