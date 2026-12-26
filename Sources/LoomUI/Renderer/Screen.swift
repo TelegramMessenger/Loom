@@ -3847,12 +3847,8 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             Access.joinHosts(&nodes)
         }
         if !nodes.contains(where: \.focused), let current {
-            for e in sequence(first: current, next: \.parent) {
-                let own = nodes.indices.filter { nodes[$0].element === e && nodes[$0].link == nil && nodes[$0].part < Access.actionPart }
-                guard let index = own.first(where: { nodes[$0].on == true }) ?? own.first else { continue }
-                nodes[index].focused = true
-                break
-            }
+            let held = sequence(first: current, next: \.parent).lazy.map { e in nodes.indices.filter { (e === self.spoken ? sequence(first: nodes[$0].element, next: \.parent).contains { $0 === e } && nodes[$0].role != .text : nodes[$0].element === e) && nodes[$0].link == nil && nodes[$0].part < Access.actionPart } }.first { !$0.isEmpty }
+            if let index = held?.first(where: { nodes[$0].on == true }) ?? held?.first { nodes[index].focused = true }
         }
         return nodes
     }
