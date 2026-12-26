@@ -373,7 +373,7 @@ extension LoomView: LoomGestureHost {
         if LoomDocumentEventBindingPolicy.shouldSettleOffscreenRows(isLiveResizing: isLiveResizing) { settleOffscreenRows() }
     }
 
-    package func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor {
+    package func monitorPinches(_ handle: @escaping (LoomPinchEvent) -> Bool) -> LoomEventMonitor? {
         LoomView.input.monitor([.magnify, .rotate]) { [weak self] event in
             guard let self, let window = self.window, event.eventWindow === window else { return false }
             let kind = LoomDocumentEventBindingPolicy.gestureKind(for: event.eventKind)

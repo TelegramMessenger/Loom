@@ -159,8 +159,7 @@ extension Screen {
             hasDisallowedModifier: modifiers & 14 != 0, sameWindow: true, isKeyWindow: true, appActive: painter.isActive(),
             hasModal: top.showsMenu,
             playbackActive: true, visible: true, containsPoint: CGRect(origin: .zero, size: size).contains(p)
-        ), let e = hit(p, { $0.style.onLook != nil && !$0.style.disabled })?.element,
-              !e.isBelowControl(isInteractive: Self.interactive, hit: { hit(p, $0)?.element }) else { return false }
+        ), let e = lookTarget(at: p) else { return false }
         return PointerLock.begin(e, on: self, at: p, time: clock.now)
     }
 

@@ -3184,7 +3184,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         var found = hoverTargets(at: p)
         if runtime.hoverHandlers,
            hoverHandler.update(found.action, cause: scroll == nil ? .move : .content, leavingAt: { old in p.map { hoverLocal(old, $0) } },
-                               perform: performHover, searchAgain: { if let scroll { refreshHover(scrolled: scroll) } }) { found = hoverTargets(at: p) }
+                               perform: { runtime.perform(action: $0, on: $1, arguments: $2) }, searchAgain: { if let scroll { refreshHover(scrolled: scroll) } }) { found = hoverTargets(at: p) }
         if runtime.scrubHandlers { updateScrubHover(found.scrub, at: p) }
         setHoverContent(found.content?.element)
         let segments = found.segments?.element.renderObject as? SegmentsLayer
@@ -3192,10 +3192,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         hoveredSegments = segments
         if let segments, let p { segments.hover(at: segments.convert(p, from: content)) }
         setHovered(found.color?.element)
-    }
-
-    private func performHover(_ action: Int32, on e: Element, arguments: [Value]) {
-        runtime.perform(action: action, on: e, arguments: arguments)
     }
 
     func refreshHover(scrolled scroll: Element) {
@@ -3416,15 +3412,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     }
 
     func openLink(_ e: Element, _ target: String) {
-        var p: Element? = e
-        while let x = p {
-            if let a = x.style.onLink {
-                runtime.perform(action: a, on: x, arguments: [.string(target)])
-                return
-            }
-            p = x.parent
-        }
-        runtime.handle("link", [.string(target)])
+        _ = runtime.openLink(target, from: e)
     }
 
     static func cursor(named name: String) -> NSCursor? { LoomHostCursor.named(name) }
@@ -3871,7 +3859,6 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         defer { if releasesAfterActivation { setPressed(e, false) } }
         guard !dragged, windowPress?.press.isHeld != true else { return }
         guard usesTableRowPointerActivation ? !e.style.tapOnPress : windowPress?.press.activatesOnPress != true else { return }
-        let disabledButton = e.kind == .button && e.style.disabled
         if let toggleSession, let l = toggleDragged, let t = draggedToggle, t.renderObject === l, e === t || t.isDescendant(of: e) {
             if case let .turn(side) = toggleSession.release(in: e, shown: l.isOn, value: t.style.value != 0,
                                                             isBusy: isBusy(e) || isBusy(t),
@@ -3882,7 +3869,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if !LoomToggleChoice.isKept(by: t, in: e), l.isOn != (t.style.value != 0) { l.move(to: t.style.value != 0, animated: true) }
             return
         }
-        guard !disabledButton, windowPress?.hasDragged != true else { return }
+        guard LoomPointerPress.canActivate(e, isBusy: isBusy(e)), windowPress?.hasDragged != true else { return }
         let point: CGPoint?
         if let windowPress, windowPress.press.checksWindowHit {
             guard !event.modifierFlags.contains(.control) else { return }
@@ -4076,29 +4063,12 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             moveFocus(forward: !event.modifierFlags.contains(.shift))
             return
         }
-        if let e = focused, let name {
-            switch LoomFocusedControlKey.action(for: name, on: e) {
-            case .activate where e.kind == .toggle:
-                activate(e, flipping: e, directInput: !event.isARepeat)
-                return
-            case .activate:
-                activate(e, directInput: !event.isARepeat)
-                return
-            case let .adjust(direction):
-                if isBusy(e) { return }
-                if e.kind == .stepSlider {
-                    stepSlider(e, by: direction)
-                } else if let next = LoomSliderStep.value(from: e.style.value, by: direction, style: e.style) {
-                    setSlider(e, next)
-                }
-                return
-            case .clear:
-                focus(nil)
-                return
-            case nil:
-                if LoomFocusedControlKey.consumesWhenBusy(name), isBusy(e) { return }
-            }
-        }
+        if let e = focused, let name, LoomFocusedControlKey.handle(name, on: e, isBusy: isBusy(e), clear: { focus(nil) }, activate: {
+            if e.kind == .toggle { activate(e, flipping: e, directInput: !event.isARepeat) } else { activate(e, directInput: !event.isARepeat) }
+        }, adjust: { direction in
+            if e.kind == .stepSlider { stepSlider(e, by: direction) }
+            else if let next = LoomSliderStep.value(from: e.style.value, by: direction, style: e.style) { setSlider(e, next) }
+        }) { return }
         if name == "escape" { focus(nil) } else { super.keyDown(with: event) }
     }
 

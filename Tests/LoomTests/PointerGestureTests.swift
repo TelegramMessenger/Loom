@@ -236,4 +236,25 @@ final class PointerGestureTests: XCTestCase {
         host.pressEnd(at: nil)
         XCTAssertEqual(host.list("log"), [.bool(true), .bool(false)])
     }
+
+    func testDetachedBusyDisabledAndPostCancelGesturesStop() throws {
+        let host = try GestureSurface("state shown = true\nstate locked = false\nstate log = []\nZStack(alignment: .topLeading) { if shown { Rect().frame(width: 100, height: 100).busy(locked).disabled(locked).onPress { log = log + [\"p\"] }.onDrag { log = log + [\"d\"] }.onMagnify { log = log + [\"m\"] }.onScroll { log = log + [\"s\"] } }; Rect().frame(width: 100, height: 100).margin(leading: 120).onMagnify { log = log + [\"other\"] } }")
+        let a = CGPoint(x: 50, y: 50), b = CGPoint(x: 150, y: 50)
+        host.pressBegin(at: a)
+        host.gestureMouseDown(a)
+        XCTAssertTrue(host.gestureMouseDragged(CGPoint(x: 70, y: 50)))
+        XCTAssertTrue(host.gestureScroll(at: a, phase: .began, momentum: [], dx: 0, dy: 1, timestamp: 1))
+        host.runtime.set("locked", .bool(true))
+        host.updateNow()
+        XCTAssertFalse(host.gestureScroll(at: a, phase: .changed, momentum: [], dx: 0, dy: 2, timestamp: 2))
+        XCTAssertTrue(host.gestureMagnify(at: b, phase: .began, magnification: 0.1))
+        XCTAssertTrue(host.gestureMagnify(at: b, phase: .cancelled, magnification: 0))
+        XCTAssertFalse(host.gestureMagnify(at: b, phase: .changed, magnification: 0.2))
+        host.runtime.set("shown", .bool(false))
+        host.updateNow()
+        XCTAssertFalse(host.gestureMouseDragged(CGPoint(x: 80, y: 50)))
+        XCTAssertFalse(host.gestureMouseUp(CGPoint(x: 80, y: 50)))
+        host.pressEnd(at: b)
+        XCTAssertEqual(host.list("log"), ["p", "d", "s", "other", "other"])
+    }
 }

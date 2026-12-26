@@ -156,4 +156,25 @@ final class PressRuleTests: ScreenTestCase {
         screen.type("ef")
         XCTAssertEqual(press(screen, report), ["query abcd"])
     }
+
+    func testScreenPressHoldScrollYieldAndTextSelectionReleaseParity() throws {
+        prepareDesktopText()
+        let scroll = try open("ZStack(alignment: .topLeading) { Rect().frame(width: 200, height: 200).onScroll { emit(\"s\") }.yieldsToControls(); ScrollView { Rect().frame(width: 60, height: 400) }.frame(width: 60, height: 60) }")
+        XCTAssertNil(scroll.scrollAction(at: CGPoint(x: 30, y: 30), dx: 0, dy: 5, precise: false))
+        XCTAssertNotNil(scroll.scrollAction(at: CGPoint(x: 150, y: 150), dx: 0, dy: 5, precise: false))
+        XCTAssertEqual(events, ["s"])
+        let seg = try open("Segments(titles: [\"A\", \"B\"], selected: 0).frame(width: 200, height: 40).onLongPress { emit(\"hold\") }")
+        seg.down(CGPoint(x: 50, y: 20), button: 0, clicks: 1, modifiers: 0)
+        seg.frame(size, scale: 1, time: 1)
+        seg.up(CGPoint(x: 50, y: 20), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, [])
+        let flip = try open("state early = true\nRect().frame(width: 200, height: 200).tapOnPress(early).onTap { early = false; emit(\"tap\") }")
+        XCTAssertEqual(press(flip, start), ["tap"])
+        let sel = try open("VStack { Text(\"Readable text\").font(size: 30).selectable().frame(width: 200, height: 100) }.onPress { emit(\"p\", pressed) }")
+        sel.down(CGPoint(x: 40, y: 40), button: 0, clicks: 1, modifiers: 0)
+        sel.move(CGPoint(x: 120, y: 40), held: true)
+        XCTAssertEqual(events, ["p true"])
+        sel.up(CGPoint(x: 120, y: 40), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["p true", "p false"])
+    }
 }
