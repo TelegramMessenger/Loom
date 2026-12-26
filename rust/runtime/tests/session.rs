@@ -130,3 +130,34 @@ fn imports_nested_state_before_open_and_keeps_it_across_turns() {
         "{a: abc, new: [2]}"
     );
 }
+
+#[test]
+fn reordered_rows_keep_each_duplicate_in_order_and_reinsertions_get_new_ids() {
+    let data = bytes(
+        "4c4f4f4d0400040004726f77730161016200010106030502050305020002010100010200000303000100010100100002270100280101010000000001010200000700",
+    );
+    let mut session =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let rows = |s: &Session<'_>| {
+        s.instances()
+            .iter()
+            .filter(|i| i.row_key.is_some())
+            .map(|i| i.identity)
+            .collect::<Vec<_>>()
+    };
+    let before = rows(&session);
+    session
+        .step(&[Event::Set(
+            SlotId(0),
+            Input::List(&[Input::Text("b"), Input::Text("a"), Input::Text("a")]),
+        )])
+        .unwrap();
+    assert_eq!(rows(&session), [before[1], before[0], before[2]]);
+    session
+        .step(&[Event::Set(SlotId(0), Input::List(&[]))])
+        .unwrap();
+    session
+        .step(&[Event::Set(SlotId(0), Input::List(&[Input::Text("a")]))])
+        .unwrap();
+    assert!(!before.contains(&rows(&session)[0]));
+}

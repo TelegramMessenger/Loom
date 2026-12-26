@@ -84,6 +84,8 @@ pub enum Event<'a> {
 
 #[derive(Debug)]
 pub struct Instance {
+    pub identity: crate::identity::InstanceId,
+    pub row_key: Option<Value>,
     pub node: NodeId,
     pub kind: u8,
     pub parent: Option<u32>,
@@ -115,6 +117,7 @@ pub struct Session<'a> {
     trust: Trust,
     frame: FrameState,
     revision: u64,
+    next_identity: u64,
 }
 
 struct Turn<'a, 'd> {
@@ -163,6 +166,8 @@ impl Turn<'_, '_> {
         };
         self.state.locals.extend_from_slice(locals);
         self.state.instances.push(Instance {
+            identity: Default::default(),
+            row_key: None,
             node,
             kind,
             parent,
@@ -278,7 +283,13 @@ impl Turn<'_, '_> {
                             .ok_or(Error::InvalidReference)?;
                         scope.resize(base, Value::Null);
                         scope.extend_from_slice(&[item, Value::Int(i64::from(i))]);
+                        let key = match props.iter().find(|p| p.key == 40).map(|p| p.value) {
+                            Some(PropertyValue::Expression(expr)) => self.eval(expr, &scope)?,
+                            Some(PropertyValue::Constant(value)) => value,
+                            _ => item,
+                        };
                         let row = self.add(index, 19, Some(id), &scope)?;
+                        self.state.instances[row as usize].row_key = Some(key);
                         for &child in children {
                             self.build(child, Some(row), &scope, depth + 1)?;
                         }
@@ -398,7 +409,17 @@ impl<'a> Session<'a> {
             budget: Budget::frame(),
         };
         turn.build(document.root, None, &[], 0)?;
+        let next_identity = crate::identity::assign(
+            None,
+            &mut frame.instances,
+            Values {
+                arena: &frame.arena,
+                constants: &document.constants,
+            },
+            1,
+        )?;
         Ok(Self {
+            next_identity,
             document,
             trust,
             frame,
@@ -501,6 +522,15 @@ impl<'a> Session<'a> {
         }
         turn.state.reads.clear();
         turn.build(self.document.root, None, &[], 0)?;
+        self.next_identity = crate::identity::assign(
+            Some((self.instances(), self.values())),
+            &mut next.instances,
+            Values {
+                arena: &next.arena,
+                constants: &self.document.constants,
+            },
+            self.next_identity,
+        )?;
         self.frame = next;
         self.revision = self
             .revision
