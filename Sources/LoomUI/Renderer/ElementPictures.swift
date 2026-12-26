@@ -77,15 +77,7 @@ final class ElementPictures {
             return (held, false)
         case let .drawn(width, height, texels):
             drawn += 1
-            var bgra: [UInt8] = []
-            bgra.reserveCapacity(texels.count * 4)
-            for texel in texels {
-                bgra.append(texel.z)
-                bgra.append(texel.y)
-                bgra.append(texel.x)
-                bgra.append(texel.w)
-            }
-            held.show(width, height, bgra)
+            held.show(width, height, PictureSheet.bgra(texels))
             let moves = known != nil && held.changed >= painter.turn - 1
             held.changed = painter.turn
             return (held, moves)
