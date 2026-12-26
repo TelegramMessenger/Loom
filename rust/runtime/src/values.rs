@@ -14,6 +14,7 @@ pub enum Error {
     Unsupported(&'static str),
     Builtin(u8),
     UnboundFunction(u32),
+    MissingReply(u32),
     AccessDenied,
 }
 
@@ -334,5 +335,38 @@ impl Values<'_> {
             Value::Spans(id) => self.transfer_spans(id, into, depth),
             v => Ok(v),
         }
+    }
+}
+
+pub(crate) struct ArenaMark {
+    strings: usize,
+    items: usize,
+    keys: usize,
+    records: usize,
+    spans: (usize, usize),
+    bytes: usize,
+}
+
+impl Arena {
+    pub(crate) fn used_bytes(&self) -> usize {
+        self.bytes
+    }
+    pub(crate) fn mark(&self) -> ArenaMark {
+        ArenaMark {
+            strings: self.strings.len(),
+            items: self.items.len(),
+            keys: self.keys.len(),
+            records: self.records.len(),
+            spans: self.spans.mark(),
+            bytes: self.bytes,
+        }
+    }
+    pub(crate) fn rewind(&mut self, m: ArenaMark) {
+        self.strings.truncate(m.strings);
+        self.items.truncate(m.items);
+        self.keys.truncate(m.keys);
+        self.records.truncate(m.records);
+        self.spans.rewind(m.spans);
+        self.bytes = m.bytes;
     }
 }

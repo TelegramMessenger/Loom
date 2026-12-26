@@ -112,7 +112,51 @@ impl Codegen<'_> {
         self.constant_into(e, scope, &mut code)
     }
 
+    fn folded_literal(&mut self, expression: &Ast) -> Result<Option<Value>> {
+        if !matches!(expression, Ast::List(_) | Ast::Record(_)) {
+            return Ok(None);
+        }
+        fn read(e: &Ast, remaining: &mut i64) -> Option<Value> {
+            *remaining -= 1;
+            if *remaining < 0 {
+                return None;
+            }
+            match e {
+                Ast::Literal(v) => Some(v.clone()),
+                Ast::Unary(crate::UnaryOp::Neg, value) => match &**value {
+                    Ast::Literal(Value::Int(n)) => n.checked_neg().map(Value::Int),
+                    Ast::Literal(Value::Double(d)) => Some(Value::Double(-d)),
+                    _ => None,
+                },
+                Ast::List(items) if items.len() <= crate::vm::COLLECTION_LIMIT => {
+                    items.iter().map(|e| read(e, remaining)).collect::<Option<Vec<_>>>().map(Value::list)
+                }
+                Ast::Record(fields) if fields.len() <= LITERAL_CHUNK * 2 => {
+                    let mut keys = std::collections::HashSet::with_capacity(fields.len());
+                    if !fields.iter().all(|(name, _)| keys.insert(name)) {
+                        return None;
+                    }
+                    let pairs = fields
+                        .iter()
+                        .map(|(name, e)| Some((name.as_str().into(), read(e, remaining)?)))
+                        .collect::<Option<Vec<_>>>()?;
+                    Some(Value::Record(crate::Record::from_pairs(pairs)))
+                }
+                _ => None,
+            }
+        }
+        let limit = (crate::vm::COLLECTION_LIMIT * 4) as i64;
+        let mut remaining = limit;
+        let value = read(expression, &mut remaining);
+        self.spend((limit - remaining) as usize, None)?;
+        Ok(value)
+    }
+
     pub(super) fn constant_into(&mut self, e: &Ast, scope: &Scope, code: &mut Vec<Instr>) -> Result<Option<Value>> {
+        if let Some(value) = self.folded_literal(e)? {
+            self.fold_exceeded = false;
+            return Ok(Some(value));
+        }
         if let Ast::Literal(value) = e {
             self.fold_exceeded = false;
             return Ok(Some(value.clone()));
@@ -1329,6 +1373,10 @@ impl Codegen<'_> {
             return Ok(true);
         }
         let Some((expression, loc)) = modules.constants.get(key) else { return Ok(false) };
+        if let Some(value) = self.folded_literal(expression)? {
+            code.push(Instr::Push(value));
+            return Ok(true);
+        }
         if self.constant_stack.len() >= 64 || !self.constant_stack.insert(key.to_owned()) {
             return Err(error(format!("module constant cycle at {name}"), Some(*loc)));
         }

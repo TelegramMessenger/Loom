@@ -22,6 +22,7 @@ import LoomCompiler
 }
 
 @_spi(LoomDesktop) public final class LoomTestState {
+    @_spi(LoomDesktop) public var observeCommand: ((String, [Value], [String: Value]) -> Void)?
     let scenario: LoomScenario
     let mocks: LoomMockSession
     private(set) var events: [LoomMockSession.Call] = []
@@ -204,6 +205,7 @@ extension LoomTestScreen {
     }
 
     func execute(_ args: FixtureArgs, target: Element? = nil) throws {
+        test.observeCommand?(args.name, args.positional, args.named)
         func existing(_ id: String, _ verb: String) throws -> Element {
             try target ?? self.existing(id, verb)
         }

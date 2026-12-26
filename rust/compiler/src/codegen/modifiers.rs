@@ -327,6 +327,30 @@ impl Codegen<'_> {
         }
         refuse(Kind::Modifier, &m.name, Some(m.loc))?;
         match m.name.as_str() {
+            "symbol" => {
+                let mut fields = Vec::new();
+                for a in &m.args {
+                    let at = a.loc.or(Some(m.loc));
+                    let (Some(label @ ("size" | "weight" | "fallback")), ArgValue::Expr(e)) =
+                        (a.label.as_deref(), &a.value)
+                    else {
+                        return Err(error("symbol takes fallback:, size:, weight:", at));
+                    };
+                    if fields.iter().any(|(name, _)| name == label) {
+                        return Err(error(format!("symbol repeats {label}"), at));
+                    }
+                    let value = match (label, e) {
+                        ("weight", Ast::EnumCase(weight)) => Ast::Literal(Value::string(weight)),
+                        _ => e.clone(),
+                    };
+                    fields.push((label.to_owned(), value));
+                }
+                if fields.is_empty() {
+                    return Err(error(".symbol takes size:, weight: or fallback:", Some(m.loc)));
+                }
+                props.push(Prop::new(PropKey::Symbol, self.prop_value(&Ast::Record(fields), scope)?));
+                return Ok(());
+            }
             "accessibilityAdjustable" => {
                 let (mut increment, mut decrement) = (None, None);
                 for a in &m.args {

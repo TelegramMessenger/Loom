@@ -1,0 +1,510 @@
+use loom_compiler::{Lexer, Token, TokenKind};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Kind {
+    Component,
+    Function,
+    State,
+    Constant,
+    Type,
+    Enum,
+    Resource,
+    Handler,
+    Parameter,
+    Local,
+    Import,
+}
+
+impl Kind {
+    pub fn symbol(self) -> i64 {
+        match self {
+            Self::Component => 5,
+            Self::Function => 12,
+            Self::State | Self::Parameter | Self::Local => 13,
+            Self::Constant => 14,
+            Self::Type => 23,
+            Self::Enum => 10,
+            Self::Resource => 19,
+            Self::Handler => 24,
+            Self::Import => 2,
+        }
+    }
+    fn keyword(word: &str) -> Option<Self> {
+        Some(match word {
+            "component" => Self::Component,
+            "func" => Self::Function,
+            "state" | "var" => Self::State,
+            "let" => Self::Constant,
+            "type" => Self::Type,
+            "enum" => Self::Enum,
+            "shader" | "voxels" | "pixels" | "tilemap" | "spritesheet" => Self::Resource,
+            "on" => Self::Handler,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Declaration {
+    pub name: String,
+    pub kind: Kind,
+    pub range: Range<usize>,
+    pub extent: Range<usize>,
+    pub depth: usize,
+    scope: Range<usize>,
+}
+pub struct Import {
+    pub path: String,
+    pub alias: Option<String>,
+    pub range: Range<usize>,
+}
+pub struct Reference {
+    pub name: String,
+    pub range: Range<usize>,
+    pub owner: Option<String>,
+}
+#[derive(Default)]
+pub struct Names {
+    pub declarations: Vec<Declaration>,
+    pub imports: Vec<Import>,
+    pub references: Vec<Reference>,
+    indices: HashMap<String, Vec<usize>>,
+}
+struct Piece {
+    kind: TokenKind,
+    range: Range<usize>,
+    line: u32,
+}
+impl Piece {
+    fn bracket(symbol: &'static str, offset: usize, line: u32) -> Self {
+        Self {
+            kind: TokenKind::Symbol(symbol),
+            range: offset..offset,
+            line,
+        }
+    }
+}
+
+fn append(pieces: &mut Vec<Piece>, tokens: Vec<Token>, depth: usize) {
+    for token in tokens {
+        if matches!(token.kind, TokenKind::Eof) {
+            continue;
+        }
+        let range = token.loc.offset as usize..token.end.max(token.loc.offset) as usize;
+        if let TokenKind::String(s) = &token.kind
+            && !token.interpolations.is_empty()
+            && depth < 8
+        {
+            for (part, start) in s.split('\u{1}').skip(1).zip(token.interpolations) {
+                let part = part.split('\u{2}').next().unwrap_or("");
+                let tokens = Lexer::new(part, start.offset, start.line)
+                    .tokens_and_errors()
+                    .0;
+                pieces.push(Piece::bracket("(", start.offset as usize, start.line));
+                append(pieces, tokens, depth + 1);
+                pieces.push(Piece::bracket(")", range.end, start.line));
+            }
+        } else {
+            pieces.push(Piece {
+                kind: token.kind,
+                range,
+                line: token.loc.line,
+            })
+        }
+    }
+}
+struct Scan {
+    pieces: Vec<Piece>,
+    partners: Vec<Option<usize>>,
+    depth: Vec<usize>,
+    ends: Vec<usize>,
+    next_block: Vec<Option<usize>>,
+    blocks: Vec<(usize, usize)>,
+    declared: HashSet<usize>,
+    fields: Vec<Range<usize>>,
+    names: Names,
+}
+
+impl Scan {
+    fn new(source: &str) -> Self {
+        let mut pieces = Vec::new();
+        append(
+            &mut pieces,
+            Lexer::new(source, 0, 1).tokens_and_errors().0,
+            0,
+        );
+        let end = source.encode_utf16().count();
+        pieces.push(Piece {
+            kind: TokenKind::Eof,
+            range: end..end,
+            line: u32::MAX,
+        });
+        let n = pieces.len();
+        Self {
+            pieces,
+            partners: vec![None; n],
+            depth: vec![0; n],
+            ends: vec![n - 1; n],
+            next_block: vec![None; n],
+            blocks: vec![],
+            declared: HashSet::new(),
+            fields: vec![],
+            names: Names::default(),
+        }
+    }
+    fn word(&self, i: usize) -> Option<&str> {
+        match &self.pieces.get(i)?.kind {
+            TokenKind::Ident(w) => Some(w),
+            _ => None,
+        }
+    }
+    fn symbol(&self, i: usize) -> Option<&'static str> {
+        match self.pieces.get(i)?.kind {
+            TokenKind::Symbol(s) => Some(s),
+            _ => None,
+        }
+    }
+    fn string(&self, i: usize) -> Option<&str> {
+        match &self.pieces.get(i)?.kind {
+            TokenKind::String(s) => Some(s),
+            _ => None,
+        }
+    }
+    fn pair(&mut self) {
+        let mut stack = Vec::new();
+        for i in 0..self.pieces.len() {
+            let sym = self.symbol(i);
+            if matches!(sym, Some(")" | "]" | "}"))
+                && let Some(j) = stack.pop()
+            {
+                self.partners[j] = Some(i);
+                self.partners[i] = Some(j);
+            }
+            self.depth[i] = stack.len();
+            if matches!(sym, Some("(" | "[" | "{")) {
+                stack.push(i)
+            }
+        }
+        let last = self.pieces.len() - 1;
+        let mut stops = vec![last];
+        let mut blocks = vec![None];
+        for i in (0..=last).rev() {
+            let d = self.depth[i];
+            stops.resize(d + 1, (i + 1).min(last));
+            blocks.resize(d + 1, None);
+            self.ends[i] = stops[d];
+            self.next_block[i] = if self.symbol(i) == Some("{") {
+                Some(i)
+            } else {
+                blocks[d]
+            };
+            let newline =
+                i > 0 && self.pieces[i].line > self.pieces[i - 1].line && self.word(i).is_some();
+            blocks[d] = if newline { None } else { self.next_block[i] };
+            if matches!(self.symbol(i), Some("," | ";"))
+                || newline && matches!(self.symbol(i.wrapping_sub(1)), None | Some(")" | "]" | "}"))
+            {
+                stops[d] = i
+            }
+        }
+    }
+    fn close(&self, i: usize) -> usize {
+        self.partners[i].unwrap_or(self.pieces.len() - 1)
+    }
+    fn scope(&self, first: usize, last: usize) -> Range<usize> {
+        let start = self.pieces[first].range.start;
+        start
+            ..start.max(
+                self.pieces[last.max(first).min(self.pieces.len() - 1)]
+                    .range
+                    .end,
+            ) + 1
+    }
+    fn declare(&mut self, i: usize, kind: Kind, extent: Range<usize>, scope: Option<Range<usize>>) {
+        let Some(word) = self.word(i) else { return };
+        let name = word.to_owned();
+        let range = self.pieces[i].range.clone();
+        if self.names.declarations.len() >= 20000 || !self.declared.insert(range.start) {
+            return;
+        }
+        let depth = if scope.is_some() {
+            self.depth[i].max(1)
+        } else {
+            self.depth[i]
+        };
+        let scope = scope.unwrap_or_else(|| {
+            if depth > 0
+                && let Some(&(a, b)) = self.blocks.last()
+            {
+                self.scope(a, b)
+            } else {
+                0..self.pieces.last().unwrap().range.end + 1
+            }
+        });
+        self.names.declarations.push(Declaration {
+            name,
+            kind,
+            range,
+            extent,
+            depth,
+            scope,
+        });
+    }
+    fn row(&self, mut i: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        while self.word(i).is_some_and(|w| w != "in") && out.len() < 64 {
+            out.push(i);
+            if self.symbol(i + 1) != Some(",") {
+                break;
+            }
+            i += 2;
+        }
+        out
+    }
+    fn arguments(&self, open: usize) -> Vec<usize> {
+        let end = self.close(open);
+        let mut out = Vec::new();
+        let mut i = open + 1;
+        while i < end && out.len() < 64 {
+            if self.word(i).is_some() && (i == open + 1 || self.symbol(i - 1) == Some(",")) {
+                out.push(i)
+            }
+            i = i.max(self.partners[i].unwrap_or(i)) + 1;
+        }
+        out
+    }
+    fn scoped(&mut self, indices: Vec<usize>, kind: Kind, start: usize, last: usize) {
+        let scope = self.scope(start, last);
+        for i in indices {
+            self.declare(i, kind, self.pieces[i].range.clone(), Some(scope.clone()))
+        }
+    }
+    fn run(mut self) -> Names {
+        self.pair();
+        for i in 0..self.pieces.len() {
+            while self.blocks.last().is_some_and(|b| b.1 < i) {
+                self.blocks.pop();
+            }
+            if self.symbol(i) == Some("{") {
+                let close = self.close(i);
+                self.blocks.push((i, close));
+                let found = self.row(i + 1);
+                let at = found.last().unwrap_or(&i) + 1;
+                if self.word(at) == Some("in") && self.depth[at] == self.depth[i] + 1 {
+                    self.scoped(found, Kind::Parameter, i, close)
+                }
+                continue;
+            }
+            if i > 0 && self.symbol(i) == Some("=>") {
+                let open = self.partners[i - 1].filter(|_| self.symbol(i - 1) == Some(")"));
+                let found = open.map_or_else(|| vec![i - 1], |j| self.arguments(j));
+                self.scoped(
+                    found,
+                    Kind::Parameter,
+                    open.unwrap_or(i - 1),
+                    self.ends[i].saturating_sub(1),
+                );
+                continue;
+            }
+            if matches!(self.symbol(i.wrapping_sub(1)), Some("." | "?.")) {
+                continue;
+            }
+            match self.word(i) {
+                Some("import") if self.symbol(i.wrapping_sub(1)) != Some("(") => {
+                    let j = if self.string(i + 1).is_some() {
+                        i + 1
+                    } else if self.word(i + 1).is_some()
+                        && self.word(i + 2) == Some("from")
+                        && self.string(i + 3).is_some()
+                    {
+                        i + 3
+                    } else {
+                        continue;
+                    };
+                    self.names.imports.push(Import {
+                        path: self.string(j).unwrap().into(),
+                        alias: (j != i + 1).then(|| self.word(i + 1).unwrap().into()),
+                        range: self.pieces[j].range.clone(),
+                    });
+                    if j != i + 1 {
+                        self.declare(
+                            i + 1,
+                            Kind::Import,
+                            self.pieces[i].range.start..self.pieces[j].range.end,
+                            None,
+                        )
+                    }
+                }
+                Some("for") => {
+                    let found = self.row(i + 1);
+                    let at = found.last().unwrap_or(&i) + 1;
+                    if self.word(at) == Some("in")
+                        && let Some(open) = self.next_block.get(at + 1).copied().flatten()
+                    {
+                        self.scoped(found, Kind::Local, i, self.close(open))
+                    }
+                }
+                Some("catch") if self.word(i + 1).is_some() && self.symbol(i + 2) == Some("{") => {
+                    self.scoped(vec![i + 1], Kind::Local, i, self.close(i + 2))
+                }
+                Some("slot") if self.word(i + 1).is_some() && self.symbol(i + 2) == Some("(") => {
+                    let next = self.close(i + 2) + 1;
+                    if self.symbol(next) == Some("{") {
+                        self.scoped(self.arguments(i + 2), Kind::Parameter, i, self.close(next))
+                    }
+                }
+                Some(w) if self.word(i + 1).is_some() => {
+                    let Some(kind) = Kind::keyword(w) else {
+                        continue;
+                    };
+                    let mut parameters = Vec::new();
+                    let last = match kind {
+                        Kind::Component | Kind::Function | Kind::Handler => {
+                            let mut at = i + 2;
+                            let limit = (self.pieces.len() - 1).min(i + 1024);
+                            if self.symbol(at) == Some("<") {
+                                while at < limit && self.symbol(at) != Some("(") {
+                                    at += 1
+                                }
+                            }
+                            if self.symbol(at) == Some("(") {
+                                parameters = self.arguments(at);
+                                at = self.close(at) + 1
+                            }
+                            if kind == Kind::Handler && self.symbol(at) != Some("{") {
+                                continue;
+                            }
+                            while at < limit
+                                && !matches!(self.symbol(at), Some("{" | "="))
+                                && self.pieces[at].line == self.pieces[at - 1].line
+                            {
+                                at += 1
+                            }
+                            match self.symbol(at) {
+                                Some("{") => self.close(at),
+                                Some("=") => self.ends[at].saturating_sub(1),
+                                _ => at.saturating_sub(1).max(i + 1),
+                            }
+                        }
+                        Kind::Type | Kind::Enum => {
+                            if self.symbol(i + 2) != Some("{") {
+                                continue;
+                            }
+                            let last = self.close(i + 2);
+                            self.fields.push(i + 2..last + 1);
+                            last
+                        }
+                        _ => self.ends[i + 1].saturating_sub(1).max(i + 1),
+                    };
+                    let start = self.pieces[i].range.start;
+                    let nested =
+                        self.depth[i] > 0 && !matches!(kind, Kind::Component | Kind::Function);
+                    self.declare(
+                        i + 1,
+                        if nested { Kind::Local } else { kind },
+                        start..start.max(self.pieces[last].range.end),
+                        None,
+                    );
+                    self.scoped(parameters, Kind::Parameter, i, last);
+                }
+                _ => {}
+            }
+        }
+        let mut field = 0;
+        for i in 0..self.pieces.len() {
+            while self.fields.get(field).is_some_and(|f| f.end <= i) {
+                field += 1
+            }
+            let Some(word) = self.word(i) else { continue };
+            let range = self.pieces[i].range.clone();
+            let prev = self.symbol(i.wrapping_sub(1));
+            let mut owner = None;
+            if !self.declared.contains(&range.start) {
+                if self.fields.get(field).is_some_and(|r| r.contains(&i))
+                    && !matches!(prev, Some(":" | "["))
+                {
+                    continue;
+                }
+                if self.symbol(i + 1) == Some(":") && matches!(prev, Some("(" | "," | "{")) {
+                    continue;
+                }
+                if matches!(prev, Some("." | "?.")) {
+                    if prev != Some(".")
+                        || matches!(self.symbol(i.wrapping_sub(3)), Some("." | "?."))
+                    {
+                        continue;
+                    }
+                    let Some(w) = self.word(i.wrapping_sub(2)) else {
+                        continue;
+                    };
+                    owner = Some(w.into())
+                }
+            }
+            self.names.references.push(Reference {
+                name: word.into(),
+                range,
+                owner,
+            });
+        }
+        self.names.declarations.sort_by_key(|d| d.range.start);
+        for (i, d) in self.names.declarations.iter().enumerate() {
+            self.names
+                .indices
+                .entry(d.name.clone())
+                .or_default()
+                .push(i)
+        }
+        self.names
+    }
+}
+
+impl Names {
+    pub fn new(source: &str) -> Self {
+        Scan::new(source).run()
+    }
+    pub fn at(&self, offset: usize) -> Option<&Reference> {
+        self.references
+            .iter()
+            .find(|r| r.range.start <= offset && offset <= r.range.end)
+    }
+    pub fn exported(&self, name: &str) -> Option<&Declaration> {
+        self.indices
+            .get(name)?
+            .iter()
+            .map(|&i| &self.declarations[i])
+            .find(|d| d.depth == 0 && !matches!(d.kind, Kind::Handler | Kind::Import))
+    }
+    pub fn resolve(&self, r: &Reference) -> Option<&Declaration> {
+        if r.owner.is_some() {
+            return None;
+        }
+        let mut best: Option<&Declaration> = None;
+        for d in self
+            .indices
+            .get(&r.name)?
+            .iter()
+            .map(|&i| &self.declarations[i])
+        {
+            if d.range == r.range {
+                return Some(d);
+            }
+            if d.kind == Kind::Handler
+                || !d.scope.contains(&r.range.start)
+                || d.depth != 0 && d.range.start > r.range.start
+            {
+                continue;
+            }
+            if best.is_none_or(|b| {
+                d.scope.len() < b.scope.len()
+                    || d.scope == b.scope && d.depth > 0 && d.range.start > b.range.start
+            }) {
+                best = Some(d)
+            }
+        }
+        best
+    }
+}
