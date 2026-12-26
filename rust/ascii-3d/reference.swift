@@ -279,11 +279,11 @@ randomTables()
 randomImages()
 unusualTables()
 
-func layouts() {
+func layouts(extra: [Float]) {
     var r = AsciiRandom(state: 6023)
     let names = ["stars", "hueShift", "shade", "exposure", "edgeThreshold", "glow", "vignette",
                  "quiet", "focus", "groundDim", "aerial", "levels"]
-    for i in 0..<1024 {
+    for i in 0..<(1024 + extra.count) {
         let pairs = i < 3 || i % 3 != 1
         var cell = [r.unit() * 48, r.unit() * 56]
         var view = SIMD2(1 + r.below(4096), 1 + r.below(4096))
@@ -304,7 +304,12 @@ func layouts() {
         if i > 3, i % 7 == 2 { cell[0] = .infinity }
         func scalar(_ v: Float) -> Scalar { Scalar(asDouble: Double(v)) }
         func list(_ a: [Float]) -> Scalar { Scalar(asList: a.map(scalar)) }
-        let near = r.unit() * 200000, far = r.unit() * 100000
+        var near = r.unit() * 200000, far = r.unit() * 100000
+        if i >= 1024 {
+            near = extra[i - 1024]
+            far = near
+            values = Array(repeating: near, count: names.count)
+        }
         var fields = Dictionary(uniqueKeysWithValues: zip(names, values.map(scalar)))
         fields["cell"] = pairs ? list(cell) : scalar(cell[0])
         fields["fog"] = list([near, far])
@@ -339,7 +344,7 @@ func layouts() {
     }
 }
 
-layouts()
+layouts(extra: [-0.0])
 
 func customGlyphTables() {
     var r = AsciiRandom(state: 598)
@@ -388,6 +393,31 @@ func rasterSamples() {
 }
 
 rasterSamples()
+
+func hueShift(_ strength: Float) {
+    var f = AsciiInput3D(width: 1, height: 1, cols: 1, rows: 1, pixels: [234, 25, 132, 255],
+                         depth: [0.5], info: [SIMD4(42, 0, 0, 128)], config: Ascii3DConfig())
+    f.config.hueShift = strength
+    var analyzer = AsciiCells3D()
+    _ = analyzer.capture(f, glyphs: AsciiGlyphSet(config: f.config) { _ in true })
+}
+
+func plainPixel(exposure: Float) {
+    var f = AsciiInput3D(width: 1, height: 1, cols: 1, rows: 1, pixels: [234, 25, 132, 255],
+                         depth: [0.5], info: [SIMD4(42, 4, 0, 128)], config: Ascii3DConfig())
+    f.cellWidth = 1
+    f.cellHeight = 1
+    f.sets[0].x = exposure
+    let atlas = AsciiMasks3D(slot: SIMD2(1, 1), config: f.config) { _, _, _, _ in [255] }
+    let cell = AsciiCell3D(ink: .zero, paper: .zero, glyph: 0, mode: 1)
+    let image = AsciiImage3D(frame: f, atlas: atlas, coarse: [cell], fine: nil, detail: [])
+    var pixels: [UInt8] = []
+    image.capture(width: 1, height: 1, pixels: &pixels)
+}
+
+hueShift(.nan)
+hueShift(0.375)
+plainPixel(exposure: Float(bitPattern: 0x7fc00073))
 
 func benchmark() {
     let args = CommandLine.arguments

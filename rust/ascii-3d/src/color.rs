@@ -109,7 +109,7 @@ impl Rgb {
     pub fn shifted(self, strength: f32) -> Self {
         use std::f32::consts::{PI, TAU};
         let t = ((self.0 - 0.5) * 2.4).clamp(-1., 1.);
-        if strength <= 0. || t == 0. {
+        if strength.is_nan() || strength <= 0. || t == 0. {
             return self;
         }
         let chroma = (self.1 * self.1 + self.2 * self.2).sqrt() + t.abs() * strength * 0.025;

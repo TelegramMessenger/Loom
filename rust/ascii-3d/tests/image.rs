@@ -185,3 +185,28 @@ fn plain_runs_check_every_node_including_the_tail() {
         assert_eq!(Composer::default().compose(&image, 7, 1, &mut [0; 28]), Err(Error::Length));
     }
 }
+#[test]
+fn plain_nan_exposure_packs_black() {
+    let frame = Frame {
+        width: 1,
+        height: 1,
+        cols: 1,
+        rows: 1,
+        cell: [1, 1],
+        pixels: &[234, 25, 132, 255],
+        depth: &[0.5],
+        info: &[[42, 4, 0, 128]],
+        sets: &[[f32::from_bits(0x7fc0_0073), 0., 0., 1.]],
+        ..Frame::default()
+    };
+    let image = Image {
+        frame: &frame,
+        atlas: Masks { slot: [1, 1], alpha: &[255] },
+        coarse: &[Cell { mode: 2, ..Cell::default() }],
+        fine: None,
+        detail: &[],
+    };
+    let mut pixel = [0; 4];
+    Composer::default().compose(&image, 1, 1, &mut pixel).expect("plain pixel");
+    assert_eq!(pixel, [0, 0, 0, 255]);
+}

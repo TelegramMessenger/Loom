@@ -54,3 +54,14 @@ fn fine_rects_obey_the_height_area_and_count_caps() {
     assert_eq!(grid.fine_rects([2048, 512], &inputs, &mut rects), 8);
     assert_eq!(rects, [[0., 0., 7., 8.]; 8]);
 }
+
+#[test]
+fn lower_bounds_replace_negative_zero() {
+    let c =
+        Config { glow: -0., hue_shift: -0., fog: Some([-0., -0.]), aerial_range: Some([-0., 0.]), ..Config::default() }
+            .normalized();
+    assert_eq!(c.glow.to_bits(), 0);
+    assert_eq!(c.hue_shift.to_bits(), 0);
+    assert_eq!(c.fog.expect("fog")[0].to_bits(), 0);
+    assert_eq!(c.aerial_range.expect("aerial")[0].to_bits(), 0);
+}

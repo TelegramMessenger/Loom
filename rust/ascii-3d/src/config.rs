@@ -109,13 +109,19 @@ impl Config<'_> {
 
     pub fn normalized(mut self) -> Self {
         fn number(x: f32, fallback: f32, lo: f32, hi: f32) -> f32 {
-            if x.is_finite() { x.clamp(lo, hi) } else { fallback }
+            if !x.is_finite() {
+                fallback
+            } else if x <= lo {
+                lo
+            } else {
+                x.min(hi)
+            }
         }
         fn range([near, far]: [f32; 2]) -> Option<[f32; 2]> {
             if !near.is_finite() || !far.is_finite() {
                 return None;
             }
-            let n = near.clamp(0., 100000.);
+            let n = number(near, 0., 0., 100000.);
             Some([n, far.clamp(0., 100000.).max(n + 0.01)])
         }
         self.cell = if self.cell.iter().all(|x| x.is_finite()) {

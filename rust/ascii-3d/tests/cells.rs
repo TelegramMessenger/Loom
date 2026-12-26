@@ -246,3 +246,15 @@ fn sky_bands_preserve_stars_and_grass_dimming() {
         assert_eq!(streamed, full);
     }
 }
+#[test]
+fn nan_hue_does_not_shift_the_color() {
+    let mut f = single();
+    f.pixels = &[234, 25, 132, 255];
+    f.info = &[[42, 0, 0, 128]];
+    f.depth = &[0.5];
+    f.config.hue_shift = f32::NAN;
+    let mut analyzer = Analyzer::default();
+    let mut out = [Cell::default()];
+    analyzer.analyze(&f, Glyphs::default(), None, &mut out).expect("no hue shift");
+    assert_eq!(out[0].ink, [255, 63, 185]);
+}
