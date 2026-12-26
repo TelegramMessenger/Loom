@@ -413,7 +413,7 @@ open class LoomNavigationHost: LoomScreenHost {
                 controller.viewDidAppear(animated)
                 guard let incoming, let window = self.hostWindow, !self.navigationIsCovered(in: window) else { return }
                 _ = controller.becomeFirstResponder()
-                self.navigation.restoreFocus(for: controller, in: incoming, window: window)
+                self.navigation.restoreFocus(for: controller, in: incoming, window: window, over: controller.firstResponder())
             }, cleanup: { lock?(false) })
         if !animated { LoomLayerTransaction.commit() }
     }

@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -188,4 +187,3 @@ final class OutsideGlassPressTests: XCTestCase {
         XCTAssertEqual(try width(at: 10), 64, accuracy: 0.001)
     }
 }
-#endif

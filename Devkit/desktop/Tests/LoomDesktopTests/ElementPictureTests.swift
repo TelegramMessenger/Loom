@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -104,4 +103,3 @@ final class ElementPictureTests: XCTestCase {
         XCTAssertEqual(try colors(view.snapshotImage(scale: 1), [(12, 12), (30, 30)]), ["blue", "red"])
     }
 }
-#endif

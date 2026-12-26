@@ -5,9 +5,7 @@ import LoomCompiler
 import LoomCore
 @testable import LoomNavigation
 import XCTest
-#if LOOM_PORTABLE
 @testable import Loom2D
-#endif
 
 final class FlightTests: XCTestCase {
     private static let size = CGSize(width: 400, height: 400)
@@ -575,7 +573,6 @@ final class FlightTests: XCTestCase {
         XCTAssertTrue(list.painter.particleOverlays.isEmpty)
     }
 
-    #if LOOM_PORTABLE
     func testThePointerAsksForAFrameOnlyWhenItChangesTheTargetInTheAir() throws {
         let target = Self.target.replacingOccurrences(of: ".fill(\"#0000ff\")", with: ".fill(\"#0000ff\").hoverColor(\"#00ff00\")")
         let runs = try [true, false].map { flies in
@@ -694,7 +691,6 @@ final class FlightTests: XCTestCase {
             for (x, y) in [(3, 3), (196, 3), (3, 36), (196, 36)] { XCTAssertEqual(try pixel(picture, x, y), [0, 0, 255, 255], view) }
         }
     }
-    #endif
 
     func testTimersInTheAirAndBesideItSendEveryEventOnceInItsFrame() throws {
         func timer(_ name: String) -> String { "FireTimer(deadline: 1010, timeout: 20).onChange { got = got + [\"\(name) \" + newValue] }.frame(width: 50, height: 40)" }

@@ -140,9 +140,10 @@ public final class LoomNavigationController<Screen: AnyObject> {
         focus.forget(screen)
     }
 
-    @discardableResult
-    public func restoreFocus(for screen: Screen, in page: LoomHost, window: LoomHostWindow) -> Bool {
-        focus.take(for: screen, page: page, in: window).map(window.focus) ?? false
+    public func restoreFocus(for screen: Screen, in page: LoomHost, window: LoomHostWindow, over usual: LoomFocusTarget?) {
+        guard let field = focus.take(for: screen, page: page, in: window) else { return }
+        let chosen = window.focusTarget !== usual && LoomFocusReturn(window.focusTarget, host: window.focusedHost).isField(of: page)
+        if !chosen { _ = window.focus(field) }
     }
 }
 

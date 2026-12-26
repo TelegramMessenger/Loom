@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -134,4 +133,3 @@ final class ThemeWallpaperTests: DesktopStageTestCase {
         XCTAssertEqual(try shot(split.view), try shot(view(.light, ", colors: \(list(4)), phase: 3")))
     }
 }
-#endif

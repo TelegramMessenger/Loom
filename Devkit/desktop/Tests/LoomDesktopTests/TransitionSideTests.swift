@@ -4,28 +4,18 @@ import LoomCore
 import XCTest
 
 final class TransitionSideTests: XCTestCase {
-    private final class Stage {
-        let painter: Painter
-        let session: LoomLayoutSession
-        private let size = CGSize(width: 100, height: 100)
+    private final class Stage: PaintStage {
         private var drawn: [Drawn] = []
         private(set) var soft: [String] = []
         private(set) var wake: Double?
 
         init(_ body: String, on: Bool = true, trust: LoomTrust = .app) throws {
-            let document = try LoomCompiler.compile("state on = \(on)\nstate more = false\nZStack(alignment: .topLeading) {\n\(body)\n}.fillWidth().fillHeight()")
-            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            painter = Painter(type: type, images: images, document: document)
-            session = LoomLayoutSession(document: document, measurer: type, trust: trust, visibleRowsOnly: true)
+            try super.init("state on = \(on)\nstate more = false\nZStack(alignment: .topLeading) {\n\(body)\n}.fillWidth().fillHeight()",
+                           CGSize(width: 100, height: 100), paper: Ink(1, 1, 1), trust: trust, follows: true)
             session.flushed = { [transitions = painter.transitions] in transitions.flushed($0, animation: $1) }
-            painter.follow(session)
         }
 
-        func paint(_ time: Double) {
-            let root = session.layout(in: size)
-            painter.time = time
-            wake = painter.paint(root, size: size, background: Ink(1, 1, 1))
-        }
+        func paint(_ time: Double) { wake = frame(time) }
 
         @discardableResult
         func draw(_ time: Double, on: Bool? = nil, more: Bool? = nil) -> [Drawn] {
@@ -44,7 +34,7 @@ final class TransitionSideTests: XCTestCase {
 
         func names(_ time: Double, on: Bool? = nil, more: Bool? = nil) -> [String] { draw(time, on: on, more: more).map(\.name) }
 
-        func find(_ id: String) -> Element? {
+        override func find(_ id: String) -> Element? {
             var found: Element?
             session.layout(in: size).forEachDescendant { if $0.style.id == id { found = $0 } }
             return found

@@ -10,11 +10,6 @@ struct LoomPaging {
         case release(velocity: CGFloat)
     }
 
-    static let settleDuration: TimeInterval = LoomPagingState.settleDuration
-    static let velocityWindow: TimeInterval = LoomPagingState.velocityWindow
-    static let switchVelocity: CGFloat = CGFloat(LoomPagingState.switchVelocity)
-    static let switchFraction: CGFloat = CGFloat(LoomPagingState.switchFraction)
-
     private var state = LoomPagingState()
     var selectedAtStart: Int?
 
@@ -49,18 +44,6 @@ struct LoomPaging {
         case let .release(velocity): .release(velocity: CGFloat(velocity))
         }
         return (result.consumed, step)
-    }
-
-    static func velocity(at timestamp: TimeInterval, samples: [(timestamp: TimeInterval, delta: CGFloat)]) -> CGFloat {
-        CGFloat(LoomPagingState.velocity(at: timestamp, samples: samples.map { LoomPagingState.Sample(timestamp: $0.timestamp, delta: Double($0.delta)) }))
-    }
-
-    static func offset(_ offset: CGFloat, adding delta: CGFloat, selected: Int, count: Int, width: CGFloat) -> CGFloat {
-        CGFloat(LoomPagingState.offset(Double(offset), adding: Double(delta), selected: selected, count: count, width: Double(width)))
-    }
-
-    static func neighbor(of selected: Int, offset: CGFloat) -> Int? {
-        LoomPagingState.neighbor(of: selected, offset: Double(offset))
     }
 
     mutating func releaseTarget(selected: Int, count: Int, disabled: Bool, offset: CGFloat, width: CGFloat, velocity: CGFloat) -> Int {

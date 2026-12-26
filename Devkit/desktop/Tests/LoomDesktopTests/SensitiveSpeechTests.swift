@@ -4,10 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SensitiveSpeechTests: ScreenTestCase {
+final class SensitiveSpeechTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 300, height: 200) }
-
-    override func setUp() { prepareDesktopText() }
 
     private func spoken(_ screen: Screen, _ readsSensitive: Bool) -> [String] {
         screen.accessNodes(readsSensitive: readsSensitive).map { [$0.label, $0.value].filter { !$0.isEmpty }.joined(separator: ": ") }

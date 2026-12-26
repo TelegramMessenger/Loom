@@ -8,19 +8,12 @@ extension LoomView: @MainActor LoomMenuPointHost {
     }
 
     func tapModifiers(onPress: Bool) -> Value {
-        let event: LoomInputEvent? = LoomMenuPointHostPolicy.selectsOpeningPressEvent(onPress: onPress) ? LoomOpeningPress.event(for: self) : activationEvent
+        let event: LoomInputEvent? = onPress ? LoomOpeningPress.event(for: self) : activationEvent
         return LoomView.keyModifiers(event?.eventModifiers ?? [])
     }
 
     @_spi(LoomTools) public func automationMenu(_ element: Element, at local: CGPoint? = nil) -> Bool {
-        var resolvedTarget: Element?
-        guard LoomMenuPointHostPolicy.canOpenAutomationMenu(
-            isVisible: automationVisible(element),
-            hasTarget: {
-                resolvedTarget = menuTarget(element)
-                return resolvedTarget != nil
-            }()
-        ), let target = resolvedTarget else { return false }
+        guard automationVisible(element), let target = menuTarget(element) else { return false }
         return openMenu(target, at: menuPoint(element, at: local))
     }
 }

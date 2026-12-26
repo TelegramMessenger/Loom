@@ -62,7 +62,7 @@ final class StepSliderTests: XCTestCase {
 
     func testAPressPicksTheNearestDrawnStep() throws {
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
-        XCTAssertEqual([399, 77, 75, 262, 199, 201, 325].map { press(screen, $0) }, ["3", "1", "0", "2", "1", "2", "3"])
+        XCTAssertEqual([399, 87, 86, 256, 199, 200, 325].map { press(screen, $0) }, ["3", "1", "0", "2", "1", "2", "3"])
     }
 
     func testAPressAboveTheTrackDoesNothing() throws {
@@ -291,7 +291,7 @@ final class StepSliderTests: XCTestCase {
 
     func testRightToLeftStepsStartOnTheRight() throws {
         let screen = try open(#"["1h", "1d", "1w"]"#, modifier: ".padding(leading: 60, top: 12, bottom: 12, trailing: 20)", rightToLeft: true)
-        XCTAssertEqual([20, 259, 261, 340, 101, 99].map { press(screen, $0) }, ["2", "1", "0", nil, "1", "2"])
+        XCTAssertEqual([20, 251, 253, 324, 109, 107].map { press(screen, $0) }, ["2", "1", "0", nil, "1", "2"])
     }
 
     private func inks(_ screen: Screen, in parts: [ClosedRange<Double>]) throws -> [(columns: ClosedRange<Int>, pixels: [[UInt8]])] {

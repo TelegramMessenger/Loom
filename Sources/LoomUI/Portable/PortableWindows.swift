@@ -10,7 +10,6 @@ public protocol LoomWindowPresenter: AnyObject {
     func activate(_ window: LoomPresentedWindow)
     func place(_ window: LoomPresentedWindow, _ frame: CGRect)
     func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool)
-    func setTitle(_ window: LoomPresentedWindow, _ title: String)
     var hasKeyWindow: Bool { get }
     func becameKey(_ window: LoomViewWindow)
     func setOnTop(_ window: LoomPresentedWindow, _ onTop: Bool)
@@ -39,7 +38,6 @@ open class LoomPresentedWindow: LoomViewWindow {
     }
 
     public var name = "Window"
-    open override var title: String { didSet { Self.presenter?.setTitle(self, title) } }
     public var minSize: CGSize {
         get { limits.minimum }
         set { limits.minimum = newValue }

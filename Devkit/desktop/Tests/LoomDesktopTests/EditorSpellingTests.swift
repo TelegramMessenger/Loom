@@ -1,26 +1,30 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
+import LoomCompiler
 import LoomCore
+import LoomNavigation
 import LoomSpelling
 @testable import LoomUI
 import XCTest
 
-final class EditorSpellingTests: EditorWindowTestCase {
+final class EditorSpellingTests: HostedEditorTestCase {
     private var session: UInt32 = 0
 
     override func setUpWithError() throws {
         try super.setUpWithError()
         let words = try XCTUnwrap(LoomSpellingDictionary(affixes: Array("SET UTF-8\nTRY aehlorstw\nSFX S Y 1\nSFX S 0 s .\n".utf8), words: Array("3\nhello\nworld/S\nthe\n".utf8)))
         Desktop.installSpeller(LoomSpellingChecker { script, done in if script == .latin { done([words]) } })
-        try showEditor(height: 200, spelling: true)
-        focusEditor()
+        try mountEditor(frame: CGRect(x: 20, y: 60, width: 300, height: 200))
+        editor.isContinuousSpellCheckingEnabled = true
+        settle()
+        for kind: UInt32 in 1...2 { mouse(kind, 60, 80, 0, 1, 0) }
+        settle()
         session = Screen.nextSession() - 1
     }
 
     override func tearDown() {
-        super.tearDown()
         (Screen.speller, LoomTypesetEditor.speller) = (nil, nil)
+        super.tearDown()
     }
 
     private func type(_ text: String) {
@@ -87,4 +91,3 @@ final class EditorSpellingTests: EditorWindowTestCase {
         XCTAssertEqual(drawn, plain + 1)
     }
 }
-#endif

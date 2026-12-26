@@ -1169,7 +1169,12 @@ pub(super) fn open_asked(cx: &mut App) {
             Some((frame, kind)) => floating_options(asked.id, frame, kind),
             None => options(asked.id, asked.title, place::extent(asked.width, asked.height), near, cx),
         };
-        let window = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
+        let bounds = options.window_bounds;
+        let window = cx.open_window(options, move |window, cx| {
+            let screen = cx.new(|cx| pane_view(asked.id, window, cx));
+            place::opened(bounds);
+            screen
+        });
         await_later(asked.id, window, cx);
     }
 }

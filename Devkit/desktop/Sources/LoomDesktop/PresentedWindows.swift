@@ -66,7 +66,8 @@ final class PresentedWindows: LoomWindowPresenter {
             (host.movesByBackground, host.isBorderless) = (window.isBorderless, window.isBorderless)
             if window.isBorderless { loom_host_bare_window(host.id) }
             prepare(host, for: window)
-            host.open(window.title, size: size, at: window.origin == .zero && !floats && !window.isBorderless ? nil : WindowPlace(frame: window.frame), minimumSize: nil)
+            let frame = window.origin == .zero && !floats && !window.isBorderless ? .zero : window.frame
+            host.open(window.title, size: size, at: WindowPlace(frame: frame, state: window.isShownFullScreen ? .fullScreen : .normal), minimumSize: nil)
         } catch {
             Log.warn("\(error)")
         }
@@ -99,7 +100,6 @@ final class PresentedWindows: LoomWindowPresenter {
     }
 
     func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool) { host(of: window)?.stage?.turn(fullScreen: full) }
-    func setTitle(_ window: LoomPresentedWindow, _ title: String) {}
     func setOnTop(_ window: LoomPresentedWindow, _ onTop: Bool) { if let host = host(of: window) { Desktop.stayOnTop(host.id, onTop) } }
     func limit(_ window: LoomPresentedWindow) { if let host = host(of: window) { Desktop.limit(host.id, window.limits) } }
 

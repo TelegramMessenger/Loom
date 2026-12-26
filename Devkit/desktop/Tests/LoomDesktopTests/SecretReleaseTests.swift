@@ -5,24 +5,20 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SecretReleaseTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 200)
-
-    override func setUp() { prepareDesktopText() }
+final class SecretReleaseTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 400, height: 200) }
 
     private func isKept(_ id: UInt32) -> Bool { loom_text_ascent(id) > 0 }
 
     private func open(_ modifiers: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile("""
+        try super.open("""
         state waits = true
         state gone = ""
         state slot = "code"
         VStack {
             VStack { Text("").secretText(slot)\(modifiers).hidden(gone == "text").id("word") }.hidden(gone == "view")
         }
-        """), title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
-        return screen
+        """)
     }
 
     private func draw(_ screen: Screen, secret: String?, at time: Double) {
@@ -31,9 +27,7 @@ final class SecretReleaseTests: XCTestCase {
     }
 
     private func block(_ screen: Screen) throws -> TextBlock {
-        var word: Element?
-        screen.runtime.root.forEachDescendant { if $0.style.id == "word" { word = $0 } }
-        let e = try XCTUnwrap(word)
+        let e = try element(screen, "word")
         return screen.painter.look(e).text(e, screen.type, width: e.frame.width).block
     }
 

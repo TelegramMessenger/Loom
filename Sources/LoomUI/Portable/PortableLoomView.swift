@@ -512,8 +512,8 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     public var usesAccessibilityRowProxy: ((Element) -> Bool)?
     public var accessibilityRowProxyPolicy: (() -> (id: String, includes: Bool, model: AnyObject?))?
     public var scrollerInsets = NSEdgeInsets() { didSet { if !NSEdgeInsetsEqual(scrollerInsets, oldValue) { insetScrollers() } } }
-    public var pausesWhenInactive = false { didSet { if pausesWhenInactive != oldValue { followsKeyWindow(); syncHostedPlayback() } } }
-    public var inactivePauseRootId: String? { didSet { if inactivePauseRootId != oldValue { syncHostedPlayback() } } }
+    public var pausesWhenInactive = false { didSet { if pausesWhenInactive != oldValue { followsKeyWindow(); inactivePauseChanged() } } }
+    public var inactivePauseRootId: String? { didSet { if inactivePauseRootId != oldValue { inactivePauseChanged() } } }
     let windowObservations = LoomHostObservations()
     var insetsScrollers = false
     public var routesKeys = true
@@ -1171,7 +1171,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
 
     func replaceChildDocument(for element: Element) { slots?.unmount(element) }
-    func finishChildDocumentsChange() { updateNow() }
+    func redrawAll() { updateNow() }
 
     func childDocumentControl(of element: Element) -> LoomChildDocumentControl? { slots?.control(of: element) as? LoomChildDocumentControl }
 

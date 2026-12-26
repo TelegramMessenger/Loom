@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -118,4 +117,3 @@ final class NativeContainerStageTests: XCTestCase {
         XCTAssertEqual(clip(), [230, 55, 60, 60, 0, 12, 0, 0])
     }
 }
-#endif

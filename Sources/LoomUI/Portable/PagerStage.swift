@@ -108,8 +108,8 @@ extension PagerStage {
         let selected = e.selectedPage
         let pages = e.layoutChildren
         guard !pages.isEmpty else { return }
-        let offset = LoomPaging.offset(e.pagerOffset, adding: delta, selected: selected, count: pages.count, width: width)
-        if let neighbor = LoomPaging.neighbor(of: selected, offset: offset) {
+        let offset = CGFloat(LoomPagingState.offset(e.pagerOffset, adding: delta, selected: selected, count: pages.count, width: width))
+        if let neighbor = LoomPagingState.neighbor(of: selected, offset: offset) {
             let page = pages[neighbor]
             if e.pagerKeep != neighbor {
                 e.keepPage(neighbor)

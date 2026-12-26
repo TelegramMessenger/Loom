@@ -9,7 +9,7 @@ extension LoomPixelImage {
         LoomBitmap.image(pixels, width: width, height: height, bytesPerRow: bytesPerRow, space: LoomRasterSpace.sRGB)
     }
 
-    #if canImport(CoreGraphics) && LOOM_PORTABLE
+    #if canImport(CoreGraphics)
     var pixels: [UInt8] {
         guard let rows = LoomBitmap.packedRows(self) else { return [] }
         let row = width * 4, gap = bytesPerRow - row

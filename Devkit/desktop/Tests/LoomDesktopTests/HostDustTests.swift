@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 import LoomCompiler
 import LoomCore
 @testable import LoomDesktop
@@ -7,7 +6,7 @@ import LoomCore
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
-final class HostDustTests: XCTestCase {
+final class HostDustTests: DesktopStageTestCase {
     private var window: LoomViewWindow!
     private var stage: DesktopStage!
     private var page: LoomView!
@@ -18,7 +17,6 @@ final class HostDustTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
         drew = Desktop.drawsFrames
         Desktop.drawsFrames = true
     }
@@ -159,4 +157,3 @@ final class HostDustTests: XCTestCase {
         XCTAssertTrue(dust.picture === picture)
     }
 }
-#endif

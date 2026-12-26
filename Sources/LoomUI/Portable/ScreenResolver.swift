@@ -434,19 +434,17 @@ public struct LoomScreenResolver {
         guard LoomFile.canOpen(fileName: url.lastPathComponent) else {
             return (bundled, .rejectedOverride(url, "only .loom source files are accepted"))
         }
-        do {
+        return checked(url, against: bundled) {
             let data = try readSource(url)
-            if let problem = rejection(of: url, data: data) {
-                return (bundled, .rejectedOverride(url, problem))
-            }
-            if let problem = versionProblem(id: id, data: data) {
-                return (bundled, .rejectedOverride(url, problem))
-            }
-            let candidate = try compileOverride(id: id, data: data)
-            if let problem = overrideLibraries.violation(candidate, trust: documentTrust) {
-                return (bundled, .rejectedOverride(url, problem))
-            }
-            if let problem = LoomScreenResolver.contractViolation(candidate, against: bundled) {
+            if let problem = rejection(of: url, data: data) ?? versionProblem(id: id, data: data) { throw LoomOverrideError(problem) }
+            return try compileOverride(id: id, data: data)
+        }
+    }
+
+    func checked(_ url: URL, against bundled: Document, _ compile: () throws -> Document) -> (Document, LoomScreenOrigin) {
+        do {
+            let candidate = try compile()
+            if let problem = overrideLibraries.violation(candidate, trust: documentTrust) ?? LoomScreenResolver.contractViolation(candidate, against: bundled) {
                 return (bundled, .rejectedOverride(url, problem))
             }
             return (candidate, .override(url))

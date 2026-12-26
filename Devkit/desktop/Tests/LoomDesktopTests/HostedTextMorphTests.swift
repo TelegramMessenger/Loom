@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -225,4 +224,3 @@ final class HostedTextMorphTests: DesktopStageTextTestCase {
         XCTAssertLessThan(try XCTUnwrap(rows.last), Int(new.size.height.rounded(.up)))
     }
 }
-#endif

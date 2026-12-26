@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -222,4 +221,3 @@ final class ListMembersTests: DesktopStageTestCase {
         }
     }
 }
-#endif

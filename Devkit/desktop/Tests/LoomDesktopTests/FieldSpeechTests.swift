@@ -5,14 +5,10 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class FieldSpeechTests: ScreenTestCase {
+final class FieldSpeechTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 300, height: 300) }
 
-    override func setUp() { prepareDesktopText() }
-
-    private func node(_ screen: Screen, _ label: String = "Note") throws -> Access.Node {
-        try XCTUnwrap(screen.accessNodes().first { $0.label == label })
-    }
+    private func node(_ screen: Screen, _ label: String = "Note") throws -> Access.Node { try LoomDesktopTests.node(screen, label) }
 
     private func speech(_ screen: Screen, _ label: String = "Note") throws -> FieldSpeech { try XCTUnwrap(node(screen, label).text) }
 

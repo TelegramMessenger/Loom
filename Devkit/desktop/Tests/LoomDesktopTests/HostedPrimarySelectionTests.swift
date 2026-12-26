@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -7,7 +6,7 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class HostedPrimarySelectionTests: EditorWindowTestCase {
+final class HostedPrimarySelectionTests: HostedEditorTestCase {
     private let offer = Screen.offerSelection, paste = Screen.pasteSelection
     private var page: LoomView!
     private var offered: [String] = []
@@ -19,15 +18,15 @@ final class HostedPrimarySelectionTests: EditorWindowTestCase {
         Screen.pasteSelection = { [unowned self] in pastes += 1 }
         let source = "state name = \"\"\nTextField(text: $name).fillWidth().frame(height: 40).id(\"field\")"
         page = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 20, y: 10, width: 200, height: 40), trust: .app)
-        try showEditor(y: 100, height: 160, above: page)
+        try mountEditor(frame: CGRect(x: 20, y: 100, width: 300, height: 160), extra: [page])
         editor.setAttributedText(NSAttributedString(string: "one two\nthree four", attributes: editor.typingAttributes))
         settle()
     }
 
     override func tearDown() {
-        super.tearDown()
         (Screen.offerSelection, Screen.pasteSelection) = (offer, paste)
         page = nil
+        super.tearDown()
     }
 
     private func point(_ index: Int) -> CGPoint {
@@ -143,5 +142,59 @@ final class HostedPrimarySelectionTests: EditorWindowTestCase {
         press(point(4), to: point(7))
         XCTAssertEqual(kinds, [.primaryDown, .primaryDragged, .primaryUp])
     }
+
+    func testExternalTextHoversAndDropsIntoHostedEditorAndNestedField() throws {
+        let screen = stage.screen
+        let target = point(4)
+        screen.carry(DraggedContent(text: ""))
+        screen.dragFiles(to: target)
+        settle()
+        XCTAssertEqual(editor.dropCaretIndex, 4)
+        screen.dragFiles(to: CGPoint(x: 390, y: 290))
+        XCTAssertNil(editor.dropCaretIndex)
+        screen.dragFiles(to: target)
+        XCTAssertEqual(editor.dropCaretIndex, 4)
+        screen.dragFiles(to: nil)
+        XCTAssertNil(editor.dropCaretIndex)
+
+        screen.carry(DraggedContent(text: "big "))
+        XCTAssertTrue(screen.dropFiles(at: target))
+        settle()
+        XCTAssertNil(editor.dropCaretIndex)
+        XCTAssertEqual(editor.string, "one big two\nthree four")
+        XCTAssertEqual(editor.selection, NSRange(location: 4, length: 4))
+        XCTAssertTrue(stage.isTyping)
+        XCTAssertTrue(editor.performCommand("undo:"))
+        XCTAssertEqual(editor.string, "one two\nthree four")
+
+        let fieldPoint = CGPoint(x: 60, y: 30)
+        screen.carry(DraggedContent(text: ""))
+        screen.dragFiles(to: fieldPoint)
+        let pageScreen = try XCTUnwrap(page.surface as? Screen)
+        XCTAssertNotNil(pageScreen.painter.fieldDrop)
+        screen.carry(DraggedContent(text: "hello"))
+        XCTAssertTrue(screen.dropFiles(at: fieldPoint))
+        settle()
+        XCTAssertNil(pageScreen.painter.fieldDrop)
+        XCTAssertEqual(page.runtime.value(of: "name"), .string("hello"))
+        XCTAssertFalse(stage.isTyping)
+
+        editor.isEditable = false
+        screen.carry(DraggedContent(text: ""))
+        screen.dragFiles(to: target)
+        XCTAssertNil(editor.dropCaretIndex)
+        screen.carry(DraggedContent(text: "nope"))
+        XCTAssertFalse(screen.dropFiles(at: target))
+        XCTAssertEqual(editor.string, "one two\nthree four")
+
+        editor.isEditable = true
+        let cover = LoomHostView(frame: window.root.bounds)
+        window.root.addSubview(cover)
+        settle()
+        screen.carry(DraggedContent(text: "blocked"))
+        XCTAssertFalse(screen.dropFiles(at: target))
+        XCTAssertFalse(screen.dropFiles(at: fieldPoint))
+        XCTAssertEqual(editor.string, "one two\nthree four")
+        XCTAssertEqual(page.runtime.value(of: "name"), .string("hello"))
+    }
 }
-#endif

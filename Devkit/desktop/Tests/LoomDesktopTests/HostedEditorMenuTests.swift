@@ -1,63 +1,25 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
+import LoomCore
 import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-class EditorWindowTestCase: XCTestCase {
-    private let size = CGSize(width: 400, height: 300)
-    var window: LoomViewWindow!
-    var stage: DesktopStage!
-    var view: LoomView!
-    var editor: LoomTypesetEditor!
-
-    override func setUpWithError() throws {
-        prepareDesktopText()
-        DesktopStage.install()
-    }
-
-    func showEditor(y: CGFloat = 60, height: CGFloat, above page: LoomView? = nil, spelling: Bool = false) throws {
-        view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: y, width: 300, height: height), trust: .app)
-        window = LoomViewWindow(size: size)
-        if let page { window.root.addSubview(page) }
-        window.root.addSubview(view)
-        stage = try DesktopStage(window, title: "Editor")
-        stage.show()
-        editor = LoomTypesetEditor()
-        editor.caretBlinkInterval = 0
-        if spelling { editor.isContinuousSpellCheckingEnabled = true }
-        editor.attach(to: view)
-    }
-
-    func settle() { stageFrames(size, 4, step: 0.5) }
-
-    func focusEditor() {
-        settle()
-        for kind: UInt32 in 1...2 { mouse(kind, 60, 80, 0, 1, 0) }
-        settle()
-    }
-
-    override func tearDown() {
-        editor?.detach()
-        Desktop.leaveStage()
-        (window, stage, view, editor) = (nil, nil, nil, nil)
-    }
-}
-
-final class HostedEditorMenuTests: EditorWindowTestCase {
+final class HostedEditorMenuTests: HostedEditorTestCase {
     private var opened: [(place: CGPoint, index: Int)] = []
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        try showEditor(height: 120)
+        try mountEditor(frame: CGRect(x: 20, y: 60, width: 300, height: 120))
         opened = []
         view.onHostSecondaryPointer = { [unowned self] event, point in
             opened.append((view.convert(event.locationInWindow, from: nil), editor.index(at: point)))
             return true
         }
-        focusEditor()
+        settle()
+        for kind: UInt32 in 1...2 { mouse(kind, 60, 80, 0, 1, 0) }
+        settle()
     }
 
     private func write(_ text: String, selecting selection: NSRange) {
@@ -113,4 +75,3 @@ final class HostedEditorMenuTests: EditorWindowTestCase {
         XCTAssertFalse(stage.openFocusedMenu())
     }
 }
-#endif

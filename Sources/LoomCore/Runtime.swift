@@ -3522,21 +3522,12 @@ public final class LoomRuntime {
             let drop = pendingListOps.keys.filter { $0.matches(slot: slot, fields: fields) }
             for t in drop {
                 pendingListOps.removeValue(forKey: t)
-                clearBoundListValues(for: t)
+                setBoundListValues(for: t, to: .null)
             }
         }
         if !keyIndices.isEmpty {
             let drop = keyIndices.keys.filter { $0.matches(slot: slot, fields: fields) }
             for t in drop { keyIndices.removeValue(forKey: t) }
-        }
-    }
-
-    private func clearBoundListValues(for target: ListTarget) {
-        guard let bound = boundLists[target] else { return }
-        for fe in bound.values {
-            if let binding = forEachBinding(fe.node), binding.itemsValueIndex < fe.values.count {
-                fe.setValue(binding.itemsValueIndex, .null)
-            }
         }
     }
 
@@ -3616,7 +3607,7 @@ public final class LoomRuntime {
         #if DEBUG || LOOM_DIAGNOSTICS
         let previousSlot = needsFullReconcile && diagnostics != nil ? slots[slot] : .null
         #endif
-        if !needsFullReconcile { clearBoundListValues(for: target) }
+        if !needsFullReconcile { setBoundListValues(for: target, to: .null) }
         var slotVal = Value.null
         swap(&slotVal, &slots[slot])
         var recHolder: LoomRecord?

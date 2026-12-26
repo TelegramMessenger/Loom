@@ -4,20 +4,14 @@ import Foundation
 import LoomCompiler
 import LoomCore
 import XCTest
-#if LOOM_PORTABLE
 import LoomNavigation
 @testable import LoomUI
-#endif
 
-final class FoundTextTests: XCTestCase {
+final class FoundTextTests: DesktopTextTestCase {
     private typealias Glyph = (range: NSRange, rect: CGRect, line: Int)
 
-    override func setUp() { prepareDesktopText() }
-
     private func screen(_ source: String, size: CGSize = CGSize(width: 400, height: 100)) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
-        return screen
+        try open(source, size: size)
     }
 
     private func read(_ source: String, revealed: Bool = false) throws -> (text: String, glyphs: [Glyph], placed: Typesetter.Placed) {
@@ -169,7 +163,6 @@ final class FoundTextTests: XCTestCase {
         XCTAssertTrue(screen.painter.found.isEmpty)
     }
 
-    #if LOOM_PORTABLE
     private final class Pictures: LoomImageSource {
         var asked = 0
         func handles(_ name: String) -> Bool { name == "photo" }
@@ -275,5 +268,4 @@ final class FoundTextTests: XCTestCase {
         let next = view.renderedTextSnapshot()
         XCTAssertLessThan(try XCTUnwrap(view.rects(for: try XCTUnwrap(next.matches("needle").first)).first).minY, place.minY)
     }
-    #endif
 }

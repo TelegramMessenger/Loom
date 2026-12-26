@@ -148,6 +148,20 @@ public final class LoomTypesetEditor: LoomTextEditor, LoomDocumentTextInput {
         return true
     }
 
+    @_spi(LoomDesktop) public func hoverExternalText(at point: CGPoint) -> Bool {
+        guard isEditable else { return false }
+        return dropAction(at: point, offer: LoomTextDropOffer(copy: true, generic: true), fromSelf: false) != .none
+    }
+
+    @_spi(LoomDesktop) public func dropExternalText(_ text: String, at point: CGPoint) -> Bool {
+        guard isEditable, !text.isEmpty else {
+            endDrag()
+            return false
+        }
+        let action = dropAction(at: point, offer: LoomTextDropOffer(copy: true, generic: true), fromSelf: false)
+        return drop(action, at: point, fromSelf: false) { NSAttributedString(string: text, attributes: typingAttributes) }
+    }
+
     override func pastedText(rich _: Bool) -> NSAttributedString? { Self.pastesText().map { NSAttributedString(string: $0, attributes: typingAttributes) } }
     override func startDrag(_ range: NSRange, event _: LoomInputEvent) { Self.dragsText(exportedText(in: range).string) }
     override func writeCopy(_ text: NSAttributedString) -> Bool { view?.copyAttributedText?(text) == true || Self.copiesText(text.string) }

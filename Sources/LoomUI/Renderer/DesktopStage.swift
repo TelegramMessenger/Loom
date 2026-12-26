@@ -100,6 +100,7 @@ extension Screen: LoomViewSurface {
         images.hostIdentity = { [weak self] name in self?.hostingView?.images.flatMap { $0.handles(name) ? $0.contentIdentity(name) : nil } }
         painter.presentedElements = { [weak self] in self?.hostingView?.presentedElements ?? [] }
         painter.hostsContent = { [weak self] element in self?.hostingView?.hostsContent(of: element) == true }
+        painter.animations.pausedLoops = { [weak self] in self?.hostingView?.pausedLoops() }
         hostTooltip = { [weak self] point in self?.hostingView?.hostTooltips(at: point) }
         images.hostSize = { [weak self] name in
             guard let view = self?.hostingView else { return nil }
@@ -1071,6 +1072,7 @@ public final class DesktopStage: LoomWindowSystem {
     private var menuPresses: Set<UInt32> = []
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
+    private weak var dropEditor: LoomTypesetEditor?
     private weak var followedTarget: LoomFocusTarget?
     private var session: UInt32 = 0
     private var isOffered = false
@@ -1084,6 +1086,7 @@ public final class DesktopStage: LoomWindowSystem {
         screen.painter.blendsStandAlone = true
         screen.embedded = { [weak self] in self?.hosted[$0] }
         screen.keyScreen = { [weak self] in self?.keyScreen }
+        screen.dropInput = { [weak self] point, text in self?.dropExternalText(text, at: point) ?? false }
         screen.images.host = { [weak self] name, _ in (self?.pictures[name]?.id ?? self?.painted[name]).map { HostPicture(id: $0) } }
         window.system = self
         Self.stages.insert(self)
@@ -2105,6 +2108,28 @@ public final class DesktopStage: LoomWindowSystem {
         paste()
         loom_host_redraw()
         return true
+    }
+
+    private func dropExternalText(_ text: String?, at p: CGPoint?) -> Bool {
+        guard let p, let (view, input) = editor(window.textInput(at: p)), let editor = input as? LoomTypesetEditor, editor.isEditable else {
+            endDropEditor()
+            return false
+        }
+        if dropEditor !== editor { endDropEditor() }
+        let local = view.convert(p, from: nil)
+        guard let text else {
+            dropEditor = editor.hoverExternalText(at: local) ? editor : nil
+            return dropEditor != nil
+        }
+        dropEditor = nil
+        let dropped = editor.dropExternalText(text, at: local)
+        if dropped { _ = publishText(on: screen) }
+        return dropped
+    }
+
+    private func endDropEditor() {
+        dropEditor?.endDrag()
+        dropEditor = nil
     }
 
     public func handling(_ kind: UInt32, _ p: CGPoint, button: UInt32, clicks: UInt32, modifiers: UInt32, _ body: () -> Void) {

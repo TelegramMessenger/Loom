@@ -11,23 +11,9 @@ final class ShaderEffectTests: XCTestCase {
         return try pictureData("ZStack { \(body) }.fillWidth().fillHeight()", CGSize(width: 160, height: 100), options)
     }
 
-    private struct Stage {
-        private let session: LoomLayoutSession
-        let painter: Painter
-
-        init(_ source: String) throws {
-            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: type)
-            painter = Painter(type: type, images: images, document: session.runtime.document)
-        }
-
-        func set(_ slot: String, _ value: Value) { session.runtime.set(slot, value) }
-
-        func nextFrame(at time: Double) -> Double? {
-            let size = CGSize(width: 200, height: 200)
-            painter.time = time
-            return painter.paint(session.layout(in: size), size: size, background: .clear)
-        }
+    private final class Stage: PaintStage {
+        init(_ source: String) throws { try super.init(source, CGSize(width: 200, height: 200), paper: .clear) }
+        func nextFrame(at time: Double) -> Double? { frame(time) }
     }
 
     func testColorEffectsRecolorTheWholeView() throws {

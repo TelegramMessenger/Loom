@@ -3,7 +3,8 @@
 import LoomCompiler
 import XCTest
 
-final class NaturalTextAlignmentTests: XCTestCase {
+final class NaturalTextAlignmentTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 260, height: 80) }
     private static let english = #"["image": "english", "text": "*"], ["text": " A long English heading"]"#
     private static let hebrew = #"["text": "שלום", "link": "home"], ["image": "hebrew", "text": "*"]"#
 
@@ -12,12 +13,9 @@ final class NaturalTextAlignmentTests: XCTestCase {
         var link = CGRect.null
     }
 
-    override func setUp() { prepareDesktopText() }
-
     private func show(_ lines: [String], _ modifiers: String, rightToLeft: Bool = false) throws -> (shown: Shown, screen: Screen) {
         let source = "VStack(alignment: .leading) { Text(spans: [\(lines.joined(separator: #", ["text": "\n"], "#))]).font(size: 13)\(modifiers) }.onLink { emit(\"open\", url) }"
-        let size = CGSize(width: 260, height: 80)
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
+        let screen = try make(source, rightToLeft: rightToLeft)
         var shown = Shown()
         screen.draw { name, _, rect in
             shown.images[name] = Double(rect.minX)

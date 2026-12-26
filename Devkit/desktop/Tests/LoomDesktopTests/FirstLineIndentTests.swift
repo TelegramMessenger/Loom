@@ -4,20 +4,15 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class FirstLineIndentTests: XCTestCase {
-    private static let size = CGSize(width: 220, height: 120)
+final class FirstLineIndentTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 220, height: 120) }
     private static let rich = """
     [["image": "photo", "text": "*"], ["text": " "], ["text": "link", "link": "open"], ["text": " "], ["text": "secret", "spoiler": true], ["text": " "],
      ["text": "mark", "background": "#ffee00"], ["text": "\\nsecond "], ["text": "line", "link": "below"]]
     """
 
-    override func setUp() { prepareDesktopText() }
-
     private func screen(_ text: String, rightToLeft: Bool = true) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile("VStack(alignment: .leading) { \(text).font(size: 13).id(\"text\") }.onLink { emit(\"open\", url) }"),
-                                title: "", size: Self.size, state: [:], rightToLeft: rightToLeft)
-        screen.frame(Self.size, scale: 1, time: 0)
-        return screen
+        try open("VStack(alignment: .leading) { \(text).font(size: 13).id(\"text\") }.onLink { emit(\"open\", url) }", rightToLeft: rightToLeft)
     }
 
     private func placed(_ screen: Screen) throws -> Typesetter.Placed { screen.type.placed(try XCTUnwrap(screen.element(withId: "text"))) }
@@ -156,7 +151,7 @@ final class FirstLineIndentTests: XCTestCase {
         func right(_ rightToLeft: Bool) throws -> Double {
             session.engine.rightToLeft = rightToLeft
             session.runtime.root.invalidateSubtreeLayout()
-            let placed = type.placed(try XCTUnwrap(session.layout(in: Self.size).children.first))
+            let placed = type.placed(try XCTUnwrap(session.layout(in: size).children.first))
             return placed.block.lead(0, width: placed.width, align: placed.align) + placed.block.widths[0]
         }
         let left = try right(false)
