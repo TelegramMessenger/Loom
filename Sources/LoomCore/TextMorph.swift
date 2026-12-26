@@ -141,6 +141,7 @@ public struct LoomTextMorph {
     public let old: Text
     public let new: Text
     private let tracks: [Track]
+    private let fills: (leaving: LoomAnimationTiming, entering: LoomAnimationTiming)?
     private let start: Double
     private let duration: Double
 
@@ -187,7 +188,7 @@ public struct LoomTextMorph {
             entering.append(Track(letter: step.glyph, isNew: true, from: Pose(y: TextMorphTiming.insertedOffsetY, scale: TextMorphTiming.insertedScale, opacity: 0), to: .rest,
                                   move: Self.ease(timing.fadeIn, step.delay), fade: Self.fade(timing.fadeIn, step.delay)))
         }
-        self.init(old, text, leaving + ghosts + moved + entering, start: time, duration: timing.glyphTotal(for: plan))
+        self.init(old, text, leaving + ghosts + moved + entering, fills: (Self.fade(timing.fadeOut), Self.fade(timing.fadeIn, timing.lead)), start: time, duration: timing.glyphTotal(for: plan))
     }
 
     public init(linesFrom old: Text, to new: Text, keeping parts: [Part], shift: CGPoint, curve: LoomCurve?, at time: Double) {
@@ -201,13 +202,14 @@ public struct LoomTextMorph {
             let delay = TextMorphBandTiming.lead + Double(band) * bands.step
             return Track(letter: band, isNew: true, from: Pose(y: TextMorphBandTiming.insertedOffsetY, opacity: 0), to: .rest, move: Self.ease(TextMorphBandTiming.fadeIn, delay), fade: Self.fade(TextMorphBandTiming.fadeIn, delay))
         }
-        self.init(old, text, leaving + moved + entering, start: time, duration: timing.bandTotal(for: bands, keepsLines: !parts.isEmpty))
+        self.init(old, text, leaving + moved + entering, fills: nil, start: time, duration: timing.bandTotal(for: bands, keepsLines: !parts.isEmpty))
     }
 
-    private init(_ old: Text, _ new: Text, _ tracks: [Track], start: Double, duration: Double) {
+    private init(_ old: Text, _ new: Text, _ tracks: [Track], fills: (leaving: LoomAnimationTiming, entering: LoomAnimationTiming)?, start: Double, duration: Double) {
         self.old = old
         self.new = new
         self.tracks = tracks
+        self.fills = fills
         self.start = start
         self.duration = duration
     }
@@ -236,6 +238,10 @@ public struct LoomTextMorph {
     }
 
     public func isRunning(at time: Double) -> Bool { time < start + duration }
+
+    public func fillOpacities(at time: Double) -> (leaving: Double, entering: Double)? {
+        fills.map { (1 - $0.leaving.progress(at: time - start), $0.entering.progress(at: time - start)) }
+    }
 
     public func steps(at time: Double) -> [Step] {
         let elapsed = time - start

@@ -18,11 +18,6 @@ final class InterfaceScaleTests: XCTestCase {
         }
     }
 
-    func testAutomaticUsesDisplayPoints() {
-        XCTAssertEqual(LoomInterfaceScale(percent: 0, backing: 2, display: CGSize(width: 1440, height: 900)).factor, 1)
-        XCTAssertEqual(LoomInterfaceScale(percent: 0, backing: 1, display: CGSize(width: 1920, height: 1200)).factor, 1.25)
-    }
-
     func testLiveRelayoutPreservesStateAndScroll() throws {
         let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         let root = try XCTUnwrap(window.contentView)

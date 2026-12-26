@@ -17,7 +17,7 @@ extension LoomPhysicsSimulation {
 
     var containerOnScreen: Bool {
         guard let host, let c = container else { return false }
-        return isAttached(c, host.runtime.root)
+        return LoomLazyAnchor.isAttached(c, in: host.runtime)
     }
 
     func world(for name: String, _ args: [Value]) -> LoomPhysicsSimulation {

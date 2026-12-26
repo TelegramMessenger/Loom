@@ -2,10 +2,7 @@ import Foundation
 import LoomCore
 
 extension LoomView {
-    public var focusesCodeField: Bool {
-        guard let responder = window?.firstResponder as? LoomKeyFieldResponder else { return false }
-        return responder.field is CodeFieldLayer && responder.view === self
-    }
+    public var focusesCodeField: Bool { focusedKeyField is CodeFieldLayer }
 
     var codeFieldNames: LoomCodeFieldNames { LoomCodeFieldNames { runtime.environment?.localized($0) } }
 
@@ -21,12 +18,6 @@ extension LoomView {
         layer.focus(index)
         return true
     }
-
-    func codeFieldEdited(_ field: CodeFieldLayer, _ e: Element, kind: String) {
-        if !editedKeyFields.contains(where: { $0 === field }) { editedKeyFields.append(field) }
-        nativeChanged(e, .record(["code": .string(field.code), "kind": .string(kind)]))
-    }
-
 }
 
 final class CodeFieldLayer: LoomLayer {
@@ -209,7 +200,7 @@ final class CodeFieldLayer: LoomLayer {
     }
 
     private func edited(_ kind: String) {
-        if let view, let e = owner { view.codeFieldEdited(self, e, kind: kind) }
+        if let view, let e = owner { view.keyFieldEdited(self, e, .record(["code": .string(code), "kind": .string(kind)])) }
     }
 
     private func submit() {
@@ -277,10 +268,6 @@ final class CodeFieldLayer: LoomLayer {
     func screenFrame(_ index: Int) -> CGRect {
         guard index < cells.count, let view else { return .zero }
         return view.screenRect(cellFrame(index), in: self)
-    }
-
-    var screenFrame: CGRect {
-        view?.screenRect(bounds, in: self) ?? .zero
     }
 
     func cellValue(_ index: Int) -> String { entry.text(at: index) }

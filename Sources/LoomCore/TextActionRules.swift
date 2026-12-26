@@ -23,12 +23,8 @@ public struct LoomTextActionHit {
 
 public enum LoomTextActionRules {
     public static func handler(of element: Element) -> (owner: Element, action: Int32)? {
-        var current: Element? = element
-        while let candidate = current {
-            if let action = candidate.style.onTextAction { return (candidate, action) }
-            current = candidate.parent
-        }
-        return nil
+        guard let owner = sequence(first: element, next: \.parent).first(where: { $0.style.onTextAction != nil }), let action = owner.style.onTextAction else { return nil }
+        return (owner, action)
     }
     public static func firstHit<Items: Collection>(in items: Items, isArea: (Items.Element) -> Bool, hitFrame: (Int, Items.Element) -> CGRect?) -> (index: Int, frame: CGRect)? {
         for wantArea in [true, false] {

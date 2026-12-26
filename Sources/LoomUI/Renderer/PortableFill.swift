@@ -251,9 +251,9 @@ final class PortableFills {
         let weight = Self.pixelWork + (fragment == nil ? 0 : work(name))
         let cells = atlas?.cells ?? texture.map { LoomShaderAtlas($0.grid) }
         let packed = LoomShaderInstanceSpec.pack(targets, shown: positions, atlas: cells)
-        let quads = targets.indices.compactMap { at -> InstanceQuad? in
+        let quads = targets.indices.compactMap { at -> LoomShaderQuad? in
             if atlas != nil, cells?.cell(index: targets[at].cell, glyph: targets[at].glyph) == nil { return nil }
-            return InstanceQuad(packed, at: at)
+            return LoomShaderQuad(packed, at: at)
         }
         func cost() -> Double {
             let pixels = InstanceRaster.pixels(quads, width: width, height: height, size: size)

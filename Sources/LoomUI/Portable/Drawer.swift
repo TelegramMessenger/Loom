@@ -4,8 +4,8 @@ import LoomLayoutPlans
 import LoomNavigation
 
 public enum LoomEasing {
-    public static var easeOutCirc: LoomStageTiming { LoomDrawerCurvePlan.easeOutCirc.stageTiming }
-    public static var easeInCirc: LoomStageTiming { LoomDrawerCurvePlan.easeInCirc.stageTiming }
+    public static var easeOutCirc: LoomStageTiming { LoomTiming.easeOutCirc.stageTiming }
+    public static var easeInCirc: LoomStageTiming { LoomTiming.easeInCirc.stageTiming }
 }
 
 public struct LoomDrawerMotion: Equatable {
@@ -26,17 +26,6 @@ public struct LoomDrawerMotion: Equatable {
 
 extension LoomView {
     static var liveDrawers = LoomWeakSet<LoomDrawer>()
-}
-
-private final class LoomDrawerSlot: LoomHostFramedControl {
-    let view: LoomPlatformView
-    var mountHost: LoomHost { view }
-
-    init(_ view: LoomPlatformView) {
-        self.view = view
-    }
-
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
 private final class LoomDrawerSource {
@@ -63,7 +52,7 @@ public final class LoomDrawer: LoomDrawerHost {
         self.content = content
         self.motion = motion
         let source = self.source
-        view = LoomView(document: LoomPlans.drawer, frame: .zero, media: { _, _ in source.drawer.map { LoomDrawerSlot($0.content) } }, trust: .app)
+        view = LoomView(document: LoomPlans.drawer, frame: .zero, media: { _, _ in source.drawer.map { LoomSplitSlot($0.content) } }, trust: .app)
         source.drawer = self
         view.wantsLayer = true
         view.backgroundToken = "clear"
@@ -177,8 +166,8 @@ public final class LoomDrawer: LoomDrawerHost {
         let curves = motion.plan.curves(entering: transition.entering)
         let slideFrom = transition.entering ? transition.slide.start : panel.shownDrawerSlide ?? transition.slide.start
         let scrimFrom = transition.entering ? transition.scrim.start : scrim.shownDrawerScrim ?? transition.scrim.start
-        let slideCurve = transition.duration > 0 ? LoomCurve.timed(curves.slide.timing, duration: transition.duration, delay: 0) : nil
-        let scrimCurve = transition.duration > 0 ? LoomCurve.timed(curves.scrim.timing, duration: transition.duration, delay: 0) : nil
+        let slideCurve = transition.duration > 0 ? LoomCurve.timed(curves.slide, duration: transition.duration, delay: 0) : nil
+        let scrimCurve = transition.duration > 0 ? LoomCurve.timed(curves.scrim, duration: transition.duration, delay: 0) : nil
         LoomDrawerSurface.animate(animated: transition.duration > 0, completion: completion) { done in
             scrim.animateDrawerScrim(from: scrimFrom, to: transition.scrim.target, curve: scrimCurve, key: LoomDrawer.scrimKey)
             panel.animateDrawerSlide(from: slideFrom, to: transition.slide.target, curve: slideCurve, key: LoomDrawer.slideKey, completion: done)

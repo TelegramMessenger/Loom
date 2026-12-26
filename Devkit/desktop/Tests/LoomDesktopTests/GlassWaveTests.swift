@@ -5,50 +5,12 @@ import LoomCore
 import XCTest
 
 final class GlassWaveTests: XCTestCase {
-    private struct Stage {
-        private let session: LoomLayoutSession
-        private let painter: Painter
-
-        init(_ source: String) throws {
-            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: type)
-            painter = Painter(type: type, images: images, document: session.runtime.document)
-        }
-
-        func set(_ slot: String, _ value: Value) { session.runtime.set(slot, value) }
-
-        func nextFrame(at time: Double) -> Double? {
-            let size = CGSize(width: 400, height: 200)
-            painter.time = time
-            return painter.paint(session.layout(in: size), size: size, background: .clear)
-        }
+    private final class Stage: PaintStage {
+        init(_ source: String) throws { try super.init(source, CGSize(width: 400, height: 200), paper: .clear) }
+        func nextFrame(at time: Double) -> Double? { frame(time) }
     }
 
-    private final class Window: LoomRenderWindow {
-        let id: UInt32
-        var screen: Screen?
-        var wake: Double?
-        private(set) var redraws = 0
-        var announcements = Announcements()
-        var shown: [Screen] { [screen].compactMap { $0 } }
-        var stage: DesktopStage? { nil }
-
-        init(_ id: UInt32) { self.id = id }
-
-        func perform<T>(_ work: () throws -> T) rethrows -> T {
-            let current = RenderWindows.current
-            RenderWindows.current = self
-            defer { RenderWindows.current = current }
-            return try work()
-        }
-
-        func redraw() { redraws += 1 }
-        func wake(after seconds: Double) { wake = seconds }
-        func retitle(_ title: String) {}
-        func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
-    }
-
-    private let main = Window(0), call = Window(1)
+    private let main = TestRenderWindow(0), call = TestRenderWindow(1)
 
     private func openTwoWindows() {
         let kept = (Desktop.windows, Desktop.window, Desktop.main.screen, RenderWindows.isAppActive, Screen.isWindowActive, GlassHost.capturing)
@@ -60,7 +22,7 @@ final class GlassWaveTests: XCTestCase {
 
     private func spec(_ fields: [String: Value]) -> LoomGlassWaveSpec { LoomGlassWaveSpec(.record(fields)) }
 
-    private func wake(of window: Window, at time: Double) -> Double? {
+    private func wake(of window: TestRenderWindow, at time: Double) -> Double? {
         window.wake = nil
         Desktop.window = window === main ? Desktop.main : Desktop.windows[1] ?? Desktop.main
         RenderWindows.current = window

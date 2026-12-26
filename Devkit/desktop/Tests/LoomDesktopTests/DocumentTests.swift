@@ -1,4 +1,4 @@
-#if LOOM_CAPTURE && LOOM_PORTABLE
+#if LOOM_CAPTURE
 import Foundation
 import LoomCore
 import XCTest

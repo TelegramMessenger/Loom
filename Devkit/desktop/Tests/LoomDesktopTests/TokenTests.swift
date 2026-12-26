@@ -4,9 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class TokenTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 200)
-    private var events: [String] = []
+final class TokenTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 200) }
 
     private func open(_ field: String, people: Int = 3, named: Bool = true, query: String = "", rightToLeft: Bool = false) throws -> Screen {
         try show("""
@@ -30,10 +29,7 @@ final class TokenTests: XCTestCase {
     }
 
     private func show(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
+        try super.open(source, rightToLeft: rightToLeft)
     }
 
     private static let plain = "TokenField(\"Find\", text: $query, tokens: people).id(\"t\")"
@@ -58,11 +54,6 @@ final class TokenTests: XCTestCase {
     private func tokens(_ screen: Screen) -> [Access.Node] { screen.accessNodes().filter { $0.role == .button } }
     private func selected(_ screen: Screen) -> [String] { tokens(screen).filter { $0.selected == true }.map(\.label) }
     private func field(_ screen: Screen) throws -> Access.Node { try XCTUnwrap(screen.accessNodes().first { $0.role == .field }) }
-
-    private func element(_ screen: Screen, _ id: String) throws -> Element {
-        func find(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(find).first }
-        return try XCTUnwrap(find(screen.runtime.root))
-    }
 
     private func query(_ screen: Screen) -> String? {
         events = []

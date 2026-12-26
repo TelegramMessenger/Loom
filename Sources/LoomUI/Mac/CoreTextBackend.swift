@@ -85,11 +85,7 @@ extension TextSystem {
         if emphasized { draw(.semibold) }
     }
 
-    public static func prepareSingleLine(_ text: NSAttributedString, maxWidth: CGFloat) -> LoomHostTextLayout? {
-        prepareSingleLine(text, maxWidth: maxWidth, centered: true)
-    }
-
-    public static func prepareSingleLine(_ text: NSAttributedString, maxWidth: CGFloat, centered: Bool) -> LoomHostTextLayout? {
+    public static func prepareSingleLine(_ text: NSAttributedString, maxWidth: CGFloat, centered: Bool = true) -> LoomHostTextLayout? {
         shapeAttributedText(text, maxWidth: maxWidth, alignment: centered ? .center : .leading, mode: .singleLine)
     }
 
@@ -209,13 +205,6 @@ extension LoomCoreTextBackend.Label {
         return true
     }
 
-    public func replacingForeground(withAttribute key: String) -> Self {
-        guard storage.length > 0, let color = storage.attribute(.init(key), at: 0, effectiveRange: nil) else { return self }
-        let result = NSMutableAttributedString(attributedString: storage)
-        result.recolor(color, NSRange(location: 0, length: result.length))
-        return Self(input: result)
-    }
-
     public var size: CGSize { storage.size() }
 
     public func draw(at point: CGPoint) { storage.draw(at: point) }
@@ -292,8 +281,6 @@ extension LoomCoreTextBackend.Label {
     public func applyPlaceholder(to field: NSTextField) {
         if field.placeholderAttributedString != storage { field.placeholderAttributedString = storage }
     }
-
-    public var framesetter: CTFramesetter { CTFramesetterCreateWithAttributedString(storage) }
 
     public func draw(in rect: CGRect, options: NSString.DrawingOptions) {
         storage.draw(with: rect, options: options)

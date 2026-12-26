@@ -15,14 +15,6 @@ enum LoomRevealRow {
         return row
     }
 
-    static func descendant(_ id: String, of view: Element) -> Element? {
-        for child in view.children {
-            if child.style.id == id { return child }
-            if let found = descendant(id, of: child) { return found }
-        }
-        return nil
-    }
-
     static func target(of row: CGRect, in scroll: Element, viewport: CGRect, scale: CGFloat) -> CGFloat? {
         let rowY = LoomRevealRuntimePlan.revealContentOffset(rowMinY: row.minY, scrollMinY: viewport.minY, scrollOffsetY: scroll.scrollOffset.y)
         let geometry = LoomRevealGeometry(viewport: scroll.frame.height, insetTop: scroll.contentInsetTop, insetBottom: scroll.contentInsetBottom, contentHeight: scroll.contentSize.height, scale: scale)

@@ -18,7 +18,7 @@ final class InterfaceScaleModelTests: XCTestCase {
             (.zero, 1), (CGSize(width: 1440, height: 900), 1), (CGSize(width: 1584, height: 990), 1.1),
             (CGSize(width: 1800, height: 1125), 1.25), (CGSize(width: 2160, height: 1350), 1.5),
             (CGSize(width: 2520, height: 1575), 1.75), (CGSize(width: 2880, height: 1800), 2),
-            (CGSize(width: 5120, height: 900), 1),
+            (CGSize(width: 5120, height: 900), 1), (CGSize(width: 1920, height: 1200), 1.25),
         ]
         for (display, factor) in displays {
             XCTAssertEqual(LoomInterfaceScale(percent: 0, backing: 2, display: display).factor, factor)

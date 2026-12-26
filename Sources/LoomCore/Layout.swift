@@ -197,11 +197,7 @@ public final class LayoutEngine {
             let target = min(max(0, a.offset + top + a.child.frame.minY - a.y), scroll.maxScrollOffset)
             guard target != scroll.scrollOffset.y else { continue }
             scroll.scrollOffset.y = target
-            var q: Element? = scroll
-            while let y = q {
-                y.touched = true
-                q = y.parent
-            }
+            scroll.touchToRoot()
         }
     }
 
@@ -1506,8 +1502,7 @@ public final class LayoutEngine {
             guard offset != visible else { return }
         }
         e.scrollOffset.x = offset
-        var q: Element? = e
-        while let y = q { y.touched = true; q = y.parent }
+        e.touchToRoot()
     }
 
     static func descendant(of e: Element, id: String) -> Element? {

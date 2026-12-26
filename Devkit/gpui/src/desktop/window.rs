@@ -1018,6 +1018,7 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     panes::opened(pane, window);
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     super::window_icon::show(pane, window);
+    place::tell_work_area(pane, window, cx);
     place::scale(pane, window, cx);
     wm::apply(pane, window);
     surface::opened();
@@ -1077,10 +1078,13 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     });
     report_presence(window);
     #[cfg(target_os = "linux")]
-    {
+    super::monitors::follow(pane, window, cx);
+    cx.observe_window_display(window, move |_, window, cx| {
+        #[cfg(target_os = "linux")]
         super::monitors::follow(pane, window, cx);
-        cx.observe_window_display(window, move |_, window, cx| super::monitors::follow(pane, window, cx)).detach();
-    }
+        place::tell_work_area(pane, window, cx);
+    })
+    .detach();
     Screen { pane, _visibility: visibility, _activation: activation, _bounds: bounds }
 }
 
@@ -1165,7 +1169,12 @@ pub(super) fn open_asked(cx: &mut App) {
             Some((frame, kind)) => floating_options(asked.id, frame, kind),
             None => options(asked.id, asked.title, place::extent(asked.width, asked.height), near, cx),
         };
-        let window = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
+        let bounds = options.window_bounds;
+        let window = cx.open_window(options, move |window, cx| {
+            let screen = cx.new(|cx| pane_view(asked.id, window, cx));
+            place::opened(bounds);
+            screen
+        });
         await_later(asked.id, window, cx);
     }
 }

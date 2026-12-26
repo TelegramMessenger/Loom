@@ -27,6 +27,38 @@ public final class LoomLayoutPlan {
     }
 }
 
+package final class LoomTokenPlan {
+    private let document: Document
+    private let lock = NSLock()
+    private lazy var planner = LoomLayoutPlan(document: document)
+    private lazy var style = planner.evaluate("metrics", [])
+
+    package init(_ document: Document) {
+        self.document = document
+    }
+
+    package func install(_ tokens: [String: Int]) {
+        let plan = LoomLayoutPlan(document: document, tokens: .record(tokens.mapValues(Value.int)))
+        let metrics = plan.evaluate("metrics", [])
+        lock.lock()
+        planner = plan
+        style = metrics
+        lock.unlock()
+    }
+
+    package var metrics: LoomRecord {
+        lock.lock()
+        defer { lock.unlock() }
+        return style
+    }
+
+    package func evaluate(_ name: String, _ arguments: [Value], styled: Bool = false) -> LoomRecord {
+        lock.lock()
+        defer { lock.unlock() }
+        return planner.evaluate(name, styled ? arguments + [.record(style)] : arguments)
+    }
+}
+
 public extension LoomRecord {
     func layoutName(_ field: String) -> String {
         guard let name = self[field]?.asString, !name.isEmpty else {

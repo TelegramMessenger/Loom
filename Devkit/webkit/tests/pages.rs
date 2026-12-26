@@ -88,13 +88,20 @@ impl Engine {
                 self.send(json!({"do": "answer", "question": event["question"], "value": allowed}));
             }
             if event["event"] == "resource" {
-                let body = match event["url"].as_str().unwrap() {
+                let url = event["url"].as_str().unwrap();
+                let frame = url.strip_prefix("app://site/frame-").map(|kind| format!("<body style='margin:0'><iframe src='go-{kind}' style='border:0'></iframe>"));
+                let body = match url {
                     "app://site/first" => PAGE,
                     "app://site/form" => FORM,
                     "app://site/form-frame" => "<body style='margin:0'><input style='position:absolute;left:20px;top:10px;width:80px;height:20px;padding:0;border:0'>",
                     "app://site/second" => "<title>Second</title>two",
+                    "app://site/go-link" => "<body style='margin:0'><a href='second' style='position:absolute;width:100px;height:40px'>a</a>",
+                    "app://site/go-script" => "<body style='margin:0'><button style='position:absolute;width:100px;height:40px' onclick=\"location.href='second'\">b</button>",
+                    "app://site/go-later" => "<body style='margin:0'><button style='position:absolute;width:100px;height:40px' onclick=\"setTimeout(() => location.href = 'second', 100)\">b</button>",
+                    "app://site/go-get" => "<body style='margin:0'><form action=second><button style='position:absolute;width:100px;height:40px'>b</button></form>",
+                    "app://site/go-post" => "<body style='margin:0'><form action=second method=post><button style='position:absolute;width:100px;height:40px'>b</button></form>",
                     "app://site/frame" => "<script>window.webkit.messageHandlers.app.postMessage({from:'frame'})</script>",
-                    _ => "",
+                    _ => frame.as_deref().unwrap_or_default(),
                 };
                 let answer = json!({"status": 200, "headers": {"Content-Type": "text/html"}, "body": glib::base64_encode(body.as_bytes()).as_str()});
                 self.send(json!({"do": "answer", "question": event["question"], "value": answer}));
@@ -207,6 +214,20 @@ fn loads_links_and_history_come_in_order() {
     assert_eq!((history["back"].as_array().unwrap().len(), history["forward"].as_array().unwrap().len()), (0, 1));
     engine.send(json!({"do": "go", "item": history["forward"][0]}));
     engine.wait(|event| event["event"] == "address" && event["url"] == "app://site/second");
+}
+
+#[test]
+fn only_a_clicked_link_is_a_link() {
+    let mut engine = Engine::start(json!({}));
+    engine.refused = "second";
+    for (kind, link) in [("link", true), ("script", false), ("later", false), ("get", false), ("post", false)] {
+        for page in [format!("app://site/go-{kind}"), format!("app://site/frame-{kind}")] {
+            engine.load(&page);
+            engine.click(50, 20);
+            let asked = engine.wait(|event| event["event"] == "decide" && event["url"].as_str().unwrap().contains("second"));
+            assert_eq!(asked["link"], link, "{page}");
+        }
+    }
 }
 
 #[test]

@@ -72,11 +72,7 @@ extension LoomTextMeasure {
         let resolvedRevision = revision
         lock.unlock()
         if let known { return known }
-        let answer = measure()
-        lock.lock()
-        if revision == resolvedRevision { details.keep(answer, for: question) }
-        lock.unlock()
-        return answer
+        return kept(measure(), since: resolvedRevision) { details.keep($0, for: question) }
     }
 
     public static func clusterValues(_ source: Value, font: Value, maxWidth: Value?, lineLimit: Value?, fonts: LoomTextFontProvider? = nil) -> Value {

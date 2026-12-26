@@ -22,6 +22,8 @@ final class ShownContent {
     private(set) var face: Face?
     private(set) var swap: LoomContentSwap<(placed: Typesetter.Placed, look: LaidLook)>?
     private(set) var morph: (letters: LoomTextMorph, old: Typesetter.Placed)?
+    private var hosted: (placed: HostedText.Placed, ink: Ink, frame: CGRect)?
+    private(set) var hostedMorph: HostedMorph?
     private(set) var stream: StreamedText?
     private(set) var fade: LoomContentSwap<Face?>?
     private(set) var roll: LoomCounterRoll? {
@@ -40,6 +42,8 @@ final class ShownContent {
 
     func keep(turn: Int) { self.turn = turn }
 
+    func hosted(turn: Int) -> HostedText? { turn == self.turn ? hosted?.placed.hosted : nil }
+
     func forgetUndrawnText(turn: Int) -> Bool {
         if self.turn < turn { (text, swap, morph, stream, roll) = (nil, nil, nil, nil, nil) }
         return swap != nil || morph != nil || stream != nil || roll != nil
@@ -52,9 +56,32 @@ final class ShownContent {
         return follows
     }
 
+    private static func start(from old: CGRect, to new: CGRect, _ s: ElementStyle) -> (shift: CGPoint, curve: LoomCurve?) {
+        let origin = LoomContentTransition.origin(leaving: old, for: new)
+        return (CGPoint(x: origin.x - new.minX, y: origin.y - new.minY), s.animation > 0 ? s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0) : nil)
+    }
+
+    func show(_ next: HostedText.Placed, ink: Ink, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: Bool, splits: Bool, at time: Double) -> Bool {
+        guard turn != self.turn || link !== e.link || hosted?.placed.isLaid(like: next) != true else { return false }
+        let s = e.style, old = follows(e, turn) ? hosted : nil, running = old == nil ? nil : hostedMorph, frame = e.frame.offsetBy(dx: s.offsetX, dy: s.offsetY)
+        (text, swap, morph, stream, roll, carried) = (nil, nil, nil, nil, nil, .zero)
+        (hosted, hostedMorph) = ((next, ink, frame), nil)
+        guard let old else { return false }
+        guard !old.placed.isLaid(like: next) else {
+            if running?.letters.isRunning(at: time) == true { hostedMorph = running }
+            return false
+        }
+        guard s.contentTransition == "textMorph", !reducesMotion, splits, next.text != old.placed.text else { return false }
+        let start = Self.start(from: moves ? frame : old.frame, to: frame, s), from = HostedLetters(old.placed, ink: old.ink, type), to = HostedLetters(next, ink: ink, type)
+        guard let letters = type.morph(from: from, to: to, shift: start.shift, curve: start.curve, interrupting: running?.letters, at: time) else { return false }
+        hostedMorph = HostedMorph(letters: letters, old: from, new: to, shift: start.shift)
+        return true
+    }
+
     func show(_ next: Typesetter.Placed, _ look: LaidLook, _ e: Element, _ type: Typesetter, turn: Int, reducesMotion: Bool, moves: Bool, splits: Bool, at time: Double) -> Bool {
         guard turn != self.turn || link !== e.link || text?.placed.isLaid(like: next) != true else { return false }
         let s = e.style, follows = follows(e, turn), before = text, frame = e.frame.offsetBy(dx: s.offsetX, dy: s.offsetY)
+        (hosted, hostedMorph) = (nil, nil)
         if let text, text.placed.isLaid(like: next), swap == nil, morph == nil, roll == nil, stream == nil {
             (text.placed, text.frame, text.look) = (next, frame, look)
             return false
@@ -79,10 +106,8 @@ final class ShownContent {
         morph = nil
         if s.counter.isEmpty {
             if s.contentTransition == "textMorph", !reducesMotion, splits, next.string != old.placed.string {
-                let origin = LoomContentTransition.origin(leaving: old.frame, for: shown.frame)
-                let shift = CGPoint(x: origin.x - shown.frame.minX, y: origin.y - shown.frame.minY)
-                let curve = s.animation > 0 ? s.animationCurve ?? LoomCurve(kind: .timing("default"), duration: s.animation, delay: 0) : nil
-                if let letters = type.morph(from: old.placed, to: next, shift: shift, curve: curve, interrupting: running, at: time) {
+                let start = Self.start(from: old.frame, to: shown.frame, s)
+                if let letters = type.morph(from: old.placed, to: next, shift: start.shift, curve: start.curve, interrupting: running, at: time) {
                     (swap, morph) = (nil, (letters, old.placed))
                     return true
                 }
@@ -157,6 +182,10 @@ final class ShownContent {
         (self.face, fade) = (next, LoomContentSwap(from: wasEmpty ? nil : face, transition, at: time))
         return true
     }
+}
+
+extension HostedText.Placed {
+    func isLaid(like other: Self) -> Bool { hosted.generation == other.hosted.generation && view == other.view }
 }
 
 extension Typesetter.Placed {

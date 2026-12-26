@@ -196,15 +196,19 @@ public struct LoomFlightArrival {
 }
 
 extension Element {
-    public var layoutFrameInRoot: CGRect {
-        var r = frame
-        var p = parent
-        while let x = p {
+    public var layoutFrameInRoot: CGRect { frameInRoot(from: frame, countsPins: false) }
+
+    package func frameInRoot(from start: CGRect, countsPins: Bool = true, pose: (Element) -> CGAffineTransform? = { _ in nil }) -> CGRect {
+        var r = start
+        var child = self
+        while let x = child.parent {
+            if countsPins, let shift = x.pinnedShift(of: child) { r.origin.y += shift }
+            child = x
             if !x.kind.isTransparent {
                 r.origin.x += x.frame.minX - (x.kind.isScroll ? x.scrollOffset.x : 0)
                 r.origin.y += x.frame.minY - (x.kind.isScroll ? x.scrollOffset.y : 0)
+                if let t = pose(x) { r = r.applying(t) }
             }
-            p = x.parent
         }
         return r
     }

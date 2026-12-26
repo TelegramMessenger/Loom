@@ -137,16 +137,9 @@ extension LoomView {
         addSubview(lift.host)
         renderer.lifted = r.row
         renderer.liftHost = lift.content
-        touch(r.row)
+        LoomPresentationPlan.markForRender(r.row)
         updateForReorder(animation: 0, curve: nil)
         return true
-    }
-
-    private func touch(_ group: Element) {
-        group.touched = true
-        group.forEachDescendant { $0.touched = true }
-        var p = group.parent
-        while let x = p { x.touched = true; p = x.parent }
     }
 
     private func placeLiftedNatives(_ r: LoomReorder) {
@@ -229,7 +222,7 @@ extension LoomView {
                 v.frame = f
             }
         }
-        touch(r.row)
+        LoomPresentationPlan.markForRender(r.row)
         LoomLayerTransaction.commit()
         updateForReorder(animation: 0, curve: nil)
         r.lift?.host.removeFromSuperview()

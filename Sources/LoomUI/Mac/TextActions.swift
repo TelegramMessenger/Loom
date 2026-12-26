@@ -3,17 +3,12 @@ import LoomCore
 
 extension TextBox {
     func actionRects(_ index: Int) -> [CGRect] {
-        guard actions.indices.contains(index) else { return [] }
-        switch actions[index].area {
-        case let .rect(rect): return [rect]
-        case let .range(range): return rects(for: [range])
-        }
+        actions.indices.contains(index) ? actions[index].frames { rects(for: [$0]) } : []
     }
 
     func actionHit(at point: CGPoint) -> (index: Int, rect: CGRect)? {
-        LoomTextActionRules.firstHit(in: actions, isArea: { if case .rect = $0.area { return true }; return false }) { index, action in
-            if case let .rect(rect) = action.area { return rect.contains(point) ? rect : nil }
-            return actionRects(index).first { $0.contains(point) }
+        LoomTextActionRules.firstHit(in: actions, isArea: { $0.range == nil }) { index, _ in
+            actionRects(index).first { $0.contains(point) }
         }.map { ($0.index, $0.frame) }
     }
 }

@@ -413,11 +413,6 @@ public struct LoomScreenResolver {
         resolve(id: id, bundled: try compile(source))
     }
 
-    func accepted(_ candidate: Document, from url: URL, over bundled: Document) -> (Document, LoomScreenOrigin) {
-        let problem = overrideLibraries.violation(candidate, trust: documentTrust) ?? Self.contractViolation(candidate, against: bundled)
-        return problem.map { (bundled, .rejectedOverride(url, $0)) } ?? (candidate, .override(url))
-    }
-
     public func resolve(id: String, bundled: Document) -> (Document, LoomScreenOrigin) {
         if overrideTrust != .app, bundled.meta["sensitive"]?.isTruthy == true {
             preludeLookup?.refuse(id)
@@ -439,16 +434,20 @@ public struct LoomScreenResolver {
         guard LoomFile.canOpen(fileName: url.lastPathComponent) else {
             return (bundled, .rejectedOverride(url, "only .loom source files are accepted"))
         }
-        do {
+        return checked(url, against: bundled) {
             let data = try readSource(url)
-            if let problem = rejection(of: url, data: data) {
+            if let problem = rejection(of: url, data: data) ?? versionProblem(id: id, data: data) { throw LoomOverrideError(problem) }
+            return try compileOverride(id: id, data: data)
+        }
+    }
+
+    func checked(_ url: URL, against bundled: Document, _ compile: () throws -> Document) -> (Document, LoomScreenOrigin) {
+        do {
+            let candidate = try compile()
+            if let problem = overrideLibraries.violation(candidate, trust: documentTrust) ?? LoomScreenResolver.contractViolation(candidate, against: bundled) {
                 return (bundled, .rejectedOverride(url, problem))
             }
-            if let problem = versionProblem(id: id, data: data) {
-                return (bundled, .rejectedOverride(url, problem))
-            }
-            let candidate = try compileOverride(id: id, data: data)
-            return accepted(candidate, from: url, over: bundled)
+            return (candidate, .override(url))
         } catch {
             return (bundled, .rejectedOverride(url, "\(error)"))
         }

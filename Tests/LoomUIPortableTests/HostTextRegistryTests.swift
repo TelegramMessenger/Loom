@@ -81,6 +81,7 @@ final class HostTextRegistryTests: XCTestCase {
         let label = LoomCoreTextBackend.Label(spans: [LoomCoreTextBackend.Label.Span("one ", font: font), LoomCoreTextBackend.Label.Span("two three", font: bold)])
         let text = try XCTUnwrap(label.layout(width: 80)), pieces = text.pieces
         XCTAssertEqual(pieces.map(\.text), ["one ", "two ", "three"])
+        XCTAssertEqual(pieces.map(\.line), [0, 0, 1])
         XCTAssertEqual(pieces.map { $0.style.font.face.weight }, [.regular, .bold, .bold])
         XCTAssertEqual(pieces.map(\.frame.minX), [0, 40, 0])
         XCTAssertEqual(pieces.map(\.baseline), [text.origins[0].y, text.origins[0].y, text.origins[1].y])

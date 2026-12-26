@@ -185,7 +185,7 @@ public final class LoomLayerHost: LoomRuntimeDelegate {
 
     public func element(id: String) -> Element? { hosted.element(id: id) }
 
-    public func frame(of element: Element) -> CGRect { hosted.frame(of: element) }
+    public func frame(of element: Element) -> CGRect { element.layoutFrameInRoot }
 
     public func element(at point: CGPoint, where match: (Element) -> Bool = { _ in true }) -> Element? {
         hosted.hit(point, where: match)?.element

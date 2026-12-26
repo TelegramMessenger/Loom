@@ -79,6 +79,7 @@ final class PlacedSpriteLayerTests: XCTestCase {
         var unknown = try XCTUnwrap(LoomPlacedSpriteCoverage(width: 128, height: 64, size: size))
         XCTAssertFalse(unknown.add(placer: placer, count: 1, time: 0, arguments: []))
         XCTAssertFalse(unknown.add(placer: placer, count: Int.max, time: 0, arguments: outside))
+        XCTAssertTrue(unknown.add(placer: placer, count: 1, time: 0, arguments: coverageArguments(center: SIMD2(3e38, 32), side: 3e38)))
         XCTAssertNil(LoomPlacedSpriteCoverage(width: 16_385, height: 1, size: size))
         XCTAssertNil(LoomPlacedSpriteCoverage(width: 1, height: 1, size: SIMD2(.infinity, 1)))
     }
@@ -156,7 +157,7 @@ final class PlacedSpriteLayerTests: XCTestCase {
         let (zero, place) = try pair("LOOM_INSTANCE(dot) { return half4(-0.0, 0, -0.0, 0); }")
         let (color, other) = try pair(paint)
         LoomPlacedSprites.draw(fragment: color, placer: other, count: 1, size: size, width: width, height: height,
-                               time: 0, arguments: [SIMD4(-100, -100, 1, 0), SIMD4(1, 0, 0, 1), SIMD4(0, 0, 0, 1)], into: layer)
+                               time: 0, arguments: [SIMD4(-1e20, 1e20, 1, 0), SIMD4(1, 0, 0, 1), SIMD4(0, 0, 0, 1)], into: layer)
         LoomPlacedSprites.draw(fragment: zero, placer: place, count: 1, size: size, width: width, height: height,
                                time: 0, arguments: [SIMD4(100, 100, 4, 0), .zero, SIMD4(0, 0, 0, 1)], into: layer)
         XCTAssertEqual(layer.allocatedPixels, 0)
@@ -174,5 +175,23 @@ final class PlacedSpriteLayerTests: XCTestCase {
         layer.forEachPixel { at, v in found[at] = v }
         XCTAssertEqual(layer.allocatedPixels, 31 * 32)
         XCTAssertEqual(found, [width * height - 1: SIMD4(1, 0, 0, 1)])
+    }
+
+    func testShadersReadTheTargetInPixelsAndOpacityStopsAtOne() throws {
+        let fragment = try LoomShaderMachine(LoomShaderLanguage.compile("LOOM_INSTANCE(dot) { return half4(u.targetSize.x, u.targetSize.y, 0, instance.opacity); }", name: "dot"))
+        let placer = try LoomShaderMachine(LoomShaderLanguage.compile("LOOM_PLACE(spot) { return float4x4(float4(u.size * 0.5, u.targetSize.x * 0.25, 0), float4(0), float4(0), float4(2, 0, 0, 0)); }", name: "spot"))
+        var coverage = try XCTUnwrap(LoomPlacedSpriteCoverage(width: 32, height: 32, size: SIMD2(16, 16)))
+        XCTAssertFalse(coverage.add(placer: placer, count: 1, time: 0, arguments: Array(repeating: .zero, count: 8)))
+        var color = [SIMD4<Float>](repeating: .zero, count: 256)
+        LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: 1, size: SIMD2(4, 4), width: 16, height: 16, time: 0, arguments: [], into: &color)
+        XCTAssertEqual(color, Array(repeating: SIMD4(16, 16, 0, 1), count: 256))
+    }
+
+    func testStackedBrightSpritesStayFinite() throws {
+        let (fragment, placer) = try pair("LOOM_INSTANCE(dot) { return half4(FLT_MAX, 0, 0, instance.index < 2 ? 0 : 1); }")
+        var color = [SIMD4<Float>](repeating: .zero, count: 16)
+        LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: 3, size: SIMD2(4, 4), width: 4, height: 4,
+                               time: 0, arguments: coverageArguments(center: SIMD2(2, 2), side: 8), into: &color)
+        XCTAssertEqual(color, Array(repeating: SIMD4(65_504, 0, 0, 1), count: 16))
     }
 }

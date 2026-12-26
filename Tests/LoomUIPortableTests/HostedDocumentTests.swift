@@ -44,10 +44,10 @@ final class HostedDocumentTests: XCTestCase {
         }.frame(width: 200, height: 200).id("root")
         """)
         let row = try XCTUnwrap(page.document.element(id: "row"))
-        let start = page.document.frame(of: row)
+        let start = row.layoutFrameInRoot
         XCTAssertEqual(start.minY, 80)
         try XCTUnwrap(page.document.element(id: "scroll")).scrollOffset.y = 25
-        XCTAssertEqual(page.document.frame(of: row), start.offsetBy(dx: 0, dy: -25))
+        XCTAssertEqual(row.layoutFrameInRoot, start.offsetBy(dx: 0, dy: -25))
         XCTAssertTrue(page.document.element(id: "root") === page.session.runtime.root)
         XCTAssertNil(page.document.element(id: "missing"))
         XCTAssertTrue(page.document.hit(CGPoint(x: start.midX, y: 60)) { $0.style.id == "row" }?.element === row)
@@ -87,7 +87,7 @@ final class HostedDocumentTests: XCTestCase {
         """)
         let toggles = page.session.runtime.root.children
         for (index, state) in [(0, "on"), (1, "wanted")] {
-            let frame = page.document.frame(of: toggles[index])
+            let frame = toggles[index].layoutFrameInRoot
             for expected in [true, false] {
                 XCTAssertTrue(page.document.click(at: CGPoint(x: frame.midX, y: frame.midY)))
                 XCTAssertEqual(page.value(state), .bool(expected), state)
@@ -166,7 +166,7 @@ final class HostedDocumentTests: XCTestCase {
             Rect().frame(width: 40, height: 40).margin(leading: 160).onTap { loading = false }
         }.frame(width: 200, height: 200)
         """)
-        let toggle = page.document.frame(of: try XCTUnwrap(page.document.element(id: "toggle")))
+        let toggle = try XCTUnwrap(page.document.element(id: "toggle")).layoutFrameInRoot
         let points = [CGPoint(x: 20, y: 20), CGPoint(x: toggle.midX, y: toggle.midY)]
         for point in points { XCTAssertFalse(page.document.click(at: point)) }
         XCTAssertEqual(page.value("taps"), .int(0))

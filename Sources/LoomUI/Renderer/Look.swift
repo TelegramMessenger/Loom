@@ -1,5 +1,6 @@
 import Foundation
 import LoomCore
+import LoomCoreAnimation
 import LoomGeometry
 
 extension ElementStyle {
@@ -89,6 +90,7 @@ public final class Look {
     var pathText: TextAlongPath?
     var tiles: (generation: UInt64, draw: HostedText.Tiles)?
     var outline: PathShape?
+    var pause = LoomPausedLoop()
 
     func isShown(cutting: Bool) -> Bool { !skipped || cutting && cuts }
 

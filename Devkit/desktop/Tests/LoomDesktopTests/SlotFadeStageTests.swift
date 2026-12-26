@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -118,4 +117,3 @@ final class SlotFadeStageTests: DesktopStageTestCase {
         try check([49, 50, 109, 130, 149, 150], [0, 1, 1, 0.4875, 0.0125, 0], "mirrored")
     }
 }
-#endif

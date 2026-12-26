@@ -5,13 +5,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class LineHeightTests: XCTestCase {
-    override func setUp() { prepareDesktopText() }
-
-    private func typesetter() throws -> Typesetter {
-        try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
-    }
-
+final class LineHeightTests: DesktopTextTestCase {
     private func heights(_ source: String) throws -> [CGFloat] {
         let session = try LoomLayoutSession(document: LoomCompiler.compile("VStack(alignment: .leading) { \(source) }"), measurer: typesetter())
         var found: [CGFloat] = []

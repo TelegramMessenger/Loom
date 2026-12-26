@@ -4,27 +4,27 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PrimarySelectionTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 120)
+final class PrimarySelectionTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 120) }
     private let offer = Screen.offerSelection, paste = Screen.pasteSelection, copy = Screen.copy
     private var offered: [String] = []
     private var copied: [String] = []
     private var pastes = 0
-    private var events: [String] = []
 
     override func setUp() {
+        super.setUp()
         Screen.offerSelection = { [unowned self] in offered.append($0) }
         Screen.pasteSelection = { [unowned self] in pastes += 1 }
         Screen.copy = { [unowned self] in copied.append($0); return true }
     }
 
-    override func tearDown() { (Screen.offerSelection, Screen.pasteSelection, Screen.copy) = (offer, paste, copy) }
+    override func tearDown() {
+        (Screen.offerSelection, Screen.pasteSelection, Screen.copy) = (offer, paste, copy)
+        super.tearDown()
+    }
 
     private func open(_ body: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile("state shown = \"alpha beta\"\nZStack(alignment: .topLeading) { \(body) }"), title: "", size: size, state: [:])
-        screen.hear { [unowned self] name, arguments in events.append(([name] + arguments.map(\.text)).joined(separator: " ")) }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
+        try super.open("state shown = \"alpha beta\"\nZStack(alignment: .topLeading) { \(body) }")
     }
 
     private func press(_ screen: Screen, _ p: CGPoint, to end: CGPoint? = nil, button: UInt32 = 0, clicks: Int = 1, modifiers: UInt32 = 0) {
@@ -38,7 +38,6 @@ final class PrimarySelectionTests: XCTestCase {
     private let left = CGPoint(x: 3, y: 20), right = CGPoint(x: 290, y: 20)
 
     func testAMouseSelectionInAFieldIsOffered() throws {
-        prepareDesktopText()
         let screen = try open(field)
         press(screen, right)
         XCTAssertEqual(offered, [])
@@ -53,7 +52,6 @@ final class PrimarySelectionTests: XCTestCase {
     }
 
     func testAMouseSelectionInTextIsOffered() throws {
-        prepareDesktopText()
         let screen = try open("Text(shown).selectable().frame(width: 300, height: 40, alignment: .leading).id(\"text\")")
         let end = try XCTUnwrap(screen.type.placed(XCTUnwrap(LoomInputLookup.element(id: "text", in: screen.runtime.root))).rects(0..<10).first).maxX
         press(screen, CGPoint(x: 3, y: 20))
@@ -84,7 +82,6 @@ final class PrimarySelectionTests: XCTestCase {
     }
 
     func testAMiddleClickPastesAtThePointer() throws {
-        prepareDesktopText()
         let screen = try open(field)
         var session: UInt32?
         screen.onFieldSync = { field, _ in session = field?.session }

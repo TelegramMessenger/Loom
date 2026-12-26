@@ -1,12 +1,31 @@
 import Foundation
 import LoomCore
 
-public struct HostedText {
+public final class HostedText {
     struct Piece {
         let span: Span
         let ink: Ink?
         let x: Double
         let baseline: Double
+        let line: Int
+        let units: Range<Int>
+        let isMark: Bool
+
+        func placed(at origin: CGPoint, _ type: Typesetter, current: Ink) -> Typesetter.Placed {
+            var span = self.span
+            span.ink = ink ?? current
+            let spans = [span], block = type.block(Typesetter.Key(spans: spans, width: .infinity, limit: 1))
+            return Typesetter.Placed(content: Typesetter.Content(spans: spans, marks: []), block: block, align: .start, width: Double(block.size.width),
+                                     origin: CGPoint(x: Double(origin.x) + x, y: Double(origin.y) + baseline - (block.baselines.first ?? 0)))
+        }
+    }
+
+    struct Line {
+        let units: Range<Int>
+        let origin: CGPoint
+        let metrics: LoomLineMetrics
+        let isMirrored: Bool
+        let isMixed: Bool
     }
 
     enum Step {
@@ -62,6 +81,8 @@ public struct HostedText {
     let bounds: CGRect
     let baseline: CGFloat?
     let lines: Int
+    let shapedLines: () -> [Line]
+    let splitsLetters: Bool
     let steps: [Step]
     let tiles: (() -> Tiles)?
     let links: [(text: String, target: String, range: Range<Int>, frames: [CGRect])]
@@ -71,6 +92,62 @@ public struct HostedText {
     let reveal: (() -> Void)?
     let emoji: [InlineEmoji.Item]
     let emojiInk: Ink?
+
+    #if LOOM_PORTABLE
+    init(_ layout: LoomHostTextLayout, generation: UInt64, palette: Palette) {
+        self.generation = generation
+        let string = layout.string as String
+        text = string
+        character = layout.character
+        frames = layout.frames
+        size = layout.size
+        baseline = layout.origins.first?.y
+        lines = layout.lines.count
+        shapedLines = {
+            zip(layout.lines, layout.origins).map { line, origin in
+                let range = line.characterRange
+                return Line(units: range.location..<NSMaxRange(range), origin: origin, metrics: line.metrics, isMirrored: !line.runsLeftToRight, isMixed: line.mixesDirections)
+            }
+        }
+        splitsLetters = layout.splitsLetters
+        bounds = layout.drawnBounds
+        steps = layout.steps.flatMap { step -> [Step] in
+            switch step {
+            case let .fill(rect, color): return Ink(color).map { [.fill(rect, $0)] } ?? []
+            case let .letters(pieces):
+                return pieces.map { piece in
+                    var span = Span(text: piece.text, face: palette.face(FontSpec(piece.style.font)), kern: Double(piece.style.kern))
+                    if piece.style.font.isItalic { span.flags |= 1 }
+                    if piece.style.underline { span.flags |= 2 }
+                    if piece.style.strikethrough { span.flags |= 4 }
+                    return .letters(Piece(span: span, ink: piece.style.color.flatMap(Ink.init), x: Double(piece.frame.minX), baseline: Double(piece.baseline), line: piece.line,
+                                          units: piece.range.location..<NSMaxRange(piece.range), isMark: piece.isMark))
+                }
+            }
+        }
+        tiles = !layout.needsTiles ? nil : {
+            let tiles = LoomHostTextTiles(layout) { FlightPicture($0) }
+            return { visible, scale, ink in
+                tiles.tiles(in: visible, scale: CGFloat(scale), color: .loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a))
+            }
+        }
+        links = layout.links.compactMap { link in
+            guard let range = string.bytes(link.range) else { return nil }
+            return (layout.string.substring(with: link.range), link.target, range, layout.frames(of: link.range))
+        }
+        actions = layout.actions.map { action in
+            Action(id: action.id, payload: action.payload, cursor: action.cursor, label: { [text = layout.string] in action.spokenLabel(in: text) },
+                   isArea: action.range == nil, frames: action.frames(layout.frames(of:)))
+        }
+        spoilers = layout.spoilers.map(\.rect)
+        spoilerInk = layout.spoilerColor.flatMap(Ink.init)
+        reveal = layout.onSpoilerReveal
+        emoji = layout.emojiRects
+        emojiInk = layout.inlineMediaTint.flatMap(Ink.init)
+    }
+    #else
+    init?() { nil }
+    #endif
 
     static func origin(of size: CGSize, _ e: Element, in inner: CGRect) -> CGPoint {
         let room = max(0, inner.width - size.width)
@@ -92,15 +169,14 @@ public struct HostedText {
 }
 
 extension HostedText {
-    func draw(on c: Canvas, at origin: CGPoint, type: Typesetter, current: Ink) {
+    func draw(on c: Canvas, at origin: CGPoint, type: Typesetter, current: Ink, lines: Range<Int>? = nil) {
         for step in steps {
             switch step {
             case let .fill(rect, ink): c.fill(rect.offsetBy(dx: origin.x, dy: origin.y), ink)
             case let .letters(piece):
-                var span = piece.span
-                span.ink = piece.ink ?? current
-                let block = type.block(Typesetter.Key(spans: [span], width: .infinity, limit: 1))
-                c.struckText(block, x: Double(origin.x) + piece.x, y: Double(origin.y) + piece.baseline - (block.baselines.first ?? 0), width: Double(block.size.width), align: .start, tint: nil)
+                guard lines?.contains(piece.line) != false else { continue }
+                let placed = piece.placed(at: origin, type, current: current)
+                c.struckText(placed.block, x: Double(placed.origin.x), y: Double(placed.origin.y), width: placed.width, align: placed.align, tint: nil)
             }
         }
     }
@@ -109,10 +185,10 @@ extension HostedText {
 extension Painter {
     func draw(_ text: HostedText, _ e: Element, _ look: Look, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
         let ink = palette.ink(e.effectiveForeground, "text")
-        draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, e, look, at: origin, ink: ink, c, visible))
+        draw(text, at: origin, ink: ink, c, tiles: tiles(of: text, look, at: origin, ink: ink, c, visible))
     }
 
-    private func tiles(of text: HostedText, _ e: Element, _ look: Look, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
+    private func tiles(of text: HostedText, _ look: Look, at origin: CGPoint, ink: Ink, _ c: Canvas, _ visible: Area) -> [HostedText.Tile]? {
         if look.tiles?.generation != text.generation { look.tiles = text.tiles.map { (text.generation, $0()) } }
         guard let draw = look.tiles?.draw, let back = c.t.inverse else { return nil }
         var place = origin
@@ -165,56 +241,6 @@ final class LabelShaper: LoomTextShaper {
         let face = palette.face(FontSpec(font))
         guard (0.5...8).contains(scale), face.size == Double(font.pointSize) else { return nil }
         return shaper.mask(of: text, face, italic: font.isItalic, scale: Float(scale), x: Float(x))
-    }
-}
-
-extension HostedText {
-    init(_ layout: LoomHostTextLayout, generation: UInt64, palette: Palette) {
-        self.generation = generation
-        let string = layout.string as String
-        text = string
-        character = layout.character
-        frames = layout.frames
-        size = layout.size
-        baseline = layout.origins.first?.y
-        lines = layout.lines.count
-        bounds = layout.drawnBounds
-        steps = layout.steps.flatMap { step -> [Step] in
-            switch step {
-            case let .fill(rect, color): return Ink(color).map { [.fill(rect, $0)] } ?? []
-            case let .letters(pieces):
-                return pieces.map { piece in
-                    var span = Span(text: piece.text, face: palette.face(FontSpec(piece.style.font)), kern: Double(piece.style.kern))
-                    if piece.style.font.isItalic { span.flags |= 1 }
-                    if piece.style.underline { span.flags |= 2 }
-                    if piece.style.strikethrough { span.flags |= 4 }
-                    return .letters(Piece(span: span, ink: piece.style.color.flatMap(Ink.init), x: Double(piece.frame.minX), baseline: Double(piece.baseline)))
-                }
-            }
-        }
-        tiles = !layout.needsTiles ? nil : {
-            let tiles = LoomHostTextTiles(layout) { FlightPicture($0) }
-            return { visible, scale, ink in
-                tiles.tiles(in: visible, scale: CGFloat(scale), color: .loomSRGB(red: ink.r, green: ink.g, blue: ink.b, alpha: ink.a))
-            }
-        }
-        links = layout.links.compactMap { link in
-            guard let range = string.bytes(link.range) else { return nil }
-            return (layout.string.substring(with: link.range), link.target, range, layout.frames(of: link.range))
-        }
-        actions = layout.actions.map { action in
-            let (isArea, frames): (Bool, [CGRect])
-            switch action.area {
-            case let .rect(frame): (isArea, frames) = (true, [frame])
-            case let .range(range): (isArea, frames) = (false, layout.frames(of: range))
-            }
-            return Action(id: action.id, payload: action.payload, cursor: action.cursor, label: { [text = layout.string] in action.spokenLabel(in: text) }, isArea: isArea, frames: frames)
-        }
-        spoilers = layout.spoilers.map(\.rect)
-        spoilerInk = layout.spoilerColor.flatMap(Ink.init)
-        reveal = layout.onSpoilerReveal
-        emoji = layout.emojiRects
-        emojiInk = layout.inlineMediaTint.flatMap(Ink.init)
     }
 }
 #endif

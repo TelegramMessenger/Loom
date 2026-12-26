@@ -6,72 +6,6 @@ private final class LoomSplitSlotSource {
     weak var split: LoomSplit?
 }
 
-final class LoomSplitTicker {
-    static let shared = LoomSplitTicker()
-    private var splits: [Weak] = []
-    private var clock: LoomFrameClock?
-    private var stop: (() -> Void)?
-
-    private struct Weak {
-        weak var split: LoomSplit?
-    }
-
-    var isRunning: Bool { stop != nil }
-
-    func add(_ split: LoomSplit) {
-        if !split.tickerRegistered {
-            split.tickerRegistered = true
-            splits.append(Weak(split: split))
-        }
-        if stop == nil || clock?.view?.frameWindow == nil {
-            attach(to: split)
-        }
-    }
-
-    func finished(_ split: LoomSplit) {
-        guard split.tickerRegistered else { return }
-        split.tickerRegistered = false
-        splits.removeAll { $0.split === split || $0.split == nil }
-        if splits.isEmpty {
-            detach()
-        } else if clock?.view === split.view, let next = splits.first?.split {
-            attach(to: next)
-        }
-    }
-
-    func refresh() {
-        clock?.refresh()
-    }
-
-    private func detach() {
-        stop?()
-        stop = nil
-        clock = nil
-    }
-
-    private func attach(to split: LoomSplit) {
-        detach()
-        let clock = LoomFrameClock(view: split.view)
-        self.clock = clock
-        stop = clock.add(maxFps: 0) { [weak self] _ in
-            self?.tick()
-        }
-    }
-
-    private func tick() {
-        let current = splits
-        for entry in current {
-            entry.split?.stepAnimations()
-        }
-        splits.removeAll { $0.split == nil }
-        if splits.isEmpty {
-            detach()
-        } else if clock?.view == nil, let next = splits.first?.split {
-            attach(to: next)
-        }
-    }
-}
-
 public final class LoomSplit {
     final class Entry {
         weak var pane: LoomSplitPane?
@@ -241,7 +175,7 @@ public final class LoomSplit {
         view.onEmit = { [weak self] name, arguments in self?.handle(name, arguments) }
         view.onWindowChange = { [weak self] change in
             guard case .attachment = change, self?.isAnimating == true else { return }
-            LoomSplitTicker.shared.refresh()
+            self?.clock?.refresh()
         }
         LoomView.liveSplits.insert(self)
     }
@@ -665,10 +599,12 @@ public final class LoomSplit {
     private var now: TimeInterval { clockNow?() ?? LoomHostClock.now }
 
     var isAnimating: Bool { showTween != nil || replacementTween != nil }
-    var tickerRegistered = false
+    private(set) var clock: LoomFrameClock?
 
     private func runClock() {
-        LoomSplitTicker.shared.add(self)
+        guard clock == nil else { return }
+        clock = LoomFrameClock(view: view)
+        _ = clock?.add(maxFps: 0) { [weak self] _ in self?.stepAnimations() }
     }
 
     func stepAnimations() {
@@ -680,7 +616,7 @@ public final class LoomSplit {
             tween.step(time)
         }
         if !isAnimating {
-            LoomSplitTicker.shared.finished(self)
+            clock = nil
         }
     }
 

@@ -32,8 +32,6 @@ final class TimePickerTests: XCTestCase {
 
     private func picker(_ screen: Screen) throws -> Element { try XCTUnwrap(screen.hit(CGPoint(x: 119, y: 29)) { $0.kind == .timePicker }?.element) }
 
-    private func typesetter() throws -> Typesetter { Typesetter(palette: try Palette(file: nil, name: "Day"), images: try Images(icons: nil, media: nil)) }
-
     private func layout(_ screen: Screen) throws -> TimeLayout { try TimeLayout(picker(screen), typesetter()) }
 
     private func nodes(_ screen: Screen) -> [Access.Node] { screen.accessNodes().filter { $0.element.kind == .timePicker } }

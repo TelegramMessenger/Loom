@@ -2,9 +2,11 @@ import Foundation
 import LoomCore
 
 extension LoomView {
-    public var focusesKeyField: Bool {
-        guard let responder = window?.firstResponder as? LoomKeyFieldResponder else { return false }
-        return responder.view === self
+    public var focusesKeyField: Bool { focusedKeyField != nil }
+
+    var focusedKeyField: LoomKeyFieldLayer? {
+        guard let field = (window?.firstResponder as? LoomKeyFieldResponder)?.field, field.view === self else { return nil }
+        return field
     }
 
     func timePicker(at p: CGPoint) -> TimePickerLayer? {
@@ -13,19 +15,9 @@ extension LoomView {
     }
 
     func keyFieldResponder(_ e: Element) -> LoomKeyFieldResponder? {
-        if e.kind == .timePicker, let layer = e.renderObject as? TimePickerLayer {
-            layer.view = self
-            return layer.responder
-        }
-        if e.kind == .codeField, let layer = e.renderObject as? CodeFieldLayer {
-            layer.view = self
-            return layer.responder
-        }
-        if e.kind == .keyEntry, let layer = e.renderObject as? KeyEntryLayer {
-            layer.view = self
-            return layer.responder
-        }
-        return nil
+        guard e.kind == .timePicker || e.kind == .codeField || e.kind == .keyEntry, let layer = e.renderObject as? LoomKeyFieldLayer else { return nil }
+        layer.view = self
+        return (layer as? TimePickerLayer)?.responder ?? (layer as? CodeFieldLayer)?.responder ?? (layer as? KeyEntryLayer)?.responder
     }
 
     func keyEntryCursorName(at p: CGPoint) -> String? {
@@ -33,8 +25,8 @@ extension LoomView {
     }
 
     func resignKeyFieldFocus() {
-        guard let window, let responder = window.firstResponder as? LoomKeyFieldResponder, responder.view === self else { return }
-        window.makeFirstResponder(nil)
+        guard focusesKeyField else { return }
+        window?.makeFirstResponder(nil)
     }
 
     func timePickerMouseDown(_ p: CGPoint) -> Bool {
@@ -44,9 +36,9 @@ extension LoomView {
         return true
     }
 
-    func timePickerChanged(_ picker: TimePickerLayer, _ e: Element, _ time: LoomTimeValue) {
-        if !editedKeyFields.contains(where: { $0 === picker }) { editedKeyFields.append(picker) }
-        nativeChanged(e, time.value)
+    func keyFieldEdited(_ field: LoomLayer, _ e: Element, _ value: Value) {
+        if !editedKeyFields.contains(where: { $0 === field }) { editedKeyFields.append(field) }
+        nativeChanged(e, value)
     }
 
     func resyncEditedKeyFields() {
@@ -63,9 +55,8 @@ extension LoomView {
     }
 }
 
-protocol LoomKeyFieldLayer: LoomKeyFieldTarget {
-    var view: LoomView? { get }
-    var owner: Element? { get }
+protocol LoomKeyFieldLayer: LoomLayer, LoomKeyFieldTarget {
+    var view: LoomView? { get set }
 }
 
 extension LoomKeyFieldResponder {
@@ -73,13 +64,12 @@ extension LoomKeyFieldResponder {
         get { target as? LoomKeyFieldLayer }
         set { target = newValue }
     }
-
-    var view: LoomView? { field?.view }
 }
 
 extension LoomKeyFieldLayer {
     var fieldHost: LoomHost? { view }
     var isPassivePreview: Bool { view?.isPassivePreview == true }
+    var screenFrame: CGRect { view?.screenRect(bounds, in: self) ?? .zero }
 
     var isBusy: Bool {
         guard let view, let owner else { return false }
@@ -345,7 +335,7 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
     func apply(_ value: LoomTimeValue) {
         state.apply(value)
         showTime()
-        if let view, let e = owner { view.timePickerChanged(self, e, value) }
+        if let view, let e = owner { view.keyFieldEdited(self, e, value.value) }
     }
 
     func adjust(_ index: Int, up: Bool) -> Bool {
@@ -366,10 +356,6 @@ final class TimePickerLayer: LoomLayer, LoomKeyFieldLayer, LoomFieldGroupTarget,
     func screenFrame(at index: Int) -> CGRect {
         guard index < fieldLayers.count, let view else { return .zero }
         return view.screenRect(fieldLayers[index].frame, in: self)
-    }
-
-    var screenFrame: CGRect {
-        view?.screenRect(bounds, in: self) ?? .zero
     }
 }
 

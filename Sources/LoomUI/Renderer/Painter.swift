@@ -125,6 +125,7 @@ public final class Painter {
     public var field: Field?
     var selection: TextSelection?
     var textDrag: TextDrag?
+    var fieldDrop: (field: Field, spot: FieldSpot)?
     var selectionInk: ((Element) -> Ink?)?
     var mountEmoji: (([InlineEmoji.Item], Element, CGPoint, Ink?) -> (() -> [InlineEmoji.Picture?])?)?
     private var shownEmoji: InlineEmoji?
@@ -341,7 +342,7 @@ public final class Painter {
         watch?.begin(at: time)
         defer { watch?.end() }
         raisedTabs = tabs?.hasLens == true ? tabs : nil
-        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && tabs?.isEmpty != false && rowPins?.isFollowing != true && rowMoves.isEmpty && pulses.isEmpty
+        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && fieldDrop == nil && tabs?.isEmpty != false && rowPins?.isFollowing != true && rowMoves.isEmpty && pulses.isEmpty
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, blurLimit: (followed?.runtime.trust ?? .app).blurLimit, order: { self.ordered($0) })
         prepareExternalGlassPresses(in: root)
         replays = reusesRows && isCalm && swells.isEmpty && externalGlassPresses.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil
@@ -570,6 +571,7 @@ public final class Painter {
         if changingNodes.indices.contains(Int(e.node)), changingNodes[Int(e.node)] { made.changes = (kept as? Look)?.changes ?? ShownContent(e) }
         made.roll = (kept as? Look)?.roll
         made.tiles = (kept as? Look)?.tiles
+        made.pause = (kept as? Look)?.pause ?? made.pause
         if e.kind == .image, e.style.holdsFirst {
             let first = (kept as? Look)?.first
             made.first = first?.link === e.link ? first : FirstPicture(e)
@@ -743,9 +745,13 @@ public final class Painter {
             guard let swap = children.swap, !swap.flips, let old = children.look else { return nil }
             return (swap.move, swap.progress(at: time), old)
         }
-        guard e.kind == .text, e.style.counter.isEmpty, let shown = look.changes, look.path == nil, e.style.roll == .null, type.hosted(e) == nil else { return nil }
-        let view = e.layerFrame.size
-        follow(placed(e, look, Self.inner(CGRect(origin: .zero, size: view), look.padding), view), e, shown)
+        guard e.kind == .text, e.style.counter.isEmpty, let shown = look.changes, look.path == nil, e.style.roll == .null else { return nil }
+        let view = e.layerFrame.size, inner = Self.inner(CGRect(origin: .zero, size: view), look.padding)
+        if let hosted = type.hosted(e) {
+            follow(placed(hosted, e, inner, view), e, shown)
+            return nil
+        }
+        follow(placed(e, look, inner, view), e, shown)
         guard let swap = shown.swap else { return nil }
         contentSteps += 1
         return (swap.transition.move, swap.progress(at: time), swap.old.look)
@@ -759,6 +765,10 @@ public final class Painter {
 
     private func follow(_ placed: Typesetter.Placed, _ e: Element, _ shown: ShownContent) {
         if shown.show(placed, laid(e, shown.look), e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: e.style.glyphRange.isNull && selection?.element !== e, at: time) { contentSteps += 1 }
+    }
+
+    private func follow(_ placed: HostedText.Placed, _ e: Element, _ shown: ShownContent) {
+        if shown.show(placed, ink: palette.ink(e.effectiveForeground, "text"), e, type, turn: turn, reducesMotion: reducesMotion, moves: animations.moves(e), splits: selection?.element !== e, at: time) { contentSteps += 1 }
     }
 
     private func drawSides(_ e: Element, _ look: Look, _ swap: (move: LoomSwapMove, progress: Double, old: LaidLook), _ canvas: Canvas, _ visible: Area, raised: Bool) {
@@ -1589,7 +1599,7 @@ public final class Painter {
             return (nil, nil)
         }
         animations.play(e, rest, opacity: shown.look.opacity)
-        if shown.running, !animations.stands(e) {
+        if shown.running, !animations.stands(e), !animations.isPaused(e) {
             let wake = max(1.0 / 60, animations.pause(of: e) ?? 0)
             if deferringWake, animations.canSleepWhenCulled(e) { return (shown.look, wake) }
             again(wake)
@@ -1778,8 +1788,10 @@ public final class Painter {
             paint(wallpaper, e, c, bounds, radii)
         } else if let shimmer {
             spoil()
-            shimmer.paint(c, bounds, radii, at: isFixture ? nil : time - animations.lag)
-            if !isFixture, let next = shimmer.nextFrame(at: time - animations.lag), !c.t.area(bounds).shared(visible).isEmpty { again(next) }
+            resolved.pause.follow(animations.pausesLoops(e), at: time)
+            let now = resolved.pause.time(at: time - animations.lag)
+            shimmer.paint(c, bounds, radii, at: isFixture ? nil : now)
+            if !isFixture, !resolved.pause.isPaused, let next = shimmer.nextFrame(at: now), !c.t.area(bounds).shared(visible).isEmpty { again(next) }
         } else {
             c.fill(bounds, radii, baked ? nil : ink, gradient: gradient)
         }
@@ -1928,7 +1940,7 @@ public final class Painter {
         case .slider: slider(e, c, e.style.vertical ? bounds : inner)
         case .stepSlider: steps(e, c)
         case .progress: progress(e, c, inner)
-        case .spinner: spinnerFins(c, inner, palette.ink(DesktopSpinner.colorRef(e), "text"))
+        case .spinner: spinnerFins(e, &look.pause, c, inner, palette.ink(DesktopSpinner.colorRef(e), "text"))
         case .infiniteProgress: infinite(e, c, bounds, visible)
         case .radialProgress: radial(e, c, bounds)
         case .pieChart: pieChart(e, c, bounds)
@@ -2040,12 +2052,14 @@ public final class Painter {
             return draw(text, at: .zero, ink: palette.ink(e.effectiveForeground, "text"), c)
         }
         #endif
-        if let hosted = type.hosted(e) {
-            let placed = HostedText.Placed(hosted: hosted, origin: HostedText.origin(of: hosted.size, e, in: inner), view: view)
-            let cut = placed.cut
+        if let hosted = look.changes?.hosted(turn: turn) ?? type.hosted(e) {
+            let placed = placed(hosted, e, inner, view), cut = placed.cut
             c.cut(to: cut) { c in
                 drawSelection(e, c)
-                draw(hosted, e, look, c, at: placed.origin, visible)
+                guard let morph = look.changes?.hostedMorph else { return draw(hosted, e, look, c, at: placed.origin, visible) }
+                c.clipping(CGRect(origin: .zero, size: view), Radii()) { draw(morph, at: placed.origin, $0, visible) }
+                contentSteps += 1
+                again(1.0 / 60)
             }
             return c.cut(to: LoomTextOutset.emojiCut(cut, of: e)) { drawEmoji(of: placed, e, $0) }
         }
@@ -2071,7 +2085,10 @@ public final class Painter {
             for glyph in roll.glyphs(at: time) where glyph.pose.opacity > 0 { draw(glyph, of: placed, c, in: shown) }
         } else if let morph = shown.morph {
             for step in morph.letters.steps(at: time) {
-                draw(step, of: step.isNew ? morph.letters.new : morph.letters.old, in: step.isNew ? placed : morph.old, e, c, visible)
+                let shown = step.isNew ? placed : morph.old, splits = shown.drawsLetters
+                draw(step, of: step.isNew ? morph.letters.new : morph.letters.old, byLines: !splits, c, visible) { c, letter in
+                    if splits { c.textPiece(type.piece(letter, of: shown.block), of: shown) } else { draw(shown, e, c, lines: shown.block.lines(around: letter.bytes)) }
+                }
             }
         } else if let stream = shown.stream {
             draw(stream, placed, e, shown.frame, c)
@@ -2080,6 +2097,10 @@ public final class Painter {
         }
         contentSteps += 1
         again(1.0 / 60)
+    }
+
+    private func placed(_ hosted: HostedText, _ e: Element, _ inner: CGRect, _ view: CGSize) -> HostedText.Placed {
+        HostedText.Placed(hosted: hosted, origin: HostedText.origin(of: hosted.size, e, in: inner), view: view)
     }
 
     private func placed(_ e: Element, _ look: Look, _ inner: CGRect, _ view: CGSize) -> Typesetter.Placed {
@@ -2100,16 +2121,33 @@ public final class Painter {
         drawText(block, c, x: left, y: Double(placed.origin.y) + baseline - (block.baselines.first ?? baseline), width: glyph.advance, align: .start, tint: placed.content.tint)
     }
 
-    private func draw(_ step: LoomTextMorph.Step, of text: LoomTextMorph.Text, in placed: Typesetter.Placed, _ e: Element, _ c: Canvas, _ visible: Area) {
+    private func draw(_ morph: HostedMorph, at origin: CGPoint, _ c: Canvas, _ visible: Area) {
+        let letters = morph.letters, rest = morph.new.text.origin, opacities = letters.fillOpacities(at: time), new = c.moved(Double(origin.x - rest.x), Double(origin.y - rest.y), opacity: 1)
+        func drawFills(under: Bool) {
+            guard let opacities else { return }
+            morph.old.drawFills(under: under, on: c.moved(Double(morph.shift.x), Double(morph.shift.y), opacity: opacities.leaving))
+            morph.new.drawFills(under: under, on: new.moved(0, 0, opacity: opacities.entering))
+        }
+        drawFills(under: true)
+        for step in letters.steps(at: time) {
+            let side = step.isNew ? morph.new : morph.old
+            draw(step, of: step.isNew ? letters.new : letters.old, byLines: opacities == nil, step.isNew ? new : c, visible) { c, letter in
+                if opacities == nil { side.drawLines(around: letter, type, on: c) } else { side.draw(letter, type, on: c) }
+            }
+        }
+        drawFills(under: false)
+    }
+
+    private func draw(_ step: LoomTextMorph.Step, of text: LoomTextMorph.Text, byLines: Bool, _ c: Canvas, _ visible: Area, _ paint: (Canvas, LoomTextMorph.Letter) -> Void) {
         let center = text.center(of: step.letter), x = Double(center.x), y = Double(center.y)
         var c = c.moved(step.pose.x, step.pose.y, opacity: step.pose.opacity)
-        guard placed.drawsLetters else {
+        guard !byLines else {
             let band = c.points(c.pixels(c.t.area(text.frame(of: step.letter))))
-            if band.touches(visible) { c.clipped(to: band) { draw(placed, e, $0, lines: placed.block.lines(around: text.letters[step.letter].bytes)) } }
+            if band.touches(visible) { c.clipped(to: band) { paint($0, text.letters[step.letter]) } }
             return
         }
         c.t = Affine.translation(-x, -y).then(.scale(step.pose.scale, step.pose.scale)).then(.translation(x, y)).then(c.t)
-        c.textPiece(type.piece(text.letters[step.letter], of: placed.block), of: placed)
+        paint(c, text.letters[step.letter])
     }
 
     func drawText(_ block: TextBlock, _ c: Canvas, x: Double, y: Double, width: Double, align: Align, tint: Ink?, lines: Range<Int>? = nil) {
@@ -2523,7 +2561,7 @@ public final class Painter {
 
     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let active = field?.element === e ? field : nil
-        let drop = textDrag?.target.flatMap { $0.field.element === e ? $0 : nil }
+        let drop = (textDrag?.target ?? fieldDrop).flatMap { $0.field.element === e ? $0 : nil }
         let layout = FieldLayout(e, type, field: active ?? (e.kind == .searchField ? nil : drop?.field), texts: texts)
         var c = c
         if let search = layout.search {

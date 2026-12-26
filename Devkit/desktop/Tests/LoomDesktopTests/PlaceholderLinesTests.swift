@@ -4,21 +4,17 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PlaceholderLinesTests: XCTestCase {
-    private let size = CGSize(width: 160, height: 300)
-
-    override func setUp() { prepareDesktopText() }
+final class PlaceholderLinesTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 160, height: 300) }
 
     private func open(_ modifiers: String, text: String = "") throws -> (screen: Screen, field: Element) {
-        let source = """
+        let screen = try super.open("""
         state text = "\(text)"
         on fill(value) { text = value }
         VStack(alignment: .leading) {
             TextField("Tell the people who join what this group is about, who runs it and how to behave", text: $text).fillWidth()\(modifiers)
         }
-        """
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
+        """)
         var field: Element?
         screen.runtime.root.forEachDescendant { if $0.kind == .textField { field = $0 } }
         return (screen, try XCTUnwrap(field))

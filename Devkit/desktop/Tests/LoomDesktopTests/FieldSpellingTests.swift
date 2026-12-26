@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -481,4 +480,3 @@ final class FieldSpellingTests: DesktopTextTestCase {
         XCTAssertGreaterThan(menu.rows.count, EditMenu.Command.editing.count + 2)
     }
 }
-#endif

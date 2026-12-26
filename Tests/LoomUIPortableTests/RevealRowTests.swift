@@ -28,7 +28,7 @@ final class RevealRowTests: XCTestCase {
         let scroll = try page("List(spacing: 0) { for n in range(90) key n { Rect().frame(width: 200, height: 20).id(\"row \\(n)\") } }")
         var updates = 0, made = 0
         func find(_ id: String) -> Element? {
-            LoomRevealRow.find({ LoomRevealRow.descendant(id, of: scroll) }, make: { made += 1; return runtime.realizeRow(withId: id) != nil }, update: { updates += 1; layout() })
+            LoomRevealRow.find({ scroll.descendant(id: id) }, make: { made += 1; return runtime.realizeRow(withId: id) != nil }, update: { updates += 1; layout() })
         }
         let row = try XCTUnwrap(find("row 60"))
         XCTAssertEqual(row.style.id, "row 60")
@@ -43,10 +43,10 @@ final class RevealRowTests: XCTestCase {
 
     func testTheFirstViewWithTheNameBelowTheScrollCounts() throws {
         let scroll = try page("VStack { HStack { Rect().frame(width: 10, height: 10).id(\"twice\") }  Rect().frame(width: 20, height: 20).id(\"twice\")  Rect().id(\"once\") }")
-        XCTAssertEqual(LoomRevealRow.descendant("twice", of: scroll)?.frame.width, 10)
-        XCTAssertNotNil(LoomRevealRow.descendant("once", of: scroll))
+        XCTAssertEqual(scroll.descendant(id: "twice")?.frame.width, 10)
+        XCTAssertNotNil(scroll.descendant(id: "once"))
         scroll.updateStyle { $0.id = "self" }
-        XCTAssertNil(LoomRevealRow.descendant("self", of: scroll), "the scroll is not a row of itself")
+        XCTAssertNil(scroll.descendant(id: "self"), "the scroll is not a row of itself")
     }
 
     func testARowIsBroughtToTheMiddleOfTheScreen() throws {

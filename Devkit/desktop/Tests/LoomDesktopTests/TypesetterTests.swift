@@ -7,10 +7,7 @@ import CoreText
 #endif
 
 func prepareDesktopText() {
-    let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-    defer { try? FileManager.default.removeItem(at: image) }
-    XCTAssertTrue(loom_host_capture(image.path, 16, 16, 1, { _, _, _, _ in }, { _, _, _, _, _, _ in },
-                                   { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
+    XCTAssertNoThrow(try paintedData(CGSize(width: 16, height: 16)) { _ in })
 }
 
 private struct SplitMix: RandomNumberGenerator {
@@ -211,7 +208,6 @@ final class TypesetterTests: XCTestCase {
     }
     #endif
 
-    #if LOOM_PORTABLE
     func testLabelsHaveTheSameWidthsOffTheMainThread() throws {
         let shaper = LabelShaper(try Palette(file: nil, name: "light")), style = LoomClusterStyle(font: .systemFont(ofSize: 13), kern: 0.25)
         let texts = ["Look at ", "#samples", "Привет, дом", "שלום 12", "👍 ok\nnext"], shown = texts.map { shaper.clusters(of: $0, style: style) }
@@ -224,7 +220,6 @@ final class TypesetterTests: XCTestCase {
         }
         wait(for: [done], timeout: 10)
     }
-    #endif
 
     #if canImport(CoreText)
     func testRandomLinesEndWhereCoreTextEndsThem() throws {

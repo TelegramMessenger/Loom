@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -290,4 +289,3 @@ final class UserScreensTests: XCTestCase {
         XCTAssertThrowsError(try Options([root.appendingPathComponent("screens/page.loom").path, "--overrides", root.appendingPathComponent("none").path]))
     }
 }
-#endif

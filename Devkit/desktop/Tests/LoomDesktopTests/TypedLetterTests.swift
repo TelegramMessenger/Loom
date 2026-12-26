@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import CLoomHost
@@ -383,4 +382,3 @@ final class TypedLetterTests: XCTestCase {
         XCTAssertEqual(heard, ["f"])
     }
 }
-#endif

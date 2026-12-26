@@ -81,7 +81,7 @@ public final class LoomContextInk {
                 layer.fillPath()
             } else {
                 layer.beginTransparencyLayer(auxiliaryInfo: nil)
-                _ = LoomContextInk.drawing(in: layer, flipped: true) {
+                _ = LoomHostInk.drawing(in: layer, flipped: true) {
                     Paint.replay(content, on: Canvas(context: layer), dirtyRect: .infinite)
                 }
                 layer.endTransparencyLayer()
@@ -341,14 +341,10 @@ public final class LoomContextInk {
         @discardableResult
         func draw(in context: CGContext, dirtyRect: CGRect, flipped: Bool? = nil) -> Bool {
             guard let operations else { return false }
-            return LoomContextInk.drawing(in: context, flipped: flipped) {
+            return LoomHostInk.drawing(in: context, flipped: flipped) {
                 Paint.replay(operations, on: Canvas(context: context), dirtyRect: dirtyRect)
             }
         }
-    }
-
-    static func drawing(in context: CGContext, flipped: Bool?, _ body: () -> Void) -> Bool {
-        LoomHostInk.drawing(in: context, flipped: flipped, body)
     }
 
     private static func label(_ style: ElementStyle, font: LoomFont, color: CGColor? = nil) -> LoomCoreTextBackend.Label {
@@ -412,11 +408,7 @@ public final class LoomContextInk {
         }
     }
 
-    public func renderedImage(scale: CGFloat, colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB()) -> CGImage? {
-        displayList.image(in: CGRect(origin: .zero, size: size), scale: scale, space: colorSpace)
-    }
-
-    public func renderedImage(scale: CGFloat, colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB(), over previous: CGImage?) -> CGImage? {
+    public func renderedImage(scale: CGFloat, colorSpace: CGColorSpace = CGColorSpaceCreateDeviceRGB(), over previous: CGImage? = nil) -> CGImage? {
         displayList.image(in: CGRect(origin: .zero, size: size), scale: scale, space: colorSpace, over: previous)
     }
 
@@ -430,12 +422,7 @@ public final class LoomContextInk {
     }
 
     @discardableResult
-    public func draw(in context: CGContext, dirtyRect: CGRect) -> Bool {
-        displayList.draw(in: context, dirtyRect: dirtyRect)
-    }
-
-    @discardableResult
-    public func draw(in context: CGContext, dirtyRect: CGRect, flipped: Bool) -> Bool {
+    public func draw(in context: CGContext, dirtyRect: CGRect, flipped: Bool? = nil) -> Bool {
         displayList.draw(in: context, dirtyRect: dirtyRect, flipped: flipped)
     }
 

@@ -12,12 +12,4 @@ public enum LoomWindowScalePlan {
             height: limit(minimum.height, frame.height, maximum.height, available.height)
         )
     }
-
-    public static func shouldResizeSubviews(autoresizesSubviews: Bool, previous: CGSize, next: CGSize) -> Bool {
-        autoresizesSubviews && previous != next
-    }
-
-    public static func resizeOldSize(frame: CGSize, previous: CGSize, next: CGSize) -> CGSize {
-        CGSize(width: frame.width + previous.width - next.width, height: frame.height + previous.height - next.height)
-    }
 }

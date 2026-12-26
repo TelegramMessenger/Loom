@@ -5,36 +5,17 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class TextDragTests: XCTestCase {
-    private final class OfferingWindow: LoomRenderWindow {
-        let id: UInt32 = 0
-        var screen: Screen?
-        var shown: [Screen] { [screen].compactMap { $0 } }
-        var announcements = Announcements()
-        var stage: DesktopStage? { nil }
-        private(set) var offers: [String] = []
-
-        func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
-        func redraw() {}
-        func wake(after seconds: Double) {}
-        func retitle(_ title: String) {}
-        func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
-        func dragText(_ text: String) { offers.append(text) }
-    }
-
-    private let size = CGSize(width: 300, height: 400)
+final class TextDragTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 400) }
+    override var holdsClock: Bool { true }
     private let control: UInt32 = 18
 
     private func open(_ body: String, note: String = "one two three") throws -> Screen {
-        prepareDesktopText()
-        let screen = try Screen(document: LoomCompiler.compile("""
+        try super.open("""
         state note = "\(note)"
         state other = "abc def"
         VStack { \(body) }
-        """), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
+        """, held: true)
     }
 
     private func note(_ options: String = "", text: String = "one two three", selecting range: Range<Int> = 0..<4) throws -> (Screen, Field) {
@@ -186,7 +167,7 @@ final class TextDragTests: XCTestCase {
     }
 
     func testTheHostGetsTheTextOfADragUntilItEnds() throws {
-        let kept = RenderWindows.current, window = OfferingWindow()
+        let kept = RenderWindows.current, window = TestRenderWindow()
         defer { RenderWindows.current = kept }
         RenderWindows.current = window
         let (screen, field) = try note()
@@ -314,6 +295,39 @@ final class TextDragTests: XCTestCase {
                 XCTAssertEqual(screen.painter.field?.edit.selection.count, 2)
                 XCTAssertEqual(screen.painter.field?.edit.selection.lowerBound, focused ? last - 2 : last, "\(options) \(focused)")
             }
+        }
+    }
+
+    func testExternalTextShowsDropCaretAndDropsIntoFieldsAsOneUndoStep() throws {
+        for (body, dropped, expected, selected) in [
+            ("TextField(\"Note\", text: $note).id(\"note\").fillWidth()", "big ", "one big two three", "big "),
+            ("TextField(\"Note\", text: $note).lineLimit(4).id(\"note\").fillWidth()", "a\nb ", "one a\nb two three", "a\nb "),
+            ("SearchField(\"Find\", text: $note).id(\"note\").fillWidth()", "a\nb ", "one a b two three", "a b "),
+            ("TokenField(\"To\", text: $note, tokens: []).id(\"note\").fillWidth()", "big ", "one big two three", "big "),
+        ] {
+            let screen = try open(body)
+            let spot = try place(screen, "note", 4)
+            screen.carry(DraggedContent(text: ""))
+            screen.dragFiles(to: spot)
+            XCTAssertEqual(screen.painter.fieldDrop?.spot.offset, 4, body)
+            screen.dragFiles(to: nil)
+            XCTAssertNil(screen.painter.fieldDrop, body)
+            screen.carry(DraggedContent(text: dropped))
+            XCTAssertTrue(screen.dropFiles(at: spot), body)
+            XCTAssertNil(screen.painter.fieldDrop, body)
+            XCTAssertEqual(try text(screen, "note"), expected, body)
+            let field = try XCTUnwrap(screen.painter.field)
+            XCTAssertEqual(field.edit.selected, selected, body)
+            XCTAssertEqual(field.edit.undoDepth, 1, body)
+            screen.key("z", modifiers: control)
+            XCTAssertEqual(try text(screen, "note"), "one two three", body)
+        }
+        for options in [".secure()", ".disabled(true)", ".limit(7)", ".allow(\"[a-c]\")"] {
+            let screen = try open("TextField(\"Other\", text: $other)\(options).id(\"other\").fillWidth()")
+            let spot = try place(screen, "other", 4)
+            screen.carry(DraggedContent(text: "xyz"))
+            XCTAssertFalse(screen.dropFiles(at: spot), options)
+            XCTAssertEqual(try text(screen, "other"), "abc def", options)
         }
     }
 }

@@ -82,9 +82,7 @@ final class SceneRuntime3D {
     }
 
     static func isAttached(_ element: Element, to root: Element) -> Bool {
-        var cursor: Element? = element
-        while let current = cursor, current !== root { cursor = current.parent }
-        return cursor != nil
+        element === root || element.isDescendant(of: root)
     }
 
     static func selectTarget<T>(for name: String, _ args: [Value], in targets: [T], scene: (T) -> Scene3DModel) -> T? {

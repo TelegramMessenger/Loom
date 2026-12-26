@@ -729,6 +729,10 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         piece(of: block, from: units.lowerBound, to: units.upperBound, token: false) { UInt32(bytes.lowerBound)..<UInt32(bytes.upperBound) }
     }
 
+    func piece(_ units: Range<Int>, of placed: Placed) -> LoomTextPiece {
+        piece(of: placed.block, from: units.lowerBound, to: units.upperBound, token: false) { Self.bytes(of: placed.text, from: units.lowerBound, to: units.upperBound) }
+    }
+
     private func piece(of block: TextBlock, from: Int, to: Int, token: Bool, bytes: () -> Range<UInt32>) -> LoomTextPiece {
         func make() -> LoomTextPiece {
             let bytes = bytes()
@@ -745,29 +749,34 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
         return piece
     }
 
+    static func letters(of string: String, in part: (units: Range<Int>, bytes: Range<Int>)?) -> [LoomTextMorph.Letter]? {
+        guard part?.bytes.count ?? string.utf8.count <= LoomTextMorph.maxLetters * 8 else { return nil }
+        let letters = part.map { LoomTextMorph.letters(of: string, in: $0.units, from: $0.bytes.lowerBound) } ?? LoomTextMorph.letters(of: string)
+        return letters.count <= LoomTextMorph.maxLetters ? letters : nil
+    }
+
+    static func style(of span: Span, in styles: inout [Span]) -> Int {
+        var style = span
+        style.text = ""
+        if let known = styles.firstIndex(of: style) { return known }
+        styles.append(style)
+        return styles.count - 1
+    }
+
     func letters(_ placed: Placed, in part: (units: Range<Int>, bytes: Range<Int>)? = nil, styles: inout [Span]) -> LoomTextMorph.Text? {
         let block = placed.block, string = placed.string
-        guard placed.drawsLetters, part?.bytes.count ?? string.utf8.count <= LoomTextMorph.maxLetters * 8 else { return nil }
-        let letters = part.map { LoomTextMorph.letters(of: string, in: $0.units, from: $0.bytes.lowerBound) } ?? LoomTextMorph.letters(of: string)
-        guard letters.count <= LoomTextMorph.maxLetters else { return nil }
+        guard placed.drawsLetters, let letters = Self.letters(of: string, in: part) else { return nil }
         var ends = 0
         let spans = placed.content.spans.map { span in
             ends += span.text.utf8.count
-            var style = span
-            style.text = ""
-            if let known = styles.firstIndex(of: style) { return (end: ends, style: known) }
-            styles.append(style)
-            return (end: ends, style: styles.count - 1)
+            return (end: ends, style: Self.style(of: span, in: &styles))
         }
         var text = LoomTextMorph.Text(string), line = 0, span = 0
         for letter in letters {
             while line + 1 < block.lines, block.start(line + 1) <= letter.bytes.lowerBound { line += 1 }
             while span + 1 < spans.count, spans[span].end <= letter.bytes.lowerBound { span += 1 }
             guard letter.bytes.upperBound <= block.end(line), piece(letter, of: block).count > 0 else { continue }
-            let extent = block.extent(line, letter.bytes), baseline = Double(placed.origin.y) + block.baselines[line]
-            let left = Double(placed.origin.x) + block.lead(line, width: placed.width, align: placed.align) + extent.left
-            let frame = CGRect(x: left, y: baseline - block.ascent, width: extent.right - extent.left, height: block.ascent + block.descent)
-            text.add(letter, line: line, frame: frame, baseline: CGFloat(baseline), style: spans[span].style)
+            text.add(letter, line: line, frame: placed.frame(of: letter.bytes, in: line), baseline: placed.start(of: line).y, style: spans[span].style)
         }
         return text
     }

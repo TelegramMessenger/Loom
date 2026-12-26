@@ -4,30 +4,11 @@ import LoomCoreAnimation
 import LoomLayoutPlans
 
 enum NavigationLayout {
-    private static let lock = NSLock()
-    private static var planner = LoomLayoutPlan(document: LoomPlans.navigation)
-    private static var style = planner.evaluate("metrics", [])
+    private static let planner = LoomTokenPlan(LoomPlans.navigation)
 
-    static func install(_ tokens: [String: Int]) {
-        let plan = LoomLayoutPlan(document: LoomPlans.navigation, tokens: .record(tokens.mapValues(Value.int)))
-        let metrics = plan.evaluate("metrics", [])
-        lock.lock()
-        planner = plan
-        style = metrics
-        lock.unlock()
-    }
-
-    static var metrics: LoomRecord {
-        lock.lock()
-        defer { lock.unlock() }
-        return style
-    }
-
-    static func evaluate(_ name: String, _ arguments: [Value]) -> LoomRecord {
-        lock.lock()
-        defer { lock.unlock() }
-        return planner.evaluate(name, arguments)
-    }
+    static func install(_ tokens: [String: Int]) { planner.install(tokens) }
+    static var metrics: LoomRecord { planner.metrics }
+    static func evaluate(_ name: String, _ arguments: [Value]) -> LoomRecord { planner.evaluate(name, arguments) }
 
     static func pageX(_ x: CGFloat, width: CGFloat, in containerWidth: CGFloat, rightToLeft: Bool) -> CGFloat {
         evaluate("axis", [.double(x), .double(width), .double(containerWidth), .bool(rightToLeft)]).dimension("x")

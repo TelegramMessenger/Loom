@@ -31,14 +31,7 @@ extension LoomView: LoomRaisedOwner {
 }
 
 extension Renderer {
-    static func reaches(_ l: CALayer, _ top: CALayer) -> Bool {
-        var x: CALayer? = l
-        while let y = x {
-            if y === top { return true }
-            x = y.superlayer
-        }
-        return false
-    }
+    static func reaches(_ l: CALayer, _ top: CALayer) -> Bool { l === top || l.isDescendant(of: top) }
 
     func routeRaised(_ e: Element, host: CALayer, offset: CGPoint, forced: Bool, visible: CGRect?, revisit: Bool, shallow: Bool = false) -> Bool {
         let id = ObjectIdentifier(e)

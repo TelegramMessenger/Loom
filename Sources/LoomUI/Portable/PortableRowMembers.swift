@@ -52,7 +52,7 @@ public extension LoomView {
 
     func contentOffset(of id: String, in scroll: Element) -> CGFloat? {
         updateIfPending()
-        if let row = LoomRevealRow.descendant(id, of: scroll), !row.style.hidden {
+        if let row = scroll.descendant(id: id), !row.style.hidden {
             return LoomRevealRuntimePlan.revealContentOffset(rowMinY: rect(of: row).minY, scrollMinY: rect(of: scroll).minY, scrollOffsetY: scroll.scrollOffset.y)
         }
         guard let row = runtime.realizeRow(withId: id, in: scroll) else { return nil }

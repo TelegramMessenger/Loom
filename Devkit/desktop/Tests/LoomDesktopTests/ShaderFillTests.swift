@@ -5,34 +5,20 @@ import LoomCore
 import XCTest
 
 final class ShaderFillTests: XCTestCase {
-    private struct Stage {
-        private let session: LoomLayoutSession
-        private let painter: Painter
-
+    private final class Stage: PaintStage {
         init(_ source: String, media: URL? = nil, trust: LoomTrust = .app) throws {
-            let images = try Images(icons: nil, media: media), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            session = LoomLayoutSession(document: try LoomCompiler.compile(source, trust: trust), measurer: type)
-            painter = Painter(type: type, images: images, document: session.runtime.document)
-            painter.trusted = trust == .app
+            try super.init(source, CGSize(width: 200, height: 200), paper: .clear, media: media, trust: trust)
         }
-
-        func set(_ slot: String, _ value: Value) { session.runtime.set(slot, value) }
 
         func reduceMotion() { painter.reducesMotion = true }
 
         func nextFrame(at time: Double, media: Double = 0) -> Double? {
-            let size = CGSize(width: 200, height: 200)
             painter.time = time
             painter.media = media
-            return painter.paint(session.layout(in: size), size: size, background: .clear)
+            return frame(time)
         }
 
-        func seconds(_ id: String) throws -> Double {
-            let root = try XCTUnwrap(session.runtime.root)
-            var found = root.style.id == id ? root : nil
-            root.forEachDescendant { if $0.style.id == id { found = $0 } }
-            return ShaderTime.of(try XCTUnwrap(found)).seconds
-        }
+        func seconds(_ id: String) throws -> Double { ShaderTime.of(try XCTUnwrap(find(id))).seconds }
     }
 
     private func shot(_ body: String) throws -> Data {

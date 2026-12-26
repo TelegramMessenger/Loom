@@ -1,4 +1,3 @@
-#if LOOM_PORTABLE
 import Foundation
 @testable import LoomAudio
 @testable import LoomDesktop
@@ -245,4 +244,3 @@ final class SoundFilesTests: XCTestCase {
         XCTAssertEqual(said.filter { $0.contains("\"longer\", \"longer.wav\"") && $0.contains("1 MiB") }.count, 1)
     }
 }
-#endif

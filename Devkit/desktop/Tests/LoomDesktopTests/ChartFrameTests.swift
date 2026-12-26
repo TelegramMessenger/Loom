@@ -7,10 +7,6 @@ import XCTest
 final class ChartFrameTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 321, height: 201) }
 
-    private func typesetter() throws -> Typesetter {
-        Typesetter(palette: try Palette(file: nil, name: "Day"), images: try Images(icons: nil, media: nil))
-    }
-
     private func label(_ text: String, _ face: Face, width: Double = .infinity) throws -> CGSize {
         ChartAxisLabelLayout(textSize: try typesetter().line(text, face, Ink(0, 0, 0), width: width).size, hasIcon: false).size
     }

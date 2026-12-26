@@ -32,7 +32,11 @@ extension Screen {
     private static weak var boardOwner: Screen?
     private static var boardFiles: [String] = []
 
-    private func shieldsDrops(at p: CGPoint) -> Bool {
+    private static func isPlainText(_ contents: LoomDropContents) -> Bool {
+        contents.kinds == DropKinds.text && contents.files.isEmpty
+    }
+
+    private func shieldsDrops(at p: CGPoint, contents: LoomDropContents) -> Bool {
         guard runtime.dropTargets, document.uses(.aboveNatives) else { return false }
         var targets: [Element] = []
         func gather(_ e: Element) {
@@ -41,20 +45,67 @@ extension Screen {
             for child in e.children where e.hostsChosenAlternative(child) { gather(child) }
         }
         gather(runtime.root)
-        return targets.contains(where: drops.accepts) && targets.reduce(CGRect.null) { $0.union(window($1).bounds(CGRect(origin: .zero, size: $1.frame.size))) }.contains(p)
+        return targets.contains(where: { LoomDropTargets.accepts($0, kinds: contents.kinds) }) && targets.reduce(CGRect.null) { $0.union(window($1).bounds(CGRect(origin: .zero, size: $1.frame.size))) }.contains(p)
     }
 
-    private func takesDrops(at p: CGPoint) -> Bool {
-        (passesThroughNonInteractive ? hit(p, drops.accepts) != nil : runtime.dropTargets) || dropChild(at: p) != nil
+    private func raisedShield(at p: CGPoint, contents: LoomDropContents) -> Screen? {
+        guard !raised.isEmpty else { return nil }
+        var found: Screen?
+        _ = hit(p) { e in
+            guard e.kind == .media, let layer = raised[Painter.source(e)], layer.presented == nil,
+                  layer.screen.shieldsDrops(at: layer.screen.local(p), contents: contents) else { return false }
+            found = layer.screen
+            return true
+        }
+        return found
     }
 
-    private func dropChild(at p: CGPoint) -> Screen? {
-        guard !nested.isEmpty, !shieldsDrops(at: p) else { return nil }
+    private func acceptsFieldText(at p: CGPoint, contents: LoomDropContents) -> Bool {
+        guard Self.isPlainText(contents), isReached?(p) != false, let (e, _) = fieldDrop(at: p) else { return false }
+        return !LoomDropTargets.accepts(e, kinds: contents.kinds)
+    }
+
+    private func takesDrop(_ e: Element) -> Bool {
+        Field.takes(e) && !Field.takesKeys(e) && !Field.secret(e) && !e.style.disabled && (!e.style.declinesFocus || painter.field?.element === e)
+    }
+
+    func fieldDrop(at p: CGPoint) -> (Element, CGPoint)? {
+        guard let (e, local) = hit(p, Self.interactive), takesDrop(e), !clears(e, at: local) else { return nil }
+        return (e, local)
+    }
+
+    private func aimExternalField(at p: CGPoint?, scrolls: Bool = true) -> Bool {
+        let old = painter.fieldDrop?.field
+        clearExternalFieldDrop()
+        guard let p, let found = aimFieldDrop(at: p, keeping: old, scrolls: scrolls, rescan: { [weak self] in
+            guard let self, self.painter.fieldDrop != nil else { return }
+            _ = self.aimExternalField(at: p)
+            loom_host_redraw()
+        }) else { return false }
+        (painter.fieldDrop, cancelFieldDropScroll) = found
+        return true
+    }
+
+    private func clearExternalFieldDrop() {
+        cancelFieldDropScroll()
+        cancelFieldDropScroll = {}
+        painter.fieldDrop = nil
+    }
+
+    private func takesDrops(at p: CGPoint, contents: LoomDropContents) -> Bool {
+        acceptsFieldText(at: p, contents: contents) ||
+            (passesThroughNonInteractive ? hit(p, { LoomDropTargets.accepts($0, kinds: contents.kinds) }) != nil : runtime.dropTargets) ||
+            dropChild(at: p, contents: contents) != nil
+    }
+
+    private func dropChild(at p: CGPoint, contents: LoomDropContents) -> Screen? {
+        guard !nested.isEmpty, !shieldsDrops(at: p, contents: contents) else { return nil }
         var found: Screen?
         _ = hit(p) { e in
             guard e.kind == .media else { return false }
             let id = Painter.source(e)
-            found = raised[id].flatMap { $0.presented == nil && $0.screen.shieldsDrops(at: $0.screen.local(p)) ? $0.screen : nil } ?? nested[id].flatMap { $0.takesDrops(at: $0.local(p)) ? $0 : nil }
+            found = raised[id].flatMap { $0.presented == nil && $0.screen.shieldsDrops(at: $0.screen.local(p), contents: contents) ? $0.screen : nil }
+                ?? nested[id].flatMap { $0.takesDrops(at: $0.local(p), contents: contents) ? $0 : nil }
             return found != nil
         }
         return found
@@ -73,6 +124,8 @@ extension Screen {
     }
 
     public func letGoOfFiles() {
+        _ = dropInput?(nil, nil)
+        clearExternalFieldDrop()
         files = []
         guard Self.boardOwner === self else { return }
         Self.boardFiles = []
@@ -82,14 +135,20 @@ extension Screen {
 
     public func dragFiles(to p: CGPoint?) {
         if p != nil { fillBoard() }
-        let under = p.flatMap(dropChild)
+        let contents = drops.contents
+        let shielded = p.map { shieldsDrops(at: $0, contents: contents) || raisedShield(at: $0, contents: contents) != nil } ?? false
+        let takesEditor = !shielded && Self.isPlainText(contents) && (p.map { dropInput?($0, nil) == true } ?? false)
+        if !takesEditor { _ = dropInput?(nil, nil) }
+        let under = takesEditor ? nil : p.flatMap { dropChild(at: $0, contents: contents) }
         if draggedChild !== under { draggedChild?.dragFiles(to: nil) }
         draggedChild = under
         if let under, let p {
-            under.drops.contents = drops.contents
+            under.drops.contents = contents
             under.dragFiles(to: under.local(p))
         }
-        drops.move(over: p.flatMap { hit($0, drops.accepts)?.element }, in: runtime)
+        let takesField = !takesEditor && under == nil && !shielded && (p.map { acceptsFieldText(at: $0, contents: contents) && aimExternalField(at: $0) } ?? false)
+        if !takesField { clearExternalFieldDrop() }
+        drops.move(over: takesEditor || takesField ? nil : p.flatMap { hit($0, drops.accepts)?.element }, in: runtime)
         if p == nil { letGoOfFiles() }
         loom_host_redraw()
     }
@@ -97,7 +156,17 @@ extension Screen {
     @discardableResult
     public func dropFiles(at p: CGPoint) -> Bool {
         dragFiles(to: p)
-        var dropped = draggedChild.map { $0.dropFiles(at: $0.local(p)) } ?? false
+        let contents = drops.contents
+        let shielded = shieldsDrops(at: p, contents: contents) || raisedShield(at: p, contents: contents) != nil
+        var dropped = false
+        if !shielded, Self.isPlainText(contents), dropInput?(p, contents.text) == true {
+            dropped = true
+        } else if let under = draggedChild {
+            dropped = under.dropFiles(at: under.local(p))
+        } else if !shielded, acceptsFieldText(at: p, contents: contents), aimExternalField(at: p, scrolls: false), let target = painter.fieldDrop {
+            clearExternalFieldDrop()
+            dropped = dropText(contents.text, into: target)
+        }
         if !dropped { dropped = drops.drop(on: hit(p, drops.lands)?.element, in: runtime) }
         dragFiles(to: nil)
         return dropped

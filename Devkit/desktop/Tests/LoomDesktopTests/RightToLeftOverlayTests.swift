@@ -4,10 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class RightToLeftOverlayTests: ScreenTestCase {
+final class RightToLeftOverlayTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 420, height: 300) }
-
-    override func setUp() { prepareDesktopText() }
 
     private func menu(at p: CGPoint, _ source: String = "ZStack { TextField(\"Name\").fillWidth().frame(height: 280) }.fillWidth()", rightToLeft: Bool) throws -> EditMenu {
         let screen = try open(source, rightToLeft: rightToLeft)

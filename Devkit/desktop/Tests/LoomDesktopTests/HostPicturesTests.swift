@@ -1,4 +1,4 @@
-#if LOOM_CAPTURE && LOOM_PORTABLE
+#if LOOM_CAPTURE
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -28,8 +28,6 @@ final class HostPicturesTests: XCTestCase {
         pictures.window.root.addSubview(view)
         return view
     }
-
-    private func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] { Array(image.pixels[y * image.bytesPerRow + x * 4 ..< y * image.bytesPerRow + x * 4 + 4]) }
 
     func testAViewHasAPictureWithoutAWindow() throws {
         _ = try show("Rect().fill(\"#0000ff\").fillWidth().fillHeight()")

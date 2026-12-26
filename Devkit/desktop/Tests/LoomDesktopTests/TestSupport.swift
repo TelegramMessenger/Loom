@@ -17,9 +17,7 @@ func find(_ screen: Screen, _ id: String) -> Element? {
 }
 
 func element(_ screen: Screen, _ id: String) throws -> Element {
-    var found: Element?
-    screen.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-    return try XCTUnwrap(found)
+    try XCTUnwrap(find(screen, id))
 }
 
 struct Drawn: Equatable {
@@ -82,8 +80,8 @@ class DesktopTextTestCase: ScreenTestCase {
 }
 
 class DesktopStageTestCase: XCTestCase {
-    override func setUp() {
-        super.setUp()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
         DesktopStage.install()
     }
 }
@@ -93,6 +91,72 @@ class DesktopStageTextTestCase: DesktopStageTestCase {
         super.setUp()
         prepareDesktopText()
     }
+}
+
+#if LOOM_PORTABLE
+class HostedEditorTestCase: DesktopStageTextTestCase {
+    var size: CGSize { CGSize(width: 400, height: 300) }
+    var window: LoomViewWindow!
+    var stage: DesktopStage!
+    var view: LoomView!
+    var editor: LoomTypesetEditor!
+
+    override func tearDown() {
+        editor?.detach()
+        Desktop.leaveStage()
+        (window, stage, view, editor) = (nil, nil, nil, nil)
+        super.tearDown()
+    }
+
+    func settle() { stageFrames(size, 4, step: 0.5) }
+
+    func mountEditor(frame: CGRect, attributes: [NSAttributedString.Key: Any]? = nil, extra: [LoomHostView] = [], prepare: (LoomView) -> LoomHostView = { $0 }) throws {
+        view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame, trust: .app)
+        window = LoomViewWindow(size: size)
+        extra.forEach { window.root.addSubview($0) }
+        window.root.addSubview(prepare(view))
+        stage = try DesktopStage(window, title: "Editor")
+        stage.show()
+        editor = LoomTypesetEditor(attributes: attributes)
+        editor.caretBlinkInterval = 0
+        editor.attach(to: view)
+    }
+}
+#endif
+
+final class TestRenderWindow: LoomRenderWindow {
+    let id: UInt32
+    var isOccluded = false
+    var screen: Screen?
+    var wake: Double?
+    var redraws = 0
+    var offers: [String] = []
+    var announcements = Announcements()
+    var shown: [Screen] { [screen].compactMap { $0 } }
+    var stage: DesktopStage? { nil }
+
+    init(_ id: UInt32 = 0) { self.id = id }
+
+    func perform<T>(_ work: () throws -> T) rethrows -> T {
+        let current = RenderWindows.current
+        RenderWindows.current = self
+        defer { RenderWindows.current = current }
+        return try work()
+    }
+
+    func redraw() { redraws += 1 }
+    func wake(after seconds: Double) { wake = seconds }
+    func retitle(_ title: String) {}
+    func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
+    func dragText(_ text: String) { offers.append(text) }
+}
+
+func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] {
+    Array(image.pixels[y * image.bytesPerRow + x * 4 ..< y * image.bytesPerRow + x * 4 + 4])
+}
+
+func typesetter() throws -> Typesetter {
+    try Typesetter(palette: Palette(file: nil, name: "Day"), images: Images(icons: nil, media: nil))
 }
 
 func pictureData(_ screen: Screen, _ options: [String] = []) throws -> Data {

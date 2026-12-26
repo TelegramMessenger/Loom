@@ -354,12 +354,7 @@ private extension LoomContextColor {
 
 extension LoomPaintPlan where Canvas == LoomContextCanvas {
     @discardableResult
-    public func draw(in context: CGContext, dirtyRect: CGRect) -> Bool {
-        LoomContextInk.drawing(in: context, flipped: nil) { replay(on: LoomContextCanvas(context: context), dirtyRect: dirtyRect) }
-    }
-
-    @discardableResult
-    public func draw(in context: CGContext, dirtyRect: CGRect, flipped: Bool) -> Bool {
-        LoomContextInk.drawing(in: context, flipped: flipped) { replay(on: LoomContextCanvas(context: context), dirtyRect: dirtyRect) }
+    public func draw(in context: CGContext, dirtyRect: CGRect, flipped: Bool? = nil) -> Bool {
+        LoomHostInk.drawing(in: context, flipped: flipped) { replay(on: LoomContextCanvas(context: context), dirtyRect: dirtyRect) }
     }
 }

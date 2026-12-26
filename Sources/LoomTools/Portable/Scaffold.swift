@@ -1,5 +1,6 @@
 import Foundation
 import LoomCompiler
+import LoomCore
 import LoomUI
 
 package enum LoomScaffold {

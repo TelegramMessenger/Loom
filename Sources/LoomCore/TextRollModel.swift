@@ -149,8 +149,4 @@ public enum TextRollModel {
         let samples = sampleCount(duration: duration), timing = LoomTimingCurve(curve)
         return (0...samples).map { timing.value(at: Double($0) / Double(samples)) }
     }
-
-    public static func cubicBezierProgress(_ x: Double, x1: Double, y1: Double, x2: Double, y2: Double) -> Double {
-        LoomCurve.bezier(x1, y1, x2, y2, max(0, min(1, x)))
-    }
 }

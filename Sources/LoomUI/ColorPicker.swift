@@ -266,7 +266,9 @@ final class PlaneBitmap {
 
     init?(_ size: CGSize, scale: CGFloat, space: CGColorSpace) {
         guard let image = ColorPickerLayer.render(size, scale: scale, space: space, ColorPickerLayer.drawGradient) else { return nil }
-        (self.image, width, height) = (image, image.width, image.height)
+        width = image.width
+        height = image.height
+        self.image = image
     }
 
     func dimmed(_ alpha: CGFloat, space: CGColorSpace) -> CGImage? {

@@ -149,6 +149,13 @@ final class SceneRaster3D {
                 jobs.append((sprites, fragment, placer))
             }
             guard !jobs.isEmpty else { continue }
+            func mix(_ at: Int, _ v: SIMD4<Float>) {
+                let o = at * 4, a = min(v.w, 1)
+                let source = SIMD4(min(v.x, a), min(v.y, a), min(v.z, a), a)
+                let target = SIMD4(Float(pixels[o]), Float(pixels[o + 1]), Float(pixels[o + 2]), Float(pixels[o + 3])) / 255
+                let out = front ? source + target * (1 - source.w) : target + source * (1 - target.w)
+                for c in 0 ..< 4 { pixels[o + c] = UInt8(min(max(out[c], 0), 1) * 255 + 0.5) }
+            }
             var coverage = LoomPlacedSpriteCoverage(width: width, height: height, size: points)
             let sparse = jobs.allSatisfy { job in
                 coverage?.add(placer: job.placer, count: job.sprites.count, time: time, arguments: job.sprites.shown) == true
@@ -158,26 +165,14 @@ final class SceneRaster3D {
                     LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: sprites.count, size: points, width: width, height: height,
                                            time: time, arguments: sprites.shown, into: layer)
                 }
-                layer.forEachPixel { at, v in
-                    let o = at * 4, a = min(v.w, 1)
-                    let source = SIMD4(min(v.x, a), min(v.y, a), min(v.z, a), a)
-                    let target = SIMD4(Float(pixels[o]), Float(pixels[o + 1]), Float(pixels[o + 2]), Float(pixels[o + 3])) / 255
-                    let out = front ? source + target * (1 - source.w) : target + source * (1 - target.w)
-                    for c in 0 ..< 4 { pixels[o + c] = UInt8(min(max(out[c], 0), 1) * 255 + 0.5) }
-                }
+                layer.forEachPixel(mix)
             } else {
                 var layer = [SIMD4<Float>](repeating: .zero, count: width * height)
                 for (sprites, fragment, placer) in jobs {
                     LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: sprites.count, size: points, width: width, height: height,
                                            time: time, arguments: sprites.shown, into: &layer)
                 }
-                for (at, v) in layer.enumerated() where v.w > 0 || v.x > 0 || v.y > 0 || v.z > 0 {
-                    let o = at * 4, a = min(v.w, 1)
-                    let source = SIMD4(min(v.x, a), min(v.y, a), min(v.z, a), a)
-                    let target = SIMD4(Float(pixels[o]), Float(pixels[o + 1]), Float(pixels[o + 2]), Float(pixels[o + 3])) / 255
-                    let out = front ? source + target * (1 - source.w) : target + source * (1 - target.w)
-                    for c in 0 ..< 4 { pixels[o + c] = UInt8(min(max(out[c], 0), 1) * 255 + 0.5) }
-                }
+                for (at, v) in layer.enumerated() where v.w > 0 || v.x > 0 || v.y > 0 || v.z > 0 { mix(at, v) }
             }
         }
     }

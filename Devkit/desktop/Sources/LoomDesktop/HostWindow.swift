@@ -25,8 +25,10 @@ final class HostWindow: LoomRenderWindow {
     var stage: DesktopStage? { didSet { withExtendedLifetime(oldValue) {} } }
     var announcements = Announcements()
     var size = CGSize.zero
-    var percent = LoomWindowScalePlan.defaultPercent {
-        didSet { loom_host_scale_window(id, Float(interfaceScale)) }
+    var percent = LoomWindowScalePlan.defaultPercent { didSet { rescale() } }
+    var workArea = CGSize.zero { didSet { rescale() } }
+    private(set) var interfaceScale: CGFloat = 1 {
+        didSet { if interfaceScale != oldValue { loom_host_scale_window(id, Float(interfaceScale)) } }
     }
     var place: WindowPlace?
     var placeChanged: ((WindowPlace) -> Void)?
@@ -43,6 +45,7 @@ final class HostWindow: LoomRenderWindow {
     }
 
     var isFullScreen: Bool? { place.map { $0.state == .fullScreen } }
+    private func rescale() { interfaceScale = LoomInterfaceScale(percent: percent, backing: 1, display: workArea).factor }
     func retitle(_ title: String) { Desktop.retitle(title) }
     func shield(_ isShielded: Bool) { Desktop.shield(isShielded) }
     func signal() { Desktop.signal() }
@@ -187,6 +190,7 @@ extension Desktop {
     static func followWindows() {
         loom_host_on_place { Desktop.window.moved(to: WindowPlace($0)) }
         loom_host_on_corner { Desktop.window.stands(at: CGPoint(x: Double($0), y: Double($1))) }
+        loom_host_on_work_area { Desktop.windows[$0]?.workArea = CGSize(width: Double($1), height: Double($2)) }
         onHold { Desktop.window.stage?.hold($0, pulled: $1) }
         loom_host_on_window({ id in
             if let next = Desktop.windows[id] { Desktop.window = next }

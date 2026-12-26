@@ -508,6 +508,7 @@ public final class TextSystem: TextMeasurer {
                 box.nativeParagraph = layout.nativeParagraph
                 #endif
                 box.hostDecoration = layout.decoration
+                box.hostSplitsLetters = layout.splitsLetters
                 box.hostSelectionGeometry = layout.selectionGeometry
                 box.hostGlyphInk = layout.glyphInk?.bounds
                 box.usesRectangularSelection = layout.usesRectangularSelection
@@ -814,65 +815,48 @@ public final class TextSystem: TextMeasurer {
             let state = PrepareState(resizing: liveResizing, theme: theme, identity: theme.identity, palette: palette, revision: generation, fonts: fonts)
             lock.unlock()
             let workers = work.count < 4 ? 1 : min(work.count, max(1, Self.prepareWorkerLimit))
-            if workers == 1 {
-                var produced: [TextBox] = []
-                produced.reserveCapacity(work.count)
-                var totalShaped = 0
+            let total = work.count
+            func shape(_ worker: Int, into boxes: inout [TextBox], shaped: inout Int, own: (Int, TextBox) -> Void) {
+                boxes.reserveCapacity((total + workers - 1) / workers)
                 autoreleasepool {
-                    for item in work {
+                    var idx = worker
+                    while idx < total {
+                        let item = work[idx]
                         let out = layoutGroup(item.key, existingIdeal: item.existingIdeal, needsIdeal: item.needsIdeal, widths: item.widths, generation: nil, state: state, reuseBase: item.reuseBase)
-                        if item.ownerJob >= 0, let b = item.ownerExact ? (out.boxes.first(where: { $0.key == item.key }) ?? out.ideal) : out.ideal { ideal[item.ownerJob] = b }
-                        produced.append(contentsOf: out.boxes)
-                        totalShaped += out.shaped
+                        if item.ownerJob >= 0, let b = item.ownerExact ? (out.boxes.first(where: { $0.key == item.key }) ?? out.ideal) : out.ideal { own(item.ownerJob, b) }
+                        boxes.append(contentsOf: out.boxes)
+                        shaped += out.shaped
+                        idx += workers
                     }
                 }
-                if totalShaped > 0 {
-                    lock.lock()
-                    layoutCount += totalShaped
-                    lock.unlock()
-                }
-                insertBatch(produced, generation: nil)
+            }
+            var produced: [TextBox] = []
+            var totalShaped = 0
+            if workers == 1 {
+                shape(0, into: &produced, shaped: &totalShaped) { ideal[$0] = $1 }
             } else {
                 let chunks = (0..<workers).map { _ in PrepareChunkResult() }
-                let total = work.count
                 let group = DispatchGroup()
                 for worker in 0..<workers {
                     prepareQueue.async(group: group) {
                         let chunk = chunks[worker]
-                        chunk.boxes.reserveCapacity((total + workers - 1) / workers)
-                        autoreleasepool {
-                            var idx = worker
-                            while idx < total {
-                                let item = work[idx]
-                                let out = self.layoutGroup(item.key, existingIdeal: item.existingIdeal, needsIdeal: item.needsIdeal, widths: item.widths, generation: nil, state: state, reuseBase: item.reuseBase)
-                                if item.ownerJob >= 0, let b = item.ownerExact ? (out.boxes.first(where: { $0.key == item.key }) ?? out.ideal) : out.ideal { chunk.ideals.append((item.ownerJob, b)) }
-                                chunk.boxes.append(contentsOf: out.boxes)
-                                chunk.shaped += out.shaped
-                                idx += workers
-                            }
-                        }
+                        shape(worker, into: &chunk.boxes, shaped: &chunk.shaped) { chunk.ideals.append(($0, $1)) }
                     }
                 }
                 group.wait()
-                var totalBoxes = 0
-                var totalShaped = 0
-                for chunk in chunks {
-                    totalBoxes += chunk.boxes.count
-                    totalShaped += chunk.shaped
-                }
-                if totalShaped > 0 {
-                    lock.lock()
-                    layoutCount += totalShaped
-                    lock.unlock()
-                }
-                var allBoxes: [TextBox] = []
-                allBoxes.reserveCapacity(totalBoxes)
+                produced.reserveCapacity(chunks.reduce(0) { $0 + $1.boxes.count })
                 for chunk in chunks {
                     for pair in chunk.ideals { ideal[pair.job] = pair.box }
-                    allBoxes.append(contentsOf: chunk.boxes)
+                    produced.append(contentsOf: chunk.boxes)
+                    totalShaped += chunk.shaped
                 }
-                insertBatch(allBoxes, generation: nil)
             }
+            if totalShaped > 0 {
+                lock.lock()
+                layoutCount += totalShaped
+                lock.unlock()
+            }
+            insertBatch(produced, generation: nil)
         }
         guard let owners else { return }
         for d in duplicates { ideal[d.job] = ideal[d.of] }

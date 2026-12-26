@@ -456,21 +456,13 @@ public final class LoomParsedSpans: Hashable {
 
     public init(_ rich: LoomRichText) {
         self.string = rich.string
-        if rich.runs.isEmpty {
+        let empty = rich.runs.isEmpty
+        if empty || rich.runs.count == 1 && rich.runs[0].isPlain && rich.runs[0].location == 0 && rich.runs[0].length == rich.string.utf16.count {
             self.storedRuns = nil
-            self.flags = Self.flagPlain | Self.flagEmpty
+            self.flags = Self.flagPlain | (empty ? Self.flagEmpty : 0)
             var h = Hasher()
             h.combine(rich.string)
-            h.combine(0)
-            self.cachedHash = h.finalize()
-            return
-        }
-        if rich.runs.count == 1, rich.runs[0].isPlain, rich.runs[0].location == 0, rich.runs[0].length == rich.string.utf16.count {
-            self.storedRuns = nil
-            self.flags = Self.flagPlain
-            var h = Hasher()
-            h.combine(rich.string)
-            h.combine(1)
+            h.combine(empty ? 0 : 1)
             self.cachedHash = h.finalize()
             return
         }
@@ -562,28 +554,23 @@ public enum LoomSpans {
     public static let maxSpans = 512
 
     public static func hasSpoiler(_ v: Value) -> Bool {
-        if case let .spans(s) = v { return s.hasSpoiler }
-        guard case let .list(items) = v else { return false }
-        for item in items.prefix(maxSpans) {
-            if case let .record(r) = item, r["spoiler"]?.isTruthy == true { return true }
-        }
-        return false
+        contains(v, { $0.hasSpoiler }, { $0["spoiler"]?.isTruthy == true })
     }
 
     public static func hasEmoji(_ v: Value) -> Bool {
-        if case let .spans(s) = v { return s.hasEmoji }
-        guard case let .list(items) = v else { return false }
-        for item in items.prefix(maxSpans) {
-            if case let .record(r) = item, let e = r["emoji"], e != .null { return true }
-        }
-        return false
+        contains(v, { $0.hasEmoji }, { $0["emoji"]?.isNull == false })
     }
 
     public static func hasUnderline(_ v: Value) -> Bool {
-        if case let .spans(s) = v { return s.hasUnderline }
+        contains(v, { $0.hasUnderline }, { $0["underline"]?.isTruthy == true })
+    }
+
+    @inline(__always)
+    private static func contains(_ v: Value, _ parsed: (LoomParsedSpans) -> Bool, _ record: (LoomRecord) -> Bool) -> Bool {
+        if case let .spans(s) = v { return parsed(s) }
         guard case let .list(items) = v else { return false }
         for item in items.prefix(maxSpans) {
-            if case let .record(r) = item, r["underline"]?.isTruthy == true { return true }
+            if case let .record(r) = item, record(r) { return true }
         }
         return false
     }
@@ -958,24 +945,16 @@ public enum LoomSpans {
     }
 
     private static func partsMatchUTF8(_ oldParts: [(text: String, color: String?)], _ newParts: [(text: String, color: String?)], totalBytes: Int) -> Bool {
-        if oldParts.count == 1 {
-            let whole = oldParts[0].text
+        func matches(_ whole: String, _ parts: [(text: String, color: String?)]) -> Bool {
             var off = 0
-            for p in newParts {
+            for p in parts {
                 guard sliceEquals(whole, at: off, p.text) else { return false }
                 off += p.text.utf8.count
             }
             return true
         }
-        if newParts.count == 1 {
-            let whole = newParts[0].text
-            var off = 0
-            for p in oldParts {
-                guard sliceEquals(whole, at: off, p.text) else { return false }
-                off += p.text.utf8.count
-            }
-            return true
-        }
+        if oldParts.count == 1 { return matches(oldParts[0].text, newParts) }
+        if newParts.count == 1 { return matches(newParts[0].text, oldParts) }
         if #available(macOS 26, *) {
             var oi = 0, ni = 0, oo = 0, no = 0
             var remaining = totalBytes
@@ -1025,31 +1004,23 @@ public enum LoomSpans {
     public static func isPaintOnlyHighlightChange(from old: Value, to new: Value) -> Bool {
         guard case let .list(oldItems) = old, case let .list(newItems) = new,
               !oldItems.isEmpty, !newItems.isEmpty else { return false }
-        var oldParts: [(text: String, color: String?)] = []
-        oldParts.reserveCapacity(oldItems.count)
-        var oldBytes = 0
-        for item in oldItems {
-            guard case let .record(span) = item, let part = paintOnlySpan(span) else { return false }
-            let n = part.text.utf8.count
-            if n > 0 {
-                oldBytes += n
-                guard oldBytes <= 4_096 else { return false }
-                oldParts.append(part)
+        func collect(_ items: [Value], limit: Int) -> (parts: [(text: String, color: String?)], bytes: Int)? {
+            var parts: [(text: String, color: String?)] = []
+            parts.reserveCapacity(items.count)
+            var bytes = 0
+            for item in items {
+                guard case let .record(span) = item, let part = paintOnlySpan(span) else { return nil }
+                let n = part.text.utf8.count
+                if n > 0 {
+                    bytes += n
+                    guard bytes <= limit else { return nil }
+                    parts.append(part)
+                }
             }
+            return (parts, bytes)
         }
-        var newParts: [(text: String, color: String?)] = []
-        newParts.reserveCapacity(newItems.count)
-        var newBytes = 0
-        for item in newItems {
-            guard case let .record(span) = item, let part = paintOnlySpan(span) else { return false }
-            let n = part.text.utf8.count
-            if n > 0 {
-                newBytes += n
-                guard newBytes <= oldBytes else { return false }
-                newParts.append(part)
-            }
-        }
-        guard oldBytes == newBytes else { return false }
+        guard let (oldParts, oldBytes) = collect(oldItems, limit: 4_096),
+              let (newParts, newBytes) = collect(newItems, limit: oldBytes), oldBytes == newBytes else { return false }
         if oldBytes == 0 { return true }
         guard partsMatchUTF8(oldParts, newParts, totalBytes: oldBytes) else { return false }
         if oldParts.count > 1 {

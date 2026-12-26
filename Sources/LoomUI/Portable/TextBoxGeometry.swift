@@ -21,6 +21,7 @@ extension TextBox {
         copy.wrapped = wrapped
         copy.truncated = truncated
         copy.truncationSource = truncationSource
+        copy.hostSplitsLetters = hostSplitsLetters
         return copy
     }
 

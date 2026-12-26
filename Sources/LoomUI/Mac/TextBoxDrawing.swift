@@ -112,6 +112,10 @@ extension TextBox {
         return .some(first)
     }
 
+    private static func ink(covering range: NSRange, in colors: [(range: NSRange, color: CGColor)]) -> CGColor? {
+        colors.first { $0.range.location <= range.location && $0.range.location + $0.range.length >= range.location + range.length }?.color
+    }
+
     func draw(in ctx: CGContext, color: CGColor, height: CGFloat, backingScale: CGFloat = 1, selection: (range: NSRange, color: CGColor)? = nil, spoiler: SpoilerMode = .hidden, isolated: Bool = false, onEmptyCanvas: Bool = false, within visible: ClosedRange<CGFloat>? = nil) {
         if key.host != nil {
             drawHost(in: ctx, color: color, backingScale: backingScale, selection: selection, spoiler: spoiler)
@@ -150,15 +154,7 @@ extension TextBox {
         for (i, (line, o)) in zip(lines, origins).enumerated() {
             if let visible, i < spans.count, spans[i].bottom < visible.lowerBound || spans[i].top > visible.upperBound { continue }
             if !colors.isEmpty {
-                let lineRange = line.characterRange
-                let lineEnd = lineRange.location + lineRange.length
-                var singleInk: CGColor?
-                for (range, ink) in colors {
-                    if range.location <= lineRange.location && range.location + range.length >= lineEnd {
-                        singleInk = ink
-                        break
-                    }
-                }
+                let singleInk = Self.ink(covering: line.characterRange, in: colors)
                 let runs = line.glyphRuns
                 let leavesColor = runs.contains { $0.isRightToLeft && $0.drifts }
                 if let singleInk, !leavesColor, (!truncated || i < lines.count - 1) {
@@ -176,21 +172,10 @@ extension TextBox {
                 } else {
                     if !leavesColor { ctx.saveGState() }
                     for run in runs {
-                        if !run.isToken {
-                            let units = run.characterRange
-                            let unitsEnd = units.location + units.length
-                            var runInk: CGColor?
-                            for (range, ink) in colors {
-                                if range.location <= units.location && range.location + range.length >= unitsEnd {
-                                    runInk = ink
-                                    break
-                                }
-                            }
-                            if let runInk {
-                                ctx.setFillColor(runInk)
-                                run.draw(in: ctx, at: o)
-                                continue
-                            }
+                        if !run.isToken, let runInk = Self.ink(covering: run.characterRange, in: colors) {
+                            ctx.setFillColor(runInk)
+                            run.draw(in: ctx, at: o)
+                            continue
                         }
                         for part in run.parts(of: colors) {
                             if let ink = part.color { ctx.setFillColor(ink) }

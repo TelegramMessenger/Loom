@@ -4,18 +4,12 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ChildScreenTests: ScreenTestCase {
+final class ChildScreenTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 200, height: 300) }
-
-    override func setUp() { prepareDesktopText() }
 
     private func draw(_ screen: Screen, scale: Double = 1) { screen.frame(size, scale: scale, time: 0) }
 
-    private func element(_ id: String, in screen: Screen) throws -> Element {
-        var found: Element?
-        screen.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found)
-    }
+    private func element(_ id: String, in screen: Screen) throws -> Element { try LoomDesktopTests.element(screen, id) }
 
     private func frame(_ id: String, in screen: Screen) throws -> CGRect { try element(id, in: screen).frame }
 

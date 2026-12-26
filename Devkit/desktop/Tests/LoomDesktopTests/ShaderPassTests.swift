@@ -48,20 +48,14 @@ final class ShaderPassTests: XCTestCase {
     \"\"\"
     """
 
-    private struct Stage {
-        let painter: Painter
-        let fill: Element
-        let session: LoomLayoutSession
-        let size = CGSize(width: 40, height: 20)
+    private final class Stage: PaintStage {
+        var fill: Element { session.runtime.root }
 
         init(_ view: String, trusted: Bool = true, prepare: (Painter) -> Void = { _ in }) throws {
-            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            session = LoomLayoutSession(document: try LoomCompiler.compile(ShaderPassTests.shaders + "\n" + view, trust: .app), measurer: type)
-            painter = Painter(type: type, images: images, document: session.runtime.document)
+            try super.init(ShaderPassTests.shaders + "\n" + view, CGSize(width: 40, height: 20), paper: .clear, trust: .app)
             painter.trusted = trusted
             prepare(painter)
-            painter.paint(session.layout(in: size), size: size, background: .clear)
-            fill = try XCTUnwrap(session.runtime.root)
+            frame(0)
         }
 
         func picture(magnitude: Double = 1, size: CGSize? = nil, moving: Bool = false, now: Double = 0, arguments: [Value] = [], turn: Int = 0) throws -> (bgra: [UInt8], width: Int, waits: Bool) {

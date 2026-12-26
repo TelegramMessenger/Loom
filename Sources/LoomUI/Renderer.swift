@@ -1665,13 +1665,7 @@ final class Renderer {
                 } else {
                     detach(row)
                 }
-                if let incoming = move.incoming {
-                    var ancestor: Element? = incoming
-                    while let element = ancestor {
-                        element.touched = true
-                        ancestor = element.parent
-                    }
-                }
+                move.incoming?.touchToRoot()
             }
         }
         var transitioning: Set<ObjectIdentifier> = []

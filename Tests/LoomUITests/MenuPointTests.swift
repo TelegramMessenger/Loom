@@ -15,6 +15,7 @@ final class MenuPointTests: XCTestCase {
             Rect().frame(height: 100).fillWidth()
             Rect().frame(height: 60).fillWidth().onMenu { at = [x, y, rootX, rootY] }.id("row")
             Rect().frame(height: 60).fillWidth().onMenu { hits += 1 }.id("plain")
+            Rect().frame(height: 60).fillWidth().onMenu { hits += 1 }.id("clear").opacity(0)
         }
         """)
         let row = try XCTUnwrap(view.element(id: "row"))
@@ -25,6 +26,7 @@ final class MenuPointTests: XCTestCase {
         let frame = view.absoluteFrame(row)
         XCTAssertEqual(slot(view, "at"), .list([.int(7), .double(12), .double(Double(frame.minX + 30)), .double(Double(frame.minY + 12))]))
         XCTAssertTrue(view.automationMenu(try XCTUnwrap(view.element(id: "plain"))))
+        XCTAssertFalse(view.automationMenu(try XCTUnwrap(view.element(id: "clear"))))
         view.updateNow()
         XCTAssertEqual(slot(view, "hits").asInt, 1)
     }

@@ -371,13 +371,17 @@ public enum LoomTextMeasure {
         }
         if !key.design.isEmpty { made = made.designed(key.design, size: key.size) }
         if !key.features.isEmpty { made = made.featured(key.features, size: key.size) }
-        lock.lock()
-        if revision == resolvedRevision {
+        return kept(made, since: resolvedRevision) {
             if fonts.count > 64 { fonts.removeAll() }
-            fonts[key] = made
+            fonts[key] = $0
         }
+    }
+
+    static func kept<Answer>(_ answer: Answer, since version: Int, _ keep: (Answer) -> Void) -> Answer {
+        lock.lock()
+        if revision == version { keep(answer) }
         lock.unlock()
-        return made
+        return answer
     }
 
     #if canImport(AppKit) && canImport(CoreText)
@@ -408,14 +412,11 @@ public enum LoomTextMeasure {
         if let cached { return cached }
         let spec = fontKey(font)
         let size = LoomTypesetter.Text(text, font: self.font(spec, fonts: fonts), kern: spec.kern).containerSize(width: key.width)
-        let value = sizeValue(Double(size.width), Double(size.height))
-        lock.lock()
-        if version == revision, text.utf8.count <= 1024 {
+        return kept(sizeValue(Double(size.width), Double(size.height)), since: version) {
+            guard text.utf8.count <= 1024 else { return }
             if containers.count >= cacheLimit { containers.removeAll(keepingCapacity: true) }
-            containers[key] = value
+            containers[key] = $0
         }
-        lock.unlock()
-        return value
     }
 
     static func frameValues(_ source: Value, font: Value, maxWidth: Value?, lineLimit: Value?, fonts: LoomTextFontProvider? = nil) -> Value {
@@ -450,13 +451,11 @@ public enum LoomTextMeasure {
             return frameValue(y: Double(y), width: Double(lineWidth(line)), height: Double(height), line: index, lineLimit: limit,
                               startsRightToLeft: line.startsRightToLeft, containsRightToLeft: line.containsRightToLeft)
         })
-        lock.lock()
-        if cacheable, version == revision, shaped.lines.count <= 8 {
+        return kept(result, since: version) {
+            guard cacheable, shaped.lines.count <= 8 else { return }
             if frames.count >= cacheLimit { frames.removeAll(keepingCapacity: true) }
-            frames[key] = result
+            frames[key] = $0
         }
-        lock.unlock()
-        return result
     }
 
     static func measuredLines(_ source: Value, font: Value, maxWidth: Value?) -> Value {
@@ -576,30 +575,23 @@ public enum LoomTextMeasure {
         let resolvedRevision = revision
         lock.unlock()
         if let cached { return cached }
-        let result = measure()
-        lock.lock()
-        if revision == resolvedRevision {
-            sizes.insert(result, for: key)
-        }
-        lock.unlock()
-        return result
+        return kept(measure(), since: resolvedRevision) { sizes.insert($0, for: key) }
     }
 
     public static func containerSize(_ text: String, font: Value, fonts: LoomTextFontProvider? = nil) -> Value {
-        let key = MeasureKey(text: text, font: KConstant(value: font), width: 0, lineLimit: 0, exact: true, mode: .container, styleFont: styleKey(font, fonts: fonts))
-        let size = cached(key) {
-            let spec = fontKey(font)
-            let bounds = LoomTypesetter.Text(text, font: self.font(spec, fonts: fonts), kern: spec.kern).layoutSize
-            return [Double(bounds.width), Double(bounds.height)]
-        }
-        return sizeValue(size[0], size[1])
+        unwrappedSize(text, font: font, mode: .container, fonts: fonts)
     }
 
     public static func drawingSize(_ text: String, font: Value, fonts: LoomTextFontProvider? = nil) -> Value {
-        let key = MeasureKey(text: text, font: KConstant(value: font), width: 0, lineLimit: 0, exact: true, mode: .drawing, styleFont: styleKey(font, fonts: fonts))
+        unwrappedSize(text, font: font, mode: .drawing, fonts: fonts)
+    }
+
+    private static func unwrappedSize(_ text: String, font: Value, mode: MeasureKey.Mode, fonts: LoomTextFontProvider?) -> Value {
+        let key = MeasureKey(text: text, font: KConstant(value: font), width: 0, lineLimit: 0, exact: true, mode: mode, styleFont: styleKey(font, fonts: fonts))
         let size = cached(key) {
             let spec = fontKey(font)
-            let size = LoomTypesetter.Text(text, font: self.font(spec, fonts: fonts), kern: spec.kern).size
+            let string = LoomTypesetter.Text(text, font: self.font(spec, fonts: fonts), kern: spec.kern)
+            let size = mode == .container ? string.layoutSize : string.size
             return [Double(size.width), Double(size.height)]
         }
         return sizeValue(size[0], size[1])

@@ -14,7 +14,6 @@ final class WindowPopTests: XCTestCase {
         func withdraw(_ window: LoomPresentedWindow) { log.append("withdraw") }
         func place(_ window: LoomPresentedWindow, _ frame: CGRect) {}
         func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool) {}
-        func setTitle(_ window: LoomPresentedWindow, _ title: String) {}
     }
 
     private final class System: LoomWindowSystem {

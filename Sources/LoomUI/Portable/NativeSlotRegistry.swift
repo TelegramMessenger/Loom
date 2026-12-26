@@ -139,7 +139,7 @@ public final class LoomNativeSlotRegistry {
                     guard slot.host === host else { return false }
                 }
                 attach(parent, host)
-                if owners[key] == nil { host.removeFromSuperview() }
+                if owners[key] == nil { remove(host) }
             }
         }
         return slots[id] === slot && slot.host === control.mountHost
@@ -212,11 +212,17 @@ public final class LoomNativeSlotRegistry {
         owners[ObjectIdentifier(host)]?.control?.hitPolicy ?? .view
     }
 
+    private func remove(_ host: LoomHost) {
+        let holder = (host as? LoomPlatformView)?.superview
+        if let owner = holder as? LoomView ?? (holder as? LoomPresentationHost)?.owner, owner !== parent { return }
+        host.removeFromSuperview()
+    }
+
     private func detach(_ slot: Slot) {
         guard let host = slot.host else { return }
         slot.host = nil
         owners.removeValue(forKey: ObjectIdentifier(host))
-        host.removeFromSuperview()
+        remove(host)
         if slot.host == nil { slot.setPlaying(false) }
     }
 }

@@ -149,10 +149,23 @@ extension LoomView {
         return window.isVisible && !window.isMiniaturized && (ignoringOcclusion || window.isOccluded != true)
     }
 
-    func isInactiveForPause(_ element: Element) -> Bool {
-        guard pausesWhenInactive, let window, !window.isKeyWindow else { return false }
-        guard let id = inactivePauseRootId else { return true }
-        return sequence(first: element) { $0.layoutParent }.contains { $0.style.id == id }
+    private var inactivePause: ((Element) -> Bool)? {
+        guard pausesWhenInactive, let window, !window.isKeyWindow else { return nil }
+        guard let id = inactivePauseRootId else { return { _ in true } }
+        return { sequence(first: $0) { $0.layoutParent }.contains { $0.style.id == id } }
+    }
+
+    func isInactiveForPause(_ element: Element) -> Bool { inactivePause?(element) == true }
+
+    @_spi(LoomDesktop) public func pausedLoops() -> ((Element) -> Bool)? {
+        guard documentLayer != nil else { return inactivePause }
+        guard let mount = viewAround as? LoomLayerView, let document = mount.superview as? LoomView, let holder = mount.hosted.hostedMount?.element else { return nil }
+        return document.pausedLoops()?(holder) == true ? { _ in true } : nil
+    }
+
+    func inactivePauseChanged() {
+        syncHostedPlayback()
+        if let window { LoomHostMotion.requestFrame(in: window) }
     }
 
     func followsKeyWindow() {
@@ -160,7 +173,7 @@ extension LoomView {
         let visibility = [LoomViewWindow.didChangeOcclusionStateNotification, LoomViewWindow.didMiniaturizeNotification, LoomViewWindow.didDeminiaturizeNotification]
         for name in key + visibility {
             guard pausesWhenInactive || visibility.contains(name), let window else { windowObservations.stop(name); continue }
-            windowObservations.watch(name, of: window) { [weak self] in self?.syncHostedPlayback() }
+            windowObservations.watch(name, of: window) { [weak self] in key.contains(name) ? self?.inactivePauseChanged() : self?.syncHostedPlayback() }
         }
         guard let window else { return windowObservations.stop(LoomPresentedWindow.willCloseNotification) }
         windowObservations.watch(LoomPresentedWindow.willCloseNotification, of: window) { [weak self] in self?.runtime.endTimers() }

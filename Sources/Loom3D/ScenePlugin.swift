@@ -536,12 +536,7 @@ public final class LoomScenePlugin: LoomViewPlugin {
             if e.style.panel3d != .null, case let .record(node) = e.style.node3d, node["hoverable"]?.isTruthy == false { return false }
             inside = e.parent
         }
-        var ancestor: Element? = c.parent
-        while let a = ancestor {
-            if a === top { return false }
-            ancestor = a.parent
-        }
-        return true
+        return !c.isDescendant(of: top)
     }
 
     func sceneOwning(_ p: CGPoint, _ view: LoomView) -> LoomScenePlugin? {
