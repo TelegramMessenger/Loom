@@ -7,7 +7,7 @@ use crate::syntax::{Arg, ArgValue, Expr as Ast, Location, Modifier, Stmt, View};
 
 type Fields = Vec<(String, Ast)>;
 
-const SCENE_LABELS: [&str; 26] = [
+const SCENE_LABELS: [&str; 30] = [
     "camera",
     "background",
     "fog",
@@ -34,6 +34,10 @@ const SCENE_LABELS: [&str; 26] = [
     "wetness",
     "mist",
     "cloudShadows",
+    "linear",
+    "ticks",
+    "tickFps",
+    "idleFps",
 ];
 const FOLLOW_LABELS: [&str; 15] = [
     "case",
@@ -151,6 +155,7 @@ impl Codegen<'_> {
         let mut fields = Vec::new();
         let camera = "camera is .perspective(fov:), .ortho(size:) or .follow(\"id\", offset:, smoothing:)";
         for a in args {
+            let loc = a.loc.unwrap_or(loc);
             let (ArgValue::Expr(e), Some(label)) = (&a.value, a.label.as_deref()) else {
                 return Err(error(
                     format!("Scene3D(camera:) takes labelled values ({})", sorted(&SCENE_LABELS).join(", ")),

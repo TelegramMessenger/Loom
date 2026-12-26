@@ -220,8 +220,6 @@ impl Builtin {
                 | WrapMul
                 | Hash32
                 | SplitWhitespace
-                | Codepoints
-                | FromCodepoints
                 | EmojiStripSkinTone
                 | EmojiWithSkinTone
                 | EmojiNormalize

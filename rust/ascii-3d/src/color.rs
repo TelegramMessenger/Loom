@@ -1,0 +1,154 @@
+use std::ops::{Add, Div, Mul, Sub};
+use std::sync::LazyLock;
+
+const fn table(weight: f32) -> [f32; 256] {
+    let mut result = [0.; 256];
+    let mut i = 0;
+    while i < 256 {
+        result[i] = i as f32 / 255. * weight;
+        i += 1;
+    }
+    result
+}
+
+pub(crate) static UNIT: [f32; 256] = table(1.);
+static R: [f32; 256] = table(0.2126);
+static G: [f32; 256] = table(0.7152);
+static B: [f32; 256] = table(0.0722);
+
+pub(crate) fn luma([r, g, b, _]: [u8; 4]) -> f32 {
+    R[r as usize] + G[g as usize] + B[b as usize]
+}
+
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub(crate) struct Rgb(pub f32, pub f32, pub f32);
+
+impl Add for Rgb {
+    type Output = Self;
+    fn add(self, b: Self) -> Self {
+        Self(self.0 + b.0, self.1 + b.1, self.2 + b.2)
+    }
+}
+impl Sub for Rgb {
+    type Output = Self;
+    fn sub(self, b: Self) -> Self {
+        Self(self.0 - b.0, self.1 - b.1, self.2 - b.2)
+    }
+}
+impl Mul<f32> for Rgb {
+    type Output = Self;
+    fn mul(self, t: f32) -> Self {
+        Self(self.0 * t, self.1 * t, self.2 * t)
+    }
+}
+impl Div<f32> for Rgb {
+    type Output = Self;
+    fn div(self, t: f32) -> Self {
+        Self(self.0 / t, self.1 / t, self.2 / t)
+    }
+}
+
+impl Rgb {
+    pub const ZERO: Self = Self(0., 0., 0.);
+
+    pub fn packed(word: u32) -> Self {
+        let [r, g, b, _] = word.to_le_bytes();
+        Self(UNIT[r as usize], UNIT[g as usize], UNIT[b as usize])
+    }
+    pub fn mix(self, other: Self, t: f32) -> Self {
+        self + (other - self) * t
+    }
+    pub fn chroma(self, scale: f32) -> Self {
+        Self(self.0, self.1 * scale, self.2 * scale)
+    }
+
+    pub fn linear(self) -> Self {
+        fn channel(x: f32) -> f32 {
+            if x > 0. { x.powf(2.2) } else { 0. }
+        }
+        let r = channel(self.0);
+        if self.0 == self.1 && self.1 == self.2 { Self(r, r, r) } else { Self(r, channel(self.1), channel(self.2)) }
+    }
+
+    pub fn lab(self) -> Self {
+        let Self(r, g, b) = self;
+        if self == Self::ZERO {
+            return self;
+        }
+        let l = (0.41222146 * r + 0.53633255 * g + 0.051445995 * b).cbrt();
+        let m = (0.2119035 * r + 0.6806995 * g + 0.10739696 * b).cbrt();
+        let s = (0.08830246 * r + 0.28171885 * g + 0.6299787 * b).cbrt();
+        Self(
+            0.21045426 * l + 0.7936178 * m - 0.004072047 * s,
+            1.9779985 * l - 2.4285922 * m + 0.4505937 * s,
+            0.025904037 * l + 0.78277177 * m - 0.80867577 * s,
+        )
+    }
+    pub fn lab_to_linear(self) -> Self {
+        let Self(x, y, z) = self;
+        let l = x + 0.39633778 * y + 0.21580376 * z;
+        let m = x - 0.105561346 * y - 0.06385417 * z;
+        let s = x - 0.08948418 * y - 1.2914855 * z;
+        let (l, m, s) = (l * l * l, m * m * m, s * s * s);
+        Self(
+            (4.0767417 * l - 3.3077116 * m + 0.23096994 * s).max(0.),
+            (-1.268438 * l + 2.6097574 * m - 0.34131938 * s).max(0.),
+            (-0.0041960863 * l - 0.7034186 * m + 1.7076147 * s).max(0.),
+        )
+    }
+    pub fn shifted(self, strength: f32) -> Self {
+        use std::f32::consts::{PI, TAU};
+        let t = ((self.0 - 0.5) * 2.4).clamp(-1., 1.);
+        if strength <= 0. || t == 0. {
+            return self;
+        }
+        let chroma = (self.1 * self.1 + self.2 * self.2).sqrt() + t.abs() * strength * 0.025;
+        let mut hue = self.2.atan2(self.1);
+        let mut delta = (if t > 0. { 1.4835 } else { 4.6251 }) - hue;
+        delta -= TAU * ((delta + PI) / TAU).floor();
+        hue += delta * t.abs() * strength * 0.55;
+        Self(self.0, chroma * hue.cos(), chroma * hue.sin())
+    }
+}
+
+pub(crate) fn byte(x: f32) -> u8 {
+    (x.clamp(0., 1.) * 255. + 8388608.).to_bits() as u8
+}
+
+pub(crate) struct Display {
+    thresholds: [u32; 255],
+    buckets: [[u8; 2]; 4096],
+}
+
+pub(crate) static DISPLAY: LazyLock<Display> = LazyLock::new(|| {
+    let encode = |x: f32| byte(x.powf(1. / 2.2));
+    let thresholds = std::array::from_fn(|k| {
+        let (mut lo, mut hi) = (0, 1f32.to_bits());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if encode(f32::from_bits(mid)) > k as u8 { hi = mid } else { lo = mid + 1 }
+        }
+        lo
+    });
+    let buckets = std::array::from_fn(|i| [encode(i as f32 / 4096.), encode((i + 1) as f32 / 4096.)]);
+    Display { thresholds, buckets }
+});
+
+impl Display {
+    fn lookup(&self, x: f32) -> u8 {
+        if x >= 1. {
+            return 255;
+        }
+        if x <= 0. || x.is_nan() {
+            return 0;
+        }
+        let [mut lo, hi] = self.buckets[(x * 4096.) as usize];
+        while lo < hi && x.to_bits() >= self.thresholds[lo as usize] {
+            lo += 1;
+        }
+        lo
+    }
+    pub fn rgb(&self, c: Rgb) -> [u8; 3] {
+        [self.lookup(c.0), self.lookup(c.1), self.lookup(c.2)]
+    }
+}

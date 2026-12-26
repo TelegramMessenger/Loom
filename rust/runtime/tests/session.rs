@@ -130,3 +130,148 @@ fn imports_nested_state_before_open_and_keeps_it_across_turns() {
         "{a: abc, new: [2]}"
     );
 }
+
+#[test]
+fn reordered_rows_keep_each_duplicate_in_order_and_reinsertions_get_new_ids() {
+    let data = bytes(
+        "4c4f4f4d0400040004726f77730161016200010106030502050305020002010100010200000303000100010100100002270100280101010000000001010200000700",
+    );
+    let mut session =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let rows = |s: &Session<'_>| {
+        s.instances()
+            .iter()
+            .filter(|i| i.row_key.is_some())
+            .map(|i| i.identity)
+            .collect::<Vec<_>>()
+    };
+    let before = rows(&session);
+    session
+        .step(&[Event::Set(
+            SlotId(0),
+            Input::List(&[Input::Text("b"), Input::Text("a"), Input::Text("a")]),
+        )])
+        .unwrap();
+    assert_eq!(rows(&session), [before[1], before[0], before[2]]);
+    session
+        .step(&[Event::Set(SlotId(0), Input::List(&[]))])
+        .unwrap();
+    session
+        .step(&[Event::Set(SlotId(0), Input::List(&[Input::Text("a")]))])
+        .unwrap();
+    assert!(!before.contains(&rows(&session)[0]));
+}
+
+#[test]
+fn changing_a_scalar_slot_keeps_instances_and_ignores_an_equal_write() {
+    let data = bytes("4c4f4f4d040002000178000101030d00010201000901010001030001000100000000000700");
+    let mut session =
+        Session::open(decode(&data, DecodeProfile::Bundled).unwrap(), Trust::App).unwrap();
+    let storage = session.instances().as_ptr();
+    let values = session.properties().as_ptr();
+    session
+        .step(&[Event::Set(SlotId(0), Input::Int(27))])
+        .unwrap();
+    assert_eq!(session.instances().as_ptr(), storage);
+    assert_eq!(session.properties().as_ptr(), values);
+    assert_eq!(
+        session
+            .values()
+            .text(session.properties()[0].value)
+            .unwrap(),
+        "27"
+    );
+    let rev = session.revision();
+    session
+        .step(&[Event::Set(SlotId(0), Input::Int(27))])
+        .unwrap();
+    assert_eq!(session.revision(), rev);
+}
+
+#[test]
+fn host_replies_match_arguments_and_source_generations_drop_old_results() {
+    use loom_runtime::{
+        document::{HostCall, Source},
+        host::{Binding, Effect, Kind, Reply},
+        model::{ExprId, TableRange},
+    };
+    let data = bytes(
+        "4c4f4f4d0400030001730c746578742e6d65617375726500010105000102010301000d00010901010001030001000100000000000700",
+    );
+    let bind = Binding {
+        name: "text.measure",
+        kind: Kind::Pure,
+        access: Trust::App,
+        min_arguments: 1,
+        max_arguments: 1,
+        replies: &[
+            Reply {
+                arguments: &[Input::Text("")],
+                value: Input::Int(0),
+            },
+            Reply {
+                arguments: &[Input::Text("ab")],
+                value: Input::Int(16),
+            },
+        ],
+    };
+    let mut s = Session::open_with_host(
+        decode(&data, DecodeProfile::Bundled).unwrap(),
+        Trust::App,
+        &[],
+        &[bind],
+    )
+    .unwrap();
+    s.step(&[Event::Set(SlotId(0), Input::Text("ab"))]).unwrap();
+    assert_eq!(s.values().text(s.properties()[0].value).unwrap(), "16");
+    assert_eq!(
+        s.step(&[Event::Set(SlotId(0), Input::Text("abc"))]),
+        Err(Error::MissingReply(0))
+    );
+    assert_eq!(s.values().text(s.state()[0]).unwrap(), "ab");
+    let mut doc = decode(&data, DecodeProfile::Bundled).unwrap();
+    doc.program.instructions.truncate(1);
+    doc.program.expressions[0].count = 1;
+    doc.program.arguments.push(ExprId(0));
+    doc.sources.push(Source {
+        slot: SlotId(0),
+        call: HostCall {
+            function: 0,
+            arguments: TableRange { start: 0, count: 1 },
+        },
+    });
+    let mut session = Session::open_with_host(
+        doc,
+        Trust::App,
+        &[],
+        &[Binding {
+            kind: Kind::Source,
+            ..bind
+        }],
+    )
+    .unwrap();
+    assert!(matches!(
+        session.effects(),
+        [Effect::Subscribe { generation: 1, .. }]
+    ));
+    session
+        .step(&[Event::Source {
+            slot: SlotId(0),
+            generation: 1,
+            value: Input::Text("new"),
+        }])
+        .unwrap();
+    assert!(matches!(
+        session.effects(),
+        [Effect::Subscribe { generation: 2, .. }]
+    ));
+    session
+        .step(&[Event::Source {
+            slot: SlotId(0),
+            generation: 1,
+            value: Input::Text("old"),
+        }])
+        .unwrap();
+    assert!(session.effects().is_empty());
+    assert_eq!(session.values().text(session.state()[0]).unwrap(), "new");
+}

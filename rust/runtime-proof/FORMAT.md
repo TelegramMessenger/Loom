@@ -32,12 +32,18 @@ Each UTF-8 row has four fields separated by ASCII TAB and ends with LF. The fiel
 
 Run the following from the checkout after the Swift build. The decoder is the existing example in the runtime crate. Its six fields check slot, function, expression, action and node counts and the root index against model.tsv. Full step comparison requires an executable implementing the record protocol.
 
-    CARGO_TARGET_DIR=../out/rust cargo build --release -j 6 --manifest-path rust/Cargo.toml -p loom-runtime --example decode
-    python3 -B rust/runtime-proof/corpus.py all --telegram /path/to/prland --rust-decoder ../out/rust/release/examples/decode
+    CARGO_TARGET_DIR=../out/rust cargo build --release -j 6 --manifest-path rust/Cargo.toml -p loom-runtime --example decode --example proof-session
+    python3 -B rust/runtime-proof/corpus.py all --telegram /path/to/prland --rust-decoder ../out/rust/release/examples/decode --rust-session ../out/rust/release/examples/proof-session
     python3 -B rust/runtime-proof/bench.py
 
 Results go to ../out/proof. The corpus includes Telegram modules, English localization, tests and mocks, gallery sources and their modules, runtime fuzz samples and seeded layout benchmark pages. Paths identify source and binary inputs independently. results.jsonl records each page and bundle, preparation or playback error, observed parity, failed assertions and optional Rust decoder result.
 
-The proof host assigns consecutive timer-handle suffixes starting at 1 within each script. Unmocked theme.key yields 1 for light and 2 for dark. paint.scenePixels contains the current portable 3D raster bytes. Host windows, native resources and device compositor output are outside this projection.
+The proof host assigns consecutive timer-handle suffixes starting at 1 within each script. Unmocked theme.key yields 1 for light and 2 for dark. Unmocked time.media returns the script clock in seconds. Generated layout benchmark dimensions are capped at the test host's 2,048-point limit. paint.scenePixels contains the current portable 3D raster bytes. Host windows, native resources and device compositor output are outside this projection.
 
 The benchmark uses five fresh processes per page. bench BUNDLE returns four tab-separated fields per step (index, operation, elapsed nanoseconds, current whole-process resident bytes). Timings exclude transcript formatting. The list workload uses the seeded 3,000-chat benchmark and changes the connection string once. The game workload synchronizes the portable scene, advances its clock and draws its next frame when dirty. Replay the same bundles with bench.py --prepared --recorder PATH.
+
+## Comparing Rust session state
+
+`loom-runtime-record core BUNDLE | proof-session BUNDLE` replays resolved fixture inputs in the Rust crate. Swift sends one frame after each script step. Rust decodes the original page.loomb, opens a fresh Session per script and compares every named slot with the expected state. Open uses scenario overrides. Set and handler inputs go through Session::step. Idle and observation steps use an empty event batch. Unsupported events and state differences invalidate that script until its next open. results.jsonl records the first affected step and property or operation. The corpus reports state matches separately from full transcript matches and exits nonzero for gaps in either comparison.
+
+Each frame begins with its little-endian UInt32 payload size, followed by three values in order: operation string, arguments and expected state record. One byte selects the value type: 0 null, 1 false, 2 true, 3 signed Int64, 4 binary64, 5 UTF-8 string, 6 list, 7 record, 8 span run list. Numbers are little-endian. Strings, lists and records carry a UInt32 byte, element or pair count respectively. Records contain alternating string keys and values sorted by UTF-8 key bytes. The argument to open or set is a record. A handler receives a list beginning with its name. The Swift reference supplies only the inputs to Rust operations. Expected state is read for comparison after Rust executes the operation.

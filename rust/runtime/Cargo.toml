@@ -5,3 +5,7 @@ edition = "2024"
 rust-version = "1.96"
 license = "MIT"
 publish = false
+
+[[example]]
+name = "proof-session"
+path = "../runtime-proof/session.rs"

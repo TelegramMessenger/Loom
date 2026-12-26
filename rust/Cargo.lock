@@ -3,6 +3,10 @@
 version = 4
 
 [[package]]
+name = "loom-ascii-3d"
+version = "0.1.0"
+
+[[package]]
 name = "loom-audio-payload"
 version = "0.1.0"
 
@@ -11,7 +15,15 @@ name = "loom-compiler"
 version = "0.1.0"
 
 [[package]]
+name = "loom-game"
+version = "0.1.0"
+
+[[package]]
 name = "loom-glass"
+version = "0.1.0"
+
+[[package]]
+name = "loom-model-payload"
 version = "0.1.0"
 
 [[package]]
@@ -34,9 +46,17 @@ name = "loom-runtime-proof"
 version = "0.1.0"
 
 [[package]]
+name = "loom-text-tools"
+version = "0.1.0"
+
+[[package]]
 name = "loom-tools"
 version = "0.1.0"
 dependencies = [
  "loom-compiler",
  "loom-runtime",
 ]
+
+[[package]]
+name = "loom-wire-bytes"
+version = "0.1.0"

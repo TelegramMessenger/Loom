@@ -1,9 +1,83 @@
+pub(crate) mod batch;
+pub(crate) mod collection;
+mod color;
+mod disc;
+pub(crate) mod graphemes;
+mod json;
+mod locale;
+mod numeric;
+#[path = "../spans/mod.rs"]
+pub(crate) mod spans;
+mod text;
+
 use crate::binary::Constants;
 use crate::model::Value::{self, *};
 use crate::operations::{binary, character_count};
 use crate::values::{Arena, COLLECTION_LIMIT, Error, Result, STRING_BYTES, Values};
 use std::cmp::Ordering::{Greater, Less};
 
+pub(crate) fn cost(v: Values<'_>, op: u8, args: &[Value]) -> Result<usize> {
+    let first = args.first().copied().unwrap_or(Null);
+    let size = |value| -> Result<usize> {
+        Ok(match value {
+            String(id) => v.string(id)?.len() >> 5,
+            List(range) => v.list(range)?.len() >> 4,
+            Record(id) => v.record(id)?.0.len() >> 4,
+            Spans(id) => v.spans(id)?.runs.len() >> 4,
+            _ => 0,
+        })
+    };
+    Ok(match op {
+        65..=67 => 256,
+        6..=10 | 16 | 17 | 25..=27 => 0,
+        0 => {
+            if let String(id) = first {
+                v.string(id)?.len() >> 5
+            } else {
+                0
+            }
+        }
+        15 => {
+            let a = v.integer(first).unwrap_or(0);
+            let (lo, hi) = args
+                .get(1)
+                .map_or((0, a), |&b| (a, v.integer(b).unwrap_or(0)));
+            (hi.saturating_sub(lo).clamp(0, COLLECTION_LIMIT as i64) as usize) >> 4
+        }
+        19 | 23 => {
+            let n = size(first)?;
+            n * (usize::BITS - (n << 4).leading_zeros()).max(1) as usize
+        }
+        111 => {
+            if let Record(id) = first {
+                v.record(id)?.0.len()
+            } else {
+                0
+            }
+        }
+        50 | 69 | 70 => {
+            let [String(input), String(pattern), ..] = args else {
+                return Ok(0);
+            };
+            let input = v.string(*input)?;
+            let pattern = v.string(*pattern)?;
+            if input.len() > 4096 || pattern.len() > 128 {
+                return Ok(0);
+            }
+            if pattern.contains('{') {
+                return Err(Error::Unsupported("LoomRegex expanded cost"));
+            }
+            let work = (input.len() + 1) * (pattern.len() + 1);
+            if work <= 65536 { work } else { 0 }
+        }
+        _ => args
+            .iter()
+            .try_fold(0usize, |sum, &item| -> Result<usize> {
+                sum.checked_add(size(item)?)
+                    .ok_or(Error::Limit("builtin work"))
+            })?,
+    })
+}
 pub(crate) fn join(
     v: Values<'_>,
     args: &[Value],
@@ -40,6 +114,14 @@ pub(crate) fn call(
     Ok(match op {
         0 => Int(match a {
             Record(id) => v.record(id)?.0.len() as i64,
+            Spans(id) => {
+                let p = v.spans(id)?;
+                if p.plain {
+                    i64::from(!v.string(p.text)?.is_empty())
+                } else {
+                    p.runs.len() as i64
+                }
+            }
             String(id) => character_count(v.string(id)?)?,
             _ => list.len() as i64,
         }),
@@ -58,8 +140,18 @@ pub(crate) fn call(
             found
         }
         6..=9 | 34..=39 => number(v, op, a, b),
+        2 | 3 | 24 | 31..=33 | 44 | 45 | 96..=100 | 105 | 108 => {
+            return text::call(constants, arena, op, args);
+        }
+        10 | 27 | 49 | 71 | 72 | 77 | 89..=95 => return numeric::call(constants, arena, op, args),
+        29 | 30 | 75 | 76 | 78..=80 | 88 | 110 => return color::call(constants, arena, op, args),
+        74 if matches!(a, String(_)) => return text::call(constants, arena, op, args),
+        19 | 41..=43 | 68 | 73 | 74 => return collection::call(constants, arena, op, args),
+        109 => return disc::call(constants, arena, a),
+        104 => return spans::text_runs(constants, arena, args),
+        55..=60 | 65..=67 | 81..=87 | 102 | 103 => return locale::call(constants, arena, op, args),
         11 => match a {
-            String(id) => Bool(v.string(id)?.contains(&v.text(b)?)),
+            String(id) => Bool(text::find(v.string(id)?, &text::text(v, b)?, 0)? >= 0),
             Record(id) => {
                 let key = v.text(b)?;
                 let mut found = false;
@@ -141,6 +233,60 @@ pub(crate) fn call(
             }
             arena.string(text.replace('#', &value))?
         }
+        61 => {
+            let (String(id), Some(n)) = (a, v.integer(b)) else {
+                return Ok(Null);
+            };
+            let key = v.string(id)?;
+            let other = if key.ends_with("_other") {
+                key.to_owned()
+            } else {
+                format!("{key}_other")
+            };
+            let mut values = vec![n.to_string()];
+            for &arg in args.iter().skip(2) {
+                values.push(v.text(arg)?)
+            }
+            match crate::format::fill(&other, &values) {
+                Some(s) => arena.string(s)?,
+                None => Null,
+            }
+        }
+        40 => {
+            let unit = numeric::random(v.integer(a).unwrap_or(0));
+            if let Some(n) = v.integer(b).filter(|n| *n > 0) {
+                Int((unit * n as f64) as i64)
+            } else {
+                Double(unit)
+            }
+        }
+        106 if !matches!(a, String(id) if (1..=128).contains(&v.string(id)?.len())) => Bool(false),
+        106 => return Err(Error::Unsupported("symbol availability")),
+        107 if !matches!(a,String(id) if !v.string(id)?.is_empty()) => Null,
+        107 => return Err(Error::Unsupported("image dimensions")),
+        111 => {
+            let Record(id) = a else { return Ok(a) };
+            let (keys, values) = v.record(id)?;
+            let fields: Vec<_> = keys.iter().zip(values).map(|(&k, &v)| (k, v)).collect();
+            let String(key) = arena.string("key".into())? else {
+                return Err(Error::InvalidReference);
+            };
+            let String(value) = arena.string("value".into())? else {
+                return Err(Error::InvalidReference);
+            };
+            let mut entries = Vec::with_capacity(fields.len());
+            for (name, item) in fields {
+                entries.push(arena.record(constants, &[key, value], &[String(name), item])?)
+            }
+            arena.list(&entries)?
+        }
+        112 if cfg!(any(target_os = "macos", target_os = "ios")) => {
+            if matches!(a, String(_)) {
+                a
+            } else {
+                Null
+            }
+        }
         15 => {
             let first = v.integer(a).unwrap_or(0);
             let (lo, hi) = if args.len() > 1 {
@@ -171,7 +317,7 @@ pub(crate) fn call(
             }
             sum
         }
-        20 if matches!(a, String(_)) => return Err(Error::Unsupported("grapheme reversal")),
+        20 if matches!(a, String(_)) => return text::call(constants, arena, op, args),
         20 => arena.list(&list.iter().rev().copied().collect::<Vec<_>>())?,
         21 => {
             let List(mut range) = a else { return Ok(Null) };
@@ -222,9 +368,37 @@ pub(crate) fn call(
             }
             Bool(if op == 46 {
                 text.starts_with(part)
+                    && !(part.ends_with('\r') && text[part.len()..].starts_with('\n'))
             } else {
                 text.ends_with(part)
+                    && !(part.starts_with('\n') && text[..text.len() - part.len()].ends_with('\r'))
             })
+        }
+        101 if !matches!(a, String(_)) => Null,
+        101 => return Err(Error::Unsupported("Unicode emoji properties")),
+        112 if !matches!(a, String(_)) => Null,
+        112 => return Err(Error::Unsupported("platform key labels")),
+        50 | 69 | 70 => {
+            let (String(input), String(pattern)) = (a, b) else {
+                return Ok(Null);
+            };
+            if v.string(input)?.len() > 4096 || v.string(pattern)?.len() > 128 {
+                return Ok(Null);
+            }
+            return Err(Error::Unsupported("LoomRegex provider"));
+        }
+        63 => return json::encode(constants, arena, a),
+        51..=54 | 62 | 64 => {
+            let String(id) = a else { return Ok(Null) };
+            let limit = match op {
+                53 => STRING_BYTES / 4 * 3,
+                62 | 64 => 65_536,
+                _ => STRING_BYTES,
+            };
+            if v.string(id)?.len() > limit {
+                return Ok(Null);
+            }
+            return Err(Error::Unsupported("LoomWireBytes provider"));
         }
         _ => return Err(Error::Builtin(op)),
     })
@@ -273,3 +447,6 @@ fn number(v: Values<'_>, op: u8, a: Value, b: Value) -> Value {
         Double(d)
     }
 }
+
+#[cfg(test)]
+mod proof;
