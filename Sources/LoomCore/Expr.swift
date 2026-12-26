@@ -1073,11 +1073,7 @@ public enum VM {
                 stack.append(subscriptValue(base, i))
             case let .unary(op):
                 let v = pop(&stack, bottom)
-                switch op {
-                case .not: stack.append(.bool(!v.isTruthy))
-                case .neg:
-                    if case let .int(i) = v, i != .min { stack.append(.int(0 &- i)) } else { stack.append(.double(-(v.asDouble ?? 0))) }
-                }
+                stack.append(unary(op, v))
             case let .binary(op):
                 let b = pop(&stack, bottom)
                 let a = pop(&stack, bottom)
@@ -1479,11 +1475,6 @@ public enum VM {
         return true
     }
 
-    static func toInt(_ d: Double) -> Value {
-        guard d.isFinite, abs(d) < 9.2e18 else { return .double(d) }
-        return .int(Int(d))
-    }
-
     static let entryShape = LoomShape.builder(["key", "value"])
 
     static func entries(_ value: Value) -> Value {
@@ -1535,15 +1526,6 @@ public enum VM {
         }
     }
 
-    static func numeric(_ a: Value, _ b: Value, _ i: (Int, Int) -> (Int, Bool), _ d: (Double, Double) -> Double) -> Value {
-        if case let .int(x) = a, case let .int(y) = b {
-            let (r, overflow) = i(x, y)
-            return overflow ? .double(d(Double(x), Double(y))) : .int(r)
-        }
-        guard let x = a.asDouble, let y = b.asDouble else { return .null }
-        return .double(d(x, y))
-    }
-
     @inline(__always)
     static func precedes(_ a: Value, _ b: Value, earlier: Bool) -> Bool {
         switch (a, b) {
@@ -1560,15 +1542,10 @@ public enum VM {
     }
 
     static func compare(_ a: Value, _ b: Value) -> Int? {
-        switch (a, b) {
-        case let (.string(x), .string(y)): return x < y ? -1 : (x > y ? 1 : 0)
-        case let (.int(x), .int(y)): return x < y ? -1 : (x > y ? 1 : 0)
-        case let (.int(x), .double(y)): return integerDoubleOrder(x, y)
-        case let (.double(x), .int(y)): return -integerDoubleOrder(y, x)
-        default:
-            guard let x = a.asDouble, let y = b.asDouble else { return nil }
-            return x < y ? -1 : (x > y ? 1 : 0)
-        }
+        if case let .string(x) = a, case let .string(y) = b { return x < y ? -1 : (x > y ? 1 : 0) }
+        if let x = KS(a), let y = KS(b) { return KMath.compare(x, y) }
+        guard let x = a.asDouble, let y = b.asDouble else { return nil }
+        return KMath.compare(.double(x), .double(y))
     }
 
     @inline(__always)
@@ -1593,74 +1570,25 @@ public enum VM {
     }
 
     @inline(__always)
+    static func unary(_ op: UnaryOp, _ a: Value) -> Value {
+        switch op {
+        case .not: return .bool(!a.isTruthy)
+        case .neg: return KMath.negated(KS(number: a)).value
+        }
+    }
+
+    @inline(__always)
     static func binary(_ op: BinaryOp, _ a: Value, _ b: Value) -> Value {
-        switch (a, b) {
-        case let (.int(x), .int(y)): if let r = integers(op, x, y) { return r }
-        case let (.double(x), .double(y)): if let r = doubles(op, x, y) { return r }
-        case let (.int(x), .double(y)):
-            if let r = mixedComparison(op, x, y, integerFirst: true) ?? doubles(op, Double(x), y) { return r }
-        case let (.double(x), .int(y)):
-            if let r = mixedComparison(op, y, x, integerFirst: false) ?? doubles(op, x, Double(y)) { return r }
+        switch a {
+        case let .int(x):
+            if case let .int(y) = b { return KMath.integers(op, x, y).value }
+            if case let .double(y) = b { return KMath.binary(op, .int(x), .double(y)).value }
+        case let .double(x):
+            if case let .double(y) = b { return KMath.doubles(op, x, y).value }
+            if case let .int(y) = b { return KMath.binary(op, .double(x), .int(y)).value }
         default: break
         }
         return mixed(op, a, b)
-    }
-
-    @inline(__always)
-    private static func mixedComparison(_ op: BinaryOp, _ integer: Int, _ number: Double, integerFirst: Bool) -> Value? {
-        switch (op, integerFirst) {
-        case (.eq, _): return .bool(Int(exactly: number) == integer)
-        case (.ne, _): return .bool(Int(exactly: number) != integer)
-        case (.lt, true), (.gt, false): return .bool(integerDoubleOrder(integer, number) < 0)
-        case (.le, true), (.ge, false): return .bool(integerDoubleOrder(integer, number) <= 0)
-        case (.gt, true), (.lt, false): return .bool(integerDoubleOrder(integer, number) > 0)
-        case (.ge, true), (.le, false): return .bool(integerDoubleOrder(integer, number) >= 0)
-        default: return nil
-        }
-    }
-
-    @inline(__always)
-    static func doubles(_ op: BinaryOp, _ x: Double, _ y: Double) -> Value? {
-        switch op {
-        case .add: return .double(x + y)
-        case .sub: return .double(x - y)
-        case .mul: return .double(x * y)
-        case .div: return y != 0 ? .double(x / y) : .null
-        case .lt: return .bool(x < y)
-        case .le: return .bool(!(x > y))
-        case .gt: return .bool(x > y)
-        case .ge: return .bool(!(x < y))
-        case .eq: return .bool(x == y)
-        case .ne: return .bool(x != y)
-        default: return nil
-        }
-    }
-
-    @inline(__always)
-    static func integers(_ op: BinaryOp, _ x: Int, _ y: Int) -> Value? {
-        switch op {
-        case .add:
-            let (r, o) = x.addingReportingOverflow(y)
-            return o ? nil : .int(r)
-        case .sub:
-            let (r, o) = x.subtractingReportingOverflow(y)
-            return o ? nil : .int(r)
-        case .mul:
-            let (r, o) = x.multipliedReportingOverflow(by: y)
-            return o ? nil : .int(r)
-        case .mod:
-            return y == 0 || (x == .min && y == -1) ? .null : .int(x % y)
-        case .eq: return .bool(x == y)
-        case .ne: return .bool(x != y)
-        case .lt: return .bool(x < y)
-        case .le: return .bool(x <= y)
-        case .gt: return .bool(x > y)
-        case .ge: return .bool(x >= y)
-        case .and: return .int(x != 0 ? y : x)
-        case .or: return .int(x != 0 ? x : y)
-        case .coalesce: return .int(x)
-        case .div: return nil
-        }
     }
 
     static func mixed(_ op: BinaryOp, _ a: Value, _ b: Value) -> Value {
@@ -1669,23 +1597,10 @@ public enum VM {
             if case let .string(x) = a { return joined(x, b.text) }
             if case let .string(y) = b { return joined(a.text, y) }
             if case let .list(x) = a, case let .list(y) = b, x.count + y.count <= collectionLimit { return admitted(.list(x + y)) }
-            return numeric(a, b, { $0.addingReportingOverflow($1) }, +)
-        case .sub: return numeric(a, b, { $0.subtractingReportingOverflow($1) }, -)
-        case .mul: return numeric(a, b, { $0.multipliedReportingOverflow(by: $1) }, *)
-        case .div:
-            if case let .int(x) = a, case let .int(y) = b {
-                if y == 0 { return .null }
-                if !(x == .min && y == -1), x % y == 0 { return .int(x / y) }
-            }
-            guard let x = a.asDouble, let y = b.asDouble, y != 0 else { return .null }
-            return .double(x / y)
-        case .mod:
-            if case let .int(x) = a, case let .int(y) = b {
-                if y == 0 || (x == .min && y == -1) { return .null }
-                return .int(x % y)
-            }
-            guard let x = a.asDouble, let y = b.asDouble, y != 0 else { return .null }
-            return .double(x.truncatingRemainder(dividingBy: y))
+            fallthrough
+        case .sub, .mul, .div, .mod:
+            let x = KS(number: a)
+            return x.tag == KS.tNull ? .null : KMath.binary(op, x, KS(number: b)).value
         case .eq: return .bool(equal(a, b))
         case .ne: return .bool(!equal(a, b))
         case .lt: return .bool((compare(a, b) ?? 0) < 0)
@@ -1835,35 +1750,6 @@ public enum VM {
         return below < 0 ? low : above > 0 ? high : value
     }
 
-    static func number(_ fn: Builtin, _ a: Value, _ b: Value) -> Value {
-        switch fn {
-        case .abs:
-            if case let .int(i) = a, i != .min { return .int(Swift.abs(i)) }
-            return a.asDouble.map { .double(Swift.abs($0)) } ?? .null
-        case .round, .floor, .ceil:
-            if case .int = a { return a }
-            guard let number = a.asDouble else { return .null }
-            if fn == .floor { return toInt(number.rounded(.down)) }
-            if fn == .ceil { return toInt(number.rounded(.up)) }
-            return toInt(number.rounded())
-        case .sin: return a.asDouble.map { .double(Foundation.sin($0)) } ?? .null
-        case .cos: return a.asDouble.map { .double(Foundation.cos($0)) } ?? .null
-        case .tan: return a.asDouble.map { .double(Foundation.tan($0)) } ?? .null
-        case .atan2:
-            guard let y = a.asDouble, let x = b.asDouble else { return .null }
-            return .double(Foundation.atan2(y, x))
-        case .sqrt:
-            guard let x = a.asDouble, x >= 0 else { return .null }
-            return .double(x.squareRoot())
-        case .pow:
-            if case let .int(base) = a, case let .int(exponent) = b, let power = integerPower(base, exponent) { return .int(power) }
-            guard let x = a.asDouble, let y = b.asDouble else { return .null }
-            let r = Foundation.pow(x, y)
-            return r.isFinite ? .double(r) : .null
-        default: return .null
-        }
-    }
-
     static func call(_ fn: Builtin, _ args: ValueBuffer, _ env: LoomEnvironment?) -> Value {
         let a0 = args.first ?? .null
         let a1 = args.count > 1 ? args[1] : .null
@@ -1887,7 +1773,7 @@ public enum VM {
             if args.count == 2 { return greatest(a0, a1) }
             return (args.count == 1 ? (a0.asList ?? []) : Array(args)).filter { !$0.isNull }.max { (compare($0, $1) ?? 0) < 0 } ?? .null
         case .abs, .round, .floor, .ceil, .sin, .cos, .tan, .atan2, .sqrt, .pow:
-            return number(fn, a0, a1)
+            return KMath.number(fn, KS(number: a0), KS(number: a1)).value
         case .fixed:
             let digits = Swift.max(0, Swift.min(10, a1.asInt ?? 0))
             if case let .int(integer) = a0 {

@@ -17,30 +17,23 @@ struct KCondition {
         func orders(_ value: Value, _ key: Value) -> Bool? {
             switch value {
             case let .int(x):
-                if case let .int(y) = key { return orders(x, y) }
-                if case let .double(y) = key { return orders(VM.integerDoubleOrder(x, y), 0) }
+                if case let .int(y) = key { return numbers(.int(x), .int(y)) }
+                if case let .double(y) = key { return numbers(.int(x), .double(y)) }
             case let .double(x):
-                if case let .double(y) = key {
-                    switch self {
-                    case .less: return x < y
-                    case .atMost: return !(x > y)
-                    case .greater: return x > y
-                    default: return !(x < y)
-                    }
-                }
-                if case let .int(y) = key { return orders(0, VM.integerDoubleOrder(y, x)) }
+                if case let .double(y) = key { return numbers(.double(x), .double(y)) }
+                if case let .int(y) = key { return numbers(.double(x), .int(y)) }
             default: break
             }
             return nil
         }
 
         @inline(__always)
-        private func orders(_ x: Int, _ y: Int) -> Bool {
+        private func numbers(_ x: KS, _ y: KS) -> Bool {
             switch self {
-            case .less: return x < y
-            case .atMost: return x <= y
-            case .greater: return x > y
-            default: return x >= y
+            case .less: return KMath.lt(x, y).isTruthy
+            case .atMost: return KMath.le(x, y).isTruthy
+            case .greater: return KMath.gt(x, y).isTruthy
+            default: return KMath.ge(x, y).isTruthy
             }
         }
     }

@@ -320,4 +320,47 @@ final class FastTreeTests: XCTestCase {
             }
         }
     }
+
+    private func answers(_ code: [Instr], _ slots: [Value]) -> Set<String> {
+        let variable = Expr(code: code)
+        let constant = Expr(code: code.map { if case let .slot(i) = $0 { return .push(slots[Int(i)]) } else { return $0 } })
+        var answers: Set<String> = []
+        for ex in [variable, constant] {
+            var steps = 0
+            answers.insert("\(VM.interpret(ex, slots, [], nil, [ex], 0, &steps, VMStack.current)) \(steps)")
+            steps = 0
+            if let value = FastTree.build(ex.code)?.eval(slots, [], nil, &steps) { answers.insert("\(value) \(steps)") }
+            for speculate in [true, false] {
+                steps = 0
+                if let value = Kernel.build(0, [ex], speculate: speculate)?.run(slots, ValueBuffer([]), nil, [ex], &steps) { answers.insert("\(value) \(steps)") }
+            }
+        }
+        return answers
+    }
+
+    func testNumbersFollowOneRuleInEveryTier() {
+        let top = Value.double(9_223_372_036_854_775_808), past = Value.int((1 << 53) + 1), even = Value.double(9_007_199_254_740_992), nan = Value.double(.nan)
+        let pairs: [(Value, BinaryOp, Value, Value)] = [
+            (.int(.max), .add, 1, top), (.int(.min), .sub, 1, .double(-9_223_372_036_854_775_808)), (.int(.min), .mul, -1, top), (.int(.min), .div, -1, top), (.int(.min), .mod, -1, .null),
+            (6, .div, 3, 2), (7, .div, 2, 3.5), (1, .div, 0, .null), (1.0, .div, 0.0, .null), (-7, .mod, 3, -1), (7, .mod, 0, .null), (7.5, .mod, 2, 1.5), (7, .mod, 2.0, 1.0), (7, .mod, 0.0, .null),
+            (2, .add, 3, 5), (2.5, .add, 1, 3.5), (2, .mul, 3, 6), (true, .mul, 2.5, 2.5), (7.5, .div, 2, 3.75), (-7.5, .mod, 2, -1.5), (.double(.infinity), .sub, 1, .double(.infinity)),
+            (0, .and, 5, 0), (0, .or, 5, 5), (.null, .coalesce, 0, 0), (true, .ne, true, false), (true, .add, 1, 2.0), (.null, .add, 1, .null), (true, .eq, 1, false), (.null, .lt, 1, false), (.null, .le, .null, false), (.null, .eq, .null, true), (true, .gt, 0, true),
+            (nan, .le, 1, true), (nan, .ge, 1.0, true), (nan, .lt, 1, false), (nan, .eq, nan, false), (nan, .ne, nan, true),
+            (past, .eq, even, false), (past, .gt, even, true), (even, .lt, past, true), (3, .eq, 3.0, true), (0.0, .eq, -0.0, true),
+            ("2.5", .sub, 1, 1.5), ("2", .mul, "3", 6.0), ("x", .sub, 1, .null), ("2", .lt, 10, true), ("x", .lt, 1, false), ("x", .ge, 1, false), ("2", .lt, "10", false), ("2", .eq, 2, false), (.list([1]), .add, 1, .null),
+        ]
+        for (x, op, y, expected) in pairs { XCTAssertEqual(answers([.slot(0), .slot(1), .binary(op)], [x, y]), ["\(expected) 3"], "\(x) \(op) \(y)") }
+        let calls: [(Instr, Value, Value)] = [
+            (.unary(.neg), .int(.min), top), (.unary(.neg), .null, -0.0), (.unary(.neg), "3", -3.0), (.unary(.neg), "x", -0.0), (.unary(.neg), true, -1.0),
+            (.call(.abs, 1), .int(.min), top), (.call(.abs, 1), "-2", 2.0), (.call(.floor, 1), "2.5", 2), (.call(.round, 1), -1.5, -2), (.call(.round, 1), 1e300, 1e300), (.call(.ceil, 1), .null, .null),
+            (.call(.sqrt, 1), -1, .null), (.call(.sqrt, 1), -0.0, -0.0), (.call(.sqrt, 1), 9, 3.0),
+        ]
+        for (step, x, expected) in calls { XCTAssertEqual(answers([.slot(0), step], [x]), ["\(expected) 2"], "\(step) \(x)") }
+        let values: [Value] = [.null, true, false, 0, 3, .int(.min), past, even, -0.0, 2.5, nan, .double(.infinity), "", "2.5", "x", .list([]), .list([1]), .list([1.0]), .record(["a": 1]), .spans(LoomParsedSpans(plain: "3"))]
+        for op in (0...13).compactMap({ BinaryOp(rawValue: $0) }) {
+            for x in values {
+                for y in values { XCTAssertEqual(answers([.slot(0), .slot(1), .binary(op)], [x, y]).count, 1, "\(x) \(op) \(y)") }
+            }
+        }
+    }
 }

@@ -742,14 +742,7 @@ struct KCompiler {
     }
 
     mutating func unary(_ op: UnaryOp, _ a: KV) throws -> KV {
-        if case let .c(x) = a {
-            switch op {
-            case .not: return .c(.bool(!x.isTruthy))
-            case .neg:
-                if case let .int(i) = x, i != .min { return .c(.int(0 &- i)) }
-                return .c(.double(-(x.asDouble ?? 0)))
-            }
-        }
+        if case let .c(x) = a { return .c(VM.unary(op, x)) }
         switch op {
         case .not:
             if scalarish(a) { return .s(try pure(.snot, try toScalar(a))) }
