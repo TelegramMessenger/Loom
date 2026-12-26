@@ -8,6 +8,7 @@ final class SwappedChildren {
     private var children: [(Element, CGPoint)] = []
     private(set) var shown: LaidLook?
     private(set) var old: (look: LaidLook, picture: FlightPicture, swap: LoomChildSwap)?
+    var videos: [ObjectIdentifier: FlightPicture] = [:]
     var range: (start: UInt64, end: UInt64, area: Area)?
 
     init(_ e: Element) { link = e.link }
@@ -23,7 +24,7 @@ final class SwappedChildren {
         (self.turn, link) = (turn, e.link)
         if !follows || old?.swap.isRunning(at: time) == false { old = nil }
         let next = e.layoutChildren.filter { !$0.isLazy }
-        defer { (children, shown, range) = (next.map { ($0, $0.layerFrame.origin) }, look, nil) }
+        defer { (children, shown, range, videos) = (next.map { ($0, $0.layerFrame.origin) }, look, nil, [:]) }
         guard follows, let shown, !children.elementsEqual(next, by: { $0.0 === $1 }) else { return }
         let present = Set(next.map(ObjectIdentifier.init))
         guard children.contains(where: { !present.contains(ObjectIdentifier($0.0)) }) else { return }

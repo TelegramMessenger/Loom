@@ -86,6 +86,33 @@ class DesktopStageTestCase: XCTestCase {
     }
 }
 
+class LayerWindowTestCase: DesktopStageTestCase {
+    var window: LoomViewWindow!
+    var stage: DesktopStage!
+    var size = CGSize(width: 400, height: 300)
+
+    override func tearDown() {
+        Desktop.leaveStage()
+        (window, stage) = (nil, nil)
+        super.tearDown()
+    }
+
+    func openWindow(_ title: String, with view: LoomHostView? = nil) throws {
+        window = LoomViewWindow(size: size)
+        if let view { window.root.addSubview(view) }
+        stage = try DesktopStage(window, title: title)
+        stage.show()
+    }
+
+    func shown(_ key: String) -> [LoomRecord] {
+        guard case let .list(items)? = stage.screen.runtime.value(of: "views") else { return [] }
+        return items.compactMap { item in
+            guard case let .record(record) = item, record[key] != .string("") else { return nil }
+            return record
+        }
+    }
+}
+
 class DesktopStageTextTestCase: DesktopStageTestCase {
     override class func setUp() {
         super.setUp()

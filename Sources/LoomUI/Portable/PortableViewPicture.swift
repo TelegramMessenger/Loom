@@ -14,6 +14,16 @@ extension LoomHostView {
 extension LoomView {
     func capture(scale: CGFloat) -> LoomPixelImage? { LoomViewPicture.image(of: self, in: bounds, scale: scale) }
 
+    @_spi(LoomDesktop) public func withVideoPicture(of element: Element, _ keep: (LoomPixelImage?) -> Void) {
+        func contains(_ layer: SimpleLayer, where matches: (SimpleLayer) -> Bool) -> Bool {
+            matches(layer) || layer.sublayers?.contains { contains($0, where: matches) } == true
+        }
+        guard let view = nativeView(for: element) ?? mountedLayers.first(where: { $0.element === element && $0.isCurrent })?.view,
+              let layer = (view as? LoomLayerView)?.hosted ?? view.layer, contains(layer, where: { $0 is LoomVideoLayer }) else { return }
+        guard !view.isHidden, view.shownOpacity > 0, !contains(layer, where: \.isHeldFromCapture) else { return keep(nil) }
+        keep(view.picture(in: view.bounds))
+    }
+
     func interactionPicture(of element: Element) -> LoomInteractionPicture<LoomPixelImage> {
         let mounted = mountedLayers.first { $0.element === element && $0.isCurrent }
         guard mounted?.layer?.isHeldFromCapture != true, !sequence(first: self as LoomHostView, next: \.superview).contains(where: \.isHeldFromCapture) else { return .supplied(nil) }

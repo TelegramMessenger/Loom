@@ -6,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class UnconsumedWheelStageTests: XCTestCase {
+final class UnconsumedWheelStageTests: LayerWindowTestCase {
     private struct Heard: Equatable {
         var dy: CGFloat = 0
         var phase: LoomEventPhase = []
@@ -14,27 +14,20 @@ final class UnconsumedWheelStageTests: XCTestCase {
         var precise = true
     }
 
-    private let size = CGSize(width: 400, height: 300)
     private let plain = "Rect().fillWidth().fillHeight()"
     private let list = "ScrollView { VStack(spacing: 0) { for i in range(40) { Rect().frame(height: 40) } } }.fillWidth().fillHeight().id(\"list\")"
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
     private var heard: [Heard] = []
 
     override func setUpWithError() throws {
         try super.setUpWithError()
-        DesktopStage.install()
         HeldClock.catchUp()
-        window = LoomViewWindow(size: size)
-        stage = try DesktopStage(window, title: "Loom")
-        stage.show()
+        try openWindow("Loom")
     }
 
     override func tearDown() {
-        Desktop.leaveStage()
         HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
-        (window, stage, heard) = (nil, nil, [])
+        heard = []
         super.tearDown()
     }
 
@@ -126,6 +119,7 @@ final class UnconsumedWheelStageTests: XCTestCase {
     }
 
     func testTheWindowHearsEachStepOnceAlsoWhileTextIsTypedAndTheListStillScrolls() throws {
+        size = CGSize(width: 300, height: 100)
         prepareDesktopText()
         let area = try XCTUnwrap(try show(list).element(id: "list")), editor = LoomTypesetEditor()
         defer { withExtendedLifetime(editor) {} }

@@ -397,6 +397,9 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
         made.runtime.delegate = self
         made.flushed = { [weak self, weak made, transitions = painter.transitions] in
             transitions.flushed($0, animation: $1)
+            #if LOOM_PORTABLE
+            if !$0.formerChildren.isEmpty { self?.keepLeavingVideos($0) }
+            #endif
             if let self, let made, self.type.spoilers.cover(outside: made.runtime.root) { self.spoilersChanged?() }
         }
         made.willMoveRows = { [weak self] in self?.pictureMovingRows($0) }

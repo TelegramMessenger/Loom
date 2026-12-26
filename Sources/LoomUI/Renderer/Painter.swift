@@ -751,7 +751,10 @@ public final class Painter {
                     var canvas = canvas
                     (canvas.scale, canvas.frame, canvas.isFlat) = (scale, Affine(), true)
                     (isCalm, leavesOutProtected) = (false, true)
-                    betweenFrames(embed: nil) {
+                    betweenFrames(embed: { _, element, canvas, rect, radii, _ in
+                        guard let frame = children.videos[ObjectIdentifier(element)] else { return false }
+                        return canvas.image(frame.id, rect, picture: rect, radii, time: 0, tint: nil)
+                    }) {
                         _ = glass.capture {
                             let inner = viewed(e, canvas)
                             for (child, origin) in elements where !self.look(child).skipped {
