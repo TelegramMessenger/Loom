@@ -12,6 +12,7 @@ enum Content {
     Cut,
     Round,
     RoundCut,
+    Pill,
     Faded,
     Grouped,
     Blurred,
@@ -193,6 +194,12 @@ extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
             let (x, y, radius) = if content == Content::Round { (-10., -10., 4.) } else { (8., 8., 12.) };
             loom_round_end(x, y, 80., 50., radius, radius, radius, radius, false);
         }
+        Content::Pill => {
+            loom_round_begin();
+            block(0., 0., 80., 60., 0x204080ff);
+            ring(16., 9.);
+            loom_round_end(8., 6., 50., 20., 10., 10., 10., 10., false);
+        }
         Content::Faded => {
             assert!(loom_fade_begin());
             block(4., 4., 60., 40., 0x208020ff);
@@ -357,7 +364,7 @@ fn each_mark(mut check: impl FnMut(f32)) {
 }
 
 const PLAYING: [Content; 10] = [Content::Bare, Content::Two, Content::Cut, Content::Round, Content::Covered, Content::Apart, Content::Cast, Content::Veiled, Content::Other, Content::Behind];
-const STAGING_AGAIN: [Content; 6] = [Content::RoundCut, Content::Faded, Content::Grouped, Content::Blurred, Content::Mixed, Content::Offbeat];
+const STAGING_AGAIN: [Content; 7] = [Content::RoundCut, Content::Pill, Content::Faded, Content::Grouped, Content::Blurred, Content::Mixed, Content::Offbeat];
 
 fn moment(step: u32) -> f64 {
     10.001 + f64::from(step) * EVERY

@@ -218,8 +218,9 @@ mod tests {
         media::tests::exclusive,
         stage::{
             STAGE, begin, layer::{loom_fade_begin, loom_fade_end, loom_round_begin, loom_round_end}, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next,
-            loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_quad, loom_shadow, reset, soft::{loom_turn_begin, loom_turn_clip, loom_turn_depth, loom_turn_end},
+            loom_path_again, loom_path_begin, loom_path_close, loom_path_cycle, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_path_stroke, loom_quad, loom_shadow, reset, soft::{loom_turn_begin, loom_turn_clip, loom_turn_depth, loom_turn_end},
         },
+        window::staged_at,
     };
 
     const RED: u32 = 0xff0000ff;
@@ -264,6 +265,23 @@ mod tests {
         let row = ((y - top) / (bottom - top) * height as f32) as i32;
         let [b, g, r, a] = draw.data.as_bytes(0).unwrap().as_chunks::<4>().0[(row * width + column) as usize];
         [r, g, b, a]
+    }
+
+    #[test]
+    fn a_wheel_turns_by_itself_only_where_no_round_corner_cuts_it() {
+        let _guard = exclusive();
+        for (y, height, is_held) in [(4., 20., true), (4., 100., true), (40., 100., false)] {
+            start(1.);
+            loom_round_begin();
+            block(-10., -10., 120., 120., BLUE);
+            loom_path_begin();
+            loom_path_move(20., y);
+            loom_path_line(30., y + 10.);
+            assert!(loom_path_cycle([RED; 2].as_slice().into(), staged_at(), 0.04));
+            loom_path_stroke(RED, 3., 1, 1);
+            loom_round_end(0., 0., 100., height, 10., 10., 10., 10., false);
+            assert_eq!(STAGE.with_borrow_mut(|s| s.end_cycles()).is_some(), is_held, "{y} of {height}");
+        }
     }
 
     #[test]

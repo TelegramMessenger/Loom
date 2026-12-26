@@ -23,6 +23,7 @@ pub(super) struct Cycle {
 pub(super) struct Cycling {
     pub(super) item: usize,
     key: u64,
+    shown: Bounds<Pixels>,
     cycle: Cycle,
 }
 
@@ -41,10 +42,10 @@ impl Cycling {
 
 impl Stage {
     pub(super) fn push_path(&mut self, outline: Outline, fill: Fill) {
-        let (item, key, cycle) = (self.frame.items.len(), outline.key, self.cycle.take());
+        let (at, key, area, cycle) = (self.frame.items.len(), outline.key, outline.area, self.cycle.take());
         self.push(None, Shape::Path(outline, fill));
-        if let Some(cycle) = cycle && self.frame.items.len() > item {
-            self.frame.cycles.push(Cycling { item, key, cycle });
+        if let Some(cycle) = cycle && let Some(item) = self.frame.items.get(at) {
+            self.frame.cycles.push(Cycling { item: at, key, shown: area.intersect(&item.clip), cycle });
         }
     }
 
@@ -54,9 +55,10 @@ impl Stage {
         cycles.iter().all(|cycling| {
             depth = depth_after(items.get(at..cycling.item).unwrap_or_default(), depth);
             at = cycling.item;
-            match items.get(at).map(|item| &item.shape) {
-                Some(Shape::Path(outline, Fill::Solid(color))) => {
-                    depth == 0 && outline.key == cycling.key && *color == cycling.color(colors, staged_at()) && !self.layers.reads(&outline.area)
+            match items.get(at) {
+                Some(Item { clip, shape: Shape::Path(outline, Fill::Solid(color)), .. }) => {
+                    let is_whole = cycling.shown.intersect(clip) == cycling.shown;
+                    depth == 0 && is_whole && outline.key == cycling.key && *color == cycling.color(colors, staged_at()) && !self.layers.reads(&outline.area)
                 }
                 _ => false,
             }
