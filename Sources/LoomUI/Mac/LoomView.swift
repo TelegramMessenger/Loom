@@ -1866,7 +1866,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         if !natives.isEmpty { LoomLayerTransaction.joinRunLoopCommit() }
         if groupsControls { LoomLayerTransaction.begin() }
         renderer.slideCurve = renderer.suppressesLayoutAnimations ? nil : curve
-        for r in resumes { renderer.setPinOffset(ObjectIdentifier(r.scroll), r.paused.destination) }
+        for r in resumes { renderer.setPinOffset(ObjectIdentifier(r.scroll), r.flight.destination(in: r.scroll)) }
         let textsPlaced = moved != nil && !insetsChanged && !contentResized && !layoutEngine.hasDeferredResize
         let drawing = LoomUpdateDrawing(scope: scope, change: change, needsLayout: result.needsLayout, removesRows: !removed.isEmpty, hasCurve: curve != nil)
         if let resizedContainers {
@@ -1981,7 +1981,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     private func publishSettlingGeometry(resuming resumes: [Resume]) -> Bool {
         let shown = resumes.map(\.scroll.scrollOffset.y)
-        for resume in resumes { resume.scroll.scrollOffset.y = resume.paused.destination }
+        for resume in resumes { resume.scroll.scrollOffset.y = resume.flight.destination(in: resume.scroll) }
         defer { for (resume, y) in zip(resumes, shown) { resume.scroll.scrollOffset.y = y } }
         return publishSettlingGeometry()
     }
@@ -4921,7 +4921,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         return any
     }
 
-    private typealias Resume = (scroll: Element, layer: ScrollLayer, paused: LoomPausedScroll)
+    private typealias Resume = (scroll: Element, layer: ScrollLayer, flight: LoomScrollFlight, end: Double)
 
     private func suspendNavigations() -> [Resume] {
         guard !renderer.scrolls.isEmpty else { return [] }
@@ -4938,28 +4938,24 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
             if let overshoot = caught.overshoot { l.addResidual(y: overshoot, curve: Renderer.compensationCurve, offset: caught.offset) }
             var p: Element? = s
             while let x = p { x.touched = true; p = x.parent }
-            out.append((s, l, LoomPausedScroll(s, endsAtBottom: n.bottom, target: n.target, end: n.end)))
+            out.append((s, l, .init(to: n.target, shown: s.scrollOffset.y, endsAtBottom: n.bottom, parts: []), n.end))
         }
         return out
     }
 
     private func resumeNavigations(_ resumes: [Resume]) {
-        func navigate(_ s: Element, to target: CGFloat) {
+        for (s, l, flight, end) in resumes {
+            let target = flight.destination(in: s), from = l.content.position.y, left = end - l.localTime
+            guard abs(target - s.scrollOffset.y) > 0.01 else {
+                s.sticksToBottom = flight.endsAtBottom || s.isAtBottom
+                continue
+            }
+            if left > 0.001 { l.extendTrail(s.scrollOffset.y, target, until: end + LoomScrollNavigationPlan.trailPadding) }
             resumingNavigation = true
             navigateScroll(s, by: target - s.scrollOffset.y)
             resumingNavigation = false
-        }
-        for (s, l, paused) in resumes {
-            switch paused.next(at: l.localTime) {
-            case .stay: paused.settle()
-            case let .jump(target): navigate(s, to: target)
-            case let .fly(target, duration):
-                let from = l.content.position.y
-                l.extendTrail(s.scrollOffset.y, target, until: paused.end + LoomScrollNavigationPlan.trailPadding)
-                navigate(s, to: target)
-                installScrollFlight(l, bottom: paused.endsAtBottom, target: s.scrollOffset.y, from: from, to: -target,
-                                    duration: duration, timing: LoomPausedScroll.timing, deadline: paused.end)
-            }
+            guard left > 0.001 else { continue }
+            installScrollFlight(l, bottom: flight.endsAtBottom, target: s.scrollOffset.y, from: from, to: -target, duration: left, timing: LoomScrollFlight.timing, deadline: end)
         }
     }
 

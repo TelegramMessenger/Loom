@@ -80,7 +80,7 @@ extension LoomView {
             index.map { scrolling.moves[$0].reveal?.light?.cancel() }
             return nil
         }
-        let ended = index.map { scrolling.moves.remove(at: $0) }, running = ended?.shown == shown ? ended?.parts ?? [] : []
+        let ended = index.map { scrolling.moves.remove(at: $0) }, running = ended?.flight.shown == shown ? ended?.flight.parts ?? [] : []
         defer { ended?.finish(false) }
         settle(scroll) { reveal.target(in: scroll)?.offset }
 
@@ -101,9 +101,9 @@ extension LoomView {
         let target = reveal.target(in: scroll)?.offset ?? goal.offset, now = LoomHostMotion.now()
         let position = LoomRevealRuntimePlan.startPosition(near: begin.near, currentPositionY: -(left + from - shown), fromOffset: begin.offset)
         let displacement = LoomScrollFlightTiming.revealDisplacement(from: position, target: target, scale: window?.backingScaleFactor ?? LoomRevealRuntimePlan.defaultRasterScale)
-        var parts = begin.near ? running.filter { $0.end > now } : []
-        parts.append(.init(way: -displacement, curve: LoomRevealMotion.curve(near: begin.near), start: now))
-        play(.init(scroll: scroll, to: target, asked: target, endsAtBottom: false, shown: scroll.scrollOffset.y, parts: parts, reveal: reveal))
+        var parts = begin.near ? running.filter { $0.start + $0.curve.duration > now } : []
+        parts.append((way: -displacement, curve: LoomRevealMotion.curve(near: begin.near), start: now))
+        play(.init(scroll: scroll, flight: .init(to: target, shown: scroll.scrollOffset.y, endsAtBottom: false, parts: parts), asked: target, reveal: reveal))
         return begin.near
     }
 

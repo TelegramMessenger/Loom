@@ -163,7 +163,7 @@ final class PortableRevealGlideTests: XCTestCase {
         for step in 0..<20 {
             frame(at: Double(step) * 0.1)
             view.revealMinimally(id: "r\(8 + step)", edge: .bottom, previous: nil)
-            XCTAssertLessThanOrEqual(try XCTUnwrap(view.scrolling.moves.first).parts.count, 4)
+            XCTAssertLessThanOrEqual(try XCTUnwrap(view.scrolling.moves.first).flight.parts.count, 4)
         }
         frame(at: 2.3)
         XCTAssertEqual(scroll.scrollOffset.y, 820)
