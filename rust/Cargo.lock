@@ -38,6 +38,7 @@ dependencies = [
  "loom-shader-program",
  "loom-svg",
  "loom-tiled-import",
+ "loom-wire-bytes",
 ]
 
 [[package]]
