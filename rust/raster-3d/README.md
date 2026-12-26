@@ -1,0 +1,64 @@
+# loom-raster-3d
+
+CPU rendering for prepared Loom3D scenes. The crate has no dependencies and forbids unsafe code.
+
+## Drawing a picture
+
+Create each mesh and texture once. Cloning a handle shares the underlying data. A mesh made with `Mesh::model` accepts one binding per vertex. `Mesh::posed` shares the mesh and takes the current joint matrices. Use `Mesh::smooth_tile` or `Mesh::block_tile` for an already packed terrain page.
+
+```rust
+use loom_raster_3d::{IDENTITY, Instance, Mesh, Renderer, Scene, Surface, Vertex};
+use std::sync::Arc;
+
+fn draw() -> Result<(), loom_raster_3d::Error> {
+    let vertices = [[-1., -1., 0.5], [1., -1., 0.5], [0., 1., 0.5]].map(|position| Vertex {
+        position,
+        normal: [0., 0., 1.],
+        color: u32::MAX,
+        uv: [0., 0.],
+    });
+    let mut scene = Scene::default();
+    scene.instances.push(Instance {
+        mesh: Mesh::new(vertices.into(), vec![0, 1, 2])?,
+        transform: IDENTITY,
+        color: 0xff00_00ff,
+        surface: Surface::default(),
+    });
+    let scene = Arc::new(scene);
+    let mut renderer = Renderer::default();
+    let image = renderer.draw_shared(&scene, 320, 240)?;
+    assert_eq!(image.pixels.len(), 320 * 240 * 4);
+    Ok(())
+}
+```
+
+Matrices contain four columns. Clip depth runs from zero to W. The first row of a picture is the top row. Packed colors are RGBA in little-endian byte order. Supply unpremultiplied background colors and premultiplied RGBA panel pictures. Model UVs use the source model convention. Ordinary meshes use raster UVs.
+
+The returned image borrows the renderer. It contains premultiplied RGBA bytes. In ASCII mode it also contains centre-sample depth, four metadata bytes per pixel and eight entries each for sets and tints. The Swift ASCII pass selects and draws the letters. `animates_grass` and `animates_clouds` describe the latest prepared frame.
+
+`draw_shared` keeps up to five workers and uses the caller as one lane. Workers own their output and scratch buffers. The caller draws bands that workers have yet to claim. A completed call leaves no worker reference to the scene. `draw` takes a borrowed scene and uses scoped threads with disjoint output slices. Both paths reuse projected triangles for unchanged opaque mesh geometry and render all pixels again. `set_lanes(0)` selects by available CPUs and area, up to six lanes and the number of 16-row bands. `release` drops the worker pool and retained buffers.
+
+## Inputs from Swift
+
+The caller resolves visibility, trust budgets, clocks, camera and light transforms, model parts and materials. Supply the shadow projection, eligible contact bounds or capsules, packed terrain, visible grass fields, particle cards, sprite instances, panel pictures and 40 by 64 glyph masks. Glyph masks use the code plus 256 times the weight as their slot. Shader-generated sprite layers can be dense or sparse, behind or in front of the scene. Each sparse layer supplies one premultiplied value per touched pixel.
+
+Document evaluation, image and model loading, simulation, text shaping, procedural generation and the Loom shader machines stay with the caller. Custom material execution and progressive sharpening still use the Swift path. This crate does not change any production caller.
+
+The renderer rejects zero dimensions, sides above 16,384, and outputs above 256 MiB. It admits at most 20,000 instances, four million input triangles, twelve million projected vertices, eight million output triangles and 64 Mi band references. A lower view triangle budget skips whole meshes. Detail limits default to the untrusted profile. The caller still enforces its resource reservations across scenes.
+
+## Verification
+
+From the repository root, with Swift and Rust on the path, run
+
+```sh
+cargo fmt --manifest-path rust/Cargo.toml -p loom-raster-3d --check
+cargo clippy --manifest-path rust/Cargo.toml -p loom-raster-3d --all-targets -- -D warnings
+cargo test --manifest-path rust/Cargo.toml -p loom-raster-3d --release
+python3 rust/raster-3d/compare.py /tmp/loom-raster --save /tmp/loom-raster/frames.bin
+python3 rust/raster-3d/compare.py /tmp/loom-raster --replay /tmp/loom-raster/frames.bin
+python3 rust/raster-3d/compare.py /tmp/loom-raster --bench 11 --rounds 3
+```
+
+Use an empty scratch directory after changing the Swift toolchain. The initial build compiles the portable Loom3D sources and dependencies with `swiftc -O -wmo`. For LoomUI it takes only the needed portable files and the model source protocol. The unmodified renderer produces a length-prefixed little-endian stream of scene data and expected buffers. The Rust example checks every byte, including floating-point bit patterns, on one and six scoped lanes and in the worker pool. `--cases` controls the seeded scenes, with 2,048 by default.
+
+The benchmark compiles an additional temporary Swift module with only the lane count overridden. It compares its output at each lane count with the unmodified renderer before timing. The simple workload draws three boxes. The heavy workload draws 231 spheres. The turn variants alternate two camera positions. Each process warms up for three draws and reports the median of the timed draws. Rounds rotate execution order. The table shows the median of those medians and the largest reported retained buffer capacity across rounds. Memory excludes input assets, thread stacks, allocator overhead and the language runtimes.
