@@ -8,15 +8,13 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class HostedFileDragTests: XCTestCase {
+final class HostedFileDragTests: DesktopStageTextTestCase {
     private let system = (add: FileDrag.add, show: FileDrag.show, draws: Desktop.drawsFrames), files = [FileManager.default.temporaryDirectory.path]
     private let part = CGRect(x: 50, y: 10, width: 30, height: 20), red: [UInt8] = [0, 0, 255, 255], blue: [UInt8] = [255, 0, 0, 255]
     private var asked: [UInt32] = [], shown: [(frame: CGRect, width: Int)] = [], isHeld = true
 
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
-        prepareDesktopText()
         Desktop.drawsFrames = true
         FileDrag.add = { [unowned self] _ in
             asked.append(Desktop.window.id)
@@ -53,10 +51,6 @@ final class HostedFileDragTests: XCTestCase {
     private func press() {
         mouse(0, 40, 30, 0, 0, 0)
         mouse(1, 40, 30, 0, 1, 0)
-    }
-
-    private func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] {
-        Array(image.pixels[y * image.bytesPerRow + x * 4 ..< y * image.bytesPerRow + x * 4 + 4])
     }
 
     func testAFileGoesUnderThePictureThatItsViewGives() throws {

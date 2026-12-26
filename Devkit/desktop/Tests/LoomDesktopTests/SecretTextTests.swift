@@ -5,10 +5,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SecretTextTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 200)
-
-    override func setUp() { prepareDesktopText() }
+final class SecretTextTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 400, height: 200) }
 
     private func open(_ source: String = """
     VStack(alignment: .leading) {
@@ -16,9 +14,7 @@ final class SecretTextTests: XCTestCase {
         Text("plain").id("plain")
     }
     """) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
-        return screen
+        try super.open(source)
     }
 
     private func drawn(_ screen: Screen, _ id: String) throws -> String {

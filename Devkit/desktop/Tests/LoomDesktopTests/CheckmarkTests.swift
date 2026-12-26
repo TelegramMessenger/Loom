@@ -7,16 +7,8 @@ import XCTest
 final class CheckmarkTests: XCTestCase {
     private static let box = "Image(\"box\").checkmark(\"tick\")"
 
-    private struct Stage {
-        let session: LoomLayoutSession
-        let painter: Painter
-
-        init(_ source: String) throws {
-            let document = try LoomCompiler.compile(source), images = try Images(icons: nil, media: nil)
-            let type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            session = LoomLayoutSession(document: document, measurer: type, trust: .app, visibleRowsOnly: true)
-            painter = Painter(type: type, images: images, document: document)
-        }
+    private final class Stage: PaintStage {
+        init(_ source: String) throws { try super.init(source, CGSize(width: 200, height: 100), paper: .clear, trust: .app, visibleRowsOnly: true) }
 
         func paint(at time: Double) -> (marks: [(rect: CGRect, opacity: Double)], wakes: Bool) {
             var marks: [(rect: CGRect, opacity: Double)] = []
@@ -24,12 +16,11 @@ final class CheckmarkTests: XCTestCase {
                 if name == "tick" { marks.append((canvas.t.bounds(rect), canvas.alpha)) }
                 return true
             }
-            painter.time = time
-            let size = CGSize(width: 200, height: 100), wake = painter.paint(session.layout(in: size), size: size, background: .clear)
+            let wake = frame(time)
             return (marks, wake != nil)
         }
 
-        func set(_ name: String, _ value: Bool) { session.runtime.set(name, .bool(value)) }
+        func set(_ name: String, _ value: Bool) { set(name, .bool(value)) }
     }
 
     func testTheCheckmarkGrowsAndFadesAroundTheCenter() throws {

@@ -50,8 +50,6 @@ final class PhysicsTests: ScreenTestCase {
         screen.frame(size, scale: 1, time: time)
     }
 
-    private func element(_ screen: Screen, _ id: String) throws -> Element { try XCTUnwrap(screen.element(withId: id)) }
-
     private func center(_ screen: Screen, _ id: String) throws -> CGPoint {
         let e = try element(screen, id)
         return screen.window(e).apply(CGPoint(x: e.frame.width / 2, y: e.frame.height / 2))

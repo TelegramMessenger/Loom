@@ -9,15 +9,11 @@ import LoomNavigation
 @testable import LoomUI
 #endif
 
-final class FoundTextTests: XCTestCase {
+final class FoundTextTests: DesktopTextTestCase {
     private typealias Glyph = (range: NSRange, rect: CGRect, line: Int)
 
-    override func setUp() { prepareDesktopText() }
-
     private func screen(_ source: String, size: CGSize = CGSize(width: 400, height: 100)) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
-        return screen
+        try open(source, size: size)
     }
 
     private func read(_ source: String, revealed: Bool = false) throws -> (text: String, glyphs: [Glyph], placed: Typesetter.Placed) {

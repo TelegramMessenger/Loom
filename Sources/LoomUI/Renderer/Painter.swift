@@ -125,6 +125,7 @@ public final class Painter {
     public var field: Field?
     var selection: TextSelection?
     var textDrag: TextDrag?
+    var fieldDrop: (field: Field, spot: FieldSpot)?
     var selectionInk: ((Element) -> Ink?)?
     var mountEmoji: (([InlineEmoji.Item], Element, CGPoint, Ink?) -> (() -> [InlineEmoji.Picture?])?)?
     private var shownEmoji: InlineEmoji?
@@ -341,7 +342,7 @@ public final class Painter {
         watch?.begin(at: time)
         defer { watch?.end() }
         raisedTabs = tabs?.hasLens == true ? tabs : nil
-        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && tabs?.isEmpty != false && rowPins?.isFollowing != true && rowMoves.isEmpty && pulses.isEmpty
+        isCalm = tilts.isEmpty && cubes.isEmpty && swipes.isEmpty && presses.isEmpty && pressed == nil && fades.isEmpty && reorder == nil && textDrag?.isActive != true && fieldDrop == nil && tabs?.isEmpty != false && rowPins?.isFollowing != true && rowMoves.isEmpty && pulses.isEmpty
         transitions.begin(root, size: size, scale: scale, at: time, rests: isFixture, blurLimit: (followed?.runtime.trust ?? .app).blurLimit, order: { self.ordered($0) })
         prepareExternalGlassPresses(in: root)
         replays = reusesRows && isCalm && swells.isEmpty && externalGlassPresses.isEmpty && ripples.isEmpty && shakes.isEmpty && bodies == nil && flights == nil
@@ -2523,7 +2524,7 @@ public final class Painter {
 
     private func input(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
         let active = field?.element === e ? field : nil
-        let drop = textDrag?.target.flatMap { $0.field.element === e ? $0 : nil }
+        let drop = (textDrag?.target ?? fieldDrop).flatMap { $0.field.element === e ? $0 : nil }
         let layout = FieldLayout(e, type, field: active ?? (e.kind == .searchField ? nil : drop?.field), texts: texts)
         var c = c
         if let search = layout.search {

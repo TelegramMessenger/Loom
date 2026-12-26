@@ -10,8 +10,6 @@ final class WallpaperTests: XCTestCase {
     private final class Stage: PaintStage {
         init(_ source: String) throws { try super.init(source, CGSize(width: 200, height: 200), paper: .clear) }
 
-        func set(_ slot: String, _ value: Value) { session.runtime.set(slot, value) }
-
         @discardableResult
         func nextFrame(at time: Double) -> Double? { frame(time) }
     }

@@ -8,14 +8,13 @@ import LoomCoreAnimation
 @testable import LoomUI
 import XCTest
 
-final class LayerStageTests: XCTestCase {
+final class LayerStageTests: DesktopStageTestCase {
     private var window: LoomViewWindow!
     private var stage: DesktopStage!
     private let size = CGSize(width: 400, height: 300)
 
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
         HeldClock.catchUp()
     }
 

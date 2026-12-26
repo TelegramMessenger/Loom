@@ -11,15 +11,18 @@ class PaintStage {
     var paper: Ink?
     var before: ((Double) -> Void)?
 
-    init(_ source: String, _ size: CGSize = CGSize(width: 200, height: 160), theme: String = "Day", paper: Ink? = nil, trust: LoomTrust? = nil, follows: Bool = false) throws {
-        let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: theme), images: images)
+    init(_ source: String, _ size: CGSize = CGSize(width: 200, height: 160), theme: String = "Day", paper: Ink? = nil, media: URL? = nil, trust: LoomTrust? = nil, follows: Bool = false, visibleRowsOnly: Bool? = nil) throws {
+        let images = try Images(icons: nil, media: media), type = Typesetter(palette: try Palette(file: nil, name: theme), images: images)
         let document = try trust.map { try LoomCompiler.compile(source, trust: $0) } ?? LoomCompiler.compile(source)
-        session = LoomLayoutSession(document: document, measurer: type, visibleRowsOnly: follows)
+        session = LoomLayoutSession(document: document, measurer: type, trust: trust ?? .app, visibleRowsOnly: visibleRowsOnly ?? follows)
         painter = Painter(type: type, images: images, document: document)
+        if let trust { painter.trusted = trust == .app }
         (self.size, self.paper) = (size, paper)
         if paper == nil { painter.isActive = { true } }
         if follows { painter.follow(session) }
     }
+
+    func set(_ slot: String, _ value: Value) { session.runtime.set(slot, value) }
 
     @discardableResult
     func frame(_ time: Double, _ changes: [String: Value] = [:]) -> Double? {

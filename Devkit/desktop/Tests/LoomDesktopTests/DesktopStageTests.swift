@@ -2805,6 +2805,48 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(screen.files, [])
     }
 
+    func testARaisedDropShieldAndAnImageDropBeatExternalTextInAnEditor() throws {
+        var heard: [String] = []
+        let editorView = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        let editor = LoomTypesetEditor()
+        editor.caretBlinkInterval = 0
+        editor.attach(to: editorView)
+        defer { editor.detach() }
+        editor.setAttributedText(NSAttributedString(string: "hello", attributes: editor.typingAttributes))
+
+        let shield = LoomView(document: try LoomCompiler.compile("""
+        ZStack {
+            Media("editor").fillWidth().fillHeight()
+            Rect().fillWidth().fillHeight().aboveNatives().dropKinds("text,image").onDrop { emit("shield", kinds, text) }
+        }.fillWidth().fillHeight()
+        """), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        shield.media = { _, _ in LoomViewSlot(editorView) }
+        shield.onEmit = { heard.append(([$0] + $1.map(\.text)).joined(separator: " ")) }
+        try show(shield)
+        let screen = stage.screen
+        screen.carry(DraggedContent(text: "note"))
+        XCTAssertTrue(screen.dropFiles(at: CGPoint(x: 40, y: 40)))
+        settle()
+        XCTAssertEqual(heard, ["shield [text] note"])
+        XCTAssertEqual(editor.string, "hello")
+        XCTAssertNil(editor.dropCaretIndex)
+
+        heard = []
+        let chat = LoomView(document: try LoomCompiler.compile("""
+        ZStack {
+            Media("editor").fillWidth().fillHeight()
+        }.fillWidth().fillHeight().dropKinds("files,image").onDrop { emit("chat", kinds) }
+        """), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 80, height: 80), trust: .app)
+        chat.media = { _, _ in LoomViewSlot(editorView) }
+        chat.onEmit = { heard.append(([$0] + $1.map(\.text)).joined(separator: " ")) }
+        try show(chat)
+        stage.screen.carry(DraggedContent(text: "https://example.com", picture: .init(mimeType: "image/png", data: Data([1, 2]))))
+        XCTAssertTrue(stage.screen.dropFiles(at: CGPoint(x: 40, y: 40)))
+        settle()
+        XCTAssertEqual(heard, ["chat [image, text]"])
+        XCTAssertEqual(editor.string, "hello")
+    }
+
     func testAPictureHasTheBoardTypeOfItsFormat() {
         func type(_ name: String) -> String? { DraggedContent.Picture(mimeType: name, data: Data([1]))?.type }
         XCTAssertEqual(["image/png", "image/jpeg", "image/svg+xml", ""].map(type), ["public.png", "public.jpeg", nil, nil])
@@ -5286,23 +5328,10 @@ final class DesktopStageTests: XCTestCase {
         for mask in [shortcut, shortcut | 1, shortcut | 4, 2, 5, 0] { XCTAssertEqual(Screen.mask(Screen.flags(mask)), mask) }
     }
 
-    private final class HidingWindow: LoomRenderWindow {
-        let id: UInt32 = 0
-        var isOccluded = false
-        var screen: Screen? { nil }
-        var shown: [Screen] { [] }
-        var stage: DesktopStage? { nil }
-        var announcements = Announcements()
-
-        func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
-        func retitle(_ title: String) {}
-        func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
-    }
-
     func testAHiddenWindowStopsItsFramesAndAShownOneStartsThemAgain() throws {
         let view = try LoomView(document: LoomCompiler.compile("Rect()"), frame: CGRect(origin: .zero, size: size), trust: .app)
         try show(view)
-        let shown = RenderWindows.current, hiding = HidingWindow()
+        let shown = RenderWindows.current, hiding = TestRenderWindow()
         var ticks = 0, changes = 0
         RenderWindows.current = hiding
         defer { RenderWindows.current = shown }

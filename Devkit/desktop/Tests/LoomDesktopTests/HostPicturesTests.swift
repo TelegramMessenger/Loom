@@ -29,8 +29,6 @@ final class HostPicturesTests: XCTestCase {
         return view
     }
 
-    private func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] { Array(image.pixels[y * image.bytesPerRow + x * 4 ..< y * image.bytesPerRow + x * 4 + 4]) }
-
     func testAViewHasAPictureWithoutAWindow() throws {
         _ = try show("Rect().fill(\"#0000ff\").fillWidth().fillHeight()")
         let image = try XCTUnwrap(pictures.picture(scale: 2))

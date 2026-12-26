@@ -5,29 +5,17 @@ import LoomCore
 import XCTest
 
 final class ContentTransitionTests: XCTestCase {
-    private final class Stage {
-        let session: LoomLayoutSession
-        let painter: Painter
-        private let images: Images
-
+    private final class Stage: PaintStage {
         init(_ source: String) throws {
-            let document = try LoomCompiler.compile(source), images = try Images(icons: nil, media: nil)
-            let type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            type.edges = { _, bytes in bytes.map { Double($0) * 10 } }
-            self.images = images
-            session = LoomLayoutSession(document: document, measurer: type, trust: .app, visibleRowsOnly: true)
-            painter = Painter(type: type, images: images, document: document)
-            painter.changingNodes = document.contentTransitionNodes
+            try super.init(source, CGSize(width: 200, height: 100), paper: .clear, trust: .app, visibleRowsOnly: true)
+            painter.type.edges = { _, bytes in bytes.map { Double($0) * 10 } }
+            painter.changingNodes = session.runtime.document.contentTransitionNodes
         }
 
         func paint(at time: Double) -> Double? {
             painter.type.sweep()
-            let root = session.layout(in: CGSize(width: 200, height: 100))
-            painter.time = time
-            return painter.paint(root, size: CGSize(width: 200, height: 100), background: .clear)
+            return frame(time)
         }
-
-        func set(_ name: String, _ value: Value) { session.runtime.set(name, value) }
 
         func shown() throws -> ShownContent {
             var found: ShownContent?

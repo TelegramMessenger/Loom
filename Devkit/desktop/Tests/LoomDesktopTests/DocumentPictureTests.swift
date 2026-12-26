@@ -6,16 +6,12 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class DocumentPictureTests: XCTestCase {
-    override func setUp() { DesktopStage.install() }
-
+final class DocumentPictureTests: DesktopStageTestCase {
     private func ink(_ body: String, _ size: CGSize = CGSize(width: 40, height: 20), images: [String: LoomPixelImage] = [:]) throws -> LoomContextInk {
         let ink = LoomContextInk(document: try LoomCompiler.compile(body))
         ink.prepare(state: [:], size: size, theme: .light, images: images)
         return ink
     }
-
-    private func pixel(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> [UInt8] { Array(image.pixels[y * image.bytesPerRow + x * 4 ..< y * image.bytesPerRow + x * 4 + 4]) }
 
     func testPicturesMeasureTheirOwnTextOnAnyThread() throws {
         let lock = NSLock()

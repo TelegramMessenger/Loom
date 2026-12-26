@@ -4,11 +4,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class FieldAffixTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 120)
+final class FieldAffixTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 120) }
     private let botName = #".prefix("@").suffix(name == "" ? "" : "bot")"#
-
-    override func setUp() { prepareDesktopText() }
 
     private struct Opened {
         let screen: Screen
@@ -27,12 +25,10 @@ final class FieldAffixTests: XCTestCase {
     }
 
     private func open(_ modifiers: String, name: String = "", width: Int = 200, rightToLeft: Bool = false) throws -> Opened {
-        let source = """
+        let screen = try super.open("""
         state name = "\(name)"
         VStack(alignment: .leading) { TextField("Name of the bot", text: $name)\(modifiers).id("name").frame(width: \(width)) }
-        """
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.frame(size, scale: 1, time: 0)
+        """, rightToLeft: rightToLeft)
         XCTAssertTrue(screen.focus(on: "name"))
         screen.frame(size, scale: 1, time: 0)
         let field = try XCTUnwrap(screen.painter.field)

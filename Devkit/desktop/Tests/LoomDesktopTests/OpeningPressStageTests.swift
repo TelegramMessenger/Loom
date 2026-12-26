@@ -8,21 +8,7 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class OpeningPressStageTests: XCTestCase {
-    private final class Host: LoomRenderWindow {
-        let id: UInt32 = 0
-        var screen: Screen? { nil }
-        var shown: [Screen] { [] }
-        var stage: DesktopStage? { nil }
-        var announcements = Announcements()
-        var redraws = 0
-
-        func perform<T>(_ work: () throws -> T) rethrows -> T { try work() }
-        func retitle(_ title: String) {}
-        func redraw() { redraws += 1 }
-        func dragFiles(_ paths: [String], from screen: Screen, picture: () -> (FlightPicture, CGRect)?) -> Bool { false }
-    }
-
+final class OpeningPressStageTests: DesktopStageTestCase {
     private final class Pane: LoomHostView, PaintedPane {
         var picture: UInt32?
         let cursor: UInt32 = 0
@@ -58,7 +44,6 @@ final class OpeningPressStageTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
         Screen.isWindowActive = { [unowned self] in isActive }
     }
 
@@ -305,7 +290,7 @@ final class OpeningPressStageTests: XCTestCase {
 
     func testAReleaseBesideTheMenuKeepsItOpenAndEndsThePressedLook() throws {
         try open("ZStack(alignment: .topLeading) { Rect().frame(width: 60, height: 40).pressScale(0.9).tapOnPress().onTap { emit(\"open\") }.id(\"opener\") }.fillWidth().fillHeight()")
-        let host = Host(), shown = RenderWindows.current
+        let host = TestRenderWindow(), shown = RenderWindows.current
         RenderWindows.current = host
         defer { RenderWindows.current = shown }
         _ = try pressOpener()

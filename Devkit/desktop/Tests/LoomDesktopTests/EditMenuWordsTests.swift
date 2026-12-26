@@ -4,12 +4,10 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class EditMenuWordsTests: XCTestCase {
-    private let size = CGSize(width: 900, height: 300)
+final class EditMenuWordsTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 900, height: 300) }
     private let russian = ["VoiceOver.Common.Undo": "Отменить", "VoiceOver.Common.Redo": "Повторить", "uRl-iY-unG.title": "Вырезать", "x3v-GG-iWU.title": "Копировать", "gVA-U4-sdL.title": "Вставить",
                            "pa3-QI-u2k.title": "Удалить", "Ruw-6m-B2m.title": "Выбрать все", "Text.Context.Copy.Link": "Копировать ссылку"]
-
-    override func setUp() { prepareDesktopText() }
 
     private func open(_ source: String, _ strings: [String: String]) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], fallback: DefaultEnvironment(strings: strings))

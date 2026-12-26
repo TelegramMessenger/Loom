@@ -4,11 +4,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class TextRollTests: XCTestCase {
-    private let size = CGSize(width: 320, height: 160)
+final class TextRollTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 320, height: 160) }
     private let mono = ".font(size: 30, design: .monospaced)"
-
-    override func setUp() { prepareDesktopText() }
 
     private func stage(_ body: String, state: String = "") throws -> PaintStage {
         try PaintStage("\(state)\nVStack(alignment: .leading) { \(body) }.padding(20)", size)

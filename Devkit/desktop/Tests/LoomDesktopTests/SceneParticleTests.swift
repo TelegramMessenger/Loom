@@ -5,10 +5,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SceneParticleTests: ScreenTestCase {
+final class SceneParticleTests: DesktopTextTestCase {
     override var holdsClock: Bool { true }
-
-    override func setUp() { prepareDesktopText() }
 
     private func scene(_ nodes: String, _ arguments: String = "") -> String {
         "Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: \"#000000\"\(arguments)) { \(nodes) }.frame(width: 200, height: 200)"

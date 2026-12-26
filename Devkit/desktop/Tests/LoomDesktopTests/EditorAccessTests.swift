@@ -7,39 +7,19 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class EditorAccessTests: DesktopStageTextTestCase {
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
-    private var view: LoomView!
-    private var editor: LoomTypesetEditor!
+final class EditorAccessTests: HostedEditorTestCase {
+    override var size: CGSize { CGSize(width: 400, height: 200) }
     private let none = NSRange(location: NSNotFound, length: 0)
 
-    override func tearDown() {
-        Desktop.leaveStage()
-        (editor, view, stage, window) = (nil, nil, nil, nil)
-        super.tearDown()
-    }
-
     private func open(_ text: String, width: CGFloat = 300, height: CGFloat = 60, focused: Bool = true, prepare: (LoomView) -> LoomHostView = { $0 }) throws {
-        window = LoomViewWindow(size: CGSize(width: 400, height: 200))
-        view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 20, y: 30, width: width, height: height), trust: .app)
-        editor = LoomTypesetEditor(attributes: [.font: LoomFont.systemFont(ofSize: 15)])
-        editor.attach(to: view)
-        window.root.addSubview(prepare(view))
-        stage = try DesktopStage(window, title: "Editor")
-        stage.show()
+        try mountEditor(frame: CGRect(x: 20, y: 30, width: width, height: height), attributes: [.font: LoomFont.systemFont(ofSize: 15)], prepare: prepare)
         editor.insert(text, replacing: none)
         editor.setAccessibilityLabel("Message")
         if focused { window.makeFirstResponder(view) }
         draw()
     }
 
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            frame(400, 200, 1, LoomHostClock.now)
-        }
-    }
+    private func draw() { stageFrames(size, 2, step: 0) }
 
     private func nodes(sensitive: Bool = false) -> [Access.Node] { stage.screen.accessNodes(readsSensitive: sensitive) }
     private func field(_ role: Access.Role = .area) throws -> Access.Node {

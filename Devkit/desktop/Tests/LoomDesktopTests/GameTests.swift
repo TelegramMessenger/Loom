@@ -38,8 +38,6 @@ final class GameTests: ScreenTestCase {
         screen.frame(size, scale: 1, time: time)
     }
 
-    private func element(_ screen: Screen, _ id: String) throws -> Element { try XCTUnwrap(screen.element(withId: id)) }
-
     private func shot(_ body: String, scale: Int = 1, _ steps: [String] = []) throws -> Data {
         let screen = try open(Self.art + "ZStack(align: .topLeading) { \(body) }.frame(width: 160, height: 120)")
         return try pictureData(screen, ["--scale", "\(scale)"] + steps)
