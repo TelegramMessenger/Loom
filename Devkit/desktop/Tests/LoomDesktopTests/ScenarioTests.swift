@@ -7,9 +7,7 @@ import XCTest
 
 final class ScenarioTests: XCTestCase {
     private func withMock(_ json: String, _ body: (URL) throws -> Void) throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let file = folder.appendingPathComponent("my.mock.json")
         try Data(json.utf8).write(to: file)
         try body(file)

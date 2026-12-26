@@ -14,28 +14,8 @@ public struct LoomEffectBudget: Equatable {
     public var emitterSeconds: Double
     public var emitterLifetime: Double
     public var emitterParticles: Float
-    public var containers: Int
+    public var containers: Int = 4
     public var continuous: LoomContinuousBudget?
-
-    public init(bodies: Int, joints: Int, particles: Int, runSeconds: Double, framesPerSecond: Double, frameMilliseconds: Double,
-                slowFramesToStop: Int, stepsPerFrame: Int, stepHz: Double, emitters: Int, emitterSeconds: Double,
-                emitterLifetime: Double, emitterParticles: Float, containers: Int = 4, continuous: LoomContinuousBudget? = nil) {
-        self.bodies = bodies
-        self.joints = joints
-        self.particles = particles
-        self.runSeconds = runSeconds
-        self.framesPerSecond = framesPerSecond
-        self.frameMilliseconds = frameMilliseconds
-        self.slowFramesToStop = slowFramesToStop
-        self.stepsPerFrame = stepsPerFrame
-        self.stepHz = stepHz
-        self.emitters = emitters
-        self.emitterSeconds = emitterSeconds
-        self.emitterLifetime = emitterLifetime
-        self.emitterParticles = emitterParticles
-        self.containers = containers
-        self.continuous = continuous
-    }
 
     public static let plugin = LoomEffectBudget(bodies: 300, joints: 100, particles: 300, runSeconds: 2, framesPerSecond: 60,
                                                 frameMilliseconds: 4, slowFramesToStop: 8, stepsPerFrame: 4, stepHz: 120,
@@ -65,22 +45,6 @@ public struct LoomContinuousBudget: Equatable {
     public var sprites: Int
     public var spritePixels: Int
     public var spriteFrames: Int
-
-    public init(movingBodies: Int, staticBodies: Int, framesPerSecond: Double, stepHz: Double, stepsPerFrame: Int,
-                cpuMillisecondsPerSecond: Double, overBudgetSecondsToPause: Int, idleSeconds: Double,
-                sprites: Int, spritePixels: Int, spriteFrames: Int) {
-        self.movingBodies = movingBodies
-        self.staticBodies = staticBodies
-        self.framesPerSecond = framesPerSecond
-        self.stepHz = stepHz
-        self.stepsPerFrame = stepsPerFrame
-        self.cpuMillisecondsPerSecond = cpuMillisecondsPerSecond
-        self.overBudgetSecondsToPause = overBudgetSecondsToPause
-        self.idleSeconds = idleSeconds
-        self.sprites = sprites
-        self.spritePixels = spritePixels
-        self.spriteFrames = spriteFrames
-    }
 
     public static let plugin = LoomContinuousBudget(movingBodies: 64, staticBodies: 256, framesPerSecond: 60, stepHz: 60, stepsPerFrame: 2,
                                                     cpuMillisecondsPerSecond: 40, overBudgetSecondsToPause: 3, idleSeconds: 60,

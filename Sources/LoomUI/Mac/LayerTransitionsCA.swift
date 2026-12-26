@@ -10,24 +10,17 @@ final class LoomCardFlip {
     private static var key = 0
     private static var hasFlips = false
 
-    static func continuousCorners(_ layer: CALayer) -> Bool {
-        if #available(macOS 10.15, *) { return layer.cornerCurve == .continuous }
-        return false
-    }
-
-    private final class Face: CALayer {
+    private final class Face: LoomActionlessCALayer {
         override init() {
             super.init()
             edgeAntialiasingMask = []
         }
         override init(layer: Any) { super.init(layer: layer) }
         required init?(coder: NSCoder) { fatalError() }
-        override func action(forKey event: String) -> CAAction? { NSNull() }
     }
 
     private weak var host: CALayer?
     private let container = Face()
-    private let incoming = Face()
     private var savedFrame: CGRect = .zero
     private var savedIndex: UInt32 = 0
     private weak var savedSuperlayer: CALayer?
@@ -62,17 +55,17 @@ final class LoomCardFlip {
     }
 
     @discardableResult
-    static func start(host: CALayer, from snapshot: CGImage, cornerRadius: CGFloat, continuousCorners: Bool) -> LoomCardFlip? {
+    static func start(host: CALayer, from snapshot: CGImage, cornerRadius: CGFloat) -> LoomCardFlip? {
         finish(on: host)
         guard let superlayer = host.superlayer, let index = superlayer.sublayers?.firstIndex(where: { $0 === host }) else { return nil }
         let flip = LoomCardFlip()
-        flip.begin(host: host, superlayer: superlayer, index: UInt32(index), snapshot: snapshot, cornerRadius: cornerRadius, continuousCorners: continuousCorners)
+        flip.begin(host: host, superlayer: superlayer, index: UInt32(index), snapshot: snapshot, cornerRadius: cornerRadius)
         hasFlips = true
         objc_setAssociatedObject(host, &key, flip, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         return flip
     }
 
-    private func face(_ bounds: CGRect, radius: CGFloat, continuous: Bool) -> (Face, Face) {
+    private func face(_ bounds: CGRect, radius: CGFloat) -> (Face, Face) {
         let face = Face()
         face.frame = bounds
         face.isDoubleSided = false
@@ -88,20 +81,19 @@ final class LoomCardFlip {
         return (face, shade)
     }
 
-    private func begin(host: CALayer, superlayer: CALayer, index: UInt32, snapshot: CGImage, cornerRadius: CGFloat, continuousCorners: Bool) {
+    private func begin(host: CALayer, superlayer: CALayer, index: UInt32, snapshot: CGImage, cornerRadius: CGFloat) {
         self.host = host
         savedSuperlayer = superlayer
         savedIndex = index
         savedFrame = host.frame
         let bounds = CGRect(origin: .zero, size: savedFrame.size)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         container.frame = savedFrame
         container.masksToBounds = false
         var perspective = CATransform3DIdentity
         perspective.m34 = -1.0 / 650.0
         container.sublayerTransform = perspective
-        let (outgoing, outgoingShade) = face(bounds, radius: cornerRadius, continuous: continuousCorners)
+        let (outgoing, outgoingShade) = face(bounds, radius: cornerRadius)
         let image = Face()
         image.frame = bounds
         image.contents = snapshot
@@ -109,12 +101,7 @@ final class LoomCardFlip {
         image.contentsGravity = .resize
         outgoing.addSublayer(image)
         outgoing.addSublayer(outgoingShade)
-        let (_, incomingShade) = face(bounds, radius: cornerRadius, continuous: continuousCorners)
-        incoming.frame = bounds
-        incoming.isDoubleSided = false
-        incoming.masksToBounds = true
-        incoming.cornerRadius = cornerRadius
-        if #available(macOS 10.15, *) { incoming.cornerCurve = .circular }
+        let (incoming, incomingShade) = face(bounds, radius: cornerRadius)
         superlayer.insertSublayer(container, at: index + 1)
         host.removeFromSuperlayer()
         host.frame = bounds
@@ -122,55 +109,41 @@ final class LoomCardFlip {
         incoming.addSublayer(incomingShade)
         container.addSublayer(outgoing)
         container.addSublayer(incoming)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
 
         let shades = LoomCardFlipCurve.shadeValues().map { NSNumber(value: $0) }
         let scales = LoomCardFlipCurve.scaleValues().map { NSNumber(value: $0) }
         let timing = CAMediaTimingFunction(name: .easeOut)
-        CATransaction.begin()
+        LoomLayerTransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in self?.finish() }
-        let scale = CAKeyframeAnimation(keyPath: "transform.scale")
-        scale.values = scales
-        scale.duration = LoomCardFlip.duration
-        scale.timingFunction = timing
+        let scale = CAKeyframeAnimation("transform.scale", values: scales, seconds: LoomCardFlip.duration, curve: timing)
         container.add(scale, forKey: "flipScale")
         for (index, entry) in [(outgoing, outgoingShade), (incoming, incomingShade)].enumerated() {
-            let shade = CAKeyframeAnimation(keyPath: "opacity")
-            shade.values = shades
-            shade.duration = LoomCardFlip.duration
-            shade.timingFunction = timing
+            let shade = CAKeyframeAnimation("opacity", values: shades, seconds: LoomCardFlip.duration, curve: timing)
             entry.1.add(shade, forKey: "flipShade")
             let angles = LoomCardFlipCurve.faceRotationAngles(isOutgoing: index == 0)
             entry.0.transform = CATransform3DMakeRotation(CGFloat(angles.to), 0, 1, 0)
-            let rotation = CABasicAnimation(keyPath: "transform.rotation.y")
-            rotation.fromValue = NSNumber(value: angles.from)
-            rotation.toValue = NSNumber(value: angles.to)
-            rotation.duration = LoomCardFlip.duration
-            rotation.timingFunction = timing
+            let rotation = CABasicAnimation("transform.rotation.y", from: NSNumber(value: angles.from), to: NSNumber(value: angles.to), seconds: LoomCardFlip.duration, curve: timing)
             entry.0.add(rotation, forKey: "flipRotation")
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func finish() {
         guard let host = host else { container.removeFromSuperlayer(); return }
         self.host = nil
         objc_setAssociatedObject(host, &LoomCardFlip.key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        let current = LoomRect(x: host.frame.origin.x, y: host.frame.origin.y, width: host.frame.size.width, height: host.frame.size.height)
-        let saved = LoomRect(x: savedFrame.origin.x, y: savedFrame.origin.y, width: savedFrame.size.width, height: savedFrame.size.height)
-        let restored = LoomCardFlipCurve.restoredFrame(current: current, saved: saved)
-        let target = CGRect(x: restored.origin.x, y: restored.origin.y, width: restored.size.width, height: restored.size.height)
+        LoomLayerTransaction.begin(animated: false)
+        let restored = LoomCardFlipCurve.restoredFrame(current: LoomRect(host.frame), saved: LoomRect(savedFrame))
         host.removeFromSuperlayer()
         if let superlayer = savedSuperlayer, container.superlayer === superlayer, let index = superlayer.sublayers?.firstIndex(where: { $0 === container }) {
             superlayer.insertSublayer(host, at: UInt32(index))
         } else {
             savedSuperlayer?.insertSublayer(host, at: min(savedIndex, UInt32(savedSuperlayer?.sublayers?.count ?? 0)))
         }
-        host.frame = target
+        host.frame = restored.cgRect
         container.removeFromSuperlayer()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 
@@ -209,8 +182,7 @@ final class TextRoll {
         let pen = origin.x
         let smooth = box.key.smooth
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         container.frame = CGRect(origin: .zero, size: box.size)
         if !plan.still.isEmpty {
             let layer = CALayer()
@@ -258,7 +230,7 @@ final class TextRoll {
             }
             if steps > 0 { columns.append(Column(cells: cells, steps: steps, height: height)) }
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func isDrawn(in color: CGColor, scale: CGFloat) -> Bool {
@@ -270,12 +242,7 @@ final class TextRoll {
         guard pw > 0, ph > 0, pw <= LoomRuntimeLimits.bitmapSide, ph <= LoomRuntimeLimits.bitmapSide, let bitmap = LoomBitmap(width: pw, height: ph, space: space) else { return nil }
         let ctx = bitmap.context
         ctx.scaleBy(x: scale, y: scale)
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSubpixelPositioning(true)
-        ctx.setShouldSubpixelPositionFonts(true)
-        ctx.setAllowsFontSmoothing(smooth)
-        ctx.setShouldSmoothFonts(smooth)
+        ctx.configureGlyphs(smooth: smooth)
         ctx.textMatrix = .identity
         ctx.textPosition = CGPoint(x: position.x, y: size.height - position.y)
         line.draw(in: ctx)
@@ -297,8 +264,7 @@ final class TextRoll {
         let progress = TextRollModel.progressSamples(duration: duration, curve: curve)
         let begin = container.convertTime(start, from: nil)
         var first = true
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for column in columns {
             for (step, cell) in column.cells.enumerated() {
                 let morphs = progress.map { TextRoll.morph(CGFloat(step) - CGFloat($0) * CGFloat(column.steps), height: column.height) }
@@ -322,15 +288,14 @@ final class TextRoll {
                 cell.add(opacity, forKey: "rollOpacity")
             }
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         if first { completion() }
     }
 
     func remove() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         container.removeFromSuperlayer()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 
@@ -350,24 +315,22 @@ final class LoomRippleLayer: CALayer {
 
     static func radius(from point: CGPoint, in bounds: CGRect) -> CGFloat {
         LoomRippleGeometry.radius(
-            from: LoomPoint(x: point.x, y: point.y),
-            in: LoomRect(x: bounds.origin.x, y: bounds.origin.y, width: bounds.size.width, height: bounds.size.height)
+            from: LoomPoint(point),
+            in: LoomRect(bounds)
         )
     }
 
     static func grow(in host: CALayer, at point: CGPoint, color: CGColor) -> LoomRippleLayer? {
         let bounds = host.bounds
-        let portableBounds = LoomRect(x: bounds.origin.x, y: bounds.origin.y, width: bounds.size.width, height: bounds.size.height)
-        guard let waveRect = LoomRippleGeometry.waveFrame(from: LoomPoint(x: point.x, y: point.y), in: portableBounds) else { return nil }
+        guard let waveRect = LoomRippleGeometry.waveFrame(from: LoomPoint(point), in: LoomRect(bounds)) else { return nil }
         let ripple = LoomRippleLayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         ripple.frame = bounds
         ripple.cornerRadius = host.cornerRadius
         ripple.loomCopyCornerCurve(from: host)
         ripple.maskedCorners = host.maskedCorners
         ripple.masksToBounds = true
-        ripple.wave.frame = CGRect(x: waveRect.origin.x, y: waveRect.origin.y, width: waveRect.size.width, height: waveRect.size.height)
+        ripple.wave.frame = waveRect.cgRect
         ripple.wave.path = CGPath(ellipseIn: ripple.wave.bounds, transform: nil)
         ripple.wave.fillColor = color
         ripple.addSublayer(ripple.wave)
@@ -375,27 +338,19 @@ final class LoomRippleLayer: CALayer {
         let index = layers.firstIndex { !Renderer.isUnderlay($0) } ?? layers.count
         host.insertSublayer(ripple, at: UInt32(index))
         (host as? LoomLayer)?.hasRipples = true
-        let grow = CABasicAnimation(keyPath: "transform.scale")
-        grow.fromValue = 0.0
-        grow.toValue = 1.0
-        grow.duration = growDuration
-        grow.timingFunction = growCurve
+        let grow = CABasicAnimation("transform.scale", from: 0.0, to: 1.0, seconds: growDuration, curve: growCurve)
         ripple.wave.add(grow, forKey: "grow")
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         return ripple
     }
 
     func fade() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         CATransaction.setCompletionBlock { [weak self] in self?.removeFromSuperlayer() }
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = presentation()?.opacity ?? opacity
-        fade.toValue = 0.0
-        fade.duration = LoomRippleLayer.fadeDuration
+        let fade = CABasicAnimation("opacity", from: presentation()?.opacity ?? opacity, to: 0.0, seconds: LoomRippleLayer.fadeDuration)
         opacity = 0
         add(fade, forKey: "fade")
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 
@@ -422,9 +377,7 @@ extension LoomView {
 public enum LoomLayerConceal {
     public static func hide(_ layers: [CALayer], key: String, safety: CFTimeInterval? = nil) {
         guard !layers.isEmpty else { return }
-        let hide = CABasicAnimation(keyPath: "opacity")
-        hide.fromValue = 0
-        hide.toValue = 0
+        let hide = CABasicAnimation("opacity", from: 0, to: 0)
         if let safety {
             hide.duration = safety
             hide.timingFunction = CAMediaTimingFunction(name: .linear)
@@ -515,9 +468,8 @@ public extension LoomCurve {
     }
 
     internal static func update(_ layers: [(CALayer, [LoomLayerProperty])], curve: LoomCurve?, changes: () -> Void) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
         guard let curve, curve.duration > 0, curve.duration.isFinite else {
             changes()
             for (layer, properties) in layers {

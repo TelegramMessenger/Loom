@@ -10,14 +10,8 @@ final class HoldsFirstTests: XCTestCase {
     private func stage(_ modifiers: String) throws -> (LoomView, FakeImageSource, ImageLayer) {
         let source = FakeImageSource()
         source.synchronous = false
-        let view = LoomView(document: try LoomCompiler.compile("state name = \"peer:one\"\nstate hold = true\nstate side = 40\nVStack { Image(name).frame(width: side, height: side)\(modifiers).id(\"i\") }"), frame: NSRect(x: 0, y: 0, width: 100, height: 100), images: source, trust: .app)
-        view.updateNow()
+        let view = try rendered("state name = \"peer:one\"\nstate hold = true\nstate side = 40\nVStack { Image(name).frame(width: side, height: side)\(modifiers).id(\"i\") }", width: 100, height: 100, images: source, trust: .app)
         return (view, source, try XCTUnwrap(view.element(id: "i")?.renderObject as? ImageLayer))
-    }
-
-    private func set(_ view: LoomView, _ name: String, _ value: Value) {
-        view.runtime.set(name, value)
-        view.updateNow()
     }
 
     private func shown(_ layer: ImageLayer) -> CGImage? { layer.paintedContents.map { $0 as! CGImage } }

@@ -8,9 +8,7 @@ final class InteractionProxyTests: XCTestCase {
     private func makeView(_ source: String, images: [String: CGImage] = [:]) throws -> LoomView {
         var theme = LoomTheme.light
         theme.images = { images[$0] }
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: theme, frame: CGRect(x: 0, y: 0, width: 120, height: 120))
-        view.updateNow()
-        return view
+        return try rendered(source, width: 120, height: 120, theme: theme)
     }
 
     private func pixels(_ image: CGImage) throws -> Data {

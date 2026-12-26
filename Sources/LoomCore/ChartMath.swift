@@ -44,31 +44,11 @@ public enum ChartMath {
     }
 
     public static func lowerBound(_ sorted: [Double], target: Double) -> Int {
-        var lo = 0
-        var hi = sorted.count
-        while lo < hi {
-            let mid = (lo + hi) >> 1
-            if sorted[mid] < target {
-                lo = mid + 1
-            } else {
-                hi = mid
-            }
-        }
-        return lo
+        sorted.prefixEnd { $0 < target }
     }
 
     public static func upperBound(_ sorted: [Double], target: Double) -> Int {
-        var lo = 0
-        var hi = sorted.count
-        while lo < hi {
-            let mid = (lo + hi) >> 1
-            if sorted[mid] <= target {
-                lo = mid + 1
-            } else {
-                hi = mid
-            }
-        }
-        return lo
+        sorted.prefixEnd { $0 <= target }
     }
 
     public static func visibleYRange(

@@ -51,11 +51,10 @@ public enum LoomHostedKeyframes {
         let now = CACurrentMediaTime()
         let isolated = mask != nil || timeline != nil
         if isolated {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             if let timeline { CATransaction.setAnimationTimingFunction(timeline) }
         }
-        defer { if isolated { CATransaction.commit() } }
+        defer { if isolated { LoomLayerTransaction.commit() } }
         for (index, channel) in plan.channels.enumerated() {
             let host: CALayer = channel.track == "strokeEnd" ? (mask ?? layer) : layer
             let values = objects(channel.samples, color: color)
@@ -78,10 +77,9 @@ public enum LoomHostedKeyframes {
             guard let lifetime = plan.strokeMaskLifetime else { return true }
             DispatchQueue.main.asyncAfter(deadline: .now() + lifetime) { [weak layer, weak mask] in
                 guard let layer, let mask, layer.mask === mask else { return }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomLayerTransaction.begin(animated: false)
                 layer.mask = nil
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
             }
         }
         return true
@@ -117,10 +115,7 @@ public extension LoomHostedKeyframes {
         guard let pictures = LoomHostedPictures(spec, count: frames.count) else { layer.contents = nil; return }
         layer.contents = frames[pictures.shown]
         guard let playback = pictures.playback else { return }
-        let animation = CAKeyframeAnimation(keyPath: "contents")
-        animation.values = frames
-        animation.calculationMode = .discrete
-        animation.duration = playback.duration
+        let animation = CAKeyframeAnimation("contents", values: frames, seconds: playback.duration, mode: .discrete)
         if playback.repeats {
             animation.repeatCount = .infinity
             animation.isRemovedOnCompletion = false
@@ -162,7 +157,7 @@ extension NSEvent: LoomInputEvent {
 
     public var rawScrollDelta: (x: Double, y: Double, count: Int) {
         guard let source = cgEvent else { return (Double(scrollingDeltaX), Double(scrollingDeltaY), 0) }
-        return LoomInputEventsPolicy.rawScrollDelta(axis2: source.getIntegerValueField(.scrollWheelEventPointDeltaAxis2), axis1: source.getIntegerValueField(.scrollWheelEventPointDeltaAxis1), count: source.getIntegerValueField(.scrollWheelEventScrollCount), fallbackX: Double(scrollingDeltaX), fallbackY: Double(scrollingDeltaY))
+        return (Double(source.getIntegerValueField(.scrollWheelEventPointDeltaAxis2)), Double(source.getIntegerValueField(.scrollWheelEventPointDeltaAxis1)), Int(source.getIntegerValueField(.scrollWheelEventScrollCount)))
     }
 }
 
@@ -278,25 +273,13 @@ public struct LoomAppKitInput: LoomInputHost {
     public func capturePointer(in window: LoomHostWindow, lost: @escaping () -> Void) -> LoomEventMonitor {
         let window = window as? NSWindow, enablesMoves = window?.acceptsMouseMovedEvents == false
         if enablesMoves { window?.acceptsMouseMovedEvents = true }
-        let monitor = NotificationMonitor { [weak window] in if LoomInputEventsPolicy.restoresMouseMovedEvents(wasDisabled: enablesMoves) { window?.acceptsMouseMovedEvents = false } }
+        let monitor = NotificationMonitor { [weak window] in if enablesMoves { window?.acceptsMouseMovedEvents = false } }
         monitor.observe([NSWindow.didResignKeyNotification, NSWindow.willBeginSheetNotification, NSWindow.willCloseNotification, NSWindow.didMiniaturizeNotification],
-                        of: window, on: .main) { notification in
-            if LoomInputEventsPolicy.losesCapture(windowResignedKey: notification.name == NSWindow.didResignKeyNotification,
-                                                  sheetWillBegin: notification.name == NSWindow.willBeginSheetNotification,
-                                                  windowWillClose: notification.name == NSWindow.willCloseNotification,
-                                                  windowMiniaturized: notification.name == NSWindow.didMiniaturizeNotification,
-                                                  windowVisible: true, applicationResigned: false, applicationWillTerminate: false) { lost() }
-        }
+                        of: window, on: .main) { _ in lost() }
         monitor.observe([NSWindow.didChangeOcclusionStateNotification], of: window, on: .main) { [weak window] _ in
-            if LoomInputEventsPolicy.losesCapture(windowResignedKey: false, sheetWillBegin: false, windowWillClose: false,
-                                                  windowMiniaturized: false, windowVisible: window?.occlusionState.contains(.visible) == true,
-                                                  applicationResigned: false, applicationWillTerminate: false) { lost() }
+            if window?.occlusionState.contains(.visible) != true { lost() }
         }
-        monitor.observe([NSApplication.willResignActiveNotification, NSApplication.didResignActiveNotification, NSApplication.willTerminateNotification], on: .main) { notification in
-            if LoomInputEventsPolicy.losesCapture(windowResignedKey: false, sheetWillBegin: false, windowWillClose: false, windowMiniaturized: false,
-                                                  windowVisible: true, applicationResigned: notification.name == NSApplication.willResignActiveNotification || notification.name == NSApplication.didResignActiveNotification,
-                                                  applicationWillTerminate: notification.name == NSApplication.willTerminateNotification) { lost() }
-        }
+        monitor.observe([NSApplication.willResignActiveNotification, NSApplication.didResignActiveNotification, NSApplication.willTerminateNotification], on: .main) { _ in lost() }
         return monitor
     }
 
@@ -351,10 +334,9 @@ extension LoomNativeMotion {
             let from = layer.presentation() ?? layer
             let position = from.position
             let bounds = from.bounds
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             view.frame = frame
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             layer.add(curve.animation(keyPath: "position", from: NSValue(point: position), to: NSValue(point: layer.position)), forKey: "position")
             layer.add(curve.animation(keyPath: "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds)), forKey: "bounds")
         case let .timing(name):
@@ -383,7 +365,7 @@ extension LoomNativeMotion {
             animation.isRemovedOnCompletion = false
             layer.add(animation, forKey: key)
         }
-        CATransaction.begin()
+        LoomLayerTransaction.begin()
         CATransaction.setCompletionBlock { [weak view] in
             guard let view else { return }
             if !live(view) { view.removeFromSuperview() }
@@ -394,7 +376,7 @@ extension LoomNativeMotion {
         if let (factor, curve) = plan.scale {
             retire(curve.animation(keyPath: "transform", from: NSValue(caTransform3D: layer.transform), to: NSValue(caTransform3D: CATransform3D(Self.scaledTransform(factor, size: layer.bounds.size, anchor: layer.anchorPoint)))), Self.retireScaleKey)
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 
@@ -431,16 +413,7 @@ public final class LoomRowMotion {
         public let isLayerless: Bool
         public let natives: [CALayer]
         public var hostedView: NSView?
-        public var isClipping: Bool
-
-        public init(layers: [CALayer], frame: CGRect, isLayerless: Bool, natives: [CALayer], hostedView: NSView? = nil, isClipping: Bool = false) {
-            self.layers = layers
-            self.frame = frame
-            self.isLayerless = isLayerless
-            self.natives = natives
-            self.hostedView = hostedView
-            self.isClipping = isClipping
-        }
+        public var isClipping: Bool = false
     }
 
     private var depth = 0
@@ -535,7 +508,7 @@ public final class LoomRowMotion {
         func settled(_ layer: CALayer) -> CGRect? {
             Self.frame(of: layer, presented: false, in: root)?.offsetBy(dx: 0, dy: held)
         }
-        CATransaction.begin()
+        LoomLayerTransaction.begin()
         for (id, target) in targets {
             let previous = captured[id]
             let step = policy.step(of: id, in: motion, captured: previous, target: target.frame, hosted: target.hostedView != nil, down: down)
@@ -589,7 +562,7 @@ public final class LoomRowMotion {
             layer.opacity = 0
             fadeOutGhost(layer, id: id)
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func fadeIn(_ layer: CALayer) {
@@ -613,12 +586,7 @@ public final class LoomRowMotion {
     }
 
     private static func opacity(from: Float, to: Float, duration: Double) -> CABasicAnimation {
-        let animation = CABasicAnimation(keyPath: "opacity")
-        animation.fromValue = NSNumber(value: from)
-        animation.toValue = NSNumber(value: to)
-        animation.duration = duration
-        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        animation.isRemovedOnCompletion = true
+        let animation = CABasicAnimation("opacity", from: NSNumber(value: from), to: NSNumber(value: to), seconds: duration, curve: .init(name: .easeOut))
         animation.fillMode = .forwards
         return animation
     }
@@ -632,13 +600,12 @@ public final class LoomRowMotion {
         let start = region(old)
         let end = region(row.height)
         let mask = reused ?? CALayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         mask.name = Self.clipKey
         mask.backgroundColor = NSColor.black.cgColor
         mask.frame = end
         layer.mask = mask
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         let bounds = Self.boundsAnimation(from: CGRect(origin: .zero, size: start.size), to: CGRect(origin: .zero, size: end.size))
         let position = Self.positionAnimation(from: CGPoint(x: start.midX, y: start.midY), to: CGPoint(x: end.midX, y: end.midY))
         let group = CAAnimationGroup()
@@ -702,16 +669,12 @@ public final class LoomRowMotion {
     }
 
     private static func boundsAnimation(from start: CGRect, to end: CGRect) -> CABasicAnimation {
-        let animation = CABasicAnimation(keyPath: "bounds")
-        animation.fromValue = NSValue(rect: start)
-        animation.toValue = NSValue(rect: end)
+        let animation = CABasicAnimation("bounds", from: NSValue(rect: start), to: NSValue(rect: end))
         return animation
     }
 
     public static func positionAnimation(from start: CGPoint, to end: CGPoint) -> CABasicAnimation {
-        let animation = CABasicAnimation(keyPath: "position")
-        animation.fromValue = NSValue(point: start)
-        animation.toValue = NSValue(point: end)
+        let animation = CABasicAnimation("position", from: NSValue(point: start), to: NSValue(point: end))
         return animation
     }
 
@@ -724,12 +687,8 @@ public final class LoomRowMotion {
     }
 
     public static func verticalKeyframes(values: [NSValue], keyTimes: [NSNumber], duration: Double) -> CAKeyframeAnimation {
-        let animation = CAKeyframeAnimation(keyPath: "position")
-        animation.values = values
-        animation.keyTimes = keyTimes
-        animation.calculationMode = .linear
+        let animation = CAKeyframeAnimation("position", values: values, times: keyTimes, seconds: duration)
         animation.isAdditive = true
-        animation.duration = duration
         return animation
     }
 
@@ -789,11 +748,6 @@ public final class LoomRowMotion {
             node = current.superlayer
         }
         return nil
-    }
-
-    public static func hostedTarget(_ view: NSView, root: CALayer, presented: Bool) -> Target? {
-        guard view.superview != nil, let layer = view.layer, let frame = frame(of: layer, presented: presented, in: root) else { return nil }
-        return Target(layers: [layer], frame: frame, isLayerless: false, natives: [], hostedView: view)
     }
 
     public static func drawnTarget(of element: Element, view: some LoomRowMotionHost, root: CALayer, presented: Bool) -> Target? {

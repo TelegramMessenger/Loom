@@ -20,12 +20,12 @@ final class WindowReturnTests: XCTestCase {
     }
 
     private func timed() throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state fired = false
         state ticks = 0
         on run { after(0.2) { fired = true } every(0.04) { ticks += 1 } }
         Text(fired ? "yes" : "no")
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        """, width: 200, height: 100, trust: .app)
         return view
     }
 
@@ -107,7 +107,7 @@ final class WindowReturnTests: XCTestCase {
     }
 
     func testAnUntrustedDocumentCannotKeepTimers() throws {
-        let view = LoomView(document: try LoomCompiler.compile("meta keepsTimers = true\nText(\"x\")"), frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .untrusted)
+        let view = try loomView("meta keepsTimers = true\nText(\"x\")", width: 200, height: 100, trust: .untrusted)
         XCTAssertFalse(view.keepsTimers)
         XCTAssertTrue(try kept().keepsTimers)
     }

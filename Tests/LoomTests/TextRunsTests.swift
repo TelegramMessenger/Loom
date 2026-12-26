@@ -5,8 +5,7 @@ import XCTest
 
 final class TextRunsTests: XCTestCase {
     private func runs(_ text: String, _ marks: Value, base: Value = .null) throws -> [Value] {
-        let doc = try LoomCompiler.compile("state text = \"\"\nstate marks = []\nstate base = nil\nstate out = []\non run { out = base == nil ? textRuns(text, marks) : textRuns(text, marks, base) }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc, initialState: ["text": .string(text), "marks": marks, "base": base])
+        let runtime = try loomRuntime("state text = \"\"\nstate marks = []\nstate base = nil\nstate out = []\non run { out = base == nil ? textRuns(text, marks) : textRuns(text, marks, base) }\nText(\"\")", state: ["text": .string(text), "marks": marks, "base": base])
         _ = runtime.handle("run")
         return runtime.value(of: "out")?.asList ?? []
     }

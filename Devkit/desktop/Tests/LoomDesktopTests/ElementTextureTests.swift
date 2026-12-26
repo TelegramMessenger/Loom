@@ -1,4 +1,3 @@
-import CLoomHost
 import Foundation
 import LoomCompiler
 @testable import LoomCore
@@ -41,10 +40,7 @@ final class ElementTextureTests: XCTestCase {
     private func pixels(_ reader: String, of source: String = halves, trust: LoomTrust = .app, at places: [Int] = [5, 15]) throws -> [[UInt8]] {
         let page = "HStack(spacing: 0) { ZStack { \(source) }.frame(width: 20, height: 20).opacity(0) \(reader) }.frame(width: 40, height: 20).background(\"#000000\")"
         let screen = try Screen(document: LoomCompiler.compile(Self.shaders + page, trust: .app), title: "", size: CGSize(width: 40, height: 20), state: [:], trust: trust)
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["element.loom", "--shot", file.path, "--scale", "1"])))
-        let bytes = try DocumentShaderTests.unpacked(Data(contentsOf: file), 40, 20)
+        let bytes = try DocumentShaderTests.unpacked(pictureData(screen, ["--scale", "1"]), 40, 20)
         return places.map { x in Array(bytes[(10 * 40 + 20 + x) * 4..<(10 * 40 + 21 + x) * 4]) }
     }
 

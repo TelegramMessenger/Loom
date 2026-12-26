@@ -5,16 +5,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class SceneKeyRoutingTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-        Loom3D.headless = true
-    }
-
-    override func tearDown() {
-        Loom3D.headless = false
-    }
-
+final class SceneKeyRoutingTests: Headless3DTestCase {
     static let host = LoomLibrary(name: "host", summary: "Test host.", functions: [
         LoomFunction("pass", [], kind: .action, summary: "Leave the key to the app.")
     ])

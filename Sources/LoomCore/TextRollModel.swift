@@ -84,12 +84,6 @@ public enum TextRollModel {
         public let offsetY: Double
         public let scale: Double
         public let opacity: Float
-
-        public init(offsetY: Double, scale: Double, opacity: Float) {
-            self.offsetY = offsetY
-            self.scale = scale
-            self.opacity = opacity
-        }
     }
 
     public static let offsetFactor: Double = 0.6

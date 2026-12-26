@@ -54,11 +54,6 @@ public struct LoomTimePickerState {
     public struct Entry: Equatable {
         public let time: LoomTimeValue
         public let advances: Bool
-
-        package init(time: LoomTimeValue, advances: Bool) {
-            self.time = time
-            self.advances = advances
-        }
     }
 
     private static let tab: UInt16 = 48, escape: UInt16 = 53

@@ -38,9 +38,7 @@ final class OutsideGlassPressTests: XCTestCase {
     override func tearDown() {
         stage = nil
         Desktop.drawsFrames = drawsFrames
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         GlassClock.override = nil
         super.tearDown()
     }

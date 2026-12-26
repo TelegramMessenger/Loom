@@ -15,11 +15,7 @@ package struct ModalMotion {
         }
 
         package func remaining(at time: Double) -> CGFloat {
-            if self.damping < 1 {
-                let dampedOmega = self.omega * sqrt(1 - self.damping * self.damping)
-                return CGFloat(exp(-self.damping * self.omega * time) * (cos(dampedOmega * time) + self.damping * self.omega / dampedOmega * sin(dampedOmega * time)))
-            }
-            return CGFloat((1 + self.omega * time) * exp(-self.omega * time))
+            CGFloat(LoomResidualCurve.remaining(omega: omega, damping: damping, at: time))
         }
 
         package func remainingVelocity(at time: Double) -> CGFloat {

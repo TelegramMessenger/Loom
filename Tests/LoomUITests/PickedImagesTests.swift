@@ -24,12 +24,7 @@ private final class ThumbSource: LoomImageSource {
     func hasReadyImage(_ name: String, size: CGSize, scale: CGFloat, options: LoomImageOptions) -> Bool { name == "peer:1" }
 }
 
-final class PickedImagesTests: XCTestCase {
-    override class func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
+final class PickedImagesTests: LoomUITestCase {
     static func image(side: Int = 8) -> CGImage {
         let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         ctx.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
@@ -108,11 +103,8 @@ final class PickedImagesTests: XCTestCase {
             let name = store.add(image)
             weakImage = image
             weakStore = store
-            let doc = try Document(data: LoomCompiler.compile("state photo = \"\"\nZStack { Image(photo).frame(width: 52, height: 52).id(\"p\") }").encoded())
-            let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 100, height: 100), images: store, trust: .app)
-            let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = v
+            let v = try loomView("state photo = \"\"\nZStack { Image(photo).frame(width: 52, height: 52).id(\"p\") }", width: 100, height: 100, images: store, trust: .app, encoded: true)
+            let window = makeWindow(v)
             v.runtime.set("photo", .string(name))
             v.updateNow()
             XCTAssertNotNil((v.element(id: "p")?.renderObject as? CALayer)?.contents)

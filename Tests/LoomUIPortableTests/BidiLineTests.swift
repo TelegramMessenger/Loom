@@ -1,3 +1,4 @@
+import LoomCore
 import XCTest
 @testable import LoomUI
 
@@ -58,9 +59,9 @@ final class BidiLineTests: XCTestCase {
     }
 
     func testRightToLeftScalars() {
-        XCTAssertTrue(LoomBidiLine.isRightToLeft("\u{05D0}"))
-        XCTAssertTrue(LoomBidiLine.isRightToLeft("\u{0627}"))
-        XCTAssertFalse(LoomBidiLine.isRightToLeft("a"))
-        XCTAssertFalse(LoomBidiLine.isRightToLeft("Я"))
+        XCTAssertTrue(LoomTextDirection.startsRightToLeft("\u{05D0}"))
+        XCTAssertTrue(LoomTextDirection.startsRightToLeft("\u{0627}"))
+        XCTAssertFalse(LoomTextDirection.startsRightToLeft("a"))
+        XCTAssertFalse(LoomTextDirection.startsRightToLeft("Я"))
     }
 }

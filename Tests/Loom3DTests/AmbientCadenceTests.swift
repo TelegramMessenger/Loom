@@ -6,22 +6,16 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class AmbientCadenceTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class AmbientCadenceTests: Loom3DTestCase {
     func testAmbientOnlyScenesRunAt60HzUntilTheUserActs() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state z = 8
         Scene3D(camera: .perspective(fov: 40, position: [0, 4, z], target: [0, 0, 0]), background: "#000") {
             Light(.directional, intensity: 1, direction: [0, -1, -0.5])
             Mesh(.box).material(.glyphs("#ffffff", live: ["rate": 0.5])).sway(amount: 0.2)
             Mesh(.plane).size([8, 1, 8]).material(.water("#246"))
         }.frame(width: 200, height: 150)
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 150), trust: .app)
+        """, width: 200, height: 150)
         view.startSources()
         view.updateNow()
         let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
@@ -46,7 +40,7 @@ final class AmbientCadenceTests: XCTestCase {
     }
 
     func testIdleFpsLetsATickingSceneSlowDownUntilInput() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state quiet = true
         state t = 0.0
         on tick(dt) { t += dt }
@@ -54,8 +48,7 @@ final class AmbientCadenceTests: XCTestCase {
             Light(.directional, intensity: 1, direction: [0, -1, -0.5])
             Mesh(.box).position([0, t * 0, 0])
         }.frame(width: 200, height: 150)
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 150), trust: .app)
+        """, width: 200, height: 150)
         view.startSources()
         view.updateNow()
         let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))

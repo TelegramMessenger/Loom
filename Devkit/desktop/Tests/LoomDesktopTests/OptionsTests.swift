@@ -29,9 +29,7 @@ final class OptionsTests: XCTestCase {
     }
 
     func testThemeOptionUsedAsInputTextKeepsTheFixtureTheme() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let screen = folder.appendingPathComponent("fixture.loom").path
         try Data(#"{"fixture":{"theme":"Night"}}"#.utf8).write(to: folder.appendingPathComponent("desktop.json"))
 
@@ -44,9 +42,7 @@ final class OptionsTests: XCTestCase {
     }
 
     func testCustomMockDoesNotInheritFixtureScenario() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let screen = folder.appendingPathComponent("fixture.loom").path
         let customMock = folder.appendingPathComponent("custom.json").path
         try Data(#"{"fixture":{"mock":"bundled.json","scenario":"user"}}"#.utf8)

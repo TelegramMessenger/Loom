@@ -5,22 +5,6 @@ import XCTest
 @testable import LoomTools
 
 final class UserPreludeHostTests: XCTestCase {
-    final class Counter {
-        private let lock = NSLock()
-        private var main = 0
-        private var background = 0
-        func record() {
-            lock.lock()
-            if Thread.isMainThread { main += 1 } else { background += 1 }
-            lock.unlock()
-        }
-        var counts: (main: Int, background: Int) {
-            lock.lock()
-            defer { lock.unlock() }
-            return (main, background)
-        }
-    }
-
     let key = Data((0..<32).map { UInt8(truncatingIfNeeded: $0 &* 11 &+ 5) })
     let prelude = """
     let pageInset = 20

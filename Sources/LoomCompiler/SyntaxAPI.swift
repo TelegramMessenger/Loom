@@ -332,52 +332,24 @@ public enum LoomSyntax {
     }
 
     private static func skipWhitespace(_ source: String, from index: String.UTF8View.Index) -> String.UTF8View.Index {
-        let utf8 = source.utf8
-        let end = utf8.endIndex
-        var i = index
-        while i < end {
-            let b = utf8[i]
-            if b < 0x80 {
-                if b == 0x20 || (b >= 0x09 && b <= 0x0D) {
-                    i = utf8.index(after: i)
-                } else {
-                    break
-                }
-            } else if let scalarIndex = i.samePosition(in: source.unicodeScalars) {
-                let scalar = source.unicodeScalars[scalarIndex]
-                if CharacterSet.whitespacesAndNewlines.contains(scalar) {
-                    i = source.unicodeScalars.index(after: scalarIndex)
-                } else {
-                    break
-                }
-            } else {
-                break
-            }
-        }
-        return i
+        skip(source, from: index, ascii: { $0 == 0x20 || ($0 >= 0x09 && $0 <= 0x0D) }, other: CharacterSet.whitespacesAndNewlines.contains)
     }
 
     private static func skipWordChars(_ source: String, from index: String.UTF8View.Index) -> String.UTF8View.Index {
+        skip(source, from: index, ascii: isASCIIWordChar, other: isUnicodeWordScalar)
+    }
+
+    @inline(__always)
+    private static func skip(_ source: String, from index: String.UTF8View.Index, ascii: (UInt8) -> Bool, other: (Unicode.Scalar) -> Bool) -> String.UTF8View.Index {
         let utf8 = source.utf8
-        let end = utf8.endIndex
         var i = index
-        while i < end {
-            let b = utf8[i]
-            if b < 0x80 {
-                if isASCIIWordChar(b) {
-                    i = utf8.index(after: i)
-                } else {
-                    break
-                }
-            } else if let scalarIndex = i.samePosition(in: source.unicodeScalars) {
-                let scalar = source.unicodeScalars[scalarIndex]
-                if isUnicodeWordScalar(scalar) {
-                    i = source.unicodeScalars.index(after: scalarIndex)
-                } else {
-                    break
-                }
+        while i < utf8.endIndex {
+            if utf8[i] < 0x80 {
+                guard ascii(utf8[i]) else { break }
+                i = utf8.index(after: i)
             } else {
-                break
+                guard let scalar = i.samePosition(in: source.unicodeScalars), other(source.unicodeScalars[scalar]) else { break }
+                i = source.unicodeScalars.index(after: scalar)
             }
         }
         return i

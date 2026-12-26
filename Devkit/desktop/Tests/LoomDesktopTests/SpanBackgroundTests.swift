@@ -11,8 +11,7 @@ final class SpanBackgroundTests: XCTestCase {
 
     private func shot(_ body: String) throws -> (picture: Data, texts: [Typesetter.Placed]) {
         let screen = try open(body)
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         XCTAssertTrue(try Desktop.run(screen, Options(["spans.loom", "--scale", "2", "--shot", file.path])))
         var texts: [Typesetter.Placed] = []
         screen.change(0) { $0.root.forEachDescendant { if $0.kind == .text { texts.append(screen.type.placed($0)) } } }

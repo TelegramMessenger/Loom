@@ -368,10 +368,10 @@ final class StaticStyleTests: XCTestCase {
 
     func testOpenCloseReleasesSharedStyles() {
         let document = LoomBenchStyleFixture.document(unique: false)
-        var boxes: [() -> RareBox?] = []
+        var boxes: [() -> StyleBox<Rare>?] = []
         for _ in 0..<24 {
             let runtime = LoomBenchStyleFixture.make(document: document, shared: true)
-            var last: RareBox?
+            var last: StyleBox<Rare>?
             runtime.root.forEachDescendant { if let rare = $0.storedStyle.rare { last = rare } }
             if let box = last {
                 boxes.append { [weak box] in box }

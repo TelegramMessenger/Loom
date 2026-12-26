@@ -27,10 +27,7 @@ final class TextRepaintTests: XCTestCase {
         view.textSystem.sharedBoxes = nil
         view.renderer.repaintsTextAlone = alone
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        windows.append(makeWindow(view))
         view.updateNow()
         return view
     }
@@ -78,18 +75,6 @@ final class TextRepaintTests: XCTestCase {
         }
         visit(view.renderer.root, 0)
         return out
-    }
-
-    @MainActor private func pixels(_ view: LoomView) throws -> Data {
-        let scale: CGFloat = 2
-        let size = view.bounds.size
-        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.translateBy(x: 0, y: size.height * scale)
-        context.scaleBy(x: scale, y: -scale)
-        view.renderer.root.render(in: context)
-        let image = try XCTUnwrap(context.makeImage())
-        return try XCTUnwrap(image.dataProvider?.data as Data?)
     }
 
     @MainActor private func frames(_ view: LoomView) -> [String] {
@@ -394,15 +379,9 @@ final class TextRepaintTests: XCTestCase {
 }
 
 private struct Rng {
-    var state: UInt64
-    init(seed: UInt64) { state = seed }
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
+    var source: SplitMix
+    init(seed: UInt64) { source = SplitMix(seed: seed) }
+    mutating func next() -> UInt64 { source.next() }
     mutating func int(_ lo: Int, _ hi: Int) -> Int { lo + Int(next() % UInt64(hi - lo)) }
     mutating func chance(_ p: Double) -> Bool { Double(next() % 10_000) / 10_000 < p }
     mutating func pick<T>(_ xs: [T]) -> T { xs[int(0, xs.count)] }

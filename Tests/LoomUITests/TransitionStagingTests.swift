@@ -6,7 +6,7 @@ import XCTest
 
 final class TransitionStagingTests: XCTestCase {
     private func make(_ body: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(body), frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let view = try loomView(body, width: 400, height: 200)
         view.trust = .app
         view.structuralAnimation = 0
         view.updateNow()

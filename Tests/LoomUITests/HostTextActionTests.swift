@@ -4,16 +4,7 @@ import XCTest
 @testable import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 
-final class HostTextActionTests: XCTestCase {
-    private var window: NSWindow?
-
-    override func tearDown() {
-        window?.contentView = nil
-        window?.close()
-        window = nil
-        super.tearDown()
-    }
-
+final class HostTextActionTests: OneWindowTestCase {
     private let text = "Ping @alex about the build"
     private let mention = NSRange(location: 5, length: 5)
     private let hotspot = CGRect(x: 250, y: 0, width: 40, height: 16)
@@ -49,9 +40,7 @@ final class HostTextActionTests: XCTestCase {
         let span: LoomRecord = ["text": .string(text), "host": .string("body"), "gen": .int(Int(generation))]
         let view = LoomView(document: try LoomCompiler.compile(source), initialState: ["message": .record(["spans": .list([.record(span)])])],
                             frame: NSRect(x: 0, y: 0, width: 320, height: 80), trust: .app, rendersInitially: false, hostTextRegistry: registry)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         self.window = window
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "t"))
@@ -68,11 +57,6 @@ final class HostTextActionTests: XCTestCase {
     private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
         NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                            windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-    }
-
-    private func click(_ view: LoomView, _ p: CGPoint) {
-        view.mouseDown(with: event(view, .leftMouseDown, p))
-        view.mouseUp(with: event(view, .leftMouseUp, p))
     }
 
     func testARangeActionTapsWithItsIdPayloadAndRect() throws {
@@ -183,9 +167,7 @@ final class HostTextActionTests: XCTestCase {
         """
         let frame = CGRect(x: 0, y: 0, width: 320, height: 100)
         let view = LoomView(document: try LoomCompiler.compile(source), frame: frame, trust: .app)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: frame)
         self.window = window
         view.updateNow()
         let link = try XCTUnwrap(view.accessibilityChildren()?.first as? LoomAccessibilityElement)

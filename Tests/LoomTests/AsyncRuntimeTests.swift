@@ -59,7 +59,7 @@ final class AsyncRuntimeTests: XCTestCase {
             var notes: [Value] = [], cancellations = 0
             let libs = makeLibraries(onFetch: { _, call in pending = call })
             libs.implementAction("api.note") { args, _ in notes += args }
-            let doc = try LoomCompiler.compile("""
+            let rt = try loomRuntime("""
             import api
             state total = 0
             state rows = [1, 2]
@@ -73,8 +73,7 @@ final class AsyncRuntimeTests: XCTestCase {
                 api.note(total); emit("seen", rows, item.n, enabled)
             }
             Text("ok")
-            """, libraries: libs)
-            let rt = LoomRuntime(document: try Document(data: doc.encoded()), libraries: libs, trust: .app)
+            """, libraries: libs, trust: .app, encoded: true)
             let delegate = ProbeDelegate()
             rt.delegate = delegate
             rt.actionTimerClock = { _, _, _ in { cancellations += 1 } }
@@ -276,7 +275,7 @@ final class AsyncRuntimeTests: XCTestCase {
         defer { LoomActionTimers.scheduleFactory = nil }
         var pending: LoomCall?
         let libs = makeLibraries(onFetch: { _, call in pending = call })
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         import api
         state count = 0
         on go() {
@@ -291,8 +290,7 @@ final class AsyncRuntimeTests: XCTestCase {
             local = 999
         }
         Text("ok")
-        """, libraries: libs)
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()), libraries: libs, trust: .app)
+        """, libraries: libs, trust: .app, encoded: true)
         XCTAssertTrue(rt.handle("go"))
         try XCTUnwrap(pending).reply(.int(5))
         spin(5) { entries.count >= 2 }
@@ -308,7 +306,7 @@ final class AsyncRuntimeTests: XCTestCase {
     }
 
     func testTimerBodyLocalsAfterLoopsAndActionCalls() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state total = 0
         state afterLoop = 0
         state afterCall = 0
@@ -336,8 +334,7 @@ final class AsyncRuntimeTests: XCTestCase {
             }
         }
         Text("ok")
-        """)
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()), trust: .app)
+        """, trust: .app, encoded: true)
         var ticks: [() -> Void] = []
         rt.actionTimerClock = { _, _, fire in
             ticks.append(fire)
@@ -368,7 +365,7 @@ final class AsyncRuntimeTests: XCTestCase {
     }
 
     func testTimerBodiesCanCallActionFunctionsAndLoop() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state hits = 0
         state total = 0
         func bump() { hits += 1 }
@@ -382,8 +379,7 @@ final class AsyncRuntimeTests: XCTestCase {
             after(1) { for value in [3, 4] { total += value + base } }
         }
         Text("ok")
-        """)
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()), trust: .app)
+        """, trust: .app, encoded: true)
         var ticks: [() -> Void] = []
         rt.actionTimerClock = { _, _, fire in
             ticks.append(fire)
@@ -406,15 +402,14 @@ final class AsyncRuntimeTests: XCTestCase {
     }
 
     func testTimerHandlesCanShadowTheirDelayAndKey() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state count = 0
         exclusive on start(delay, key) {
             let delay = after(delay) { count += 1 }
             let key = debounce(key, 0.02) { count += 10 }
         }
         Text("ok")
-        """)
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()), trust: .app)
+        """, trust: .app, encoded: true)
         var ticks: [() -> Void] = []
         rt.actionTimerClock = { _, _, fire in
             ticks.append(fire)
@@ -429,7 +424,7 @@ final class AsyncRuntimeTests: XCTestCase {
     func testCancellingSuspendedAwaitsPreservesRunningExclusiveHandler() throws {
         var calls: [LoomCall] = []
         let libs = makeLibraries(onFetch: { _, call in calls.append(call) })
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         import time
         import api
         exclusive on load() {
@@ -438,7 +433,6 @@ final class AsyncRuntimeTests: XCTestCase {
         }
         Text("ok")
         """, libraries: libs, trust: .app)
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
         XCTAssertTrue(rt.handle("load"))
         XCTAssertTrue(rt.handle("load"))
         XCTAssertEqual(calls.count, 1)
@@ -539,7 +533,7 @@ final class AsyncRuntimeTests: XCTestCase {
     func testAwaitedIndexRunsOnce() throws {
         var pending: [LoomCall] = []
         let libs = makeLibraries(onFetch: { _, call in pending.append(call) })
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         import api
         state rows = [["n": 1, "on": false, "tags": ["a"]], ["n": 5, "on": false, "tags": ["b", "c"]]]
         state counts = [1, 2]
@@ -550,8 +544,7 @@ final class AsyncRuntimeTests: XCTestCase {
         on remove() { rows[await api.fetch(0)].tags.remove(at: 0) }
         on element() { counts[await api.fetch(0)] *= 10 }
         Text("ok")
-        """, libraries: libs)
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()), libraries: libs, trust: .app)
+        """, libraries: libs, trust: .app, encoded: true)
         for handler in ["compound", "interpolated", "toggle", "append", "remove", "element"] {
             pending = []
             XCTAssertTrue(rt.handle(handler))
@@ -727,7 +720,7 @@ final class AsyncRuntimeTests: XCTestCase {
                 call.reply(.string("bg-\(args[0].text)"))
             }
         })
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         import api
         state result = ""
         on go() {
@@ -737,7 +730,6 @@ final class AsyncRuntimeTests: XCTestCase {
         }
         Text(result)
         """, libraries: libs, trust: .app)
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
         rt.delegate = delegate
         rt.handle("go")
         spin(1.0) { !delegate.emitted.isEmpty }
@@ -798,7 +790,7 @@ final class AsyncRuntimeTests: XCTestCase {
                 call.reply(.int(n * 2))
             }
         })
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         import api
         state log = []
         on runCaught() {
@@ -825,7 +817,6 @@ final class AsyncRuntimeTests: XCTestCase {
         }
         Text("ok")
         """, libraries: libs, trust: .app)
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
         rt.handle("runCaught")
         spin(1.0) { rt.value(of: "log")?.asList?.last == .string("after") }
         XCTAssertEqual(
@@ -1092,7 +1083,7 @@ final class AsyncRuntimeTests: XCTestCase {
     func testExclusiveReentrancyGuardAndReleaseOnAllExitPaths() throws {
         var calls: [LoomCall] = []
         let libs = makeLibraries(onFetch: { _, call in calls.append(call) })
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         import api
         state starts = 0
         state finishes = 0
@@ -1120,7 +1111,6 @@ final class AsyncRuntimeTests: XCTestCase {
             }.id("btnB")
         }
         """, libraries: libs, trust: .app)
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
         _ = rt.flush()
 
         rt.handle("guarded")
@@ -1167,7 +1157,7 @@ final class AsyncRuntimeTests: XCTestCase {
     func testWithAnimationPreservedAcrossAwaitResume() throws {
         var call: LoomCall?
         let libs = makeLibraries(onFetch: { _, c in call = c })
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         import api
         state step = 0
         on go() {
@@ -1179,7 +1169,6 @@ final class AsyncRuntimeTests: XCTestCase {
         }
         Text("\\(step)")
         """, libraries: libs, trust: .app)
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
         _ = rt.flush()
         rt.handle("go")
         let first = rt.flush()
@@ -1199,7 +1188,7 @@ final class AsyncRuntimeTests: XCTestCase {
             called.append(n)
             call.reply(n == 0 ? .null : .int(n * 3))
         })
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         import api
         state out = nil
         async func load(x) {
@@ -1219,7 +1208,6 @@ final class AsyncRuntimeTests: XCTestCase {
         }
         Text("ok")
         """, libraries: libs, trust: .app)
-        let rt = LoomRuntime(document: doc, libraries: libs, trust: .app)
         rt.handle("go")
         spin(1.0) { rt.value(of: "out") != .null }
         XCTAssertEqual(called, [4, 5, 0])

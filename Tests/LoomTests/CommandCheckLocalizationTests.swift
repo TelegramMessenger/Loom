@@ -6,9 +6,7 @@ import XCTest
 
 final class CommandCheckLocalizationTests: XCTestCase {
     func testCheckValidatesLocalizationWhenAHostCatalogIsAvailable() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-check-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
 
         let previous = LoomHostProfile.current
         defer { LoomHostProfile.current = previous }

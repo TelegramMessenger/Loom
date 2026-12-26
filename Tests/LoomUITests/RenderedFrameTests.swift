@@ -7,18 +7,15 @@ import XCTest
 final class RenderedFrameTests: XCTestCase {
     func testLazyRowIsFramedByWhatItDraws() throws {
         _ = NSApplication.shared
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         List(spacing: 0) {
             for i in range(40) key i {
                 Rect().frame(width: 200, height: 30)
                 Rect().frame(width: 200, height: 20)
             }
         }.frame(width: 200, height: 300)
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        """, width: 200, height: 300, encoded: true)
+        let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first)

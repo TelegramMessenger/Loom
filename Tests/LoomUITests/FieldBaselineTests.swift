@@ -16,10 +16,9 @@ final class FieldBaselineTests: XCTestCase {
             }
         }.frame(width: 420, height: 40)
         """
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 420, height: 40))
         addTeardownBlock { window.close() }
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 420, height: 40))
+        let view = try loomView(source, width: 420, height: 40)
         window.contentView = view
         view.updateNow()
         return (window, view)
@@ -34,10 +33,9 @@ final class FieldBaselineTests: XCTestCase {
             TextField("Message", text: $text).font(size: size).frame(height: size + 8).fillWidth().id("field")
         }.frame(width: 420, height: 40)
         """
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 420, height: 40))
         addTeardownBlock { window.close() }
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 420, height: 40))
+        let view = try loomView(source, width: 420, height: 40)
         window.contentView = view
         view.updateNow()
         for size in [18, 13] {

@@ -8,12 +8,7 @@ import simd
 import XCTest
 @testable import Loom3D
 
-final class MorphMetalTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class MorphMetalTests: Loom3DTestCase {
     private func face(skinned: Bool) -> ModelPreviewPayload {
         let side = 24
         var positions: [Float] = [], normals: [Float] = [], indices: [UInt32] = [], moves: [Float] = [], turns: [Float] = []
@@ -44,28 +39,6 @@ final class MorphMetalTests: XCTestCase {
                                    morphClips: [.init(name: "breathe", duration: 1, tracks: [.init(meshIndex: 0, times: [0, 1], weights: [0, 1])])])
     }
 
-    private func pictures(_ source: String, _ asset: Model3DAsset, side: CGFloat = 160) throws -> (metal: [UInt8], portable: [UInt8]) {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: side, height: side), trust: .app)
-        view.updateNow()
-        let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
-        guard let still = plugin.still() else { throw XCTSkip("Metal is unavailable") }
-        defer { still.removeFromSuperlayer() }
-        let contents = try XCTUnwrap(still.contents) as! CGImage
-        var metal = [UInt8](try XCTUnwrap(contents.dataProvider?.data) as Data)
-        for i in stride(from: 0, to: metal.count, by: 4) { metal.swapAt(i, i + 2) }
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app), driver = SceneDriver3D(trust: .app)
-        driver.scene.modelResolver = { _, _ in asset }
-        _ = runtime.flush()
-        var found = runtime.root.kind == .scene3D ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { found = $0 } }
-        let container = try XCTUnwrap(found)
-        container.frame = CGRect(x: 0, y: 0, width: side, height: side)
-        driver.sync(container)
-        XCTAssertTrue(driver.draw(width: contents.width, height: contents.height))
-        XCTAssertEqual(metal.count, driver.pixels.count)
-        return (metal, driver.pixels)
-    }
-
     private func difference(_ a: [UInt8], _ b: [UInt8]) -> Double {
         zip(a, b).reduce(0) { $0 + abs(Double($1.0) - Double($1.1)) } / Double(max(1, a.count))
     }
@@ -87,7 +60,7 @@ final class MorphMetalTests: XCTestCase {
                 }.frame(width: 160, height: 160)
                 """
             }
-            let flat = try pictures(source(0, 0), asset), bent = try pictures(source(1, 0.4), asset), swapped = try pictures(source(0.4, 1), asset)
+            let flat = try bothPictures(source(0, 0), asset), bent = try bothPictures(source(1, 0.4), asset), swapped = try bothPictures(source(0.4, 1), asset)
             for (name, both) in [("flat", flat), ("bent", bent), ("swapped", swapped)] { XCTAssertLessThan(difference(both.metal, both.portable), 0.1, name) }
             XCTAssertGreaterThan(difference(bent.metal, flat.metal), 3)
             XCTAssertGreaterThan(difference(bent.metal, swapped.metal), 1)
@@ -100,7 +73,7 @@ final class MorphMetalTests: XCTestCase {
         defer { Loom3D.unregisterModel(name: name) }
         let asset = try Model3DAsset(id: name, payload: face(skinned: false))
         func both(_ time: Double) throws -> (metal: [UInt8], portable: [UInt8]) {
-            try pictures("""
+            try bothPictures("""
             Scene3D(camera: .ortho(size: 3, position: [3, 4, 6], target: [0, 0, 0]), background: "#203040", shadows: false, linear: true) {
                 Light(.ambient, intensity: 0.4)
                 Light(.point, intensity: 6).position([-2, 2, 2])

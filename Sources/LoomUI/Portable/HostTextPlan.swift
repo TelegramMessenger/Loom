@@ -12,16 +12,10 @@ struct LoomHostTextPlan {
     let spoilerMaskBounds: CGRect?
     let decoration: LoomHostTextDecoration?
 
-    func draw(in context: LoomDrawingContext, spoiler: TextBox.SpoilerMode, selection: () -> [CGRect], letters: (Range<Int>) -> Void) {
+    func draw(in context: LoomDrawingContext, spoiler: TextBox.SpoilerMode, letters: (Range<Int>) -> Void) {
         guard let decoration else { return drawText(in: context, spoiler: spoiler, letters: letters) }
         decoration.draw(context, spoiler == .only ? .glyphsOnly : .full) {
-            guard decoration.clipsGlyphsToSelection else { return drawText(in: context, spoiler: spoiler, letters: letters) }
-            let clip = selection()
-            guard !clip.isEmpty else { return }
-            context.saveGState()
-            context.clip(to: clip)
             drawText(in: context, spoiler: spoiler, letters: letters)
-            context.restoreGState()
         }
     }
 

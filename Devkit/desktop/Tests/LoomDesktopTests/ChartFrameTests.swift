@@ -4,8 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ChartFrameTests: XCTestCase {
-    private let size = CGSize(width: 321, height: 201)
+final class ChartFrameTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 321, height: 201) }
 
     private func typesetter() throws -> Typesetter {
         Typesetter(palette: try Palette(file: nil, name: "Day"), images: try Images(icons: nil, media: nil))
@@ -57,8 +57,7 @@ final class ChartFrameTests: XCTestCase {
         let frame = frames.label.offsetBy(dx: frames.button.minX, dy: frames.button.minY)
         try assertDrawn("Chart(type: .line, series: [], x: [], title: \" \", style: \"classic\", zoomable: true, zoomed: true)",
                         as: text(title, ".font(size: 12, weight: .semibold).color(\"accent\")", in: frame), in: frame)
-        let screen = try Screen(document: LoomCompiler.compile("Chart(type: .line, series: [], x: [], zoomable: true, zoomed: true).height(201).fillWidth()"), title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
+        let screen = try open("Chart(type: .line, series: [], x: [], zoomable: true, zoomed: true).height(201).fillWidth()")
         XCTAssertEqual(ChartState.of(screen.runtime.root).zoomOut, frames.button)
     }
 
@@ -90,9 +89,7 @@ final class ChartFrameTests: XCTestCase {
     }
 
     func testTheLoadingPictureShinesInItsMiddleWithoutMotion() throws {
-        let previous = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = previous }
-        LoomStandardLibrary.reduceMotionOverride = false
+        hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
         func picture(_ animated: Bool, _ time: Double) throws -> Data {
             try PaintStage("Chart(type: .line, series: [], x: [], loading: true, skeletonSeries: 2, animated: \(animated)).frame(width: 321, height: 201)", size).shot(time)
         }

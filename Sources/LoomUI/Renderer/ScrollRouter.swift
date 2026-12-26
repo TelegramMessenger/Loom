@@ -39,12 +39,6 @@ public struct ScrollRouteResult: Equatable, Sendable {
     public let lockedAxis: ScrollAxis
     public let steps: [ScrollStep]
     public let unconsumed: Double
-
-    public init(lockedAxis: ScrollAxis, steps: [ScrollStep], unconsumed: Double) {
-        self.lockedAxis = lockedAxis
-        self.steps = steps
-        self.unconsumed = unconsumed
-    }
 }
 
 public struct ScrollRouter: Equatable, Sendable {

@@ -25,8 +25,7 @@ final class ScrollBendTests: XCTestCase {
             }
         }.bendsBottom(bent)
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        view.updateNow()
+        let view = try rendered(source, width: 300, height: 400)
         let scroll = try XCTUnwrap(view.firstScroll())
         let layer = try XCTUnwrap(scroll.renderObject as? ScrollLayer)
         XCTAssertTrue(layer.bendsBottom)

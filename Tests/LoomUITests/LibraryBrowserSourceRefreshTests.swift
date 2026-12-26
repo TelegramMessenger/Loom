@@ -22,8 +22,7 @@ final class LibraryBrowserSourceRefreshTests: XCTestCase {
 
     func testSearchEditsKeepSelectionAndReplaceEqualSizedResults() throws {
         let frame = CGRect(x: 0, y: 0, width: 420, height: 600)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         let browser = LibraryBrowserView(frame: frame)
         window.contentView = browser
         defer { window.close() }
@@ -57,8 +56,7 @@ final class LibraryBrowserSourceRefreshTests: XCTestCase {
 
     func testDeferredSourceReplacesTheCatalogOnceAndKeepsTheSelectedEntry() throws {
         let frame = CGRect(x: 0, y: 0, width: 420, height: 600)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let browser = LibraryBrowserView(frame: frame)
         window.contentView = browser

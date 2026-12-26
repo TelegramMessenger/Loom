@@ -450,11 +450,6 @@ public struct AnimationTrack3D {
 public struct AnimationEvent3D: Equatable {
     public let time: Float
     public let name: String
-
-    public init(time: Float, name: String) {
-        self.time = time
-        self.name = name
-    }
 }
 
 public final class AnimationClip3D {

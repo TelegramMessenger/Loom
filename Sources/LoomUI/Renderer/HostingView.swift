@@ -8,6 +8,7 @@ extension Screen {
     var allowsPressScaling: Bool { LoomView.allowsPressScaling }
     var ignoresPointer: Bool { hostingView.map { $0.window == nil || sequence(first: $0 as LoomHostView, next: \.superview).contains { !$0.userInteractionEnabled } } == true }
     func beforePress(_ p: CGPoint) -> CGPoint { hostingView?.placeBeforePress(p) ?? p }
+    var hostBounces: Bool { hostingView?.scrollElasticity != LoomScrollElasticity.none }
     var hostRow: Element? { hostingView?.accessibilityRow }
     func hostRaises(_ e: Element) -> Bool { hostingView?.raises(e) != false }
     func hostTakesRaised(_ p: CGPoint, over scroll: ObjectIdentifier) -> Bool { hostingView?.takesRaisedPress(at: p, over: scroll) == true }
@@ -16,8 +17,13 @@ extension Screen {
     func hostShows(_ e: Element) -> Bool { hostingView?.prepareAccessibilityRowAction(e) != false }
     func hostKeepsFocus(at p: CGPoint) -> Bool { hostingView?.preservesPointerFocus?(p) == true }
     var hostTakesFocus: Bool { hostingView?.acceptsFocus != false }
+    var hearsPointer: Bool { hostingView?.hearsPointer != false }
     private static let fieldCommands: [String: LoomFieldCommand] = ["escape": .cancel, "backspace": .deleteBackward, "enter": .submit]
     func hostTakes(_ name: String) -> Bool { Self.fieldCommands[name].map { hostingView?.onHostFieldCommand?($0) == true } ?? false }
+    var hostHasFocus: Bool {
+        guard let view = hostingView, let window = view.window else { return true }
+        return window.focusTarget === view && view.isReachable
+    }
     func checksWindowPointer(_ e: Element) -> Bool { hostingView?.checksWindowPointer(e) == true }
     func pressedHit(_ e: Element, at p: CGPoint) -> CGPoint? { hostingView.map { $0.pressedHit(e, at: p) } ?? hit(p, { $0 === e })?.local }
     func passSecondary() { LoomPortableInput.shared.currentEvent.map { hostingView?.nextResponder?.rightMouseDown(with: $0) } }
@@ -29,6 +35,10 @@ extension Screen {
     func releaseOutsideGlass() { hostingView?.releaseOutsideGlass() }
     func cancelHostedRowEntrance(of element: Element) { hostingView.map { LoomRowMotion.cancelEntrance(of: element, in: $0) } }
 }
+
+extension LoomView {
+    var isReachable: Bool { window.flatMap { LoomDocumentModal.accessibilityChildren(of: $0.root) }?.contains { isDescendant(of: $0) } != false }
+}
 #else
 extension Screen {
     func hostInHitShape(_ e: Element, _ p: CGPoint) -> Bool { e.inHitShape(p) }
@@ -36,6 +46,7 @@ extension Screen {
     var ignoresPointer: Bool { false }
     var pressedHost: PressedHost? { nil }
     func beforePress(_ p: CGPoint) -> CGPoint { p }
+    var hostBounces: Bool { true }
     var hostRow: Element? { nil }
     func hostRaises(_ e: Element) -> Bool { true }
     func hostTakesRaised(_ p: CGPoint, over scroll: ObjectIdentifier) -> Bool { false }
@@ -44,7 +55,9 @@ extension Screen {
     func hostShows(_ e: Element) -> Bool { true }
     func hostKeepsFocus(at p: CGPoint) -> Bool { false }
     var hostTakesFocus: Bool { true }
+    var hearsPointer: Bool { true }
     func hostTakes(_ name: String) -> Bool { false }
+    var hostHasFocus: Bool { true }
     func checksWindowPointer(_ e: Element) -> Bool { false }
     func pressedHit(_ e: Element, at p: CGPoint) -> CGPoint? { hit(p, { $0 === e })?.local }
     func passSecondary() {}

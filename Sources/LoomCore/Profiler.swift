@@ -89,14 +89,7 @@ public struct LoomTraceFrame: Codable, Hashable, CustomStringConvertible {
     public var name: String
     public var kind: LoomSymbol.Kind
     public var site: LoomSourceSite?
-    public var arguments: [String]
-
-    public init(name: String, kind: LoomSymbol.Kind, site: LoomSourceSite?, arguments: [String] = []) {
-        self.name = name
-        self.kind = kind
-        self.site = site
-        self.arguments = arguments
-    }
+    public var arguments: [String] = []
 
     public var description: String {
         var line = "at \(name)"
@@ -109,11 +102,6 @@ public struct LoomTraceFrame: Codable, Hashable, CustomStringConvertible {
 public struct LoomRuntimeFault: Codable, Hashable, CustomStringConvertible {
     public var message: String
     public var frames: [LoomTraceFrame]
-
-    public init(message: String, frames: [LoomTraceFrame]) {
-        self.message = message
-        self.frames = frames
-    }
 
     public var description: String {
         var lines = [message]

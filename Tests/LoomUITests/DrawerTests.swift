@@ -4,8 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-@MainActor final class DrawerTests: XCTestCase {
-    var windows: [NSWindow] = []
+final class DrawerTests: LoomUITestCase {
     var savedReduce: (() -> Bool)?
 
     override func setUp() {
@@ -15,13 +14,11 @@ import XCTest
 
     override func tearDown() {
         if let savedReduce { LoomDrawer.reducesMotion = savedReduce }
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
+        super.tearDown()
     }
 
     private func makeParent(width: CGFloat = 800) -> NSView {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: width, height: 500))
         let root = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 500))
         window.contentView = root
         windows.append(window)
@@ -50,7 +47,7 @@ import XCTest
         (view.layer?.presentation()?.value(forKeyPath: "transform.translation.x") as? CGFloat) ?? .nan
     }
 
-    func testThePanelSlidesInFromTheLeadingEdgeOnTheMotionCurve() throws {
+    @MainActor func testThePanelSlidesInFromTheLeadingEdgeOnTheMotionCurve() throws {
         let parent = makeParent()
         let content = try page()
         let drawer = LoomDrawer(content: content, motion: .named("desktop", milliseconds: 250))
@@ -75,7 +72,7 @@ import XCTest
         XCTAssertEqual(drawer.view.layer?.backgroundColor?.alpha ?? 0, 0.32, accuracy: 0.001)
     }
 
-    func testDismissReversesFromTheCurrentPositionOnTheExitCurve() throws {
+    @MainActor func testDismissReversesFromTheCurrentPositionOnTheExitCurve() throws {
         let parent = makeParent()
         let content = try page()
         let drawer = LoomDrawer(content: content, motion: .named("desktop"))

@@ -39,12 +39,11 @@ final class RegexCategoryTests: XCTestCase {
     }
 
     func testTrimmingEqualsTrimmingCharactersInTheInvertedAlphanumerics() throws {
-        let doc = try LoomCompiler.compile(#"""
+        let runtime = try loomRuntime(#"""
         state out = nil
         on run(arg) { out = map(arg, s => regexExtract(s, "[\\p{L}\\p{M}\\p{N}]((.|\\n|\\r)*[\\p{L}\\p{M}\\p{N}])?") ?? "") }
         Text("")
-        """#)
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        """#, trust: .app)
         let cores = ["hello", "two words", "Привет, мир", "Ёжик №5", "مرحبا بك", "مُحَمَّد", "e\u{301}", "a\u{323}\u{301}b", "٣ كتب", "x", "王小明", "𐐀", "line\nbreak"]
         let edges = ["", " ", "--", "!?", "\n\t", "🙂", "«", "»…", "_", "\u{200D}", "\u{301}"]
         let inputs = cores.flatMap { core in edges.flatMap { a in edges.map { a + core + $0 } } } + edges

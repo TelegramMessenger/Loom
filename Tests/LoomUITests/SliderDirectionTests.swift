@@ -4,8 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class SliderDirectionTests: XCTestCase {
-    private var windows: [NSWindow] = []
+final class SliderDirectionTests: LoomUITestCase {
     private var savedLens: (() -> Bool)?
     private var savedReduceMotion: (() -> Bool)?
 
@@ -20,21 +19,13 @@ final class SliderDirectionTests: XCTestCase {
     override func tearDown() {
         if let savedLens { LoomControlLens.enabled = savedLens }
         if let savedReduceMotion { LoomStepSliderMotion.reduceMotion = savedReduceMotion }
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         super.tearDown()
     }
 
     private func view(_ source: String, rtl: Bool) throws -> LoomView {
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        let view = try loomView(source, width: 400, height: 200, encoded: true)
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
+        return shown(view)
     }
 
     private func mouse(_ type: NSEvent.EventType, _ view: LoomView, _ e: Element, x: CGFloat) -> NSEvent {
@@ -190,24 +181,11 @@ final class SliderDirectionTests: XCTestCase {
     }
 }
 
-final class ControlPaddingTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class ControlPaddingTests: LoomUITestCase {
     private func view(_ source: String, rtl: Bool = false) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 500))
+        let view = try loomView(source, width: 400, height: 500)
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
+        return shown(view)
     }
 
     private func click(_ view: LoomView, _ point: CGPoint) throws {

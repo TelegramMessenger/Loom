@@ -8,18 +8,9 @@ import XCTest
 
 final class EditorJournalTests: XCTestCase {
     func testJournalKeepsExistingTextStorageWhenAddingAnEntry() throws {
-        let suite = "EditorJournalAppendTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: "Trace", source: #"Text("Trace")"#,
-                                             context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
-        config.compilesSource = false
-        let editor = LoomEditorView(config)
-        let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let editor = try LoomEditorView(editorConfiguration("Trace", #"Text("Trace")"#, compiles: false))
+        let window = makeWindow(editor, deferred: true)
         defer { window.close() }
-        window.contentView = editor
         editor.journal = LoomJournal(limit: 1000)
         let text = String(repeating: "sensor status: stable 🧭 / ", count: 12)
         for i in 0..<400 {
@@ -73,14 +64,7 @@ final class EditorJournalTests: XCTestCase {
     }
 
     func testReplacingThePrintScopeWithoutNewTraceEntriesUpdatesExactText() throws {
-        let suite = "EditorJournalPrintTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: "Trace", source: #"Text("Trace")"#,
-                                             context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
-        config.compilesSource = false
-        let editor = LoomEditorView(config)
+        let editor = try LoomEditorView(editorConfiguration("Trace", #"Text("Trace")"#, compiles: false))
         let source = """
         import journal
         on log(payload) { journal.print(payload) }
@@ -131,14 +115,7 @@ final class EditorJournalTests: XCTestCase {
     }
 
     func testJournalTailKeepsOrderAfterEvictionAndReplacement() throws {
-        let suite = "EditorJournalTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: "Example", source: #"Text("Example")"#,
-                                             context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
-        config.compilesSource = false
-        let editor = LoomEditorView(config)
+        let editor = try LoomEditorView(editorConfiguration("Example", #"Text("Example")"#, compiles: false))
         editor.journal = LoomJournal(limit: 520)
 
         for i in 0..<500 { editor.journal.diagnostics.record("event", "entry\(i)") }

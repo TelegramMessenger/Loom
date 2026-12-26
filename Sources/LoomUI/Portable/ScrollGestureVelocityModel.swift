@@ -113,10 +113,6 @@ struct ScrollGestureVelocityModel {
         private(set) var horizontal = VelocityFilter()
         private(set) var vertical = VelocityFilter()
 
-        init(mode: PredominantAxisMode) {
-            self.mode = mode
-        }
-
         var velocityX: Double {
             return horizontal.filteredVelocity
         }

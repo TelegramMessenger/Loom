@@ -41,11 +41,10 @@ final class TextMeasureTests: XCTestCase {
             XCTAssertEqual(LoomTypesetter.lineWidth(try XCTUnwrap(shaped.lines.last)), width(last), accuracy: 0.5, text)
 
             for modifier in ["font(size: 13)", "font(.body)"] {
-                let document = try LoomCompiler.compile("""
+                let view = try loomView("""
                 state value = ""
                 Text(value).\(modifier).lineLimit(\(limit)).frame(width: 300).id("t")
-                """)
-                let view = LoomView(document: document, theme: theme, initialState: ["value": .string(text)], frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+                """, width: 400, height: 300, theme: theme, state: ["value": .string(text)])
                 view.shapesOffMain = false
                 view.updateNow()
                 let box = try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
@@ -91,9 +90,7 @@ final class TextMeasureTests: XCTestCase {
             Text(str(text.measure("", 13)[0])).id("empty")
         }
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        view.updateNow()
+        let view = try rendered(source, width: 400, height: 300, encoded: true)
         let expected = LoomTextMeasure.measure("Sample Contact", font: .record(["size": .int(26), "weight": .string("medium")]), maxWidth: .int(300), lineLimit: nil)
         var texts: [String: String] = [:]
         view.runtime.root.forEachDescendant { if !$0.style.id.isEmpty { texts[$0.style.id] = $0.style.text } }
@@ -222,9 +219,7 @@ final class TextMeasureTests: XCTestCase {
 
     func testClustersMatchTheGlyphsARenderedTextDraws() throws {
         for (source, font) in [("Kowalski office", "font(size: 15, weight: .semibold)"), ("Hi 👨‍👩‍👧‍👦 🇺🇸 ok", "font(size: 15, weight: .semibold)"), ("UQAR EBVW 7c2G", "font(size: 13)")] {
-            let doc = try Document(data: LoomCompiler.compile("ZStack { Text(\"\(source)\").\(font).id(\"t\") }").encoded())
-            let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 600, height: 200))
-            view.updateNow()
+            let view = try rendered("ZStack { Text(\"\(source)\").\(font).id(\"t\") }", width: 600, height: 200, encoded: true)
             var box: TextBox?
             view.runtime.root.forEachDescendant { if $0.style.id == "t" { box = $0.textLayout as? TextBox } }
             let rendered = try XCTUnwrap(box)
@@ -258,9 +253,7 @@ final class TextMeasureTests: XCTestCase {
             Text(str(text.size("0000", ["name": "Menlo-Regular", "size": 11.5, "kern": 0.5])[0])).id("menlo")
         }
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 100))
-        view.updateNow()
+        let view = try rendered(source, width: 400, height: 100, encoded: true)
         var shown: [String: String] = [:]
         view.runtime.root.forEachDescendant { if !$0.style.id.isEmpty { shown[$0.style.id] = $0.style.text } }
         XCTAssertEqual(shown["key"], String(Int(legacyKey)))
@@ -346,16 +339,14 @@ final class TextMeasureTests: XCTestCase {
                 XCTAssertEqual(exact[0], Double(attributed.size().width), accuracy: 0.01, attributed.string)
             }
         }
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try rendered("""
         import text
         VStack {
             let size = text.measure([["text": "Plush Pepe", "size": 20], ["text": " #12345", "size": 15]], ["weight": "medium"], 120)
             Text(str(size[1])).id("h")
             Text(str(count(text.clusters([["text": "12", "weight": "semibold"], ["text": ".5", "size": 12]], 15)))).id("c")
         }
-        """).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        view.updateNow()
+        """, width: 400, height: 200, encoded: true)
         var shown: [String: String] = [:]
         view.runtime.root.forEachDescendant { if !$0.style.id.isEmpty { shown[$0.style.id] = $0.style.text } }
         let title = NSMutableAttributedString(string: "Plush Pepe", attributes: [.font: medium20])

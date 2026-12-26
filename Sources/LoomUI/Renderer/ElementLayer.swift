@@ -2,6 +2,13 @@ import Foundation
 import LoomCore
 
 extension Element {
+    func drawn<Drawing: AnyObject>(by make: @autoclosure () -> Drawing) -> Drawing {
+        if let known = renderObject as? Drawing { return known }
+        let made = make()
+        renderObject = made
+        return made
+    }
+
     var contentPadding: Insets { insetsLayer ? Insets() : style.padding }
 
     public var layerFrame: CGRect { layerFrame(in: frame) }

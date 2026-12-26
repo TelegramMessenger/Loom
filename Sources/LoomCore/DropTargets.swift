@@ -33,8 +33,6 @@ public struct LoomDropTargets {
 
     private var targets: [Target] = []
 
-    public init() {}
-
     public var isEmpty: Bool { targets.isEmpty }
     public var elements: [Element] { targets.compactMap(\.element) }
 

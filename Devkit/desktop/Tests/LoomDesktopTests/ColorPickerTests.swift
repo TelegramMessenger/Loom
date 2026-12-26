@@ -23,10 +23,7 @@ final class ColorPickerTests: XCTestCase {
         }.busy(saving)
         """), title: "", size: size, state: [:])
         seen = []
-        screen.emitted = { [unowned self] name, args in
-            seen.append(name == "color" ? args.first?.text ?? "" : name)
-            return true
-        }
+        screen.hear { [unowned self] name, args in seen.append(name == "color" ? args.first?.text ?? "" : name) }
         screen.frame(size, scale: 2, time: 0)
         return screen
     }
@@ -145,10 +142,7 @@ final class ColorPickerTests: XCTestCase {
         on hide() { shown = false }
         VStack { if shown { HStack { ColorPicker(color: "#2481cc").frame(width: 350, height: 122).onChange { emit("color") } } } }
         """), title: "", size: size, state: [:])
-        screen.emitted = { [unowned self] name, _ in
-            seen.append(name)
-            return true
-        }
+        screen.hear { [unowned self] name, _ in seen.append(name) }
         seen = []
         screen.frame(size, scale: 2, time: 0)
         gesture(screen, [(100, 30)], release: false)
@@ -163,10 +157,7 @@ final class ColorPickerTests: XCTestCase {
         let screen = try Screen(document: try LoomCompiler.compile("""
         ColorPicker(color: "#ff0000").fillWidth().fillHeight().onChange { emit("color", newValue) }
         """), title: "", size: size, state: [:])
-        screen.emitted = { [unowned self] _, args in
-            seen.append(args.first?.text ?? "")
-            return true
-        }
+        screen.hear { [unowned self] _, args in seen.append(args.first?.text ?? "") }
         seen = []
         screen.frame(size, scale: 2, time: 0)
         gesture(screen, [(175, 41), (70, 0)])
@@ -183,8 +174,7 @@ final class ColorPickerTests: XCTestCase {
         """), title: "", size: CGSize(width: 350, height: 152), state: [:])
         screen.frame(CGSize(width: 350, height: 152), scale: 2, time: 0)
         XCTAssertTrue(screen.focus(on: "name"))
-        screen.down(CGPoint(x: 60, y: 60), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 60, y: 60), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 60, y: 60))
         XCTAssertTrue(screen.editing)
     }
 

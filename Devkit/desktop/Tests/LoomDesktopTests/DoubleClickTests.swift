@@ -12,15 +12,13 @@ final class DoubleClickTests: XCTestCase {
         guard let screen else { return }
         var session: UInt32?
         screen.onFieldSync = { field, _ in session = field?.session }
-        screen.down(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 100, y: 50))
         guard let session else { return }
         for offset in offsets {
             guard let start = screen.caret(session, offset..<offset), let end = screen.caret(session, offset + 1..<offset + 1) else { return }
             for part in [0.25, 0.75] {
                 let point = CGPoint(x: start.minX + (end.minX - start.minX) * part, y: start.midY)
-                screen.down(point, button: 0, clicks: 2, modifiers: 0)
-                screen.up(point, button: 0, clicks: 2, modifiers: 0)
+                screen.click(point, clicks: 2)
                 screen.key("c", modifiers: 16)
             }
         }

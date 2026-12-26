@@ -193,9 +193,7 @@ final class HostedMotionTests: XCTestCase {
         let layer = CALayer()
         layer.bounds = CGRect(x: 0, y: 0, width: 25, height: 25)
         XCTAssertTrue(LoomHostedKeyframes.run(brush, on: layer, key: "brush"))
-        let settled = expectation(description: "run ended")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { settled.fulfill() }
-        wait(for: [settled], timeout: 2)
+        awaitMain(after: 0.4)
         XCTAssertNotNil(layer.mask)
     }
 
@@ -213,18 +211,13 @@ final class HostedMotionTests: XCTestCase {
         row.add(slide, forKey: "slide")
         XCTAssertEqual(LoomLayerPresentation.frame(of: row, in: root), CGRect(x: 10, y: 130, width: 200, height: 40))
 
-        let glide = CABasicAnimation(keyPath: "position")
-        glide.fromValue = NSValue(point: NSPoint(x: 0, y: -50))
-        glide.toValue = NSValue(point: NSPoint(x: 0, y: -50))
+        let glide = CABasicAnimation("position", from: NSValue(point: NSPoint(x: 0, y: -50)), to: NSValue(point: NSPoint(x: 0, y: -50)), seconds: 10)
         glide.isAdditive = true
-        glide.duration = 10
         content.add(glide, forKey: "glide")
         XCTAssertEqual(LoomLayerPresentation.frame(of: row, in: root)?.minY, 80)
         XCTAssertEqual(LoomLayerPresentation.frame(of: row, in: root, through: content)?.minY, 130)
 
-        let grow = CABasicAnimation(keyPath: "bounds")
-        grow.fromValue = NSValue(rect: CGRect(x: 0, y: 0, width: 200, height: 40))
-        grow.toValue = NSValue(rect: CGRect(x: 0, y: 0, width: 200, height: 80))
+        let grow = CABasicAnimation("bounds", from: NSValue(rect: CGRect(x: 0, y: 0, width: 200, height: 40)), to: NSValue(rect: CGRect(x: 0, y: 0, width: 200, height: 80)))
         let group = CAAnimationGroup()
         group.animations = [grow]
         group.duration = 0.2

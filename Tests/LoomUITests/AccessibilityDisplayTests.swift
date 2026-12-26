@@ -58,8 +58,7 @@ final class AccessibilityDisplayTests: XCTestCase {
             Text(env.reduceMotion ? "still" : "moving").id("motion")
         }.onChange(of: env.reduceMotion) { changes = changes + 1 }
         """
-        let view = LoomView(document: try LoomCompiler.compile(doc), theme: .light, frame: NSRect(x: 0, y: 0, width: 100, height: 60))
-        view.updateNow()
+        let view = try rendered(doc, width: 100, height: 60)
         XCTAssertEqual(view.element(id: "motion")?.style.text, "still")
         LoomAccessibilityDisplay.reduceMotion = { false }
         LoomAccessibilityDisplay.refresh()

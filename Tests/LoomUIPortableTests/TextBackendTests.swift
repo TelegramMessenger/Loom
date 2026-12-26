@@ -31,7 +31,7 @@ final class TextBackendTests: XCTestCase {
             for layout in sample.layouts {
                 let box = try box(sample, width: layout.width), note = "\(sample.name) at \(layout.width)"
                 XCTAssertEqual(box.lines.count, layout.lines, note)
-                XCTAssertEqual(box.lines.map(TextSystem.attributedLineWidth).max() ?? 0, layout.widest, accuracy: 1.5, note)
+                XCTAssertEqual(box.lines.map(LoomTypesetter.lineWidth).max() ?? 0, layout.widest, accuracy: 1.5, note)
                 XCTAssertEqual(box.lineRanges.reduce(0) { $0 + $1.length }, sample.text.utf16.count, note)
             }
         }

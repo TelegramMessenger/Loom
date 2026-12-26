@@ -5,11 +5,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class PluginTests: XCTestCase {
-    override func setUp() {
-        Loom2D.install()
-    }
-
+final class PluginTests: Loom2DTestCase {
     func view(_ source: String, trust: LoomTrust = .app, size: CGSize = CGSize(width: 400, height: 600)) throws -> LoomView {
         let doc = try LoomCompiler.compile(source)
         let v = LoomView(document: doc, frame: NSRect(origin: .zero, size: size), trust: trust)

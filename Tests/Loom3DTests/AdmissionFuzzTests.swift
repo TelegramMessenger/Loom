@@ -47,16 +47,7 @@ struct Scene3DFuzzRandom {
     }
 }
 
-final class Scene3DAdmissionFuzzTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-        Loom3D.headless = true
-    }
-
-    override func tearDown() {
-        Loom3D.headless = false
-    }
-
+final class Scene3DAdmissionFuzzTests: Headless3DTestCase {
     static let document = """
     import g3d
     state px = 0.0

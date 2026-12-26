@@ -103,8 +103,7 @@ final class GlassWaveModelTests: XCTestCase {
 
     func testTheSpecReadsItsArgumentsAndTheNaturalHeight() throws {
         XCTAssertEqual(LoomGlassWaveSpec().overflow, ceil(20 * 1.7 * 0.25 * 1.3 + 16 + 2 + 18 + 0.5))
-        let doc = try Document(data: LoomCompiler.compile("state l = 0.5\nGlassWave(level: l, max: 2, crests: 2, rest: 40, travel: 0, colors: [\"red\", \"#0000ff\"], seed: 3)").encoded())
-        let runtime = LoomRuntime(document: doc)
+        let runtime = try loomRuntime("state l = 0.5\nGlassWave(level: l, max: 2, crests: 2, rest: 40, travel: 0, colors: [\"red\", \"#0000ff\"], seed: 3)", encoded: true)
         let style = try XCTUnwrap(([runtime.root] + runtime.root.children).first { $0.kind == .glassWave }).style
         XCTAssertEqual(style.value, 0.5)
         let spec = LoomGlassWaveSpec(style.glassWave)

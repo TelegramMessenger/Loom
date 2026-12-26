@@ -6,19 +6,7 @@ import simd
 import LoomCompiler
 import LoomCore
 
-final class Loom3DTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-    }
-
-    func view(_ source: String, trust: LoomTrust = .app, size: CGSize = CGSize(width: 400, height: 300)) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let v = LoomView(document: doc, frame: NSRect(origin: .zero, size: size), trust: trust)
-        v.startSources()
-        v.updateNow()
-        return v
-    }
-
+final class Loom3DTests: Loom3DTestCase {
     func model(_ sx: Int, _ sy: Int, _ sz: Int, _ fill: (Int, Int, Int) -> UInt8) -> VoxelModel {
         var cells = [UInt8](repeating: 0, count: sx * sy * sz)
         for y in 0..<sy { for z in 0..<sz { for x in 0..<sx { cells[x + sx * (z + sz * y)] = fill(x, y, z) } } }

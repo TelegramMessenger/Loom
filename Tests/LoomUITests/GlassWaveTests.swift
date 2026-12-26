@@ -298,17 +298,10 @@ final class GlassWaveTests: XCTestCase {
         LoomFrameClock.assumeVisible = true
         let source = "state l = 0.0\nstate flat = false\nstate hot = false\nVStack { GlassWave(level: l, colors: hot ? [\"#ff0000\", \"#ff8800\"] : [\"#33c659\", \"#0078ff\"], flat: flat, seed: 5\(arguments)).frame(width: 300).id(\"wave\") }"
         let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 120), trust: .app, rendersInitially: false)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         addTeardownBlock { window.close() }
         view.updateNow()
         return (view, window, try XCTUnwrap(view.element(id: "wave")?.renderObject as? GlassWaveLayer))
-    }
-
-    private func set(_ view: LoomView, _ name: String, _ value: Value) {
-        view.runtime.set(name, value)
-        view.updateNow()
     }
 
     func testFramesStopWhenHiddenInactiveFlatOrUnderReduceMotion() throws {

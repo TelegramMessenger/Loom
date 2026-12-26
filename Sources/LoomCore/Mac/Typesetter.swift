@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 #if canImport(AppKit)
 import AppKit
 
@@ -564,11 +565,7 @@ extension CTLine: LoomLineGeometry, LoomFlowLine {
 
     package func runEdge(at index: Int) -> CGFloat? {
         let index = index - textStart, runs = CTLineGetGlyphRuns(self) as NSArray
-        var low = 0, high = runs.count
-        while low < high {
-            let middle = (low + high) / 2
-            if CTRunGetStringRange(runs[middle] as! CTRun).location < index { low = middle + 1 } else { high = middle }
-        }
+        let low = (0..<runs.count).prefixEnd { CTRunGetStringRange(runs[$0] as! CTRun).location < index }
         guard low < runs.count else { return nil }
         let run = runs[low] as! CTRun
         guard CTRunGetStringRange(run).location == index, run.placesGlyphsPlainly else { return nil }

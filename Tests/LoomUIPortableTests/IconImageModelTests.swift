@@ -11,7 +11,6 @@ final class IconImageModelTests: XCTestCase {
     }
 
     private final class Raster {}
-    private final class Picture {}
     private typealias Model = LoomIconImageModel<Mask, Raster>
 
     private func model() -> Model {

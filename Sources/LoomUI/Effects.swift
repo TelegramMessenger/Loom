@@ -1,23 +1,19 @@
 import Foundation
 import LoomCore
 
-final class LoomGradientLayer: CAGradientLayer {
+final class LoomGradientLayer: LoomActionlessGradient {
     var applied: Value = .null
     var appliedTheme = -1
-    override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-class LoomShapeLayer: CAShapeLayer {
+class LoomShapeLayer: LoomActionlessShape {
     final var animatesPath = false
-    override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
 final class LoomPathLayer: LoomShapeLayer {}
 
-final class LoomSlicedImageMask: CALayer {
+final class LoomSlicedImageMask: LoomActionlessCALayer {
     private(set) var previousOwnerFlip: Bool?
-
-    override func action(forKey event: String) -> CAAction? { NSNull() }
 
     func setOwnerFlip(_ enabled: Bool, on owner: LoomLayer) {
         if enabled {
@@ -130,30 +126,14 @@ public enum LoomEffects {
         return path
     }
 
-    static func number(_ v: Value?) -> CGFloat? { LoomGradientPlan.number(v) }
-
     static func field(_ v: Value, _ name: String) -> Value? { LoomSurfaceValues.field(v, name) }
 
     static func rotation3D(_ v: Value) -> CATransform3D? {
         LoomRotation3D(v).map { CATransform3D($0.transform) }
     }
 
-    static func unitPoint(_ v: Value?) -> CGPoint? { LoomGradientPlan.unitPoint(v) }
-
-    static func radialPoints(_ g: LoomRecord) -> (CGPoint, CGPoint) { LoomGradientPlan.radialPoints(g) }
-
-    static func conicEnd(_ center: CGPoint, angle: CGFloat) -> CGPoint { LoomGradientPlan.conicEnd(center, angle: angle) }
-
     static func pathTransform(_ path: CGPath, in bounds: CGRect, style: ElementStyle) -> CGAffineTransform {
         LoomEffectGeometry.pathTransform(boundingBox: path.boundingBoxOfPath, in: bounds, contentMode: style.contentMode)
-    }
-
-    static func fit(_ box: CGRect, in bounds: CGRect) -> CGAffineTransform {
-        LoomEffectGeometry.fit(box, in: bounds)
-    }
-
-    static func gradientPoints(angle: CGFloat) -> (CGPoint, CGPoint) {
-        LoomGradientPlan.gradientPoints(angle: angle)
     }
 
     static func outline(_ spec: LoomPathOutlineSpec) -> LoomPathOutline {
@@ -597,6 +577,16 @@ extension Renderer {
 
     static let screenCanvas = CGSize(width: -1, height: -1)
 
+    private func gradientColors(of items: [Value]) -> [CGColor] {
+        if let cached = gradientColors, cached.items == items { return cached.colors }
+        let known = gradientColorCache[items], colors = known ?? items.map { theme.color(ColorRef($0), default: "clear") }
+        gradientColors = (items, colors)
+        guard known == nil else { return colors }
+        if gradientColorCache.count >= 512 { gradientColorCache.removeAll(keepingCapacity: true) }
+        gradientColorCache[items] = colors
+        return colors
+    }
+
     private func applyShimmer(_ l: LoomLayer, _ e: Element, _ s: ElementStyle, _ fx: inout LoomEffectSublayers) -> Bool {
         guard case let .record(g) = s.gradient, g["type"]?.text == "shimmer", case let .list(items)? = g["colors"], items.count >= 2 else {
             fx.shimmer?.removeFromSuperlayer()
@@ -647,18 +637,7 @@ extension Renderer {
             band = container.band
         }
         let bounds = l.bounds
-        let colors: [CGColor]
-        if let cached = gradientColors, cached.items == items {
-            colors = cached.colors
-        } else if let cached = gradientColorCache[items] {
-            colors = cached
-            gradientColors = (items, cached)
-        } else {
-            colors = items.map { theme.color(ColorRef($0), default: "clear") }
-            if gradientColorCache.count >= 512 { gradientColorCache.removeAll(keepingCapacity: true) }
-            gradientColorCache[items] = colors
-            gradientColors = (items, colors)
-        }
+        let colors = gradientColors(of: items)
         let base = colors[0], shine = colors[1]
         let fill = colors.count > 2 ? colors[2] : base
         if host.backgroundColor != base { host.backgroundColor = base }
@@ -753,18 +732,7 @@ extension Renderer {
         guard layer.applied != gradient || layer.appliedTheme != themeGeneration else { return }
         layer.applied = gradient
         layer.appliedTheme = themeGeneration
-        let colors: [CGColor]
-        if let cached = gradientColors, cached.items == items {
-            colors = cached.colors
-        } else if let cached = gradientColorCache[items] {
-            colors = cached
-            gradientColors = (items, cached)
-        } else {
-            colors = items.map { theme.color(ColorRef($0), default: "clear") }
-            if gradientColorCache.count >= 512 { gradientColorCache.removeAll(keepingCapacity: true) }
-            gradientColorCache[items] = colors
-            gradientColors = (items, colors)
-        }
+        let colors = gradientColors(of: items)
         let plan = LoomGradientPlan(g, colorCount: items.count)
         let ordered = plan.locations.map { LoomGradientPlan.orderedStops(stops: $0, colors: colors) }
         layer.colors = ordered?.colors ?? (colors.count == 1 ? [colors[0], colors[0]] : colors)
@@ -1069,9 +1037,8 @@ extension LoomView {
 
     func gradientSpaceDidChange(_ name: String) {
         guard renderer.gradientSpaces.hasBindings else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         renderer.gradientSpaces.resample(in: renderer.root, only: name)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }

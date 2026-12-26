@@ -13,19 +13,9 @@ final class TextKitEditorMenuTests: XCTestCase {
     private let font = NSFont.systemFont(ofSize: 13)
 
     private func makeEditor() -> (editor: LoomTextKitEditor, view: LoomView, window: NSWindow) {
-        let window = NSWindow(contentRect: NSRect(x: 120, y: 140, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
-        let view = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app, usesContextInk: true)
-        view.frame = NSRect(x: 0, y: 0, width: 300, height: 100)
-        window.contentView?.addSubview(view)
-        let editor = LoomTextKitEditor(attributes: [.font: font, .foregroundColor: NSColor.black])
-        editor.caretBlinkInterval = 0
-        editor.isAutomaticSpellingCorrectionEnabled = false
-        editor.isAutomaticQuoteSubstitutionEnabled = false
-        editor.isAutomaticDashSubstitutionEnabled = false
-        editor.isAutomaticTextReplacementEnabled = false
-        editor.attach(to: view)
-        editor.setAttributedText(NSAttributedString(string: "hello world here", attributes: [.font: font]))
-        return (editor, view, window)
+        let made = textKitEditor(CGSize(width: 300, height: 100), font: font)
+        made.editor.setAttributedText(NSAttributedString(string: "hello world here", attributes: [.font: font]))
+        return made
     }
 
     private func rightClick(_ view: NSView, _ window: NSWindow, at point: CGPoint = CGPoint(x: 4, y: 8)) throws -> NSEvent {

@@ -1,6 +1,6 @@
 # Loom editor
 
-The developer window (`LoomEditorView`, `LoomEditorBrowserView`, in `Sources/LoomTools/Editor/`): code editing with completion and diagnostics, a live preview, inspection, the Tree, State, Journal and Profile panes, saving overrides, and driving it from code. Read it when you embed the editor in a host's Debug build or automate it. The command-line equivalents are in [cli.md](cli.md); the Demo gallery's panes are in [demo.md](demo.md).
+The developer window (`LoomEditorView`, in `Sources/LoomTools/Mac/`): code editing with completion and diagnostics, a live preview, inspection, the Tree, State, Journal and Profile panes, saving overrides, and driving it from code. Read it when you embed the editor in a host's Debug build or automate it. The command-line equivalents are in [cli.md](cli.md); the Demo gallery's panes are in [demo.md](demo.md).
 
 A host embeds it in its Debug build and decides how it opens (a menu item, a shortcut, a developer screen); tests and tools can drive it headless (see [Programmatic use](#programmatic-use)).
 
@@ -13,18 +13,15 @@ var config = LoomEditorConfiguration(title: "settings.main", source: source, con
     try? resolver.writeOverride(id: "settings.main", source: text)
 })
 config.trust = .user
-let editor = LoomEditorView(config)
-
-let window = LoomEditorBrowserWindow.present(title: "Loom", items: LoomGallery.browserItems(context: { context }, prelude: prelude, completion: LoomCompletionData()))
+let window = LoomEditorWindow.present(config)
 ```
 
 ## Window layout
 
-- **Three-zone layout:** translucent `.sidebar` workspace browser (searchable, collapsible sections for pages, plugins, projects and Demo tools), center code editor with optional minimap, and right live preview stage with device frames, zoom and theme controls. Clicks and Inspect follow the zoomed preview coordinates.
-- **Open tabs bar:** Loom-rendered tab strip at the top of the workspace (`⌘W` closes the active tab and immediately releases its `LoomEditorView`, `LoomView` and `LoomRuntime`).
-- **Collapsible bottom panel (`⌘J`):** unified Loom tab bar for **State**, **Events**, **Tree**, **Journal**, **Profile**, **Bytecode**, **Tests**, **Diagnostics**, **Tools** (Demo extras) and **Plugin** when the host gives the editor a panel (`setPluginPanel(_:)`).
-- **Assistant (`⌘K`):** hands the current selection or element to the host's assistant (`LoomEditorView.openAssistant`, `openAssistantWithContext`, or an editor's `onInvokeAssistant`); the editor has no assistant of its own. The button's tooltip is the host profile's `tooling.assistantTooltip`.
-- **Persistence & focus mode:** split ratios, sidebar/panel collapse state, selected bottom tab, minimap visibility, preview preset and zoom persist via `LoomEditorLayoutStore` (`UserDefaults`). **Focus mode (`⌘⇧F`)** hides the sidebar, tabs, bottom panel and Library Browser, restoring them on exit. Focus mode uses temporary pane visibility and keeps the saved layout for the next window. In the browser, the sidebar follows the Focus mode of the displayed tab.
+- **Layout:** code editor with optional minimap, and right live preview stage with device frames, zoom and theme controls. Clicks and Inspect follow the zoomed preview coordinates.
+- **Collapsible bottom panel (`⌘J`):** unified Loom tab bar for **State**, **Events**, **Tree**, **Journal**, **Profile**, **Bytecode**, **Tests**, **Diagnostics** and **Tools** (Demo extras).
+- **Assistant (`⌘K`):** hands the current selection or element to the host's assistant (`LoomEditorView.openAssistantWithContext`); the editor has no assistant of its own. The button's tooltip is the host profile's `tooling.assistantTooltip`.
+- **Persistence & focus mode:** split ratios, panel collapse state, selected bottom tab, minimap visibility, preview preset and zoom persist via `LoomEditorLayoutStore` (`UserDefaults`). **Focus mode (`⌘⇧F`)** hides the bottom panel and Library Browser, restoring them on exit. Focus mode uses temporary pane visibility and keeps the saved layout for the next window.
 - **Unified toolbar & status bar:** Loom-rendered chrome (`EditorChromeDocuments.swift`) with **Run**, **Test**, **Build**, **Export** and **Install / Apply** buttons with live state pills (`idle`, `running`, `passed`, `failed`, `disabled`), plus a 26 pt status bar showing clickable errors/warnings count, compile & render times, node/layer counts, bytecode size, active signature, cursor `Ln, Col`, current file and trust badge.
 
 ### Keyboard shortcuts
@@ -103,7 +100,7 @@ Debug mockups can refer to an image beside the mockup with `Image("mockup:photo.
 
 The [Demo tools guide](demo.md) covers the developer toolbar, panes and fixtures.
 
-`LoomGallery` (`Sources/LoomTools/Gallery/`) is a set of documents in sections (`LoomGallery.sections`; the browser sidebar shows a header per section and the filter matches section names too) with live examples of everything the engine does, opened by the **Demo** button in the editor's top bar (shown when the host sets `LoomEditorView.openDemo`) or from wherever the host offers it. Each section has a title, a one-line note and a working example; Inspect (or ⌥-click) on an example jumps to its code. Pages:
+`LoomGallery` (`Sources/LoomTools/Gallery/`) is a set of documents in sections (`LoomGallery.sections`) with live examples of everything the engine does, opened by the **Demo** button in the editor's top bar (shown when the host sets `LoomEditorView.openDemo`) or from wherever the host offers it. Each section has a title, a one-line note and a working example; Inspect (or ⌥-click) on an example jumps to its code. Pages:
 - **Layout:** stacks, Grid, LazyGrid with grow/shrink reflow, List with sticky headers and swipe actions, horizontal ScrollView, Pager, Wrap, ViewThatFits.
 - **Text:** fonts, spans and links, markdown, spoilers, custom emoji, Quote and CodeBlock, selection, the counter, TextField, SearchField, CodeField, RichInputRow.
 - **Controls:** Button states, Toggle/Switch/Checkbox/Radio, Slider (plain, the `lineWidth:` knob slider, vertical), StepSlider, Segments, DatePicker, TimePicker, ColorPicker, `ui.menu`, `onMenu`, inline `Menu`, tooltips, keyboard focus.
@@ -138,9 +135,8 @@ The **Tree** tab (next to State and Events) shows the element tree of the previe
 ## Programmatic use
 
 These calls drive the editor the same way the tests and the shot tool do; automation and AI agents can use them too:
-- `type`, `select`, `acceptCompletion`, `triggerCompletion`, `moveCompletion`, `showSignatureHelp`, `hoverCode(at:)`, `hoverCode(symbol:)`, `hideCodeHover`, `jumpToDefinition(at:)`, `jumpToDefinition(symbol:)`, `setLibraryBrowserVisible`, `searchLibraryBrowser`, `filterLibraryBrowser`, `selectLibraryBrowserItem`, `insertSelectedLibraryBrowserItem`, `pick(previewPoint:)`, `hover(previewPoint:)`, `setInspecting`, `selectTheme`, `selectWidth`, `showTree`, `selectInTree`;
-- read back `source`, `title`, `selectedCode`, `completionLabels`, `completionItems`, `completionSelectedDoc`, `signatureHelp`, `isSignaturePopoverVisible`, `hoveredDoc`, `isLibraryBrowserVisible`, `libraryBrowserItems`, `libraryBrowserSelectedDoc`, `errorText`, `outlinedNodes`, `treeRows`, `treeSelection`.
-- `LoomEditorBrowserView` / `LoomEditorBrowserWindow` put a sidebar of `LoomEditorBrowserItem`s (title, subtitle, a configuration factory) beside the editor; a host uses it for its screen list and the gallery.
+- `type`, `select`, `acceptCompletion`, `showSignatureHelp`, `hoverCode(at:)`, `hoverCode(symbol:)`, `jumpToDefinition(at:)`, `jumpToDefinition(symbol:)`, `setLibraryBrowserVisible`, `pick(previewPoint:)`, `hover(previewPoint:)`, `setInspecting`, `selectTheme`;
+- read back `source`, `title`, `selectedCode`, `signatureHelp`, `errorText`, `outlinedNodes`, `treeRows`.
 
 ## Rules and pitfalls
 

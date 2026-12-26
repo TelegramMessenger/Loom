@@ -26,10 +26,6 @@ final class ChartAccessTests: XCTestCase {
         return screen
     }
 
-    private func node(_ screen: Screen, _ label: String) throws -> Access.Node {
-        try XCTUnwrap(screen.accessNodes().first { $0.label == label })
-    }
-
     private func perform(_ screen: Screen, _ label: String, _ name: String) throws {
         let node = try node(screen, label), index = try XCTUnwrap(node.names.firstIndex(of: name))
         screen.perform(node, .named, value: Double(index), text: "")
@@ -68,8 +64,7 @@ final class ChartAccessTests: XCTestCase {
 
     func testAPieZoomIsPagedDayByDay() throws {
         let screen = try open(type: "percent", chart: ", zoomToPie: true")
-        screen.down(CGPoint(x: 200, y: 100), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 200, y: 100), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 200, y: 100))
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(try node(screen, "Chart").value, "pie, 2 series")
         let zoomed = try node(screen, "Chart range")
@@ -83,8 +78,7 @@ final class ChartAccessTests: XCTestCase {
     func testAnActionFromBeforeAZoomIsIgnored() throws {
         let screen = try open(type: "percent", chart: ", zoomToPie: true")
         let old = try node(screen, "Chart range")
-        screen.down(CGPoint(x: 200, y: 100), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 200, y: 100), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 200, y: 100))
         screen.frame(size, scale: 1, time: 0)
         let value = try node(screen, "Chart range").value
         screen.perform(old, .named, value: 0, text: "")

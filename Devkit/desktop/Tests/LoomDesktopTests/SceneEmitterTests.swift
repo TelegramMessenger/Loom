@@ -46,9 +46,7 @@ final class SceneEmitterTests: XCTestCase {
     }
 
     func testASheetFromTheMediaManifestKeepsItsPremultipliedColour() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
         try FileManager.default.copyItem(at: devkit.appendingPathComponent("media/fixtures/sample.png"), to: folder.appendingPathComponent("sheet.png"))
         let page = folder.appendingPathComponent("scene.loom"), media = folder.appendingPathComponent("media.json")

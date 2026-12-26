@@ -5,20 +5,8 @@ import XCTest
 import LoomCoreAnimation
 @testable import LoomUI
 
-final class LayerScrollTests: XCTestCase {
-    private var ignoredOcclusion = false
+final class LayerScrollTests: VisibleWindowTestCase {
     private var clock = 1000.0
-
-    override func setUp() {
-        super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-    }
-
-    override func tearDown() {
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        super.tearDown()
-    }
 
     private func source(_ modifier: String = "", rows: Int = 60) -> String {
         """
@@ -34,9 +22,8 @@ final class LayerScrollTests: XCTestCase {
     }
 
     private func make(_ source: String) throws -> (LoomView, NSWindow) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400)
         view.hostedViewsFollowScroll = true
         window.contentView = view
         view.updateNow()
@@ -297,9 +284,7 @@ final class LayerScrollTests: XCTestCase {
     }
 
     func testAFadingKnobNeedsNoCommitOfItsOwn() throws {
-        let saved = LoomScrollIndicator.style
-        defer { LoomScrollIndicator.style = saved }
-        LoomScrollIndicator.style = .init(width: 4, radius: 2, inset: 3, day: nil, night: nil, hold: 0.1)
+        hold(LoomScrollIndicator.style, .init(width: 4, radius: 2, inset: 3, day: nil, night: nil, hold: 0.1)) { LoomScrollIndicator.style = $0 }
         let (view, _) = try make(source())
         let layer = try XCTUnwrap(view.firstScroll()?.renderObject as? ScrollLayer)
         var shown = false

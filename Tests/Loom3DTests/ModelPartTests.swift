@@ -63,7 +63,7 @@ final class ModelPartTests: XCTestCase {
         XCTAssertEqual(decoded.meshes.map(\.name), ["body.skin", "wear.top"], "mesh node names survive the payload")
         ModelLibrary.register(name: "dressed.glb", payload: decoded)
         XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { Model(\"dressed.glb\").meshes(drop: [\"a\"]) }.frame(height: 100)"))
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state hide = ["body.*"]
         Scene3D(camera: .perspective(fov: 40, position: [0, 3, 8], target: [0, 0.5, 0]), background: "#000000", shadows: false) {
             Light(.ambient, intensity: 1)
@@ -71,8 +71,7 @@ final class ModelPartTests: XCTestCase {
             Model("dressed.glb").position([0, 0, -6]).meshes(hide: ["wear.*"], show: ["wear.top"]).id("shown")
             Model("dressed.glb").position([0, 0, -12]).part("entry.c").meshes(hide: ["wear.top"]).id("part")
         }.frame(width: 300, height: 200)
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        """, width: 300, height: 200)
         view.startSources()
         view.updateNow()
         let p = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
@@ -138,13 +137,12 @@ final class ModelPartTests: XCTestCase {
     }
 
     func view(_ body: String) throws -> (LoomView, LoomScenePlugin) {
-        let doc = try LoomCompiler.compile("""
+        let v = try loomView("""
         state shown = 0
         Scene3D(camera: .perspective(fov: 40, position: [0, 3, 8], target: [0, 0.5, 0]), shadows: false) {
         \(body)
         }.frame(width: 320, height: 200)
-        """)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 200), trust: .app)
+        """, width: 320, height: 200)
         v.startSources()
         v.updateNow()
         let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))
@@ -218,13 +216,12 @@ final class ModelPartTests: XCTestCase {
     }
 
     func testSceneTimeIsReadableAndRounded() throws {
-        let doc = try LoomCompiler.compile("""
+        let v = try loomView("""
         import g3d
         state t = -1.0
         on tick(dt) { t = g3d.time() }
         Scene3D(background: "#000000") { Mesh(.box) }.frame(width: 100, height: 100)
-        """)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
+        """, width: 100, height: 100)
         v.startSources()
         v.updateNow()
         let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))

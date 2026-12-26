@@ -16,8 +16,7 @@ final class QuoteTests: XCTestCase {
             return true
         }
         screen.emitted = { events.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
-        let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: shot) }
+        let shot = temporaryFile(".png")
         XCTAssertTrue(try Desktop.run(screen, Options(["quote.loom"] + steps + ["--shot", shot.path])))
         return (screen, pictures, events)
     }
@@ -248,9 +247,7 @@ final class QuoteTests: XCTestCase {
     }
 
     func testAnIconSitsInTheCornerOfAQuoteOrInItsHeader() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), page = folder.appendingPathComponent("quote.loom")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder(), page = folder.appendingPathComponent("quote.loom")
         try "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"6\"><path d=\"M0 0h10v6H0z\"/></svg>".write(to: folder.appendingPathComponent("glyph.svg"), atomically: true, encoding: .utf8)
         func place(_ quote: String) throws -> CGPoint? {
             try "ZStack { Text(spans: [[\"text\": \"site\", \"quote\": [\"id\": \"q\", \(quote)]]]).font(size: 13).fillWidth() }".write(to: page, atomically: true, encoding: .utf8)
@@ -274,11 +271,7 @@ final class QuoteTests: XCTestCase {
     func testEveryStyleOfTheBarHasItsOwnStripes() throws {
         func shot(_ colors: String) throws -> Data {
             let source = "Text(spans: [[\"text\": \"one\\ntwo\", \"quote\": [\"id\": \"q\", \"color\": \"#2481cc\"\(colors)]]]).font(size: 13)"
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 80, height: 60), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["quote.loom", "--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData(source, CGSize(width: 80, height: 60))
         }
         let red = ", \"secondary\": \"#ff0000\"", faint = ", \"secondary\": \"#2481cc33\"", green = ", \"tertiary\": \"#00aa00\"", plain = try shot("")
         XCTAssertEqual(Set([plain, try shot(red), try shot(faint), try shot(red + green), try shot(faint + green)]).count, 5)
@@ -290,11 +283,7 @@ final class QuoteTests: XCTestCase {
             let quote = "[\"id\": \"q\", \"code\": true, \"color\": \"\(color)\", \"tertiary\": \"#808080\"\(stripes)]"
             let cover = covered ? "Rect().fill(\"#000000\").frame(width: 5, height: 70).offset(x: -1, y: 0)" : ""
             let source = "ZStack(alignment: .leading) { Text(spans: [[\"text\": \"one\\ntwo\", \"quote\": \(quote)]]).font(size: 13) \(cover) }.rotation(30)"
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 120), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["quote.loom", "--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData(source, CGSize(width: 120, height: 120))
         }
         for stripes in ["", ", \"secondary\": \"#00ff00\""] {
             XCTAssertNotEqual(try shot("#ff0000", stripes, covered: false), try shot("#0000ff", stripes, covered: false))

@@ -71,14 +71,6 @@ public enum LoomPortableFind {
         public var libraries: [String] = []
         public let imports: [String]
 
-        public init(id: String, file: String, hosts: [String] = [], libraries: [String] = [], imports: [String]) {
-            self.id = id
-            self.file = file
-            self.hosts = hosts
-            self.libraries = libraries
-            self.imports = imports
-        }
-
         public var formattedLines: [String] {
             ["  \(file)"] + (hosts + libraries).map { "    \($0)" }
         }
@@ -92,12 +84,6 @@ public enum LoomPortableFind {
         public let key: String
         public let text: String
         public let screens: [ScreenMatch]
-
-        public init(key: String, text: String, screens: [ScreenMatch]) {
-            self.key = key
-            self.text = text
-            self.screens = screens
-        }
 
         public var formattedText: String {
             (["\(key) — \(text)"] + screens.flatMap(\.formattedLines)).joined(separator: "\n")

@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 import LoomCore
 
 public struct EditorPaletteEntry: Equatable {
@@ -85,12 +86,7 @@ struct EditorPaletteState {
                 continue
             }
             guard precedes(match, best[limit - 1]) else { continue }
-            var lower = 0
-            var upper = precedes(match, best[0]) ? 0 : limit - 1
-            while lower < upper {
-                let mid = (lower + upper) / 2
-                if precedes(match, best[mid]) { upper = mid } else { lower = mid + 1 }
-            }
+            let lower = (0..<(precedes(match, best[0]) ? 0 : limit - 1)).prefixEnd { !(precedes(match, best[$0])) }
             best.removeLast()
             best.insert(match, at: lower)
         }

@@ -19,8 +19,7 @@ final class EditorTreeTests: XCTestCase {
         let view = LoomView(document: doc, frame: frame)
         view.updateNow()
         let tree = EditorTree()
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         window.contentView = tree.scroll
         defer { window.close() }
         tree.preview = view

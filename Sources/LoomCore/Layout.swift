@@ -242,16 +242,9 @@ public final class LayoutEngine {
         holdHiddenPages(root)
         if holdsHiddenPages { revealPendingPagerPages(in: root) }
         if root.boundaryCount > 0 { relayoutBoundaries(root) }
-        let prevTopDown = inTopDownLayout
-        let prevDepth = topDownBaselineDepth
-        if root.parent == nil {
-            inTopDownLayout = true
-            topDownBaselineDepth = 0
-        }
-        defer {
-            inTopDownLayout = prevTopDown
-            topDownBaselineDepth = prevDepth
-        }
+        let previous = (inTopDownLayout, topDownBaselineDepth)
+        if root.parent == nil { (inTopDownLayout, topDownBaselineDepth) = (true, 0) }
+        defer { (inTopDownLayout, topDownBaselineDepth) = previous }
         let s = self.size(root, size)
         place(root, CGRect(origin: .zero, size: CGSize(width: size.width.isFinite ? size.width : s.width, height: size.height.isFinite ? size.height : s.height)))
         if !resizeAnchors.isEmpty { restoreResizeAnchors() }
@@ -259,16 +252,9 @@ public final class LayoutEngine {
 
     func rootSize(_ root: Element, in proposal: CGSize) -> CGSize {
         if root.boundaryCount > 0 { relayoutBoundaries(root) }
-        let prevTopDown = inTopDownLayout
-        let prevDepth = topDownBaselineDepth
-        if root.parent == nil {
-            inTopDownLayout = true
-            topDownBaselineDepth = 0
-        }
-        defer {
-            inTopDownLayout = prevTopDown
-            topDownBaselineDepth = prevDepth
-        }
+        let previous = (inTopDownLayout, topDownBaselineDepth)
+        if root.parent == nil { (inTopDownLayout, topDownBaselineDepth) = (true, 0) }
+        defer { (inTopDownLayout, topDownBaselineDepth) = previous }
         return size(root, proposal)
     }
 
@@ -1887,11 +1873,7 @@ public final class LayoutEngine {
                         } else if priority.isNaN {
                             lowerRest = 0
                         } else {
-                            var lo = 0, hi = priorities.count
-                            while lo < hi {
-                                let mid = (lo + hi) / 2
-                                if priorities[mid] < priority { lo = mid + 1 } else { hi = mid }
-                            }
+                            let lo = priorities.prefixEnd { $0 < priority }
                             lowerRest = min(lo, count - 1)
                         }
                         let share = lowerRest > 0 && lowerRest == count - 1 ? remaining : (remaining / CGFloat(count - lowerRest)).rounded(.down)

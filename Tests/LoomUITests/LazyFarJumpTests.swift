@@ -56,9 +56,7 @@ final class LazyFarJumpTests: XCTestCase {
     func makeView(_ feed: Feed, size: NSSize) throws -> (LoomView, NSWindow) {
         let document = try Document(data: LoomCompiler.compile(LazyFarJumpTests.source).encoded())
         let view = LoomView(document: document, frame: NSRect(origin: .zero, size: size))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.runtime.rowHeightHint = { _, item in
             guard case let .record(record) = item, let height = record["height"]?.asDouble else { return nil }
             return CGFloat(height)

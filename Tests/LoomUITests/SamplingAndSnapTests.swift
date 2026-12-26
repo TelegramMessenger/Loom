@@ -4,18 +4,10 @@ import XCTest
 @testable import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 
-final class SamplingAndSnapTests: XCTestCase {
+final class SamplingAndSnapTests: LoomUITestCase {
     private final class LayerHost: LoomHostedLayer {
         let layer = CALayer()
         func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
-    }
-
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
     }
 
     private func ramp() throws -> CGImage {
@@ -83,10 +75,7 @@ final class SamplingAndSnapTests: XCTestCase {
         }.frame(width: 40, height: 20)
         """).encoded())
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 40, height: 20), layers: { _ in host }, trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.updateNow()
         XCTAssertNotNil(host.layer.superlayer)
         XCTAssertEqual(host.layer.minificationFilter, .nearest)
@@ -99,18 +88,14 @@ final class SamplingAndSnapTests: XCTestCase {
     }
 
     func testPixelSnapFalseKeepsFractionalFramesAndExactCentring() throws {
-        let document = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state snap = false
         VStack(spacing: 0) {
             ZStack { Rect().fill("blue").frame(width: 82.796, height: 52.5).pixelSnap(snap).id("card") }.frame(width: 120, height: 80)
             HStack { Rect().fill("red").frame(width: 20, height: 7.3).pixelSnap(snap).id("row") }.frame(width: 120, height: 10)
         }
-        """).encoded())
-        let view = LoomView(document: document, theme: .light, frame: NSRect(x: 0, y: 0, width: 120, height: 90))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        """, width: 120, height: 90, encoded: true)
+        keepWindow(view, deferred: true)
         view.updateNow()
         let card = try XCTUnwrap(view.element(id: "card"))
         let row = try XCTUnwrap(view.element(id: "row"))

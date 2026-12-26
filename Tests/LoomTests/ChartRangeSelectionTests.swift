@@ -1,5 +1,5 @@
 import XCTest
-import LoomCore
+@testable import LoomCore
 
 final class ChartRangeSelectionTests: XCTestCase {
     func testDragSurvivesUnchangedConfigurationUntilExternalRangeChanges() {

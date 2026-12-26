@@ -1,15 +1,13 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 @testable import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class RowMotionStageTests: XCTestCase {
-    private static var change: (() -> Void)?
+final class RowMotionStageTests: DesktopStageTestCase {
     private let size = CGSize(width: 60, height: 160)
     private var stage: DesktopStage!
     private var view: LoomView!
@@ -19,18 +17,10 @@ final class RowMotionStageTests: XCTestCase {
     private var parts: [String: CGFloat] = [:]
     private var screen: Screen? { view.surface as? Screen }
 
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-    }
-
     override func tearDown() {
-        Desktop.endDocuments()
+        Desktop.leaveStage()
         Desktop.draw = nil
-        LoomView.makeSurface = nil
         Desktop.ahead += 2
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
         (view, stage) = (nil, nil)
         super.tearDown()
     }
@@ -65,11 +55,7 @@ final class RowMotionStageTests: XCTestCase {
         view.updateNow()
         stage = try DesktopStage(window, title: "Rows")
         stage.show()
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
+        stageFrames(size, 2, step: 0.5)
         let screen = try XCTUnwrap(view.surface as? Screen)
         (start, hostStart) = (screen.clock.now + 1, max(LoomHostMotion.now(), LoomHostMotion.latest) + 1)
         for clock in [screen.clock, stage.screen.clock] { clock.uptime = { 0 } }
@@ -127,24 +113,15 @@ final class RowMotionStageTests: XCTestCase {
         stage.screen.frame(size, scale: 1, time: start + time)
     }
 
-    private static func step() -> Bool {
-        guard let change else { return false }
-        Self.change = nil
-        change()
-        return true
-    }
-
     private func check(_ tops: [Int], at time: Double, after change: (() -> Void)? = nil, line: UInt = #line) throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
         var next = change == nil ? time : shown
-        Self.change = change == nil ? nil : {
-            change?()
-            next = time
-        }
         Desktop.draw = { [unowned self] _ in self.show(at: next) }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { frame($0, $1, $2, $3) }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in RowMotionStageTests.step() }), line: line)
-        let picture = try XCTUnwrap(TestPNG.decode(try Data(contentsOf: file)), line: line)
+        let picture = try XCTUnwrap(TestPNG.decode(captureData(size, step: { index in
+            guard let change, index == 0 else { return false }
+            change()
+            next = time
+            return true
+        })), line: line)
         func column(_ x: Int) -> [Int] { (0 ..< Int(size.height)).map { picture.rgb(x, $0).r } }
         let painted = column(10)
         XCTAssertEqual(painted.indices.filter { painted[$0] < 250 }, Set(tops.flatMap { $0 ..< $0 + 20 }).sorted(), "painted at \(time)", line: line)

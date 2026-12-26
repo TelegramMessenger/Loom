@@ -1,5 +1,5 @@
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class DropTargetsTests: XCTestCase {

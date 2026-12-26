@@ -5,14 +5,6 @@ import XCTest
 final class WallpaperPlanTests: XCTestCase {
     private let red = LoomTheme.rgb(0xff0000), blue = LoomTheme.rgb(0x0000ff)
 
-    private func image() throws -> LoomPixelImage {
-        #if canImport(CoreGraphics)
-        return try XCTUnwrap(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
-        #else
-        return try XCTUnwrap(LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 0, count: 16)))
-        #endif
-    }
-
     private func plan(_ fields: [String: Value], _ mode: LoomWallpaperMode?, phase: Int = 0, isDark: Bool = false) throws -> LoomWallpaperPlan {
         try XCTUnwrap(LoomWallpaperPlan(LoomRecord(fields.merging(["type": "wallpaper"]) { $1 }), isDark: isDark) { (mode, phase) })
     }

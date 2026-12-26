@@ -4,13 +4,10 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class WheelTests: XCTestCase {
-    private let size = CGSize(width: 100, height: 100), point = CGPoint(x: 25, y: 50)
+final class WheelTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 100, height: 100) }
+    private let point = CGPoint(x: 25, y: 50)
     private let list = "ScrollView { Rect().frame(width: 100, height: 400) }.frame(width: 100, height: 100)"
-
-    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-    }
 
     private func wheel(_ screen: Screen, dx: Double = 0, precise: Bool = true) -> [[String]] {
         var events: [[String]] = []
@@ -25,17 +22,10 @@ final class WheelTests: XCTestCase {
     }
 
     func testOnScrollReceivesWheelLinesRatherThanScaledPixels() throws {
-        let document = try LoomCompiler.compile("""
-        Rect().frame(width: 100, height: 100).onScroll { emit("wheel", dy, precise) }
-        """)
         let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: 50)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
-        var events: [String] = []
-        screen.emitted = { name, args in
-            events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        screen.frame(size, scale: 1, time: 0)
+        let screen = try open("""
+        Rect().frame(width: 100, height: 100).onScroll { emit("wheel", dy, precise) }
+        """, size: size)
         screen.scroll(point, dx: 0, dy: -120, precise: false)
         screen.scroll(point, dx: 0, dy: -20, precise: true)
         XCTAssertEqual(events, ["wheel -3 false", "wheel -20 true"])
@@ -54,10 +44,7 @@ final class WheelTests: XCTestCase {
             let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: y)
             let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
             var events: [String] = []
-            screen.emitted = { name, _ in
-                events.append(name)
-                return true
-            }
+            screen.hear { name, _ in events.append(name) }
             screen.frame(size, scale: 1, time: 0)
             screen.scroll(point, dx: 0, dy: -20, precise: true)
             return (screen.hit(point) { $0.kind == .scroll }?.element.scrollOffset.y, events)
@@ -79,7 +66,7 @@ final class WheelTests: XCTestCase {
     }
 
     func testAPlainWheelHasNoPhase() throws {
-        let screen = try open("Rect().frame(width: 100, height: 100).onScroll { emit(\"wheel\", phase, x, dx, dy) }")
+        let screen = try make("Rect().frame(width: 100, height: 100).onScroll { emit(\"wheel\", phase, x, dx, dy) }")
         XCTAssertEqual(wheel(screen, dx: 3, precise: false), [["wheel", "", "25", "0.075", "-0.5"]])
         XCTAssertEqual(wheel(screen, dx: 3), [["wheel", "began", "25", "3", "-20"]])
     }
@@ -87,7 +74,7 @@ final class WheelTests: XCTestCase {
     func testABusyViewLetsTheWheelThrough() throws {
         for modifier in ["onScroll { emit(\"wheel\") }", "swallowsScroll()"] {
             for busy in [true, false] {
-                let screen = try open("ZStack { \(list)\nRect().frame(width: 100, height: 100).\(modifier).busy(\(busy)) }")
+                let screen = try make("ZStack { \(list)\nRect().frame(width: 100, height: 100).\(modifier).busy(\(busy)) }")
                 XCTAssertEqual(wheel(screen).isEmpty, busy || modifier == "swallowsScroll()", modifier)
                 XCTAssertEqual(try isScrolled(screen), busy, modifier)
             }
@@ -96,7 +83,7 @@ final class WheelTests: XCTestCase {
 
     func testOnScrollYieldsToAListAboveIt() throws {
         for (above, yields) in [("List { Rect().frame(width: 100, height: 400) }", true), ("Rect().frame(width: 100, height: 400).onTap { }", false)] {
-            let screen = try open("""
+            let screen = try make("""
             ScrollView {
                 ZStack {
                     Rect().frame(width: 100, height: 400).onScroll { emit("wheel") }.yieldsToControls()
@@ -124,7 +111,7 @@ final class WheelTests: XCTestCase {
             ("ScrollView { \(media)\nRect().frame(width: 100, height: 400) }.frame(width: 100, height: 100)", [], true),
         ]
         for (source, events, reaches) in cases {
-            let window = try open(source), child = try open(list)
+            let window = try make(source), child = try make(list)
             window.embedded = { $0 == "screen:child" ? child : nil }
             XCTAssertEqual(wheel(window), events, source)
             XCTAssertEqual(try isScrolled(child), reaches, source)
@@ -134,7 +121,7 @@ final class WheelTests: XCTestCase {
     func testAScrollViewDrawnOverAnEmbeddedScreenScrolls() throws {
         let strip = "ScrollView(.horizontal) { Rect().frame(width: 400, height: 100) }.frame(width: 100, height: 100)"
         for (above, kind) in [(list, NodeKind.scroll), (strip, .hscroll)] {
-            let window = try open("ZStack { Media(\"screen:child\").frame(width: 100, height: 100)\n\(above) }"), child = try open(list)
+            let window = try make("ZStack { Media(\"screen:child\").frame(width: 100, height: 100)\n\(above) }"), child = try make(list)
             window.embedded = { $0 == "screen:child" ? child : nil }
             window.frame(size, scale: 1, time: 0)
             XCTAssertTrue(window.scroll(point, dx: 0, dy: -20, precise: false))
@@ -147,7 +134,7 @@ final class WheelTests: XCTestCase {
     func testAPlainWheelMovesAStripTowardsItsEndInBothDirections() throws {
         for rightToLeft in [false, true] {
             let direction = rightToLeft ? "right to left" : "left to right"
-            let screen = try open("ScrollView(.horizontal) { Rect().frame(width: 130, height: 100) }.frame(width: 100, height: 100)", rightToLeft: rightToLeft)
+            let screen = try make("ScrollView(.horizontal) { Rect().frame(width: 130, height: 100) }.frame(width: 100, height: 100)", rightToLeft: rightToLeft)
             screen.frame(size, scale: 1, time: 0)
             let strip = try XCTUnwrap(screen.hit(point) { $0.kind == .hscroll }).element
             XCTAssertEqual(strip.rightToLeft, rightToLeft)
@@ -167,7 +154,7 @@ final class WheelTests: XCTestCase {
     func testAPassingStripGivesThePlainWheelToThePageAtItsEnd() throws {
         for rightToLeft in [false, true] {
             let direction = rightToLeft ? "right to left" : "left to right"
-            let screen = try open("""
+            let screen = try make("""
             ScrollView { VStack(spacing: 0) {
                 ScrollView(.horizontal, wheel: "pass") { Rect().frame(width: 130, height: 100) }.frame(width: 100, height: 100)
                 Rect().frame(width: 100, height: 400)
@@ -191,8 +178,8 @@ final class WheelTests: XCTestCase {
     }
 
     func testSwallowsScrollStopsTheWheelAnEmbeddedScreenDoesNotUse() throws {
-        let window = try open("ZStack { \(list)\nZStack { Media(\"screen:child\").frame(width: 100, height: 100) }.swallowsScroll() }")
-        let child = try open("Rect().frame(width: 100, height: 100)")
+        let window = try make("ZStack { \(list)\nZStack { Media(\"screen:child\").frame(width: 100, height: 100) }.swallowsScroll() }")
+        let child = try make("Rect().frame(width: 100, height: 100)")
         window.embedded = { $0 == "screen:child" ? child : nil }
         XCTAssertEqual(wheel(window), [])
         XCTAssertFalse(try isScrolled(window))
@@ -200,14 +187,13 @@ final class WheelTests: XCTestCase {
 
     func testAViewMovedByOnScrollFollowsTheFingersInSpiteOfItsAnimation() throws {
         let size = CGSize(width: 100, height: 100), point = CGPoint(x: 50, y: 50)
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         state pos = 0
         ZStack(alignment: .topLeading) {
             ZStack { Image("face").frame(width: 40, height: 40) }.frame(width: 40, height: 40)
                 .offset(y: pos).animation(duration: 1, curve: "linear")
         }.frame(width: 100, height: 100).onScroll { pos = pos + dy }
-        """)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        """, size: size)
         var top: CGFloat?
         screen.draw { _, canvas, rect in
             top = canvas.t.bounds(rect).minY
@@ -233,7 +219,7 @@ final class WheelTests: XCTestCase {
         let screen = try Screen(document: document, title: "", size: size, state: [:])
         var events: [String] = [], now = 0.0
         screen.clock.uptime = { now }
-        screen.emitted = { _, args in events.append(args.map(\.text).joined(separator: " ")); return true }
+        screen.hear { _, args in events.append(args.map(\.text).joined(separator: " ")) }
         func seen(_ steps: () -> Void) -> [String] {
             events = []
             steps()
@@ -251,9 +237,7 @@ final class WheelTests: XCTestCase {
         XCTAssertEqual(offset(), 0)
         XCTAssertEqual(seen { move(list, view, list); _ = screen.lift() }, [])
         XCTAssertEqual(offset(), 16)
-        let ends = Screen.endsScrollAtRest
-        defer { Screen.endsScrollAtRest = ends }
-        Screen.endsScrollAtRest = false
+        hold(Screen.endsScrollAtRest, false) { Screen.endsScrollAtRest = $0 }
         func rest(_ time: Double) {
             now += time
             screen.frame(size, scale: 1, time: now)
@@ -270,7 +254,7 @@ final class WheelTests: XCTestCase {
     }
 
     func testOnScrollReceivesTheHeldKeysUntilTheGlideEnds() throws {
-        let screen = try open("Rect().frame(width: 100, height: 100).onScroll { emit(\"wheel\", momentum, join(modifiers, \"+\")) }")
+        let screen = try make("Rect().frame(width: 100, height: 100).onScroll { emit(\"wheel\", momentum, join(modifiers, \"+\")) }")
         var events: [[String]] = []
         screen.emitted = { events.append($1.map(\.text)); return true }
         screen.frame(size, scale: 1, time: 0)
@@ -285,8 +269,8 @@ final class WheelTests: XCTestCase {
     }
 
     func testAnEmbeddedDocumentReceivesTheHeldKeys() throws {
-        let window = try open("Media(\"screen:child\").frame(width: 100, height: 100)")
-        let child = try open("Rect().frame(width: 100, height: 100).onScroll { emit(\"wheel\", join(modifiers, \"+\")) }")
+        let window = try make("Media(\"screen:child\").frame(width: 100, height: 100)")
+        let child = try make("Rect().frame(width: 100, height: 100).onScroll { emit(\"wheel\", join(modifiers, \"+\")) }")
         var events: [[String]] = []
         child.emitted = { events.append($1.map(\.text)); return true }
         window.embedded = { $0 == "screen:child" ? child : nil }

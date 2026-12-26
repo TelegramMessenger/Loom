@@ -13,12 +13,7 @@ final class EditorStateTableTests: XCTestCase {
             LoomCompilation.compileWithModules = compileWithModules
         }
         LoomCompilation.useInProcessCompiler()
-        let suite = "EditorStateTableTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: "State", source: source,
-                                             context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
+        let config = try editorConfiguration("State", source)
         let rect = NSRect(x: 0, y: 0, width: 1200, height: 900)
         let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
         let editor = LoomEditorView(config, frame: rect, backgroundCompilation: false)

@@ -7,8 +7,7 @@ import LoomGeometry
 @testable import LoomUI
 import XCTest
 
-final class HostMotionCurveTests: XCTestCase {
-    private static var clock = 0.0
+final class HostMotionCurveTests: HeldMotionTestCase {
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private lazy var view: LoomHostView = {
         let view = LoomHostView(frame: CGRect(x: 40, y: 20, width: 100, height: 60))
@@ -16,29 +15,12 @@ final class HostMotionCurveTests: XCTestCase {
         return view
     }()
 
-    override func setUp() {
-        super.setUp()
-        Self.clock = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { Self.clock }
-    }
-
-    override func tearDown() {
-        wait(10)
-        LoomHostMotion.now = { LoomHostClock.now }
-        super.tearDown()
-    }
-
-    private func wait(_ seconds: Double) {
-        Self.clock += seconds
-        LoomHostMotion.advance(to: Self.clock)
-    }
-
     func testAChangedHostFollowsItsCurve() throws {
         let layer = try XCTUnwrap(view.layer)
         var ends = 0
         func half(_ shown: () -> Double) -> Double {
-            wait(0.5)
-            defer { wait(1) }
+            pass(0.5)
+            defer { pass(1) }
             return shown()
         }
         func x(_ curve: String) -> Double {
@@ -66,7 +48,7 @@ final class HostMotionCurveTests: XCTestCase {
         var ends: [Bool] = []
         layer.animateAlpha(from: 0, to: 1, duration: 1, timingFunction: .linear) { ends.append($0) }
         view.slide(from: CGPoint(x: -40, y: 0), .named("linear", 1)) { ends.append($0) }
-        wait(0.5)
+        pass(0.5)
         XCTAssertEqual(view.shownOpacity, 0.5, accuracy: 0.01)
         XCTAssertEqual(view.shownFrame.minX, 20, accuracy: 0.5)
         XCTAssertEqual([view.shownFrame, view.frame], [layer.shownFrame, layer.frame])
@@ -75,7 +57,7 @@ final class HostMotionCurveTests: XCTestCase {
         view.slide(from: CGPoint(x: -100, y: 0), .named("linear", 1), completion: nil)
         XCTAssertEqual(ends, [false])
         XCTAssertEqual(view.shownFrame.minX, 20, accuracy: 0.5)
-        wait(0.6)
+        pass(0.6)
         XCTAssertEqual(ends, [false, true])
         XCTAssertEqual(view.shownFrame.minX, 80, accuracy: 0.5)
         layer.removeAnimation(forKey: "position")

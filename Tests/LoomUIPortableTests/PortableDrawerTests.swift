@@ -6,28 +6,21 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class PortableDrawerTests: XCTestCase {
+final class PortableDrawerTests: HeldMotionTestCase {
     private let window = LoomViewWindow(size: CGSize(width: 800, height: 500))
     private var root: LoomHostView { window.root }
-    private var time = 0.0
     private var savedReduce = LoomDrawer.reducesMotion
 
     override func setUp() {
+        super.setUp()
         savedReduce = LoomDrawer.reducesMotion
         LoomDrawer.reducesMotion = { false }
-        time = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in time }
     }
 
     override func tearDown() {
         for view in root.subviews { view.removeFromSuperview() }
         LoomDrawer.reducesMotion = savedReduce
-        LoomHostMotion.now = { LoomHostClock.now }
-    }
-
-    private func pass(_ seconds: Double) {
-        time += seconds
-        LoomHostMotion.advance(to: time)
+        super.tearDown()
     }
 
     private func page(_ text: String = "Menu") throws -> LoomView {

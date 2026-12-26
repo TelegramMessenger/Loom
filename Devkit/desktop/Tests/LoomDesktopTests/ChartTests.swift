@@ -41,18 +41,10 @@ final class ChartTests: XCTestCase {
         """)
         let screen = try Screen(document: document, title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
-        screen.emitted = { [weak self] name, args in
-            self?.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { [weak self] name, args in self?.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         events = []
         return screen
-    }
-
-    private func tap(_ screen: Screen, _ point: CGPoint) {
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
     }
 
     private func drag(_ screen: Screen, from start: CGPoint, through points: [CGPoint]) {
@@ -117,22 +109,21 @@ final class ChartTests: XCTestCase {
 
     func testDoubleClickResetsTheRange() throws {
         let screen = try open(range: "[0.2, 0.8]")
-        screen.down(preview(0.5), button: 0, clicks: 2, modifiers: 0)
-        screen.up(preview(0.5), button: 0, clicks: 2, modifiers: 0)
+        screen.click(preview(0.5), clicks: 2)
         assertRange([0, 1])
     }
 
     func testClickingALegendChipHidesTheSeriesButNeverTheLast() throws {
         let screen = try open()
-        tap(screen, try chip(0))
+        screen.click(try chip(0))
         XCTAssertEqual(visible, ["y1"])
         screen.frame(size, scale: 1, time: 2)
         XCTAssertEqual(events.count, 1)
-        tap(screen, try chip(1))
+        screen.click(try chip(1))
         screen.frame(size, scale: 1, time: 3)
         XCTAssertEqual(visible, ["y1"])
         XCTAssertEqual(events.count, 1)
-        tap(screen, try chip(0))
+        screen.click(try chip(0))
         XCTAssertEqual(visible, ["y0", "y1"])
     }
 
@@ -188,17 +179,17 @@ final class ChartTests: XCTestCase {
 
     func testClickingAZoomableChartFiresOnZoomWithXAndIndex() throws {
         let screen = try open(chart: ["zoomable: true"])
-        tap(screen, CGPoint(x: 200, y: 100))
+        screen.click(CGPoint(x: 200, y: 100))
         XCTAssertEqual(events, ["zoom 1704240000 2"])
         events = []
-        tap(screen, CGPoint(x: 384, y: 100))
+        screen.click(CGPoint(x: 384, y: 100))
         XCTAssertEqual(events, ["zoom 1704412800 4"])
     }
 
     func testAClickThatTheChartDoesNotTakeRunsItsTap() throws {
         for (option, wanted) in [("zoomable: true", "zoom 1704240000 2"), ("zoomable: false", "tapped")] {
             let screen = try open(chart: [option], onTap: "emit(\"tapped\")")
-            tap(screen, CGPoint(x: 200, y: 100))
+            screen.click(CGPoint(x: 200, y: 100))
             XCTAssertEqual(events, [wanted])
         }
     }
@@ -211,21 +202,21 @@ final class ChartTests: XCTestCase {
         let tooltip = try XCTUnwrap(chart.tooltip), point = CGPoint(x: tooltip.minX + 4, y: tooltip.midY)
         XCTAssertLessThan(point.x, 150)
         screen.move(point, held: false)
-        tap(screen, point)
+        screen.click(point)
         XCTAssertEqual(events, ["zoom 1704240000 2"])
         events = []
         screen.frame(size, scale: 1, time: 2)
         screen.move(CGPoint(x: 384, y: 300), held: false)
         screen.frame(size, scale: 1, time: 3)
         XCTAssertNil(chart.tooltip)
-        tap(screen, point)
+        screen.click(point)
         XCTAssertNotEqual(events, ["zoom 1704240000 2"])
     }
 
     func testALoadingOrFailedChartTakesNoClicks() throws {
         for reason in ["loading: true", "error: \"No data\""] {
             let screen = try open(chart: ["zoomable: true", reason])
-            tap(screen, CGPoint(x: 200, y: 100))
+            screen.click(CGPoint(x: 200, y: 100))
             XCTAssertEqual(events, [], reason)
         }
     }
@@ -236,7 +227,7 @@ final class ChartTests: XCTestCase {
             if type == "step" { chart.append("dualAxis: true") }
             let screen = try open(type: type, count: 7, chart: chart)
             for index in 0..<7 {
-                for part in [0.1, 0.4, 0.6, 0.9] { tap(screen, CGPoint(x: 16 + 368 * (Double(index) + part) / 7, y: 100)) }
+                for part in [0.1, 0.4, 0.6, 0.9] { screen.click(CGPoint(x: 16 + 368 * (Double(index) + part) / 7, y: 100)) }
                 XCTAssertEqual(events, [String](repeating: "zoom \(1_704_067_200 + index * 86_400) \(index)", count: 4), type)
                 events = []
             }
@@ -245,7 +236,7 @@ final class ChartTests: XCTestCase {
 
     func testClickingASingleAxisStepZoomsToTheNearestSample() throws {
         let screen = try open(type: "step", chart: ["zoomable: true"])
-        tap(screen, CGPoint(x: 16 + 368 * 2.25 / 5, y: 100))
+        screen.click(CGPoint(x: 16 + 368 * 2.25 / 5, y: 100))
         XCTAssertEqual(events, ["zoom 1704153600 1"])
     }
 
@@ -258,41 +249,41 @@ final class ChartTests: XCTestCase {
 
     func testChartWithoutZoomableIgnoresClicks() throws {
         let screen = try open()
-        tap(screen, CGPoint(x: 200, y: 100))
+        screen.click(CGPoint(x: 200, y: 100))
         XCTAssertEqual(events, [])
     }
 
     func testZoomOutPillFiresOnZoomOutAndPlotClicksDoNotZoomAgain() throws {
         let screen = try open(chart: ["zoomable: true", "zoomed: true"])
-        tap(screen, CGPoint(x: 200, y: 100))
+        screen.click(CGPoint(x: 200, y: 100))
         XCTAssertEqual(events, [])
-        tap(screen, CGPoint(x: 24, y: 20))
+        screen.click(CGPoint(x: 24, y: 20))
         XCTAssertEqual(events, ["zoomOut"])
     }
 
     func testPercentChartZoomsIntoAPieAndBack() throws {
         let screen = try open(type: "percent", count: 10, range: "[0.0, 0.5]", chart: ["zoomToPie: true"])
-        tap(screen, CGPoint(x: 200, y: 100))
+        screen.click(CGPoint(x: 200, y: 100))
         screen.frame(size, scale: 1, time: 1)
         XCTAssertEqual(events, [])
-        tap(screen, preview(0.97))
+        screen.click(preview(0.97))
         XCTAssertEqual(range, nil)
-        tap(screen, CGPoint(x: 24, y: 20))
+        screen.click(CGPoint(x: 24, y: 20))
         XCTAssertEqual(events, [])
         screen.frame(size, scale: 1, time: 2)
-        tap(screen, preview(0.97))
+        screen.click(preview(0.97))
         assertRange([0.5, 1])
     }
 
     func testPreviewWithoutBindingsStillMovesTheSiblingChart() throws {
         let screen = try open(bound: false, chart: ["zoomable: true"], preview: [])
-        tap(screen, CGPoint(x: 384, y: 100))
+        screen.click(CGPoint(x: 384, y: 100))
         XCTAssertEqual(events, ["zoom 1704412800 4"])
         events = []
         drag(screen, from: preview(1.0), through: [preview(0.5)])
         assertRange([0, 0.5])
         events = []
-        tap(screen, CGPoint(x: 384, y: 100))
+        screen.click(CGPoint(x: 384, y: 100))
         XCTAssertEqual(events, ["zoom 1704240000 2"])
     }
 
@@ -304,22 +295,19 @@ final class ChartTests: XCTestCase {
         """)
         let size = CGSize(width: width, height: 120)
         let screen = try Screen(document: document, title: "", size: size, state: [:])
-        screen.emitted = { [weak self] name, args in
-            self?.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { [weak self] name, args in self?.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }
 
     func testLegendWrapsInANarrowWindow() throws {
-        tap(try legend(width: 110), CGPoint(x: 30, y: 53))
+        try legend(width: 110).click(CGPoint(x: 30, y: 53))
         XCTAssertEqual(visible, ["y0"])
         events = []
         let wide = try legend(width: 300)
-        tap(wide, CGPoint(x: 30, y: 53))
+        wide.click(CGPoint(x: 30, y: 53))
         XCTAssertEqual(events, [])
-        tap(wide, CGPoint(x: 30, y: 15))
+        wide.click(CGPoint(x: 30, y: 15))
         XCTAssertEqual(visible, ["y1"])
     }
 
@@ -335,10 +323,7 @@ final class ChartTests: XCTestCase {
         ChartPreview(type: .\(type), series: series, x: days, visible: $visible).fillWidth()
         """)
         let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 48), state: ["visible": .list(visible.map { .string($0) })])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["preview.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(screen)
     }
 
     func testGroupedBarPreviewFitsTheVisibleStack() throws {

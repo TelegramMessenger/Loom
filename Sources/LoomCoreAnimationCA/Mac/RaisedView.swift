@@ -51,10 +51,9 @@ package final class LoomRaisedView: NSView {
         if frame != bounds { frame = bounds }
         let inner = CGRect(origin: .zero, size: bounds.size)
         if content.frame != inner {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             content.frame = inner
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
     }
 }
@@ -192,12 +191,11 @@ package final class LoomMediaScrollContainer: NSView {
         }
         let mask = visibleMask ?? CALayer()
         visibleMask = mask
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         mask.backgroundColor = CGColor(gray: 0, alpha: 1)
         mask.frame = visible
         if layer.mask !== mask { layer.mask = mask }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 

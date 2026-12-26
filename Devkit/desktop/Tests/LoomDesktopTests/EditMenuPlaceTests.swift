@@ -1,30 +1,23 @@
 #if os(Linux) || os(Windows)
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
 import LoomUI
 import XCTest
 
-final class EditMenuPlaceTests: XCTestCase {
-    private let size = CGSize(width: 420, height: 260)
-    private static var draws: () -> Void = {}
+final class EditMenuPlaceTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 420, height: 260) }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         super.tearDown()
     }
 
-    private func screen(_ source: String) throws -> Screen { try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:]) }
-
     private func window(_ source: String, around child: Screen, _ size: CGSize? = nil) throws -> Screen {
         prepareDesktopText()
-        let window = try screen(source)
+        let window = try make(source)
         window.embedded = { $0 == "field" ? child : nil }
         window.frame(size ?? self.size, scale: 1, time: 0)
         return window
@@ -32,8 +25,7 @@ final class EditMenuPlaceTests: XCTestCase {
 
     private func click(_ screen: Screen, _ p: CGPoint, button: UInt32 = 0) {
         screen.move(p, held: false)
-        screen.down(p, button: button, clicks: 1, modifiers: 0)
-        screen.up(p, button: button, clicks: 1, modifiers: 0)
+        screen.click(p, button: button)
     }
 
     private func middle(_ command: EditMenu.Command, of screen: Screen) throws -> CGPoint {
@@ -234,7 +226,7 @@ final class EditMenuPlaceTests: XCTestCase {
             "ScrollView { VStack(spacing: 0) { Rect().frame(width: 100, height: 40); Media(\"field\").frame(width: 100, height: 30); Rect().frame(width: 100, height: 900) } }.id(\"list\").frame(width: 100, height: 200)",
         ]
         for place in places {
-            let field = try screen(name), window = try window("ZStack(alignment: .topLeading) { \(place) }.fillWidth().fillHeight()", around: field)
+            let field = try make(name), window = try window("ZStack(alignment: .topLeading) { \(place) }.fillWidth().fillHeight()", around: field)
             try XCTUnwrap(window.runtime.root).children.first?.scrollOffset.y = 20
             window.frame(size, scale: 1, time: 1)
             let p = field.placement.apply(CGPoint(x: 50, y: 15))
@@ -249,7 +241,7 @@ final class EditMenuPlaceTests: XCTestCase {
     }
 
     func testTheMenuFitsAWindowLowerThanItself() throws {
-        let field = try screen("TextField(\"Name\")"), low = CGSize(width: 150, height: 150)
+        let field = try make("TextField(\"Name\")"), low = CGSize(width: 150, height: 150)
         let window = try window("VStack { Media(\"field\").frame(width: 140, height: 30) }", around: field, low)
         click(window, field.placement.apply(CGPoint(x: 50, y: 15)), button: 1)
         let menu = try XCTUnwrap(field.openMenu)
@@ -261,7 +253,7 @@ final class EditMenuPlaceTests: XCTestCase {
     }
 
     func testTheMenuClosesWithItsView() throws {
-        let field = try screen("TextField(\"Name\")")
+        let field = try make("TextField(\"Name\")")
         let window = try window("state shown = true\nZStack { if shown { Media(\"field\").frame(width: 100, height: 30) } }", around: field)
         click(window, field.placement.apply(CGPoint(x: 50, y: 15)), button: 1)
         window.frame(size, scale: 1, time: 1)
@@ -299,7 +291,7 @@ final class EditMenuPlaceTests: XCTestCase {
 
     func testReleasingTheButtonOverACommandDoesNotChooseIt() throws {
         for top in stride(from: 0, through: 120, by: 10) {
-            let field = try screen("state text = \"word\"\nTextField(\"Name\", text: $text).fillWidth().fillHeight()"), low = CGSize(width: 200, height: 150)
+            let field = try make("state text = \"word\"\nTextField(\"Name\", text: $text).fillWidth().fillHeight()"), low = CGSize(width: 200, height: 150)
             let window = try window("VStack(alignment: .leading) { Media(\"field\").frame(width: 100, height: 30).margin(leading: 20, top: \(top)) }", around: field, low)
             click(window, field.placement.apply(CGPoint(x: 60, y: 15)), button: 1)
             XCTAssertNotNil(field.openMenu, "\(top)")
@@ -308,26 +300,23 @@ final class EditMenuPlaceTests: XCTestCase {
     }
 
     func testTheMenuWearsTheThemeOfItsView() throws {
-        let field = try screen("TextField(\"Name\")"), window = try window("VStack { Media(\"field\").frame(width: 100, height: 30) }", around: field)
+        let field = try make("TextField(\"Name\")"), window = try window("VStack { Media(\"field\").frame(width: 100, height: 30) }", around: field)
         field.keepsTheme = true
         func card(_ name: String) throws -> Int {
             field.wear(try Palette(file: nil, name: name))
             window.frame(size, scale: 1, time: 1)
             click(window, field.placement.apply(CGPoint(x: 50, y: 15)), button: 1)
-            let menu = try XCTUnwrap(field.openMenu), file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            Self.draws = { for time in [2.0, 4] { window.frame(CGSize(width: 420, height: 260), scale: 1, time: time) } }
-            defer { Self.draws = {} }
-            XCTAssertTrue(loom_host_capture(file.path, 420, 260, 1, { _, _, _, _ in EditMenuPlaceTests.draws() }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
+            let menu = try XCTUnwrap(field.openMenu)
+            let picture = try paintedData(CGSize(width: 420, height: 260)) { _ in for time in [2.0, 4] { window.frame(CGSize(width: 420, height: 260), scale: 1, time: time) } }
             window.key("escape", modifiers: 0)
-            return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file))).rgb(Int(menu.frame.maxX) - 12, Int(menu.frame.minY) + 12).r
+            return try XCTUnwrap(TestPNG.decode(picture)).rgb(Int(menu.frame.maxX) - 12, Int(menu.frame.minY) + 12).r
         }
         XCTAssertGreaterThan(try card("Day"), 200)
         XCTAssertLessThan(try card("Night"), 100)
     }
 
     func testTypingAndScrollingStayWithTheOpenMenu() throws {
-        let field = try screen("state text = \"word\"\nScrollView { VStack(spacing: 0) { TextField(\"Name\", text: $text).frame(width: 100, height: 30); Rect().frame(width: 100, height: 300) } }.fillWidth().fillHeight()")
+        let field = try make("state text = \"word\"\nScrollView { VStack(spacing: 0) { TextField(\"Name\", text: $text).frame(width: 100, height: 30); Rect().frame(width: 100, height: 300) } }.fillWidth().fillHeight()")
         let window = try window("VStack { Media(\"field\").frame(width: 100, height: 60) }", around: field)
         click(window, field.placement.apply(CGPoint(x: 90, y: 15)), button: 1)
         let session = try XCTUnwrap(field.painter.field?.session), scroll = try XCTUnwrap(field.runtime.root.kind == .scroll ? field.runtime.root : field.runtime.root.children.first)
@@ -357,7 +346,7 @@ final class EditMenuPlaceTests: XCTestCase {
     }
 
     func testTheCopyMenuOfASmallViewCopies() throws {
-        let copy = Screen.copy, text = try screen("VStack(spacing: 0) { Text(\"Copyable\").onLink { }.id(\"text\") }.fillWidth().fillHeight()")
+        let copy = Screen.copy, text = try make("VStack(spacing: 0) { Text(\"Copyable\").onLink { }.id(\"text\") }.fillWidth().fillHeight()")
         defer { Screen.copy = copy }
         var copied: [String] = []
         Screen.copy = {
@@ -375,7 +364,7 @@ final class EditMenuPlaceTests: XCTestCase {
     }
 
     func testThePasswordOfAHostedFieldIsNotOffered() throws {
-        let field = try screen("state text = \"word\"\nTextField(\"Password\", text: $text).secure()")
+        let field = try make("state text = \"word\"\nTextField(\"Password\", text: $text).secure()")
         let window = try window("VStack { Media(\"field\").frame(width: 100, height: 30) }", around: field)
         click(window, field.placement.apply(CGPoint(x: 50, y: 15)), button: 1)
         field.painter.field?.edit.select(0..<4)

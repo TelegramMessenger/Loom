@@ -6,20 +6,14 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class SwayTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class SwayTests: Loom3DTestCase {
     func scene(_ nodes: String, states: String = "") throws -> (LoomView, LoomScenePlugin) {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         \(states)
         Scene3D(camera: .perspective(fov: 50, position: [0, 6, 10], target: [0, 0, 0]), background: "#000", shadows: false) {
         \(nodes)
         }.frame(width: 300, height: 200)
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        """, width: 300, height: 200)
         view.startSources()
         view.updateNow()
         return (view, try XCTUnwrap(view.plugin(LoomScenePlugin.self)))

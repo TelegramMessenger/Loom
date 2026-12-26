@@ -318,8 +318,7 @@ final class SplitTests: XCTestCase {
 
     #if DEBUG
     func testLiveFolderSwitchKeepsPaneSelectionAndScroll() {
-        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 1000, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: -10000, y: -10000, width: 1000, height: 300))
         defer { window.close() }
         let split = LoomSplit(frame: NSRect(x: 0, y: 0, width: 1000, height: 300))
         window.contentView = split.view
@@ -660,8 +659,7 @@ final class SplitTests: XCTestCase {
     }
 
     private func trailingSplit(width: CGFloat) -> (LoomSplit, SplitTestPane, NSWindow, () -> Void) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 650), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: width, height: 650))
         let split = LoomSplit(frame: window.contentView!.bounds)
         split.canChangeState = false
         let main = SplitTestPane()
@@ -812,9 +810,7 @@ final class SplitTests: XCTestCase {
     }
 
     func testSharedTickerRunsTheShowAndStops() {
-        let saved = LoomFrameClock.assumeVisible
-        LoomFrameClock.assumeVisible = true
-        defer { LoomFrameClock.assumeVisible = saved }
+        hold(LoomFrameClock.assumeVisible, true) { LoomFrameClock.assumeVisible = $0 }
         let (split, main, window, _) = trailingSplit(width: 1100)
         defer { window.close() }
         split.clockNow = nil
@@ -905,8 +901,7 @@ extension EngineLeakTests {
         weak var weakSplit: LoomSplit?
         weak var weakPane: SplitTestPane?
         autoreleasepool {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1100, height: 650), styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
+            let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 1100, height: 650))
             let split = LoomSplit(frame: window.contentView!.bounds)
             let main = SplitTestPane()
             split.add(pane: main, proportion: LoomSplitProportion(min: 1100, max: .greatestFiniteMagnitude))

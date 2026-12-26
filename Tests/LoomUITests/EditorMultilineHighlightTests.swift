@@ -17,12 +17,7 @@ final class EditorMultilineHighlightTests: XCTestCase {
           Text("Normal")
         }
         """#.replacingOccurrences(of: "\n", with: "\r\n")
-        let suite = "EditorMultilineHighlightTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: "Multiline", source: source, context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
-        config.compilesSource = false
+        var config = try editorConfiguration("Multiline", source, compiles: false)
         let editor = LoomEditorView(config)
         let storage = try XCTUnwrap(editor.codeView.textStorage)
         let palette = EditorPalette.current(dark: editor.codeView.isDarkAppearance)
@@ -44,12 +39,7 @@ final class EditorMultilineHighlightTests: XCTestCase {
     }
 
     func testMultilineEditsMatchFreshColorsBracketMasksAndLineOffsets() throws {
-        let suite = "EditorMultilineHighlightTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: "Blocks", source: "", context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.compilesSource = false
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
+        var config = try editorConfiguration("Blocks", "", compiles: false)
 
         func check(_ source: String, _ changes: [(String, String)], checkEach: Bool = true) {
             config.source = source

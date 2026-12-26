@@ -1,3 +1,5 @@
+import LoomGeometry
+
 enum LoomSortKeys {
     @inline(__always)
     static func order(of keys: [Value]) -> [Int]? {
@@ -26,11 +28,7 @@ enum LoomSortKeys {
         var order = Array(0..<run)
         order.reserveCapacity(keys.count)
         for place in run..<keys.count {
-            var low = 0, high = place
-            while low < high {
-                let middle = (low + high) / 2
-                if VM.precedes(keys[place], keys[order[middle]], earlier: false) { high = middle } else { low = middle + 1 }
-            }
+            let low = (0..<place).prefixEnd { !(VM.precedes(keys[place], keys[order[$0]], earlier: false)) }
             order.insert(place, at: low)
         }
         return order

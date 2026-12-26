@@ -52,8 +52,7 @@ final class ChartMotionTests: XCTestCase {
     private func tapChip(_ screen: Screen, _ index: Int) throws {
         let legend = try find(screen, .chartLegend), frame = ChartLegend.of(legend).frames(screen.type, width: 400)[index]
         let point = CGPoint(x: frame.midX, y: 298 + frame.midY)
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
     }
 
     func testAChangedRangeSlidesToItsNewEnd() throws {
@@ -80,9 +79,7 @@ final class ChartMotionTests: XCTestCase {
     }
 
     func testRetargetingStartsFromTheDisplayedRangeAndReducedMotionFinishesIt() throws {
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = false
+        hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open()
         _ = screen.runtime.handle("narrow", [])
         run(screen, frames: 4)
@@ -198,8 +195,7 @@ final class ChartMotionTests: XCTestCase {
             run(screen, frames: 1)
             XCTAssertNotNil(state.tooltip)
             if change.isEmpty {
-                screen.down(point, button: 0, clicks: 1, modifiers: 0)
-                screen.up(point, button: 0, clicks: 1, modifiers: 0)
+                screen.click(point)
                 XCTAssertEqual(state.shownType, .pie)
             } else {
                 _ = screen.runtime.handle(change, [])

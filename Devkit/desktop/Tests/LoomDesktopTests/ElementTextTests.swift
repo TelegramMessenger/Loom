@@ -1,7 +1,6 @@
 import LoomCompiler
 import LoomCore
 import XCTest
-@testable import LoomDesktop
 @testable import LoomRenderer
 
 final class ElementTextTests: XCTestCase {
@@ -119,9 +118,7 @@ final class ElementTextTests: XCTestCase {
     }
 
     func testAPictureTakesItsSizeWhenItArrives() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let media = folder.appendingPathComponent("media.json")
         try JSONEncoder().encode(["photo": "photo.png"]).write(to: media)
         let images = try Images(icons: nil, media: media)

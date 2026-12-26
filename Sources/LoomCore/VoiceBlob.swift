@@ -121,32 +121,6 @@ public enum LoomVoiceBlobGeometry {
         return LoomVoiceBlobOutline(start: first, curves: curves)
     }
 
-    static func easeOut(_ x: Double) -> Double {
-        let p1x = 0.0, p2x = 0.58
-        let cx = 3 * p1x, bx = 3 * (p2x - p1x) - cx, ax = 1 - cx - bx
-        let cy = 0.0, by = 3.0 - cy, ay = 1 - cy - by
-        func sx(_ t: Double) -> Double { ((ax * t + bx) * t + cx) * t }
-        func dx(_ t: Double) -> Double { (3 * ax * t + 2 * bx) * t + cx }
-        var t = x
-        for _ in 0 ..< 8 {
-            let e = sx(t) - x
-            if abs(e) < 1e-7 { break }
-            let d = dx(t)
-            if abs(d) < 1e-6 { break }
-            t -= e / d
-        }
-        if abs(sx(t) - x) > 1e-5 {
-            var lo = 0.0, hi = 1.0
-            t = x
-            for _ in 0 ..< 40 {
-                let v = sx(t)
-                if abs(v - x) < 1e-7 { break }
-                if v < x { lo = t } else { hi = t }
-                t = (lo + hi) / 2
-            }
-        }
-        return ((ay * t + by) * t + cy) * t
-    }
 }
 
 public struct LoomVoiceBlobMorph {
@@ -164,7 +138,7 @@ public struct LoomVoiceBlobMorph {
     private func progress(at now: Double) -> CGFloat? {
         guard let cycle else { return nil }
         let t = max(0, min(1, (now - cycle.begin) / cycle.duration))
-        return CGFloat(LoomVoiceBlobGeometry.easeOut(t))
+        return CGFloat(LoomAnimationTiming.bezier(0, 0, 0.58, 1, t))
     }
 
     public func points(at now: Double) -> [CGPoint]? {
@@ -235,6 +209,55 @@ public struct LoomVoiceBlobLevel {
     }
 }
 
+package struct VoiceBlobPlayback {
+    package private(set) var isActive = false
+    package private(set) var isPending = false
+    package private(set) var heard: CGFloat = 0
+    package private(set) var level = LoomVoiceBlobLevel()
+
+    package init() {}
+
+    package var isPlaying: Bool { isActive && !isPending }
+
+    package mutating func hear(_ value: Double, max limit: Double) -> Bool {
+        let normalized = LoomVoiceBlobLevel.normalized(value, max: limit)
+        guard normalized != heard else { return false }
+        heard = normalized
+        return true
+    }
+
+    package mutating func retarget(at now: Double) -> Bool {
+        guard isPlaying else { return false }
+        level = LoomVoiceBlobLevel(level.current(at: now), to: heard, since: now)
+        return true
+    }
+
+    package mutating func start() {
+        isActive = true
+        isPending = true
+    }
+
+    package mutating func flush(at now: Double) -> Bool {
+        guard isPending else { return false }
+        isPending = false
+        level = LoomVoiceBlobLevel(level.value, to: heard, since: now)
+        return true
+    }
+
+    package mutating func stop(at now: Double) -> Bool {
+        let played = isPlaying, rest = played ? level.current(at: now) : level.value
+        level = LoomVoiceBlobLevel(rest, to: rest, since: now)
+        isActive = false
+        isPending = false
+        return played
+    }
+
+    func isSettling(at now: Double) -> Bool {
+        guard isPlaying, let duration = level.settling else { return false }
+        return now < level.since + duration
+    }
+}
+
 public struct LoomVoiceBlobSpring {
     public static let appear = LoomVoiceBlobSpring(mass: 5, stiffness: 900, damping: 88, duration: nil, from: 0.1, to: 1)
     public static let disappear = LoomVoiceBlobSpring(mass: 3, stiffness: 1000, damping: 500, duration: 0.5, from: 1, to: 0.1)
@@ -262,10 +285,8 @@ public struct LoomVoiceBlobModel {
     private var blobs: [LoomVoiceBlobMorph] = []
     private var ranges: Value = .null
     private var size: CGSize = .zero
-    private var active = false
+    private var playback = VoiceBlobPlayback()
     private var still = false
-    private var audioLevel: CGFloat = 0
-    private var level = LoomVoiceBlobLevel()
     private var spring: (curve: LoomVoiceBlobSpring, begin: Double)?
     private var random: LoomVoiceBlobRandom
 
@@ -282,18 +303,23 @@ public struct LoomVoiceBlobModel {
             self.size = size
             for i in blobs.indices { blobs[i].size = size }
         }
-        let normalized = LoomVoiceBlobLevel.normalized(raw, max: limit)
-        if normalized != audioLevel {
-            audioLevel = normalized
-            for i in blobs.indices { blobs[i].hear(audioLevel) }
-            if active { level = LoomVoiceBlobLevel(level.current(at: now), to: audioLevel, since: now) }
+        if playback.hear(raw, max: limit) {
+            for i in blobs.indices { blobs[i].hear(playback.heard) }
+            _ = playback.retarget(at: now)
         }
         still = reduceMotion
         let moves = animated && !reduceMotion
-        if moves != active {
-            moves ? start(now) : stop(now)
-        } else if active && resized {
-            startMorphs(now)
+        if moves != playback.isActive {
+            spring = (moves ? .appear : .disappear, now)
+            if moves {
+                playback.start()
+            } else {
+                _ = playback.stop(at: now)
+                for i in blobs.indices { blobs[i].stop(at: now) }
+            }
+        }
+        if playback.flush(at: now) || (moves && resized) {
+            for i in blobs.indices { _ = blobs[i].start(at: now, random: &random) }
         }
         if still { rest(shown: animated, resized: resized, now) }
         for i in blobs.indices {
@@ -304,13 +330,8 @@ public struct LoomVoiceBlobModel {
         }
     }
 
-    private func isSettling(at now: Double) -> Bool {
-        guard active, let duration = level.settling else { return false }
-        return now < level.since + duration
-    }
-
     public func shapes(at now: Double) -> [Shape] {
-        let loudness = still ? 0 : level.current(at: now)
+        let loudness = still ? 0 : playback.level.current(at: now)
         let spread = spring.map { $0.curve.scale(at: now - $0.begin) } ?? 1
         var shapes: [Shape] = []
         shapes.reserveCapacity(blobs.count)
@@ -318,7 +339,7 @@ public struct LoomVoiceBlobModel {
             let scale = blob.config.scale(loudness)
             if blob.config.isCircle {
                 shapes.append(Shape(outline: nil, scale: scale, opacity: blob.config.opacity))
-            } else if scale > 0, still || blob.config.scale(level.target) > 0 || isSettling(at: now),
+            } else if scale > 0, still || blob.config.scale(playback.level.target) > 0 || playback.isSettling(at: now),
                       let outline = blob.outline(at: now) {
                 shapes.append(Shape(outline: outline, scale: scale * spread, opacity: blob.config.opacity))
             }
@@ -331,28 +352,10 @@ public struct LoomVoiceBlobModel {
         let bouncing = spring.map { now < $0.begin + LoomVoiceBlobSpring.playback } ?? false
         for blob in blobs {
             let config = blob.config
-            if (blob.cycle != nil || (bouncing && blob.from != nil)) && config.scale(level.target) > 0 { return true }
-            if config.minScale != config.maxScale, config.isVisible, isSettling(at: now) { return true }
+            if (blob.cycle != nil || (bouncing && blob.from != nil)) && config.scale(playback.level.target) > 0 { return true }
+            if config.minScale != config.maxScale, config.isVisible, playback.isSettling(at: now) { return true }
         }
         return false
-    }
-
-    private mutating func startMorphs(_ now: Double) {
-        for i in blobs.indices { _ = blobs[i].start(at: now, random: &random) }
-    }
-
-    private mutating func start(_ now: Double) {
-        active = true
-        spring = (.appear, now)
-        level = LoomVoiceBlobLevel(level.value, to: audioLevel, since: now)
-        startMorphs(now)
-    }
-
-    private mutating func stop(_ now: Double) {
-        active = false
-        spring = (.disappear, now)
-        level = LoomVoiceBlobLevel(level.current(at: now), to: level.current(at: now), since: now)
-        for i in blobs.indices { blobs[i].stop(at: now) }
     }
 
     private mutating func rest(shown: Bool, resized: Bool, _ now: Double) {

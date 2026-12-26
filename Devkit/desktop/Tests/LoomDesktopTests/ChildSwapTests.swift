@@ -5,13 +5,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ChildSwapTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 120)
-
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
+final class ChildSwapTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 120) }
 
     private func open(_ transition: String, modifiers: String = "", old: String = "Rect().fill(.accent)", new: String = "Rect().fill(.card)", beside: String = "") throws -> Screen {
         let source = """
@@ -20,9 +15,7 @@ final class ChildSwapTests: XCTestCase {
             ZStack { \(beside) if page == 0 { \(old).frame(width: 80, height: 40).id("old") } else { \(new).frame(width: 80, height: 40).id("new") } }.contentTransition(\"\(transition)\")\(modifiers).id("host")
         }
         """
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
-        return screen
+        return try super.open(source)
     }
 
     private func turn(_ screen: Screen, to page: Int, at time: Double) {

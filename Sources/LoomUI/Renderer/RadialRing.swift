@@ -17,9 +17,7 @@ final class RadialRing {
     private var spin: RadialSpin?
 
     static func of(_ e: Element) -> RadialRing {
-        let ring = e.renderObject as? RadialRing ?? RadialRing()
-        e.renderObject = ring
-        return ring
+        e.drawn(by: RadialRing())
     }
 
     func update(_ e: Element, scale: CGFloat, at time: Double, reducesMotion: Bool) {
@@ -43,7 +41,7 @@ final class RadialRing {
         spin = RadialSpin(model.frames(from: time))
     }
 
-    func moves(at time: Double) -> Bool { time < model.horizon || spin.map { time < $0.begin + $0.duration } == true }
+    func turns(at time: Double) -> Bool { spin.map { time < $0.begin + $0.duration } == true }
 
     func angle(at time: Double) -> Double { spin?.angle(at: time) ?? 0 }
 }
@@ -52,9 +50,7 @@ final class InfiniteRing {
     private(set) var motion = InfiniteProgressMotion()
 
     static func of(_ e: Element) -> InfiniteRing {
-        let ring = e.renderObject as? InfiniteRing ?? InfiniteRing()
-        e.renderObject = ring
-        return ring
+        e.drawn(by: InfiniteRing())
     }
 
     func update(_ e: Element, at time: Double) {
@@ -71,7 +67,8 @@ extension Painter {
         let ink = palette.ink(s.foreground ?? s.tint, "accent")
         guard circle.radius > 0, circle.lineWidth > 0, ink.a * c.alpha > 0 else { return }
         c.arc(circle.center, Double(circle.radius), top + Double(arc.start) * 2 * .pi, top + Double(arc.end) * 2 * .pi, width: Double(circle.lineWidth), ink)
-        if ring.motion.moves(at: now), !animations.stands(e), !c.t.area(bounds).shared(visible).isEmpty, !RenderWindows.current.isOccluded { again(1.0 / 60) }
+        guard ring.motion.moves(at: now), !animations.stands(e), !c.t.area(bounds).shared(visible).isEmpty, !RenderWindows.current.isOccluded else { return }
+        if let sweep = ring.motion.sweep, sweep.from != sweep.to, now < sweep.begin + sweep.duration { again(1.0 / 60) } else { pace(1.0 / 60) }
     }
 
     func radial(_ e: Element, _ c: Canvas, _ bounds: CGRect) {
@@ -134,14 +131,8 @@ extension Painter {
         }
         func ellipse(_ r: CGRect, _ ink: Ink, _ c: Canvas) {
             guard r.width > 0, r.height > 0 else { return }
-            let x = Double(r.midX), y = Double(r.midY), rx = Double(r.width) / 2, ry = Double(r.height) / 2, bend = 0.5522847498
             loom_path_begin()
-            c.move(x + rx, y)
-            for (px, py) in [(1.0, 0.0), (0, 1), (-1, 0), (0, -1)] {
-                let (nx, ny) = (-py, px)
-                c.cubic(x + rx * (px + nx * bend), y + ry * (py + ny * bend), x + rx * (nx + px * bend), y + ry * (ny + py * bend), x + rx * nx, y + ry * ny)
-            }
-            loom_path_close()
+            c.ellipse(Double(r.midX), Double(r.midY), Double(r.width) / 2, Double(r.height) / 2)
             loom_path_fill(ink.packed, false)
         }
         func whole(_ c: Canvas) {
@@ -164,6 +155,6 @@ extension Painter {
         }
 
         if !holed() { whole(c) }
-        if ring.moves(at: time) { again(1.0 / 60) }
+        if time < ring.model.horizon { again(1.0 / 60) } else if ring.turns(at: time) { pace(1.0 / 60) }
     }
 }

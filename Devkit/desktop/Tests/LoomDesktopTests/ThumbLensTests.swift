@@ -4,17 +4,12 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ThumbLensTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 70)
+final class ThumbLensTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 400, height: 70) }
     private let slider = #"StepSlider(value: step, steps: ["1h", "1d", "1w", "Never"]).padding(h: 14, v: 12).fillWidth().onChange { step = newValue }"#
     private let toggle = "ZStack { Toggle(isOn: $on).frame(width: 44, height: 24) }.fillWidth().fillHeight()"
     private let sides: [KeyPath<CGRect, CGFloat>] = [\.minX, \.minY, \.width, \.height]
     private var programs = 0
-
-    override class func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
 
     override func setUp() {
         GlassSetting.requested = .gpui
@@ -164,8 +159,7 @@ final class ThumbLensTests: XCTestCase {
     }
 
     private func red(_ screen: Screen, _ point: CGPoint, at time: Double) throws -> Double {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         Desktop.draw = { [unowned self] _ in
             PressFades.areInstant = false
             draw(screen, at: time)

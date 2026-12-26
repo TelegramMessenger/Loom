@@ -13,10 +13,6 @@ final class ShaderStillTests: XCTestCase {
         XCTAssertThrowsError(try LoomCompiler.compile(#"Rect().frame(width: 8, height: 8).layerEffect("identity", still: true)"#, trust: .app))
     }
 
-    private func settle() {
-        for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-    }
-
     private func pixels(_ image: CGImage) -> [UInt8] {
         let w = image.width, h = image.height
         var out = [UInt8](repeating: 0, count: w * h * 4)
@@ -53,9 +49,7 @@ final class ShaderStillTests: XCTestCase {
         }
         """##, trust: .user)
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 24, height: 36), trust: .user)
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         settle()
         let a = try state(view, "a"), b = try state(view, "b"), c = try state(view, "c")
@@ -106,9 +100,7 @@ final class ShaderStillTests: XCTestCase {
         }
         """##, trust: .user)
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 64, height: 8), trust: .user)
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         settle()
         let sharp = try pixels(try surface(try state(view, "sharp")))

@@ -3,11 +3,6 @@ import Foundation
 public struct PieChartCount: Equatable {
     public var value: Int
     public var time: CGFloat
-
-    public init(value: Int, time: CGFloat) {
-        self.value = value
-        self.time = time
-    }
 }
 
 public struct PieChartModel<Color: Equatable, Badge: Equatable, Particle: Equatable>: Equatable {
@@ -98,14 +93,6 @@ public struct PieChartSector: Equatable {
     public let end: CGFloat
     public let radius: CGFloat
 
-    public init(index: Int, count: Int, start: CGFloat, end: CGFloat, radius: CGFloat) {
-        self.index = index
-        self.count = count
-        self.start = start
-        self.end = end
-        self.radius = radius
-    }
-
     public var middle: CGFloat { (start + end) / 2 }
 }
 
@@ -115,8 +102,6 @@ public struct PieChartCountUp {
     public private(set) var counts: [String: PieChartCount] = [:]
     public private(set) var steps = 0
     private var start = 0.0
-
-    public init() {}
 
     public var isRunning: Bool { !counts.isEmpty }
 
@@ -151,8 +136,6 @@ public struct PieChartHover {
     private var shrinks: [Double] = []
     private var start = 0.0
 
-    public init() {}
-
     public func frame(at time: Double) -> Int {
         guard frames > 1 else { return 0 }
         let raw = ((time - start) * LoomPieChartSimulation.hoverRate + 0.0001).rounded(.down)
@@ -182,11 +165,6 @@ public struct PieChartHover {
 public struct PieChartLayout {
     public let size: CGSize
     public let strokeWidth: CGFloat
-
-    public init(size: CGSize, strokeWidth: CGFloat) {
-        self.size = size
-        self.strokeWidth = strokeWidth
-    }
 
     public static let initialAngle: CGFloat = .pi / 3
     public static let side: CGFloat = 200

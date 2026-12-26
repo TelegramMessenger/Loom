@@ -11,7 +11,6 @@ final class SceneParticles3DTests: XCTestCase {
         let runtime: LoomRuntime
         let driver: SceneDriver3D
         var asked: [String] = []
-        private var container: Element?
 
         init(_ source: String, trust: LoomTrust = .app) throws {
             runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: trust)
@@ -24,11 +23,7 @@ final class SceneParticles3DTests: XCTestCase {
         }
 
         func sync() {
-            _ = runtime.flush()
-            if runtime.root.kind == .scene3D { container = runtime.root }
-            runtime.root.forEachDescendant { if $0.kind == .scene3D { self.container = $0 } }
-            container?.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
-            if let container { driver.sync(container) }
+            if let scene = try? runtime.scene3D(100) { driver.sync(scene) }
         }
 
         func set(_ name: String, _ value: Value) {
@@ -39,10 +34,7 @@ final class SceneParticles3DTests: XCTestCase {
         @discardableResult
         func draw() -> Bool { driver.draw(width: 100, height: 100) }
 
-        func pixel(_ x: Int, _ y: Int) -> SIMD4<UInt8> {
-            let at = (y * driver.width + x) * 4
-            return SIMD4(driver.pixels[at], driver.pixels[at + 1], driver.pixels[at + 2], driver.pixels[at + 3])
-        }
+        func pixel(_ x: Int, _ y: Int) -> SIMD4<UInt8> { driver.pixel(x, y) }
 
         var painted: Int { (0..<100 * 100).count { pixel($0 % 100, $0 / 100) != SIMD4(0, 0, 0, 255) } }
     }

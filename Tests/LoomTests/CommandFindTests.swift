@@ -6,9 +6,7 @@ import XCTest
 
 final class CommandFindTests: XCTestCase {
     func testSharedHostScanRetainsPackageAndHostReferencesInOrder() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("loom-find-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: root) }
+        let root = try temporaryFolder()
         func write(_ source: String, to path: String) throws {
             let url = root.appendingPathComponent(path)
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)

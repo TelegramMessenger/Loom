@@ -13,8 +13,7 @@ final class Tween3DTests: XCTestCase {
     }
 
     func view(_ source: String) throws -> (LoomView, LoomScenePlugin) {
-        let doc = try LoomCompiler.compile(source)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        let v = try loomView(source, width: 300, height: 200)
         v.startSources()
         v.updateNow()
         return (v, try XCTUnwrap(v.plugin(LoomScenePlugin.self)))

@@ -27,8 +27,7 @@ final class StepSliderTests: XCTestCase {
     }
 
     private func click(_ screen: Screen, _ x: CGFloat, _ y: CGFloat = 47) {
-        screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: x, y: y))
     }
 
     private func press(_ screen: Screen, _ x: CGFloat, _ y: CGFloat = 47) -> String? {
@@ -54,10 +53,7 @@ final class StepSliderTests: XCTestCase {
     }
 
     private func shot(_ screen: Screen) throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["steps.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(screen)
     }
 
     private func titles(_ count: Int, _ shown: [Int: String]) -> String {
@@ -131,9 +127,7 @@ final class StepSliderTests: XCTestCase {
     }
 
     func testReducedMotionMovesTheThumbAtOnceAndReportsAsLate() throws {
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open(#"["1h", "1d", "1w", "Never"]"#)
         click(screen, 386)
         screen.frame(size, scale: 1, time: 0)
@@ -314,9 +308,7 @@ final class StepSliderTests: XCTestCase {
     private func letters(_ screen: Screen) throws -> [[UInt8]] { try inks(screen, in: [0...1])[0].pixels }
 
     func testRightToLeftStepsKeepTheirTitlesAndPicturesReadable() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let flag = try LoomCompiler.compile(##"HStack(spacing: 0) { Rect().fill("#ff0000").frame(width: 6, height: 16); Rect().fill("#0000ff").frame(width: 10, height: 16) }"##)
         XCTAssertTrue(try Desktop.run(Screen(document: flag, title: "", size: CGSize(width: 16, height: 16), state: [:]),
                                       Options(["flag.loom", "--scale", "1", "--shot", folder.appendingPathComponent("flag.png").path])))

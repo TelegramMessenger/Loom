@@ -5,23 +5,12 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class RollTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class RollTests: LoomUITestCase {
     private func makeView(_ source: String, hostTextRegistry: LoomHostText? = nil) throws -> LoomView {
         let doc = try LoomCompiler.compile(source)
         let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: hostTextRegistry == nil ? .untrusted : .app,
                             hostTextRegistry: hostTextRegistry)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 200), deferred: true)
         view.updateNow()
         return view
     }

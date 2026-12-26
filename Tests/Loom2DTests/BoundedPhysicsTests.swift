@@ -5,11 +5,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class BoundedPhysicsTests: XCTestCase {
-    override func setUp() {
-        Loom2D.install()
-    }
-
+final class BoundedPhysicsTests: Loom2DTestCase {
     func bounded(_ source: String, size: CGSize = CGSize(width: 400, height: 600)) throws -> (LoomView, LoomPhysicsPlugin) {
         let doc = try LoomCompiler.compile(source)
         let v = LoomView(document: doc, frame: NSRect(origin: .zero, size: size), trust: .user, rendersInitially: false)

@@ -109,9 +109,8 @@ extension LoomView {
     }
 
     func installFindHighlights(_ highlights: FindHighlights<CALayer>, color: CGColor, selectedColor: CGColor, in state: LoomRenderedTextState) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
         for (layer, normal, active) in highlights.marks {
             for (rects, fill) in [(normal, color), (active, selectedColor)] where !rects.isEmpty {
                 let path = CGMutablePath()

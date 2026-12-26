@@ -117,8 +117,7 @@ final class DrawerMotionTests: XCTestCase {
         LoomView.input = input
         defer { LoomView.input = saved }
         LoomDrawer.reducesMotion = { true }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         defer { window.close() }
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
         window.contentView = root

@@ -1,10 +1,8 @@
 import LoomCore
 
-final class LoomMaterialLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomMaterialLayer: LoomActionlessCALayer {}
 
-final class LoomGroupMask: CALayer {
+final class LoomGroupMask: LoomActionlessCALayer {
     override init() {
         super.init()
         backgroundColor = CGColor(gray: 0, alpha: 1)
@@ -15,13 +13,9 @@ final class LoomGroupMask: CALayer {
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-final class LoomGroupBand: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomGroupBand: LoomActionlessCALayer {}
 
 extension LoomRasterSpace {
     static func holdsDeepRaster(_ layer: CALayer, depth: Int = 0) -> Bool {
@@ -423,10 +417,9 @@ extension Renderer {
         guard inactive != windowInactive else { return }
         windowInactive = inactive
         guard followingMaterials.count > 0 else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for m in followingMaterials.allObjects { m.setInactive(inactive) }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func recycleMaterial(_ m: LoomMaterial) {

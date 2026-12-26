@@ -15,7 +15,6 @@ public protocol LoomLayoutText: LoomParagraphText, Equatable {
 public protocol LoomLayoutBackend {
     associatedtype Label: LoomLayoutText
     static func line(_ text: String, font: LoomFont?, ink: LoomColor?, kern: CGFloat?, fromContext: Bool) -> LoomShapedLine
-    static func fittedLine(_ text: String, font: LoomFont, ink: LoomColor?, kern: CGFloat?, width: CGFloat) -> LoomShapedLine
 }
 
 public protocol LoomLaidOutText {

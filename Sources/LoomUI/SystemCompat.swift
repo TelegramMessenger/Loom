@@ -88,6 +88,16 @@ public class WindowSaver: NSObject, NSCoding {
     }
 }
 
+extension MTLRenderPassDescriptor {
+    convenience init(clearing texture: MTLTexture, to color: MTLClearColor = MTLClearColor()) {
+        self.init()
+        colorAttachments[0].texture = texture
+        colorAttachments[0].loadAction = .clear
+        colorAttachments[0].clearColor = color
+        colorAttachments[0].storeAction = .store
+    }
+}
+
 extension MTLCommandBuffer {
     var loomGPUSeconds: Double {
         guard #available(macOS 10.15, *) else { return 0 }

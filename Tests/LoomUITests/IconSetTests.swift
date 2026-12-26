@@ -114,14 +114,12 @@ final class IconSetTests: XCTestCase {
         var theme = LoomTheme.light
         let skinned = try set([name: square])
         theme.icons = skinned
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: theme, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        view.updateNow()
+        let view = try rendered(source, width: 100, height: 100, theme: theme)
         XCTAssertGreaterThan(try coverage(view, "icon"), 0.9)
 
         var plain = LoomTheme.light
         plain.icons = nil
-        let other = LoomView(document: try LoomCompiler.compile(source), theme: plain, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        other.updateNow()
+        let other = try rendered(source, width: 100, height: 100, theme: plain)
         XCTAssertLessThan(try coverage(other, "icon"), 0.2)
 
         view.theme = plain
@@ -141,8 +139,7 @@ final class IconSetTests: XCTestCase {
         guard #available(macOS 11.0, *) else { return }
         var theme = LoomTheme.light
         theme.icons = try set(["gearshape": square])
-        let view = LoomView(document: try LoomCompiler.compile(#"Image("gearshape").frame(width: 20, height: 20).id("icon")"#), theme: theme, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        view.updateNow()
+        let view = try rendered(#"Image("gearshape").frame(width: 20, height: 20).id("icon")"#, width: 100, height: 100, theme: theme)
         XCTAssertGreaterThan(try coverage(view, "icon"), 0.9)
     }
 }

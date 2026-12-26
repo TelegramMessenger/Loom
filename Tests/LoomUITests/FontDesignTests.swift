@@ -7,9 +7,7 @@ import XCTest
 
 final class FontDesignTests: XCTestCase {
     private func texts(_ source: String) throws -> [Element] {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        view.updateNow()
+        let view = try rendered(source, width: 300, height: 300, encoded: true)
         var out: [Element] = []
         view.runtime.root.forEachDescendant { if $0.kind == .text { out.append($0) } }
         return out
@@ -83,13 +81,11 @@ final class FontDesignTests: XCTestCase {
     }
 
     func testFontFeaturesDrawTheAlternateGlyph() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state alternate = false
         Text("$").font(size: 48, weight: .bold, design: .rounded).fontFeatures(alternate ? ["cv09"] : []).id("t")
-        """), frame: NSRect(x: 0, y: 0, width: 80, height: 80))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        """, width: 80, height: 80)
+        let window = makeWindow(view, deferred: true)
         defer { window.contentView = nil }
         view.updateNow()
         let e = try XCTUnwrap(view.element(id: "t"))
@@ -119,10 +115,10 @@ final class FontDesignTests: XCTestCase {
     }
 
     func testSpansFromDataTakeAPostScriptFontName() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state spans = [["text": "Typewriter", "name": "AmericanTypewriter"], ["text": " Missing", "name": "NoSuchFace-Bold"], ["text": " plain"]]
         Text(spans: spans).font(size: 15, weight: .semibold).lineLimit(1).id("t")
-        """), frame: NSRect(x: 0, y: 0, width: 400, height: 40))
+        """, width: 400, height: 40)
         view.updateNow()
         let box = try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
         var fonts: [String] = []
@@ -169,12 +165,10 @@ final class FontDesignTests: XCTestCase {
     }
 
     func testChangingTheDesignRelaysOutTheText() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try rendered("""
         state round = false
         Text("1000000").font(size: 20, weight: .bold).fontDesign(round ? "rounded" : "default").id("t")
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        view.updateNow()
+        """, width: 300, height: 100, encoded: true)
         let e = try XCTUnwrap(view.element(id: "t"))
         let before = try XCTUnwrap(e.textLayout as? TextBox).size.width
         view.runtime.set("round", .bool(true))

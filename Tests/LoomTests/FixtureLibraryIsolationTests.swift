@@ -6,9 +6,7 @@ import XCTest
 
 final class FixtureLibraryIsolationTests: XCTestCase {
     func testBatchUsesEachScreensCompanionManifest() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-fixture-libraries-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try writeFixture("badge", method: "unread", label: "Unread", in: folder)
         try writeFixture("chats", method: "list", label: "Chats", in: folder)
 
@@ -35,9 +33,7 @@ final class FixtureLibraryIsolationTests: XCTestCase {
     }
 
     func testCheckUsesEachScreensCompanionManifest() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-fixture-check-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try writeFixture("badge", method: "unread", label: "Unread", in: folder)
         try writeFixture("chats", method: "list", label: "Chats", in: folder)
 

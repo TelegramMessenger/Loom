@@ -209,10 +209,9 @@ final class GlassWaveLayer: LoomLayer, GlassWaveHost {
     }
 
     func withoutActions(_ changes: () -> Void) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         changes()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func observeActivity(_ changed: @escaping () -> Void) -> () -> Void {

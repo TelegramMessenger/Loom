@@ -12,10 +12,8 @@ final class TextAlongPathTests: XCTestCase {
     }
 
     func render(_ source: String) throws -> (LoomView, NSWindow, TextLayer) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 400, height: 400))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = view
+        let view = try loomView(source, width: 400, height: 400, encoded: true)
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         var layer: TextLayer?
         view.runtime.root.forEachDescendant { if $0.kind == .text, $0.style.id == "ring" { layer = $0.renderObject as? TextLayer } }

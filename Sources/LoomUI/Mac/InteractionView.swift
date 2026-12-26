@@ -45,7 +45,7 @@ extension LoomView: LoomInteractionHost {
 extension LoomView {
     func followGlassPress(_ glass: Element, press: CATransform3D?, spring: LoomSpring?) {
         guard let change = LoomPressedGlass.update(&pressedGlass, element: glass, layer: glass.renderObject as? CALayer, press: press, collect: { entry in
-            for e in renderer.controls.values where LoomView.isInside(e, glass) {
+            for e in renderer.controls.values where e.isDescendant(of: glass) {
                 if let view = nativeView(for: e) { entry.views.insert(view) }
             }
         }) else { return }

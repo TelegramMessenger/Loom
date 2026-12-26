@@ -36,17 +36,10 @@ final class NativeContainerTests: XCTestCase {
         let container = LoomNativeContainer.wrapping(control)
         let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app, rendersInitially: false)
         view.media = { _, _ in container }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         addTeardownBlock { window.close() }
         view.updateNow()
         return (view, container)
-    }
-
-    private func set(_ view: LoomView, _ name: String, _ value: Value) {
-        view.runtime.set(name, value)
-        view.updateNow()
     }
 
     func testSlotFadesFollowTheDocumentAndLeaveChildSizingToTheHost() throws {

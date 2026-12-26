@@ -76,9 +76,7 @@ final class MediaClockTests: XCTestCase {
     }
 
     func testAScriptedMockKeepsItsValue() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let file = folder.appendingPathComponent("clock.loom"), mock = folder.appendingPathComponent("clock.mock.json")
         try Data("import time\nstate at = 0.0\nText(\"\\(at)\").onAppear { at = time.media() }".utf8).write(to: file)
         for (script, expected) in [("{\"libraries\": {\"time.media\": 42}}", 42.0), ("{}", nil)] as [(String, Double?)] {

@@ -51,10 +51,6 @@ public struct LoomTabGroupState {
     public private(set) var previewIndex: Int?
     public var hasGlassLens = false
 
-    public init(elastic: Bool) {
-        self.elastic = elastic
-    }
-
     public var count: Int { contents.keys.count }
     public var stretches: Bool { elastic && (!allowsReordering || hasGlassLens && reorderGesture == nil) }
 

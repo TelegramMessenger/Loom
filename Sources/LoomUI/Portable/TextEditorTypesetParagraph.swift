@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 import LoomCore
 
 struct TextEditorLineRules {
@@ -45,11 +46,11 @@ struct TextEditorTypesetWindow {
     let items: [(location: Int, box: InlineAttachmentBox)]
 
     func line(at character: Int) -> TextEditorTypesetLine {
-        lines[max(0, lines.partitioned { $0.range.location <= character } - 1)]
+        lines[max(0, lines.prefixEnd { $0.range.location <= character } - 1)]
     }
 
     func line(atHeight y: CGFloat) -> TextEditorTypesetLine {
-        lines[max(0, lines.partitioned { $0.frame.rect.minY <= y } - 1)]
+        lines[max(0, lines.prefixEnd { $0.frame.rect.minY <= y } - 1)]
     }
 
     func drop(at character: Int) -> CGFloat {
@@ -88,7 +89,7 @@ final class TextEditorTypesetParagraph {
             var stop: Int?
             if let reused {
                 let old = reused.paragraph.windows, edit = reused.edit, isAfter = start > edit.location + edit.length
-                let from = isAfter ? start - edit.delta : start, index = old.partitioned { $0.start < from }
+                let from = isAfter ? start - edit.delta : start, index = old.prefixEnd { $0.start < from }
                 if index < old.count, old[index].start == from, isAfter || from + old[index].reach < edit.location {
                     for window in isAfter ? old[index...] : old[index...index] {
                         windows.append(window.moved(start - from, top: height))
@@ -98,7 +99,7 @@ final class TextEditorTypesetParagraph {
                     start = last.start + last.end
                     continue
                 }
-                let next = old.partitioned { $0.start + edit.delta <= max(start, edit.location + edit.length) }
+                let next = old.prefixEnd { $0.start + edit.delta <= max(start, edit.location + edit.length) }
                 if next < old.count { stop = old[next].start + edit.delta - start }
             }
             let window = typesetting.window(from: start, top: height, stop: stop)
@@ -116,21 +117,10 @@ final class TextEditorTypesetParagraph {
     }
 
     func window(at character: Int) -> TextEditorTypesetWindow {
-        windows[max(0, windows.partitioned { $0.start <= character } - 1)]
+        windows[max(0, windows.prefixEnd { $0.start <= character } - 1)]
     }
 
     func window(atHeight y: CGFloat) -> TextEditorTypesetWindow {
-        windows[max(0, windows.partitioned { $0.top <= y } - 1)]
-    }
-}
-
-extension Array {
-    func partitioned(while matches: (Element) -> Bool) -> Int {
-        var low = 0, high = count
-        while low < high {
-            let middle = (low + high) / 2
-            if matches(self[middle]) { low = middle + 1 } else { high = middle }
-        }
-        return low
+        windows[max(0, windows.prefixEnd { $0.top <= y } - 1)]
     }
 }

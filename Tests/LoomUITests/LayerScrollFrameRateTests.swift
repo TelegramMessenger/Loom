@@ -5,20 +5,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class LayerScrollFrameRateTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override class func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class LayerScrollFrameRateTests: LoomUITestCase {
     private func makeView(visible: Bool) throws -> (LoomView, Element) {
         let source = #"""
         ScrollView {
@@ -29,13 +16,8 @@ final class LayerScrollFrameRateTests: XCTestCase {
             }
         }
         """#
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
+        let view = try loomView(source, width: 300, height: 400, encoded: true)
+        shown(view)
         let clock = LoomFrameClock(view: view)
         clock.visibilityOverride = visible
         view.frameClock = clock
@@ -43,14 +25,6 @@ final class LayerScrollFrameRateTests: XCTestCase {
         view.runtime.root.forEachDescendant { if $0.kind == .scroll, scroll == nil { scroll = $0 } }
         if view.runtime.root.kind == .scroll { scroll = view.runtime.root }
         return (view, try XCTUnwrap(scroll))
-    }
-
-    private func wheel(phase: Int64, y: Int32 = 0, momentum: Int64 = 0) throws -> NSEvent {
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: y, wheel2: 0, wheel3: 0))
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        return try XCTUnwrap(NSEvent(cgEvent: cg))
     }
 
     func testFastRangeOnlyOnHighRefreshScreensOutsideLowPower() {
@@ -77,13 +51,13 @@ final class LayerScrollFrameRateTests: XCTestCase {
         guard #available(macOS 14.0, *) else { return }
         let (view, e) = try makeView(visible: true)
         let motion = view.layerScrollMotion
-        XCTAssertTrue(motion.wheel(try wheel(phase: 1), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 1), at: .zero, scrolling: e))
         XCTAssertTrue(motion.isMoving)
         XCTAssertEqual(view.frameClock?.subscriberCount, 1)
         let screenRate = Float(view.window?.screen?.maximumFramesPerSecond ?? 60)
         let expected = LoomFrameRatePreference.fast(screenRate: screenRate, lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
         XCTAssertEqual(view.frameClock?.ratePreference, expected)
-        XCTAssertTrue(motion.wheel(try wheel(phase: 4), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 4), at: .zero, scrolling: e))
         let deadline = Date().addingTimeInterval(1)
         while motion.isMoving, Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
@@ -99,18 +73,18 @@ final class LayerScrollFrameRateTests: XCTestCase {
         let motion = view.layerScrollMotion
         let layer = try XCTUnwrap(e.renderObject as? ScrollLayer)
         let fast = LoomFrameRatePreference.fast(screenRate: Float(view.window?.screen?.maximumFramesPerSecond ?? 60), lowPower: ProcessInfo.processInfo.isLowPowerModeEnabled)
-        XCTAssertTrue(motion.wheel(try wheel(phase: 128), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 128), at: .zero, scrolling: e))
         XCTAssertTrue(motion.isMoving, "touch-down starts the scroll frames before the fingers move")
         XCTAssertEqual(view.frameClock?.ratePreference, fast)
         let hold = layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey)
         XCTAssertEqual(hold?.preferredFrameRateRange, fast?.range)
         XCTAssertEqual((hold as? CABasicAnimation)?.isAdditive, fast.map { _ in true })
         motion.tick(1.0 / 120)
-        XCTAssertTrue(motion.wheel(try wheel(phase: 1, y: -10), at: .zero, scrolling: e))
-        XCTAssertTrue(motion.wheel(try wheel(phase: 2, y: -10), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 1, y: -10), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: -10), at: .zero, scrolling: e))
         motion.tick(1.0 / 120)
         XCTAssertEqual(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey) != nil, fast != nil, "the hold lasts while the fingers move")
-        XCTAssertTrue(motion.wheel(try wheel(phase: 4), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 4), at: .zero, scrolling: e))
         XCTAssertNil(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey), "a lift hands the rate to the fling or lets it fall")
         XCTAssertFalse(motion.holdsRate)
     }
@@ -120,10 +94,10 @@ final class LayerScrollFrameRateTests: XCTestCase {
         let (view, e) = try makeView(visible: true)
         let motion = view.layerScrollMotion
         let layer = try XCTUnwrap(e.renderObject as? ScrollLayer)
-        XCTAssertTrue(motion.wheel(try wheel(phase: 128), at: .zero, scrolling: e))
-        XCTAssertTrue(motion.wheel(try wheel(phase: 8), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 128), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 8), at: .zero, scrolling: e))
         XCTAssertNil(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey))
-        XCTAssertTrue(motion.wheel(try wheel(phase: 128), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 128), at: .zero, scrolling: e))
         let deadline = Date().addingTimeInterval(1.5)
         while motion.isMoving, Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
@@ -140,10 +114,10 @@ final class LayerScrollFrameRateTests: XCTestCase {
         let motion = view.layerScrollMotion
         var observed = 0
         view.addScrollObserver { _ in observed += 1 }
-        XCTAssertTrue(motion.wheel(try wheel(phase: 128), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 128), at: .zero, scrolling: e))
         motion.tick(1.0 / 120)
-        XCTAssertTrue(motion.wheel(try wheel(phase: 1, y: -10), at: .zero, scrolling: e))
-        XCTAssertTrue(motion.wheel(try wheel(phase: 2, y: -10), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 1, y: -10), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: -10), at: .zero, scrolling: e))
         XCTAssertEqual(e.scrollOffset.y, 0, "with frames ticking, the gesture's start waits for the display frame")
         XCTAssertEqual(observed, 0)
         motion.tick(1.0 / 120)
@@ -158,7 +132,7 @@ final class LayerScrollFrameRateTests: XCTestCase {
         let (view, e) = try makeView(visible: true)
         let motion = view.layerScrollMotion
         let layer = try XCTUnwrap(e.renderObject as? ScrollLayer)
-        XCTAssertTrue(motion.wheel(try wheel(phase: 128), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 128), at: .zero, scrolling: e))
         XCTAssertFalse(motion.isMoving)
         XCTAssertNil(layer.animation(forKey: LoomLayerScrollMotion.rateHoldKey))
     }
@@ -167,16 +141,16 @@ final class LayerScrollFrameRateTests: XCTestCase {
         guard #available(macOS 14.0, *) else { return }
         let (view, e) = try makeView(visible: true)
         let motion = view.layerScrollMotion
-        XCTAssertTrue(motion.wheel(try wheel(phase: 1), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 1), at: .zero, scrolling: e))
         var observed = 0
         view.addScrollObserver { _ in observed += 1 }
-        for _ in 0..<4 { XCTAssertTrue(motion.wheel(try wheel(phase: 2, y: -10), at: .zero, scrolling: e)) }
+        for _ in 0..<4 { XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: -10), at: .zero, scrolling: e)) }
         XCTAssertEqual(e.scrollOffset.y, 0)
         motion.tick(1.0 / 120)
         XCTAssertEqual(e.scrollOffset.y, 40)
         XCTAssertEqual(observed, 1)
-        XCTAssertTrue(motion.wheel(try wheel(phase: 2, y: -5), at: .zero, scrolling: e))
-        XCTAssertTrue(motion.wheel(try wheel(phase: 4), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: -5), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 4), at: .zero, scrolling: e))
         XCTAssertEqual(e.scrollOffset.y, 45)
     }
 
@@ -189,9 +163,9 @@ final class LayerScrollFrameRateTests: XCTestCase {
         view.addLiveScrollObserver { _, started in
             if started { Thread.sleep(forTimeInterval: 0.015) }
         }
-        let start = try wheel(phase: 1, y: -10)
-        let first = try wheel(phase: 2, y: -10)
-        let second = try wheel(phase: 2, y: -10)
+        let start = try continuousWheel(phase: 1, y: -10)
+        let first = try continuousWheel(phase: 2, y: -10)
+        let second = try continuousWheel(phase: 2, y: -10)
         XCTAssertTrue(motion.wheel(start, at: .zero, scrolling: e))
         XCTAssertTrue(motion.wheel(first, at: .zero, scrolling: e))
         XCTAssertTrue(motion.wheel(second, at: .zero, scrolling: e))
@@ -206,16 +180,16 @@ final class LayerScrollFrameRateTests: XCTestCase {
         guard #available(macOS 14.0, *) else { return }
         let (view, e) = try makeView(visible: true)
         let motion = view.layerScrollMotion
-        XCTAssertTrue(motion.wheel(try wheel(phase: 1), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 1), at: .zero, scrolling: e))
         Thread.sleep(forTimeInterval: 0.012)
-        XCTAssertTrue(motion.wheel(try wheel(phase: 2, y: -10), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: -10), at: .zero, scrolling: e))
         XCTAssertEqual(e.scrollOffset.y, 10, "a step a frame after the gesture began is applied before the first tick arrives")
-        XCTAssertTrue(motion.wheel(try wheel(phase: 2, y: -10), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: -10), at: .zero, scrolling: e))
         XCTAssertEqual(e.scrollOffset.y, 10, "steps within the same frame still coalesce")
         motion.tick(1.0 / 120)
         XCTAssertEqual(e.scrollOffset.y, 20)
         Thread.sleep(forTimeInterval: 0.012)
-        XCTAssertTrue(motion.wheel(try wheel(phase: 2, y: -10), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: -10), at: .zero, scrolling: e))
         XCTAssertEqual(e.scrollOffset.y, 20, "once frames tick, steps wait for the next frame")
     }
 
@@ -226,8 +200,8 @@ final class LayerScrollFrameRateTests: XCTestCase {
         var observed = 0
         view.addScrollObserver { _ in observed += 1 }
 
-        XCTAssertTrue(motion.wheel(try wheel(phase: 0, y: 60), at: .zero, scrolling: e))
-        XCTAssertTrue(motion.wheel(try wheel(phase: 0, y: -40), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 0, y: 60), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 0, y: -40), at: .zero, scrolling: e))
         XCTAssertEqual(e.scrollOffset.y, 0)
         motion.tick(1.0 / 120)
         XCTAssertEqual(e.scrollOffset.y, 40)
@@ -236,8 +210,8 @@ final class LayerScrollFrameRateTests: XCTestCase {
         let maximum = e.maxScrollOffset
         view.scroll(e, toOffset: maximum, animated: false)
         observed = 0
-        XCTAssertTrue(motion.wheel(try wheel(phase: 0, y: -60), at: .zero, scrolling: e))
-        XCTAssertTrue(motion.wheel(try wheel(phase: 0, y: 40), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 0, y: -60), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 0, y: 40), at: .zero, scrolling: e))
         XCTAssertEqual(e.scrollOffset.y, maximum)
         motion.tick(1.0 / 120)
         XCTAssertEqual(e.scrollOffset.y, maximum - 40)
@@ -247,8 +221,8 @@ final class LayerScrollFrameRateTests: XCTestCase {
     func testWheelAppliesImmediatelyWhenFramesCannotRun() throws {
         let (view, e) = try makeView(visible: false)
         let motion = view.layerScrollMotion
-        XCTAssertTrue(motion.wheel(try wheel(phase: 1), at: .zero, scrolling: e))
-        XCTAssertTrue(motion.wheel(try wheel(phase: 2, y: -10), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 1), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: -10), at: .zero, scrolling: e))
         XCTAssertEqual(e.scrollOffset.y, 10)
         XCTAssertFalse(motion.isMoving)
     }
@@ -259,11 +233,11 @@ final class LayerScrollFrameRateTests: XCTestCase {
         let motion = view.layerScrollMotion
         var clock = 1000.0
         motion.glide.now = { clock }
-        XCTAssertTrue(motion.wheel(try wheel(phase: 1), at: .zero, scrolling: e))
-        XCTAssertTrue(motion.wheel(try wheel(phase: 2, y: 60), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 1), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: 60), at: .zero, scrolling: e))
         motion.tick(1.0 / 120)
         XCTAssertLessThan(e.overscrollY, 0)
-        XCTAssertTrue(motion.wheel(try wheel(phase: 4), at: .zero, scrolling: e))
+        XCTAssertTrue(motion.wheel(try continuousWheel(phase: 4), at: .zero, scrolling: e))
         for _ in 0..<240 where e.overscrollY != 0 {
             clock += 1.0 / 120
             motion.tick(1.0 / 120)

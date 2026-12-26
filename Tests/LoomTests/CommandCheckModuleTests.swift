@@ -5,9 +5,7 @@ import XCTest
 
 final class CommandCheckModuleTests: XCTestCase {
     func testCheckAcceptsViewlessModuleWhileCheckingModuleErrors() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-check-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
 
         let screen = folder.appendingPathComponent("Screen.loom")
         let parts = folder.appendingPathComponent("Parts.loom")
@@ -41,9 +39,7 @@ final class CommandCheckModuleTests: XCTestCase {
     }
 
     func testCheckPrintsErrorsBeforeManyWarnings() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-check-order-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
 
         let warnings = Array(repeating: #"    Text("\q")"#, count: 12).joined(separator: "\n")
         try "VStack {\n\(warnings)\n}".write(to: folder.appendingPathComponent("a.loom"), atomically: true, encoding: .utf8)

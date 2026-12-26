@@ -8,16 +8,7 @@ import LoomCore
 import LoomTools
 import LoomGalleryDemos
 
-final class Vehicle3DTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-        Loom3D.headless = true
-    }
-
-    override func tearDown() {
-        Loom3D.headless = false
-    }
-
+final class Vehicle3DTests: Headless3DTestCase {
     static let car = """
     import g3d
     Scene3D(camera: .perspective(fov: 50, position: [0, 6, 10])) {
@@ -30,8 +21,7 @@ final class Vehicle3DTests: XCTestCase {
     """
 
     func make() throws -> LoomScenePlugin {
-        let doc = try LoomCompiler.compile(Vehicle3DTests.car)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .user)
+        let v = try loomView(Vehicle3DTests.car, width: 400, height: 300, trust: .user)
         v.startSources()
         v.updateNow()
         return try XCTUnwrap(v.plugin(LoomScenePlugin.self))
@@ -69,7 +59,7 @@ final class Vehicle3DTests: XCTestCase {
     }
 
     func testWheelFollowsChangesOfItsBody() throws {
-        let doc = try LoomCompiler.compile("""
+        let v = try loomView("""
         import g3d
         state changed = false
         Scene3D(camera: .perspective(fov: 50, position: [0, 6, 10])) {
@@ -79,8 +69,7 @@ final class Vehicle3DTests: XCTestCase {
             Mesh(.cylinder).size([0.7, 0.3, 0.7]).position([1, 0.75, 0]).body3d(.wheel, vehicle: changed ? "trailer" : "car").id("moved")
             Mesh(.cylinder).size([0.7, 0.3, 0.7]).position([-0.9, 0.75, 0]).body3d(.wheel, vehicle: "car", drive: !changed, steer: changed).id("kept")
         }.frame(height: 300)
-        """)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .user)
+        """, width: 400, height: 300, trust: .user)
         v.startSources()
         v.updateNow()
         let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))
@@ -101,8 +90,7 @@ final class Vehicle3DTests: XCTestCase {
 
     func testGalleryVehicleAndRagdollsStayTogether() throws {
         let page = try XCTUnwrap(LoomGallery.page("physics-vehicle-ragdoll-3d"))
-        let doc = try LoomCompiler.compile(page.source)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 600, height: 600), trust: .user)
+        let v = try loomView(page.source, width: 600, height: 600, trust: .user)
         v.startSources()
         v.updateNow()
         let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))

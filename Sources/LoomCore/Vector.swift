@@ -11,18 +11,6 @@ public struct VectorLimits: Hashable {
     public var maxSourceBytes: Int
     public var maxUseDepth: Int
 
-    public init(maxNodes: Int, maxPoints: Int, maxStops: Int, maxDepth: Int, maxGradients: Int, maxClips: Int, maxDash: Int, maxSourceBytes: Int, maxUseDepth: Int) {
-        self.maxNodes = maxNodes
-        self.maxPoints = maxPoints
-        self.maxStops = maxStops
-        self.maxDepth = maxDepth
-        self.maxGradients = maxGradients
-        self.maxClips = maxClips
-        self.maxDash = maxDash
-        self.maxSourceBytes = maxSourceBytes
-        self.maxUseDepth = maxUseDepth
-    }
-
     public static let app = VectorLimits(maxNodes: 50_000, maxPoints: 1_000_000, maxStops: 256, maxDepth: 48, maxGradients: 4_096, maxClips: 4_096, maxDash: 32, maxSourceBytes: 8 << 20, maxUseDepth: 8)
     public static let untrusted = VectorLimits(maxNodes: 2_000, maxPoints: 40_000, maxStops: 32, maxDepth: 24, maxGradients: 256, maxClips: 128, maxDash: 16, maxSourceBytes: 256 << 10, maxUseDepth: 4)
     public static let skinIcon = VectorLimits(maxNodes: 256, maxPoints: 8_192, maxStops: 16, maxDepth: 12, maxGradients: 16, maxClips: 16, maxDash: 8, maxSourceBytes: 32 << 10, maxUseDepth: 2)

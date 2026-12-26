@@ -103,10 +103,8 @@ import XCTest
 
     private func mount(_ source: String) throws -> (LoomView, NSWindow) {
         guard LoomShaders.isAvailable, #available(macOS 10.14, *), LoomMetalGlassPipelines.shared != nil else { throw XCTSkip("Metal glass pipelines unavailable") }
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 420, height: 160))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView(source, width: 420, height: 160)
+        let window = makeWindow(view)
         view.updateNow()
         return (view, window)
     }

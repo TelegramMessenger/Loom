@@ -33,11 +33,6 @@ public struct LoomRedactor {
     public let slots: Set<String>
     public let secrets: [String]
 
-    public init(slots: Set<String>, secrets: [String]) {
-        self.slots = slots
-        self.secrets = secrets
-    }
-
     public var isEmpty: Bool { slots.isEmpty && secrets.isEmpty }
 
     public func slot(_ name: String, _ value: Value) -> Value {

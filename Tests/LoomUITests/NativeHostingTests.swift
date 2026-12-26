@@ -4,10 +4,6 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class FlippedHost: NSView {
-    override var isFlipped: Bool { true }
-}
-
 private final class SharedViewControl: LoomNativeControl {
     let view: NSView
     init(_ view: NSView) { self.view = view }
@@ -99,17 +95,9 @@ private final class LayerHostingNative: LoomNativeControl {
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
-final class NativeHostingTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
-    private func host(_ source: String, size: NSSize = NSSize(width: 300, height: 200), style: NSWindow.StyleMask = [.borderless], configure: (LoomView) -> Void) throws -> (LoomView, FlippedHost) {
-        let container = FlippedHost(frame: NSRect(origin: .zero, size: size))
+final class NativeHostingTests: LoomUITestCase {
+    private func host(_ source: String, size: NSSize = NSSize(width: 300, height: 200), style: NSWindow.StyleMask = [.borderless], configure: (LoomView) -> Void) throws -> (LoomView, FlippedContainer) {
+        let container = FlippedContainer(frame: NSRect(origin: .zero, size: size))
         let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: container.bounds, trust: .app)
         configure(view)
         container.addSubview(view)
@@ -198,10 +186,6 @@ final class NativeHostingTests: XCTestCase {
             XCTAssertEqual(natives["native:bg"]?.playable.last, false)
             XCTAssertEqual(layers["layer:bg"]?.playable.last, false)
         }
-    }
-
-    private func hit(_ container: NSView, _ p: CGPoint) -> NSView? {
-        container.hitTest(container.convert(p, to: container.superview))
     }
 
     private func mouse(_ type: NSEvent.EventType, _ view: LoomView, _ p: CGPoint) throws -> NSEvent {
@@ -413,7 +397,7 @@ final class NativeHostingTests: XCTestCase {
     }
 
     func testAReleasedNativeViewIsNeverTouchedAgainByItsLoomView() throws {
-        let overlay = FlippedHost(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let overlay = FlippedContainer(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         var made: [SharedViewControl] = []
         var released: NSView?
         weak var weakView: LoomView?

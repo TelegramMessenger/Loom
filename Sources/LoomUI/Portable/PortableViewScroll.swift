@@ -137,7 +137,7 @@ public extension LoomView {
     internal func fly(_ element: Element, from start: CGFloat, to end: CGFloat, asked: CGFloat? = nil, endsAtBottom: Bool, curve: LoomCurve, completions: [(Bool) -> Void] = []) {
         let displacement = LoomScrollNavigationPlan.displacement(from: start, to: end, contentsScale: window?.backingScaleFactor ?? LoomRevealRuntimePlan.defaultRasterScale)
         let target = element.scrollOffset.y
-        show(element, at: element.reachableOffset(target - displacement))
+        show(element, at: element.clampedScrollOffset(target - displacement))
         play(.init(scroll: element, to: target, asked: asked ?? target, endsAtBottom: endsAtBottom, shown: element.scrollOffset.y,
                    parts: [.init(way: -displacement, curve: curve, start: LoomHostMotion.now())], completions: completions))
     }
@@ -275,7 +275,7 @@ public extension LoomView {
                 continue
             }
             let done = now >= move.end
-            show(scroll, at: scroll.reachableOffset(done ? move.to : move.place(at: now)))
+            show(scroll, at: scroll.clampedScrollOffset(done ? move.to : move.place(at: now)))
             move.shown = scroll.scrollOffset.y
             if move.reveal?.isMinimal == true { scrolling.placed.append(scroll) }
             if done {

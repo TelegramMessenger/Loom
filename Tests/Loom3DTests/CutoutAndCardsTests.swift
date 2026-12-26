@@ -7,12 +7,7 @@ import LoomCore
 import LoomModelPayload
 import LoomUI
 
-final class CutoutAndCardsTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class CutoutAndCardsTests: Loom3DTestCase {
     static func luma(_ p: [UInt8], _ i: Int) -> Int { Int(p[i * 4]) + Int(p[i * 4 + 1]) + Int(p[i * 4 + 2]) }
 
     func testCutoutDropsTheFillInDrawingAndShadows() throws {

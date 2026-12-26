@@ -6,11 +6,7 @@ import XCTest
 final class DividerTests: XCTestCase {
     private func picture(_ view: String, scale: Double) throws -> TestPNG.Picture {
         let source = "ZStack(alignment: .topLeading) { \(view) }.frame(width: 40, height: 40).background(\"#ffffff\")"
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 40, height: 40), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["divider.loom", "--scale", "\(scale)", "--shot", file.path])))
-        return try XCTUnwrap(TestPNG.decode(try Data(contentsOf: file)))
+        return try XCTUnwrap(TestPNG.decode(try pictureData(source, CGSize(width: 40, height: 40), ["--scale", "\(scale)"])))
     }
 
     private func inked(_ picture: TestPNG.Picture, across: Bool) -> [Int] {

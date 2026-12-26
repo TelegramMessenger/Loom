@@ -203,7 +203,8 @@ extension LoomView {
         if kept != elements.count || kept != mountedLayers.count {
             replaceLayers(after: kept, with: elements.dropFirst(kept), factory: factory)
         }
-        for mounted in mountedLayers where mounted.isCurrent { place(mounted) }
+        let theme = documentTheme
+        for mounted in mountedLayers where mounted.isCurrent { place(mounted, theme: theme) }
     }
 
     private func replaceLayers(after kept: Int, with elements: ArraySlice<Element>, factory: LoomHostedLayerFactory) {
@@ -270,7 +271,7 @@ extension LoomView {
 
     func rescaleHostedLayers() {
         let scale = themeScale
-        for mounted in mountedLayers where mounted.isCurrent && mounted.view.hosted.contentsScale != scale { place(mounted) }
+        for mounted in mountedLayers where mounted.isCurrent && mounted.view.hosted.contentsScale != scale { place(mounted, theme: documentTheme) }
     }
 
     func drawingHostedLayers(over document: LoomPixelImage, scale: CGFloat) -> LoomPixelImage {
@@ -303,11 +304,7 @@ extension LoomView {
     func moveHostedLayers() {
         for mounted in mountedLayers where mounted.isCurrent {
             let posed = posedLayer(of: mounted.element)
-            guard mounted.size == posed.size else {
-                place(mounted)
-                continue
-            }
-            move(mounted, to: posed)
+            if mounted.size == posed.size { move(mounted, to: posed) } else { place(mounted, theme: documentTheme) }
         }
     }
 
@@ -319,7 +316,7 @@ extension LoomView {
         (mounted.view.viewport, mounted.view.roundedClips) = hostedClips(of: mounted.element, at: frame, roundsItself: false, inStrips: true)
     }
 
-    private func place(_ mounted: LoomMountedLayer) {
+    private func place(_ mounted: LoomMountedLayer, theme: LoomTheme) {
         guard let layer = mounted.layer else { return }
         let element = mounted.element, posed = posedLayer(of: element), size = posed.size
         if house(mounted.view, of: element) { mounted.view.syncHost() }

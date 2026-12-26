@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import LoomCompiler
 import LoomCore
 import LoomUI
 
@@ -101,12 +102,12 @@ public final class LoomLiveRegistry {
 
     private static let compileStackSize = 16 << 20
 
-    private final class CompileOutcome {
-        var result: Result<Document, Error>?
+    private final class CompileOutcome<Value> {
+        var result: Result<Value, Error>?
     }
 
-    private static func onCompileThread(_ compile: @escaping () throws -> Document) throws -> Document {
-        let outcome = CompileOutcome()
+    private static func onCompileThread<Value>(_ compile: @escaping () throws -> Value) throws -> Value {
+        let outcome = CompileOutcome<Value>()
         let done = DispatchSemaphore(value: 0)
         let thread = Thread {
             outcome.result = autoreleasepool { Result(catching: compile) }
@@ -182,10 +183,6 @@ public final class LoomLiveRegistry {
 
     public func checkoutSource(for id: String) -> String? {
         sourceURL(for: id).flatMap(readSource).map { String(decoding: $0, as: UTF8.self) }
-    }
-
-    func observeCompilationInputs(sourceIDs: [String], _ handler: @escaping () -> Void) -> [LoomLiveRevisions.Subscription] {
-        ([preludeId, librariesId] + sourceIDs.map { sourcePrefix + $0 }).map { revisions.subscribe(id: $0, handler) }
     }
 
     public func observeLibraries(_ handler: @escaping () -> Void) -> LoomLiveRevisions.Subscription {
@@ -466,9 +463,8 @@ public final class LoomLiveRegistry {
                 continue
             }
             let source = String(decoding: data, as: UTF8.self)
-            let importsModules = LoomCompilation.mayImportModules(source)
-            if !importsModules, prelude == bundledPrelude, let bundled, data == (try? Data(contentsOf: bundled)) {
-                previousInputs[id] = Input(source: data, prelude: prelude, libraries: librariesRevision, modules: [:], failed: false)
+            if prelude == bundledPrelude, let bundled, data == (try? Data(contentsOf: bundled)), let modules = bundledModules(of: source, at: path, bundled: bundled) {
+                previousInputs[id] = Input(source: data, prelude: prelude, libraries: librariesRevision, modules: modules, failed: false)
                 if hasSnapshot { revisions.publish(id: id, document: nil) }
                 continue
             }
@@ -511,6 +507,15 @@ public final class LoomLiveRegistry {
                 }
             }
         }
+    }
+
+    private func bundledModules(of source: String, at path: URL, bundled: URL) -> [String: Data]? {
+        guard LoomCompilation.mayImportModules(source) else { return [:] }
+        let root = path.deletingLastPathComponent(), built = bundled.deletingLastPathComponent(), prefix = root.resolvedFile.path + "/", recorder = ModuleRecorder()
+        let resolver = LoomModules.fileResolver(root: root, validate: recorder.record)
+        guard (try? Self.onCompileThread { try LoomCompiler.loadsOnlyModules(source, sourceID: Self.canonicalURL(path).path, resolver: resolver) }) == true else { return nil }
+        let modules = recorder.modules
+        return modules.allSatisfy { file, bytes in bytes == (try? Data(contentsOf: built.appendingPathComponent(String(file.dropFirst(prefix.count))))) } ? modules : nil
     }
 
     private func currentModules(_ recorded: [String: Data]) -> [String: Data] {

@@ -4,8 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class StepSliderTests: XCTestCase {
-    private var windows: [NSWindow] = []
+final class StepSliderTests: LoomUITestCase {
     private var savedLens: (() -> Bool)?
     private var savedReduceMotion: (() -> Bool)?
 
@@ -20,8 +19,6 @@ final class StepSliderTests: XCTestCase {
     override func tearDown() {
         if let savedLens { LoomControlLens.enabled = savedLens }
         if let savedReduceMotion { LoomStepSliderMotion.reduceMotion = savedReduceMotion }
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         super.tearDown()
     }
 
@@ -44,13 +41,8 @@ final class StepSliderTests: XCTestCase {
     }
 
     private func makeView(source: String) throws -> (LoomView, Element, StepSliderLayer) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
+        let view = try loomView(source, width: 400, height: 200, encoded: true)
+        shown(view)
         let e = try XCTUnwrap(view.element(id: "slider"))
         return (view, e, try XCTUnwrap(e.renderObject as? StepSliderLayer))
     }
@@ -423,10 +415,7 @@ final class StepSliderTests: XCTestCase {
         let g = try XCTUnwrap(layer.geometry)
         XCTAssertTrue(layer.press(at: CGPoint(x: g.center(2), y: 47)))
         XCTAssertNotNil(layer.thumb.animation(forKey: "stepSettle"))
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 0
-        fade.toValue = 1
-        fade.duration = 1
+        let fade = CABasicAnimation("opacity", from: 0, to: 1, seconds: 1)
         layer.thumb.add(fade, forKey: "stepFade")
         layer.thumb.add(fade, forKey: "other")
         XCTAssertEqual(layer.thumb.opacity, 1)

@@ -55,12 +55,6 @@ final class ImagePipelineTests: XCTestCase {
         XCTAssertEqual(bytes[7], 0)
     }
 
-    private func drainMainQueue() {
-        let done = expectation(description: "main queue drained")
-        DispatchQueue.main.async { done.fulfill() }
-        wait(for: [done], timeout: 5)
-    }
-
     private func drain(timeout: TimeInterval = 5, until condition: () -> Bool) {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() && Date() < deadline {
@@ -95,7 +89,7 @@ final class ImagePipelineTests: XCTestCase {
         }
         let a = pipeline.loadImage("photo:1", size: CGSize(width: 20, height: 20), scale: 2, options: LoomImageOptions(), update: { _, _ in })
         let b = pipeline.loadImage("photo:1", size: CGSize(width: 20, height: 20), scale: 2, options: LoomImageOptions(), update: { _, _ in })
-        drainMainQueue()
+        awaitMain()
         XCTAssertEqual(starts, 1)
         XCTAssertEqual(pipeline.activeLoads, 1)
         a?.cancel()
@@ -159,7 +153,7 @@ final class ImagePipelineTests: XCTestCase {
         pipeline.register("photo:") { _, _, _, _ in starts += 1; return nil }
         let r = pipeline.loadImage("photo:2", size: CGSize(width: 20, height: 20), scale: 2, options: LoomImageOptions(), update: { _, _ in })
         r?.cancel()
-        drainMainQueue()
+        awaitMain()
         XCTAssertEqual(starts, 0)
     }
 
@@ -266,7 +260,7 @@ final class ImagePipelineTests: XCTestCase {
         }
         XCTAssertTrue(first?.setViewportPriority(false) == true)
         XCTAssertTrue(second?.setViewportPriority(false) == true)
-        drainMainQueue()
+        awaitMain()
         for key in ["baked:first", "baked:second"] {
             XCTAssertNotNil(deliver[key])
             deliver[key]?(small, false)

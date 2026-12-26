@@ -195,8 +195,7 @@ final class ChartState: ChartDisplaying {
     private var leaving: (state: ChartState, fade: ChartFade)?
 
     static func of(_ e: Element) -> ChartState {
-        let state = e.renderObject as? ChartState ?? ChartState()
-        e.renderObject = state
+        let state = e.drawn(by: ChartState())
         state.sync(e)
         return state
     }
@@ -321,8 +320,7 @@ final class ChartPreview: ChartPreviewDisplaying {
     private var small: (plane: ChartPlane, shapes: [ChartShape])?
 
     static func of(_ e: Element) -> ChartPreview {
-        let preview = e.renderObject as? ChartPreview ?? ChartPreview()
-        e.renderObject = preview
+        let preview = e.drawn(by: ChartPreview())
         preview.sync(e)
         return preview
     }
@@ -379,8 +377,7 @@ final class ChartLegend: ChartLegendDisplaying {
     private var shaking: (index: Int, start: Double?)?
 
     static func of(_ e: Element) -> ChartLegend {
-        let legend = e.renderObject as? ChartLegend ?? ChartLegend()
-        e.renderObject = legend
+        let legend = e.drawn(by: ChartLegend())
         legend.sync(e.style)
         return legend
     }

@@ -5,11 +5,6 @@ public enum ChartAxisLayout {
     public struct GridFrames: Equatable {
         public let lines: [CGRect]
         public let baseline: CGRect
-
-        public init(lines: [CGRect], baseline: CGRect) {
-            self.lines = lines
-            self.baseline = baseline
-        }
     }
 
     public static func usesBarGrid(type: ChartType, dualAxis: Bool) -> Bool {

@@ -420,9 +420,7 @@ final class ShaderLanguageTests: XCTestCase {
             info.source = program.metalSource(name: name)
             shaders.append(info)
         }
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("loom-shader-language-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let dir = try temporaryFolder()
         let file = dir.appendingPathComponent("all.metal")
         try LoomShaderCode.program(shaders).write(to: file, atomically: true, encoding: .utf8)
         let process = Process()

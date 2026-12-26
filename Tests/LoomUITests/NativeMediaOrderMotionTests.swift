@@ -25,7 +25,7 @@ private final class CurvedMedia: LoomNativeMotionControl {
     }
 }
 
-final class NativeMediaOrderMotionTests: XCTestCase {
+final class NativeMediaOrderMotionTests: LoomUITestCase {
     static let behaviors = [
         "1. backdrop(material: \"dark\") is the system .dark material cloned whole, with no extra tint (the call's backdrop under the full-window video)",
         "2. With nativesFollowPaintOrder, hosted Media views keep the document's paint order when keyed siblings swap, without being re-created",
@@ -36,29 +36,8 @@ final class NativeMediaOrderMotionTests: XCTestCase {
         "7. With nativesFollowPaintOrder, zIndex on Media inside keyed for rows orders the hosted views across the rows, as zIndex orders layers",
     ]
 
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
-    private func makeView(_ source: String, configure: (LoomView) -> Void = { _ in }, media: @escaping LoomNativeControlFactory) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
-        configure(view)
-        view.media = media
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
-    }
-
     func testDarkMaterialIsTheWholeSystemMaterial() throws {
-        let view = try makeView("Rect().frame(width: 120, height: 30).color(\"clear\").backdrop(material: \"dark\").id(\"m\")", media: { _, _ in nil })
+        let view = try hostedView("Rect().frame(width: 120, height: 30).color(\"clear\").backdrop(material: \"dark\").id(\"m\")", media: { _, _ in nil })
         let layer = try XCTUnwrap(view.element(id: "m")?.renderObject as? LoomLayer)
         let material = try XCTUnwrap(layer.surface?.material)
         XCTAssertEqual(material.key?.material, LoomMaterialTemplates.darkRaw, Self.behaviors[0])
@@ -67,7 +46,7 @@ final class NativeMediaOrderMotionTests: XCTestCase {
     }
 
     func testSelectionMaterialIsTheWholeSystemMaterial() throws {
-        let view = try makeView("Circle().frame(width: 30, height: 30).backdrop(material: \"selection\", appearance: \"dark\").cornerRadius(15).id(\"m\")", media: { _, _ in nil })
+        let view = try hostedView("Circle().frame(width: 30, height: 30).backdrop(material: \"selection\", appearance: \"dark\").cornerRadius(15).id(\"m\")", media: { _, _ in nil })
         let layer = try XCTUnwrap(view.element(id: "m")?.renderObject as? LoomLayer)
         let material = try XCTUnwrap(layer.surface?.material)
         XCTAssertEqual(material.key?.material, LoomMaterialTemplates.selectionRaw)
@@ -93,7 +72,7 @@ final class NativeMediaOrderMotionTests: XCTestCase {
     func testSwappedSiblingsFollowThePaintOrder() throws {
         var made: [String: OrderedMedia] = [:]
         var created = 0
-        let view = try makeView(Self.swapped, configure: { $0.nativesFollowPaintOrder = true }, media: { e, _ in
+        let view = try hostedView(Self.swapped, configure: { $0.nativesFollowPaintOrder = true }, media: { e, _ in
             created += 1
             let m = OrderedMedia(e.style.image)
             made[e.style.image] = m
@@ -113,7 +92,7 @@ final class NativeMediaOrderMotionTests: XCTestCase {
 
     func testANewViewIsInsertedUnderItsLaterSibling() throws {
         var made: [String: OrderedMedia] = [:]
-        let view = try makeView(Self.swapped.replacingOccurrences(of: "state order = [\"a\", \"b\"]", with: "state order = [\"b\"]"), configure: { $0.nativesFollowPaintOrder = true }, media: { e, _ in
+        let view = try hostedView(Self.swapped.replacingOccurrences(of: "state order = [\"a\", \"b\"]", with: "state order = [\"b\"]"), configure: { $0.nativesFollowPaintOrder = true }, media: { e, _ in
             let m = OrderedMedia(e.style.image)
             made[e.style.image] = m
             return m
@@ -134,7 +113,7 @@ final class NativeMediaOrderMotionTests: XCTestCase {
             }
         }.frame(width: 300, height: 300)
         """
-        let view = try makeView(source, configure: { $0.nativesFollowPaintOrder = true }, media: { e, _ in
+        let view = try hostedView(source, configure: { $0.nativesFollowPaintOrder = true }, media: { e, _ in
             let m = OrderedMedia(e.style.image)
             made[e.style.image] = m
             return m
@@ -144,7 +123,7 @@ final class NativeMediaOrderMotionTests: XCTestCase {
 
     func testWithoutTheFlagCreationOrderStays() throws {
         var made: [String: OrderedMedia] = [:]
-        let view = try makeView(Self.swapped, media: { e, _ in
+        let view = try hostedView(Self.swapped, media: { e, _ in
             let m = OrderedMedia(e.style.image)
             made[e.style.image] = m
             return m
@@ -168,7 +147,7 @@ final class NativeMediaOrderMotionTests: XCTestCase {
 
     func testAMotionControlGetsTheOwnersSpring() throws {
         let control = CurvedMedia()
-        let view = try makeView(Self.moving, media: { _, _ in control })
+        let view = try hostedView(Self.moving, media: { _, _ in control })
         XCTAssertEqual(control.view.frame, NSRect(x: 0, y: 0, width: 50, height: 40))
         view.runtime.set("d", .double(0.2))
         view.runtime.set("x", .double(20))
@@ -188,7 +167,7 @@ final class NativeMediaOrderMotionTests: XCTestCase {
 
     func testAPlainViewSpringsWhenTheFlagIsOn() throws {
         let control = OrderedMedia("m")
-        let view = try makeView(Self.moving, configure: { $0.nativeMovesFollowCurve = true }, media: { _, _ in control })
+        let view = try hostedView(Self.moving, configure: { $0.nativeMovesFollowCurve = true }, media: { _, _ in control })
         view.runtime.set("d", .double(0.35))
         view.runtime.set("x", .double(30))
         view.updateNow()

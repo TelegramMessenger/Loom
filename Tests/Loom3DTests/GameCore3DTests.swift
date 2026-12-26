@@ -10,19 +10,9 @@ import LoomTools
 @testable import Loom2D
 import LoomGalleryDemos
 
-final class GameCore3DTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-        Loom3D.headless = true
-    }
-
-    override func tearDown() {
-        Loom3D.headless = false
-    }
-
+final class GameCore3DTests: Headless3DTestCase {
     func make(_ source: String, trust: LoomTrust = .user) throws -> (LoomView, LoomScenePlugin) {
-        let doc = try LoomCompiler.compile(source)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: trust)
+        let v = try loomView(source, width: 400, height: 300, trust: trust)
         v.startSources()
         v.updateNow()
         return (v, try XCTUnwrap(v.plugin(LoomScenePlugin.self)))

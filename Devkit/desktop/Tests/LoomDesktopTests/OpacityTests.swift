@@ -1,16 +1,11 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import XCTest
 
 final class OpacityTests: XCTestCase {
     private func shot(_ body: String) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile("ZStack { \(body) }.fillWidth().fillHeight().background(\"#ffffff\")"), title: "", size: CGSize(width: 120, height: 80), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["opacity.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData("ZStack { \(body) }.fillWidth().fillHeight().background(\"#ffffff\")", CGSize(width: 120, height: 80))
     }
 
     private func square(_ color: String, _ side: Int = 40) -> String { "Rect().fill(\"\(color)\").frame(width: \(side), height: \(side))" }

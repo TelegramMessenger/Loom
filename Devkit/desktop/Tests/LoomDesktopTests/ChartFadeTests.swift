@@ -32,8 +32,7 @@ final class ChartFadeTests: XCTestCase {
     }
 
     private func tap(_ screen: Screen, _ x: CGFloat, _ y: CGFloat) {
-        screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: x, y: y))
     }
 
     func testAChartFadesIntoItsPieAndBack() throws {
@@ -86,9 +85,7 @@ final class ChartFadeTests: XCTestCase {
         let still = try open(", animated: false")
         tap(still, 200, 100)
         XCTAssertNil(chart(still).fading(at: 1, still: false))
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let reduced = try open()
         tap(reduced, 200, 100)
         reduced.frame(size, scale: 1, time: 1)

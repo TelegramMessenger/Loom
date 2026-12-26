@@ -1,43 +1,14 @@
-@testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
 
 final class MovingMaskTests: XCTestCase {
-    private final class Stage {
-        let session: LoomLayoutSession
-        let painter: Painter
-        let size: CGSize
-
-        init(_ source: String, _ size: CGSize = CGSize(width: 200, height: 100)) throws {
-            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: type)
-            painter = Painter(type: type, images: images, document: session.runtime.document)
-            self.size = size
-        }
-
-        func frame(at time: Double) -> Double? {
-            painter.time = time
-            return painter.paint(session.layout(in: size), size: size, background: Ink(1, 1, 1))
-        }
-    }
-
-    private static var stage: Stage?
-    private static var time = 0.0
+    private func stage(_ source: String) throws -> PaintStage { try PaintStage(source, CGSize(width: 200, height: 100), paper: Ink(1, 1, 1)) }
 
     private func shot(_ source: String, at time: Double) throws -> Data {
-        Self.stage = try Stage(source)
-        Self.time = time
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer {
-            Self.stage = nil
-            try? FileManager.default.removeItem(at: file)
-        }
-        XCTAssertTrue(loom_host_capture(file.path, 200, 100, 1, { _, _, _, _ in _ = MovingMaskTests.stage?.frame(at: MovingMaskTests.time) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try Data(contentsOf: file)
+        let stage = try stage(source)
+        return try paintedData(stage.size) { _ in stage.frame(time) }
     }
 
     func testStripsCoverTheViewOnWholePixels() throws {
@@ -61,7 +32,7 @@ final class MovingMaskTests: XCTestCase {
     }
 
     func testOnlyAMovingMaskOnScreenAsksForFrames() throws {
-        func next(_ modifiers: String) throws -> Double? { try Stage("ZStack { Text(\"Thinking\")\(modifiers) }.frame(width: 200, height: 100)").frame(at: 0.4) }
+        func next(_ modifiers: String) throws -> Double? { try stage("ZStack { Text(\"Thinking\")\(modifiers) }.frame(width: 200, height: 100)").frame(0.4) }
         for mask in ["shimmer", "pending", "thinking"] { XCTAssertNotNil(try next(".mask(\"\(mask)\")"), mask) }
         XCTAssertNil(try next(""))
         XCTAssertNil(try next(".mask(\"circle\")"))
@@ -116,8 +87,8 @@ final class MovingMaskTests: XCTestCase {
     }
 
     private func revealed(_ text: String, _ count: Int, _ modifiers: String = "") throws -> (bands: [CGRect]?, text: Typesetter.Placed, size: CGSize) {
-        let stage = try Stage("VStack { Text(\"\(text)\").font(24)\(modifiers) }")
-        _ = stage.frame(at: 0)
+        let stage = try stage("VStack { Text(\"\(text)\").font(24)\(modifiers) }")
+        _ = stage.frame(0)
         let element = try XCTUnwrap(stage.session.runtime.root.children.first), placed = stage.painter.type.placed(element)
         return (placed.bands(TextReveal(from: 0, to: Double(count), progress: 1), at: .zero, in: element.frame.size), placed, element.frame.size)
     }

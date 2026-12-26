@@ -15,16 +15,13 @@ final class ImageSourceCrossfadeTests: XCTestCase {
 
     private func view(_ images: FakeImageSource) throws -> LoomView {
         _ = NSApplication.shared
-        let doc = try LoomCompiler.compile("""
+        return try rendered("""
         state active = false
         ZStack {
             Image(active ? "peer:action:active" : "peer:action:normal").frame(width: 40, height: 40).crossfade(0.3, hosted: true).id("art")
             Image(active ? "peer:mask:active" : "peer:mask:normal").frame(width: 40, height: 40).crossfade(0.3).id("mask")
         }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 100, height: 100), images: images)
-        view.updateNow()
-        return view
+        """, width: 100, height: 100, images: images)
     }
 
     func testHostImageNameChangeCrossfadesOnlyWithHostedAndNotWithAPlainCrossfade() throws {
@@ -65,13 +62,11 @@ final class ImageSourceCrossfadeTests: XCTestCase {
     func testASizeChangeWhileTheNewImageLoadsKeepsTheFade() throws {
         _ = NSApplication.shared
         let images = FakeImageSource()
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         state name = "peer:a"
         state side = 40
         VStack { Image(name).frame(width: side, height: side).crossfade(0.3, hosted: true).id("art") }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 100, height: 100), images: images)
-        view.updateNow()
+        """, width: 100, height: 100, images: images)
         let art = try XCTUnwrap(layer(view, "art"))
         view.runtime.set("side", .int(50))
         view.updateNow()

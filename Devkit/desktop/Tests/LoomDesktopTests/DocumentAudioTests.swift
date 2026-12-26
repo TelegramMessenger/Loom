@@ -8,7 +8,7 @@ import LoomCore
 import LoomUI
 import XCTest
 
-final class DocumentAudioTests: XCTestCase {
+final class DocumentAudioTests: ScreenTestCase {
     private final class Device: LoomAudioDevice {
         weak var mixer: LoomAudioMixer?
         var isRendering = false
@@ -43,7 +43,7 @@ final class DocumentAudioTests: XCTestCase {
         return SIMD2(energy.x.squareRoot(), energy.y.squareRoot())
     }
 
-    private let size = CGSize(width: 200, height: 100)
+    override var size: CGSize { CGSize(width: 200, height: 100) }
     private let device = Device()
 
     override func setUp() {
@@ -61,7 +61,7 @@ final class DocumentAudioTests: XCTestCase {
     }
 
     private func show(_ body: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: size, state: [:])
+        let screen = try make(body)
         Desktop.screen = screen
         screen.clock.uptime = { 0 }
         screen.frame(size, scale: 1, time: 0)
@@ -69,8 +69,7 @@ final class DocumentAudioTests: XCTestCase {
     }
 
     private func tap(_ screen: Screen, at point: CGPoint) {
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         screen.frame(size, scale: 1, time: 0.1)
     }
 
@@ -186,7 +185,7 @@ final class DocumentAudioTests: XCTestCase {
     }
 
     func testAnEmbeddedDocumentIsSilentWhileItIsNotShown() throws {
-        let child = try Screen(document: LoomCompiler.compile("Rect().frame(width: 50, height: 50).sound(\"builtin:hum\", loop: true)"), title: "", size: size, state: [:])
+        let child = try make("Rect().frame(width: 50, height: 50).sound(\"builtin:hum\", loop: true)")
         let screen = try show("""
         state open = false
         VStack { if open { Media("screen:child").frame(width: 50, height: 50) } }

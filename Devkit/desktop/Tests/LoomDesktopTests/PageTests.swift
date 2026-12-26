@@ -1,7 +1,6 @@
 import CLoomHost
 import LoomCore
 @testable import LoomDesktop
-import LoomLayoutPlans
 import LoomNavigation
 @testable import LoomRenderer
 @testable import LoomUI
@@ -22,7 +21,6 @@ extension DocumentPage {
 }
 
 final class PageTests: DocumentsCase {
-    private static var paint: (() -> Void)?
     private var titles: [String] = []
 
     override func setUpWithError() throws {
@@ -174,9 +172,7 @@ final class PageTests: DocumentsCase {
 
     private func capture(_ paint: @escaping () -> Void) throws -> URL {
         let file = folder.appendingPathComponent("frame.png")
-        Self.paint = paint
-        defer { Self.paint = nil }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { _, _, _, _ in PageTests.paint?() }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
+        try paintedData(size) { _ in paint() }.write(to: file)
         return file
     }
 
@@ -554,8 +550,7 @@ final class PageTests: DocumentsCase {
     }
 
     func testAMissingOrLongTitleLeavesTheButtonsAlone() throws {
-        let image = folder.appendingPathComponent("fonts.png")
-        XCTAssertTrue(loom_host_capture(image.path, 96, 96, 1, { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
+        prepareDesktopText()
         let buttons = "meta barButtons = \"bar\"\nstate bar = [[\"id\": \"a\", \"title\": \"Select all\"], [\"id\": \"b\", \"title\": \"Archive\"]]\nSpacer()"
         var page = try open(buttons)
         XCTAssertEqual(page.bar("bar")?.fields?["title"], .string(""))

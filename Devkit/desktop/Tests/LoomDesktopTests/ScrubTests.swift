@@ -22,10 +22,7 @@ final class ScrubTests: XCTestCase {
             \(below)
         }
         """), title: "", size: size, state: [:])
-        screen.emitted = { name, args in
-            self.events.append(((name == "scrub" ? [] : [name]) + args.map { $0 == .null ? "null" : $0.text }).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in self.events.append(((name == "scrub" ? [] : [name]) + args.map { $0 == .null ? "null" : $0.text }).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }
@@ -64,10 +61,7 @@ final class ScrubTests: XCTestCase {
                 let option = useControlWidth ? ", \"scrubUsesControlWidth\": true" : ""
                 let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3).linear([\"live\": \(live)\(option)]).padding(h: 8)")
                 var samples: [[Value]] = []
-                screen.emitted = { name, args in
-                    samples.append(name == "scrub" ? args : [.string(name)] + args)
-                    return true
-                }
+                screen.hear { name, args in samples.append(name == "scrub" ? args : [.string(name)] + args) }
 
                 let start = at(46)
                 screen.move(start, held: false)
@@ -94,8 +88,7 @@ final class ScrubTests: XCTestCase {
 
     func testATrackSliderWithoutLinearOptionsEndsBeforeItsLastChange() throws {
         let screen = try open("Slider(position, min: 0, max: 100, lineWidth: 3)")
-        screen.down(bar(25), button: 0, clicks: 1, modifiers: 0)
-        screen.up(bar(25), button: 0, clicks: 1, modifiers: 0)
+        screen.click(bar(25))
         XCTAssertEqual(take(), ["hover 25", "start null", "end null", "change 25"])
     }
 

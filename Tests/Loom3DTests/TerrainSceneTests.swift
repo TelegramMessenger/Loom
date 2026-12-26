@@ -31,8 +31,7 @@ final class TerrainSceneTests: XCTestCase {
             \(nodes)
         }.frame(height: 300)
         """
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: trust)
+        let view = try loomView(source, width: 400, height: 300, trust: trust)
         view.updateNow()
         let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
         finishMeshing(plugin)
@@ -220,12 +219,11 @@ final class TerrainSceneTests: XCTestCase {
     }
 
     func testStaticHeightfieldSettlesAndSculptWakesBall() throws {
-        let multi = try LoomCompiler.compile("""
+        let loading = try loomView("""
             state ticks = 0
             on tick(dt) { ticks += 1 }
             Scene3D(camera: .ortho) { Terrain(size: [128, 64]).body3d().id("tiles") }
-            """)
-        let loading = LoomView(document: multi, frame: NSRect(x: 0, y: 0, width: 320, height: 240), trust: .app)
+            """, width: 320, height: 240)
         loading.updateNow()
         let partial = try XCTUnwrap(loading.plugin(LoomScenePlugin.self))
         let tiles = try XCTUnwrap(partial.scene.node("tiles")?.terrain)

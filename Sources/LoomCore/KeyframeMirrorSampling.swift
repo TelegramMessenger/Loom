@@ -18,14 +18,6 @@ public enum LoomKeyframeMirrorSampling {
         public let scaleY: Double
         public let angleRadians: Double
 
-        public init(x: Double, y: Double, scaleX: Double, scaleY: Double, angleRadians: Double) {
-            self.x = x
-            self.y = y
-            self.scaleX = scaleX
-            self.scaleY = scaleY
-            self.angleRadians = angleRadians
-        }
-
         func blended(_ to: TransformSample, _ t: Double) -> TransformSample {
             func mix(_ a: Double, _ b: Double) -> Double { a + (b - a) * t }
             return TransformSample(x: mix(x, to.x), y: mix(y, to.y), scaleX: mix(scaleX, to.scaleX), scaleY: mix(scaleY, to.scaleY), angleRadians: mix(angleRadians, to.angleRadians))

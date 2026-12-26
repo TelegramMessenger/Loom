@@ -10,8 +10,7 @@ final class TextInFrameTests: XCTestCase {
     private func shot(_ body: String, then change: (Screen) -> Void = { _ in }) throws -> Data {
         let source = "state word = \"one\"\nstate on = true\nZStack(alignment: .topLeading) { \(body) }.font(size: 14).color(\"#000000\").padding(\(Self.inset)).fillWidth().fillHeight().background(\"#ffffff\")"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 640, height: 240), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         change(screen)
         XCTAssertTrue(try Desktop.run(screen, Options(["text.loom", "--scale", "2", "--shot", file.path])))
         return try Data(contentsOf: file)

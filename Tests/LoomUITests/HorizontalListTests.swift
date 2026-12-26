@@ -21,11 +21,8 @@ final class HorizontalListTests: XCTestCase {
     }
 
     func make(_ items: Value, rightToLeft: Bool = false) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(Self.source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 80))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView(Self.source, width: 400, height: 80, encoded: true)
+        let window = makeWindow(view, style: [.titled])
         if rightToLeft { view.userInterfaceLayoutDirection = .rightToLeft }
         view.runtime.set("items", items)
         view.updateNow()
@@ -118,13 +115,12 @@ final class HorizontalListTests: XCTestCase {
     func testAStripScrollsBackToItsStartAwayFromTheTabItRevealed() throws {
         for alignment in ["", ", justify: .center"] {
             for tab in [12, 21, 39] {
-                let view = LoomView(document: try LoomCompiler.compile("""
+                let view = try rendered("""
                 state widths = [60, 180, 40, 100, 40, 120, 60, 40]
                 ScrollView(.horizontal, reveal: "tab \(tab)"\(alignment)) {
                     List(.horizontal, spacing: 0) { for i in range(40) key i { Rect().frame(width: widths[i % 8], height: 20).id("tab \\(i)") } }.padding(8)
                 }.frame(width: 200, height: 40)
-                """), frame: NSRect(x: 0, y: 0, width: 200, height: 40))
-                view.updateNow()
+                """, width: 200, height: 40)
                 let strip = try XCTUnwrap(strip(view))
                 XCTAssertGreaterThan(strip.scrollOffset.x, 0)
                 for _ in 0..<80 { view.scroll(strip, byX: -50) }

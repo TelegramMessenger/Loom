@@ -9,8 +9,7 @@ final class EditorCompletionTests: XCTestCase {
         let marker = (marked as NSString).range(of: "|")
         let source = (marked as NSString).replacingCharacters(in: marker, with: "")
         let frame = NSRect(x: 0, y: 0, width: 720, height: 480)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         defer { window.close() }
         let editor = LoomCodeEditorView(frame: frame)
         window.contentView = editor
@@ -31,8 +30,7 @@ final class EditorCompletionTests: XCTestCase {
 
     func testCompletionPanelUpdatesItsDocumentationAndReturnsToAPlainList() throws {
         _ = NSApplication.shared
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
         let popup = CompletionPopup()
         defer {
             popup.hide()
@@ -91,13 +89,7 @@ final class EditorCompletionTests: XCTestCase {
     }
 
     func testTheEditorTypesTextWithLineBreaksAndPressesReturn() throws {
-        let suite = "EditorCompletionTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: "Typing", source: "", context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
-        config.compilesSource = false
-        let editor = LoomEditorView(config)
+        let editor = try LoomEditorView(editorConfiguration("Typing", "", compiles: false))
         defer { editor.codeView.hidePopovers() }
         editor.type("// one\n// two")
         XCTAssertEqual(editor.source, "// one\n// two")

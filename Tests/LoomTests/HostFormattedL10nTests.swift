@@ -13,13 +13,6 @@ final class HostFormattedL10nTests: XCTestCase {
         }
     }
 
-    private func texts(_ e: Element) -> [String] {
-        var out: [String] = []
-        if e.kind == .text { out.append(e.style.text) }
-        for c in e.children { out += texts(c) }
-        return out
-    }
-
     func testHostFormatterPicksThePluralForm() throws {
         let env = PluralEnvironment()
         let rt = LoomRuntime(document: try LoomCompiler.compile("state n = 1\nText(l10n(\"Files_other\", n))"), environment: env)

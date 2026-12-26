@@ -103,9 +103,7 @@ final class ScreenFramesTests: XCTestCase {
         var ticks = 0
         let link = frames.link(maxFps: 0) { _ in ticks += 1 }
         XCTAssertTrue(frames.isRunning)
-        let done = expectation(description: "frames")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { done.fulfill() }
-        wait(for: [done], timeout: 3)
+        awaitMain(after: 0.5)
         XCTAssertGreaterThan(ticks, 20)
         link.invalidate()
         XCTAssertFalse(frames.isRunning)

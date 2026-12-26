@@ -374,17 +374,9 @@ struct KCompiler {
         func walk(_ ops: ArraySlice<ActionOp>) {
             for op in ops {
                 switch op {
-                case let .setLocal(_, e): expr(e)
-                case let .setIndex(_, i, e):
-                    expr(i)
-                    expr(e)
-                case let .setField(_, i, _, e):
-                    expr(i)
-                    expr(e)
-                case let .ifElse(c, t, o):
-                    expr(c)
-                    walk(t[...])
-                    walk(o[...])
+                case .setLocal, .setIndex, .setField, .ifElse:
+                    op.expressions.forEach(expr)
+                    op.blocks.forEach { walk($0[...]) }
                 default:
                     out.formUnion(homeIndex.keys)
                 }

@@ -5,8 +5,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class MetalTabBarTests: XCTestCase {
-    private var windows: [NSWindow] = []
+final class MetalTabBarTests: LoomUITestCase {
     private var saved: (Bool, () -> Bool, CGColorSpace?, Bool) = (false, { false }, nil, false)
 
     override func setUpWithError() throws {
@@ -22,11 +21,10 @@ final class MetalTabBarTests: XCTestCase {
     }
 
     override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         (LoomMetalGlass.enabled, LoomMetalGlass.reduceTransparency, LoomMetalGlass.workingSpace, LoomMetalGlass.stills) = saved
         LoomTabGroup.reduceMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
         LoomTabGroup.lensEnabled = { !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
+        super.tearDown()
     }
 
     private static let bands = """
@@ -46,10 +44,7 @@ final class MetalTabBarTests: XCTestCase {
     }
 
     private func show(_ view: LoomView) {
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
     }
 
     private func spin() { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2)) }
@@ -646,12 +641,11 @@ final class MetalTabBarTests: XCTestCase {
             let p = group.output.convert(CGPoint(x: x, y: icon.bounds.midY), from: icon)
             return picture.data[(Int(p.y * scale) * picture.width + Int(p.x * scale)) * 4] < 120
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         icon.sublayers?.forEach { $0.removeFromSuperlayer() }
         icon.addSublayer(drawing)
         drawing.frame = icon.bounds
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         for step in 0..<6 {
             let left = step % 2 == 0
             drawing.contents = try frame(CGRect(x: left ? 0 : 20, y: 0, width: 20, height: 40))

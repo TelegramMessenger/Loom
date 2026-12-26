@@ -71,13 +71,7 @@ final class LinearPipelines3D {
     private init?(_ device: MTLDevice) {
         guard let library = try? device.makeLibrary(source: Self.source, options: nil) else { return nil }
         func surface(_ vertex: String) -> MTLRenderPipelineState? {
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = library.makeFunction(name: vertex)
-            d.fragmentFunction = library.makeFunction(name: "loom3dGlossFragment")
-            d.colorAttachments[0].pixelFormat = .bgra8Unorm_srgb
-            d.depthAttachmentPixelFormat = .depth32Float
-            d.rasterSampleCount = Metal3D.sampleCount
-            return try? device.makeRenderPipelineState(descriptor: d)
+            library.pipeline(vertex, "loom3dGlossFragment", [.bgra8Unorm_srgb], samples: Metal3D.sampleCount)
         }
         let depth = MTLDepthStencilDescriptor()
         depth.depthCompareFunction = .lessEqual
@@ -103,11 +97,7 @@ final class LinearPipelines3D {
         d.fragmentFunction = library.makeFunction(name: linear ? "loom3dEmitterFragment" : "loom3dEmitterFragmentEncoded")
         let color = d.colorAttachments[0]
         color?.pixelFormat = linear ? .bgra8Unorm_srgb : .bgra8Unorm
-        color?.isBlendingEnabled = true
-        color?.sourceRGBBlendFactor = .one
-        color?.sourceAlphaBlendFactor = .one
-        color?.destinationRGBBlendFactor = blend == .additive ? .one : .oneMinusSourceAlpha
-        color?.destinationAlphaBlendFactor = blend == .additive ? .one : .oneMinusSourceAlpha
+        color?.blendOver(adds: blend == .additive)
         d.depthAttachmentPixelFormat = .depth32Float
         d.rasterSampleCount = Metal3D.sampleCount
         emitters[key] = try? library.device.makeRenderPipelineState(descriptor: d)

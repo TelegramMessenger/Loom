@@ -140,83 +140,14 @@ struct AsciiEdges3D {
 
     @available(macOS 26.0, *)
     @inline(__always)
-    private static func blurRowAligned(
-        _ row: Int, width: Int, packs: Int, pix32: Span<UInt32>,
-        blurs: inout MutableSpan<Blur>
-    ) {
-        let start = row * width, out = (row % 5) * packs, fullPacks = packs - 1
-        var middle = lumaSpanFull(pix32, at: start)
-        var last = F4(repeating: middle.x)
-        var p = start + 4
-        for pack in 0..<fullPacks {
-            let next = lumaSpanFull(pix32, at: p)
-            let a = F4(last.z, last.w, middle.x, middle.y), b = before(last, middle)
-            let d = after(middle, next), e = F4(middle.z, middle.w, next.x, next.y)
-            blurs[out + pack] = Blur(narrow: (b + 2 * middle + d) * 0.25, wide: (a + 4 * b + 6 * middle + 4 * d + e) * 0.0625)
-            (last, middle) = (middle, next)
-            p += 4
-        }
-        let next = F4(repeating: middle.w)
-        let a = F4(last.z, last.w, middle.x, middle.y), b = before(last, middle)
-        let d = after(middle, next), e = F4(middle.z, middle.w, next.x, next.y)
-        blurs[out + fullPacks] = Blur(narrow: (b + 2 * middle + d) * 0.25, wide: (a + 4 * b + 6 * middle + 4 * d + e) * 0.0625)
-    }
-
-    @available(macOS 26.0, *)
-    @inline(__always)
-    private static func makeSignAligned(
-        pack: Int, a: Int, b: Int, c: Int, d: Int, e: Int, source: Int,
-        blurs: borrowing MutableSpan<Blur>, info32: Span<UInt32>, depths: Span<Float>
-    ) -> Signs {
-        let above = blurs[b + pack], middle = blurs[c + pack], below = blurs[d + pack]
-        let fine: F4 = (above.narrow + 2 * middle.narrow + below.narrow) * 0.25
-        let side: F4 = blurs[a + pack].wide + 4 * above.wide + 4 * below.wide + blurs[e + pack].wide
-        let soft: F4 = (side + 6 * middle.wide) * 0.0625
-        let p = source + pack * 4
-        let iv = SIMD4<UInt32>(info32[p], info32[p + 1], info32[p + 2], info32[p + 3])
-        return Signs(
-            depth: F4(depths[p], depths[p + 1], depths[p + 2], depths[p + 3]),
-            facing: F4(iv &>> 24) / 255,
-            detail: F4.zero.replacing(with: 1, where: fine - soft .> 0.004)
-        )
-    }
-
-    @available(macOS 26.0, *)
-    @inline(__always)
-    private static func loadRowAligned(
-        _ row: Int, width: Int, height: Int, packs: Int,
-        blurs: borrowing MutableSpan<Blur>, info32: Span<UInt32>, depths: Span<Float>,
-        signs: inout MutableSpan<Signs>, across: inout MutableSpan<Signs>
-    ) {
-        let source = row * width, slot = row % 3, out = slot * (packs + 2), acrossBase = slot * packs
-        let fullPacks = packs - 1
-        let a = (max(0, row - 2) % 5) * packs, b = (max(0, row - 1) % 5) * packs
-        let c = (row % 5) * packs, d = (min(height - 1, row + 1) % 5) * packs, e = (min(height - 1, row + 2) % 5) * packs
-        var middle = makeSignAligned(pack: 0, a: a, b: b, c: c, d: d, e: e, source: source, blurs: blurs, info32: info32, depths: depths)
-        var last = Signs(depth: F4(repeating: middle.depth.x), facing: F4(repeating: middle.facing.x), detail: F4(repeating: middle.detail.x))
-        signs[out] = last
-        signs[out + 1] = middle
-        for pack in 0..<fullPacks {
-            let next = makeSignAligned(pack: pack + 1, a: a, b: b, c: c, d: d, e: e, source: source, blurs: blurs, info32: info32, depths: depths)
-            signs[out + pack + 2] = next
-            across[acrossBase + pack] = .weighted(last.before(middle), middle, middle.after(next))
-            (last, middle) = (middle, next)
-        }
-        let end = Signs(depth: F4(repeating: middle.depth.w), facing: F4(repeating: middle.facing.w), detail: F4(repeating: middle.detail.w))
-        signs[out + packs + 1] = end
-        across[acrossBase + fullPacks] = .weighted(last.before(middle), middle, middle.after(end))
-    }
-
-    @available(macOS 26.0, *)
-    @inline(__always)
-    private static func traceRowAligned(
-        _ row: Int, width: Int, height: Int, packs: Int,
+    private static func traceRowSpan(
+        _ row: Int, width: Int, height: Int, packs: Int, lastLane: Int,
         signs: borrowing MutableSpan<Signs>, across: borrowing MutableSpan<Signs>, info32: Span<UInt32>,
-        eWords: inout MutableSpan<UInt32>
+        edges: inout MutableSpan<UInt8>
     ) {
         let above = max(row - 1, 0) % 3, below = min(row + 1, height - 1) % 3, stride = packs + 2
         let top = above * stride, middle = (row % 3) * stride, bottom = below * stride
-        let aboveAcross = above * packs, belowAcross = below * packs, rowPack = row * packs, rowStart = row * width
+        let aboveAcross = above * packs, belowAcross = below * packs, rowStart = row * width
         var last = Signs.weighted(signs[top], signs[middle], signs[bottom])
         var high = signs[top + 1], centre = signs[middle + 1], low = signs[bottom + 1], before = signs[middle]
         var column = Signs.weighted(high, centre, low)
@@ -238,21 +169,27 @@ struct AsciiEdges3D {
             let creased = (facingStrength .> creaseThreshold) .& (depth .< 1)
             let detailed = detailStrength .> detailThreshold
             (last, column, high, before, centre, low) = (column, nextColumn, nextHigh, centre, next, nextLow)
-            if !any(outlined .| creased) {
-                if !any(detailed) {
-                    eWords[rowPack + pack] = 0
-                    continue
+            let start = rowStart + pack * 4, lanes = pack < packs - 1 ? 4 : lastLane + 1
+            var w0: UInt32 = 0
+            defer {
+                if lanes == 4 {
+                    edges[start] = UInt8(truncatingIfNeeded: w0)
+                    edges[start + 1] = UInt8(truncatingIfNeeded: w0 >> 8)
+                    edges[start + 2] = UInt8(truncatingIfNeeded: w0 >> 16)
+                    edges[start + 3] = UInt8(truncatingIfNeeded: w0 >> 24)
+                } else {
+                    for lane in 0..<lanes { edges[start + lane] = UInt8(truncatingIfNeeded: w0 >> (UInt32(lane) * 8)) }
                 }
-                let start = rowStart + pack * 4
+            }
+            if lanes == 4, !any(outlined .| creased) {
+                if !any(detailed) { continue }
                 let iv = SIMD4<UInt32>(info32[start], info32[start + 1], info32[start + 2], info32[start + 3])
                 let st = (iv &>> 8) & 255
                 let active = detailed .& (st .!= waterRaw) .& (st .!= grassRaw)
-                eWords[rowPack + pack] = any(active) ? detailEdges4(x.detail, y.detail, active: active) : 0
+                if any(active) { w0 = detailEdges4(x.detail, y.detail, active: active) }
                 continue
             }
-            let start = rowStart + pack * 4
-            var w0: UInt32 = 0
-            for lane in 0..<4 {
+            for lane in 0..<lanes {
                 let v: UInt8
                 if outlined[lane] {
                     v = 5 + direction(x.depth[lane], y.depth[lane])
@@ -266,7 +203,6 @@ struct AsciiEdges3D {
                 }
                 w0 |= UInt32(v) << (UInt32(lane) * 8)
             }
-            eWords[rowPack + pack] = w0
         }
     }
 
@@ -276,12 +212,12 @@ struct AsciiEdges3D {
         blurs: inout MutableSpan<Blur>
     ) {
         let start = row * width, out = (row % 5) * packs
-        let lastIdx = start + width - 1, fullPacks = packs - 1
-        var middle = fullPacks > 0 ? lumaSpanFull(pix32, at: start) : lumaSpanTail(pix32, at: start, last: lastIdx)
+        let lastIdx = start + width - 1, fullPacks = packs - 1, whole = width & 3 == 0
+        var middle = fullPacks > 0 || whole ? lumaSpanFull(pix32, at: start) : lumaSpanTail(pix32, at: start, last: lastIdx)
         var last = F4(repeating: middle.x)
         var p = start + 4
         for pack in 0..<fullPacks {
-            let next = pack + 1 < fullPacks ? lumaSpanFull(pix32, at: p) : lumaSpanTail(pix32, at: p, last: lastIdx)
+            let next = pack + 1 < fullPacks || whole ? lumaSpanFull(pix32, at: p) : lumaSpanTail(pix32, at: p, last: lastIdx)
             let a = F4(last.z, last.w, middle.x, middle.y), b = before(last, middle)
             let d = after(middle, next), e = F4(middle.z, middle.w, next.x, next.y)
             blurs[out + pack] = Blur(narrow: (b + 2 * middle + d) * 0.25, wide: (a + 4 * b + 6 * middle + 4 * d + e) * 0.0625)
@@ -327,17 +263,17 @@ struct AsciiEdges3D {
         signs: inout MutableSpan<Signs>, across: inout MutableSpan<Signs>
     ) {
         let source = row * width, slot = row % 3, out = slot * (packs + 2), acrossBase = slot * packs
-        let lastIdx = source + width - 1, fullPacks = packs - 1
+        let lastIdx = source + width - 1, fullPacks = packs - 1, whole = lastLane == 3
         func line(_ y: Int) -> Int { (min(height - 1, max(0, y)) % 5) * packs }
         let a = line(row - 2), b = line(row - 1), c = line(row), d = line(row + 1), e = line(row + 2)
-        var middle = makeSignSpan(pack: 0, a: a, b: b, c: c, d: d, e: e, source: source, full: fullPacks > 0, lastIdx: lastIdx, blurs: blurs, info32: info32, depths: depths)
-        if fullPacks == 0 { middle.extend(from: lastLane) }
+        var middle = makeSignSpan(pack: 0, a: a, b: b, c: c, d: d, e: e, source: source, full: fullPacks > 0 || whole, lastIdx: lastIdx, blurs: blurs, info32: info32, depths: depths)
+        if fullPacks == 0, !whole { middle.extend(from: lastLane) }
         var last = Signs(depth: F4(repeating: middle.depth.x), facing: F4(repeating: middle.facing.x), detail: F4(repeating: middle.detail.x))
         signs[out] = last
         signs[out + 1] = middle
         for pack in 0..<fullPacks {
-            var next = makeSignSpan(pack: pack + 1, a: a, b: b, c: c, d: d, e: e, source: source, full: pack + 1 < fullPacks, lastIdx: lastIdx, blurs: blurs, info32: info32, depths: depths)
-            if pack + 1 == fullPacks { next.extend(from: lastLane) }
+            var next = makeSignSpan(pack: pack + 1, a: a, b: b, c: c, d: d, e: e, source: source, full: pack + 1 < fullPacks || whole, lastIdx: lastIdx, blurs: blurs, info32: info32, depths: depths)
+            if pack + 1 == fullPacks, !whole { next.extend(from: lastLane) }
             signs[out + pack + 2] = next
             across[acrossBase + pack] = .weighted(last.before(middle), middle, middle.after(next))
             (last, middle) = (middle, next)
@@ -345,55 +281,6 @@ struct AsciiEdges3D {
         let end = Signs(depth: F4(repeating: middle.depth.w), facing: F4(repeating: middle.facing.w), detail: F4(repeating: middle.detail.w))
         signs[out + packs + 1] = end
         across[acrossBase + fullPacks] = .weighted(last.before(middle), middle, middle.after(end))
-    }
-
-    @available(macOS 26.0, *)
-    private static func traceRowSpan(
-        _ row: Int, width: Int, height: Int, packs: Int, lastLane: Int,
-        signs: borrowing MutableSpan<Signs>, across: borrowing MutableSpan<Signs>, info32: Span<UInt32>,
-        edges: inout MutableSpan<UInt8>
-    ) {
-        let above = max(row - 1, 0) % 3, below = min(row + 1, height - 1) % 3, stride = packs + 2
-        let top = above * stride, middle = (row % 3) * stride, bottom = below * stride
-        let aboveAcross = above * packs, belowAcross = below * packs
-        let rowStart = row * width, fullPacks = packs - 1
-        var last = Signs.weighted(signs[top], signs[middle], signs[bottom])
-        var high = signs[top + 1], centre = signs[middle + 1], low = signs[bottom + 1], before = signs[middle]
-        var column = Signs.weighted(high, centre, low)
-        let creaseThreshold = F4(repeating: 0.55 * 0.55), detailThreshold = F4(repeating: 2.25), minGap = F4(repeating: 1e-6)
-        let waterRaw = UInt32(AsciiNodeStyle.water.rawValue), grassRaw = UInt32(AsciiNodeStyle.grass.rawValue)
-        for pack in 0..<packs {
-            let nextHigh = signs[top + pack + 2], next = signs[middle + pack + 2], nextLow = signs[bottom + pack + 2]
-            let nextColumn = Signs.weighted(nextHigh, next, nextLow)
-            let x = column.after(nextColumn) - last.before(column)
-            let y = across[belowAcross + pack] - across[aboveAcross + pack]
-            let depth = centre.depth, left = Self.before(before.depth, depth), right = Self.after(depth, next.depth)
-            let bend: F4 = 4 * depth - high.depth - low.depth - left - right
-            let farthest: F4 = vmax(vmax(high.depth, low.depth), vmax(left, right))
-            let near: F4 = 0.6 * vmax(minGap, 1 - vmax(depth, farthest))
-            let depthStrength: F4 = x.depth * x.depth + y.depth * y.depth
-            let facingStrength: F4 = x.facing * x.facing + y.facing * y.facing
-            let detailStrength: F4 = x.detail * x.detail + y.detail * y.detail
-            let outlined = (vabs(bend) .> near) .& (depthStrength .> 0)
-            let creased = (facingStrength .> creaseThreshold) .& (depth .< 1)
-            let detailed = detailStrength .> detailThreshold
-            (last, column, high, before, centre, low) = (column, nextColumn, nextHigh, centre, next, nextLow)
-            guard any(outlined .| creased .| detailed) else { continue }
-            let start = rowStart + pack * 4
-            let laneCount = pack < fullPacks ? 4 : lastLane + 1
-            for lane in 0..<laneCount {
-                if outlined[lane] {
-                    edges[start + lane] = 5 + direction(x.depth[lane], y.depth[lane])
-                } else if creased[lane] {
-                    edges[start + lane] = 1 + direction(x.facing[lane], y.facing[lane])
-                } else if detailed[lane] {
-                    let style = (info32[start + lane] >> 8) & 255
-                    if style != waterRaw, style != grassRaw {
-                        edges[start + lane] = 1 + direction(x.detail[lane], y.detail[lane])
-                    }
-                }
-            }
-        }
     }
 
     @available(macOS 26.0, *)
@@ -414,25 +301,6 @@ struct AsciiEdges3D {
         var signsSpan = signs.mutableSpan
         var acrossSpan = across.mutableSpan
         var edgesSpan = edges.mutableSpan
-        if w & 3 == 0 {
-            var eBytes = edgesSpan.mutableBytes
-            var eWords = MutableSpan<UInt32>(mutating: &eBytes)
-            for row in 0..<min(2, h) {
-                Self.blurRowAligned(row, width: w, packs: p, pix32: pix32, blurs: &blursSpan)
-            }
-            for row in 0..<h {
-                if row + 2 < h {
-                    Self.blurRowAligned(row + 2, width: w, packs: p, pix32: pix32, blurs: &blursSpan)
-                }
-                Self.loadRowAligned(row, width: w, height: h, packs: p, blurs: blursSpan, info32: info32, depths: depths, signs: &signsSpan, across: &acrossSpan)
-                if row > 0 {
-                    Self.traceRowAligned(row - 1, width: w, height: h, packs: p, signs: signsSpan, across: acrossSpan, info32: info32, eWords: &eWords)
-                }
-            }
-            Self.traceRowAligned(h - 1, width: w, height: h, packs: p, signs: signsSpan, across: acrossSpan, info32: info32, eWords: &eWords)
-            return
-        }
-        for i in 0..<edgesSpan.count { edgesSpan[i] = 0 }
         for row in 0..<min(2, h) {
             Self.blurRowSpan(row, width: w, packs: p, pix32: pix32, blurs: &blursSpan)
         }

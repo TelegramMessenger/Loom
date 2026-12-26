@@ -41,21 +41,11 @@ public struct LoomFontFace: Hashable, Sendable {
 public struct LoomFontMetrics: Hashable, Sendable {
     public var ascender: CGFloat
     public var descender: CGFloat
-    public var leading: CGFloat
+    public var leading: CGFloat = 0
     public var capHeight: CGFloat
     public var xHeight: CGFloat
     public var underlinePosition: CGFloat
     public var underlineThickness: CGFloat
-
-    public init(ascender: CGFloat, descender: CGFloat, leading: CGFloat = 0, capHeight: CGFloat, xHeight: CGFloat, underlinePosition: CGFloat, underlineThickness: CGFloat) {
-        self.ascender = ascender
-        self.descender = descender
-        self.leading = leading
-        self.capHeight = capHeight
-        self.xHeight = xHeight
-        self.underlinePosition = underlinePosition
-        self.underlineThickness = underlineThickness
-    }
 
     public static func system(size: CGFloat) -> LoomFontMetrics {
         LoomFontMetrics(ascender: size * 0.967, descender: size * -0.211, capHeight: size * 0.705, xHeight: size * 0.526,

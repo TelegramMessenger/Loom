@@ -4,34 +4,16 @@ import XCTest
 @testable import LoomCore
 @testable @_spi(LoomTools) import LoomUI
 
-private final class FlippedContainer: NSView {
-    override var isFlipped: Bool { true }
-}
-
-final class PointerCensusTests: XCTestCase {
+final class PointerCensusTests: LoomUITestCase {
     static let behaviors = [
         "1. A pointer move over a document with no hover, cursor, link or selectable text looks nothing up, and the lookups come back as soon as an update adds such a view",
         "2. The same move delivered twice (the view's own tracking area and a host that forwards it) is handled once, and again after the document changed under a resting pointer",
         "3. Restyling a view that is already shown adds or drops its lookups, and a lookup stays while any view still needs it",
     ]
 
-    private var windows: [NSWindow] = []
-
-    override class func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
     private func makeView(_ source: String) throws -> LoomView {
         let frame = NSRect(x: 0, y: 0, width: 300, height: 200)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         let container = FlippedContainer(frame: frame)
         let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: container.bounds, trust: .app)
         container.addSubview(view)
@@ -47,8 +29,6 @@ final class PointerCensusTests: XCTestCase {
         return try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(p, to: nil), modifierFlags: [],
             timestamp: timestamp, windowNumber: window.windowNumber, context: nil, eventNumber: 7, clickCount: 0, pressure: 0))
     }
-
-    private func int(_ view: LoomView, _ name: String) -> Int { view.runtime.value(of: name)?.asInt ?? -1 }
 
     func testLookupsFollowWhatTheDocumentHolds() throws {
         let view = try makeView("""

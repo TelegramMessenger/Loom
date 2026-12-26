@@ -14,7 +14,7 @@ final class GridTextLayout: TextEditorLayout {
     var text: NSAttributedString { content }
 
     func replace(_ range: NSRange, with text: NSAttributedString) {
-        content.replaceCharacters(in: range, with: text)
+        content.replaceExactly(in: range, with: text)
         onEdit?(NSRange(location: range.location, length: text.length), text.length - range.length, true)
     }
 

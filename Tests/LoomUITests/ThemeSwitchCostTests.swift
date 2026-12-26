@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ThemeSwitchCostTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class ThemeSwitchCostTests: LoomUITestCase {
     private let source = """
     state on = true
     ScrollView {
@@ -41,13 +33,7 @@ final class ThemeSwitchCostTests: XCTestCase {
 
     private func makeView(_ theme: LoomTheme, height: CGFloat = 900, source: String? = nil) throws -> LoomView {
         let doc = try Document(data: LoomCompiler.compile(source ?? self.source).encoded())
-        let view = LoomView(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 360, height: height))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
+        return shown(LoomView(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 360, height: height)))
     }
 
     private func snapshot(_ view: LoomView) -> [UInt8] {
@@ -178,11 +164,7 @@ final class ThemeSwitchCostTests: XCTestCase {
         context.makeNativeControl = { _, _ in let f = FakeControl(); made.append(f); return f }
         let doc = try Document(data: LoomCompiler.compile("state on = true\nVStack { Toggle(isOn: $on) }").encoded())
         let view = LoomView(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
+        shown(view)
         XCTAssertEqual(made.count, 1)
         var dark = context
         dark.theme = .dark
@@ -208,10 +190,7 @@ final class ThemeSwitchCostTests: XCTestCase {
         VStack(spacing: 0) { for i in range(count) key i { HStack { Text("Row \\(i)").color(.accent); Spacer() }.background(.card).border(.separator, 1).frame(height: 30) } }
         """).encoded())
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.structuralAnimation = 0.25
         view.updateNow()
         let before = view.themeBindingCount
@@ -295,9 +274,7 @@ final class ThemeSwitchCostTests: XCTestCase {
         XCTAssertTrue(view.theme.isDark)
         XCTAssertEqual(view.themeStats.recolored, 0)
         XCTAssertEqual(view.content.backgroundColor, LoomTheme.light.colors["background"])
-        let settled = expectation(description: "hidden theme applies on the main queue")
-        DispatchQueue.main.async { settled.fulfill() }
-        wait(for: [settled], timeout: 1)
+        awaitMain()
         XCTAssertEqual(view.themeStats.recolored, 1)
         parent.isHidden = false
         XCTAssertEqual(view.themeStats.recolored, 1)
@@ -324,9 +301,7 @@ final class ThemeSwitchCostTests: XCTestCase {
         XCTAssertEqual(view.themeStats.full, full)
         XCTAssertEqual(view.renderPasses, passes)
         XCTAssertEqual(view.content.backgroundColor, LoomTheme.light.colors["background"])
-        let settled = expectation(description: "hidden presentation theme applies on the main queue")
-        DispatchQueue.main.async { settled.fulfill() }
-        wait(for: [settled], timeout: 1)
+        awaitMain()
         XCTAssertEqual(view.themeStats.full, full + 1)
         XCTAssertEqual(view.renderPasses, passes + 1)
         XCTAssertEqual(view.themeStats.recolored, 0)
@@ -466,9 +441,7 @@ final class ThemeSwitchCostTests: XCTestCase {
         parent.isHidden = false
         XCTAssertEqual(view.content.backgroundColor, LoomTheme.dark.colors["background"])
         XCTAssertEqual(view.themeStats.recolored, 1)
-        let settled = expectation(description: "queued theme update drained")
-        DispatchQueue.main.async { settled.fulfill() }
-        wait(for: [settled], timeout: 1)
+        awaitMain()
         XCTAssertEqual(view.themeStats.recolored, 1)
     }
 

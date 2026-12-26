@@ -6,7 +6,7 @@ import XCTest
 
 final class PlainViewFadeTests: XCTestCase {
     private func fading(_ document: String) throws -> [String] {
-        let view = LoomView(document: try LoomCompiler.compile("state on = false\n\(document)"), frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        let view = try loomView("state on = false\n\(document)", width: 200, height: 200)
         view.trust = .app
         view.structuralAnimation = 1
         view.updateNow()

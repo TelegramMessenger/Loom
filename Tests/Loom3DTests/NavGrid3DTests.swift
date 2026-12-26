@@ -7,16 +7,7 @@ import LoomCompiler
 import LoomCore
 import LoomGame
 
-final class NavGrid3DTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-        Loom3D.headless = true
-    }
-
-    override func tearDown() {
-        Loom3D.headless = false
-    }
-
+final class NavGrid3DTests: Headless3DTestCase {
     static let farm = """
     import g3d
     state layout = [[0, 0, 12, 1], [6, 6, 1.5]]

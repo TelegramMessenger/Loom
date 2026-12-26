@@ -14,11 +14,6 @@ public struct LoomRenderedTextSegment {
 public struct LoomRenderedTextMatch: Hashable {
     public let segmentID: LoomRenderedTextID
     public let range: NSRange
-
-    init(segmentID: LoomRenderedTextID, range: NSRange) {
-        self.segmentID = segmentID
-        self.range = range
-    }
 }
 
 public struct LoomRenderedTextSnapshot {

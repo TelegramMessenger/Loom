@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class PagerTests: XCTestCase {
+final class PagerTests: OneWindowTestCase {
     static let source = """
     state page = 0
     state pos = 0.0
@@ -25,18 +25,8 @@ final class PagerTests: XCTestCase {
     on key(name) { if name == "tab" { page = (page + 1) % 3 } }
     """
 
-    var window: NSWindow?
-
-    override func tearDown() {
-        window?.contentView = nil
-        window?.close()
-        window = nil
-        super.tearDown()
-    }
-
     func make(native: Bool = false, source: String = PagerTests.source, media: LoomNativeControlFactory? = nil, shown: Bool = false, rtl: Bool = false) throws -> LoomView {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 330), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 330), media: media)
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
         view.hostedViewsFollowScroll = native
@@ -69,7 +59,6 @@ final class PagerTests: XCTestCase {
 
     func element(_ view: LoomView, _ id: String) throws -> Element { try XCTUnwrap(view.element(id: id)) }
     func double(_ view: LoomView, _ name: String) -> Double { view.runtime.value(of: name)?.asDouble ?? .nan }
-    func int(_ view: LoomView, _ name: String) -> Int { view.runtime.value(of: name)?.asInt ?? -1 }
     func spring(_ pager: Element) -> CASpringAnimation? { (pager.renderObject as? ScrollLayer)?.content.animation(forKey: LoomRevealMotion.key) as? CASpringAnimation }
     func waitUntil(_ condition: () -> Bool, timeout: Double = 5, file: StaticString = #filePath, line: UInt = #line) {
         let deadline = Date().addingTimeInterval(timeout)
@@ -200,7 +189,7 @@ final class PagerTests: XCTestCase {
         let view = try make(shown: true), pager = try element(view, "pager")
         drag(view, [(0, PagerTests.began, 0), (-60, PagerTests.changed, 16), (-60, PagerTests.changed, 32), (-60, PagerTests.changed, 48), (0, PagerTests.ended, 600)])
         XCTAssertNotNil(spring(pager))
-        CATransaction.flush()
+        LoomLayerTransaction.flush()
         drag(view, [(0, PagerTests.began, 700), (10, PagerTests.changed, 716)])
         XCTAssertNil(spring(pager), "the finger holds the page")
         XCTAssertLessThan(pager.scrollOffset.x, 380, "it goes on from where the page is shown, not from its end at 400")
@@ -476,14 +465,13 @@ final class PagerTests: XCTestCase {
             return try XCTUnwrap((animation.fromValue as? NSValue)?.caTransform3DValue)
         }
         let pageStart = try start(layer), clipStart = try start(mask)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layer.transform = pageStart
         mask.transform = clipStart
         let atStart = mask.convert(CGPoint.zero, to: space)
         layer.transform = CATransform3DIdentity
         mask.transform = CATransform3DIdentity
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         XCTAssertNotEqual(pageStart.m42, 0)
         XCTAssertEqual(atStart.y, rest.y, accuracy: 0.001, "the clip does not move on the container when the page starts from its offset")
     }
@@ -728,7 +716,7 @@ final class PagerTests: XCTestCase {
             let view = try make(source: source)
             prepare(view)
             view.updateNow()
-            CATransaction.flush()
+            LoomLayerTransaction.flush()
             let context = try XCTUnwrap(CGContext(data: nil, width: 800, height: 660, bitsPerComponent: 8, bytesPerRow: 3200, space: XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue))
             context.scaleBy(x: 2, y: 2)
             view.layer?.render(in: context)
@@ -773,9 +761,7 @@ final class PagerTests: XCTestCase {
         state selection = 0.0
         Segments(titles: ["One", "Two", "Three"], selected: selection).id("tabs")
         """
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 400, height: 330))
-        view.updateNow()
+        let view = try rendered(source, width: 400, height: 330, encoded: true)
         let tabs = try element(view, "tabs")
         let layer = try XCTUnwrap(tabs.renderObject as? SegmentsLayer)
         let selections: [(Double, Int?)] = [

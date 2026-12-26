@@ -1,4 +1,5 @@
 import Foundation
+import LoomCoreAnimation
 
 public enum LoomPieChartSimulation {
     public static let hoverRate: Double = 120
@@ -6,20 +7,7 @@ public enum LoomPieChartSimulation {
     public static let maxFrames = 512
 
     public static func easeInOut(_ x: Double) -> Double {
-        let x1 = 0.42, y1 = 0.0, x2 = 0.58, y2 = 1.0
-        func a(_ a1: Double, _ a2: Double) -> Double { 1 - 3 * a2 + 3 * a1 }
-        func b(_ a1: Double, _ a2: Double) -> Double { 3 * a2 - 6 * a1 }
-        func c(_ a1: Double) -> Double { 3 * a1 }
-        func bezier(_ t: Double, _ a1: Double, _ a2: Double) -> Double { ((a(a1, a2) * t + b(a1, a2)) * t + c(a1)) * t }
-        func slope(_ t: Double, _ a1: Double, _ a2: Double) -> Double { 3 * a(a1, a2) * t * t + 2 * b(a1, a2) * t + c(a1) }
-        var t = x
-        for _ in 0..<4 {
-            let s = slope(t, x1, x2)
-            if s == 0 { break }
-            t -= (bezier(t, x1, x2) - x) / s
-        }
-        let value = bezier(t, y1, y2)
-        return value >= 0.997 ? 1 : value
+        LoomAnimationTiming.snappingBezier(0.42, 0, 0.58, 1, x)
     }
 
     public static func simulate(_ sel0: [Double], _ rad0: [Double], selected: Int?, step: Double = hoverStep) -> (selection: [Double], radius: [Double], count: Int) {

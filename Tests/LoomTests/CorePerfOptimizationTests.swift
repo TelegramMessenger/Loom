@@ -54,8 +54,7 @@ final class CorePerfOptimizationTests: XCTestCase {
                 "premium": .bool(i % 3 == 0),
             ])
         }
-        let doc = try LoomCompiler.compile(source)
-        let rt = LoomRuntime(document: doc, initialState: ["items": .list(items)], trust: .app)
+        let rt = try loomRuntime(source, state: ["items": .list(items)], trust: .app)
         let rows = try XCTUnwrap(rt.lazyForEaches.first)
         for i in 0..<24 { _ = rt.realize(rows, row: i) }
         _ = rt.flush()

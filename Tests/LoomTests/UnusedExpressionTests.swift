@@ -97,9 +97,7 @@ final class UnusedExpressionTests: XCTestCase {
     }
 
     func testAScreenFileIsWrittenWithoutUnusedFunctions() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("unused-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let file = folder.appendingPathComponent("page.loom"), prelude = try LoomCompiler.PreparedPrelude("")
         func screen(_ source: String) throws -> Data {
             try source.write(to: file, atomically: true, encoding: .utf8)

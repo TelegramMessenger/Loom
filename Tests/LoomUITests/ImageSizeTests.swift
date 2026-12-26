@@ -81,16 +81,15 @@ final class ImageSizeTests: XCTestCase {
 
     func testAPhotoThatFillsItsBoxIsLoadedOnlyAtTheSizeItIsShown() throws {
         let images = LoadingImages()
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         VStack { ZStack { Image("photo:1").contentMode("fill").fillWidth().fillHeight() }.frame(width: 120, height: 80).clip() }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 200), images: images)
-        view.updateNow()
+        """, width: 200, height: 200, images: images)
         XCTAssertEqual(images.loads, [CGSize(width: 120, height: 80)])
     }
 
     func testAPhotoInAGridTileIsLoadedOnlyAtTheSizeItIsShown() throws {
         let images = LoadingImages()
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         component Photo(name) {
             ZStack { Rect(); Image(name).contentMode("fill").fillWidth().fillHeight().id(name) }.clip()
         }
@@ -104,15 +103,14 @@ final class ImageSizeTests: XCTestCase {
                 }
             }
         }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 200), images: images)
-        view.updateNow()
+        """, width: 200, height: 200, images: images)
         XCTAssertEqual(images.loads, Array(repeating: CGSize(width: 100, height: 100), count: 3))
         XCTAssertEqual(view.element(id: "photo:2")?.frame, CGRect(x: 0, y: 0, width: 100, height: 100))
     }
 
     func testAMediaTileLoadsItsPhotoOnlyAtTheSizeItIsShown() throws {
         let images = LoadingImages()
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         state name = "photo:1"
         VStack(spacing: 0, alignment: .leading) {
             ZStack {
@@ -120,8 +118,7 @@ final class ImageSizeTests: XCTestCase {
                 Text("0:42")
             }.frame(width: "50%").aspect(2)
         }
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 300), images: images)
-        view.updateNow()
+        """, width: 300, height: 300, images: images)
         XCTAssertEqual(images.loads, [CGSize(width: 150, height: 75)])
         view.runtime.set("name", .string("photo:2"))
         view.updateNow()
@@ -145,9 +142,7 @@ final class ImageSizeTests: XCTestCase {
     }
 
     func testAnswersFromTheExportedThemeInLoomTestAndLoomShot() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-image-size-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         LoomTheme.exportThemes([("day", theme(image(30, 42), imageScale: nil))], to: folder.appendingPathComponent("theme"), imageNames: ["icon.probe"])
         try source.write(to: folder.appendingPathComponent("probe.loom"), atomically: true, encoding: .utf8)
         try """

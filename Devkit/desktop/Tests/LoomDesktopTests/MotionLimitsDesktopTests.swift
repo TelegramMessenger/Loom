@@ -5,28 +5,16 @@ import LoomCore
 import XCTest
 
 final class MotionLimitsDesktopTests: XCTestCase {
-    private final class Stage {
-        let painter: Painter
-        let session: LoomLayoutSession
-
+    private final class Stage: PaintStage {
         init(_ source: String, limits: LoomMotionLimits) throws {
-            let document = try LoomCompiler.compile(source)
-            let palette = try Palette(file: nil, name: "Day"), images = try Images(icons: nil, media: nil)
-            let type = Typesetter(palette: palette, images: images)
-            painter = Painter(type: type, images: images, document: document)
-            session = LoomLayoutSession(document: document, measurer: type, visibleRowsOnly: true)
-            painter.follow(session)
+            try super.init(source, CGSize(width: 200, height: 200), paper: Ink(1, 1, 1), follows: true)
             painter.animations.limits = limits
         }
 
         @discardableResult
         func paint(_ time: Double, _ changes: [String: Value] = [:]) throws -> (look: Shown, wake: Double?) {
-            for (name, value) in changes { session.runtime.set(name, value) }
-            let root = session.layout(in: CGSize(width: 200, height: 200))
-            painter.time = time
-            let wake = painter.paint(root, size: CGSize(width: 200, height: 200), background: Ink(1, 1, 1))
-            func find(_ e: Element) -> Element? { e.style.id == "box" ? e : e.children.lazy.compactMap(find).first }
-            return (painter.shown(try XCTUnwrap(find(session.runtime.root))).look, wake)
+            let wake = frame(time, changes)
+            return (painter.shown(try XCTUnwrap(find("box"))).look, wake)
         }
     }
 

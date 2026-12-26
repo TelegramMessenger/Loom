@@ -5,12 +5,11 @@ import XCTest
 
 final class LazyAppearanceCoordinatorTests: XCTestCase {
     func testDisabledDocumentNeverSchedules() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         VStack {
             Text("Static")
         }
-        """)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        """, trust: .app)
         let coordinator = LoomLazyAppearanceCoordinator(runtime: runtime)
         XCTAssertFalse(coordinator.enabled)
         XCTAssertFalse(coordinator.requestSchedule())
@@ -19,7 +18,7 @@ final class LazyAppearanceCoordinatorTests: XCTestCase {
     }
 
     func testScheduleCoalescingAndUpdatingAndFlushingGuards() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state items = []
         state shown = 0
         ScrollView {
@@ -29,8 +28,7 @@ final class LazyAppearanceCoordinatorTests: XCTestCase {
                 }
             }
         }
-        """)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        """, trust: .app)
         let coordinator = LoomLazyAppearanceCoordinator(runtime: runtime)
         XCTAssertTrue(coordinator.enabled)
         XCTAssertTrue(coordinator.requestSchedule())

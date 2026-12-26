@@ -64,8 +64,6 @@ package struct WindowPops<Window: AnyObject> {
     private var hides: [Hide] = []
     private var lastID = 0
 
-    package init() {}
-
     package var count: Int { hides.count }
 
     package mutating func show(_ window: Window) {

@@ -13,11 +13,7 @@ final class GlassBakedTests: XCTestCase {
 
     private func shot(_ view: String) throws -> Data {
         let source = "ZStack { \(view) }.fillWidth().fillHeight().background(\"#3388ff\")"
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 100, height: 80), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["glass.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(source, CGSize(width: 100, height: 80))
     }
 
     func testTheFillFollowsTheTintAndTheAppearance() throws {

@@ -184,12 +184,11 @@ final class RadialTicker {
     private static var key = 0
     static let viewportMargin: CGFloat = 64
     private let registry = LoomRadialTickerRegistry<RadialProgressLayer>()
-    private(set) var clock: LoomFrameClock?
-    private weak var view: LoomFrameHost?
+    private weak var view: LoomView?
 
-    static func ticker(for view: LoomFrameHost) -> RadialTicker? { objc_getAssociatedObject(view, &key) as? RadialTicker }
+    static func ticker(for view: LoomView) -> RadialTicker? { objc_getAssociatedObject(view, &key) as? RadialTicker }
 
-    static func add(_ layer: RadialProgressLayer, view: LoomFrameHost) -> RadialTicker {
+    static func add(_ layer: RadialProgressLayer, view: LoomView) -> RadialTicker {
         let ticker: RadialTicker
         if let t = RadialTicker.ticker(for: view) {
             ticker = t
@@ -199,12 +198,7 @@ final class RadialTicker {
             objc_setAssociatedObject(view, &key, ticker, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
         ticker.registry.add(layer) {
-            if let loom = view as? LoomView {
-                return loom.loomFrames(maxFps: 0) { [weak ticker] _ in ticker?.tick() }
-            }
-            let clock = ticker.clock ?? LoomFrameClock(view: view)
-            ticker.clock = clock
-            return clock.add(maxFps: 0) { [weak ticker] _ in ticker?.tick() }
+            view.loomFrames(maxFps: 0) { [weak ticker] _ in ticker?.tick() }
         }
         return ticker
     }
@@ -214,13 +208,12 @@ final class RadialTicker {
     }
 
     private func tick() {
-        let loom = view as? LoomView
-        let viewport = loom?.visibleRect.insetBy(dx: -RadialTicker.viewportMargin, dy: -RadialTicker.viewportMargin)
+        let view = self.view
+        let viewport = view?.visibleRect.insetBy(dx: -RadialTicker.viewportMargin, dy: -RadialTicker.viewportMargin)
         registry.tick { layers in
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            for l in layers where !l.waits(outside: viewport, of: loom?.layer) { l.tick() }
-            CATransaction.commit()
+            LoomLayerTransaction.begin(animated: false)
+            for l in layers where !l.waits(outside: viewport, of: view?.layer) { l.tick() }
+            LoomLayerTransaction.commit()
         }
     }
 }
@@ -241,7 +234,6 @@ final class RadialProgressLayer: LoomLayer {
     var box = CGRect.zero
     private weak var ticker: RadialTicker?
     private weak var hostView: LoomView?
-    weak var clockView: LoomFrameHost?
     private var retryPending = false
     private(set) var ticks = 0
 
@@ -322,11 +314,7 @@ final class RadialProgressLayer: LoomLayer {
             model.set(state, animated: animated, at: time, reduceMotion: animated && RadialProgressLayer.reduceMotion())
         }
         horizon = model.horizon
-        let wraps = clockView == nil
-        if wraps {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-        }
+        LoomLayerTransaction.begin(animated: false)
         let frame = RadialProgressPresentationPolicy.layerFrame(diameter: p.diameter)
         if RadialProgressPresentationPolicy.needsLayerReset(frame: frame, currentBox: box, relayout: relayout) {
             box = frame
@@ -355,12 +343,12 @@ final class RadialProgressLayer: LoomLayer {
         applyRotation(frames, to: p.cutout ? cut : arc)
         let animating = horizon > time && !relayout
         if animating && animated && body.part != nil {
-            if wraps { CATransaction.commit() }
+            LoomLayerTransaction.commit()
             startTicking()
             return
         }
         displayFrame(at: time)
-        if wraps { CATransaction.commit() }
+        LoomLayerTransaction.commit()
         if horizon > time { startTicking() } else { stopTicking() }
     }
 
@@ -427,18 +415,14 @@ final class RadialProgressLayer: LoomLayer {
     func waits(outside viewport: CGRect?, of root: CALayer?) -> Bool {
         guard let viewport, let root else { return false }
         return RadialProgressPresentationPolicy.waitsOutsideViewport(now: now(), horizon: horizon,
-                                                                     isInsideRoot: isInside(root),
+                                                                     isInsideRoot: isDescendant(of: root),
                                                                      frameInRoot: convert(bounds, to: root),
                                                                      viewport: viewport)
     }
 
     func startTicking() {
         guard ticker == nil else { return }
-        if let view = clockView {
-            ticker = RadialTicker.add(self, view: (view as? LoomHost)?.appKitView?.window?.contentView ?? view)
-            return
-        }
-        if let view = hostView, view.layer.map({ isInside($0) }) == true {
+        if let view = hostView, view.layer.map({ isDescendant(of: $0) }) == true {
             ticker = RadialTicker.add(self, view: view)
             return
         }
@@ -458,24 +442,9 @@ final class RadialProgressLayer: LoomLayer {
         ticker = RadialTicker.add(self, view: view)
     }
 
-    private func isInside(_ root: CALayer) -> Bool {
-        var l: CALayer? = superlayer
-        while let c = l {
-            if c === root { return true }
-            l = c.superlayer
-        }
-        return false
-    }
-
     func reviveRotation() {
         guard requests.isConfigured, let p = paint, spin.shown != nil else { return }
         applyRotation(model.frames(from: now()), to: p.cutout ? cut : arc)
-    }
-
-    func reattachClock() {
-        guard ticker != nil else { return }
-        stopTicking()
-        if horizon > now() { startTicking() } else { tick() }
     }
 
     func stopTicking() {
@@ -490,10 +459,7 @@ final class RadialProgressLayer: LoomLayer {
         if change == .keep { return }
         target.removeAnimation(forKey: "rotation")
         guard case let .turn(spin) = change else { return }
-        let a = CABasicAnimation(keyPath: "transform.rotation.z")
-        a.fromValue = spin.from
-        a.toValue = spin.from + 2 * .pi
-        a.duration = RadialSpin.turn
+        let a = CABasicAnimation("transform.rotation.z", from: spin.from, to: spin.from + 2 * .pi, seconds: RadialSpin.turn)
         a.beginTime = spin.begin
         if spin.duration.isFinite { a.repeatDuration = spin.duration } else { a.repeatCount = .infinity }
         a.timingFunction = CAMediaTimingFunction(name: .linear)
@@ -546,15 +512,14 @@ final class InfiniteProgressLayer: LoomLayer {
         let ring = InfiniteProgressRing(size: bounds.size, style: motion.style)
         if let l = laidOut, l == (bounds.size, ring, contentsScale) { return }
         laidOut = (bounds.size, ring, contentsScale)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         shape.contentsScale = max(1, contentsScale)
         shape.frame = bounds
         let path = CGMutablePath()
         path.addArc(center: ring.center, radius: ring.radius, startAngle: -.pi / 2, endAngle: -.pi / 2 + 2 * .pi, clockwise: false)
         shape.lineWidth = ring.lineWidth
         shape.path = path
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func startRotation() {
@@ -566,11 +531,8 @@ final class InfiniteProgressLayer: LoomLayer {
     }
 
     private static func animation(_ track: InfiniteProgressTrack) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: track.property.rawValue)
-        a.fromValue = track.from
-        a.toValue = track.to
+        let a = CABasicAnimation(track.property.rawValue, from: track.from, to: track.to, seconds: track.duration)
         a.beginTime = track.begin
-        a.duration = track.duration
         a.fillMode = track.rest == .after ? .forwards : track.rest == .before ? .backwards : .removed
         return a
     }
@@ -581,11 +543,7 @@ final class InfiniteProgressLayer: LoomLayer {
             shape.removeAnimation(forKey: "progressIndefinite")
             shape.strokeStart = 0
             shape.strokeEnd = sweep.to
-            let a = CABasicAnimation(keyPath: "strokeEnd")
-            a.fromValue = sweep.from
-            a.toValue = sweep.to
-            a.duration = sweep.duration
-            a.timingFunction = InfiniteProgressLayer.ease
+            let a = CABasicAnimation("strokeEnd", from: sweep.from, to: sweep.to, seconds: sweep.duration, curve: InfiniteProgressLayer.ease)
             shape.add(a, forKey: "progressDeterminate")
         } else {
             shape.removeAnimation(forKey: "progressDeterminate")
@@ -601,48 +559,4 @@ final class InfiniteProgressLayer: LoomLayer {
             shape.add(group, forKey: "progressIndefinite")
         }
     }
-}
-
-public final class LoomRadialProgressLayer: CALayer {
-    let ring = RadialProgressLayer()
-
-    public var images: ((String) -> CGImage?)? {
-        get { ring.images }
-        set { ring.images = newValue }
-    }
-
-    public weak var frameView: LoomFrameHost? {
-        get { ring.clockView }
-        set { ring.clockView = newValue }
-    }
-
-    public override init() {
-        super.init()
-        actions = RadialProgressLayer.noActions
-        ring.actions = RadialProgressLayer.noActions
-        masksToBounds = false
-        addSublayer(ring)
-    }
-
-    public override init(layer: Any) {
-        super.init(layer: layer)
-    }
-
-    public required init?(coder: NSCoder) { fatalError() }
-
-    public func update(_ props: LoomRadialProgressProps, animated: Bool) {
-        let diameter = bounds.width
-        let scale = max(1, contentsScale)
-        if ring.frame != bounds { ring.frame = bounds }
-        if ring.contentsScale != scale { ring.contentsScale = scale }
-        let paint = RadialPaint(diameter: diameter, scale: scale, imageScale: props.imageScale, background: props.background, foreground: props.foreground, lineWidth: props.lineWidth, twist: props.twist, clockwise: props.clockwise, cutout: props.cutout, cancelIcon: props.cancelIcon, iconOffset: props.iconOffset, badge: props.badge)
-        ring.apply(RadialState(props.kind, icon: props.icon, progress: props.progress, force: props.force), named: [props.kind, props.icon], paint: paint, animated: animated)
-    }
-
-    public func frameViewMovedToWindow() {
-        ring.reattachClock()
-        if frameView?.frameWindow != nil { ring.reviveRotation() }
-    }
-
-    public var isAnimating: Bool { ring.isTicking }
 }

@@ -10,14 +10,9 @@ final class EditMenuMotionTests: XCTestCase {
     private func open(at point: CGPoint) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile("TextField(\"Name\").frame(width: 400, height: 300)"), title: "", size: size, state: [:])
         screen.frame(size, scale: 1, time: 0)
-        click(screen, point, button: 1)
+        screen.click(point, button: 1)
         screen.frame(size, scale: 1, time: 1)
         return screen
-    }
-
-    private func click(_ screen: Screen, _ point: CGPoint, button: UInt32) {
-        screen.down(point, button: button, clicks: 1, modifiers: 0)
-        screen.up(point, button: button, clicks: 1, modifiers: 0)
     }
 
     private func pose(_ menu: EditMenu?, at time: Double, still: Bool = false) throws -> (scale: Double, opacity: Double, radius: Double, isMoving: Bool) {
@@ -73,17 +68,15 @@ final class EditMenuMotionTests: XCTestCase {
     func testAMenuReplacedByAnotherFadesWhileTheNextOneOpens() throws {
         let screen = try open(at: CGPoint(x: 50, y: 40))
         screen.frame(size, scale: 1, time: 2)
-        click(screen, CGPoint(x: 390, y: 290), button: 1)
-        click(screen, CGPoint(x: 390, y: 290), button: 1)
+        screen.click(CGPoint(x: 390, y: 290), button: 1)
+        screen.click(CGPoint(x: 390, y: 290), button: 1)
         screen.frame(size, scale: 1, time: 3)
         XCTAssertEqual(try pose(screen.openMenu, at: 3).opacity, 0)
         XCTAssertEqual(try pose(screen.closingMenu, at: 3).opacity, 1)
     }
 
     func testReducedMotionShowsAndRemovesTheMenuAtOnce() throws {
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open(at: CGPoint(x: 50, y: 40)), shown = try pose(screen.openMenu, at: 1, still: true)
         XCTAssertEqual(shown.scale, 1)
         XCTAssertEqual(shown.opacity, 1)
@@ -102,7 +95,7 @@ final class EditMenuMotionTests: XCTestCase {
         let child = try Screen(document: LoomCompiler.compile("TextField(\"Name\").frame(width: 400, height: 300)"), title: "", size: size, state: [:])
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.frame(size, scale: 1, time: 0)
-        click(window, CGPoint(x: 50, y: 40), button: 1)
+        window.click(CGPoint(x: 50, y: 40), button: 1)
         window.frame(size, scale: 1, time: 1)
         XCTAssertNotNil(field.openMenu)
         XCTAssertNotNil(child.openMenu)

@@ -5,14 +5,8 @@ import LoomCore
 import LoomGeometry
 import XCTest
 
-final class Rotation3DTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-
-    private func open(_ source: String, _ state: [String: Value] = [:]) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state)
-        screen.clock.uptime = { 0 }
-        return screen
-    }
+final class Rotation3DTests: ScreenTestCase {
+    override var holdsClock: Bool { true }
 
     private func drawn(_ screen: Screen, at time: Double = 0) -> [String: Affine] {
         var log: [String: Affine] = [:]
@@ -34,20 +28,20 @@ final class Rotation3DTests: XCTestCase {
     }
 
     func testAViewNarrowsAroundItsCenter() throws {
-        assertEqual(try drawn(open(picture(".rotation3D(60)")))["face"], Affine(a: 0.5, tx: 75, ty: 80))
-        assertEqual(try drawn(open(picture(".rotation3D(-60, axis: \"y\", perspective: 0)")))["face"], Affine(a: 0.5, tx: 75, ty: 80))
-        assertEqual(try drawn(open(picture(".rotation3D(60, axis: \"x\")")))["face"], Affine(d: 0.5, tx: 50, ty: 90))
-        assertEqual(try drawn(open(picture(".rotation3D(180)")))["face"], Affine(a: -1, tx: 150, ty: 80))
-        assertEqual(try drawn(open(picture(".rotation3D(30, axis: \"z\")")))["face"], try XCTUnwrap(drawn(open(picture(".rotation(30)")))["face"]))
+        assertEqual(try drawn(make(picture(".rotation3D(60)")))["face"], Affine(a: 0.5, tx: 75, ty: 80))
+        assertEqual(try drawn(make(picture(".rotation3D(-60, axis: \"y\", perspective: 0)")))["face"], Affine(a: 0.5, tx: 75, ty: 80))
+        assertEqual(try drawn(make(picture(".rotation3D(60, axis: \"x\")")))["face"], Affine(d: 0.5, tx: 50, ty: 90))
+        assertEqual(try drawn(make(picture(".rotation3D(180)")))["face"], Affine(a: -1, tx: 150, ty: 80))
+        assertEqual(try drawn(make(picture(".rotation3D(30, axis: \"z\")")))["face"], try XCTUnwrap(drawn(make(picture(".rotation(30)")))["face"]))
     }
 
     func testTheTurnComesBeforeTheOtherTransforms() throws {
-        assertEqual(try drawn(open(picture(".rotation3D(60).rotation(90).scale(2).offset(x: 10, y: 20)")))["face"], Affine(a: 0, b: 1, c: -2, d: 0, tx: 150, ty: 70))
+        assertEqual(try drawn(make(picture(".rotation3D(60).rotation(90).scale(2).offset(x: 10, y: 20)")))["face"], Affine(a: 0, b: 1, c: -2, d: 0, tx: 150, ty: 70))
     }
 
     func testPerspectiveMovesTheFarEdgeCloserToTheAnchor() throws {
-        let near = try XCTUnwrap(drawn(open(picture(".anchor(\"leading\").rotation3D(60, perspective: 100)")))["face"])
-        let far = try XCTUnwrap(drawn(open(picture(".anchor(\"leading\").rotation3D(60, perspective: 0)")))["face"])
+        let near = try XCTUnwrap(drawn(make(picture(".anchor(\"leading\").rotation3D(60, perspective: 100)")))["face"])
+        let far = try XCTUnwrap(drawn(make(picture(".anchor(\"leading\").rotation3D(60, perspective: 0)")))["face"])
         assertEqual(far, Affine(a: 0.5, tx: 50, ty: 80))
         XCTAssertNotEqual(near.a, far.a, accuracy: 0.01)
         let turned = try XCTUnwrap(LoomRotation3D(.record(["value": .double(60), "perspective": .double(100)]))).transform
@@ -59,12 +53,12 @@ final class Rotation3DTests: XCTestCase {
     func testAOneSidedViewIsHiddenWhenItIsTurnedAway() throws {
         for (angle, shown) in [(0, true), (80, true), (100, false), (180, false), (260, false), (280, true), (-100, false)] {
             for axis in ["x", "y"] {
-                XCTAssertEqual(try drawn(open(picture(".rotation3D(\(angle), axis: \"\(axis)\").backface(false)")))["face"] != nil, shown, "\(axis) \(angle)")
-                XCTAssertNotNil(try drawn(open(picture(".rotation3D(\(angle), axis: \"\(axis)\").backface(true)")))["face"])
+                XCTAssertEqual(try drawn(make(picture(".rotation3D(\(angle), axis: \"\(axis)\").backface(false)")))["face"] != nil, shown, "\(axis) \(angle)")
+                XCTAssertNotNil(try drawn(make(picture(".rotation3D(\(angle), axis: \"\(axis)\").backface(true)")))["face"])
             }
         }
-        XCTAssertNotNil(try drawn(open(picture(".rotation3D(180, axis: \"z\").backface(false)")))["face"])
-        XCTAssertNotNil(try drawn(open(picture(".scaleX(-1).rotation3D(20).backface(false)")))["face"])
+        XCTAssertNotNil(try drawn(make(picture(".rotation3D(180, axis: \"z\").backface(false)")))["face"])
+        XCTAssertNotNil(try drawn(make(picture(".scaleX(-1).rotation3D(20).backface(false)")))["face"])
     }
 
     func testALineOfTextStaysInTheMiddleOfATurnedView() {
@@ -83,7 +77,7 @@ final class Rotation3DTests: XCTestCase {
     }
 
     func testAFlippedCardShowsAndClicksOneSide() throws {
-        let screen = try open("""
+        let screen = try make("""
         state angle = 0
         ZStack {
             Media("front").frame(width: 100, height: 40).rotation3D(angle).backface(false).onTap { emit("front") }
@@ -91,12 +85,11 @@ final class Rotation3DTests: XCTestCase {
         }.frame(width: 200, height: 200)
         """)
         var events: [String] = []
-        screen.emitted = { name, _ in events.append(name); return true }
+        screen.hear { name, _ in events.append(name) }
         for (angle, side) in [(0.0, "front"), (180, "back"), (300, "front")] {
             screen.show(["angle": .double(angle)])
             XCTAssertEqual(Array(drawn(screen, at: angle).keys), [side])
-            screen.down(CGPoint(x: 100, y: 100), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: 100, y: 100), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: 100, y: 100))
             XCTAssertEqual(events, [side])
             events = []
         }
@@ -105,7 +98,7 @@ final class Rotation3DTests: XCTestCase {
     }
 
     func testAnAnimatedTurnPassesThroughTheAnglesBetween() throws {
-        let screen = try open(picture(".rotation3D(on ? 180 : 0).backface(false).animation(1, curve: \"linear\")", state: "state on = false"))
+        let screen = try make(picture(".rotation3D(on ? 180 : 0).backface(false).animation(1, curve: \"linear\")", state: "state on = false"))
         assertEqual(drawn(screen)["face"], Affine(tx: 50, ty: 80))
         screen.show(["on": .bool(true)])
         _ = drawn(screen, at: 1)
@@ -118,7 +111,7 @@ final class Rotation3DTests: XCTestCase {
     }
 
     func testAOneSidedViewStaysHiddenWhileItsTurnIsRemoved() throws {
-        let screen = try open(picture(".rotation3D(on ? 180 : null).backface(false).animation(1, curve: \"linear\")", state: "state on = true"))
+        let screen = try make(picture(".rotation3D(on ? 180 : null).backface(false).animation(1, curve: \"linear\")", state: "state on = true"))
         XCTAssertNil(drawn(screen)["face"])
         screen.show(["on": .bool(false)])
         _ = drawn(screen, at: 1)

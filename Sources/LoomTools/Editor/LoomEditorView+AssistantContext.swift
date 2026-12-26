@@ -355,11 +355,12 @@ extension LoomEditorView: AssistantContextProviding {
         if !snippet.isEmpty {
             lines.append("Element source:\n```loom\n\(snippet)\n```")
         }
-        let diags = compileDiagnostics
-        if !diags.isEmpty {
-            lines.append("Diagnostics: \(diags.prefix(4).map(\.message).joined(separator: "; "))")
-        }
-        return lines.joined(separator: "\n")
+        return joined(lines)
+    }
+
+    private func joined(_ lines: [String]) -> String {
+        let messages = compileDiagnostics.prefix(4).map(\.message)
+        return (messages.isEmpty ? lines : lines + ["Diagnostics: \(messages.joined(separator: "; "))"]).joined(separator: "\n")
     }
 
     private func buildTestContext(_ test: LoomEditorTestResult) -> String? {
@@ -375,10 +376,6 @@ extension LoomEditorView: AssistantContextProviding {
         if !test.error.isEmpty {
             lines.append("Failure log:\n\(test.error)")
         }
-        let diags = compileDiagnostics
-        if !diags.isEmpty {
-            lines.append("Diagnostics: \(diags.prefix(4).map(\.message).joined(separator: "; "))")
-        }
-        return lines.joined(separator: "\n")
+        return joined(lines)
     }
 }

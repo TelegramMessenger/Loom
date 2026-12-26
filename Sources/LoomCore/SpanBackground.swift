@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public enum LoomBackgroundFigure: Equatable {
     case rounded(CGRect, radius: CGFloat)
@@ -167,7 +168,7 @@ public struct LoomSpanBackground<Color: Equatable>: Equatable {
 
     private static func lines(for range: NSRange, count: Int, ends: [Int]?) -> Range<Int> {
         guard let ends else { return 0..<count }
-        let low = ends.orderedFirstIndex { $0 > range.location }
+        let low = ends.prefixEnd { $0 <= range.location }
         var upper = low
         while upper < ends.count {
             upper += 1

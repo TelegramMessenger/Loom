@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public enum LoomListOps {
     public static var enabled: Bool = ProcessInfo.processInfo.environment["TG_LOOM_LIST_OPS"] != "0"
@@ -113,39 +114,32 @@ enum ListKeyExtractor: Hashable {
         return current
     }
 
-    func key(of item: Value, index: Int, eval: (Int32, [Value]) -> Value) -> Value {
+    @inline(__always)
+    private func resolve(_ item: Value, evaluate: (Int32, Int) -> Value) -> Value {
         switch self {
-        case .identity:
-            return item
-        case let .field(site):
-            return Self.readField(item, site: site)
-        case let .fieldPath(sites):
-            return Self.readFieldPath(item, sites: sites)
-        case let .expr(x, base, _):
+        case .identity: return item
+        case let .field(site): return Self.readField(item, site: site)
+        case let .fieldPath(sites): return Self.readFieldPath(item, sites: sites)
+        case let .expr(x, base, _): return evaluate(x, base)
+        case let .constant(v): return v
+        }
+    }
+
+    func key(of item: Value, index: Int, eval: (Int32, [Value]) -> Value) -> Value {
+        resolve(item) { x, base in
             var locals = [Value](repeating: .null, count: base + 2)
             locals[base] = item
             locals[base + 1] = .int(index)
             return eval(x, locals)
-        case let .constant(v):
-            return v
         }
     }
 
     func pureKey(of item: Value, exprs: [Expr], locals: inout [Value]) -> Value {
-        switch self {
-        case .identity:
-            return item
-        case let .field(site):
-            return Self.readField(item, site: site)
-        case let .fieldPath(sites):
-            return Self.readFieldPath(item, sites: sites)
-        case let .expr(x, base, _):
+        resolve(item) { x, base in
             if locals.count <= base { locals = [Value](repeating: .null, count: base + 1) }
             locals[base] = item
             var work = 0
             return VM.eval(exprs[Int(x)], slots: [], locals: locals, env: nil, program: exprs, work: &work)
-        case let .constant(v):
-            return v
         }
     }
 
@@ -173,46 +167,30 @@ enum ListKeyExtractor: Hashable {
         return sites
     }
 
-    static func from(node: Node, exprs: [Expr]) -> ListKeyExtractor {
-        let base = Int(node.locals)
-        guard let keyProp = node.prop(.key) else { return .identity }
-        switch keyProp {
-        case let .constant(v):
-            return .constant(v)
-        case let .expr(x):
-            let ex = exprs[Int(x)]
-            switch ex.fast {
-            case let .operand(.local(l)) where l == base:
-                return .identity
-            case let .operand(.localField(l, site)) where l == base:
-                return .field(site)
-            default:
-                if let sites = fieldPathSites(in: ex, base: base) {
-                    return .fieldPath(sites)
-                }
-                return .expr(x, base, itemOnly: usesOnlyItem(ex, base: base))
-            }
+    private static func classify(_ x: Int32, base: Int, exprs: [Expr]) -> ListKeyExtractor {
+        let ex = exprs[Int(x)]
+        switch ex.fast {
+        case let .operand(.local(l)) where l == base: return .identity
+        case let .operand(.localField(l, site)) where l == base: return .field(site)
         default:
-            return .identity
+            if let sites = fieldPathSites(in: ex, base: base) { return .fieldPath(sites) }
+            return .expr(x, base, itemOnly: usesOnlyItem(ex, base: base))
+        }
+    }
+
+    static func from(node: Node, exprs: [Expr]) -> ListKeyExtractor {
+        switch node.prop(.key) {
+        case let .constant(v)?: return .constant(v)
+        case let .expr(x)?: return classify(x, base: Int(node.locals), exprs: exprs)
+        default: return .identity
         }
     }
 
     static func pure(node: Node, exprs: [Expr]) -> ListKeyExtractor? {
-        guard case let .expr(x)? = node.prop(.key), x >= 0, Int(x) < exprs.count else { return nil }
-        let base = Int(node.locals)
-        let ex = exprs[Int(x)]
-        switch ex.fast {
-        case let .operand(.local(l)) where l == base:
-            return .identity
-        case let .operand(.localField(l, site)) where l == base:
-            return .field(site)
-        default:
-            break
-        }
-        if let sites = fieldPathSites(in: ex, base: base) {
-            return .fieldPath(sites)
-        }
-        return usesOnlyItem(ex, base: base) ? .expr(x, base) : nil
+        guard case let .expr(x)? = node.prop(.key), exprs.indices.contains(Int(x)) else { return nil }
+        let extractor = classify(x, base: Int(node.locals), exprs: exprs)
+        if case let .expr(_, _, itemOnly) = extractor, !itemOnly { return nil }
+        return extractor
     }
 
     private static func usesOnlyItem(_ ex: Expr, base: Int) -> Bool {
@@ -460,9 +438,9 @@ private struct MovePlanner {
     mutating func place(oldIndex: Int?, newIndex: Int, alreadyPlaced: Int, removed: [Int]) -> (from: Int?, to: Int) {
         var from: Int?
         if let oldIndex {
-            let mover = oldIndices.indices.partitionPoint { oldIndices[$0] < oldIndex }
+            let mover = oldIndices.indices.prefixEnd { oldIndices[$0] < oldIndex }
             if mover < oldIndices.count, oldIndices[mover] == oldIndex {
-                let excluded = removed.indices.partitionPoint { removed[$0] < oldIndex }
+                let excluded = removed.indices.prefixEnd { removed[$0] < oldIndex }
                 from = oldIndex - excluded + mover + Self.prefix(shifts, mover + 1)
                 Self.add(-1, to: &pending, at: mover)
                 Self.add(-1, to: &shifts, at: mover + 1)
@@ -470,24 +448,12 @@ private struct MovePlanner {
         }
 
         let keptRank = newIndex - alreadyPlaced - 1
-        let deletedBefore = removed.indices.partitionPoint { index in removed[index] - index <= keptRank }
+        let deletedBefore = removed.indices.prefixEnd { index in removed[index] - index <= keptRank }
         let predecessor = keptRank + deletedBefore
-        let cutoff = oldIndices.indices.partitionPoint { oldIndices[$0] <= predecessor }
+        let cutoff = oldIndices.indices.prefixEnd { oldIndices[$0] <= predecessor }
         let target = newIndex + Self.prefix(pending, cutoff)
         Self.add(1, to: &shifts, at: cutoff)
         return (from, target)
-    }
-}
-
-private extension Range where Bound == Int {
-    func partitionPoint(where belongsBefore: (Int) -> Bool) -> Int {
-        var lower = lowerBound
-        var upper = upperBound
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            if belongsBefore(middle) { lower = middle + 1 } else { upper = middle }
-        }
-        return lower
     }
 }
 

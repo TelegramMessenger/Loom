@@ -1,13 +1,7 @@
-@testable import LoomDesktop
 @testable import LoomRenderer
 import XCTest
 
-final class DisabledFieldTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
-
+final class DisabledFieldTests: DesktopTextTestCase {
     private func shot(_ text: String, _ modifiers: String, theme: String) throws -> Data {
         let source = "state text = \"\(text)\"\nVStack { TextField(\"Name\", text: $text)\(modifiers).fillWidth() }"
         return try PaintStage(source, CGSize(width: 160, height: 60), theme: theme).shot()

@@ -14,15 +14,9 @@ public enum MetalGlassHalf {
 }
 
 public struct MetalGlassInputs: Hashable {
-    public var numbers: MetalGlassNumbers
-    public var colors: [String: [Double]]
+    public var numbers: MetalGlassNumbers = [:]
+    public var colors: [String: [Double]] = [:]
     public var shadowOffset: [Double]?
-
-    public init(numbers: MetalGlassNumbers = [:], colors: [String: [Double]] = [:], shadowOffset: [Double]? = nil) {
-        self.numbers = numbers
-        self.colors = colors
-        self.shadowOffset = shadowOffset
-    }
 
     public static let serverDefaults: [String: Double] = [
         "InnerRefractionAmount": -150, "InnerRefractionHeight": 60,
@@ -110,25 +104,15 @@ public struct MetalGlassRim: Hashable {
                                    -0.0563, -0.1893, 1.1574, 0, 0.1471, 0, 0, 0, 1, 0]
     public var clamp: Double = 1
     public var backdropAware: Bool = false
-
-    public init() {}
 }
 
 public struct MetalGlassTint: Hashable {
     public var matrix: [Double]
-    public var clamp: Double
-    public var distances: [Double]
-    public var alphas: [Double]
-    public var fillOffset: Double
+    public var clamp: Double = 1.2
+    public var distances: [Double] = [-1, 0, 10]
+    public var alphas: [Double] = [1, 1, 0]
+    public var fillOffset: Double = -0.5
     public var bezier: [Double] = [0.60938, 0.00663, 0.47124, 0.99115]
-
-    public init(matrix: [Double], clamp: Double = 1.2, distances: [Double] = [-1, 0, 10], alphas: [Double] = [1, 1, 0], fillOffset: Double = -0.5) {
-        self.matrix = matrix
-        self.clamp = clamp
-        self.distances = distances
-        self.alphas = alphas
-        self.fillOffset = fillOffset
-    }
 }
 
 public struct MetalGlassForeground: Hashable {
@@ -144,8 +128,6 @@ public struct MetalGlassForeground: Hashable {
     public var edgeEnd: Double = -3
     public var edgeOpacityStart: Double = 0
     public var edgeOpacityEnd: Double = 1
-
-    public init() {}
 
     public static var contentLensing: MetalGlassForeground {
         var f = MetalGlassForeground()
@@ -197,42 +179,24 @@ public struct MetalGlassOptions: Hashable {
     public var drawGlass: Bool = true
     public var headroom: Double = 1
     public var targetGamma: Double = 2.2
-
-    public init() {}
 }
 
 public struct MetalGlassScene: Hashable {
     public var name: String
-    public var canvas: [Double]
-    public var scale: Double
-    public var backdropScale: Double
+    public var canvas: [Double] = [400, 300]
+    public var scale: Double = 2
+    public var backdropScale: Double = 0.5
     public var marginWidth: Double
-    public var smoothness: Double
+    public var smoothness: Double = 8
     public var elements: [MetalGlassElement]
     public var inputs: MetalGlassInputs
-    public var rim: MetalGlassRim?
+    public var rim: MetalGlassRim? = MetalGlassRim()
     public var tint: MetalGlassTint?
     public var foreground: MetalGlassForeground?
     public var contentFill: MetalGlassTint?
-    public var renderOptions: MetalGlassOptions
+    public var renderOptions: MetalGlassOptions = MetalGlassOptions()
     public var shapeTransform: [Double]?
     public var originPx: [Double] = [0, 0]
-
-    public init(name: String, canvas: [Double] = [400, 300], scale: Double = 2, backdropScale: Double = 0.5,
-                marginWidth: Double, smoothness: Double = 8, elements: [MetalGlassElement], inputs: MetalGlassInputs,
-                rim: MetalGlassRim? = MetalGlassRim(), tint: MetalGlassTint? = nil, renderOptions: MetalGlassOptions = MetalGlassOptions()) {
-        self.name = name
-        self.canvas = canvas
-        self.scale = scale
-        self.backdropScale = backdropScale
-        self.marginWidth = marginWidth
-        self.smoothness = smoothness
-        self.elements = elements
-        self.inputs = inputs
-        self.rim = rim
-        self.tint = tint
-        self.renderOptions = renderOptions
-    }
 
     public var unionFrame: [Double] {
         var x0 = Double.infinity, y0 = Double.infinity, x1 = -Double.infinity, y1 = -Double.infinity
@@ -266,17 +230,6 @@ public struct MetalGlassRecipe: Equatable {
     public var interacting: Bool = false
     public var tint: MetalGlassTint?
     public var smoothness: Double = 8
-
-    public init(dark: Bool = false, style: Style = .regular, keyWindow: Bool = true, subdued: Bool = false, interacting: Bool = false,
-                tint: MetalGlassTint? = nil, smoothness: Double = 8) {
-        self.dark = dark
-        self.style = style
-        self.keyWindow = keyWindow
-        self.subdued = subdued
-        self.interacting = interacting
-        self.tint = tint
-        self.smoothness = smoothness
-    }
 
     static func rimSpread(_ m: Double) -> Double { (80 + 10 * min(1, max(0, (m - 96) / 96))) * Double.pi / 180 }
 
@@ -596,8 +549,6 @@ public struct MetalGlassVariant: Equatable {
 
 public struct MetalGlassColorMatrix: Equatable {
     public var rows: [[Double]]
-
-    public init(rows: [[Double]]) { self.rows = rows }
 
     public static let identity = MetalGlassColorMatrix(rows: [[1, 0, 0, 0, 0], [0, 1, 0, 0, 0], [0, 0, 1, 0, 0]])
 

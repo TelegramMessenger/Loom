@@ -6,7 +6,7 @@ import XCTest
 
 final class ScrollHysteresisTests: XCTestCase {
     func testADocumentCollapsesAHeaderWithHysteresisFromTheOffsetBinding() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         state y = 0
         state collapsed = false
         state toggles = []
@@ -24,8 +24,7 @@ final class ScrollHysteresisTests: XCTestCase {
                 }
             }.grow().id("s")
         }
-        """), frame: NSRect(x: 0, y: 0, width: 400, height: 600))
-        view.updateNow()
+        """, width: 400, height: 600)
         let scroll = try XCTUnwrap(view.element(id: "s"))
         func offset(_ value: Double) {
             view.scroll(scroll, toOffset: CGFloat(value), animated: false)

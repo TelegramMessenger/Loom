@@ -44,9 +44,7 @@ final class SegmentsWidthTests: XCTestCase {
         XCTAssertNil(segments.release(at: CGPoint(x: segmentBoundary.x, y: 70)))
         XCTAssertEqual(segments.selectedIndex, 0)
 
-        let originalReduceMotion = LoomSelectionLens.reduceMotion
-        defer { LoomSelectionLens.reduceMotion = originalReduceMotion }
-        LoomSelectionLens.reduceMotion = { false }
+        hold(LoomSelectionLens.reduceMotion, { false }) { LoomSelectionLens.reduceMotion = $0 }
         segments.press(at: segmentBoundary)
         XCTAssertEqual(segments.release(at: segmentBoundary)?.index, 1)
         view.runtime.set("selected", .int(1))
@@ -106,9 +104,7 @@ final class SegmentsWidthTests: XCTestCase {
     }
 
     func testDefaultWidthFitsLongTitlesAndKeepsExplicitWidths() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-segments-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = try temporaryFolder()
         try """
         state t = 0
         VStack(alignment: .leading, spacing: 8) {
@@ -143,10 +139,8 @@ final class SegmentsWidthTests: XCTestCase {
             Segments(titles: ["A", "B"], selected: selected, glassSize: "regular").id("glass")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView(source, width: 300, height: 120)
+        let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
         view.runtime.set("selected", .double(1e300))
@@ -156,11 +150,10 @@ final class SegmentsWidthTests: XCTestCase {
 
     func testPickingTheTitleThatIsShownIsNoChange() throws {
         for (value, index, picks) in [(1, 1, ".."), (5, 2, ".."), (-3, 0, ".."), (-1, 0, "0.0.")] {
-            let view = LoomView(document: try LoomCompiler.compile("""
+            let view = try rendered("""
             state picks = ""
             Segments(titles: ["All", "Missed", "Out"], selected: \(value)).onChange { picks = picks + "\\(newValue)" }.onTap { picks = picks + "." }.id("tabs")
-            """), frame: NSRect(x: 0, y: 0, width: 300, height: 120))
-            view.updateNow()
+            """, width: 300, height: 120)
             let segments = try XCTUnwrap(view.element(id: "tabs"))
             XCTAssertTrue(view.segmentActions(for: segments)[index].handler())
             XCTAssertTrue(view.automationSelect(segments, index: index))
@@ -173,8 +166,7 @@ final class SegmentsWidthTests: XCTestCase {
         state tab = -1
         VStack { Segments(titles: ["All", "Missed", "Out"], selected: tab).onChange { tab = newValue }.id("tabs") }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 120))
-        view.updateNow()
+        let view = try rendered(source, width: 300, height: 120)
         let segments = try XCTUnwrap(view.element(id: "tabs")?.renderObject as? SegmentsLayer)
         XCTAssertNil(segments.selectedIndex)
         XCTAssertTrue(segments.selectionLayer.isHidden)

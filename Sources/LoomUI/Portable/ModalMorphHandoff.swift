@@ -20,8 +20,6 @@ package final class ModalMorphHandoff<Image, Owner: AnyObject> {
     private weak var owner: Owner?
     private var ownerTime: TimeInterval = 0
 
-    package init() {}
-
     package var hasSnapshot: Bool { pending != nil }
 
     package func register(image: Image, screenRect: CGRect, at time: TimeInterval) -> Int {

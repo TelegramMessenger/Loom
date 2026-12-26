@@ -87,8 +87,7 @@ final class SoundFilesTests: XCTestCase {
 
     private func tap(_ screen: Screen, _ index: Int) {
         let point = CGPoint(x: 50 + index * 100, y: 50)
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         screen.frame(size, scale: 1, time: 0.1)
     }
 

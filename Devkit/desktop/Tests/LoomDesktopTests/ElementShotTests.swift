@@ -16,8 +16,7 @@ final class ElementShotTests: XCTestCase {
 
     private func shot(_ arguments: [String], _ body: String? = nil, size: CGFloat = 100) throws -> Data? {
         let screen = try Screen(document: LoomCompiler.compile(body ?? source), title: "", size: CGSize(width: size, height: size), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         let options = try Options(["element.loom"] + arguments + ["--shot", file.path])
         defer { XCTAssertEqual(FileManager.default.fileExists(atPath: file.path), Desktop.problem == nil) }
         let drawn = try Desktop.run(screen, options)

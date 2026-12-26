@@ -6,7 +6,7 @@ import XCTest
 
 final class RetiringBlurExitTests: XCTestCase {
     private func make(blockTransition: String, labelTransition: String) throws -> LoomView {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state big = false
         ZStack(alignment: .topLeading) {
             if big {
@@ -18,7 +18,7 @@ final class RetiringBlurExitTests: XCTestCase {
                 }.frame(width: 100, height: 100)\(blockTransition).id("block")
             }
         }
-        """).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        """, width: 300, height: 300, encoded: true)
         view.structuralAnimation = 0
         view.updateNow()
         return view

@@ -3,15 +3,6 @@ import XCTest
 @testable import LoomCore
 
 final class TextDetailsTests: XCTestCase {
-    private final class Fonts: LoomTextFontProvider {
-        var family = "Georgia"
-
-        func loomTextFont(style: String, weight: String?, size: CGFloat?) -> LoomFont? {
-            guard style == "title" else { return nil }
-            return LoomFont.named(family, size: size ?? 17)
-        }
-    }
-
     private typealias Ask = (_ source: Value, _ font: Value, _ extent: Value, _ fonts: LoomTextFontProvider?) -> Value
 
     private let queries: [(name: String, ask: Ask)] = [

@@ -84,10 +84,9 @@ extension Renderer {
         }
         slot.layer = l
         if slot.blends { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for (i, tier) in slot.tiers.enumerated() { mountGlassTier(tier, at: i, in: l) }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func mountGlassTier(_ tier: LoomGlassTier, at index: Int, in l: LoomLayer) {
@@ -138,10 +137,9 @@ extension Renderer {
               }) else { return nil }
         tier.owner = g
         g.tiers.append(tier)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         mountGlassTier(tier, at: g.tiers.count - 1, in: l)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         return tier
     }
 
@@ -199,10 +197,9 @@ extension Renderer {
             }
         }, resetTransform: {
             if m.pressTransform != nil {
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomLayerTransaction.begin(animated: false)
                 tier.group.press(m.glass, transform: CATransform3DIdentity, spring: nil)
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
                 m.pressTransform = nil
             }
         }, detach: {
@@ -215,9 +212,8 @@ extension Renderer {
 
     func attachStandaloneGlass(_ slot: LoomHostedGlassSlot, _ l: LoomLayer) {
         guard let spec = slot.spec else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
         guard slot.mount(in: self, owner: l) != nil else { return }
         let size = l.bounds.size
         slot.resizeWrapper(size)
@@ -349,10 +345,9 @@ extension Renderer {
             } else {
                 transition = nil
             }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             member.placedLayers = tier.group.place(member.glass, frame: frame, transition: transition)
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
         member.pendingPlacement = (work, heldFrame, heldGlassPressAnchors(from: layer, to: group, now: now))
         scheduleGlassPlacement(max(0, motion.start - clock()), work)
@@ -453,7 +448,7 @@ extension Renderer {
         cancelGlassPlacement(member)
         tier.retire(member)
         member.owner = nil
-        CATransaction.begin()
+        LoomLayerTransaction.begin()
         CATransaction.setCompletionBlock { [weak self, weak member, weak tier] in
             guard let self, let member, let tier else { return }
             self.finishGlassRetirement(member, in: tier)
@@ -464,7 +459,7 @@ extension Renderer {
             animation.isRemovedOnCompletion = false
             layer.add(animation, forKey: LoomGlassTier.retireKey)
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func finishGlassRetirement(_ member: LoomHostedGlassSlot, in tier: LoomGlassTier) {
@@ -484,10 +479,7 @@ extension Renderer {
             return { from in own.animation(keyPath: "opacity", from: from, to: Float(0)) }
         case let .timed(duration):
             return { from in
-                let fade = CABasicAnimation(keyPath: "opacity")
-                fade.fromValue = from
-                fade.toValue = 0
-                fade.duration = duration
+                let fade = CABasicAnimation("opacity", from: from, to: 0, seconds: duration)
                 return fade
             }
         case nil:
@@ -496,8 +488,7 @@ extension Renderer {
     }
 
     func placeGlassGroups(blendingOnly: Bool = false) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for group in liveGlassGroups.values where group.blends && group.membershipDirty {
             reconcileBlendingGlass(group)
             mountBlendingGlassTier(group.layer)
@@ -514,15 +505,14 @@ extension Renderer {
                 if tier.pendingSize != nil { settleGlassTierSize(tier) }
             }
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func mountBlendingGlassTier(_ layer: LoomLayer?) {
         guard let layer, let group = layer.surface?.glassGroup, group.blends, let tier = group.tiers.first else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         mountGlassTier(tier, at: 0, in: layer)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func pressGlassGroups(_ layer: CALayer, scale: CGFloat, on: Bool) {
@@ -548,10 +538,9 @@ extension Renderer {
             }
             member.placementPressAnchor = layer.convert(CGPoint(x: layer.bounds.midX, y: layer.bounds.midY), to: group)
             member.placementPressScale = scale
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             placeGlassMember(member, in: tier)
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             for (ghost, from) in LoomGlassMemberPress.kept(previous, in: member.placedLayers) {
                 Self.springGlassPlacement(ghost, "bounds", from: NSValue(rect: from.bounds), to: NSValue(rect: ghost.bounds))
                 Self.springGlassPlacement(ghost, "position", from: NSValue(point: from.position), to: NSValue(point: ghost.position))
@@ -560,16 +549,9 @@ extension Renderer {
     }
 
     private static func springGlassPlacement(_ layer: CALayer, _ keyPath: String, from: NSValue, to: NSValue) {
-        let animation = CASpringAnimation(keyPath: keyPath)
         let spring = LoomGlassMemberPress.Spring.placement
-        animation.mass = spring.mass
-        animation.stiffness = spring.stiffness
-        animation.damping = spring.damping
-        animation.duration = animation.settlingDuration
-        animation.timingFunction = CAMediaTimingFunction(name: .linear)
+        let animation = CASpringAnimation(keyPath, mass: spring.mass, stiffness: spring.stiffness, damping: spring.damping, from: from, to: to)
         animation.speed = spring.speed(settling: animation.duration)
-        animation.fromValue = from
-        animation.toValue = to
         layer.add(animation, forKey: glassPressKey + "." + keyPath)
     }
 

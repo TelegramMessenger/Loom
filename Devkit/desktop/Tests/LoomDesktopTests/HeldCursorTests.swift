@@ -3,17 +3,8 @@
 import LoomCompiler
 import XCTest
 
-final class HeldCursorTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
+final class HeldCursorTests: ScreenTestCase {
     private let resize = CursorName.kind("resizeLeftRight"), hand = CursorName.kind("pointingHand"), arrow = CursorName.kind(""), beam = CursorName.kind("iBeam")
-    private var time = 0.0
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { _, _ in true }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
 
     private func shown(_ screen: Screen) -> UInt32? {
         time += 1

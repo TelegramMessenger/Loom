@@ -47,7 +47,6 @@ final class HoldsFirstTests: XCTestCase {
         func frame(scale: Double = 1) { screen.frame(Self.size, scale: scale, time: time) }
     }
 
-    private static var shown: (stage: Stage, count: Int)?
     private static let red = Ink(1, 0, 0), green = Ink(0, 1, 0), blue = Ink(0, 0, 1), loading = Ink(0, 0, 0, 0)
 
     private static let source = """
@@ -62,18 +61,12 @@ final class HoldsFirstTests: XCTestCase {
     """
 
     private func picture(_ stage: Stage, _ count: Int) throws -> TestPNG.Picture {
-        Self.shown = (stage, count)
-        defer { Self.shown = nil }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, Float(Stage.size.width), Float(Stage.size.height), 1, { _, _, scale, _ in HoldsFirstTests.shown?.stage.frame(scale: Double(scale)) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { index in
-            guard let shown = HoldsFirstTests.shown, Int(index) < shown.count else { return false }
-            shown.stage.time = Double(index + 1) / 60
-            shown.stage.run(shown.stage.steps[Int(index)])
+        try XCTUnwrap(TestPNG.decode(captureData(Stage.size, frame: { stage.frame(scale: $0) }, step: { index in
+            guard index < count else { return false }
+            stage.time = Double(index + 1) / 60
+            stage.run(stage.steps[index])
             return true
-        }))
-        return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
+        })))
     }
 
     private func name(_ picture: TestPNG.Picture, _ x: Int = 20, _ y: Int = 20) -> String {

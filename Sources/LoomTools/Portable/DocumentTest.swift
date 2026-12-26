@@ -246,11 +246,10 @@ extension LoomTestScreen {
             guard let scroll, scroll.kind.isScroll else {
                 throw LoomToolError("no matching scroll element")
             }
-            let horizontal = scroll.kind == .hscroll
             let distance: Double
             if let absolute {
                 guard let offset = absolute.asDouble, offset.isFinite else { throw LoomToolError("scroll to must be a finite number") }
-                distance = offset - Double(horizontal ? scroll.scrollOffset.x : scroll.scrollOffset.y)
+                distance = offset - Double(scroll.scrollPosition)
             } else {
                 distance = try args.number(0)
             }
@@ -365,8 +364,7 @@ extension LoomTestScreen {
     @_spi(LoomDesktop) public func firstScrollable(includeHorizontal: Bool) -> Element? {
         guard let root = runtime.root else { return nil }
         func visit(_ element: Element) -> Element? {
-            if element.kind == .scroll, element.maxScrollOffset > 0, isVisible(element) { return element }
-            if includeHorizontal, element.kind == .hscroll, max(0, element.contentSize.width - element.frame.width) > 0, isVisible(element) { return element }
+            if element.kind == .scroll || includeHorizontal && element.kind == .hscroll, element.furthestScrollOffset > 0, isVisible(element) { return element }
             for child in element.children where element.hostsChosenAlternative(child) {
                 if let match = visit(child) { return match }
             }
@@ -488,7 +486,7 @@ extension LoomTestScreen {
                             "disabled": .bool(element.style.disabled), "text": .string(texts.joined(separator: " ")),
                             "frame": .record(["x": .double(frame.minX), "y": .double(frame.minY),
                                               "width": .double(frame.width), "height": .double(frame.height)]),
-                            "scrollOffset": .double(element.kind == .hscroll ? element.scrollOffset.x : element.scrollOffset.y)])
+                            "scrollOffset": .double(element.scrollPosition)])
         default:
             throw LoomToolError("unknown expectation function \(name)")
         }

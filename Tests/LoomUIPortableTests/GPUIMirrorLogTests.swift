@@ -2,8 +2,6 @@ import XCTest
 @testable import LoomUI
 
 final class GPUIMirrorLogTests: XCTestCase {
-    private final class Item {}
-
     private let layers = (0 ..< 3).map { _ in Item() }
     private let first = Item(), second = Item()
     private var log = GPUIMirrorLog()

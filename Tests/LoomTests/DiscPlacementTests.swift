@@ -4,8 +4,7 @@ import XCTest
 
 final class DiscPlacementTests: XCTestCase {
     private func place(_ spec: Value) throws -> Value {
-        let doc = try LoomCompiler.compile("state out = nil\non run(arg) { out = placeDisc(arg) }\nText(\"\")")
-        let runtime = LoomRuntime(document: doc)
+        let runtime = try loomRuntime("state out = nil\non run(arg) { out = placeDisc(arg) }\nText(\"\")")
         _ = runtime.handle("run", [spec])
         return runtime.value(of: "out") ?? .null
     }

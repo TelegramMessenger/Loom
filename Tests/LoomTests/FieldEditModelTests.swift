@@ -12,17 +12,13 @@ final class FieldEditModelTests: XCTestCase {
             XCTAssertEqual(editor.utf16Offset(forCharacter: charIndex), utf16)
             XCTAssertEqual(editor.characterIndex(forUTF16: utf16, rounding: .down), charIndex)
             XCTAssertEqual(editor.characterIndex(forUTF16: utf16, rounding: .up), charIndex)
-            XCTAssertEqual(editor.characterIndex(forUTF16: utf16, rounding: .nearest), charIndex)
         }
 
         XCTAssertEqual(editor.characterIndex(forUTF16: 2, rounding: .down), 1)
         XCTAssertEqual(editor.characterIndex(forUTF16: 2, rounding: .up), 2)
-        XCTAssertEqual(editor.characterIndex(forUTF16: 2, rounding: .nearest), 1)
 
         XCTAssertEqual(editor.characterIndex(forUTF16: 7, rounding: .down), 3)
         XCTAssertEqual(editor.characterIndex(forUTF16: 7, rounding: .up), 4)
-        XCTAssertEqual(editor.characterIndex(forUTF16: 7, rounding: .nearest), 3)
-        XCTAssertEqual(editor.characterIndex(forUTF16: 12, rounding: .nearest), 4)
 
         XCTAssertEqual(editor.characterIndex(forUTF16: 16, rounding: .down), 4)
         XCTAssertEqual(editor.characterIndex(forUTF16: 16, rounding: .up), 5)

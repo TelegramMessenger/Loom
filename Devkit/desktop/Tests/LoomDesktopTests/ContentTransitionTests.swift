@@ -374,9 +374,7 @@ final class ContentTransitionTests: XCTestCase {
     }
 
     func testCrossfadingSymbolsKeepTheirOwnSize() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         for (name, width, height) in [("wide", 24, 12), ("tall", 12, 24)] {
             let svg = "<svg width=\"\(width)\" height=\"\(height)\" viewBox=\"0 0 \(width) \(height)\"><path d=\"M0 0H\(width)V\(height)H0Z\" fill=\"#00aa44\"/></svg>"
             try Data(svg.utf8).write(to: folder.appendingPathComponent("\(name).svg"))

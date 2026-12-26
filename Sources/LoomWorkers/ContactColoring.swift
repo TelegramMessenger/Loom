@@ -78,6 +78,32 @@
     @inlinable @inline(__always) func bundles(of color: Int) -> Range<Int> {
         Int(starts[color * mostPoints])..<Int(starts[(color + 1) * mostPoints])
     }
+
+    @inlinable @inline(__always) package mutating func color<Contact: PhysicsContact, State: IslandState>(
+        contacts: PhysicsBuffer<Contact>, states: PhysicsBuffer<State>, solved: inout PhysicsBuffer<Int32>, bodies: Int, activeMask: UInt8,
+        points: (Int, Int) -> Int
+    ) -> (bundles: Int, points: Int) {
+        var local = ContactColoring(mostPoints: mostPoints)
+        swap(&local, &self)
+        defer { swap(&local, &self) }
+        local.begin(bodies: contacts.count > 0 ? bodies : 0)
+        solved.resize(contacts.count, 0)
+        var solvedCount = 0
+        for i in 0..<contacts.count {
+            guard contacts[i].flags & activeMask == PhysicsContactFlags.touching else { continue }
+            let a = Int(contacts[i].bodyA), b = Int(contacts[i].bodyB)
+            let fa = states[a].flags, fb = states[b].flags
+            guard (fa | fb) & BodyFlags.awake != 0 else { continue }
+            let assigned = local.pick(a, b, dynamicA: fa & BodyFlags.dynamic != 0, dynamicB: fb & BodyFlags.dynamic != 0)
+            contacts[i].color = local.count(assigned, points: points(i, assigned))
+            solved[solvedCount] = Int32(i)
+            solvedCount += 1
+        }
+        let total = local.layOut()
+        solved.resize(solvedCount, 0)
+        for k in 0..<solvedCount { local.place(solved[k], contacts[Int(solved[k])].color) }
+        return total
+    }
 }
 
 extension StageRunner {

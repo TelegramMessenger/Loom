@@ -23,10 +23,7 @@ final class VanishedControlTests: XCTestCase {
         }
         """), title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
-        screen.emitted = { [unowned self] name, _ in
-            events.append(name)
-            return true
-        }
+        screen.hear { [unowned self] name, _ in events.append(name) }
         events = []
         screen.frame(size, scale: 1, time: 0)
         return screen

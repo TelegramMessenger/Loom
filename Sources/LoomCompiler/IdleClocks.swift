@@ -109,50 +109,19 @@ extension Codegen {
         var pending = [action]
         var visited: Set<Int32> = []
         var runsLater = false
-        func visit(_ ops: [ActionOp]) {
-            for op in ops {
-                switch op {
-                case let .set(_, expr), let .append(_, expr), let .remove(_, expr), let .setField(_, _, _, expr), let .cancelTimer(expr), let .bind(expr), let .setLocal(_, expr):
-                    exprs.insert(expr)
-                case let .setIndex(_, index, expr):
-                    exprs.formUnion([index, expr])
-                case .toggle:
-                    break
-                case let .emit(name, args):
-                    emitted.insert(name)
-                    exprs.formUnion(args)
-                case let .host(_, args):
-                    exprs.formUnion(args)
-                case let .animate(duration, inner):
-                    exprs.insert(duration)
-                    visit(inner)
-                case let .timer(_, key, delay, _, inner):
-                    runsLater = true
-                    exprs.insert(delay)
-                    if let key { exprs.insert(key) }
-                    visit(inner)
-                case let .ifElse(condition, then, otherwise):
-                    exprs.insert(condition)
-                    visit(then)
-                    visit(otherwise)
-                case let .awaitHost(_, args, timeout, _, resume, _, onError):
-                    runsLater = true
-                    exprs.formUnion(args)
-                    exprs.insert(timeout)
-                    pending += [resume, onError]
-                case let .awaitGroup(_, branches, timeout, _, resume, _, onError):
-                    runsLater = true
-                    for branch in branches { exprs.formUnion(branch.args) }
-                    exprs.insert(timeout)
-                    pending += [resume, onError]
-                case let .jump(action):
-                    pending.append(action)
-                }
-            }
-        }
         while let index = pending.popLast() {
             guard document.actions.indices.contains(Int(index)), visited.insert(index).inserted else { continue }
-            visit(document.actions[Int(index)].ops)
+            for op in document.actions[Int(index)].ops {
+                op.visit {
+                    exprs.formUnion($0.expressions)
+                    pending += $0.nextActions
+                    switch $0 {
+                    case let .emit(name, _): emitted.insert(name)
+                    case .timer, .awaitHost, .awaitGroup: runsLater = true
+                    default: break
+                    }
+                }
+            }
         }
         return runsLater
     }

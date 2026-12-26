@@ -41,10 +41,7 @@ final class PagerWheelTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (window, stage) = (nil, nil)
         super.tearDown()
     }

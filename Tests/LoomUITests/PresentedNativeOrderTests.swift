@@ -33,9 +33,7 @@ final class PresentedNativeOrderTests: XCTestCase {
         init(_ document: Document) throws {
             view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app, rendersInitially: false)
             host = LoomPresentationHost(frame: view.bounds)
-            window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
+            window = makeWindow(view, deferred: true)
             view.media = { [unowned self] e, _ in
                 created += 1
                 let control = NamedControl(e.style.image)

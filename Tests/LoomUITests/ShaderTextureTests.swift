@@ -11,8 +11,7 @@ final class ShaderTextureTests: XCTestCase {
         for trust in [LoomTrust.untrusted, .user] {
             XCTAssertThrowsError(try LoomCompiler.compile(source, trust: trust))
         }
-        let doc = try LoomCompiler.compile(source, trust: .app)
-        let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 8, height: 8), trust: .user)
+        let view = try loomView(source, width: 8, height: 8, trust: .user)
         XCTAssertNil((view.runtime.root.renderObject as? LoomLayer)?.shader)
         XCTAssertThrowsError(try LoomCompiler.compile(#"MetalView("gradient", textures: [[:], [:], [:]])"#, trust: .app))
         for n in [0.0, -1, 2049, .infinity, .nan, 12.5] {

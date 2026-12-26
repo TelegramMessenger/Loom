@@ -11,10 +11,7 @@ final class VerticalSliderTests: XCTestCase {
     private func open(_ body: String, value: Double) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile("state v = \(value)\n\(body)"), title: "", size: size, state: [:])
         values = []
-        screen.emitted = { _, arguments in
-            self.values += arguments.compactMap(\.asDouble)
-            return true
-        }
+        screen.hear { _, arguments in self.values += arguments.compactMap(\.asDouble) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }
@@ -56,15 +53,13 @@ final class VerticalSliderTests: XCTestCase {
         screen.move(point(60), held: true)
         screen.up(point(60, x: 45), button: 0, clicks: 1, modifiers: 0)
         check([])
-        screen.down(point(75), button: 0, clicks: 1, modifiers: 0)
-        screen.up(point(75), button: 0, clicks: 1, modifiers: 0)
+        screen.click(point(75))
         check([2])
     }
 
     func testAClickBetweenTwoStepsTakesTheOneMacOSTakes() throws {
         let screen = try open("HStack(spacing: 0) { Slider(value: $v, min: 0, max: 10, step: 1, vertical: true)\(frame).onChange { emit(\"v\", newValue) }; Spacer() }", value: 0)
-        screen.down(point(41), button: 0, clicks: 1, modifiers: 0)
-        screen.up(point(41), button: 0, clicks: 1, modifiers: 0)
+        screen.click(point(41))
         check([7])
     }
 

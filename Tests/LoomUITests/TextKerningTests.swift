@@ -6,9 +6,7 @@ import XCTest
 
 final class TextKerningTests: XCTestCase {
     private func box(_ source: String, width: CGFloat = 600, theme: LoomTheme = .light, state: String = "") throws -> (TextBox, LoomView) {
-        let doc = try Document(data: LoomCompiler.compile("\(state)\nZStack(alignment: .topLeading) { \(source) }").encoded())
-        let view = LoomView(document: doc, theme: theme, frame: NSRect(x: 0, y: 0, width: width, height: 200))
-        view.updateNow()
+        let view = try rendered("\(state)\nZStack(alignment: .topLeading) { \(source) }", width: width, height: 200, theme: theme, encoded: true)
         var found: TextBox?
         view.runtime.root.forEachDescendant { if $0.style.id == "t" { found = $0.textLayout as? TextBox } }
         return (try XCTUnwrap(found), view)

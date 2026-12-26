@@ -32,9 +32,8 @@ Lines of Swift in `Sources/` that use an unsafe API or touch a raw base address,
 | Module | Lines | What they are |
 |---|---:|---|
 | `Loom3D` | 6 | Mapped instances, uniforms and bone matrices, RGBA model texture uploads and locked IOSurface panel rasterization |
-| `Loom2D` | 3 | World storage |
 | `LoomUI` | 3 | The synchronous window capture bridge ([below](#loomui)) |
-| `Loom3DPhysics` | 3 | World storage ([below](#physics-2d-game-and-3d)) |
+| `LoomWorkers` | 3 | World storage of both physics engines ([below](#physics-2d-game-and-3d)) |
 | `LoomTools` | 1 | FSEvents path array. The queue owns the weak registry context. |
 | `LoomBenchSupport` | 2 | Debug and benchmark builds only: the thread instruction and cycle counters ([below](#benchmark-counters)) |
 
@@ -60,7 +59,7 @@ The keyframe parse memo is protected by a lock. Chart extrema and decimation use
 
 ## Physics, 2D, game and 3D
 
-`P2Buffer` and `P3Buffer` still allocate raw storage for the world and its workers. Their Swift subscripts check the index against the current count before reading or modifying an element. The worker pools distribute independent blocks with a shared counter. Solver workers process disjoint blocks within each colour and synchronize between stages. The counters use Swift atomics on macOS 15 and later and locks on earlier systems. The solvers address bodies by index and gather SIMD values from named fields. Geometry, clipping scratch, tree traversal stacks, contact events and pair maps use checked arrays or SIMD values.
+`PhysicsBuffer` (`P2Buffer` and `P3Buffer`) still allocates raw storage for the world and its workers. Its Swift subscripts check the index against the current count before reading or modifying an element. The worker pools distribute independent blocks with a shared counter. Solver workers process disjoint blocks within each colour and synchronize between stages. The counters use Swift atomics on macOS 15 and later and locks on earlier systems. The solvers address bodies by index and gather SIMD values from named fields. Geometry, clipping scratch, tree traversal stacks, contact events and pair maps use checked arrays or SIMD values.
 
 `LoomGame` uses checked arrays for the A* heap, cell records, tile colliders and blocked grids. `LoomTiledImport` supplies sized byte arrays to zlib and checks both the compressed byte count consumed and the decompressed length. It reads zstd layers with `LoomZstandard`, which uses only checked arrays and never writes more than the size the caller expects. The renderers still write directly to mapped Metal buffers for instances, uniforms and bones. Particle instances are copied by Metal from a checked array.
 

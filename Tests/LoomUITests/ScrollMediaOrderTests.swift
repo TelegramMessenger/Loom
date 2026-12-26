@@ -9,18 +9,10 @@ private final class OrderRow: LoomNativeControl {
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
-final class ScrollMediaOrderTests: XCTestCase {
-    private var windows: [NSWindow] = []
+final class ScrollMediaOrderTests: LoomUITestCase {
     private var media: [String: OrderRow] = [:]
 
-    override class func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
     override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
         media = [:]
         super.tearDown()
     }
@@ -57,10 +49,7 @@ final class ScrollMediaOrderTests: XCTestCase {
             self?.media[e.style.image] = row
             return row
         }
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(origin: .zero, size: size), deferred: true)
         if let rows { view.runtime.set("rows", .list(rows.map { .int($0) })) }
         view.updateNow()
         CATransaction.flush()
@@ -378,8 +367,7 @@ final class ScrollMediaOrderTests: XCTestCase {
     }
 
     func testTheSwitchKeepsEverythingInTheContent() throws {
-        let doc = try LoomCompiler.compile(Self.rows(pill: Self.pill))
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(Self.rows(pill: Self.pill), width: 300, height: 400, encoded: true)
         view.liftsContentOverMedia = true
         view.renderer.liftsOverMedia = false
         view.mediaFollowsScroll = true

@@ -1,5 +1,4 @@
 import XCTest
-@testable import LoomDesktop
 @testable import LoomRenderer
 
 final class InlineImageLinesTests: XCTestCase {

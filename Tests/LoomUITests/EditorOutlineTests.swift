@@ -8,15 +8,8 @@ final class EditorOutlineTests: XCTestCase {
     private func withPreview(_ source: String, _ check: (LoomEditorView, LoomView) throws -> Void) throws {
         _ = NSApplication.shared
         LoomCompilation.useInProcessCompiler()
-        let suite = "EditorOutlineTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: "Songs", source: source, context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
-        let editor = LoomEditorView(config)
-        let window = NSWindow(contentRect: editor.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = editor
+        let editor = try LoomEditorView(editorConfiguration("Songs", source))
+        let window = makeWindow(editor)
         defer { window.close() }
         editor.layoutSubtreeIfNeeded()
         let preview = try XCTUnwrap(editor.preview)

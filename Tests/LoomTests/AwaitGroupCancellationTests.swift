@@ -20,13 +20,12 @@ final class AwaitGroupCancellationTests: XCTestCase {
                 if shouldCancel && id == .int(1) { runtime?.cancelPendingAwaits() }
                 call.reply(id)
             }
-            let doc = try LoomCompiler.compile("""
+            let instance = try loomRuntime("""
             import api
             state result = nil
             on load { result = await \(group)(api.fetch(1), api.fetch(2)) }
             Text("")
             """, libraries: libraries)
-            let instance = LoomRuntime(document: doc, libraries: libraries)
             runtime = instance
 
             XCTAssertTrue(instance.handle("load"))

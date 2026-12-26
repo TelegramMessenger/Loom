@@ -23,25 +23,8 @@ public struct LoomSwipeSpring {
     public mutating func advance(by dt: Double) {
         guard dt > 0, dt.isFinite else { return }
         if isAtRest { snap(to: target); return }
-        let w = 2 * Double.pi / max(0.01, response)
-        let z = max(0.01, damping)
-        let y = value - target, v = velocity
-        if abs(z - 1) < 0.00001 {
-            let e = exp(-w * dt), k = v + w * y
-            value = target + (y + k * dt) * e
-            velocity = (v - w * k * dt) * e
-        } else if z < 1 {
-            let a = w * z, b = w * sqrt(1 - z * z)
-            let e = exp(-a * dt), c = cos(b * dt), s = sin(b * dt)
-            value = target + e * (y * c + (v + a * y) / b * s)
-            velocity = e * (v * c - (a * v + w * w * y) / b * s)
-        } else {
-            let q = sqrt(z * z - 1), r1 = -w * (z - q), r2 = -w * (z + q)
-            let a = (v - r2 * y) / (r1 - r2), b = y - a
-            let e1 = exp(r1 * dt), e2 = exp(r2 * dt)
-            value = target + a * e1 + b * e2
-            velocity = a * r1 * e1 + b * r2 * e2
-        }
+        let motion = MetalGlassSpring(response: max(0.01, response), dampingFraction: max(0.01, damping)).evaluate(d0: value - target, v0: velocity, tau: dt)
+        (value, velocity) = (target + motion.d, motion.v)
     }
 }
 
@@ -151,8 +134,6 @@ public struct LoomSwipeMotion {
     private var gestureOriginAdjustment = 0.0
     private var continuingSpring = false
     private var lastFingerTarget: Double?
-
-    public init() {}
 
     public var isAtRest: Bool {
         body.isAtRest && surface.isAtRest && surfaceOpacity.isAtRest && expansion.isAtRest && scales.allSatisfy(\.isAtRest) && opacities.allSatisfy(\.isAtRest)

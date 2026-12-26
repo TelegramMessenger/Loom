@@ -68,13 +68,9 @@ struct P2FuzzRandom: RandomNumberGenerator {
     }
 }
 
-final class Physics2DAdmissionFuzzTests: XCTestCase {
+final class Physics2DAdmissionFuzzTests: Loom2DTestCase {
     static let worlds = 2500
     static let operations = 160
-
-    override func setUp() {
-        Loom2D.install()
-    }
 
     func randomGeometry(_ r: inout P2FuzzRandom) -> P2Geometry {
         switch r.int(0...4) {

@@ -47,8 +47,7 @@ public final class LoomMenuShadowLayer: CALayer {
 
     public func update(shape: CGPath, in bounds: CGRect) {
         let inset = LoomMenuShadowLayer.inset
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         frame = bounds.insetBy(dx: -inset, dy: -inset)
         cutout.frame = self.bounds
         let path = CGMutablePath()
@@ -57,29 +56,20 @@ public final class LoomMenuShadowLayer: CALayer {
         cutout.path = path
         shadow.frame = CGRect(x: inset, y: inset, width: bounds.width, height: bounds.height)
         shadow.shadowPath = shape.copy(using: [CGAffineTransform(translationX: -bounds.minX, y: -bounds.minY)])
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 
 
 internal enum LoomMenuLayerAnimation {
     static func keyframe(_ keyPath: String, _ values: [Any], _ keyTimes: [NSNumber], _ duration: Double) -> CAKeyframeAnimation {
-        let animation = CAKeyframeAnimation(keyPath: keyPath)
-        animation.values = values
-        animation.keyTimes = keyTimes
-        animation.duration = duration
-        animation.calculationMode = .linear
-        animation.isRemovedOnCompletion = true
+        let animation = CAKeyframeAnimation(keyPath, values: values, times: keyTimes, seconds: duration)
         animation.fillMode = .forwards
         return animation
     }
 
     static func fade() -> CABasicAnimation {
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = LoomMenuBubble.fadeStart
-        fade.toValue = 1
-        fade.duration = LoomMenuBubble.fadeDuration
-        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let fade = CABasicAnimation("opacity", from: LoomMenuBubble.fadeStart, to: 1, seconds: LoomMenuBubble.fadeDuration, curve: .init(name: .easeOut))
         return fade
     }
 
@@ -87,9 +77,8 @@ internal enum LoomMenuLayerAnimation {
         let duration = LoomMenuBubble.duration
         let restingRadius = layer.cornerRadius
         let keyTimes = growth.fractions.map { NSNumber(value: $0) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
         layer.add(keyframe("transform", growth.transforms.map { NSValue(caTransform3D: CATransform3D($0)) }, keyTimes, duration), forKey: "bubbleScale")
         layer.add(keyframe("opacity", growth.opacities.map { NSNumber(value: $0) }, keyTimes, duration), forKey: "bubbleAlpha")
         guard let radii = growth.radii(), let hairlineRadii = growth.radii(of: look.hairline) else { return }
@@ -108,8 +97,7 @@ internal enum LoomMenuLayerAnimation {
         let opacityValues = opacities.map { NSNumber(value: $0) }
         var targets = targets
         var masks: [(CALayer, CAShapeLayer)] = []
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         var veil: CAGradientLayer?
         if let fade, let color = fillColor {
             let gradient = CAGradientLayer()
@@ -145,25 +133,16 @@ internal enum LoomMenuLayerAnimation {
         }
         layer.add(keyframe("opacity", opacityValues, keyTimes, duration), forKey: "bubbleAlpha")
         if let shadow { shadow.animateOutline(rects.map { $0.offsetBy(dx: -shape.minX, dy: -shape.minY) }, radius: radius, times: keyTimes, duration: duration) }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     static func animateTopPanelAppear(_ layer: CALayer, growth: LoomTopPanelGrowth) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layer.add(fade(), forKey: "opacity")
-        let spring = CASpringAnimation(keyPath: "transform")
-        spring.mass = LoomTopPanelGrowth.spring.mass
-        spring.stiffness = LoomTopPanelGrowth.spring.stiffness
-        spring.damping = LoomTopPanelGrowth.spring.damping
-        spring.duration = spring.settlingDuration
-        spring.timingFunction = CAMediaTimingFunction(name: .linear)
-        spring.speed = Float(spring.duration / LoomTopPanelGrowth.seconds)
-        spring.fromValue = NSValue(caTransform3D: CATransform3D(growth.from))
-        spring.toValue = NSValue(caTransform3D: CATransform3D(growth.to))
-        spring.isRemovedOnCompletion = true
+        let motion = LoomTopPanelGrowth.spring
+        let spring = CASpringAnimation("transform", mass: motion.mass, stiffness: motion.stiffness, damping: motion.damping, from: NSValue(caTransform3D: CATransform3D(growth.from)), to: NSValue(caTransform3D: CATransform3D(growth.to)), playedIn: LoomTopPanelGrowth.seconds)
         spring.fillMode = .forwards
         layer.add(spring, forKey: "transform")
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }

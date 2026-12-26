@@ -4,15 +4,7 @@ import LoomCompiler
 import LoomUI
 import XCTest
 
-final class ActionTimerLifecycleTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class ActionTimerLifecycleTests: LoomUITestCase {
     private func document(_ display: String) throws -> Document {
         try LoomCompiler.compile("""
         state ticks = 0
@@ -35,10 +27,7 @@ final class ActionTimerLifecycleTests: XCTestCase {
     private func witness() throws -> LoomRuntime {
         _ = NSApplication.shared
         let view = LoomView(document: try document("Witness"), frame: NSRect(x: 0, y: 0, width: 240, height: 120), trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, style: [.titled])
         XCTAssertTrue(view.runtime.handle("start"))
         return view.runtime
     }
@@ -52,9 +41,7 @@ final class ActionTimerLifecycleTests: XCTestCase {
     func testClosingAWindowStopsTheRetainedRuntime() throws {
         let witness = try witness()
         let view = LoomView(document: try document("Main"), frame: NSRect(x: 0, y: 0, width: 240, height: 120), trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         let runtime = view.runtime
         XCTAssertTrue(runtime.handle("start"))
         spin { ticks(runtime) > 0 }

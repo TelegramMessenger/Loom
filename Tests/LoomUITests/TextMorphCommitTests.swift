@@ -6,12 +6,10 @@ import XCTest
 
 final class TextMorphCommitTests: XCTestCase {
     func testTimeoutFinishesTheMorphInTheNextFrame() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         state t = "Alpha beta"
         Text(t).font(size: 13).frame(width: 220).contentTransition("textMorph").id("t")
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        view.updateNow()
+        """, width: 300, height: 100)
         view.runtime.set("t", .string("Alpha gamma"))
         view.updateNow()
         let layer = try XCTUnwrap(view.element(id: "t")?.renderObject as? TextLayer)

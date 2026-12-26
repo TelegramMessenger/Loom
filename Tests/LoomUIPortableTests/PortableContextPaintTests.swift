@@ -20,12 +20,6 @@ final class PortableContextPaintTests: XCTestCase {
         var painted: Int { stride(from: 3, to: bytes.count, by: 4).reduce(0) { $0 + (bytes[$1] > 0 ? 1 : 0) } }
     }
 
-    private final class Shaper: LoomTextShaper {
-        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            text.utf16.indices.enumerated().map { LoomGlyphCluster(range: NSRange(location: $0.offset, length: 1), advance: 10 + style.kern) }
-        }
-    }
-
     private final class Backend: LoomContextPictureBackend, LoomInkBackend {
         var texts = 0, regions: [CGRect] = [], ink: ((Int, Int) -> [UInt8])?
 
@@ -255,7 +249,7 @@ final class PortableContextPaintTests: XCTestCase {
     }
 
     func testTextIsPlacedAndClippedAndKept() {
-        LoomTextShapers.current = Shaper()
+        LoomTextShapers.current = PlainShaper()
         let backend = Backend()
         LoomPictureBackends.current = backend
         defer {
@@ -282,7 +276,7 @@ final class PortableContextPaintTests: XCTestCase {
     }
 
     func testUprightTextKeepsEveryPixelOfItsPicture() {
-        LoomTextShapers.current = Shaper()
+        LoomTextShapers.current = PlainShaper()
         let backend = Backend()
         LoomPictureBackends.current = backend
         defer {

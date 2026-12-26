@@ -4,16 +4,7 @@ import LoomCompiler
 import LoomUI
 import XCTest
 
-final class QuietPointerTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { _, _ in true }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
-
+final class QuietPointerTests: ScreenTestCase {
     private func asks(_ screen: Screen, _ x: Double, _ y: Double) -> Bool {
         screen.move(CGPoint(x: x, y: y), held: false)
         return screen.awaitsFrame

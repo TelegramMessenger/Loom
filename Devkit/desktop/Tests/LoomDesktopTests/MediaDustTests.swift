@@ -4,22 +4,19 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class MediaDustTests: XCTestCase {
+final class MediaDustTests: ScreenTestCase {
     func testMediaDustSurvivesAStyleUpdateOnALeaf() throws {
         let size = CGSize(width: 120, height: 80)
-        let document = try LoomCompiler.compile("""
+        let screen = try open("""
         state shown = false
         Rect().fill("#446688").frame(width: 120, height: 80).cornerRadius(12).clip()
             .particles(style: "spoiler", revealed: shown)
             .onTap { shown = true }
-        """)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
+        """, size: size)
         let point = CGPoint(x: 60, y: 40)
         let element = try XCTUnwrap(screen.hit(point) { $0.style.onTap != nil }).element
         let dust = try XCTUnwrap(screen.painter.particleOverlays[ObjectIdentifier(element)]?.dust)
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         screen.frame(size, scale: 1, time: 1)
         XCTAssertTrue(screen.painter.particleOverlays[ObjectIdentifier(element)]?.dust === dust)
         XCTAssertTrue(dust.fading)
@@ -30,11 +27,10 @@ final class MediaDustTests: XCTestCase {
     func testModifierUsesTheEmitterWithoutReplacingTheHostImage() throws {
         for view in ["Rect().fill(\"#222222\")", "Image(\"photo\")"] {
             let size = CGSize(width: 120, height: 80)
-            let document = try LoomCompiler.compile("""
+            let screen = try make("""
             \(view).frame(width: 120, height: 80)
                 .particles(birthRate: 60, lifetime: 1, velocity: 40, emissionRange: 180, color: "#ffcc00", size: 6)
-            """)
-            let screen = try Screen(document: document, title: "", size: size, state: [:])
+            """, size: size)
             screen.painter.isActive = { true }
             screen.frame(size, scale: 1, time: 0)
             let particles = try XCTUnwrap(screen.painter.particleOverlays.values.first?.particles)

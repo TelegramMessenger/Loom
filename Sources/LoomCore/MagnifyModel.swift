@@ -5,7 +5,7 @@ package struct LoomMagnifyModel {
     package struct Canvas: Equatable {
         package var size: CGSize
         package var scale: CGFloat
-        package var isFlipped: Bool
+        package var isFlipped: Bool = false
 
         package init(size: CGSize, scale: CGFloat, isFlipped: Bool = false) {
             self.size = size

@@ -6,14 +6,10 @@ import XCTest
 
 final class BlurAnimationTests: XCTestCase {
     private func view(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        let view = try loomView(source, width: 300, height: 100)
         view.trust = .app
         view.updateNow()
         return view
-    }
-
-    private func layer(_ view: LoomView, _ id: String) throws -> LoomLayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
     }
 
     private func radius(_ l: CALayer) -> Double? {
@@ -46,7 +42,7 @@ final class BlurAnimationTests: XCTestCase {
 
     func testGlobalPhaseLocksEveryInstanceToTheSameAbsoluteClock() throws {
         for trust in [LoomTrust.app, .untrusted] {
-            let view = LoomView(document: try LoomCompiler.compile("""
+            let view = try loomView("""
             state extra = false
             VStack {
                 Rect().frame(width: 40, height: 40).fill(.accent).keyframes(scale: [0.9, 1.1], duration: 2, repeat: true, autoreverse: true, phase: "global").id("a")
@@ -55,7 +51,7 @@ final class BlurAnimationTests: XCTestCase {
                 }
                 Rect().frame(width: 40, height: 40).fill(.accent).keyframes(scale: [0.9, 1.1], duration: 2, repeat: true, autoreverse: true).id("c")
             }
-            """), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+            """, width: 300, height: 100)
             view.trust = trust
             view.updateNow()
             func phase(_ a: CAAnimation, _ l: CALayer) -> Double {
@@ -89,9 +85,7 @@ final class BlurAnimationTests: XCTestCase {
             Rect().frame(width: 40, height: 40).fill(.accent).keyframes(scaleY: playing ? [1, 4] : [], duration: 1, repeat: true, autoreverse: true, offset: 0.5).id("b")
         }
         """)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.contentView = nil; window.close() }
         CATransaction.flush()
         let settling = try layer(view, "a"), snapping = try layer(view, "b")

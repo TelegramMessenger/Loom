@@ -3,20 +3,7 @@ import AppKit
 import XCTest
 @testable import LoomUI
 
-final class GPUIMirrorOverflowCacheTests: XCTestCase {
-    private var root = CALayer()
-    private var mirror = GPUIMirror()
-    private var sink = GPUIRecordingSink()
-
-    override func setUp() {
-        root = CALayer()
-        root.isGeometryFlipped = true
-        root.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
-        mirror = GPUIMirror()
-        mirror.hook = nil
-        sink = GPUIRecordingSink()
-    }
-
+final class GPUIMirrorOverflowCacheTests: GPUIMirrorTestCase {
     private func image(_ width: Int, _ height: Int) throws -> CGImage {
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                               space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))

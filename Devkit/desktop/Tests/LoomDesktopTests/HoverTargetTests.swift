@@ -3,13 +3,12 @@
 import LoomCompiler
 import XCTest
 
-final class HoverTargetTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 40)
+final class HoverTargetTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 40) }
     private var drawn: [String] = []
 
     private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { _, _ in true }
+        let screen = try make(source)
         screen.draw { name, _, _ in
             self.drawn.append(name)
             return true

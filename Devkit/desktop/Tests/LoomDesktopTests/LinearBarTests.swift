@@ -16,10 +16,7 @@ final class LinearBarTests: XCTestCase {
         """), title: "", size: size, state: [:], rightToLeft: rightToLeft)
         screen.clock.uptime = { 1000 }
         changes = []
-        screen.emitted = { [unowned self] _, args in
-            changes += args.compactMap(\.asDouble)
-            return true
-        }
+        screen.hear { [unowned self] _, args in changes += args.compactMap(\.asDouble) }
         draw(screen)
         return screen
     }
@@ -89,8 +86,7 @@ final class LinearBarTests: XCTestCase {
         var corner = CGPoint.zero
         screen.change(0) { $0.root.forEachDescendant { if $0.kind == .slider { corner = Painter.window($0).apply(.zero) } } }
         XCTAssertEqual(corner.x, 200)
-        screen.down(CGPoint(x: 50, y: 20), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 50, y: 20), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 50, y: 20))
         XCTAssertEqual(changes, [0.75])
     }
 

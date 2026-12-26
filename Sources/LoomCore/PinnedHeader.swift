@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public final class LoomHeaderPins {
     private let loops: Set<Int32>
@@ -107,11 +108,7 @@ extension Element {
 
     func isStickyRow(_ index: Int) -> Bool {
         guard let headers = stickyRows else { return false }
-        var low = 0, high = headers.count
-        while low < high {
-            let middle = (low + high) / 2
-            if headers[middle] < index { low = middle + 1 } else { high = middle }
-        }
+        let low = headers.prefixEnd { $0 < index }
         return low < headers.count && headers[low] == index
     }
 }

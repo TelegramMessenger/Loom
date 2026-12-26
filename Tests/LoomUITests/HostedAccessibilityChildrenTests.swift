@@ -8,10 +8,8 @@ final class HostedAccessibilityChildrenTests: XCTestCase {
         _ = NSApplication.shared
         let frame = NSRect(x: 0, y: 0, width: 240, height: 160)
         let view = LoomView(document: Document(nodes: [Node(kind: .group)]), frame: frame, trust: .app)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
-        window.contentView = view
         view.usesAppKitAccessibility = true
 
         let history = NSButton(frame: NSRect(x: 20, y: 20, width: 110, height: 30))
@@ -44,8 +42,7 @@ final class HostedAccessibilityChildrenTests: XCTestCase {
         let frame = NSRect(x: 0, y: 0, width: 240, height: 160)
         let view = LoomView(document: Document(nodes: [Node(kind: .group)]), frame: frame, trust: .app)
         view.usesAppKitAccessibility = true
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         defer { window.close() }
         let parent = NSBox(frame: frame)
         parent.setAccessibilityElement(true)
@@ -66,10 +63,8 @@ final class HostedAccessibilityChildrenTests: XCTestCase {
         _ = NSApplication.shared
         let frame = CGRect(x: 0, y: 0, width: 240, height: 160)
         let view = LoomView(document: Document(nodes: [Node(kind: .group)]), frame: frame, trust: .app)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
-        window.contentView = view
         let body = NSButton(frame: CGRect(x: 20, y: 20, width: 110, height: 30))
         body.title = "Editable body"
         view.addSubview(body)

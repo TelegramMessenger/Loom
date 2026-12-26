@@ -21,9 +21,7 @@ final class PointerTransformTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 100, height: 64), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         let face = try XCTUnwrap(view.element(id: "face")?.renderObject as? LoomLayer)
         let title = try XCTUnwrap(view.element(id: "title")?.renderObject as? LoomLayer)
@@ -71,9 +69,7 @@ final class PointerTransformTests: XCTestCase {
         """), frame: NSRect(x: 0, y: 0, width: 200, height: 120), trust: .app, rendersInitially: false)
         weak var gone: NSWindow?
         try autoreleasepool {
-            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
+            let window = makeWindow(view)
             view.updateNow()
             gone = window
             view.renderer.pointerTransforms?.move(to: CGPoint(x: 150, y: 30))
@@ -84,9 +80,7 @@ final class PointerTransformTests: XCTestCase {
         XCTAssertNil(gone)
         XCTAssertNil(view.window)
         XCTAssertFalse(view.frameClockRunning)
-        let next = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        next.isReleasedWhenClosed = false
-        next.contentView = view
+        let next = makeWindow(view)
         XCTAssertTrue(view.frameClockRunning, "the clock runs again in the next window")
         next.contentView = nil
         XCTAssertFalse(view.frameClockRunning)
@@ -96,9 +90,7 @@ final class PointerTransformTests: XCTestCase {
         let source = "state sway = 0.0\nstate selected = false\nstate still = false\n\(state)ZStack { \(body) }.frame(width: 100, height: 64).id(\"tile\")"
         let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: CGRect(x: 0, y: 0, width: 100, height: 64), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         addTeardownBlock { window.close() }
         return (view, clock)
     }
@@ -106,11 +98,6 @@ final class PointerTransformTests: XCTestCase {
     @MainActor private func point(_ view: LoomView, _ clock: LoomTestAnimationClock, _ p: CGPoint) throws {
         let timestamp = clock.time
         view.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(p, to: nil), modifierFlags: [], timestamp: timestamp, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)))
-    }
-
-    private func set(_ view: LoomView, _ name: String, _ value: Value) {
-        view.runtime.set(name, value)
-        view.updateNow()
     }
 
     private let controlled = """
@@ -239,9 +226,7 @@ final class PointerTransformTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, frame: CGRect(origin: .zero, size: size), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         let face = try XCTUnwrap(view.element(id: "face")?.renderObject as? LoomLayer)
         let edge = try XCTUnwrap(view.element(id: "edge")?.renderObject as? LoomLayer)
@@ -298,9 +283,7 @@ final class PointerTransformTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         let shine = try XCTUnwrap(view.element(id: "shine")?.renderObject as? LoomLayer)
         view.renderer.pointerTransforms?.move(to: CGPoint(x: 150, y: 25))
@@ -333,9 +316,7 @@ final class PointerTransformTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         let shine = try XCTUnwrap(view.element(id: "shine")?.renderObject as? LoomLayer)
         func gray() -> CGFloat? {
@@ -385,9 +366,7 @@ final class PointerTransformTests: XCTestCase {
         themeB.colors["baseInk"] = baseB
         themeB.colors["pointerInk"] = nil
         let view = LoomView(document: document, theme: themeA, frame: NSRect(x: 0, y: 0, width: 80, height: 40), trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
 
@@ -445,9 +424,7 @@ final class PointerTransformTests: XCTestCase {
         themeB.colors["separator"] = separator
         themeB.colors["surface"] = field
         let view = LoomView(document: document, theme: themeA, frame: NSRect(x: 0, y: 0, width: 120, height: 120), trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
 
@@ -497,9 +474,7 @@ final class PointerTransformTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         let every = try XCTUnwrap(try XCTUnwrap(view.element(id: "every")?.renderObject as? LoomLayer).shader)
         let capped = try XCTUnwrap(try XCTUnwrap(view.element(id: "capped")?.renderObject as? LoomLayer).shader)
@@ -540,9 +515,7 @@ final class PointerTransformTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         let layer = try XCTUnwrap(view.element(id: "capped")?.renderObject as? LoomLayer)
         let shader = try XCTUnwrap(layer.shader)
@@ -591,9 +564,7 @@ final class PointerTransformTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         let bevel = try XCTUnwrap(view.element(id: "bevel")?.renderObject as? LoomLayer)
         view.renderer.pointerTransforms?.move(to: CGPoint(x: 150, y: 25))
@@ -638,9 +609,7 @@ final class PointerTransformTests: XCTestCase {
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app, rendersInitially: false)
         view.media = { element, _ in element.style.image == "probe" ? probe : nil }
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         view.renderer.pointerTransforms?.move(to: CGPoint(x: 180, y: 10))
         for _ in 0..<60 { clock.advance() }
@@ -682,9 +651,7 @@ final class PointerTransformTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app, rendersInitially: false)
         view.media = { element, _ in element.style.image == "probe" ? probe : nil }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
         let probeLayer = try XCTUnwrap(probe.view.layer)
@@ -722,9 +689,7 @@ final class PointerTransformTests: XCTestCase {
             let document = try Document(data: LoomCompiler.compile(source).encoded())
             let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app, rendersInitially: false)
             view.media = { element, _ in element.style.image == "probe" ? probe : nil }
-            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
+            let window = makeWindow(view)
             view.updateNow()
             let probeLayer = try XCTUnwrap(probe.view.layer)
             XCTAssertFalse(CATransform3DIsIdentity(probeLayer.transform))
@@ -744,9 +709,7 @@ final class PointerTransformTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         let driver = try XCTUnwrap(view.renderer.pointerTransforms)
         driver.move(to: CGPoint(x: 190, y: 10))
@@ -785,9 +748,7 @@ final class PointerTransformTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         let driver = try XCTUnwrap(view.renderer.pointerTransforms)
         driver.move(to: CGPoint(x: 190, y: 10))

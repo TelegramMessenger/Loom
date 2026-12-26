@@ -22,11 +22,7 @@ final class ClipTests: XCTestCase {
 
     private func shot(_ rows: String, at place: Double = 0, scale: Double = 1) throws -> Data {
         let list = "ZStack { ZStack(alignment: .top) { \(rows) }.frame(width: 80, height: 100).cornerRadius(20).clip().offset(x: \(place), y: \(place)) }"
-        let screen = try Screen(document: LoomCompiler.compile(list), title: "", size: CGSize(width: 120, height: 140), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["clip.loom", "--scale", "\(scale)", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(list, CGSize(width: 120, height: 140), ["--scale", "\(scale)"])
     }
 
     func testShiftedRowsKeepTheRoundCornersOfTheirContainer() throws {

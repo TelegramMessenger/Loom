@@ -140,9 +140,11 @@ extension LoomHitPoseHost {
         e.hitFlags & hitEscapes != 0 && !e.kind.isScroll && !e.style.clip
     }
 
-    func drawnFrameInRoot(_ e: Element) -> CGRect {
-        var r = e.frame
-        if let t = drawnPose(e) { r = r.applying(t) }
+    func drawnFrameInRoot(_ e: Element) -> CGRect { frameInRoot(e, e.frame, posed: true) }
+
+    private func frameInRoot(_ e: Element, _ frame: CGRect, posed: Bool) -> CGRect {
+        var r = frame
+        if posed, let t = drawnPose(e) { r = r.applying(t) }
         var child = e
         var p = e.parent
         while let x = p {
@@ -151,28 +153,14 @@ extension LoomHitPoseHost {
             if !x.kind.isTransparent {
                 r.origin.x += x.frame.minX - (x.kind.isScroll ? x.scrollOffset.x : 0)
                 r.origin.y += x.frame.minY - (x.kind.isScroll ? x.scrollOffset.y : 0)
-                if let t = drawnPose(x) { r = r.applying(t) }
+                if posed, let t = drawnPose(x) { r = r.applying(t) }
             }
             p = x.parent
         }
         return r
     }
 
-    func unposedFrameInRoot(_ e: Element) -> CGRect {
-        var r = e.kind == .media ? e.frame.inset(by: e.style.padding) : e.frame
-        var child = e
-        var p = e.parent
-        while let x = p {
-            if let shift = x.pinnedShift(of: child) { r.origin.y += shift }
-            child = x
-            if !x.kind.isTransparent {
-                r.origin.x += x.frame.minX - (x.kind.isScroll ? x.scrollOffset.x : 0)
-                r.origin.y += x.frame.minY - (x.kind.isScroll ? x.scrollOffset.y : 0)
-            }
-            p = x.parent
-        }
-        return r
-    }
+    func unposedFrameInRoot(_ e: Element) -> CGRect { frameInRoot(e, e.kind == .media ? e.frame.inset(by: e.style.padding) : e.frame, posed: false) }
 
     func drawnPoint(_ p: CGPoint, in e: Element) -> CGPoint? {
         var q = p

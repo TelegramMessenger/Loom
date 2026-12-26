@@ -123,9 +123,7 @@ final class ShaderInstanceTests: XCTestCase {
         guard LoomShaders.isAvailable, LoomShaders.shared.instancePipeline("quad") != nil else { throw XCTSkip("Metal device and LoomUI shader library required") }
         let document = try LoomCompiler.compile(Self.placed, trust: .untrusted)
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 24, height: 8), trust: .untrusted)
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         var tries = 0
         while (view.element(id: "target")?.renderObject as? LoomLayer)?.shader == nil, tries < 100 {
@@ -151,10 +149,6 @@ final class ShaderInstanceTests: XCTestCase {
         XCTAssertEqual(px(p, 14, 4), [255, 0, 0, 255])
     }
 
-    private func settle() {
-        for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-    }
-
     @MainActor func testInstancesDrawInOneCallAndUpdateWithoutLayout() throws {
         guard LoomShaders.isAvailable, LoomShaders.shared.instancePipeline("quad") != nil else { throw XCTSkip("Metal device and LoomUI shader library required") }
         let document = try LoomCompiler.compile(##"""
@@ -167,9 +161,7 @@ final class ShaderInstanceTests: XCTestCase {
         ]).frame(width: 16, height: 16).id("target")
         """##, trust: .user)
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 16, height: 16), trust: .user)
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         settle()
         let state = try XCTUnwrap((view.element(id: "target")?.renderObject as? LoomLayer)?.shader)
@@ -282,8 +274,7 @@ final class ShaderInstanceTests: XCTestCase {
         MetalView("quad", instances: [["key": "a", "x": x, "y": 4, "width": 2, "height": 2]]).frame(width: 64, height: 8).animation(duration: 1, curve: "linear").id("target")
         """#, trust: .user)
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 64, height: 8), trust: .user, rendersInitially: false)
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame)
         view.adoptBacking(of: window)
         window.contentView = view
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))

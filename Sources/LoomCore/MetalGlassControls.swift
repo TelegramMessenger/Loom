@@ -1,13 +1,9 @@
 import Foundation
+import LoomGeometry
 
 public struct MetalGlassSpring: Hashable, Sendable {
     public var response: Double
     public var dampingFraction: Double
-
-    public init(response: Double, dampingFraction: Double) {
-        self.response = response
-        self.dampingFraction = dampingFraction
-    }
 
     public static let lift = MetalGlassSpring(response: 0.2377, dampingFraction: 1.050)
     public static let drop = MetalGlassSpring(response: 0.2378, dampingFraction: 1.049)
@@ -592,7 +588,6 @@ public final class MetalGlassSegmentedLens {
         public var pressAnimationEndMove = 0.7853
         public var pressAnimationEndWideMove = 1.1
         public var wideWidthChange = 40.0
-        public init() {}
     }
 
     public struct FrameGrid: Sendable, Equatable {
@@ -629,11 +624,7 @@ public final class MetalGlassSegmentedLens {
 
         func knownIndex(_ x: Double) -> Int? {
             let tol = min(5e-4, period / 4)
-            var lo = 0, hi = known.count
-            while lo < hi {
-                let m = (lo + hi) / 2
-                if known[m] < x - tol { lo = m + 1 } else { hi = m }
-            }
+            let lo = known.prefixEnd { $0 < x - tol }
             return lo < known.count && abs(known[lo] - x) < tol ? lo : nil
         }
 
@@ -645,11 +636,7 @@ public final class MetalGlassSegmentedLens {
         public private(set) var live = false
 
         public func frame(after t: Double) -> Double {
-            var lo = 0, hi = known.count
-            while lo < hi {
-                let m = (lo + hi) / 2
-                if known[m] <= t + 1e-6 { lo = m + 1 } else { hi = m }
-            }
+            let lo = known.prefixEnd { $0 <= t + 1e-6 }
             if lo < known.count, lo > 0 || known[lo] - t < 1.5 * period { return known[lo] }
             if live { return .infinity }
             if let last = known.last, lo == known.count, abs(last - t) < 1e-6 { return t + period }
@@ -657,11 +644,7 @@ public final class MetalGlassSegmentedLens {
         }
 
         public func frame(before t: Double) -> Double {
-            var lo = 0, hi = known.count
-            while lo < hi {
-                let m = (lo + hi) / 2
-                if known[m] <= t { lo = m + 1 } else { hi = m }
-            }
+            let lo = known.prefixEnd { $0 <= t }
             if lo > 0, lo < known.count || t - known[lo - 1] < period { return known[lo - 1] }
             return origin + ((t - origin) / period).rounded(.down) * period
         }
@@ -692,11 +675,7 @@ public final class MetalGlassSegmentedLens {
             let j = ((t - callbackWindow - origin) / period).rounded(.up) + 1
             var t0 = origin + (j + Double(n)) * period
             if !known.isEmpty {
-                var lo = 0, hi = known.count
-                while lo < hi {
-                    let m = (lo + hi) / 2
-                    if known[m] < t0 { lo = m + 1 } else { hi = m }
-                }
+                let lo = known.prefixEnd { $0 < t0 }
                 let predicted = t0
                 for i in [lo - 1, lo] where i >= 0 && i < known.count && abs(known[i] - t0) < period / 2 { t0 = known[i] }
                 if live, t0 == predicted, lo < known.count { t0 = known[lo] }
@@ -706,11 +685,7 @@ public final class MetalGlassSegmentedLens {
 
         public func deliveredTarget(after t: Double, frames n: Int) -> Double {
             let u0 = origin + (((t - callbackWindow - origin) / period).rounded(.up) + 1) * period
-            var lo = 0, hi = known.count
-            while lo < hi {
-                let m = (lo + hi) / 2
-                if known[m] < u0 - period / 4 { lo = m + 1 } else { hi = m }
-            }
+            let lo = known.prefixEnd { $0 < u0 - period / 4 }
             guard lo < known.count, known[lo] - u0 < period / 2 else { return target(after: t, frames: n) }
             if lo + n < known.count { return known[lo + n] + startOffset }
             return known[known.count - 1] + Double(lo + n - known.count + 1) * period + startOffset
@@ -722,11 +697,7 @@ public final class MetalGlassSegmentedLens {
         }
 
         public func lastTarget(notAfter t: Double) -> Double? {
-            var lo = 0, hi = known.count
-            while lo < hi {
-                let m = (lo + hi) / 2
-                if known[m] <= t { lo = m + 1 } else { hi = m }
-            }
+            let lo = known.prefixEnd { $0 <= t }
             return lo > 0 ? known[lo - 1] : nil
         }
     }
@@ -827,7 +798,6 @@ public final class MetalGlassSegmentedLens {
     var clonesGrouped = false
     var stretch = MetalGlassLensStretch()
     public var stretchEnabled = true
-    public var hidStallRepeat = true
     var stallTargets: [Double] = []
     public var settleEpsilon = 0.265
     public var sizeSettleEpsilon: Double?
@@ -865,11 +835,6 @@ public final class MetalGlassSegmentedLens {
         platter.glowBaseSize = min(90, 1.5 * l.size.height)
         platter.releaseCutoff = MetalGlassPress.releaseCutoff(width: w)
         return platter
-    }
-
-    public var platterPressLead: Double {
-        get { platter.pressLead }
-        set { platter.pressLead = newValue }
     }
 
     public var platterPresentationLead: Double { frameGrid?.period ?? 1.0 / 160 }
@@ -1027,7 +992,7 @@ public final class MetalGlassSegmentedLens {
         var inFlight = false
         let wasDragging = dragging
         defer {
-            if let g = frameGrid, hidStallRepeat {
+            if let g = frameGrid {
                 stallTargets.removeAll { $0 < t - 1 }
                 if inFlight || wasDragging { stallTargets.append(g.target(after: t, frames: 2)) }
                 else { stallTargets += [g.target(after: t, frames: 1), g.target(after: t, frames: 2)] }

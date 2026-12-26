@@ -275,9 +275,7 @@ final class PortableRowMembersTests: XCTestCase {
         let held = LoomElementBacking(part, in: view)
         held.hide()
         timed.hide(for: 0)
-        let expired = expectation(description: "timed hide expired")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { expired.fulfill() }
-        wait(for: [expired], timeout: 2)
+        awaitMain(after: 0.02)
         XCTAssertEqual(surface.log, ["hide part"])
         held.show()
         XCTAssertEqual(surface.log, ["hide part", "show part"])
@@ -293,9 +291,7 @@ final class PortableRowMembersTests: XCTestCase {
         backing.hide(for: 0)
         backing.show()
         backing.hide()
-        let expired = expectation(description: "previous hide expired")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) { expired.fulfill() }
-        wait(for: [expired], timeout: 2)
+        awaitMain(after: 0.02)
         XCTAssertEqual(surface.log, ["hide part", "show part", "hide part"])
         backing.show()
         XCTAssertEqual(surface.log, ["hide part", "show part", "hide part", "show part"])

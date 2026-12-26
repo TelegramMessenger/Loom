@@ -6,9 +6,7 @@ import XCTest
 
 final class TextBoxHeightTests: XCTestCase {
     private func textHeight(_ source: String, width: CGFloat = 240) throws -> CGFloat {
-        let doc = try LoomCompiler.compile("VStack(alignment: .leading, spacing: 0) { \(source) }.frame(width: \(Int(width)), height: 400)")
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: width, height: 400))
-        view.updateNow()
+        let view = try rendered("VStack(alignment: .leading, spacing: 0) { \(source) }.frame(width: \(Int(width)), height: 400)", width: width, height: 400)
         var found: CGFloat?
         func visit(_ e: Element) {
             if found == nil, e.kind == .text { found = e.frame.height }

@@ -87,7 +87,7 @@ public enum LoomLayerPresentation {
         var c1: [Float] = [0, 0], c2: [Float] = [0, 0]
         function.getControlPoint(at: 1, values: &c1)
         function.getControlPoint(at: 2, values: &c2)
-        return LoomResidualCurve.bezier(fraction, Double(c1[0]), Double(c1[1]), Double(c2[0]), Double(c2[1]))
+        return LoomAnimationTiming.bezier(Double(c1[0]), Double(c1[1]), Double(c2[0]), Double(c2[1]), fraction)
     }
 
     private static func apply(_ animation: CAAnimation, parentTime: CFTimeInterval, inGroup: Bool = false, inherited: CFTimeInterval = 0.25, model: Geometry, to geometry: inout Geometry) {
@@ -197,7 +197,7 @@ extension LoomResidualCurve {
         var c1: [Float] = [0, 0], c2: [Float] = [0, 0]
         f.getControlPoint(at: 1, values: &c1)
         f.getControlPoint(at: 2, values: &c2)
-        return min(max(bezier(x, Double(c1[0]), Double(c1[1]), Double(c2[0]), Double(c2[1])), 0), 1)
+        return min(max(LoomAnimationTiming.bezier(Double(c1[0]), Double(c1[1]), Double(c2[0]), Double(c2[1]), x), 0), 1)
     }
 
     package static func spring(_ s: CASpringAnimation, _ t: Double) -> Double {

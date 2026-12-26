@@ -6,9 +6,7 @@ import XCTest
 
 final class ShotTests: XCTestCase {
     private func shot(_ source: String, _ steps: [String] = [], reading name: String? = nil) throws -> (picture: Data, value: Value?) {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let document = folder.appendingPathComponent("shot.loom"), picture = folder.appendingPathComponent("out.png")
         try Data(source.utf8).write(to: document)
         let options = try Options([document.path, "--size", "160x120"] + steps + ["--shot", picture.path])
@@ -61,13 +59,13 @@ final class ShotTests: XCTestCase {
         import time
         state first = 0 from time.now(1000, false)
         state now = 0 from time.now(1000)
-        Text("\\(now - first)")
+        state passed = 0
+        Text("\\(passed)").onChange(of: now) { passed = now - first }
         """
         let steps = Array(repeating: ["--wait", "0.5"], count: 5).flatMap { $0 }
         let before = Date().timeIntervalSince1970
         let first = try XCTUnwrap(shot(source, steps, reading: "first").value?.asDouble)
-        let now = try XCTUnwrap(shot(source, steps, reading: "now").value?.asDouble)
-        XCTAssertEqual(now - first, 2, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(shot(source, steps, reading: "passed").value?.asDouble), 2, accuracy: 0.001)
         XCTAssertLessThan(abs(first - before), 3_600)
     }
 

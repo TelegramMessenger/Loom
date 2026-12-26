@@ -3,7 +3,6 @@ import Foundation
 import XCTest
 
 final class ScopedImageBookTests: XCTestCase {
-    private final class Picture {}
     private final class Region { var isPurged = false }
     private typealias Book = LoomScopedImageBook<Picture, Region, String>
 

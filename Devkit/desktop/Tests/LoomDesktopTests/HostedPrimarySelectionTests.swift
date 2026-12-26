@@ -41,20 +41,11 @@ final class HostedPrimarySelectionTests: XCTestCase {
     override func tearDown() {
         editor.detach()
         (Screen.offerSelection, Screen.pasteSelection) = (offer, paste)
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (window, stage, page, view, editor) = (nil, nil, nil, nil, nil)
     }
 
-    private func settle() {
-        for _ in 0..<4 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
-    }
+    private func settle() { stageFrames(size, 4, step: 0.5) }
 
     private func point(_ index: Int) -> CGPoint {
         let caret = view.convert(editor.caretRect(at: index), to: nil)

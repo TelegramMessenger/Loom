@@ -28,10 +28,6 @@ extension LoomGallery {
         pages.first { $0.id == id }
     }
 
-    public static func browserItems(context: @escaping () -> LoomUIContext, prelude: String?, completion: LoomCompletionData, themes: [(name: String, theme: LoomTheme)] = [], configure: ((inout LoomEditorConfiguration) -> Void)? = nil) -> [LoomEditorBrowserItem] {
-        browserItems(pages, context: context, prelude: prelude, completion: completion, themes: themes, configure: configure)
-    }
-
     static let messageFinder = LoomGalleryPage(
         id: "game-message-finder",
         title: "Message Finder",

@@ -15,15 +15,6 @@ public struct LoomLazyTextFindRecord: Equatable {
     public let location: Int
     public let length: Int
     public let text: String
-
-    public init(key: Value, row: Int, path: [Int], location: Int, length: Int, text: String) {
-        self.key = key
-        self.row = row
-        self.path = path
-        self.location = location
-        self.length = length
-        self.text = text
-    }
 }
 
 public struct LoomLazyTextFindBuffer: Equatable {

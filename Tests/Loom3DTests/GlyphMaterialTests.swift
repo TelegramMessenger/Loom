@@ -8,12 +8,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class GlyphMaterialTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class GlyphMaterialTests: Loom3DTestCase {
     func testCompilerChecksGlyphMaterialsAndGrass() throws {
         XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#a08060\", alphabet: \"stone\", scale: 2, fill: 0.1, grain: 0.4)) }.frame(height: 100)"))
         XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\") { Mesh(.box).material(.glyphs(\"#a08060\", alphabet: .foliage)) }.frame(height: 100)"))
@@ -27,15 +22,14 @@ final class GlyphMaterialTests: XCTestCase {
     }
 
     func testGlyphMaterialsShareOneTableEntryPerDistinctLook() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         Scene3D(background: "#000") {
             Mesh(.box).material(.glyphs("#a08060", alphabet: "stone"))
             Mesh(.sphere).position([2, 0, 0]).material(.glyphs("#405060", alphabet: "stone"))
             Mesh(.box).position([4, 0, 0]).material(.glyphs("#a08060", alphabet: "wood", scale: 2))
             Mesh(.box).position([6, 0, 0]).color("#ffffff")
         }.frame(width: 200, height: 100)
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        """, width: 200, height: 100)
         view.startSources()
         view.updateNow()
         let scene = try XCTUnwrap(view.plugin(LoomScenePlugin.self)).scene
@@ -192,7 +186,7 @@ final class GlyphMaterialTests: XCTestCase {
 
     func testFootstepDustPuffsWithoutDocumentWork() throws {
         DemoRig3D.register(named: "rig.glb")
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state x = 0.0
         state events = 0
         on animationEvent(name, id, foot) { events += 1 }
@@ -200,8 +194,7 @@ final class GlyphMaterialTests: XCTestCase {
             Model("rig.glb").position([x, 0, 0]).play("idle").locomotion(walk: "walk", idle: "idle").footIK(["foot_L", "foot_R"], events: false, dust: "#c9b48a").id("hero")
             Mesh(.box).size([40, 0.2, 40]).position([0, -0.1, 0])
         }.frame(width: 300, height: 200)
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        """, width: 300, height: 200)
         view.startSources()
         view.updateNow()
         let p = try XCTUnwrap(view.plugin(LoomScenePlugin.self))

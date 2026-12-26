@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PagerTests: XCTestCase {
+final class PagerTests: ScreenTestCase {
     func testASwipeOverAStripThatBlocksPagingKeepsThePage() throws {
         func pages(_ strip: String, swipedAt y: CGFloat) throws -> [String] {
             let size = CGSize(width: 200, height: 200)
@@ -51,7 +51,8 @@ final class PagerTests: XCTestCase {
     }
 
     func testASwipeSettlesOnTheNearestPage() throws {
-        let document = try LoomCompiler.compile("""
+        let size = CGSize(width: 200, height: 200), point = CGPoint(x: 100, y: 100)
+        let screen = try open("""
         state page = 0
         Pager(selection: $page) {
             Rect().onTap { emit("tap", 0) }
@@ -59,33 +60,23 @@ final class PagerTests: XCTestCase {
             Rect().onTap { emit("tap", 2) }
         }.frame(width: 200, height: 200)
             .onChange { emit("page", newValue) }
-        """)
-        let size = CGSize(width: 200, height: 200), point = CGPoint(x: 100, y: 100)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
-        var events: [String] = []
-        screen.emitted = { name, args in
-            events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        screen.frame(size, scale: 1, time: 0)
+        """, size: size)
         screen.scroll(point, dx: -120, dy: 0, precise: true)
-        screen.down(CGPoint(x: 150, y: 100), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 150, y: 100), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 150, y: 100))
         XCTAssertEqual(events, ["tap 1"])
         screen.frame(size, scale: 1, time: 5)
         XCTAssertEqual(events, ["tap 1", "page 1"])
     }
 
     func testAPageThatWasLeftIsNotDrawn() throws {
-        let document = try LoomCompiler.compile("""
+        let size = CGSize(width: 200, height: 200), point = CGPoint(x: 100, y: 100)
+        let screen = try make("""
         state page = 0
         Pager(selection: $page) {
             VStack { Image("first").frame(width: 40, height: 40).offset(x: 170) }.fillWidth().fillHeight()
             VStack { Image("second").frame(width: 40, height: 40) }.fillWidth().fillHeight()
         }
-        """)
-        let size = CGSize(width: 200, height: 200), point = CGPoint(x: 100, y: 100)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        """, size: size)
         var drawn: [String] = []
         screen.draw { name, _, _ in
             drawn.append(name)
@@ -107,11 +98,9 @@ final class PagerTests: XCTestCase {
         XCTAssertEqual(pages(at: 6), ["second"])
     }
 
-    private let size = CGSize(width: 200, height: 200)
-    private var time = 0.0
 
     private func open(_ source: String, _ state: [String: Value] = [:], rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state, rightToLeft: rightToLeft)
+        let screen = try make(source, state, rightToLeft: rightToLeft)
         time = 0
         screen.clock.uptime = { [unowned self] in self.time }
         _ = painted(screen, after: 0)

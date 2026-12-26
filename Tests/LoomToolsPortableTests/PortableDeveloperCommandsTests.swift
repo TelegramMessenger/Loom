@@ -7,9 +7,7 @@ import XCTest
 
 final class PortableDeveloperCommandsTests: XCTestCase {
     private func makeDirectory(_ prefix: String = "loomc-dev") throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(prefix)-\(UUID().uuidString)", isDirectory: true)
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = try temporaryFolder()
         return url
     }
 

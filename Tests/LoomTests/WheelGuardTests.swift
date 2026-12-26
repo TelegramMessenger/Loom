@@ -4,13 +4,8 @@ import LoomCore
 import XCTest
 
 final class WheelGuardTests: XCTestCase {
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
-        func imageSize(_ element: Element) -> CGSize { .zero }
-    }
-
     private func views(_ source: String) throws -> (session: LoomLayoutSession, root: Element, inner: Element) {
-        let session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: Measurer())
+        let session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: ZeroMeasurer())
         let root = session.layout(in: CGSize(width: 100, height: 100))
         var inner: Element?
         root.forEachDescendant { if $0.style.id == "inner" { inner = $0 } }

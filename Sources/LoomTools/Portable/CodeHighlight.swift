@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 import LoomCompiler
 
 public struct LoomCodeDiagnostic: Equatable {
@@ -108,7 +109,7 @@ struct CodeTokenPages {
         var found: [LoomCodeToken] = []
         for page in pages[pageIndex(at: range.lowerBound)...] {
             guard page.start < range.upperBound else { break }
-            for token in page.tokens[page.tokens.firstPosition { NSMaxRange($0.range) + page.start > range.lowerBound }...] {
+            for token in page.tokens[page.tokens.prefixEnd { NSMaxRange($0.range) + page.start <= range.lowerBound }...] {
                 guard token.range.location + page.start < range.upperBound else { break }
                 found.append(token.moved(by: page.start))
             }
@@ -118,7 +119,7 @@ struct CodeTokenPages {
 
     func kind(at offset: Int) -> LoomCodeToken.Kind? {
         guard offset >= 0, offset < length, !pages.isEmpty else { return nil }
-        let page = pages[pageIndex(at: offset)], index = page.tokens.firstPosition { NSMaxRange($0.range) + page.start > offset }
+        let page = pages[pageIndex(at: offset)], index = page.tokens.prefixEnd { NSMaxRange($0.range) + page.start <= offset }
         return index < page.tokens.count && page.tokens[index].range.location + page.start <= offset ? page.tokens[index].kind : nil
     }
 
@@ -156,7 +157,7 @@ struct CodeTokenPages {
         return Change(range: NSRange(location: pages[low].start, length: self.end(of: high - 1) - pages[low].start), tokens: pages[low..<high].flatMap(\.placed), replaced: nil)
     }
 
-    private func pageIndex(at offset: Int) -> Int { max(0, pages.firstPosition { $0.start > offset } - 1) }
+    private func pageIndex(at offset: Int) -> Int { max(0, pages.prefixEnd { $0.start <= offset } - 1) }
 
     private func end(of page: Int) -> Int { page + 1 < pages.count ? pages[page + 1].start : length }
 
@@ -268,17 +269,6 @@ struct CodeTokenPages {
 
 private extension LoomCodeToken {
     func moved(by offset: Int) -> LoomCodeToken { LoomCodeToken(kind: kind, range: NSRange(location: range.location + offset, length: range.length)) }
-}
-
-extension Array {
-    func firstPosition(where matches: (Element) -> Bool) -> Int {
-        var low = 0, high = count
-        while low < high {
-            let middle = (low + high) / 2
-            if matches(self[middle]) { high = middle } else { low = middle + 1 }
-        }
-        return low
-    }
 }
 
 struct CodeRepaint: Equatable {

@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-import LoomUI
+@testable import LoomUI
 
 final class ModalMorphHandoffTests: XCTestCase {
     private final class Owner {}

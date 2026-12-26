@@ -4,49 +4,25 @@ import XCTest
 @testable import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 
-final class BusyModifierTests: XCTestCase {
-    var windows: [NSWindow] = []
-
+final class BusyModifierTests: LoomUITestCase {
     override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         LoomView.busyAnnouncementDelay = 0.25
+        super.tearDown()
     }
 
     private func makeView(_ body: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state taps = 0
         state rowTaps = 0
         state on = false
         state pending = false
         \(body)
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
-    }
-
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-    }
-
-    private func click(_ view: LoomView, _ p: CGPoint) {
-        view.mouseDown(with: event(view, .leftMouseDown, p))
-        view.mouseUp(with: event(view, .leftMouseUp, p))
+        """, width: 400, height: 300, encoded: true))
     }
 
     private func key(_ view: LoomView, _ characters: String, _ code: UInt16) {
         let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: view.window?.windowNumber ?? 0, context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!
         view.keyDown(with: e)
-    }
-
-    private func set(_ view: LoomView, _ name: String, _ value: Value) {
-        view.runtime.set(name, value)
-        view.updateNow()
     }
 
     private let row = """

@@ -63,11 +63,10 @@ final class KernelTests: XCTestCase {
     }
 
     func testMinAndMaxSkipNilInEitherPosition() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state out = [min(nil, 2), min(2, nil), max(nil, 2), min([nil, 3, 2]), max([nil, 2, 3])]
         VStack { Text("x") }
-        """)
-        let rt = LoomRuntime(document: doc, trust: .app)
+        """, trust: .app)
         _ = rt.flush()
         XCTAssertEqual(rt.value(of: "out"), .list([.int(2), .int(2), .int(2), .int(2), .int(3)]))
     }
@@ -355,13 +354,12 @@ final class KernelTests: XCTestCase {
     }
 
     func testAccumulatedListStaysOverTheStepLimitWhenTheExpressionGetsHot() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state n = 0
         state out = 0
         on collect(n) { out = reduce(range(n), [], (list, i) => list + [i]) }
         VStack { Text("steps") }
-        """)
-        let rt = LoomRuntime(document: doc, trust: .user)
+        """, trust: .user)
         _ = rt.flush()
         func overTheLimit(_ step: String) {
             rt.handle("collect", [.int(600)])

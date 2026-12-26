@@ -3,8 +3,6 @@ import Foundation
 import XCTest
 
 final class ImageReleaseModelTests: XCTestCase {
-    private final class Picture {}
-
     func testOnlyFiniteNonNegativeDelaysArm() {
         XCTAssertEqual(LoomImageReleasePlan.validDelay(0), 0)
         XCTAssertEqual(LoomImageReleasePlan.validDelay(2.5), 2.5)

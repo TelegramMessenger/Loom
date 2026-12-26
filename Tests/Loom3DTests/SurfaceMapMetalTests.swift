@@ -8,13 +8,8 @@ import Metal
 import XCTest
 @testable import Loom3D
 
-final class SurfaceMapMetalTests: XCTestCase {
+final class SurfaceMapMetalTests: Loom3DTestCase {
     private static let wide = 512, high = 256
-
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
 
     private func bricks() throws -> (color: Data, relief: Data, finish: Data) {
         let wide = Self.wide, high = Self.high
@@ -88,25 +83,7 @@ final class SurfaceMapMetalTests: XCTestCase {
             Model("\(name)").rotation([0.3, 0.8, 0.2])
         }.frame(width: \(Int(side)), height: \(Int(side)))
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: side, height: side), trust: .app)
-        view.updateNow()
-        let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
-        guard let still = plugin.still() else { throw XCTSkip("Metal is unavailable") }
-        defer { still.removeFromSuperlayer() }
-        let contents = try XCTUnwrap(still.contents) as! CGImage
-        var metal = [UInt8](try XCTUnwrap(contents.dataProvider?.data) as Data)
-        for i in stride(from: 0, to: metal.count, by: 4) { metal.swapAt(i, i + 2) }
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app), driver = SceneDriver3D(trust: .app)
-        driver.scene.modelResolver = { _, _ in asset }
-        _ = runtime.flush()
-        var found = runtime.root.kind == .scene3D ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { found = $0 } }
-        let container = try XCTUnwrap(found)
-        container.frame = CGRect(x: 0, y: 0, width: side, height: side)
-        driver.sync(container)
-        XCTAssertTrue(driver.draw(width: contents.width, height: contents.height))
-        XCTAssertEqual(metal.count, driver.pixels.count)
-        return (metal, driver.pixels)
+        return try bothPictures(source, asset, side: side)
     }
 
     private func difference(_ a: [UInt8], _ b: [UInt8]) -> Double {

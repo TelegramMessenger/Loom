@@ -8,7 +8,7 @@ package enum LoomCubeTurnPlan {
     package static let keyTimes = (0...samples).map { Double($0) / Double(samples) }
     private static let fractions = (0..<samples).map { step in
         let midpoint = (Double(step) + 0.5) / Double(samples)
-        return CGFloat(LoomResidualCurve.bezier(midpoint, 0.42, 0, 0.58, 1))
+        return CGFloat(LoomAnimationTiming.bezier(0.42, 0, 0.58, 1, midpoint))
     }
 
     package static func frames<T>(from: CGFloat, to: CGFloat, pose: (CGFloat) -> T) -> [T] {

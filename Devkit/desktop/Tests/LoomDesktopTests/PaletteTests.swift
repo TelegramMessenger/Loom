@@ -1,4 +1,3 @@
-@testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCore
 import LoomUI
@@ -26,8 +25,7 @@ final class PaletteTests: XCTestCase {
     }
 
     func testAThemeFileReplacesASystemColour() throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".json")
         try Data(##"{"Mine": {"colors": {"systemOrange": "#102030"}, "fonts": {}, "isDark": false}}"##.utf8).write(to: file)
         XCTAssertEqual(try Palette(file: file, name: "Mine").ink(.token("systemOrange"))?.packed, 0x1020_30ff)
     }
@@ -89,8 +87,7 @@ final class PaletteTests: XCTestCase {
         XCTAssertEqual(mono.family, Palette.monospaced)
         XCTAssertFalse(mono.tabular)
 
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".json")
         try Data(##"{"Bad": {"colors": {"accent": "#123"}, "fonts": {}, "isDark": false}}"##.utf8).write(to: file)
         XCTAssertThrowsError(try Palette(file: file, name: "Bad"))
     }

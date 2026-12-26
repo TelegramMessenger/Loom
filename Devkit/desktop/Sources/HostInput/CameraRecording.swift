@@ -3,7 +3,6 @@ import Foundation
 import PlatformServices
 
 package final class HiddenPreview: PlatformVideoSurface {
-    package init() {}
     package func show(_ frame: PlatformVideoFrame) {}
     package func clear() {}
 }

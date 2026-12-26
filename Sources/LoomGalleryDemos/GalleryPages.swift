@@ -3,6 +3,51 @@ import LoomCore
 import LoomTools
 
 extension LoomGallery {
+    private static let demo = #"""
+component Demo(title, note) {
+    VStack(spacing: 6, alignment: .leading) {
+        Text(title).font(.headline)
+        Text(note).font(.caption).color(.secondary)
+        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
+    }
+}
+"""#
+
+    private static let bodies = #"""
+state balls = [0, 1, 2, 3, 4]
+state next = 5
+state hits = 0
+state rests = 0
+state over = true
+state name = ""
+state alerts = true
+state drops = 0
+
+on collide(a, b, speed) { if speed > 300 { hits += 1 } }
+on settle() { rests += 1 }
+
+"""#
+
+    private static let shapes = #"""
+voxels sprout(palette: ["g": "#4caf50", "d": "#2e7d32", "b": "#8d6e63", "o": "#ff9f43"], size: [3, 4, 3], data: """
+... .b. ...
+... .b. ...
+.g. gdg .g.
+... .o. ...
+""", scale: 0.35)
+
+state spin = true
+state picked = "Click a shape"
+state dark = false
+state sounds = true
+state volume = 0.6
+state saved = 0
+state name = ""
+
+on tap3d(id, x, y, z) { picked = id == "" ? "Ground at \(round(x)), \(round(z))" : "Picked \(id)" }
+
+"""#
+
     static let layout = LoomGalleryPage(id: "layout", title: "Layout", summary: "Stacks, Grid, LazyGrid reflow, List with sticky headers and swipe actions, ScrollView, Pager, Wrap", source: #"""
 title "Layout"
 state columns = 3
@@ -13,13 +58,7 @@ state chats = [["id": 0, "name": "Pinned", "header": true], ["id": 1, "name": "S
 state swiped = ""
 state tags = ["Swift", "Rust", "Loom", "AppKit", "macOS", "Metal", "Core Animation", "Fast"]
 
-component Demo(title, note) {
-    VStack(spacing: 6, alignment: .leading) {
-        Text(title).font(.headline)
-        Text(note).font(.caption).color(.secondary)
-        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
-    }
-}
+\#(demo)
 
 component Tag(label) {
     Text(label).font(.caption).padding(h: 10, v: 5).background(.accent, opacity: 0.12).color(.accent).cornerRadius(12)
@@ -157,13 +196,7 @@ state link = ""
 state likes = 1280
 state emojiFile = ""
 
-component Demo(title, note) {
-    VStack(spacing: 6, alignment: .leading) {
-        Text(title).font(.headline)
-        Text(note).font(.caption).color(.secondary)
-        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
-    }
-}
+\#(demo)
 
 ScrollView {
     VStack(spacing: 22, alignment: .leading) {
@@ -285,13 +318,7 @@ state focus = "Press Tab to move focus"
 
 on chosen(value) { picked = "Picked \(value)" }
 
-component Demo(title, note) {
-    VStack(spacing: 6, alignment: .leading) {
-        Text(title).font(.headline)
-        Text(note).font(.caption).color(.secondary)
-        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
-    }
-}
+\#(demo)
 
 ScrollView {
     VStack(spacing: 22, alignment: .leading) {
@@ -441,13 +468,7 @@ component Waveform(peaks, width = 200, height = 34, from = 0, to = nil, progress
 
 func chartPath(values, w, h) = join(map(values, (v, i) => (i == 0 ? "M" : "L") + str(i * w / (count(values) - 1)) + " " + str(h - v * h / 45)), " ")
 
-component Demo(title, note) {
-    VStack(spacing: 6, alignment: .leading) {
-        Text(title).font(.headline)
-        Text(note).font(.caption).color(.secondary)
-        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
-    }
-}
+\#(demo)
 
 component Swatch(label) {
     VStack(spacing: 6) {
@@ -567,13 +588,7 @@ state expanded = false
 state progress = 0.5
 state count = 0
 
-component Demo(title, note) {
-    VStack(spacing: 6, alignment: .leading) {
-        Text(title).font(.headline)
-        Text(note).font(.caption).color(.secondary)
-        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
-    }
-}
+\#(demo)
 
 component Chip(n) {
     ZStack { Text("\(n)").font(.headline).color(.accentText) }.frame(width: 44, height: 44).background(hsl(n * 47 % 360, 60, 55)).cornerRadius(10)
@@ -670,13 +685,7 @@ state lottie = "business_hours"
 state sticker = ""
 state video = ""
 
-component Demo(title, note) {
-    VStack(spacing: 6, alignment: .leading) {
-        Text(title).font(.headline)
-        Text(note).font(.caption).color(.secondary)
-        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
-    }
-}
+\#(demo)
 
 component Tile(label) {
     VStack(spacing: 6) {
@@ -744,25 +753,8 @@ ScrollView {
 title "Loom2D"
 import p2d
 
-state balls = [0, 1, 2, 3, 4]
-state next = 5
-state hits = 0
-state rests = 0
-state over = true
-state name = ""
-state alerts = true
-state drops = 0
-
-on collide(a, b, speed) { if speed > 300 { hits += 1 } }
-on settle() { rests += 1 }
-
-component Demo(title, note) {
-    VStack(spacing: 6, alignment: .leading) {
-        Text(title).font(.headline)
-        Text(note).font(.caption).color(.secondary)
-        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
-    }
-}
+\#(bodies)
+\#(demo)
 
 ScrollView {
     VStack(spacing: 22, alignment: .leading) {
@@ -800,25 +792,8 @@ ScrollView {
 title "Loom2D with native views"
 import p2d
 
-state balls = [0, 1, 2, 3, 4]
-state next = 5
-state hits = 0
-state rests = 0
-state over = true
-state name = ""
-state alerts = true
-state drops = 0
-
-on collide(a, b, speed) { if speed > 300 { hits += 1 } }
-on settle() { rests += 1 }
-
-component Demo(title, note) {
-    VStack(spacing: 6, alignment: .leading) {
-        Text(title).font(.headline)
-        Text(note).font(.caption).color(.secondary)
-        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
-    }
-}
+\#(bodies)
+\#(demo)
 
 ScrollView {
     VStack(spacing: 22, alignment: .leading) {
@@ -855,30 +830,8 @@ ScrollView {
 title "Loom3D"
 import g3d
 
-voxels sprout(palette: ["g": "#4caf50", "d": "#2e7d32", "b": "#8d6e63", "o": "#ff9f43"], size: [3, 4, 3], data: """
-... .b. ...
-... .b. ...
-.g. gdg .g.
-... .o. ...
-""", scale: 0.35)
-
-state spin = true
-state picked = "Click a shape"
-state dark = false
-state sounds = true
-state volume = 0.6
-state saved = 0
-state name = ""
-
-on tap3d(id, x, y, z) { picked = id == "" ? "Ground at \(round(x)), \(round(z))" : "Picked \(id)" }
-
-component Demo(title, note) {
-    VStack(spacing: 6, alignment: .leading) {
-        Text(title).font(.headline)
-        Text(note).font(.caption).color(.secondary)
-        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
-    }
-}
+\#(shapes)
+\#(demo)
 
 ScrollView {
     VStack(spacing: 22, alignment: .leading) {
@@ -916,30 +869,8 @@ ScrollView {
 title "Loom3D with native views"
 import g3d
 
-voxels sprout(palette: ["g": "#4caf50", "d": "#2e7d32", "b": "#8d6e63", "o": "#ff9f43"], size: [3, 4, 3], data: """
-... .b. ...
-... .b. ...
-.g. gdg .g.
-... .o. ...
-""", scale: 0.35)
-
-state spin = true
-state picked = "Click a shape"
-state dark = false
-state sounds = true
-state volume = 0.6
-state saved = 0
-state name = ""
-
-on tap3d(id, x, y, z) { picked = id == "" ? "Ground at \(round(x)), \(round(z))" : "Picked \(id)" }
-
-component Demo(title, note) {
-    VStack(spacing: 6, alignment: .leading) {
-        Text(title).font(.headline)
-        Text(note).font(.caption).color(.secondary)
-        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
-    }
-}
+\#(shapes)
+\#(demo)
 
 ScrollView {
     VStack(spacing: 22, alignment: .leading) {
@@ -1053,13 +984,7 @@ func label(n) = n == 0 ? "All done" : plural(n, "# task left", "# tasks left")
 
 on reset() { count = 0; todos = map(todos, t => ["id": t.id, "title": t.title, "done": false]) }
 
-component Demo(title, note) {
-    VStack(spacing: 6, alignment: .leading) {
-        Text(title).font(.headline)
-        Text(note).font(.caption).color(.secondary)
-        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
-    }
-}
+\#(demo)
 
 component Swatch(token) {
     VStack(spacing: 4) {
@@ -1161,13 +1086,7 @@ async func simulateFetch(delayMs) {
     return "Profile #\(fetchedCount + 1) loaded"
 }
 
-component Demo(title, note) {
-    VStack(spacing: 6, alignment: .leading) {
-        Text(title).font(.headline)
-        Text(note).font(.caption).color(.secondary)
-        VStack(spacing: 10, alignment: .leading) { content }.padding(14).background(.card).cornerRadius(14).fillWidth()
-    }
-}
+\#(demo)
 
 ScrollView {
     VStack(spacing: 22, alignment: .leading) {

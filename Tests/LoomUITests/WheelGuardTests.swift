@@ -4,24 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class WheelGuardTests: XCTestCase {
-    private var window: NSWindow?
-    private var ignoredOcclusion = false
-
-    override func setUp() {
-        super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-    }
-
-    override func tearDown() {
-        window?.contentView = nil
-        window?.close()
-        window = nil
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        super.tearDown()
-    }
-
+final class WheelGuardTests: VisibleWindowTestCase {
     private func pagerSource(_ overlay: String) -> String {
         """
         state page = 0
@@ -36,9 +19,8 @@ final class WheelGuardTests: XCTestCase {
     }
 
     private func make(_ source: String) throws -> LoomView {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 330), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 330))
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
+        let view = try loomView(source, width: 400, height: 330)
         view.hostedViewsFollowScroll = true
         window.contentView = view
         self.window = window

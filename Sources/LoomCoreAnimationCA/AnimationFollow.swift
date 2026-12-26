@@ -97,10 +97,9 @@ package final class LoomFollowedOpacity {
 
     package static func apply(_ value: Float, to layer: CALayer, previous: inout Float?) {
         guard let next = LoomOpacityFollow.next(value, shown: layer.opacity, held: &previous) else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layer.opacity = next
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 
@@ -116,10 +115,9 @@ package struct LoomFollowScale {
     package func apply(to layer: CALayer) {
         let scaled = CATransform3D(transform)
         guard !CATransform3DEqualToTransform(layer.transform, scaled) else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layer.transform = scaled
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 
@@ -444,12 +442,9 @@ package enum LoomNativeFollow {
             return []
         }
         guard let turn = LoomFollowedTurn(stops, times: keys, from: rest, curves: (functions ?? []).map(controls)) else { return [] }
-        let a = CAKeyframeAnimation(keyPath: "transform")
-        a.values = turn.angles.map { NSValue(caTransform3D: CATransform3D(g.turned(by: $0))) }
-        a.keyTimes = turn.times.map { NSNumber(value: $0) }
+        let a = CAKeyframeAnimation("transform", values: turn.angles.map { NSValue(caTransform3D: CATransform3D(g.turned(by: $0))) }, times: turn.times.map { NSNumber(value: $0) }, seconds: copy.duration)
         a.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .linear), count: turn.angles.count - 1)
         a.isAdditive = true
-        a.duration = copy.duration
         a.beginTime = copy.beginTime
         a.repeatCount = copy.repeatCount
         a.autoreverses = copy.autoreverses

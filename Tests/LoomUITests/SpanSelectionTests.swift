@@ -103,11 +103,9 @@ final class SpanSelectionTests: XCTestCase {
     }
 
     func testDoubleClickDragKeepsTheDraggedWordsOnMouseUp() throws {
-        let document = try LoomCompiler.compile("""
+        let view = try rendered("""
         Text("alpha bravo gamma").font(size: 14).selectable().id("body")
-        """)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 300, height: 40))
-        view.updateNow()
+        """, width: 300, height: 40)
         let element = try XCTUnwrap(view.element(id: "body"))
         let box = try XCTUnwrap(view.textBox(element))
         let frame = view.rect(of: element)
@@ -125,9 +123,7 @@ final class SpanSelectionTests: XCTestCase {
 
     func testDoubleClickSelectsAWholeEmoji() throws {
         for (text, emoji) in [("I ❤️ it", "❤️"), ("a 👨‍👩‍👧 b", "👨‍👩‍👧"), ("ok ☺️", "☺️")] {
-            let document = try LoomCompiler.compile("Text(\"\(text)\").font(size: 14).selectable().id(\"body\")")
-            let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 300, height: 40))
-            view.updateNow()
+            let view = try rendered("Text(\"\(text)\").font(size: 14).selectable().id(\"body\")", width: 300, height: 40)
             let element = try XCTUnwrap(view.element(id: "body"))
             let box = try XCTUnwrap(view.textBox(element))
             let frame = view.rect(of: element)

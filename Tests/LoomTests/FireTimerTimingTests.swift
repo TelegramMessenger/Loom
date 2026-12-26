@@ -1,5 +1,5 @@
 import XCTest
-import LoomCore
+@testable import LoomCore
 
 final class FireTimerTimingTests: XCTestCase {
     func testPaletteStepUsesOnlyAdjacentRGBComponents() {

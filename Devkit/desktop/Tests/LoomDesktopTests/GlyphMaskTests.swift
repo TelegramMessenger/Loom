@@ -5,13 +5,7 @@ import LoomCore
 import LoomUI
 import XCTest
 
-final class GlyphMaskTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-        DesktopStage.install()
-    }
-
+final class GlyphMaskTests: DesktopStageTextTestCase {
     private func font(_ size: Int, features: [String] = []) -> LoomFont {
         LoomTextMeasure.font(.record(["size": .int(size), "weight": .string("bold"), "design": .string("rounded"), "features": .list(features.map(Value.string))]))
     }

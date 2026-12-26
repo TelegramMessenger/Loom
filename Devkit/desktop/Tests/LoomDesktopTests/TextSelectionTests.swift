@@ -51,8 +51,7 @@ final class TextSelectionTests: XCTestCase {
                     byte += letter.utf8.count
                     for part in [0.1, 0.4, 0.6, 0.9] {
                         let p = CGPoint(x: rect.minX + rect.width * part, y: rect.midY)
-                        screen.down(p, button: 0, clicks: 2, modifiers: 0)
-                        screen.up(p, button: 0, clicks: 2, modifiers: 0)
+                        screen.click(p, clicks: 2)
                         XCTAssertEqual(screen.selectedText, word, "\(letter) at \(part)")
                     }
                 }
@@ -81,11 +80,10 @@ final class TextSelectionTests: XCTestCase {
         }.frame(width: 300, height: 160, alignment: .topLeading)
         """), title: "", size: size, state: [:])
         var taps = 0
-        screen.emitted = { name, _ in taps += name == "tap" ? 1 : 0; return true }
+        screen.hear { name, _ in taps += name == "tap" ? 1 : 0 }
         screen.frame(size, scale: 1, time: 0)
         func press(_ p: CGPoint, clicks: Int = 1, modifiers: UInt32 = 0) {
-            screen.down(p, button: 0, clicks: clicks, modifiers: modifiers)
-            screen.up(p, button: 0, clicks: clicks, modifiers: modifiers)
+            screen.click(p, clicks: clicks, modifiers: modifiers)
             screen.frame(size, scale: 1, time: 0)
         }
         func place(_ id: String, _ range: Range<Int>) throws -> CGRect {
@@ -115,9 +113,7 @@ final class TextSelectionTests: XCTestCase {
     }
 
     private func shot(_ colors: String, active: Bool = true, dark: Bool = false) throws -> Data {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let theme = folder.appendingPathComponent("theme.json"), page = folder.appendingPathComponent("page.loom"), image = folder.appendingPathComponent("page.png")
         try Data("{\"Mine\": {\"isDark\": \(dark), \"fonts\": {}, \"colors\": {\(colors)}}}".utf8).write(to: theme)
         try Data("Text(\"one two three\").selectable().frame(width: 200, height: 40)".utf8).write(to: page)
@@ -165,9 +161,7 @@ final class TextSelectionTests: XCTestCase {
     }
 
     func testMultiLineSelectedTextFillsOneRoundedShapeAcrossLineGap() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let theme = folder.appendingPathComponent("theme.json"), page = folder.appendingPathComponent("page.loom"), image = folder.appendingPathComponent("page.png")
         try Data(##"{"Mine": {"isDark": false, "fonts": {}, "colors": {"text": "#000000", "selection": "#ff0000"}}}"##.utf8).write(to: theme)
         try Data(##"Text("First line of text\nSecond").fontSize(20).lineHeight(1.6).selectable().frame(width: 240, height: 80).background("#ffffff")"##.utf8).write(to: page)
@@ -191,9 +185,7 @@ final class TextSelectionTests: XCTestCase {
     }
 
     func testASelectedBlankLineJoinsTheLinesAroundIt() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let theme = folder.appendingPathComponent("theme.json"), page = folder.appendingPathComponent("page.loom"), image = folder.appendingPathComponent("page.png")
         try Data(##"{"Mine": {"isDark": false, "fonts": {}, "colors": {"selection": "#ff0000"}}}"##.utf8).write(to: theme)
         try Data(##"Text("some words here\n\nand more").font(size: 16).selectable().frame(width: 240, height: 80).background("#ffffff")"##.utf8).write(to: page)

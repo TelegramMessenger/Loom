@@ -1,6 +1,6 @@
 import XCTest
 @testable import LoomUI
-import LoomCore
+@testable import LoomCore
 
 final class KeyframeMirrorSamplingTests: XCTestCase {
     func testSampleEmptySingleAndClamped() {

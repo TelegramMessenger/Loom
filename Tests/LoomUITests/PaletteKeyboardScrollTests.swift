@@ -49,9 +49,7 @@ final class PaletteKeyboardScrollTests: XCTestCase {
         let list = try XCTUnwrap(findList(in: XCTUnwrap(panel.contentView)))
         for (delta, index) in [(-1, 79), (1, 0)] {
             palette.move(delta)
-            let update = expectation(description: "Selection updated")
-            DispatchQueue.main.async { update.fulfill() }
-            wait(for: [update], timeout: 1)
+            awaitMain()
             let row = try XCTUnwrap(list.element(id: "pal.\(index)"))
             let frame = list.absoluteFrame(row)
             XCTAssertEqual(palette.selectedIndex, index)

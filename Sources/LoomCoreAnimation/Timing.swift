@@ -84,11 +84,7 @@ public struct LoomAnimationTiming: Hashable {
             let m = max(0.001, mass)
             let w0 = sqrt(max(0, stiffness) / m)
             let zeta = damping / (2 * sqrt(max(0.0001, stiffness * m)))
-            if zeta < 1 {
-                let wd = w0 * sqrt(1 - zeta * zeta)
-                return 1 - exp(-zeta * w0 * time) * (cos(wd * time) + zeta * w0 / wd * sin(wd * time))
-            }
-            return 1 - exp(-w0 * time) * (1 + w0 * time)
+            return 1 - LoomResidualCurve.remaining(omega: w0, damping: zeta, at: time)
         }
     }
 
@@ -107,6 +103,8 @@ public struct LoomAnimationTiming: Hashable {
     }
 
     public static func bezier(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ x: Double) -> Double {
+        guard x > 0 else { return 0 }
+        guard x < 1 else { return 1 }
         func coord(_ t: Double, _ a: Double, _ b: Double) -> Double {
             let u = 1 - t
             return 3 * u * u * t * a + 3 * u * t * t * b + t * t * t
@@ -128,6 +126,18 @@ public struct LoomAnimationTiming: Hashable {
             }
         }
         return coord(t, y1, y2)
+    }
+
+    package static func snappingBezier(_ x1: Double, _ y1: Double, _ x2: Double, _ y2: Double, _ x: Double) -> Double {
+        func coord(_ t: Double, _ a: Double, _ b: Double) -> Double { (((1 - 3 * b + 3 * a) * t + (3 * b - 6 * a)) * t + 3 * a) * t }
+        var t = x
+        for _ in 0..<4 {
+            let slope = 3 * (1 - 3 * x2 + 3 * x1) * t * t + 2 * (3 * x2 - 6 * x1) * t + 3 * x1
+            if slope == 0 { break }
+            t -= (coord(t, x1, x2) - x) / slope
+        }
+        let value = coord(t, y1, y2)
+        return value >= 0.997 ? 1 : value
     }
 
     public var isLinear: Bool {

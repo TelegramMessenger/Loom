@@ -86,14 +86,8 @@ final class PendingRevealHostTests: XCTestCase {
         }
     }
 
-    private func turn() {
-        let turn = expectation(description: "turn")
-        DispatchQueue.main.async { turn.fulfill() }
-        wait(for: [turn], timeout: 20)
-    }
-
     private func settle(_ screen: Screen, file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<4 { turn() }
+        for _ in 0..<4 { awaitMain() }
         XCTAssertFalse(screen.pendingRevealScheduled, file: file, line: line)
         XCTAssertFalse(screen.isPlacingMinimalReveal, file: file, line: line)
     }
@@ -202,7 +196,7 @@ final class PendingRevealHostTests: XCTestCase {
         let screen = try Screen()
         screen.place("row-9")
         screen.isPlacingMinimalReveal = true
-        turn()
+        awaitMain()
         XCTAssertEqual(screen.log, ["scroll 200", "done row-9"])
         XCTAssertTrue(screen.isPlacingMinimalReveal)
     }

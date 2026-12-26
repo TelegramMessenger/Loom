@@ -3,21 +3,9 @@
 import LoomCompiler
 import XCTest
 
-final class PressRuleTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
+final class PressRuleTests: ScreenTestCase {
+    override var holdsClock: Bool { true }
     private let start = CGPoint(x: 100, y: 100)
-    private var events: [String] = []
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
 
     private func press(_ screen: Screen, _ points: CGPoint..., clicks: Int = 1) -> [String] {
         events = []
@@ -37,8 +25,7 @@ final class PressRuleTests: XCTestCase {
         XCTAssertEqual(press(screen, start, far, start, clicks: 2), [])
         XCTAssertEqual(press(screen, start), ["tap"])
         events = []
-        screen.down(start, button: 0, clicks: 1, modifiers: 0)
-        screen.up(far, button: 0, clicks: 1, modifiers: 0)
+        screen.click(start, to: far)
         XCTAssertEqual(events, ["tap"])
     }
 
@@ -60,8 +47,7 @@ final class PressRuleTests: XCTestCase {
         XCTAssertEqual(press(screen, start, far), [])
         XCTAssertNil(screen.pointerPress)
         #if os(macOS)
-        screen.down(start, button: 0, clicks: 2, modifiers: 2)
-        screen.up(start, button: 0, clicks: 2, modifiers: 2)
+        screen.click(start, clicks: 2, modifiers: 2)
         XCTAssertEqual(events, ["double"])
         #endif
         screen.down(start, button: 0, clicks: 1, modifiers: 0)

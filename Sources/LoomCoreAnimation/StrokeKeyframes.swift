@@ -19,40 +19,7 @@ public struct StrokeKeyframes: Equatable, Sendable {
         public static let easeInOut = Easing(x1: 0.42, y1: 0, x2: 0.58, y2: 1)!
 
         public func value(at progress: Double) -> Double {
-            if progress <= 0 { return 0 }
-            if progress >= 1 { return 1 }
-            return Easing.bezier(parameter(for: progress), y1, y2)
-        }
-
-        private func parameter(for x: Double) -> Double {
-            var s = x
-            for _ in 0..<8 {
-                let error = Easing.bezier(s, x1, x2) - x
-                if abs(error) < 1e-12 { return s }
-                let slope = Easing.slope(s, x1, x2)
-                if abs(slope) < 1e-9 { break }
-                s -= error / slope
-            }
-            var low = 0.0
-            var high = 1.0
-            s = x
-            for _ in 0..<64 {
-                let value = Easing.bezier(s, x1, x2)
-                if abs(value - x) < 1e-12 { return s }
-                if value < x { low = s } else { high = s }
-                s = (low + high) / 2
-            }
-            return s
-        }
-
-        private static func bezier(_ s: Double, _ p1: Double, _ p2: Double) -> Double {
-            let inverse = 1 - s
-            return 3 * inverse * inverse * s * p1 + 3 * inverse * s * s * p2 + s * s * s
-        }
-
-        private static func slope(_ s: Double, _ p1: Double, _ p2: Double) -> Double {
-            let inverse = 1 - s
-            return 3 * inverse * inverse * p1 + 6 * inverse * s * (p2 - p1) + 3 * s * s * (1 - p2)
+            LoomAnimationTiming.bezier(x1, y1, x2, y2, progress)
         }
     }
 

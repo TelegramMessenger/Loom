@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+@testable import LoomCore
 @testable import LoomUI
 
 final class BitmapPlanTests: XCTestCase {

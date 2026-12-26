@@ -36,8 +36,6 @@ public struct TabGroupPoses {
     private var centers: [ObjectIdentifier: CGFloat] = [:]
     private var pixelScale: CGFloat = 0
 
-    public init() {}
-
     public subscript(_ item: ObjectIdentifier) -> Pose { poses[item] ?? Pose() }
 
     public mutating func set(_ item: ObjectIdentifier, offset: CGFloat?, scale: CGFloat?) -> Bool {

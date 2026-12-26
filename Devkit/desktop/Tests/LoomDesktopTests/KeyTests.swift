@@ -4,17 +4,13 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class KeyTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 100)
-    private var events: [String] = []
+final class KeyTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 100) }
 
     override func tearDown() { (Desktop.screen, Desktop.back) = (nil, nil) }
 
     private func show(_ screen: Screen) -> Screen {
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         Desktop.screen = screen
         return screen
@@ -26,13 +22,11 @@ final class KeyTests: XCTestCase {
     }
 
     private func open(_ source: String) throws -> Screen {
-        show(try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:]))
+        show(try make(source))
     }
 
     private func openWithPass(_ source: String) throws -> Screen {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let library = #"""
         [{"name":"ui","summary":"","functions":[{"name":"pass","summary":"","kind":"action","access":"user"}, {"name":"unfocus","summary":"","kind":"action","access":"user"},
         {"name":"focus","summary":"","kind":"action","access":"user","parameters":["id","selectAll"],"parameterTypes":["string","bool"],"optional":1}]}]
@@ -42,8 +36,6 @@ final class KeyTests: XCTestCase {
         }
         return show(try Screen(Options([folder.appendingPathComponent("screen.loom").path, "--prelude", folder.appendingPathComponent("prelude.loom").path])))
     }
-
-    private var time = 1.0
 
     private func frame(_ screen: Screen, after seconds: Double) {
         time += seconds
@@ -195,8 +187,7 @@ final class KeyTests: XCTestCase {
         child.edit(2, session: session, range: nil, text: "", selected: nil)
         XCTAssertEqual(try press("f", modifiers: 18), ["window search"])
         window.move(CGPoint(x: 100, y: 50), held: false)
-        window.down(CGPoint(x: 100, y: 50), button: 1, clicks: 1, modifiers: 0)
-        window.up(CGPoint(x: 100, y: 50), button: 1, clicks: 1, modifiers: 0)
+        window.click(CGPoint(x: 100, y: 50), button: 1)
         XCTAssertNotNil(child.openMenu)
         XCTAssertEqual(try press("f", modifiers: 18), [])
     }
@@ -209,8 +200,7 @@ final class KeyTests: XCTestCase {
         func first() -> [String] {
             events = []
             screen.frame(size, scale: 1, time: 1)
-            screen.down(CGPoint(x: 100, y: 10), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: 100, y: 10), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: 100, y: 10))
             return events
         }
         XCTAssertEqual(try press("end"), ["end"])
@@ -286,9 +276,7 @@ final class KeyTests: XCTestCase {
         XCTAssertEqual(list.scrollOffset.y, page)
         _ = try press("down")
         XCTAssertEqual(list.scrollOffset.y, page + 40)
-        let override = LoomStandardLibrary.reduceMotionOverride
-        LoomStandardLibrary.reduceMotionOverride = true
-        defer { LoomStandardLibrary.reduceMotionOverride = override }
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         _ = try press("pagedown")
         frame(screen, after: 1)
         XCTAssertEqual(list.scrollOffset.y, page * 2 + 40)
@@ -301,8 +289,7 @@ final class KeyTests: XCTestCase {
         frame(screen, after: 0.05)
         let caught = list.scrollOffset.y
         XCTAssertLessThan(caught, list.pageDistance - 1)
-        screen.down(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 100, y: 50))
         settle(screen)
         XCTAssertEqual(list.scrollOffset.y, caught, accuracy: 0.01)
     }

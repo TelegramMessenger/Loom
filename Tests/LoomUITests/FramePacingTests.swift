@@ -5,19 +5,10 @@ import XCTest
 @testable import LoomCoreAnimation
 @testable import LoomUI
 
-final class FramePacingTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override class func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
+final class FramePacingTests: LoomUITestCase {
     override func tearDown() {
         LoomFramePacing.mode = .auto
         LoomFramePacing.systemCapped = false
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         super.tearDown()
     }
 
@@ -308,13 +299,8 @@ final class FramePacingTests: XCTestCase {
     }
 
     private func makeView(source: String = #"Rect().frame(height: 100)"#) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
+        let view = try loomView(source, width: 300, height: 400, encoded: true)
+        shown(view)
         let clock = LoomFrameClock(view: view)
         clock.visibilityOverride = true
         view.frameClock = clock
@@ -400,28 +386,20 @@ final class FramePacingTests: XCTestCase {
         return (view, try XCTUnwrap(scroll))
     }
 
-    private func wheel(phase: Int64, y: Int32 = 0, momentum: Int64 = 0) throws -> NSEvent {
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: y, wheel2: 0, wheel3: 0))
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        return try XCTUnwrap(NSEvent(cgEvent: cg))
-    }
-
     func testScrolledDistanceDoesNotDependOnTheTickRate() throws {
         guard #available(macOS 14.0, *) else { return }
         var distances: [CGFloat] = []
         for ticksPerEvents in [1, 2] {
             let (view, e) = try scrollView()
             let motion = view.layerScrollMotion
-            XCTAssertTrue(motion.wheel(try wheel(phase: 1), at: .zero, scrolling: e))
+            XCTAssertTrue(motion.wheel(try continuousWheel(phase: 1), at: .zero, scrolling: e))
             for i in 0..<24 {
-                XCTAssertTrue(motion.wheel(try wheel(phase: 2, y: -12), at: .zero, scrolling: e))
+                XCTAssertTrue(motion.wheel(try continuousWheel(phase: 2, y: -12), at: .zero, scrolling: e))
                 if (i + 1) % ticksPerEvents == 0 { motion.tick(Double(ticksPerEvents) / 120) }
             }
             motion.tick(1.0 / 120)
             distances.append(e.scrollOffset.y)
-            XCTAssertTrue(motion.wheel(try wheel(phase: 4), at: .zero, scrolling: e))
+            XCTAssertTrue(motion.wheel(try continuousWheel(phase: 4), at: .zero, scrolling: e))
         }
         XCTAssertEqual(distances, [288, 288])
     }

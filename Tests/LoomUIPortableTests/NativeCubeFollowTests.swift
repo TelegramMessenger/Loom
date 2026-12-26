@@ -44,6 +44,7 @@ final class NativeCubeFollowTests: XCTestCase {
         savedNow = LoomHostMotion.now
         clock = max(LoomHostClock.now, LoomHostMotion.latest)
         LoomHostMotion.now = { [unowned self] in self.clock }
+        advance(2)
     }
 
     override func tearDown() {

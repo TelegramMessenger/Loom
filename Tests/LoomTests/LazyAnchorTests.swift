@@ -17,8 +17,7 @@ final class LazyAnchorTests: XCTestCase {
             }
         }
         """
-        let document = try LoomCompiler.compile(source)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = try loomRuntime(source, trust: .app)
         runtime.set("items", .list(items))
         _ = runtime.flush()
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
@@ -57,8 +56,7 @@ final class LazyAnchorTests: XCTestCase {
             Text("Plain")
         }
         """
-        let document = try LoomCompiler.compile(source)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        let runtime = try loomRuntime(source, trust: .app)
         let text = runtime.root.children[0]
         XCTAssertNil(LoomLazyAnchor.capture(for: text, in: runtime))
         XCTAssertNil(LoomLazyAnchor.rowKey(above: text, in: runtime))

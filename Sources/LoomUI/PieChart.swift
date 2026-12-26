@@ -240,14 +240,13 @@ final class PieChartLayer: LoomLayer {
     private func redraw(at now: CFTimeInterval) {
         let size = bounds.size, scale = max(1, contentsScale), isNew = drawn.map { $0 != (state.model, size, scale) } ?? true
         drawn = (state.model, size, scale)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         if isNew {
             chart.frame = CGRect(origin: .zero, size: size)
             layoutTotal(scale: scale)
         }
         layoutSections(scale: scale, force: isNew)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         updateTooltip(scale: scale, at: now)
     }
 
@@ -397,17 +396,9 @@ extension PieChartParticles {
         layer.opacity = frames.initial.alpha
         layer.transform = CATransform3DMakeScale(frames.initial.scale, frames.initial.scale, 1)
         let times = frames.discreteTimes.map { NSNumber(value: $0) }
-        let path = CAKeyframeAnimation(keyPath: "position")
-        path.values = frames.positions.map { NSValue(point: $0) }
-        path.keyTimes = frames.positionTimes.map { NSNumber(value: $0) }
-        let alpha = CAKeyframeAnimation(keyPath: "opacity")
-        alpha.values = frames.alphas.map { NSNumber(value: $0) }
-        alpha.keyTimes = times
-        alpha.calculationMode = .discrete
-        let scale = CAKeyframeAnimation(keyPath: "transform")
-        scale.values = frames.scales.map { NSValue(caTransform3D: CATransform3DMakeScale($0, $0, 1)) }
-        scale.keyTimes = times
-        scale.calculationMode = .discrete
+        let path = CAKeyframeAnimation("position", values: frames.positions.map { NSValue(point: $0) }, times: frames.positionTimes.map { NSNumber(value: $0) })
+        let alpha = CAKeyframeAnimation("opacity", values: frames.alphas.map { NSNumber(value: $0) }, times: times, mode: .discrete)
+        let scale = CAKeyframeAnimation("transform", values: frames.scales.map { NSValue(caTransform3D: CATransform3DMakeScale($0, $0, 1)) }, times: times, mode: .discrete)
         for (key, a) in [("cycle", path), ("alpha", alpha), ("scale", scale)] as [(String, CAKeyframeAnimation)] {
             a.duration = frames.duration
             a.beginTime = begin

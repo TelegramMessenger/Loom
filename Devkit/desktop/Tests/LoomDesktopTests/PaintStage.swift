@@ -1,44 +1,45 @@
-@testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PaintStage {
-    private static var shown: (stage: PaintStage, times: [Double])?
-
+class PaintStage {
     let session: LoomLayoutSession
     let painter: Painter
-    let size: CGSize
+    var size: CGSize
+    var time = 0.0
+    var paper: Ink?
     var before: ((Double) -> Void)?
 
-    init(_ source: String, _ size: CGSize = CGSize(width: 200, height: 160), theme: String = "Day") throws {
+    init(_ source: String, _ size: CGSize = CGSize(width: 200, height: 160), theme: String = "Day", paper: Ink? = nil, trust: LoomTrust? = nil, follows: Bool = false) throws {
         let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: theme), images: images)
-        session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: type)
-        painter = Painter(type: type, images: images, document: session.runtime.document)
-        painter.isActive = { true }
-        self.size = size
+        let document = try trust.map { try LoomCompiler.compile(source, trust: $0) } ?? LoomCompiler.compile(source)
+        session = LoomLayoutSession(document: document, measurer: type, visibleRowsOnly: follows)
+        painter = Painter(type: type, images: images, document: document)
+        (self.size, self.paper) = (size, paper)
+        if paper == nil { painter.isActive = { true } }
+        if follows { painter.follow(session) }
     }
 
-    func frame(_ time: Double) -> Double? {
+    @discardableResult
+    func frame(_ time: Double, _ changes: [String: Value] = [:]) -> Double? {
+        for (name, value) in changes { session.runtime.set(name, value) }
         before?(time)
+        let root = session.layout(in: size)
         painter.time = time
-        return painter.paint(session.layout(in: size), size: size, background: painter.palette.ink(.token("background"), "background"))
+        return painter.paint(root, size: size, background: paper ?? painter.palette.ink(.token("background"), "background"))
+    }
+
+    func find(_ id: String) -> Element? {
+        func find(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(find).first }
+        return find(session.runtime.root)
     }
 
     func shot(_ times: Double...) throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        Self.shown = (self, times.isEmpty ? [0] : times)
-        defer {
-            Self.shown = nil
-            try? FileManager.default.removeItem(at: file)
+        var times = times.isEmpty ? [0] : times
+        return try paintedData(size) { _ in
+            times.forEach { self.frame($0) }
+            times.removeFirst(times.count - 1)
         }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { _, _, _, _ in
-            guard let shown = PaintStage.shown else { return }
-            shown.times.forEach { _ = shown.stage.frame($0) }
-            PaintStage.shown?.times.removeFirst(shown.times.count - 1)
-        }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try Data(contentsOf: file)
     }
 }

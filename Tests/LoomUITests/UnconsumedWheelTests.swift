@@ -4,33 +4,15 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class UnconsumedWheelTests: XCTestCase {
+final class UnconsumedWheelTests: VisibleWindowTestCase {
     private final class RecordingHost: NSView {
         var wheels = 0
         override func scrollWheel(with event: NSEvent) { wheels += 1 }
     }
 
-    private var window: NSWindow?
-    private var ignoredOcclusion = false
-
-    override func setUp() {
-        super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-    }
-
-    override func tearDown() {
-        window?.contentView = nil
-        window?.close()
-        window = nil
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        super.tearDown()
-    }
-
     private func make(_ source: String) throws -> (LoomView, RecordingHost) {
         let frame = NSRect(x: 0, y: 0, width: 400, height: 300)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         let host = RecordingHost(frame: frame)
         let view = LoomView(document: try LoomCompiler.compile(source), frame: frame)
         host.addSubview(view)

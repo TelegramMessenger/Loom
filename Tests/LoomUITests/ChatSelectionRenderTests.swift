@@ -4,12 +4,8 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ChatSelectionRenderTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
+final class ChatSelectionRenderTests: LoomUITestCase {
     override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         LoomCaches.purge()
         super.tearDown()
     }
@@ -86,24 +82,7 @@ final class ChatSelectionRenderTests: XCTestCase {
             "picked": .list(picked)
         ], frame: CGRect(x: 0, y: 0, width: 960, height: 720), trust: .app, rendersInitially: false)
         view.textSystem.sharedBoxes = nil
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
-    }
-
-    @MainActor private func pixels(_ view: LoomView) throws -> Data {
-        let scale: CGFloat = 2
-        let size = view.bounds.size
-        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.translateBy(x: 0, y: size.height * scale)
-        context.scaleBy(x: scale, y: -scale)
-        view.renderer.root.render(in: context)
-        let image = try XCTUnwrap(context.makeImage())
-        return try XCTUnwrap(image.dataProvider?.data as Data?)
+        return shown(view)
     }
 
     @MainActor private func textBoxes(_ view: LoomView) -> [String] {

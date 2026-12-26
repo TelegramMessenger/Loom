@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -165,8 +164,7 @@ final class TransformMatrixTests: XCTestCase {
         _ = draw(screen)
         let p = CGPoint(x: 168, y: 96), q = CGPoint(x: 190, y: 100)
         screen.move(p, held: false)
-        screen.down(p, button: 0, clicks: 1, modifiers: 0)
-        screen.up(p, button: 0, clicks: 1, modifiers: 0)
+        screen.click(p)
         screen.scroll(p, dx: 0, dy: 3, precise: true)
         screen.down(p, button: 0, clicks: 1, modifiers: 0)
         screen.move(q, held: true)
@@ -383,9 +381,7 @@ final class TransformMatrixTests: XCTestCase {
     }
 
     func testDayAndNightPicturesOfSlantedContentsAndClips() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNgYGD4//8/AAYBAv4CsjmuAAAAAElFTkSuQmCC")).write(to: folder.appendingPathComponent("two.png"))
         let media = folder.appendingPathComponent("media.json")
         try Data(#"{"two": "two.png"}"#.utf8).write(to: media)

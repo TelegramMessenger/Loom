@@ -21,12 +21,6 @@ final class SecretTextTests: XCTestCase {
         return screen
     }
 
-    private func element(_ screen: Screen, _ id: String) throws -> Element {
-        var found: Element?
-        screen.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found)
-    }
-
     private func drawn(_ screen: Screen, _ id: String) throws -> String {
         let e = try element(screen, id)
         return screen.painter.look(e).text(e, screen.type, width: e.frame.width).content.spans.map(\.text).joined().replacingOccurrences(of: "\u{200b}", with: "")
@@ -101,8 +95,7 @@ final class SecretTextTests: XCTestCase {
         let screen = try open(#"VStack(alignment: .leading) { Text("").secretText("phrase.0").onLink { emit("link") }.id("word") }"#)
         set(screen, "abandon")
         let frame = try element(screen, "word").frame, point = CGPoint(x: frame.midX, y: frame.midY)
-        screen.down(point, button: 1, clicks: 1, modifiers: 0)
-        screen.up(point, button: 1, clicks: 1, modifiers: 0)
+        screen.click(point, button: 1)
         XCTAssertNil(screen.painter.menu)
     }
 
@@ -167,14 +160,8 @@ final class SecretTextTests: XCTestCase {
             }.padding(10).fillWidth().fillHeight(alignment: .topLeading)
             """), title: "", size: CGSize(width: 200, height: 80), state: [:])
             screen.setSecretText("1234", for: "phrase.0")
-            screen.emitted = { [unowned screen] _, _ in
-                screen.setSecretText(next, for: "phrase.0")
-                return true
-            }
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["code.loom", "--shot", file.path, "--click", "20,20", "--wait", "0.05"])))
-            return try Data(contentsOf: file)
+            screen.hear { [unowned screen] _, _ in screen.setSecretText(next, for: "phrase.0") }
+            return try pictureData(screen, ["--click", "20,20", "--wait", "0.05"])
         }
         XCTAssertNotEqual(try shot("9876"), try shot(" "))
     }

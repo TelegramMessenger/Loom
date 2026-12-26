@@ -7,10 +7,6 @@ enum SliderBar {
     static func fraction(_ e: Element) -> CGFloat {
         LoomSliderLayout.fraction(of: e.style.value, from: e.style.minValue, to: e.style.maxValue)
     }
-
-    static func fraction(_ e: Element, atY y: CGFloat, scale: CGFloat) -> CGFloat {
-        VerticalSlider(size: e.frame.size, padding: e.style.padding).fraction(atY: y, fallbackHeight: e.frame.height)
-    }
 }
 
 extension Painter {

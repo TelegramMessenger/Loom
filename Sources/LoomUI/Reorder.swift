@@ -204,21 +204,20 @@ extension LoomView {
             return
         }
         r.land()
-        CATransaction.begin()
+        LoomLayerTransaction.begin()
         CATransaction.setCompletionBlock { [weak self, weak r] in
             guard let self = self, let r = r, self.reorder === r else { return }
             self.landReorder(r, emit: true)
         }
         lift.move(to: dest.origin, curve: r.slideCurve, key: "loom.reorder.drop")
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func landReorder(_ r: LoomReorder, emit: Bool) {
         reorder = nil
         renderer.lifted = nil
         renderer.liftHost = nil
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         r.gap?.removeFromSuperlayer()
         r.gap = nil
         if let lift = r.lift {
@@ -231,7 +230,7 @@ extension LoomView {
             }
         }
         touch(r.row)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         updateForReorder(animation: 0, curve: nil)
         r.lift?.host.removeFromSuperview()
         r.lift = nil

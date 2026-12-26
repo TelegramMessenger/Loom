@@ -9,11 +9,7 @@ final class StateContentTests: XCTestCase {
 
     private func shot(_ text: String, _ button: String = "", _ steps: [String] = []) throws -> Data {
         let source = "VStack { Button { \(text) }.fillWidth().fillHeight().background(.card)\(button).onTap {} }.padding(8).fillWidth().fillHeight()"
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 160, height: 50), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["state.loom"] + steps + ["--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(source, CGSize(width: 160, height: 50), steps)
     }
 
     func testTextTakesTheHoverTintOfItsButton() throws {

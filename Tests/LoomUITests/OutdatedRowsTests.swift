@@ -19,10 +19,8 @@ final class OutdatedRowsTests: XCTestCase {
             }.padding(top: 12)
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView(source, width: 300, height: 400)
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         settle(view)
         let scroll = try XCTUnwrap(view.firstScroll())
@@ -37,10 +35,6 @@ final class OutdatedRowsTests: XCTestCase {
         let deadline = Date().addingTimeInterval(5)
         while view.hasPendingPrefetch, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
         XCTAssertFalse(view.hasPendingPrefetch, file: file, line: line)
-    }
-
-    private func rows(_ list: Element) -> [Int: Element] {
-        Dictionary(uniqueKeysWithValues: list.children.compactMap { row in row.locals.last?.asInt.map { ($0, row) } })
     }
 
     private func far(_ list: Element, _ scroll: Element, _ view: LoomView) -> Set<Int> {

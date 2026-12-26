@@ -4,12 +4,11 @@ import XCTest
 
 final class ElementLifetimeTests: XCTestCase {
     private func lazyList(_ rows: Int = 1000) throws -> (LoomRuntime, Element) {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state rows = \(rows)
         state selected = -1
         ScrollView { List { for i in range(rows) { HStack { Text("Row \\(i)"); if selected == i { Text("✓") } }.padding(8) } } }
         """)
-        let rt = LoomRuntime(document: doc)
         var fe: Element!
         rt.root.forEachDescendant { if $0.isLazy { fe = $0 } }
         return (rt, fe)

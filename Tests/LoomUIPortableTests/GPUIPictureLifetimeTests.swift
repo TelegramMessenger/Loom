@@ -5,8 +5,6 @@ import XCTest
 final class GPUIPictureLifetimeTests: XCTestCase {
     private typealias Lifetime = GPUIPictureLifetime
 
-    private final class Picture {}
-
     private let megabyte = 1 << 20
 
     private func use(_ bytes: Int = 4096, first: UInt64? = 1, last: UInt64 = 10, registered: Bool = true, animates: Bool = false, looped: Bool = false, named: Bool = false) -> GPUIPictureUse {

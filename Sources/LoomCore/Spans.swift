@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public struct LoomRun: Hashable {
     @usableFromInline final class QuoteBox: Hashable {
@@ -1105,11 +1106,7 @@ public enum LoomRichMarkdown {
         let code = s.contains(tick) ? LoomMarkdownCode.spans(in: s) : []
         let links = s.contains(open) ? LoomMarkdown.links(in: s, code: code) : []
         func first<Item>(_ items: [Item], from i: Int, _ open: (Item) -> Int) -> Item? {
-            var lo = 0, hi = items.count
-            while lo < hi {
-                let mid = (lo + hi) >> 1
-                if open(items[mid]) < i { lo = mid + 1 } else { hi = mid }
-            }
+            let lo = items.prefixEnd { open($0) < i }
             return lo < items.count && open(items[lo]) == i ? items[lo] : nil
         }
         func codeAt(_ i: Int) -> LoomMarkdownCode? { first(code, from: i) { $0.open } }

@@ -31,7 +31,7 @@ struct LoomSourceImageKey: Hashable {
     }
 }
 
-struct LoomSourceImageState<Image: AnyObject> {
+package struct LoomSourceImageState<Image: AnyObject> {
     struct Change {
         fileprivate let key: LoomSourceImageKey
         fileprivate let firstName: String?
@@ -49,7 +49,7 @@ struct LoomSourceImageState<Image: AnyObject> {
         case dependsOnHandoff
     }
 
-    enum Arrival: Equatable {
+    package enum Arrival: Equatable {
         case held
         case cleared
         case shown(fade: Double?)
@@ -70,6 +70,8 @@ struct LoomSourceImageState<Image: AnyObject> {
     private var held: Held?
     private var thumbnail: Image?
     private var resamples = false
+
+    package init() {}
 
     var canRelease: Bool { key != nil && !released && swapFade == 0 }
 
@@ -128,7 +130,7 @@ struct LoomSourceImageState<Image: AnyObject> {
         return animated && !resamples
     }
 
-    mutating func arrive(_ image: Image?, animated: Bool, holdsFirst: Bool) -> Arrival {
+    package mutating func arrive(_ image: Image?, animated: Bool, holdsFirst: Bool) -> Arrival {
         if holdsFirst, let firstName, firstName == key?.name {
             held = Held(image: image)
             return .held

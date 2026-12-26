@@ -10,8 +10,7 @@ final class SearchTests: XCTestCase {
     }
 
     func make() -> (NSWindow, LoomSearchField) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
         window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
         let image = CGContext(data: nil, width: 24, height: 24, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
         let clear = CGContext(data: nil, width: 26, height: 26, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
@@ -527,8 +526,7 @@ final class SearchTests: XCTestCase {
         \(decls)
         \(body)
         """).encoded())
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 400, height: 100))
         window.contentView = view
         view.updateNow()

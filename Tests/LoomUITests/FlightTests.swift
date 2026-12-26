@@ -104,9 +104,7 @@ final class FlightTests: XCTestCase {
         XCTAssertTrue(LoomFlights.isLanding("send", in: content.window))
         XCTAssertTrue(list.renderer.presentations[ObjectIdentifier(row)]?.element === row, "the target is lifted above the documents")
 
-        let landed = expectation(description: "hand-off")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { landed.fulfill() }
-        wait(for: [landed], timeout: 2)
+        awaitMain(after: 0.4)
         XCTAssertFalse(LoomFlights.isActive("send", in: content.window))
         XCTAssertTrue(list.renderer.presentations.isEmpty, "the target goes back to its document")
         XCTAssertNil(LoomFlights.ghost(named: ghost))
@@ -137,9 +135,7 @@ final class FlightTests: XCTestCase {
         let input = try view(composer, frame: NSRect(x: 0, y: 0, width: 400, height: 60), in: content)
         XCTAssertTrue(input.launchFlight("send", parks: true, timeout: 0.1))
         XCTAssertEqual(LoomFlights.overlays[ObjectIdentifier(content.window!)]?.layer?.sublayers?.count, 1, "the snapshot waits at the source")
-        let dropped = expectation(description: "drop")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { dropped.fulfill() }
-        wait(for: [dropped], timeout: 2)
+        awaitMain(after: 0.2)
         XCTAssertFalse(LoomFlights.isPending("send", in: content.window))
     }
 

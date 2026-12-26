@@ -31,8 +31,7 @@ final class NativeContainerStageTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
+        Desktop.leaveStage()
         HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
         stage = nil
@@ -52,13 +51,7 @@ final class NativeContainerStageTests: XCTestCase {
         return view
     }
 
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
-    }
+    private func draw() { stageFrames(size, 2, step: 0.5) }
 
     private func mirror(_ view: LoomView) {
         view.runtime.set("side", .int(-1))

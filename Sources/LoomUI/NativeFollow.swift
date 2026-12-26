@@ -350,21 +350,12 @@ extension LoomView {
     func followPress(of pressed: Element, layer host: LoomHostLayer) {
         guard !natives.isEmpty, let source = host.appKitLayer, source.animation(forKey: LoomView.pressScaleKey) != nil else { return }
         for (id, control) in natives where control.followsAncestorMotion {
-            guard let e = renderer.controls[id], e.kind == .media, LoomView.descends(e, from: pressed), let superview = control.view.superview,
+            guard let e = renderer.controls[id], e.kind == .media, e.isDescendant(of: pressed), let superview = control.view.superview,
                   superview === self || superview is LoomMediaScrollContainer.Document else { continue }
             if control.view.layer == nil { control.view.wantsLayer = true }
             guard let layer = control.view.layer, let space = layer.superlayer ?? superview.layer else { continue }
             LoomNativeFollow.followPress(LoomView.pressScaleKey, from: source, on: LoomFollowTarget(layer: layer, space: space), mirrorKey: LoomView.pressFollowKey)
         }
-    }
-
-    static func descends(_ e: Element, from ancestor: Element) -> Bool {
-        var x: Element? = e.parent
-        while let y = x {
-            if y === ancestor { return true }
-            x = y.parent
-        }
-        return false
     }
 
     func hasStaticScale(from start: Element) -> Bool {

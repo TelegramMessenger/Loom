@@ -4,9 +4,7 @@ import XCTest
 
 final class SymbolFallbackTests: XCTestCase {
     func testAMissingSymbolDrawsItsFallbackInTheSymbolColor() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         for (name, path) in [("optionLock", "M2 2H22V12H2Z"), ("star", "M2 2H12V22H2Z")] {
             try Data("<svg width=\"24\" height=\"24\" viewBox=\"0 0 24 24\"><path d=\"\(path)\" fill=\"#00aa44\"/></svg>".utf8).write(to: folder.appendingPathComponent("\(name).svg"))
         }
@@ -30,9 +28,7 @@ final class SymbolFallbackTests: XCTestCase {
     }
 
     private func star(_ view: String, icon: String = "star", rightToLeft: Bool = false) throws -> Data {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try Data("<svg width=\"24\" height=\"12\" viewBox=\"0 0 24 12\"><path d=\"M0 0H24V12H0Z\" fill=\"#00aa44\"/></svg>".utf8).write(to: folder.appendingPathComponent("\(icon).svg"))
         let page = folder.appendingPathComponent("page.loom"), file = folder.appendingPathComponent("shot.png")
         try Data("ZStack { \(view) }".utf8).write(to: page)

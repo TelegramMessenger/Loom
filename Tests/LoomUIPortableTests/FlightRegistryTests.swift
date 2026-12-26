@@ -21,13 +21,6 @@ final class FlightRegistryTests: XCTestCase {
         func makeKeyAndOrderFront(_ sender: Any?) {}
     }
 
-    private final class Layer: LoomHostLayer {
-        var frame = CGRect.zero
-        var bounds = CGRect.zero
-        var isHidden = false
-        func removeFromSuperlayer() {}
-    }
-
     private final class Landing: LoomFlightLandingEntry {
         let record: LoomFlightRecord
         init(_ record: LoomFlightRecord) { self.record = record }
@@ -35,7 +28,7 @@ final class FlightRegistryTests: XCTestCase {
 
     private let window = Window()
 
-    private func launch(_ id: String = "send", conceals: Layer? = nil) -> LoomFlightLaunch {
+    private func launch(_ id: String = "send", conceals: PlainHostLayer? = nil) -> LoomFlightLaunch {
         LoomFlightLaunch(id: id, frame: CGRect(x: 0, y: 0, width: 10, height: 10), conceals: conceals)
     }
 
@@ -54,7 +47,7 @@ final class FlightRegistryTests: XCTestCase {
         XCTAssertTrue(registry.isPending("send", in: window))
         XCTAssertFalse(registry.isPending("send", in: other) || registry.isPending("other", in: window) || registry.isLanding("send", in: window))
         XCTAssertFalse(registry.usesOverlay(of: window))
-        record.parked = Layer()
+        record.parked = PlainHostLayer()
         XCTAssertTrue(registry.usesOverlay(of: window))
         XCTAssertFalse(registry.usesOverlay(of: other))
         registry.take(record)
@@ -71,7 +64,7 @@ final class FlightRegistryTests: XCTestCase {
 
     func testAConcealedSourceShowsAfterItsLastFlight() {
         var registry = LoomFlightRegistry<Landing>()
-        let source = Layer()
+        let source = PlainHostLayer()
         let first = registry.launch(launch(conceals: source), in: window, known: [])
         let second = registry.launch(launch("copy", conceals: source), in: window, known: [])
         let plain = registry.launch(launch("plain"), in: window, known: [])
@@ -212,7 +205,7 @@ final class FlightRegistryTests: XCTestCase {
         """)
         let root = try XCTUnwrap(runtime.root)
         root.forEachDescendant { e in
-            e.renderObject = Layer()
+            e.renderObject = PlainHostLayer()
             e.rendered = e.style.id != "unrendered"
         }
         XCTAssertEqual(LoomFlightWeakElement.targets(of: "send", in: root).count, 4)

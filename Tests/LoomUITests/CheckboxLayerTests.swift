@@ -18,8 +18,7 @@ final class CheckboxLayerTests: XCTestCase {
         var theme = LoomTheme.light
         theme.images = { $0 == "box" ? box : $0 == "tick" ? tick : nil }
         let source = "state on = \(on)\nVStack { Image(\"box\").checkmark(\"tick\").selected(on).frame(width: 20, height: 20).id(\"check\") }"
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: theme, frame: CGRect(x: 0, y: 0, width: 100, height: 100))
-        view.updateNow()
+        let view = try rendered(source, width: 100, height: 100, theme: theme)
         let layer = try XCTUnwrap(view.element(id: "check")?.renderObject as? CheckboxLayer)
         return (view, layer)
     }

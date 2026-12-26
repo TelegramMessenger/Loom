@@ -23,8 +23,7 @@ final class KeyEntryTests: XCTestCase {
             Button("After") { }.id("after")
         }.padding(20)
         """)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
         window.contentView = view
         view.updateNow()
@@ -181,8 +180,7 @@ final class KeyEntryTests: XCTestCase {
                 .onChange { edits = edits + [newValue] }.onTap { submits += 1 }
         }.busy(saving)
         """)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         defer { window.close() }
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         window.contentView = view
@@ -212,8 +210,7 @@ final class KeyEntryTests: XCTestCase {
                 .onChange { edits = edits + [newValue] }.onTap { submits += 1 }
         }.busy(saving)
         """)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         defer { window.close() }
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         window.contentView = view
@@ -304,8 +301,7 @@ final class KeyEntryTests: XCTestCase {
         state edits = []
         VStack { if shown { KeyEntry(text: "1", selection: [1, 1]).frame(width: 100, height: 30).id("entry").onChange { edits = edits + [newValue] } } }
         """)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         defer { window.close() }
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         window.contentView = view

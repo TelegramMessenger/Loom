@@ -3,21 +3,10 @@
 import LoomCompiler
 import XCTest
 
-final class ClickTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 100), point = CGPoint(x: 100, y: 50), beside = CGPoint(x: 5, y: 5)
-    private var events: [String] = []
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
-        screen.emitted = { [unowned self] name, args in
-            events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        events = []
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
+final class ClickTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 100) }
+    override var holdsClock: Bool { true }
+    private let point = CGPoint(x: 100, y: 50), beside = CGPoint(x: 5, y: 5)
 
     private func down(_ screen: Screen, _ p: CGPoint, clicks: Int = 1, modifiers: UInt32 = 0) { screen.down(p, button: 0, clicks: clicks, modifiers: modifiers) }
     private func up(_ screen: Screen, _ p: CGPoint, clicks: Int = 1, modifiers: UInt32 = 0) { screen.up(p, button: 0, clicks: clicks, modifiers: modifiers) }
@@ -180,8 +169,7 @@ final class ClickTests: XCTestCase {
     func testARightClickAboveNativesDoesNotOpenTheMenuOfTheFieldUnderIt() throws {
         for (cover, opens) in [(button, true), (button + ".aboveNatives()", false)] {
             let screen = try covering("SearchField(\"Find\")", cover)
-            screen.down(point, button: 1, clicks: 1, modifiers: 0)
-            screen.up(point, button: 1, clicks: 1, modifiers: 0)
+            screen.click(point, button: 1)
             XCTAssertEqual(screen.painter.menu != nil, opens, cover)
             XCTAssertEqual(screen.painter.field != nil, opens, cover)
         }

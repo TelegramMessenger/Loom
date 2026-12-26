@@ -4,10 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ReorderTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-    private var events: [String] = []
-    private var time = 0.0
+final class ReorderTests: ScreenTestCase {
+    override var holdsClock: Bool { true }
 
     private static let list = """
     state rows = ["a", "b", "c", "d"]
@@ -31,19 +29,6 @@ final class ReorderTests: XCTestCase {
         Spacer()
     }
     """
-
-    private func open(_ source: String, state: [String: Value] = [:], rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state, rightToLeft: rightToLeft)
-        screen.clock.uptime = { 0 }
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        events = []
-        time = 0
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
 
     private func press(_ screen: Screen, _ x: Double, _ y: Double) { screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0) }
     private func drag(_ screen: Screen, _ x: Double, _ y: Double) { screen.move(CGPoint(x: x, y: y), held: true) }
@@ -145,7 +130,7 @@ final class ReorderTests: XCTestCase {
     }
 
     private func color(_ x: Int, _ y: Int, hold: Bool, from start: String, to end: String) throws -> [Int] {
-        let screen = try Screen(document: LoomCompiler.compile("""
+        let screen = try make("""
         VStack(spacing: 0) {
             VStack(spacing: 0) {
                 for row in ["a", "b", "c", "d"] key row {
@@ -154,9 +139,8 @@ final class ReorderTests: XCTestCase {
             }.background("#ff0000").clip().cornerRadius(20)
             Spacer()
         }.background("#0000ff")
-        """), title: "", size: size, state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        """)
+        let file = temporaryFile(".png")
         let steps = ["--mouse-down", start, "--wait", "1", "--mouse-drag", end, "--wait", "1"]
         XCTAssertTrue(try Desktop.run(screen, Options(["rows.loom", "--size", "200x200", "--scale", "1"] + steps + ["--shot", file.path])))
         let shown = try XCTUnwrap(TestPNG.decode(Data(contentsOf: file))).rgb(x, y)
@@ -197,7 +181,7 @@ final class ReorderTests: XCTestCase {
     }
 
     func testAFixedRowNeitherLiftsNorLetsAnotherAcross() throws {
-        let screen = try open(Self.list, state: ["fixed": .string("c")])
+        let screen = try open(Self.list, ["fixed": .string("c")])
         press(screen, 100, 100)
         drag(screen, 100, 20)
         XCTAssertNil(screen.reorder)
@@ -514,7 +498,7 @@ final class ReorderTests: XCTestCase {
             }
             Spacer()
         }
-        """, state: ["rows": counted(["a", "b", "c", "d"], count: 0)])
+        """, ["rows": counted(["a", "b", "c", "d"], count: 0)])
     }
 
     func testChangingARowsValueKeepsTheDrag() throws {

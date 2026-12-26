@@ -86,7 +86,7 @@ final class InlineForTests: XCTestCase {
     }
 
     func testAFoldedBranchMayCallAnActionFunction() throws {
-        let doc = try LoomCompiler.compile(#"""
+        let runtime = try loomRuntime(#"""
         state flag = false
         state log = []
         func note(text) { log.append(text) }
@@ -107,7 +107,6 @@ final class InlineForTests: XCTestCase {
             inline for r in [["id": "a", "value": $flag], ["id": "b"]] { Row(value: r.value, id: r.id) }
         }
         """#)
-        let runtime = LoomRuntime(document: doc)
         _ = runtime.flush()
         for id in ["a", "b"] {
             let button = try XCTUnwrap(find(id, in: runtime))

@@ -129,10 +129,10 @@ final class CodeMinimapView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         let dark = isDark
-        EditorDesign.editorBackground(dark: dark).setFill()
+        EditorDesignPalette.editorBackground(dark: dark).color.setFill()
         dirtyRect.fill()
 
-        EditorDesign.separator(dark: dark).setFill()
+        EditorDesignPalette.separator(dark: dark).color.setFill()
         NSRect(x: 0, y: 0, width: 1, height: bounds.height).fill()
 
         let layout = minimapLayout
@@ -148,15 +148,15 @@ final class CodeMinimapView: NSView {
 
         for mark in diagnostics {
             guard let rect = layout.diagnosticRect(line: mark.line) else { continue }
-            (mark.isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)).withAlphaComponent(0.85).setFill()
+            (mark.isError ? EditorDesignPalette.error(dark: dark).color : EditorDesignPalette.warning(dark: dark).color).withAlphaComponent(0.85).setFill()
             rect.fill()
         }
 
         guard let scroll = scrollView, let doc = scroll.documentView else { return }
         let sliderRect = layout.sliderRect(documentHeight: doc.bounds.height, visible: scroll.documentVisibleRect)
-        EditorDesign.accent(dark: dark).withAlphaComponent(dark ? 0.18 : 0.12).setFill()
+        EditorDesignPalette.accent(dark: dark).color.withAlphaComponent(dark ? 0.18 : 0.12).setFill()
         NSBezierPath(roundedRect: sliderRect, xRadius: 3, yRadius: 3).fill()
-        EditorDesign.accent(dark: dark).withAlphaComponent(dark ? 0.36 : 0.28).setStroke()
+        EditorDesignPalette.accent(dark: dark).color.withAlphaComponent(dark ? 0.36 : 0.28).setStroke()
         let border = NSBezierPath(roundedRect: sliderRect.insetBy(dx: 0.5, dy: 0.5), xRadius: 3, yRadius: 3)
         border.lineWidth = 1
         border.stroke()
@@ -274,6 +274,31 @@ final class LoomCodeTextView: NSTextView {
         return style
     }
 
+    func configureCode(dark: Bool, inset: NSSize) {
+        configure()
+        let font = Self.codeFont()
+        let para = Self.codeParagraphStyle()
+        self.font = font
+        defaultParagraphStyle = para
+        typingAttributes = [.font: font, .foregroundColor: EditorDesignPalette.text(dark: dark).color, .paragraphStyle: para]
+        isAutomaticQuoteSubstitutionEnabled = false
+        isAutomaticDashSubstitutionEnabled = false
+        isAutomaticTextReplacementEnabled = false
+        isAutomaticSpellingCorrectionEnabled = false
+        isContinuousSpellCheckingEnabled = false
+        isGrammarCheckingEnabled = false
+        isRichText = false
+        allowsUndo = true
+        usesFindBar = true
+        isIncrementalSearchingEnabled = true
+        textContainerInset = inset
+        isVerticallyResizable = true
+        isHorizontallyResizable = false
+        autoresizingMask = [.width]
+        maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        textContainer?.widthTracksTextView = true
+    }
+
     func configure() {
         popup.onAccept = { [weak self] item in self?.accept(item) }
         setAccessibilityRole(.textArea)
@@ -284,10 +309,10 @@ final class LoomCodeTextView: NSTextView {
 
     func applyEditorAppearance() {
         let dark = isDarkAppearance
-        backgroundColor = EditorDesign.editorBackground(dark: dark)
-        insertionPointColor = EditorDesign.accent(dark: dark)
+        backgroundColor = EditorDesignPalette.editorBackground(dark: dark).color
+        insertionPointColor = EditorDesignPalette.accent(dark: dark).color
         selectedTextAttributes = [
-            .backgroundColor: EditorDesign.accent(dark: dark).withAlphaComponent(dark ? 0.30 : 0.18),
+            .backgroundColor: EditorDesignPalette.accent(dark: dark).color.withAlphaComponent(dark ? 0.30 : 0.18),
         ]
         if lastCacheDark != dark {
             lastCacheDark = dark
@@ -338,14 +363,14 @@ final class LoomCodeTextView: NSTextView {
         if sel.length == 0, let line = lineRect(at: sel.location) {
             let band = NSRect(x: 0, y: line.minY, width: bounds.width, height: line.height)
             if band.intersects(rect) {
-                EditorDesign.currentLine(dark: dark).setFill()
+                EditorDesignPalette.currentLine(dark: dark).color.setFill()
                 band.fill()
             }
         }
         let nsLen = (string as NSString).length
         if let pair = matchedBrackets, pair.0 < nsLen, pair.1 < nsLen {
-            let fill = EditorDesign.bracketFill(dark: dark)
-            let stroke = EditorDesign.bracketBorder(dark: dark)
+            let fill = EditorDesignPalette.bracketFill(dark: dark).color
+            let stroke = EditorDesignPalette.bracketBorder(dark: dark).color
             for pos in [pair.0, pair.1] {
                 let glyph = lm.glyphIndexForCharacter(at: pos)
                 if glyph < lm.numberOfGlyphs {
@@ -380,7 +405,7 @@ final class LoomCodeTextView: NSTextView {
             box.origin.y += textContainerOrigin.y
             let waveRect = NSRect(x: box.minX, y: box.maxY - 3, width: max(10, box.width), height: 4)
             guard waveRect.intersects(rect) else { continue }
-            let color = mark.isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)
+            let color = mark.isError ? EditorDesignPalette.error(dark: dark).color : EditorDesignPalette.warning(dark: dark).color
             color.setStroke()
             let path = NSBezierPath()
             path.lineWidth = 1.25
@@ -470,9 +495,9 @@ final class LoomCodeTextView: NSTextView {
                 if let preview = resolvePreviewImage(name, dark: dark) {
                     let pill = NSRect(x: cursorX, y: used.midY - 7.5, width: 17, height: 15)
                     let bg = NSBezierPath(roundedRect: pill, xRadius: 3.5, yRadius: 3.5)
-                    EditorDesign.surface(dark: dark).setFill()
+                    EditorDesignPalette.surface(dark: dark).color.setFill()
                     bg.fill()
-                    EditorDesign.separator(dark: dark).setStroke()
+                    EditorDesignPalette.separator(dark: dark).color.setStroke()
                     bg.lineWidth = 0.75
                     bg.stroke()
                     preview.draw(in: pill.insetBy(dx: 2.5, dy: 1.5))
@@ -481,7 +506,7 @@ final class LoomCodeTextView: NSTextView {
             }
 
             if let mark = diagnosticsByLine[lineNumber], cursorX + 48 < bounds.width - 8 {
-                let tint = mark.isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)
+                let tint = mark.isError ? EditorDesignPalette.error(dark: dark).color : EditorDesignPalette.warning(dark: dark).color
                 let glyph = mark.isError ? "⊗" : "▲"
                 let maxWidth = bounds.width - cursorX - 10
                 let labelText = "\(glyph) \(mark.message)" as NSString
@@ -524,7 +549,7 @@ final class LoomCodeTextView: NSTextView {
             let config = NSImage.SymbolConfiguration(pointSize: 11, weight: .medium)
             let configured = sym.withSymbolConfiguration(config) ?? sym
             let tinted = NSImage(size: NSSize(width: 14, height: 14), flipped: false) { rect in
-                EditorDesign.text(dark: dark).set()
+                EditorDesignPalette.text(dark: dark).color.set()
                 configured.draw(in: rect)
                 rect.fill(using: .sourceAtop)
                 return true
@@ -699,12 +724,6 @@ final class LoomCodeTextView: NSTextView {
         let preview = previewAttachment(for: doc, range: range)
         docPopover.show(doc, range: range, anchor: anchor, parent: window, preview: preview)
         return doc
-    }
-
-    func hideHoverDoc() {
-        pendingHover?.cancel()
-        hoveredRange = nil
-        docPopover.hide()
     }
 
     @discardableResult
@@ -1031,9 +1050,9 @@ final class LineNumberRuler: NSRulerView {
     override func drawHashMarksAndLabels(in rect: NSRect) {
         guard let tv = textView, let lm = tv.layoutManager, let tc = tv.textContainer else { return }
         let dark = isDark
-        EditorDesign.gutterBackground(dark: dark).setFill()
+        EditorDesignPalette.gutterBackground(dark: dark).color.setFill()
         bounds.fill()
-        EditorDesign.separator(dark: dark).setFill()
+        EditorDesignPalette.separator(dark: dark).color.setFill()
         NSRect(x: ruleThickness - 1, y: 0, width: 1, height: bounds.height).fill()
 
         let ns = tv.string as NSString
@@ -1053,19 +1072,19 @@ final class LineNumberRuler: NSRulerView {
             let diagIsError = diagnosticLines[line] ?? (line == errorLine ? true : nil)
 
             if isCaret {
-                EditorDesign.currentLine(dark: dark).setFill()
+                EditorDesignPalette.currentLine(dark: dark).color.setFill()
                 NSRect(x: 0, y: r.minY, width: ruleThickness - 1, height: r.height).fill()
-                EditorDesign.accent(dark: dark).setFill()
+                EditorDesignPalette.accent(dark: dark).color.setFill()
                 NSRect(x: 0, y: r.minY + 1, width: 2.5, height: max(4, r.height - 2)).fill()
             }
 
             if changedLines.contains(line) {
-                EditorDesign.accent(dark: dark).setFill()
+                EditorDesignPalette.accent(dark: dark).color.setFill()
                 NSRect(x: ruleThickness - 5, y: r.minY, width: 3, height: r.height).fill()
             }
 
             if let isError = diagIsError {
-                let markerColor = isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)
+                let markerColor = isError ? EditorDesignPalette.error(dark: dark).color : EditorDesignPalette.warning(dark: dark).color
                 markerColor.setFill()
                 let dot = NSRect(x: 6, y: r.midY - 3.5, width: 7, height: 7)
                 NSBezierPath(ovalIn: dot).fill()
@@ -1073,11 +1092,11 @@ final class LineNumberRuler: NSRulerView {
 
             let color: NSColor
             if let isError = diagIsError {
-                color = isError ? EditorDesign.error(dark: dark) : EditorDesign.warning(dark: dark)
+                color = isError ? EditorDesignPalette.error(dark: dark).color : EditorDesignPalette.warning(dark: dark).color
             } else if isCaret {
-                color = EditorDesign.text(dark: dark)
+                color = EditorDesignPalette.text(dark: dark).color
             } else {
-                color = EditorDesign.muted(dark: dark)
+                color = EditorDesignPalette.muted(dark: dark).color
             }
             let label = "\(line)" as NSString
             let attrs: [NSAttributedString.Key: Any] = [.font: isCaret ? activeFont : regularFont, .foregroundColor: color]
@@ -1253,28 +1272,7 @@ public final class LoomCodeEditorView: NSView, NSTextViewDelegate, NSTextStorage
     }
 
     private func configureCode() {
-        let font = LoomCodeTextView.codeFont()
-        let para = LoomCodeTextView.codeParagraphStyle()
-        codeView.configure()
-        codeView.font = font
-        codeView.defaultParagraphStyle = para
-        codeView.typingAttributes = [.font: font, .foregroundColor: EditorDesign.text(dark: codeView.isDarkAppearance), .paragraphStyle: para]
-        codeView.isAutomaticQuoteSubstitutionEnabled = false
-        codeView.isAutomaticDashSubstitutionEnabled = false
-        codeView.isAutomaticTextReplacementEnabled = false
-        codeView.isAutomaticSpellingCorrectionEnabled = false
-        codeView.isContinuousSpellCheckingEnabled = false
-        codeView.isGrammarCheckingEnabled = false
-        codeView.isRichText = false
-        codeView.allowsUndo = true
-        codeView.usesFindBar = true
-        codeView.isIncrementalSearchingEnabled = true
-        codeView.textContainerInset = NSSize(width: 6, height: 8)
-        codeView.isVerticallyResizable = true
-        codeView.isHorizontallyResizable = false
-        codeView.autoresizingMask = [.width]
-        codeView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        codeView.textContainer?.widthTracksTextView = true
+        codeView.configureCode(dark: codeView.isDarkAppearance, inset: NSSize(width: 6, height: 8))
         codeView.delegate = self
         codeView.textStorage?.delegate = self
         codeView.setAccessibilityIdentifier("loomdev.code")

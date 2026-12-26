@@ -117,7 +117,7 @@ final class LayoutBoundaryTests: XCTestCase {
 
     func testInfiniteFrameLengthsFillLikeInfiniteMaximums() throws {
         for (width, height) in [("width", "height"), ("maxWidth", "maxHeight")] {
-            let document = try LoomCompiler.compile("""
+            let runtime = try loomRuntime("""
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     Rect().frame(width: 40, height: 10)
@@ -141,7 +141,6 @@ final class LayoutBoundaryTests: XCTestCase {
                 Rect().frame(\(height): "infinity").id("column")
             }
             """)
-            let runtime = LoomRuntime(document: document)
             LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 200, height: 300))
             func frame(_ id: String) throws -> CGRect {
                 try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame
@@ -156,7 +155,7 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testDividerKeepsItsCrossAxisFrame() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         VStack(spacing: 0) {
             Divider().id("full")
             Divider().frame(width: 40).id("fixed")
@@ -168,7 +167,6 @@ final class LayoutBoundaryTests: XCTestCase {
             }.frame(height: 44)
         }.frame(width: 300)
         """)
-        let runtime = LoomRuntime(document: document)
         LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 300, height: 200))
         func size(_ id: String) throws -> CGSize { try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame.size }
         XCTAssertEqual(try size("full").width, 300)
@@ -180,7 +178,7 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testDividerStandsUprightInEveryKindOfRow() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         VStack(spacing: 0, alignment: .leading) {
             Button {
                 Text("a")
@@ -201,7 +199,6 @@ final class LayoutBoundaryTests: XCTestCase {
             }.frame(height: 50)
         }.frame(width: 300)
         """)
-        let runtime = LoomRuntime(document: document)
         runtime.realize(try XCTUnwrap(runtime.lazyForEaches.first), row: 0)
         LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 300, height: 200))
         func size(_ id: String) throws -> CGSize { try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame.size }
@@ -211,7 +208,7 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testFlexibleChildrenTakeTheirMinimumLengthBeforeTheSharesAreSplit() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         VStack(spacing: 0, alignment: .leading) {
             HStack(spacing: 0) {
                 Rect().frame(height: 10).grow().id("free")
@@ -238,7 +235,6 @@ final class LayoutBoundaryTests: XCTestCase {
             }.frame(width: 400)
         }
         """)
-        let runtime = LoomRuntime(document: document)
         LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 400, height: 240))
         func frame(_ id: String) throws -> CGRect {
             try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: id)).frame
@@ -259,14 +255,13 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testChangingAMinimumLengthSplitsTheSharesAgain() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state least = 150
         VStack(spacing: 0) {
             Rect().frame(width: 10).grow().id("top")
             Rect().frame(width: 10, minHeight: least).grow().id("bottom")
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let engine = LayoutEngine(measurer: M())
         func heights() throws -> [CGFloat] {
             _ = runtime.flush()
@@ -348,13 +343,6 @@ final class LayoutBoundaryTests: XCTestCase {
     }
     """
 
-    func frames(_ e: Element, _ out: inout [CGRect]) {
-        for c in e.layoutChildren {
-            out.append(c.frame)
-            frames(c, &out)
-        }
-    }
-
     func clear(_ e: Element) {
         e.touched = false
         e.dirty = []
@@ -392,11 +380,10 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testChangingTransformAnchorStillOnlyRepaints() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state bottom = false
         Rect().anchor(bottom ? .bottom : .top).scale(0.8)
         """)
-        let runtime = LoomRuntime(document: document)
         _ = runtime.flush()
         LayoutEngine(measurer: M()).layout(runtime.root, in: CGSize(width: 200, height: 100))
         clear(runtime.root)
@@ -406,11 +393,10 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testAnInheritedColorChangeRepaintsAGlassWave() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state warm = false
         VStack { GlassWave(level: 0.5) }.color(warm ? .red : .blue)
-        """)
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        """, trust: .app)
         _ = runtime.flush()
         let wave = try XCTUnwrap(runtime.root.children.first)
         runtime.clearDirty(wave)
@@ -420,13 +406,12 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testSelfAlignmentChangesMoveEqualSizeChildrenOnTheNextLayout() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state edge = "leading"
         VStack(spacing: 0, alignment: .leading) {
             Rect().frame(width: 20, height: 10).alignSelf(edge)
         }
         """)
-        let runtime = LoomRuntime(document: doc)
         let engine = LayoutEngine(measurer: M())
         let size = CGSize(width: 200, height: 100)
         engine.layout(runtime.root, in: size)
@@ -442,14 +427,13 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testGrowChangesRedistributeSpaceWithoutAnIntrinsicSizeChange() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state weight = 1
         VStack(spacing: 0) {
             Rect().frame(width: 20, height: 10).grow(weight)
             Rect().frame(width: 20, height: 10).grow(1)
         }
         """)
-        let runtime = LoomRuntime(document: doc)
         let engine = LayoutEngine(measurer: M())
         let size = CGSize(width: 200, height: 100)
         engine.layout(runtime.root, in: size)
@@ -464,14 +448,13 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testFillLimitsChangeHowTheStackDividesItsBounds() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state fill = false
         VStack(spacing: 0, alignment: .leading) {
             Rect().frame(width: 20, height: 10, maxWidth: fill ? .infinity : 20, maxHeight: fill ? .infinity : 10)
             Spacer()
         }
         """)
-        let runtime = LoomRuntime(document: doc)
         let engine = LayoutEngine(measurer: M())
         let size = CGSize(width: 200, height: 100)
         engine.layout(runtime.root, in: size)
@@ -489,7 +472,7 @@ final class LayoutBoundaryTests: XCTestCase {
     func testInfiniteLengthsChangeHowTheStackDividesItsBounds() throws {
         let text = "Text(\"x\").frame(width: fill ? .infinity : 20, height: fill ? .infinity : 17, maxHeight: most).id(\"child\")"
         for view in [text, "ViewThatFits { \(text) }"] {
-            let doc = try LoomCompiler.compile("""
+            let runtime = try loomRuntime("""
             state fill = false
             state most = nil
             VStack(spacing: 0, alignment: .leading) {
@@ -497,7 +480,6 @@ final class LayoutBoundaryTests: XCTestCase {
                 Rect().grow()
             }
             """)
-            let runtime = LoomRuntime(document: doc)
             let engine = LayoutEngine(measurer: M())
             let size = CGSize(width: 200, height: 100)
             engine.layout(runtime.root, in: size)
@@ -520,7 +502,7 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testNaturalTextAlignmentMovesWithinItsStack() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state edge = "top"
         VStack {
             HStack {
@@ -528,7 +510,6 @@ final class LayoutBoundaryTests: XCTestCase {
             }.frame(height: 50)
         }
         """)
-        let runtime = LoomRuntime(document: doc)
         let engine = LayoutEngine(measurer: M())
         let size = CGSize(width: 200, height: 100)
         engine.layout(runtime.root, in: size)
@@ -541,14 +522,13 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testFixedSpacerBecomesFlexibleWhenItsHeightIsCleared() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state requested = 0
         VStack(spacing: 0) {
             Spacer().frame(height: requested)
             Spacer()
         }
         """)
-        let runtime = LoomRuntime(document: doc)
         let engine = LayoutEngine(measurer: M())
         let size = CGSize(width: 200, height: 100)
         engine.layout(runtime.root, in: size)
@@ -560,7 +540,7 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testPriorityMovesAvailableWidthBetweenNaturalTextChildren() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state rank = 1
         VStack {
             HStack(spacing: 0) {
@@ -569,7 +549,6 @@ final class LayoutBoundaryTests: XCTestCase {
             }
         }
         """)
-        let runtime = LoomRuntime(document: doc)
         let engine = LayoutEngine(measurer: M())
         let size = CGSize(width: 50, height: 100)
         engine.layout(runtime.root, in: size)
@@ -582,7 +561,7 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testEqualPrioritiesFillTheirIdealWidthsBeforeALowerOne() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state names = 0
         state detail = 0
         VStack {
@@ -593,7 +572,6 @@ final class LayoutBoundaryTests: XCTestCase {
             }
         }
         """)
-        let runtime = LoomRuntime(document: doc)
         let engine = LayoutEngine(measurer: M())
         engine.layout(runtime.root, in: CGSize(width: 330, height: 100))
         let row = try XCTUnwrap(runtime.root.layoutChildren.first)
@@ -713,13 +691,12 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testTextSizeIgnoresTheProposedHeightOnlyWhenItCannotDependOnIt() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         VStack {
             Text("free text")
             Text("tall text").frame(maxHeight: .infinity)
         }
         """)
-        let rt = LoomRuntime(document: doc)
         let le = LayoutEngine(measurer: M())
         let free = rt.root.children[0], tall = rt.root.children[1]
         let a = le.size(free, CGSize(width: 200, height: CGFloat.infinity))
@@ -830,7 +807,7 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testLazyRowUnrealizedAndRealizedAgainInOneFlushLaysOut() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state tick = 0
         ScrollView {
             List {
@@ -843,7 +820,6 @@ final class LayoutBoundaryTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         let fe = try XCTUnwrap(rt.lazyForEaches.first)
         for i in 0..<10 { rt.realize(fe, row: i) }
         _ = rt.flush()
@@ -938,7 +914,7 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testSameSizeTextInAnHStackDoesNotRemeasureItsRow() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state tick = 0
         VStack(spacing: 2) {
             for i in range(100) {
@@ -950,7 +926,6 @@ final class LayoutBoundaryTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         let le = LayoutEngine(measurer: M())
         let size = CGSize(width: 320, height: 3000)
         le.layout(rt.root, in: size)
@@ -972,7 +947,7 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testTextThatChangedSizeRelaysOnlyItsRow() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state t = "1"
         VStack(spacing: 2) {
             HStack(spacing: 8) {
@@ -983,7 +958,6 @@ final class LayoutBoundaryTests: XCTestCase {
             Text("below")
         }
         """)
-        let rt = LoomRuntime(document: doc)
         let le = LayoutEngine(measurer: M())
         let size = CGSize(width: 200, height: 400)
         le.layout(rt.root, in: size)
@@ -1081,7 +1055,7 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testSameSizeTextInAZStackDoesNotRemeasureItsRow() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state tick = 0
         VStack(spacing: 2) {
             for i in range(100) {
@@ -1096,7 +1070,6 @@ final class LayoutBoundaryTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         let le = LayoutEngine(measurer: M())
         let size = CGSize(width: 320, height: 6000)
         le.layout(rt.root, in: size)
@@ -1123,7 +1096,7 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testIntrinsicZStackAnswersWiderProposalsFromItsNaturalSize() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         VStack {
             ZStack {
                 Circle().frame(width: 20, height: 20)
@@ -1138,7 +1111,6 @@ final class LayoutBoundaryTests: XCTestCase {
             }.frame(maxWidth: 200)
         }
         """)
-        let rt = LoomRuntime(document: doc)
         let le = LayoutEngine(measurer: M())
         let kids = rt.root.layoutChildren
         let natural = le.size(kids[0], CGSize(width: CGFloat.infinity, height: .infinity))
@@ -1159,7 +1131,7 @@ final class LayoutBoundaryTests: XCTestCase {
     }
 
     func testRemovedLazyListLeavesTheRegistryAndIsFreed() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state show = true
         VStack {
             if show {
@@ -1169,7 +1141,6 @@ final class LayoutBoundaryTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         weak var list: Element?
         weak var parked: Element?
         do {

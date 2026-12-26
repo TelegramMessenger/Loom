@@ -11,8 +11,6 @@ import XCTest
 
 final class FlightTests: XCTestCase {
     private static let size = CGSize(width: 400, height: 400)
-    private static var stage: (() -> Void)?
-    private static var advance: ((Int) -> Bool)?
     private var reduceMotion: Bool?
     private var origin = 0.0
 
@@ -125,15 +123,8 @@ final class FlightTests: XCTestCase {
         return Array(bgra[((y * width + x) * 4)...].prefix(4))
     }
 
-    private func shot(scale: Float = 1, advance: ((Int) -> Bool)? = nil, _ body: @escaping () -> Void) throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        (Self.stage, Self.advance) = (body, advance)
-        defer {
-            (Self.stage, Self.advance) = (nil, nil)
-            try? FileManager.default.removeItem(at: file)
-        }
-        XCTAssertTrue(loom_host_capture(file.path, 400, 400, scale, { _, _, _, _ in FlightTests.stage?() }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { FlightTests.advance?(Int($0)) ?? false }))
-        return try Data(contentsOf: file)
+    private func shot(scale: Double = 1, advance: @escaping (Int) -> Bool = { _ in false }, _ body: @escaping () -> Void) throws -> Data {
+        try captureData(CGSize(width: 400, height: 400), scale, frame: { _ in body() }, step: advance)
     }
 
     private func shot(_ source: String) throws -> Data {
@@ -1006,9 +997,7 @@ final class FlightTests: XCTestCase {
     }
 
     func testOnlyAPictureThatLoadsIsCoveredByTheSnapshot() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try Data("<svg width=\"20\" height=\"20\"><rect width=\"20\" height=\"20\" fill=\"#00aa44\"/></svg>".utf8).write(to: folder.appendingPathComponent("tick.svg"))
         let images = try Images(icons: folder, media: nil), size = CGSize(width: 20, height: 20)
         images.host = { name, _ in name == "avatar" ? HostPicture(id: 1) : nil }
@@ -1181,9 +1170,7 @@ final class FlightTests: XCTestCase {
     }
 
     func testAPhotoInTheAirOutlivesTheCardItCameFrom() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
         let sample = devkit.appendingPathComponent("media/fixtures/sample.png"), page = folder.appendingPathComponent("card.loom")
         try FileManager.default.copyItem(at: sample, to: folder.appendingPathComponent("photo.png"))
@@ -1332,10 +1319,7 @@ final class FlightTests: XCTestCase {
         let embedded = scene.window.embedded
         scene.window.embedded = { $0 == "starter" ? starter : embedded?($0) }
         var launched: Bool?
-        starter.emitted = { _, _ in
-            launched = scene["input"].launchFlight("send")
-            return true
-        }
+        starter.hear { _, _ in launched = scene["input"].launchFlight("send") }
         scene.frame(0.1)
         starter.runtime.set("go", .int(1))
         scene.frame(0.2)

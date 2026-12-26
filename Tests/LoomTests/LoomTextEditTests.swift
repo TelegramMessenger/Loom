@@ -94,6 +94,20 @@ final class LoomTextEditTests: XCTestCase {
         XCTAssertEqual(words.word(from: 3, forward: true), 7)
     }
 
+    func testOneBackspaceErasesASignOfASyllableAndAWholeEmoji() {
+        let kept: KeyValuePairs = [
+            "\u{928}\u{92E}\u{938}\u{94D}\u{924}\u{947}": 5, "\u{915}\u{94D}\u{200D}\u{937}": 3, "\u{915}\u{94D}\u{200D}": 1, "\u{995}\u{9CD}\u{9B7}\u{9BF}": 3,
+            "\u{BA8}\u{BBF}": 1, "\u{E17}\u{E35}\u{E48}": 2, "\u{1019}\u{103C}\u{1014}\u{103A}": 3, "\u{1781}\u{17D2}\u{1798}\u{17C2}": 3,
+            "\u{645}\u{651}\u{64E}": 2, "\u{644}\u{627}": 1, "\u{645}\u{6CC}\u{200C}": 2, "\u{5E9}\u{5C1}\u{5B8}": 2, "\u{5D0}\u{301}": 0,
+            "\u{1112}\u{1161}\u{11AB}": 0, "a\u{302}\u{301}": 0, "1\u{FE0F}\u{20E3}": 0, "\u{2764}\u{FE0F}": 0, "👍🏽": 0, "🇷🇺": 0, family: 0, "a\r\n": 1, "": 0,
+        ]
+        for (text, units) in kept {
+            var edit = LoomTextEdit(text, multiline: true)
+            _ = edit.replace(edit.erased(before: edit.caret)..<edit.caret, with: "", as: .deleting)
+            XCTAssertEqual(edit.length, units, text)
+        }
+    }
+
     private let letters = ["a", "👨‍👩‍👧", "🇩🇪", "🇫🇷", "\r\n", "\u{1100}\u{1161}\u{11A8}", "e\u{301}", "ש", "😀"]
 
     func testEveryOffsetInALetterCountsTheLettersBeforeIt() {

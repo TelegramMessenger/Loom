@@ -6,11 +6,7 @@ import XCTest
 
 final class FontFeatureTests: XCTestCase {
     private func shot(_ body: String) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: CGSize(width: 80, height: 40), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["features.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(body, CGSize(width: 80, height: 40))
     }
 
     func testTextIsMeasuredWithTheFeaturesOfItsFont() throws {

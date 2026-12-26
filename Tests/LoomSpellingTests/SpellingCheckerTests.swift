@@ -35,6 +35,7 @@ final class SpellingCheckerTests: XCTestCase {
         let checker = try checker()
         XCTAssertEqual(marked(checker, "hello wrold, привет мошина"), ["wrold", "мошина"])
         XCTAssertEqual(marked(checker, "машина-лапма"), ["лапма"])
+        XCTAssertEqual(["\u{85}", "\u{1680}", "\u{202F}", "\u{205F}"].map { checker.misspellings(in: "@durvo\($0)wrold машина-лапма") }, Array(repeating: [7..<12, 20..<25], count: 4))
         XCTAssertEqual(marked(checker, "hello world"), [])
     }
 

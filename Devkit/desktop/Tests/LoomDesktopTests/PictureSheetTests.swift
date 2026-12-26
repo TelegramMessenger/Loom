@@ -7,8 +7,7 @@ import XCTest
 
 final class PictureSheetTests: XCTestCase {
     override func setUp() {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         XCTAssertTrue(loom_host_capture(file.path, 1, 1, 1, { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }), "The drawing list still holds what earlier tests painted")
     }
 

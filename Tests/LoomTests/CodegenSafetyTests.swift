@@ -55,8 +55,7 @@ final class CodegenSafetyTests: XCTestCase {
             Text(decoded == nil ? "bad" : str(decoded.id))
         }
         """
-        let document = try LoomCompiler.compile(source)
-        let runtime = LoomRuntime(document: document)
+        let runtime = try loomRuntime(source)
         XCTAssertEqual(collectText(runtime), ["work", "idle", "nil", "7"])
     }
 

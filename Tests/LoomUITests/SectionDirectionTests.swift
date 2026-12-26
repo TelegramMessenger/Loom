@@ -2,18 +2,15 @@ import AppKit
 import XCTest
 @testable import LoomUI
 
-final class SectionDirectionTests: XCTestCase {
+final class SectionDirectionTests: LoomUITestCase {
     private final class SwipeWindow: NSWindow {
         override var mouseLocationOutsideOfEventStream: NSPoint { CGPoint(x: 200, y: 150) }
     }
 
     private let frame = NSRect(x: 0, y: 0, width: 400, height: 300)
-    private var windows: [NSWindow] = []
 
     override func tearDown() {
         LoomView.setInterfaceRightToLeft(false)
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         super.tearDown()
     }
 
@@ -32,14 +29,6 @@ final class SectionDirectionTests: XCTestCase {
         window.contentView = sections.view
         windows.append(window)
         return (sections, pages)
-    }
-
-    private func swipe(_ sections: LoomSections, _ phase: Int64, finger: Int32) throws -> Bool {
-        let dx = LoomView.isScrollInverted ? finger : -finger
-        let event = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: 0, wheel2: dx, wheel3: 0))
-        event.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        event.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        return sections.handleScrollEvent(try XCTUnwrap(NSEvent(cgEvent: event)))
     }
 
     func testCancelledSwipeNeverRequestsASelection() throws {

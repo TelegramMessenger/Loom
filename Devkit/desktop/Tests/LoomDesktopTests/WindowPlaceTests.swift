@@ -1,4 +1,3 @@
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest

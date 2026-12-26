@@ -70,10 +70,7 @@ final class RenderCountTests: XCTestCase {
         view.textSystem.sharedBoxes = nil
         if !flat { view.preferLayerBackedListRendering() }
         if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        windows.append(makeWindow(view))
         view.runtime.set("rows", .list(rows.map(\.value)))
         view.updateNow()
         return view
@@ -161,18 +158,6 @@ final class RenderCountTests: XCTestCase {
         }
         visit(view.renderer.root, 0)
         return out
-    }
-
-    @MainActor private func pixels(_ view: LoomView) throws -> Data {
-        let scale: CGFloat = 2
-        let size = view.bounds.size
-        let context = try XCTUnwrap(CGContext(data: nil, width: Int(size.width * scale), height: Int(size.height * scale), bitsPerComponent: 8, bytesPerRow: 0,
-                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-        context.translateBy(x: 0, y: size.height * scale)
-        context.scaleBy(x: scale, y: -scale)
-        view.renderer.root.render(in: context)
-        let image = try XCTUnwrap(context.makeImage())
-        return try XCTUnwrap(image.dataProvider?.data as Data?)
     }
 
     private struct Shot {

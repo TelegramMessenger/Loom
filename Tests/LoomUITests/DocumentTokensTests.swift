@@ -14,15 +14,8 @@ final class DocumentTokensTests: XCTestCase {
     }
     """
 
-    private func fill(_ view: LoomView, _ id: String) throws -> CGColor? {
-        (try XCTUnwrap(view.element(id: id)).renderObject as? CALayer)?.backgroundColor
-    }
-
     private func view(_ text: String, theme: LoomTheme) throws -> LoomView {
-        let doc = try LoomCompiler.compile(text)
-        let view = LoomView(document: try Document(data: doc.encoded()), theme: theme, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        view.updateNow()
-        return view
+        return try rendered(text, width: 100, height: 100, theme: theme, encoded: true)
     }
 
     func testDocumentTokensOverrideTheThemeForThisViewAndFollowThemeChanges() throws {
@@ -87,9 +80,7 @@ final class DocumentTokensTests: XCTestCase {
         }
         """).encoded())
         let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         addTeardownBlock { window.close() }
         view.updateNow()
         XCTAssertEqual(made.first?.caret, LoomTheme.light.colorOrNil(.token("red")))

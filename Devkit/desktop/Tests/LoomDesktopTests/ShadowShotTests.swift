@@ -6,11 +6,7 @@ import XCTest
 final class ShadowShotTests: XCTestCase {
     private func shot(_ corners: String, _ x: Int, _ y: Int) throws -> Data {
         let source = "ZStack(alignment: .topLeading) { Rect().fill(.white).frame(width: 200, height: 200)\(corners).shadow(color: .black, radius: 6, opacity: 0.8).offset(x: \(x), y: \(y)) }.frame(width: 60, height: 60)"
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 60, height: 60), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["shadow.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(source, CGSize(width: 60, height: 60))
     }
 
     func testAShadowFollowsEachCorner() throws {

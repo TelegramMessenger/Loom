@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ThemeRefreshTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class ThemeRefreshTests: LoomUITestCase {
     private final class Probe {
         var pending: [LoomCall] = []
         var subscriptions = 0
@@ -59,24 +51,7 @@ final class ThemeRefreshTests: XCTestCase {
         let doc = try Document(data: LoomCompiler.compile(source, libraries: libraries(probe), trust: .app).encoded())
         let view = LoomView(document: doc, context: context(theme, libraries(probe)), frame: NSRect(x: 0, y: 0, width: 300, height: 320))
         view.trust = .app
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
-    }
-
-    private func texts(_ view: LoomView) -> [String] {
-        var out: [String] = []
-        view.runtime.root.forEachDescendant { if $0.kind == .text { out.append($0.style.text) } }
-        return out
-    }
-
-    private func drain() {
-        let drained = expectation(description: "main queue drained")
-        DispatchQueue.main.async { drained.fulfill() }
-        wait(for: [drained], timeout: 5)
+        return shown(view)
     }
 
     func testAReplyAfterAThemeSwitchReachesTheScreen() throws {
@@ -89,7 +64,7 @@ final class ThemeRefreshTests: XCTestCase {
         view.update(context: context(.dark, libraries(probe)))
         XCTAssertTrue(view.runtime === runtime, "a theme switch keeps the runtime")
         probe.pending[0].send("done", [.string("ok")])
-        drain()
+        awaitMain()
         view.updateNow()
         XCTAssertEqual(texts(view)[1], "idle", "the reply sent after the switch is handled")
         XCTAssertEqual(view.runtime.value(of: "typed"), .string("ok"))
@@ -99,7 +74,7 @@ final class ThemeRefreshTests: XCTestCase {
         let probe = Probe()
         let view = try makeView(probe)
         probe.push?(.int(3))
-        drain()
+        awaitMain()
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())
         view.scroll(scroll, by: 240)
@@ -110,7 +85,7 @@ final class ThemeRefreshTests: XCTestCase {
         XCTAssertEqual(texts(view)[2], "feed 3")
         XCTAssertEqual(scroll.scrollOffset.y, 240, "the scroll position survives")
         probe.push?(.int(4))
-        drain()
+        awaitMain()
         view.updateNow()
         XCTAssertEqual(texts(view)[2], "feed 4", "the original subscription still feeds the screen")
     }
@@ -210,11 +185,7 @@ final class ThemeRefreshTests: XCTestCase {
         }
         let doc = try Document(data: LoomCompiler.compile("state on = true\nVStack { Toggle(isOn: $on) }").encoded())
         let view = LoomView(document: doc, context: ctx(.light), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
+        shown(view)
         XCTAssertEqual(made.count, 1)
         view.update(context: ctx(.dark))
         XCTAssertEqual(made.count, 2, "native views are made again for the new theme, like a fresh open")

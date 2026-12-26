@@ -38,10 +38,7 @@ final class NativeControlStageTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         Desktop.drawsFrames = drew
         stage = nil
         super.tearDown()

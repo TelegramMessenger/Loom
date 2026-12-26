@@ -5,12 +5,6 @@ public struct LoomElementSnapshot {
     public let image: CGImage?
     public let rect: CGRect
     public let scale: CGFloat
-
-    public init(image: CGImage?, rect: CGRect, scale: CGFloat) {
-        self.image = image
-        self.rect = rect
-        self.scale = scale
-    }
 }
 
 public protocol LoomNativeSnapshotControl: LoomNativeControl {

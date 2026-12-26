@@ -98,23 +98,26 @@ struct GLTFJSONReader {
     }
 
     private mutating func value(depth: Int) -> JValue? {
-        guard room > 0, let byte = scanner.byte else { return nil }
+        guard room > 0 else { return nil }
         room -= 1
-        switch byte {
-        case 34: return scanner.readString(rejectLeadingBOM: true).map(JValue.string)
-        case 45, 48...57: return number().map(JValue.number)
-        case 91: return depth > 0 ? array(depth: depth - 1) : nil
-        case 123: return depth > 0 ? object(depth: depth - 1) : nil
-        case 110: return scanner.takeNull() ? .null : nil
-        case 116: return scanner.takeTrue() ? .bool(true) : nil
-        case 102: return scanner.takeFalse() ? .bool(false) : nil
-        default: return nil
+        let start = scanner.cursor
+        switch scanner.readValueStart(allowContainers: depth > 0, numbers: .exact, rejectLeadingBOM: true) {
+        case .null: return .null
+        case let .bool(flag): return .bool(flag)
+        case let .string(text): return .string(text)
+        case let .number(parsed):
+            if scanner.cursor - start > Self.maxShortNumber { return longNumber(from: start).map(JValue.number) }
+            switch parsed {
+            case let .int(value): return .number(Double(value))
+            case let .double(value): return .number(value)
+            }
+        case .array: return array(depth: depth - 1)
+        case .object: return object(depth: depth - 1)
+        case .invalid: return nil
         }
     }
 
     private mutating func array(depth: Int) -> JValue? {
-        scanner.advance()
-        scanner.skipWhitespace()
         if scanner.take(93) { return .array([]) }
         let first = values.count
         while let value = value(depth: depth) {
@@ -130,14 +133,10 @@ struct GLTFJSONReader {
     }
 
     private mutating func object(depth: Int) -> JValue? {
-        scanner.advance()
-        scanner.skipWhitespace()
         if scanner.take(125) { return .object([:]) }
         let first = fields.count
         while let key = scanner.readString(rejectLeadingBOM: true) {
-            scanner.skipWhitespace()
-            guard scanner.take(58) else { return nil }
-            scanner.skipWhitespace()
+            guard scanner.consumeMemberSeparator() else { return nil }
             guard let value = value(depth: depth) else { return nil }
             fields.append(JObject.Field(key: key, value: value))
             guard let ended = scanner.consumeContainerEnd(125, allowTrailingComma: false) else { return nil }
@@ -148,16 +147,6 @@ struct GLTFJSONReader {
             }
         }
         return nil
-    }
-
-    private mutating func number() -> Double? {
-        let start = scanner.cursor
-        guard let parsed = scanner.readNumber(mode: .exact) else { return nil }
-        if scanner.cursor - start > Self.maxShortNumber { return longNumber(from: start) }
-        switch parsed {
-        case let .int(value): return Double(value)
-        case let .double(value): return value
-        }
     }
 
     private mutating func longNumber(from start: Int) -> Double? {

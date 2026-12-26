@@ -1,37 +1,18 @@
-@testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
 import XCTest
 
 final class TableRowMotionTests: XCTestCase {
-    private final class Stage {
-        let painter: Painter
-        let session: LoomLayoutSession
-        let size = CGSize(width: 200, height: 200)
+    private final class Stage: PaintStage {
 
         init(_ source: String, suppressed: Bool) throws {
-            let document = try LoomCompiler.compile(source)
-            let palette = try Palette(file: nil, name: "Day"), images = try Images(icons: nil, media: nil)
-            let type = Typesetter(palette: palette, images: images)
-            painter = Painter(type: type, images: images, document: document)
-            session = LoomLayoutSession(document: document, measurer: type, visibleRowsOnly: true)
+            try super.init(source, CGSize(width: 200, height: 200), paper: Ink(1, 1, 1), follows: true)
             session.hostRules.suppressesRowMotion = suppressed
-            painter.follow(session)
-        }
-
-        func find(_ id: String) -> Element? {
-            func find(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(find).first }
-            return find(session.runtime.root)
         }
 
         @discardableResult
-        func draw(_ time: Double, _ changes: [String: Value] = [:]) -> Double? {
-            for (name, value) in changes { session.runtime.set(name, value) }
-            let root = session.layout(in: size)
-            painter.time = time
-            return painter.paint(root, size: size, background: Ink(1, 1, 1))
-        }
+        func draw(_ time: Double, _ changes: [String: Value] = [:]) -> Double? { frame(time, changes) }
 
         func top(_ id: String) throws -> CGFloat {
             try painter.shown(try XCTUnwrap(find(id), id)).look.frame.minY

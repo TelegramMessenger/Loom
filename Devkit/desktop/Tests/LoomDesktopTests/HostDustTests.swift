@@ -1,5 +1,4 @@
 #if LOOM_PORTABLE
-import CLoomHost
 import LoomCompiler
 import LoomCore
 @testable import LoomDesktop
@@ -26,9 +25,7 @@ final class HostDustTests: XCTestCase {
 
     override func tearDown() {
         Desktop.drawsFrames = drew
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         LoomDustLayer.drawsSpecks = nil
         LoomHostMotion.now = { LoomHostClock.now }
         (page, window, stage) = (nil, nil, nil)
@@ -57,9 +54,7 @@ final class HostDustTests: XCTestCase {
     }
 
     private func draw(after seconds: Double = 0.1) {
-        _ = RunLoop.main.run(mode: .default, before: .distantPast)
-        Desktop.ahead += seconds
-        frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
+        stageFrames(size, step: seconds)
     }
 
     private func pixels() throws -> LoomPixelImage { try XCTUnwrap(stage.screen.picture(of: try XCTUnwrap(stage.screen.runtime.root), scale: 1)) }

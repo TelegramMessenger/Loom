@@ -1,23 +1,14 @@
 import Foundation
+import LoomGeometry
 import LoomCore
 
 enum LoomRowSearch {
     static func first(atOrAfter y: CGFloat, in offsets: [CGFloat]) -> Int {
-        var a = 0, b = offsets.count
-        while a < b {
-            let m = (a + b) / 2
-            if offsets[m] < y { a = m + 1 } else { b = m }
-        }
-        return a
+        offsets.prefixEnd { $0 < y }
     }
 
     static func first(after y: CGFloat, in offsets: [CGFloat], rows: Range<Int>, origin: CGFloat = 0) -> Int {
-        var a = rows.lowerBound, b = rows.upperBound
-        while a < b {
-            let m = (a + b) / 2
-            if origin + offsets[m] <= y { a = m + 1 } else { b = m }
-        }
-        return a
+        rows.prefixEnd { origin + offsets[$0] <= y }
     }
 
     static func last(before y: CGFloat, in list: Element, offsets: [CGFloat]) -> Int {

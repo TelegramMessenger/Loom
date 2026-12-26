@@ -211,13 +211,7 @@ extension LoomCurve {
 public struct LoomKeyframeEvent: Hashable {
     public var at: Double
     public var name: String
-    public var arguments: [Value]
-
-    public init(at: Double, name: String, arguments: [Value] = []) {
-        self.at = at
-        self.name = name
-        self.arguments = arguments
-    }
+    public var arguments: [Value] = []
 }
 
 public struct LoomKeyframeTimeline: Hashable {
@@ -226,14 +220,6 @@ public struct LoomKeyframeTimeline: Hashable {
     public var to: Double
     public var duration: Double
     public var curve: LoomTiming
-
-    public init(since: Double, from: Double, to: Double, duration: Double, curve: LoomTiming) {
-        self.since = since
-        self.from = from
-        self.to = to
-        self.duration = duration
-        self.curve = curve
-    }
 
     static func parse(_ v: Value?) -> LoomKeyframeTimeline? {
         guard case let .record(r)? = v, let since = r["since"]?.asDouble, since.isFinite, since > 0,
@@ -556,12 +542,7 @@ public struct LoomSpringCurve: Hashable {
 
     public func remaining(at time: Double) -> Double {
         guard time.isFinite else { return 0 }
-        if damping < 1 {
-            let dampedOmega = omega * (1 - damping * damping).squareRoot()
-            guard dampedOmega > 0 else { return 1 }
-            return exp(-damping * omega * time) * (cos(dampedOmega * time) + damping * omega / dampedOmega * sin(dampedOmega * time))
-        }
-        return (1 + omega * time) * exp(-omega * time)
+        return omega > 0 ? LoomResidualCurve.remaining(omega: omega, damping: damping, at: time) : 1
     }
 
     public func impulse(at time: Double) -> Double {

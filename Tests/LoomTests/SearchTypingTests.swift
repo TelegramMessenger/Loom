@@ -549,11 +549,10 @@ final class SearchTypingTests: XCTestCase {
     }
 
     func testRuntimePaintOnlySpanDirtyAndLazyPrefixKeyReconcile() throws {
-        let spanDoc = try LoomCompiler.compile("""
+        let spanRT = try loomRuntime("""
         state spans = [["text": "Station Hall"]]
         Text(spans: spans).id("t")
-        """)
-        let spanRT = LoomRuntime(document: spanDoc, trust: .app)
+        """, trust: .app)
         _ = spanRT.flush()
         var foundText: Element? = spanRT.root.kind == .text ? spanRT.root : nil
         if foundText == nil { spanRT.root.forEachDescendant { if $0.kind == .text { foundText = $0 } } }

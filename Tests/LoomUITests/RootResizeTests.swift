@@ -14,9 +14,7 @@ final class RootResizeTests: XCTestCase {
         let media = FramedMedia()
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(origin: .zero, size: size), trust: .app)
         view.media = { _, _ in media }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, deferred: true)
         view.updateNow()
         return (view, window, media)
     }

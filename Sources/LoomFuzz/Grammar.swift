@@ -6,10 +6,6 @@ public struct LoomFuzzGrammar {
     let locals = ["item", "i"]
     var inLoop = 0
 
-    public init(rng: LoomFuzzRng) {
-        self.rng = rng
-    }
-
     public mutating func program() -> String {
         var out = ""
         if rng.chance(30) { out += "import format\n" }

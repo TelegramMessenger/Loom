@@ -4,41 +4,13 @@ import XCTest
 @testable import LoomUI
 
 final class GPUIMirrorKeepTests: XCTestCase {
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ state >> 29
-        }
-    }
-
     private let size = CGSize(width: 200, height: 160)
     private var sequence = 0
     private var shown: [[UInt8]] = []
     private var kept = 0
     private var drawn = 0
 
-    private func word(_ bytes: [UInt8], _ index: Int) -> Int { (0 ..< 4).reduce(0) { $0 | Int(bytes[index + $1]) << (8 * $1) } }
-
-    private func records(_ data: Data) -> [[UInt8]] {
-        let bytes = [UInt8](data)
-        var result: [[UInt8]] = []
-        var index = 0
-        while index < bytes.count {
-            let length = word(bytes, index + 4)
-            result.append(Array(bytes[index ..< index + length]))
-            index += length
-        }
-        return result
-    }
-
-    private func makeRoot() -> CALayer {
-        let root = CALayer()
-        root.isGeometryFlipped = true
-        root.frame = CGRect(origin: .zero, size: size)
-        root.backgroundColor = CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1)
-        return root
-    }
+    private func makeRoot() -> CALayer { whiteRoot(size) }
 
     private func check(_ mirror: GPUIMirror, _ root: CALayer, _ step: String, line: UInt = #line) {
         CATransaction.flush()

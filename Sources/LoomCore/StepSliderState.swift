@@ -26,12 +26,6 @@ public struct LoomStepSliderSettle: Equatable {
     package let to: CGFloat
     package let begin: TimeInterval
 
-    package init(from: CGFloat, to: CGFloat, begin: TimeInterval) {
-        self.from = from
-        self.to = to
-        self.begin = begin
-    }
-
     package var positions: [CGFloat] { LoomStepSliderMotion.samples.map { from + (to - from) * $0 } }
 
     package func position(at time: TimeInterval) -> CGFloat {
@@ -57,12 +51,6 @@ public struct LoomStepSliderState {
         public let from: CGFloat
         public let index: Int
         public let changes: Bool
-
-        package init(from: CGFloat, index: Int, changes: Bool) {
-            self.from = from
-            self.index = index
-            self.changes = changes
-        }
     }
 
     private struct Press {

@@ -6,7 +6,7 @@ import XCTest
 
 final class TextFieldBaselineTests: XCTestCase {
     func testSingleLineFieldBaselinesRespectVerticalMargins() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         HStack(alignment: .firstBaseline) {
             Text("Name").font(size: 24).id("label")
             TextField("Plain").frame(width: 64, height: 28).id("plain")
@@ -14,9 +14,7 @@ final class TextFieldBaselineTests: XCTestCase {
             TextField("Top").frame(width: 64, height: 28).margin(top: 12).id("top")
             TextField("Bottom").frame(width: 64, height: 28).margin(bottom: 10).id("bottom")
         }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 100))
-        view.updateNow()
+        """, width: 400, height: 100)
         let label = try XCTUnwrap(view.element(id: "label"))
         let labelBaseline = label.frame.minY + (try XCTUnwrap(view.textSystem.firstBaseline(label)))
         for id in ["plain", "balanced", "top", "bottom"] {

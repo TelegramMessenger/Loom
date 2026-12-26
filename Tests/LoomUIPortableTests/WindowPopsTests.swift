@@ -1,4 +1,4 @@
-import LoomCore
+@testable import LoomCore
 import LoomGeometry
 import XCTest
 

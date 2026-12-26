@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 import LoomCore
 
 extension LoomLayerScrollMotion {
@@ -291,10 +292,6 @@ extension LoomView {
         guard let blend = layer.trackingBlend, layer.content.convertTime(LoomHostClock.now, from: nil) < blend.end else { return nil }
         return LoomGlidePath(times: [blend.begin, blend.end], offsets: [-layer.glideLead - blend.from, -layer.glideLead], content: layer.content)
     }
-    @_spi(LoomBench) public func glidePlanProbe(_ e: Element) -> LoomGlidePlanProbe? {
-        guard let glide = layerScroll?.glide, glide.owned, glide.element === e, let plan = glide.plan else { return nil }
-        return LoomGlidePlanProbe(plan: plan, shifted: glide.shifted)
-    }
 }
 
 extension LoomView {
@@ -310,11 +307,7 @@ extension LoomView {
             guard let (s, top) = verticalListTop(fe), s === scroll, fe.rowOffsets.count == fe.rowCount, fe.rowHeightList.count == fe.rowCount else { continue }
             let lo = shown - top, hi = lo + scroll.frame.height
             let offsets = fe.rowOffsets, heights = fe.rowHeightList
-            var a = 0, b = offsets.count
-            while a < b {
-                let m = (a + b) / 2
-                if offsets[m] + heights[m] <= lo { a = m + 1 } else { b = m }
-            }
+            let a = (0..<offsets.count).prefixEnd { offsets[$0] + heights[$0] <= lo }
             var i = a
             while i < offsets.count, offsets[i] < hi {
                 rows += 1

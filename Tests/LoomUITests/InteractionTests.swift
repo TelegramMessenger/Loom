@@ -5,12 +5,7 @@ import LoomCore
 import LoomTools
 @testable import LoomUI
 
-final class InteractionTests: XCTestCase {
-    override class func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
+final class InteractionTests: LoomUITestCase {
     private func makeView(_ source: String, window: NSWindow, images: LoomImageSource? = nil) throws -> LoomView {
         let doc = try LoomCompiler.compile(source)
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 400), images: images)
@@ -20,8 +15,7 @@ final class InteractionTests: XCTestCase {
     }
 
     private func window() -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         return window
     }
 
@@ -1285,10 +1279,9 @@ final class InteractionTests: XCTestCase {
     }
 
     func testShiftClickAtTheEndOfSelectableTextIncludesTheLastLetter() throws {
-        let document = try LoomCompiler.compile("""
+        let view = try loomView("""
         Text("alpha bravo gamma").font(size: 14).selectable().id("body")
-        """)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 300, height: 40))
+        """, width: 300, height: 40)
         view.updateNow()
         let element = try XCTUnwrap(view.element(id: "body"))
         let box = try XCTUnwrap(view.textBox(element))

@@ -8,9 +8,7 @@ import XCTest
 
 final class MockupImageAdmissionTests: XCTestCase {
     func testLocalFileSharesTheBitmapAcrossSizesAndRefreshesOnEachFileChange() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder()
         let fixture = directory.appendingPathComponent("sample.png")
         let images = LoomMockupImages(folder: LoomMockupFolder(directory: directory), fallback: nil)
 
@@ -85,9 +83,7 @@ final class MockupImageAdmissionTests: XCTestCase {
     }
 
     func testImageUsesTheInjectedDecoderAndPropagatesCancellation() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder()
         let fixture = directory.appendingPathComponent("sample.png")
         try Data([0xff]).write(to: fixture)
         var decoded: URL?

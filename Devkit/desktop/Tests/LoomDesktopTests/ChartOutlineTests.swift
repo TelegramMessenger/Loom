@@ -1,11 +1,9 @@
 import CLoomHost
-@testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCore
 import XCTest
 
 final class ChartOutlineTests: XCTestCase {
-    private static var drawing: (() -> Void)?
     private static let size = CGSize(width: 320, height: 240)
 
     private static func source(_ type: String) -> String {
@@ -50,21 +48,13 @@ final class ChartOutlineTests: XCTestCase {
 
     @discardableResult
     private func picture(_ stage: PaintStage, _ steps: () -> Void..., last: Double) throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer {
-            Self.drawing = nil
-            try? FileManager.default.removeItem(at: file)
-        }
-        return try withoutActuallyEscaping({ steps.forEach { $0() } }) { run in
-            Self.drawing = {
-                run()
+        try withoutActuallyEscaping({ steps.forEach { $0() } }) { run in
+            var started = false
+            return try paintedData(Self.size) { _ in
+                if !started { run() }
+                started = true
                 _ = stage.frame(last)
-                ChartOutlineTests.drawing = { _ = stage.frame(last) }
             }
-            XCTAssertTrue(loom_host_capture(file.path, Float(Self.size.width), Float(Self.size.height), 1, { _, _, _, _ in ChartOutlineTests.drawing?() },
-                                            { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-            Self.drawing = nil
-            return try Data(contentsOf: file)
         }
     }
 

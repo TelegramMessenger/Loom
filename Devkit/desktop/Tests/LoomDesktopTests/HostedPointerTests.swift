@@ -1,5 +1,4 @@
 #if os(Linux) || os(Windows)
-import CLoomHost
 import LoomCompiler
 import LoomCore
 @testable import LoomDesktop
@@ -38,8 +37,7 @@ final class HostedPointerTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
+        Desktop.leaveStage()
         (stage, window, views, heard) = (nil, nil, [:], [])
         super.tearDown()
     }
@@ -61,13 +59,7 @@ final class HostedPointerTests: XCTestCase {
         return view
     }
 
-    private func draw(_ frames: Int = 1, step: Double = 0.1) {
-        for _ in 0..<frames {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += step
-            frame(400, 300, 1, LoomHostClock.now)
-        }
-    }
+    private func draw(_ frames: Int = 1, step: Double = 0.1) { stageFrames(CGSize(width: 400, height: 300), frames, step: step) }
 
     private func move(_ x: Float, _ y: Float) -> [String] {
         heard = []
@@ -426,20 +418,11 @@ final class HostedPointerTests: XCTestCase {
         XCTAssertEqual(first, try picture())
     }
 
-    private static var paint: () -> Void = {}
-
     private func picture(_ beforeFrame: @escaping () -> Void = {}) throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        Self.paint = {
+        try paintedData(CGSize(width: 400, height: 300)) { _ in
             beforeFrame()
             self.draw()
         }
-        defer {
-            Self.paint = {}
-            try? FileManager.default.removeItem(at: file)
-        }
-        XCTAssertTrue(loom_host_capture(file.path, 400, 300, 1, { _, _, _, _ in HostedPointerTests.paint() }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try Data(contentsOf: file)
     }
 
     func testViewsThatNameEachOtherEndThePinch() throws {

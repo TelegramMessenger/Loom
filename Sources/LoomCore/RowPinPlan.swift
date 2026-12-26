@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public struct LoomRowPinSpec: Equatable {
     public enum Edge: String {
@@ -90,16 +91,8 @@ public struct LoomPinRows: Equatable {
 
     public func rows(from top: CGFloat, to bottom: CGFloat) -> ClosedRange<Int>? {
         guard !offsets.isEmpty, offsets.count == heights.count else { return nil }
-        func first(_ passes: (Int) -> Bool) -> Int {
-            var lower = 0, upper = offsets.count
-            while lower < upper {
-                let middle = (lower + upper) / 2
-                if passes(middle) { upper = middle } else { lower = middle + 1 }
-            }
-            return lower
-        }
-        let start = min(offsets.count - 1, first { origin + offsets[$0] + heights[$0] > top })
-        let end = first { origin + offsets[$0] >= bottom } - 1
+        let start = min(offsets.count - 1, offsets.indices.prefixEnd { origin + offsets[$0] + heights[$0] <= top })
+        let end = offsets.prefixEnd { origin + $0 < bottom } - 1
         return start ... max(start, end)
     }
 }
@@ -107,8 +100,6 @@ public struct LoomPinRows: Equatable {
 public struct LoomRowPinWindow: Equatable {
     public private(set) var rows: ClosedRange<Int>?
     private var count = 0
-
-    public init() {}
 
     public mutating func moved(over list: LoomPinRows, at offset: CGFloat, viewport: CGFloat) -> ClosedRange<Int>? {
         let slack = viewport / 4
@@ -129,8 +120,6 @@ public struct LoomRowPinHeldChange: Equatable {
 
 public struct LoomRowPinHeldState {
     private var floating: [String: Bool] = [:]
-
-    public init() {}
 
     public mutating func update(_ now: [String: Bool]) -> [LoomRowPinHeldChange] {
         let old = floating
@@ -176,8 +165,6 @@ public struct LoomRowPinScrollState {
     private var seen: LoomRowPinScrollView?
     public private(set) var moving = false
 
-    public init() {}
-
     public mutating func reset() {
         seen = nil
     }
@@ -202,8 +189,6 @@ public struct LoomRowPinScrollState {
 public struct LoomRowPinRowCache {
     private var keys: (list: ObjectIdentifier, generation: Int, count: Int, rows: LoomRuntime.RowKeyIndices)?
     private var stale = false
-
-    public init() {}
 
     public mutating func reset() {
         stale = true

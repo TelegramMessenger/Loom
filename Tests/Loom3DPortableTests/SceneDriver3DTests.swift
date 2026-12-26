@@ -11,7 +11,6 @@ final class SceneDriver3DTests: XCTestCase {
         let runtime: LoomRuntime
         let driver: SceneDriver3D
         var ticks: [Double] = []
-        private var container: Element?
 
         init(_ source: String, ticks: Bool = false, resolver: ((String) -> Model3DAsset?)? = nil) throws {
             runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
@@ -23,19 +22,12 @@ final class SceneDriver3DTests: XCTestCase {
         }
 
         func sync() {
-            _ = runtime.flush()
-            if runtime.root.kind == .scene3D { container = runtime.root }
-            runtime.root.forEachDescendant { if $0.kind == .scene3D { self.container = $0 } }
-            container?.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
-            if let container { driver.sync(container) }
+            if let scene = try? runtime.scene3D(100) { driver.sync(scene) }
         }
 
         func draw() -> Bool { driver.draw(width: 100, height: 100) }
 
-        func pixel(_ x: Int, _ y: Int) -> SIMD4<UInt8> {
-            let at = (y * driver.width + x) * 4
-            return SIMD4(driver.pixels[at], driver.pixels[at + 1], driver.pixels[at + 2], driver.pixels[at + 3])
-        }
+        func pixel(_ x: Int, _ y: Int) -> SIMD4<UInt8> { driver.pixel(x, y) }
     }
 
     private func scene(_ nodes: String, _ arguments: String = "camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: \"#0000ff\"") -> String {

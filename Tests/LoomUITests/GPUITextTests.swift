@@ -11,20 +11,11 @@ private final class ScaledWindow: NSWindow {
     override var backingScaleFactor: CGFloat { density }
 }
 
-final class GPUITextTests: XCTestCase {
-    private static let bridge: ValueTransformer? = {
-        guard let path = ProcessInfo.processInfo.environment["LOOM_GPUI_BUNDLE"],
-              let type = Bundle(path: path)?.principalClass as? ValueTransformer.Type else { return nil }
-        return type.init()
-    }()
-
+final class GPUITextTests: LoomUITestCase {
     private let size = CGSize(width: 420, height: 520)
-    private var windows: [NSWindow] = []
 
     override func tearDown() {
         GPUIText.enabled = false
-        windows.forEach { $0.close() }
-        windows = []
         super.tearDown()
     }
 
@@ -97,19 +88,11 @@ final class GPUITextTests: XCTestCase {
     }
 
     private func render(_ view: LoomView, _ density: CGFloat, mirror: GPUIMirror = GPUIMirror()) throws -> [UInt8] {
-        guard let bridge = Self.bridge else { throw XCTSkip("set LOOM_GPUI_BUNDLE to the bundle built by Devkit/gpui/build.sh") }
+        guard let gpuiBridge = gpuiBridge else { throw XCTSkip("set LOOM_GPUI_BUNDLE to the bundle built by Devkit/gpui/build.sh") }
         let root = try XCTUnwrap(view.layer)
         let frame = mirror.frame(root: root, size: size, scale: density, time: 1)
         let request: [Any] = ["render", Int(size.width * density), Int(size.height * density), Double(density), frame.data]
-        return [UInt8](try XCTUnwrap(bridge.transformedValue(request) as? Data))
-    }
-
-    private func save(_ pixels: [UInt8], _ density: CGFloat, _ name: String) {
-        let width = Int(size.width * density), height = Int(size.height * density)
-        guard let folder = ProcessInfo.processInfo.environment["LOOM_GPUI_SHOTS"], let provider = CGDataProvider(data: Data(pixels) as CFData),
-              let image = CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4, space: LoomRasterSpace.sRGB,
-                                  bitmapInfo: CGBitmapInfo(rawValue: LoomBitmap.bgra), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return }
-        try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".png"))
+        return [UInt8](try XCTUnwrap(gpuiBridge.transformedValue(request) as? Data))
     }
 
     func testGlyphRunsFollowCoreTextOrderWithoutRenderer() {
@@ -140,8 +123,8 @@ final class GPUITextTests: XCTestCase {
                     XCTAssertTrue(texts(view).allSatisfy { $0.gpuiText?.flat?.quads.isEmpty == false }, "\(GPUIText.refused)")
                     XCTAssertEqual(mirror.resources.imageCount, 0)
                 }
-                save(raster, density, "text-\(name)-\(Int(density))x-raster")
-                save(glyphs, density, "text-\(name)-\(Int(density))x-glyphs")
+                saveShot(size, raster, density, "text-\(name)-\(Int(density))x-raster")
+                saveShot(size, glyphs, density, "text-\(name)-\(Int(density))x-glyphs")
                 var worst = 0, over = 0, inked = 0
                 for index in raster.indices {
                     let difference = abs(Int(raster[index]) - Int(glyphs[index]))

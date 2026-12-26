@@ -6,21 +6,7 @@ import XCTest
 final class TextKitEditorAttachmentTests: XCTestCase {
     private let notFound = NSRange(location: NSNotFound, length: 0)
 
-    private func makeEditor(width: CGFloat = 300) -> (editor: LoomTextKitEditor, view: LoomView, window: NSWindow) {
-        let window = NSWindow(contentRect: NSRect(x: 120, y: 140, width: width, height: 120), styleMask: [.borderless], backing: .buffered, defer: true)
-        let view = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app, usesContextInk: true)
-        view.frame = NSRect(x: 0, y: 0, width: width, height: 120)
-        window.contentView?.addSubview(view)
-        let editor = LoomTextKitEditor(attributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.black])
-        editor.caretBlinkInterval = 0
-        editor.isAutomaticSpellingCorrectionEnabled = false
-        editor.isAutomaticQuoteSubstitutionEnabled = false
-        editor.isAutomaticDashSubstitutionEnabled = false
-        editor.isAutomaticTextReplacementEnabled = false
-        editor.textInset = CGSize(width: 6, height: 4)
-        editor.attach(to: view)
-        return (editor, view, window)
-    }
+    private func makeEditor(width: CGFloat = 300) -> (editor: LoomTextKitEditor, view: LoomView, window: NSWindow) { textKitEditor(CGSize(width: width, height: 120), inset: CGSize(width: 6, height: 4)) }
 
     func testInlineAttachmentTakesItsSizeAndReportsItsFrame() throws {
         let (editor, view, _) = makeEditor()

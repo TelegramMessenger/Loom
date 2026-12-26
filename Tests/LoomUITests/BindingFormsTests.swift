@@ -16,9 +16,7 @@ final class BindingFormsTests: XCTestCase {
     }
 
     private func run(_ screen: String, tests: String, trust: LoomTrust = .app) throws -> LoomTestReport {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-bindings-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try screen.write(to: folder.appendingPathComponent("s.loom"), atomically: true, encoding: .utf8)
         try tests.write(to: folder.appendingPathComponent("s.test.loom"), atomically: true, encoding: .utf8)
         return try LoomDeveloperTools(trust: trust).test(folder.appendingPathComponent("s.loom"))
@@ -129,9 +127,7 @@ final class BindingFormsTests: XCTestCase {
             return control
         }
         let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         addTeardownBlock { window.close() }
         view.updateNow()
         XCTAssertEqual(made.count, 2)
@@ -165,9 +161,7 @@ final class BindingFormsTests: XCTestCase {
                 }
             }
             let view = LoomView(document: document, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
+            let window = makeWindow(view)
             addTeardownBlock { window.close() }
             view.updateNow()
             if isNative {

@@ -10,11 +10,6 @@ final class FlattenRulesTests: XCTestCase {
         func imageSize(_ element: Element) -> CGSize { CGSize(width: 10, height: 10) }
     }
 
-    private func root<Result>(_ source: String, _ read: (Element) throws -> Result) throws -> Result {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
-        return try withExtendedLifetime(runtime) { try read(XCTUnwrap(runtime.root)) }
-    }
-
     private func check(_ sources: [String], _ expected: Bool, line: UInt = #line, _ rule: (Element) -> Bool) throws {
         for source in sources { XCTAssertEqual(try root(source, rule), expected, source, line: line) }
     }

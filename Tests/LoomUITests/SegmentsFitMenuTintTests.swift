@@ -7,8 +7,7 @@ import XCTest
 final class SegmentsFitMenuTintTests: XCTestCase {
     private func hosted(_ source: String, width: CGFloat = 600) throws -> (LoomView, NSWindow) {
         let doc = try LoomCompiler.compile(source)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: width, height: 200))
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: width, height: 200))
         window.contentView = view
         view.updateNow()

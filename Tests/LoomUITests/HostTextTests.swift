@@ -5,20 +5,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class HostTextTests: XCTestCase {
-    private final class ClosureLink: NSObject {
-        let action: () -> Void
-
-        init(action: @escaping () -> Void) {
-            self.action = action
-        }
-    }
-
-    override func tearDown() {
-        LoomHostText.shared.removeAll()
-        super.tearDown()
-    }
-
+final class HostTextTests: HostTextTestCase {
     func testPreparedParagraphKeepsLegacyLineSpacingAndAlignment() {
         let finished = expectation(description: "Prepare wrapped labels off main")
         DispatchQueue.global().async {
@@ -1006,10 +993,8 @@ final class HostTextTests: XCTestCase {
         let frame = CGRect(x: 0, y: 0, width: 250, height: 80)
         let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, frame: frame,
                             trust: .app, hostTextRegistry: registry)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
-        window.contentView = view
         view.updateNow()
         let body = try XCTUnwrap(view.element(id: "body"))
         let accessibility = LoomAccessibilityElement()
@@ -1236,8 +1221,7 @@ final class HostTextTests: XCTestCase {
     }
 
     func testHostCanProtectTextFromSelectionWhileKeepingDefaultExplicitSelection() throws {
-        let document = try LoomCompiler.compile(#"Text("Mock protected preview").selectable(false).id("body")"#)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 220, height: 60), trust: .app)
+        let view = try loomView(#"Text("Mock protected preview").selectable(false).id("body")"#, width: 220, height: 60, trust: .app)
         let element = try XCTUnwrap(view.element(id: "body"))
         let range = NSRange(location: 0, length: 4)
         view.setTextSelection(element, range)

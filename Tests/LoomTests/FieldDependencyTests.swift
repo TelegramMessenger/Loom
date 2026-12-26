@@ -29,8 +29,7 @@ final class FieldDependencyTests: XCTestCase {
     }
 
     private func runtime(_ count: Int) throws -> LoomRuntime {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let rt = LoomRuntime(document: doc, initialState: ["data": record(count)])
+        let rt = try loomRuntime(source, state: ["data": record(count)], encoded: true)
         _ = rt.flush()
         return rt
     }
@@ -139,7 +138,7 @@ final class FieldDependencyTests: XCTestCase {
     }
 
     func testRealizedRowsRegisterSelectorsWithTheirOwnLocals() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state selected = "a"
         state ink = "accent"
         List {
@@ -148,7 +147,6 @@ final class FieldDependencyTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         let list = try XCTUnwrap(rt.lazyForEaches.first)
         let a = try XCTUnwrap(rt.realize(list, row: 0)?.children.first)
         let b = try XCTUnwrap(rt.realize(list, row: 1)?.children.first)
@@ -168,7 +166,7 @@ final class FieldDependencyTests: XCTestCase {
     }
 
     private func selectorRuntime() throws -> LoomRuntime {
-        let doc = try LoomCompiler.compile("""
+        return try loomRuntime("""
         state selected = ""
         state rows = []
         List {
@@ -176,8 +174,7 @@ final class FieldDependencyTests: XCTestCase {
                 Rect().hidden(selected == row.group)
             }
         }
-        """)
-        return LoomRuntime(document: doc, trust: .app)
+        """, trust: .app)
     }
 
     private func selectorRow(_ id: Int, group: Value) -> Value {
@@ -289,12 +286,11 @@ final class FieldDependencyTests: XCTestCase {
                     ? "for row in rows key row.id { Rect().hidden(\(spec.expr)) }"
                     : "for item, i in rows key i { Rect().hidden(\(spec.expr)) }"
                 let container = lazy ? "List { \(loop) }" : "VStack { \(loop) }"
-                let doc = try LoomCompiler.compile("""
+                let rt = try loomRuntime("""
                 state selected = 0
                 state rows = []
                 \(container)
-                """)
-                let rt = LoomRuntime(document: doc, trust: .app)
+                """, trust: .app)
                 let rowsValue: [Value] = spec.usesField
                     ? corpus.enumerated().map { selectorRow($0.offset, group: $0.element) }
                     : corpus
@@ -350,14 +346,13 @@ final class FieldDependencyTests: XCTestCase {
     }
 
     func testTwoSelectorsOfOneViewFollowTheSameSlotAfterItsRowChanged() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state selected = 0
         state rows = []
         VStack {
             for row in rows key row.id { Rect().hidden(selected == row.id).disabled(selected == row.parent) }
         }
-        """)
-        let rt = LoomRuntime(document: doc, trust: .app)
+        """, trust: .app)
         func row(_ id: Int, parent: Int) -> Value { .record(["id": .int(id), "parent": .int(parent)]) }
         rt.set("rows", .list([row(1, parent: 10)]))
         _ = rt.flush()
@@ -439,8 +434,7 @@ final class FieldDependencyTests: XCTestCase {
     """
 
     private func letRuntime() throws -> LoomRuntime {
-        let doc = try Document(data: LoomCompiler.compile(letSource).encoded())
-        let rt = LoomRuntime(document: doc)
+        let rt = try loomRuntime(letSource, encoded: true)
         _ = rt.flush()
         return rt
     }
@@ -479,7 +473,7 @@ final class FieldDependencyTests: XCTestCase {
     }
 
     func testTogglingRepeatedDetailsAddsAndDropsTheirDependencies() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state expanded = false
         state unit = "kg"
         VStack {
@@ -487,8 +481,7 @@ final class FieldDependencyTests: XCTestCase {
                 if expanded { Text(str(i) + unit) }
             }
         }
-        """)
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()))
+        """, encoded: true)
         _ = rt.flush()
         let list = try XCTUnwrap(rt.root.children.first)
         XCTAssertEqual(list.children.count, 80)
@@ -509,7 +502,7 @@ final class FieldDependencyTests: XCTestCase {
     }
 
     func testSwitchingRowTemplatesKeepsAStateReadUniqueToOneRow() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state expanded = false
         state unit = "kg"
         state alternate = "lb"
@@ -523,8 +516,7 @@ final class FieldDependencyTests: XCTestCase {
                 }
             }
         }
-        """)
-        let rt = LoomRuntime(document: try Document(data: doc.encoded()))
+        """, encoded: true)
         _ = rt.flush()
         rt.set("expanded", .bool(true))
         _ = rt.flush()
@@ -650,7 +642,7 @@ final class FieldDependencyTests: XCTestCase {
         XCTAssertEqual(list.lazyRows?[12]?.children.first?.style.scale, 1)
         XCTAssertEqual(list.lazyRows?[25]?.children.first?.style.scale, 1.3)
 
-        let branchDoc = try LoomCompiler.compile("""
+        let branchRt = try loomRuntime("""
         state pressed = 0
         state items = []
         List {
@@ -658,8 +650,7 @@ final class FieldDependencyTests: XCTestCase {
                 Text("\\(pressed == it.id ? 99 : pressed)")
             }
         }
-        """)
-        let branchRt = LoomRuntime(document: branchDoc, initialState: ["items": .list([.record(["id": .int(1)]), .record(["id": .int(2)])])], trust: .app)
+        """, state: ["items": .list([.record(["id": .int(1)]), .record(["id": .int(2)])])], trust: .app)
         let branchList = try XCTUnwrap(branchRt.lazyForEaches.first)
         _ = branchRt.realize(branchList, row: 0)
         _ = branchRt.realize(branchList, row: 1)

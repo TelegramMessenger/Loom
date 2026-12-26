@@ -5,8 +5,7 @@ import XCTest
 
 final class TokenizedInputTests: XCTestCase {
     func make(width: CGFloat = 340) -> (NSWindow, LoomTokenizedView) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         let clear = CGContext(data: nil, width: 26, height: 26, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
         let style = LoomTokenizedView.Style(background: .white, grayBackground: .lightGray, textColor: .black, grayTextColor: .gray, underSelectColor: .white, accentColor: .blue, accentSelectColor: .systemBlue, redColor: .red, clearImage: clear, placeholder: "Search")

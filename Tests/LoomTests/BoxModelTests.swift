@@ -43,12 +43,11 @@ final class BoxModelTests: XCTestCase {
     }
 
     func testTallerScrollViewThatOnceRubberBandedStaysWithinItsContent() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         ScrollView {
             Rect().frame(height: 500)
         }.id("scroll")
         """)
-        let runtime = LoomRuntime(document: document)
         let engine = LayoutEngine(measurer: FixedMeasurer())
         engine.layout(runtime.root, in: CGSize(width: 100, height: 200))
         let scroll = find(runtime.root, "scroll")
@@ -388,7 +387,7 @@ final class BoxModelTests: XCTestCase {
     }
 
     func testNestedBaselineUsesTheWidthAllocatedToAGrowingRow() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state width = 200
         HStack(spacing: 0, alignment: .firstBaseline) {
             HStack(spacing: 0, alignment: .firstBaseline) {
@@ -400,7 +399,6 @@ final class BoxModelTests: XCTestCase {
             Text("B").font(size: 12).id("outer")
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let engine = LayoutEngine(measurer: BaselineMeasurer())
         for width in [200, 80, 120, 40, 250, 200] {
             runtime.set("width", .int(width))
@@ -412,7 +410,7 @@ final class BoxModelTests: XCTestCase {
             XCTAssertEqual(row.frame.width, CGFloat(width))
             XCTAssertEqual(find(root, "marker").frame.height, CGFloat(width) / 2)
             XCTAssertEqual(top + find(root, "inner").frame.minY, find(root, "outer").frame.minY)
-            RelayoutFuzzTests.settle(root)
+            settle(root)
         }
     }
 

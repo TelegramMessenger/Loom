@@ -2,6 +2,38 @@ import Foundation
 import LoomCore
 import LoomCoreAnimationCA
 
+package extension MTLRenderPipelineColorAttachmentDescriptor {
+    func blendOver(adds: Bool = false) {
+        isBlendingEnabled = true
+        sourceRGBBlendFactor = .one
+        sourceAlphaBlendFactor = .one
+        destinationRGBBlendFactor = adds ? .one : .oneMinusSourceAlpha
+        destinationAlphaBlendFactor = destinationRGBBlendFactor
+    }
+}
+
+package extension MTLDevice {
+    func pipeline(_ vertex: MTLFunction?, _ fragment: MTLFunction?, _ colors: [MTLPixelFormat] = [.bgra8Unorm], blends: Bool = false, depth: Bool = false, samples: Int = 1) -> MTLRenderPipelineState? {
+        guard let vertex else { return nil }
+        let d = MTLRenderPipelineDescriptor()
+        d.vertexFunction = vertex
+        d.fragmentFunction = fragment
+        for (i, format) in colors.enumerated() { d.colorAttachments[i].pixelFormat = format }
+        if blends { d.colorAttachments[0].blendOver() }
+        if depth { d.depthAttachmentPixelFormat = .depth32Float }
+        d.rasterSampleCount = samples
+        return try? makeRenderPipelineState(descriptor: d)
+    }
+}
+
+package extension MTLLibrary {
+    func pipeline(_ vertex: String, _ fragment: String, _ colors: [MTLPixelFormat] = [.bgra8Unorm], blends: Bool = false, depth: Bool = true, samples: Int = 1) -> MTLRenderPipelineState? {
+        makeFunction(name: fragment).flatMap { device.pipeline(makeFunction(name: vertex), $0, colors, blends: blends, depth: depth, samples: samples) }
+    }
+
+    func shadowPipeline(_ vertex: String) -> MTLRenderPipelineState? { device.pipeline(makeFunction(name: vertex), nil, [], depth: true) }
+}
+
 public final class LoomShaders {
     static var live = 0 {
         didSet { LoomFrameCommit.shaderContentsChanged = live > 0 ? contentsChanged : nil }
@@ -230,19 +262,7 @@ public final class LoomShaders {
         let own = key.flatMap { documentLibraries[$0]?.makeFunction(name: name) }
         if key != nil && own == nil { return place == nil ? instancePipeline(name, library: nil, samples: samples, depth: depth) : nil }
         let fragment = own ?? libraries.lazy.compactMap { $0.makeFunction(name: name) ?? $0.makeFunction(name: "loom_" + name) }.first
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = vertex
-        d.fragmentFunction = fragment
-        d.rasterSampleCount = samples
-        if depth { d.depthAttachmentPixelFormat = .depth32Float }
-        let color = d.colorAttachments[0]
-        color?.pixelFormat = .bgra8Unorm
-        color?.isBlendingEnabled = true
-        color?.sourceRGBBlendFactor = .one
-        color?.sourceAlphaBlendFactor = .one
-        color?.destinationRGBBlendFactor = .oneMinusSourceAlpha
-        color?.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        guard fragment != nil, let p = try? device.makeRenderPipelineState(descriptor: d) else {
+        guard fragment != nil, let p = device.pipeline(vertex, fragment, blends: true, depth: depth, samples: samples) else {
             missing.insert(cacheKey)
             return nil
         }
@@ -262,11 +282,7 @@ public final class LoomShaders {
     private func builtinPipeline(_ function: String) -> MTLRenderPipelineState? {
         guard let device, let vertex, let library = LoomShaders.builtinBundle().flatMap({ try? device.makeDefaultLibrary(bundle: $0) }),
               let fragment = library.makeFunction(name: function) else { return nil }
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = vertex
-        d.fragmentFunction = fragment
-        d.colorAttachments[0].pixelFormat = .bgra8Unorm
-        return try? device.makeRenderPipelineState(descriptor: d)
+        return device.pipeline(vertex, fragment)
     }
 
     func pipeline(_ name: String, library key: Int? = nil) -> MTLRenderPipelineState? {
@@ -279,18 +295,7 @@ public final class LoomShaders {
         let own = key.flatMap { documentLibraries[$0]?.makeFunction(name: name) }
         if key != nil && own == nil { return pipeline(name, library: nil) }
         let fragment = own ?? libraries.lazy.compactMap { $0.makeFunction(name: name) ?? $0.makeFunction(name: "loom_" + name) }.first
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = scattered ? scatterVertex : vertex
-        d.fragmentFunction = fragment
-        d.colorAttachments[0].pixelFormat = .bgra8Unorm
-        if scattered, let color = d.colorAttachments[0] {
-            color.isBlendingEnabled = true
-            color.sourceRGBBlendFactor = .one
-            color.sourceAlphaBlendFactor = .one
-            color.destinationRGBBlendFactor = .oneMinusSourceAlpha
-            color.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        }
-        guard fragment != nil, d.vertexFunction != nil, let p = try? device.makeRenderPipelineState(descriptor: d) else {
+        guard fragment != nil, let p = device.pipeline(scattered ? scatterVertex : vertex, fragment, blends: scattered) else {
             missing.insert(cacheKey)
             return nil
         }
@@ -380,11 +385,10 @@ public final class LoomShaders {
     private static func capture(_ states: [LoomShaderState]) {
         autoreleasepool {
             for state in states { state.prepareCapture() }
-            CATransaction.flush()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.flush()
+            LoomLayerTransaction.begin(animated: false)
             batched { for state in states { state.captureIfNeeded() } }
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
     }
 
@@ -401,9 +405,8 @@ public final class LoomShaders {
         }
         guard !states.isEmpty else { return [] }
         if states.contains(where: \.waitsForCapture) { capture(states) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
         return states.compactMap { $0.snapshotFrame() }
     }
 
@@ -412,10 +415,9 @@ public final class LoomShaders {
         refreshScheduled = true
         DispatchQueue.main.async {
             refreshScheduled = false
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             refresh()
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
     }
 
@@ -438,11 +440,7 @@ public final class LoomShaders {
         var uniforms = LoomShaderState.uniforms(size: size, scale: scale, time: Float(time), args: packed)
         let grid = LoomScatterDraw.grid(name, size: size, args: packed, trusted: true)
         guard let buffer = queue.makeCommandBuffer() else { return nil }
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        pass.colorAttachments[0].storeAction = .store
+        let pass = MTLRenderPassDescriptor(clearing: target)
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         encoder.setRenderPipelineState(pipeline)
         encoder.setFragmentBytes(&uniforms, length: uniforms.count * MemoryLayout<Float>.size, index: 0)
@@ -497,14 +495,11 @@ final class LoomShaderMetalLayer: CAMetalLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-final class LoomShaderSource: CALayer {
+final class LoomShaderSource: LoomActionlessCALayer {
     weak var owner: LoomLayer?
-    override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-final class LoomShaderStillLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomShaderStillLayer: LoomActionlessCALayer {}
 
 final class LoomShaderBatch {
     static let soloDraws = 60
@@ -533,10 +528,9 @@ final class LoomShaderBatch {
         }
         buffer.commit()
         buffer.waitUntilScheduled()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         shows.forEach { $0() }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         return true
     }
 
@@ -1452,12 +1446,11 @@ final class LoomShaderState {
                     owner.endShading()
                     return
                 }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomLayerTransaction.begin(animated: false)
                 self.dropFrames()
                 self.stillLayer.contents = blurred
                 self.placeStill(owner, scale: scale)
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
             }
         }
     }
@@ -1487,10 +1480,9 @@ final class LoomShaderState {
             guard let self else { return }
             self.retrying = false
             guard self.needsDraw else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             self.refresh()
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
     }
 
@@ -1554,11 +1546,7 @@ final class LoomShaderState {
     }
 
     static func encode(into buffer: MTLCommandBuffer, pipeline: MTLRenderPipelineState, target: MTLTexture, uniforms: [Float], texture: MTLTexture?, inputs: [LoomShaderTexture?], viewport: (width: Int, height: Int)?, grid: LoomScatterGrid?) -> Bool {
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        pass.colorAttachments[0].storeAction = .store
+        let pass = MTLRenderPassDescriptor(clearing: target)
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         if let viewport, viewport.width < target.width || viewport.height < target.height {
             encoder.setViewport(MTLViewport(originX: 0, originY: 0, width: Double(viewport.width), height: Double(viewport.height), znear: 0, zfar: 1))
@@ -1869,8 +1857,7 @@ final class LoomShaderTicker: NSObject {
         var any = false
         var cap: Double? = 0
         autoreleasepool {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             for s in states.all {
                 if eligible(s) {
                     s.resume()
@@ -1885,7 +1872,7 @@ final class LoomShaderTicker: NSObject {
                     s.pause()
                 }
             }
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
         if !any { stop() } else { link?.setRate(cap.flatMap { $0 > 0 ? .steady(Float($0)) : nil }) }
     }

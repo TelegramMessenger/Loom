@@ -9,8 +9,7 @@ final class StackShrinkOrderTests: XCTestCase {
     }
 
     func testWideStackShrinksInLinearTime() throws {
-        let doc = try LoomCompiler.compile(ShrinkOrderFixture.wide(count: 20_000))
-        let rt = LoomRuntime(document: doc)
+        let rt = try loomRuntime(ShrinkOrderFixture.wide(count: 20_000))
         let le = LayoutEngine(measurer: ShrinkOrderFixture.Measurer())
         let start = Date()
         le.layout(rt.root, in: CGSize(width: 900, height: 100_000))
@@ -20,18 +19,6 @@ final class StackShrinkOrderTests: XCTestCase {
 }
 
 enum ShrinkOrderFixture {
-    struct RNG {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state &+= 0x9E37_79B9_7F4A_7C15
-            var z = state
-            z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-            z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-            return z ^ (z >> 31)
-        }
-        mutating func int(_ n: Int) -> Int { Int(next() % UInt64(n)) }
-    }
-
     final class Measurer: TextMeasurer {
         func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize {
             let n = CGFloat(element.style.text.utf8.count) * 7.3
@@ -43,11 +30,11 @@ enum ShrinkOrderFixture {
 
     static let priorities = ["", "", ".priority(1)", ".priority(2)", ".priority(-1)", ".priority(0.5)", ".priority(1)", ".priority(3)"]
 
-    static func text(_ r: inout RNG) -> String {
+    static func text(_ r: inout SplitMix) -> String {
         "Text(\"\(String(repeating: "a", count: 1 + r.int(40)))\")"
     }
 
-    static func shrinkable(_ r: inout RNG, depth: Int) -> String {
+    static func shrinkable(_ r: inout SplitMix, depth: Int) -> String {
         var s: String
         switch r.int(7) {
         case 0 where depth < 2:
@@ -66,7 +53,7 @@ enum ShrinkOrderFixture {
         return s + priorities[r.int(priorities.count)]
     }
 
-    static func child(_ r: inout RNG, depth: Int) -> String {
+    static func child(_ r: inout SplitMix, depth: Int) -> String {
         switch r.int(14) {
         case 0: return "Image(\"x\")"
         case 1: return "Rect().fill(.accent).frame(width: \(r.int(60)), height: 8)"
@@ -79,7 +66,7 @@ enum ShrinkOrderFixture {
     }
 
     static func source(seed: UInt64) -> (source: String, width: CGFloat) {
-        var r = RNG(state: seed)
+        var r = SplitMix(seed: seed)
         var rows: [String] = []
         for _ in 0..<(4 + r.int(8)) {
             let n: Int
@@ -100,8 +87,7 @@ enum ShrinkOrderFixture {
     }
 
     static func digest(_ source: String, width: CGFloat) throws -> UInt64 {
-        let doc = try LoomCompiler.compile(source)
-        let rt = LoomRuntime(document: doc)
+        let rt = try loomRuntime(source)
         let le = LayoutEngine(measurer: Measurer())
         le.layout(rt.root, in: CGSize(width: width, height: 100_000))
         var hash: UInt64 = 0xCBF2_9CE4_8422_2325

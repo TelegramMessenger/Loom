@@ -230,14 +230,13 @@ final class ChatlistFoldersPagerTests: XCTestCase {
     }
 
     func testUnboundedPagerStillMeasuresEveryPage() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state page = 0
         Pager(selection: page) {
             Text("one two three four five")
             Text("six seven eight nine ten eleven")
         }
-        """)
-        let runtime = LoomRuntime(document: document, initialState: ["page": .int(0)])
+        """, state: ["page": .int(0)])
         let engine = LayoutEngine(measurer: RelayoutFuzzTests.Measurer())
         engine.holdsHiddenPages = true
         _ = runtime.flush()

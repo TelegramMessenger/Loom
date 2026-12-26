@@ -28,11 +28,6 @@ public struct LoomPortableCommandLine {
     public struct ProfileSelection {
         public let profile: LoomHostProfile
         public let usesPrelude: Bool
-
-        public init(profile: LoomHostProfile, usesPrelude: Bool) {
-            self.profile = profile
-            self.usesPrelude = usesPrelude
-        }
     }
 
     package struct ParsedArguments {

@@ -35,8 +35,6 @@ public final class LoomFlightRecord {
 public struct LoomFlightWeakElement {
     package private(set) weak var element: Element?
 
-    package init(element: Element?) { self.element = element }
-
     public static func targets(of id: String, in root: Element) -> [LoomFlightWeakElement] {
         var known: [LoomFlightWeakElement] = []
         root.forEachDescendant { e in

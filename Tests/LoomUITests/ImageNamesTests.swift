@@ -30,9 +30,7 @@ final class ImageNamesTests: XCTestCase {
     private func makeView(_ source: String) throws -> LoomView {
         var theme = LoomTheme.light
         theme.images = { [weak self] in self?.published[$0] }
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: theme, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        view.updateNow()
-        return view
+        return try rendered(source, width: 300, height: 300, theme: theme)
     }
 
     private func imageLayer(_ view: LoomView, _ id: String) throws -> ImageLayer {

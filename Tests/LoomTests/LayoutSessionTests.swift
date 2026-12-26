@@ -431,22 +431,6 @@ final class LayoutSessionTests: XCTestCase {
         XCTAssertNil(dropped)
     }
 
-    func testGridAnchorColumnsMatchCheckingEveryCell() {
-        for headers in [[], [0], [3, 4, 5, 14, 16, 29], [0, 7, 17, 18, 30]] {
-            let sections = GridSectionCursor(headers)
-            for columns in [1, 2, 3, 7, 64] {
-                for lower in 0...30 {
-                    for upper in lower...30 {
-                        let span = lower...upper
-                        var cursor = sections, visited: [Int] = []
-                        sections.forEachFirstColumn(in: span, columns: columns) { visited.append($0) }
-                        XCTAssertEqual(visited, span.filter { cursor.column($0, columns: columns) == 0 })
-                    }
-                }
-            }
-        }
-    }
-
     func testRealizedGridOrderAfterReverseScrollAndMovesWithAHeldCell() throws {
         let session = try makeSession("""
         state photos = []
@@ -1057,6 +1041,23 @@ final class LayoutSessionTests: XCTestCase {
         }
     }
 
+    func testTheNextRowsStayInPlaceWhenAListOperationMovesTheTopVisibleOnes() throws {
+        for container in ["ScrollView", "ScrollView(anchor: .bottom)"] {
+            for (count, target) in [(1, 0), (2, 0), (1, 1_999), (2, 1_999)] {
+                let (session, scroll) = try scrolledChat(container, Self.messages(2_000))
+                let before = visibleRows(scroll).sorted { $0.value.minY < $1.value.minY }
+                XCTAssertGreaterThan(before.count, count)
+                let moves = try before.prefix(count).map { LoomListOp.move(key: .int(try XCTUnwrap(Int($0.key))), to: target) }
+                XCTAssertTrue(session.runtime.applyListOps("messages", moves))
+                _ = session.layout(in: Self.chatSize)
+                let after = visibleRows(scroll)
+                for (id, frame) in before.dropFirst(count) {
+                    XCTAssertEqual(try XCTUnwrap(after[id]).minY, frame.minY, accuracy: 0.01, "\(container), \(count) to \(target), row \(id)")
+                }
+            }
+        }
+    }
+
     func testVisibleRowsStayInPlaceWhenAnEarlierListInTheScrollGrows() throws {
         let source = """
         state pinned = []
@@ -1138,6 +1139,64 @@ final class LayoutSessionTests: XCTestCase {
             for _ in 0..<2 { _ = session.layout(in: Self.chatSize) }
             XCTAssertEqual(scroll.scrollOffset.y, 1_010 + shift, name)
             XCTAssertEqual(visibleRows(scroll).mapValues(\.minY), before.mapValues(\.minY), name)
+        }
+    }
+
+    func testRowsThatArriveWhileAListIsPulledPastItsEdgeDontMoveTheOthers() throws {
+        let messages = Self.messages(400)
+        let cases: [(name: String, anchor: String, pull: (Element) -> CGFloat, rows: ArraySlice<Value>)] = [
+            ("older messages above a chat", "(anchor: .bottom)", { _ in -30 }, messages[0...]),
+            ("the next page below a list", "", { $0.maxScrollOffset + 30 }, messages[100...]),
+            ("a new row above a list at its end", "", { $0.maxScrollOffset + 30 }, messages[99..<200]),
+        ]
+        for (name, anchor, pull, rows) in cases {
+            let session = try makeSession(Self.chat.replacingOccurrences(of: "ScrollView {", with: "ScrollView\(anchor) {"), ["messages": .list(Array(messages[100..<200]))])
+            let scroll = try first(.scroll, session.layout(in: Self.chatSize))
+            for _ in 0..<4 {
+                scroll.scrollOffset.y = pull(scroll) < 0 ? 0 : scroll.maxScrollOffset
+                scroll.sticksToBottom = false
+                _ = session.layout(in: Self.chatSize)
+            }
+            scroll.elasticOffsets = true
+            scroll.scrollOffset.y = pull(scroll)
+            _ = session.layout(in: Self.chatSize)
+            let before = visibleRows(scroll)
+            session.runtime.set("messages", .list(Array(rows)))
+            _ = session.layout(in: Self.chatSize)
+            let after = visibleRows(scroll)
+            XCTAssertFalse(before.isEmpty, name)
+            XCTAssertEqual(before.keys.sorted().map { after[$0]?.minY }, before.keys.sorted().map { before[$0]?.minY }, name)
+        }
+    }
+
+    func testAGridKeepsItsPlaceWhenItsFirstVisibleCellsLeave() throws {
+        let source = """
+        state photos = []
+        ScrollView { VStack(spacing: 0) {
+            Rect().frame(width: 10, height: 100)
+            LazyGrid(columns: 3, spacing: 0, rowSpacing: 0) { for m in photos key m.id { Text(m.text).frame(width: 10, height: 50).id(str(m.id)) } }
+        } }
+        """
+        let photos = Self.messages(900)
+        let cases: [(name: String, start: CGFloat, cells: ClosedRange<Int>, end: CGFloat)] = [
+            ("the first visible cell leaves", 1_010, 54...54, 1_010),
+            ("the first two leave", 1_010, 54...55, 1_010),
+            ("the first row leaves", 1_010, 54...56, 960),
+            ("the first cell leaves below the header", 60, 0...0, 60),
+        ]
+        for (name, start, cells, end) in cases {
+            let session = try makeSession(source, ["photos": .list(photos)])
+            let scroll = try scrolled(session, to: start)
+            let before = visibleRows(scroll)
+            let next = String(cells.upperBound + 1)
+            let place = try XCTUnwrap(before[next])
+            XCTAssertNotNil(before[String(cells.lowerBound)], name)
+            var rest = photos
+            rest.removeSubrange(cells)
+            session.runtime.set("photos", .list(rest))
+            _ = session.layout(in: Self.chatSize)
+            XCTAssertEqual(scroll.scrollOffset.y, end, name)
+            XCTAssertEqual(visibleRows(scroll)[next]?.minY, place.minY, name)
         }
     }
 

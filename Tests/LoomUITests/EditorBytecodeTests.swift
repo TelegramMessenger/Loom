@@ -6,13 +6,7 @@ import XCTest
 final class EditorBytecodeTests: XCTestCase {
     func testBytecodeRefreshesAfterCompilationAndResetsSelectionOnReopen() throws {
         LoomCompilation.useInProcessCompiler()
-        let suite = "EditorBytecodeTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: "Bytecode", source: #"Text("First")"#,
-                                             context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
-        let editor = LoomEditorView(config)
+        let editor = try LoomEditorView(editorConfiguration("Bytecode", #"Text("First")"#))
         editor.selectBottomTab("bytecode")
         let tabs = try XCTUnwrap(firstView(of: NSTabView.self, in: editor))
         let pane = try XCTUnwrap(tabs.selectedTabViewItem?.view)

@@ -24,11 +24,7 @@ final class PortableMaterial3DTests: XCTestCase {
     private func draw(_ trust: LoomTrust, _ source: String = source) throws -> SceneDriver3D {
         let document = try LoomCompiler.compile(source, trust: trust)
         let runtime = LoomRuntime(document: document, trust: trust)
-        _ = runtime.flush()
-        var container: Element? = runtime.root.kind == .scene3D ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { container = $0 } }
-        let scene = try XCTUnwrap(container)
-        scene.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let scene = try runtime.scene3D(100)
         let driver = SceneDriver3D(trust: trust, materials: SceneDriver3D.materials(in: document))
         driver.sync(scene)
         XCTAssertTrue(driver.draw(width: 100, height: 100))

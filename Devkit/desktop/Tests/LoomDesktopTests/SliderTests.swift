@@ -7,11 +7,7 @@ import XCTest
 final class SliderTests: XCTestCase {
     private func shot(_ parts: String) throws -> Data {
         let body = "ZStack(alignment: .topLeading) { \(parts) }.frame(width: 120, height: 20).margin(10)"
-        let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: CGSize(width: 140, height: 40), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["slider.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(body, CGSize(width: 140, height: 40))
     }
 
     private func track(_ color: String, width: Int) -> String { "Rect().background(\(color)).cornerRadius(2).frame(width: \(width), height: 4).offset(x: 0, y: 8)" }
@@ -38,8 +34,7 @@ final class SliderTests: XCTestCase {
                 let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 250, height: 22), state: [:], rightToLeft: rtl)
                 screen.frame(CGSize(width: 250, height: 22), scale: 1, time: 0)
                 let start = inset + (200 - track) / 2 + track / 4, point = CGPoint(x: rtl ? 250 - start : start, y: 11)
-                screen.down(point, button: 0, clicks: 1, modifiers: 0)
-                screen.up(point, button: 0, clicks: 1, modifiers: 0)
+                screen.click(point)
                 var value = -1.0
                 screen.change(0) { value = $0.value(of: "v")?.asDouble ?? -1 }
                 XCTAssertEqual(value, 25, accuracy: 0.5, "\(option) rtl \(rtl)")

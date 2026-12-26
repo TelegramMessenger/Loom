@@ -21,11 +21,7 @@ final class BorderShotTests: XCTestCase {
     }
 
     private func shot(_ source: String, _ steps: String...) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 50), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["border.loom", "--scale", "1"] + steps + ["--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(source, CGSize(width: 120, height: 50), ["--scale", "1"] + steps)
     }
 
     func testTranslucentSidesPaintEachCornerOnce() throws {
@@ -89,11 +85,7 @@ final class BorderShotTests: XCTestCase {
 
     func testDashedAndShapedBorderKeyframesMoveAcrossFrames() throws {
         func frame(_ source: String, wait: String) throws -> Data {
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 120), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["border.loom", "--scale", "1", "--wait", wait, "--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData(source, CGSize(width: 120, height: 120), ["--scale", "1", "--wait", wait])
         }
         let ants = ##"VStack { Rect().fill("#eeeeee").frame(width: 100, height: 100).border("#000000", 6, dash: [30, 20]).keyframes(lineDashPhase: [0, 50], duration: 1, curve: "linear", repeat: true) }.fillWidth().fillHeight().background("#ffffff")"##
         let a1 = try frame(ants, wait: "0.25"), a2 = try frame(ants, wait: "0.5"), a3 = try frame(ants, wait: "0.75")

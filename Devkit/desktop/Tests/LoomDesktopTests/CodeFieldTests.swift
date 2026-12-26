@@ -30,10 +30,7 @@ final class CodeFieldTests: XCTestCase {
             TextField("Name", text: $name).id("name").frame(width: 200, height: 40)
         }\(outside)
         """), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.emitted = { [weak self] name, args in
-            self?.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { [weak self] name, args in self?.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: time)
         return (screen, try XCTUnwrap(screen.element(withId: "code")))
     }
@@ -51,8 +48,7 @@ final class CodeFieldTests: XCTestCase {
 
     private func click(_ x: CGFloat, in screen: Screen, _ field: Element, button: UInt32 = 0) {
         let frame = screen.absoluteFrame(field), p = CGPoint(x: frame.minX + x, y: frame.midY)
-        screen.down(p, button: button, clicks: 1, modifiers: 0)
-        screen.up(p, button: button, clicks: 1, modifiers: 0)
+        screen.click(p, button: button)
     }
 
     private func cells(_ screen: Screen, _ field: Element) -> String {

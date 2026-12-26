@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 struct LoomParagraphDecorations {
     typealias Shape = LoomParagraphShape
@@ -46,7 +47,7 @@ struct LoomParagraphDecorations {
     }
 
     private mutating func appendEmbeddedItems(_ ranges: [NSRange], in range: NSRange, line: LoomShapedLine, at lineIndex: Int) -> Bool {
-        var index = ranges.orderedFirstIndex { NSMaxRange($0) > range.location }
+        var index = ranges.prefixEnd { NSMaxRange($0) <= range.location }
         var found = false
         while index < ranges.count, ranges[index].location < NSMaxRange(range) {
             let part = NSIntersectionRange(ranges[index], range)
@@ -92,7 +93,7 @@ struct LoomParagraphDecorations {
     }
 
     private static func contains(_ location: Int, in ranges: [NSRange]) -> Bool {
-        let index = ranges.orderedFirstIndex { NSMaxRange($0) > location }
+        let index = ranges.prefixEnd { NSMaxRange($0) <= location }
         return index < ranges.count && NSLocationInRange(location, ranges[index])
     }
 }

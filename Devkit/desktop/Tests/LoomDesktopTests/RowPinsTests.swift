@@ -164,8 +164,7 @@ final class RowPinsTests: XCTestCase {
 
     func testThePinsAreDrawnWhereTheyStand() throws {
         func shot(_ body: (URL) throws -> Bool) throws -> Data {
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
+            let file = temporaryFile(".png")
             XCTAssertTrue(try body(file))
             return try Data(contentsOf: file)
         }
@@ -321,9 +320,7 @@ final class RowPinsTests: XCTestCase {
         XCTAssertNotNil(pair.pins.painter.wake)
         pair.frame(after: 0.2)
         XCTAssertNil(pair.pins.painter.wake)
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         change(from: 150, Array(0..<40), to: 260)
         check(pair.path("next", over: 0.2), [0, 0, 0, 0, 0])
         XCTAssertNil(pair.pins.painter.wake)
@@ -399,9 +396,7 @@ final class RowPinsTests: XCTestCase {
             check(pair.tops(["t3"]), [top])
             check(pair.path("t3", over: 0.35), [0, 0, 0, 0, 0])
         }
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         pair.scroll(to: 440)
         check(pair.tops(["t3"]), [28])
         check(pair.path("t3", over: 0.35), [0, 0, 0, 0, 0])
@@ -443,10 +438,7 @@ final class RowPinsTests: XCTestCase {
         pair.pins.passesThroughNonInteractive = true
         var events: [String] = []
         for screen in [pair.list, pair.pins] {
-            screen.emitted = { name, arguments in
-                events.append("\(name) \(arguments[0].text)")
-                return true
-            }
+            screen.hear { name, arguments in events.append("\(name) \(arguments[0].text)") }
         }
         func click(_ y: CGFloat) {
             pair.page.down(CGPoint(x: 50, y: y), button: 0, clicks: 1, modifiers: 0)
@@ -466,10 +458,7 @@ final class RowPinsTests: XCTestCase {
         pair.pins.passesThroughNonInteractive = true
         var hovered: [String] = []
         for screen in [pair.list, pair.pins] {
-            screen.emitted = { name, arguments in
-                hovered = arguments[0].isTruthy ? hovered + [name] : hovered.filter { $0 != name }
-                return true
-            }
+            screen.hear { name, arguments in hovered = arguments[0].isTruthy ? hovered + [name] : hovered.filter { $0 != name } }
         }
         pair.scroll(to: 440)
         pair.page.move(CGPoint(x: 50, y: 40), held: false)

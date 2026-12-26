@@ -41,12 +41,7 @@ private final class SecretInput: LoomSecretInput {
     }
 }
 
-final class SecretFieldTests: XCTestCase {
-    override class func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
+final class SecretFieldTests: LoomUITestCase {
     private let codeSource = """
     state locked = false
     state edits = []
@@ -86,8 +81,7 @@ final class SecretFieldTests: XCTestCase {
                 return input
             }
         }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
         let view = LoomView(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 400, height: 100), trust: .app)
         window.contentView = view
         view.updateNow()
@@ -408,8 +402,7 @@ final class SecretFieldTests: XCTestCase {
         state submitted = []
         VStack { TextField("Name", text: $name).id("name").frame(width: 200, height: 20).onChange { edits = edits + [newValue] }.onTap { submitted = submitted + [name] } }
         """)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 100), trust: .app)
         window.contentView = view
         view.updateNow()

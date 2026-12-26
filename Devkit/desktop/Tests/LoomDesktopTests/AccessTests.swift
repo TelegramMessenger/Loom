@@ -1,22 +1,10 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import XCTest
 
-final class AccessTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 200)
-    private var events: [String] = []
-
-    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
+final class AccessTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 200) }
 
     private func perform(_ screen: Screen, _ label: String, _ action: Access.Action, value: Double = .nan, text: String = "") throws {
         let node = try XCTUnwrap(screen.accessNodes().first { $0.label == label })
@@ -46,7 +34,7 @@ final class AccessTests: XCTestCase {
     }
 
     func testAGivenValueIsReadInWordsOnly() throws {
-        let screen = try open("""
+        let nodes = try open("""
         state on = true
         VStack {
             Toggle("Wi-Fi", isOn: $on).accessibilityValue(false)
@@ -56,8 +44,7 @@ final class AccessTests: XCTestCase {
             HStack { Text("Language"); Text("English") }.onTap { }.accessibilityValue(" ")
             Chart(type: .bars, series: [["id": "a", "name": "Joined", "values": [1, 2]]], title: "Members").accessibilityValue("rising")
         }
-        """)
-        let nodes = screen.accessNodes()
+        """).accessNodes()
         XCTAssertEqual(nodes.map(\.label), ["Wi-Fi", "Wi-Fi", "Agree", "Language", "Language", "Members"])
         XCTAssertEqual(nodes.map(\.value), ["", "Quiet", "", "German", "", "rising"])
         XCTAssertEqual(nodes.map(\.on), [true, true, true, nil, nil, nil])
@@ -87,14 +74,13 @@ final class AccessTests: XCTestCase {
     }
 
     func testAKeyEntryIsDescribedByItsGivenValue() throws {
-        let screen = try open("""
+        let nodes = try open("""
         state name = "Ann"
         VStack {
             KeyEntry(text: name, selection: [0, 0]).accessibility("Phone", value: "typed")
             KeyEntry(text: name, selection: [0, 0]).accessibility("Phone", value: "", help: "Type it")
         }
-        """)
-        let nodes = screen.accessNodes()
+        """).accessNodes()
         XCTAssertEqual(nodes.map { [$0.label, $0.value, $0.help] }, [["Phone", "Ann", "typed"], ["Phone", "Ann", "Type it"]])
     }
 
@@ -115,36 +101,34 @@ final class AccessTests: XCTestCase {
     }
 
     func testASwitchIsNamedByItsTitle() throws {
-        let screen = try open("""
+        let nodes = try open("""
         state on = true
         VStack {
             Toggle("Sounds", isOn: $on)
             Toggle("Sounds", isOn: $on).accessibilityLabel("Chat sounds")
         }
-        """)
-        let nodes = screen.accessNodes()
+        """).accessNodes()
         XCTAssertEqual(nodes.map(\.label), ["Sounds", "Chat sounds"])
         XCTAssertEqual(nodes.map(\.role), [.toggle, .toggle])
         XCTAssertEqual(nodes.map(\.on), [true, true])
     }
 
     func testPlainLabelsAndFormattedLinks() throws {
-        let screen = try open("""
+        let nodes = try open("""
         VStack {
             Text("  [Hello](url) 👋  ")
             Text("   ")
             Text("[Rules](https://example.com/rules)").markdown()
             Text(spans: [["text": "Help", "link": "https://example.com/help"]])
         }
-        """)
-        let nodes = screen.accessNodes()
+        """).accessNodes()
         XCTAssertEqual(nodes.map(\.label), ["[Hello](url) 👋", "Rules", "Help"])
         XCTAssertEqual(nodes.map(\.role), [.text, .link, .link])
         XCTAssertEqual(nodes.map(\.link), [nil, "https://example.com/rules", "https://example.com/help"])
     }
 
     func testTextsAreReadWithoutTheSpaceAroundThem() throws {
-        let screen = try open("""
+        let nodes = try open("""
         VStack {
             Text("  Zürich\u{a0}")
             Text("\u{3000}Привет 👋 ")
@@ -152,8 +136,7 @@ final class AccessTests: XCTestCase {
             HStack { Text(" Chat \u{2003}"); Text(" 12 › ") }.onTap { emit("open") }
             Text(" \u{2003} ")
         }
-        """)
-        let nodes = screen.accessNodes()
+        """).accessNodes()
         XCTAssertEqual(nodes.map(\.label), ["Zürich", "Привет 👋", "Terms", "Chat"])
         XCTAssertEqual(nodes.map(\.role), [.text, .text, .link, .button])
         XCTAssertEqual(nodes.map(\.link), [nil, nil, "https://telegram.org/tos", nil])
@@ -568,11 +551,7 @@ final class AccessTests: XCTestCase {
     }
 
     func testRevealShowsALinkInsideTheContentInsets() throws {
-        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: image) }
-        let captured = loom_host_capture(image.path, 96, 96, 1, { _, _, _, _ in },
-                                         { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
-        guard captured else { return XCTFail("Could not initialize the desktop text system") }
+        prepareDesktopText()
         let screen = try open("""
         ScrollView { VStack(spacing: 0) { Text(spans: [["text": "Read the "], ["text": "rules", "link": "https://example.com/rules"]]).frame(width: 300, height: 200); Rect().frame(width: 10, height: 500) } }.contentInsets(top: 130).fillWidth().fillHeight()
         """)
@@ -648,7 +627,7 @@ final class AccessTests: XCTestCase {
         """)
         func values() -> [String] { screen.accessNodes().map { "\($0.label): \($0.value)" } }
         XCTAssertEqual(values(), ["Send: Loading", "Members: 3, Loading", "Sound: ", "Volume: ", "Name: Ann", "Plain: ", "Stop: "])
-        let german = Access(screen: screen, type: screen.type, field: nil, timeEntry: nil, texts: screen.painter.texts, strings: ["VoiceOver.Common.Loading": "Lädt"], place: { _ in Affine() }, embedded: { _ in nil })
+        let german = Access(screen: screen, type: screen.type, field: nil, timeEntry: nil, texts: screen.painter.texts, strings: ["VoiceOver.Common.Loading": "Lädt"], place: { _ in Affine() }, embedded: { _ in [] })
         XCTAssertEqual(german.nodes(screen.runtime.root).prefix(2).map(\.value), ["Lädt", "3, Lädt"])
         try perform(screen, "Stop", .press)
         XCTAssertEqual(values(), ["Send: ", "Members: 3", "Sound: ", "Volume: ", "Name: Ann", "Plain: ", "Stop: "])
@@ -700,15 +679,14 @@ final class AccessTests: XCTestCase {
     }
 
     func testStaticTextReadsItsValueAfterItsLabel() throws {
-        let screen = try open("""
+        let nodes = try open("""
         VStack {
             HStack { Text("Total"); Text("$5") }.accessibility(role: "staticText")
             Text("$7").accessibility("Balance", role: "staticTextValue")
             Text("$9").accessibility(role: "staticTextValue")
             Text("Plain")
         }
-        """)
-        let nodes = screen.accessNodes()
+        """).accessNodes()
         XCTAssertEqual(nodes.map(\.label), ["Total, $5", "Balance, $7", "$9", "Plain"])
         XCTAssertEqual(nodes.map(\.role), [.text, .text, .text, .text])
     }
@@ -728,13 +706,12 @@ final class AccessTests: XCTestCase {
     }
 
     func testATappableImageStaysReachableInAContainerWithALabel() throws {
-        let screen = try open("""
+        let nodes = try open("""
         VStack {
             HStack { VStack { Image("trash").frame(width: 20, height: 20).onTap { emit("delete") } } }.accessibilityLabel("Toolbar")
             HStack { Image("trash").frame(width: 20, height: 20) }.accessibilityLabel("Logo")
         }
-        """)
-        let nodes = screen.accessNodes()
+        """).accessNodes()
         XCTAssertEqual(nodes.map(\.role), [.button, .group])
         XCTAssertEqual(nodes.last?.label, "Logo")
         XCTAssertTrue(nodes[0].allowed.contains(.press))
@@ -751,15 +728,14 @@ final class AccessTests: XCTestCase {
     }
 
     func testAdjustableTextIsASliderAndAViewWithOnlyALabelIsRead() throws {
-        let screen = try open("""
+        let nodes = try open("""
         VStack {
             Text("Speed").accessibility("Speed", value: "50%").accessibilityAdjustable(increment: { emit("up") }, decrement: { emit("down") })
             Rect().frame(width: 40, height: 8).accessibilityLabel("Progress").accessibilityValue("Step 2 of 4")
             VStack { Text("Anna") }.accessibilityLabel("Contact")
             VStack { TimePicker(time: ["hours": 9, "minutes": 30]) }.accessibilityLabel("Alarm")
         }
-        """)
-        let nodes = screen.accessNodes()
+        """).accessNodes()
         XCTAssertEqual(nodes.prefix(3).map(\.role), [.slider, .group, .text])
         XCTAssertEqual(nodes.prefix(3).map(\.label), ["Speed", "Progress", "Anna"])
         XCTAssertEqual(nodes.prefix(2).map(\.value), ["50%", "Step 2 of 4"])
@@ -780,11 +756,7 @@ final class AccessTests: XCTestCase {
     }
 
     func testAPartlyStyledLinkIsOneLink() throws {
-        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: image) }
-        let captured = loom_host_capture(image.path, 96, 96, 1, { _, _, _, _ in },
-                                         { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
-        guard captured else { return XCTFail("Could not initialize the desktop text system") }
+        prepareDesktopText()
         let screen = try open("""
         VStack {
             Text("[Read the **full** rules](https://example.com/rules)").markdown()
@@ -799,15 +771,14 @@ final class AccessTests: XCTestCase {
     }
 
     func testATextWithAStateRoleReportsItsState() throws {
-        let screen = try open("""
+        let nodes = try open("""
         VStack {
             Text("Day").accessibility(role: "radioButton", value: true)
             Text("Night").accessibility(role: "radio", value: 0)
             Text("Sound").onTap { }.accessibility("Mute", role: "checkBox", value: 1)
             Text("Speed").accessibility(value: "Fast")
         }
-        """)
-        let nodes = screen.accessNodes()
+        """).accessNodes()
         XCTAssertEqual(nodes.map(\.label), ["Day", "Night", "Mute", "Speed, Fast"])
         XCTAssertEqual(nodes.map(\.role), [.radioButton, .radioButton, .checkBox, .text])
         XCTAssertEqual(nodes.map(\.on), [true, false, true, nil])

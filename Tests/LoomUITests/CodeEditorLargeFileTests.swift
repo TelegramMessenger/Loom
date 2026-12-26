@@ -23,8 +23,7 @@ final class CodeEditorLargeFileTests: XCTestCase {
     func testDistantLineRectsMatchFreshLayoutAfterEdits() throws {
         let frame = NSRect(x: 0, y: 0, width: 340, height: 240)
         let editor = LoomCodeEditorView(frame: frame)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.contentView = editor
+        let window = makeWindow(editor, frame: frame)
         defer { window.contentView = nil }
         let rows = String(repeating: "Text(\"Café 👩‍💻\")\r\n", count: 160)
         editor.setText("Text(\"Title\")\r\n" + rows + "Text(\"End\")\r\n", language: .loom)

@@ -42,7 +42,6 @@ final class LoomPointerLock {
 
 extension LoomView {
     @_spi(LoomTools) public static var pointerCapture = LoomPointerCapture.system
-    @_spi(LoomTools) public static var appIsActive: () -> Bool = { LoomView.input.isActive }
     private static weak var pointerLockOwner: LoomView?
 
     public var pointerLocked: Bool { pointerLockState != nil }
@@ -136,14 +135,7 @@ extension LoomView {
         }
     }
 
-    private func attached(_ e: Element) -> Bool {
-        var current: Element? = e
-        while let x = current {
-            if x === runtime.root { return true }
-            current = x.parent
-        }
-        return false
-    }
+    private func attached(_ e: Element) -> Bool { LoomShakeMotion.isDescendant(e, of: runtime.root) }
 
     func validLookElement() -> Element? {
         guard let lock = pointerLockState, let e = lock.element, e.style.onLook != nil, !e.style.disabled, !e.style.hidden, attached(e),

@@ -660,17 +660,13 @@ final class ListOpsTests: XCTestCase {
 
     private func drainMain(after queue: DispatchQueue) {
         queue.sync {}
-        let done = expectation(description: "main")
-        DispatchQueue.main.async { done.fulfill() }
-        wait(for: [done], timeout: 5)
+        awaitMain()
     }
 
     private func deliverSymmetric(on queue: DispatchQueue, ops: @escaping () -> Void, full: @escaping () -> Void) {
         runOffMain(queue) { ops() }
         DispatchQueue.main.async { full() }
-        let done = expectation(description: "main")
-        DispatchQueue.main.async { done.fulfill() }
-        wait(for: [done], timeout: 5)
+        awaitMain()
     }
 
     func testGenericOffMainPropertyDirectAndAnchoredLists() throws {
@@ -1084,8 +1080,7 @@ final class ListOpsTests: XCTestCase {
             }
         }.fillHeight()
         """
-        let doc = try LoomCompiler.compile(src)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 600))
+        let view = try loomView(src, width: 400, height: 600)
         view.prefetchBudget = 0
         view.updateNow()
 

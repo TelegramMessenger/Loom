@@ -5,26 +5,14 @@ import XCTest
 @testable import LoomCoreAnimationCA
 @_spi(LoomTools) @testable import LoomUI
 
-final class MediaGridZoomTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class MediaGridZoomTests: LoomUITestCase {
     private func items(_ count: Int, video: Bool = false) -> Value {
         .list((0..<count).map { .record(["id": .int($0), "video": .bool(video && $0 % 2 == 0)]) })
     }
 
     private func make(_ source: String, count: Int = 24, width: CGFloat = 360, height: CGFloat = 360, video: Bool = false) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: width, height: height))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let view = try loomView(source, width: width, height: height, encoded: true)
+        let window = keepWindow(view)
         window.orderFrontRegardless()
         view.runtime.set("items", items(count, video: video))
         view.updateNow()
@@ -74,10 +62,6 @@ final class MediaGridZoomTests: XCTestCase {
         }
     }
     """
-
-    private func layer(_ view: LoomView, _ id: String) throws -> LoomLayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
-    }
 
     private func geometryKeys(_ layer: CALayer) -> [String] {
         (layer.animationKeys() ?? []).filter { $0 == "position" || $0 == "bounds" || $0 == "bounds.size" }
@@ -321,10 +305,7 @@ final class MediaGridZoomTests: XCTestCase {
             context: LoomUIContext(theme: dark ? .dark : .light, localize: { $0 }),
             frame: NSRect(x: 0, y: 0, width: width, height: height)
         )
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let window = keepWindow(view)
         window.orderFrontRegardless()
         for (k, v) in state { view.runtime.set(k, v) }
         view.updateNow()

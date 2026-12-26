@@ -5,11 +5,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class ContinuousPhysicsTests: XCTestCase {
-    override func setUp() {
-        Loom2D.install()
-    }
-
+final class ContinuousPhysicsTests: Loom2DTestCase {
     func game(_ source: String, budget: LoomEffectBudget = .pluginGame, focused: Bool = true,
               size: CGSize = CGSize(width: 400, height: 400)) throws -> (LoomView, LoomPhysicsPlugin) {
         let doc = try LoomCompiler.compile(source)

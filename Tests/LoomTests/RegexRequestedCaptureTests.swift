@@ -4,12 +4,11 @@ import XCTest
 
 final class RegexRequestedCaptureTests: XCTestCase {
     func testOneCompiledPatternCanReturnDifferentCaptureGroups() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state output = nil
         on lookup(input, pattern, group) { output = regexFindAll(input, pattern, 64, group) }
         Text("")
-        """)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        """, trust: .app)
         func lookup(_ input: String, _ pattern: String, _ group: Int, expected: [String]) {
             XCTAssertTrue(runtime.handle("lookup", [.string(input), .string(pattern), .int(group)]))
             XCTAssertEqual(runtime.value(of: "output"), .list(expected.map(Value.string)))

@@ -67,15 +67,11 @@ final class LoomSelectionLens {
         let viewport = stage.viewport
         LoomLayerTransaction.still {
             if let layers {
-                layers.reset()
                 for l in content { viewport.insertSublayer(l.layer, below: layers.root) }
-                layers.root.removeFromSuperlayer()
-                self.layers = nil
+                LoomLensLayers.unmount(&self.layers)
             }
-            if mode.isEnabled == true, let lens = LoomLensLayers.make() {
+            if mode.isEnabled == true, let lens = LoomLensLayers.make(in: viewport) {
                 layers = lens
-                viewport.addSublayer(lens.root)
-                lens.layoutHost(viewport.bounds)
                 for l in content { lens.content.addSublayer(l.layer) }
             }
             stage.selection.removeAnimation(forKey: "opacity")
@@ -279,14 +275,13 @@ final class SegmentsLayer: LoomLayer {
         let control: LoomGlassSegmentedControl
         if let n = native {
             control = n
-            control.configure(labels: titles, size: size, selected: index, dark: dark, key: key)
         } else {
             control = LoomGlassSegmentedControl(labels: titles, size: size, selected: index ?? 0)
-            control.configure(labels: titles, size: size, selected: index, dark: dark, key: key)
             native = control
             state.dropTracking()
             lens.reset()
         }
+        control.configure(labels: titles, size: size, selected: index, dark: dark, key: key)
         stage.viewport.isHidden = true
         state.selectedIndex = LoomSegmentSelection.index(of: s.value, count: titles.count, overlapping: s.overlapping)
         control.mount(on: self)
@@ -298,9 +293,13 @@ final class SegmentsLayer: LoomLayer {
             }
             renderer.scheduleMetalGlass()
         }
-        let disabledOpacity = s.disabled ? Float(0.45 * s.opacity) : Float(s.opacity)
-        if opacity != disabledOpacity { opacity = disabledOpacity }
+        applyDisabledOpacity(s)
         return true
+    }
+
+    private func applyDisabledOpacity(_ s: ElementStyle) {
+        let next = Float(s.disabled ? 0.45 * s.opacity : s.opacity)
+        if opacity != next { opacity = next }
     }
 
     func reset() {
@@ -359,8 +358,7 @@ final class SegmentsLayer: LoomLayer {
         for label in labels {
             for icon in label.accessory?.icons ?? [] { loadIcon(icon) }
         }
-        let disabledOpacity = s.disabled ? Float(0.45 * s.opacity) : Float(s.opacity)
-        if opacity != disabledOpacity { opacity = disabledOpacity }
+        applyDisabledOpacity(s)
         perform(state.apply(index: index, position: s.position, count: content.titles.count, resets: restarts,
                             clears: LoomSegmentSelection.allowsNone(s.value, overlapping: s.overlapping)))
     }

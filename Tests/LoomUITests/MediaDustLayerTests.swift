@@ -13,12 +13,6 @@ final class MediaDustLayerTests: XCTestCase {
         dust.speed != 0
     }
 
-    private func finishCurrentFade() {
-        let finished = expectation(description: "Current reveal timer finishes")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { finished.fulfill() }
-        wait(for: [finished], timeout: 3)
-    }
-
     func testSpeckleMatchesTheLegacyTextSpeckleAsset() throws {
         let speckle = try XCTUnwrap(SpoilerDust.speckle)
         var pixels = [UInt8](repeating: 0, count: 64)
@@ -90,7 +84,7 @@ final class MediaDustLayerTests: XCTestCase {
         dust.setRevealed(true, animated: true)
         XCTAssertTrue(isPlaying(dust))
         wait(for: [overdueTimersDrained], timeout: 3)
-        finishCurrentFade()
+        awaitMain(after: 0.45)
         XCTAssertFalse(isPlaying(dust))
         XCTAssertEqual(dust.opacity, 0)
         dust.setRevealed(false, animated: true)
@@ -129,7 +123,7 @@ final class MediaDustLayerTests: XCTestCase {
             CATransaction.commit()
         }
         XCTAssertNil(weakDust)
-        finishCurrentFade()
+        awaitMain(after: 0.45)
         XCTAssertNil(weakDust)
     }
 }

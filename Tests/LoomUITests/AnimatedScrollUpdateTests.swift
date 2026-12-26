@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class AnimatedScrollUpdateTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class AnimatedScrollUpdateTests: LoomUITestCase {
     private let sections = """
     import scroll
     state tick = 0
@@ -84,7 +76,7 @@ final class AnimatedScrollUpdateTests: XCTestCase {
             instant.runtime.set("tick", .int(jump * 10 + moments.count - 1))
             turnMainQueue()
             XCTAssertEqual(state(animated), state(instant), "jump \(jump)")
-            XCTAssertEqual(shown(animated), shown(instant), "jump \(jump)")
+            XCTAssertEqual(visibleRows(animated), visibleRows(instant), "jump \(jump)")
         }
         let moved = try XCTUnwrap(picture(animated)), jumped = try XCTUnwrap(picture(instant))
         XCTAssertEqual(moved.count, jumped.count)
@@ -123,12 +115,8 @@ final class AnimatedScrollUpdateTests: XCTestCase {
     }
 
     private func host(_ source: String) throws -> LoomView {
-        let document = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 400), trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let view = try loomView(source, width: 300, height: 400, trust: .app, encoded: true)
+        keepWindow(view)
         view.shapesOffMain = false
         view.onEmit = { [weak view] _, values in DispatchQueue.main.async { view?.runtime.set("told", values[0]) } }
         view.updateNow()
@@ -137,9 +125,7 @@ final class AnimatedScrollUpdateTests: XCTestCase {
 
     private func turnMainQueue() {
         for _ in 0..<6 {
-            let turned = expectation(description: "main queue")
-            DispatchQueue.main.async { turned.fulfill() }
-            wait(for: [turned], timeout: 5)
+            awaitMain()
         }
     }
 
@@ -160,7 +146,7 @@ final class AnimatedScrollUpdateTests: XCTestCase {
         view.runtime.document.state.map { "\($0.name) = \(view.runtime.value(of: $0.name) ?? .null)" }
     }
 
-    private func shown(_ view: LoomView) -> [String] {
+    private func visibleRows(_ view: LoomView) -> [String] {
         var out: [String] = []
         func visit(_ element: Element) {
             let frame = view.layoutFrame(of: element)

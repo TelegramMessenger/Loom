@@ -1,5 +1,5 @@
 import Foundation
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 private struct Reader {

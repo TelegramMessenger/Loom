@@ -10,13 +10,7 @@ public enum LoomMenuBackdrop: Equatable {
 public struct LoomMenuShadow: Equatable {
     public var radius: CGFloat
     public var opacity: Float
-    public var drop: CGFloat
-
-    public init(radius: CGFloat, opacity: Float, drop: CGFloat = 0) {
-        self.radius = radius
-        self.opacity = opacity
-        self.drop = drop
-    }
+    public var drop: CGFloat = 0
 
     public static let menu = LoomMenuShadow(radius: 8, opacity: 0.2)
     public static let glassMenu = LoomMenuShadow(radius: 8, opacity: 0.32, drop: 3)

@@ -99,6 +99,46 @@ public struct LoomJSONScanner {
     }
 
     @inlinable
+    @inline(__always)
+    public mutating func consumeMemberSeparator() -> Bool {
+        if !take(58) {
+            skipWhitespace()
+            guard take(58) else { return false }
+        }
+        skipWhitespace()
+        return true
+    }
+
+    public enum ValueStart {
+        case invalid
+        case null
+        case bool(Bool)
+        case string(String)
+        case number(LoomJSONNumber)
+        case array
+        case object
+    }
+
+    @inlinable
+    @inline(__always)
+    public mutating func readValueStart(allowContainers: Bool, numbers: NumberMode, rejectLeadingBOM: Bool = false) -> ValueStart {
+        guard let byte else { return .invalid }
+        switch byte {
+        case 34: return readString(rejectLeadingBOM: rejectLeadingBOM).map(ValueStart.string) ?? .invalid
+        case 45, 48...57: return readNumber(mode: numbers).map(ValueStart.number) ?? .invalid
+        case 91, 123:
+            guard allowContainers else { return .invalid }
+            advance()
+            skipWhitespace()
+            return byte == 91 ? .array : .object
+        case 110: return takeNull() ? .null : .invalid
+        case 116: return takeTrue() ? .bool(true) : .invalid
+        case 102: return takeFalse() ? .bool(false) : .invalid
+        default: return .invalid
+        }
+    }
+
+    @inlinable
     public mutating func skipBytes(_ range: Range<Int>) -> Bool {
         let length = range.count
         guard length <= bytes.count - cursor else { return false }

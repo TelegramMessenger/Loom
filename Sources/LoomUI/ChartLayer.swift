@@ -242,13 +242,12 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     }
 
     private func hideHover(plotRect pr: CGRect) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         hoverLineLayer?.isHidden = true
         for b in bulletLayers { b.isHidden = true }
         tooltipLayer?.isHidden = true
         lastTooltipKey = nil
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         if ChartHoverClearPolicy.redrawPlot(effectiveType) {
             if effectiveType == .pie {
                 updatePieMotion(ChartMotion.PieHover(sliceCount: cachedPieSlices.count, slice: nil))
@@ -319,9 +318,8 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
 
     private func renderNow() {
         guard bounds.width > 1, bounds.height > 1 else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        defer { CATransaction.commit() }
+        LoomLayerTransaction.begin(animated: false)
+        defer { LoomLayerTransaction.commit() }
 
         show(options.stage)
         switch options.stage {
@@ -419,10 +417,9 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
         } else {
             headerLayer.layoutTitle = { [weak self] in
                 guard let self, self.options.stage == .plot else { return }
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomLayerTransaction.begin(animated: false)
                 self.renderHeaderTitle(range: range, scale: scale)
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
             }
             headerLayer.setNeedsLayout()
         }
@@ -491,19 +488,13 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
 
     private func updateYAxis(_ axis: ChartVerticalAxis<CGColorSpace>) {
         let axes = axis.drawing(seriesCount: seriesColors.count)
-        while gridLayers.count < axes.lines.count {
-            let layer = CALayer()
-            layer.delegate = LoomActionlessDelegate.shared
-            axesLayer.insertSublayer(layer, below: baselineLayer)
-            gridLayers.append(layer)
-        }
+        ensurePool(&gridLayers, count: axes.lines.count, parent: axesLayer, below: baselineLayer)
         for (index, frame) in axes.lines.enumerated() {
             let layer = gridLayers[index]
             layer.isHidden = false
             layer.backgroundColor = palette[axes.line]
             layer.frame = frame
         }
-        for i in axes.lines.count..<gridLayers.count { gridLayers[i].isHidden = true }
         baselineLayer.isHidden = false
         baselineLayer.backgroundColor = palette[axes.baselineLine]
         baselineLayer.frame = axes.baseline
@@ -527,7 +518,6 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
             layer.contentsScale = scale
             layer.frame = frame
         }
-        for index in column.ticks.count..<layers.count { layers[index].isHidden = true }
     }
 
     private func renderPlotAndOverlay(plotRect pr: CGRect) {
@@ -544,11 +534,10 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     private func presentPlot(_ paths: [ChartPlotPath], request: ChartPlotRequest) {
         let plan = request.plan
         let frame = plan.frame
-        ensureShapePool(&seriesShapes, count: paths.count, parent: plotLayer)
-        for index in paths.count..<seriesShapes.count { seriesShapes[index].isHidden = true }
+        ensurePool(&seriesShapes, count: paths.count, parent: plotLayer)
 
         if plan.hasArea { ensureAreaPool(count: paths.count) }
-        if plan.hasHighlight { ensureShapePool(&highlights, count: paths.count, parent: plotLayer) }
+        if plan.hasHighlight { ensurePool(&highlights, count: paths.count, parent: plotLayer) }
         for index in plan.visibleAreaCount(pathCount: paths.count)..<areaGradients.count { areaGradients[index].isHidden = true }
         for index in plan.visibleHighlightCount(pathCount: paths.count)..<highlights.count { highlights[index].isHidden = true }
         for (index, part) in paths.enumerated() {
@@ -593,11 +582,10 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     }
 
     private func presentLatePlot(_ paths: [ChartPlotPath], request: ChartPlotRequest) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         presentPlot(paths, request: request)
         renderChrome(plotRect: request.rect, viewport: request.viewport)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func renderPlot(plotRect pr: CGRect, offMain: Bool = false) {
@@ -625,7 +613,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
 
     private func renderPiePlot(plotRect pr: CGRect, scale: CGFloat) {
         let slices = state.cutPie()
-        ensureShapePool(&seriesShapes, count: slices.count, parent: plotLayer)
+        ensurePool(&seriesShapes, count: slices.count, parent: plotLayer)
         ensurePool(&pieLabelLayers, count: slices.count, parent: plotLayer)
 
         for (i, piece) in ChartPiePlot.pieces(slices, size: pr.size, pops: motion.piePop).enumerated() {
@@ -654,8 +642,6 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
                 labelLayer.isHidden = true
             }
         }
-        for i in slices.count..<seriesShapes.count { seriesShapes[i].isHidden = true }
-        for i in slices.count..<pieLabelLayers.count { pieLabelLayers[i].isHidden = true }
     }
 
     private func renderOverlayAndTooltip(plotRect pr: CGRect, viewport displayed: ChartPlotViewport? = nil) {
@@ -671,7 +657,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
         }
 
         if let bullets = overlay?.bullets, !bullets.isEmpty, let overlayLayer {
-            ensureShapePool(&bulletLayers, count: bullets.count, parent: overlayLayer)
+            ensurePool(&bulletLayers, count: bullets.count, parent: overlayLayer)
             let ellipse = CGRect(origin: .zero, size: CGSize(width: ChartPlotOverlay.bulletDiameter, height: ChartPlotOverlay.bulletDiameter))
             for (index, bullet) in bullets.enumerated() {
                 let b = bulletLayers[index]
@@ -803,24 +789,14 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
         }
     }
 
-    private func ensureShapePool(_ pool: inout [CAShapeLayer], count: Int, parent: CALayer) {
+    private func ensurePool<Layer: CALayer>(_ pool: inout [Layer], count: Int, parent: CALayer, below sibling: CALayer? = nil) {
         while pool.count < count {
-            let s = CAShapeLayer()
-            s.delegate = LoomActionlessDelegate.shared
-            parent.addSublayer(s)
-            pool.append(s)
+            let layer = Layer()
+            layer.delegate = LoomActionlessDelegate.shared
+            if let sibling { parent.insertSublayer(layer, below: sibling) } else { parent.addSublayer(layer) }
+            pool.append(layer)
         }
-        for i in count..<pool.count { pool[i].isHidden = true }
-    }
-
-
-    private func ensurePool(_ pool: inout [CALayer], count: Int, parent: CALayer) {
-        while pool.count < count {
-            let l = CALayer()
-            l.delegate = LoomActionlessDelegate.shared
-            parent.addSublayer(l)
-            pool.append(l)
-        }
+        for index in count..<pool.count { pool[index].isHidden = true }
     }
 
     static func reduceMotion() -> Bool {
@@ -830,9 +806,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
 
 extension CALayer {
     func shake(_ offsets: [Double], duration: CFTimeInterval, key: String) {
-        let motion = CAKeyframeAnimation(keyPath: "transform.translation.x")
-        motion.values = offsets
-        motion.duration = duration
+        let motion = CAKeyframeAnimation("transform.translation.x", values: offsets, seconds: duration)
         add(motion, forKey: key)
     }
 }
@@ -880,10 +854,7 @@ final class ChartSkeletonLayer: CALayer {
 
         shimmer.removeAnimation(forKey: Self.motionKey)
         if key.animated {
-            let anim = CABasicAnimation(keyPath: "locations")
-            anim.fromValue = ChartSkeletonGradient.start.bends
-            anim.toValue = ChartSkeletonGradient.end.bends
-            anim.duration = ChartSkeletonGradient.duration
+            let anim = CABasicAnimation("locations", from: ChartSkeletonGradient.start.bends, to: ChartSkeletonGradient.end.bends, seconds: ChartSkeletonGradient.duration)
             anim.repeatCount = .infinity
             anim.isRemovedOnCompletion = false
             shimmer.add(anim, forKey: Self.motionKey)

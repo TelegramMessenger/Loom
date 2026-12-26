@@ -35,27 +35,15 @@ extension Codegen {
         nodes += 1
         guard nodes <= Self.inlineNodeLimit else { return false }
         switch e {
-        case .literal, .ident, .enumCase:
-            return true
-        case let .list(items), let .interpolation(items):
-            return items.allSatisfy { inlineShape($0, module: module, &nodes) }
-        case let .record(fields):
-            return fields.allSatisfy { inlineShape($0.1, module: module, &nodes) }
-        case let .unary(_, x), let .field(x, _, _):
-            return inlineShape(x, module: module, &nodes)
-        case let .binary(_, a, b), let .index(a, b):
-            return inlineShape(a, module: module, &nodes) && inlineShape(b, module: module, &nodes)
-        case let .ternary(c, a, b):
-            return inlineShape(c, module: module, &nodes) && inlineShape(a, module: module, &nodes) && inlineShape(b, module: module, &nodes)
-        case let .call(name, args, _):
+        case let .call(name, _, _):
             let symbol = modules?.symbol(name, module: module) ?? name
             let user = userFunctions[symbol] != nil && file.functionTypes[symbol]?.isHigherOrder != true
             let builtin = !user && !name.utf8.contains(UInt8(ascii: ".")) && Builtin.named(name) != nil && EachOp.named(name) == nil && name != "cubicBezier" && name != "match"
             guard user || builtin else { return false }
-            return args.allSatisfy { inlineShape($0, module: module, &nodes) }
-        case .lambda, .awaitCall, .binding:
-            return false
+        case .lambda, .awaitCall, .binding: return false
+        default: break
         }
+        return !e.hasPart { !inlineShape($0, module: module, &nodes) }
     }
 
     func paramUses(_ name: String, in e: ExprAST, _ uses: inout ParamUses) {
@@ -69,21 +57,11 @@ extension Codegen {
             uses.indexes[k, default: 0] += 1
         case let .field(.ident(n, _), field, _) where n == name:
             uses.fields[field, default: 0] += 1
-        case let .list(items), let .interpolation(items):
-            for i in items { paramUses(name, in: i, &uses) }
-        case let .record(fields):
-            for f in fields { paramUses(name, in: f.1, &uses) }
-        case let .unary(_, x), let .field(x, _, _):
-            paramUses(name, in: x, &uses)
-        case let .binary(_, a, b), let .index(a, b):
-            paramUses(name, in: a, &uses)
-            paramUses(name, in: b, &uses)
-        case let .ternary(c, a, b):
-            paramUses(name, in: c, &uses)
-            paramUses(name, in: a, &uses)
-            paramUses(name, in: b, &uses)
-        case let .call(_, args, _):
-            for a in args { paramUses(name, in: a, &uses) }
+        default:
+            _ = e.hasPart {
+                paramUses(name, in: $0, &uses)
+                return false
+            }
         }
     }
 
@@ -269,39 +247,21 @@ extension Codegen {
     func nodeCount(_ e: ExprAST, _ scope: Scope?, depth: Int = 0) -> Int {
         work.add(1)
         guard depth < 16, !work.isSpent else { return 1 }
+        var total = 1
         switch e {
         case let .ident(name, _):
             if let scope, let (ast, s) = scope.lookupParam(name) { return nodeCount(ast, s, depth: depth + 1) }
-            return 1
-        case .literal, .enumCase, .binding, .lambda, .awaitCall:
-            return 1
-        case let .list(items), let .interpolation(items):
-            var total = 1
-            for i in items.indices { total = Self.addNodeCounts(total, nodeCount(items[i], scope, depth: depth)) }
-            return total
-        case let .record(fields):
-            var total = 1
-            for i in fields.indices { total = Self.addNodeCounts(total, nodeCount(fields[i].1, scope, depth: depth)) }
-            return total
-        case let .unary(_, x), let .field(x, _, _):
-            return Self.addNodeCounts(1, nodeCount(x, scope, depth: depth))
-        case let .binary(_, a, b), let .index(a, b):
-            let operands = Self.addNodeCounts(nodeCount(a, scope, depth: depth), nodeCount(b, scope, depth: depth))
-            return Self.addNodeCounts(1, operands)
-        case let .ternary(c, a, b):
-            let branches = Self.addNodeCounts(nodeCount(a, scope, depth: depth), nodeCount(b, scope, depth: depth))
-            return Self.addNodeCounts(Self.addNodeCounts(1, nodeCount(c, scope, depth: depth)), branches)
-        case let .call(name, args, _):
-            let symbol: String
-            if let scope {
-                symbol = modules?.symbol(name, module: scope.module) ?? name
-            } else {
-                symbol = name
-            }
-            var total = Self.addNodeCounts(1, expansionCount(symbol, depth: depth + 1))
-            for i in args.indices { total = Self.addNodeCounts(total, nodeCount(args[i], scope, depth: depth)) }
-            return total
+        case .lambda, .awaitCall: return 1
+        case let .call(name, _, _):
+            let symbol = scope.flatMap { modules?.symbol(name, module: $0.module) } ?? name
+            total = Self.addNodeCounts(1, expansionCount(symbol, depth: depth + 1))
+        default: break
         }
+        _ = e.hasPart {
+            total = Self.addNodeCounts(total, nodeCount($0, scope, depth: depth))
+            return false
+        }
+        return total
     }
 
     func inlined(_ symbol: String, _ args: [ExprAST], _ caller: Scope, depth: Int = 0) -> (ExprAST, Scope)? {

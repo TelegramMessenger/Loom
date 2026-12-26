@@ -17,11 +17,11 @@ extension LoomHostTextLayout {
         return marks.reduce(CGRect(origin: .zero, size: size).union(decoration?.bounds ?? .null)) { $0.union($1.rect) }
     }
 
-    func picture(columns: Range<Int>, rows: Range<Int>, scale: CGFloat, color: LoomColor, selection: [CGRect] = []) -> LoomPixelImage? {
+    func picture(columns: Range<Int>, rows: Range<Int>, scale: CGFloat, color: LoomColor) -> LoomPixelImage? {
         guard let context = LoomBitmapContext(width: columns.count, height: rows.count) else { return nil }
         context.translateBy(x: -CGFloat(columns.lowerBound), y: CGFloat(rows.upperBound))
         context.scaleBy(x: scale, y: -scale)
-        plan.draw(in: context, spoiler: .hidden, selection: { selection }) { lines in
+        plan.draw(in: context, spoiler: .hidden) { lines in
             guard let letters = letters(of: lines, in: context.boundingBoxOfClipPath) else { return }
             context.draw(letters.layout, at: .zero, color: color, in: letters.area)
         }
@@ -47,7 +47,6 @@ public final class LoomHostTextTiles<Picture> {
     private struct Look: Equatable {
         let scale: CGFloat
         let color: LoomColor
-        let selection: [CGRect]
     }
 
     private struct Pixels {
@@ -76,8 +75,8 @@ public final class LoomHostTextTiles<Picture> {
         bounds = layout.drawnBounds.union(CGRect(origin: .zero, size: layout.size).insetBy(dx: -outset.width, dy: -outset.height))
     }
 
-    public func tiles(in visible: CGRect, scale: CGFloat, color: LoomColor, selection: () -> [CGRect]) -> [(picture: Picture, frame: CGRect)]? {
-        let look = Look(scale: scale, color: color, selection: layout.decoration?.clipsGlyphsToSelection == true ? selection() : [])
+    public func tiles(in visible: CGRect, scale: CGFloat, color: LoomColor) -> [(picture: Picture, frame: CGRect)]? {
+        let look = Look(scale: scale, color: color)
         if look != self.look { (self.look, tiles) = (look, [:]) }
         guard let kept = tiles, let whole = Pixels(bounds, scale: scale) else { return nil }
         guard let near = Pixels(bounds.intersection(visible), scale: scale) else { return [] }
@@ -88,7 +87,7 @@ public final class LoomHostTextTiles<Picture> {
         for (row, down) in rows {
             for (column, across) in columns {
                 let place = SIMD2(column, row)
-                guard let picture = kept[place] ?? layout.picture(columns: across, rows: down, scale: scale, color: color, selection: look.selection).flatMap(show) else {
+                guard let picture = kept[place] ?? layout.picture(columns: across, rows: down, scale: scale, color: color).flatMap(show) else {
                     tiles = nil
                     return nil
                 }

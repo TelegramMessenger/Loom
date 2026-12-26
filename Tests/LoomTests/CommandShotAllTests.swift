@@ -5,9 +5,7 @@ import XCTest
 
 final class CommandShotAllTests: XCTestCase {
     func testBatchImagesMatchIndependentScenarioRenders() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-shot-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
 
         let source = #"""
         state title = "Before"

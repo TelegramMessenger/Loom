@@ -7,20 +7,7 @@ final class TextKitEditorHostingTests: XCTestCase {
     private let notFound = NSRange(location: NSNotFound, length: 0)
     private let font = NSFont.systemFont(ofSize: 13)
 
-    private func makeEditor(width: CGFloat = 300, height: CGFloat = 200, container: NSTextContainer? = nil) -> (editor: LoomTextKitEditor, view: LoomView, window: NSWindow) {
-        let window = NSWindow(contentRect: NSRect(x: 120, y: 140, width: width, height: height), styleMask: [.borderless], backing: .buffered, defer: true)
-        let view = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app, usesContextInk: true)
-        view.frame = NSRect(x: 0, y: 0, width: width, height: height)
-        window.contentView?.addSubview(view)
-        let editor = LoomTextKitEditor(attributes: [.font: font, .foregroundColor: NSColor.black], textContainer: container)
-        editor.caretBlinkInterval = 0
-        editor.isAutomaticSpellingCorrectionEnabled = false
-        editor.isAutomaticQuoteSubstitutionEnabled = false
-        editor.isAutomaticDashSubstitutionEnabled = false
-        editor.isAutomaticTextReplacementEnabled = false
-        editor.attach(to: view)
-        return (editor, view, window)
-    }
+    private func makeEditor(width: CGFloat = 300, height: CGFloat = 200, container: NSTextContainer? = nil) -> (editor: LoomTextKitEditor, view: LoomView, window: NSWindow) { textKitEditor(CGSize(width: width, height: height), font: font, container: container) }
 
     private func press(_ view: NSView, at point: CGPoint, in window: NSWindow) throws -> NSEvent {
         try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: view.convert(point, to: nil), modifierFlags: [], timestamp: 0,

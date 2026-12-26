@@ -19,9 +19,7 @@ final class ShakeTests: XCTestCase {
     }
 
     private func open(_ source: String) throws -> Screen {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let library = #"""
         [{"name":"ui","summary":"","functions":[{"name":"shake","summary":"","kind":"action","access":"user","parameters":["id","silent"],"parameterTypes":["string","bool"],"optional":1},{"name":"shakeWhole","summary":"","kind":"action","access":"user","parameters":["id"],"parameterTypes":["string"],"optional":0}]}]
         """#
@@ -35,8 +33,7 @@ final class ShakeTests: XCTestCase {
 
     private func tap(_ id: String, in screen: Screen, at time: Double) throws {
         let e = try XCTUnwrap(screen.element(withId: id)), frame = screen.absoluteFrame(e), p = CGPoint(x: frame.midX, y: frame.midY)
-        screen.down(p, button: 0, clicks: 1, modifiers: 0)
-        screen.up(p, button: 0, clicks: 1, modifiers: 0)
+        screen.click(p)
         screen.frame(size, scale: 1, time: time)
     }
 

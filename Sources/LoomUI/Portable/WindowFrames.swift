@@ -5,9 +5,11 @@ import LoomCoreAnimation
 
 public final class LoomWindowFrames: LoomFrameScreen {
     public static var current: () -> LoomWindowFrames? = { nil }
+    public static var driving: (LoomHostWindow?) -> LoomWindowFrames? = { _ in nil }
     private static let patience = 0.09
     private static let pull = 0.2
     private static let wakesEarly = 0.004
+    private static let soon = 0.02
 
     private final class Link: LoomDisplayLink {
         let frames: LoomWindowFrames
@@ -43,6 +45,8 @@ public final class LoomWindowFrames: LoomFrameScreen {
     private var beat = -Double.infinity
     private var target = -Double.infinity
     private var refresh: Double?
+    private var asked = (at: -Double.infinity, wait: 0.0)
+    private var promised: (() -> Void)?
     public private(set) var frameRate = 60
 
     public init(now: @escaping () -> Double = { LoomHostClock.now }, request: @escaping (Double) -> Void) { (self.now, self.request) = (now, request) }
@@ -74,6 +78,7 @@ public final class LoomWindowFrames: LoomFrameScreen {
     }
 
     public func step(at time: Double, refresh told: Double = 0) {
+        promised = nil
         refresh = told > 0 && told.isFinite ? told : nil
         let rate = refresh.map { max(1, Int((1 / $0).rounded())) } ?? frameRate
         if rate != frameRate {
@@ -107,12 +112,18 @@ public final class LoomWindowFrames: LoomFrameScreen {
         ask(from: time)
     }
 
+    func brings(_ draw: @escaping () -> Void) -> Bool {
+        guard isRunning, asked.wait <= Self.soon, now() - asked.at <= asked.wait + Self.soon else { return false }
+        promised = draw
+        return true
+    }
+
     private func settle() {
         guard !isStepping else { return }
         prune()
         guard isRunning else { return rest() }
         observe()
-        request(0)
+        ask(for: 0)
     }
 
     private func ask(from time: Double) {
@@ -122,12 +133,18 @@ public final class LoomWindowFrames: LoomFrameScreen {
             return wanted == 0 ? 0 : max(0, link.last + wanted - (refresh ?? 0) * 0.1 + Self.wakesEarly - time)
         }
         guard let wait = waits.min() else { return rest() }
+        ask(for: wait)
+    }
+
+    private func ask(for wait: Double) {
+        asked = (now(), wait)
         request(wait)
     }
 
     private func prune() { references.removeAll { $0.link?.isValid != true } }
 
     private func rest() {
+        defer { promised.take()?() }
         guard let watch else { return }
         watch.cancel()
         self.watch = nil

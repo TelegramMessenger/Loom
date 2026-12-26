@@ -18,9 +18,7 @@ final class SceneModelTests: XCTestCase {
     private let size = CGSize(width: 96, height: 96)
 
     private func scene(_ model: String, handlers: String = "") throws -> URL {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let file = folder.appendingPathComponent("scene.loom")
         try """
         \(handlers)
@@ -111,10 +109,7 @@ final class SceneModelTests: XCTestCase {
         let screen = try Screen(options)
         screen.clock.uptime = { 0 }
         var events: [String] = []
-        screen.emitted = { name, args in
-            events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         let scenes = try XCTUnwrap(screen.scenes)
         func top() throws -> Int {

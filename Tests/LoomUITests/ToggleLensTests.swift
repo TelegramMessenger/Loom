@@ -4,8 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ToggleLensTests: XCTestCase {
-    private var windows: [NSWindow] = []
+final class ToggleLensTests: LoomUITestCase {
     private var savedLens: (() -> Bool)?
 
     override func setUp() {
@@ -15,19 +14,12 @@ final class ToggleLensTests: XCTestCase {
 
     override func tearDown() {
         if let savedLens { LoomControlLens.enabled = savedLens }
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         super.tearDown()
     }
 
     private func makeView(_ body: String = "Toggle(value: on).onTap { on = !on }") throws -> (LoomView, Element, ToggleLayer) {
-        let doc = try Document(data: LoomCompiler.compile("state on = false\nVStack { \(body) }").encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
+        let view = try loomView("state on = false\nVStack { \(body) }", width: 200, height: 100, encoded: true)
+        shown(view)
         var found: Element?
         view.runtime.root.forEachDescendant { if found == nil, $0.kind == .toggle { found = $0 } }
         let toggle = try XCTUnwrap(found)
@@ -124,13 +116,8 @@ final class ToggleLensTests: XCTestCase {
     }
 
     private func hostedView(_ source: String) throws -> (LoomView, Element, ToggleLayer) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
+        let view = try loomView(source, width: 200, height: 100, encoded: true)
+        shown(view)
         var found: Element?
         view.runtime.root.forEachDescendant { if found == nil, $0.kind == .toggle { found = $0 } }
         let toggle = try XCTUnwrap(found)

@@ -285,78 +285,21 @@ final class Metal3D {
         }
     }
 
-    lazy var panel: MTLRenderPipelineState? = {
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = library.makeFunction(name: "loom3dPanelVertex")
-        d.fragmentFunction = library.makeFunction(name: "loom3dPanelFragment")
-        d.colorAttachments[0].pixelFormat = .bgra8Unorm
-        d.colorAttachments[0].isBlendingEnabled = true
-        d.colorAttachments[0].sourceRGBBlendFactor = .one
-        d.colorAttachments[0].sourceAlphaBlendFactor = .one
-        d.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-        d.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        d.depthAttachmentPixelFormat = .depth32Float
-        d.rasterSampleCount = Metal3D.sampleCount
-        return try? device.makeRenderPipelineState(descriptor: d)
-    }()
-    lazy var modelMain = modelPipeline("loom3dModelFragment")
-    lazy var modelCut = modelPipeline("loom3dModelFragmentCut")
-    lazy var modelBlend = modelPipeline("loom3dModelFragmentCut", blend: true)
-    private func modelPipeline(_ fragment: String, blend: Bool = false) -> MTLRenderPipelineState? {
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = library.makeFunction(name: "loom3dModelVertex")
-        d.fragmentFunction = library.makeFunction(name: fragment)
-        d.colorAttachments[0].pixelFormat = .bgra8Unorm
-        if blend { Metal3D.blend(d) }
-        d.depthAttachmentPixelFormat = .depth32Float
-        d.rasterSampleCount = Metal3D.sampleCount
-        return try? device.makeRenderPipelineState(descriptor: d)
-    }
-    static func blend(_ d: MTLRenderPipelineDescriptor) {
-        d.colorAttachments[0].isBlendingEnabled = true
-        d.colorAttachments[0].sourceRGBBlendFactor = .one
-        d.colorAttachments[0].sourceAlphaBlendFactor = .one
-        d.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-        d.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
-    }
+    lazy var panel = library.pipeline("loom3dPanelVertex", "loom3dPanelFragment", blends: true, samples: Metal3D.sampleCount)
+    lazy var modelMain = library.pipeline("loom3dModelVertex", "loom3dModelFragment", samples: Metal3D.sampleCount)
+    lazy var modelCut = library.pipeline("loom3dModelVertex", "loom3dModelFragmentCut", samples: Metal3D.sampleCount)
+    lazy var modelBlend = library.pipeline("loom3dModelVertex", "loom3dModelFragmentCut", blends: true, samples: Metal3D.sampleCount)
     lazy var depthRead: MTLDepthStencilState? = {
         let d = MTLDepthStencilDescriptor()
         d.depthCompareFunction = .lessEqual
         d.isDepthWriteEnabled = false
         return device.makeDepthStencilState(descriptor: d)
     }()
-    lazy var modelShadowCutout: MTLRenderPipelineState? = {
-        guard let v = library.makeFunction(name: "loom3dModelShadowVertexCutout"), let f = library.makeFunction(name: "loom3dModelShadowFragmentCutout") else { return nil }
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = v
-        d.fragmentFunction = f
-        d.depthAttachmentPixelFormat = .depth32Float
-        return try? device.makeRenderPipelineState(descriptor: d)
-    }()
-    lazy var modelShadow: MTLRenderPipelineState? = {
-        let s = MTLRenderPipelineDescriptor()
-        s.vertexFunction = library.makeFunction(name: "loom3dModelShadowVertex")
-        s.fragmentFunction = nil
-        s.depthAttachmentPixelFormat = .depth32Float
-        return try? device.makeRenderPipelineState(descriptor: s)
-    }()
+    lazy var modelShadowCutout = library.pipeline("loom3dModelShadowVertexCutout", "loom3dModelShadowFragmentCutout", [])
+    lazy var modelShadow = library.shadowPipeline("loom3dModelShadowVertex")
     lazy var gbufferPipelines: ScenePipelineSet? = {
         func make(_ vertex: String, _ fragment: String, blend: Bool = false) -> MTLRenderPipelineState? {
-            guard let v = library.makeFunction(name: vertex), let f = library.makeFunction(name: fragment) else { return nil }
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = v
-            d.fragmentFunction = f
-            d.colorAttachments[0].pixelFormat = .bgra8Unorm
-            d.colorAttachments[1].pixelFormat = .rgba8Unorm
-            if blend {
-                d.colorAttachments[0].isBlendingEnabled = true
-                d.colorAttachments[0].sourceRGBBlendFactor = .one
-                d.colorAttachments[0].sourceAlphaBlendFactor = .one
-                d.colorAttachments[0].destinationRGBBlendFactor = .oneMinusSourceAlpha
-                d.colorAttachments[0].destinationAlphaBlendFactor = .oneMinusSourceAlpha
-            }
-            d.depthAttachmentPixelFormat = .depth32Float
-            return try? device.makeRenderPipelineState(descriptor: d)
+            library.pipeline(vertex, fragment, [.bgra8Unorm, .rgba8Unorm], blends: blend)
         }
         guard let main = make("loom3dVertex", "loom3dFragmentG") else { return nil }
         return ScenePipelineSet(main: main, terrain: make("loom3dTerrainVertex", "loom3dTerrainFragmentG"),
@@ -462,24 +405,9 @@ final class Metal3D {
 
     private func makeGlyphResources() -> GlyphResources? {
         guard let atlas = GlyphAtlas3D(device: device) else { return nil }
-        func makeShadow(_ vertex: String) -> MTLRenderPipelineState? {
-            guard let v = library.makeFunction(name: vertex), let f = library.makeFunction(name: "loom3dShadowFragmentGlyph") else { return nil }
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = v
-            d.fragmentFunction = f
-            d.depthAttachmentPixelFormat = .depth32Float
-            return try? device.makeRenderPipelineState(descriptor: d)
-        }
+        func makeShadow(_ vertex: String) -> MTLRenderPipelineState? { library.pipeline(vertex, "loom3dShadowFragmentGlyph", []) }
         func make(_ vertex: String, _ fragment: String, gbuffer: Bool = false, blend: Bool = false) -> MTLRenderPipelineState? {
-            guard let v = library.makeFunction(name: vertex), let f = library.makeFunction(name: fragment) else { return nil }
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = v
-            d.fragmentFunction = f
-            d.colorAttachments[0].pixelFormat = .bgra8Unorm
-            if gbuffer { d.colorAttachments[1].pixelFormat = .rgba8Unorm } else { d.rasterSampleCount = Metal3D.sampleCount }
-            if blend { Metal3D.blend(d) }
-            d.depthAttachmentPixelFormat = .depth32Float
-            return try? device.makeRenderPipelineState(descriptor: d)
+            library.pipeline(vertex, fragment, gbuffer ? [.bgra8Unorm, .rgba8Unorm] : [.bgra8Unorm], blends: blend, samples: gbuffer ? 1 : Metal3D.sampleCount)
         }
         let pipelines = make("loom3dVertexGlyph", "loom3dFragmentGlyph").map {
             GlyphPipelineSet(main: $0, model: make("loom3dModelVertexGlyph", "loom3dModelFragmentGlyph"),
@@ -575,18 +503,8 @@ final class Metal3D {
             } else {
                 library = try device.makeLibrary(source: Metal3D.source, options: nil)
             }
-            let d = MTLRenderPipelineDescriptor()
-            d.vertexFunction = library.makeFunction(name: "loom3dVertex")
-            d.fragmentFunction = library.makeFunction(name: "loom3dFragment")
-            d.colorAttachments[0].pixelFormat = .bgra8Unorm
-            d.depthAttachmentPixelFormat = .depth32Float
-            d.rasterSampleCount = sampleCount
-            let main = try device.makeRenderPipelineState(descriptor: d)
-            let s = MTLRenderPipelineDescriptor()
-            s.vertexFunction = library.makeFunction(name: "loom3dShadowVertex")
-            s.fragmentFunction = nil
-            s.depthAttachmentPixelFormat = .depth32Float
-            let shadow = try device.makeRenderPipelineState(descriptor: s)
+            guard let main = library.pipeline("loom3dVertex", "loom3dFragment", samples: sampleCount),
+                  let shadow = library.shadowPipeline("loom3dShadowVertex") else { failed = true; return nil }
             let ds = MTLDepthStencilDescriptor()
             ds.depthCompareFunction = .less
             ds.isDepthWriteEnabled = true
@@ -631,13 +549,7 @@ final class Metal3D {
         if let p = materialPipelines[cacheKey] { return p }
         guard !materialFailures.contains(cacheKey), let fragment = LoomShaders.materialFunction(name, library: key),
               let vertex = library.makeFunction(name: "loom3dMaterialVertex") else { return nil }
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = vertex
-        d.fragmentFunction = fragment
-        d.colorAttachments[0].pixelFormat = .bgra8Unorm
-        d.depthAttachmentPixelFormat = .depth32Float
-        d.rasterSampleCount = Metal3D.sampleCount
-        guard let p = try? device.makeRenderPipelineState(descriptor: d) else {
+        guard let p = device.pipeline(vertex, fragment, depth: true, samples: Metal3D.sampleCount) else {
             materialFailures.insert(cacheKey)
             return nil
         }
@@ -2964,14 +2876,17 @@ final class SceneRenderer {
                     enc.setDepthStencilState(metal.depthLess)
                 }
             }
-            if !dustCards.isEmpty, atlas != nil, let dustPipeline = pipes != nil ? glyphResources?.grassGBuffer : glyphSet?.grass {
-                enc.setRenderPipelineState(dustPipeline)
+            func startCards(_ pipeline: MTLRenderPipelineState) {
+                enc.setRenderPipelineState(pipeline)
                 enc.setDepthStencilState(metal.depthLess)
                 enc.setCullMode(.none)
                 enc.setVertexBuffer(buffer, offset: 0, index: 2)
                 enc.setFragmentBuffer(buffer, offset: 0, index: 0)
                 enc.setFragmentTexture(shadowMap, index: 0)
                 enc.setFragmentSamplerState(metal.compareSampler, index: 0)
+            }
+            if !dustCards.isEmpty, atlas != nil, let dustPipeline = pipes != nil ? glyphResources?.grassGBuffer : glyphSet?.grass {
+                startCards(dustPipeline)
                 var instance = Instance3D(m: M3D.identity, color: 0xFFFF_FFFF, params: 1, boneOffset: Float(0).bitPattern, boneCount: 1)
                 var still = GrassLiveGPU()
                 enc.setVertexBytes(&instance, length: MemoryLayout<Instance3D>.stride, index: 1)
@@ -2987,13 +2902,7 @@ final class SceneRenderer {
                 }
             }
             if !visibleGrass.isEmpty, atlas != nil, let grassPipeline = pipes != nil ? glyphResources?.grassGBuffer : glyphSet?.grass {
-                enc.setRenderPipelineState(grassPipeline)
-                enc.setDepthStencilState(metal.depthLess)
-                enc.setCullMode(.none)
-                enc.setVertexBuffer(buffer, offset: 0, index: 2)
-                enc.setFragmentBuffer(buffer, offset: 0, index: 0)
-                enc.setFragmentTexture(shadowMap, index: 0)
-                enc.setFragmentSamplerState(metal.compareSampler, index: 0)
+                startCards(grassPipeline)
                 for n in visibleGrass {
                     guard let grass = n.grass, let cards = grass.gpu(metal.device) else { continue }
                     var instance = Instance3D(m: n.instance, color: n.color, params: 1 | (n.receiveShadow ? 8 : 0) | UInt32(n.asciiStyle) << 28 | asciiBits(n), boneOffset: grass.sway.bitPattern, boneCount: UInt32(grass.weight))
@@ -3006,13 +2915,7 @@ final class SceneRenderer {
                 }
             }
             if !particleDraws.isEmpty, atlas != nil, let particlePipeline = pipes != nil ? glyphResources?.particlesGBuffer : glyphResources?.particles {
-                enc.setRenderPipelineState(particlePipeline)
-                enc.setDepthStencilState(metal.depthLess)
-                enc.setCullMode(.none)
-                enc.setVertexBuffer(buffer, offset: 0, index: 2)
-                enc.setFragmentBuffer(buffer, offset: 0, index: 0)
-                enc.setFragmentTexture(shadowMap, index: 0)
-                enc.setFragmentSamplerState(metal.compareSampler, index: 0)
+                startCards(particlePipeline)
                 let target = scene.particleCentre
                 let heights = particleRanks.collisionReach.flatMap { particleHeights.update(scene: scene, center: SIMD2(target.x, target.z), extent: $0, device: metal.device) }
                 particleRanks.forEachSystem(in: scene, heights: heights == nil ? nil : particleHeights.field) { spec, system in
@@ -3200,51 +3103,21 @@ final class AsciiPipelines {
     init?(device: MTLDevice) {
         let compiled = AsciiPipelines.compile(device)
         if case let .failure(error) = compiled { NSLog("Loom3D: the ASCII shaders don't compile, so ASCII scenes draw normally: %@", "\(error)") }
-        guard case let .success(library) = compiled,
-              let vertex = library.makeFunction(name: "loomAsciiVertex"),
-              let dogFragment = library.makeFunction(name: "loomAsciiDog"),
-              let edgeFragment = library.makeFunction(name: "loomAsciiEdge"),
-              let cellFragment = library.makeFunction(name: "loomAsciiCell"),
-              let fineFragment = library.makeFunction(name: "loomAsciiFine"),
-              let composeFragment = library.makeFunction(name: "loomAsciiCompose") else { return nil }
-        let dog = MTLRenderPipelineDescriptor()
-        dog.vertexFunction = vertex
-        dog.fragmentFunction = dogFragment
-        dog.colorAttachments[0].pixelFormat = .r8Unorm
-        let edge = MTLRenderPipelineDescriptor()
-        edge.vertexFunction = vertex
-        edge.fragmentFunction = edgeFragment
-        edge.colorAttachments[0].pixelFormat = .r8Unorm
-        let cell = MTLRenderPipelineDescriptor()
-        cell.vertexFunction = vertex
-        cell.fragmentFunction = cellFragment
-        cell.colorAttachments[0].pixelFormat = .rgba8Unorm
-        cell.colorAttachments[1].pixelFormat = .rgba8Unorm
-        let fine = MTLRenderPipelineDescriptor()
-        fine.vertexFunction = vertex
-        fine.fragmentFunction = fineFragment
-        fine.colorAttachments[0].pixelFormat = .rgba8Unorm
-        fine.colorAttachments[1].pixelFormat = .rgba8Unorm
-        let compose = MTLRenderPipelineDescriptor()
-        compose.vertexFunction = vertex
-        compose.fragmentFunction = composeFragment
-        compose.colorAttachments[0].pixelFormat = .bgra8Unorm
+        guard case let .success(library) = compiled else { return nil }
+        func make(_ fragment: String, _ colors: MTLPixelFormat...) -> MTLRenderPipelineState? { library.pipeline("loomAsciiVertex", fragment, colors, depth: false) }
         let s = MTLSamplerDescriptor()
         s.minFilter = .linear
         s.magFilter = .linear
         s.sAddressMode = .clampToEdge
         s.tAddressMode = .clampToEdge
-        guard let d = try? device.makeRenderPipelineState(descriptor: dog),
-              let e = try? device.makeRenderPipelineState(descriptor: edge),
-              let c = try? device.makeRenderPipelineState(descriptor: cell),
-              let f = try? device.makeRenderPipelineState(descriptor: fine),
-              let p = try? device.makeRenderPipelineState(descriptor: compose),
-              let sampler = device.makeSamplerState(descriptor: s) else { return nil }
-        self.dog = d
-        self.edge = e
-        self.cell = c
-        self.fine = f
-        self.compose = p
+        guard let dog = make("loomAsciiDog", .r8Unorm), let edge = make("loomAsciiEdge", .r8Unorm),
+              let cell = make("loomAsciiCell", .rgba8Unorm, .rgba8Unorm), let fine = make("loomAsciiFine", .rgba8Unorm, .rgba8Unorm),
+              let compose = make("loomAsciiCompose", .bgra8Unorm), let sampler = device.makeSamplerState(descriptor: s) else { return nil }
+        self.dog = dog
+        self.edge = edge
+        self.cell = cell
+        self.fine = fine
+        self.compose = compose
         self.sampler = sampler
     }
 

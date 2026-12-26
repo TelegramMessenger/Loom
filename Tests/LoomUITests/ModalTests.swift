@@ -12,8 +12,7 @@ func waitForModal(_ condition: () -> Bool, timeout: Double = 5, file: StaticStri
 
 final class ModalTests: XCTestCase {
     func window() -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 500, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
         window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
         return window
     }

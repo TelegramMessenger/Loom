@@ -1,6 +1,9 @@
 import CLoomHost
 import Foundation
 import LoomCore
+#if LOOM_PORTABLE
+import LoomUI
+#endif
 
 extension Screen {
     var pointerCursorKind: UInt32 { shownCursors.first ?? 0 }
@@ -9,7 +12,7 @@ extension Screen {
 
     var tooltip: (text: String, at: CGPoint)? {
         if let drag = painter.textDrag, drag.isActive { return (drag.label, placement.apply(drag.pointer)) }
-        if let tip = tooltips.current(in: runtime.root) { return (tip.text, placement.apply(tip.at)) }
+        if !isUnderMenu, let tip = tooltips.current(in: runtime.root) { return (tip.text, placement.apply(tip.at)) }
         return underPointer.lazy.filter(isNested).compactMap(\.tooltip).first ?? nested.values.lazy.compactMap(\.tooltip).first
     }
 
@@ -48,9 +51,27 @@ extension Screen {
 
     private var aimsTooltip: Bool { tooltips.isAimed || hoveredChild?.aimsTooltip == true }
 
-    var isTooltipTaken: Bool {
+    private var isUnderMenu: Bool {
+        #if LOOM_PORTABLE
+        LoomMenuPresenter.isShown && hostingView.map(LoomMenuWindow.holds) != true
+        #else
+        false
+        #endif
+    }
+
+    private var isTooltipTaken: Bool {
+        if isUnderMenu { return true }
         guard let parent, let place = parent.hoveredHolders.firstIndex(where: { $0 === self }) else { return false }
         return parent.underPointer.prefix(place + 1).contains(where: \.aimsTooltip)
+    }
+
+    var showsTooltip: Bool { !isTooltipTaken && painter.pressed == nil && gesture?.active != true && painter.reorder?.drag.isActive != true && painter.textDrag?.isActive != true }
+
+    func aimTooltip(at p: CGPoint?) {
+        let point = RenderWindows.isActive && showsTooltip ? p : nil
+        let tip = point.flatMap { hit($0) { !$0.style.tooltip.isEmpty } }
+        tooltips.aim(at: tip?.element ?? point.flatMap(hostTooltip), p)
+        if pointerChangesPicture { loom_host_redraw() }
     }
 
     func exitChildren(at point: CGPoint?, where leaves: (Screen) -> Bool = { _ in true }) {

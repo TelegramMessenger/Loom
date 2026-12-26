@@ -21,7 +21,7 @@ public enum LoomHeadless {
         guard let root = window.contentView?.layer else { return nil }
         window.displayIfNeeded()
         display(root)
-        CATransaction.flush()
+        LoomLayerTransaction.flush()
         let mirrored = LoomGPUIHost.surface(for: window)?.showsFrames == true ? mirrored(root) : nil
         if LoomGPUIHost.enabled, mirrored == nil { return nil }
         if mirrored != nil { record(window, root) }
@@ -55,8 +55,7 @@ public enum LoomHeadless {
         let side = pixels(root.bounds.size)
         guard side.width > 0, side.height > 0, let device, let queue, let copy = LoomLayerCopy(root, presentation: true)?.make() else { return nil }
         guard let texture = LoomElementCapture.clearedTexture(width: side.width, height: side.height, mipmapped: false, device: device, queue: queue) else { return nil }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         copy.anchorPoint = .zero
         copy.position = .zero
         copy.transform = CATransform3DMakeScale(scale, scale, 1)

@@ -1,7 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 @testable import LoomNavigation
@@ -24,7 +23,7 @@ private final class Pattern: LoomHostedArtwork, LoomScrollPathContent {
     }
 }
 
-final class ScrollPathStageTests: XCTestCase {
+final class ScrollPathStageTests: DesktopStageTestCase {
     private let size = CGSize(width: 80, height: 160)
     private var stage: DesktopStage!
     private var view: LoomView!
@@ -35,18 +34,10 @@ final class ScrollPathStageTests: XCTestCase {
     private let pattern = Pattern()
     private let hosted = LoomHostView(frame: .zero)
 
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-    }
-
     override func tearDown() {
-        Desktop.endDocuments()
+        Desktop.leaveStage()
         Desktop.draw = nil
-        LoomView.makeSurface = nil
         Desktop.ahead += 2
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
         (view, stage) = (nil, nil)
         documents = []
         super.tearDown()
@@ -87,11 +78,7 @@ final class ScrollPathStageTests: XCTestCase {
         view.updateNow()
         stage = try DesktopStage(window, title: "Paths")
         stage.show()
-        for _ in 0 ..< 2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
+        stageFrames(size, 2, step: 0.5)
         let screen = try XCTUnwrap(view.surface as? Screen)
         (start, hostStart) = (screen.clock.now + 1, max(LoomHostMotion.now(), LoomHostMotion.latest) + 1)
         for clock in [screen.clock, stage.screen.clock] { clock.uptime = { 0 } }
@@ -112,11 +99,8 @@ final class ScrollPathStageTests: XCTestCase {
     }
 
     private func column(_ x: Int, line: UInt = #line) throws -> [Range<Int>] {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
         Desktop.draw = { [unowned self] _ in self.draw() }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { frame($0, $1, $2, $3) }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }), line: line)
-        let picture = try XCTUnwrap(TestPNG.decode(try Data(contentsOf: file)), line: line)
+        let picture = try XCTUnwrap(TestPNG.decode(captureData(size)), line: line)
         let dark = (0 ..< Int(size.height)).filter { picture.rgb(x, $0).r < 128 }
         return dark.reduce(into: []) { runs, y in
             if let last = runs.last, last.upperBound == y { runs[runs.count - 1] = last.lowerBound ..< y + 1 } else { runs.append(y ..< y + 1) }

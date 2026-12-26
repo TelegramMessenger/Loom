@@ -4,8 +4,6 @@ import LoomCompiler
 import XCTest
 
 final class TabGroupStateTests: XCTestCase {
-    private final class Item {}
-
     private let items = [Item(), Item(), Item(), Item()]
     private let layout = LoomTabGroupLayout(size: CGSize(width: 408, height: 48), count: 4, scale: 2)
 

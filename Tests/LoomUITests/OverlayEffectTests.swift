@@ -101,8 +101,7 @@ final class OverlayEffectTests: XCTestCase {
         }.frame(width: 300, height: 300)
         """, trust: .app)
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app, rendersInitially: false)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame, style: [.titled])
         view.adoptBacking(of: window)
         window.contentView = view
         defer { window.close() }

@@ -1,15 +1,13 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
 import LoomUI
 import XCTest
 
-final class ListMembersTests: XCTestCase {
-    private static var paint: () -> Void = {}
+final class ListMembersTests: DesktopStageTestCase {
     private static let size = CGSize(width: 100, height: 100)
     private static let plain = """
     state rows = range(0, 40)
@@ -24,15 +22,16 @@ final class ListMembersTests: XCTestCase {
     } } }.frame(height: 100).background("#ffffff")
     """
 
+    private var drew = false
+
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
+        (drew, Desktop.drawsFrames) = (Desktop.drawsFrames, true)
     }
 
     override func tearDown() {
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.drawsFrames = drew
+        Desktop.leaveStage()
         super.tearDown()
     }
 
@@ -44,15 +43,7 @@ final class ListMembersTests: XCTestCase {
 
     private func picture(_ view: LoomView, _ times: [Double]) throws -> TestPNG.Picture {
         let screen = try XCTUnwrap(view.surface as? Screen)
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        Self.paint = { times.forEach { screen.frame(ListMembersTests.size, scale: 1, time: $0) } }
-        defer {
-            Self.paint = {}
-            try? FileManager.default.removeItem(at: file)
-        }
-        XCTAssertTrue(loom_host_capture(file.path, Float(Self.size.width), Float(Self.size.height), 1, { _, _, _, _ in ListMembersTests.paint() },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
+        return try XCTUnwrap(TestPNG.decode(paintedData(Self.size) { _ in times.forEach { screen.frame(ListMembersTests.size, scale: 1, time: $0) } }))
     }
 
     private func moving(_ source: String, _ key: Int, to index: Int, prepare: (LoomView) -> Void) throws -> LoomView {
@@ -104,6 +95,68 @@ final class ListMembersTests: XCTestCase {
                 XCTAssertEqual(middle[0], 0, "\(middle)")
             }
             XCTAssertEqual(color(try shown(10, 11.5), 50, 30), [0, 255, 0], "\(fades)")
+        }
+    }
+
+    func testAScrolledListKeepsItsPlaceWhenItsRowsMoveToTheTop() throws {
+        for (moved, offset, ids) in [([10], 205, [9, 11, 12, 13, 14]), ([40], 225, [10, 11, 12, 13, 14]), ([10, 12], 225, [9, 11, 13, 14, 15])] as [([Int], CGFloat, [Int])] {
+            let view = try view("""
+            state rows = range(0, 60)
+            ScrollView { List(spacing: 0) { for row in rows key row {
+                Rect().fill(row % 3 == 0 ? "#ff0000" : row % 3 == 1 ? "#00ff00" : "#0000ff").frame(width: 100, height: 20)
+            } } }.frame(height: 100).background("#ffffff")
+            """)
+            func shown(at time: Double) throws -> [[Int]] {
+                let picture = try picture(view, at: time)
+                return [5, 25, 45, 65, 85].map { color(picture, 50, $0) }
+            }
+            func colors(_ ids: [Int]) -> [[Int]] { ids.map { id in (0..<3).map { $0 == id % 3 ? 255 : 0 } } }
+            _ = try picture(view, at: 1)
+            XCTAssertTrue(try XCTUnwrap(view.surface as? Screen).scroll(CGPoint(x: 50, y: 50), dx: 0, dy: -205, precise: true))
+            view.updateNow()
+            let scroll = try XCTUnwrap(view.firstScroll())
+            XCTAssertEqual(scroll.scrollOffset.y, 205)
+            XCTAssertEqual(try shown(at: 2), colors(Array(10...14)))
+            XCTAssertTrue(view.runtime.applyListOps("rows", moved.map { .move(key: .int($0), to: 0) }))
+            view.updateNow()
+            XCTAssertEqual(scroll.scrollOffset.y, offset, "\(moved)")
+            XCTAssertEqual(try shown(at: 3), colors(ids), "\(moved)")
+        }
+    }
+
+    func testAScrolledGridKeepsItsPlaceWhenItsFirstVisibleCellsLeave() throws {
+        let paints = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [0, 255, 255]]
+        let cases: [(name: String, header: Int, offset: Double, cells: [Int], ids: [Int])] = [
+            ("the first visible cell leaves", 0, 65, [9], Array(10...24)),
+            ("the first two leave", 0, 65, [9, 10], Array(11...25)),
+            ("the first cell leaves below the header", 40, 25, [0], Array(1...12)),
+        ]
+        for (name, header, offset, cells, ids) in cases {
+            let view = try view("""
+            state cells = range(0, 60)
+            state paints = ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#00ffff"]
+            ScrollView { VStack(spacing: 0, alignment: .leading) {
+                Rect().fill("#ffffff").frame(width: 100, height: \(header))
+                LazyGrid(columns: 3, spacing: 0, rowSpacing: 0) { for cell in cells key cell {
+                    Rect().fill(paints[cell % 5]).frame(width: 33, height: 20)
+                } }.frame(width: 100)
+            } }.frame(height: 100).background("#ffffff")
+            """)
+            _ = try picture(view, at: 1)
+            let screen = try XCTUnwrap(view.surface as? Screen)
+            XCTAssertTrue(screen.scroll(CGPoint(x: 50, y: 50), dx: 0, dy: -offset, precise: true), name)
+            view.updateNow()
+            let scroll = try XCTUnwrap(view.firstScroll())
+            XCTAssertEqual(scroll.scrollOffset.y, CGFloat(offset), name)
+            _ = try picture(view, at: 2)
+            let rest = (0..<60).filter { !cells.contains($0) }
+            view.runtime.set("cells", .list(rest.map { .int($0) }))
+            view.updateNow()
+            let drawn = try picture(view, at: 3), top = header > 0 ? 25 : 5
+            XCTAssertEqual(scroll.scrollOffset.y, CGFloat(offset), name)
+            for (index, id) in ids.enumerated() {
+                XCTAssertEqual(color(drawn, 16 + index % 3 * 33, top + index / 3 * 20), paints[id % 5], "\(name), cell \(id)")
+            }
         }
     }
 

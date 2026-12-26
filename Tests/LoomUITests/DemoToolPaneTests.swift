@@ -9,11 +9,11 @@ final class DemoToolPaneTests: XCTestCase {
         pane.text = "Report"
         let output = try XCTUnwrap(pane.subviews.lazy.compactMap { ($0 as? NSScrollView)?.documentView as? NSTextView }.first)
         func ink() -> NSColor? { output.textStorage?.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor }
-        XCTAssertEqual(ink(), EditorDesign.text(dark: false))
+        XCTAssertEqual(ink(), EditorDesignPalette.text(dark: false).color)
         pane.appearance = NSAppearance(named: .darkAqua)
         pane.viewDidChangeEffectiveAppearance()
-        XCTAssertEqual(output.backgroundColor, EditorDesign.editorBackground(dark: true))
-        XCTAssertEqual(ink(), EditorDesign.text(dark: true))
+        XCTAssertEqual(output.backgroundColor, EditorDesignPalette.editorBackground(dark: true).color)
+        XCTAssertEqual(ink(), EditorDesignPalette.text(dark: true).color)
         XCTAssertEqual(pane.text, "Report")
     }
 }

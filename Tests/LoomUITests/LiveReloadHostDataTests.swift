@@ -5,15 +5,7 @@ import LoomCompiler
 @testable import LoomUI
 
 #if DEBUG
-final class LiveReloadHostDataTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class LiveReloadHostDataTests: LoomUITestCase {
     private final class Session {
         var push: ((Value) -> Void)?
         var live = false
@@ -52,12 +44,6 @@ final class LiveReloadHostDataTests: XCTestCase {
         return try Document(data: LoomCompiler.compile(source, libraries: libraries(session), trust: .app).encoded())
     }
 
-    private func texts(_ view: LoomView) -> [String] {
-        var out: [String] = []
-        view.runtime.root.forEachDescendant { if $0.kind == .text { out.append($0.style.text) } }
-        return out
-    }
-
     func testAppearanceSwapPreservesDraftSelectionAndScrollOffsets() throws {
         func screen(_ title: String) throws -> Document {
             try LoomCompiler.compile("""
@@ -71,10 +57,7 @@ final class LiveReloadHostDataTests: XCTestCase {
             """)
         }
         let view = LoomView(document: try screen("Old"), initialState: ["draft": .string("unsent message")], frame: NSRect(x: 0, y: 0, width: 320, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let window = keepWindow(view, style: [.titled])
         view.updateNow()
         XCTAssertTrue(view.focusField(id: "draft"))
         let selection = NSRange(location: 1, length: 4)
@@ -102,10 +85,7 @@ final class LiveReloadHostDataTests: XCTestCase {
         for (direction, distance, expected) in [(NSUserInterfaceLayoutDirection.leftToRight, CGFloat(70), CGFloat(70)), (.rightToLeft, -680, 0)] {
             let view = LoomView(document: try screen("Old"), frame: NSRect(x: 0, y: 0, width: 320, height: 300))
             view.userInterfaceLayoutDirection = direction
-            let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
-            windows.append(window)
+            keepWindow(view, style: [.titled])
             view.updateNow()
             view.scroll(try XCTUnwrap(view.element(id: "strip")), byX: distance)
             XCTAssertEqual(view.element(id: "strip")?.scrollOffset.x, expected)
@@ -122,11 +102,7 @@ final class LiveReloadHostDataTests: XCTestCase {
         context.libraries = libs
         let view = LoomView(document: try document("Old", session), context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
         view.trust = .app
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
+        shown(view)
         session.rows = [.string("a"), .string("b")]
         session.publish()
         view.updateNow()

@@ -32,7 +32,46 @@ private final class TestNativePlayer: LoomNativePlaybackControl {
     func setPlayable(_ playable: Bool) { self.playable.append(playable) }
 }
 
+private protocol Playing: AnyObject {
+    var playable: [Bool] { get }
+}
+
+extension TestPlayer: Playing {}
+extension TestNativePlayer: Playing {}
+
 final class HostedPlaybackTests: XCTestCase {
+    private let assumed = LoomFrameClock.assumeVisible
+    private var players: [String: Playing] = [:]
+    private var now: CFTimeInterval = 1000
+
+    override func tearDown() {
+        LoomFrameClock.assumeVisible = assumed
+        players = [:]
+        super.tearDown()
+    }
+
+    private func pacedCells(_ count: Int, native: Bool = false) throws -> (LoomView, NSWindow) {
+        let rows = (0 ..< count).map { "Media(\"cell\($0)\").frame(width: 30, height: 30).id(\"cell\($0)\")" }.joined(separator: "\n")
+        let document = try Document(data: LoomCompiler.compile("ScrollView { VStack(spacing: 10) {\n\(rows)\n}.fillWidth() }.fillHeight()").encoded())
+        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 200), rendersInitially: false)
+        view.pacesHostedStartsWhileScrolling = true
+        func played<P: Playing>(_ player: P, _ element: Element) -> P {
+            players[element.style.image] = player
+            return player
+        }
+        if native {
+            view.media = { element, _ in played(TestNativePlayer(), element) }
+        } else {
+            view.hostedLayers = { element in played(TestPlayer(key: element.style.image), element) }
+        }
+        view.renderer.hostedStartClock = { [unowned self] in now }
+        LoomFrameClock.assumeVisible = true
+        let window = makeWindow(view)
+        view.updateNow()
+        view.refreshInlinePlayback()
+        return (view, window)
+    }
+
     func testHostedPlayersFollowTheVisibleRectAndStopWhenReplaced() throws {
         var made: [TestPlayer] = []
         weak var weakView: LoomView?
@@ -44,9 +83,7 @@ final class HostedPlaybackTests: XCTestCase {
                 made.append(player)
                 return player
             }
-            let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
+            let window = makeWindow(view, style: [.titled])
             view.updateNow()
             let first = try XCTUnwrap(made.first)
             XCTAssertEqual(view.renderer.playingHosts.count, 1)
@@ -114,9 +151,7 @@ final class HostedPlaybackTests: XCTestCase {
         view.updateNow()
         view.refreshInlinePlayback()
         XCTAssertEqual(player?.playable, [])
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
         XCTAssertFalse(window.isKeyWindow)
         let scroller = try XCTUnwrap(view.firstScroll())
@@ -163,9 +198,7 @@ final class HostedPlaybackTests: XCTestCase {
         let player = TestPlayer(key: "first", playbackVisibleAncestorID: "row")
         view.hostedLayers = { _ in player }
         view.updateNow()
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: frame)
         defer { window.close() }
         let strip = try XCTUnwrap(view.element(id: "strip"))
         view.refreshInlinePlayback()
@@ -179,29 +212,8 @@ final class HostedPlaybackTests: XCTestCase {
     }
 
     func testHostedPlayersStartWhileScrollingWithinTheStartBudget() throws {
-        let rows = (0 ..< 60).map { "Media(\"cell\($0)\").frame(width: 30, height: 30).id(\"cell\($0)\")" }.joined(separator: "\n")
-        let source = "ScrollView { VStack(spacing: 10) {\n\(rows)\n}.fillWidth() }.fillHeight()"
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let frame = CGRect(x: 0, y: 0, width: 200, height: 200)
-        let view = LoomView(document: document, frame: frame, rendersInitially: false)
-        view.pacesHostedStartsWhileScrolling = true
-        var players: [String: TestPlayer] = [:]
-        view.hostedLayers = { element in
-            let player = TestPlayer(key: element.style.image)
-            players[element.style.image] = player
-            return player
-        }
-        var now: CFTimeInterval = 1000
-        view.renderer.hostedStartClock = { now }
-        let assumed = LoomFrameClock.assumeVisible
-        LoomFrameClock.assumeVisible = true
-        defer { LoomFrameClock.assumeVisible = assumed }
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let (view, window) = try pacedCells(60)
         defer { window.close() }
-        view.updateNow()
-        view.refreshInlinePlayback()
         let scroller = try XCTUnwrap(view.firstScroll())
         var maxStartsPerPass = 0
         var firstVisible: [String: CFTimeInterval] = [:]
@@ -240,29 +252,8 @@ final class HostedPlaybackTests: XCTestCase {
     }
 
     func testHostedPlayersWaitWhileTheScrollOutrunsAStart() throws {
-        let rows = (0 ..< 200).map { "Media(\"cell\($0)\").frame(width: 30, height: 30).id(\"cell\($0)\")" }.joined(separator: "\n")
-        let source = "ScrollView { VStack(spacing: 10) {\n\(rows)\n}.fillWidth() }.fillHeight()"
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let frame = CGRect(x: 0, y: 0, width: 200, height: 200)
-        let view = LoomView(document: document, frame: frame, rendersInitially: false)
-        view.pacesHostedStartsWhileScrolling = true
-        var players: [String: TestPlayer] = [:]
-        view.hostedLayers = { element in
-            let player = TestPlayer(key: element.style.image)
-            players[element.style.image] = player
-            return player
-        }
-        var now: CFTimeInterval = 1000
-        view.renderer.hostedStartClock = { now }
-        let assumed = LoomFrameClock.assumeVisible
-        LoomFrameClock.assumeVisible = true
-        defer { LoomFrameClock.assumeVisible = assumed }
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let (view, window) = try pacedCells(200)
         defer { window.close() }
-        view.updateNow()
-        view.refreshInlinePlayback()
         let scroller = try XCTUnwrap(view.firstScroll())
         let initial = Set(players.filter { $0.value.playable.last == true }.map { $0.key })
         var startsWhileFast = 0
@@ -286,29 +277,8 @@ final class HostedPlaybackTests: XCTestCase {
     }
 
     func testNativePlaybackControlsPlayOnlyInTheViewportAndPaceStartsWhileScrolling() throws {
-        let rows = (0 ..< 60).map { "Media(\"cell\($0)\").frame(width: 30, height: 30).id(\"cell\($0)\")" }.joined(separator: "\n")
-        let source = "ScrollView { VStack(spacing: 10) {\n\(rows)\n}.fillWidth() }.fillHeight()"
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let frame = CGRect(x: 0, y: 0, width: 200, height: 200)
-        let view = LoomView(document: document, frame: frame, rendersInitially: false)
-        view.pacesHostedStartsWhileScrolling = true
-        var players: [String: TestNativePlayer] = [:]
-        view.media = { element, _ in
-            let player = TestNativePlayer()
-            players[element.style.image] = player
-            return player
-        }
-        var now: CFTimeInterval = 1000
-        view.renderer.hostedStartClock = { now }
-        let assumed = LoomFrameClock.assumeVisible
-        LoomFrameClock.assumeVisible = true
-        defer { LoomFrameClock.assumeVisible = assumed }
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let (view, window) = try pacedCells(60, native: true)
         defer { window.close() }
-        view.updateNow()
-        view.refreshInlinePlayback()
         XCTAssertGreaterThan(players.count, 10)
 
         func visible(_ key: String) -> Bool {
@@ -384,9 +354,7 @@ final class HostedPlaybackTests: XCTestCase {
             made.append(player)
             return player
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         let player = try XCTUnwrap(made.first)
         view.renderer.updateInlinePlayback(visible: view.bounds)
@@ -417,9 +385,7 @@ final class HostedPlaybackTests: XCTestCase {
             made[element.style.image] = player
             return player
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         defer {
             window.contentView = nil
             window.close()
@@ -486,9 +452,7 @@ final class HostedPlaybackTests: XCTestCase {
             made[element.style.image] = player
             return player
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, deferred: true)
         defer {
             window.contentView = nil
             window.close()
@@ -528,9 +492,7 @@ final class HostedPlaybackTests: XCTestCase {
             made[element.style.image] = player
             return player
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         defer {
             window.contentView = nil
             window.close()
@@ -582,9 +544,7 @@ final class HostedPlaybackTests: XCTestCase {
             let assumed = LoomFrameClock.assumeVisible
             LoomFrameClock.assumeVisible = true
             defer { LoomFrameClock.assumeVisible = assumed }
-            let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
+            let window = makeWindow(view)
             defer { window.close() }
             var rows = Array(1 ... 400)
             view.runtime.set("rows", .list(rows.map { .int($0) }))

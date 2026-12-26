@@ -8,16 +8,7 @@ import LoomCore
 import LoomTools
 import LoomGalleryDemos
 
-final class Character3DTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-        Loom3D.headless = true
-    }
-
-    override func tearDown() {
-        Loom3D.headless = false
-    }
-
+final class Character3DTests: Headless3DTestCase {
     static let course = """
     import g3d
     Scene3D(camera: .perspective(fov: 50, position: [0, 6, 10])) {
@@ -31,8 +22,7 @@ final class Character3DTests: XCTestCase {
     """
 
     func make(_ source: String = Character3DTests.course) throws -> LoomScenePlugin {
-        let doc = try LoomCompiler.compile(source)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .user)
+        let v = try loomView(source, width: 400, height: 300, trust: .user)
         v.startSources()
         v.updateNow()
         return try XCTUnwrap(v.plugin(LoomScenePlugin.self))
@@ -118,8 +108,7 @@ final class Character3DTests: XCTestCase {
 
     func testGalleryCharacterPageRuns() throws {
         let page = try XCTUnwrap(LoomGallery.page("physics-character-3d"))
-        let doc = try LoomCompiler.compile(page.source)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 600, height: 600), trust: .user)
+        let v = try loomView(page.source, width: 600, height: 600, trust: .user)
         v.startSources()
         v.updateNow()
         let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))

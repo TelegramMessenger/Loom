@@ -80,17 +80,7 @@ extension LoomHostTextLayout {
     private static func isSupportedAttributeObject(_ object: AnyObject) -> Bool {
         if fastSupportedTypes.contains(CFGetTypeID(object)) { return true }
         if object.isKind(of: NSColor.self) || object.isKind(of: NSParagraphStyle.self) { return true }
-        return isSupportedAttribute(object)
-    }
-
-    private static func isSupportedAttribute(_ value: Any) -> Bool {
-        switch value {
-        case is NSFont, is NSColor, is NSNumber, is NSString, is NSURL, is NSParagraphStyle:
-            return true
-        default:
-            let type = CFGetTypeID(value as CFTypeRef)
-            return type == CTFontGetTypeID() || type == CGColor.typeID
-        }
+        return object.isKind(of: NSNumber.self)
     }
 
     static func supportsAttributes(of line: CTLine, vouchedKeys: Set<String>) -> Bool {
@@ -240,12 +230,7 @@ extension LoomContextText {
         guard calibrated else { return drawText(in: context, dirtyRect: dirtyRect) }
         let smooths = context.smoothsFontsAtItsScale
         context.saveGState()
-        context.setAllowsFontSubpixelPositioning(true)
-        context.setShouldSubpixelPositionFonts(true)
-        context.setAllowsAntialiasing(true)
-        context.setShouldAntialias(true)
-        context.setAllowsFontSmoothing(smooths)
-        context.setShouldSmoothFonts(smooths)
+        context.configureGlyphs(smooth: smooths)
         drawText(in: context, dirtyRect: dirtyRect)
         context.restoreGState()
     }

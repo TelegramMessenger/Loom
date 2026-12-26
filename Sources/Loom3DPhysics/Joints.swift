@@ -1,5 +1,6 @@
 import Foundation
 import LoomSIMD
+import LoomWorkers
 
 public enum P3JointType: UInt8 {
     case ball = 0
@@ -38,7 +39,7 @@ public struct P3JointDef {
     }
 }
 
-struct P3Joint {
+struct P3Joint: PhysicsJoint {
     var type: P3JointType
     var alive: Bool
     var collideConnected: Bool
@@ -106,9 +107,8 @@ extension P3World {
                         motorEnabled: d.enableMotor, motorSpeed: clean(d.motorSpeed, -1000, 1000), maxMotorForce: clean(d.maxMotorForce, 0, 1e9),
                         enableSpring: d.enableSpring, hertz: clean(d.hertz, 0, 1000), dampingRatio: clean(d.dampingRatio, 0, 100), length: clean(length, 0, big))
         let index: Int32
-        if freeJoints.count > 0 {
-            index = freeJoints[freeJoints.count - 1]
-            freeJoints.removeLast()
+        if let recycled = freeJoints.popSlot() {
+            index = recycled
             joints[index] = j
         } else {
             index = Int32(joints.count)
@@ -141,8 +141,8 @@ extension P3World {
     public func destroyJoint(_ j: Int32) {
         guard j >= 0, Int(j) < joints.count, joints[j].alive else { return }
         let jt = joints[j]
-        unlink(j, from: jt.bodyA)
-        unlink(j, from: jt.bodyB)
+        unlinkBodyJoint(j, from: jt.bodyA, sims: sims, joints: joints)
+        unlinkBodyJoint(j, from: jt.bodyB, sims: sims, joints: joints)
         joints[j].alive = false
         freeJoints.append(j)
         jointCount -= 1
@@ -154,26 +154,6 @@ extension P3World {
                 markMoved(shape)
                 shape = shapes[shape].next
             }
-        }
-    }
-
-    func unlink(_ j: Int32, from body: Int32) {
-        var prev: Int32 = -1
-        var cur = sims[body].firstJoint
-        while cur != -1 {
-            let next = joints[cur].bodyA == body ? joints[cur].nextA : joints[cur].nextB
-            if cur == j {
-                if prev == -1 {
-                    sims[body].firstJoint = next
-                } else if joints[prev].bodyA == body {
-                    joints[prev].nextA = next
-                } else {
-                    joints[prev].nextB = next
-                }
-                return
-            }
-            prev = cur
-            cur = next
         }
     }
 

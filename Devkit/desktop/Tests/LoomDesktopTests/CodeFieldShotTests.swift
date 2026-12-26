@@ -1,14 +1,8 @@
-@testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCore
 import XCTest
 
-final class CodeFieldShotTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
-
+final class CodeFieldShotTests: DesktopTextTestCase {
     private func stage(_ body: String, code: String = "4") throws -> PaintStage {
         try PaintStage("state code = \"\(code)\"\nZStack(alignment: .topLeading) { \(body) }", CGSize(width: 140, height: 80))
     }

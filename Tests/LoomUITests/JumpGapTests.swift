@@ -18,8 +18,7 @@ final class JumpGapTests: XCTestCase {
             }
         }.background("#ff0000")
         """
-        let view = LoomView(document: try LoomCompiler.compile(source, trust: .app), frame: NSRect(x: 0, y: 0, width: 300, height: 900), trust: .app)
-        view.updateNow()
+        let view = try rendered(source, width: 300, height: 900, trust: .app)
         let scroll = try XCTUnwrap(view.firstScroll(), "expected a scroll view")
         let list = try XCTUnwrap(view.runtime.lazyForEaches.first, "expected a lazy list")
         var gaps: [Int] = []

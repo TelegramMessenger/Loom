@@ -26,25 +26,6 @@ public enum GPUICapturePlan {
         public let opacity: Float
         public let zPosition: CGFloat
         public let animationKeys: [String]?
-
-        public init(depth: Int, typeName: String, ownerName: String?, frame: CGRect, kind: String, backgroundHex: UInt32?, contentsDescription: String?, clips: Bool, maskTypeName: String?, flipped: Bool, filtersText: String?, blendText: String?, cornerRadius: CGFloat, opacity: Float, zPosition: CGFloat, animationKeys: [String]?) {
-            self.depth = depth
-            self.typeName = typeName
-            self.ownerName = ownerName
-            self.frame = frame
-            self.kind = kind
-            self.backgroundHex = backgroundHex
-            self.contentsDescription = contentsDescription
-            self.clips = clips
-            self.maskTypeName = maskTypeName
-            self.flipped = flipped
-            self.filtersText = filtersText
-            self.blendText = blendText
-            self.cornerRadius = cornerRadius
-            self.opacity = opacity
-            self.zPosition = zPosition
-            self.animationKeys = animationKeys
-        }
     }
 
     public static func pixelSize(for size: CGSize, scale: CGFloat) -> PixelSize {

@@ -1511,17 +1511,7 @@ struct SVGBuilder {
     }
 
     public static func fit(viewBox v: CGRect, into size: CGSize, align: UInt8, slice: Bool) -> CGAffineTransform {
-        var sx = size.width / v.width, sy = size.height / v.height
-        var tx: CGFloat = 0, ty: CGFloat = 0
-        if align != 0 {
-            let k = slice ? max(sx, sy) : min(sx, sy)
-            sx = k
-            sy = k
-            let ax = CGFloat((Int(align) - 1) % 3) / 2, ay = CGFloat((Int(align) - 1) / 3) / 2
-            tx = (size.width - v.width * k) * ax
-            ty = (size.height - v.height * k) * ay
-        }
-        return CGAffineTransform(a: sx, b: 0, c: 0, d: sy, tx: tx - v.minX * sx, ty: ty - v.minY * sy)
+        VectorContent.fit(viewBox: v, into: size, align: align, slice: slice)
     }
 
     mutating func use(_ e: XMLElement, _ p: SVGAttributes, style: SVGStyle, local: CGAffineTransform, pending: CGAffineTransform, opacity: Float, clip: Int32) throws {
@@ -1958,7 +1948,10 @@ struct SVGBuilder {
     }
 }
 
-struct PathSink {
+struct PathSink: SVGPathSink {
+    static let isRuntimePath = false
+    var coordinateCount: Int { points.count }
+
     var points: [Float]
     var verbs: [UInt8]
     var joins: Set<Int>?
@@ -2041,20 +2034,6 @@ struct PathSink {
         return parse(bytes: bytes, range: 0..<bytes.count, maxPoints: maxPoints)
     }
 
-    @inline(__always)
-    private static func skipSep(_ b: [UInt8], _ idx: inout Int, _ end: Int) {
-        while idx < end {
-            let c = b[idx]
-            if c == 0x20 || c == 0x2c || c == 0x09 || c == 0x0a || c == 0x0d { idx &+= 1 } else { break }
-        }
-    }
-
-    @inline(never)
-    private static func nextNum(_ b: [UInt8], _ idx: inout Int, _ end: Int) -> Double? {
-        skipSep(b, &idx, end)
-        return LoomNumberText.read(b, at: &idx, end: end)
-    }
-
     mutating func parse(bytes b: [UInt8], range: Range<Int>, maxPoints: Int) -> Bool {
         let count = range.upperBound - range.lowerBound
         if count >= 32 {
@@ -2063,143 +2042,12 @@ struct PathSink {
             let estVerbs = min(maxPoints >> 1, count >> 3)
             if verbs.capacity < verbs.count + estVerbs { verbs.reserveCapacity(verbs.count + estVerbs) }
         }
-        var pts = points
-        var vbs = verbs
-        points = []
-        verbs = []
-        var cx = x, cy = y, csx = sx, csy = sy
-        defer {
-            points = pts
-            verbs = vbs
-            x = cx; y = cy; sx = csx; sy = csy
-        }
-        var idx = range.lowerBound
-        let end = range.upperBound
-        var command: UInt8 = 0
-        var lastCubicX = 0.0, lastCubicY = 0.0, hasLastCubic = false
-        var lastQuadX = 0.0, lastQuadY = 0.0, hasLastQuad = false
-        let start = pts.count
-        var opened = false
-        while true {
-            Self.skipSep(b, &idx, end)
-            if idx >= end { return true }
-            guard pts.count - start < maxPoints else { return false }
-            let ch = b[idx]
-            let lowered = ch | 0x20
-            if lowered >= 0x61 && lowered <= 0x7a && lowered != 0x65 {
-                command = ch
-                idx &+= 1
-            } else {
-                guard command != 0, (command | 0x20) != 0x7a else { return false }
-            }
-            let rel = command >= 0x61
-            let ox = rel ? cx : 0, oy = rel ? cy : 0
-            let upper = command & ~0x20
-            if upper != 0x4d, !opened {
-                if upper == 0x5a { continue }
-                return false
-            }
-            var nextHasCubic = false, nextCubicX = 0.0, nextCubicY = 0.0
-            var nextHasQuad = false, nextQuadX = 0.0, nextQuadY = 0.0
-            switch upper {
-            case 0x43:
-                guard let a = Self.nextNum(b, &idx, end), let b0 = Self.nextNum(b, &idx, end),
-                      let c1 = Self.nextNum(b, &idx, end), let d1 = Self.nextNum(b, &idx, end),
-                      let e = Self.nextNum(b, &idx, end), let f = Self.nextNum(b, &idx, end) else { return false }
-                let x2 = ox + c1, y2 = oy + d1
-                cx = ox + e; cy = oy + f
-                vbs.append(VectorVerb.cubic.rawValue)
-                pts.append(Float(ox + a)); pts.append(Float(oy + b0))
-                pts.append(Float(x2)); pts.append(Float(y2))
-                pts.append(Float(cx)); pts.append(Float(cy))
-                nextHasCubic = true; nextCubicX = x2; nextCubicY = y2
-            case 0x4c:
-                guard let a = Self.nextNum(b, &idx, end), let b0 = Self.nextNum(b, &idx, end) else { return false }
-                cx = ox + a; cy = oy + b0
-                vbs.append(VectorVerb.line.rawValue)
-                pts.append(Float(cx)); pts.append(Float(cy))
-            case 0x4d:
-                guard let a = Self.nextNum(b, &idx, end), let b0 = Self.nextNum(b, &idx, end) else { return false }
-                cx = ox + a; cy = oy + b0; csx = cx; csy = cy
-                vbs.append(VectorVerb.move.rawValue)
-                pts.append(Float(cx)); pts.append(Float(cy))
-                opened = true
-                command = rel ? 0x6c : 0x4c
-            case 0x48:
-                guard let a = Self.nextNum(b, &idx, end) else { return false }
-                cx = ox + a
-                vbs.append(VectorVerb.line.rawValue)
-                pts.append(Float(cx)); pts.append(Float(cy))
-            case 0x56:
-                guard let b0 = Self.nextNum(b, &idx, end) else { return false }
-                cy = oy + b0
-                vbs.append(VectorVerb.line.rawValue)
-                pts.append(Float(cx)); pts.append(Float(cy))
-            case 0x53:
-                guard let c1 = Self.nextNum(b, &idx, end), let d1 = Self.nextNum(b, &idx, end),
-                      let e = Self.nextNum(b, &idx, end), let f = Self.nextNum(b, &idx, end) else { return false }
-                let rx = hasLastCubic ? 2 * cx - lastCubicX : cx
-                let ry = hasLastCubic ? 2 * cy - lastCubicY : cy
-                let x2 = ox + c1, y2 = oy + d1
-                cx = ox + e; cy = oy + f
-                vbs.append(VectorVerb.cubic.rawValue)
-                pts.append(Float(rx)); pts.append(Float(ry))
-                pts.append(Float(x2)); pts.append(Float(y2))
-                pts.append(Float(cx)); pts.append(Float(cy))
-                nextHasCubic = true; nextCubicX = x2; nextCubicY = y2
-            case 0x51:
-                guard let a = Self.nextNum(b, &idx, end), let b0 = Self.nextNum(b, &idx, end),
-                      let e = Self.nextNum(b, &idx, end), let f = Self.nextNum(b, &idx, end) else { return false }
-                let x1 = ox + a, y1 = oy + b0
-                cx = ox + e; cy = oy + f
-                vbs.append(VectorVerb.quad.rawValue)
-                pts.append(Float(x1)); pts.append(Float(y1))
-                pts.append(Float(cx)); pts.append(Float(cy))
-                nextHasQuad = true; nextQuadX = x1; nextQuadY = y1
-            case 0x54:
-                guard let e = Self.nextNum(b, &idx, end), let f = Self.nextNum(b, &idx, end) else { return false }
-                let rx = hasLastQuad ? 2 * cx - lastQuadX : cx
-                let ry = hasLastQuad ? 2 * cy - lastQuadY : cy
-                cx = ox + e; cy = oy + f
-                vbs.append(VectorVerb.quad.rawValue)
-                pts.append(Float(rx)); pts.append(Float(ry))
-                pts.append(Float(cx)); pts.append(Float(cy))
-                nextHasQuad = true; nextQuadX = rx; nextQuadY = ry
-            case 0x41:
-                guard let rx = Self.nextNum(b, &idx, end), let ry = Self.nextNum(b, &idx, end),
-                      let phi = Self.nextNum(b, &idx, end) else { return false }
-                Self.skipSep(b, &idx, end)
-                guard idx < end, b[idx] == 0x30 || b[idx] == 0x31 else { return false }
-                let large = b[idx] == 0x31; idx &+= 1
-                Self.skipSep(b, &idx, end)
-                guard idx < end, b[idx] == 0x30 || b[idx] == 0x31 else { return false }
-                let sweep = b[idx] == 0x31; idx &+= 1
-                guard let e = Self.nextNum(b, &idx, end), let f = Self.nextNum(b, &idx, end) else { return false }
-                points = pts; verbs = vbs; pts = []; vbs = []
-                x = cx; y = cy; sx = csx; sy = csy
-                arc(rx, ry, phi, large, sweep, ox + e, oy + f)
-                pts = points; vbs = verbs; points = []; verbs = []
-                cx = x; cy = y; csx = sx; csy = sy
-            case 0x5a:
-                vbs.append(VectorVerb.close.rawValue)
-                cx = csx; cy = csy
-            default:
-                return false
-            }
-            hasLastCubic = nextHasCubic; lastCubicX = nextCubicX; lastCubicY = nextCubicY
-            hasLastQuad = nextHasQuad; lastQuadX = nextQuadX; lastQuadY = nextQuadY
-        }
+        var parser = SVGPathParser<PathSink>(b, range: range)
+        return parser.parse(from: (x, y), maxPoints: maxPoints, into: &self)
     }
 
-    mutating func arc(_ rx0: Double, _ ry0: Double, _ angle: Double, _ large: Bool, _ sweep: Bool, _ x2: Double, _ y2: Double) {
-        LoomPathData.emitArc(from: (x, y), radii: (rx0, ry0), rotation: angle, large: large, sweep: sweep, to: (x2, y2)) { segment in
-            switch segment {
-            case let .line(ex, ey): line(ex, ey)
-            case let .cubic(c1x, c1y, c2x, c2y, ex, ey, continues):
-                cubic(c1x, c1y, c2x, c2y, ex, ey)
-                if continues { joins?.insert(verbs.count - 1) }
-            }
-        }
+    mutating func continueArc() {
+        joins?.insert(verbs.count - 1)
     }
 }
 

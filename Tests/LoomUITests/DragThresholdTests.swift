@@ -4,17 +4,10 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class DragThresholdTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
+final class DragThresholdTests: LoomUITestCase {
     func makeView(threshold: CGFloat? = nil, handlesDrag: Bool = true) throws -> LoomView {
         let dragHandler = handlesDrag ? ".onDrag { if ended { ends += 1 } else { drags += 1 } }" : ""
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state drags = 0
         state ends = 0
         state taps = 0
@@ -24,19 +17,9 @@ final class DragThresholdTests: XCTestCase {
                 \(dragHandler)
                 .id("handle")
         }
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
+        """, width: 400, height: 300, encoded: true)
         if let threshold { view.dragThreshold = threshold }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
-    }
-
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        return shown(view)
     }
 
     private func press(_ view: LoomView, from a: CGPoint, to b: CGPoint) {
@@ -45,38 +28,34 @@ final class DragThresholdTests: XCTestCase {
         view.mouseUp(with: event(view, .leftMouseUp, b))
     }
 
-    private func value(_ view: LoomView, _ name: String) -> Int {
-        view.runtime.value(of: name)?.asInt ?? -1
-    }
-
     func testTheDefaultThresholdKeepsSmallMovesAsTaps() throws {
         let view = try makeView()
         XCTAssertEqual(view.dragThreshold, 3)
         press(view, from: CGPoint(x: 130, y: 70), to: CGPoint(x: 132, y: 70))
-        XCTAssertEqual(value(view, "drags"), 0)
-        XCTAssertEqual(value(view, "ends"), 0)
-        XCTAssertEqual(value(view, "taps"), 1)
+        XCTAssertEqual(integer(view, "drags"), 0)
+        XCTAssertEqual(integer(view, "ends"), 0)
+        XCTAssertEqual(integer(view, "taps"), 1)
         press(view, from: CGPoint(x: 130, y: 70), to: CGPoint(x: 133, y: 70))
-        XCTAssertEqual(value(view, "drags"), 1)
-        XCTAssertEqual(value(view, "ends"), 1)
-        XCTAssertEqual(value(view, "taps"), 1)
+        XCTAssertEqual(integer(view, "drags"), 1)
+        XCTAssertEqual(integer(view, "ends"), 1)
+        XCTAssertEqual(integer(view, "taps"), 1)
     }
 
     func testPlainTapDoesNotActivateAfterDraggingBackToThePressPoint() throws {
         let view = try makeView(handlesDrag: false)
         let start = CGPoint(x: 130, y: 70)
         press(view, from: start, to: CGPoint(x: 132, y: 70))
-        XCTAssertEqual(value(view, "taps"), 1)
+        XCTAssertEqual(integer(view, "taps"), 1)
 
         view.mouseDown(with: event(view, .leftMouseDown, start))
         view.mouseDragged(with: event(view, .leftMouseDragged, CGPoint(x: 142, y: 70)))
         view.mouseDragged(with: event(view, .leftMouseDragged, start))
         view.mouseUp(with: event(view, .leftMouseUp, start))
-        XCTAssertEqual(value(view, "taps"), 1)
+        XCTAssertEqual(integer(view, "taps"), 1)
 
         view.mouseDown(with: event(view, .leftMouseDown, start))
         view.mouseUp(with: event(view, .leftMouseUp, start))
-        XCTAssertEqual(value(view, "taps"), 2)
+        XCTAssertEqual(integer(view, "taps"), 2)
     }
 
     func testWindowMovingBackToItsOriginalPositionCancelsTheTap() throws {
@@ -89,15 +68,15 @@ final class DragThresholdTests: XCTestCase {
         NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: window)
         window.setFrameOrigin(origin)
         view.mouseUp(with: event(view, .leftMouseUp, start))
-        XCTAssertEqual(value(view, "taps"), 0)
+        XCTAssertEqual(integer(view, "taps"), 0)
     }
 
     func testAZeroThresholdDragsFromTheFirstMovedPixel() throws {
         let view = try makeView(threshold: 0)
         press(view, from: CGPoint(x: 130, y: 70), to: CGPoint(x: 131, y: 70))
-        XCTAssertEqual(value(view, "drags"), 1)
-        XCTAssertEqual(value(view, "ends"), 1)
-        XCTAssertEqual(value(view, "taps"), 0, "a drag never taps")
+        XCTAssertEqual(integer(view, "drags"), 1)
+        XCTAssertEqual(integer(view, "ends"), 1)
+        XCTAssertEqual(integer(view, "taps"), 0, "a drag never taps")
     }
 
     func testAZeroThresholdIgnoresADragEventThatDidNotMove() throws {
@@ -105,8 +84,8 @@ final class DragThresholdTests: XCTestCase {
         view.gestureMouseDown(CGPoint(x: 130, y: 70))
         XCTAssertFalse(view.gestureMouseDragged(CGPoint(x: 130, y: 70)))
         XCTAssertFalse(view.gestureMouseUp(CGPoint(x: 130, y: 70)))
-        XCTAssertEqual(value(view, "drags"), 0)
-        XCTAssertEqual(value(view, "ends"), 0)
+        XCTAssertEqual(integer(view, "drags"), 0)
+        XCTAssertEqual(integer(view, "ends"), 0)
     }
 
     func testZeroThresholdHandlesADisplacedReleaseWithoutADragEvent() throws {
@@ -117,15 +96,15 @@ final class DragThresholdTests: XCTestCase {
         XCTAssertTrue(view.renderer.pressTarget === view.element(withId: "handle"))
         view.mouseUp(with: event(view, .leftMouseUp, release))
         XCTAssertNil(view.renderer.pressTarget)
-        XCTAssertEqual(value(view, "drags"), 0)
-        XCTAssertEqual(value(view, "ends"), 1)
-        XCTAssertEqual(value(view, "taps"), 0)
+        XCTAssertEqual(integer(view, "drags"), 0)
+        XCTAssertEqual(integer(view, "ends"), 1)
+        XCTAssertEqual(integer(view, "taps"), 0)
 
         view.mouseDown(with: event(view, .leftMouseDown, press))
         view.mouseUp(with: event(view, .leftMouseUp, press))
-        XCTAssertEqual(value(view, "drags"), 0)
-        XCTAssertEqual(value(view, "ends"), 1)
-        XCTAssertEqual(value(view, "taps"), 1)
+        XCTAssertEqual(integer(view, "drags"), 0)
+        XCTAssertEqual(integer(view, "ends"), 1)
+        XCTAssertEqual(integer(view, "taps"), 1)
     }
 
     func testDefaultThresholdDoesNotStartADragOnRelease() throws {
@@ -134,18 +113,18 @@ final class DragThresholdTests: XCTestCase {
         let release = CGPoint(x: 140, y: 70)
         view.mouseDown(with: event(view, .leftMouseDown, press))
         view.mouseUp(with: event(view, .leftMouseUp, release))
-        XCTAssertEqual(value(view, "drags"), 0)
-        XCTAssertEqual(value(view, "ends"), 0)
-        XCTAssertEqual(value(view, "taps"), 1)
+        XCTAssertEqual(integer(view, "drags"), 0)
+        XCTAssertEqual(integer(view, "ends"), 0)
+        XCTAssertEqual(integer(view, "taps"), 1)
     }
 
     func testALargerThresholdWaitsLonger() throws {
         let view = try makeView(threshold: 10)
         press(view, from: CGPoint(x: 130, y: 70), to: CGPoint(x: 136, y: 76))
-        XCTAssertEqual(value(view, "drags"), 0)
-        XCTAssertEqual(value(view, "taps"), 1)
+        XCTAssertEqual(integer(view, "drags"), 0)
+        XCTAssertEqual(integer(view, "taps"), 1)
         press(view, from: CGPoint(x: 130, y: 70), to: CGPoint(x: 140, y: 70))
-        XCTAssertEqual(value(view, "drags"), 1)
-        XCTAssertEqual(value(view, "taps"), 1)
+        XCTAssertEqual(integer(view, "drags"), 1)
+        XCTAssertEqual(integer(view, "taps"), 1)
     }
 }

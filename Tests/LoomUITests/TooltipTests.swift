@@ -4,25 +4,14 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class TooltipTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class TooltipTests: LoomUITestCase {
     private func makeView(_ source: String, rows: Int = 40) throws -> LoomView {
         try makeView(document: try Document(data: LoomCompiler.compile(source).encoded()), rows: rows)
     }
 
     private func makeView(document: Document, rows: Int = 40) throws -> LoomView {
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         view.runtime.set("rows", .list((1...rows).map { .int($0) }))
         view.updateNow()
         CATransaction.flush()
@@ -236,9 +225,7 @@ final class TooltipTests: XCTestCase {
         view.runtime.set("hide", .int(3))
         view.updateNow()
         XCTAssertEqual(view.tooltipTags, tags)
-        let settled = expectation(description: "tooltips settle")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { settled.fulfill() }
-        wait(for: [settled], timeout: 5)
+        awaitMain(after: 0.4)
         XCTAssertEqual(region(view, "row 2")?.minY, 30)
         XCTAssertNil(region(view, "row 3"))
         XCTAssertEqual(region(view, "row 9")?.minY, 330)

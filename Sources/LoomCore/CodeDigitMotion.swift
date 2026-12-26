@@ -44,11 +44,6 @@ public struct LoomCodeDigitCells {
     public struct Digit: Equatable {
         public let text: Character
         public let pose: LoomCodeDigitMotion.Pose
-
-        public init(text: Character, pose: LoomCodeDigitMotion.Pose) {
-            self.text = text
-            self.pose = pose
-        }
     }
 
     private struct Leaving {

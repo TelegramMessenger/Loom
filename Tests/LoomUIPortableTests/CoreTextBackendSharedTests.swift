@@ -87,7 +87,7 @@ final class CoreTextBackendSharedTests: XCTestCase {
         XCTAssertEqual(LoomCoreTextBackend.truncation(99), LoomCoreTextBackend.truncation(.end))
 
         let request = LoomTextRequest(text: LoomParsedSpans(plain: "one two three four five"), font: FontSpec(size: 13), maxWidth: 60)
-        let layout = try XCTUnwrap(LoomCoreTextBackend.shared.layout(request, palette: LoomTheme.light) as? LoomCoreTextLayout)
+        let layout = try XCTUnwrap(LoomCoreTextBackend.shared.coreLayout(request, theme: .light))
         XCTAssertGreaterThan(layout.size.width, 0)
         XCTAssertGreaterThan(layout.size.height, 0)
         XCTAssertGreaterThan(layout.lineHeight, 0)

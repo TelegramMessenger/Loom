@@ -4,15 +4,10 @@ import LoomCore
 import XCTest
 
 final class InputGestureSliderRulesTests: XCTestCase {
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
-        func imageSize(_ element: Element) -> CGSize { .zero }
-    }
-
     private func compile(_ source: String, rightToLeft: Bool = false) throws -> LoomRuntime {
         let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
         _ = runtime.flush()
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LayoutEngine(measurer: ZeroMeasurer())
         engine.rightToLeft = rightToLeft
         engine.layout(runtime.root, in: CGSize(width: 200, height: 100))
         return runtime

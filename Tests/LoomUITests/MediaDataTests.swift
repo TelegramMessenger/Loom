@@ -49,7 +49,7 @@ final class MediaDataTests: XCTestCase {
     }
 
     private func view(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let view = try loomView(source, width: 200, height: 100)
         view.media = { [unowned self] e, _ in
             guard LoomMediaSource(e.style.image)?.kind == "lottie" else { return nil }
             let m = MockLottieMedia()

@@ -169,10 +169,9 @@ package final class LoomNativeContainerView: NSView {
         guard let layer else { return }
         let transform = CATransform3D(mirror.transform(size: bounds.size, anchor: layer.anchorPoint))
         guard !CATransform3DEqualToTransform(layer.sublayerTransform, transform) else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layer.sublayerTransform = transform
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 
@@ -759,10 +758,9 @@ open class LoomSearchEditor: NSObject, NSTextViewDelegate, LoomSlotField {
         guard !editorOnly else { return }
         let origin = installed ? frame.origin : .zero
         if layer.position != origin {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             layer.position = origin
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
         layoutInput()
     }
@@ -865,21 +863,13 @@ open class LoomSearchEditor: NSObject, NSTextViewDelegate, LoomSlotField {
         let position = clear.presentation()?.position ?? clear.position
         resize()
         for (target, keyPath, from, to) in [(layer, "bounds", NSValue(rect: bounds), NSValue(rect: layer.bounds)), (clear, "position", NSValue(point: position), NSValue(point: clear.position))] {
-            let a = CABasicAnimation(keyPath: keyPath)
-            a.fromValue = from
-            a.toValue = to
-            a.duration = 0.2
-            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let a = CABasicAnimation(keyPath, from: from, to: to, seconds: 0.2, curve: .init(name: .easeOut))
             target.add(a, forKey: "search.resize." + keyPath)
         }
     }
 
     package func slideHolder(by distance: CGFloat, editor: Bool) {
-        let slide = CABasicAnimation(keyPath: "transform.translation.x")
-        slide.fromValue = distance
-        slide.toValue = 0
-        slide.duration = 0.2
-        slide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let slide = CABasicAnimation("transform.translation.x", from: distance, to: 0, seconds: 0.2, curve: .init(name: .easeOut))
         holder.add(slide, forKey: "search.slide")
         if editor { input?.layer?.add(slide, forKey: "search.slide") }
     }
@@ -965,15 +955,19 @@ extension CGColor {
 }
 
 extension CGContext {
+    package func configureGlyphs(smooth: Bool) {
+        setAllowsAntialiasing(true)
+        setShouldAntialias(true)
+        setAllowsFontSubpixelPositioning(true)
+        setShouldSubpixelPositionFonts(true)
+        setAllowsFontSmoothing(smooth)
+        setShouldSmoothFonts(smooth)
+    }
+
     package func drawPlaceholder(_ line: CTLine, at point: CGPoint, height: Int, scale: CGFloat) {
         translateBy(x: 0, y: CGFloat(height))
         scaleBy(x: scale, y: -scale)
-        setAllowsFontSubpixelPositioning(true)
-        setShouldSubpixelPositionFonts(true)
-        setAllowsAntialiasing(true)
-        setShouldAntialias(true)
-        setAllowsFontSmoothing(scale == 1)
-        setShouldSmoothFonts(scale == 1)
+        configureGlyphs(smooth: scale == 1)
         textMatrix = CGAffineTransform(scaleX: 1, y: -1)
         textPosition = point
         CTLineDraw(line, self)

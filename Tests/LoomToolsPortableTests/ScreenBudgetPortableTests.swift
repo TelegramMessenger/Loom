@@ -10,9 +10,7 @@ final class ScreenBudgetPortableTests: XCTestCase {
     }
 
     private func fixture(_ text: String, body: (URL) throws -> Void) throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let directory = try temporaryFolder()
         let file = directory.appendingPathComponent("example.loom")
         let budget = directory.appendingPathComponent("example.budget.json")
         try Data(text.utf8).write(to: budget)
@@ -86,41 +84,6 @@ final class ScreenBudgetPortableTests: XCTestCase {
         XCTAssertEqual(budget.report([])["regressions"] as? [String], ["cpuMs unavailable", "frameMs unavailable", "hitches unavailable", "memoryMB unavailable"])
     }
 
-    private final class StubMeasurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: 40, height: 20) }
-        func imageSize(_ element: Element) -> CGSize { .zero }
-    }
-
-    private final class BudgetStubScreen: LoomTestScreen {
-        let test: LoomTestState
-        let session: LoomLayoutSession
-        var runtime: LoomRuntime { session.runtime }
-        var updates = 0
-
-        init(_ document: Document, scenario: LoomScenario) throws {
-            test = try LoomTestState(scenario, for: document, registry: .standard, recordCalls: false)
-            session = LoomLayoutSession(document: document, measurer: StubMeasurer(), libraries: .standard, trust: .app)
-            update()
-        }
-
-        func update() { updates += 1; _ = session.layout(in: CGSize(width: 240, height: 120)) }
-        func settle() { update() }
-        func pinShift(_ element: Element) -> CGFloat { 0 }
-        func isVisible(_ element: Element) -> Bool { true }
-        func hiddenReason(_ element: Element) -> String? { nil }
-        func tapProblem(_ element: Element) -> String? { nil }
-        func tap(_ element: Element, at local: CGPoint?) -> Bool { false }
-        func enter(_ text: String, into element: Element) -> Bool { false }
-        func openMenu(of element: Element, at local: CGPoint?) -> Bool { false }
-        func focus(on element: Element) {}
-        func press(_ key: String) -> Bool { false }
-        func select(_ index: Int, in element: Element) -> Bool { false }
-        func move(_ element: Element, to index: Int) -> String? { nil }
-        func scroll(_ element: Element, by distance: Double) {
-            element.scrollOffset.y = max(0, min(element.maxScrollOffset, element.scrollOffset.y + distance))
-        }
-    }
-
     func testMeasureBudgetClampsRepetitionsScrollsAndHandlesUpdateAndReopen() throws {
         let document = try LoomCompiler.compile(#"""
         state title = "Initial"
@@ -134,7 +97,7 @@ final class ScreenBudgetPortableTests: XCTestCase {
         var scenario = LoomScenario()
         scenario.update = ["title": .string("Updated")]
         let withUpdate = try LoomScreenBudget.measure(document, file: nil, scenario: scenario, repetitions: 0, prepareMs: { _ in 4.5 }) {
-            try BudgetStubScreen(document, scenario: scenario)
+            try StubTestScreen(document, scenario: scenario)
         }
         XCTAssertEqual(withUpdate["samples"] as? Int, 1)
         XCTAssertEqual(withUpdate["scroll"] as? Bool, true)
@@ -144,7 +107,7 @@ final class ScreenBudgetPortableTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(measured["cpuMs"] ?? -1, 0)
 
         let reopen = try LoomScreenBudget.measure(document, file: nil, scenario: LoomScenario(), repetitions: 1, prepareMs: { _ in 1.0 }) {
-            try BudgetStubScreen(document, scenario: LoomScenario())
+            try StubTestScreen(document, scenario: LoomScenario())
         }
         XCTAssertEqual(reopen["switch"] as? String, "reopen")
     }

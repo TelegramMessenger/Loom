@@ -92,78 +92,28 @@ extension Codegen {
     static func collectFree(_ names: Set<String>, _ stmts: [StmtAST], bound: Set<String>, into found: inout Set<String>) {
         var bound = bound
         for s in stmts {
+            for e in s.expressions { collectFree(names, e, bound: bound, into: &found) }
+            var inner = bound
             switch s {
-            case let .assign(_, e, _), let .compound(_, _, e, _), let .append(_, e, _), let .remove(_, e, _):
-                collectFree(names, e, bound: bound, into: &found)
-            case let .setIndex(_, a, b, _):
-                collectFree(names, a, bound: bound, into: &found)
-                collectFree(names, b, bound: bound, into: &found)
-            case let .setField(_, index, _, value, _):
-                if let index { collectFree(names, index, bound: bound, into: &found) }
-                collectFree(names, value, bound: bound, into: &found)
-            case let .emit(_, args), let .host(_, args, _), let .callAction(_, args, _):
-                for a in args { collectFree(names, a, bound: bound, into: &found) }
-            case let .awaitStmt(_, args, timeout, _):
-                for a in args { collectFree(names, a, bound: bound, into: &found) }
-                if let timeout { collectFree(names, timeout, bound: bound, into: &found) }
-            case let .animate(_, body):
-                collectFree(names, body, bound: bound, into: &found)
-            case let .timer(_, key, delay, _, body, _):
-                if let key { collectFree(names, key, bound: bound, into: &found) }
-                collectFree(names, delay, bound: bound, into: &found)
-                collectFree(names, body, bound: bound, into: &found)
-            case let .ifElse(c, a, b):
-                collectFree(names, c, bound: bound, into: &found)
-                collectFree(names, a, bound: bound, into: &found)
-                collectFree(names, b, bound: bound, into: &found)
-            case let .local(name, e, _, _, _):
-                collectFree(names, e, bound: bound, into: &found)
-                bound.insert(name)
-            case let .forEach(item, index, items, body, _):
-                collectFree(names, items, bound: bound, into: &found)
-                var inner = bound
-                inner.insert(item)
-                if let index { inner.insert(index) }
-                collectFree(names, body, bound: inner, into: &found)
-            case let .tryCatch(body, error, catchBody, _):
-                collectFree(names, body, bound: bound, into: &found)
-                var inner = bound
-                if let error { inner.insert(error) }
-                collectFree(names, catchBody, bound: inner, into: &found)
-            case let .returnStmt(e, _):
-                if let e { collectFree(names, e, bound: bound, into: &found) }
-            case .toggle, .cancelTimer:
-                break
+            case let .local(name, _, _, _, _): bound.insert(name)
+            case let .forEach(item, index, _, _, _): inner.formUnion([item, index].compactMap { $0 })
+            case let .tryCatch(_, error?, _, _): inner.insert(error)
+            default: break
+            }
+            for (index, body) in s.bodies.enumerated() {
+                if case .tryCatch = s, index == 0 {
+                    collectFree(names, body, bound: bound, into: &found)
+                } else {
+                    collectFree(names, body, bound: inner, into: &found)
+                }
             }
         }
     }
 
     static func collectFree(_ names: Set<String>, _ e: ExprAST, bound: Set<String>, into found: inout Set<String>) {
-        switch e {
-        case let .ident(name, _):
-            if names.contains(name), !bound.contains(name) { found.insert(name) }
-        case .literal, .binding, .enumCase:
-            break
-        case let .interpolation(items), let .list(items):
-            for i in items { collectFree(names, i, bound: bound, into: &found) }
-        case let .record(fields):
-            for (_, v) in fields { collectFree(names, v, bound: bound, into: &found) }
-        case let .unary(_, a), let .field(a, _, _):
-            collectFree(names, a, bound: bound, into: &found)
-        case let .binary(_, a, b), let .index(a, b):
-            collectFree(names, a, bound: bound, into: &found)
-            collectFree(names, b, bound: bound, into: &found)
-        case let .ternary(a, b, c):
-            collectFree(names, a, bound: bound, into: &found)
-            collectFree(names, b, bound: bound, into: &found)
-            collectFree(names, c, bound: bound, into: &found)
-        case let .call(_, args, _):
-            for a in args { collectFree(names, a, bound: bound, into: &found) }
-        case let .lambda(params, body, _):
-            collectFree(names, body, bound: bound.union(params), into: &found)
-        case let .awaitCall(_, args, timeout, _):
-            for a in args { collectFree(names, a, bound: bound, into: &found) }
-            if let timeout { collectFree(names, timeout, bound: bound, into: &found) }
-        }
+        var bound = bound
+        if case let .ident(name, _) = e, names.contains(name), !bound.contains(name) { found.insert(name) }
+        if case let .lambda(params, _, _) = e { bound.formUnion(params) }
+        for part in e.parts { collectFree(names, part, bound: bound, into: &found) }
     }
 }

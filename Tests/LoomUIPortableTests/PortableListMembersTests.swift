@@ -12,10 +12,6 @@ final class PortableListMembersTests: XCTestCase {
 
     override func tearDown() { LoomHostMotion.now = { LoomHostClock.now } }
 
-    private func view(_ source: String) throws -> LoomView {
-        LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
-    }
-
     private func feed(_ count: Int = 60, at offset: CGFloat, prepare: (LoomView) -> Void = { _ in }) throws -> (view: LoomView, list: Element) {
         let view = try view("""
         state rows = range(0, \(count))
@@ -30,8 +26,6 @@ final class PortableListMembersTests: XCTestCase {
     }
 
     private func change(_ view: LoomView, _ name: String, _ value: Value) { view.runtime.set(name, value) }
-
-    private func numbers(_ keys: [Int]) -> Value { .list(keys.map { .int($0) }) }
 
     private func place(_ view: LoomView, _ id: String, in list: Element) -> CGFloat? {
         view.element(id: id).map { view.rect(of: $0).minY - view.rect(of: list).minY }

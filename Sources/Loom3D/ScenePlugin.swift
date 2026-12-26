@@ -59,7 +59,6 @@ public struct LoomSceneStats {
     public var running = false
     public var paused = false
     public var metal = false
-    public init() {}
 }
 
 public final class LoomScenePlugin: LoomViewPlugin {

@@ -99,11 +99,8 @@ final class MetalGlassTextureCacheTests: XCTestCase {
             ZStack {}.frame(width: 160, height: 100).glass(radius: 20).offset(x: 130, y: 110).id("b")
         }.frame(width: 400, height: 300)
         """
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView(source, width: 400, height: 300, encoded: true)
+        let window = makeWindow(view)
         defer { window.close() }
         view.updateNow()
         var found: [LoomMetalGlassGroup] = []

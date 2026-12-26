@@ -2,6 +2,7 @@ import AppKit
 import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
+@testable import LoomCoreAnimationCA
 @testable import LoomUI
 
 final class RowMotionTests: XCTestCase {
@@ -149,13 +150,12 @@ final class RowMotionTests: XCTestCase {
         motion.scheduleRestore = { _, work in work() }
         let known = CALayer(), added = CALayer(), entering = CALayer()
         func row(at top: CGFloat, hosting hosted: [(layer: CALayer, left: CGFloat)]) -> LoomRowMotion.Target {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             for (layer, left) in hosted {
                 root.addSublayer(layer)
                 layer.frame = CGRect(x: left, y: top, width: 40, height: 40)
             }
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             return LoomRowMotion.Target(layers: [], frame: CGRect(x: 0, y: top, width: 200, height: 40), isLayerless: true, natives: hosted.map(\.layer))
         }
         motion.begin(view: view, targets: { _, _ in [1: row(at: 0, hosting: [(known, 10)])] })

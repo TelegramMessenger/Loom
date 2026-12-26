@@ -105,11 +105,7 @@ final class DocumentShaderTests: XCTestCase {
     }
 
     private func picture(_ source: String, _ size: CGSize) throws -> [UInt8] {
-        let screen = try Screen(document: LoomCompiler.compile(source, trust: .untrusted), title: "", size: size, state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["shader.loom", "--shot", file.path, "--scale", "2"])))
-        return try Self.unpacked(Data(contentsOf: file), Int(size.width) * 2, Int(size.height) * 2)
+        try Self.unpacked(pictureData(source, size, ["--scale", "2"], trust: .untrusted), Int(size.width) * 2, Int(size.height) * 2)
     }
 
     static func unpacked(_ file: Data, _ width: Int, _ height: Int) throws -> [UInt8] {

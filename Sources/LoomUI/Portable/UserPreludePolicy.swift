@@ -36,21 +36,12 @@ extension LoomUserPrelude {
     }
 
     public struct Counters: Equatable {
-        public var lookups: Int
-        public var reads: Int
-        public var verifications: Int
-        public var decodes: Int
-        public var contractChecks: Int
-        public var prewarms: Int
-
-        public init(lookups: Int = 0, reads: Int = 0, verifications: Int = 0, decodes: Int = 0, contractChecks: Int = 0, prewarms: Int = 0) {
-            self.lookups = lookups
-            self.reads = reads
-            self.verifications = verifications
-            self.decodes = decodes
-            self.contractChecks = contractChecks
-            self.prewarms = prewarms
-        }
+        public var lookups: Int = 0
+        public var reads: Int = 0
+        public var verifications: Int = 0
+        public var decodes: Int = 0
+        public var contractChecks: Int = 0
+        public var prewarms: Int = 0
     }
 
     public static let waitingReason = "the user prelude hasn't compiled this screen yet"

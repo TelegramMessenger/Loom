@@ -27,8 +27,7 @@ final class HostedFileDragTests: XCTestCase {
 
     override func tearDown() {
         (FileDrag.add, FileDrag.show, Desktop.drawsFrames) = system
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
+        Desktop.leaveStage()
         super.tearDown()
     }
 

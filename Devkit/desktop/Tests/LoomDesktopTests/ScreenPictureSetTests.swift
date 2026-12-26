@@ -1,5 +1,4 @@
 #if LOOM_CAPTURE
-import CLoomHost
 import Foundation
 import LoomCompiler
 import LoomCore
@@ -8,7 +7,6 @@ import LoomCore
 import XCTest
 
 final class ScreenPictureSetTests: XCTestCase {
-    private static var referenceDraw: (() -> Void)?
 
     func testRowsInFirstFrameUpdatesCannotUndoPictureWorkload() throws {
         let document = try LoomCompiler.compile("state rows = [[\"id\": 0, \"title\": \"Old\"]]\nText(\"Rows\")")
@@ -105,34 +103,30 @@ final class ScreenPictureSetTests: XCTestCase {
         XCTAssertEqual([center.r, center.g, center.b], [212, 31, 56])
         let glass = image.rgb(60, 60)
         XCTAssertNotEqual([glass.r, glass.g, glass.b], [center.r, center.g, center.b])
-        let reference = try nativeReference(file, image: directory.appendingPathComponent("native-reference.png"))
+        let reference = try nativeReference(file)
         XCTAssertEqual(reference.rgba, image.rgba)
         XCTAssertThrowsError(try ScreenCheck.run(file, options: options))
     }
 
-    private func nativeReference(_ file: URL, image: URL) throws -> TestPNG.Picture {
+    private func nativeReference(_ file: URL) throws -> TestPNG.Picture {
         let previousCapturing = GlassHost.capturing, previousInstant = PressFades.areInstant
         GlassHost.capturing = true
         PressFades.areInstant = true
         defer {
-            Self.referenceDraw = nil
             GlassHost.capturing = previousCapturing
             PressFades.areInstant = previousInstant
         }
         let options = try Options([file.path, "--theme", "Night", "--size", "1080x720"])
         var screen: Screen?
         var failure: Error?
-        Self.referenceDraw = {
+        let picture = try paintedData(CGSize(width: 1080, height: 720)) { _ in
             do {
                 if screen == nil { screen = try Screen(options) }
                 screen?.frame(CGSize(width: 1080, height: 720), scale: 1, time: 1.75)
             } catch { failure = error }
         }
-        let captured = loom_host_capture(image.path, 1080, 720, 1, { _, _, _, _ in ScreenPictureSetTests.referenceDraw?() },
-                                         { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
         if let failure { throw failure }
-        XCTAssertTrue(captured)
-        return try XCTUnwrap(TestPNG.decode(Data(contentsOf: image)))
+        return try XCTUnwrap(TestPNG.decode(picture))
     }
 }
 #endif

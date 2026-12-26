@@ -24,8 +24,7 @@ final class InterfaceScaleTests: XCTestCase {
     }
 
     func testLiveRelayoutPreservesStateAndScroll() throws {
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
         let root = try XCTUnwrap(window.contentView)
         root.wantsLayer = true
         root.autoresizesSubviews = true
@@ -142,8 +141,7 @@ final class InterfaceScaleTests: XCTestCase {
 
     func testSliderTracksTheOriginalDragAcrossRelayout() throws {
         for rtl in [false, true] {
-            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 640, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
+            let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 640, height: 400))
             defer { window.close() }
             let root = try XCTUnwrap(window.contentView)
             let controller = LoomWindowScale()
@@ -203,8 +201,7 @@ final class InterfaceScaleTests: XCTestCase {
     }
 
     func testScalingKeepsTheFrameAndAllowsResizingInBothDirections() throws {
-        let window = NSWindow(contentRect: CGRect(x: 40, y: 35, width: 760, height: 660), styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: CGRect(x: 40, y: 35, width: 760, height: 660), style: [.titled, .resizable, .fullSizeContentView])
         defer { window.close() }
         let root = try XCTUnwrap(window.contentView)
         let split = LoomSplit(frame: root.bounds)
@@ -261,8 +258,7 @@ final class InterfaceScaleTests: XCTestCase {
     func testScreenHeightWindowCanShrinkVerticallyAtEveryScale() {
         let frame = CGRect(x: 43, y: 33, width: 1145, height: 867)
         let display = CGRect(x: 0, y: 33, width: 1512, height: 867)
-        let window = NSWindow(contentRect: frame, styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, style: [.titled, .resizable, .fullSizeContentView])
         defer { window.close() }
         window.toolbar = NSToolbar(identifier: "scale")
         window.setFrame(frame, display: false)

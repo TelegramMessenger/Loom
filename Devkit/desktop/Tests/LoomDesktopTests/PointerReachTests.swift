@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PointerReachTests: XCTestCase {
+final class PointerReachTests: ScreenTestCase {
     private struct Random {
         var state: UInt64
 
@@ -68,7 +68,7 @@ final class PointerReachTests: XCTestCase {
         }
     }
 
-    private let size = CGSize(width: 260, height: 220)
+    override var size: CGSize { CGSize(width: 260, height: 220) }
 
     private func everything(_ screen: Screen) -> [Element] {
         var all = [screen.runtime.root!]
@@ -97,13 +97,6 @@ final class PointerReachTests: XCTestCase {
             break
         }
         return whole.reduce(0) { $0 + $1.count }
-    }
-
-    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.emitted = { _, _ in true }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
     }
 
     func testRandomChangingLayoutsFindTheSameViewsAsAWholeSearch() throws {

@@ -358,9 +358,7 @@ final class ShaderPassTests: XCTestCase {
     }
 
     func testAnImageFileIsReadIntoATexture() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         _ = try shot("MetalView(\"halves\").frame(width: 40, height: 20)", keeping: folder.appendingPathComponent("art.png"))
         let list = folder.appendingPathComponent("media.json")
         try Data(#"{"art": "art.png"}"#.utf8).write(to: list)

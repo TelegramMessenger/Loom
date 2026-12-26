@@ -5,17 +5,10 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class FieldSpeechTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 300)
+final class FieldSpeechTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 300) }
 
     override func setUp() { prepareDesktopText() }
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { _, _ in true }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
 
     private func node(_ screen: Screen, _ label: String = "Note") throws -> Access.Node {
         try XCTUnwrap(screen.accessNodes().first { $0.label == label })

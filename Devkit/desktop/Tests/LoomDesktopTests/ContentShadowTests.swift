@@ -5,11 +5,7 @@ import XCTest
 
 final class ContentShadowTests: XCTestCase {
     private func shot(_ body: String) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile("ZStack { \(body) }.fillWidth().fillHeight().background(\"#ffffff\")"), title: "", size: CGSize(width: 120, height: 80), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["shadow.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData("ZStack { \(body) }.fillWidth().fillHeight().background(\"#ffffff\")", CGSize(width: 120, height: 80))
     }
 
     private func shadow(_ path: String = "", opacity: Double = 1) -> String { ".shadow(color: \"#000000\", radius: 3, x: 0, y: 4, opacity: \(opacity)\(path))" }

@@ -4,11 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ScrollBarTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-    private var events: [String] = []
-    private var time = 0.0
-
+final class ScrollBarTests: ScreenTestCase {
     private static let rows = """
     VStack(spacing: 0) {
         for row in range(25) key row {
@@ -16,18 +12,6 @@ final class ScrollBarTests: XCTestCase {
         }.onMove { emit("move", from, to) }
     }
     """
-
-    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        events = []
-        time = 0
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
 
     private func list(_ modifiers: String = "") -> String { "ScrollView { \(Self.rows) }.fillWidth().fillHeight()\(modifiers)" }
 
@@ -214,9 +198,7 @@ final class ScrollBarTests: XCTestCase {
     }
 
     func testTheSkinShapesTheTrackAndKeepsDraggingOnIt() throws {
-        let saved = LoomScrollIndicator.style
-        defer { LoomScrollIndicator.style = saved }
-        LoomScrollIndicator.style = .init(width: 8, radius: 2, inset: 4, day: nil, night: nil, top: 6, bottom: 7, hoverWidth: 10)
+        hold(LoomScrollIndicator.style, .init(width: 8, radius: 2, inset: 4, day: nil, night: nil, top: 6, bottom: 7, hoverWidth: 10)) { LoomScrollIndicator.style = $0 }
         let screen = try open(list(".scrollerInsets(top: 10, bottom: 40).contentInsets(top: 30, bottom: 20)")), scroll = try scroll(screen)
         let track = try XCTUnwrap(ScrollBar.Track(scroll))
         XCTAssertEqual(track.top, 36)
@@ -246,9 +228,7 @@ final class ScrollBarTests: XCTestCase {
     }
 
     func testTheSkinSetsTheIndicatorClock() throws {
-        let saved = LoomScrollIndicator.style
-        defer { LoomScrollIndicator.style = saved }
-        LoomScrollIndicator.style = .init(width: 8, radius: 2, inset: 4, day: nil, night: nil, hold: 0.4, fade: 0.6)
+        hold(LoomScrollIndicator.style, .init(width: 8, radius: 2, inset: 4, day: nil, night: nil, hold: 0.4, fade: 0.6)) { LoomScrollIndicator.style = $0 }
         let screen = try open(list()), scroll = try scroll(screen)
         var now = 0.0
         screen.clock.uptime = { now }

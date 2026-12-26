@@ -31,15 +31,7 @@ extension TextBox {
     }
 }
 
-final class LiveResizeTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class LiveResizeTests: LoomUITestCase {
     @MainActor func testLiveResizeKeepsCenteredHostedCardAndPlaceholderInStep() throws {
         let bounds = CGRect(x: 0, y: 0, width: 720, height: 600)
         let card = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()"))
@@ -49,10 +41,8 @@ final class LiveResizeTests: XCTestCase {
             Media("card").frame(width: 320, height: 320).transition("slideRightFade@50/0.3/spring|fade/0.15/easeOut").id("card")
         }.fillWidth().fillHeight()
         """), frame: bounds, media: { _, _ in LoomDocumentModalView.HostedControl(view: card) })
-        let window = NSWindow(contentRect: bounds, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(view, frame: bounds, style: [.titled, .resizable])
         defer { window.close() }
-        window.contentView = view
         view.updateNow()
         let placeholder = try XCTUnwrap(view.element(id: "placeholder")?.renderObject as? CALayer)
         view.viewWillStartLiveResize()
@@ -295,7 +285,7 @@ final class LiveResizeTests: XCTestCase {
 
     func testEndOfALiveResizeForgetsItsWidths() throws {
         let key = paragraph("One")
-        let view = LoomView(document: try LoomCompiler.compile("Text(\"\(key.text)\").id(\"text\").font(size: 14).fillWidth()"), frame: NSRect(x: 0, y: 0, width: 320, height: 200))
+        let view = try loomView("Text(\"\(key.text)\").id(\"text\").font(size: 14).fillWidth()", width: 320, height: 200)
         view.textSystem.sharedBoxes = nil
         view.updateNow()
         let text = try XCTUnwrap(view.element(id: "text"))
@@ -381,13 +371,9 @@ final class LiveResizeTests: XCTestCase {
             }
         }
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 400))
+        let view = try loomView(source, width: 320, height: 400, encoded: true)
         view.textSystem.sharedBoxes = nil
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
         view.waitForTextWarming()
 
@@ -512,10 +498,8 @@ final class LiveResizeTests: XCTestCase {
             Text("Trailing label").id("trail").textAlign(.trailing).padding(h: 12, v: 4).fillWidth()
         }.padding(12).fillWidth()
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let view = try loomView(source, width: 320, height: 200, encoded: true)
+        let window = makeWindow(frame: view.frame, style: [.titled, .resizable])
         window.colorSpace = .sRGB
         window.contentView = view
         windows.append(window)
@@ -619,8 +603,7 @@ final class LiveResizeTests: XCTestCase {
         """
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 420, height: 600))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame, style: [.titled, .resizable])
         window.colorSpace = .sRGB
         window.contentView = view
         windows.append(window)
@@ -670,12 +653,9 @@ final class LiveResizeTests: XCTestCase {
         }
         XCTAssertGreaterThanOrEqual(compactCount, 14)
 
-        let wasStores = TextLayer.drawsIntoStores
-        TextLayer.drawsIntoStores = false
-        defer { TextLayer.drawsIntoStores = wasStores }
+        hold(TextLayer.drawsIntoStores, false) { TextLayer.drawsIntoStores = $0 }
         let view2 = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 420, height: 600))
-        let window2 = NSWindow(contentRect: view2.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window2.isReleasedWhenClosed = false
+        let window2 = makeWindow(frame: view2.frame, style: [.titled, .resizable])
         window2.colorSpace = .sRGB
         window2.contentView = view2
         windows.append(window2)
@@ -731,14 +711,10 @@ final class LiveResizeTests: XCTestCase {
             "pinned": .list((1 ..< 5).map(makeRow)),
             "rest": .list((5 ..< 405).map(makeRow)),
         ]
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, initialState: state, frame: NSRect(x: 0, y: 0, width: 300, height: 480))
+        let view = try loomView(source, width: 300, height: 480, state: state, encoded: true)
         view.lazyKeep = 8
         view.lazyGridKeep = 8
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
 
         let scroll = try XCTUnwrap(view.firstScroll())
@@ -806,14 +782,10 @@ final class LiveResizeTests: XCTestCase {
         let state: [String: Value] = [
             "items": .list((0 ..< 500).map { .record(["id": .int($0), "title": .string("Item \($0)")]) })
         ]
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, initialState: state, frame: NSRect(x: 0, y: 0, width: 360, height: 600))
+        let view = try loomView(source, width: 360, height: 600, state: state, encoded: true)
         view.lazyKeep = 8
         view.lazyGridKeep = 8
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
 
         let scroll = try XCTUnwrap(view.firstScroll())
@@ -884,12 +856,8 @@ final class LiveResizeTests: XCTestCase {
             Text("Info").tooltip("Helpful tip").padding(8)
         }.fillWidth().fillHeight()
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let view = try loomView(source, width: 300, height: 100, encoded: true)
+        keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
         view.updateTrackingAreas()
 
@@ -926,12 +894,8 @@ final class LiveResizeTests: XCTestCase {
         let rows: [Value] = (0 ..< 200).map { i in
             .record(["id": .string("r\(i)"), "body": .string("Message \(i) with enough words to wrap across lines when the window narrows")])
         }
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, initialState: ["rows": .list(rows)], frame: NSRect(x: 0, y: 0, width: 300, height: 480))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let view = try loomView(source, width: 300, height: 480, state: ["rows": .list(rows)], encoded: true)
+        let window = keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
 
         view.viewWillStartLiveResize()
@@ -940,9 +904,7 @@ final class LiveResizeTests: XCTestCase {
         }
         XCTAssertTrue(view.layoutEngine.visibleResizeOnly)
 
-        let other = NSWindow(contentRect: view.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        other.isReleasedWhenClosed = false
-        windows.append(other)
+        let other = keepWindow(frame: view.frame, style: [.titled, .resizable])
         window.contentView = NSView()
         other.contentView = view
         XCTAssertFalse(view.layoutEngine.visibleResizeOnly)
@@ -987,10 +949,7 @@ final class LiveResizeTests: XCTestCase {
             return c
         }
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 200), native: ctx, media: mediaFactory)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, style: [.titled, .resizable])
         view.updateNow()
 
         let field = try XCTUnwrap(fieldControl)
@@ -1018,11 +977,7 @@ final class LiveResizeTests: XCTestCase {
     #if DEBUG || LOOM_TEST_CLOCK
     @MainActor func testAnimatedChipAndItsHostedMediaStayTogetherThroughALiveResize() throws {
         final class FollowingMedia: LoomNativeControl {
-            let view: NSView = {
-                let view = NSView()
-                view.wantsLayer = true
-                return view
-            }()
+            let view: NSView = layerBackedView()
             var followsAncestorOpacity: Bool { true }
             var followsAncestorMotion: Bool { true }
             func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
@@ -1060,8 +1015,7 @@ final class LiveResizeTests: XCTestCase {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 480), media: { _, _ in FollowingMedia() }, rendersInitially: false)
         view.hostedViewsFollowScroll = true
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame, style: [.titled, .resizable])
         view.adoptBacking(of: window)
         window.contentView = view
         windows.append(window)

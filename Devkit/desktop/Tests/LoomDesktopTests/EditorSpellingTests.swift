@@ -1,7 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -40,20 +39,11 @@ final class EditorSpellingTests: XCTestCase {
     override func tearDown() {
         editor.detach()
         (Screen.speller, LoomTypesetEditor.speller) = (nil, nil)
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (window, stage, view, editor) = (nil, nil, nil, nil)
     }
 
-    private func settle() {
-        for _ in 0..<4 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
-    }
+    private func settle() { stageFrames(size, 4, step: 0.5) }
 
     private func type(_ text: String) {
         for letter in text { XCTAssertTrue(stage.takesText(0, session: session, range: nil, text: String(letter), selected: nil)) }

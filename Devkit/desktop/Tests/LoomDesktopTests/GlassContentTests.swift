@@ -5,12 +5,8 @@ import CLoomHost
 import LoomCompiler
 import XCTest
 
-final class GlassContentTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 300)
-
-    private func screen(_ source: String) throws -> Screen {
-        try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-    }
+final class GlassContentTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 400, height: 300) }
 
     private func capture(_ screen: Screen, _ steps: [String] = [], scale: Double = 2) throws -> Data {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
@@ -25,9 +21,8 @@ final class GlassContentTests: XCTestCase {
     }
 
     private func shot(_ source: String, _ steps: [String] = []) throws -> [UInt8] {
-        let screen = try screen(source)
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let screen = try make(source)
+        let file = temporaryFile(".png")
         try capture(screen, steps).write(to: file)
         let id = loom_image_open(file.path)
         defer { loom_image_close(id) }
@@ -193,7 +188,7 @@ final class GlassContentTests: XCTestCase {
     func testAnimatedChildrenReuseTheStillFrameAndMoveInsideTheLens() throws {
         try XCTSkipUnless(loom_glass_supported())
         func open(_ x: String) throws -> Screen {
-            try screen("""
+            try make("""
             state moved = false
             ZStack {
                 ZStack(alignment: .topLeading) {
@@ -240,7 +235,7 @@ final class GlassContentTests: XCTestCase {
     func testUnsupportedForegroundLeavesTheGlassAndItsChildrenInPlace() throws {
         for child in ["ZStack {}.frame(width: 70, height: 30).glass()", "Rect().fill(.green).frame(width: 80, height: 30).blend(.multiply)"] {
             func render(_ lensing: Bool) throws -> Data {
-                try capture(screen("""
+                try capture(make("""
                 ZStack {
                     ZStack {
                         Rect().fill(.blue).frame(width: 160, height: 60)
@@ -257,7 +252,7 @@ final class GlassContentTests: XCTestCase {
         let previous = GlassSetting.requested
         defer { GlassSetting.requested = previous }
         func render(_ lensing: Bool) throws -> Data {
-            let document = try screen("""
+            let document = try make("""
             ZStack { Text("Foreground") }.frame(width: 200, height: 48).glass(radius: 24, contentLensing: \(lensing))
             """)
             let result = try capture(document, ["--wait", "0.5"])

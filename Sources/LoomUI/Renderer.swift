@@ -520,11 +520,10 @@ final class Renderer {
     deinit {
         for t in emojiLayers.allObjects { t.dropEmoji() }
         ImageLayer.endRequests(under: root)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         Renderer.dismantle(root)
         for layers in pool.values { layers.forEach(Renderer.dismantle) }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private static func dismantle(_ layer: CALayer) {
@@ -908,8 +907,7 @@ final class Renderer {
     }
 
     func respace(_ rootElement: Element) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         TextRasterizer.shared.beginSync()
         FlatRasterizer.shared.beginSync()
         func visit(_ e: Element) {
@@ -936,7 +934,7 @@ final class Renderer {
         FlatRasterizer.shared.endSync()
         TextRasterizer.shared.endSync()
         TextRasterizer.shared.flushBatch()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func detachKeepingSourceImages(_ e: Element) {
@@ -1287,11 +1285,10 @@ final class Renderer {
         }
         collect(row)
         guard tops.count == 1, let top = tops.first, let host = top.superlayer, let ghost = snapshot(top) else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         host.insertSublayer(ghost, above: top)
         ghost.contentsGravity = ghost.contentsAreFlipped() ? .bottom : .top
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         pendingGhosts[key] = ghost
         retire(row, ghost: true)
     }
@@ -1318,11 +1315,7 @@ final class Renderer {
     }
 
     private static func ghostFade(from: Float, to: Float, during part: ClosedRange<Double>, duration: Double) -> CAAnimation {
-        let fade = CAKeyframeAnimation(keyPath: "opacity")
-        fade.values = [from, from, to, to]
-        fade.keyTimes = [0, NSNumber(value: part.lowerBound), NSNumber(value: part.upperBound), 1]
-        fade.duration = duration
-        fade.calculationMode = .linear
+        let fade = CAKeyframeAnimation("opacity", values: [from, from, to, to], times: [0, NSNumber(value: part.lowerBound), NSNumber(value: part.upperBound), 1], seconds: duration)
         return fade
     }
 
@@ -1334,8 +1327,7 @@ final class Renderer {
     private func morphGhost(_ ghost: CALayer, into l: CALayer, from: CGPoint, oldSize: CGSize, to center: CGPoint, size: CGSize) {
         let morph = LoomRowGhost(from: oldSize, to: size)
         if morph.grows { ghostClips.append(l) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         ghost.bounds = CGRect(origin: .zero, size: size)
         ghost.position = center
         addResidual(ghost, from: from, to: center, oldSize: oldSize, newSize: size, curve: structuralCurve)
@@ -1348,7 +1340,7 @@ final class Renderer {
                 ghost?.retireFromSuperlayer()
             }
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private var retireFade: CABasicAnimation?
@@ -1361,9 +1353,7 @@ final class Renderer {
         if let cached = retireFade {
             linear = cached
         } else {
-            linear = CABasicAnimation(keyPath: "opacity")
-            linear.fromValue = Float(1)
-            linear.toValue = Float(0)
+            linear = CABasicAnimation("opacity", from: Float(1), to: Float(0))
             retireFade = linear
             retireFadeFrom = 1
             retireFadeDuration = -1
@@ -1465,14 +1455,13 @@ final class Renderer {
         }
         for lifted in blurredExits {
             guard let host = lifted.top.superlayer else { continue }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             let center = host.convert(lifted.layer.position, from: lifted.layer.superlayer)
             lifted.layer.removeFromSuperlayer()
             lifted.layer.position = center
             lifted.layer.owner = nil
             host.addSublayer(lifted.layer)
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             self.exit(lifted.layer, side: lifted.side, owner: lifted.owner, masks: retiringMasks.removeValue(forKey: ObjectIdentifier(lifted.layer)) ?? [])
         }
         for (l, exit) in zip(tops, exits) {
@@ -1482,12 +1471,12 @@ final class Renderer {
                 leave(l, exit, masks: masks)
                 continue
             }
-            CATransaction.begin()
+            LoomLayerTransaction.begin()
             let fade = Self.fadeOutListMove(l, curve: crossfade, scrollShift: scrollShift)
             l.add(fade, forKey: "retire")
             l.animating = false
             l.opacity = 0
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             finishRetirement(l, masks: masks, after: fade)
         }
     }
@@ -1587,8 +1576,7 @@ final class Renderer {
             TextRasterizer.shared.asyncEnabled = false
             TextRasterizer.shared.drawsAhead = false
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         collectMatched(removed, retiring: false, exitsRetire: true)
         for e in removed { e.style.ownFade != nil || Renderer.hasExit(e) ? retire(e) : detach(e) }
         TextRasterizer.shared.beginSync()
@@ -1606,13 +1594,17 @@ final class Renderer {
         TextRasterizer.shared.endSync()
         TextRasterizer.shared.flushBatch()
         FlatRasterizer.shared.flush()
+        endPass()
+    }
+
+    private func endPass() {
         if mediaDust.count > 0 { cutMediaDust() }
         if !liveGlassGroups.isEmpty || !pendingBlendingGlass.isEmpty { placeGlassGroups() }
         if gradientSpaces.hasBindings { gradientSpaces.resample(in: root) }
         if hasPendingImagePriorities { updateImagePriorities() }
         if !viewportImages.isEmpty { placeViewportImages() }
         glassMotionPassStart = nil
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         if !metalGlass.isEmpty { scheduleMetalGlass() }
         matched.clear()
         if !revealShifts.isEmpty { revealShifts.removeAll() }
@@ -1631,10 +1623,9 @@ final class Renderer {
 
     func resizeRoot(_ frame: CGRect) {
         guard root.frame != frame else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         root.frame = frame
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         updatePostponedImages()
     }
 
@@ -1657,7 +1648,7 @@ final class Renderer {
         TextRasterizer.shared.asyncEnabled = asyncText
         defer { TextRasterizer.shared.asyncEnabled = false }
         LoomLayerTransaction.joinRunLoopCommit()
-        CATransaction.begin()
+        LoomLayerTransaction.begin()
         if let rootFrame, root.frame != rootFrame {
             CATransaction.setDisableActions(true)
             root.frame = rootFrame
@@ -1725,19 +1716,9 @@ final class Renderer {
         for (layer, transition) in swaps { layer.add(transition, forKey: kCATransition) }
         for (l, image) in flips {
             let radius = l.cornerRadius > 0 ? l.cornerRadius : (l.owner?.style.cornerRadius ?? 0)
-            LoomCardFlip.start(host: l, from: image, cornerRadius: radius, continuousCorners: LoomCardFlip.continuousCorners(l))
+            LoomCardFlip.start(host: l, from: image, cornerRadius: radius)
         }
-        if mediaDust.count > 0 { cutMediaDust() }
-        if !liveGlassGroups.isEmpty || !pendingBlendingGlass.isEmpty { placeGlassGroups() }
-        if gradientSpaces.hasBindings { gradientSpaces.resample(in: root) }
-        if hasPendingImagePriorities { updateImagePriorities() }
-        if !viewportImages.isEmpty { placeViewportImages() }
-        glassMotionPassStart = nil
-        CATransaction.commit()
-        if !metalGlass.isEmpty { scheduleMetalGlass() }
-        matched.clear()
-        if !revealShifts.isEmpty { revealShifts.removeAll() }
-        imageHandoff.removeAll()
+        endPass()
         initial = false
     }
 
@@ -1777,8 +1758,7 @@ final class Renderer {
         animatesEverything = false
         if outer {
             LoomLayerTransaction.joinRunLoopCommit()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
         }
         if let moved {
             TextRasterizer.shared.beginSync()
@@ -1816,13 +1796,13 @@ final class Renderer {
                 let steps = motion.stepsPixels(s, from: l.modelOpacity)
                 if l.pixelSteps != steps { l.pixelSteps = steps }
                 if motion.runs {
-                    CATransaction.begin()
+                    LoomLayerTransaction.begin()
                     CATransaction.setDisableActions(false)
                     CATransaction.setAnimationDuration(motion.duration(s))
                 }
                 paintMotion(e, l)
                 _ = l.consumeHostChange()
-                if motion.runs { CATransaction.commit() }
+                if motion.runs { LoomLayerTransaction.commit() }
                 l.animating = false
                 l.pixelSteps = false
                 l.curve = nil
@@ -1832,13 +1812,12 @@ final class Renderer {
         }
         if blendingGlassGroupCount > 0 { placeGlassGroups(blendingOnly: true) }
         if gradientSpaces.hasBindings {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             gradientSpaces.resample(in: root)
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
         updatePostponedImages()
-        if outer { CATransaction.commit() }
+        if outer { LoomLayerTransaction.commit() }
         if !metalGlass.isEmpty { scheduleMetalGlass() }
         return true
     }
@@ -2011,13 +1990,12 @@ final class Renderer {
             host = scroll.content
             offset = list.frame.origin
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for rows in list.children where rows.isLazy && (rows.stickyRows != nil || rows.pinnedRow != nil) && rows.rowOffsets.count == rows.rowCount {
             let pin = stickyPin(rows, visible)
             applyPin(rows, pin, host: host, offset: offset, visible: visible)
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func skipsUnchangedLazyCell(_ row: Element, rows: Element, keep: Range<Int>) -> Bool {
@@ -2194,13 +2172,7 @@ final class Renderer {
     }
 
     func isLifted(_ e: Element) -> Bool {
-        guard let g = lifted else { return false }
-        var p: Element? = e
-        while let x = p {
-            if x === g { return true }
-            p = x.parent
-        }
-        return false
+        lifted.map { LoomShakeMotion.isDescendant(e, of: $0) } == true
     }
 
     func presentationHost(for element: Element) -> LoomPresentationHost? {
@@ -2550,11 +2522,10 @@ final class Renderer {
             if !moved { attach(l, e, to: host) }
             if let from = promotedFrom {
                 let anchor = s.anchor == .null ? CGPoint(x: 0.5, y: 0.5) : Renderer.anchorPoint(e)
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomLayerTransaction.begin(animated: false)
                 l.bounds = CGRect(origin: .zero, size: frame.size)
                 l.position = CGPoint(x: from.x + frame.width * anchor.x, y: from.y + frame.height * anchor.y)
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
                 l.animatesFromModel = true
             }
             if e.kind == .divider, l.isHidden != walkingLifted { l.isHidden = walkingLifted }
@@ -2633,7 +2604,7 @@ final class Renderer {
             let cornerOnly = !created && !releasedAbsorbed && !resizeOnly && !(forced && !shallow) && e.dirty.isSubset(of: [.paint, .layout, .moved]) && isPlainCornerOnly(e, l)
             let opensTransaction = (animate || recolor != nil) && !(zooming && recolor == nil && (resizeOnly || cornerOnly))
             if opensTransaction {
-                CATransaction.begin()
+                LoomLayerTransaction.begin()
                 CATransaction.setDisableActions(false)
                 CATransaction.setAnimationDuration(animate ? s.animation : recolor?.duration ?? 0)
             }
@@ -2745,7 +2716,7 @@ final class Renderer {
                     nextZoomFill = nil
                 }
             }
-            if opensTransaction { CATransaction.commit() }
+            if opensTransaction { LoomLayerTransaction.commit() }
             l.declaresMove = false
             l.animating = false
             l.pixelSteps = false
@@ -2973,10 +2944,9 @@ final class Renderer {
     static func restack(_ children: [Element], in host: CALayer) {
         guard let sublayers = host.sublayers, sublayers.count > 1,
               let layers = LoomLayerOrder.wanted(children, among: sublayers, layer: { $0.renderObject as? CALayer }, isHere: { $0.superlayer === host }) else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for k in 1..<layers.count { host.insertSublayer(layers[k], above: layers[k - 1]) }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     static func isUnderlay(_ l: CALayer) -> Bool {
@@ -3375,18 +3345,7 @@ final class Renderer {
         case let .curve(curve):
             return curve.animation(keyPath: keyPath, from: from, to: to, additive: additive)
         case let .spring(spring, seconds):
-            let s = CASpringAnimation(keyPath: keyPath)
-            s.mass = spring.mass
-            s.stiffness = spring.stiffness
-            s.damping = spring.damping
-            if let length = spring.length {
-                s.duration = length
-                s.timingFunction = CAMediaTimingFunction(name: .linear)
-            } else {
-                s.duration = s.settlingDuration
-            }
-            if let seconds { s.speed = Float(s.duration / seconds) }
-            a = s
+            a = CASpringAnimation(keyPath, mass: spring.mass, stiffness: spring.stiffness, damping: spring.damping, seconds: spring.length, playedIn: seconds)
         case let .timed(seconds, easing):
             a = CABasicAnimation(keyPath: keyPath)
             a.duration = seconds
@@ -3834,11 +3793,10 @@ final class Renderer {
         applyShader(l, e, s)
         uniformRenders &+= 1
         guard let state = l.shader else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         if let inputs = state.inputs { inputs.refresh() }
         state.refresh()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     var grid: LoomInterfaceScale { LoomInterfaceScale(factor: interfaceScale, density: scale) }
@@ -4007,8 +3965,7 @@ extension Renderer {
     }
 
     func placeViewportImages() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         var released: [ObjectIdentifier] = []
         let images = viewportImages
         for (id, entry) in images {
@@ -4035,7 +3992,7 @@ extension Renderer {
         for id in released {
             if let l = takeViewportImage(id)?.layer { Renderer.resetViewport(l) }
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     static func counterViewportResiduals(_ l: CALayer, content: CALayer, attached g: CGRect, contentsFlipped: Bool) {

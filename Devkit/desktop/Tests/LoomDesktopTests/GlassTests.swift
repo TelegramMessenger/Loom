@@ -4,13 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class GlassTests: XCTestCase {
-    override class func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
-
-    private var time = 0.0
+final class GlassTests: DesktopTextTestCase {
     private var programs: [[UInt8]] = []
 
     override func setUp() {
@@ -649,9 +643,7 @@ final class GlassTests: XCTestCase {
     }
 
     func testGlassInASwipedRowFollowsTheSwipe() throws {
-        let lift = Screen.reportsLift
-        Screen.reportsLift = true
-        defer { Screen.reportsLift = lift }
+        hold(Screen.reportsLift, true) { Screen.reportsLift = $0 }
         let (_, rest, swiped) = try swipeList(false)
         XCTAssertLessThan(swiped.minX, rest.minX - 20)
         XCTAssertEqual(swiped.minY, rest.minY)
@@ -733,10 +725,7 @@ final class GlassTests: XCTestCase {
         }
         """)
         screen.clock.uptime = { [unowned self] in time }
-        screen.emitted = { [unowned self] name, _ in
-            picked.append(name)
-            return true
-        }
+        screen.hear { [unowned self] name, _ in picked.append(name) }
         draw(screen)
         let element = try XCTUnwrap(screen.hit(CGPoint(x: 200, y: 25)) { $0.kind == .segments }?.element)
         let origin = screen.window(element).apply(.zero)
@@ -779,10 +768,7 @@ final class GlassTests: XCTestCase {
         }.frame(width: 400, height: 50)
         """, size: CGSize(width: 400, height: 50))
         var seen: [String] = []
-        screen.emitted = { _, args in
-            seen.append(args.map(\.text).joined())
-            return true
-        }
+        screen.hear { _, args in seen.append(args.map(\.text).joined()) }
         let element = try XCTUnwrap(screen.hit(CGPoint(x: 200, y: 18)) { $0.kind == .segments }?.element)
         let control = try XCTUnwrap(screen.painter.glassControl(element))
         let left = screen.window(element).apply(control.origin).x
@@ -847,8 +833,7 @@ final class GlassTests: XCTestCase {
                 time = next
                 draw(screen, size)
             }
-            screen.down(CGPoint(x: centres[2], y: 18), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: centres[2], y: 18), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: centres[2], y: 18))
             XCTAssertEqual(taps().last, "2", gone)
         }
     }
@@ -872,10 +857,7 @@ final class GlassTests: XCTestCase {
         } } }.fillWidth().fillHeight()
         """, size: size)
         var picked: [String] = []
-        screen.emitted = { _, args in
-            picked.append(args.map(\.text).joined())
-            return true
-        }
+        screen.hear { _, args in picked.append(args.map(\.text).joined()) }
         let element = try XCTUnwrap(screen.hit(CGPoint(x: 200, y: 18)) { $0.kind == .segments }?.element)
         let control = try XCTUnwrap(screen.painter.glassControl(element)), left = screen.window(element).apply(control.origin).x
         let centres = control.model.layout.pillFrames.map { CGPoint(x: left + $0.midX, y: 18) }
@@ -1000,8 +982,7 @@ final class GlassTests: XCTestCase {
             seen = $1.map(\.text).joined()
             return true
         }
-        screen.down(CGPoint(x: 30, y: 12), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 30, y: 12), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 30, y: 12))
         XCTAssertEqual(seen, "false")
     }
 
@@ -1069,8 +1050,7 @@ final class GlassTests: XCTestCase {
         let size = CGSize(width: 44, height: 24)
         let screen = try screen("Toggle(value: false).onChange { emit(\"on\", newValue) }", size: size)
         func shot(at moment: Double) throws -> Data {
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
+            let file = temporaryFile(".png")
             time = moment
             Desktop.draw = { _ in
                 PressFades.areInstant = false
@@ -1127,10 +1107,7 @@ final class GlassTests: XCTestCase {
         VStack { Toggle(isOn: $on).frame(width: 44, height: 24).onChange { emit("on", newValue) } }.onPress { emit("press", pressed) }
         """, size: size)
         var events: [String] = []
-        screen.emitted = { name, args in
-            events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.down(CGPoint(x: 10, y: 12), button: 0, clicks: 1, modifiers: 0)
         screen.move(CGPoint(x: 30, y: 12), held: true)
         screen.up(CGPoint(x: 30, y: 12), button: 0, clicks: 1, modifiers: 0)

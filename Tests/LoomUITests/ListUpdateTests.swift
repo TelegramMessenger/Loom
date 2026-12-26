@@ -25,10 +25,8 @@ final class ListUpdateTests: XCTestCase {
     }
 
     private func make(_ count: Int = 300) throws -> (view: LoomView, window: NSWindow, scroll: Element, list: Element) {
-        let view = LoomView(document: try LoomCompiler.compile(Self.source), frame: NSRect(x: 0, y: 0, width: 320, height: 600))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView(Self.source, width: 320, height: 600)
+        let window = makeWindow(view, style: [.titled])
         view.runtime.set("items", .list((0..<count).map { record($0) }))
         view.updateNow()
         prepareRowsAhead(view)
@@ -39,10 +37,6 @@ final class ListUpdateTests: XCTestCase {
         let deadline = Date().addingTimeInterval(seconds)
         while view.hasPendingPrefetch, Date() < deadline { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.005)) }
         XCTAssertFalse(view.hasPendingPrefetch, file: file, line: line)
-    }
-
-    private func rows(_ list: Element) -> [Int: Element] {
-        Dictionary(uniqueKeysWithValues: list.children.compactMap { row in row.locals.last?.asInt.map { ($0, row) } })
     }
 
     private func isAhead(_ index: Int, _ list: Element, _ scroll: Element) -> Bool {

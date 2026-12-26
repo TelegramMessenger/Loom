@@ -8,14 +8,6 @@ public struct ChartPlotViewport: Equatable {
     public let leftTicks: [ChartYTick]
     public let rightTicks: [ChartYTick]
 
-    public init(range: ClosedRange<Double>, left: ClosedRange<Double>, right: ClosedRange<Double>?, leftTicks: [ChartYTick], rightTicks: [ChartYTick]) {
-        self.range = range
-        self.left = left
-        self.right = right
-        self.leftTicks = leftTicks
-        self.rightTicks = rightTicks
-    }
-
     public func yRange(forSeries index: Int, dualAxis: Bool) -> ClosedRange<Double> {
         dualAxis && index == 1 ? (right ?? left) : left
     }

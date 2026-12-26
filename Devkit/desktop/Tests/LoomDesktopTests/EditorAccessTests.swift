@@ -7,23 +7,15 @@ import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class EditorAccessTests: XCTestCase {
+final class EditorAccessTests: DesktopStageTextTestCase {
     private var window: LoomViewWindow!
     private var stage: DesktopStage!
     private var view: LoomView!
     private var editor: LoomTypesetEditor!
     private let none = NSRange(location: NSNotFound, length: 0)
 
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-        DesktopStage.install()
-    }
-
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (editor, view, stage, window) = (nil, nil, nil, nil)
         super.tearDown()
     }

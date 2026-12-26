@@ -106,7 +106,7 @@ extension LoomFlights {
 
     static func fadeParked(_ parked: LoomHostLayer, _ drop: LoomFlightDrop, completion: @escaping () -> Void) {
         guard let parked = parked as? CALayer, parked.superlayer != nil else { return parked.removeFromSuperlayer() }
-        CATransaction.begin()
+        LoomLayerTransaction.begin()
         CATransaction.setCompletionBlock { [weak parked] in
             parked?.removeFromSuperlayer()
             completion()
@@ -117,7 +117,7 @@ extension LoomFlights {
         group.fillMode = .forwards
         group.isRemovedOnCompletion = false
         parked.add(group, forKey: dropKey)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     static func dropAnimations(_ drop: LoomFlightDrop) -> [CAAnimation] {
@@ -151,17 +151,12 @@ enum LoomFlightStandIns {
     }
 
     static func fade(_ poster: CALayer) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         CATransaction.setCompletionBlock { [weak poster] in poster?.removeFromSuperlayer() }
         poster.opacity = 0
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1
-        fade.toValue = 0
-        fade.duration = LoomPresentationHostPlan.standInFadeDuration
-        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        let fade = CABasicAnimation("opacity", from: 1, to: 0, seconds: LoomPresentationHostPlan.standInFadeDuration, curve: .init(name: .easeInEaseOut))
         poster.add(fade, forKey: fadeKey)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     static func hasVisiblePixels(_ contents: Any?) -> Bool {
@@ -228,55 +223,6 @@ extension LoomView {
 
     public func unprojectedFrame(of element: Element) -> CGRect? {
         presentationRoutes[ObjectIdentifier(element)]?.originalFrame(in: renderer.root)
-    }
-}
-
-public final class LoomPreviewWindow {
-    private static var open: [NSWindow] = []
-
-    @discardableResult
-    public static func present(_ bytes: Data, fileName: String, dark: Bool, onEmit: ((String, [Value]) -> Void)? = nil) -> NSWindow {
-        present(bytes, fileName: fileName, context: LoomUIContext(theme: dark ? .dark : .light, localize: { $0 }), prelude: nil, onEmit: onEmit)
-    }
-
-    @discardableResult
-    public static func present(_ bytes: Data, fileName: String, context: LoomUIContext, prelude: String?, onEmit: ((String, [Value]) -> Void)? = nil) -> NSWindow {
-        let content: NSView
-        let title: String
-        do {
-            let doc = try LoomFile.load(bytes, fileName: fileName, prelude: prelude)
-            let view = LoomView(document: doc, theme: context.theme, frame: NSRect(x: 0, y: 0, width: 440, height: 720))
-            view.onEmit = { name, args in onEmit?(name, args) }
-            view.onUpdate = { [weak view] _ in
-                guard let view = view, let limit = view.runtime.exceeded else { return }
-                view.onUpdate = nil
-                DispatchQueue.main.async { [weak view] in
-                    guard let window = view?.window else { return }
-                    let label = NSTextField(wrappingLabelWithString: "\(fileName)\n\n\(limit)")
-                    label.frame = view?.frame ?? .zero
-                    label.autoresizingMask = [.width, .height]
-                    window.contentView = label
-                }
-            }
-            content = view
-            title = doc.title.isEmpty ? fileName : doc.title
-        } catch {
-            let label = NSTextField(wrappingLabelWithString: "\(fileName)\n\n\(error)")
-            label.frame = NSRect(x: 0, y: 0, width: 440, height: 200)
-            content = label
-            title = fileName
-        }
-        let window = NSWindow(contentRect: content.frame, styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
-        window.title = "Loom · \(title)"
-        window.isReleasedWhenClosed = false
-        content.autoresizingMask = [.width, .height]
-        window.contentView = content
-        window.center()
-        window.makeKeyAndOrderFront(nil)
-        if let v = content as? LoomView { window.makeFirstResponder(v) }
-        open.removeAll { !$0.isVisible }
-        open.append(window)
-        return window
     }
 }
 
@@ -450,15 +396,14 @@ public final class LoomModalView: LoomPresentationSlot, ModalHost {
 }
 
 extension LoomModalView {
-    static func commit() { CATransaction.flush() }
+    static func commit() { LoomLayerTransaction.flush() }
 
     func changeBorder(to size: CGSize, duration: Double?) {
         guard let layer = container.border else { return }
         if let duration, layer.bounds.size != size { ModalLayer(layer: layer).resize(to: size, duration: duration) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layer.bounds = NSRect(origin: .zero, size: size)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func growContainer() {
@@ -473,11 +418,7 @@ extension LoomModalView {
         guard let color = style.dim, let layer else { return }
         layer.backgroundColor = visible ? color : CGColor(gray: 0, alpha: 0)
         guard let handover else { return }
-        let animation = CAKeyframeAnimation(keyPath: "backgroundColor")
-        animation.values = handover.alphas.map { alpha -> CGColor in color.copy(alpha: alpha) ?? color }
-        animation.keyTimes = handover.times.map { NSNumber(value: $0) }
-        animation.duration = duration
-        animation.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let animation = CAKeyframeAnimation("backgroundColor", values: handover.alphas.map { alpha -> CGColor in color.copy(alpha: alpha) ?? color }, times: handover.times.map { NSNumber(value: $0) }, seconds: duration, curve: .init(name: .easeOut))
         layer.add(animation, forKey: "backgroundColor")
     }
 
@@ -485,25 +426,15 @@ extension LoomModalView {
         guard let layer else { return }
         let from = layer.backgroundColor
         layer.backgroundColor = CGColor(gray: 0, alpha: 0)
-        let dim = CABasicAnimation(keyPath: "backgroundColor")
-        dim.fromValue = from
-        dim.toValue = CGColor(gray: 0, alpha: 0)
-        dim.duration = duration
-        dim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        let dim = CABasicAnimation("backgroundColor", from: from, to: CGColor(gray: 0, alpha: 0), seconds: duration, curve: .init(name: .easeOut))
         dim.isRemovedOnCompletion = false
         dim.fillMode = .forwards
         layer.add(dim, forKey: "modalMorph.dim")
     }
 
     func morph(_ flight: ModalMorphFlight<ModalViewSurface>, completion: @escaping () -> Void) -> LoomDocumentModalMorphing? {
-        let restore: (NSView) -> Void = { [weak self] _ in self?.reattachClip() }
-        let width = container.border?.borderWidth ?? 0, color = container.border?.borderColor
-        switch flight.direction {
-        case .opening:
-            return LoomModalMorph.open(host: view, realView: containerView, liveContent: container.clip, restoreLiveContent: restore, controlImage: flight.image, modalImage: nil, backgroundColor: style.background, borderWidth: width, borderColor: color, cornerRadius: style.cornerRadius, controlCornerRadius: flight.control.radius, controlCorners: flight.control.corners, from: flight.control.rect, to: containerView.frame, completion: completion)
-        case let .closing(startingFrame):
-            return LoomModalMorph.close(host: view, realView: containerView, liveContent: container.clip, restoreLiveContent: restore, controlImage: flight.image, modalImage: nil, backgroundColor: style.background, borderWidth: width, borderColor: color, cornerRadius: style.cornerRadius, controlCornerRadius: flight.control.radius, controlCorners: flight.control.corners, to: flight.control.rect, from: containerView.frame, liveControl: flight.live.map { ($0.layer, $0.host) }, startingFrame: startingFrame, completion: completion)
-        }
+        LoomModalMorph.start(.init(flight, in: view, content: container.clip, border: (container.border?.borderWidth ?? 0, container.border?.borderColor), style: style, modal: containerView.frame,
+                                   restore: { [weak self] _ in self?.reattachClip() }, completion: completion), realView: containerView)
     }
 
     static func controlShape(_ view: NSView) -> (radius: CGFloat, corners: CACornerMask) {
@@ -528,7 +459,7 @@ extension LoomModalView {
         let opacities = layers.map(\.opacity)
         layers.forEach { $0.opacity = 0 }
         attach()
-        if !layers.isEmpty { CATransaction.flush() }
+        if !layers.isEmpty { LoomLayerTransaction.flush() }
         return {
             for (layer, opacity) in zip(layers, opacities) { layer.opacity = opacity }
         }
@@ -620,26 +551,12 @@ extension NSWindow {
 extension LoomModalMorph {
     static func systemBeep() { NSSound.beep() }
 
-    private static func hosted(_ restore: ((NSView) -> Void)?) -> ((LoomHost) -> Void)? {
-        restore.map { restore in { host in host.appKitView.map(restore) } }
-    }
-
-    @discardableResult
-    public static func open(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat = 0, borderColor: CGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask = LoomModalMorph.allCorners, from controlRect: NSRect, to modalRect: NSRect, completion: @escaping () -> Void) -> LoomModalMorph? {
-        LoomModalTransition.open(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: hosted(restoreLiveContent),
-                                 controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor,
-                                 borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius,
-                                 controlCornerRadius: controlCornerRadius, controlCorners: controlCorners,
-                                 from: controlRect, to: modalRect, settings: settings, completion: completion).map(LoomModalMorph.init)
-    }
-
-    @discardableResult
-    public static func close(host: NSView, realView: NSView?, liveContent: NSView?, restoreLiveContent: ((NSView) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat = 0, borderColor: CGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask = LoomModalMorph.allCorners, to controlRect: NSRect, from modalRect: NSRect, liveControl: (layer: CALayer, host: NSView)? = nil, startingFrame: NSRect? = nil, completion: @escaping () -> Void) -> LoomModalMorph? {
-        LoomModalTransition.close(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: hosted(restoreLiveContent),
-                                 controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor,
-                                 borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius,
-                                 controlCornerRadius: controlCornerRadius, controlCorners: controlCorners,
-                                 to: controlRect, from: modalRect, liveControl: liveControl.map { (layer: $0.layer, host: $0.host) }, startingFrame: startingFrame, settings: settings, completion: completion).map(LoomModalMorph.init)
+    static func start(_ request: LoomDocumentModal.MorphRequest, realView: NSView? = nil) -> LoomModalMorph? {
+        LoomModalTransition.run(host: request.host, realView: realView, liveContent: request.liveContent, restoreLiveContent: { $0.appKitView.map(request.restore) },
+                                controlImage: request.image, backgroundColor: request.background, borderWidth: request.borderWidth, borderColor: request.borderColor,
+                                cornerRadius: request.cornerRadius, controlCornerRadius: request.controlCornerRadius, controlCorners: request.controlCorners,
+                                control: request.control, modal: request.modal, opening: request.opening, liveControl: request.liveControl.map { (layer: $0.layer, host: $0.host) },
+                                startingFrame: request.startingFrame, settings: settings, completion: request.completion).map(LoomModalMorph.init)
     }
 }
 
@@ -785,14 +702,13 @@ extension LoomDocumentModalView {
         guard let layer else { return }
         let start = layerRect(source.convert(rect, to: view)), end = layerRect(destination)
         guard LoomDocumentModalDismissAction.shouldFlyLayer(oldRect: start) else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         flying.removeFromSuperlayer()
         flying.anchorPoint = .zero
         flying.frame = start
         layer.addSublayer(flying)
         play("fly", LoomDocumentModal.flight(start, end), moving: [.flight], flight: flying, holdsLastFrame: true)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 
@@ -802,16 +718,9 @@ public typealias LoomPlatformLayer = CALayer
 public typealias LoomPlatformCorners = CACornerMask
 
 extension LoomDocumentModal {
-    static let platform = PlatformHost(morph: engineMorph, hold: { hideSource(ModalViewSurface.of($0)) },
+    static let platform = PlatformHost(morph: { LoomModalMorph.start($0) }, hold: { hideSource(ModalViewSurface.of($0)) },
                                        arrowCursor: { NSCursor.arrow.set() }, prepare: LoomModalView.prepare,
                                        controlShape: { LoomModalView.controlShape($0) })
-
-    static func engineMorph(_ request: MorphRequest) -> LoomDocumentModalMorphing? {
-        if request.opening {
-            return LoomModalMorph.open(host: request.host, realView: nil, liveContent: request.liveContent, restoreLiveContent: request.restore, controlImage: request.image, modalImage: nil, backgroundColor: request.background, borderWidth: request.borderWidth, borderColor: request.borderColor, cornerRadius: request.cornerRadius, controlCornerRadius: request.controlCornerRadius, controlCorners: request.controlCorners, from: request.control, to: request.modal, completion: request.completion)
-        }
-        return LoomModalMorph.close(host: request.host, realView: nil, liveContent: request.liveContent, restoreLiveContent: request.restore, controlImage: request.image, modalImage: nil, backgroundColor: request.background, borderWidth: request.borderWidth, borderColor: request.borderColor, cornerRadius: request.cornerRadius, controlCornerRadius: request.controlCornerRadius, controlCorners: request.controlCorners, to: request.control, from: request.modal, liveControl: request.liveControl, startingFrame: request.startingFrame, completion: request.completion)
-    }
 }
 
 public typealias LoomDocumentModalBase = LoomPresentationSlot

@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -37,11 +36,7 @@ final class ShaderFillTests: XCTestCase {
     }
 
     private func shot(_ body: String) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: CGSize(width: 100, height: 100), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["shader.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(body, CGSize(width: 100, height: 100))
     }
 
     private func reach(_ points: [CGPoint], _ side: Double) -> [Double] { points.map { hypot(Double($0.x) - side / 2, Double($0.y) - side / 2) } }
@@ -256,9 +251,7 @@ final class ShaderFillTests: XCTestCase {
     }
 
     private func render(_ source: String, width: Int, height: Int) throws -> TestPNG.Picture {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let page = folder.appendingPathComponent("shader.loom"), picture = folder.appendingPathComponent("shader.png")
         try Data(source.utf8).write(to: page)
         let options = try Options([page.path, "--size", "\(width)x\(height)", "--scale", "1", "--wait", "0", "--shot", picture.path])
@@ -321,18 +314,8 @@ final class ShaderFillTests: XCTestCase {
         XCTAssertGreaterThan(try edge("[0.125, 1]"), sharp + 10)
     }
 
-    private static var draw: (() -> Void)?
-
     private func capture(_ stage: Stage, at time: Double) throws -> Data {
-        Self.draw = { _ = stage.nextFrame(at: time) }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer {
-            Self.draw = nil
-            try? FileManager.default.removeItem(at: file)
-        }
-        XCTAssertTrue(loom_host_capture(file.path, 200, 200, 1, { _, _, _, _ in ShaderFillTests.draw?() },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try Data(contentsOf: file)
+        try paintedData(CGSize(width: 200, height: 200)) { _ in _ = stage.nextFrame(at: time) }
     }
 
     func testCallBackgroundTweensColorsAndPhaseFromTheShownValue() throws {

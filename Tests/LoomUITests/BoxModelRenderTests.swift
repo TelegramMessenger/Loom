@@ -7,19 +7,10 @@ import XCTest
 
 final class BoxModelRenderTests: XCTestCase {
     func render(_ source: String, trust: LoomTrust = .untrusted) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 300, height: 400), trust: trust)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView(source, width: 300, height: 400, trust: trust, encoded: true)
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
-    }
-
-    func element(_ view: LoomView, id: String) -> Element {
-        var found: Element?
-        view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return found!
     }
 
     func testLineHeightMatchesWebKit() throws {

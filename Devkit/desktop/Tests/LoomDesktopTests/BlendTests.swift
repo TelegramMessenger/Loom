@@ -7,34 +7,18 @@ import XCTest
 
 final class BlendTests: XCTestCase {
     private func shot(_ body: String, scale: Int = 2) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: CGSize(width: 60, height: 40), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["blend.loom", "--shot", file.path, "--scale", String(scale)])))
-        return try Data(contentsOf: file)
+        return try pictureData(body, CGSize(width: 60, height: 40), ["--scale", String(scale)])
     }
 
     private func over(_ base: String, _ top: String) -> String {
         "ZStack { Rect().fill(\"\(base)\").frame(width: 60, height: 40)\n\(top) }.frame(width: 60, height: 40)"
     }
 
-    private static var draw: () -> Void = {}
-
-    private func capture(_ size: CGSize, drawing: @escaping () -> Void) throws -> Data {
-        Self.draw = drawing
-        defer { Self.draw = {} }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { _, _, _, _ in BlendTests.draw() },
-                                       { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try Data(contentsOf: file)
-    }
-
     func testUnsupportedBlendSkipsTheCanvasCaptureBody() throws {
         let root = try XCTUnwrap(LoomRuntime(document: LoomCompiler.compile("Rect()")).root)
         let blend = try XCTUnwrap(Blend("multiply"))
         let size = CGSize(width: 40, height: 40)
-        _ = try capture(size) {
+        _ = try paintedData(size) { _ in
             var blendCalls = 0
             var fadeCalls = 0
             let canvas = Canvas(alpha: 0.5, supportsBlendCapture: false)
@@ -79,7 +63,7 @@ final class BlendTests: XCTestCase {
                 canvas.fill(bounds.insetBy(dx: 12, dy: 8), Ink(rgb: 0x00ff00))
                 return true
             }
-            return try capture(size) {
+            return try paintedData(size) { _ in
                 draws = 0
                 _ = painter.paint(root, size: size, background: Ink(rgb: 0x0000ff), on: Canvas(supportsBlendCapture: captureBlend))
                 XCTAssertEqual(draws, 1)
@@ -262,13 +246,12 @@ final class BlendTests: XCTestCase {
     }
 
     private func pixels(of picture: Data, count: Int) throws -> [UInt8] {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         try picture.write(to: file)
         let id = loom_image_open(file.path)
         defer { loom_image_close(id) }
         var bytes = [UInt8](repeating: 0, count: count * 4), read = false
-        _ = try capture(CGSize(width: 10, height: 10)) { if !read { read = loom_image_copy(id, &bytes, bytes.count) } }
+        _ = try paintedData(CGSize(width: 10, height: 10)) { _ in if !read { read = loom_image_copy(id, &bytes, bytes.count) } }
         XCTAssertTrue(read)
         return bytes
     }

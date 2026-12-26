@@ -11,8 +11,6 @@ public struct ChartPointerState {
     public private(set) var index: Int?
     public private(set) var pieSlice: Int?
 
-    public init() {}
-
     public var isOnChart: Bool { index != nil || pieSlice != nil }
 
     @discardableResult

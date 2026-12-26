@@ -4,9 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SceneTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-    private var events: [String] = []
+final class SceneTests: ScreenTestCase {
+    override var holdsClock: Bool { true }
 
     override func setUp() {
         super.setUp()
@@ -15,26 +14,13 @@ final class SceneTests: XCTestCase {
         addTeardownBlock { (Scenes.drawTime, GlassHost.capturing) = (measured, capturing) }
     }
 
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        screen.clock.uptime = { 0 }
-        return screen
-    }
-
     private func scene(_ nodes: String, _ arguments: String = "") -> String {
         "Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0])\(arguments)) { \(nodes) }"
     }
 
     private func shot(_ body: String, _ steps: [String] = []) throws -> Data {
-        let screen = try open("ZStack { \(body) }.frame(width: 200, height: 200)")
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["scene.loom", "--scale", "1"] + steps + ["--shot", file.path])))
-        return try Data(contentsOf: file)
+        let screen = try make("ZStack { \(body) }.frame(width: 200, height: 200)")
+        return try pictureData(screen, ["--scale", "1"] + steps)
     }
 
     private func rect(_ color: String, _ side: Int) -> String { "Rect().fill(\"\(color)\").frame(width: \(side), height: \(side))" }
@@ -42,7 +28,7 @@ final class SceneTests: XCTestCase {
     private let whole = ".frame(width: 200, height: 200)"
 
     func testTheExampleShowsALitRedBoxInTheMiddle() throws {
-        let screen = try open("""
+        let screen = try make("""
         Scene3D(camera: .perspective(position: [0, 2, 5]), background: "#a8dcff") {
             Light(.ambient, intensity: 0.5)
             Light(.directional, direction: [-0.4, -1, -0.5])
@@ -100,7 +86,7 @@ final class SceneTests: XCTestCase {
 
     func testAMovingNodeMovesInTheWindow() throws {
         let source = scene("Mesh(.box).move([1, 0, 0]).material(.unlit(\"#ff0000\"))", ", background: \"#000000\"") + ".frame(width: 200, height: 200)"
-        let screen = try open(source)
+        let screen = try make(source)
         for time in [0, 0.05, 0.1, 0.15] { screen.frame(size, scale: 1, time: time) }
         let scenes = try XCTUnwrap(screen.scenes)
         XCTAssertTrue(scenes.isRunning)
@@ -108,7 +94,7 @@ final class SceneTests: XCTestCase {
     }
 
     func testASceneAtRestAsksForNoFrame() throws {
-        let screen = try open("state x = 0.0\n" + scene("Mesh(.box).position([x, 0, 0]).animation(0.2)") + ".frame(width: 200, height: 200)")
+        let screen = try make("state x = 0.0\n" + scene("Mesh(.box).position([x, 0, 0]).animation(0.2)") + ".frame(width: 200, height: 200)")
         screen.frame(size, scale: 1, time: 0)
         let scenes = try XCTUnwrap(screen.scenes)
         XCTAssertFalse(scenes.isRunning)
@@ -129,7 +115,7 @@ final class SceneTests: XCTestCase {
     func testARemovedOrHiddenSceneReleasesItsBuffers() throws {
         let running = scene("Mesh(.box).spin([0, 90, 0])") + ".frame(width: 200, height: 200)"
         for source in ["if shown { \(running) }", running + ".hidden(!shown)"] {
-            let screen = try open("state shown = true\nVStack { \(source) }")
+            let screen = try make("state shown = true\nVStack { \(source) }")
             screen.frame(size, scale: 1, time: 0)
             let scenes = try XCTUnwrap(screen.scenes)
             XCTAssertGreaterThan(scenes.bufferBytes, 200 * 200 * 4)
@@ -148,19 +134,19 @@ final class SceneTests: XCTestCase {
 
     func testAtMostFourScenesAreDrawn() throws {
         let small = scene("Mesh(.box)") + ".frame(width: 30, height: 30)"
-        let screen = try open("VStack { \(Array(repeating: small, count: 6).joined(separator: "\n")) }")
+        let screen = try make("VStack { \(Array(repeating: small, count: 6).joined(separator: "\n")) }")
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(screen.scenes?.images, 4)
     }
 
     func testADocumentWithoutASceneKeepsNoScenes() throws {
-        let screen = try open("Text(\"a\")")
+        let screen = try make("Text(\"a\")")
         screen.frame(size, scale: 1, time: 0)
         XCTAssertNil(screen.scenes)
     }
 
     func testTicksRunBeforeTheFrameIsLaidOut() throws {
-        let screen = try open("""
+        let screen = try make("""
         state total = 0.0
         on tick(dt) { total += dt }
         \(scene("Mesh(.box)")).frame(width: 200, height: 200)
@@ -179,11 +165,12 @@ final class SceneTests: XCTestCase {
     }
 
     func testTheTimeOfAShotOnlyMovesWithItsWaits() {
-        let ahead = Desktop.ahead
+        let (ahead, screen) = (Desktop.ahead, Desktop.screen)
         defer {
             Shot.end()
-            Desktop.ahead = ahead
+            (Desktop.ahead, Desktop.screen) = (ahead, screen)
         }
+        Desktop.screen = nil
         Shot.begin(drivesTimers: true)
         let start = Desktop.now(at: 4)
         XCTAssertEqual(Desktop.now(at: 9), start)
@@ -198,7 +185,7 @@ final class SceneTests: XCTestCase {
     func testASceneThatIsSlowToDrawTicksLessOften() throws {
         func ticks(_ drawMs: Double) throws -> Int? {
             Scenes.drawTime = { _ in drawMs }
-            let screen = try open("""
+            let screen = try make("""
             state ticks = 0
             on tick(dt) { ticks += 1 }
             \(scene("Mesh(.box)")).frame(width: 200, height: 200)
@@ -219,7 +206,7 @@ final class SceneTests: XCTestCase {
 
     func testATapNamesTheNodeUnderThePointer() throws {
         let nodes = "Mesh(.box).id(\"left\").position([-1, 0, 0]); Mesh(.box).id(\"right\").position([1, 0, 0])"
-        let screen = try open("""
+        let screen = try make("""
         on tap3d(id, x, y, z) { emit("tap", id, z) }
         ZStack {
             \(scene(nodes)).frame(width: 200, height: 200)
@@ -236,7 +223,7 @@ final class SceneTests: XCTestCase {
     }
 
     func testHoverRunsOnlyWhenTheNodeChanges() throws {
-        let screen = try open("on hover3d(id, x, y, z) { emit(\"hover\", id) }\n" + scene("Mesh(.box).id(\"box\")") + ".frame(width: 200, height: 200)")
+        let screen = try make("on hover3d(id, x, y, z) { emit(\"hover\", id) }\n" + scene("Mesh(.box).id(\"box\")") + ".frame(width: 200, height: 200)")
         screen.frame(size, scale: 1, time: 0)
         for x in [20, 100, 105, 30, 100] { screen.move(CGPoint(x: x, y: 100), held: false) }
         screen.exit()
@@ -251,7 +238,7 @@ final class SceneTests: XCTestCase {
     }
 
     func testHoverAsksForAFrameOnlyWhenTheNodeChanges() throws {
-        let screen = try open("on hover3d(id, x, y, z) { emit(\"hover\", id) }\n" + scene("Mesh(.box).id(\"box\")") + ".frame(width: 200, height: 200)")
+        let screen = try make("on hover3d(id, x, y, z) { emit(\"hover\", id) }\n" + scene("Mesh(.box).id(\"box\")") + ".frame(width: 200, height: 200)")
         for (x, asks) in [(20, true), (21, false), (100, true), (105, false), (30, true), (31, false)] {
             screen.frame(size, scale: 1, time: 0)
             screen.move(CGPoint(x: x, y: 100), held: false)
@@ -260,7 +247,7 @@ final class SceneTests: XCTestCase {
     }
 
     func testKeysReachTheHandlerWithTheNamesOfLoomUI() throws {
-        let screen = try open("on key(code, down) { emit(\"key\", code, down) }\n" + scene("Mesh(.box)") + ".frame(width: 200, height: 200)")
+        let screen = try make("on key(code, down) { emit(\"key\", code, down) }\n" + scene("Mesh(.box)") + ".frame(width: 200, height: 200)")
         screen.frame(size, scale: 1, time: 0)
         XCTAssertTrue(screen.takes("left", modifiers: 0))
         XCTAssertTrue(screen.takes("left", modifiers: 32))
@@ -273,7 +260,7 @@ final class SceneTests: XCTestCase {
         let box = scene("Mesh(.box)") + ".frame(width: 100, height: 100)"
         for source in ["if shown { \(box) }", box + ".hidden(!shown)"] {
             events = []
-            let screen = try open("state shown = false\non key(code, modifiers, repeated) { emit(\"got\", code, repeated) }\nVStack { \(source) }")
+            let screen = try make("state shown = false\non key(code, modifiers, repeated) { emit(\"got\", code, repeated) }\nVStack { \(source) }")
             screen.frame(size, scale: 1, time: 0)
             XCTAssertTrue(screen.takes("left", modifiers: 32))
             screen.edit(0, session: 0, range: nil, text: "w", selected: nil)
@@ -283,14 +270,12 @@ final class SceneTests: XCTestCase {
 
     func testALetterStaysOutOfTheSceneWhileAMenuIsOpen() throws {
         prepareDesktopText()
-        let screen = try open("on key(code, down) { emit(\"key\", code) }\nVStack { " + scene("Mesh(.box)")
+        let screen = try make("on key(code, down) { emit(\"key\", code) }\nVStack { " + scene("Mesh(.box)")
             + ".frame(width: 200, height: 100); Text(\"Hello\").size(40).selectable().frame(width: 200, height: 100) }")
         screen.frame(size, scale: 1, time: 0)
         let word = CGPoint(x: 40, y: 150)
-        screen.down(word, button: 0, clicks: 2, modifiers: 0)
-        screen.up(word, button: 0, clicks: 2, modifiers: 0)
-        screen.down(word, button: 1, clicks: 1, modifiers: 0)
-        screen.up(word, button: 1, clicks: 1, modifiers: 0)
+        screen.click(word, clicks: 2)
+        screen.click(word, button: 1)
         XCTAssertNotNil(screen.openMenu)
         screen.edit(0, session: 0, range: nil, text: "w", selected: nil)
         XCTAssertEqual(events, [])
@@ -302,8 +287,8 @@ final class SceneTests: XCTestCase {
 
     func testALetterReachesTheSceneOfAModal() throws {
         defer { Desktop.endDocuments() }
-        let page = try open("Rect()")
-        let modal = try open("meta presentation = \"modal\"\nstate pressed = \"\"\non key(code, down) { pressed = code }\n" + scene("Mesh(.box)") + ".frame(width: 200, height: 200)")
+        let page = try make("Rect()")
+        let modal = try make("meta presentation = \"modal\"\nstate pressed = \"\"\non key(code, down) { pressed = code }\n" + scene("Mesh(.box)") + ".frame(width: 200, height: 200)")
         Desktop.screen = try Desktop.start(with: page)
         try Desktop.show(modal, from: page)
         frame(480, 640, 1, 0)
@@ -312,7 +297,7 @@ final class SceneTests: XCTestCase {
     }
 
     func testAPassedKeyIsNotHeld() throws {
-        let screen = try open("on key(code, down) { emit(\"key\", code) }\n" + scene("Mesh(.box)") + ".frame(width: 200, height: 200)")
+        let screen = try make("on key(code, down) { emit(\"key\", code) }\n" + scene("Mesh(.box)") + ".frame(width: 200, height: 200)")
         let record = screen.emitted
         screen.emitted = { [unowned screen] name, args in
             screen.passEvent()
@@ -325,7 +310,7 @@ final class SceneTests: XCTestCase {
     }
 
     func testAHeldLetterRunsTheHandlerOnce() throws {
-        let screen = try open("on key(code, down) { emit(\"key\", code) }\n" + scene("Mesh(.box)") + ".frame(width: 200, height: 200)")
+        let screen = try make("on key(code, down) { emit(\"key\", code) }\n" + scene("Mesh(.box)") + ".frame(width: 200, height: 200)")
         screen.frame(size, scale: 1, time: 0)
         screen.edit(0, session: 0, range: nil, text: "w", selected: nil)
         for _ in 0..<3 { screen.edit(Screen.repeatedText, session: 0, range: nil, text: "w", selected: nil) }
@@ -334,7 +319,7 @@ final class SceneTests: XCTestCase {
     }
 
     func testASceneThatTakesThePressKeepsTapsFromItselfAndAbove() throws {
-        let screen = try open("""
+        let screen = try make("""
         on tap3d(id, x, y, z) { emit("tap3d") }
         ZStack {
             \(scene("Mesh(.box)")).frame(width: 200, height: 200).onTap { emit("scene") }.onDoubleTap { emit("twice") }
@@ -342,13 +327,12 @@ final class SceneTests: XCTestCase {
         """)
         screen.frame(size, scale: 1, time: 0)
         click(screen, CGPoint(x: 100, y: 100))
-        screen.down(CGPoint(x: 100, y: 100), button: 0, clicks: 2, modifiers: 0)
-        screen.up(CGPoint(x: 100, y: 100), button: 0, clicks: 2, modifiers: 0)
+        screen.click(CGPoint(x: 100, y: 100), clicks: 2)
         XCTAssertEqual(events, ["tap3d", "tap3d"])
     }
 
     func testADragStillRunsOnASceneThatTakesThePress() throws {
-        let screen = try open("""
+        let screen = try make("""
         state dragged = false
         on tap3d(id, x, y, z) { emit("tap3d") }
         \(scene("Mesh(.box)")).frame(width: 200, height: 200).onDrag { dragged = true }.onTap { emit("scene") }
@@ -370,7 +354,7 @@ final class SceneTests: XCTestCase {
     }
 
     func testATapOnTheSceneItselfStillRuns() throws {
-        let screen = try open(scene("Mesh(.box)") + ".frame(width: 200, height: 200).onTap { emit(\"tapped\") }")
+        let screen = try make(scene("Mesh(.box)") + ".frame(width: 200, height: 200).onTap { emit(\"tapped\") }")
         screen.frame(size, scale: 1, time: 0)
         click(screen, CGPoint(x: 100, y: 100))
         XCTAssertEqual(events, ["tapped"])

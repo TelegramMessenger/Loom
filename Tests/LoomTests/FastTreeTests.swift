@@ -268,14 +268,13 @@ final class FastTreeTests: XCTestCase {
     }
 
     func testAppExpressionsKeepTheirStepBudgetAfterWarmUp() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state kind = "none"
         on scan(text) {
             kind = regexMatches(text, "[0-9]+ (USD|EUR|GBP)$") ? "price" : regexMatches(text, "[a-z]+@[a-z]+[.]com$") ? "mail" : "text"
         }
         VStack { Text(kind) }
-        """)
-        let rt = LoomRuntime(document: doc, trust: .app)
+        """, trust: .app)
         _ = rt.flush()
         let message = Value.string(String(repeating: "Lorem ipsum dolor sit amet. ", count: 90) + "write to someone@example.com")
         for round in 0..<400 {

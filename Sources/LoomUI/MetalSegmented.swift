@@ -27,12 +27,7 @@ final class LoomGlassLabelRaster {
     func draw(_ text: String, at place: LoomGlassLabelPlacement, scale s: Double, light: Bool) -> CGContext? {
         guard let ctx = CGContext(data: nil, width: place.width, height: place.height, bitsPerComponent: 8, bytesPerRow: place.width,
                                   space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue) else { return nil }
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSmoothing(true)
-        ctx.setShouldSmoothFonts(true)
-        ctx.setAllowsFontSubpixelPositioning(true)
-        ctx.setShouldSubpixelPositionFonts(true)
+        ctx.configureGlyphs(smooth: true)
         ctx.setAllowsFontSubpixelQuantization(true)
         ctx.setShouldSubpixelQuantizeFonts(true)
         ctx.translateBy(x: place.baseline.x, y: place.baseline.y)
@@ -77,7 +72,7 @@ final class LoomGlassSegmentedControl {
     init(labels: [String], size: MetalGlassSegmentSize, selected: Int) {
         input = LoomGlassSegmentedInput(labels: labels, size: size, selected: selected, measure: LoomGlassSegmentedText.layout) {
             LoomMetalGlass.clock.map {
-                .init(time: $0(), frameGrid: LoomMetalGlass.frameGrid, platterPressLead: LoomMetalGlass.platterPressLead, hidStallRepeat: LoomMetalGlass.hidStallRepeat)
+                .init(time: $0(), frameGrid: LoomMetalGlass.frameGrid)
             }
         }
         output.anchorPoint = .zero

@@ -7,8 +7,7 @@ import XCTest
 final class TokenFieldTests: XCTestCase {
     func make(_ source: String, theme: LoomTheme = .light) throws -> (NSWindow, LoomView, LoomTokenizedView) {
         let doc = try LoomCompiler.compile(source)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         let view = LoomView(document: doc, context: LoomUIContext(theme: theme, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .app)
         window.contentView = view
         view.updateNow()
@@ -135,9 +134,7 @@ final class TokenFieldTests: XCTestCase {
         view.runtime.set("toks", .list([.record(["id": .int(4), "title": .string("Dana")])]))
         view.updateNow()
         XCTAssertEqual(f.query, "")
-        let reported = expectation(description: "query reported")
-        DispatchQueue.main.async { reported.fulfill() }
-        wait(for: [reported], timeout: 1)
+        awaitMain()
         XCTAssertEqual(view.runtime.value(of: "q"), .string(""))
         XCTAssertEqual(view.runtime.value(of: "seen"), .string(""))
     }

@@ -4,21 +4,13 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class LayerScrollPhysicsTests: XCTestCase {
-    private var ignoredOcclusion = false
+final class LayerScrollPhysicsTests: VisibleWindowTestCase {
     private let frame = 1.0 / 120
     private var clock = 1000.0
 
     override func setUp() {
         super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
         clock = 1000
-    }
-
-    override func tearDown() {
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        super.tearDown()
     }
 
     private func make(rows: Int = 300, height: CGFloat = 400, modifier: String = "") throws -> (LoomView, NSWindow, Element, ScrollLayer) {
@@ -29,9 +21,8 @@ final class LayerScrollPhysicsTests: XCTestCase {
             }
         }\(modifier)
         """
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: height))
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: height))
+        let view = try loomView(source, width: 300, height: height)
         view.hostedViewsFollowScroll = true
         window.contentView = view
         view.updateNow()
@@ -305,10 +296,9 @@ final class LayerScrollPhysicsTests: XCTestCase {
             }.margin(leading: 7.25, top: 21.5)
         }
         """
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         defer { window.close() }
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400)
         view.hostedViewsFollowScroll = true
         window.contentView = view
         view.updateNow()
@@ -750,9 +740,8 @@ final class LayerScrollPhysicsTests: XCTestCase {
             }
         }.onSwipeDrag(leading: true, trailing: true) { emit("swipe", phase) }
         """
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400)
         view.hostedViewsFollowScroll = true
         window.contentView = view
         view.updateNow()
@@ -856,18 +845,15 @@ final class LayerScrollPhysicsTests: XCTestCase {
     }
 
     func testTheHoverFollowsTheRowsThatGlideUnderAStationaryPointer() throws {
-        let button = LoomView.primaryButtonDown
-        defer { LoomView.primaryButtonDown = button }
-        LoomView.primaryButtonDown = { false }
-        let view = LoomView(document: try LoomCompiler.compile("""
+        hold(LoomView.primaryButtonDown, { false }) { LoomView.primaryButtonDown = $0 }
+        let view = try rendered("""
         state over = -1
         ScrollView {
             List(spacing: 0) {
                 for i in range(300) key i { Rect().frame(height: 40).fillWidth().onHover { if hovering { over = i } } }
             }
         }
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        view.updateNow()
+        """, width: 300, height: 400)
         view.layerScrollMotion.glide.now = { [unowned self] in self.clock }
         view.mouseMoved(with: try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(CGPoint(x: 100, y: 100), to: nil),
             modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil, eventNumber: 1, clickCount: 0, pressure: 0)))
@@ -897,7 +883,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
             }
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source, trust: .app), frame: NSRect(x: 0, y: 0, width: 300, height: height), trust: .app)
+        let view = try loomView(source, width: 300, height: height, trust: .app)
         view.hostedViewsFollowScroll = true
         view.preferLayerBackedListRendering()
         view.updateNow()
@@ -1065,8 +1051,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
             Text("**Bold** and `code` in a text of extraordinarily unbreakable words").markdown(.rich).font(size: 13)
         }.padding(8)
         """
-        let view = LoomView(document: try LoomCompiler.compile(source, trust: .app), frame: NSRect(x: 0, y: 0, width: 211, height: 400), trust: .app)
-        view.updateNow()
+        let view = try rendered(source, width: 211, height: 400, trust: .app)
         drawAhead(view)
         var texts: [(place: TextRasterizer.Place, box: TextBox, layer: TextLayer)] = []
         view.runtime.root.forEachDescendant { if let place = TextRasterizer.Place($0), let box = $0.textLayout as? TextBox, let layer = $0.renderObject as? TextLayer { texts.append((place, box, layer)) } }
@@ -1237,8 +1222,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
             Text("Struck and underlined [link](https://t.me)").markdown().strikethrough().underline().font(size: 14).fillWidth()
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source, trust: .app), frame: NSRect(x: 0, y: 0, width: 300, height: 400), trust: .app)
-        view.updateNow()
+        let view = try rendered(source, width: 300, height: 400, trust: .app)
         var boxes: [TextBox] = []
         view.runtime.root.forEachDescendant { if let box = $0.textLayout as? TextBox { boxes.append(box) } }
         XCTAssertEqual(boxes.map(\.quotes.count), [0, 1, 0])
@@ -1283,8 +1267,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
             Text("[link](https://t.me) in a struck text that wraps onto several lines").markdown().strikethrough().underline().font(size: 13).fillWidth()
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source, trust: .app), frame: NSRect(x: 0, y: 0, width: 211, height: 400), trust: .app)
-        view.updateNow()
+        let view = try rendered(source, width: 211, height: 400, trust: .app)
         let rasterizer = TextRasterizer()
         var texts: [(place: TextRasterizer.Place, box: TextBox)] = []
         view.runtime.root.forEachDescendant { if let place = TextRasterizer.Place($0), let box = $0.textLayout as? TextBox { texts.append((place, box.snapshot())) } }
@@ -1337,8 +1320,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
             Text("A text in one color that wraps onto several lines").font(size: 13)
         }.padding(7.3)
         """
-        let view = LoomView(document: try LoomCompiler.compile(source, trust: .app), frame: NSRect(x: 0, y: 0, width: 211, height: 400), trust: .app)
-        view.updateNow()
+        let view = try rendered(source, width: 211, height: 400, trust: .app)
         drawAhead(view)
         let rasterizer = TextRasterizer()
         var texts: [(place: TextRasterizer.Place, box: TextBox, layer: TextLayer)] = []
@@ -1393,8 +1375,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
     func testATextThatFillsItsLineDoesNotDecideTheWidthOfTheNextRows() throws {
         func text(_ width: CGFloat) throws -> (element: Element, box: TextBox) {
             let source = "VStack { Text(\"**Bold** and `code` in a text that wraps onto several lines\").markdown(.rich).font(size: 13).fillWidth() }"
-            let view = LoomView(document: try LoomCompiler.compile(source, trust: .app), frame: NSRect(x: 0, y: 0, width: width, height: 400), trust: .app)
-            view.updateNow()
+            let view = try rendered(source, width: width, height: 400, trust: .app)
             var found: (Element, TextBox)?
             view.runtime.root.forEachDescendant { if let box = $0.textLayout as? TextBox { found = ($0, box) } }
             return try XCTUnwrap(found)
@@ -1408,8 +1389,7 @@ final class LayerScrollPhysicsTests: XCTestCase {
     func testATextThatChangesItsColorsIsStillDrawnAheadInTheColorsOfItsKey() throws {
         let long = String(repeating: "**bold** and [a link](https://t.me) ", count: 30)
         let source = "VStack { for i in range(40) key i { Text(\"\\(i) \(long)\").markdown(.rich).font(size: 13).fillWidth() } }"
-        let view = LoomView(document: try LoomCompiler.compile(source, trust: .app), frame: NSRect(x: 0, y: 0, width: 400, height: 400), trust: .app)
-        view.updateNow()
+        let view = try rendered(source, width: 400, height: 400, trust: .app)
         drawAhead(view)
         var texts: [(place: TextRasterizer.Place, box: TextBox)] = []
         view.runtime.root.forEachDescendant { if let place = TextRasterizer.Place($0), let box = $0.textLayout as? TextBox { texts.append((place, box)) } }
@@ -1435,9 +1415,8 @@ final class LayerScrollPhysicsTests: XCTestCase {
     """
 
     private func makePhotoGrid(_ images: FakeImageSource, _ source: String = photoGrid) throws -> (LoomView, NSWindow, Element) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 400), images: images)
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 400))
+        let view = try loomView(source, width: 400, height: 400, images: images)
         window.contentView = view
         view.updateNow()
         view.layerScrollMotion.glide.now = { [unowned self] in self.clock }

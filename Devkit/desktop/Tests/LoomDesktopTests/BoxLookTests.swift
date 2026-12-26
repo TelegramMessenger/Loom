@@ -4,8 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class BoxLookTests: XCTestCase {
-    private let size = CGSize(width: 140, height: 90)
+final class BoxLookTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 140, height: 90) }
     private let boxes = [
         ("VStack { }.background(.card)", ".shadow(5)"),
         ("VStack { }.background(.card)", ".shadow(color: \"#ff0000\", radius: 4, x: 3, y: -2, opacity: 0.7)"),
@@ -21,15 +21,8 @@ final class BoxLookTests: XCTestCase {
         ("VStack { }.background(.card)", ".border(.accent, 3, dash: [6, 0, 2, 4]).gradient(colors: [])"),
     ]
 
-    private func screen(_ source: String, _ state: [String: Value] = [:]) throws -> Screen {
-        try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state)
-    }
-
     private func picture(_ screen: Screen, _ steps: [String] = []) throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["box.loom", "--scale", "2"] + steps + ["--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(screen, ["--scale", "2"] + steps)
     }
 
     private func box(_ screen: Screen, in size: CGSize? = nil) throws -> BoxLook? {
@@ -41,7 +34,7 @@ final class BoxLookTests: XCTestCase {
     }
 
     private func page(_ view: String, _ style: String = "") throws -> Screen {
-        try screen("""
+        try make("""
         state text = ""
         ZStack { \(view)\(style).frame(width: 80, height: 50).cornerRadius(9).id("box") }.fillWidth().fillHeight().background("#d0d0d0")
         """)
@@ -113,15 +106,15 @@ final class BoxLookTests: XCTestCase {
         XCTAssertEqual(try Set([")", ", x: 6)", ", y: 9)"].map(glow)).count, 3)
         for border in [".border(.red, wide ? 8 : 2, dash: [5, 3])", ".border(wide ? .red : .blue, 4, dash: [5, 3])"] {
             let source = "state wide = false\nZStack { VStack { }.frame(width: 80, height: 50)\(border).animation(.linear(duration: 2)) }.fillWidth().fillHeight().onTap { wide = true }.id(\"box\")"
-            let pictures = try [[], ["--tap", "box", "--wait", "1"], ["--tap", "box", "--wait", "3"]].map { try picture(screen(source), $0) }
+            let pictures = try [[], ["--tap", "box", "--wait", "1"], ["--tap", "box", "--wait", "3"]].map { try picture(make(source), $0) }
             XCTAssertEqual(Set(pictures).count, 3, border)
         }
     }
 
     func testTheGradientOfAResolvedBoxFollowsItsSize() throws {
         let source = "ZStack { VStack { }.fillWidth().fillHeight().gradient(colors: [\"accent\", \"card\"], angle: 30).id(\"box\") }.fillWidth().fillHeight()"
-        let shown = try screen(source), kept = try XCTUnwrap(box(shown, in: CGSize(width: 70, height: 60)))
-        XCTAssertEqual(try picture(shown), try picture(screen(source)))
+        let shown = try make(source), kept = try XCTUnwrap(box(shown, in: CGSize(width: 70, height: 60)))
+        XCTAssertEqual(try picture(shown), try picture(make(source)))
         XCTAssertTrue(try box(shown) === kept)
     }
 
@@ -136,9 +129,9 @@ final class BoxLookTests: XCTestCase {
                     .gradient(colors: [tone, "card"], angle: 30).shadow(color: tone, radius: edge * 2, opacity: 0.6).border(tone, \(line))
             }.fillWidth().fillHeight()
             """
-            let before = try picture(screen(source))
+            let before = try picture(make(source))
             for (state, dark) in changes {
-                let shown = try screen(source), fresh = try screen(source, state), kept = try XCTUnwrap(box(shown))
+                let shown = try make(source), fresh = try make(source, state), kept = try XCTUnwrap(box(shown))
                 XCTAssertTrue(try box(shown) === kept)
                 shown.show(state)
                 if dark { [shown, fresh].forEach { $0.repaint(dark: true) } }

@@ -28,7 +28,7 @@ final class HostEvent: LoomInputEvent {
     }
 }
 
-final class PortableMenuTests: XCTestCase {
+final class PortableMenuTests: HeldMotionTestCase {
     private static let source = """
     state items = []
     state selected = -1
@@ -38,26 +38,17 @@ final class PortableMenuTests: XCTestCase {
     """
     private var window = LoomViewWindow(size: CGSize(width: 600, height: 400))
     private let owner = LoomHostView(frame: CGRect(x: 20, y: 20, width: 100, height: 40))
-    private var picked: [[Int]] = [], closed = 0, held: [LoomMenuPresenter] = [], now = 0.0
+    private var picked: [[Int]] = [], closed = 0, held: [LoomMenuPresenter] = []
 
     override func setUp() {
         super.setUp()
-        now = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in self.now }
         window.root.addSubview(owner)
     }
 
     override func tearDown() {
         LoomMenuPanel.motion = nil
         LoomMenuPresenter.closeAll()
-        pass(1000)
-        LoomHostMotion.now = { LoomHostClock.now }
         super.tearDown()
-    }
-
-    private func pass(_ seconds: Double) {
-        now += seconds
-        LoomHostMotion.advance(to: now)
     }
 
     private func open(_ entries: [LoomMenuEntry], at point: CGPoint = CGPoint(x: 40, y: 50), _ backdrop: LoomMenuPanel.Backdrop = .veil, by mode: LoomMenuPresenter.AppearMode = .click,
@@ -399,7 +390,7 @@ final class PortableMenuTests: XCTestCase {
     }
 }
 
-final class PortableDocumentModalTests: XCTestCase {
+final class PortableDocumentModalTests: HeldMotionTestCase {
     private final class Content: LoomDocumentModalContent {
         let view: LoomPlatformView = LoomHostView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
         let chrome: Document
@@ -503,26 +494,16 @@ final class PortableDocumentModalTests: XCTestCase {
             .accessibility(role: "none").id("modal.motion.chrome")
     }.frame(width: bw, height: bh)
     """
-    private static var clock = max(LoomHostClock.now, LoomHostMotion.latest)
     private let window = LoomViewWindow(size: CGSize(width: 800, height: 600))
     private var content: Content!
 
     override func setUpWithError() throws {
         content = Content(try LoomCompiler.compile(Self.chrome))
-        Self.clock = max(Self.clock, LoomHostMotion.latest)
-        LoomHostMotion.now = { Self.clock }
     }
 
     override func tearDown() {
         for modal in LoomDocumentModal.presented { modal.dismiss(.noneDelayed(duration: 0)) }
-        wait(5)
-        LoomHostMotion.now = { LoomHostClock.now }
         super.tearDown()
-    }
-
-    private func wait(_ seconds: Double) {
-        Self.clock += seconds
-        LoomHostMotion.advance(to: Self.clock)
     }
 
     private func present(animated: Bool = true) -> LoomDocumentModal {
@@ -540,7 +521,7 @@ final class PortableDocumentModalTests: XCTestCase {
         XCTAssertTrue(window.focusTarget === content.view)
         XCTAssertLessThan(modal.rootView.shownOpacity, 0.1)
         XCTAssertFalse(content.events.contains("didAppear"))
-        wait(1)
+        pass(1)
         XCTAssertEqual(modal.rootView.shownOpacity, 1)
         XCTAssertTrue(content.events.contains("didAppear"))
     }
@@ -566,7 +547,7 @@ final class PortableDocumentModalTests: XCTestCase {
             content = Content(try LoomCompiler.compile(Self.chrome))
             let modal = present(), steps = modal.rootView.loomView.runtime.value(of: "entrance")
             modal.dismiss(.noneDelayed(duration: 0))
-            wait(5)
+            pass(5)
             return steps
         }
         let picture = try XCTUnwrap(LoomPixelImage(width: 1, height: 1, bytesPerRow: 4, pixels: [0, 0, 0, 255])), own = try entrance(from: nil)
@@ -590,7 +571,7 @@ final class PortableDocumentModalTests: XCTestCase {
         XCTAssertEqual(box.shownFrame.midY - rest.midY, 20, accuracy: 0.0001)
         XCTAssertEqual(box.shownFrame.width, 150, accuracy: 0.0001)
         XCTAssertEqual(box.shownFrame.height, 100, accuracy: 0.0001)
-        wait(0.4)
+        pass(0.4)
         XCTAssertEqual(box.shownOpacity, 0.5, accuracy: 0.0001)
         XCTAssertEqual(box.shownScale.width, 0.75, accuracy: 0.0001)
         XCTAssertEqual(box.shownScale.height, 0.75, accuracy: 0.0001)
@@ -606,16 +587,16 @@ final class PortableDocumentModalTests: XCTestCase {
         let box = modal.rootView.containerHost
         func appeared() -> Int { content.events.filter { $0 == "didAppear" }.count }
         XCTAssertEqual(appeared(), 0)
-        wait(0.4)
+        pass(0.4)
         XCTAssertEqual(appeared(), 0)
         XCTAssertEqual(box.shownScale.width, 0.75, accuracy: 0.0001)
-        wait(0.39)
+        pass(0.39)
         XCTAssertEqual(appeared(), 0)
-        wait(0.02)
+        pass(0.02)
         XCTAssertEqual(appeared(), 1)
         XCTAssertEqual(box.shownScale.width, 1, accuracy: 0.0001)
         XCTAssertEqual(box.shownFrame, modal.rootView.containerFrame)
-        wait(1)
+        pass(1)
         XCTAssertEqual(appeared(), 1)
     }
 
@@ -623,10 +604,10 @@ final class PortableDocumentModalTests: XCTestCase {
         let modal = present()
         let box = modal.rootView.containerHost
         let rest = modal.rootView.containerFrame
-        wait(1)
+        pass(1)
         XCTAssertEqual(box.shownFrame, rest)
         modal.dismiss()
-        wait(0.4)
+        pass(0.4)
         XCTAssertNotNil(modal.rootView.view.superview)
         XCTAssertNotNil(modal.content)
         XCTAssertEqual(box.shownOpacity, 0.5, accuracy: 0.0001)
@@ -635,10 +616,10 @@ final class PortableDocumentModalTests: XCTestCase {
         XCTAssertEqual(box.shownFrame.midY - rest.midY, 5, accuracy: 0.0001)
         XCTAssertEqual(box.shownFrame.width, rest.width * 0.875, accuracy: 0.0001)
         XCTAssertEqual(box.shownFrame.height, rest.height * 0.875, accuracy: 0.0001)
-        wait(0.39)
+        pass(0.39)
         XCTAssertNotNil(modal.rootView.view.superview)
         XCTAssertGreaterThan(box.shownOpacity, 0)
-        wait(0.02)
+        pass(0.02)
         XCTAssertNil(modal.rootView.view.superview)
         XCTAssertNil(modal.content)
         XCTAssertEqual(content.events.suffix(3), ["willDisappear", "didDisappear", "detach"])
@@ -655,7 +636,7 @@ final class PortableDocumentModalTests: XCTestCase {
         let modal = present()
         let box = modal.rootView.containerHost
         let rest = modal.rootView.containerFrame
-        wait(0.1)
+        pass(0.1)
         XCTAssertGreaterThan(box.shownOpacity, 0)
         XCTAssertLessThan(box.shownOpacity, 1)
         XCTAssertLessThan(box.shownScale.width, 1)
@@ -666,7 +647,7 @@ final class PortableDocumentModalTests: XCTestCase {
         XCTAssertEqual(box.shownScale.width, 1, accuracy: 0.0001)
         XCTAssertEqual(box.shownFrame, rest)
         XCTAssertEqual(content.events.filter { $0 == "didAppear" }.count, 0)
-        wait(0.4)
+        pass(0.4)
         XCTAssertEqual(content.events.filter { $0 == "didAppear" }.count, 0)
         XCTAssertEqual(modal.rootView.shownOpacity, 0, accuracy: 0.0001)
         XCTAssertEqual(box.shownOpacity, 0.5, accuracy: 0.0001)
@@ -674,10 +655,10 @@ final class PortableDocumentModalTests: XCTestCase {
         XCTAssertEqual(box.shownFrame.midX - rest.midX, 10, accuracy: 0.0001)
         XCTAssertEqual(box.shownFrame.midY - rest.midY, 5, accuracy: 0.0001)
         XCTAssertNotNil(modal.rootView.view.superview)
-        wait(0.39)
+        pass(0.39)
         XCTAssertNotNil(modal.rootView.view.superview)
         XCTAssertEqual(content.events.filter { $0 == "didAppear" }.count, 0)
-        wait(0.02)
+        pass(0.02)
         XCTAssertNil(modal.rootView.view.superview)
         XCTAssertNil(modal.content)
         XCTAssertEqual(content.events.filter { $0 == "didAppear" }.count, 0)
@@ -702,12 +683,12 @@ final class PortableDocumentModalTests: XCTestCase {
         XCTAssertEqual(box.shownScale, CGSize(width: 1, height: 1))
         XCTAssertEqual(box.shownOpacity, 1)
         XCTAssertEqual(modal.rootView.shownOpacity, 0, accuracy: 0.0001)
-        wait(0.1)
+        pass(0.1)
         XCTAssertEqual(box.shownFrame, rest)
         XCTAssertEqual(box.shownScale, CGSize(width: 1, height: 1))
         XCTAssertEqual(box.shownOpacity, 1)
         XCTAssertEqual(modal.rootView.shownOpacity, 0.5, accuracy: 0.0001)
-        wait(0.11)
+        pass(0.11)
         XCTAssertEqual(box.shownFrame, rest)
         XCTAssertEqual(box.shownScale, CGSize(width: 1, height: 1))
         XCTAssertEqual(box.shownOpacity, 1)
@@ -724,7 +705,7 @@ final class PortableDocumentModalTests: XCTestCase {
         XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
         XCTAssertTrue(top.isClosing)
         XCTAssertFalse(below.isClosing)
-        wait(1)
+        pass(1)
         XCTAssertNil(content.view.window)
         XCTAssertEqual(content.events.suffix(3), ["willDisappear", "didDisappear", "detach"])
         XCTAssertNotNil(first.view.window)
@@ -746,11 +727,11 @@ final class PortableDocumentModalTests: XCTestCase {
         let top = present(animated: false)
         XCTAssertTrue(window.focusTarget === content.view)
         XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
-        wait(1)
+        pass(1)
         XCTAssertTrue(top.isClosing)
         XCTAssertTrue(window.focusTarget === below.content?.view)
         XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
-        wait(1)
+        pass(1)
         XCTAssertTrue(below.isClosing)
         let input = try XCTUnwrap(window.focusedTextInput?.documentTextInput)
         LoomTypesetEditor.pastesText = { "message" }
@@ -768,7 +749,7 @@ final class PortableDocumentModalTests: XCTestCase {
         XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
         XCTAssertTrue(window.send(HostEvent(.keyDown, in: window, key: 53)))
         XCTAssertTrue(second.isClosing && first.isClosing)
-        wait(1)
+        pass(1)
         XCTAssertTrue(window.focusTarget === field)
     }
 
@@ -789,7 +770,7 @@ final class PortableDocumentModalTests: XCTestCase {
             modal.dismiss()
             view.runtime.set("locked", .bool(locked))
             view.updateNow()
-            wait(1)
+            pass(1)
             XCTAssertEqual(view.focusedFieldId, locked ? nil : "field")
         }
     }
@@ -805,7 +786,7 @@ final class PortableDocumentModalTests: XCTestCase {
         first.detach()
         replacement.attach(to: view)
         defer { replacement.detach() }
-        wait(1)
+        pass(1)
         XCTAssertNil(window.focusedTextInput)
     }
 
@@ -817,7 +798,7 @@ final class PortableDocumentModalTests: XCTestCase {
         let modal = present(animated: false)
         modal.dismiss()
         window.makeFirstResponder(next)
-        wait(1)
+        pass(1)
         XCTAssertTrue(window.focusTarget === next)
     }
 
@@ -837,7 +818,7 @@ final class PortableDocumentModalTests: XCTestCase {
             let modal = present(animated: false)
             modal.dismiss()
             change()
-            wait(1)
+            pass(1)
             XCTAssertNil(window.focusTarget)
             XCTAssertNil(other.focusTarget)
         }
@@ -855,7 +836,7 @@ final class PortableDocumentModalTests: XCTestCase {
             XCTAssertTrue(window.focusTarget === field)
             window.makeFirstResponder(nil)
             modal.dismiss()
-            wait(1)
+            pass(1)
             XCTAssertNil(window.focusTarget)
         }
     }
@@ -869,7 +850,7 @@ final class PortableDocumentModalTests: XCTestCase {
         content = Content(content.chrome)
         content.modalTraits.focus = false
         let replacement = present(animated: false)
-        wait(1)
+        pass(1)
         XCTAssertFalse(replacement.isClosing)
         XCTAssertNil(window.focusTarget)
     }

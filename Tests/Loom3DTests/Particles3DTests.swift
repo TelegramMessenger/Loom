@@ -6,12 +6,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class Particles3DTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class Particles3DTests: Loom3DTestCase {
     func testCompilerChecksParticlesAndTheWeatherModuleCompiles() throws {
         XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\") { Particles3D(count: 500, velocity: [[0, -2, 0], [0, -1, 0]], glyphs: \"*\", collide: true, splash: \".,\") }.frame(height: 100)"))
         XCTAssertThrowsError(try LoomCompiler.compile("Scene3D(background: \"#000\") { Particles3D(count: 50000) }.frame(height: 100)"))
@@ -33,8 +28,7 @@ final class Particles3DTests: XCTestCase {
             weather.Dust()
         }.frame(width: 300, height: 200)
         """
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        let view = try loomView(source, width: 300, height: 200)
         view.startSources()
         view.updateNow()
         let scene = try XCTUnwrap(view.plugin(LoomScenePlugin.self)).scene

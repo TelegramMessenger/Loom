@@ -6,21 +6,17 @@ import Metal
 import XCTest
 
 final class LoomContextInkTests: XCTestCase {
-    func testArtworkMaskUsesOnlyTheNamedSubtreeAndTheGuideFrame() throws {
-        let document = try LoomCompiler.compile("""
+    func testArtworkImageUsesOnlyTheNamedSubtree() throws {
+        let view = try loomView("""
         ZStack(alignment: .topLeading) {
             Rect().fill("#00ff00").frame(width: 240, height: 140)
             ZStack(alignment: .topLeading) {
                 Rect().frame(width: 128, height: 128).gradient(type: "radial", colors: ["white", "white", "clear"], stops: [0, 0.78, 1])
                     .offset(x: 10, y: 5).id("disc")
-                ZStack {}.frame(width: 400, height: 400).offset(x: -80, y: -155).id("guide")
             }.frame(width: 240, height: 140).opacity(0)
         }.frame(width: 240, height: 140)
-        """)
-        let view = LoomView(document: document, theme: .light, frame: CGRect(x: 0, y: 0, width: 240, height: 140), trust: .app)
-        let mask = try XCTUnwrap(view.artworkMask(source: "disc", placement: "guide"))
-        XCTAssertEqual(mask.frame, CGRect(x: -80, y: -155, width: 400, height: 400))
-        let bitmap = NSBitmapImageRep(cgImage: mask.contents as! CGImage)
+        """, width: 240, height: 140, trust: .app)
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(view.artworkImage(source: "disc", scale: 1)))
         XCTAssertEqual(bitmap.pixelsWide, 128)
         XCTAssertEqual(bitmap.colorAt(x: 64, y: 64)?.alphaComponent, 1)
         XCTAssertEqual(bitmap.colorAt(x: 1, y: 1)?.alphaComponent, 0)
@@ -28,7 +24,7 @@ final class LoomContextInkTests: XCTestCase {
         XCTAssertEqual(scaled.width, 256)
         XCTAssertNil(view.artworkImage(source: "disc", scale: 0))
         XCTAssertNil(view.artworkImage(source: "disc", scale: .infinity))
-        XCTAssertNil(view.artworkMask(source: "unknown", placement: "guide"))
+        XCTAssertNil(view.artworkImage(source: "unknown", scale: 1))
     }
 
     func testKernedArtworkUsesTheMeasuredWidth() throws {
@@ -881,27 +877,6 @@ final class LoomContextInkTests: XCTestCase {
             let b = try XCTUnwrap(expected.colorAt(x: 120 + distance, y: 80)).redComponent
             XCTAssertEqual(a, b, accuracy: 0.04, "\(distance) px from the edge")
         }
-    }
-
-    private func coreAnimationImage(of layer: CALayer) throws -> NSBitmapImageRep {
-        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else { throw XCTSkip("no Metal device") }
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: Int(layer.bounds.width), height: Int(layer.bounds.height), mipmapped: false)
-        descriptor.usage = [.renderTarget, .shaderRead]
-        let texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
-        let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
-        let renderer = CARenderer(mtlTexture: texture, options: [kCARendererColorSpace: space, kCARendererMetalCommandQueue: queue])
-        renderer.layer = layer
-        renderer.bounds = layer.bounds
-        CATransaction.flush()
-        renderer.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
-        renderer.addUpdate(layer.bounds)
-        renderer.render()
-        renderer.endFrame()
-        let done = try XCTUnwrap(queue.makeCommandBuffer())
-        done.commit()
-        done.waitUntilCompleted()
-        let image = try XCTUnwrap(CIImage(mtlTexture: texture, options: [.colorSpace: space]))
-        return NSBitmapImageRep(cgImage: try XCTUnwrap(CIContext().createCGImage(image, from: image.extent, format: .RGBA8, colorSpace: space)))
     }
 
     private func shadowInk(_ source: String) throws -> LoomContextInk {

@@ -20,11 +20,7 @@ final class GPUIMirrorTracksTests: XCTestCase {
     override func tearDown() { renderer?.layer = nil }
 
     private func basic(_ path: String, _ from: Any?, _ to: Any?, _ timing: CAMediaTimingFunctionName? = nil) -> CABasicAnimation {
-        let animation = CABasicAnimation(keyPath: path)
-        animation.fromValue = from
-        animation.toValue = to
-        animation.duration = 1
-        animation.timingFunction = timing.map(CAMediaTimingFunction.init(name:))
+        let animation = CABasicAnimation(path, from: from, to: to, seconds: 1, curve: timing.map(CAMediaTimingFunction.init(name:)))
         return animation
     }
 
@@ -41,10 +37,7 @@ final class GPUIMirrorTracksTests: XCTestCase {
     }
 
     private func frames(_ path: String, _ values: [Any], times: [NSNumber]? = nil) -> CAKeyframeAnimation {
-        let animation = CAKeyframeAnimation(keyPath: path)
-        animation.values = values
-        animation.keyTimes = times
-        animation.duration = 1
+        let animation = CAKeyframeAnimation(path, values: values, times: times, seconds: 1)
         return animation
     }
 

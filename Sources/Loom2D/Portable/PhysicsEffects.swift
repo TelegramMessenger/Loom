@@ -13,18 +13,6 @@ public struct P2ParticleSample: Equatable {
     public var rgb: UInt32
     public var alpha: Float
     public var shape: UInt32
-
-    public init(px: Float, py: Float, axx: Float, axy: Float, ayx: Float, ayy: Float, rgb: UInt32, alpha: Float, shape: UInt32) {
-        self.px = px
-        self.py = py
-        self.axx = axx
-        self.axy = axy
-        self.ayx = ayx
-        self.ayy = ayy
-        self.rgb = rgb
-        self.alpha = alpha
-        self.shape = shape
-    }
 }
 
 public struct P2LetterTransform: Equatable {

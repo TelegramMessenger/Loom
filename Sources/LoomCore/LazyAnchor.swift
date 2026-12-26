@@ -6,13 +6,6 @@ public struct LoomLazyAnchor {
     public let path: [Int]
     public let origin: Element
 
-    public init(list: Element?, key: Value, path: [Int], origin: Element) {
-        self.list = list
-        self.key = key
-        self.path = path
-        self.origin = origin
-    }
-
     public static func capture(for element: Element, in runtime: LoomRuntime) -> LoomLazyAnchor? {
         var path: [Int] = []
         var current = element

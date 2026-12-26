@@ -23,8 +23,6 @@ final class PortableScrollFlightTests: XCTestCase {
         }
     }
 
-    private func numbers(_ keys: [Int]) -> Value { .list(keys.map { .int($0) }) }
-
     private func open(_ count: Int = 5000, at offset: CGFloat = 0, row: String = "Rect().fillWidth().frame(height: 20)", scroller: String = "ScrollView") throws -> (view: LoomView, list: Element) {
         let source = """
         state rows = []

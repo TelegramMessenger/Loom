@@ -5,13 +5,6 @@ public struct LoomScrollBendStrip: Equatable, Sendable {
     public let position: CGPoint
     public let transform: LoomTransform3D
     public let portalFrame: CGRect
-
-    public init(bounds: CGRect, position: CGPoint, transform: LoomTransform3D, portalFrame: CGRect) {
-        self.bounds = bounds
-        self.position = position
-        self.transform = transform
-        self.portalFrame = portalFrame
-    }
 }
 
 public struct LoomScrollBendLayout: Equatable, Sendable {

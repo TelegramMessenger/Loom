@@ -71,21 +71,9 @@ private func pipelineCases() throws -> [PipelineCase] {
     }
 }
 
-final class AppKitTrackpadPipelineTests: XCTestCase {
-    private var ignoredOcclusion = false
+final class AppKitTrackpadPipelineTests: VisibleWindowTestCase {
     private var clock = 1000.0
     private let frame = 1.0 / 120
-
-    override func setUp() {
-        super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-    }
-
-    override func tearDown() {
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        super.tearDown()
-    }
 
     private func make(documentHeight: Double, clipHeight: Double) throws -> (LoomView, NSWindow, Element, ScrollLayer) {
         let rows = Int(documentHeight / 40)
@@ -96,9 +84,8 @@ final class AppKitTrackpadPipelineTests: XCTestCase {
             }
         }
         """
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: clipHeight), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: clipHeight))
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: clipHeight))
+        let view = try loomView(source, width: 300, height: clipHeight)
         view.hostedViewsFollowScroll = true
         window.contentView = view
         view.updateNow()

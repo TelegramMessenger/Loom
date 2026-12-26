@@ -48,12 +48,7 @@ struct LoomGlyphAtlas {
         let ctx = bitmap.context
         ctx.translateBy(x: 0, y: CGFloat(plan.height))
         ctx.scaleBy(x: 1, y: -1)
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSubpixelPositioning(true)
-        ctx.setShouldSubpixelPositionFonts(true)
-        ctx.setAllowsFontSmoothing(smooth)
-        ctx.setShouldSmoothFonts(smooth)
+        ctx.configureGlyphs(smooth: smooth)
         ctx.setFillColor(color)
         ctx.setStrokeColor(color)
         let h = box.size.height

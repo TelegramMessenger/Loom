@@ -30,8 +30,7 @@ public extension LoomScrollRequest {
             return .init(scroll: element, offset: element.leadingScrollOffset(offset), sticksToBottom: false)
         case let .by(delta):
             guard element.kind.isScroll else { return nil }
-            let position = goal ?? (element.kind == .hscroll ? element.scrollOffset.x : element.scrollOffset.y)
-            let current = element.kind == .hscroll ? element.leadingScrollOffset(position) : position
+            let current = element.leadingScrollOffset(goal ?? element.scrollPosition)
             return .init(scroll: element, offset: element.leadingScrollOffset(current + delta), sticksToBottom: false)
         case let .anchor(anchor, _) where element.kind.isScroll:
             return edge(of: element, isEnd: LoomScrollTargeting.isEndAnchor(anchor))
@@ -66,11 +65,7 @@ public extension LoomScrollRequest {
     }
 
     private func edge(of scroll: Element, isEnd: Bool) -> LoomScrollDestination {
-        guard scroll.kind == .hscroll else {
-            return .init(scroll: scroll, offset: isEnd ? scroll.maxScrollOffset : 0, sticksToBottom: isEnd)
-        }
-        let end = max(0, scroll.contentSize.width - scroll.frame.width)
-        return .init(scroll: scroll, offset: scroll.leadingScrollOffset(isEnd ? end : 0), sticksToBottom: false)
+        .init(scroll: scroll, offset: scroll.leadingScrollOffset(isEnd ? scroll.furthestScrollOffset : 0), sticksToBottom: isEnd && scroll.kind == .scroll)
     }
 
     private func nearest(to element: Element, where matches: (Element) -> Bool) -> Element? {

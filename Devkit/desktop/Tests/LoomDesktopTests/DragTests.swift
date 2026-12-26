@@ -4,20 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class DragTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-    private var events: [String] = []
-
-    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
-
+final class DragTests: ScreenTestCase {
     private func drag(_ screen: Screen, _ points: CGPoint..., modifiers: UInt32 = 0) -> [String] {
         events = []
         screen.down(points[0], button: 0, clicks: 1, modifiers: modifiers)
@@ -51,8 +38,7 @@ final class DragTests: XCTestCase {
         XCTAssertEqual(drag(screen, start, next), ["drag 1 false true", "drag 1 true false"])
         XCTAssertEqual(drag(screen, start, start), ["tap"])
         events = []
-        screen.down(start, button: 0, clicks: 1, modifiers: 0)
-        screen.up(next, button: 0, clicks: 1, modifiers: 0)
+        screen.click(start, to: next)
         XCTAssertEqual(events, ["drag 1 true true"])
     }
 
@@ -78,8 +64,7 @@ final class DragTests: XCTestCase {
         XCTAssertEqual(press(125, by: 0), ["plain"])
         XCTAssertEqual(press(125, by: 1), [])
         events = []
-        screen.down(CGPoint(x: 100, y: 25), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 101, y: 25), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 100, y: 25), to: CGPoint(x: 101, y: 25))
         XCTAssertEqual(events, ["drag 1 true"])
         screen.dragThreshold = 10
         XCTAssertEqual(press(25, by: 9), ["tap"])

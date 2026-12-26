@@ -348,9 +348,4 @@ public struct RadialBodyKey: Hashable {
 public struct RadialRingKey: Hashable {
     public var alpha: CGFloat
     public var progress: CGFloat
-
-    public init(alpha: CGFloat, progress: CGFloat) {
-        self.alpha = alpha
-        self.progress = progress
-    }
 }

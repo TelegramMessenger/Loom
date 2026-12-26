@@ -4,8 +4,8 @@ import LoomCompiler
 @testable import LoomCore
 import XCTest
 
-final class VoiceBlobTests: XCTestCase {
-    private let size = CGSize(width: 100, height: 100)
+final class VoiceBlobTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 100, height: 100) }
 
     private func wakes(_ body: String, at times: [Double], reduceMotion: Bool = false) throws -> [Double?] {
         let images = try Images(icons: nil, media: nil)
@@ -45,11 +45,8 @@ final class VoiceBlobTests: XCTestCase {
     }
 
     private func shot(_ body: String, wait: Double = 1, state: [String: Value] = [:]) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: size, state: state)
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["blob.loom", "--wait", String(wait), "--shot", file.path])))
-        return try Data(contentsOf: file)
+        let screen = try make(body, state)
+        return try pictureData(screen, ["--wait", String(wait)])
     }
 
     func testTheDocumentsReducedMotionHoldsTheBlobStill() throws {

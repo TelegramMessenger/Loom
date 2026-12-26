@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ChatHistoryScrollOwnerTests: XCTestCase {
+final class ChatHistoryScrollOwnerTests: LoomUITestCase {
     static let behaviour = [
         "the chat history list (bottom-anchored, every row at the table's exact height) is the only scroller; the legacy table clip is a projection of its offset",
         "a drag selection autoscrolls the visible Loom clip: a pointer inside the viewport never moves the history, a pointer past an edge moves it by a small step toward that edge (AppKit adds a hot zone where a view edge meets a screen edge, as for the legacy table; the fixture window sits in the middle of the screen)",
@@ -13,14 +13,6 @@ final class ChatHistoryScrollOwnerTests: XCTestCase {
         "the open position set before the first display stays put afterwards",
         "older history merged above keeps the visible message at the same place (E-138 anchor on the row key)",
     ]
-
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
 
     private static func height(_ k: Int) -> Double {
         Double(40 + (k * 37) % 90)
@@ -31,24 +23,20 @@ final class ChatHistoryScrollOwnerTests: XCTestCase {
     }
 
     private func make(keys: ClosedRange<Int>, show: Bool = true, before: ((LoomView) -> Void)? = nil) throws -> (LoomView, NSWindow) {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         ScrollView(anchor: .bottom) {
             List(spacing: 0) {
                 for row in rows key row.k { Rect().fill("#3366cc").frame(height: row.h).fillWidth().id("m\\(row.k)") }
             }
         }.fillWidth().fillHeight()
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400, encoded: true)
         view.hostedViewsFollowScroll = true
         view.runtime.rowHeightHint = { _, item in
             guard case let .record(r) = item, let h = r["h"]?.asDouble else { return nil }
             return CGFloat(h)
         }
-        let window = NSWindow(contentRect: ChatHistoryScrollOwnerTests.awayFromScreenEdges(NSSize(width: 300, height: 400)), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let window = keepWindow(view, frame: ChatHistoryScrollOwnerTests.awayFromScreenEdges(NSSize(width: 300, height: 400)))
         view.runtime.set("rows", rows(keys))
         view.updateNow()
         before?(view)
@@ -125,10 +113,7 @@ final class ChatHistoryScrollOwnerTests: XCTestCase {
         let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         let document = NSView(frame: NSRect(x: 0, y: 0, width: 300, height: 6000))
         scrollView.documentView = document
-        let window = NSWindow(contentRect: ChatHistoryScrollOwnerTests.awayFromScreenEdges(scrollView.frame.size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = scrollView
-        windows.append(window)
+        let window = keepWindow(scrollView, frame: ChatHistoryScrollOwnerTests.awayFromScreenEdges(scrollView.frame.size))
         window.orderFrontRegardless()
         scrollView.contentView.scroll(to: NSMakePoint(0, 3000))
         scrollView.contentView.autoscroll(with: try drag(window, NSMakePoint(150, 200)))
@@ -204,7 +189,7 @@ final class ChatHistoryScrollOwnerTests: XCTestCase {
     }
 
     func testStagedOpenKeepsVisibleEmojiReactionsAndPhotosMounted() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         state stagedExpansion = 0
         ScrollView(anchor: .bottom) {
@@ -218,8 +203,7 @@ final class ChatHistoryScrollOwnerTests: XCTestCase {
                 }
             }
         }.fillWidth().fillHeight()
-        """)
-        let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400)
         view.hostedViewsFollowScroll = true
         view.renderMargins = (0, 0)
         view.structuralAnimation = 0

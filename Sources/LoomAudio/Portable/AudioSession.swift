@@ -12,7 +12,6 @@ public struct LoomAudioStats {
     public var updates = 0
     public var lastUpdateMicros = 0.0
     public var maxUpdateMicros = 0.0
-    public init() {}
 }
 
 final class LoomAudioVoice {

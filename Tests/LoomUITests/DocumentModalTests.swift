@@ -98,9 +98,7 @@ final class DocumentModalTests: XCTestCase {
 
     private func close(_ modal: LoomDocumentModal) {
         modal.dismiss(.noneDelayed(duration: 0))
-        let closed = expectation(description: "closed")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { closed.fulfill() }
-        wait(for: [closed], timeout: 5)
+        awaitMain(after: 0.05)
     }
 
     func testDismissingStackedModalsRestoresTheResponderInTheirWindow() throws {

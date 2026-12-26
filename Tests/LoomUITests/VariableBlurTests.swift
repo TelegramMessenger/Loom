@@ -6,10 +6,8 @@ import XCTest
 
 final class VariableBlurTests: XCTestCase {
     private func render(_ source: String) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = view
+        let view = try loomView(source, width: 300, height: 300, encoded: true)
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
     }
@@ -135,7 +133,7 @@ final class GlassAncestorPressTests: XCTestCase {
 
 final class BounceScaleTests: XCTestCase {
     func testBounceStartsAtTheGivenScale() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state on = false
         on show() { on = true }
         ZStack {
@@ -143,10 +141,8 @@ final class BounceScaleTests: XCTestCase {
                 Rect().frame(width: 40, height: 40).transition("bounce@0.5").id("pill")
             }
         }
-        """).encoded())
-        let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = view
+        """, width: 100, height: 100, encoded: true)
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         XCTAssertTrue(view.handle("show"))
         view.updateNow()

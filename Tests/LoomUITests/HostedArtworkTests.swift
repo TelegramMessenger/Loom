@@ -24,9 +24,7 @@ final class HostedArtworkTests: XCTestCase {
         let artwork = RecordingArtwork()
         let doc = try Document(data: LoomCompiler.compile("state shown = true\nVStack(spacing: 0) { if shown { Media(\"art\").frame(width: 24, height: 16) } }").encoded())
         let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 100, height: 60), layers: { _ in artwork })
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         XCTAssertEqual(artwork.sizes.last, CGSize(width: 24, height: 16))
         XCTAssertTrue(artwork.host === view && artwork.hosts == 1)

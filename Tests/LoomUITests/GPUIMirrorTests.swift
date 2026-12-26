@@ -37,22 +37,10 @@ final class GPUIRecordingSink: GPUIDisplaySink {
     var images: [GPUIImage] { items.compactMap { if case let .image(image) = $0 { return image } else { return nil } } }
 }
 
-final class GPUIMirrorTests: XCTestCase {
+final class GPUIMirrorTests: GPUIMirrorTestCase {
     private let red: UInt32 = 0xFF0000FF
     private let green: UInt32 = 0x00FF00FF
     private let blue: UInt32 = 0x0000FFFF
-    private var root = CALayer()
-    private var mirror = GPUIMirror()
-    private var sink = GPUIRecordingSink()
-
-    override func setUp() {
-        root = CALayer()
-        root.isGeometryFlipped = true
-        root.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
-        mirror = GPUIMirror()
-        mirror.hook = nil
-        sink = GPUIRecordingSink()
-    }
 
     private func color(_ value: UInt32) -> CGColor {
         CGColor(srgbRed: CGFloat(value >> 24) / 255, green: CGFloat(value >> 16 & 0xFF) / 255, blue: CGFloat(value >> 8 & 0xFF) / 255, alpha: CGFloat(value & 0xFF) / 255)
@@ -1117,8 +1105,7 @@ final class GPUIMirrorTests: XCTestCase {
 
     func testGlassPaintsOneRoundedFillAndContainersPaintNothing() throws {
         guard #available(macOS 26.0, *) else { throw XCTSkip("needs Liquid Glass") }
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 300, height: 200), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
         let host = NSView(frame: CGRect(x: 0, y: 0, width: 300, height: 200))
         host.wantsLayer = true
         window.contentView = host
@@ -1169,8 +1156,7 @@ final class GPUIMirrorTests: XCTestCase {
     }
 
     func testTextViewsAreNative() {
-        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         let host = NSView(frame: CGRect(x: 0, y: 0, width: 100, height: 100))
         host.wantsLayer = true
         window.contentView = host
@@ -1193,10 +1179,7 @@ final class GPUIMirrorTests: XCTestCase {
         let layer = box(0, 0, 10, 10, red)
         layer.speed = 0
         layer.timeOffset = 1
-        let move = CABasicAnimation(keyPath: "position.x")
-        move.fromValue = 5
-        move.toValue = 105
-        move.duration = 1
+        let move = CABasicAnimation("position.x", from: 5, to: 105, seconds: 1)
         move.timeOffset = 0.5
         layer.add(move, forKey: "move")
         CATransaction.flush()
@@ -1244,9 +1227,7 @@ final class GPUIMirrorTests: XCTestCase {
     }
 
     private func basic(_ path: String, _ from: Any?, _ to: Any?) -> CABasicAnimation {
-        let animation = CABasicAnimation(keyPath: path)
-        animation.fromValue = from
-        animation.toValue = to
+        let animation = CABasicAnimation(path, from: from, to: to)
         return animation
     }
 
@@ -1971,14 +1952,6 @@ final class GPUIMirrorTests: XCTestCase {
         XCTAssertEqual(loom.compactMap { if case let .quad(q) = $0 { return q } else { return nil } },
                        plain.compactMap { if case let .quad(q) = $0 { return q } else { return nil } })
         LoomCaches.purge()
-    }
-
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ state >> 29
-        }
     }
 }
 #endif

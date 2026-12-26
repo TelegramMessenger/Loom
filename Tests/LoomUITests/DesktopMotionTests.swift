@@ -5,8 +5,7 @@ import XCTest
 import LoomNavigation
 @testable import LoomUI
 
-@MainActor final class DesktopMotionTests: XCTestCase {
-    var windows: [NSWindow] = []
+final class DesktopMotionTests: LoomUITestCase {
     var savedReduce: (() -> Bool)?
 
     override func setUp() {
@@ -18,8 +17,7 @@ import LoomNavigation
         if let savedReduce { LoomDrawer.reducesMotion = savedReduce }
         LoomMenuPanel.motion = nil
         LoomNavigationStage.sectionMotion = nil
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
+        super.tearDown()
     }
 
     static func easeOutCirc(_ t: Double) -> Double { (1 - (1 - t) * (1 - t)).squareRoot() }
@@ -46,8 +44,7 @@ import LoomNavigation
     }
 
     private func parent(width: CGFloat = 800) -> NSView {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: width, height: 500))
         let root = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 500))
         window.contentView = root
         windows.append(window)
@@ -55,7 +52,7 @@ import LoomNavigation
     }
 
     func testOpposingSlidesKeepTheSelectionBarEdgesTogether() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state selected = false
         ZStack {
             if selected {
@@ -64,7 +61,7 @@ import LoomNavigation
                 Rect().frame(width: 380, height: 54).background("#334455").transition("|slideBottom/0.15/easeOutCirc").id("normal")
             }
         }.frame(width: 380, height: 54).clip()
-        """), frame: CGRect(x: 0, y: 0, width: 380, height: 54))
+        """, width: 380, height: 54)
         parent().addSubview(view)
         view.updateNow()
         let normal = try XCTUnwrap(view.element(id: "normal")?.renderObject as? LoomLayer)

@@ -28,11 +28,7 @@ final class VectorPictureTests: XCTestCase {
     private func shot(_ body: String, size: (Int, Int) = (100, 100), _ modifiers: String = "") throws -> Data {
         let svg = "<svg viewBox='0 0 100 100' preserveAspectRatio='none'>\(shades)\(body)</svg>"
         let source = "ZStack { Svg(\"\"\"\(svg)\"\"\").frame(width: \(size.0), height: \(size.1))\(modifiers) }.frame(width: 200, height: 100)"
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 200, height: 100), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["picture.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(source, CGSize(width: 200, height: 100))
     }
 
     func testBlurAndShadowsArePainted() throws {

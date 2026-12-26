@@ -6,14 +6,7 @@ import XCTest
 
 final class NestedCullingTests: XCTestCase {
     func makeView(_ source: String, height: CGFloat = 600) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 400, height: height))
-        view.updateNow()
-        return view
-    }
-
-    func pumpIdle(_ view: LoomView) {
-        for _ in 0..<20 { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.002)) }
+        return try rendered(source, width: 400, height: height, encoded: true)
     }
 
     func texts(_ view: LoomView) -> [Element] {

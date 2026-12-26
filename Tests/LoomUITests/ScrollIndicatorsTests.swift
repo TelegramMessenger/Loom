@@ -4,20 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ScrollIndicatorsTests: XCTestCase {
-    private var ignoredOcclusion = false
-
-    override func setUp() {
-        super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-    }
-
-    override func tearDown() {
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        super.tearDown()
-    }
-
+final class ScrollIndicatorsTests: VisibleWindowTestCase {
     private func make(_ modifier: String) throws -> (LoomView, NSWindow) {
         let source = """
         state count = 60
@@ -27,9 +14,8 @@ final class ScrollIndicatorsTests: XCTestCase {
             }
         }\(modifier)
         """
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400)
         window.contentView = view
         view.updateNow()
         return (view, window)
@@ -97,10 +83,9 @@ final class ScrollIndicatorsTests: XCTestCase {
             }
         }.scrollIndicators(shown)
         """
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         defer { window.close() }
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400)
         window.contentView = view
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())

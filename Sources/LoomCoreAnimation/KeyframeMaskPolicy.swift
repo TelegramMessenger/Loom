@@ -3,11 +3,6 @@ import Foundation
 public struct MaskAnimationBeginTimePlan: Equatable {
     public let beginTime: Double?
     public let fillModeBackwards: Bool
-
-    public init(beginTime: Double?, fillModeBackwards: Bool) {
-        self.beginTime = beginTime
-        self.fillModeBackwards = fillModeBackwards
-    }
 }
 
 public enum LoomKeyframeMaskPolicy {

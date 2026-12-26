@@ -14,9 +14,7 @@ final class ReorderActivityTests: XCTestCase {
             }.onMove { emit("move", from, to) }
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app)
-        view.updateNow()
-        return view
+        return try rendered(source, width: 200, height: 120, trust: .app)
     }
 
     func testIdlePendingCancelAndUnclaimedRelease() throws {
@@ -80,8 +78,7 @@ final class ReorderActivityTests: XCTestCase {
             }.onMove { emit("move", from, to) }
         }.busy(pending)
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app)
-        view.updateNow()
+        let view = try rendered(source, width: 200, height: 120, trust: .app)
         var events: [String] = []
         view.onEmit = { name, _ in events.append(name) }
         for dragging in [false, true] {
@@ -106,8 +103,7 @@ final class ReorderActivityTests: XCTestCase {
             }.onMove { emit("move", from, to) }
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app)
-        view.updateNow()
+        let view = try rendered(source, width: 200, height: 120, trust: .app)
         var events: [String] = []
         view.onEmit = { name, args in events.append(name + ":" + args.map { $0.text }.joined(separator: ",")) }
         view.reorderMouseDown(CGPoint(x: 20, y: 20))
@@ -157,7 +153,7 @@ final class ReorderActivityTests: XCTestCase {
         on count(value) { rows[3].count = value }
         \(lazy ? "ScrollView { List(spacing: 0) { \(rows) } }" : "VStack(spacing: 0) { \(rows) }")
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: CGRect(x: 0, y: 0, width: 200, height: 160), trust: .app)
+        let view = try loomView(source, width: 200, height: 160, trust: .app)
         view.onEmit = { name, args in moved(name + ":" + args.map { $0.text }.joined(separator: ",")) }
         view.updateNow()
         return view

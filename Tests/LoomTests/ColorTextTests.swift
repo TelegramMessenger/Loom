@@ -82,14 +82,13 @@ final class ColorTextTests: XCTestCase {
     }
 
     func testClearTextAndBordersAreTransparentInsteadOfDefault() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state shown = false
         VStack {
             Text("Badge").color(shown ? .accent : .clear).border(shown ? .accent : .clear, 2)
             Text("Plain").color(shown ? .accent : nil)
         }.color(.red)
         """)
-        let runtime = LoomRuntime(document: document)
         let badge = runtime.root.children[0], plain = runtime.root.children[1]
         XCTAssertEqual(badge.effectiveForeground, .rgba(0))
         XCTAssertEqual(badge.style.borderColor, .rgba(0))

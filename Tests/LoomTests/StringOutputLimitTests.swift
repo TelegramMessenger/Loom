@@ -4,14 +4,13 @@ import XCTest
 
 final class StringOutputLimitTests: XCTestCase {
     private func runtime() throws -> LoomRuntime {
-        let doc = try LoomCompiler.compile("""
+        return try loomRuntime("""
         state output = nil
         on merge(items, separator) { output = join(items, separator) }
         on countItems(n, form) { output = plural(n, form) }
         on translate(template, text) { output = l10n(template, text) }
         Text("")
-        """)
-        return LoomRuntime(document: doc, trust: .app)
+        """, trust: .app)
     }
 
     func testJoinCountsOnlyInsertedSeparators() throws {

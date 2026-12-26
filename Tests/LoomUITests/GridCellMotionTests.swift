@@ -4,16 +4,9 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class GridCellMotionTests: XCTestCase {
+final class GridCellMotionTests: LoomUITestCase {
     private static let faces = ["😀", "🐻", "🍔", "⚽️", "🚗", "💡", "🔣", "Ab", "жук", "👩‍👩‍👧"]
     private let size = CGSize(width: 367, height: 400)
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
 
     private func make(_ count: Int = 400, flattens: Bool = true, dark: Bool = false, boxed: Bool = false) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile("""
@@ -62,9 +55,7 @@ final class GridCellMotionTests: XCTestCase {
     private func wait(_ seconds: Double) { RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds)) }
 
     private func open(_ view: LoomView) {
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         window.orderFrontRegardless()
         windows.append(window)
         CATransaction.flush()

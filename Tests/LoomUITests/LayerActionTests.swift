@@ -24,10 +24,7 @@ final class LayerActionTests: XCTestCase {
         let layer = CALayer()
         for _ in 0..<3 {
             layer.actions = ["opacity": CABasicAnimation(keyPath: "opacity")]
-            let animation = CABasicAnimation(keyPath: "position")
-            animation.fromValue = NSValue(point: .zero)
-            animation.toValue = NSValue(point: NSPoint(x: 10, y: 20))
-            animation.duration = 20
+            let animation = CABasicAnimation("position", from: NSValue(point: .zero), to: NSValue(point: NSPoint(x: 10, y: 20)), seconds: 20)
             layer.add(animation, forKey: "move")
             XCTAssertNotNil(layer.animation(forKey: "move"))
             layer.disableActions()

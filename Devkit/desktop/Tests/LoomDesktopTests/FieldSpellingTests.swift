@@ -1,19 +1,14 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomSpelling
 import XCTest
 
-final class FieldSpellingTests: XCTestCase {
-    private var size = CGSize(width: 400, height: 560)
-
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
+final class FieldSpellingTests: DesktopTextTestCase {
+    private var width: CGFloat = 400
+    override var size: CGSize { CGSize(width: width, height: 560) }
 
     override func tearDown() {
         Screen.speller = nil
@@ -50,8 +45,7 @@ final class FieldSpellingTests: XCTestCase {
     private func menu(_ screen: Screen, _ field: Field, at offset: Int) throws -> EditMenu {
         let caret = try XCTUnwrap(screen.caret(field.session, offset..<offset))
         let p = CGPoint(x: caret.minX + 1, y: caret.midY)
-        screen.down(p, button: 1, clicks: 1, modifiers: 0)
-        screen.up(p, button: 1, clicks: 1, modifiers: 0)
+        screen.click(p, button: 1)
         draw(screen)
         return try XCTUnwrap(screen.openMenu)
     }
@@ -149,7 +143,7 @@ final class FieldSpellingTests: XCTestCase {
         field.edit.redo()
         try look("redo")
         for width in [150.0, 220, 400] {
-            size.width = width
+            self.width = width
             try look("width \(width)")
             XCTAssertEqual(try Double(XCTUnwrap(field.element).frame.width), width)
         }

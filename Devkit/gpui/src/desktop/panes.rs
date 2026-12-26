@@ -1,4 +1,4 @@
-use super::{access, drops, field, frame, group, held_keys, media, place, pointer, shader, stage, surface, window};
+use super::{access, carry, drops, field, frame, group, held_keys, media, place, pointer, shader, stage, surface, window, wm};
 use gpui::{AnyWindowHandle, App, DisplayId, Window};
 use safer_ffi::prelude::*;
 use std::{
@@ -127,6 +127,8 @@ pub fn opened(id: u32, window: &Window) {
 
 pub fn closed(id: u32) {
     super::stay::closed(id);
+    carry::closed(id);
+    wm::closed(id);
     #[cfg(target_os = "windows")]
     super::window_handle::closed(id);
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -160,6 +162,7 @@ pub fn failed(id: u32) {
     OPENING.with_borrow_mut(|opening| opening.retain(|opening| *opening != id));
     CLOSING.with_borrow_mut(|closing| closing.retain(|closing| *closing != id));
     if !is_open(id) {
+        wm::closed(id);
         gone(id);
     }
     surface::recycle_unused();

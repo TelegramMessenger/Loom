@@ -7,11 +7,7 @@ import XCTest
 
 final class TurnedTests: XCTestCase {
     private func shot(_ body: String, _ steps: [String] = []) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile("ZStack { \(body) }.fillWidth().fillHeight()"), title: "", size: CGSize(width: 160, height: 120), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["turned.loom", "--shot", file.path] + steps)))
-        return try Data(contentsOf: file)
+        return try pictureData("ZStack { \(body) }.fillWidth().fillHeight()", CGSize(width: 160, height: 120), steps)
     }
 
     func testTextTurnsAndMirrors() throws {
@@ -300,21 +296,11 @@ final class TurnedTests: XCTestCase {
         XCTAssertEqual([area.left, area.top, area.right, area.bottom], [-64, 64, 128, 128])
     }
 
-    private static var draw: () -> Void = {}
-
-    private static func paint() {
-        Canvas().fill(CGRect(x: 0, y: 0, width: 100, height: 100), Ink(1, 1, 1))
-        draw()
-    }
-
     private func capture(_ drawing: @escaping () -> Void) throws -> Data {
-        Self.draw = drawing
-        defer { Self.draw = {} }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, 100, 100, 1, { _, _, _, _ in TurnedTests.paint() },
-                                       { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try Data(contentsOf: file)
+        try paintedData(CGSize(width: 100, height: 100)) { _ in
+            Canvas().fill(CGRect(x: 0, y: 0, width: 100, height: 100), Ink(1, 1, 1))
+            drawing()
+        }
     }
 
     func testAShadowDrawnWithoutABitmapTurnsWithItsShape() throws {
@@ -333,8 +319,7 @@ final class TurnedTests: XCTestCase {
     private func pixels(_ drawing: @escaping () -> Void) throws -> [UInt8] { try pixels(of: capture(drawing), count: 100 * 100) }
 
     private func pixels(of picture: Data, count: Int) throws -> [UInt8] {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         try picture.write(to: file)
         let id = loom_image_open(file.path)
         defer { loom_image_close(id) }

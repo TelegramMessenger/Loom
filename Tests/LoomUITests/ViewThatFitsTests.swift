@@ -5,22 +5,10 @@ import XCTest
 @testable import LoomTools
 @_spi(LoomTools) @testable import LoomUI
 
-final class ViewThatFitsTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class ViewThatFitsTests: LoomUITestCase {
     private func make(_ source: String, width: CGFloat, height: CGFloat) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: width, height: height))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let view = try loomView(source, width: width, height: height, encoded: true)
+        keepWindow(view, deferred: true)
         view.updateNow()
         return view
     }
@@ -101,9 +89,7 @@ final class ViewThatFitsTests: XCTestCase {
     }
 
     func testDeveloperLookupSkipsUnchosenAlternatives() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("fits-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let dir = try temporaryFolder()
         try buttons.write(to: dir.appendingPathComponent("fits.loom"), atomically: true, encoding: .utf8)
         try """
         test "the narrow alternative is the only one" {

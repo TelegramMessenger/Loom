@@ -18,12 +18,9 @@ final class SwipeActionsTests: XCTestCase {
     """
 
     func make(source: String = SwipeActionsTests.source, media: LoomNativeControlFactory? = nil) throws -> (LoomView, NSWindow, Box) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 600))
+        let view = try loomView(source, width: 400, height: 600, encoded: true)
         view.media = media
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.runtime.set("items", .list((0..<20).map { .record(["id": .int($0)]) }))
         view.updateNow()
         let box = Box()

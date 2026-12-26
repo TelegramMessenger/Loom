@@ -6,9 +6,7 @@ import XCTest
 
 final class ImageFileTests: XCTestCase {
     func testIconManifestRecognizesSVGExtensionsWithoutChangingTheFilename() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let names = ["lower": "Icon.svg", "upper": "Upper.SVG", "mixed": "Mixed.sVg"]
         let svg = Data(#"<svg width="9" height="7" viewBox="0 0 9 7"><path d="M0 0H9V7Z"/></svg>"#.utf8)
         for file in names.values { try svg.write(to: folder.appendingPathComponent(file)) }
@@ -46,9 +44,7 @@ final class ImageFileTests: XCTestCase {
     }
 
     func testAClosedScreenGivesBackEveryPictureItOpened() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
         let sample = devkit.appendingPathComponent("media/fixtures/sample.png")
         let files = (0..<12).map { "photo-\($0).png" }
@@ -73,9 +69,7 @@ final class ImageFileTests: XCTestCase {
     }
 
     func testAScreenFreedAfterItsWindowKeepsThePicturesOfTheNextWindow() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
         try FileManager.default.copyItem(at: devkit.appendingPathComponent("media/fixtures/sample.png"), to: folder.appendingPathComponent("cover.png"))
         try #"{"cover": "cover.png"}"#.write(to: folder.appendingPathComponent("media.json"), atomically: true, encoding: .utf8)

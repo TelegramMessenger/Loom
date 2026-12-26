@@ -23,8 +23,6 @@ public struct ChartMotion: Equatable {
     private var targetLeft: ClosedRange<Double> = 0...1
     private var targetRight: ClosedRange<Double>?
 
-    public init() {}
-
     public mutating func startRange(from range: ClosedRange<Double>) {
         self.range = range
     }

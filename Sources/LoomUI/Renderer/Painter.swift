@@ -1917,7 +1917,7 @@ public final class Painter {
             }
         case .media:
             if let parts = layers[ObjectIdentifier(e)]?.parts ?? dusts[Self.source(e)].map({ [$0] }) {
-                func draw(_ c: Canvas) { self.draw(parts, c, at: bounds.origin) }
+                func draw(_ c: Canvas) { self.draw(parts, of: e, c, at: bounds.origin, visible) }
                 return e.style.clip ? c.clipping(bounds, radii, draw) : draw(c)
             }
             asking(e, look, shown: bounds.size) { media(e, c, inner, radii, visible) }
@@ -1955,7 +1955,10 @@ public final class Painter {
 
     private func particles(_ e: Element, _ c: Canvas, _ bounds: CGRect, _ particles: Particles, _ visible: Area = .everywhere) {
         let seen = !reducesMotion && !c.t.area(bounds).shared(visible).isEmpty
-        if particles.update(e, palette, time, in: bounds.size, limit: dustLimit, active: active || glass.keyWindow(), seen: seen, turn: turn) { again(Particles.frame) }
+        if particles.update(e, palette, time, in: bounds.size, limit: dustLimit, active: active || glass.keyWindow(), seen: seen, turn: turn) {
+            let next = particles.next { $0.isEmpty ? nil : images.size($0) }
+            if next.extent.map({ c.t.area($0).shared(visible).isEmpty }) != true { pace(next.frame) }
+        }
         if particles.isSprite {
             guard seen else { return }
             c.clipping(bounds, Radii()) { drawParticles(e, $0, particles) }
@@ -1964,10 +1967,10 @@ public final class Painter {
         }
     }
 
-    private func draw(_ parts: [LayerPart], _ c: Canvas, at origin: CGPoint) {
+    private func draw(_ parts: [LayerPart], of e: Element, _ c: Canvas, at origin: CGPoint, _ visible: Area) {
         for part in parts {
-            if part.dust != nil { spoil() }
-            if part.draw(on: c, at: origin, in: window, time: time) { again(Dust.frame) }
+            if part.dust != nil || part.document != nil { spoil() }
+            if part.draw(on: c, at: origin, in: window, time: time, embed: { _ = embed?($0, e, $1, $2, Radii(), $1.t.area($2).shared(visible)) }) { again(Dust.frame) }
         }
     }
 
@@ -2413,10 +2416,17 @@ public final class Painter {
             recording?.pictures.append(RowRecording.Picture(id: 0, stamp: 0, hosted: (name, asked, mode), isPending: pending))
             return pending
         }
-        let id = shown.id
-        let size = shown.size
-        if size.width > 0 { _ = c.image(id, rect, picture: (LoomImagePlacement(mode) ?? .fit).rect(of: size, in: rect), radii, time: time, tint: tint) }
-        recordPicture(id, tint: tint, hosted: (name, asked, mode), isHeld: held != nil)
+        func paint(_ picture: HostPicture, on c: Canvas) {
+            let size = picture.size
+            if size.width > 0 { _ = c.image(picture.id, rect, picture: (LoomImagePlacement(mode) ?? .fit).rect(of: size, in: rect), radii, time: time, tint: tint) }
+        }
+        if let leaving = shown.leaving {
+            cross(.fade, leaving.arrival, by: rect.size, on: c, from: { paint(HostPicture(id: leaving.id, scale: shown.scale), on: $0) }, to: { paint(shown, on: $0) })
+            again(1.0 / 60)
+        } else {
+            paint(shown, on: c)
+        }
+        recordPicture(shown.id, tint: tint, hosted: (name, asked, mode), isHeld: held != nil)
         if let next = picture?.next { expect(next) }
         return true
     }

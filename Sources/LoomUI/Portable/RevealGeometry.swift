@@ -1,4 +1,5 @@
 import Foundation
+import LoomCoreAnimation
 
 public struct LoomRevealGeometry: Equatable {
     public var viewport: CGFloat
@@ -41,19 +42,5 @@ struct LoomRevealCurveMath: Equatable {
     let x2: Double
     let y2: Double
 
-    private func bezier(_ s: Double, _ p1: Double, _ p2: Double) -> Double {
-        let u = 1 - s
-        return 3 * u * u * s * p1 + 3 * u * s * s * p2 + s * s * s
-    }
-
-    func progress(_ t: Double) -> Double {
-        guard t > 0 else { return 0 }
-        guard t < 1 else { return 1 }
-        var lo = 0.0, hi = 1.0
-        for _ in 0..<24 {
-            let mid = (lo + hi) / 2
-            if bezier(mid, x1, x2) < t { lo = mid } else { hi = mid }
-        }
-        return bezier((lo + hi) / 2, y1, y2)
-    }
+    func progress(_ t: Double) -> Double { LoomAnimationTiming.bezier(x1, y1, x2, y2, t) }
 }

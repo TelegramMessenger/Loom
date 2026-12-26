@@ -4,12 +4,6 @@ import XCTest
 @testable import LoomUI
 
 final class PortableTextTests: XCTestCase {
-    private final class Shaper: LoomTextShaper {
-        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            text.utf16.indices.enumerated().map { LoomGlyphCluster(range: NSRange(location: $0.offset, length: 1), advance: 10 + style.kern) }
-        }
-    }
-
     private final class DirectionalShaper: LoomTextShaper {
         func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
             let units = Array(text.utf16)
@@ -26,7 +20,7 @@ final class PortableTextTests: XCTestCase {
     override func tearDown() { LoomTextShapers.reset() }
 
     private func text(_ string: String, kern: CGFloat = 0) -> LoomClusterText {
-        LoomClusterText([.init(string, style: LoomClusterStyle(font: font, kern: kern))], shaper: Shaper())
+        LoomClusterText([.init(string, style: LoomClusterStyle(font: font, kern: kern))], shaper: PlainShaper())
     }
 
     func testWrapsAtWordsAndStacksBaselines() throws {
@@ -89,7 +83,7 @@ final class PortableTextTests: XCTestCase {
             .init("aaaa ", style: LoomClusterStyle(font: font, color: red)),
             .init("bbbb ", style: LoomClusterStyle(font: font12, color: blue, kern: 2)),
             .init("cccc", style: LoomClusterStyle(font: font, color: green)),
-        ], shaper: Shaper())
+        ], shaper: PlainShaper())
         let shape = try XCTUnwrap(LoomStackedLines(word, maxWidth: 80, lineLimit: 2, mode: .compact))
         XCTAssertEqual(shape.lines.count, 2)
         XCTAssertTrue(shape.truncated)
@@ -229,7 +223,7 @@ final class PortableTextTests: XCTestCase {
     }
 
     func testLabelKeepsRunsColorsAndSpacers() throws {
-        LoomTextShapers.current = Shaper()
+        LoomTextShapers.current = PlainShaper()
         defer { LoomTextShapers.reset() }
         var spacer = LoomCoreTextBackend.Label.Span(" ", font: font)
         spacer.spacer = .init(width: 33, ascent: 5, descent: 1)

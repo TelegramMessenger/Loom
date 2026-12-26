@@ -2,7 +2,7 @@ import XCTest
 @testable import LoomCompiler
 @testable import LoomCore
 
-final class DocumentCacheTests: XCTestCase {
+final class DocumentCacheTests: DocumentCacheTestCase {
     static let source = """
     state items = map(range(48), i => ["v": i, "name": "row \\(i)", "on": i % 2 == 0])
     state k = 3
@@ -22,23 +22,6 @@ final class DocumentCacheTests: XCTestCase {
         }
     }
     """
-
-    private var savedLimits: (documents: Int, bytes: Int, enabled: Bool)!
-
-    override func setUp() {
-        super.setUp()
-        savedLimits = (LoomDocumentCache.documentLimit, LoomDocumentCache.byteLimit, LoomDocumentCache.isEnabled)
-        LoomDocumentCache.purge()
-        LoomDocumentCache.isEnabled = true
-    }
-
-    override func tearDown() {
-        LoomDocumentCache.purge()
-        LoomDocumentCache.documentLimit = savedLimits.documents
-        LoomDocumentCache.byteLimit = savedLimits.bytes
-        LoomDocumentCache.isEnabled = savedLimits.enabled
-        super.tearDown()
-    }
 
     private func document(_ source: String = DocumentCacheTests.source) throws -> Document {
         try Document(data: LoomCompiler.compile(source).encoded())

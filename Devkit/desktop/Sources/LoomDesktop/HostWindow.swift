@@ -18,6 +18,7 @@ final class HostWindow: LoomRenderWindow {
     }
     var documents: Documents?
     var movesByBackground = false
+    var isBorderless = false
     private var fling = LoomScrollFling()
     private var flung = CGPoint.zero
     var back: (() -> Bool)?
@@ -31,12 +32,10 @@ final class HostWindow: LoomRenderWindow {
     var placeChanged: ((WindowPlace) -> Void)?
     var wasClosed: (() -> Void)?
 
-    #if LOOM_PORTABLE
     private(set) lazy var frames = LoomWindowFrames(now: { LoomHostMotion.now() }) { [weak self] wait in
         guard let self else { return }
         perform { if Desktop.frameHost.selected() == self.id { Desktop.frameHost.link(wait) } }
     }
-    #endif
 
     init(id: UInt32) {
         self.id = id
@@ -81,7 +80,7 @@ final class HostWindow: LoomRenderWindow {
 
     func lift() -> Bool {
         let velocity = fling.velocity(at: time)
-        if stage?.endScroll(.ended) == true || screen?.lift(velocity: -velocity.y) == true {
+        if stage?.endScroll(.ended) == true || screen?.lift(velocity: CGPoint(x: -velocity.x, y: -velocity.y)) == true {
             fling.stop()
             return true
         }
@@ -183,9 +182,12 @@ extension Desktop {
         return made
     }
 
+    static var onHold: (@escaping @convention(c) (Bool, Bool) -> Void) -> Void = { loom_host_on_hold($0) }
+
     static func followWindows() {
         loom_host_on_place { Desktop.window.moved(to: WindowPlace($0)) }
         loom_host_on_corner { Desktop.window.stands(at: CGPoint(x: Double($0), y: Double($1))) }
+        onHold { Desktop.window.stage?.hold($0, pulled: $1) }
         loom_host_on_window({ id in
             if let next = Desktop.windows[id] { Desktop.window = next }
         }, { id in
@@ -198,7 +200,6 @@ extension Desktop {
     }
 }
 
-#if LOOM_PORTABLE
 extension HostWindow {
     var isHidden: Bool { Desktop.isHidden(id) }
     var isOccluded: Bool { isHidden }
@@ -213,6 +214,10 @@ extension Desktop {
     static var drivesFrames = false {
         didSet {
             LoomWindowFrames.current = { drivesFrames ? stepping?.frames : nil }
+            LoomWindowFrames.driving = { window in
+                let all = RenderWindows.all, host = all.count == 1 ? all.first : all.first { window != nil && $0.stage?.window === window }
+                return host?.frameScreen as? LoomWindowFrames
+            }
             LoomWindowFrames.currentChanged()
         }
     }
@@ -253,13 +258,6 @@ extension Desktop {
         if front === window { front = nextFront(after: window) }
     }
 }
-#else
-extension Desktop {
-    static var drivesFrames = false
-    static func stepFrames() {}
-    static func leaves(_: HostWindow) {}
-}
-#endif
 
 extension Desktop {
     static func announce(_ text: String) {

@@ -178,25 +178,6 @@ public final class WindowsPlatform: HostServices {
     #if os(Windows)
     public static func drain() { loom_host_run_main_queue() }
 
-    public static func leavingMessages<Result>(_ turn: () -> Result) -> Result {
-        let taken = UINT(WM_APP), thread = HWND(bitPattern: -1)
-        PostThreadMessageW(GetCurrentThreadId(), taken, 0, 0)
-        defer {
-            var message = MSG()
-            if PeekMessageW(&message, thread, taken, taken, UINT(PM_NOREMOVE)), message.message == taken {
-                PeekMessageW(&message, thread, taken, taken, UINT(PM_REMOVE))
-            }
-        }
-        return turn()
-    }
-
-    public static var keysWait: Bool {
-        var message = MSG()
-        return [WM_KEYFIRST...WM_IME_KEYLAST, WM_IME_CHAR...WM_IME_CHAR].contains {
-            PeekMessageW(&message, nil, UINT($0.lowerBound), UINT($0.upperBound), UINT(PM_NOREMOVE)) && message.message != UINT(WM_QUIT)
-        }
-    }
-
     static func onMain(_ work: @escaping () -> Void) {
         DispatchQueue.main.async(execute: work)
         loom_host_signal()
@@ -237,12 +218,12 @@ public final class WindowsPlatform: HostServices {
 
     public static func inputReceived() { idle?.inputReceived() }
 
-    public static func install(app: String = "org.telegram.loom.desktop", name: String = "LoomDesktop", program: String? = nil, earlier: String? = nil,
+    public static func install(app: String = "org.telegram.loom.desktop", name: String = "LoomDesktop", program: String? = nil, earlier: String? = nil, icon: String? = nil,
                                microphone: WindowsMicrophoneHost? = nil, address: @escaping () -> Data? = HostAddress.current) {
         let idle = systemIdleTime()
         WindowsPlatform.idle = idle
         loom_input_observe { WindowsPlatform.idle?.inputReceived() }
-        let notifications = HostToastBus.connect(app: app, name: name).map { WindowsNotificationCenter(bus: $0, deliver: onMain) }
+        let notifications = HostToastBus.connect(app: app, name: name, icon: icon).map { WindowsNotificationCenter(bus: $0, deliver: onMain) }
         let platform = WindowsPlatform(NativeOwner(), notifications: notifications, idle: { idle.current }, tray: NativeTray.shared,
                                        appearance: WindowsAppearanceCenter(source: HostAppearance(), deliver: onMain),
                                        taskbar: .host(describeUnread: { describeUnread($0) }), secrets: secrets(app: app, earlier: earlier), webViews: webViews(app: app),

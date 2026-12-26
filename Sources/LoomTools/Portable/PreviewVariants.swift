@@ -18,14 +18,6 @@ public struct LoomPreviewSheet {
         public let scenario: LoomScenario
         public let label: String
         public let scale: CGFloat
-
-        public init(source: String, skin: String, scenario: LoomScenario, label: String, scale: CGFloat) {
-            self.source = source
-            self.skin = skin
-            self.scenario = scenario
-            self.label = label
-            self.scale = scale
-        }
     }
 
     public static func decodeVariants(_ text: String) throws -> [Row] {

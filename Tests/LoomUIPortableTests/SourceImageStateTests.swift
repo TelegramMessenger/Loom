@@ -4,7 +4,6 @@ import LoomCore
 import XCTest
 
 final class SourceImageStateTests: XCTestCase {
-    private final class Picture {}
     private typealias State = LoomSourceImageState<Picture>
 
     private func key(_ name: String = "photo", _ side: CGFloat = 40, scale: CGFloat = 2, blur: CGFloat = 0, space: LoomColorSpace? = nil, tint: UInt64? = nil, gray: Bool = false, greyTint: Bool = false) -> LoomSourceImageKey {

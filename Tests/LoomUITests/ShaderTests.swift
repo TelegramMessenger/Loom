@@ -18,22 +18,10 @@ final class ShaderTests: XCTestCase {
     func render(_ source: String, size: CGSize = CGSize(width: 200, height: 120)) throws -> (LoomView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, theme: .light, frame: NSRect(origin: .zero, size: size))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         settle()
         return (view, window)
-    }
-
-    func settle() {
-        for _ in 0..<3 { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
-    }
-
-    func layer(_ view: LoomView, id: String) throws -> LoomLayer {
-        var found: Element? = view.runtime.root.style.id == id ? view.runtime.root : nil
-        view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found?.renderObject as? LoomLayer)
     }
 
     func pixels(_ image: CGImage) -> [UInt8] {

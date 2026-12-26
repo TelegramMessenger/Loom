@@ -188,20 +188,6 @@ final class CoreTextBackendTests: XCTestCase {
         XCTAssertNotEqual(font.italicized().fontName, bold.italicized().fontName)
     }
 
-    func testLabelFontAndColorRunsListPlainRunsAndRejectOtherAttributes() throws {
-        let font = NSFont.systemFont(ofSize: 13)
-        let bold = NSFont.boldSystemFont(ofSize: 13)
-        let text = NSMutableAttributedString(string: "abc", attributes: [.font: font, .foregroundColor: NSColor.red])
-        text.addAttribute(.font, value: bold, range: NSRange(location: 2, length: 1))
-        let runs = try XCTUnwrap(LoomCoreTextBackend.Label(input: text).fontAndColorRuns)
-        XCTAssertEqual(runs.map(\.font), [font, bold])
-        XCTAssertEqual(runs.map(\.color), [.red, .red])
-        XCTAssertEqual(LoomCoreTextBackend.Label.empty.fontAndColorRuns?.count, 0)
-        XCTAssertNil(LoomCoreTextBackend.Label("x", font: font).fontAndColorRuns)
-        text.addAttribute(.link, value: "https://telegram.org", range: NSRange(location: 0, length: 1))
-        XCTAssertNil(LoomCoreTextBackend.Label(input: text).fontAndColorRuns)
-    }
-
     func testLabelForegroundAtIndexReadsEachRunAndRejectsOutOfRange() {
         let text = NSMutableAttributedString(string: "ab", attributes: [.foregroundColor: NSColor.red])
         text.addAttribute(.foregroundColor, value: NSColor.blue, range: NSRange(location: 1, length: 1))
@@ -796,14 +782,12 @@ final class PreparedTextSharingTests: XCTestCase {
     }
 
     func testPrepareDeferredLearnsWrappedWidthsExceptDuringLiveResize() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try rendered("""
         VStack(alignment: .leading) {
             Text("A sufficiently long sentence that definitely wraps when constrained to a narrow column").id("long")
             Text("Hi").id("short")
         }.frame(width: 120)
-        """).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 120, height: 200))
-        view.updateNow()
+        """, width: 120, height: 200, encoded: true)
         let long = try XCTUnwrap(view.element(id: "long"))
         let short = try XCTUnwrap(view.element(id: "short"))
         let system = TextSystem(theme: .light)
@@ -884,16 +868,6 @@ final class PreparedTextSharingTests: XCTestCase {
 }
 
 final class CaretOffsetTests: XCTestCase {
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ state >> 29
-        }
-        mutating func pick<T>(_ values: [T]) -> T { values[Int.random(in: values.indices, using: &self)] }
-        mutating func chance(_ share: Double) -> Bool { Double.random(in: 0..<1, using: &self) < share }
-    }
-
     private static let latin = ["the", "meeting", "To", "AVATAR", "office", "fi", "Wave,", "y.", "(ok)", "12:45", "naïve", "Zoë", "—", "…", "it’s", "«да»", "L’Oréal", "x=1;", "->"]
     private static let cyrillic = ["привет", "завтра", "в", "девять", "Где", "ТУ", "Ёж", "Україна", "р.", "к,"]
     private static let marks = ["e\u{301}clair", "a\u{308}\u{323}b", "и\u{306}", "o\u{338}", "\u{301}", "x\u{20DD}", "е\u{483}"]

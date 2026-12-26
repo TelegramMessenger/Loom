@@ -49,14 +49,6 @@ public enum LoomTextPathLayout {
         public let center: CGPoint
         public let anchorPoint: CGPoint
         public let distance: CGFloat
-
-        public init(glyphIndex: Int, copy: Int, center: CGPoint, anchorPoint: CGPoint, distance: CGFloat) {
-            self.glyphIndex = glyphIndex
-            self.copy = copy
-            self.center = center
-            self.anchorPoint = anchorPoint
-            self.distance = distance
-        }
     }
 
     public struct ClusterSpec: Equatable {
@@ -72,11 +64,6 @@ public enum LoomTextPathLayout {
     public struct StaticPlacement: Equatable {
         public let point: CGPoint
         public let angle: CGFloat
-
-        public init(point: CGPoint, angle: CGFloat) {
-            self.point = point
-            self.angle = angle
-        }
     }
 
     public struct AnimationPlan: Equatable {
@@ -86,27 +73,12 @@ public enum LoomTextPathLayout {
         public let angles: [Double]
         public let keyTimes: [Double]
         public let timeOffsets: [Double]
-
-        public init(steps: Int, duration: Double, points: [CGPoint], angles: [Double], keyTimes: [Double], timeOffsets: [Double]) {
-            self.steps = steps
-            self.duration = duration
-            self.points = points
-            self.angles = angles
-            self.keyTimes = keyTimes
-            self.timeOffsets = timeOffsets
-        }
     }
 
     public struct PlacementPlan: Equatable {
         public let carried: CGFloat
         public let placements: [StaticPlacement]
         public let animation: AnimationPlan?
-
-        public init(carried: CGFloat, placements: [StaticPlacement], animation: AnimationPlan?) {
-            self.carried = carried
-            self.placements = placements
-            self.animation = animation
-        }
     }
 
     public static func clusterLayouts(lineCount: Int, boxHeight: CGFloat, atlasOrigin: CGPoint, pens: [PenKey: Pen], glyphs: [GlyphInput], centered: Bool, copies: Int, tracking: CGFloat) -> [ClusterLayout] {

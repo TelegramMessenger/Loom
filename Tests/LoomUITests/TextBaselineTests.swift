@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class TextBaselineTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class TextBaselineTests: LoomUITestCase {
     private func family(_ regular: String, _ bold: String) -> LoomFontFamily? {
         guard NSFont(name: regular, size: 12) != nil, NSFont(name: bold, size: 12) != nil else { return nil }
         return LoomFontFamily(id: regular, font: { size, weight, _ in
@@ -22,12 +14,8 @@ final class TextBaselineTests: XCTestCase {
 
     private func capCentre(text: String, size: Int, weight: String, box: Int, counter: Bool, family: LoomFontFamily?) throws -> (centre: CGFloat, inLine: CGFloat, height: CGFloat, font: NSFont) {
         let source = "VStack(alignment: .leading) { HStack(spacing: 0) { Text(\"\(text)\").font(size: \(size), weight: .\(weight)).lineLimit(1).padding(h: 5)\(counter ? ".counter()" : "") }.justify(.center).pixelCenter(\"round\").frame(minWidth: \(box), height: \(box)).id(\"pill\") }"
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let view = try loomView(source, width: 300, height: 200, encoded: true)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 200), deferred: true)
         if let family {
             var theme = view.theme
             theme.fontFamily = family

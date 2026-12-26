@@ -17,25 +17,10 @@ func loomFloorPixels(_ value: CGFloat, scale: CGFloat) -> CGFloat {
     return (value * s).rounded(.down) / s
 }
 
-enum LoomGravity: UInt8 {
-    case resize, aspect, fill, center, left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight
+typealias LoomGravity = LoomContentsGravity
 
-    init(_ gravity: CALayerContentsGravity) {
-        switch gravity.rawValue {
-        case "resize": self = .resize
-        case "resizeAspect": self = .aspect
-        case "resizeAspectFill": self = .fill
-        case "left": self = .left
-        case "right": self = .right
-        case "top": self = .top
-        case "bottom": self = .bottom
-        case "topLeft": self = .topLeft
-        case "topRight": self = .topRight
-        case "bottomLeft": self = .bottomLeft
-        case "bottomRight": self = .bottomRight
-        default: self = .center
-        }
-    }
+extension LoomContentsGravity {
+    init(_ gravity: CALayerContentsGravity) { self = Self(rawValue: gravity.rawValue) ?? .center }
 }
 
 extension CALayer {
@@ -995,6 +980,18 @@ final class TextRasterizer {
         for h in hosted { h.layer.finishContents(h.image, version: h.version) }
     }
 
+    private static func shared(_ jobs: [Job]) -> (first: [Int], slot: [Int]) {
+        var unique: [Key: Int] = [:], first: [Int] = []
+        unique.reserveCapacity(jobs.count)
+        let slot = jobs.enumerated().map { i, j -> Int in
+            if !j.banded, let k = unique[j.plan.key] { return k }
+            if !j.banded { unique[j.plan.key] = first.count }
+            first.append(i)
+            return first.count - 1
+        }
+        return (first, slot)
+    }
+
     private func drawSyncJobs() {
         var taken: [Job] = []
         swap(&taken, &syncJobs)
@@ -1008,19 +1005,7 @@ final class TextRasterizer {
             return
         }
         let jobs = taken
-        var unique: [Key: Int] = [:]
-        unique.reserveCapacity(jobs.count)
-        var first: [Int] = []
-        var slot: [Int] = []
-        for (i, j) in jobs.enumerated() {
-            if !j.banded, let k = unique[j.plan.key] {
-                slot.append(k)
-            } else {
-                if !j.banded { unique[j.plan.key] = first.count }
-                slot.append(first.count)
-                first.append(i)
-            }
-        }
+        let (first, slot) = Self.shared(jobs)
         let shared = first.count
         var uniqueLive: [LiveTextLayer.Key: Int] = [:]
         uniqueLive.reserveCapacity(live.count)
@@ -1122,19 +1107,7 @@ final class TextRasterizer {
         var takenLive: [LiveJob] = []
         swap(&takenLive, &liveBatch)
         let live = takenLive
-        var unique: [Key: Int] = [:]
-        unique.reserveCapacity(jobs.count)
-        var first: [Int] = []
-        var slot: [Int] = []
-        for (i, j) in jobs.enumerated() {
-            if !j.banded, let k = unique[j.plan.key] {
-                slot.append(k)
-            } else {
-                if !j.banded { unique[j.plan.key] = first.count }
-                slot.append(first.count)
-                first.append(i)
-            }
-        }
+        let (first, slot) = Self.shared(jobs)
         let shared = first.count
         afterFrame.add {
             let drawings = LoomParallel.map(shared + live.count) { i in
@@ -1287,8 +1260,7 @@ final class TextLayer: LoomLayer {
                 path.addRect(rect.standardized.offsetBy(dx: origin.x, dy: origin.y))
             }
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         if contents != nil || shownContents != nil || !bands.isEmpty { liftGlyphs(true) }
         let layer = rectangularSelectionLayer ?? CAShapeLayer()
         if selectsOverTiles {
@@ -1304,7 +1276,7 @@ final class TextLayer: LoomLayer {
             insertSublayer(layer, at: 0)
             rectangularSelectionLayer = layer
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private var gravityMode: UInt8 = 0
@@ -1349,8 +1321,7 @@ final class TextLayer: LoomLayer {
         guard let box, bounds.width > 0, bounds.height > 0, !hasTiles, selection == nil, !holdsEmoji, dust.isEmpty, revealing == nil, roll == nil, shader == nil else { return nil }
         showsWhole()
         guard let l = LoomLetters(box: box, color: color, bounds: bounds, scale: contentsScale, inset: inset, align: align, space: rasterSpace) else { return nil }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         generation += 1
         lettersSaved = contents
         dropGPUIText()
@@ -1358,7 +1329,7 @@ final class TextLayer: LoomLayer {
         live?.isHidden = true
         glyphs?.isHidden = true
         addSublayer(l.container)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         l.host = self
         letters = l
         return l
@@ -1367,8 +1338,7 @@ final class TextLayer: LoomLayer {
     func endLetters() {
         guard let l = letters else { return }
         letters = nil
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         l.finish()
         live?.isHidden = false
         glyphs?.isHidden = false
@@ -1380,7 +1350,7 @@ final class TextLayer: LoomLayer {
             refresh()
         }
         lettersSaved = nil
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     static func drawsLive(_ box: TextBox, color: CGColor, space: CGColorSpace) -> Bool {
@@ -1503,14 +1473,13 @@ final class TextLayer: LoomLayer {
     func showingOneImage(_ body: () -> Void) -> Bool {
         guard contents == nil, let picture = wholePicture else { return false }
         let hidden = bands.filter { !$0.isHidden }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         hidden.forEach { $0.isHidden = true }
         contents = picture
         body()
         contents = nil
         hidden.forEach { $0.isHidden = false }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         return true
     }
 
@@ -1750,8 +1719,7 @@ final class TextLayer: LoomLayer {
 
     func startTextTrack(_ contents: CAAnimation, hide: CAAnimation) {
         endTextTrack()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         textTrackPending = false
         dropLive()
         if (box?.string.length ?? 0) == 0, glyphs == nil, roll == nil, pathLetters == nil, !hasEffectSublayers {
@@ -1773,30 +1741,28 @@ final class TextLayer: LoomLayer {
         textTrackSignature = (color, bounds.size, contentsScale, box?.serial ?? 0)
         renderedKey = nil
         syncOnce = true
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         refresh()
     }
 
     func endTextTrack() {
         if textTrackOnSelf {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             textTrackOnSelf = false
             textTrackSignature = nil
             removeAnimation(forKey: TextLayer.textTrackKey)
             gravityMode = .max
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             return
         }
         guard let track = textTrack else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         textTrack = nil
         textTrackSignature = nil
         track.removeFromSuperlayer()
         glyphs?.removeAnimation(forKey: TextLayer.textTrackKey)
         liftGlyphs(roll != nil || pathLetters != nil || hasEffectSublayers && sublayers?.contains { $0 is LoomGradientLayer || $0 is LoomPathLayer } == true)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private(set) var pathLetters: TextPathLetters?
@@ -1818,10 +1784,9 @@ final class TextLayer: LoomLayer {
         }
         if pathLetters == nil {
             guard let made = TextPathLetters(box: box, spec: spec, color: color, bounds: bounds, scale: contentsScale, inset: inset, align: align, space: rasterSpace) else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             addSublayer(made.container)
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             pathLetters = made
         }
         pathLetters?.place(spec, bounds: bounds, animate: !TextLayer.reducesMotion(), carried: carried)
@@ -1870,11 +1835,10 @@ final class TextLayer: LoomLayer {
         guard let current = roll else { return }
         roll = nil
         current.remove()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         glyphs?.opacity = 1
         liftGlyphs(hasEffectSublayers && sublayers?.contains { $0 is LoomGradientLayer || $0 is LoomPathLayer } == true)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         refresh()
     }
 
@@ -1888,8 +1852,7 @@ final class TextLayer: LoomLayer {
         let from = TextMorph.Side(box: old, color: color, bounds: CGRect(origin: .zero, size: shown.size), inset: inset, align: align)
         let to = TextMorph.Side(box: new, color: newColor, bounds: CGRect(origin: .zero, size: bounds.size), inset: newInset, align: newAlign)
         guard let m = TextMorph.make(from: from, to: to, shift: shift, scale: contentsScale, space: rasterSpace, curve: animating ? curve : nil, drawn: drawn) else { return false }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         dropLive()
         dropBands()
         contents = nil
@@ -1912,17 +1875,13 @@ final class TextLayer: LoomLayer {
             if animating, let curve {
                 grow = curve.animation(keyPath: "bounds", from: from, to: to)
             } else {
-                let basic = CABasicAnimation(keyPath: "bounds")
-                basic.fromValue = from
-                basic.toValue = to
-                basic.duration = 0.2
-                basic.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                let basic = CABasicAnimation("bounds", from: from, to: to, seconds: 0.2, curve: .init(name: .easeOut))
                 grow = basic
             }
             reveal.add(grow, forKey: "bounds")
             m.container.mask = reveal
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         m.host = self
         morph = m
         self.shown = (bounds.size, frame.origin)
@@ -1975,25 +1934,23 @@ final class TextLayer: LoomLayer {
     private func dropMorph() {
         guard let m = morph else { return }
         morph = nil
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         m.finish()
         if let clip = clipBeforeMorph {
             masksToBounds = clip
             clipBeforeMorph = nil
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func endMorph() {
         guard morph != nil else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         dropMorph()
         renderedKey = nil
         syncOnce = true
         refresh()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private var syncOnce = false
@@ -2041,8 +1998,7 @@ final class TextLayer: LoomLayer {
     }
 
     private func showBands(_ drawn: [StreamedText.Band], at origin: CGPoint, scale: CGFloat) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         dropGPUIText()
         if contents != nil { contents = nil }
         while bands.count > drawn.count { bands.removeLast().removeFromSuperlayer() }
@@ -2062,7 +2018,7 @@ final class TextLayer: LoomLayer {
             if layer.frame != frame { layer.frame = frame }
             if layer.contents as AnyObject? !== band.image { layer.contents = band.image }
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         if displayedBox !== box {
             displayedBox = box
             (renderer?.hostView as? LoomView)?.invalidateRenderedText()
@@ -2163,7 +2119,7 @@ final class TextLayer: LoomLayer {
         if !box.emojis.isEmpty || emoji != nil { updateEmoji(box) }
         let liveSelection = rasterSelection != nil && box.key.host == nil && box.spoilers.isEmpty
             && TextRasterizer.bitmapSize(size, scale: scale, outset: box.outset) == nil && usesLiveBacking(box)
-        if (rasterSelection != nil && !liveSelection) || !box.spoilers.isEmpty || box.hostDecoration?.clipsGlyphsToSelection == true {
+        if (rasterSelection != nil && !liveSelection) || !box.spoilers.isEmpty {
             applyGravity(0)
             if box.hostDecoration?.drawsLiveWithConcealedSpoilers == true, rasterSelection == nil, !revealed,
                revealing == nil, glyphs == nil, shader == nil, roll == nil, !holdsEmoji {
@@ -2269,8 +2225,7 @@ final class TextLayer: LoomLayer {
         }
         let o = TextLayer.origin(box, bounds: bounds, inset: inset, align: align)
         let rects = box.spoilerRects().map { $0.offsetBy(dx: o.x, dy: o.y) }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         let moving = revealing?.layoutKey?.box == box.serial && revealing?.layoutKey?.color == color
         if let revealing, let key { updateReveal(revealing, box: box, key: key) }
         while dust.count > rects.count { dust.removeLast().retireFromSuperlayer() }
@@ -2292,7 +2247,7 @@ final class TextLayer: LoomLayer {
                 SpoilerDust.update(d, rect: r, color: dustColor)
             }
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func updateEmoji(_ box: TextBox) {
@@ -2356,8 +2311,7 @@ final class TextLayer: LoomLayer {
         overlay.anchorPoint = .zero
         overlay.contentsGravity = .center
         updateReveal(overlay, box: box, key: TextRasterizer.key(box, color, bounds.size, contentsScale, inset, align, rasterSpace))
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         CATransaction.setCompletionBlock { [weak self, weak overlay] in
             guard let self = self, let overlay = overlay, self.revealing === overlay else { return }
             self.clearSpoilerLayers()
@@ -2370,17 +2324,13 @@ final class TextLayer: LoomLayer {
             SpoilerDust.fade(d, from: from, to: 0, duration: SpoilerDust.hideDuration, curve: .easeOut)
         }
         if let emoji, emoji.hasConcealed {
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = Float(0)
-            fade.toValue = Float(1)
-            fade.duration = SpoilerDust.revealDuration
-            fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+            let fade = CABasicAnimation("opacity", from: Float(0), to: Float(1), seconds: SpoilerDust.revealDuration, curve: .init(name: .easeInEaseOut))
             if emoji.reveal({ $0.add(fade, forKey: TextLayer.emojiRevealKey) }) { renderer?.inlineMediaAdded() }
         }
         addSublayer(overlay)
         revealing = overlay
         SpoilerDust.fade(overlay, from: 0, to: 1, duration: SpoilerDust.revealDuration, curve: .easeInEaseOut)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         box.hostSpoilerReveal?()
     }
 }
@@ -2451,8 +2401,7 @@ final class LiveTextLayer: LoomMotionLayer {
             return
         }
         let layer = selectionLayer ?? CAShapeLayer()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layer.bounds = frame
         layer.position = CGPoint(x: frame.midX, y: frame.midY)
         layer.path = path
@@ -2461,7 +2410,7 @@ final class LiveTextLayer: LoomMotionLayer {
             superlayer?.insertSublayer(layer, below: self)
             selectionLayer = layer
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func clearSelection() {
@@ -2850,10 +2799,9 @@ final class ImageLayer: LoomLayer {
             if let fade { crossfade(fade) }
         }
         if animating {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             contents = image
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         } else {
             contents = image
         }
@@ -3110,15 +3058,7 @@ final class ImageLayer: LoomLayer {
 
 enum LoomSwitchMotion {
     static func spring(_ keyPath: String, from: Any, to: Any) -> CASpringAnimation {
-        let a = CASpringAnimation(keyPath: keyPath)
-        a.mass = 1
-        a.stiffness = CGFloat(LoomToggleDrag.switchSpring.stiffness)
-        a.damping = CGFloat(LoomToggleDrag.switchSpring.damping)
-        a.duration = LoomToggleDrag.switchSettlingDuration
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
-        a.fromValue = from
-        a.toValue = to
-        return a
+        CASpringAnimation(keyPath, mass: 1, stiffness: LoomToggleDrag.switchSpring.stiffness, damping: LoomToggleDrag.switchSpring.damping, from: from, to: to, seconds: LoomToggleDrag.switchSettlingDuration)
     }
 
     static func interaction(_ keyPath: String, from: Any, to: Any) -> CAAnimation { LoomToggleDrag.lift.animation(keyPath: keyPath, from: from, to: to) }
@@ -3200,22 +3140,20 @@ final class ToggleLayer: LoomLayer {
         }
         let animated = configured && on != isOn
         configured = true
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         if knobDisabled != disabled {
             knobDisabled = disabled
             knob.backgroundColor = LoomTheme.rgb(0xffffff, disabled ? CGFloat(LoomToggleDrag.disabledKnobAlpha) : 1)
         }
         if disabled, lifted { setLifted(false, animated: false) }
         apply(on, animated: animated)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func move(to on: Bool, animated: Bool) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         apply(on, animated: animated)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func apply(_ on: Bool, animated: Bool) {
@@ -3258,8 +3196,7 @@ final class ToggleLayer: LoomLayer {
         guard offset != dragOffset else { return }
         let previous = knob.presentation()?.transform.m41 ?? dragOffset
         dragOffset = offset
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for l in [knob, lensHost] {
             l.transform = CATransform3DMakeTranslation(offset, 0, 0)
             if animated && !LoomSwitchMotion.reduceMotion {
@@ -3268,7 +3205,7 @@ final class ToggleLayer: LoomLayer {
                 l.removeAnimation(forKey: "switchOffset")
             }
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func setLifted(_ on: Bool, animated: Bool = true) {
@@ -3280,8 +3217,7 @@ final class ToggleLayer: LoomLayer {
         let previousOpacity = knob.presentation()?.opacity ?? knob.opacity
         let frame = thumbFrame(lifted: lifted)
         let motion = animated && !LoomSwitchMotion.reduceMotion
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         knob.frame = frame
         knob.cornerRadius = frame.height / 2
         updateLens(animated: motion)
@@ -3298,26 +3234,14 @@ final class ToggleLayer: LoomLayer {
         } else {
             knob.removeAnimation(forKey: "switchThumb")
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func updateLens(animated: Bool) {
-        let enabled = LoomControlLens.enabled() && (lifted || animated), pose = lensPose(lifted: lifted)
-        if !enabled, let lens {
-            self.lens = nil
-            lens.reset()
-            lens.root.removeFromSuperlayer()
-        } else if enabled, lens == nil, let created = LoomLensLayers.make() {
-            lens = created
-            lensHost.addSublayer(created.root)
-            created.layoutHost(lensHost.bounds)
-            created.update(lensFrame: pose.start, progress: 0, backingScale: contentsScale, animation: .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
-        }
-        if let lens {
-            lens.layoutHost(lensHost.bounds)
-            lens.update(lensFrame: pose.frame, progress: pose.progress, backingScale: contentsScale, animation: animated ? .animated(duration: LoomToggleDrag.lift.duration, timingFunction: .easeInEaseOut) : .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
-        }
-        let opacity = pose.thumbOpacity(covered: lens?.hasSurface == true)
+        let enabled = LoomControlLens.enabled() && (lifted || animated)
+        if !enabled { LoomLensLayers.unmount(&lens) }
+        let animation: LoomLensAnimation = animated ? .animated(duration: LoomToggleDrag.lift.duration, timingFunction: .easeInEaseOut) : .immediate
+        let opacity = LoomLensLayers.updateThumb(&lens, in: lensHost, pose: lensPose(lifted: lifted), creates: enabled, scale: contentsScale, animation: animation)
         if knob.opacity != opacity { knob.opacity = opacity }
     }
 
@@ -3332,17 +3256,14 @@ final class ToggleLayer: LoomLayer {
         onSource = nil
         onDerived = nil
         knobDisabled = nil
-        lens?.reset()
-        lens?.root.removeFromSuperlayer()
-        lens = nil
+        LoomLensLayers.unmount(&lens)
         knob.opacity = 1
         lensHost.transform = CATransform3DIdentity
         for l in [track, slider, knob, lensHost] { l.removeAllAnimations() }
     }
 
     override func layoutContent() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         let t = trackFrame
         track.frame = t
         track.cornerRadius = t.height / 2
@@ -3356,7 +3277,7 @@ final class ToggleLayer: LoomLayer {
             lensHost.position = .zero
             if lens != nil { updateLens(animated: false) }
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 
@@ -3514,8 +3435,6 @@ final class BarLayer: LoomLayer {
         fill.bounds = CGRect(origin: .zero, size: layout.fill.size)
         if let place = layout.knob { knob.frame = place }
     }
-
-    func knobFraction(atX x: CGFloat) -> CGFloat { LoomSliderLayout.fraction(atX: x, width: bounds.width, knob: knobSize) }
 
     private func resetKnob() {
         knobShape = nil
@@ -3746,11 +3665,7 @@ extension CALayer {
     func spin(_ frames: [CGImage], from start: CFTimeInterval = 0) {
         let cycle = LoomSpinnerCycle(frames: frames.count)
         contents = frames[0]
-        let a = CAKeyframeAnimation(keyPath: "contents")
-        a.values = frames
-        a.calculationMode = .discrete
-        a.keyTimes = cycle.keyTimes.map { NSNumber(value: $0) }
-        a.duration = cycle.duration
+        let a = CAKeyframeAnimation("contents", values: frames, times: cycle.keyTimes.map { NSNumber(value: $0) }, seconds: cycle.duration, mode: .discrete)
         a.repeatCount = .infinity
         a.beginTime = start
         a.isRemovedOnCompletion = false
@@ -3777,9 +3692,8 @@ final class ScrollLayer: LoomLayer {
     var bendsBottom = false {
         didSet {
             guard bendsBottom != oldValue else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            defer { CATransaction.commit() }
+            LoomLayerTransaction.begin(animated: false)
+            defer { LoomLayerTransaction.commit() }
             if bendsBottom, let bend = LoomScrollBend(portal: LoomLensRuntime.portalType) {
                 self.bend = bend
                 insertSublayer(bend.clip, below: indicator)
@@ -4239,11 +4153,7 @@ final class ScrollLayer: LoomLayer {
     private func fadeIndicator() {
         guard indicatorHideAt == 0, indicator.opacity != 0 else { return }
         indicator.opacity = 0
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1
-        fade.toValue = 0
-        fade.duration = LoomScrollIndicator.fadeTime(style: LoomScrollIndicator.style)
-        fade.isRemovedOnCompletion = true
+        let fade = CABasicAnimation("opacity", from: 1, to: 0, seconds: LoomScrollIndicator.fadeTime(style: LoomScrollIndicator.style))
         indicator.add(fade, forKey: "flash")
         indicatorFading = true
     }
@@ -4251,13 +4161,9 @@ final class ScrollLayer: LoomLayer {
     static let indicatorHold: CFTimeInterval = LoomScroller.hold
 }
 
-final class LetterLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LetterLayer: LoomActionlessCALayer {}
 
-final class LoomBakedGlassLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomBakedGlassLayer: LoomActionlessCALayer {}
 
 open class SimpleLayer: CALayer {
     public var didEnterHierarchy: (() -> Void)?

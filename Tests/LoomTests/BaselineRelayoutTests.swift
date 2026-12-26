@@ -12,12 +12,6 @@ final class BaselineRelayoutTests: XCTestCase {
         for c in e.children { frames(c, &into) }
     }
 
-    static func settle(_ e: Element) {
-        e.dirty = []
-        e.touched = false
-        for c in e.children { settle(c) }
-    }
-
     func testBaselineRowChildrenAreRemeasuredWhenTheWidthReturns() throws {
         let document = try LoomCompiler.compile("""
         state b1 = true
@@ -42,9 +36,9 @@ final class BaselineRelayoutTests: XCTestCase {
         let runtime = LoomRuntime(document: document)
         let engine = LayoutEngine(measurer: RelayoutFuzzTests.Measurer())
         engine.layout(runtime.root, in: CGSize(width: 320, height: 800))
-        Self.settle(runtime.root)
+        settle(runtime.root)
         engine.layout(runtime.root, in: CGSize(width: 150, height: 800))
-        Self.settle(runtime.root)
+        settle(runtime.root)
         engine.layout(runtime.root, in: CGSize(width: 320, height: 800))
         var incremental: [CGRect] = []
         Self.frames(runtime.root, &incremental)
@@ -79,7 +73,7 @@ final class BaselineRelayoutTests: XCTestCase {
                     runtime.set("label", edit)
                     _ = runtime.flush()
                     engine.layout(runtime.root, in: size)
-                    Self.settle(runtime.root)
+                    settle(runtime.root)
                 }
                 var out: [CGRect] = []
                 Self.frames(runtime.root, &out)
@@ -103,7 +97,7 @@ final class BaselineRelayoutTests: XCTestCase {
 
 extension BaselineRelayoutTests {
     func testTextIsReshapedForItsFrameWhenAResizeFollowsAZeroWidthLayout() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state s4 = "two words"
         state n0 = 4.0
         state n1 = 10.0
@@ -127,17 +121,16 @@ extension BaselineRelayoutTests {
         }
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let measurer = RelayoutFuzzTests.Measurer()
         let engine = LayoutEngine(measurer: measurer)
         engine.layout(runtime.root, in: CGSize(width: 320, height: 800))
-        Self.settle(runtime.root)
+        settle(runtime.root)
         engine.layout(runtime.root, in: CGSize(width: 0, height: 800))
-        Self.settle(runtime.root)
+        settle(runtime.root)
         _ = runtime.applyListOps("rows", [.remove(key: .int(1), at: nil)])
         _ = runtime.flush()
         engine.layout(runtime.root, in: CGSize(width: 0, height: 800))
-        Self.settle(runtime.root)
+        settle(runtime.root)
         engine.layout(runtime.root, in: CGSize(width: 12, height: 800))
 
         var stale = 0

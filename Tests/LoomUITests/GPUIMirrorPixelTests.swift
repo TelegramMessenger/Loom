@@ -202,7 +202,7 @@ final class GPUIMirrorPixelTests: GPUIPixelTestCase {
             }.padding(12)
             """), theme: theme, frame: CGRect(origin: .zero, size: size), trust: .app)
             view.updateNow()
-            CATransaction.flush()
+            LoomLayerTransaction.flush()
             let layer = try XCTUnwrap(view.layer)
             let root = makeRoot()
             root.backgroundColor = theme.isDark ? color(0.4, 0.4, 0.4) : color(1, 1, 1)
@@ -274,21 +274,12 @@ final class GPUIMirrorPixelTests: GPUIPixelTestCase {
             return Array(mirror.items[first ... (try XCTUnwrap(mirror.items.lastIndex(of: .endShadow)))])
         }
         let before = try shadowed()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         group.position.x += 13.5
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         XCTAssertEqual(try shadowed(), before)
         child.backgroundColor = color(0, 0, 1)
         XCTAssertNotEqual(try shadowed(), before)
-    }
-
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ state >> 29
-        }
     }
 
     func testRandomTrees() throws {
@@ -339,7 +330,7 @@ final class GPUIMirrorPixelTests: GPUIPixelTestCase {
         """
         let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, frame: CGRect(origin: .zero, size: size), trust: .app)
         view.updateNow()
-        CATransaction.flush()
+        LoomLayerTransaction.flush()
         let layer = try XCTUnwrap(view.layer)
         let root = makeRoot()
         layer.isGeometryFlipped = false

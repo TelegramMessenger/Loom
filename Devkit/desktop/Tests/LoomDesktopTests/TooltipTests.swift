@@ -3,13 +3,9 @@
 import LoomCompiler
 import XCTest
 
-final class TooltipTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-
-    private func open(_ source: String) throws -> Screen { try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:]) }
-
+final class TooltipTests: ScreenTestCase {
     private func buttons() throws -> Screen {
-        let screen = try open("""
+        let screen = try make("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 50).tooltip("First").onTap { emit("tap") }
             Rect().frame(width: 200, height: 50).help("Second")
@@ -53,7 +49,7 @@ final class TooltipTests: XCTestCase {
     }
 
     func testAViewThatMovesAwayFromThePointerTakesItsTooltip() throws {
-        let screen = try open("""
+        let screen = try make("""
         state down = 0
         on move() { down = 100 }
         VStack(spacing: 0) { Rect().frame(width: 200, height: down); Rect().frame(width: 200, height: 50).tooltip("First"); Spacer() }
@@ -73,8 +69,7 @@ final class TooltipTests: XCTestCase {
         screen.move(p, held: false)
         screen.frame(size, scale: 1, time: 1.1)
         XCTAssertNotNil(screen.tooltip)
-        screen.down(p, button: 0, clicks: 1, modifiers: 0)
-        screen.up(p, button: 0, clicks: 1, modifiers: 0)
+        screen.click(p)
         screen.move(CGPoint(x: 25, y: 20), held: false)
         screen.frame(size, scale: 1, time: 3)
         XCTAssertNil(screen.tooltip)
@@ -87,7 +82,7 @@ final class TooltipTests: XCTestCase {
     }
 
     func testATooltipLeavesWithItsHiddenContainer() throws {
-        let screen = try open("""
+        let screen = try make("""
         state gone = false
         on hide() { gone = true }
         VStack { Rect().frame(width: 200, height: 200).tooltip("First") }.hidden(gone)
@@ -102,8 +97,8 @@ final class TooltipTests: XCTestCase {
     }
 
     func testATooltipInAnEmbeddedScreenIsPlacedInTheWindow() throws {
-        let window = try open("VStack(spacing: 0) { Rect().frame(width: 200, height: 40); Media(\"screen:child\").frame(width: 200, height: 160) }")
-        let child = try open("Rect().fillWidth().fillHeight().tooltip(\"Inside\")")
+        let window = try make("VStack(spacing: 0) { Rect().frame(width: 200, height: 40); Media(\"screen:child\").frame(width: 200, height: 160) }")
+        let child = try make("Rect().fillWidth().fillHeight().tooltip(\"Inside\")")
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.frame(size, scale: 1, time: 0)
         window.move(CGPoint(x: 30, y: 60), held: false)

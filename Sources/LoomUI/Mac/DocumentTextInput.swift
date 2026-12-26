@@ -572,11 +572,7 @@ extension LoomSplit.Host {
             layer.removeAnimation(forKey: "loomSidebarSide")
             return
         }
-        let motion = CABasicAnimation(keyPath: "position")
-        motion.fromValue = NSValue(point: previous)
-        motion.toValue = NSValue(point: layer.position)
-        motion.duration = metrics.dimension("slide")
-        motion.timingFunction = CAMediaTimingFunction(name: .init(rawValue: metrics.layoutName("sidebarCurve")))
+        let motion = CABasicAnimation("position", from: NSValue(point: previous), to: NSValue(point: layer.position), seconds: metrics.dimension("slide"), curve: .init(name: .init(rawValue: metrics.layoutName("sidebarCurve"))))
         layer.add(motion, forKey: "loomSidebarSide")
     }
 }
@@ -634,7 +630,10 @@ extension LoomSections.Host {
         content.layer?.removeAnimation(forKey: "position")
         content.setFrameOrigin(origin)
         guard from != origin, let layer = content.layer else { completion?(true); return }
-        layer.add(Self.spring(from: from, to: origin, delegate: completion.map(LoomAnimationCompletion.init)), forKey: "position")
+        let slide = CASpringAnimation.slide("position", from: NSValue(point: from), to: NSValue(point: origin), playedIn: LoomSections.settleDuration)
+        slide.fillMode = .forwards
+        slide.delegate = completion.map(LoomAnimationCompletion.init)
+        layer.add(slide, forKey: "position")
     }
 
     func preservePositionAnimation(from previous: NSView?, to content: NSView, placement: SectionPages.Placement) {
@@ -643,23 +642,6 @@ extension LoomSections.Host {
            let layer = content.layer {
             layer.add(running, forKey: "position")
         }
-    }
-
-    private static func spring(from: CGPoint, to: CGPoint, delegate: CAAnimationDelegate?) -> CASpringAnimation {
-        let a = CASpringAnimation(keyPath: "position")
-        a.mass = 3
-        a.stiffness = 1000
-        a.damping = 500
-        a.initialVelocity = 0
-        a.duration = 0.5
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
-        a.fromValue = NSValue(point: from)
-        a.toValue = NSValue(point: to)
-        a.isRemovedOnCompletion = true
-        a.fillMode = .forwards
-        a.speed = Float(a.duration / LoomSections.settleDuration)
-        a.delegate = delegate
-        return a
     }
 }
 
@@ -903,12 +885,7 @@ extension LoomTokenizedView: NSTextViewDelegate {
             return TitleRaster(image: nil, size: size, fittingWidth: nil)
         }
         ctx.scaleBy(x: scale, y: scale)
-        ctx.setAllowsAntialiasing(true)
-        ctx.setShouldAntialias(true)
-        ctx.setAllowsFontSubpixelPositioning(true)
-        ctx.setShouldSubpixelPositionFonts(true)
-        ctx.setAllowsFontSmoothing(scale == 1)
-        ctx.setShouldSmoothFonts(scale == 1)
+        ctx.configureGlyphs(smooth: scale == 1)
         ctx.textMatrix = .identity
         ctx.textPosition = CGPoint(x: pad.left, y: pad.bottom + size.height - baseline)
         CTLineDraw(line, ctx)

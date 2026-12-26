@@ -13,31 +13,6 @@ public struct LoomMenuMotion: Equatable {
     }
 }
 
-private struct LoomMenuBubbleSpring {
-    let omega: Double
-    let damping: Double
-
-    static let open = LoomMenuBubbleSpring(omega: 24.5, damping: 0.84)
-
-    func remaining(at time: Double) -> CGFloat {
-        if damping < 1 {
-            let dampedOmega = omega * (1 - damping * damping).squareRoot()
-            return CGFloat(exp(-damping * omega * time) * (cos(dampedOmega * time) + damping * omega / dampedOmega * sin(dampedOmega * time)))
-        }
-        return CGFloat((1 + omega * time) * exp(-omega * time))
-    }
-
-    var settlingTime: Double {
-        let step = 1.0 / 120.0
-        let maximum = 0.7
-        var time = maximum
-        while time > 0, abs(remaining(at: time)) <= 0.002 {
-            time -= step
-        }
-        return min(maximum, max(0.2, time + step))
-    }
-}
-
 public struct LoomMenuBubble {
     public struct Frame: Equatable {
         package let fraction: Double
@@ -90,13 +65,13 @@ public struct LoomMenuBubble {
         return (Double(bubble?.scale ?? 1), Double(bubble?.opacity ?? 1) * fade, Double(bubble?.radius ?? restingRadius), bubble != nil || closed != nil)
     }
 
-    package static let duration = LoomMenuBubbleSpring.open.settlingTime
+    private static let spring = LoomSpringCurve(omega: 24.5, damping: 0.84)
+    package static let duration = max(0.2, spring.settlingTime(distance: 1, tolerance: 0.002, limit: 0.7))
 
     package static let openness: [CGFloat] = {
-        let spring = LoomMenuBubbleSpring.open
         let count = max(2, Int(ceil(duration * 120)) + 1)
         return (0 ..< count).map { index in
-            index == count - 1 ? 1 : 1 - spring.remaining(at: Double(index) / Double(count - 1) * duration)
+            index == count - 1 ? 1 : CGFloat(1 - spring.remaining(at: Double(index) / Double(count - 1) * duration))
         }
     }()
 

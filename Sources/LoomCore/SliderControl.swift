@@ -53,6 +53,18 @@ public struct LoomVerticalSlider: Equatable {
     public func fraction(atY y: CGFloat, fallbackHeight: CGFloat) -> CGFloat {
         length > 0 ? (top + length - y) / length : 1 - y / max(1, fallbackHeight)
     }
+
+    public func clickedValue(at y: CGFloat, style: ElementStyle) -> Double? {
+        let span = style.maxValue - style.minValue
+        return clicked(at: y, step: style.step, span: span).map { style.minValue + $0 * span }
+    }
+
+    public func nudgedValue(from current: Double, by points: CGFloat, style: ElementStyle) -> Double? {
+        let span = style.maxValue - style.minValue
+        guard span > 0, let f = nudged((current - style.minValue) / span, by: points) else { return nil }
+        let next = style.minValue + f * span
+        return next == current ? nil : next
+    }
 }
 
 public enum LoomSliderStep {
@@ -131,6 +143,18 @@ public enum LoomSeekBar {
 
     public static func value(for style: ElementStyle, fraction: Double) -> Double {
         style.minValue + fraction * (style.maxValue - style.minValue)
+    }
+
+    public static func trackFraction(_ e: Element, at local: CGPoint, in size: CGSize, trackWidth: CGFloat? = nil, scale: CGFloat = 1) -> Double {
+        let fraction: CGFloat
+        if isLinear(e) {
+            fraction = geometry(e).fraction(atX: local.x, bounds: CGRect(origin: .zero, size: size), scale: scale)
+        } else if let slider = LoomVerticalSlider(e, size: size) {
+            fraction = slider.fraction(atY: local.y, fallbackHeight: size.height)
+        } else {
+            fraction = LoomSliderLayout.fraction(atX: local.x, width: trackWidth ?? size.width, knob: hasKnob(e) ? e.style.knob : nil)
+        }
+        return max(0, min(1, Double(fraction)))
     }
 
     public static func scrubValue(_ e: Element, atX x: CGFloat, width: CGFloat, trackFraction: Double) -> Double {

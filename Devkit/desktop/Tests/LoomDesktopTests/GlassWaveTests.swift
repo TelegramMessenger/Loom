@@ -160,11 +160,7 @@ final class GlassWaveTests: XCTestCase {
 
     func testABarAFlatBarAndADiscAreDrawn() throws {
         func shot(_ source: String) throws -> Data {
-            let screen = try Screen(document: LoomCompiler.compile("ZStack { \(source) }"), title: "", size: CGSize(width: 120, height: 120), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["wave.loom", "--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData("ZStack { \(source) }", CGSize(width: 120, height: 120))
         }
         let pictures = try ["", "GlassWave(seed: 7)", "GlassWave(flat: true, seed: 7)", "GlassWave(seed: 7, disc: 40)"].map {
             try shot($0.isEmpty ? "Spacer()" : $0 + ".frame(width: 100, height: 100)")
@@ -207,9 +203,7 @@ final class GlassWaveTests: XCTestCase {
     }
 
     private func render(_ source: String, width: Int, height: Int, wait: Double = 0) throws -> TestPNG.Picture {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let page = folder.appendingPathComponent("wave.loom"), picture = folder.appendingPathComponent("wave.png")
         try Data(source.utf8).write(to: page)
         let options = try Options([page.path, "--size", "\(width)x\(height)", "--scale", "1", "--wait", "\(wait)", "--shot", picture.path])

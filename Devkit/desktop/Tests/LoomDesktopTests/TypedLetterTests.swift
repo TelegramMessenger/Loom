@@ -42,10 +42,7 @@ final class TypedLetterTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         Screen.isWindowActive = loom_host_active
         (window, stage, view, heard) = (nil, nil, nil, [])
         super.tearDown()
@@ -59,13 +56,7 @@ final class TypedLetterTests: XCTestCase {
         return view
     }
 
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
-    }
+    private func draw() { stageFrames(size, 2, step: 0.5) }
 
     private func onLetter(_ result: KeyHandlerResult = .invokeNext, _ action: @escaping () -> Void) {
         window.router.setKey(LoomWindowRouter.anyKey, with: self, priority: .supreme) { [unowned self] event in

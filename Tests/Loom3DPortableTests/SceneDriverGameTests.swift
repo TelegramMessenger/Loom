@@ -22,11 +22,8 @@ final class SceneDriverGameTests: XCTestCase {
         }
 
         func sync() {
-            _ = runtime.flush()
-            var scene: Element?
-            runtime.root.forEachDescendant { if $0.kind == .scene3D { scene = $0 } }
+            let scene = try? runtime.scene3D(60)
             guard let scene else { return }
-            scene.frame = CGRect(x: 0, y: 0, width: 60, height: 60)
             driver.sync(scene)
         }
 

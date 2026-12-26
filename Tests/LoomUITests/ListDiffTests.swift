@@ -27,12 +27,9 @@ final class ListDiffTests: XCTestCase {
 
     func make(_ rows: [Row], spacing: Int = 0, body: String = "") throws -> (LoomView, NSWindow) {
         let source = ListDiffTests.source.replacingOccurrences(of: "SPACING", with: String(spacing)).replacingOccurrences(of: "BODY", with: body)
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 600))
+        let view = try loomView(source, width: 400, height: 600, encoded: true)
         view.structuralAnimation = 0.2
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.runtime.set("items", value(rows))
         view.updateNow()
         return (view, window)
@@ -182,11 +179,8 @@ final class ListDiffTests: XCTestCase {
             }
         }
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 600))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView(source, width: 400, height: 600, encoded: true)
+        let window = makeWindow(view, style: [.titled])
         defer { window.close() }
         var rows = (0..<40).map { Row(id: $0, h: 44) }
         view.runtime.set("items", value(rows))

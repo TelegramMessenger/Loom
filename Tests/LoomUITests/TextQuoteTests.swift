@@ -7,7 +7,7 @@ import XCTest
 final class TextQuoteTests: XCTestCase {
     private func box(_ spans: String, limit: Int = 0, width: Int = 240) throws -> TextBox {
         let line = limit > 0 ? ".lineLimit(\(limit))" : ""
-        let view = LoomView(document: try LoomCompiler.compile("ZStack { Text(spans: \(spans)).font(size: 13)\(line).frame(maxWidth: \(width)).id(\"t\") }"), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        let view = try loomView("ZStack { Text(spans: \(spans)).font(size: 13)\(line).frame(maxWidth: \(width)).id(\"t\") }", width: 300, height: 300)
         view.trust = .app
         view.updateNow()
         return try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
@@ -81,7 +81,7 @@ final class TextQuoteTests: XCTestCase {
         XCTAssertNotNil(q.tertiary)
         let bar = try XCTUnwrap(q.headerFrame)
         XCTAssertEqual(bar.minY, q.frame.minY)
-        XCTAssertEqual(bar.height, TextSystem.quoteHeaderBar)
+        XCTAssertEqual(bar.height, TextQuoteMetrics.headerBar)
         XCTAssertEqual(q.frame.height, try XCTUnwrap(bare.quotes.first).frame.height + TextQuoteMetrics.headerSpace)
         XCTAssertEqual(headed.link(at: CGPoint(x: bar.midX, y: bar.midY)), "copy:0")
         XCTAssertNil(headed.link(at: CGPoint(x: bar.midX, y: bar.maxY + 6)))
@@ -127,11 +127,11 @@ final class TextQuoteTests: XCTestCase {
     }
 
     func testCodeBlockHeaderDrawsItsBarTitleAndFill() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         ZStack(alignment: .topLeading) {
             Text(spans: [["text": "let x = 1", "mono": true, "quote": ["id": "c", "color": "#2481cc", "tertiary": "#2481cc", "code": true, "header": "swift"]]]).font(size: 13).id("t")
         }.background("#ffffff")
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 80))
+        """, width: 200, height: 80)
         view.trust = .app
         view.updateNow()
         let box = try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)

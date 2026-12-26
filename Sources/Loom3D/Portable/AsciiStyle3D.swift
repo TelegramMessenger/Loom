@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 import LoomCore
 import LoomSIMD
 
@@ -60,11 +61,7 @@ enum AsciiColor {
             if lo == hi { return lo }
             let bits = value.bitPattern
             if hi == lo &+ 1 { return bits < threshBits[Int(lo)] ? lo : hi }
-            var a = Int(lo), b = Int(hi)
-            while a < b {
-                let mid = (a + b) >> 1
-                if bits < threshBits[mid] { b = mid } else { a = mid + 1 }
-            }
+            let a = (Int(lo)..<Int(hi)).prefixEnd { !(bits < threshBits[$0]) }
             return UInt8(a)
         }
     }

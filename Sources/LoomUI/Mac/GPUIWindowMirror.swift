@@ -11,9 +11,7 @@ final class LoomGPUISurfaceLayer: CAMetalLayer {
     }
 }
 
-final class LoomGPUIPlainLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomGPUIPlainLayer: LoomActionlessCALayer {}
 
 private struct LoomGPUINativeMaskLayer: GPUINativeMaskBackend {
     private let layer = LoomGPUIPlainLayer()

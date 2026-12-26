@@ -6,14 +6,10 @@ import XCTest
 
 final class KeyedExitMoveTests: XCTestCase {
     private func view(_ source: String, structural: Double = 0) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        let view = try loomView(source, width: 300, height: 100)
         view.structuralAnimation = structural
         view.updateNow()
         return view
-    }
-
-    private func layer(_ view: LoomView, _ id: String) throws -> LoomLayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
     }
 
     private let cluster = """

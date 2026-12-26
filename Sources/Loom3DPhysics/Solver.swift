@@ -245,28 +245,11 @@ struct P3ContactKernels {
 
 extension P3World {
     func colorContacts() {
-        var coloring = ContactColoring(mostPoints: 4)
-        swap(&coloring, &self.coloring)
-        defer { swap(&coloring, &self.coloring) }
-        coloring.begin(bodies: contacts.count > 0 ? sims.count : 0)
+        let mask = P3ContactFlags.touching | P3ContactFlags.sensor
         let cs = contacts
-        let st = states
-        solvedContacts.resize(contacts.count, 0)
-        let solved = solvedContacts
-        var solvedCount = 0
-        for i in 0..<contacts.count {
-            guard cs[i].flags & (P3ContactFlags.touching | P3ContactFlags.sensor) == P3ContactFlags.touching else { continue }
-            let a = Int(cs[i].bodyA), b = Int(cs[i].bodyB)
-            let fa = st[a].flags, fb = st[b].flags
-            guard (fa | fb) & P3BodyFlags.awake != 0 else { continue }
-            let color = coloring.pick(a, b, dynamicA: fa & P3BodyFlags.dynamic != 0, dynamicB: fb & P3BodyFlags.dynamic != 0)
-            cs[i].color = coloring.count(color, points: Int(cs[i].manifold.count))
-            solved[solvedCount] = Int32(i)
-            solvedCount += 1
+        let total = coloring.color(contacts: cs, states: states, solved: &solvedContacts, bodies: sims.count, activeMask: mask) { i, _ in
+            Int(cs[i].manifold.count)
         }
-        let total = coloring.layOut()
-        solvedContacts.resize(solvedCount, 0)
-        for k in 0..<solvedCount { coloring.place(solved[k], cs[solved[k]].color) }
         bundles.resize(total.bundles, P3Bundle())
         bundlePoints.resize(total.points, P3PointW())
     }

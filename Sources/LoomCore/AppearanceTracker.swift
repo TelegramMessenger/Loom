@@ -20,8 +20,6 @@ package final class LoomAppearanceTracker {
     private var generation = -1
     private var alternativeSwitches = -1
 
-    package init() {}
-
     private func listHasHandlers(_ list: Element, document: Document) -> Bool {
         if let known = nodesWithHandlers[list.node] { return known }
         let found = document.handlesAppearance(under: list.node)

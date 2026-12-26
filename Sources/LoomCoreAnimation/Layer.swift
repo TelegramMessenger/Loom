@@ -78,9 +78,4 @@ public struct LoomBasicAnimation {
 public struct LoomAnimationKeyframe {
     public let time: Double
     public let value: Double
-
-    public init(time: Double, value: Double) {
-        self.time = time
-        self.value = value
-    }
 }

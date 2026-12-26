@@ -24,9 +24,7 @@ final class FieldPlateTests: XCTestCase {
     }
 
     func testTelegramsPreludeTurnsNativeFieldsOn() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let prelude = folder.appendingPathComponent("prelude.loom")
         try Data().write(to: prelude)
         XCTAssertEqual(try Prelude(prelude).nativeControls, [])

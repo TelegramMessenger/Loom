@@ -16,10 +16,7 @@ final class HostDropTests: XCTestCase {
 
     private func mount() throws -> LoomView {
         _ = NSApplication.shared
-        let document = try Document(data: LoomCompiler.compile("VStack { Text(\"Folders\") }").encoded())
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 200, height: 40), trust: .app)
-        view.updateNow()
-        return view
+        return try rendered("VStack { Text(\"Folders\") }", width: 200, height: 40, trust: .app, encoded: true)
     }
 
     private func board(_ type: NSPasteboard.PasteboardType) -> NSPasteboard {

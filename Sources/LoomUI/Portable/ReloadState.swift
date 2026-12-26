@@ -4,26 +4,19 @@ import LoomCore
 @_spi(LoomDesktop) public struct LoomReloadState {
     public let slots: [String: Value]
     let row: LoomHeldRow?
-    private let first: CGPoint?
-    private let scrolls: [(id: String, offset: CGPoint)]
-    private let strips: [(id: String, offset: CGFloat)]
+    private let first: CGFloat?
+    private var scrolls: [(id: String, kind: NodeKind, offset: CGFloat)] = []
 
     public init(_ runtime: LoomRuntime) {
         slots = Self.slots(of: runtime)
-        let list = runtime.root.scroll { _ in true }
+        let list = runtime.root.scroll { $0.kind == .scroll }
         row = list.flatMap { LoomHeldRow(firstShownIn: $0, of: runtime) }
-        first = list?.scrollOffset
-        var scrolls: [(id: String, offset: CGPoint)] = [], strips: [(id: String, offset: CGFloat)] = []
+        first = list?.scrollPosition
         runtime.root.forEachDescendant { e in
             guard e.kind.isScroll, e !== list, !e.isPager, !e.style.id.isEmpty, !e.isInactiveAlternative else { return }
-            if e.kind == .scroll {
-                if e.scrollOffset != .zero { scrolls.append((e.style.id, e.scrollOffset)) }
-            } else {
-                let offset = e.leadingScrollOffset(e.scrollOffset.x)
-                if offset != 0 { strips.append((e.style.id, offset)) }
-            }
+            let offset = e.leadingScrollOffset(e.scrollPosition)
+            if offset != 0 { scrolls.append((e.style.id, e.kind, offset)) }
         }
-        (self.scrolls, self.strips) = (scrolls, strips)
     }
 
     static func slots(of runtime: LoomRuntime) -> [String: Value] {
@@ -36,19 +29,14 @@ import LoomCore
     }
 
     public func rowOffset(in runtime: LoomRuntime) -> (scroll: Element, offset: CGFloat)? {
-        guard let scroll = runtime.root.scroll(where: { _ in true }), let target = row?.place(in: scroll, of: runtime)?.target else { return nil }
+        guard let scroll = runtime.root.scroll(where: { $0.kind == .scroll }), let target = row?.place(in: scroll, of: runtime)?.target else { return nil }
         return (scroll, target)
     }
 
-    public func restoreScrolls(in runtime: LoomRuntime, _ place: (_ scroll: Element, _ offset: CGPoint) -> Void) {
-        if row == nil, let first, let scroll = runtime.root.scroll(where: { _ in true }) { place(scroll, first) }
-        for (id, offset) in scrolls {
-            if let scroll = runtime.root.scroll(where: { $0.style.id == id }) { place(scroll, offset) }
-        }
-        for (id, offset) in strips {
-            var strip: Element?
-            runtime.root.forEachDescendant { if strip == nil, $0.style.id == id { strip = $0 } }
-            if let strip, strip.kind == .hscroll { place(strip, CGPoint(x: strip.leadingScrollOffset(offset), y: strip.scrollOffset.y)) }
+    public func restoreScrolls(in runtime: LoomRuntime, _ place: (_ scroll: Element, _ offset: CGFloat) -> Void) {
+        if row == nil, let first, let scroll = runtime.root.scroll(where: { $0.kind == .scroll }) { place(scroll, first) }
+        for (id, kind, offset) in scrolls {
+            if let scroll = runtime.root.scroll(where: { $0.kind == kind && $0.style.id == id }) { place(scroll, scroll.leadingScrollOffset(offset)) }
         }
     }
 }
@@ -61,15 +49,15 @@ extension LoomReloadState {
     func restore(in view: LoomView) {
         if row != nil { view.setScrollPosition(nil) }
         restoreScrolls(in: view.runtime) { scroll, offset in
-            view.scroll(scroll, byX: offset.x - scroll.scrollOffset.x)
-            if scroll.kind == .scroll { view.scroll(scroll, by: offset.y - scroll.scrollOffset.y) }
+            let distance = offset - scroll.scrollPosition
+            if scroll.kind == .scroll { view.scroll(scroll, by: distance) } else { view.scroll(scroll, byX: distance) }
         }
     }
 }
 
 private extension Element {
     func scroll(where matches: (Element) -> Bool) -> Element? {
-        if kind == .scroll, matches(self) { return self }
+        if matches(self) { return self }
         for child in children where hostsChosenAlternative(child) {
             if let found = child.scroll(where: matches) { return found }
         }

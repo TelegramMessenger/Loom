@@ -86,8 +86,7 @@ final class TextFillsTests: XCTestCase {
                 ["text": "\\nquoted "], ["text": "words", "background": "#00aa5540", "quote": ["id": "q", "color": "#cc5500"]]]).font(size: 13).frame(width: 190).id("t")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 200, height: 260), trust: .app)
-        view.updateNow()
+        let view = try rendered(source, width: 200, height: 260, trust: .app)
         let box = try XCTUnwrap(view.element(id: "t")?.textLayout as? TextBox)
         XCTAssertGreaterThanOrEqual(box.quotes.count, 1)
         XCTAssertGreaterThanOrEqual(box.backgrounds.count, 3)

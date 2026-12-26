@@ -40,9 +40,8 @@ public typealias V2 = SIMD2<Float>
 @inline(__always) func evenRotation(_ a: V2, _ b: V2, _ t: Float) -> V2 { mulRot(a, rotation(relativeAngle(b, a) * t)) }
 
 public struct P2Transform: Equatable {
-    public var p: V2
-    public var q: V2
-    public init(p: V2 = .zero, q: V2 = V2(1, 0)) { self.p = p; self.q = q }
+    public var p: V2 = .zero
+    public var q: V2 = V2(1, 0)
     public var angle: Float { atan2(q.y, q.x) }
     @inline(__always) func apply(_ v: V2) -> V2 { p + rotate(q, v) }
     @inline(__always) func invApply(_ v: V2) -> V2 { invRotate(q, v - p) }
@@ -69,65 +68,4 @@ public struct P2AABB: Equatable, BoundingBox {
 
 typealias P2Softness = ContactSoftness
 typealias P2PairMap = PairMap
-
-struct P2Buffer<T> {
-    private(set) var base: UnsafeMutablePointer<T>
-    private(set) var count: Int = 0
-    private(set) var capacity: Int
-
-    init(capacity: Int = 16) {
-        self.capacity = max(capacity, 4)
-        base = UnsafeMutablePointer<T>.allocate(capacity: self.capacity)
-    }
-
-    func free() { base.deallocate() }
-
-    subscript(i: Int) -> T {
-        @inline(__always) get {
-            precondition(UInt(bitPattern: i) < UInt(count))
-            return base[i]
-        }
-        @inline(__always) nonmutating _modify {
-            precondition(UInt(bitPattern: i) < UInt(count))
-            yield &base[i]
-        }
-    }
-
-    subscript(i: Int32) -> T {
-        @inline(__always) get { self[Int(i)] }
-        @inline(__always) nonmutating set { self[Int(i)] = newValue }
-    }
-
-    @inline(__always) mutating func append(_ x: T) {
-        if count == capacity { grow(capacity * 2) }
-        (base + count).initialize(to: x)
-        count += 1
-    }
-
-    mutating func reserve(_ n: Int) { if n > capacity { grow(max(n, capacity * 2)) } }
-
-    mutating func resize(_ n: Int, _ fill: T) {
-        reserve(n)
-        if n > count { (base + count).initialize(repeating: fill, count: n - count) }
-        count = n
-    }
-
-    @inline(__always) mutating func removeAll() { count = 0 }
-
-    @inline(__always) mutating func removeLast() { count -= 1 }
-
-    @inline(__always) mutating func swapRemove(_ i: Int) {
-        count -= 1
-        if i != count { base[i] = base[count] }
-    }
-
-    private mutating func grow(_ n: Int) {
-        let p = UnsafeMutablePointer<T>.allocate(capacity: n)
-        p.moveInitialize(from: base, count: count)
-        base.deallocate()
-        base = p
-        capacity = n
-    }
-
-    var bytes: Int { capacity * MemoryLayout<T>.stride }
-}
+typealias P2Buffer = PhysicsBuffer

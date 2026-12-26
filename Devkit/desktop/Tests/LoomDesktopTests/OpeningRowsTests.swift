@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -8,7 +7,6 @@ import XCTest
 final class OpeningRowsTests: XCTestCase {
     private typealias Step = (Screen) -> Void
     private static let size = CGSize(width: 960, height: 1360)
-    private static var film: (later: Bool, steps: [Step], screens: [Screen])?
 
     private static let messages: [String] = (0..<120).map { i in "Message \(i)" + String(repeating: " and a few more words", count: (i * 7 + 8) % 9) }
     private static let source = """
@@ -44,17 +42,9 @@ final class OpeningRowsTests: XCTestCase {
     }
 
     private func picture(later: Bool, _ steps: [Step]) throws -> (png: Data, screen: Screen) {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        Self.film = (later, steps, [])
-        defer {
-            Self.film = nil
-            try? FileManager.default.removeItem(at: file)
-        }
-        XCTAssertTrue(loom_host_capture(file.path, Float(Self.size.width), Float(Self.size.height), 1, { _, _, scale, _ in
-            guard let film = OpeningRowsTests.film, let screen = try? OpeningRowsTests.play(later: film.later, film.steps, scale: Double(scale)) else { return }
-            OpeningRowsTests.film?.screens.append(screen)
-        }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return (try Data(contentsOf: file), try XCTUnwrap(Self.film?.screens.last))
+        var shown: [Screen] = []
+        let png = try paintedData(Self.size) { if let screen = try? Self.play(later: later, steps, scale: $0) { shown.append(screen) } }
+        return (png, try XCTUnwrap(shown.last))
     }
 
     private let open: Step = { screen in screen.change(0) { $0.set("open", .bool(true)) } }

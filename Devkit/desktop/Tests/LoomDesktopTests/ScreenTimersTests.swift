@@ -251,10 +251,7 @@ final class ScreenTimersTests: XCTestCase {
         Desktop.window = other
         defer { Desktop.window = Desktop.main }
         var acted: HostWindow?
-        page.emitted = { name, _ in
-            if name == "openWindow" { acted = Desktop.window }
-            return true
-        }
+        page.hear { name, _ in if name == "openWindow" { acted = Desktop.window } }
         XCTAssertTrue(page.runtime.handle("ask", []))
         spin(0.1)
         XCTAssertTrue(acted === Desktop.main)

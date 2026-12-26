@@ -148,7 +148,7 @@ struct GPUIReplicaTiming {
     }
 
     static func eased(_ value: Double, _ first: (x: Float, y: Float), _ second: (x: Float, y: Float)) -> Double {
-        LoomResidualCurve.bezier(value, Double(first.x), Double(first.y), Double(second.x), Double(second.y))
+        LoomAnimationTiming.bezier(Double(first.x), Double(first.y), Double(second.x), Double(second.y), value)
     }
 
     static func between(_ start: Double, _ end: Double, _ fraction: Double) -> Double { start + fraction * (end - start) }

@@ -49,10 +49,7 @@ public final class LoomLinearLayer: CALayer {
     }
 
     public func play(_ keyPath: String, from: Any, to: Any, duration: Double, begin: Double?, offset: Double, speed: Float, key: String) {
-        let animation = CABasicAnimation(keyPath: keyPath)
-        animation.fromValue = from
-        animation.toValue = to
-        animation.duration = duration
+        let animation = CABasicAnimation(keyPath, from: from, to: to, seconds: duration)
         animation.fillMode = .both
         animation.speed = speed
         animation.timeOffset = offset
@@ -73,14 +70,15 @@ public enum LoomColorPickerPart {
     }
 }
 
-open class LoomActionlessLayer: CALayer {
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
+open class LoomActionlessCALayer: CALayer {
+    open override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-open class LoomActionlessCALayer: CALayer {
-    public override init() { super.init() }
-    public override init(layer: Any) { super.init(layer: layer) }
-    public required init?(coder: NSCoder) { fatalError() }
+open class LoomActionlessShape: CAShapeLayer {
+    open override func action(forKey event: String) -> CAAction? { NSNull() }
+}
+
+open class LoomActionlessGradient: CAGradientLayer {
     open override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
@@ -143,17 +141,13 @@ public final class LoomScrollBend {
     }
 }
 
-public final class LoomWallpaperPart: CALayer {
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+public final class LoomWallpaperPart: LoomActionlessCALayer {}
 
-public final class LoomWallpaperLinear: CAGradientLayer {
+public final class LoomWallpaperLinear: LoomActionlessGradient {
     public var key: [CGFloat] = []
-
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-public final class LoomWallpaperLayer: CALayer {
+public final class LoomWallpaperLayer: LoomActionlessCALayer {
     public var colors: [[Float]] = []
     public var phase: Int?
     public var pixelSize: CGSize = .zero
@@ -170,8 +164,6 @@ public final class LoomWallpaperLayer: CALayer {
 
     public required init?(coder: NSCoder) { fatalError() }
 
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
-
     public var linear: LoomWallpaperLinear? {
         sublayers?.first(where: { $0 is LoomWallpaperLinear }) as? LoomWallpaperLinear
     }
@@ -183,11 +175,7 @@ public final class LoomWallpaperLayer: CALayer {
     public func animateContents(_ images: [CGImage], duration: Double) {
         guard let last = images.last else { return }
         contents = last
-        let a = CAKeyframeAnimation(keyPath: "contents")
-        a.values = images
-        a.duration = duration
-        a.calculationMode = .linear
-        a.isRemovedOnCompletion = true
+        let a = CAKeyframeAnimation("contents", values: images, seconds: duration)
         removeAnimation(forKey: "contents")
         add(a, forKey: "contents")
     }
@@ -219,11 +207,7 @@ public enum LoomBlur {
     }
 
     public static func basic(from: CGFloat, to: CGFloat, duration: Double, timing: CAMediaTimingFunction) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: keyPath)
-        a.fromValue = NSNumber(value: Double(from))
-        a.toValue = NSNumber(value: Double(to))
-        a.duration = duration
-        a.timingFunction = timing
+        let a = CABasicAnimation(keyPath, from: NSNumber(value: Double(from)), to: NSNumber(value: Double(to)), seconds: duration, curve: timing)
         return a
     }
 }
@@ -344,19 +328,15 @@ public final class LoomBackdropDisplacement {
     }
 }
 
-private final class Stroke: CAShapeLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+private final class Stroke: LoomActionlessShape {}
 
 private final class Replicas: CAReplicatorLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-public final class LoomCAGradient: CAGradientLayer {
+public final class LoomCAGradient: LoomActionlessGradient {
     private var model: LoomStrokeLayer?
     private lazy var stroke = Stroke()
-
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
 
     public func apply(_ paint: LoomLinearGradient<[CGColor]>) {
         startPoint = paint.start.cgPoint
@@ -422,9 +402,9 @@ public final class LoomCAGradient: CAGradientLayer {
 
 extension LoomAnimationTransaction {
     public func commit(_ changes: () -> Void) {
-        CATransaction.begin()
+        LoomLayerTransaction.begin()
         changes()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     public func animate(_ track: LoomScalarTrack, on layer: CALayer, key: String, completion: (() -> Void)? = nil) {
@@ -442,14 +422,10 @@ extension LoomAnimationTransaction {
         let animation: CAPropertyAnimation
         switch track.values {
         case let .tween(from, to):
-            let basic = CABasicAnimation(keyPath: path)
-            basic.fromValue = from
-            basic.toValue = to
+            let basic = CABasicAnimation(path, from: from, to: to)
             animation = basic
         case let .keyframes(keys):
-            let frames = CAKeyframeAnimation(keyPath: path)
-            frames.keyTimes = keys.map { NSNumber(value: $0.at) }
-            frames.values = keys.map { $0.value }
+            let frames = CAKeyframeAnimation(path, values: keys.map { $0.value }, times: keys.map { NSNumber(value: $0.at) })
             animation = frames
         }
         let timing: CAMediaTimingFunctionName
@@ -496,14 +472,12 @@ public extension LoomStrokeJoin {
     }
 }
 
-public final class LoomVectorLayer: CALayer {
+public final class LoomVectorLayer: LoomActionlessCALayer {
     public var drawnKey: LoomVectorLayerKey?
     public var drawnStrokeStyle = ""
     public var builtLayers = false
     public var strokeLayers: [CAShapeLayer] = []
     public var layerCount = 0
-
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
 
     public func clear() {
         sublayers?.forEach { $0.removeFromSuperlayer() }
@@ -513,17 +487,11 @@ public final class LoomVectorLayer: CALayer {
     }
 }
 
-public final class VectorShapeLayer: CAShapeLayer {
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+public final class VectorShapeLayer: LoomActionlessShape {}
 
-public final class VectorPlainLayer: CALayer {
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+public final class VectorPlainLayer: LoomActionlessCALayer {}
 
-public final class VectorGradientLayer: CAGradientLayer {
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+public final class VectorGradientLayer: LoomActionlessGradient {}
 
 public enum LoomVectorLayerTools {
     public static func setEdges(_ layer: CALayer, hard: Bool) {
@@ -607,10 +575,6 @@ public enum LoomVectorLayerTools {
         p.addSublayer(c)
     }
 
-    public static func setMask(_ mask: LoomHostLayer?, on layer: LoomHostLayer) {
-        layer.appKitLayer?.mask = mask?.appKitLayer
-    }
-
     public static func setBitmap(_ host: LoomVectorLayer, image: CGImage?, scale: CGFloat) {
         host.contentsScale = scale
         host.contentsGravity = .resize
@@ -675,18 +639,14 @@ public final class LoomCaptureHintPill {
 
     public func show(_ text: String, ink: CGColor, frame: CGRect, label place: CGRect, in host: CALayer, placedIn reference: CALayer, scale: CGFloat, fill: CGColor, draw: (CGContext) -> Void) {
         render(text, size: place.size, scale: scale, ink: ink, draw: draw)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layer.backgroundColor = fill
         layer.cornerRadius = frame.height / 2
         layer.frame = host.convert(frame, from: reference)
         label.frame = place
         if layer.superlayer !== host { host.addSublayer(layer) }
-        CATransaction.commit()
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = layer.presentation()?.opacity ?? 0
-        fade.toValue = 1
-        fade.duration = 0.15
+        LoomLayerTransaction.commit()
+        let fade = CABasicAnimation("opacity", from: layer.presentation()?.opacity ?? 0, to: 1, seconds: 0.15)
         layer.opacity = 1
         layer.add(fade, forKey: "fade")
         hideWork?.cancel()
@@ -704,18 +664,15 @@ public final class LoomCaptureHintPill {
 
     private func fadeOut() {
         hideWork = nil
-        CATransaction.begin()
+        LoomLayerTransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             guard let self, self.hideWork == nil, self.layer.opacity == 0 else { return }
             self.layer.removeFromSuperlayer()
         }
-        let fade = CABasicAnimation(keyPath: "opacity")
-        fade.fromValue = 1
-        fade.toValue = 0
-        fade.duration = 0.3
+        let fade = CABasicAnimation("opacity", from: 1, to: 0, seconds: 0.3)
         layer.opacity = 0
         layer.add(fade, forKey: "fade")
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func render(_ text: String, size: CGSize, scale: CGFloat, ink: CGColor, draw: (CGContext) -> Void) {
@@ -755,7 +712,7 @@ public struct LoomCounterPose {
     }
 }
 
-public final class LoomCounterGlyph: CALayer {
+public final class LoomCounterGlyph: LoomActionlessCALayer {
     public static let duration = LoomCounterRoll.timing.duration
     private static let curve = CAMediaTimingFunction(controlPoints: 0.3, 0.0, 0.2, 1.0)
     private static let transformTemplate = basic("transform")
@@ -780,8 +737,6 @@ public final class LoomCounterGlyph: CALayer {
     }
 
     public required init?(coder: NSCoder) { fatalError() }
-
-    public override func action(forKey event: String) -> CAAction? { NSNull() }
 
     public static func now() -> CFTimeInterval { CACurrentMediaTime() }
 
@@ -842,9 +797,7 @@ public final class LoomCounterGlyph: CALayer {
     }
 
     private static func basic(_ keyPath: String) -> CABasicAnimation {
-        let a = CABasicAnimation(keyPath: keyPath)
-        a.duration = duration
-        a.timingFunction = curve
+        let a = CABasicAnimation(keyPath, seconds: duration, curve: curve)
         return a
     }
 }
@@ -911,12 +864,9 @@ public extension CALayer {
     }
 
     package func shake(_ duration: Double, from: CGPoint, to: CGPoint) {
-        let motion = CABasicAnimation(keyPath: "position")
-        motion.duration = duration
+        let motion = CABasicAnimation("position", from: NSValue(point: from), to: NSValue(point: to), seconds: duration)
         motion.repeatCount = Float(LoomShakeMotion.repeats)
         motion.autoreverses = true
-        motion.fromValue = NSValue(point: from)
-        motion.toValue = NSValue(point: to)
         add(motion, forKey: motion.keyPath)
     }
 }

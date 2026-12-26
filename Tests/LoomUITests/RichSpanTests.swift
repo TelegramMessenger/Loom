@@ -6,10 +6,8 @@ import XCTest
 
 final class RichSpanTests: XCTestCase {
     func render(_ source: String, width: CGFloat = 400) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: width, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = view
+        let view = try loomView(source, width: width, height: 300, encoded: true)
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
     }
@@ -621,10 +619,8 @@ final class RichSpanTests: XCTestCase {
                 Text { Span("Open "); Span("docs").link("x") }.markdown(["linkColor": "#FF2D55"])
             }
             """
-            let doc = try Document(data: LoomCompiler.compile(source).encoded())
-            let view = LoomView(document: doc, theme: theme, frame: NSRect(x: 0, y: 0, width: 500, height: 300))
-            let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-            window.contentView = view
+            let view = try loomView(source, width: 500, height: 300, theme: theme, encoded: true)
+            let window = makeWindow(view, style: [.titled])
             view.updateNow()
             let t = texts(view)
             func color(_ e: Element, _ word: String) -> NSColor? {
@@ -658,9 +654,7 @@ final class RichSpanTests: XCTestCase {
             var themed = theme
             themed.colors["accent"] = LoomTheme.rgb(0x11AA33)
             themed.colors["link"] = LoomTheme.rgb(0x2255EE)
-            let doc = try Document(data: LoomCompiler.compile("VStack { Text(\"Allow [screen recording](x)\").markdown([\"links\": true, \"linkColor\": .accent]) }").encoded())
-            let view = LoomView(document: doc, theme: themed, frame: NSRect(x: 0, y: 0, width: 500, height: 100))
-            view.updateNow()
+            let view = try rendered("VStack { Text(\"Allow [screen recording](x)\").markdown([\"links\": true, \"linkColor\": .accent]) }", width: 500, height: 100, theme: themed, encoded: true)
             let box = try XCTUnwrap(texts(view).first?.textLayout as? TextBox)
             let location = box.string.range(of: "screen").location
             var found: CGColor?

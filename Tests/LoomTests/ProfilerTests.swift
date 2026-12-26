@@ -3,13 +3,6 @@ import XCTest
 @testable import LoomCore
 
 final class ProfilerTests: XCTestCase {
-    private func texts(_ e: Element) -> [String] {
-        var out: [String] = []
-        if e.kind == .text { out.append(e.style.text) }
-        for c in e.children { out += texts(c) }
-        return out
-    }
-
     private let factorial = """
     state n = 6
     state xs = [1, 2, 3]

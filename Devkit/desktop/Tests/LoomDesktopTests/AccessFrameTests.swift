@@ -4,18 +4,14 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class AccessFrameTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 100)
-    private var events: [String] = []
+final class AccessFrameTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 100) }
 
     override func setUp() { prepareDesktopText() }
 
     private func open(_ source: String, trust: LoomTrust = .app) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], trust: trust)
-        screen.emitted = { name, _ in
-            self.events.append(name)
-            return true
-        }
+        let screen = try make(source, trust: trust)
+        screen.hear { name, _ in self.events.append(name) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }

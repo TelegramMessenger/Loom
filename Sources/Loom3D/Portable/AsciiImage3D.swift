@@ -404,17 +404,7 @@ struct AsciiImage3D {
             let row = y / ch, inside = y - row * ch, line = Place(y, cell: ch, count: frame.rows, size: height)
             let middleY = (Float(row * ch) + halfCh) / Float(height) * 2 - 1, middleY2 = middleY * middleY
             if inside == 0 { rowSimple = fillTiles(row, &next, isQuantized: isQuantized, crisp: crisp, hasVignette: hasVignette, vignette: vignette, width: Float(width), halfCw: halfCw, middleY2: middleY2, into: &tiles) }
-            if !crisp, line.first != upperRow {
-                if line.first == lowerRow {
-                    swap(&upper, &lower)
-                    upperRow = line.first
-                    if line.second == upperRow { lower = upper; lowerRow = line.second } else { blendRow(line.second, width, columns, papers: &papers, into: &lower); lowerRow = line.second }
-                } else {
-                    blendRow(line.first, width, columns, papers: &papers, into: &upper)
-                    upperRow = line.first
-                    if line.second == line.first { lower = upper; lowerRow = line.second } else { blendRow(line.second, width, columns, papers: &papers, into: &lower); lowerRow = line.second }
-                }
-            }
+            if !crisp, line.first != upperRow { blend(line, width, columns, papers: &papers, upper: &upper, lower: &lower, lowerRow: lowerRow); (upperRow, lowerRow) = (line.first, line.second) }
             let rowStart = y * width
             let lineShare = line.share, invShare = 1 - lineShare, lineEdge = line.edge
             let invShare4 = F4(repeating: invShare), lineShare4 = F4(repeating: lineShare), lineEdge4 = F4(repeating: lineEdge)
@@ -552,6 +542,11 @@ struct AsciiImage3D {
         pixels[offset + 2] = UInt8(truncatingIfNeeded: word >> 16)
     }
 
+    private func blend(_ line: Place, _ width: Int, _ columns: [Place], papers: inout [F4], upper: inout BlendedLine, lower: inout BlendedLine, lowerRow: Int) {
+        if line.first == lowerRow { swap(&upper, &lower) } else { blendRow(line.first, width, columns, papers: &papers, into: &upper) }
+        if line.second == line.first { lower = upper } else { blendRow(line.second, width, columns, papers: &papers, into: &lower) }
+    }
+
     private func composeBytes(
         width: Int, height: Int, maxY: Int, quads: Int, cw: Int, ch: Int, crisp: Bool, isQuantized: Bool, quantSteps: Float,
         grid: SIMD2<Float>, vignette: Float, hasVignette: Bool, inUnitRange: Bool, columns: [Place], colEdges4: [F4],
@@ -565,17 +560,7 @@ struct AsciiImage3D {
             let row = y / ch, inside = y - row * ch, line = Place(y, cell: ch, count: frame.rows, size: height)
             let middleY = (Float(row * ch) + halfCh) / Float(height) * 2 - 1, middleY2 = middleY * middleY
             if inside == 0 { _ = fillTiles(row, &next, isQuantized: isQuantized, crisp: crisp, hasVignette: hasVignette, vignette: vignette, width: Float(width), halfCw: halfCw, middleY2: middleY2, into: &tiles) }
-            if !crisp, line.first != upperRow {
-                if line.first == lowerRow {
-                    swap(&upper, &lower)
-                    upperRow = line.first
-                    if line.second == upperRow { lower = upper; lowerRow = line.second } else { blendRow(line.second, width, columns, papers: &papers, into: &lower); lowerRow = line.second }
-                } else {
-                    blendRow(line.first, width, columns, papers: &papers, into: &upper)
-                    upperRow = line.first
-                    if line.second == line.first { lower = upper; lowerRow = line.second } else { blendRow(line.second, width, columns, papers: &papers, into: &lower); lowerRow = line.second }
-                }
-            }
+            if !crisp, line.first != upperRow { blend(line, width, columns, papers: &papers, upper: &upper, lower: &lower, lowerRow: lowerRow); (upperRow, lowerRow) = (line.first, line.second) }
             let rowStart = y * width
             let lineShare = line.share, invShare = 1 - lineShare, lineEdge = line.edge
             let invShare4 = F4(repeating: invShare), lineShare4 = F4(repeating: lineShare), lineEdge4 = F4(repeating: lineEdge)

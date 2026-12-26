@@ -14,22 +14,7 @@ private final class AnimatedProbe: LoomNativeAnimatedControl {
 }
 
 @MainActor
-final class ControlTimelineTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
-    private func host(_ view: LoomView) {
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-    }
-
+final class ControlTimelineTests: LoomUITestCase {
     func testParameterKeyframesReachTheControlOncePerFrameWhileRunningAndFireTheirEventsOnce() throws {
         guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Reduce motion freezes the timeline") }
         let probe = AnimatedProbe()
@@ -68,9 +53,7 @@ final class ControlTimelineTests: XCTestCase {
     }
 
     func testReduceMotionFreezesOnTheLastValuesWithoutEventsAndARecreatedControlGetsTheCurrentValues() throws {
-        let saved = LoomControlTimeline.reducesMotion
-        defer { LoomControlTimeline.reducesMotion = saved }
-        LoomControlTimeline.reducesMotion = { true }
+        hold(LoomControlTimeline.reducesMotion, { true }) { LoomControlTimeline.reducesMotion = $0 }
         var probes: [AnimatedProbe] = []
         let source = """
         state go = false
@@ -79,7 +62,7 @@ final class ControlTimelineTests: XCTestCase {
                 .keyframes(params: go ? ["width": [34, 60, 18]] : nil, events: go ? [["at": 0.5, "name": "spin"]] : [], duration: 1).id("d")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        let view = try loomView(source, width: 200, height: 200, trust: .app)
         view.media = { _, _ in let p = AnimatedProbe(); probes.append(p); return p }
         host(view)
         view.updateNow()

@@ -3,13 +3,9 @@ import LoomCore
 import LoomCoreAnimationCA
 import LoomGeometry
 
-final class LoomGlassLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomGlassLayer: LoomActionlessCALayer {}
 
-final class LoomGlassOutlineMask: CAShapeLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomGlassOutlineMask: LoomActionlessShape {}
 
 enum LoomGlassTemplates: GlassTemplateSource {
     static var cache: [LoomGlassKey: Data] = [:]
@@ -270,8 +266,7 @@ extension Renderer {
     func placeHostedGlass(_ slot: LoomHostedGlassSlot, on l: LoomLayer, element e: Element, spec: LoomGlassSpec, replacing replaced: LoomHostedGlassSlot? = nil) {
         let size = l.bounds.size
         let v = slot.backdrop
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         if let old = replaced, let tier = old.group { replaceBlendingGlass(old, with: slot, in: tier) }
         let tier = slot.group?.owner?.blends == true ? slot.group : enclosingPooledGlassGroup(e, l, v).flatMap { joinGlassGroup(slot, $0, owner: l) }
         if let tier {
@@ -287,13 +282,13 @@ extension Renderer {
             }
             slot.size = size
             if !blends { placeGlassMember(slot, in: tier) }
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             return
         }
         if let g = slot.group { leaveGlassGroup(slot, from: g) }
         slot.owner = l
         guard let hl = slot.mount(in: self, owner: l) else {
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             return
         }
         let clip = LoomSurfaceValues.field(v, "clip")?.isTruthy == true
@@ -332,7 +327,7 @@ extension Renderer {
         case .none:
             if hl.mask != nil { hl.mask = nil }
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     private func settleHeldGlass(_ slot: LoomHostedGlassSlot, owner l: LoomLayer, after delay: Double) {
@@ -340,17 +335,16 @@ extension Renderer {
         DispatchQueue.main.asyncAfter(deadline: .now() + max(0, delay)) { [weak slot, weak l] in
             guard let slot, let l, slot.settleGeneration == generation, slot.owner === l, slot.heldSize != nil, let spec = slot.spec else { return }
             slot.heldSize = nil
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             slot.glass.update(spec, size: slot.size, transition: nil)
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
     }
 
     func glassOutline(_ l: CALayer, _ e: Element) -> CGPath? {
         let data = e.style.pathData
         guard !data.isEmpty, let path = LoomPathData.path(data) else { return nil }
-        var fit = LoomEffects.fit(path.boundingBoxOfPath, in: l.bounds)
+        var fit = LoomEffectGeometry.fit(path.boundingBoxOfPath, in: l.bounds)
         return path.copy(using: &fit)
     }
 
@@ -509,10 +503,9 @@ extension Renderer {
         guard step != .keep else { return }
         if step != .park { table.removeObject(forKey: l) }
         guard step != .forget, let e else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         if step == .park { parkHostedGlass(l, e) } else { applyGlass(l, e) }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func recycleGlass(_ g: LoomGlass) {
@@ -523,10 +516,6 @@ extension Renderer {
 }
 
 extension LoomView {
-    static func isInside(_ e: Element, _ ancestor: Element) -> Bool {
-        LoomGlassPressGeometry.isInside(e, ancestor)
-    }
-
     func pressedGlass(over e: Element) -> LoomPressedGlass? {
         GlassInteractionPlan.pressedAncestor(over: e, parent: { $0.parent }) { x in
             guard let entry = pressedGlass[ObjectIdentifier(x)], entry.element === x, entry.layer != nil else { return nil }
@@ -562,8 +551,7 @@ extension LoomView {
             target.m42 = translation.y
         }
         if LoomGlassTouchPolicy.shouldSkipFollowPress(hasSpring: spring != nil, transformsEqual: CATransform3DEqualToTransform(layer.transform, target)) { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         let from = layer.presentation()?.transform ?? layer.transform
         if spring != nil { layer.removeAnimation(forKey: LoomGlassTouch.key) }
         layer.transform = target
@@ -573,7 +561,7 @@ extension LoomView {
             a.fillMode = .both
             layer.add(a, forKey: LoomGlassTouch.key)
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 

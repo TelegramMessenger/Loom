@@ -4,23 +4,15 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class OverlayTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
+final class OverlayTests: LoomUITestCase {
     private func presenter() throws -> (LoomView, NSView) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 300))
         window.contentView = root
         windows.append(window)
-        let grid = LoomView(document: try LoomCompiler.compile("""
+        let grid = try loomView("""
         ScrollView { VStack { Rect().frame(width: 60, height: 60).margin(leading: 20, top: 30).id("tile") } }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 300), trust: .app)
+        """, width: 200, height: 300, trust: .app)
         root.addSubview(grid)
         let card = NSView(frame: NSRect(x: 200, y: 0, width: 200, height: 300))
         root.addSubview(card)
@@ -71,9 +63,7 @@ final class OverlayTests: XCTestCase {
         XCTAssertEqual(overlay.window.level, .floating)
         overlay.view.updateNow()
         XCTAssertEqual(overlay.view.layer?.backgroundColor?.alpha ?? 0, 0)
-        let contentWindow = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 120, height: 90), styleMask: [.borderless], backing: .buffered, defer: false)
-        contentWindow.isReleasedWhenClosed = false
-        windows.append(contentWindow)
+        let contentWindow = keepWindow(frame: NSRect(x: 0, y: 0, width: 120, height: 90))
         let callContent = NSView(frame: NSRect(x: 0, y: 0, width: 120, height: 90))
         contentWindow.contentView = callContent
         overlay.borrow(callContent, at: NSRect(x: 0, y: 0, width: 60, height: 45))

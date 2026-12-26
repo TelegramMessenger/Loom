@@ -114,6 +114,53 @@ final class PortableLayerTests: XCTestCase {
         XCTAssertTrue(view.paintedOverlays.isEmpty)
     }
 
+    private func order(_ view: LoomHostView, _ names: [ObjectIdentifier: String]) -> String {
+        let parts = view.paintedParts
+        return (parts.under.map { names[ObjectIdentifier($0)] ?? "?" } + ["|"] + parts.over.map { part in
+            switch part {
+            case let .view(view): return names[ObjectIdentifier(view)] ?? "?"
+            case let .layer(layer): return names[ObjectIdentifier(layer)] ?? "?"
+            }
+        }).joined()
+    }
+
+    func testLayersKeepTheirPlaceAmongTheViewsInside() throws {
+        let host = LoomHostView(frame: CGRect(x: 0, y: 0, width: 40, height: 40)), layer = try XCTUnwrap(host.layer)
+        let views = (0 ..< 3).map { _ in LoomHostView(frame: .zero) }, layers = (0 ..< 4).map { _ in SimpleLayer() }
+        var names: [ObjectIdentifier: String] = [:]
+        for (view, name) in zip(views, ["A", "B", "C"]) { names[ObjectIdentifier(view)] = name }
+        for (layer, name) in zip(layers, ["w", "x", "y", "z"]) { names[ObjectIdentifier(layer)] = name }
+        host.addSubview(views[0])
+        XCTAssertEqual(order(host, names), "|A")
+        layer.addSublayer(layers[0])
+        layer.insertSublayer(layers[1], at: 0)
+        XCTAssertEqual(order(host, names), "|xAw")
+        host.addSubview(views[1])
+        XCTAssertEqual(order(host, names), "|xAwB")
+        layer.insertSublayer(layers[2], below: try XCTUnwrap(views[1].layer))
+        layer.insertSublayer(layers[3], above: layers[1])
+        XCTAssertEqual(order(host, names), "|xzAwyB")
+        host.addSubview(views[2], positioned: .below, relativeTo: views[0])
+        XCTAssertEqual(order(host, names), "|xzCAwyB")
+        views[0].removeFromSuperview()
+        layers[0].removeFromSuperlayer()
+        XCTAssertEqual(order(host, names), "|xzCyB")
+        layer.replaceSublayer(layers[2], with: layers[0])
+        XCTAssertEqual(order(host, names), "|xzCwB")
+        layers[1].zPosition = 1
+        XCTAssertEqual(order(host, names), "|zCwBx")
+        views[1].layer?.zPosition = -1
+        XCTAssertEqual(order(host, names), "|BzCwx")
+    }
+
+    func testALayerUnderADocumentIsPaintedBeforeIt() throws {
+        let view = LoomView(document: try LoomCompiler.compile("Spacer()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        let below = SimpleLayer(), above = SimpleLayer(), names = [ObjectIdentifier(below): "b", ObjectIdentifier(above): "a"]
+        view.layer?.addSublayer(above)
+        view.layer?.insertSublayer(below, at: 0)
+        XCTAssertEqual(order(view, names), "b|a")
+    }
+
     func testFrameFollowsPositionAndAnchor() {
         let layer = SimpleLayer(frame: CGRect(x: 10, y: 20, width: 40, height: 20))
         XCTAssertEqual(layer.position, CGPoint(x: 30, y: 30))

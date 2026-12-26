@@ -9,8 +9,7 @@ final class ShaderInstanceTests: XCTestCase {
 
     private func shot(_ body: String, scale: Int = 1, state: [String: Value] = [:], changes: [LoomTrust] = []) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: CGSize(width: 96, height: 96), state: state)
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         let pause = Desktop.pause, ahead = Desktop.ahead
         defer { Desktop.pause = pause; Desktop.ahead = ahead }
         var pending = changes.makeIterator()

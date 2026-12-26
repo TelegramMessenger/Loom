@@ -55,7 +55,7 @@ final class SymbolImageTests: XCTestCase {
     }
 
     private func view(_ source: String, theme: LoomTheme = .light, scale: CGFloat) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: theme, frame: NSRect(x: 0, y: 0, width: 120, height: 120))
+        let view = try loomView(source, width: 120, height: 120, theme: theme)
         view.setDeveloperRasterScale(scale)
         view.updateNow()
         return view

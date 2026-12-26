@@ -4,27 +4,9 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ScrollGestureTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
-    private func makeView(_ source: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
-    }
-
+final class ScrollGestureTests: LoomUITestCase {
     private func handlerView() throws -> LoomView {
-        try makeView("""
+        try hostedView("""
         state total = 0.0
         state phases = ""
         state momentums = 0
@@ -50,10 +32,6 @@ final class ScrollGestureTests: XCTestCase {
     private func text(_ view: LoomView, _ name: String) -> String {
         if case let .string(s)? = view.runtime.value(of: name) { return s }
         return ""
-    }
-
-    private func number(_ view: LoomView, _ name: String) -> Double {
-        view.runtime.value(of: name)?.asDouble ?? -1
     }
 
     private let inside = CGPoint(x: 130, y: 70)
@@ -94,7 +72,7 @@ final class ScrollGestureTests: XCTestCase {
     }
 
     func testMomentumPhaseNamesEachInertialEvent() throws {
-        let view = try makeView("""
+        let view = try hostedView("""
         state names = ""
         Rect().frame(width: 400, height: 300).onScroll { names = names + momentumPhase + "," }
         """)
@@ -107,7 +85,7 @@ final class ScrollGestureTests: XCTestCase {
     }
 
     func testKeyHandlerHearsAutoRepeat() throws {
-        let view = try makeView("""
+        let view = try hostedView("""
         state steps = 0
         on key(name, modifiers, repeated) { if !repeated { steps += 1 } }
         Rect().frame(width: 400, height: 300)
@@ -173,7 +151,7 @@ final class ScrollGestureTests: XCTestCase {
     }
 
     func testDocumentsWithoutOnScrollNeverClaimEventsAndScrollViewsStillScroll() throws {
-        let view = try makeView("""
+        let view = try hostedView("""
         ScrollView {
             VStack(spacing: 0) {
                 Rect().frame(width: 300, height: 1000).fill("#3366cc")
@@ -196,7 +174,7 @@ final class ScrollGestureTests: XCTestCase {
     }
 
     func testMomentumIsSwallowedUntilItEndsEvenWhenTheTargetIsGone() throws {
-        let view = try makeView("""
+        let view = try hostedView("""
         state shown = true
         state hits = 0
         ZStack(alignment: .topLeading) {
@@ -233,7 +211,7 @@ final class ScrollGestureTests: XCTestCase {
     }
 
     func testPreciseAndModifiersReachTheHandler() throws {
-        let view = try makeView("""
+        let view = try hostedView("""
         state precisely = -1
         state shifted = -1
         ZStack(alignment: .topLeading) {

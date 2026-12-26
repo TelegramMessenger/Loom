@@ -10,16 +10,9 @@ final class EffectsTests: XCTestCase {
         var theme = LoomTheme.light
         theme.images = { images[$0] }
         let view = LoomView(document: doc, theme: theme, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
-    }
-
-    func element(_ view: LoomView, id: String) -> Element {
-        var found: Element?
-        view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return found!
     }
 
     func layer(_ view: LoomView, id: String) throws -> LoomLayer {
@@ -283,25 +276,14 @@ final class EffectsTests: XCTestCase {
     }
 }
 
-final class EffectMotionTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class EffectMotionTests: LoomUITestCase {
     private func render(_ box: String, onScreen: Bool = false) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state on = false
         ZStack(alignment: .topLeading) { \(box).animation(duration: 1, curve: "linear").id("box") }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        """, width: 200, height: 100, trust: .app)
         if onScreen {
-            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
-            windows.append(window)
+            keepWindow(view)
         }
         view.updateNow()
         if onScreen { CATransaction.flush() }
@@ -359,10 +341,10 @@ final class EffectMotionTests: XCTestCase {
     }
 
     func testTheShadowOfAListRowGrowsTogetherWithTheRow() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state on = false
         ScrollView { List { VStack { Rect().frame(width: 10, height: on ? 60 : 20); if on { Rect().frame(width: 5, height: 5) } }.fillWidth().background("yellow").shadow(6).id("box") } }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        """, width: 200, height: 100, trust: .app)
         view.structuralAnimation = 0.2
         view.updateNow()
         let row = try layer(view)
@@ -397,7 +379,7 @@ final class EffectMotionTests: XCTestCase {
     }
 
     func testAMatchedGradientGrowsOutOfTheOldView() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state on = false
         ZStack(alignment: .topLeading) {
             if on {
@@ -406,7 +388,7 @@ final class EffectMotionTests: XCTestCase {
                 Rect().gradient(colors: ["red", "blue"]).frame(width: 40, height: 30).matchedGeometry("card").animation(duration: 1, curve: "linear")
             }
         }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        """, width: 200, height: 100, trust: .app)
         view.structuralAnimation = 0
         view.updateNow()
         turn(view)

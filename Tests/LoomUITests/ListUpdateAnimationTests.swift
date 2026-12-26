@@ -21,12 +21,9 @@ final class ListUpdateAnimationTests: XCTestCase {
     }
 
     func make(_ ids: [Int], source: String = ListUpdateAnimationTests.source) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 600))
+        let view = try loomView(source, width: 400, height: 600, encoded: true)
         view.structuralAnimation = 0.2
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.runtime.set("items", rows(ids))
         view.updateNow()
         return (view, window)

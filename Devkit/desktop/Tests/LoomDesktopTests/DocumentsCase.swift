@@ -26,6 +26,11 @@ extension Desktop {
         LoomView.setInterfaceRightToLeft(false)
         (window.documents, screen, back, window.stage) = (nil, nil, nil, nil)
     }
+
+    static func leaveStage() {
+        endDocuments()
+        (LoomView.makeSurface, LoomHostMotion.now, LoomHostMotion.onNeedsFrame) = (nil, { LoomHostClock.now }, nil)
+    }
 }
 
 extension HostWindow {

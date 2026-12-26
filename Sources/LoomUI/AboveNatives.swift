@@ -164,11 +164,7 @@ extension Renderer {
             let from = l.presentation()?.position ?? l.position
             l.position = position
             if animation > 0 {
-                let move = CABasicAnimation(keyPath: "position")
-                move.fromValue = NSValue(point: from)
-                move.toValue = NSValue(point: position)
-                move.duration = animation
-                move.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                let move = CABasicAnimation("position", from: NSValue(point: from), to: NSValue(point: position), seconds: animation, curve: .init(name: .easeOut))
                 l.add(move, forKey: "position")
             }
         }
@@ -177,14 +173,13 @@ extension Renderer {
 
     func syncScrollRaised(animation: Double) {
         guard !scrollRaised.isEmpty else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for (id, a) in scrollRaised {
             if let e = a.element, e.rendered, placeScrollRaised(a, animation: animation) { continue }
             scrollRaised[id] = nil
             Renderer.dropRaised(a.layer, animation: animation, fade: a.fade)
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func scrollRaisedHit(_ p: CGPoint, scroll: Element) -> Bool {
@@ -259,8 +254,7 @@ extension Renderer {
         guard !open else { return }
         open = true
         placements += 1
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
     }
 
     func syncRaised(animation: Double, below: Bool = false) {
@@ -271,7 +265,7 @@ extension Renderer {
             if below { lowered[id] = nil } else { raised[id] = nil }
             Renderer.dropRaised(a.layer, animation: animation, fade: a.fade)
         }
-        if open { CATransaction.commit() }
+        if open { LoomLayerTransaction.commit() }
     }
 
     static func dropRaised(_ l: CALayer, animation: Double, fade: Double) {
@@ -283,15 +277,12 @@ extension Renderer {
         case .removeNow:
             l.removeFromSuperlayer()
         case let .fadeOut(duration):
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = l.presentation()?.opacity ?? l.opacity
-            fade.toValue = 0
-            fade.duration = duration
-            CATransaction.begin()
+            let fade = CABasicAnimation("opacity", from: l.presentation()?.opacity ?? l.opacity, to: 0, seconds: duration)
+            LoomLayerTransaction.begin()
             CATransaction.setCompletionBlock { l.removeFromSuperlayer() }
             l.opacity = 0
             l.add(fade, forKey: "retire")
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
     }
 

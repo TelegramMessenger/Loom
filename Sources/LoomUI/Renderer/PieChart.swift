@@ -18,9 +18,7 @@ final class PieChart {
     private var totalText: (text: String, limit: CGFloat, generation: Int, line: PieChartTotal<TextBlock>)?
 
     static func of(_ e: Element) -> PieChart {
-        let chart = e.renderObject as? PieChart ?? PieChart()
-        e.renderObject = chart
-        return chart
+        e.drawn(by: PieChart())
     }
 
     func update(_ e: Element, _ palette: Palette, _ generation: Int, size: CGSize, pointer: CGPoint?, still: Bool, at time: Double) {

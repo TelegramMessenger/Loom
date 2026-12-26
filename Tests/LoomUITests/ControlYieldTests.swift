@@ -4,27 +4,9 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ControlYieldTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
-    private func makeView(_ source: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
-    }
-
+final class ControlYieldTests: LoomUITestCase {
     private func surface(yields: Bool) throws -> LoomView {
-        try makeView("""
+        try hostedView("""
         state presses = 0
         state pinches = 0
         state cancels = 0
@@ -51,10 +33,6 @@ final class ControlYieldTests: XCTestCase {
     private let control = CGPoint(x: 130, y: 70)
     private let scrolling = CGPoint(x: 280, y: 90)
     private let empty = CGPoint(x: 20, y: 250)
-
-    private func number(_ view: LoomView, _ name: String) -> Double {
-        view.runtime.value(of: name)?.asDouble ?? -1
-    }
 
     func testADragSurfaceYieldsToAControlAboveItWhenAskedTo() throws {
         let view = try surface(yields: true)
@@ -120,16 +98,16 @@ final class ControlYieldTests: XCTestCase {
             Rect().frame(width: 80, height: 60).margin(leading: 250, top: 50).onTap { }.onMenu { }.id("menuControl")
         }
         """
-        let view = try makeView(source.replacingOccurrences(of: "YIELDS", with: "true"))
+        let view = try hostedView(source.replacingOccurrences(of: "YIELDS", with: "true"))
         XCTAssertNil(view.contextMenuElement(at: control))
         XCTAssertEqual(view.contextMenuElement(at: CGPoint(x: 280, y: 70))?.style.id, "menuControl")
         XCTAssertEqual(view.contextMenuElement(at: empty)?.style.id, "surface")
-        let plain = try makeView(source.replacingOccurrences(of: "YIELDS", with: "false"))
+        let plain = try hostedView(source.replacingOccurrences(of: "YIELDS", with: "false"))
         XCTAssertEqual(plain.contextMenuElement(at: control)?.style.id, "surface")
     }
 
     func testAnElementCanDeclineKeyboardFocusForPressesOnIt() throws {
-        let view = try makeView("""
+        let view = try hostedView("""
         ZStack(alignment: .topLeading) {
             Rect().frame(width: 400, height: 300).onPress { }.takesFocus(false).id("surface")
             Rect().frame(width: 80, height: 60).margin(leading: 100, top: 50).onTap { }.id("control")

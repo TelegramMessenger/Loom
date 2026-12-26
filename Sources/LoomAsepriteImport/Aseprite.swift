@@ -87,33 +87,16 @@ public struct LoomAsepriteDocument: Equatable {
         public var x: Int
         public var y: Int
         public var opacity: Int
-        public var zIndex: Int
+        public var zIndex: Int = 0
         public var kind: Kind
         public var width: Int
         public var height: Int
         public var pixels: [UInt8]
-
-        public init(layer: Int, x: Int, y: Int, opacity: Int, zIndex: Int = 0, kind: Kind, width: Int, height: Int, pixels: [UInt8]) {
-            self.layer = layer
-            self.x = x
-            self.y = y
-            self.opacity = opacity
-            self.zIndex = zIndex
-            self.kind = kind
-            self.width = width
-            self.height = height
-            self.pixels = pixels
-        }
     }
 
     public struct Frame: Equatable {
         public var duration: Int
         public var cels: [Cel]
-
-        public init(duration: Int, cels: [Cel]) {
-            self.duration = duration
-            self.cels = cels
-        }
     }
 
     public let width: Int

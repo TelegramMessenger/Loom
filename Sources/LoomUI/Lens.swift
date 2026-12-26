@@ -308,9 +308,38 @@ final class LoomLensLayers {
 
     static var available: Bool { LoomMetalGlass.usable || LoomLensRuntime.shared != nil }
 
-    static func make() -> LoomLensLayers? {
-        if LoomMetalGlass.usable { return LoomLensLayers(runtime: nil) }
-        return LoomLensRuntime.shared.map { LoomLensLayers(runtime: $0) }
+    static func make(in host: CALayer? = nil) -> LoomLensLayers? {
+        let lens = LoomMetalGlass.usable ? LoomLensLayers(runtime: nil) : LoomLensRuntime.shared.map { LoomLensLayers(runtime: $0) }
+        if let lens, let host {
+            host.addSublayer(lens.root)
+            lens.layoutHost(host.bounds)
+        }
+        return lens
+    }
+
+    static func unmount(_ lens: inout LoomLensLayers?) {
+        lens?.reset()
+        lens?.root.removeFromSuperlayer()
+        lens = nil
+    }
+
+    static func updateThumb(
+        _ lens: inout LoomLensLayers?,
+        in host: CALayer,
+        pose: LoomThumbLensPose,
+        creates: Bool,
+        scale: CGFloat,
+        animation: LoomLensAnimation
+    ) -> Float {
+        if creates, lens == nil, let created = make(in: host) {
+            lens = created
+            created.update(lensFrame: pose.start, progress: 0, backingScale: scale, animation: .immediate, restingBlurRadius: 0, restingTint: nil, sources: [])
+        }
+        if let lens {
+            lens.layoutHost(host.bounds)
+            lens.update(lensFrame: pose.frame, progress: pose.progress, backingScale: scale, animation: animation, restingBlurRadius: 0, restingTint: nil, sources: [])
+        }
+        return pose.thumbOpacity(covered: lens?.hasSurface == true)
     }
 
     init(runtime: LoomLensRuntime?) {
@@ -340,12 +369,11 @@ final class LoomLensLayers {
     }
 
     func layoutHost(_ bounds: CGRect) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         root.frame = bounds
         content.frame = bounds
         contentClip.frame = bounds
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func update(lensFrame: CGRect, progress rawProgress: CGFloat, backingScale: CGFloat, animation: LoomLensAnimation, restingBlurRadius: CGFloat, restingTint: CGColor?, sources: [LoomLensSource]) {
@@ -359,8 +387,7 @@ final class LoomLensLayers {
         cleanup?.cancel()
         cleanup = nil
         guard let runtime else {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             for l in [contentClip, unlensed, content] { l.frame = bounds }
             let lens = metal ?? LoomMetalLens(in: surfaceHost)
             if metal == nil {
@@ -371,11 +398,10 @@ final class LoomLensLayers {
                 lens.update(frame: change.openingFrame, progress: change.openingProgress, scale: next.scale, restingTint: restingTint, animation: .immediate)
             }
             lens.update(frame: next.frame, progress: next.progress, scale: next.scale, restingTint: restingTint, animation: animation)
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             return
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for l in [contentClip, unlensed] { l.frame = bounds }
         let renderBounds = next.renderBounds(in: bounds, outset: LoomLensSurface.renderOutset)
         for l in [backdropHost, surfaceHost] {
@@ -409,7 +435,7 @@ final class LoomLensLayers {
             surface.update(frame: next.frame, progress: next.progress, canvasSize: next.size, sources: sources, scale: next.scale, animation: animation)
             animation.update(contentMask, key: "path", value: maskPath(frame: next.frame))
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         switch stage.surfaceRemoval(duration: animation.duration, hasSurface: surface != nil) {
         case .keep:
             break
@@ -446,13 +472,12 @@ final class LoomLensLayers {
     }
 
     private func removeSurface() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         contentMask.removeAllAnimations()
         surface?.remove()
         surface = nil
         cleanup = nil
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 
@@ -496,12 +521,8 @@ extension LoomLensLayers {
     }
 
     static func pop(_ layer: CALayer, from: Float, to: Float, duration: TimeInterval) {
-        let alpha = CABasicAnimation(keyPath: "opacity")
-        alpha.fromValue = from
-        alpha.toValue = to
-        let scale = CABasicAnimation(keyPath: "transform.scale")
-        scale.fromValue = from == 0 ? 0.01 : 1
-        scale.toValue = to == 0 ? 0.01 : 1
+        let alpha = CABasicAnimation("opacity", from: from, to: to)
+        let scale = CABasicAnimation("transform.scale", from: from == 0 ? 0.01 : 1, to: to == 0 ? 0.01 : 1)
         let group = CAAnimationGroup()
         group.animations = [alpha, scale]
         group.duration = duration
@@ -516,18 +537,8 @@ extension LoomLensLayers {
 
 extension SegmentsLayer {
     static func spring(_ keyPath: String, from: Any, to: Any, duration: TimeInterval) -> CASpringAnimation {
-        let a = CASpringAnimation(keyPath: keyPath)
-        a.mass = 3
-        a.stiffness = 1000
-        a.damping = 500
-        a.initialVelocity = 0
-        a.duration = 0.5
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
-        a.fromValue = from
-        a.toValue = to
-        a.isRemovedOnCompletion = true
+        let a = CASpringAnimation.slide(keyPath, from: from, to: to, playedIn: duration)
         a.fillMode = .forwards
-        a.speed = Float(0.5 / duration)
         return a
     }
 

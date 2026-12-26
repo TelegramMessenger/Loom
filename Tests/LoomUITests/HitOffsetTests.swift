@@ -4,21 +4,12 @@ import XCTest
 @testable import LoomCore
 @testable @_spi(LoomTools) import LoomUI
 
-private final class FlippedContainer: NSView {
-    override var isFlipped: Bool { true }
-}
-
-private final class Box: LoomNativeControl {
-    let view = NSView()
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-}
-
 private final class PointerWindow: NSWindow {
     var cursor = CGPoint.zero
     override var mouseLocationOutsideOfEventStream: NSPoint { cursor }
 }
 
-final class HitOffsetTests: XCTestCase {
+final class HitOffsetTests: LoomUITestCase {
     static let behaviors = [
         "1. A view moved with offset takes taps where it is drawn, not at its layout frame",
         "2. Hover (onHover, hoverColor) follows the drawn position",
@@ -34,17 +25,9 @@ final class HitOffsetTests: XCTestCase {
         "12. A Spacer has no layer of its own and follows the same rules: taps, hover, drags and frames are where its offset and scale put it",
     ]
 
-    private var windows: [NSWindow] = []
     private var boxes: [String: NSView] = [:]
 
-    override class func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
     override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         boxes = [:]
         super.tearDown()
     }
@@ -57,7 +40,7 @@ final class HitOffsetTests: XCTestCase {
         let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: container.bounds, trust: trust)
         configure(view)
         view.media = { [weak self] e, _ in
-            let box = Box()
+            let box = EmptyControl()
             self?.boxes[e.style.image] = box.view
             return box
         }
@@ -80,8 +63,6 @@ final class HitOffsetTests: XCTestCase {
         view.mouseDown(with: try event(.leftMouseDown, view, p))
         view.mouseUp(with: try event(.leftMouseUp, view, p))
     }
-
-    private func int(_ view: LoomView, _ name: String) -> Int { view.runtime.value(of: name)?.asInt ?? -1 }
 
     private func tapped(_ view: LoomView, at p: CGPoint) -> Element? {
         view.hit(view.runtime.root, p) { $0.style.onTap != nil }?.0

@@ -6,21 +6,8 @@ import LoomCoreAnimation
 @testable import LoomUI
 import XCTest
 
-final class SectionsHostTests: XCTestCase {
+final class SectionsHostTests: HeldMotionTestCase {
     private let window = LoomViewWindow(size: CGSize(width: 400, height: 300))
-    private var time = 0.0
-
-    override func setUp() {
-        time = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in time }
-    }
-
-    override func tearDown() { LoomHostMotion.now = { LoomHostClock.now } }
-
-    private func pass(_ seconds: Double) {
-        time += seconds
-        LoomHostMotion.advance(to: time)
-    }
 
     private func replacePage(_ index: Int) {
         let sections = LoomSections(frame: window.root.bounds, count: 2), fresh = LoomHostView(frame: .zero)

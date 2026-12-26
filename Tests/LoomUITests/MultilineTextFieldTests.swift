@@ -5,15 +5,7 @@ import XCTest
 @testable import LoomTools
 @_spi(LoomTools) @testable import LoomUI
 
-final class MultilineTextFieldTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class MultilineTextFieldTests: LoomUITestCase {
     private let source = """
     state draft = ""
     state sent = ""
@@ -27,10 +19,7 @@ final class MultilineTextFieldTests: XCTestCase {
     private func make(lines: Int, source: String? = nil) throws -> LoomView {
         let doc = try LoomCompiler.compile("state lines = \(lines)\n" + (source ?? self.source))
         let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 320, height: 400))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.updateNow()
         return view
     }
@@ -210,9 +199,7 @@ final class MultilineTextFieldTests: XCTestCase {
     }
 
     func testTestRunnerSeesTheHeight() throws {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("multiline-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
+        let dir = try temporaryFolder()
         try ("state lines = 3\n" + source).write(to: dir.appendingPathComponent("composer.loom"), atomically: true, encoding: .utf8)
         try """
         test "grows to three lines" {

@@ -4,20 +4,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ScrollAccessTests: XCTestCase {
-    override class func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
-
-    private let size = CGSize(width: 200, height: 100)
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
+final class ScrollAccessTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 100) }
+    override var holdsClock: Bool { true }
 
     private let tall = """
     ScrollView { VStack(spacing: 0) { Text("First").frame(width: 100, height: 40); Rect().frame(width: 100, height: 600) } }.frame(width: 200, height: 100)

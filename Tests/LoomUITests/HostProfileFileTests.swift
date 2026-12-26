@@ -5,9 +5,7 @@ import LoomCompiler
 
 final class HostProfileFileTests: XCTestCase {
     private func directory() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-profile-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = try temporaryFolder()
         return url
     }
 
@@ -60,9 +58,7 @@ final class HostProfileFileTests: XCTestCase {
     func testHostDocTopicsAreServedSearchedAndExported() throws {
         let guide = "# Shop guidelines\n\n## Colours\n\nPrices use the accent colour.\n\n## Spacing\n\nRows are 40 high."
         let profile = LoomHostProfile(name: "Shop", prelude: { nil }, docs: ["shopdesign": { guide }, "start": { "shadowed" }], libraries: { LoomLibraries.standard })
-        let previous = LoomHostProfile.current
-        LoomHostProfile.current = profile
-        defer { LoomHostProfile.current = previous }
+        hold(LoomHostProfile.current, profile) { LoomHostProfile.current = $0 }
         XCTAssertEqual(LoomDocs.topics.last, "shopdesign")
         XCTAssertEqual(LoomDocs.text("shopdesign"), guide)
         XCTAssertNotEqual(LoomDocs.text("start"), "shadowed")

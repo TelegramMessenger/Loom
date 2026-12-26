@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 import LoomCore
 
 struct LoomDrawnRows {
@@ -16,20 +17,12 @@ struct LoomDrawnRows {
         let horizontal = rows.layoutParentKind == .hlist
         let pad = (horizontal ? rows.layoutParent?.style.logicalPadding.leading : rows.layoutParent?.style.padding.top) ?? 0
         let offsets = rows.rowOffsets
-        func lower(_ y: CGFloat) -> Int {
-            var a = 0, b = offsets.count
-            while a < b {
-                let m = (a + b) / 2
-                if offsets[m] < y { a = m + 1 } else { b = m }
-            }
-            return a
-        }
         let mirrored = rows.layoutParent.flatMap { horizontal && $0.rightToLeft ? $0.frame.width : nil }
         let near = mirrored.map { $0 - visible.maxX } ?? (horizontal ? visible.minX : visible.minY)
         let far = mirrored.map { $0 - visible.minX } ?? (horizontal ? visible.maxX : visible.maxY)
-        var lo = max(0, lower(near - margin - pad) - 1)
+        var lo = max(0, LoomRowSearch.first(atOrAfter: near - margin - pad, in: offsets) - 1)
         if rows.isLazyGrid, lo < offsets.count { lo = rows.gridRowStart(lo) }
-        let hi = min(offsets.count, lower(far + margin - pad) + 1)
+        let hi = min(offsets.count, LoomRowSearch.first(atOrAfter: far + margin - pad, in: offsets) + 1)
         return lo..<max(lo, hi)
     }
 

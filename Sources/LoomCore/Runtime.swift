@@ -565,11 +565,7 @@ public final class Element {
     public func stickyHeader(top: CGFloat) -> (row: Int, y: CGFloat)? {
         guard let sticky = stickyRows, !sticky.isEmpty, offsetsValid, rowOffsets.count == rowCount, rowHeights.count == rowCount else { return nil }
         let offsets = rowOffsets
-        var a = 0, b = sticky.count
-        while a < b {
-            let m = (a + b) / 2
-            if sticky[m] < offsets.count && offsets[sticky[m]] <= top { a = m + 1 } else { b = m }
-        }
+        var a = sticky.prefixEnd { $0 < offsets.count && offsets[$0] <= top }
         guard a > 0, sticky[a - 1] < offsets.count else { return nil }
         var row = sticky[a - 1], span = headerSpan(at: row)
         if a > 1, offsets[row] + span.lead > top {
@@ -664,7 +660,7 @@ public final class Element {
         get { styleValue }
         set { styleValue = newValue }
     }
-    var layoutPriority: CGFloat { styleValue.priority }
+    var layoutPriority: CGFloat { styleValue.rare?.v.layout?.v.priority ?? 0 }
     @inlinable public var style: ElementStyle { ElementStyle(self) }
 
     @inline(__always)
@@ -676,7 +672,7 @@ public final class Element {
     }
 
     func updatePose(_ key: PropKey, _ v: Value) {
-        var rare: RareBox? = nil
+        var rare: StyleBox<Rare>? = nil
         swap(&rare, &styleValue.rare)
         Style.applyPose(key, v, to: &rare)
         swap(&rare, &styleValue.rare)
@@ -985,11 +981,6 @@ public final class Element {
         touched = true
     }
 
-    func resetForReuse() {
-        resetSingleForReuse()
-        for child in children { child.resetForReuse() }
-    }
-
     public func invalidateLayout() {
         var p: Element? = self
         needsLayout = true
@@ -1253,6 +1244,7 @@ public struct UpdateResult {
     public var animationCurve: LoomCurve?
     package var lazyRowMoves: [LoomLazyRowMove] = []
     package var changesChildren = false
+    package var movedRows: Set<ObjectIdentifier> { Set(lazyRowMoves.compactMap { $0.row.map(ObjectIdentifier.init) }) }
 }
 
 public final class LoomGeometryTarget {
@@ -4303,16 +4295,19 @@ public final class LoomRuntime {
         return element.storedStyle.onChange != action && !element.storedStyle.tapPoint
     }
 
+    private func enterTurn() -> Bool {
+        guard !running else { return true }
+        callMemory?.clear()
+        running = true
+        actionSteps = 0
+        if trust < .app { beginRestrictedAction() }
+        return false
+    }
+
     private func runTurn(_ ops: [ActionOp], locals: [Value]) {
         meterEnter()
         defer { meterLeave() }
-        let outer = running
-        if !outer {
-            callMemory?.clear()
-            running = true
-            actionSteps = 0
-            if trust < .app { beginRestrictedAction() }
-        }
+        let outer = enterTurn()
         var locals = locals
         run(ops, locals: &locals)
         if !outer { running = false }
@@ -4775,13 +4770,7 @@ public final class LoomRuntime {
     private func runAsyncTrampoline(startAction: Int32, locals: inout [Value], exclusiveKey: LoomExclusiveKey?, debugEntry: Bool = false) {
         meterEnter()
         defer { meterLeave() }
-        let outer = running
-        if !outer {
-            callMemory?.clear()
-            running = true
-            actionSteps = 0
-            if trust < .app { beginRestrictedAction() }
-        }
+        let outer = enterTurn()
         defer { if !outer { running = false } }
         var current = startAction
         #if DEBUG || LOOM_DIAGNOSTICS
@@ -6089,10 +6078,10 @@ public final class LoomRuntime {
         }
     }
 
-    private func updateProps(_ e: Element, changed: SlotSet, localsChanged: Bool) {
+    private func updateProps(_ e: Element, changed: SlotSet, localsChanged: Bool, forEachExtra: Bool = false) {
         let nodePlan = propPlan(Int(e.node))
         let plan = nodePlan.dynamic
-        let hasSelectors = !nodePlan.selectors.isEmpty
+        let hasSelectors = !forEachExtra && !nodePlan.selectors.isEmpty
         var censusBefore: PointerCensus? = nil
         var dirty = Dirty(rawValue: 0)
         var paint: UInt8 = 0
@@ -6103,6 +6092,7 @@ public final class LoomRuntime {
             let d = plan[k]
             let i = k
             k += 1
+            if forEachExtra && (d.key == .items || d.key == .key || d.key == .rowHeight) { continue }
             let v: Value
             if d.binding {
                 guard changed.contains(Int(d.source)) else { continue }
@@ -6125,8 +6115,8 @@ public final class LoomRuntime {
             dirty.formUnion(step)
         }
         if !dirty.isEmpty {
-            mark(e, dirty, parentChange: parentChange, paint: paint == 0 ? Element.otherPaint : paint)
-            if inherited && !e.children.isEmpty {
+            mark(e, dirty, parentChange: parentChange, paint: forEachExtra || paint == 0 ? Element.otherPaint : paint)
+            if !forEachExtra && inherited && !e.children.isEmpty {
                 e.forEachDescendant { d in
                     if d.kind == .text || d.kind == .image || d.kind == .textField || d.kind == .segments || d.kind == .svg || d.kind == .glassWave { mark(d, [.paint, .layout]) }
                 }
@@ -6648,7 +6638,7 @@ public final class LoomRuntime {
         let applied = reconciliation?.applied ?? 0
         var reflectedItems: [Value]?
         if let batch, applied < batch.ops.count {
-            updateForEachExtraProps(e, changed: changed, localsChanged: localsChanged)
+            updateProps(e, changed: changed, localsChanged: localsChanged, forEachExtra: true)
             let node = nodes[Int(e.node)]
             if e.isLazyGrid { e.captureGridAnchor(editing: true) }
             let handled = e.isLazy
@@ -6665,7 +6655,7 @@ public final class LoomRuntime {
             return
         } else if let batch, let items = reconciliation?.items ?? batch.activeItems {
             reflectedItems = itemsInDisplayOrder(e, items)
-            if own { updateForEachExtraProps(e, changed: changed, localsChanged: localsChanged) }
+            if own { updateProps(e, changed: changed, localsChanged: localsChanged, forEachExtra: true) }
         }
         var itemsChanged = false
         var previousItems: [Value]? = nil
@@ -6678,7 +6668,7 @@ public final class LoomRuntime {
             let before = structuralValue(e, node, .items)
             if (hasFlushListOps || !listProjections.isEmpty),
                let projected = projectedList(e, before: before, changed: changed, localsChanged: localsChanged) {
-                updateForEachExtraProps(e, changed: changed, localsChanged: localsChanged)
+                updateProps(e, changed: changed, localsChanged: localsChanged, forEachExtra: true)
                 e.setValue(projected.index, projected.value)
             } else {
                 evaluateProps(e, node: node, changed: changed, localsChanged: localsChanged)
@@ -6848,38 +6838,6 @@ public final class LoomRuntime {
         all[id] = projection
         swap(&all, &listProjections)
         return (prop.offset, .list(result))
-    }
-
-    private func updateForEachExtraProps(_ e: Element, changed: SlotSet, localsChanged: Bool) {
-        let plan = propPlan(Int(e.node)).dynamic
-        var censusBefore: PointerCensus? = nil
-        var dirty = Dirty(rawValue: 0)
-        var inherited = false
-        var parentChange = ParentLayoutChange.none
-        var k = 0
-        while k < plan.count {
-            let d = plan[k]
-            let i = k
-            k += 1
-            if d.key == .items || d.key == .key || d.key == .rowHeight { continue }
-            let v: Value
-            if d.binding {
-                guard changed.contains(Int(d.source)) else { continue }
-                v = slots[Int(d.source)]
-                if d.key == .chartRange { e.updateStyle { $0.chartRangeBinding = d.source } }
-                else if d.key == .chartVisible { e.updateStyle { $0.chartVisibleBinding = d.source } }
-                else { e.storedStyle.binding = d.source }
-            } else {
-                let x = d.source
-                guard refreshing || (localsChanged && localAffected(x)) || affected(x, changed) else { continue }
-                v = eval(x, e.locals)
-            }
-            applyProp(e, i, d.key, v, pass: .incremental, dirty: &dirty, inherited: &inherited, parentChange: &parentChange, census: &censusBefore)
-        }
-        if !dirty.isEmpty {
-            mark(e, dirty, parentChange: parentChange)
-        }
-        if let censusBefore { countPointerCensus(from: censusBefore, to: PointerCensus(of: e)) }
     }
 
     private func updateRowWithPatch(_ row: Element, itemSlot: Int, fields: [String]?, changed: SlotSet, whole: SlotSet = .empty) {
@@ -7119,6 +7077,20 @@ public final class LoomRuntime {
         }
     }
 
+    private func patchRows(of e: Element, _ updates: RowUpdates, itemSlot: Int, changed: SlotSet, others: Bool) {
+        for row in updates.rows where row.parent === e {
+            updateRowWithPatch(row, itemSlot: itemSlot, fields: updates.changedFields(row), changed: changed)
+        }
+        guard others else { return }
+        Element.withEach(e.children) { row in
+            if !updates.contains(row) && row.subtreeDeps.intersects(changed) {
+                let before = stats.evaluations
+                updateElement(row, changed: changed, localsChanged: false, force: false)
+                if stats.evaluations != before { stats.rowUpdates += 1 }
+            }
+        }
+    }
+
     private func applyLazyOps(_ e: Element, node: Node, batch: PendingListOpBatch, changed: SlotSet, localsChanged: Bool) -> Bool {
         guard e.isLazy, e.offsetsValid, e.displayOrder == nil, !localsChanged, !refreshing, !rowKeyNeedsEval(node),
               !batch.rekeyedLists.contains(ObjectIdentifier(e)) else { return false }
@@ -7187,19 +7159,7 @@ public final class LoomRuntime {
                     updateUnrealizedRow(idx, item)
                 }
             }
-            for row in updates.rows {
-                let fields = updates.changedFields(row)
-                updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
-            }
-            if otherChanged {
-                Element.withEach(e.children) { row in
-                    if !updates.contains(row) && row.subtreeDeps.intersects(changed) {
-                        let before = stats.evaluations
-                        updateElement(row, changed: changed, localsChanged: false, force: false)
-                        if stats.evaluations != before { stats.rowUpdates += 1 }
-                    }
-                }
-            }
+            patchRows(of: e, updates, itemSlot: itemSlot, changed: changed, others: otherChanged)
             refreshRowHeights(e, node: node, changed: changed, localsChanged: localsChanged, items: items)
             recomputeUp(e)
             return true
@@ -7432,20 +7392,7 @@ public final class LoomRuntime {
             }
         }
 
-        for row in updates.rows {
-            guard row.parent === e else { continue }
-            let fields = updates.changedFields(row)
-            updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
-        }
-        if otherChanged {
-            Element.withEach(e.children) { row in
-                if !updates.contains(row) && row.subtreeDeps.intersects(changed) {
-                    let before = stats.evaluations
-                    updateElement(row, changed: changed, localsChanged: false, force: false)
-                    if stats.evaluations != before { stats.rowUpdates += 1 }
-                }
-            }
-        }
+        patchRows(of: e, updates, itemSlot: itemSlot, changed: changed, others: otherChanged)
 
         if dirtyLo <= newCount {
             e.requestReflow(from: dirtyLo, through: dirtyHi, countChanged: newCount != oldCount)
@@ -7504,19 +7451,7 @@ public final class LoomRuntime {
                 row.key = rowKey(node, scope: row.scope, item: item)
                 updates.record(row, fields: fields)
             }
-            for row in updates.rows {
-                let fields = updates.changedFields(row)
-                updateRowWithPatch(row, itemSlot: itemSlot, fields: fields, changed: changed)
-            }
-            if otherChanged {
-                Element.withEach(e.children) { c in
-                    if !updates.contains(c) && c.subtreeDeps.intersects(changed) {
-                        let before = stats.evaluations
-                        updateElement(c, changed: changed, localsChanged: false, force: false)
-                        if stats.evaluations != before { stats.rowUpdates += 1 }
-                    }
-                }
-            }
+            patchRows(of: e, updates, itemSlot: itemSlot, changed: changed, others: otherChanged)
             recomputeUp(e)
             return true
         }
@@ -8388,15 +8323,7 @@ public final class LoomRuntime {
     }
 
     private static func patched(_ s: [Int], start p: Int, oldEnd: Int, newEnd: Int, _ middle: [Int]) -> [Int] {
-        func lower(_ x: Int) -> Int {
-            var a = 0, b = s.count
-            while a < b {
-                let m = (a + b) / 2
-                if s[m] < x { a = m + 1 } else { b = m }
-            }
-            return a
-        }
-        let lo = lower(p), hi = lower(oldEnd)
+        let lo = s.prefixEnd { $0 < p }, hi = s.prefixEnd { $0 < oldEnd }
         let delta = newEnd - oldEnd
         if (delta == 0 || hi == s.count) && s[lo..<hi].elementsEqual(middle) { return s }
         var out = Array(s[..<lo])
@@ -8618,39 +8545,12 @@ public final class LoomRuntime {
         }
         var visited = Set<Int32>()
         func readsOps(_ ops: [ActionOp]) -> Bool {
-            for op in ops {
-                switch op {
-                case let .set(_, e), let .append(_, e), let .remove(_, e), let .bind(e):
-                    if readsExpr(e) { return true }
-                case let .emit(_, args), let .host(_, args):
-                    if args.contains(where: { readsExpr($0) }) { return true }
-                case let .setField(_, i, _, e), let .setIndex(_, i, e):
-                    if readsExpr(i) || readsExpr(e) { return true }
-                case let .setLocal(l, e):
-                    if l == index || readsExpr(e) { return true }
-                case let .animate(_, inner):
-                    if readsOps(inner) { return true }
-                case let .ifElse(c, t, o):
-                    if readsExpr(c) || readsOps(t) || readsOps(o) { return true }
-                case let .timer(_, key, delay, _, inner):
-                    if readsExpr(delay) || key.map({ readsExpr($0) }) == true || readsOps(inner) { return true }
-                case let .cancelTimer(expr):
-                    if readsExpr(expr) { return true }
-                case .toggle:
-                    break
-                case let .awaitGroup(_, branches, timeout, _, resume, _, onError):
-                    if branches.contains(where: { $0.args.contains(where: { readsExpr($0) }) }) || (timeout >= 0 && readsExpr(timeout)) { return true }
-                    if resume >= 0, Int(resume) < document.actions.count, visited.insert(resume).inserted, readsOps(document.actions[Int(resume)].ops) { return true }
-                    if onError >= 0, Int(onError) < document.actions.count, visited.insert(onError).inserted, readsOps(document.actions[Int(onError)].ops) { return true }
-                case let .awaitHost(_, args, timeout, _, resume, _, onError):
-                    if args.contains(where: { readsExpr($0) }) || (timeout >= 0 && readsExpr(timeout)) { return true }
-                    if resume >= 0, Int(resume) < document.actions.count, visited.insert(resume).inserted, readsOps(document.actions[Int(resume)].ops) { return true }
-                    if onError >= 0, Int(onError) < document.actions.count, visited.insert(onError).inserted, readsOps(document.actions[Int(onError)].ops) { return true }
-                case let .jump(target):
-                    if target >= 0, Int(target) < document.actions.count, visited.insert(target).inserted, readsOps(document.actions[Int(target)].ops) { return true }
+            ops.contains { op in
+                if case .setLocal(index, _) = op { return true }
+                return op.expressions.contains { readsExpr($0) } || op.blocks.contains(where: readsOps) || op.nextActions.contains {
+                    $0 >= 0 && Int($0) < document.actions.count && visited.insert($0).inserted && readsOps(document.actions[Int($0)].ops)
                 }
             }
-            return false
         }
         func visit(_ i: Int32) -> Bool {
             let nd = nodes[Int(i)]

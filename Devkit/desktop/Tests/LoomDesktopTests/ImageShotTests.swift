@@ -5,9 +5,7 @@ import XCTest
 
 final class ImageShotTests: XCTestCase {
     private func shot(_ body: String, scrolledBy offset: CGFloat = 0, steps: [String] = []) throws -> Data {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         for (name, color, ratio) in [("red", "#ff0000", "xMidYMid"), ("blue", "#0000ff", "xMidYMid"), ("loose", "#ff0000", "none")] {
             let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\" preserveAspectRatio=\"\(ratio)\"><rect width=\"10\" height=\"10\" fill=\"\(color)\"/></svg>"
             try svg.write(to: folder.appendingPathComponent(name + ".svg"), atomically: true, encoding: .utf8)

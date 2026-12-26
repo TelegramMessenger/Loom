@@ -6,8 +6,7 @@ import XCTest
 
 final class LayerProjectionTests: XCTestCase {
     private func makeView() throws -> LoomView {
-        let document = try LoomCompiler.compile("Text(\"Hello\")")
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 100, height: 80))
+        let view = try loomView("Text(\"Hello\")", width: 100, height: 80)
         view.wantsLayer = true
         view.layoutSubtreeIfNeeded()
         return view

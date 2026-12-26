@@ -6,25 +6,19 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class PortableMagnifyViewTests: XCTestCase {
-    private var now = 0.0
+final class PortableMagnifyViewTests: HeldMotionTestCase {
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private let content = LoomHostView(frame: .zero)
     private lazy var zoom = LoomMagnifyView(content, contentSize: CGSize(width: 100, height: 100))
 
     override func setUp() {
         super.setUp()
-        now = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in self.now }
         window.root.addSubview(zoom)
         zoom.frame = CGRect(x: 0, y: 0, width: 200, height: 200)
     }
 
     override func tearDown() {
         window.root.subviews.forEach { $0.removeFromSuperview() }
-        now += 30
-        LoomHostMotion.advance(to: now)
-        LoomHostMotion.now = { LoomHostClock.now }
         super.tearDown()
     }
 
@@ -36,11 +30,6 @@ final class PortableMagnifyViewTests: XCTestCase {
         event.locationInWindow = point
         change(event)
         return window.send(event)
-    }
-
-    private func pass(_ seconds: Double) {
-        now += seconds
-        LoomHostMotion.advance(to: now)
     }
 
     func testTheContentSitsInTheMiddleAndZoomsAroundIt() {

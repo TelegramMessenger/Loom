@@ -20,10 +20,7 @@ final class LiveScrollTests: XCTestCase {
         now = 0
         events = []
         screen.clock.uptime = { [unowned self] in self.now }
-        screen.emitted = { _, arguments in
-            self.events.append(arguments.map(\.text).joined(separator: " "))
-            return true
-        }
+        screen.hear { _, arguments in self.events.append(arguments.map(\.text).joined(separator: " ")) }
         frame(screen, at: 0)
         return screen
     }
@@ -68,8 +65,7 @@ final class LiveScrollTests: XCTestCase {
         let screen = try open()
         screen.send("jump")
         frame(screen, at: 1)
-        screen.down(CGPoint(x: 195, y: 190), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 195, y: 190), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 195, y: 190))
         frame(screen, at: 2)
         XCTAssertEqual(events, [])
     }

@@ -4,8 +4,7 @@ import XCTest
 
 final class ValueChangeTests: XCTestCase {
     private func runtime(_ source: String) throws -> LoomRuntime {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let rt = LoomRuntime(document: doc, trust: .app)
+        let rt = try loomRuntime(source, trust: .app, encoded: true)
         _ = rt.flush()
         return rt
     }

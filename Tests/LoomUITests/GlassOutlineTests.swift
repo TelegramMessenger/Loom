@@ -75,19 +75,10 @@ final class GlassOutlineTests: XCTestCase {
     }
 
     private func render(_ source: String) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: LoomTheme.light, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView(source, width: 300, height: 200, encoded: true)
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
-    }
-
-    private func layer(_ view: LoomView, id: String) throws -> LoomLayer {
-        var found: Element? = view.runtime.root.style.id == id ? view.runtime.root : nil
-        view.runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found?.renderObject as? LoomLayer)
     }
 
     func testScaleKeepsGlassMountedAndResizesItWithContent() throws {
@@ -95,8 +86,7 @@ final class GlassOutlineTests: XCTestCase {
         let surface = try LoomCompiler.compile("Rect().fill(.accent).fillWidth().fillHeight()")
         context.makeGlass = { _ in LoomDocumentModalView.HostedControl(view: LoomView(document: surface)) }
         let frame = CGRect(x: 0, y: 0, width: 800, height: 640)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         defer { window.close() }
         let controller = LoomWindowScale()
         controller.install(on: window, percent: 100) { _ in .zero }

@@ -130,10 +130,9 @@ final class ReorderDragTests: XCTestCase {
     }
 
     func testTheMovableRangeStopsAtItsReach() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         VStack { for row in range(8) key row { Text(str(row)).moveDisabled(row == 6) }.onMove { emit("move", from, to) } }
         """)
-        let runtime = LoomRuntime(document: doc)
         let rows = try XCTUnwrap(runtime.root.children.first)
         XCTAssertEqual(rows.movableRange(around: 3), 0...5)
         XCTAssertEqual(rows.movableRange(around: 3, reach: 1), 2...4)

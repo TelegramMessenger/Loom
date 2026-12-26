@@ -15,11 +15,7 @@ final class SceneDriverAsciiTests: XCTestCase {
     """
 
     private func sync(_ runtime: LoomRuntime, _ driver: SceneDriver3D) throws {
-        _ = runtime.flush()
-        var node = runtime.root.kind == .scene3D ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { node = $0 } }
-        let container = try XCTUnwrap(node)
-        container.frame = CGRect(x: 0, y: 0, width: 101, height: 83)
+        let container = try runtime.scene3D(101, 83)
         driver.sync(container)
     }
 

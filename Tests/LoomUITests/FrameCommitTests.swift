@@ -317,8 +317,7 @@ final class FrameCommitTests: XCTestCase {
     }
 
     private func visibleClock() -> LoomFrameClock {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 10, height: 10), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 10, height: 10), deferred: true)
         let view = NSView()
         window.contentView = view
         addTeardownBlock { window.contentView = nil }
@@ -433,10 +432,7 @@ final class FrameCommitTests: XCTestCase {
     }
 
     private func fade(_ layer: CALayer, duration: CFTimeInterval) {
-        let animation = CABasicAnimation(keyPath: "opacity")
-        animation.fromValue = 1
-        animation.toValue = 0
-        animation.duration = duration
+        let animation = CABasicAnimation("opacity", from: 1, to: 0, seconds: duration)
         animation.beginTime = CACurrentMediaTime()
         layer.add(animation, forKey: "fade")
     }

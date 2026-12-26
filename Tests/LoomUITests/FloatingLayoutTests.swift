@@ -9,9 +9,7 @@ final class FloatingLayoutTests: XCTestCase {
     }
 
     private func host(_ page: LoomView) -> NSWindow {
-        let window = NSWindow(contentRect: page.bounds, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = page
+        let window = makeWindow(page, frame: page.bounds)
         page.updateNow()
         addTeardownBlock { window.close() }
         return window

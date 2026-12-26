@@ -28,11 +28,10 @@ final class ListOpAccumulationTests: XCTestCase {
     }
 
     func testHostUpdatesAndStructuralOperationsShareOneFlush() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
             state rows = [["id": 1, "title": "one"], ["id": 2, "title": "two"], ["id": 3, "title": "three"]]
             VStack { for row in rows key row.id { Text(row.title) } }
-            """)
-        let runtime = LoomRuntime(document: document, trust: .app)
+            """, trust: .app)
         _ = runtime.flush()
         for i in 0..<384 {
             XCTAssertTrue(runtime.applyListOps("rows", [.patch(key: .int(1), fields: ["title": .string("one \(i)")], at: 0)]))

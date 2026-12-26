@@ -53,9 +53,7 @@ final class NativeSnapshotTests: XCTestCase {
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
         let control = SnapshotMedia()
         view.media = { _, _ in control }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, deferred: true)
         defer { window.close() }
         view.updateNow()
         drain()
@@ -95,8 +93,7 @@ final class NativeSnapshotTests: XCTestCase {
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 240, height: 80), trust: .app, rendersInitially: false)
         let control = SnapshotMedia()
         view.media = { _, _ in control }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame, style: [.titled])
         view.adoptBacking(of: window)
         window.contentView = view
         defer { window.close() }

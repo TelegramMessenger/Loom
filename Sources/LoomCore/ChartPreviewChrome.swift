@@ -7,14 +7,6 @@ public enum ChartPreviewChrome {
         public let borderAlpha: CGFloat
         public let shadowOpacity: Float
         public let usesLightBorder: Bool
-
-        public init(cornerRadius: CGFloat, borderWidth: CGFloat, borderAlpha: CGFloat, shadowOpacity: Float, usesLightBorder: Bool) {
-            self.cornerRadius = cornerRadius
-            self.borderWidth = borderWidth
-            self.borderAlpha = borderAlpha
-            self.shadowOpacity = shadowOpacity
-            self.usesLightBorder = usesLightBorder
-        }
     }
 
     public static let frameWidth: CGFloat = 1.5

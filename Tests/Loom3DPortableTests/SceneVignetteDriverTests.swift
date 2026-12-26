@@ -185,11 +185,7 @@ final class SceneVignetteDriverTests: XCTestCase {
         let sprite = try XCTUnwrap(SceneSprite3D(width: 1, height: 1, bgra: [0, 0, 255, 255]))
         func redraw(_ shade: Double) throws -> [UInt8] {
             runtime.set("shade", .double(shade))
-            _ = runtime.flush()
-            var scene = runtime.root.kind == .scene3D ? runtime.root : nil
-            runtime.root.forEachDescendant { if $0.kind == .scene3D { scene = $0 } }
-            let element = try XCTUnwrap(scene)
-            element.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+            let element = try runtime.scene3D(100)
             driver.sync(element)
             XCTAssertTrue(driver.draw(width: 100, height: 100) { $0 == "spark" ? sprite : nil })
             XCTAssertFalse(driver.wantsClock)

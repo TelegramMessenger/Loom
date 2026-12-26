@@ -136,9 +136,7 @@ final class TextCacheLRUTests: XCTestCase {
             for i in range(20) key i { Text("Buy milk, bread and a few other things number \\(i)").strikethrough(done).frame(width: 90).id("t\\(i)") }
         }
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 900))
-        view.updateNow()
+        let view = try rendered(source, width: 320, height: 900, encoded: true)
         view.runtime.set("done", .bool(true))
         view.runtime.set("n", .int(3))
         view.updateNow()
@@ -160,9 +158,7 @@ final class TextCacheLRUTests: XCTestCase {
             }.background(.surface).contentTransition("pushFromLeft").id("box")
         }.clip()
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 200))
-        view.updateNow()
+        let view = try rendered(source, width: 200, height: 200, encoded: true)
         view.runtime.set("page", .int(1))
         view.updateNow()
         let layer = try XCTUnwrap(view.element(id: "box")?.renderObject as? CALayer)

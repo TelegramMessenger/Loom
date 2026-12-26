@@ -8,9 +8,7 @@ final class LayerMotionTests: XCTestCase {
     @MainActor private func host(_ source: String, width: CGFloat = 80, height: CGFloat = 80) throws -> (LoomView, NSWindow) {
         let document = try LoomCompiler.compile(source, trust: .user)
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: width, height: height), trust: .user)
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         return (view, window)
     }

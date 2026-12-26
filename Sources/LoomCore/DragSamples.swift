@@ -5,8 +5,6 @@ public struct LoomDragSamples {
 
     private var samples: [(time: TimeInterval, point: CGPoint)] = []
 
-    public init() {}
-
     public var last: CGPoint? { samples.last?.point }
 
     public mutating func add(_ p: CGPoint, at time: TimeInterval) {

@@ -16,10 +16,7 @@ final class PressLeaveTests: XCTestCase {
         }
         """), title: "", size: size, state: [:])
         screen.clock.uptime = { 0 }
-        screen.emitted = { name, _ in
-            self.events.append(name)
-            return true
-        }
+        screen.hear { name, _ in self.events.append(name) }
         screen.draw { name, canvas, _ in
             self.drawn.append((name, canvas.alpha))
             return true
@@ -149,11 +146,7 @@ final class PressLeaveTests: XCTestCase {
 
     func testAPictureAfterAClickDoesNotCatchTheFade() throws {
         func shot(_ steps: [String]) throws -> Data {
-            let screen = try Screen(document: LoomCompiler.compile("Rect().fill(\"#FF0000\").fillWidth().fillHeight().onTap {}"), title: "", size: size, state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["press.loom"] + steps + ["--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData("Rect().fill(\"#FF0000\").fillWidth().fillHeight().onTap {}", size, steps)
         }
         XCTAssertEqual(try shot(["--click", "50,50"]), try shot([]))
         XCTAssertFalse(PressFades.areInstant)

@@ -4,12 +4,7 @@ import XCTest
 import LoomCompiler
 import LoomCore
 
-final class WetSheenTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class WetSheenTests: Loom3DTestCase {
     func testWetSheenNeverWashesAFaceToWhite() throws {
         func scene(_ lightZ: Int, _ color: String) -> String {
             """

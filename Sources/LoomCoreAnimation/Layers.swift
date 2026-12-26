@@ -3,34 +3,16 @@ import LoomGeometry
 public struct LoomLinearGradient<Palette> {
     public let start, end: LoomPoint
     public let colors: Palette
-
-    public init(start: LoomPoint, end: LoomPoint, colors: Palette) {
-        self.start = start
-        self.end = end
-        self.colors = colors
-    }
 }
 
 public struct LoomEllipseStroke: Equatable, Sendable {
     public let rect: LoomRect
     public let width: Double
-
-    public init(rect: LoomRect, width: Double) {
-        self.rect = rect
-        self.width = width
-    }
 }
 
 public struct LoomReplication: Equatable, Sendable {
     public let count: Int
     public let rotation, step, delay: Double
-
-    public init(count: Int, rotation: Double, step: Double, delay: Double) {
-        self.count = count
-        self.rotation = rotation
-        self.step = step
-        self.delay = delay
-    }
 }
 
 public struct LoomScalarTrack: Equatable, Sendable {

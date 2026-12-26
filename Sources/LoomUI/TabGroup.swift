@@ -21,7 +21,7 @@ final class LoomTabGroupPlugin: LoomTabGroupSession, LoomViewPlugin {
     weak var view: LoomView?
     let host = LoomLensLayers.plain()
     let pill = LoomLensLayers.plain()
-    let liftedPlate = LoomLensLayers.plain()
+    let liftedPlate = LoomTabGroupPlugin.makePlate()
     private(set) var lens: LoomLensLayers?
     private var pickupLens: LoomLensLayers?
     private var pickupPlate: LoomPluginLayer?
@@ -32,18 +32,23 @@ final class LoomTabGroupPlugin: LoomTabGroupSession, LoomViewPlugin {
     private var displayMonitor: LoomEventMonitor?
     private var tint: CGColor?
 
+    private static func makePlate() -> LoomPluginLayer {
+        let plate = LoomLensLayers.plain()
+        plate.loomContinuousCorners = true
+        plate.borderWidth = 0.5
+        plate.shadowOpacity = 0.2
+        plate.shadowRadius = 10
+        plate.shadowOffset = CGSize(width: 0, height: 2)
+        plate.shadowColor = CGColor(gray: 0, alpha: 1)
+        return plate
+    }
+
     init?(view: LoomView, document: Document) {
         self.view = view
         super.init(document)
         pill.masksToBounds = true
         pill.loomContinuousCorners = true
         liftedPlate.opacity = 0
-        liftedPlate.loomContinuousCorners = true
-        liftedPlate.borderWidth = 0.5
-        liftedPlate.shadowOpacity = 0.2
-        liftedPlate.shadowRadius = 10
-        liftedPlate.shadowOffset = CGSize(width: 0, height: 2)
-        liftedPlate.shadowColor = CGColor(gray: 0, alpha: 1)
         host.addSublayer(pill)
         host.addSublayer(liftedPlate)
         displayMonitor = LoomView.input.onAccessibilityChange { [weak self] in self?.displayChanged() }
@@ -294,13 +299,10 @@ final class LoomTabGroupPlugin: LoomTabGroupSession, LoomViewPlugin {
 
     override func makeLens(_ wanted: Bool) -> Lens {
         LoomLayerTransaction.begin(animated: false)
-        lens?.reset()
-        lens?.root.removeFromSuperlayer()
-        lens = wanted ? LoomLensLayers.make() : nil
-        if let lens {
-            host.addSublayer(lens.root)
-            lens.layoutHost(host.bounds)
-            raise(lens)
+        LoomLensLayers.unmount(&lens)
+        if wanted, let created = LoomLensLayers.make(in: host) {
+            lens = created
+            raise(created)
         }
         LoomLayerTransaction.commit()
         return lens.map { $0.isMetal ? .glass : .native } ?? .flat
@@ -313,22 +315,14 @@ final class LoomTabGroupPlugin: LoomTabGroupSession, LoomViewPlugin {
     }
 
     private func makePickup() {
-        if lens != nil, let glass = LoomLensLayers.make() {
+        if lens != nil, let glass = LoomLensLayers.make(in: host) {
             pickupLens = glass
-            host.addSublayer(glass.root)
-            glass.layoutHost(host.bounds)
             raise(glass, picked: true)
         } else {
-            let plate = LoomLensLayers.plain()
+            let plate = Self.makePlate()
             plate.cornerRadius = 28
-            plate.loomContinuousCorners = true
             plate.backgroundColor = liftedPlate.backgroundColor
             plate.borderColor = liftedPlate.borderColor
-            plate.borderWidth = liftedPlate.borderWidth
-            plate.shadowColor = liftedPlate.shadowColor
-            plate.shadowOpacity = liftedPlate.shadowOpacity
-            plate.shadowRadius = liftedPlate.shadowRadius
-            plate.shadowOffset = liftedPlate.shadowOffset
             pickupPlate = plate
             host.addSublayer(plate)
         }
@@ -345,9 +339,7 @@ final class LoomTabGroupPlugin: LoomTabGroupSession, LoomViewPlugin {
     private func clearPickup() {
         pickupCleanup?.cancel()
         pickupCleanup = nil
-        pickupLens?.reset()
-        pickupLens?.root.removeFromSuperlayer()
-        pickupLens = nil
+        LoomLensLayers.unmount(&pickupLens)
         pickupPlate?.removeFromSuperlayer()
         pickupPlate = nil
         pickupLayer?.zPosition = 0

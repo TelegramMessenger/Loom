@@ -1,6 +1,6 @@
 #if !canImport(CoreText)
 import Foundation
-import LoomCore
+@testable import LoomCore
 import LoomUI
 import XCTest
 

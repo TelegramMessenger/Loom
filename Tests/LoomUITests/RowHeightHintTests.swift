@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class RowHeightHintTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class RowHeightHintTests: LoomUITestCase {
     private static func height(_ k: Int) -> Double {
         Double(30 + (k * 37) % 90)
     }
@@ -22,25 +14,21 @@ final class RowHeightHintTests: XCTestCase {
     }
 
     private func make(hint: Bool, keys: ClosedRange<Int>) throws -> LoomView {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         ScrollView(anchor: .bottom) {
             List(spacing: 0) {
                 for row in rows key row.k { Rect().fill("#3366cc").frame(height: row.h).fillWidth() }
             }
         }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400, encoded: true)
         if hint {
             view.runtime.rowHeightHint = { _, item in
                 guard case let .record(r) = item, let h = r["h"]?.asDouble else { return nil }
                 return CGFloat(h)
             }
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.runtime.set("rows", rows(keys))
         view.updateNow()
         CATransaction.flush()

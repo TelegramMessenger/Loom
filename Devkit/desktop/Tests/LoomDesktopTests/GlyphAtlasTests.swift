@@ -22,10 +22,7 @@ final class GlyphAtlasTests: XCTestCase {
     private func shot(_ source: String, scale: Int = 2, trust: LoomTrust = .app, size: CGSize = CGSize(width: 96, height: 64)) throws -> (picture: TestPNG.Picture, screen: Screen) {
         let screen = try Screen(document: LoomCompiler.compile(source, trust: .app), title: "", size: size, state: [:])
         screen.runtime.trust = trust
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["glyphs.loom", "--scale", "\(scale)", "--shot", file.path])))
-        return (try XCTUnwrap(TestPNG.decode(Data(contentsOf: file))), screen)
+        return (try XCTUnwrap(TestPNG.decode(pictureData(screen, ["--scale", "\(scale)"]))), screen)
     }
 
     private func ink(_ picture: TestPNG.Picture) -> (box: [Int], center: SIMD2<Double>, weight: Double) {

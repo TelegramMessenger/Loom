@@ -16,34 +16,6 @@ public struct LoomProfileReport: Encodable {
         public let dirtyCauses: [String: Int]
         public let renderCauses: [String: Int]
         public let scrollDistance: Double
-
-        public init(
-            name: String,
-            instructions: UInt64?,
-            milliseconds: Double,
-            memoryDeltaBytes: Int,
-            layers: Int,
-            flatLayers: Int,
-            evaluations: Int,
-            renderPasses: Int,
-            elementEvaluations: [String: Int],
-            dirtyCauses: [String: Int],
-            renderCauses: [String: Int],
-            scrollDistance: Double
-        ) {
-            self.name = name
-            self.instructions = instructions
-            self.milliseconds = milliseconds
-            self.memoryDeltaBytes = memoryDeltaBytes
-            self.layers = layers
-            self.flatLayers = flatLayers
-            self.evaluations = evaluations
-            self.renderPasses = renderPasses
-            self.elementEvaluations = elementEvaluations
-            self.dirtyCauses = dirtyCauses
-            self.renderCauses = renderCauses
-            self.scrollDistance = scrollDistance
-        }
     }
 
     public let scenario: String
@@ -52,22 +24,6 @@ public struct LoomProfileReport: Encodable {
     public let phases: [Phase]
     public var functions: [LoomProfiler.Report] = []
     public var faults: [LoomRuntimeFault] = []
-
-    public init(
-        scenario: String,
-        instrumentationAvailable: Bool,
-        updateSlots: [String],
-        phases: [Phase],
-        functions: [LoomProfiler.Report] = [],
-        faults: [LoomRuntimeFault] = []
-    ) {
-        self.scenario = scenario
-        self.instrumentationAvailable = instrumentationAvailable
-        self.updateSlots = updateSlots
-        self.phases = phases
-        self.functions = functions
-        self.faults = faults
-    }
 
     public func summary(top: Int, unavailableReason: String?, countUnit: String = "layers") -> String {
         let measured = phases.map { phase in
@@ -88,12 +44,9 @@ public struct LoomProfileReport: Encodable {
 
         func scroll(_ session: Session) -> Double {
             guard let target = session.firstScrollable(includeHorizontal: true) else { return 0 }
-            let horizontal = target.kind == .hscroll
-            let range = horizontal ? max(0, target.contentSize.width - target.frame.width) : target.maxScrollOffset
-            let before = horizontal ? target.scrollOffset.x : target.scrollOffset.y
-            let step = Double(before >= range ? -37 : 37)
+            let before = target.scrollPosition, step = Double(before >= target.furthestScrollOffset ? -37 : 37)
             for _ in 0..<8 { session.scroll(target, by: step); session.update() }
-            return abs(Double((horizontal ? target.scrollOffset.x : target.scrollOffset.y) - before))
+            return abs(Double(target.scrollPosition - before))
         }
 
         let diagnosticSession = try autoreleasepool { try hooks.make(trace.diagnostics, nil) }

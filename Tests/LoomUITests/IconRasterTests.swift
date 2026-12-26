@@ -68,14 +68,6 @@ final class IconRasterTests: XCTestCase {
         XCTAssertEqual(raster.statistics.count, 1)
     }
 
-    private func pixels(_ image: CGImage) -> [UInt8] {
-        let w = image.width, h = image.height
-        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        guard let data = ctx.makeImage()?.dataProvider?.data as Data? else { return [] }
-        return [UInt8](data)
-    }
-
     private func direct(_ v: LoomVector, scale: CGFloat, tint: CGColor? = nil) -> CGImage? {
         let w = Int((v.size.width * scale).rounded(.up)), h = Int((v.size.height * scale).rounded(.up))
         return LoomVectorRender.render(v, VectorPrepared(v.content), width: w, height: h, size: v.size, current: CGColor.loomSRGB(red: 0, green: 0, blue: 0, alpha: 1), tint: tint)
@@ -209,14 +201,6 @@ final class IconImageTests: XCTestCase {
         NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
         image.draw(in: CGRect(origin: .zero, size: size))
         NSGraphicsContext.restoreGraphicsState()
-        guard let data = ctx.makeImage()?.dataProvider?.data as Data? else { return [] }
-        return [UInt8](data)
-    }
-
-    private func pixels(_ image: CGImage) -> [UInt8] {
-        let w = image.width, h = image.height
-        let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
         guard let data = ctx.makeImage()?.dataProvider?.data as Data? else { return [] }
         return [UInt8](data)
     }

@@ -4,20 +4,7 @@ import LoomUI
 import XCTest
 
 final class TextKitEditorBridgeTests: XCTestCase {
-    private func makeEditor() -> (editor: LoomTextKitEditor, view: LoomView, window: NSWindow) {
-        let window = NSWindow(contentRect: NSRect(x: 120, y: 140, width: 300, height: 120), styleMask: [.borderless], backing: .buffered, defer: true)
-        let view = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app, usesContextInk: true)
-        view.frame = NSRect(x: 0, y: 0, width: 300, height: 120)
-        window.contentView?.addSubview(view)
-        let editor = LoomTextKitEditor(attributes: [.font: NSFont.systemFont(ofSize: 15), .foregroundColor: NSColor.black])
-        editor.caretBlinkInterval = 0
-        editor.isAutomaticSpellingCorrectionEnabled = false
-        editor.isAutomaticQuoteSubstitutionEnabled = false
-        editor.isAutomaticDashSubstitutionEnabled = false
-        editor.isAutomaticTextReplacementEnabled = false
-        editor.attach(to: view)
-        return (editor, view, window)
-    }
+    private func makeEditor() -> (editor: LoomTextKitEditor, view: LoomView, window: NSWindow) { textKitEditor(CGSize(width: 300, height: 120)) }
 
     func testEditMenuActionsReachTheEditorThroughTheResponderChain() throws {
         let (editor, view, _) = makeEditor()

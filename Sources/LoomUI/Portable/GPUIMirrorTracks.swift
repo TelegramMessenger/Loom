@@ -1,5 +1,6 @@
 #if DEBUG || LOOM_BENCH || LOOM_PORTABLE
 import Foundation
+import LoomCoreAnimation
 import LoomGeometry
 
 struct GPUIAnimated {
@@ -210,21 +211,7 @@ final class GPUILayerTracks {
         var staysBetweenItsEnds: Bool { LoomMotionTrack.curveStaysBetweenItsEnds(Float(y1), Float(y2)) }
 
         func callAsFunction(_ x: Double) -> Double {
-            if isLinear { return x }
-            guard x > 0 else { return 0 }
-            guard x < 1 else { return 1 }
-            var low = 0.0, high = 1.0, s = x
-            for _ in 0 ..< 24 {
-                let u = 1 - s
-                let error = 3 * u * u * s * x1 + 3 * u * s * s * x2 + s * s * s - x
-                if abs(error) < 1e-7 { break }
-                if error < 0 { low = s } else { high = s }
-                let slope = 3 * u * u * x1 + 6 * u * s * (x2 - x1) + 3 * s * s * (1 - x2)
-                let next = slope > 1e-6 ? s - error / slope : low
-                s = next > low && next < high ? next : (low + high) / 2
-            }
-            let u = 1 - s
-            return 3 * u * u * s * y1 + 3 * u * s * s * y2 + s * s * s
+            isLinear ? x : LoomAnimationTiming.bezier(x1, y1, x2, y2, x)
         }
     }
 
@@ -241,9 +228,7 @@ final class GPUILayerTracks {
         }
 
         func callAsFunction(_ time: Double) -> Double {
-            guard damping < 1 else { return 1 - exp(-frequency * time) * (1 + (frequency - velocity) * time) }
-            let turn = frequency * (1 - damping * damping).squareRoot()
-            return 1 - exp(-damping * frequency * time) * (cos(turn * time) + (damping * frequency - velocity) / turn * sin(turn * time))
+            1 - LoomResidualCurve.remaining(omega: frequency, damping: damping, velocity: velocity, at: time)
         }
     }
 

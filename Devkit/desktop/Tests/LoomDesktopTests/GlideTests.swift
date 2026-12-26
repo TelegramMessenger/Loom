@@ -4,20 +4,14 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class GlideTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
+final class GlideTests: ScreenTestCase {
     private let point = CGPoint(x: 100, y: 50)
-    private var events: [String] = []
     private var now = 0.0
 
     private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         now = 0
         screen.clock.uptime = { [unowned self] in self.now }
-        screen.emitted = { name, arguments in
-            self.events.append(([name] + arguments.map(\.text)).joined(separator: " "))
-            return true
-        }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }
@@ -266,9 +260,7 @@ final class GlideTests: XCTestCase {
     }
 
     func testAFlickWithReducedMotionStops() throws {
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open(long), host = HostWindow(id: 9)
         host.screen = screen
         move(host, dy: -32)
@@ -304,9 +296,7 @@ final class GlideTests: XCTestCase {
     }
 
     func testReducedMotionHasNoGlide() throws {
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open(nested)
         XCTAssertTrue(flick(screen, dy: -40))
         XCTAssertFalse(screen.glide(point, dx: 0, dy: -20))

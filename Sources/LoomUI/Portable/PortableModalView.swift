@@ -156,20 +156,9 @@ extension LoomModalView {
             self.container.takeSubview(self.container.clip)
             self.reattachClip()
         }
-        let width = container.border?.hosted.borderWidth ?? 0, color = container.border?.hosted.borderColor
-        let request: LoomDocumentModal.MorphRequest
-        switch flight.direction {
-        case .opening:
-            request = .init(opening: true, host: view, liveContent: container.clip, restore: restore, image: flight.image, background: style.background,
-                            borderWidth: width, borderColor: color, cornerRadius: style.cornerRadius, controlCornerRadius: flight.control.radius,
-                            controlCorners: flight.control.corners, control: flight.control.rect, modal: containerFrame, liveControl: nil, startingFrame: nil,
-                            completion: completion)
-        case let .closing(startingFrame):
-            request = .init(opening: false, host: view, liveContent: container.clip, restore: restore, image: flight.image, background: style.background,
-                            borderWidth: width, borderColor: color, cornerRadius: style.cornerRadius, controlCornerRadius: flight.control.radius,
-                            controlCorners: flight.control.corners, control: flight.control.rect, modal: containerFrame,
-                            liveControl: flight.live.map { ($0.layer, $0.host) }, startingFrame: startingFrame, completion: completion)
-        }
+        let border = container.border?.hosted
+        let request = LoomDocumentModal.MorphRequest(flight, in: view, content: container.clip, border: (border?.borderWidth ?? 0, border?.borderColor), style: style, modal: containerFrame,
+                                                     restore: restore, completion: completion)
         if let bubble = LoomModalBubble(request, realView: containerView, reducesMotion: Self.reduceMotion() || Self.reduceMorph()) { return bubble }
         completion()
         return nil

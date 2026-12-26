@@ -15,8 +15,7 @@ final class TextGlyphPieceTests: XCTestCase {
     ]
 
     private func render(_ source: String, theme: LoomTheme, scale: CGFloat = 2) throws -> [UInt8] {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: theme, frame: NSRect(x: 0, y: 0, width: 440, height: 90))
+        let view = try loomView(source, width: 440, height: 90, theme: theme, encoded: true)
         view.wantsLayer = true
         view.layer?.contentsScale = scale
         view.setDeveloperRasterScale(scale)
@@ -89,9 +88,7 @@ final class TextGlyphPieceTests: XCTestCase {
     }
 
     func testAPieceKeepsTheWholeTextFrame() throws {
-        let doc = try Document(data: LoomCompiler.compile("VStack(alignment: .leading) { Text(\"Kowalski\").id(\"a\"); Text(\"Kowalski\").glyphRange(2, 3).id(\"b\") }").encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        view.updateNow()
+        let view = try rendered("VStack(alignment: .leading) { Text(\"Kowalski\").id(\"a\"); Text(\"Kowalski\").glyphRange(2, 3).id(\"b\") }", width: 300, height: 100, encoded: true)
         var frames: [String: CGRect] = [:]
         view.runtime.root.forEachDescendant { if !$0.style.id.isEmpty { frames[$0.style.id] = $0.frame } }
         XCTAssertEqual(frames["a"]?.size, frames["b"]?.size)

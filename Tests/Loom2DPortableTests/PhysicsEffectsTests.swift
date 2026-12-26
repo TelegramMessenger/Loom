@@ -1,18 +1,11 @@
 import Foundation
-import LoomCompiler
 import LoomCore
-import LoomCoreAnimation
 import LoomGeometry
 import LoomUI
 import XCTest
 @testable import Loom2D
 
 final class PhysicsEffectsTests: XCTestCase {
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { CGSize(width: 10 * CGFloat(element.style.text.count), height: 16) }
-        func imageSize(_ element: Element) -> CGSize { .zero }
-    }
-
     private final class FakeLetters: LoomPhysicsLetters {
         let frames: [CGRect]
         var transforms: [P2LetterTransform]
@@ -35,80 +28,26 @@ final class PhysicsEffectsTests: XCTestCase {
         }
     }
 
-    private final class Host: LoomRuntimeDelegate, LoomPhysicsHost {
-        let session: LoomLayoutSession
-        let trust: LoomTrust
-        var effectBudget: LoomEffectBudget?
-        let usesPortableEffects = true
-        var isPhysicsFocused = true
-        var hasPhysicsWindow = true
-        let physicsTheme = LoomTheme(colors: [
-            "red": LoomColor.loomSRGB(red: 1, green: 0, blue: 0, alpha: 1),
-            "blue": LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1),
-        ], isDark: false)
-        var events: [String] = []
-        var pictureChanges = 0
-        var now = 0.0
+    private final class Host: PhysicsHost {
+        override var usesPortableEffects: Bool { true }
+        override var hasPhysicsWindow: Bool { true }
+        override var physicsTheme: LoomTheme {
+            LoomTheme(colors: [
+                "red": LoomColor.loomSRGB(red: 1, green: 0, blue: 0, alpha: 1),
+                "blue": LoomColor.loomSRGB(red: 0, green: 0, blue: 1, alpha: 1),
+            ], isDark: false)
+        }
         var madeLetters: [FakeLetters] = []
-        let frames = LoomFrameClockRegistry()
-        private(set) lazy var physicsSimulation: LoomPhysicsSimulation? = LoomPhysicsSimulation(host: self, document: runtime.document, pointerTime: { [unowned self] in now })
-        var runtime: LoomRuntime { session.runtime }
-        var physics: LoomPhysicsSimulation { physicsSimulation! }
 
-        init(_ source: String, trust: LoomTrust = .app, budget: LoomEffectBudget? = nil) throws {
-            Loom2D.registerFunctions()
-            self.trust = trust
-            effectBudget = budget
-            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: Measurer(), libraries: .standard, trust: trust)
-            runtime.delegate = self
-            physics.uptimeNanoseconds = { 0 }
-            runtime.activateSources()
-            update()
-        }
+        override func tick(_ seconds: Double) { frames.deliver(at: now, ordered: true) }
 
-        func update() {
-            _ = session.layout(in: CGSize(width: 400, height: 600))
-            physics.sync()
-        }
-
-        func run(_ seconds: Double, fps: Double = 60) {
-            for _ in 0..<Int((seconds * fps).rounded()) {
-                now += 1 / fps
-                frames.deliver(at: now, ordered: true)
-                update()
-            }
-        }
-
-        func beginPhysicsLetters(_ element: Element) -> LoomPhysicsLetters? {
+        override func beginPhysicsLetters(_ element: Element) -> LoomPhysicsLetters? {
             let made = FakeLetters(count: max(0, element.style.text.filter { !$0.isWhitespace }.count))
             madeLetters.append(made)
             return made
         }
-
-        func element(withId id: String) -> Element? {
-            if runtime.root.style.id == id { return runtime.root }
-            var found: Element?
-            runtime.root.forEachDescendant { if found == nil, $0.style.id == id { found = $0 } }
-            return found
-        }
-
-        func loomFrames(maxFps: Double, _ tick: @escaping (Double) -> Void) -> () -> Void {
-            let id = frames.add(maxFps: maxFps, fast: false, initialTimestamp: now, tick: tick)
-            return { [frames] in frames.remove(id) }
-        }
-        func handlePhysics(_ name: String, _ arguments: [Value]) {
-            events.append(name)
-            _ = runtime.handle(name, arguments)
-        }
-        func physicsPictureChanged() { pictureChanges += 1 }
-        func physicsPoint(_ point: CGPoint, in container: Element) -> CGPoint? { CGPoint(x: point.x - container.frame.minX, y: point.y - container.frame.minY) }
-        func interactiveElement(at point: CGPoint) -> Element? { nil }
-        func updateNow() { update() }
-        func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) {
-            events.append(name)
-        }
-        func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { update() }
-        func loomRuntimeWillScheduleActions(_ runtime: LoomRuntime) {}
+        override func loomRuntime(_ runtime: LoomRuntime, emitted name: String, args: [Value]) { events.append(name) }
+        override func loomRuntimeNeedsFlush(_ runtime: LoomRuntime) { update() }
     }
 
     func testParticleSamplePreservesRGBOrderAndFade() {

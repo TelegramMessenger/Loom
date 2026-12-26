@@ -22,8 +22,7 @@ final class TabGroupSegmentsTests: XCTestCase {
             Text("After").id("after")
         }
         """)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 600, height: 200))
         window.contentView = view
         view.updateNow()
@@ -108,8 +107,7 @@ final class TabGroupSegmentsTests: XCTestCase {
             }.accessibility("Tabs", role: "tabGroup").id("group")
         }
         """)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         window.contentView = view
         view.updateNow()
@@ -157,8 +155,7 @@ final class TabGroupSegmentsTests: XCTestCase {
             }
         }
         """)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 600, height: 200))
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 600, height: 200))
         window.contentView = view
         view.updateNow()

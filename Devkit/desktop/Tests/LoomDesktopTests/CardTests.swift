@@ -368,9 +368,7 @@ final class CardTests: DocumentsCase {
     }
 
     func testUnderTheBarOfAWindowWithItsOwnFrameAPopoverStaysAtItsControl() throws {
-        let inset = DesktopStage.frameInset
-        DesktopStage.frameInset = { _, _ in 36 }
-        defer { DesktopStage.frameInset = inset }
+        hold(DesktopStage.frameInset, { _, _ in 36 }) { DesktopStage.frameInset = $0 }
         let frame = try openPopover()
         XCTAssertEqual(frame, CGRect(x: 12, y: 54, width: 200, height: 100))
         XCTAssertEqual(Desktop.card?.screen.placement.apply(.zero), CGPoint(x: 12, y: 90))

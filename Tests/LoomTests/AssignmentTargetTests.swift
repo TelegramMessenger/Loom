@@ -3,15 +3,6 @@ import XCTest
 @testable import LoomCore
 
 final class AssignmentTargetTests: XCTestCase {
-    private func compileError(_ source: String) -> CompileError? {
-        do {
-            _ = try LoomCompiler.compile(source)
-            return nil
-        } catch {
-            return error as? CompileError
-        }
-    }
-
     private func run(_ source: String, trust: LoomTrust = .app, handler: String = "go", libraries: LoomLibraries? = nil) throws -> LoomRuntime {
         let document = try LoomCompiler.compile(source, libraries: libraries, trust: trust)
         let bytes = document.encoded()

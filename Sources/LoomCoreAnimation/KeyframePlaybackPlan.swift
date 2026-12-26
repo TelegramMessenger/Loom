@@ -6,13 +6,6 @@ public struct LoomKeyframePlaybackTarget<Layer> {
     public let flippedParent: Bool
     public let holdsLastFrame: Bool
 
-    public init(carrier: String, layer: Layer?, flippedParent: Bool, holdsLastFrame: Bool) {
-        self.carrier = carrier
-        self.layer = layer
-        self.flippedParent = flippedParent
-        self.holdsLastFrame = holdsLastFrame
-    }
-
     public static func play(_ carrier: String, on layer: Layer?, flippedParent: Bool = true) -> LoomKeyframePlaybackTarget {
         LoomKeyframePlaybackTarget(carrier: carrier, layer: layer, flippedParent: flippedParent, holdsLastFrame: false)
     }

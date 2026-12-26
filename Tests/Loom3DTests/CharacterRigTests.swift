@@ -20,8 +20,7 @@ final class CharacterRigTests: XCTestCase {
         \(body)
         }.frame(width: 400, height: 300)
         """
-        let doc = try LoomCompiler.compile(source)
-        let v = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300), trust: .app)
+        let v = try loomView(source, width: 400, height: 300)
         v.startSources()
         v.updateNow()
         let p = try XCTUnwrap(v.plugin(LoomScenePlugin.self))

@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ScrollTargetsTests: XCTestCase {
+final class ScrollTargetsTests: LoomUITestCase {
     static let behaviour = [
         "scrollElement(id:) finds the vertical ScrollView with that id and answers from a cache until the scroll targets change; an unknown id is nil",
         "scroll(id:toOffset:) moves only the ScrollView with that id; scroll(_:toOffset:) and firstScroll() keep working on the first ScrollView",
@@ -17,21 +17,10 @@ final class ScrollTargetsTests: XCTestCase {
         "without a hold, rows merged above the first row of a list at the top leave the offset at the top",
     ]
 
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
     private func makeView(_ source: String, width: CGFloat = 200, height: CGFloat = 300) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: width, height: height))
+        let view = try loomView(source, width: width, height: height)
         view.structuralAnimation = 0
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: height), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: width, height: height))
         view.updateNow()
         return view
     }

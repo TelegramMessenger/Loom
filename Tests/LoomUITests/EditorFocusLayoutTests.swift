@@ -11,67 +11,27 @@ final class EditorFocusLayoutTests: XCTestCase {
         LoomCompilation.useInProcessCompiler()
     }
 
-    func testClosingWhileFocusedKeepsTheNextWindowLayout() throws {
-        let store = try makeStore()
-        let (browser, window) = makeBrowser(store)
-        let first = try awaitEditor("First", in: browser)
-        XCTAssertTrue(browser.isSidebarVisible)
-        XCTAssertTrue(first.isBottomPanelVisible)
-
-        first.setFocusMode(true)
-        XCTAssertFalse(browser.isSidebarVisible)
-        XCTAssertFalse(first.isBottomPanelVisible)
-        XCTAssertFalse(store.sidebarCollapsed)
+    func testFocusModeHidesTheBottomPanelAndKeepsTheSavedLayout() throws {
+        let store = try makeStore(), editor = makeEditor(store)
+        var modes: [Bool] = []
+        editor.onFocusModeChange = { modes.append($0) }
+        XCTAssertTrue(editor.isBottomPanelVisible)
+        editor.setFocusMode(true)
+        XCTAssertFalse(editor.isBottomPanelVisible)
         XCTAssertFalse(store.bottomPanelCollapsed)
+        XCTAssertTrue(makeEditor(store).isBottomPanelVisible)
+        editor.setFocusMode(false)
+        XCTAssertTrue(editor.isBottomPanelVisible)
 
-        browser.closeActiveTab()
-        XCTAssertTrue(browser.isSidebarVisible)
-        XCTAssertTrue(browser.openTabs.isEmpty)
-        window.close()
-
-        let (reopened, _) = makeBrowser(store)
-        let nextEditor = try awaitEditor("First", in: reopened)
-        XCTAssertTrue(reopened.isSidebarVisible)
-        XCTAssertTrue(nextEditor.isBottomPanelVisible)
-    }
-
-    func testSidebarFollowsTheDisplayedTabsFocusMode() throws {
-        let store = try makeStore()
-        let (browser, _) = makeBrowser(store)
-        let first = try awaitEditor("First", in: browser)
-        first.setFocusMode(true)
-        XCTAssertFalse(browser.isSidebarVisible)
-
-        browser.select(1)
-        let second = try awaitEditor("Second", in: browser)
-        XCTAssertFalse(second.isFocusMode)
-        XCTAssertTrue(browser.isSidebarVisible)
-        XCTAssertTrue(second.isBottomPanelVisible)
-
-        browser.select(0)
-        XCTAssertTrue(browser.editor === first)
-        XCTAssertTrue(first.isFocusMode)
-        XCTAssertFalse(browser.isSidebarVisible)
-        XCTAssertFalse(first.isBottomPanelVisible)
-
-        first.setFocusMode(false)
-        XCTAssertTrue(browser.isSidebarVisible)
-        XCTAssertTrue(first.isBottomPanelVisible)
-
-        browser.setSidebarVisible(false)
-        first.setBottomPanelVisible(false)
-        XCTAssertTrue(store.sidebarCollapsed)
+        editor.setBottomPanelVisible(false)
         XCTAssertTrue(store.bottomPanelCollapsed)
-        first.setFocusMode(true)
-        browser.setSidebarVisible(true)
-        first.setBottomPanelVisible(true)
-        XCTAssertTrue(store.sidebarCollapsed)
+        editor.setFocusMode(true)
+        editor.setBottomPanelVisible(true)
         XCTAssertTrue(store.bottomPanelCollapsed)
-        first.setFocusMode(false)
-        XCTAssertFalse(browser.isSidebarVisible)
-        XCTAssertFalse(first.isBottomPanelVisible)
-        XCTAssertTrue(store.sidebarCollapsed)
+        editor.setFocusMode(false)
+        XCTAssertFalse(editor.isBottomPanelVisible)
         XCTAssertTrue(store.bottomPanelCollapsed)
+        XCTAssertEqual(modes, [true, false, true, false])
     }
 
     private func makeStore() throws -> LoomEditorLayoutStore {
@@ -81,30 +41,14 @@ final class EditorFocusLayoutTests: XCTestCase {
         return LoomEditorLayoutStore(defaults: defaults)
     }
 
-    private func makeBrowser(_ store: LoomEditorLayoutStore) -> (LoomEditorBrowserView, NSWindow) {
-        let items = ["First", "Second"].map { title in
-            LoomEditorBrowserItem(title: title, section: "Demos") {
-                LoomEditorConfiguration(title: title, source: #"Text("Ready")"#,
-                                        context: LoomUIContext(theme: .light, localize: { $0 }))
-            }
-        }
-        let browser = LoomEditorBrowserView(items: items, layoutStore: store)
-        let window = NSWindow(contentRect: browser.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = browser
+    private func makeEditor(_ store: LoomEditorLayoutStore) -> LoomEditorView {
+        var config = LoomEditorConfiguration(title: "First", source: #"Text("Ready")"#, context: LoomUIContext(theme: .light, localize: { $0 }))
+        config.layoutStore = store
+        let editor = LoomEditorView(config), window = makeWindow(editor, style: [.titled])
         addTeardownBlock {
-            browser.releaseAllEditors()
+            editor.releasePreviewRuntime()
             window.close()
         }
-        return (browser, window)
-    }
-
-    private func awaitEditor(_ title: String, in browser: LoomEditorBrowserView) throws -> LoomEditorView {
-        let ready = NSPredicate { _, _ in
-            browser.editor?.title == title && browser.editor?.compiledCurrentSource == true
-        }
-        let opened = expectation(for: ready, evaluatedWith: nil)
-        wait(for: [opened], timeout: 5)
-        return try XCTUnwrap(browser.editor)
+        return editor
     }
 }

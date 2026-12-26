@@ -3,15 +3,7 @@
 import LoomCompiler
 import XCTest
 
-final class ShieldTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
-
+final class ShieldTests: ScreenTestCase {
     func testOnlyAProtectedViewRaisesTheShield() throws {
         XCTAssertTrue(try open("Rect().fill(.red).frame(width: 40, height: 40).preventsCapture()").showsGuarded)
         XCTAssertFalse(try open("Rect().fill(.red).frame(width: 40, height: 40).preventsCapture(false)").showsGuarded)
@@ -103,7 +95,7 @@ final class ShieldTests: XCTestCase {
 
     func testAProtectedViewOfAnEmbeddedDocumentCounts() throws {
         let child = try open("Rect().fill(.red).frame(width: 40, height: 40).preventsCapture()")
-        let screen = try Screen(document: LoomCompiler.compile("Media(\"child\").frame(width: 100, height: 100)"), title: "", size: size, state: [:])
+        let screen = try make("Media(\"child\").frame(width: 100, height: 100)")
         screen.embedded = { $0 == "child" ? child : nil }
         screen.frame(size, scale: 1, time: 0)
         XCTAssertTrue(screen.showsGuarded)

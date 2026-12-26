@@ -7,9 +7,9 @@ import LoomCore
 import LoomNavigation
 import XCTest
 
-final class PhysicsTests: XCTestCase {
-    private let size = CGSize(width: 320, height: 480)
-    private var time = 0.0
+final class PhysicsTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 320, height: 480) }
+    override var holdsClock: Bool { true }
 
     private static let example = """
     import p2d
@@ -33,9 +33,7 @@ final class PhysicsTests: XCTestCase {
     """
 
     private func open(_ source: String = PhysicsTests.example) throws -> Screen {
-        time = 0
-        let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
+        let screen = try make(source)
         screen.frame(size, scale: 1, time: 0)
         return screen
     }
@@ -71,10 +69,7 @@ final class PhysicsTests: XCTestCase {
         }.frame(width: 320, height: 480)
         """)
         var events: [String] = []
-        screen.emitted = { name, _ in
-            events.append(name)
-            return true
-        }
+        screen.hear { name, _ in events.append(name) }
         let start = try center(screen, "a")
         screen.down(start, button: 0, clicks: 1, modifiers: 0)
         screen.move(CGPoint(x: start.x + 120, y: start.y), held: true)
@@ -83,8 +78,7 @@ final class PhysicsTests: XCTestCase {
         XCTAssertGreaterThan(try center(screen, "a").x, start.x + 60)
         XCTAssertEqual(events, [])
         let dropped = try center(screen, "a")
-        screen.down(CGPoint(x: 160, y: 240), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 160, y: 240), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 160, y: 240))
         XCTAssertEqual(events, ["tap3d"])
         XCTAssertEqual(try center(screen, "a").x, dropped.x, accuracy: 40)
     }
@@ -153,8 +147,7 @@ final class PhysicsTests: XCTestCase {
         XCTAssertEqual(end.y, 250, accuracy: 0.01)
         XCTAssertTrue(screen.hit(end) { $0 === corner }?.element === corner)
         XCTAssertNil(screen.hit(CGPoint(x: 110, y: 110)) { $0 === corner || $0 === bar })
-        screen.down(end, button: 0, clicks: 1, modifiers: 0)
-        screen.up(end, button: 0, clicks: 1, modifiers: 0)
+        screen.click(end)
         XCTAssertEqual(screen.runtime.value(of: "taps"), .int(1))
     }
 
@@ -180,10 +173,7 @@ final class PhysicsTests: XCTestCase {
     private func shot(_ source: String, _ prepare: (LoomPhysicsSimulation) -> Void = { _ in }) throws -> Data {
         let screen = try open(source)
         prepare(try XCTUnwrap(screen.physicsSimulation))
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["physics.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(screen)
     }
 
     func testTheLinksOfARopeAreDrawn() throws {
@@ -375,8 +365,7 @@ final class PhysicsTests: XCTestCase {
         run(screen, 1)
         XCTAssertTrue(screen.clock.frames.isEmpty)
         let go = try center(screen, "go")
-        screen.down(go, button: 0, clicks: 1, modifiers: 0)
-        screen.up(go, button: 0, clicks: 1, modifiers: 0)
+        screen.click(go)
         XCTAssertEqual(screen.runtime.value(of: "under"), .string("ball"))
         run(screen, 0.5)
         XCTAssertEqual(screen.runtime.value(of: "ball")?.asList?.first?.asDouble ?? 0, 90, accuracy: 3)
@@ -504,8 +493,7 @@ final class PhysicsTests: XCTestCase {
         screen.down(CGPoint(x: 120, y: 60), button: 0, clicks: 1, modifiers: 0)
         XCTAssertEqual(screen.physicsSimulation?.holdsPointer, true)
         screen.up(CGPoint(x: 120, y: 60), button: 0, clicks: 1, modifiers: 0)
-        screen.down(CGPoint(x: 250, y: 300), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 250, y: 300), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 250, y: 300))
         XCTAssertEqual(screen.runtime.value(of: "background"), .int(1))
     }
 
@@ -572,7 +560,7 @@ final class PhysicsTests: XCTestCase {
         defer { GlassSetting.requested = nil }
         var programs: [[UInt8]] = []
         time = 0
-        let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         screen.clock.uptime = { 0 }
         screen.painter.glass.keyWindow = { true }
         screen.painter.glass.send = {

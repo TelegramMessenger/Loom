@@ -35,40 +35,21 @@ public enum LoomAssetJSONParser {
         }
 
         mutating func parseValue(depth: Int, containerDepth: Int) throws -> LoomAssetValue {
-            guard depth >= 0, remaining > 0, let b = scanner.byte else { throw Failure.malformed }
+            guard depth >= 0, remaining > 0 else { throw Failure.malformed }
             remaining &-= 1
-            switch b {
-            case 0x7b:
-                return try parseObject(depth: depth, containerDepth: containerDepth)
-            case 0x5b:
-                return try parseArray(depth: depth, containerDepth: containerDepth)
-            case 0x22:
-                guard let text = scanner.readString() else { throw Failure.malformed }
-                return .string(text)
-            case 0x74:
-                guard scanner.takeTrue() else { throw Failure.malformed }
-                return .bool(true)
-            case 0x66:
-                guard scanner.takeFalse() else { throw Failure.malformed }
-                return .bool(false)
-            case 0x6e:
-                guard scanner.takeNull() else { throw Failure.malformed }
-                return .null
-            case 0x2d, 0x30...0x39:
-                guard let number = scanner.readNumber(mode: .safeIntegers) else { throw Failure.malformed }
-                switch number {
-                case let .int(integer): return .int(integer)
-                case let .double(scalar): return .double(scalar)
-                }
-            default:
-                throw Failure.malformed
+            switch scanner.readValueStart(allowContainers: containerDepth < maxContainerDepth, numbers: .safeIntegers) {
+            case .null: return .null
+            case let .bool(flag): return .bool(flag)
+            case let .string(text): return .string(text)
+            case let .number(.int(integer)): return .int(integer)
+            case let .number(.double(scalar)): return .double(scalar)
+            case .array: return try parseArray(depth: depth, containerDepth: containerDepth)
+            case .object: return try parseObject(depth: depth, containerDepth: containerDepth)
+            case .invalid: throw Failure.malformed
             }
         }
 
         private mutating func parseObject(depth: Int, containerDepth: Int) throws -> LoomAssetValue {
-            guard containerDepth < maxContainerDepth else { throw Failure.malformed }
-            scanner.advance()
-            scanner.skipWhitespace()
             if scanner.take(0x7d) { return .record([:]) }
             var dict: [String: LoomAssetValue] = [:]
             let childDepth = depth &- 1
@@ -77,9 +58,7 @@ public enum LoomAssetJSONParser {
                 guard let key = scanner.readString() else { throw Failure.malformed }
                 let repeated = dict.index(forKey: key) != nil
                 if uniqueKeys && repeated { throw Failure.malformed }
-                scanner.skipWhitespace()
-                guard scanner.take(0x3a) else { throw Failure.malformed }
-                scanner.skipWhitespace()
+                guard scanner.consumeMemberSeparator() else { throw Failure.malformed }
                 let value = try parseValue(depth: childDepth, containerDepth: nextContainer)
                 if !repeated { dict[key] = value }
                 guard let ended = scanner.consumeContainerEnd(0x7d, allowTrailingComma: true) else { throw Failure.malformed }
@@ -88,9 +67,6 @@ public enum LoomAssetJSONParser {
         }
 
         private mutating func parseArray(depth: Int, containerDepth: Int) throws -> LoomAssetValue {
-            guard containerDepth < maxContainerDepth else { throw Failure.malformed }
-            scanner.advance()
-            scanner.skipWhitespace()
             if scanner.take(0x5d) { return .list([]) }
             var list: [LoomAssetValue] = []
             let childDepth = depth &- 1

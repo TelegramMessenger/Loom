@@ -4,12 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class FieldLineTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
-
+final class FieldLineTests: DesktopTextTestCase {
     private func layout(_ text: String, _ modifiers: String) throws -> (element: Element, layout: FieldLayout) {
         let source = "state text = \"\(text)\"\nVStack { TextField(\"Name\", text: $text)\(modifiers).id(\"name\").frame(width: 200) }"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 240, height: 300), state: [:])

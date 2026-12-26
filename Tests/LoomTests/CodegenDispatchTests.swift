@@ -3,17 +3,6 @@ import XCTest
 @testable import LoomCore
 
 final class CodegenDispatchTests: XCTestCase {
-    private func compileErrorMessage(_ source: String) -> String? {
-        do {
-            _ = try LoomCompiler.compile(source)
-            return nil
-        } catch let error as CompileError {
-            return error.message
-        } catch {
-            return String(describing: error)
-        }
-    }
-
     private func firstChild(_ source: String, of kind: NodeKind? = nil) throws -> Node {
         let doc = try LoomCompiler.compile(source)
         if let kind = kind {
@@ -202,7 +191,7 @@ final class CodegenDispatchTests: XCTestCase {
     }
 
     func testBoldFollowsItsCondition() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state tab = 0
         VStack {
             Text("Media").bold(tab == 0)
@@ -211,7 +200,6 @@ final class CodegenDispatchTests: XCTestCase {
             Text("Total").bold()
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let texts = runtime.root.children
         XCTAssertEqual(texts.map(\.style.font.weight), ["bold", nil, nil, "bold"])
         XCTAssertNil(LoomSpans.parse(texts[1].style.spans).runs.first?.weight)

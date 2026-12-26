@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 import LoomCore
 
 extension LoomHitPoseHost {
@@ -9,11 +10,7 @@ extension LoomHitPoseHost {
         let pad = (horizontal ? e.layoutParent?.style.logicalPadding.leading : e.layoutParent?.style.padding.top) ?? 0
         let x = e.layoutParent.flatMap { horizontal && $0.rightToLeft ? $0.frame.width - p.x : nil } ?? p.x
         let y = (horizontal ? x : p.y) - pad
-        var a = 0, b = offsets.count
-        while a < b {
-            let m = (a + b) / 2
-            if offsets[m] <= y { a = m + 1 } else { b = m }
-        }
+        let a = offsets.prefixEnd { $0 <= y }
         if e.isLazyGrid {
             let row = e.gridRowStart(max(0, a - 1))
             return (row > 0 ? e.gridRowStart(row - 1) : 0)..<min(offsets.count, a + 1)

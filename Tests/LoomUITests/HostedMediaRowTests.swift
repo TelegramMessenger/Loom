@@ -12,28 +12,16 @@ private final class HostedRow: LoomNativeControl {
     func update(_ element: Element, theme: LoomTheme, animated: Bool) { updates += 1 }
 }
 
-final class HostedMediaRowTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class HostedMediaRowTests: LoomUITestCase {
     private func makeView(_ source: String, state: [String: Value] = [:], heights: @escaping (String, CGFloat) -> CGFloat, made: @escaping (HostedRow) -> Void = { _ in }) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), initialState: state, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400, state: state, encoded: true)
         view.media = { e, _ in
             let row = HostedRow(e.style.image)
             made(row)
             return row
         }
         view.mediaMeasure = { e, width in CGSize(width: width, height: heights(e.style.image, width)) }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         view.updateNow()
         return view
     }

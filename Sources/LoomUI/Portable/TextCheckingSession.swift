@@ -15,11 +15,6 @@ public struct LoomTextCheckingSession: Equatable {
     public struct Flag: Equatable {
         public let range: NSRange
         public let mark: Mark
-
-        public init(range: NSRange, mark: Mark) {
-            self.range = range
-            self.mark = mark
-        }
     }
 
     public struct SubstitutionKinds: OptionSet, Equatable {
@@ -40,13 +35,6 @@ public struct LoomTextCheckingSession: Equatable {
         public let dash: Bool
         public let correction: Bool
         public let replacement: Bool
-
-        public init(quote: Bool, dash: Bool, correction: Bool, replacement: Bool) {
-            self.quote = quote
-            self.dash = dash
-            self.correction = correction
-            self.replacement = replacement
-        }
     }
 
     public enum SubstitutionKind: Equatable {
@@ -60,22 +48,11 @@ public struct LoomTextCheckingSession: Equatable {
         public let kind: SubstitutionKind
         public let range: NSRange
         public let replacement: String
-
-        public init(kind: SubstitutionKind, range: NSRange, replacement: String) {
-            self.kind = kind
-            self.range = range
-            self.replacement = replacement
-        }
     }
 
     public struct AppliedSubstitution: Equatable {
         public let range: NSRange
         public let replacementLength: Int
-
-        public init(range: NSRange, replacementLength: Int) {
-            self.range = range
-            self.replacementLength = replacementLength
-        }
     }
 
     public var pendingRange: NSRange?

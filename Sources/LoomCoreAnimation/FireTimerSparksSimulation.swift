@@ -7,13 +7,6 @@ public struct LoomFireTimerSpark: Equatable, Sendable {
     public let birth: Double
     public let lifetime: Double
 
-    public init(position: LoomPoint, velocity: LoomPoint, birth: Double, lifetime: Double) {
-        self.position = position
-        self.velocity = velocity
-        self.birth = birth
-        self.lifetime = lifetime
-    }
-
     public func opacity(at time: Double) -> Double {
         let remaining = max(0, 1 - (time - birth) / lifetime)
         return remaining * remaining

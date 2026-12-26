@@ -13,11 +13,7 @@ final class GlassPanelTests: XCTestCase {
         GlassSetting.requested = glass
         defer { GlassSetting.requested = nil }
         let source = "ZStack { ZStack {}.frame(width: 80, height: 50)\(modifiers) }.fillWidth().fillHeight().background(\"#3388ff\")"
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 90), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["panel.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(source, CGSize(width: 120, height: 90))
     }
 
     func testCornersComeFromTheGlassThenTheViewThenTheDefault() throws {

@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -9,11 +8,7 @@ final class ShaderEffectTests: XCTestCase {
     private let square = "Rect().fill(\"#FF0000\").frame(width: 60, height: 40)"
 
     private func shot(_ body: String, _ options: [String] = []) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile("ZStack { \(body) }.fillWidth().fillHeight()"), title: "", size: CGSize(width: 160, height: 100), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["effect.loom", "--shot", file.path] + options)))
-        return try Data(contentsOf: file)
+        return try pictureData("ZStack { \(body) }.fillWidth().fillHeight()", CGSize(width: 160, height: 100), options)
     }
 
     private struct Stage {

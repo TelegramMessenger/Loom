@@ -96,11 +96,7 @@ final class TextMorph {
         if let curve {
             anim = curve.animation(keyPath: "position", from: NSValue(point: from), to: NSValue(point: l.position))
         } else {
-            let basic = CABasicAnimation(keyPath: "position")
-            basic.fromValue = NSValue(point: from)
-            basic.toValue = NSValue(point: l.position)
-            basic.duration = duration
-            basic.timingFunction = TextMorph.timing
+            let basic = CABasicAnimation("position", from: NSValue(point: from), to: NSValue(point: l.position), seconds: duration, curve: TextMorph.timing)
             anim = basic
         }
         l.add(anim, forKey: "morph.position")
@@ -130,21 +126,13 @@ final class TextMorph {
 
     private static func fade(_ l: CALayer, from: Float, to: Float, duration d: Double, delay: Double = 0) {
         l.opacity = to
-        let o = CABasicAnimation(keyPath: "opacity")
-        o.fromValue = from
-        o.toValue = to
-        o.duration = d
-        o.timingFunction = easeOut
+        let o = CABasicAnimation("opacity", from: from, to: to, seconds: d, curve: easeOut)
         l.add(delayed(o, delay), forKey: "morph.opacity")
     }
 
     private static func transform(_ l: CALayer, from: CATransform3D, to: CATransform3D, duration d: Double, delay: Double = 0) {
         l.transform = to
-        let t = CABasicAnimation(keyPath: "transform")
-        t.fromValue = NSValue(caTransform3D: from)
-        t.toValue = NSValue(caTransform3D: to)
-        t.duration = d
-        t.timingFunction = timing
+        let t = CABasicAnimation("transform", from: NSValue(caTransform3D: from), to: NSValue(caTransform3D: to), seconds: d, curve: timing)
         l.add(delayed(t, delay), forKey: "morph.transform")
     }
 
@@ -362,10 +350,7 @@ final class TextMorph {
 
     func run() {
         guard SnapshotReplay.time == nil else { return SnapshotReplay.queue.schedule(after: total) { [weak self] in self?.end() } }
-        let clock = CABasicAnimation(keyPath: "opacity")
-        clock.fromValue = 1
-        clock.toValue = 1
-        clock.duration = total
+        let clock = CABasicAnimation("opacity", from: 1, to: 1, seconds: total)
         container.add(clock, forKey: "morph.clock")
         LoomFrameCommit.afterAnimations(on: container, keys: ["morph.clock"]) { [weak self] in self?.end() }
     }

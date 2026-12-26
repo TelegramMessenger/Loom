@@ -6,7 +6,7 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class NavigationHostTests: XCTestCase {
+final class NavigationHostTests: HeldMotionTestCase {
     private final class Screen: LoomScreenHost {
         let document: LoomView
         var events: [String] = []
@@ -53,7 +53,6 @@ final class NavigationHostTests: XCTestCase {
     """
     private static let detail = "VStack { Rect().frame(width: 200, height: 60).id(\"body\") }"
 
-    private static var clock = max(LoomHostClock.now, LoomHostMotion.latest)
     private let window = LoomViewWindow(size: CGSize(width: 400, height: 600))
     private var navigation: LoomNavigationHost!
     private var root: Screen!
@@ -61,8 +60,6 @@ final class NavigationHostTests: XCTestCase {
     override func setUpWithError() throws {
         let bar = try LoomCompiler.compile(Self.bar)
         NavigationBarStyle.skinned = { _, _ in bar }
-        Self.clock = max(Self.clock, LoomHostMotion.latest)
-        LoomHostMotion.now = { Self.clock }
         root = try Screen("Chats", Self.list)
         navigation = LoomNavigationHost(root, window)
         navigation._frameRect = window.root.bounds
@@ -72,22 +69,13 @@ final class NavigationHostTests: XCTestCase {
     }
 
     override func tearDown() {
-        wait(60)
         NavigationBarStyle.skinned = nil
-        LoomHostMotion.now = { LoomHostClock.now }
         super.tearDown()
     }
 
-    private func wait(_ seconds: Double) {
-        Self.clock += seconds
-        LoomHostMotion.advance(to: Self.clock)
-    }
-
     private func settle() {
-        let done = expectation(description: "main queue")
-        DispatchQueue.main.async { done.fulfill() }
-        wait(for: [done], timeout: 5)
-        wait(2)
+        awaitMain()
+        pass(2)
     }
 
     private func center(of id: String, in view: LoomView) throws -> CGPoint {
@@ -155,7 +143,7 @@ final class NavigationHostTests: XCTestCase {
         let next = try XCTUnwrap(navigation.controller as? Screen)
         XCTAssertEqual(next.barTitle, "first")
         XCTAssertEqual(navigation.stack.count, 2)
-        wait(0.05)
+        pass(0.05)
         let page = try XCTUnwrap(next.page?.view)
         XCTAssertGreaterThan(page.shownFrame.minX, 0)
         XCTAssertLessThan(page.shownFrame.minX, 400)
@@ -198,16 +186,16 @@ final class NavigationHostTests: XCTestCase {
     @discardableResult
     private func send(_ phase: LoomEventPhase, _ delta: CGFloat = 0) -> Bool {
         let event = Input()
-        (event.eventPhase, event.scrollingDeltaX, event.timestamp) = (phase, delta, Self.clock)
+        (event.eventPhase, event.scrollingDeltaX, event.timestamp) = (phase, delta, now)
         let handled = window.send(event)
-        wait(0.02)
+        pass(0.02)
         return handled
     }
 
     private func drag(_ steps: [CGFloat]) {
         send(.began, steps[0])
         for step in steps { send(.changed, step) }
-        wait(0.2)
+        pass(0.2)
     }
 
     private func swipe(_ steps: [CGFloat]) {

@@ -13,12 +13,6 @@ final class ResizeStateTests: XCTestCase {
         (view.element(id: "size")?.renderObject as? TextLayer)?.box?.key.text
     }
 
-    private func drainMainQueue() {
-        let drained = expectation(description: "Main queue drained")
-        DispatchQueue.main.async { drained.fulfill() }
-        wait(for: [drained], timeout: 1)
-    }
-
     func testWidthStateIsRenderedInOneResizePassAndRepeatedSizeHasNoPass() throws {
         let view = try makeView("""
         meta widthState = "viewportWidth"
@@ -33,12 +27,12 @@ final class ResizeStateTests: XCTestCase {
 
         XCTAssertEqual(view.runtime.value(of: "viewportWidth"), .int(420))
         XCTAssertEqual(renderedText(view), "Width 420")
-        drainMainQueue()
+        awaitMain()
         XCTAssertEqual(view.runtime.stats.flushes, passes + 1)
 
         view.setFrameSize(size)
 
-        drainMainQueue()
+        awaitMain()
         XCTAssertEqual(view.runtime.stats.flushes, passes + 1)
     }
 
@@ -55,7 +49,7 @@ final class ResizeStateTests: XCTestCase {
 
         XCTAssertEqual(view.runtime.value(of: "viewportHeight"), .int(520))
         XCTAssertEqual(renderedText(view), "Height 520")
-        drainMainQueue()
+        awaitMain()
         XCTAssertEqual(view.runtime.stats.flushes, passes + 1)
     }
 
@@ -69,11 +63,11 @@ final class ResizeStateTests: XCTestCase {
         }.fillWidth().fillHeight().geometry($bounds)
         """)
         view.focus(try XCTUnwrap(view.element(id: "compose")))
-        drainMainQueue()
+        awaitMain()
         XCTAssertEqual(renderedText(view), "[compose]")
 
         view.setFrameSize(NSSize(width: 600, height: 400))
-        drainMainQueue()
+        awaitMain()
         XCTAssertNil(view.element(id: "compose"))
         XCTAssertEqual(renderedText(view), "[]")
         XCTAssertFalse(view.hasPendingUpdate)
@@ -89,7 +83,7 @@ final class ResizeStateTests: XCTestCase {
 
         view.setFrameSize(NSSize(width: 420, height: 520))
 
-        drainMainQueue()
+        awaitMain()
         XCTAssertEqual(view.runtime.value(of: "width"), .int(1))
         XCTAssertEqual(view.runtime.value(of: "height"), .int(2))
         XCTAssertEqual(renderedText(view), "Size 1 x 2")
@@ -112,7 +106,7 @@ final class ResizeStateTests: XCTestCase {
         XCTAssertEqual(view.runtime.value(of: "oldWidth"), .int(300))
         XCTAssertEqual(view.runtime.value(of: "newWidth"), .int(420))
         XCTAssertEqual(renderedText(view), "Width 420")
-        drainMainQueue()
+        awaitMain()
         XCTAssertEqual(view.runtime.stats.flushes, passes + 1)
     }
 
@@ -142,7 +136,7 @@ final class ResizeStateTests: XCTestCase {
         let wide = try XCTUnwrap(view.element(id: "wide")?.renderObject as? CALayer)
         XCTAssertNotNil(wide.superlayer)
         XCTAssertTrue(wide.animationKeys()?.isEmpty ?? true)
-        drainMainQueue()
+        awaitMain()
         XCTAssertEqual(view.runtime.stats.flushes, passes + 1)
     }
 }

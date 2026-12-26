@@ -1,29 +1,14 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 @testable import Loom2D
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ConfettiAndLettersTests: XCTestCase {
-    private static var activeCapture: (() -> Void)?
+final class ConfettiAndLettersTests: DesktopTextTestCase {
 
-    private let size = CGSize(width: 320, height: 240)
-    private var time = 0.0
-
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
-
-    private func open(_ source: String, trust: LoomTrust = .app) throws -> Screen {
-        time = 0
-        let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:], trust: trust)
-        screen.clock.uptime = { 0 }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
+    override var size: CGSize { CGSize(width: 320, height: 240) }
+    override var holdsClock: Bool { true }
 
     private func run(_ screen: Screen, _ seconds: Double) {
         let steps = Int((seconds * 60).rounded())
@@ -35,8 +20,7 @@ final class ConfettiAndLettersTests: XCTestCase {
 
     private func picture(_ source: String, _ act: @escaping (Screen) throws -> Void = { _ in }) throws -> Data {
         var opened: Result<Screen, Error>?
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        Self.activeCapture = {
+        let picture = try paintedData(size) { _ in
             let screen = opened ?? Result {
                 let screen = try self.open(source)
                 try act(screen)
@@ -45,15 +29,8 @@ final class ConfettiAndLettersTests: XCTestCase {
             opened = screen
             (try? screen.get())?.frame(self.size, scale: 1, time: self.time)
         }
-        defer {
-            Self.activeCapture = nil
-            try? FileManager.default.removeItem(at: file)
-        }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { _, _, _, _ in
-            ConfettiAndLettersTests.activeCapture?()
-        }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
         _ = try XCTUnwrap(opened).get()
-        return try Data(contentsOf: file)
+        return picture
     }
 
     func testBurstAndConfettiRenderFadeStopFramesAndSettleOnce() throws {

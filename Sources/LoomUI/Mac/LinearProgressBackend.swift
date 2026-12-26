@@ -63,10 +63,6 @@ final class LoomLinearBar {
         geometry.fraction(atX: x, bounds: bounds, scale: scale)
     }
 
-    func scrubFraction(atX x: CGFloat, bounds: CGRect, scale: CGFloat) -> Double {
-        geometry.scrubFraction(atX: x, bounds: bounds, scale: scale)
-    }
-
     private var paint: LoomLinearPaint?
     private var fetchingColor: CGColor?
     private var state = LoomLinearLayout()

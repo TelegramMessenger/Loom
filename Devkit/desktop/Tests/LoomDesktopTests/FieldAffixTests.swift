@@ -20,8 +20,7 @@ final class FieldAffixTests: XCTestCase {
 
         func click(_ x: CGFloat, clicks: Int = 1) {
             let p = screen.window(element).apply(CGPoint(x: x, y: element.frame.height / 2))
-            screen.down(p, button: 0, clicks: clicks, modifiers: 0)
-            screen.up(p, button: 0, clicks: clicks, modifiers: 0)
+            screen.click(p, clicks: clicks)
         }
 
         func press(_ keys: String...) { for key in keys { screen.key(key, modifiers: 0) } }

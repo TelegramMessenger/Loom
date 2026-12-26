@@ -22,11 +22,7 @@ final class SceneDriverGrassTests: XCTestCase {
     }
 
     private func draw(_ runtime: LoomRuntime, on target: SceneDriver3D? = nil, sprite: SceneSprite3D? = nil) throws {
-        _ = runtime.flush()
-        var container = runtime.root.kind == .scene3D ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { container = $0 } }
-        let element = try XCTUnwrap(container)
-        element.frame = CGRect(x: 0, y: 0, width: 96, height: 96)
+        let element = try runtime.scene3D(96)
         let active = target ?? driver
         active.sync(element)
         XCTAssertTrue(active.draw(width: 96, height: 96) { _ in sprite })

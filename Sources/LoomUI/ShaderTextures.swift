@@ -580,11 +580,7 @@ enum LoomShaderChain {
 
     static func draw(_ buffer: MTLCommandBuffer, _ pipeline: MTLRenderPipelineState, into target: MTLTexture, uniforms: [Float], content: MTLTexture?, source: MTLTexture?, inputs: [LoomShaderTexture?], blur: [Float]? = nil, grid: LoomScatterGrid? = nil) -> Bool {
         let shaders = LoomShaders.shared
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        pass.colorAttachments[0].storeAction = .store
+        let pass = MTLRenderPassDescriptor(clearing: target)
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         var values = uniforms
         encoder.setRenderPipelineState(pipeline)
@@ -675,11 +671,7 @@ enum LoomShaderChain {
     }
 
     static func drawInstances(_ buffer: MTLCommandBuffer, _ pipeline: MTLRenderPipelineState, into target: MTLTexture, uniforms: [Float], instances: MTLBuffer?, count: Int, inputs: [LoomShaderTexture?]) -> Bool {
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
-        pass.colorAttachments[0].storeAction = .store
+        let pass = MTLRenderPassDescriptor(clearing: target)
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return false }
         defer { encoder.endEncoding() }
         guard count > 0, let instances else { return true }

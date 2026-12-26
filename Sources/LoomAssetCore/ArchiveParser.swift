@@ -1,11 +1,6 @@
 import Foundation
 import LoomAssetWire
 import LoomWireBytes
-#if canImport(zlib)
-import zlib
-#elseif canImport(LoomZlib)
-import LoomZlib
-#endif
 
 public enum LoomAssetArchiveParser {
     private struct Entry {
@@ -46,12 +41,14 @@ public enum LoomAssetArchiveParser {
             if method == 0 {
                 value = Data(bytes)
             } else {
-                guard let inflated = ArchiveCompression.inflateRaw(bytes, length: size) else {
+                guard !bytes.isEmpty, bytes.count <= LoomAssetArchivePayload.maximumInputBytes,
+                      (0...LoomAssetArchivePayload.maximumInputBytes).contains(size),
+                      let inflated = LoomInflater.raw(Array(bytes)[...], expected: size) else {
                     throw LoomAssetArchivePayload.Failure.malformed
                 }
-                value = inflated
+                value = Data(inflated)
             }
-            guard ArchiveCompression.checksum(value) == crc else { throw LoomAssetArchivePayload.Failure.malformed }
+            guard Int(LoomInflater.crc32(Array(value)[...])) == crc else { throw LoomAssetArchivePayload.Failure.malformed }
             return value
         }
     }
@@ -125,41 +122,6 @@ public enum LoomAssetArchiveParser {
             throw LoomAssetArchivePayload.Failure.malformed
         }
         return files
-    }
-}
-
-private enum ArchiveCompression {
-    static func checksum(_ data: Data) -> Int {
-        #if canImport(zlib) || canImport(LoomZlib)
-        return Int(crc32(0, Array(data), UInt32(data.count)))
-        #else
-        return Int(LoomInflater.crc32(Array(data)[...]))
-        #endif
-    }
-
-    static func inflateRaw(_ input: Data, length: Int) -> Data? {
-        guard !input.isEmpty, input.count <= LoomAssetArchivePayload.maximumInputBytes,
-              (0...LoomAssetArchivePayload.maximumInputBytes).contains(length) else { return nil }
-        #if canImport(zlib) || canImport(LoomZlib)
-        var output = [UInt8](repeating: 0, count: length + 1)
-        var wrapped: [UInt8] = [0x78, 0x01]
-        wrapped.reserveCapacity(input.count + 6)
-        wrapped.append(contentsOf: input)
-        var unverifiedCount = uLong(wrapped.count)
-        var decoded = uLongf(output.count)
-        _ = uncompress2(&output, &decoded, wrapped, &unverifiedCount)
-        guard decoded == length else { return nil }
-
-        let sum = adler32(1, output, UInt32(length))
-        for shift in [24, 16, 8, 0] { wrapped.append(UInt8(truncatingIfNeeded: sum >> shift)) }
-        var consumed = uLong(wrapped.count)
-        var written = uLongf(output.count)
-        let result = uncompress2(&output, &written, wrapped, &consumed)
-        guard result == Z_OK, consumed == wrapped.count, written == length else { return nil }
-        return Data(output.prefix(length))
-        #else
-        return LoomInflater.raw(Array(input)[...], expected: length).map { Data($0) }
-        #endif
     }
 }
 

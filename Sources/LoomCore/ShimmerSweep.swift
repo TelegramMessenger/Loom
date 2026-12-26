@@ -55,13 +55,6 @@ public struct LoomShimmerMotion: Hashable {
     public var isStatic: Bool
     public var vertical: Bool
 
-    public init(travel: CGFloat, duration: Double, isStatic: Bool, vertical: Bool) {
-        self.travel = travel
-        self.duration = duration
-        self.isStatic = isStatic
-        self.vertical = vertical
-    }
-
     public enum Moment: Equatable {
         case moving(CGFloat)
         case resting(Double)

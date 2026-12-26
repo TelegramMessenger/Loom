@@ -30,11 +30,7 @@ final class DirectionalShadow3DTests: XCTestCase {
     }
 
     private func draw(_ runtime: LoomRuntime) throws {
-        _ = runtime.flush()
-        var scene = runtime.root.kind == .scene3D ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { scene = $0 } }
-        let container = try XCTUnwrap(scene)
-        container.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let container = try runtime.scene3D(100)
         driver.sync(container)
         XCTAssertTrue(driver.draw(width: 100, height: 100))
     }

@@ -1,6 +1,4 @@
-@testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -51,21 +49,14 @@ final class ShimmerTests: XCTestCase {
         XCTAssertNil(try frame(rect("", ".offset(x: 135)"), at: 1.2))
     }
 
-    private static var draw: () -> Void = {}
-
     private func shot(_ options: [String: Value] = [:], radius: Double = 0, at time: Double) throws -> Data {
         let size = CGSize(width: 100, height: 40)
         let shimmer = try XCTUnwrap(try shimmer(["colors": .list(["#dddddd", "#ff0000"]), "band": .int(40)].merging(options) { $1 }, size))
-        Self.draw = {
+        return try paintedData(size) { _ in
             let canvas = Canvas(), bounds = CGRect(origin: .zero, size: size)
             canvas.fill(bounds, Ink(1, 1, 1))
             shimmer.paint(canvas, bounds, Radii(radius), at: time)
         }
-        defer { Self.draw = {} }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { _, _, _, _ in ShimmerTests.draw() }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try Data(contentsOf: file)
     }
 
     func testTheBandCrossesTheBaseAndOutsideCoversTheCorners() throws {

@@ -32,9 +32,7 @@ final class TestFunctionCallTests: XCTestCase {
     """
 
     private func results(_ tests: String, mock: String? = nil) throws -> [String: String?] {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-call-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = try temporaryFolder()
         try screen.write(to: url.appendingPathComponent("c.loom"), atomically: true, encoding: .utf8)
         try tests.write(to: url.appendingPathComponent("c.test.loom"), atomically: true, encoding: .utf8)
         if let mock { try mock.write(to: url.appendingPathComponent("c.mock.json"), atomically: true, encoding: .utf8) }
@@ -130,9 +128,7 @@ final class TestFunctionCallTests: XCTestCase {
     }
 
     func testFixtureBesideAModuleCallsItsFunctions() throws {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-module-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = try temporaryFolder()
         try "func double(n) = n * 2\nfunc label(n) = \"x\" + str(double(n))\n".write(to: url.appendingPathComponent("m.loom"), atomically: true, encoding: .utf8)
         try "test \"module\" {\n    expect(label(2) == \"x4\")\n}\ntest \"fails\" {\n    expect(double(1) == 3)\n}\n".write(to: url.appendingPathComponent("m.test.loom"), atomically: true, encoding: .utf8)
         let report = try LoomDeveloperTools().test(url.appendingPathComponent("m.test.loom"))

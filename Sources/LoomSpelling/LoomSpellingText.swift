@@ -105,7 +105,8 @@ public struct LoomSpellingWord: Equatable, Sendable {
     }
 
     static func isSpace(_ letter: UInt16) -> Bool {
-        letter == 0x20 || letter >= 0x09 && letter <= 0x0D || letter == 0xA0 || letter >= 0x2000 && letter <= 0x200A || letter == 0x2028 || letter == 0x2029 || letter == 0x3000
+        if letter < 0x80 { return letter == 0x20 || letter >= 0x09 && letter <= 0x0D }
+        return letter == 0x85 || letter == 0xA0 || letter >= 0x1680 && (letter == 0x1680 || letter == 0x3000 || letter >= 0x2000 && (letter <= 0x200A || letter == 0x2028 || letter == 0x2029 || letter == 0x202F || letter == 0x205F))
     }
 
     private static func isAddress(_ part: ArraySlice<UInt16>) -> Bool {
@@ -130,17 +131,15 @@ public struct LoomSpellingWord: Equatable, Sendable {
 
     private static func isJoiner(_ letter: UInt16) -> Bool { letter == 0x27 || letter == 0x2019 || letter == 0x2D || letter == 0x2011 || letter == 0xAD || letter == 0x200C || letter == 0x200D }
 
-    private static func isWord(_ letter: UInt16) -> Bool { SpellingLetters.isLetter(letter) }
-
     private static func gather(_ letters: [UInt16], _ part: Range<Int>, _ result: inout [LoomSpellingWord]) {
         var at = part.lowerBound
         while at < part.upperBound {
-            guard isWord(letters[at]) else {
+            guard SpellingLetters.isLetter(letters[at]) else {
                 at += 1
                 continue
             }
             let start = at
-            while at < part.upperBound, isWord(letters[at]) || isJoiner(letters[at]) && at + 1 < part.upperBound && isWord(letters[at + 1]) { at += 1 }
+            while at < part.upperBound, SpellingLetters.isLetter(letters[at]) || isJoiner(letters[at]) && at + 1 < part.upperBound && SpellingLetters.isLetter(letters[at + 1]) { at += 1 }
             let touches = start > part.lowerBound && isCode(letters[start - 1]) || at < part.upperBound && isCode(letters[at])
             guard !touches, let script = script(of: letters[start ..< at]) else { continue }
             let parts = letters[start ..< at].split(whereSeparator: isHyphen).map { word(letters, $0.startIndex ..< $0.endIndex, script, []) }

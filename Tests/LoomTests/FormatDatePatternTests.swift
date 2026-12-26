@@ -4,8 +4,7 @@ import LoomCompiler
 
 final class FormatDatePatternTests: XCTestCase {
     private func evaluate(_ expression: String) throws -> Value? {
-        let document = try LoomCompiler.compile("state output = nil\non run() { output = \(expression) }\nVStack {}")
-        let runtime = LoomRuntime(document: document)
+        let runtime = try loomRuntime("state output = nil\non run() { output = \(expression) }\nVStack {}")
         XCTAssertTrue(runtime.handle("run", []))
         return runtime.value(of: "output")
     }

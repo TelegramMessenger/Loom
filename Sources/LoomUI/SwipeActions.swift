@@ -468,8 +468,7 @@ final class LoomSwipeSession: LoomRowSwipe<LoomSwipeOption> {
         appliedOrigin = origin
         prepareTargets(origin)
         var i = 0
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         scene(at: origin).emit(motion) { _, _, value in
             if i < targets.count {
                 if animated[i] {
@@ -485,7 +484,7 @@ final class LoomSwipeSession: LoomRowSwipe<LoomSwipeOption> {
             i += 1
         }
         placeNativeViews(offset: offset)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         probeLayer = nil
     }
 
@@ -500,14 +499,13 @@ final class LoomSwipeSession: LoomRowSwipe<LoomSwipeOption> {
 
     func dropAnimations() {
         guard animated.contains(true) else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for i in animated.indices where animated[i] {
             targets[i].remove()
             animated[i] = false
         }
         placeNativeViews(offset: offset)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         probeLayer = nil
     }
 
@@ -542,8 +540,7 @@ final class LoomSwipeSession: LoomRowSwipe<LoomSwipeOption> {
             timesCache[steps] = times
             return times
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for i in 0..<min(sim.tracks.count, targets.count) {
             let t = targets[i]
             let track = sim.tracks[i]
@@ -552,12 +549,8 @@ final class LoomSwipeSession: LoomRowSwipe<LoomSwipeOption> {
                 if applied[i] != final || i == 0 && t.layer.transform.m41 != final.a { t.set(final) }
                 applied[i] = final
                 animated[i] = true
-                let a = CAKeyframeAnimation(keyPath: track.keyPath(t.property))
-                a.values = track.animationValues
-                a.keyTimes = keyTimes(track)
-                a.duration = duration
+                let a = CAKeyframeAnimation(track.keyPath(t.property), values: track.animationValues, times: keyTimes(track), seconds: duration)
                 a.beginTime = start
-                a.calculationMode = .linear
                 t.add(a)
                 if probeLayer == nil {
                     probeLayer = t.layer
@@ -579,20 +572,16 @@ final class LoomSwipeSession: LoomRowSwipe<LoomSwipeOption> {
             let offset = translation.last.a
             let animation: CAKeyframeAnimation?
             if translation.animates {
-                let motion = CAKeyframeAnimation(keyPath: "position.x")
-                motion.values = translation.values.map { NSNumber(value: Double($0.a - offset)) }
-                motion.keyTimes = keyTimes(translation)
+                let motion = CAKeyframeAnimation("position.x", values: translation.values.map { NSNumber(value: Double($0.a - offset)) }, times: keyTimes(translation), seconds: duration)
                 motion.isAdditive = true
-                motion.duration = duration
                 motion.beginTime = start
-                motion.calculationMode = .linear
                 animation = motion
             } else {
                 animation = nil
             }
             placeNativeViews(offset: offset, animation: animation)
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         if sim.steps == 0 {
             settled(0)
             return
@@ -790,10 +779,9 @@ extension LoomView {
     }
 
     func finishReveal(_ s: LoomSwipeSession) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         s.detach()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         s.generation += 1
         s.invalidateTimer()
         if revealSession === s { revealSession = nil }
@@ -835,19 +823,14 @@ extension LoomView {
         guard b.highlighted != on else { return }
         b.highlighted = on
         let from = b.highlight.presentation()?.opacity ?? b.highlight.opacity
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         b.highlight.removeAnimation(forKey: "opacity")
         b.highlight.opacity = on ? 1 : 0
         if !LoomMotionPreferences.reduceMotion {
-            let a = CABasicAnimation(keyPath: "opacity")
-            a.fromValue = from
-            a.toValue = on ? 1 : 0
-            a.duration = on ? 0.08 : 0.18
-            a.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let a = CABasicAnimation("opacity", from: from, to: on ? 1 : 0, seconds: on ? 0.08 : 0.18, curve: .init(name: .easeOut))
             b.highlight.add(a, forKey: "opacity")
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     public func handleRevealScrollWheel(_ event: LoomInputEvent, at point: CGPoint?) -> Bool {

@@ -5,11 +5,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class PhysicsKeyRoutingTests: XCTestCase {
-    override func setUp() {
-        Loom2D.install()
-    }
-
+final class PhysicsKeyRoutingTests: Loom2DTestCase {
     static let host = LoomLibrary(name: "host", summary: "Test host.", functions: [
         LoomFunction("pass", [], kind: .action, summary: "Leave the key to the app.")
     ])

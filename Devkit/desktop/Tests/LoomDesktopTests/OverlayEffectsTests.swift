@@ -74,9 +74,7 @@ final class OverlayEffectsTests: XCTestCase {
             XCTAssertEqual(landed(screen), 1, action)
             XCTAssertEqual(screen.overlayEffects.count, 0)
         }
-        let reduces = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = reduces }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open(fly)
         XCTAssertNil(frame(screen, 1))
         XCTAssertEqual(landed(screen), 1)

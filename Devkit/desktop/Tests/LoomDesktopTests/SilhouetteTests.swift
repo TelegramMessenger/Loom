@@ -3,7 +3,7 @@
 import LoomCompiler
 import XCTest
 
-final class SilhouetteTests: XCTestCase {
+final class SilhouetteTests: ScreenTestCase {
     private func square(_ side: Int, _ color: String = "#FF0000") -> String { "Rect().fill(\"\(color)\").frame(width: \(side), height: \(side))" }
 
     private func framed(_ side: Int, _ look: String, _ color: String = "#FF0000") -> String {
@@ -11,12 +11,8 @@ final class SilhouetteTests: XCTestCase {
     }
 
     private func shot(_ body: String) throws -> Data {
-        let document = try LoomCompiler.compile("ZStack { \(body) }.fillWidth().fillHeight()")
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 100, height: 100), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["silhouette.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        let screen = try make("ZStack { \(body) }.fillWidth().fillHeight()", size: CGSize(width: 100, height: 100))
+        return try pictureData(screen)
     }
 
     func testAShapeTakesOneColor() throws {

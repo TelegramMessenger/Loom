@@ -5,12 +5,6 @@ public struct FireTimerGeometry: Equatable {
     public var origin: CGPoint
     public var radius: CGFloat
 
-    public init(side: CGFloat, origin: CGPoint, radius: CGFloat) {
-        self.side = side
-        self.origin = origin
-        self.radius = radius
-    }
-
     public var center: CGPoint { CGPoint(x: side / 2, y: side / 2) }
 
     public func head(_ angle: CGFloat) -> CGPoint {
@@ -41,8 +35,6 @@ public enum FireTimerTiming {
 public struct FireTimerCountdown: Equatable {
     private var pauseStart: Double?
     private var pausedTotal = 0.0
-
-    public init() {}
 
     public mutating func retime(paused: Bool, at now: Double) {
         pausedTotal = 0

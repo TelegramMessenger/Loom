@@ -194,6 +194,16 @@ public struct Canvas {
         loom_path_close()
     }
 
+    func ellipse(_ x: Double, _ y: Double, _ rx: Double, _ ry: Double) {
+        let kx = rx * Self.arc, ky = ry * Self.arc
+        move(x + rx, y)
+        cubic(x + rx, y + ky, x + kx, y + ry, x, y + ry)
+        cubic(x - kx, y + ry, x - rx, y + ky, x - rx, y)
+        cubic(x - rx, y - ky, x - kx, y - ry, x, y - ry)
+        cubic(x + kx, y - ry, x + rx, y - ky, x + rx, y)
+        loom_path_close()
+    }
+
     func move(_ x: Double, _ y: Double) {
         let p = t.apply(x, y)
         loom_path_move(Float(p.x), Float(p.y))
@@ -514,13 +524,7 @@ public struct Canvas {
         func ellipse(_ step: Int) {
             guard step > 0 else { return }
             let k = Double(step) / Double(count)
-            let w = Double(radial.radius.width) * k, h = Double(radial.radius.height) * k, cx = Double(radial.center.x), cy = Double(radial.center.y), c = 0.5522847498
-            move(cx + w, cy)
-            cubic(cx + w, cy + h * c, cx + w * c, cy + h, cx, cy + h)
-            cubic(cx - w * c, cy + h, cx - w, cy + h * c, cx - w, cy)
-            cubic(cx - w, cy - h * c, cx - w * c, cy - h, cx, cy - h)
-            cubic(cx + w * c, cy - h, cx + w, cy - h * c, cx + w, cy)
-            loom_path_close()
+            self.ellipse(Double(radial.center.x), Double(radial.center.y), Double(radial.radius.width) * k, Double(radial.radius.height) * k)
         }
         func paint(_ ink: Ink, _ trace: () -> Void) {
             guard ink.a > 0 else { return }

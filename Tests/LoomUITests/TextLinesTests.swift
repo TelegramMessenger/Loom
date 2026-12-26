@@ -135,8 +135,7 @@ final class TextLinesTests: XCTestCase {
 
     func testTextsPlacedWithTheBaselineFieldDrawTheirGlyphsAtThoseOrigins() throws {
         for text in ["You: hello\nDora: good morning", "أنت: مرحبا\nسارة: صباح الخير", "王小明：早上好\n李：好的"] {
-            let view = LoomView(document: try LoomCompiler.compile(source), initialState: ["caption": .string(text), "boxWidth": 560, "boxHeight": 72], frame: NSRect(x: 0, y: 0, width: 600, height: 100), trust: .app)
-            view.updateNow()
+            let view = try rendered(source, width: 600, height: 100, state: ["caption": .string(text), "boxWidth": 560, "boxHeight": 72], trust: .app)
             let expected = try XCTUnwrap(ReferenceCaption.make(text, width: 560, height: 72))
             for (line, origin) in zip(expected.texts, expected.origins) {
                 let element = try XCTUnwrap(view.element(id: "line-" + line))

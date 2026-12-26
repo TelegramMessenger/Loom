@@ -3,7 +3,7 @@
 @testable import LoomRenderer
 import LoomCompiler
 import LoomCore
-import LoomUI
+@testable import LoomUI
 import XCTest
 
 final class UserScreensTests: XCTestCase {

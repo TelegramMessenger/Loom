@@ -5,32 +5,11 @@ import LoomCore
 import XCTest
 
 final class AnimationTests: XCTestCase {
-    private final class Stage {
-        let painter: Painter
-        let session: LoomLayoutSession
-        var size = CGSize(width: 200, height: 200)
-
-        init(_ source: String) throws {
-            let document = try LoomCompiler.compile(source)
-            let palette = try Palette(file: nil, name: "Day"), images = try Images(icons: nil, media: nil)
-            let type = Typesetter(palette: palette, images: images)
-            painter = Painter(type: type, images: images, document: document)
-            session = LoomLayoutSession(document: document, measurer: type, visibleRowsOnly: true)
-            painter.follow(session)
-        }
-
-        func find(_ id: String) -> Element? {
-            func find(_ e: Element) -> Element? { e.style.id == id ? e : e.children.lazy.compactMap(find).first }
-            return find(session.runtime.root)
-        }
+    private final class Stage: PaintStage {
+        init(_ source: String) throws { try super.init(source, CGSize(width: 200, height: 200), paper: Ink(1, 1, 1), follows: true) }
 
         @discardableResult
-        func draw(_ time: Double, _ changes: [String: Value] = [:]) -> Double? {
-            for (name, value) in changes { session.runtime.set(name, value) }
-            let root = session.layout(in: size)
-            painter.time = time
-            return painter.paint(root, size: size, background: Ink(1, 1, 1))
-        }
+        func draw(_ time: Double, _ changes: [String: Value] = [:]) -> Double? { frame(time, changes) }
 
         @discardableResult
         func run(_ action: String, _ time: Double) throws -> (look: Shown, wake: Double?) {
@@ -232,8 +211,7 @@ final class AnimationTests: XCTestCase {
     func testMaskKeyframesStayMaskedInShotAfterEnding() throws {
         func shot(_ source: String, wait: String? = nil) throws -> Data {
             let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 120), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
+            let file = temporaryFile(".png")
             var args = ["mask.loom", "--scale", "1"]
             if let wait { args += ["--wait", wait] }
             args += ["--shot", file.path]
@@ -283,11 +261,7 @@ final class AnimationTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(dashStage.paint(2.5).look.dashPhase), 13, accuracy: 0.001)
 
         func shot(_ source: String, wait: String) throws -> Data {
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 120, height: 120), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["svg.loom", "--scale", "1", "--wait", wait, "--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData(source, CGSize(width: 120, height: 120), ["--scale", "1", "--wait", wait])
         }
         let drawDoc = "VStack { Svg(\"\"\"" + svg + "\"\"\").stroke(start: 0, end: 1).frame(width: 100, height: 100).keyframes(strokeEnd: [0, 1], duration: 1, curve: \"linear\") }.fillWidth().fillHeight().background(\"#ffffff\")"
         let f1 = try shot(drawDoc, wait: "0.25"), f2 = try shot(drawDoc, wait: "0.5"), f3 = try shot(drawDoc, wait: "0.75")
@@ -1570,8 +1544,7 @@ final class AnimationTests: XCTestCase {
         let screen = try Screen(document: LoomCompiler.compile(Self.turns + "ZStack(alignment: .topLeading) { Rect().frame(width: 40, height: 40).margin(leading: on ? 100 : 0).accessibilityLabel(\"box\").onTap { withAnimation(1) { on = !on } } }.fillWidth().fillHeight()"), title: "", size: CGSize(width: 200, height: 100), state: [:])
         let box = { screen.accessNodes().first { $0.label == "box" }?.frame.minX }
         func click(_ x: CGFloat, _ time: Double) {
-            screen.down(CGPoint(x: x, y: 20), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: x, y: 20), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: x, y: 20))
             screen.frame(CGSize(width: 200, height: 100), scale: 1, time: time)
         }
         screen.frame(CGSize(width: 200, height: 100), scale: 1, time: 0)
@@ -1911,6 +1884,34 @@ final class AnimationTests: XCTestCase {
         }
     }
 
+    func testTilesTakeThePlaceOfAVisibleOneThatLeavesAScrolledGrid() throws {
+        func places(_ progress: Double) -> [String: Double] {
+            var tops: [String: Double] = [:]
+            for id in 11...25 {
+                let old = Double((id - 10) / 3 * 20), new = Double((id - 11) / 3 * 20)
+                let y = old + (new - old) * progress
+                if y < 100 { tops["\(id)"] = y }
+            }
+            return tops
+        }
+        for asked in [false, true] {
+            let (stage, draw) = try scrolled(60, asked: asked, in: "LazyGrid(columns: 3, spacing: 0, rowSpacing: 0)")
+            check(draw(1, Array(1...9) + Array(11...30)).filter { $0.key != "10" }, places(0), "\(asked)")
+            XCTAssertEqual(stage.find("scroll")?.scrollOffset.y, 60, "\(asked)")
+            check(draw(1.5, nil).filter { $0.key != "10" }, places(eased(0.5)), "\(asked)")
+            check(draw(2.5, nil), places(1), "\(asked)")
+        }
+    }
+
+    func testTilesWithTheirOwnAnimationStayWhenOneAboveTheWindowLeaves() throws {
+        let (stage, draw) = try scrolled(60, ".animation(duration: 2, curve: \"linear\")", in: "LazyGrid(columns: 3, spacing: 0, rowSpacing: 0)")
+        let still = ["10": 0.0, "13": 20, "16": 40, "19": 60, "22": 80]
+        for (time, items) in [(1.0, Array(2...30)), (1.5, nil), (2.5, nil), (3.5, nil)] as [(Double, [Int]?)] {
+            check(draw(time, items).filter { still[$0.key] != nil }, still, "\(time)")
+            XCTAssertEqual(stage.find("scroll")?.scrollOffset.y, 40, "\(time)")
+        }
+    }
+
     func testOnlyTheRowsBelowANewOneSlideWhenTheListAlsoGrowsAboveTheWindow() throws {
         let (_, draw) = try scrolled(100), half = eased(0.5)
         let items = [91, 92] + Array(1...7) + [93] + Array(8...30)
@@ -2050,11 +2051,7 @@ final class AnimationTests: XCTestCase {
     }
 
     private func picture(_ view: String, _ steps: [String]) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile("state on = false\n\(view).onTap { on = true }"), title: "", size: CGSize(width: 100, height: 100), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["animation.loom"] + steps + ["--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData("state on = false\n\(view).onTap { on = true }", CGSize(width: 100, height: 100), steps)
     }
 
     func testAPictureShowsTheOldStateUntilTheAnimationStarts() throws {

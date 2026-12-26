@@ -140,10 +140,7 @@ extension ScrollLayer {
             a.timingFunction = LoomCurve.timingFunction(timing)
         } else {
             let params = LoomScrollFlightTiming.criticalSpring(duration: duration)
-            let spring = CASpringAnimation(keyPath: "position")
-            spring.mass = params.mass
-            spring.stiffness = params.stiffness
-            spring.damping = params.damping
+            let spring = CASpringAnimation("position", mass: params.mass, stiffness: params.stiffness, damping: params.damping, seconds: duration)
             spring.initialVelocity = params.initialVelocity
             a = spring
         }
@@ -158,12 +155,8 @@ extension ScrollLayer {
 
     func issueGlide(_ track: LoomGlideTrack, screenRate: Int) {
         guard let first = track.times.first, let keyframes = LoomScrollFlightTiming.glideKeyframes(track) else { return }
-        let a = CAKeyframeAnimation(keyPath: "position")
-        a.values = keyframes.offsets.map { NSValue(point: CGPoint(x: 0, y: $0)) }
-        a.keyTimes = keyframes.keyTimes.map { NSNumber(value: $0) }
-        a.calculationMode = .discrete
+        let a = CAKeyframeAnimation("position", values: keyframes.offsets.map { NSValue(point: CGPoint(x: 0, y: $0)) }, times: keyframes.keyTimes.map { NSNumber(value: $0) }, seconds: keyframes.span, mode: .discrete)
         a.beginTime = first
-        a.duration = keyframes.span
         a.isAdditive = true
         a.fillMode = .both
         a.isRemovedOnCompletion = false
@@ -188,11 +181,8 @@ extension ScrollLayer {
     func holdGlidePins(model: CGFloat) {
         guard !glidePins.isEmpty else { return }
         let hold = -model - content.position.y
-        let b = CABasicAnimation(keyPath: "position")
-        b.fromValue = NSValue(point: CGPoint(x: 0, y: hold))
-        b.toValue = NSValue(point: CGPoint(x: 0, y: hold))
+        let b = CABasicAnimation("position", from: NSValue(point: CGPoint(x: 0, y: hold)), to: NSValue(point: CGPoint(x: 0, y: hold)), seconds: LoomScrollFlightTiming.glidePinHoldDuration)
         b.beginTime = 0
-        b.duration = LoomScrollFlightTiming.glidePinHoldDuration
         b.isAdditive = true
         b.fillMode = .both
         b.isRemovedOnCompletion = false
@@ -203,12 +193,9 @@ extension ScrollLayer {
     func blendTracking(by moved: CGFloat, from begin: CFTimeInterval, duration: CFTimeInterval) {
         let start = content.convertTime(begin, from: nil)
         let from = LoomScrollFlightTiming.trackingBlendFrom(moved: moved, existing: trackingBlend, at: start)
-        let a = CABasicAnimation(keyPath: "position")
-        a.fromValue = NSValue(point: CGPoint(x: 0, y: from))
-        a.toValue = NSValue(point: .zero)
+        let a = CABasicAnimation("position", from: NSValue(point: CGPoint(x: 0, y: from)), to: NSValue(point: .zero), seconds: duration)
         a.isAdditive = true
         a.beginTime = start
-        a.duration = duration
         a.fillMode = .backwards
         let key = LoomLayerScrolling.trackingBlendKey
         content.add(a, forKey: key)
@@ -240,12 +227,8 @@ extension ScrollLayer {
         indicatorGlide = key
         let knobs = track.offsets.map { knobRect(offset: $0 + track.translation, contentSize: appliedContentSize, rounded: false) }
         for (path, values) in [("position.y", knobs.map(\.midY)), ("bounds.size.height", knobs.map(\.height))] {
-            let a = CAKeyframeAnimation(keyPath: path)
-            a.values = values
-            a.keyTimes = keyframes.keyTimes.map { NSNumber(value: $0) }
-            a.calculationMode = .discrete
+            let a = CAKeyframeAnimation(path, values: values, times: keyframes.keyTimes.map { NSNumber(value: $0) }, seconds: keyframes.span, mode: .discrete)
             a.beginTime = first
-            a.duration = keyframes.span
             a.fillMode = .both
             a.isRemovedOnCompletion = false
             indicator.add(a, forKey: ScrollLayer.indicatorGlidePrefix + path)

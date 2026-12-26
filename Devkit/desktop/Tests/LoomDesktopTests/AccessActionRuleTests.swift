@@ -4,18 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class AccessActionRuleTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 200)
-
-    private func open(_ source: String, trust: LoomTrust = .app) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], trust: trust)
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
-
-    private func node(_ screen: Screen, _ label: String) throws -> Access.Node {
-        try XCTUnwrap(screen.accessNodes().first { $0.label == label })
-    }
+final class AccessActionRuleTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 200) }
 
     func testATrustedAccessibilityPressActionIsOfferedAndPerformed() throws {
         let source = """

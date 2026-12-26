@@ -9,14 +9,13 @@ final class ReentrantSourceLifecycleTests: XCTestCase {
         ])
         let libraries = LoomLibraries([feed])
         libraries.implementSource("feed.watch", subscribe)
-        let doc = try LoomCompiler.compile("""
+        return try loomRuntime("""
         import feed
         state query = "drafts"
         state first = "" from feed.watch(query)
         state second = "" from feed.watch("starred")
         Text(first + second)
         """, libraries: libraries)
-        return LoomRuntime(document: doc, libraries: libraries)
     }
 
     func testPublishOnTheMainThreadReachesTheReplacementRuntime() throws {
@@ -131,14 +130,13 @@ final class ReentrantSourceLifecycleTests: XCTestCase {
             emit(.int((args[0].asInt ?? 0) * 2))
             return {}
         }
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         import feed
         state page = 1
         state details = 0 from feed.double(summary)
         state summary = 0 from feed.double(page)
         Text(str(details))
         """, libraries: libraries)
-        let runtime = LoomRuntime(document: doc, libraries: libraries)
         runtime.activateSources()
         _ = runtime.flush()
         XCTAssertEqual(runtime.value(of: "details"), .int(4))

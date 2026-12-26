@@ -5,12 +5,11 @@ import XCTest
 
 final class JSONByteStorageTests: XCTestCase {
     func testJSONEntryPointsAgreeOnRecordsEscapesAndNumericForms() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
             state output = nil
             on parse(text) { output = jsonParse(text) }
             Text("")
             """)
-        let runtime = LoomRuntime(document: document)
         let text = "\u{feff}" + #"[{"label":"Café \ud83d\udce8\n","id":9223372036854775807,"scaled":1.50e2,"fraction":0.125,"states":[true,null,false]}]"#
         let expected: Value = .list([.record([
             "label": .string("Café 📨\n"), "id": .int(.max), "scaled": .int(150), "fraction": .double(0.125),

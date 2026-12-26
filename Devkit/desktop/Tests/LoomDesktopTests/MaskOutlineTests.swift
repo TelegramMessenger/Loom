@@ -7,11 +7,7 @@ final class MaskOutlineTests: XCTestCase {
     private func shot(_ mask: String, _ modifiers: String = "", scale: Int = 1, depth: Int = 0) throws -> Data {
         var view = "ZStack { Rect().fill(\"red\") Rect().fill(\"blue\").frame(width: 30, height: 80) }.frame(width: 80, height: 80).mask(path: \(mask))\(modifiers)"
         for _ in 0..<depth { view = "ZStack { \(view) }.frame(width: 80, height: 80).mask(path: \"M0 0 H80 V80 H0 Z\")" }
-        let screen = try Screen(document: LoomCompiler.compile("ZStack { \(view) }.frame(width: 100, height: 100)"), title: "", size: CGSize(width: 100, height: 100), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["mask.loom", "--scale", String(scale), "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData("ZStack { \(view) }.frame(width: 100, height: 100)", CGSize(width: 100, height: 100), ["--scale", String(scale)])
     }
 
     private func bands(_ rows: ClosedRange<Int>...) -> String {

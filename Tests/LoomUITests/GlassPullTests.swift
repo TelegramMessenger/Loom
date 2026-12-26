@@ -22,11 +22,8 @@ final class GlassPullTests: XCTestCase {
     }
 
     private func open(_ content: String) throws -> (LoomView, NSWindow) {
-        let document = try LoomCompiler.compile("ZStack(alignment: .topLeading) {\n\(content)\n}.frame(width: 400, height: 300)")
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView("ZStack(alignment: .topLeading) {\n\(content)\n}.frame(width: 400, height: 300)", width: 400, height: 300)
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
     }

@@ -27,11 +27,7 @@ final class SharpMaterialTests: XCTestCase {
             """
             let document = try LoomCompiler.compile(source, trust: trust)
             runtime = LoomRuntime(document: document, trust: trust)
-            _ = runtime.flush()
-            var found: Element? = runtime.root.kind == .scene3D ? runtime.root : nil
-            runtime.root.forEachDescendant { if $0.kind == .scene3D { found = $0 } }
-            scene = try XCTUnwrap(found)
-            scene.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+            scene = try runtime.scene3D(100)
             driver = SceneDriver3D(trust: trust, materials: SceneDriver3D.materials(in: document), handlers: Set(document.handlers.map(\.name))) { _, _ in }
             driver.sync(scene)
         }

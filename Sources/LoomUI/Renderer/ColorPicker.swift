@@ -6,8 +6,7 @@ final class ColorPicker {
     private var state = LoomColorPickerState()
 
     static func of(_ e: Element) -> ColorPicker {
-        let picker = e.renderObject as? ColorPicker ?? ColorPicker()
-        e.renderObject = picker
+        let picker = e.drawn(by: ColorPicker())
         picker.state.show(e.style.markers.asString)
         return picker
     }

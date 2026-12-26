@@ -7,9 +7,7 @@ import XCTest
 
 final class ValueChangeLoomTestTests: XCTestCase {
     func testOnChangeOfRestartsATimerAndRunsUnderAdvance() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-value-change-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try #"""
 state weak = false
 state battery = false
@@ -52,17 +50,15 @@ test "restarts the alternation when the set changes" {
     }
 
     func testTheWatchingViewDoesNotTakeClicks() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state a = 0
         state taps = 0
         ZStack {
             Rect().frame(width: 100, height: 100).onTap { taps += 1 }
             Text("over").frame(width: 100, height: 100).onChange(of: a) { a = 0 }
         }
-        """), frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        """, width: 100, height: 100)
+        let window = makeWindow(view)
         view.updateNow()
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
             let event = try XCTUnwrap(NSEvent.mouseEvent(with: type, location: view.convert(CGPoint(x: 50, y: 50), to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))

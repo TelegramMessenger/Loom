@@ -19,9 +19,7 @@ final class BoundedEmitterTests: XCTestCase {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .user, rendersInitially: false)
         view.effectBudget = budget
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
     }

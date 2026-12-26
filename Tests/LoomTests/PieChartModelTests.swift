@@ -1,5 +1,5 @@
 import XCTest
-import LoomCore
+@testable import LoomCore
 
 final class PieChartModelTests: XCTestCase {
     typealias Model = PieChartModel<Int, String, Int>

@@ -40,15 +40,7 @@ private final class MovingPlugin: LoomViewPlugin {
     func detach(_: LoomView) {}
 }
 
-final class RowPinsTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class RowPinsTests: LoomUITestCase {
     private func pair(_ pins: String, rows: Int = 40, media: LoomNativeControlFactory? = nil) throws -> (list: LoomView, pins: LoomView, scroll: Element) {
         let frame = NSRect(x: 0, y: 0, width: 200, height: 300)
         let list = LoomView(document: try LoomCompiler.compile("""
@@ -61,8 +53,7 @@ final class RowPinsTests: XCTestCase {
         """), frame: frame, trust: .app)
         let overlay = LoomView(document: try LoomCompiler.compile(pins), frame: frame, trust: .app)
         if let media { overlay.media = media }
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         let host = NSView(frame: frame)
         host.addSubview(list)
         host.addSubview(overlay)
@@ -82,33 +73,6 @@ final class RowPinsTests: XCTestCase {
 
     private func scroll(_ view: LoomView, _ scroll: Element, to offset: CGFloat) {
         view.scroll(scroll, by: offset - scroll.scrollOffset.y)
-    }
-
-    private func event(_ dy: CGFloat, phase: Int64, at time: Double) throws -> NSEvent {
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0))
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.timestamp = CGEventTimestamp(time * 1e9)
-        return try XCTUnwrap(NSEvent(cgEvent: cg))
-    }
-
-    private func fling(_ view: LoomView, step: CGFloat) throws {
-        let frame = 1.0 / 120
-        var clock = CACurrentMediaTime()
-        view.layerScrollMotion.glide.now = { clock }
-        func send(_ dy: CGFloat, _ phase: Int64) throws {
-            view.scrollWheel(with: try event(dy, phase: phase, at: clock), at: CGPoint(x: 100, y: 100))
-            view.layerScrollMotion.tick(frame)
-            clock += frame
-        }
-        try send(0, 128)
-        try send(step, 1)
-        for _ in 0 ..< 9 { try send(step, 2) }
-        try send(0, 4)
-        for _ in 0 ..< 3 {
-            clock += frame
-            view.layerScrollMotion.tick(frame)
-        }
     }
 
     func testTheScrollThumbFliesOnTheSameTrackAsTheRows() throws {
@@ -299,7 +263,7 @@ final class RowPinsTests: XCTestCase {
     }
 
     func testPinsReuseTheRowKeysUntilTheRowsChange() throws {
-        let list = LoomView(document: try LoomCompiler.compile("""
+        let list = try loomView("""
         state rows = map(range(400), i => ["key": i, "title": "\\(i)"])
         state salt = 0
         ScrollView {
@@ -310,7 +274,7 @@ final class RowPinsTests: XCTestCase {
                 for row in rows key row.key + salt { Text(row.title).frame(height: 50) }.rowHeight(50)
             }
         }.fillWidth().fillHeight()
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 300), trust: .app)
+        """, width: 200, height: 300, trust: .app)
         list.updateNow()
         let runtime = list.runtime
         func rows(_ index: Int) throws -> Element { try XCTUnwrap(runtime.lazyForEaches.dropFirst(index).first) }
@@ -365,9 +329,7 @@ final class RowPinsTests: XCTestCase {
         try check("older rows loaded")
         self.scroll(list, scroll, to: scroll.scrollOffset.y - 60)
         try check("scrolled after loading")
-        let ignored = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-        defer { LoomView.framesIgnoreOcclusion = ignored }
+        hold(LoomView.framesIgnoreOcclusion, true) { LoomView.framesIgnoreOcclusion = $0 }
         try fling(list, step: -24)
         XCTAssertNotNil(list.glidePath(of: scroll))
         try check("in a fling")
@@ -394,9 +356,7 @@ final class RowPinsTests: XCTestCase {
     }
 
     func testDuringAFlingTheRenderServerKeepsEveryPinWhereTheRulePutsIt() throws {
-        let ignored = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-        defer { LoomView.framesIgnoreOcclusion = ignored }
+        hold(LoomView.framesIgnoreOcclusion, true) { LoomView.framesIgnoreOcclusion = $0 }
         for (start, step) in [(CGFloat(60), CGFloat(-24)), (1400, 24)] {
             let (list, pins, scroll) = try pair(headers)
             self.scroll(list, scroll, to: start)
@@ -521,9 +481,7 @@ final class RowPinsTests: XCTestCase {
         XCTAssertEqual((slide.fromValue as? NSValue)?.pointValue.y, 28 - 60)
         XCTAssertEqual(slide.duration, LoomRowPinPlan.hopDuration)
         layer.removeAllAnimations()
-        let previousOverride = LoomStandardLibrary.reduceMotionOverride
-        LoomStandardLibrary.reduceMotionOverride = true
-        defer { LoomStandardLibrary.reduceMotionOverride = previousOverride }
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         self.scroll(list, scroll, to: 440)
         XCTAssertEqual(try y("topic", in: pins), 28)
         XCTAssertNil(layer.animationKeys())
@@ -542,9 +500,7 @@ final class RowPinsTests: XCTestCase {
         """)
         for step in 1 ... 5 { self.scroll(list, scroll, to: CGFloat(step * 10)) }
         XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true)]))
-        let rested = expectation(description: "rest")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { rested.fulfill() }
-        wait(for: [rested], timeout: 2)
+        awaitMain(after: 0.4)
         XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true), .bool(false)]))
     }
 
@@ -570,9 +526,7 @@ final class RowPinsTests: XCTestCase {
         XCTAssertEqual(pins.runtime.value(of: "log"), .list([]))
         self.scroll(list, scroll, to: 10)
         XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true)]))
-        let rested = expectation(description: "rest")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { rested.fulfill() }
-        wait(for: [rested], timeout: 2)
+        awaitMain(after: 0.4)
         XCTAssertEqual(pins.runtime.value(of: "log"), .list([.bool(true), .bool(false)]))
     }
 
@@ -592,10 +546,7 @@ final class RowPinsTests: XCTestCase {
             context.makeGlassGroup = { _ in HostedGlassGroupView() }
             let frame = NSRect(x: 0, y: 0, width: 200, height: 300)
             let view = LoomView(document: document, context: context, frame: frame, trust: .app)
-            let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
-            windows.append(window)
+            keepWindow(view, frame: frame)
             view.updateNow()
             var found: [String] = []
             for id in ["date", "field", "button"] {

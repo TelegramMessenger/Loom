@@ -24,10 +24,7 @@ private final class ClosureAssetWireTransport: LoomAssetWireTransport {
     func start(onDisconnect: @escaping () -> Void) {}
 
     func send(_ request: Data, completion: @escaping (Data?) -> Void) {
-        lock.lock()
-        let allowed = active
-        lock.unlock()
-        guard allowed else {
+        guard lock.withLock({ active }) else {
             completion(nil)
             return
         }
@@ -35,26 +32,147 @@ private final class ClosureAssetWireTransport: LoomAssetWireTransport {
     }
 
     func invalidate() {
-        lock.lock()
-        active = false
-        lock.unlock()
+        lock.withLock { active = false }
     }
 }
+
+private protocol AssetChannel: AnyObject {
+    var recoversItself: Bool { get }
+    var invalidatesOnUnavailable: Bool { get }
+    func start(onDisconnect: @escaping () -> Void)
+    func send(_ input: Data, operation: LoomAssetServiceInterface.Operation,
+              limits: LoomAssetValuePayload.Limits?, requestId: UInt64, generation: UInt64,
+              completion: @escaping (Result<LoomAssetClient.Payload, LoomAssetClient.Failure>) -> Void)
+    func invalidate()
+}
+
+private final class WireAssetChannel: AssetChannel {
+    private let transport: LoomAssetWireTransport
+
+    init(_ transport: LoomAssetWireTransport) {
+        self.transport = transport
+    }
+
+    var recoversItself: Bool { transport.recoversItself }
+    var invalidatesOnUnavailable: Bool { true }
+
+    func start(onDisconnect: @escaping () -> Void) {
+        transport.start(onDisconnect: onDisconnect)
+    }
+
+    func send(_ input: Data, operation: LoomAssetServiceInterface.Operation,
+              limits: LoomAssetValuePayload.Limits?, requestId: UInt64, generation: UInt64,
+              completion: @escaping (Result<LoomAssetClient.Payload, LoomAssetClient.Failure>) -> Void) {
+        guard let frame = LoomAssetWireMessage.encodeRequest(input, operation: operation,
+                                                             requestId: requestId, generation: generation) else {
+            completion(.failure(.malformed))
+            return
+        }
+        transport.send(frame) { responseData in
+            guard let responseData else {
+                completion(.failure(.unavailable))
+                return
+            }
+            guard let decoded = LoomAssetWireMessage.decodeReply(responseData, expectedOperation: operation,
+                                                                 requestId: requestId, generation: generation) else {
+                completion(.failure(.invalidReply))
+                return
+            }
+            switch decoded {
+            case let .success(.files(files)): completion(.success(.files(files)))
+            case let .success(.value(value)): completion(.success(.value(value)))
+            case .status(.malformed): completion(.failure(.malformed))
+            case .status(.busy): completion(.failure(.busy))
+            case .status(.unavailable): completion(.failure(.unavailable))
+            case .status(.success): completion(.failure(.invalidReply))
+            }
+        }
+    }
+
+    func invalidate() {
+        transport.invalidate()
+    }
+}
+
+#if canImport(ObjectiveC)
+private final class XPCAssetChannel: AssetChannel {
+    private let connection: NSXPCConnection
+
+    init(_ connection: NSXPCConnection) {
+        self.connection = connection
+    }
+
+    var recoversItself: Bool { false }
+    var invalidatesOnUnavailable: Bool { false }
+
+    func start(onDisconnect: @escaping () -> Void) {
+        connection.remoteObjectInterface = LoomAssetServiceInterface.make()
+        connection.invalidationHandler = onDisconnect
+        connection.interruptionHandler = onDisconnect
+        connection.resume()
+    }
+
+    func send(_ input: Data, operation: LoomAssetServiceInterface.Operation,
+              limits: LoomAssetValuePayload.Limits?, requestId: UInt64, generation: UInt64,
+              completion: @escaping (Result<LoomAssetClient.Payload, LoomAssetClient.Failure>) -> Void) {
+        let maximumReply = operation.maxReplyBytes
+        guard let proxy = connection.remoteObjectProxyWithErrorHandler({ _ in completion(.failure(.unavailable)) })
+            as? LoomAssetServiceProtocol else {
+            completion(.failure(.unavailable))
+            return
+        }
+        proxy.prepare(input, operation: operation.rawValue) { status, data, files in
+            let reply: Result<LoomAssetClient.Payload, LoomAssetClient.Failure>
+            do {
+                switch (LoomAssetServiceInterface.Status(rawValue: status), data, files) {
+                case let (.success?, data?, nil) where (1...maximumReply).contains(data.count):
+                    guard let limits else { throw LoomAssetClient.Failure.invalidReply }
+                    reply = .success(.value(try LoomAssetValuePayload.decode(data, limits: limits)))
+                case let (.success?, nil, records?) where limits == nil:
+                    let files = try Self.files(records)
+                    try LoomAssetArchivePayload.checkedSize(files)
+                    reply = .success(.files(files))
+                case (.malformed?, nil, nil): reply = .failure(.malformed)
+                case (.busy?, nil, nil): reply = .failure(.busy)
+                case (.unavailable?, nil, nil): reply = .failure(.unavailable)
+                default: reply = .failure(.invalidReply)
+                }
+            } catch {
+                reply = .failure(.invalidReply)
+            }
+            completion(reply)
+        }
+    }
+
+    func invalidate() {
+        connection.invalidate()
+    }
+
+    private static func files(_ records: NSDictionary) throws -> [String: Data] {
+        guard (1...LoomAssetArchivePayload.maximumFiles).contains(records.count) else {
+            throw LoomAssetClient.Failure.invalidReply
+        }
+        var files: [String: Data] = [:]
+        files.reserveCapacity(records.count)
+        for case let (name as String, file as Data) in records {
+            files[name] = file
+        }
+        guard files.count == records.count else { throw LoomAssetClient.Failure.invalidReply }
+        return files
+    }
+}
+#endif
 
 public final class LoomAssetClient {
     private static let sharedLock = NSLock()
     private static var installed: LoomAssetClient?
 
     public static var shared: LoomAssetClient {
-        sharedLock.lock()
-        defer { sharedLock.unlock() }
-        return installed ?? bundled
+        sharedLock.withLock { installed ?? bundled }
     }
 
     public static func install(_ client: LoomAssetClient) {
-        sharedLock.lock()
-        defer { sharedLock.unlock() }
-        installed = client
+        sharedLock.withLock { installed = client }
     }
 
     #if canImport(ObjectiveC)
@@ -75,40 +193,35 @@ public final class LoomAssetClient {
         case busy
     }
 
-    private enum Backend {
-        case wire(() -> LoomAssetWireTransport?)
-        #if canImport(ObjectiveC)
-        case xpc(() -> NSXPCConnection?)
-        #endif
+    fileprivate enum Payload {
+        case value(LoomAssetValue)
+        case files([String: Data])
     }
 
-    private let backend: Backend
+    private let makeChannel: () -> AssetChannel?
     private let lock = NSLock()
-    private var wireTransport: LoomAssetWireTransport?
-    private var wireGeneration: UInt64 = 0
+    private var channel: AssetChannel?
+    private var generation: UInt64 = 0
     private var nextRequestId: UInt64 = 0
-    #if canImport(ObjectiveC)
-    private var connection: NSXPCConnection?
-    #endif
     private var requests = 0
     private var pendingBytes = 0
     private var reconnectAfter = DispatchTime.now()
 
-    private init(wireTransport: @escaping () -> LoomAssetWireTransport?) {
-        backend = .wire(wireTransport)
+    private init(makeChannel: @escaping () -> AssetChannel?) {
+        self.makeChannel = makeChannel
     }
 
     public static func wire(_ makeTransport: @escaping () -> LoomAssetWireTransport?) -> LoomAssetClient {
-        LoomAssetClient(wireTransport: makeTransport)
+        LoomAssetClient { makeTransport().map(WireAssetChannel.init) }
     }
 
     public convenience init(sendFrame: @escaping (Data, @escaping (Data?) -> Void) -> Void) {
-        self.init(wireTransport: { ClosureAssetWireTransport(sendFrame) })
+        self.init { WireAssetChannel(ClosureAssetWireTransport(sendFrame)) }
     }
 
     #if canImport(ObjectiveC)
     public init(makeConnection: @escaping () -> NSXPCConnection?) {
-        backend = .xpc(makeConnection)
+        makeChannel = { makeConnection().map(XPCAssetChannel.init) }
     }
     #endif
 
@@ -124,215 +237,75 @@ public final class LoomAssetClient {
         return value
     }
 
-    private enum Payload {
-        case value(LoomAssetValue)
-        case files([String: Data])
-    }
-
     private func request(_ input: Data, operation: LoomAssetServiceInterface.Operation,
                          limits: LoomAssetValuePayload.Limits? = nil) throws -> Payload {
         guard !Thread.isMainThread else { throw Failure.unavailable }
         guard !input.isEmpty, input.count <= operation.maxInputBytes else { throw Failure.malformed }
-        switch backend {
-        case let .wire(makeTransport):
-            return try requestWire(input, operation: operation, makeTransport: makeTransport)
-        #if canImport(ObjectiveC)
-        case let .xpc(makeConnection):
-            return try requestXPC(input, operation: operation, limits: limits, makeConnection: makeConnection)
-        #endif
-        }
-    }
-
-    private func requestWire(_ input: Data, operation: LoomAssetServiceInterface.Operation,
-                             makeTransport: () -> LoomAssetWireTransport?) throws -> Payload {
         let deadline = DispatchTime.now() + operation.totalSeconds
         let reservedBytes = input.count + operation.replyBytes(forInput: input.count)
-        let (transport, generation, requestId) = try reserveWire(reservedBytes, makeTransport: makeTransport)
+        let (activeChannel, activeGeneration, requestId) = try reserve(reservedBytes)
         defer { release(reservedBytes) }
-        guard let frame = LoomAssetWireMessage.encodeRequest(input, operation: operation,
-                                                             requestId: requestId, generation: generation) else {
-            throw Failure.malformed
-        }
         let result = Reply()
-        transport.send(frame) { responseData in
-            guard let responseData else {
-                result.resolve(.failure(.unavailable))
-                return
-            }
-            guard let decoded = LoomAssetWireMessage.decodeReply(responseData, expectedOperation: operation,
-                                                                 requestId: requestId, generation: generation) else {
-                result.resolve(.failure(.invalidReply))
-                return
-            }
-            switch decoded {
-            case let .success(.files(files)):
-                result.resolve(.success(.files(files)))
-            case let .success(.value(value)):
-                result.resolve(.success(.value(value)))
-            case .status(.malformed):
-                result.resolve(.failure(.malformed))
-            case .status(.busy):
-                result.resolve(.failure(.busy))
-            case .status(.unavailable):
-                result.resolve(.failure(.unavailable))
-            case .status(.success):
-                result.resolve(.failure(.invalidReply))
-            }
-        }
+        activeChannel.send(input, operation: operation, limits: limits, requestId: requestId,
+                           generation: activeGeneration, completion: result.resolve)
         guard let outcome = result.wait(until: deadline) else {
-            invalidateWire(transport, retryDelay: 2)
+            invalidate(activeChannel, retryDelay: 2)
             throw Failure.unavailable
         }
         if case .failure(.invalidReply) = outcome {
-            invalidateWire(transport, retryDelay: 2)
-        } else if case .failure(.unavailable) = outcome {
-            invalidateWire(transport, retryDelay: 1)
+            invalidate(activeChannel, retryDelay: 2)
+        } else if case .failure(.unavailable) = outcome, activeChannel.invalidatesOnUnavailable {
+            invalidate(activeChannel, retryDelay: 1)
         }
         let payload = try outcome.get()
-        lock.lock()
-        defer { lock.unlock() }
-        guard wireTransport === transport, wireGeneration == generation else { throw Failure.unavailable }
+        guard lock.withLock({ channel === activeChannel && generation == activeGeneration }) else {
+            throw Failure.unavailable
+        }
         return payload
     }
 
-    private func reserveWire(_ count: Int, makeTransport: () -> LoomAssetWireTransport?) throws -> (LoomAssetWireTransport, UInt64, UInt64) {
-        lock.lock()
-        defer { lock.unlock() }
-        guard requests < LoomAssetServiceInterface.maxRequests,
-              count <= LoomAssetServiceInterface.maxPendingBytes - pendingBytes else { throw Failure.busy }
-        guard DispatchTime.now() >= reconnectAfter else { throw Failure.unavailable }
-        let current: LoomAssetWireTransport
-        if let wireTransport {
-            current = wireTransport
-        } else {
-            guard let created = makeTransport() else { throw Failure.unavailable }
-            wireGeneration &+= 1
-            if wireGeneration == 0 { wireGeneration = 1 }
-            created.start { [weak self, weak created] in
-                if let created { self?.invalidateWire(created, retryDelay: 1) }
-            }
-            wireTransport = created
-            current = created
-        }
-        nextRequestId &+= 1
-        if nextRequestId == 0 { nextRequestId = 1 }
-        requests += 1
-        pendingBytes += count
-        return (current, wireGeneration, nextRequestId)
-    }
-
-    private func invalidateWire(_ disconnected: LoomAssetWireTransport, retryDelay: TimeInterval) {
-        guard !disconnected.recoversItself else { return }
-        lock.lock()
-        guard wireTransport === disconnected else { lock.unlock(); return }
-        wireTransport = nil
-        reconnectAfter = .now() + retryDelay
-        lock.unlock()
-        disconnected.invalidate()
-    }
-
-    #if canImport(ObjectiveC)
-    private func requestXPC(_ input: Data, operation: LoomAssetServiceInterface.Operation,
-                            limits: LoomAssetValuePayload.Limits?,
-                            makeConnection: () -> NSXPCConnection?) throws -> Payload {
-        let maximumReply = operation.maxReplyBytes
-        let deadline = DispatchTime.now() + operation.totalSeconds
-        let reservedBytes = input.count + operation.replyBytes(forInput: input.count)
-        let connection = try reserveXPC(reservedBytes, makeConnection: makeConnection)
-        defer { release(reservedBytes) }
-        let result = Reply()
-        guard let proxy = connection.remoteObjectProxyWithErrorHandler({ _ in result.resolve(.failure(.unavailable)) })
-            as? LoomAssetServiceProtocol else { throw Failure.unavailable }
-        proxy.prepare(input, operation: operation.rawValue) { status, data, files in
-            let reply: Result<Payload, Failure>
-            do {
-                switch (LoomAssetServiceInterface.Status(rawValue: status), data, files) {
-                case let (.success?, data?, nil) where (1...maximumReply).contains(data.count):
-                    guard let limits else { throw Failure.invalidReply }
-                    reply = .success(.value(try LoomAssetValuePayload.decode(data, limits: limits)))
-                case let (.success?, nil, records?) where limits == nil:
-                    let files = try Self.files(records)
-                    try LoomAssetArchivePayload.checkedSize(files)
-                    reply = .success(.files(files))
-                case (.malformed?, nil, nil):
-                    reply = .failure(.malformed)
-                case (.busy?, nil, nil):
-                    reply = .failure(.busy)
-                case (.unavailable?, nil, nil):
-                    reply = .failure(.unavailable)
-                default:
-                    reply = .failure(.invalidReply)
+    private func reserve(_ count: Int) throws -> (AssetChannel, UInt64, UInt64) {
+        try lock.withLock {
+            guard requests < LoomAssetServiceInterface.maxRequests,
+                  count <= LoomAssetServiceInterface.maxPendingBytes - pendingBytes else { throw Failure.busy }
+            guard DispatchTime.now() >= reconnectAfter else { throw Failure.unavailable }
+            let current: AssetChannel
+            if let channel {
+                current = channel
+            } else {
+                guard let created = makeChannel() else { throw Failure.unavailable }
+                generation &+= 1
+                if generation == 0 { generation = 1 }
+                created.start { [weak self, weak created] in
+                    if let created { self?.invalidate(created, retryDelay: 1) }
                 }
-            } catch {
-                reply = .failure(.invalidReply)
+                channel = created
+                current = created
             }
-            result.resolve(reply)
+            nextRequestId &+= 1
+            if nextRequestId == 0 { nextRequestId = 1 }
+            requests += 1
+            pendingBytes += count
+            return (current, generation, nextRequestId)
         }
-        guard let outcome = result.wait(until: deadline) else {
-            invalidateXPC(connection, retryDelay: 2)
-            throw Failure.unavailable
-        }
-        if case .failure(.invalidReply) = outcome {
-            invalidateXPC(connection, retryDelay: 2)
-        }
-        let payload = try outcome.get()
-        lock.lock()
-        defer { lock.unlock() }
-        guard self.connection === connection else { throw Failure.unavailable }
-        return payload
     }
 
-    private static func files(_ records: NSDictionary) throws -> [String: Data] {
-        guard (1...LoomAssetArchivePayload.maximumFiles).contains(records.count) else { throw Failure.invalidReply }
-        var files: [String: Data] = [:]
-        files.reserveCapacity(records.count)
-        for case let (name as String, file as Data) in records {
-            files[name] = file
+    private func invalidate(_ disconnected: AssetChannel, retryDelay: TimeInterval) {
+        guard !disconnected.recoversItself else { return }
+        let shouldInvalidate = lock.withLock { () -> Bool in
+            guard channel === disconnected else { return false }
+            channel = nil
+            reconnectAfter = .now() + retryDelay
+            return true
         }
-        guard files.count == records.count else { throw Failure.invalidReply }
-        return files
+        if shouldInvalidate { disconnected.invalidate() }
     }
-
-    private func reserveXPC(_ count: Int, makeConnection: () -> NSXPCConnection?) throws -> NSXPCConnection {
-        lock.lock()
-        defer { lock.unlock() }
-        guard requests < LoomAssetServiceInterface.maxRequests,
-              count <= LoomAssetServiceInterface.maxPendingBytes - pendingBytes else { throw Failure.busy }
-        guard DispatchTime.now() >= reconnectAfter else { throw Failure.unavailable }
-        let current: NSXPCConnection
-        if let connection {
-            current = connection
-        } else {
-            guard let created = makeConnection() else { throw Failure.unavailable }
-            created.remoteObjectInterface = LoomAssetServiceInterface.make()
-            created.invalidationHandler = { [weak self, weak created] in
-                if let created { self?.invalidateXPC(created, retryDelay: 1) }
-            }
-            created.interruptionHandler = created.invalidationHandler
-            created.resume()
-            connection = created
-            current = created
-        }
-        requests += 1
-        pendingBytes += count
-        return current
-    }
-
-    private func invalidateXPC(_ disconnected: NSXPCConnection, retryDelay: TimeInterval) {
-        lock.lock()
-        guard connection === disconnected else { lock.unlock(); return }
-        connection = nil
-        reconnectAfter = .now() + retryDelay
-        lock.unlock()
-        disconnected.invalidate()
-    }
-    #endif
 
     private func release(_ count: Int) {
-        lock.lock()
-        requests -= 1
-        pendingBytes -= count
-        lock.unlock()
+        lock.withLock {
+            requests -= 1
+            pendingBytes -= count
+        }
     }
 
     private final class Reply {
@@ -341,18 +314,17 @@ public final class LoomAssetClient {
         private var result: Result<Payload, Failure>?
 
         func resolve(_ outcome: Result<Payload, Failure>) {
-            lock.lock()
-            guard result == nil else { lock.unlock(); return }
-            result = outcome
-            lock.unlock()
-            semaphore.signal()
+            let resolved = lock.withLock { () -> Bool in
+                guard result == nil else { return false }
+                result = outcome
+                return true
+            }
+            if resolved { semaphore.signal() }
         }
 
         func wait(until deadline: DispatchTime) -> Result<Payload, Failure>? {
             guard semaphore.wait(timeout: deadline) == .success else { return nil }
-            lock.lock()
-            defer { lock.unlock() }
-            return result
+            return lock.withLock { result }
         }
     }
 }

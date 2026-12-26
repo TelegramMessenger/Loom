@@ -20,12 +20,7 @@ private final class ShakeInput: LoomNativeTextInput {
     func shake() { shakes += 1 }
 }
 
-final class ShakeWholeTests: XCTestCase {
-    override class func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
+final class ShakeWholeTests: LoomUITestCase {
     private var inputs: [String: ShakeInput] = [:]
 
     private func makeView() throws -> (LoomView, NSWindow) {
@@ -52,8 +47,7 @@ final class ShakeWholeTests: XCTestCase {
             self?.inputs[element.style.placeholder] = input
             return input
         }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         let view = LoomView(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
         view.wantsLayer = true
         window.contentView = view

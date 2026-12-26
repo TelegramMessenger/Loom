@@ -6,9 +6,7 @@ import XCTest
 
 final class KeyRoutingTests: XCTestCase {
     func make(_ source: String, width: CGFloat = 400, height: CGFloat = 600) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: width, height: height))
-        view.updateNow()
-        return view
+        return try rendered(source, width: width, height: height)
     }
 
     func slot(_ view: LoomView, _ name: String) -> Value {
@@ -221,8 +219,7 @@ final class ShortcutKeyRoutingTests: XCTestCase {
         libraries.implementAction("probe.mark") { [weak self] _, _ in self?.marks.append(holder?.runtime.isHandlingDirectInput == true) }
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.libraries = libraries
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         addTeardownBlock { window.close() }
         let view = LoomView(document: try LoomCompiler.compile(source, libraries: libraries), context: context,
                             frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .user)

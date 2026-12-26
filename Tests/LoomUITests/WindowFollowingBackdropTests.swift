@@ -4,23 +4,12 @@ import XCTest
 @testable import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 
-final class WindowFollowingBackdropTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class WindowFollowingBackdropTests: LoomUITestCase {
     private func makeView(_ modifier: String, material: String = "light") throws -> (view: LoomView, window: NSWindow) {
         let source = "VStack { ZStack {}.frame(width: 100, height: 40).backdrop(material: \"\(material)\"\(modifier)).id(\"m\") }"
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let view = try loomView(source, width: 200, height: 100)
         view.trust = .app
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let window = keepWindow(view, frame: NSRect(x: 0, y: 0, width: 200, height: 100), style: [.titled], deferred: true)
         view.updateNow()
         return (view, window)
     }
@@ -113,10 +102,10 @@ final class WindowFollowingBackdropTests: XCTestCase {
     }
 
     func testAMaterialCreatedWhileTheWindowIsInactiveStartsInactive() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state on = false
         VStack { if on { ZStack {}.frame(width: 100, height: 40).backdrop(material: "light", followsWindow: true).id("m") } }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        """, width: 200, height: 100)
         view.trust = .app
         view.updateNow()
         view.renderer.setWindowInactive(true)
@@ -131,10 +120,7 @@ final class WindowFollowingBackdropTests: XCTestCase {
         let (view, window) = try makeView(", followsWindow: true")
         XCTAssertFalse(window.isKeyWindow)
         XCTAssertTrue(view.renderer.windowInactive)
-        let borderless = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
-        borderless.isReleasedWhenClosed = false
-        windows.append(borderless)
-        borderless.contentView = view
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 200, height: 100), deferred: true)
         view.syncWindowMaterials()
         XCTAssertFalse(view.renderer.windowInactive)
         XCTAssertEqual(try material(view).key?.inactive, false)
@@ -176,10 +162,7 @@ final class WindowFollowingBackdropTests: XCTestCase {
         center.post(name: NSWindow.didBecomeKeyNotification, object: window)
         XCTAssertFalse(control.dirty)
 
-        let next = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: true)
-        next.isReleasedWhenClosed = false
-        windows.append(next)
-        next.contentView = view
+        let next = keepWindow(view, style: [.titled], deferred: true)
         XCTAssertFalse(control.key)
         control.key = true
         center.post(name: NSWindow.didResignMainNotification, object: window)
@@ -194,9 +177,7 @@ final class WindowFollowingBackdropTests: XCTestCase {
         let owner = CALayer()
         view.renderer.metalGlass.register(control: control, owner: owner)
         defer { view.renderer.metalGlass.drop(control: owner) }
-        let saved = LoomMetalGlass.stillKey
-        LoomMetalGlass.stillKey = false
-        defer { LoomMetalGlass.stillKey = saved }
+        hold(LoomMetalGlass.stillKey, false) { LoomMetalGlass.stillKey = $0 }
         control.key = false
         control.dirty = false
         LoomView.withSoftwareSnapshot {
@@ -208,7 +189,7 @@ final class WindowFollowingBackdropTests: XCTestCase {
 
     func testViewsOfAWindowShareTheWindowObserversAndLeaveThemWhenRemoved() throws {
         let (view, window) = try makeView(", followsWindow: true")
-        let second = LoomView(document: try LoomCompiler.compile("VStack { ZStack {}.frame(width: 100, height: 40).backdrop(material: \"light\", followsWindow: true).id(\"m\") }"), frame: NSRect(x: 0, y: 0, width: 200, height: 50))
+        let second = try loomView("VStack { ZStack {}.frame(width: 100, height: 40).backdrop(material: \"light\", followsWindow: true).id(\"m\") }", width: 200, height: 50)
         second.trust = .app
         view.addSubview(second)
         second.updateNow()
@@ -218,9 +199,7 @@ final class WindowFollowingBackdropTests: XCTestCase {
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
         XCTAssertTrue(view.renderer.windowInactive)
         XCTAssertTrue(second.renderer.windowInactive)
-        let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
-        other.isReleasedWhenClosed = false
-        windows.append(other)
+        let other = keepWindow(frame: NSRect(x: 0, y: 0, width: 200, height: 100), style: [.titled], deferred: true)
         view.renderer.setWindowInactive(false)
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: other)
         XCTAssertFalse(view.renderer.windowInactive)

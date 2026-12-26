@@ -24,8 +24,6 @@ package struct BorrowedViews<View: AnyObject, Window: AnyObject> {
 
     private var loans: [Loan] = []
 
-    package init() {}
-
     package var lastFirst: [View] { loans.reversed().map(\.view) }
 
     package func contains(_ view: View) -> Bool { loans.contains { $0.view === view } }

@@ -1,7 +1,6 @@
 #if LOOM_CAPTURE && LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -27,20 +26,13 @@ final class NamedImageTests: XCTestCase {
 
     override func tearDown() {
         LoomImageNames.named = named
-        Desktop.endDocuments()
+        Desktop.leaveStage()
         Desktop.drawsFrames = wasDrawing
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        LoomView.makeSurface = nil
         super.tearDown()
     }
 
     private func capture() throws -> (_ x: Int, _ y: Int) -> (r: Int, g: Int, b: Int) {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 2, { frame($0, $1, $2, $3) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        let picture = try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
+        let picture = try XCTUnwrap(TestPNG.decode(captureData(size, 2)))
         return { picture.rgb($0 * 2, $1 * 2) }
     }
 

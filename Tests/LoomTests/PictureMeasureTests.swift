@@ -72,7 +72,7 @@ final class PictureMeasureTests: XCTestCase {
     }
 
     func testAspectGridTileMeasuresItsDurationBadgeDuringPlacement() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state duration = "0:42"
         LazyGrid(columns: 3, spacing: 0) {
             for i in range(1) key i {
@@ -89,7 +89,6 @@ final class PictureMeasureTests: XCTestCase {
             }
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let rows = try XCTUnwrap(runtime.lazyForEaches.first)
         let row = try XCTUnwrap(runtime.realize(rows, row: 0))
         _ = runtime.flush()
@@ -127,7 +126,7 @@ final class PictureMeasureTests: XCTestCase {
     }
 
     func testPercentAspectOverlayKeepsItsFrameLimitsAndMargins() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         VStack {
             ZStack {
                 Image("photo").fillWidth().fillHeight().id("photo")
@@ -136,7 +135,6 @@ final class PictureMeasureTests: XCTestCase {
                 .aspect(2).padding(3).margin(2).id("tile")
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let tile = try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: "tile"))
         let album = Album()
         let engine = LayoutEngine(measurer: album)
@@ -166,12 +164,11 @@ final class PictureMeasureTests: XCTestCase {
     }
 
     func testPercentAspectOverlayWithUnspecifiedWidthMeasuresItsContent() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         VStack {
             ZStack { Text("0:42") }.frame(width: "100%").aspect(2).id("tile")
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let tile = try XCTUnwrap(LayoutEngine.descendant(of: runtime.root, id: "tile"))
         let album = Album()
         let engine = LayoutEngine(measurer: album)

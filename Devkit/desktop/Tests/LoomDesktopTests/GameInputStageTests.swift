@@ -39,22 +39,13 @@ final class GameInputStageTests: XCTestCase {
 
     override func tearDown() {
         monitor?.cancel()
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         Screen.isWindowActive = loom_host_active
         (window, stage, view, monitor, gestures) = (nil, nil, nil, nil, [:])
         super.tearDown()
     }
 
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
-    }
+    private func draw() { stageFrames(size, 2, step: 0.5) }
 
     private func show(_ source: String, focused: Bool = true) throws {
         view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 100, width: 200, height: 100), trust: .app)

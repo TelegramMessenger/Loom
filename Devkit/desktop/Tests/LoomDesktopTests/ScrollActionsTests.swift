@@ -4,21 +4,12 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ScrollActionsTests: XCTestCase {
-    private let size = CGSize(width: 180, height: 100)
+final class ScrollActionsTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 180, height: 100) }
 
     private func open(_ source: String, rtl: Bool = false) throws -> Screen {
-        let document = try LoomCompiler.compile("import scroll\n" + source)
-        let screen = try Screen(document: document, title: "", size: size, state: [:], rightToLeft: rtl)
-        screen.frame(size, scale: 1, time: 0)
+        let screen = try open("import scroll\n" + source, size: size, rightToLeft: rtl)
         return screen
-    }
-
-    private func find(_ screen: Screen, _ id: String) -> Element? {
-        if screen.runtime.root.style.id == id { return screen.runtime.root }
-        var found: Element?
-        screen.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return found
     }
 
     private func assertFlight(_ screen: Screen, _ action: String, at start: Double, from: CGFloat, to: CGFloat, _ samples: [(elapsed: Double, progress: CGFloat)],

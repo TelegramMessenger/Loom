@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 import LoomCore
 
 final class TextEditorTypesetterLayout: TextEditorLayout {
@@ -116,7 +117,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     }
 
     private func paragraph(at character: Int) -> Int {
-        min(entries.count - 1, max(0, starts.partitioned { $0 <= character } - 1))
+        min(entries.count - 1, max(0, starts.prefixEnd { $0 <= character } - 1))
     }
 
     private func split(_ region: Range<Int>, edit: NSRange, delta: Int) {
@@ -180,10 +181,10 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         guard range.length > 0, !entries.isEmpty else { return }
         for index in paragraphs(from: range.location, through: NSMaxRange(range) - 1) {
             let paragraph = typeset(index), top = top(of: index)
-            for window in paragraph.windows[max(0, paragraph.windows.partitioned { $0.start + starts[index] <= range.location } - 1)...] {
+            for window in paragraph.windows[max(0, paragraph.windows.prefixEnd { $0.start + starts[index] <= range.location } - 1)...] {
                 let start = starts[index] + window.start, first = max(0, range.location - start)
                 let local = NSRange(location: first, length: max(0, NSMaxRange(range) - start - first))
-                for line in window.lines[max(0, window.lines.partitioned { $0.range.location <= first } - 1)...] {
+                for line in window.lines[max(0, window.lines.prefixEnd { $0.range.location <= first } - 1)...] {
                     let part = NSIntersectionRange(line.range, local)
                     guard part.length > 0 else { break }
                     body((line, window, start, top + window.top), part)
@@ -272,14 +273,14 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
         guard !entries.isEmpty, point.y >= 0 else { return (0, 0) }
         while tops.count <= entries.count, tops[tops.count - 1] <= point.y { _ = top(of: tops.count) }
         guard tops[tops.count - 1] > point.y else { return (storage.length - 1, 1) }
-        let index = tops.partitioned { $0 <= point.y } - 1
+        let index = tops.prefixEnd { $0 <= point.y } - 1
         let window = typeset(index).window(atHeight: point.y - tops[index])
         let hit = window.line(atHeight: point.y - tops[index] - window.top).hit(point.x)
         return (starts[index] + window.start + hit.character, hit.fraction)
     }
 
     func bidiLine(_ range: NSRange, in line: TextEditorLine) -> LoomBidiLine? {
-        guard range.length > 0, characters.substring(with: range).unicodeScalars.contains(where: LoomBidiLine.isRightToLeft),
+        guard range.length > 0, characters.substring(with: range).unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript),
               let (typeset, _, start, _) = place(at: range.location) else { return nil }
         let runs = typeset.rightToLeftRuns.map { NSIntersectionRange($0.moved(start), range) }.filter { $0.length > 0 }
         return LoomBidiLine(range: range, full: line.range, rightToLeftBase: isRightToLeft(at: range.location), rightToLeftRuns: runs) { typeset.caret(at: $0 - start) }

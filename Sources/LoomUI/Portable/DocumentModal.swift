@@ -57,15 +57,6 @@ extension LoomDocumentModal {
         public var enter: (() -> KeyResult)?
         public var pointer: (() -> KeyResult)?
         public var closingPress: (() -> Void)?
-
-        public init(responder: (() -> LoomPlatformResponder?)? = nil, any: (() -> KeyResult)? = nil, escape: (() -> KeyResult)? = nil, enter: (() -> KeyResult)? = nil, pointer: (() -> KeyResult)? = nil, closingPress: (() -> Void)? = nil) {
-            self.responder = responder
-            self.any = any
-            self.escape = escape
-            self.enter = enter
-            self.pointer = pointer
-            self.closingPress = closingPress
-        }
     }
 
     public struct Region {

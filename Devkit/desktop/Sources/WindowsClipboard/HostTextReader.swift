@@ -9,8 +9,6 @@ public final class HostTextReader: WindowsTextHost {
     private static var lastID: UInt32 = 0
     private static var pages: [UInt32: [[WindowsTextWord]]] = [:]
 
-    public init() {}
-
     public var languages: [String] {
         Self.lock.withLock {
             Self.installed = []

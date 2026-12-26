@@ -4,12 +4,7 @@ import XCTest
 @testable import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 
-final class SecretTextTests: XCTestCase {
-    override class func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
+final class SecretTextTests: LoomUITestCase {
     private let source = """
     state shown = ""
     state pasted = []
@@ -24,8 +19,7 @@ final class SecretTextTests: XCTestCase {
 
     private func make(_ source: String) throws -> (NSWindow, LoomView) {
         let doc = try LoomCompiler.compile(source)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .app)
         window.contentView = view
         return (window, view)

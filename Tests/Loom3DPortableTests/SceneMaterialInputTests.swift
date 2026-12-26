@@ -41,11 +41,7 @@ final class SceneMaterialInputTests: XCTestCase {
         }
 
         func sync() throws {
-            _ = runtime.flush()
-            var container = runtime.root.kind == .scene3D ? runtime.root : nil
-            runtime.root.forEachDescendant { if $0.kind == .scene3D { container = $0 } }
-            let scene = try XCTUnwrap(container)
-            scene.frame = CGRect(x: 0, y: 0, width: 64, height: 64)
+            let scene = try runtime.scene3D(64)
             driver.sync(scene)
         }
 

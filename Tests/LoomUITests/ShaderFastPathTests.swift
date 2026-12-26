@@ -9,9 +9,7 @@ final class ShaderFastPathTests: XCTestCase {
     @MainActor private func host(_ source: String, trust: LoomTrust = .user, width: CGFloat = 64, height: CGFloat = 32) throws -> (LoomView, NSWindow) {
         let document = try LoomCompiler.compile(source, trust: trust)
         let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: width, height: height), trust: trust, rendersInitially: false)
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         view.updateNow()
         return (view, window)
     }

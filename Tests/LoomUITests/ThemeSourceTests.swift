@@ -20,9 +20,7 @@ final class ThemeSourceTests: XCTestCase {
         state key = 0 from theme.key()
         VStack { Text(str(key)) }
         """
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        view.updateNow()
+        let view = try rendered(source, width: 200, height: 100, encoded: true)
         XCTAssertEqual(numbers(view.runtime.value(of: "ink")), srgb(.light, "text"))
         let pair = view.runtime.value(of: "pair")?.asList ?? []
         XCTAssertEqual(pair.count, 4)
@@ -50,9 +48,7 @@ final class ThemeSourceTests: XCTestCase {
     }
 
     func testScaleFollowsTheBackingScale() throws {
-        let doc = try Document(data: LoomCompiler.compile("import theme\nstate scale = 0 from theme.scale()\nText(str(scale))").encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 100, height: 40))
-        view.updateNow()
+        let view = try rendered("import theme\nstate scale = 0 from theme.scale()\nText(str(scale))", width: 100, height: 40, encoded: true)
         XCTAssertEqual(view.runtime.value(of: "scale")?.asDouble, Double(view.renderer.scale))
         view.setDeveloperRasterScale(3)
         view.updateNow()
@@ -63,12 +59,9 @@ final class ThemeSourceTests: XCTestCase {
     }
 
     func testOnlyDocumentsReadingTheThemeListen() throws {
-        let doc = try Document(data: LoomCompiler.compile("import theme\nstate key = 0 from theme.key()\nText(\"x\")").encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 100, height: 40))
-        view.updateNow()
+        let view = try rendered("import theme\nstate key = 0 from theme.key()\nText(\"x\")", width: 100, height: 40, encoded: true)
         XCTAssertEqual(view.themeListeners.count, 1)
-        let plain = LoomView(document: try Document(data: LoomCompiler.compile("Text(\"x\")").encoded()), theme: .light, frame: NSRect(x: 0, y: 0, width: 100, height: 40))
-        plain.updateNow()
+        let plain = try rendered("Text(\"x\")", width: 100, height: 40, encoded: true)
         plain.theme = .dark
         XCTAssertTrue(plain.themeListeners.isEmpty)
     }

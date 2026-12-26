@@ -100,9 +100,7 @@ final class CheckmarkTests: XCTestCase {
     }
 
     func testTheCheckmarkIsDrawnAndMakesRoomForItself() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         for (name, width, height) in [("box", 16, 20), ("tick", 24, 14)] {
             try Data("<svg width=\"\(width)\" height=\"\(height)\" viewBox=\"0 0 \(width) \(height)\"><path d=\"M2 2H9V9H2Z\" fill=\"#00aa44\"/></svg>".utf8).write(to: folder.appendingPathComponent("\(name).svg"))
         }

@@ -13,12 +13,6 @@ public struct LoomNamedAction: Equatable {
     public let index: Int
     public let action: Int32
 
-    public init(name: String, index: Int, action: Int32) {
-        self.name = name
-        self.index = index
-        self.action = action
-    }
-
     public static func offered(by e: Element) -> [LoomNamedAction] {
         guard let action = e.style.onAccessibilityAction, !e.style.disabled else { return [] }
         return names(of: e).enumerated().compactMap { index, name in

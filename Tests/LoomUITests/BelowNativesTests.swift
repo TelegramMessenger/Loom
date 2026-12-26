@@ -4,28 +4,12 @@ import XCTest
 @testable import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 
-private final class Box: LoomNativeControl {
-    let view = NSView()
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-}
-
-final class BelowNativesTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class BelowNativesTests: LoomUITestCase {
     private func makeView(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 200), trust: .app)
+        let view = try loomView(source, width: 300, height: 200, trust: .app)
         view.backgroundToken = "clear"
-        view.media = { _, _ in Box() }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        view.media = { _, _ in EmptyControl() }
+        keepWindow(view, deferred: true)
         view.updateNow()
         CATransaction.flush()
         return view

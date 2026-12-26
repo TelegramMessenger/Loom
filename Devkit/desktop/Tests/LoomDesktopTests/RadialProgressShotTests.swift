@@ -6,8 +6,7 @@ import XCTest
 final class RadialProgressShotTests: XCTestCase {
     private func shot(_ body: String) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: CGSize(width: 60, height: 60), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         defer { Desktop.ahead = 0 }
         XCTAssertTrue(try Desktop.run(screen, Options(["radial.loom", "--wait", "1", "--shot", file.path])))
         return try Data(contentsOf: file)

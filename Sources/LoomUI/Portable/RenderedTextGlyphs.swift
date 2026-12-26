@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 struct LoomFindGlyph {
     let range: NSRange
@@ -37,11 +38,7 @@ struct LoomFindGlyphGroup {
         let ranges = Array(available.rangeView)
         var grouped = Array(repeating: LoomFindGlyphGroup(), count: ranges.count)
         for glyph in glyphs {
-            var lower = 0, upper = ranges.count
-            while lower < upper {
-                let middle = (lower + upper) / 2
-                if ranges[middle].upperBound <= glyph.range.location { lower = middle + 1 } else { upper = middle }
-            }
+            let lower = ranges.prefixEnd { $0.upperBound <= glyph.range.location }
             if grouped.indices.contains(lower) { grouped[lower].append(glyph) }
         }
         for (index, range) in ranges.enumerated() {
@@ -70,16 +67,7 @@ struct LoomFindGlyphGroup {
         guard inSourceOrder else {
             return glyphs.filter { NSIntersectionRange($0.range, range).length > 0 && $0.rect.width > 0 }
         }
-        var lower = 0
-        var upper = glyphs.count
-        while lower < upper {
-            let middle = (lower + upper) / 2
-            if NSMaxRange(glyphs[middle].range) <= range.location {
-                lower = middle + 1
-            } else {
-                upper = middle
-            }
-        }
+        let lower = glyphs.prefixEnd { NSMaxRange($0.range) <= range.location }
         let end = NSMaxRange(range)
         return glyphs[lower...].prefix { $0.range.location < end }.filter { $0.rect.width > 0 }
     }

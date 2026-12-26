@@ -386,15 +386,6 @@ final class SharedTextBoxTests: XCTestCase {
 }
 
 final class TextHighlightTests: XCTestCase {
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ state >> 29
-        }
-        mutating func pick<T>(_ values: [T]) -> T { values[Int.random(in: values.indices, using: &self)] }
-    }
-
     private static let latin = ["the", "meeting", "To", "AVATAR", "office", "fi", "Wave,", "station", "(ok)", "12:45", "naïve", "it’s", "extraordinarily", "->", "привет", "завтра", "ТУ", "ǆə", "“q”", "·…·"]
     private static let mixed = latin + ["عندما", "نلتقي", "שלום", "🎉", "👍🏽", "👨‍👩‍👧", "日本語", "テスト", "한국어", "नमस्ते", "e\u{301}cole", "a\u{200D}b", "\n", "\t", "สวัสดี"]
 

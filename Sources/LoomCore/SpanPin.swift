@@ -6,13 +6,6 @@ public struct LoomSpanPin: Equatable {
     public var height: CGFloat
     public var line: CGFloat
 
-    public init(start: CGFloat, end: CGFloat, height: CGFloat, line: CGFloat) {
-        self.start = start
-        self.end = end
-        self.height = height
-        self.line = line
-    }
-
     public var kinks: [CGFloat] { [start - line, end - height - line] }
 
     public func top(at offset: CGFloat) -> CGFloat {

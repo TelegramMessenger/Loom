@@ -22,10 +22,6 @@ final class PointerCensusRuntimeTests: XCTestCase {
         XCTAssertEqual(rt.pointerCensus, liveCensus(rt.root), file: file, line: line)
     }
 
-    private func list(_ rt: LoomRuntime) throws -> Element {
-        try XCTUnwrap(rt.lazyForEaches.first)
-    }
-
     func testPlainDocumentHasEmptyCensus() throws {
         let rt = try runtime("""
         VStack {

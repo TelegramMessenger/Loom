@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public struct ChartPlotInput {
     public let data: ChartData
@@ -178,13 +179,7 @@ public final class ChartPlotLayout<Builder: ChartPathBuilder> {
     }
 
     private static func barSlot(holding x: Double, at index: Int, in slots: [ChartMath.BarSlot]) -> ChartMath.BarSlot? {
-        var lower = 0
-        var upper = slots.count
-        while lower < upper {
-            let middle = lower + (upper - lower) / 2
-            if slots[middle].x < x { lower = middle + 1 }
-            else { upper = middle }
-        }
+        let lower = slots.prefixEnd { $0.x < x }
         guard lower < slots.count else { return nil }
         let slot = slots[lower]
         return slot.index == index || x > slot.x - slot.width ? slot : nil

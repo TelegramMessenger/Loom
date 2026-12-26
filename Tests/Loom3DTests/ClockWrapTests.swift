@@ -6,12 +6,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class ClockWrapTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class ClockWrapTests: Loom3DTestCase {
     final class Stage {
         let view: LoomView
         let plugin: LoomScenePlugin

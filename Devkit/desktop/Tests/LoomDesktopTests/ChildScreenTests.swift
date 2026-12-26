@@ -4,14 +4,10 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ChildScreenTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 300)
+final class ChildScreenTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 300) }
 
     override func setUp() { prepareDesktopText() }
-
-    private func open(_ source: String) throws -> Screen {
-        try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-    }
 
     private func draw(_ screen: Screen, scale: Double = 1) { screen.frame(size, scale: scale, time: 0) }
 
@@ -53,8 +49,8 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testANoticeStaysForItsTimeInAWindowThatHasBeenOpenForLonger() throws {
-        let window = try open("state shown = false\nVStack { if shown { Media(\"screen:notice\").frame(width: 200, height: 100) } }")
-        let notice = try open("state closed = false\non appear() { after(5) { closed = true } }\nText(\"Copied\")")
+        let window = try make("state shown = false\nVStack { if shown { Media(\"screen:notice\").frame(width: 200, height: 100) } }")
+        let notice = try make("state closed = false\non appear() { after(5) { closed = true } }\nText(\"Copied\")")
         window.embedded = { $0 == "screen:notice" ? notice : nil }
         for time in [0.0, 60] { window.frame(size, scale: 1, time: time) }
         notice.send("appear")
@@ -66,18 +62,15 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testControlsOfAnEmbeddedScreenStopWhileTheViewAroundItIsBusy() throws {
-        let window = try open("state waiting = false\nVStack { Media(\"screen:child\").frame(width: 200, height: 300) }.busy(waiting)")
-        let child = try open("""
+        let window = try make("state waiting = false\nVStack { Media(\"screen:child\").frame(width: 200, height: 300) }.busy(waiting)")
+        let child = try make("""
         VStack(spacing: 0, alignment: .leading) {
             Button("Send") { emit("tap") }.onLongPress { emit("hold") }.frame(width: 200, height: 100)
             Slider(0, min: 0, max: 100).onChange { emit("change") }.frame(width: 200, height: 100)
         }
         """)
         var events: [String] = []
-        child.emitted = { name, _ in
-            events.append(name)
-            return true
-        }
+        child.hear { name, _ in events.append(name) }
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.clock.uptime = { 0 }
         child.clock.uptime = { 0 }
@@ -118,12 +111,12 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testFieldsOfStateAreWrittenIntoTheChildWhenTheyChange() throws {
-        let window = try open("""
+        let window = try make("""
         state name = "Alpha"
         state count = 1
         Media("screen:child", state: ["title": name, "count": count, "unknown": 5]).frame(width: 200, height: 80)
         """)
-        let child = try open("state title = \"\"\nstate count = 0\nstate own = 7\nText(title)")
+        let child = try make("state title = \"\"\nstate count = 0\nstate own = 7\nText(title)")
         window.embedded = { $0 == "screen:child" ? child : nil }
         draw(window)
         XCTAssertEqual(child.runtime.value(of: "title"), .string("Alpha"))
@@ -143,8 +136,8 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testAnotherChildGetsEveryField() throws {
-        let window = try open("Media(\"screen:child\", state: [\"title\": \"Alpha\"]).frame(width: 200, height: 80)")
-        let source = "state title = \"\"\nText(title)", first = try open(source), second = try open(source)
+        let window = try make("Media(\"screen:child\", state: [\"title\": \"Alpha\"]).frame(width: 200, height: 80)")
+        let source = "state title = \"\"\nText(title)", first = try make(source), second = try make(source)
         window.embedded = { _ in first }
         draw(window)
         XCTAssertEqual(first.runtime.value(of: "title"), .string("Alpha"))
@@ -154,14 +147,14 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testAStillWindowWritesNothing() throws {
-        let window = try open("""
+        let window = try make("""
         state ratio = 0
         VStack(spacing: 0) {
             Media("screen:child", state: ["value": 1]).frame(width: 200, height: 80)
             Media("screen:child", state: ["value": ratio]).frame(width: 200, height: 80)
         }
         """)
-        let child = try open("state value = 0\nstate writes = 0\nRect().onChange(of: value) { writes = writes + 1 }")
+        let child = try make("state value = 0\nstate writes = 0\nRect().onChange(of: value) { writes = writes + 1 }")
         window.embedded = { _ in child }
         window.runtime.set("ratio", .double(.nan))
         draw(window)
@@ -173,12 +166,12 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testAFieldThatIsNotANumberIsNotWrittenAgainWithItsNeighbour() throws {
-        let window = try open("""
+        let window = try make("""
         state ratio = 0
         state count = 1
         Media("screen:child", state: ["ratio": ratio, "point": [ratio, 1], "count": count]).frame(width: 200, height: 80)
         """)
-        let child = try open("state ratio = 0\nstate point = []\nstate count = 0\nText(str(count))")
+        let child = try make("state ratio = 0\nstate point = []\nstate count = 0\nText(str(count))")
         window.embedded = { _ in child }
         window.runtime.set("ratio", .double(.nan))
         draw(window)
@@ -192,11 +185,11 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testAChildWithoutAHeightIsAsTallAsItsDocument() throws {
-        let window = try open("""
+        let window = try make("""
         state rows = 2
         VStack(spacing: 0) { Media("screen:child", state: ["rows": rows]).fillWidth().id("card"); Rect().frame(height: 10).id("below") }
         """)
-        let child = try open("""
+        let child = try make("""
         state rows = 0
         VStack(spacing: 0) { for i in range(rows) { Rect().fillWidth().frame(height: 40) } }.fillWidth()
         """)
@@ -217,8 +210,8 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testAChildWrapsItsTextAtTheWidthOfItsPlace() throws {
-        let window = try open("VStack { Media(\"screen:child\", state: [\"title\": \"one two three four five six seven eight nine ten\"]).frame(width: 80) }")
-        let child = try open("state title = \"\"\nVStack { Text(title).lineLimit(20).id(\"title\") }")
+        let window = try make("VStack { Media(\"screen:child\", state: [\"title\": \"one two three four five six seven eight nine ten\"]).frame(width: 80) }")
+        let child = try make("state title = \"\"\nVStack { Text(title).lineLimit(20).id(\"title\") }")
         window.embedded = { _ in child }
         draw(window)
         let title = child.type.placed(try element("title", in: child))
@@ -229,11 +222,11 @@ final class ChildScreenTests: XCTestCase {
 
     func testAChildIsMeasuredAgainWhenItsTextChanges() throws {
         let long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
-        let window = try open("""
+        let window = try make("""
         state name = "A"
         VStack(spacing: 0) { Media("screen:child", state: ["title": name]).fillWidth().id("card"); Rect().frame(height: 10).id("below") }
         """)
-        let child = try open("state title = \"\"\nVStack(spacing: 0) { Text(title).lineLimit(10) }.fillWidth()")
+        let child = try make("state title = \"\"\nVStack(spacing: 0) { Text(title).lineLimit(10) }.fillWidth()")
         window.embedded = { _ in child }
         draw(window)
         let line = try frame("card", in: window).height
@@ -257,7 +250,7 @@ final class ChildScreenTests: XCTestCase {
             ("VStack { HStack(spacing: 0) { Media(\"screen:child\").grow().id(\"card\"); Rect().frame(width: 50, height: 10) } }", CGSize(width: 150, height: 600)),
         ]
         for (place, card) in sources {
-            let window = try open(place), child = try open("ScrollView { Rect().fillWidth().frame(height: 600) }.id(\"feed\")")
+            let window = try make(place), child = try make("ScrollView { Rect().fillWidth().frame(height: 600) }.id(\"feed\")")
             window.embedded = { _ in child }
             draw(window)
             XCTAssertEqual(try frame("card", in: window).size, card, place)
@@ -266,8 +259,8 @@ final class ChildScreenTests: XCTestCase {
 
     func testAChildWithAListHasTheHeightOfItsRows() throws {
         for height in [20, 100] {
-            let window = try open("VStack(spacing: 0) { Media(\"screen:child\", state: [\"rows\": 3]).fillWidth().id(\"card\") }")
-            let child = try open("""
+            let window = try make("VStack(spacing: 0) { Media(\"screen:child\", state: [\"rows\": 3]).fillWidth().id(\"card\") }")
+            let child = try make("""
             state rows = 0
             List(spacing: 0) { for i in range(rows) key i { Rect().fillWidth().frame(height: \(height)) } }.fillWidth()
             """)
@@ -278,10 +271,10 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testAChildInsideAChildChangesTheHeightOfBoth() throws {
-        let inner = try open("Rect().fillWidth().frame(height: 100)")
+        let inner = try make("Rect().fillWidth().frame(height: 100)")
         let media = "VStack(spacing: 0) { Media(\"screen:child\").fillWidth().id(\"card\") }"
         for above in [0, 2000] {
-            let window = try open("ScrollView { VStack(spacing: 0) { Rect().frame(height: \(above)); \(media) } }"), child = try open(media)
+            let window = try make("ScrollView { VStack(spacing: 0) { Rect().frame(height: \(above)); \(media) } }"), child = try make(media)
             window.embedded = { _ in child }
             draw(window)
             XCTAssertEqual(try frame("card", in: window).height, 0)
@@ -296,8 +289,8 @@ final class ChildScreenTests: XCTestCase {
 
     func testAChildIsMeasuredAtTheScaleOfTheWindow() throws {
         let media = "VStack(spacing: 0) { Media(\"screen:child\").fillWidth().id(\"card\") }"
-        let window = try open(media), child = try open(media)
-        let inner = try open("import theme\nstate scale = 0 from theme.scale()\nRect().fillWidth().frame(height: scale * 50)")
+        let window = try make(media), child = try make(media)
+        let inner = try make("import theme\nstate scale = 0 from theme.scale()\nRect().fillWidth().frame(height: scale * 50)")
         window.embedded = { _ in child }
         child.embedded = { _ in inner }
         for scale in [2.0, 1.0] {
@@ -307,9 +300,7 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testAnOpenChildTakesTheFontSizesOfItsNewParent() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let page = folder.appendingPathComponent("page.loom"), themes = folder.appendingPathComponent("themes.json")
         try "VStack(spacing: 0) { Media(\"screen:child\").fillWidth().id(\"card\") }".write(to: page, atomically: true, encoding: .utf8)
         try ##"{"Day":{"colors":{},"fonts":{"body":[40,"regular"]},"isDark":false}}"##.write(to: themes, atomically: true, encoding: .utf8)
@@ -321,7 +312,7 @@ final class ChildScreenTests: XCTestCase {
             XCTAssertEqual(try frame("card", in: window).height, child.size.height)
             return try frame("title", in: child)
         }
-        let open = try open(source)
+        let open = try make(source)
         draw(open)
         let small = try frame("title", in: open).height, fresh = try title(self.open(source))
         XCTAssertGreaterThan(fresh.height, small * 2)
@@ -330,8 +321,8 @@ final class ChildScreenTests: XCTestCase {
 
     func testAChildFollowsTheThemeOfItsParentAndKeepsItsState() throws {
         let media = "Media(\"screen:child\").frame(width: 200, height: 80)"
-        let window = try open(media), child = try open("state taps = 0\n\(media)")
-        let inner = try open("meta background = \"card\"\nmeta tokens = [\"card\": \"accent\"]\nRect()")
+        let window = try make(media), child = try make("state taps = 0\n\(media)")
+        let inner = try make("meta background = \"card\"\nmeta tokens = [\"card\": \"accent\"]\nRect()")
         window.embedded = { _ in child }
         child.embedded = { _ in inner }
         draw(window)
@@ -351,7 +342,7 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testAChildOpenedInADarkWindowIsDark() throws {
-        let window = try open("Media(\"screen:child\").frame(width: 200, height: 80)"), child = try open("Rect()")
+        let window = try make("Media(\"screen:child\").frame(width: 200, height: 80)"), child = try make("Rect()")
         window.repaint(dark: true)
         window.embedded = { _ in child }
         draw(window)
@@ -360,9 +351,9 @@ final class ChildScreenTests: XCTestCase {
 
     func testAnOverlayLeavesToTheScreenBelowWhatItsControlsDoNotTake() throws {
         let inputs = ".onTap { emit(\"tap\") }.onHover { emit(\"hover\", hovering) }.onMenu { emit(\"menu\") }.onMagnify { emit(\"pinch\") }.onDrop { emit(\"drop\") }"
-        let page = try open("ZStack(alignment: .topLeading) { Media(\"below\").fillWidth().fillHeight(); Media(\"above\").fillWidth().fillHeight() }.fillWidth().fillHeight()")
-        let below = try open("ScrollView { Rect().frame(width: 200, height: 900)\(inputs) }.fillWidth().fillHeight()")
-        let above = try open("""
+        let page = try make("ZStack(alignment: .topLeading) { Media(\"below\").fillWidth().fillHeight(); Media(\"above\").fillWidth().fillHeight() }.fillWidth().fillHeight()")
+        let below = try make("ScrollView { Rect().frame(width: 200, height: 900)\(inputs) }.fillWidth().fillHeight()")
+        let above = try make("""
         state shown = true
         ZStack(alignment: .topLeading) {
             Rect().frame(width: 40, height: 40).background("#FF0000").margin(leading: 10, top: 10)
@@ -373,10 +364,7 @@ final class ChildScreenTests: XCTestCase {
         page.embedded = { $0 == "below" ? below : above }
         var events: [String] = []
         for (name, screen) in [("below", below), ("above", above)] {
-            screen.emitted = { event, arguments in
-                events.append(([name, event] + arguments.map(\.text)).joined(separator: " "))
-                return true
-            }
+            screen.hear { event, arguments in events.append(([name, event] + arguments.map(\.text)).joined(separator: " ")) }
         }
         draw(page)
         func heard(at x: CGFloat, _ y: CGFloat) throws -> [String] {
@@ -384,8 +372,7 @@ final class ChildScreenTests: XCTestCase {
             events = []
             page.move(p, held: false)
             for button in [0, 1] as [UInt32] {
-                page.down(p, button: button, clicks: 1, modifiers: 0)
-                page.up(p, button: button, clicks: 1, modifiers: 0)
+                page.click(p, button: button)
             }
             page.hold(p)
             page.pinch(p, by: 0, .began)
@@ -412,11 +399,11 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testAWheelGoesToTheFirstScreenThatScrolls() throws {
-        let page = try open("ZStack(alignment: .topLeading) { for name in [\"list\", \"strip\", \"button\"] key name { Media(name).fillWidth().fillHeight() } }.fillWidth().fillHeight()")
+        let page = try make("ZStack(alignment: .topLeading) { for name in [\"list\", \"strip\", \"button\"] key name { Media(name).fillWidth().fillHeight() } }.fillWidth().fillHeight()")
         let screens = try [
-            "list": open("ScrollView { Rect().frame(width: 200, height: 900) }.fillWidth().fillHeight()"),
-            "strip": open("ZStack(alignment: .topLeading) { ScrollView { Rect().frame(width: 40, height: 100).onTap { } }.frame(width: 40, height: 40) }.fillWidth().fillHeight()"),
-            "button": open("ZStack(alignment: .topLeading) { Rect().frame(width: 80, height: 40).onTap { } }.fillWidth().fillHeight()"),
+            "list": make("ScrollView { Rect().frame(width: 200, height: 900) }.fillWidth().fillHeight()"),
+            "strip": make("ZStack(alignment: .topLeading) { ScrollView { Rect().frame(width: 40, height: 100).onTap { } }.frame(width: 40, height: 40) }.fillWidth().fillHeight()"),
+            "button": make("ZStack(alignment: .topLeading) { Rect().frame(width: 80, height: 40).onTap { } }.fillWidth().fillHeight()"),
         ]
         page.embedded = { screens[$0] }
         for name in ["strip", "button"] { screens[name]?.passesThroughNonInteractive = true }
@@ -433,45 +420,40 @@ final class ChildScreenTests: XCTestCase {
     }
 
     func testAPressReachesAScreenInsideAScreenThatLetsPressesThrough() throws {
-        let page = try open("ZStack(alignment: .topLeading) { for name in [\"below\", \"layer\"] key name { Media(name).fillWidth().fillHeight() } }.fillWidth().fillHeight()")
-        let below = try open("Rect().fillWidth().fillHeight().onTap { emit(\"below\") }")
-        let layer = try open("ZStack(alignment: .topLeading) { Media(\"pane\").frame(width: 100, height: 100) }.fillWidth().fillHeight()")
-        let pane = try open("Rect().fillWidth().fillHeight().onTap { emit(\"pane\") }")
+        let page = try make("ZStack(alignment: .topLeading) { for name in [\"below\", \"layer\"] key name { Media(name).fillWidth().fillHeight() } }.fillWidth().fillHeight()")
+        let below = try make("Rect().fillWidth().fillHeight().onTap { emit(\"below\") }")
+        let layer = try make("ZStack(alignment: .topLeading) { Media(\"pane\").frame(width: 100, height: 100) }.fillWidth().fillHeight()")
+        let pane = try make("Rect().fillWidth().fillHeight().onTap { emit(\"pane\") }")
         page.embedded = { ["below": below, "layer": layer][$0] }
         layer.embedded = { $0 == "pane" ? pane : nil }
         layer.passesThroughNonInteractive = true
         var taps: [String] = []
         for screen in [below, pane] {
-            screen.emitted = { name, _ in
-                taps.append(name)
-                return true
-            }
+            screen.hear { name, _ in taps.append(name) }
         }
         for _ in 0 ..< 3 { draw(page) }
         for p in [CGPoint(x: 50, y: 50), CGPoint(x: 150, y: 150)] {
             page.move(p, held: false)
-            page.down(p, button: 0, clicks: 1, modifiers: 0)
-            page.up(p, button: 0, clicks: 1, modifiers: 0)
+            page.click(p)
         }
         XCTAssertEqual(taps, ["pane", "below"])
     }
 
     func testAnOverlayKeepsItsOpenMenuAndTheFocusOfTheWindow() throws {
-        let page = try open("""
+        let page = try make("""
         VStack(spacing: 0) {
             TextField("Search").id("search").frame(width: 200, height: 40)
             ZStack(alignment: .topLeading) { Media("below").fillWidth().fillHeight(); Media("above").fillWidth().fillHeight() }.frame(width: 200, height: 260)
             Rect().frame(width: 0, height: 0).takesFocus(false)
         }
         """)
-        let below = try open("Rect().fillWidth().fillHeight().takesFocus(false).onTap { }")
-        let above = try open("ZStack(alignment: .topLeading) { TextField(\"Name\").id(\"name\").frame(width: 200, height: 30) }.fillWidth().fillHeight()")
+        let below = try make("Rect().fillWidth().fillHeight().takesFocus(false).onTap { }")
+        let above = try make("ZStack(alignment: .topLeading) { TextField(\"Name\").id(\"name\").frame(width: 200, height: 30) }.fillWidth().fillHeight()")
         page.embedded = { $0 == "below" ? below : above }
         above.passesThroughNonInteractive = true
         draw(page)
         func press(_ p: CGPoint, button: UInt32 = 0) {
-            page.down(p, button: button, clicks: 1, modifiers: 0)
-            page.up(p, button: button, clicks: 1, modifiers: 0)
+            page.click(p, button: button)
         }
         press(CGPoint(x: 20, y: 20))
         XCTAssertTrue(page.editing)

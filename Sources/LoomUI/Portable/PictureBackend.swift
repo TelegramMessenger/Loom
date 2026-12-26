@@ -20,13 +20,6 @@ public struct LoomSymbolPicture {
     public let size: CGFloat
     public let weight: LoomFontWeight
     public let scale: CGFloat
-
-    public init(name: String, size: CGFloat, weight: LoomFontWeight, scale: CGFloat) {
-        self.name = name
-        self.size = size
-        self.weight = weight
-        self.scale = scale
-    }
 }
 
 public protocol LoomPictureBackend: AnyObject {

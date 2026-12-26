@@ -21,10 +21,7 @@ final class ElementPictureTests: XCTestCase {
     override func setUp() { DesktopStage.install() }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         stage = nil
     }
 

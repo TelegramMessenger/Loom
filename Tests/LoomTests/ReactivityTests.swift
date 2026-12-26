@@ -129,8 +129,7 @@ enum FarmShape {
     }
 
     static func runtime(_ source: String, _ initial: Value = state(), trust: LoomTrust = .app) throws -> LoomRuntime {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let rt = LoomRuntime(document: doc, initialState: ["farm": initial], trust: trust)
+        let rt = try loomRuntime(source, state: ["farm": initial], trust: trust, encoded: true)
         _ = rt.flush()
         return rt
     }

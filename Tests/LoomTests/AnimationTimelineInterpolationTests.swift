@@ -1,4 +1,4 @@
-import LoomCoreAnimation
+@testable import LoomCoreAnimation
 import XCTest
 
 final class AnimationTimelineInterpolationTests: XCTestCase {

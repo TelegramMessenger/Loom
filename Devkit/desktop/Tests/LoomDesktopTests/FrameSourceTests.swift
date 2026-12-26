@@ -4,14 +4,10 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class FrameSourceTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 100), point = CGPoint(x: 50, y: 50)
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
-        return screen
-    }
+final class FrameSourceTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 100) }
+    override var holdsClock: Bool { true }
+    private let point = CGPoint(x: 50, y: 50)
 
     private func play(_ screen: Screen, _ times: [Double]) -> [Double?] {
         times.map { time in
@@ -20,38 +16,33 @@ final class FrameSourceTests: XCTestCase {
         }
     }
 
-    private func click(_ screen: Screen) {
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
-    }
-
     func testFrameSourceFollowsTheFramesOfTheWindow() throws {
-        let screen = try open("import time\nstate ms = 0 from time.frame()\nText(\"\\(ms)\")")
+        let screen = try make("import time\nstate ms = 0 from time.frame()\nText(\"\\(ms)\")")
         XCTAssertEqual(play(screen, [0, 0.1, 0.2, 0.25]), [0, 100, 200, 250])
     }
 
     func testALongPauseCountsAsAQuarterOfASecond() throws {
-        let screen = try open("import time\nstate ms = 0 from time.frame()\nText(\"\\(ms)\")")
+        let screen = try make("import time\nstate ms = 0 from time.frame()\nText(\"\\(ms)\")")
         XCTAssertEqual(play(screen, [0, 0.1, 60, 60.1]), [0, 100, 350, 450])
     }
 
     func testFrameSourceKeepsItsOwnRate() throws {
-        let screen = try open("import time\nstate ms = 0 from time.frame(10)\nText(\"\\(ms)\")")
+        let screen = try make("import time\nstate ms = 0 from time.frame(10)\nText(\"\\(ms)\")")
         XCTAssertEqual(play(screen, [0, 0.05, 0.1, 0.15, 0.2]), [0, 0, 100, 100, 200])
     }
 
     func testEmbeddedFrameSourcesPauseWhenTheirAncestorIsHidden() throws {
         for maxFps in [0, 10] {
-            let window = try open("""
+            let window = try make("""
             state shown = true
             VStack { if shown { Media("screen:child").frame(width: 200, height: 100) } }
             """)
-            let child = try open("""
+            let child = try make("""
             import time
             state ms = 0 from time.frame(\(maxFps))
             Media("screen:grandchild").frame(width: 200, height: 100)
             """)
-            let grandchild = try open("import time\nstate ms = 0 from time.frame(\(maxFps))\nText(\"\\(ms)\")")
+            let grandchild = try make("import time\nstate ms = 0 from time.frame(\(maxFps))\nText(\"\\(ms)\")")
             window.embedded = { $0 == "screen:child" ? child : nil }
             child.embedded = { $0 == "screen:grandchild" ? grandchild : nil }
 
@@ -74,11 +65,11 @@ final class FrameSourceTests: XCTestCase {
     }
 
     func testRateLimitedEmbeddedFrameSourceKeepsVisibleTimeAcrossShortPauses() throws {
-        let window = try open("""
+        let window = try make("""
         state shown = true
         VStack { if shown { Media("screen:child").frame(width: 200, height: 100) } }
         """)
-        let child = try open("""
+        let child = try make("""
         import time
         state started = false
         state ms = 0 from time.frame(10, 0, true, true)
@@ -120,7 +111,7 @@ final class FrameSourceTests: XCTestCase {
     }
 
     func testFrameSourceWakesTheWindowOnlyWhileItRuns() throws {
-        let screen = try open("""
+        let screen = try make("""
         import time
         state on = true
         state ms = 0 from time.frame(0, 0, on)
@@ -128,15 +119,15 @@ final class FrameSourceTests: XCTestCase {
         """)
         XCTAssertEqual(play(screen, [0, 0.1]), [0, 100])
         XCTAssertNotNil(screen.clock.next)
-        click(screen)
+        screen.click(point)
         XCTAssertEqual(play(screen, [0.2, 0.3]), [200, 200])
         XCTAssertNil(screen.clock.next)
-        click(screen)
+        screen.click(point)
         XCTAssertEqual(play(screen, [5, 5.1]), [200, 300])
     }
 
     func testSlowSubscribersDoNotCostEachOtherFrames() throws {
-        let screen = try open("Text(\"\")")
+        let screen = try make("Text(\"\")")
         var uptime = 0.0, first: [Double] = [], second: [Double] = []
         screen.clock.uptime = { uptime }
         let stopFirst = screen.loomFrames(maxFps: 60) {
@@ -161,7 +152,7 @@ final class FrameSourceTests: XCTestCase {
 
     func testARunningFrameSourceDoesNotKeepAClosedScreen() throws {
         func playAndClose() throws -> () -> Screen? {
-            let screen = try open("import time\nstate ms = 0 from time.frame()\nText(\"\\(ms)\")")
+            let screen = try make("import time\nstate ms = 0 from time.frame()\nText(\"\\(ms)\")")
             XCTAssertEqual(play(screen, [0, 0.1]), [0, 100])
             return { [weak screen] in screen }
         }

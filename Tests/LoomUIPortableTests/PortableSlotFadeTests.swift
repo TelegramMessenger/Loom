@@ -6,29 +6,19 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class PortableSlotFadeTests: XCTestCase {
-    private var now = 0.0
+final class PortableSlotFadeTests: HeldMotionTestCase {
     private let window = LoomViewWindow(size: CGSize(width: 300, height: 300))
     private let page = LoomHostView(frame: .zero), child = LoomHostView(frame: CGRect(x: 0, y: 0, width: 160, height: 120))
     private lazy var slot = LoomViewSlot(page)
 
     override func setUp() {
         super.setUp()
-        now = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in self.now }
         page.addSubview(child)
     }
 
     override func tearDown() {
         window.root.subviews.forEach { $0.removeFromSuperview() }
-        pass(1000)
-        LoomHostMotion.now = { LoomHostClock.now }
         super.tearDown()
-    }
-
-    private func pass(_ seconds: Double) {
-        now += seconds
-        LoomHostMotion.advance(to: now)
     }
 
     private func stops(_ top: Double, _ bottom: Double) -> Value { .list([.double(top), .double(bottom)]) }

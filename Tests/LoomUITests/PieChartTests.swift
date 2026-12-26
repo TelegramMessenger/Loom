@@ -117,9 +117,7 @@ final class PieChartTests: XCTestCase {
         XCTAssertTrue(l.state.isMoving(at: l.convertTime(CACurrentMediaTime(), from: nil)))
         XCTAssertFalse(l.isTicking)
         host.addSublayer(l)
-        let turn = expectation(description: "the main queue ran")
-        DispatchQueue.main.async { turn.fulfill() }
-        wait(for: [turn], timeout: 10)
+        awaitMain()
         XCTAssertTrue(l.isTicking)
     }
 
@@ -131,9 +129,7 @@ final class PieChartTests: XCTestCase {
         l.hover(CGPoint(x: 80, y: 100))
         let now = l.convertTime(CACurrentMediaTime(), from: nil)
         XCTAssertTrue(l.state.isMoving(at: now))
-        let turn = expectation(description: "the main queue ran")
-        DispatchQueue.main.async { turn.fulfill() }
-        wait(for: [turn], timeout: 10)
+        awaitMain()
         XCTAssertFalse(l.state.isMoving(at: now))
         XCTAssertFalse(l.isTicking)
     }

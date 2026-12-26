@@ -77,9 +77,7 @@ final class TextMorphTests: XCTestCase {
             Text(t).font(size: 13).frame(width: \(width))\(modifiers).id("t")
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), initialState: ["t": .string(text)], frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        view.updateNow()
-        return view
+        return try rendered(source, width: 300, height: 300, state: ["t": .string(text)])
     }
 
     private func layer(_ view: LoomView) throws -> TextLayer {
@@ -130,9 +128,7 @@ final class TextMorphTests: XCTestCase {
 
     func testColoursWithTheSameHashStillDiffer() throws {
         func style(_ color: String) throws -> Int {
-            let document = try LoomCompiler.compile("Text { Span(\"a\").color(\"\(color)\") }.id(\"t\")")
-            let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 40, height: 40))
-            view.updateNow()
+            let view = try rendered("Text { Span(\"a\").color(\"\(color)\") }.id(\"t\")", width: 40, height: 40)
             let box = try XCTUnwrap(layer(view).box)
             let atlas = LoomGlyphAtlas.make(box: box, color: .black, bounds: CGRect(origin: .zero, size: box.size), scale: 2, inset: Insets(), align: .start, space: LoomRasterSpace.sRGB, limit: 4)
             return try XCTUnwrap(atlas?.glyphs.first).style
@@ -176,9 +172,7 @@ final class TextMorphTests: XCTestCase {
     func testAMorphNeedsNoCommitOfItsOwn() throws {
         TextLayer.reducesMotion = { false }
         let v = try view("Alpha beta")
-        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = v
+        let window = makeWindow(v, deferred: true)
         defer { window.close() }
         var morphs = 0
         XCTAssertEqual(FrameCommitTests.commitsBetweenFrames(of: v, frames: 160) { frame in
@@ -192,9 +186,7 @@ final class TextMorphTests: XCTestCase {
     func testAMorphEndsInsideTheNextFrameWhileFramesRun() throws {
         TextLayer.reducesMotion = { false }
         let v = try view("Alpha beta")
-        let window = NSWindow(contentRect: v.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = v
+        let window = makeWindow(v, deferred: true)
         defer { window.close() }
         window.orderFrontRegardless()
         let l = try layer(v)

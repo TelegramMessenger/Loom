@@ -21,8 +21,7 @@ final class HostedViewportTests: XCTestCase {
         let document = try Document(data: LoomCompiler.compile(source).encoded())
         let frame = NSRect(x: 13, y: 27, width: 280, height: 180)
         let view = LoomView(document: document, frame: frame, trust: trust)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 380, height: 280), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 380, height: 280), style: [.titled])
         let parent = try XCTUnwrap(window.contentView)
         parent.addSubview(view)
         view.updateNow()

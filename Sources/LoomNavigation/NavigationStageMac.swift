@@ -31,9 +31,7 @@ private extension LoomAnimationTiming {
         case let .bezier(x1, y1, x2, y2): timing = CAMediaTimingFunction(controlPoints: Float(x1), Float(y1), Float(x2), Float(y2))
         case .spring: return CASpringAnimation.navigation(keyPath: keyPath, duration: duration)
         }
-        let animation = CABasicAnimation(keyPath: keyPath)
-        animation.duration = duration
-        animation.timingFunction = timing
+        let animation = CABasicAnimation(keyPath, seconds: duration, curve: timing)
         return animation
     }
 }
@@ -85,20 +83,19 @@ extension NSView {
             return
         }
         let presentation = layer.presentation() ?? layer, y = presentation.position.y, bounds = presentation.bounds
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         frame = next
         let change = LoomPageFrameChange(shownY: y, shownBounds: bounds, placedY: layer.position.y, placedBounds: layer.bounds)
         if let y = change.slidesFrom { addStageAnimation(timing, key: "loom.header.position", keyPath: "position.y", from: y, to: layer.position.y) }
         if let bounds = change.growsFrom { addStageAnimation(timing, key: "loom.header.bounds", keyPath: "bounds", from: NSValue(rect: bounds), to: NSValue(rect: layer.bounds)) }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func prepareStageReveal(_ attach: () -> Void) -> () -> Void {
         let layer = self.layer, detached = layer?.superlayer == nil, opacity = layer?.opacity ?? 1
         if detached { layer?.opacity = 0 }
         attach()
-        if detached { CATransaction.flush() }
+        if detached { LoomLayerTransaction.flush() }
         return { if detached { layer?.opacity = opacity } }
     }
 
@@ -114,13 +111,7 @@ extension NSView {
 extension CASpringAnimation {
     static func navigation(keyPath: String, duration: TimeInterval) -> CASpringAnimation {
         let plan = NavigationLayout.spring(duration: duration)
-        let spring = CASpringAnimation(keyPath: keyPath)
-        spring.mass = plan.mass
-        spring.stiffness = plan.stiffness
-        spring.damping = plan.damping
-        spring.initialVelocity = 0
-        spring.duration = plan.duration
-        spring.speed = plan.speed
+        let spring = CASpringAnimation(keyPath, mass: plan.mass, stiffness: plan.stiffness, damping: plan.damping, seconds: plan.duration, playedIn: duration)
         spring.timingFunction = CAMediaTimingFunction(name: .init(rawValue: plan.curve))
         return spring
     }
@@ -148,19 +139,9 @@ extension LoomModalTransition {
         }
     }
 
-    @discardableResult
-    public static func open(host: LoomHost, realView: LoomHost?, liveContent: LoomHost?, restoreLiveContent: ((LoomHost) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat = 0, borderColor: CGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask = LoomModalTransition.allCorners, from controlRect: CGRect, to modalRect: CGRect, settings: Settings, completion: @escaping () -> Void) -> LoomModalTransition? {
-        run(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: restoreLiveContent, controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor, borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius, controlCornerRadius: controlCornerRadius, controlCorners: controlCorners, control: controlRect, modal: modalRect, opening: true, settings: settings, completion: completion)
-    }
-
-    @discardableResult
-    public static func close(host: LoomHost, realView: LoomHost?, liveContent: LoomHost?, restoreLiveContent: ((LoomHost) -> Void)? = nil, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat = 0, borderColor: CGColor? = nil, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask = LoomModalTransition.allCorners, to controlRect: CGRect, from modalRect: CGRect, liveControl: (layer: CALayer, host: LoomHost)? = nil, startingFrame: CGRect? = nil, settings: Settings, completion: @escaping () -> Void) -> LoomModalTransition? {
-        run(host: host, realView: realView, liveContent: liveContent, restoreLiveContent: restoreLiveContent, controlImage: controlImage, modalImage: modalImage, backgroundColor: backgroundColor, borderWidth: borderWidth, borderColor: borderColor, cornerRadius: cornerRadius, controlCornerRadius: controlCornerRadius, controlCorners: controlCorners, control: controlRect, modal: modalRect, opening: false, liveControl: liveControl, startingFrame: startingFrame, settings: settings, completion: completion)
-    }
-
-    private static func run(host: LoomHost, realView: LoomHost?, liveContent: LoomHost?, restoreLiveContent: ((LoomHost) -> Void)?, controlImage: CGImage?, modalImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat, borderColor: CGColor?, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask, control: CGRect, modal: CGRect, opening: Bool, liveControl: (layer: CALayer, host: LoomHost)? = nil, startingFrame: CGRect? = nil, settings: Settings, completion: @escaping () -> Void) -> LoomModalTransition? {
+    public static func run(host: LoomHost, realView: LoomHost?, liveContent: LoomHost?, restoreLiveContent: ((LoomHost) -> Void)?, controlImage: CGImage?, backgroundColor: CGColor?, borderWidth: CGFloat, borderColor: CGColor?, cornerRadius: CGFloat, controlCornerRadius: CGFloat, controlCorners: CACornerMask, control: CGRect, modal: CGRect, opening: Bool, liveControl: (layer: CALayer, host: LoomHost)? = nil, startingFrame: CGRect? = nil, settings: Settings, completion: @escaping () -> Void) -> LoomModalTransition? {
         let content = liveContent.flatMap { ModalMorphRun.movesContent(of: $0.frame.size) ? $0 : nil }
-        let image = content == nil ? modalImage ?? realView.flatMap(settings.snapshot) : nil
+        let image = content == nil ? realView.flatMap(settings.snapshot) : nil
         guard ModalMorphRun.canStart(reducesMotion: settings.reduceMotion(), hasContent: content != nil || image != nil, control: control, modal: modal),
               let views = ModalMorphViews(host: host, modal: modal, realView: realView, content: content, restore: restoreLiveContent, landing: liveControl?.host) else {
             completion()

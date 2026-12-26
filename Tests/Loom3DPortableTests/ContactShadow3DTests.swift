@@ -13,11 +13,7 @@ final class ContactShadow3DTests: XCTestCase {
     }
 
     private func draw(_ runtime: LoomRuntime, width: Int = 100, height: Int = 100) throws -> [UInt8] {
-        _ = runtime.flush()
-        var scene = runtime.root.kind == .scene3D ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { scene = $0 } }
-        let container = try XCTUnwrap(scene)
-        container.frame = CGRect(x: 0, y: 0, width: width, height: height)
+        let container = try runtime.scene3D(CGFloat(width), CGFloat(height))
         driver.sync(container)
         XCTAssertTrue(driver.draw(width: width, height: height))
         return driver.pixels

@@ -22,7 +22,7 @@ final class LayoutScratchReuseTests: XCTestCase {
     }
 
     func testShrinkSortingAndBaselineAlignmentStayConsistentAcrossRepeatedLayouts() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state step = 0
         VStack(spacing: 4) {
             HStack(spacing: 4, align: "firstBaseline") {
@@ -38,7 +38,6 @@ final class LayoutScratchReuseTests: XCTestCase {
             }
         }
         """)
-        let runtime = LoomRuntime(document: doc)
         let engine = LayoutEngine(measurer: FixedMeasurer())
         var frames: [[CGRect]] = []
         for iteration in 0..<6 {

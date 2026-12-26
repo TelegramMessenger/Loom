@@ -124,9 +124,7 @@ final class FoundTextTests: XCTestCase {
     }
 
     private func shot(_ source: String, then change: (Screen) -> Void = { _ in }, marks: ((Screen) throws -> [FoundMark])? = nil) throws -> Data {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let page = folder.appendingPathComponent("page.loom"), image = folder.appendingPathComponent("page.png")
         try Data(source.utf8).write(to: page)
         let options = try Options([page.path, "--size", "200x60", "--scale", "1", "--shot", image.path]), screen = try Screen(options)

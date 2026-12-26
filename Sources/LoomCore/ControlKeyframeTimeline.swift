@@ -1,11 +1,6 @@
 public struct LoomControlKeyframeStep: Equatable {
     public var values: [String: Double]?
-    public var events: [LoomKeyframeEvent]
-
-    public init(values: [String: Double]? = nil, events: [LoomKeyframeEvent] = []) {
-        self.values = values
-        self.events = events
-    }
+    public var events: [LoomKeyframeEvent] = []
 }
 
 public struct LoomControlKeyframeTimeline {

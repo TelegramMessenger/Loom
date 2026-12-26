@@ -1,32 +1,13 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
 
 final class BlendReachTests: XCTestCase {
-    private struct Film {
-        let size: CGSize
-        let frame: (Double) -> Void
-        let step: (Int) -> Bool
-    }
-
-    private static var film: Film?
-
     private static let hole = "component Hole(size) { Circle().fill(\"#000000\").frame(width: size, height: size).blend(\"destinationOut\") }\n"
     private static let box = "Rect().fill(\"#ff0000\").frame(width: 24, height: 24)"
     private static let size = CGSize(width: 120, height: 120)
-
-    private func picture(_ film: Film) throws -> Data {
-        Self.film = film
-        defer { Self.film = nil }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, Float(film.size.width), Float(film.size.height), 2, { _, _, scale, _ in BlendReachTests.film?.frame(Double(scale)) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { BlendReachTests.film?.step(Int($0)) ?? false }))
-        return try Data(contentsOf: file)
-    }
 
     private func shot(_ source: String, child: String? = nil, listed: Bool = true, steps: Int = 0,
                       change: @escaping (Screen, Int) -> Void = { _, _ in }) throws -> (picture: Data, listed: Int) {
@@ -37,14 +18,9 @@ final class BlendReachTests: XCTestCase {
         }
         let screen = try open(source), hosted = try child.map(open)
         screen.embedded = { $0 == "screen:child" ? hosted : nil }
-        var time = 0.0
-        screen.clock.uptime = { time }
-        let picture = try picture(Film(size: Self.size, frame: { screen.frame(Self.size, scale: $0, time: time) }, step: { step in
-            guard step < steps else { return false }
-            time = Double(step + 1) / 60
+                let picture = try film(screen, Self.size, 2, steps: steps) { step in
             change(screen, step)
-            return true
-        }))
+        }
         return (picture, screen.painter.listed + (hosted?.painter.listed ?? 0))
     }
 

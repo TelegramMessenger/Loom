@@ -4,20 +4,11 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class BehindWindowBackdropTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class BehindWindowBackdropTests: LoomUITestCase {
     private func material(_ source: String) throws -> LoomMaterial {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 320, height: 80))
+        let view = try loomView(source, width: 320, height: 80)
         view.trust = .app
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 80), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 320, height: 80), deferred: true)
         window.isOpaque = false
         window.backgroundColor = .clear
         window.contentView = view

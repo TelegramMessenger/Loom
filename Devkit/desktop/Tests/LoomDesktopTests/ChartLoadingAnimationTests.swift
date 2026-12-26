@@ -4,17 +4,14 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ChartLoadingAnimationTests: XCTestCase {
+final class ChartLoadingAnimationTests: ScreenTestCase {
     func testLoadingChartStopsRequestingFramesWhileMotionIsReduced() throws {
-        let previous = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = previous }
-        LoomStandardLibrary.reduceMotionOverride = false
+        hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
 
         let size = CGSize(width: 400, height: 340)
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         VStack { Chart(type: .line, series: [], x: [], loading: true, animated: true).fillWidth() }
-        """)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        """, size: size)
         func nextFrame(at time: Double) -> Double? {
             screen.frame(size, scale: 1, time: time)
             return screen.painter.wake

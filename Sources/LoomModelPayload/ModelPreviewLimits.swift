@@ -11,50 +11,14 @@ public struct ModelPreviewLimits: Equatable {
     public var maxTriangles: Int
     public var maxTextureDimension: Int
     public var maxTextureBytes: Int
-    public var maxPayloadBytes: Int
-    public var maxJoints: Int
-    public var maxAnimationClips: Int
-    public var maxKeyframesPerTrack: Int
-    public var maxTotalKeyframes: Int
-    public var maxEventsPerClip: Int
-    public var maxNameBytes: Int
-    public var maxAnimationDuration: Float
-
-    public init(
-        maxFileSize: Int64,
-        maxMeshes: Int,
-        maxMaterials: Int,
-        maxTextures: Int,
-        maxVertices: Int,
-        maxTriangles: Int,
-        maxTextureDimension: Int,
-        maxTextureBytes: Int,
-        maxPayloadBytes: Int = 128 * 1024 * 1024,
-        maxJoints: Int = 256,
-        maxAnimationClips: Int = 64,
-        maxKeyframesPerTrack: Int = 16_384,
-        maxTotalKeyframes: Int = 500_000,
-        maxEventsPerClip: Int = 256,
-        maxNameBytes: Int = 256,
-        maxAnimationDuration: Float = 3600
-    ) {
-        self.maxFileSize = maxFileSize
-        self.maxMeshes = maxMeshes
-        self.maxMaterials = maxMaterials
-        self.maxTextures = maxTextures
-        self.maxVertices = maxVertices
-        self.maxTriangles = maxTriangles
-        self.maxTextureDimension = maxTextureDimension
-        self.maxTextureBytes = maxTextureBytes
-        self.maxPayloadBytes = maxPayloadBytes
-        self.maxJoints = maxJoints
-        self.maxAnimationClips = maxAnimationClips
-        self.maxKeyframesPerTrack = maxKeyframesPerTrack
-        self.maxTotalKeyframes = maxTotalKeyframes
-        self.maxEventsPerClip = maxEventsPerClip
-        self.maxNameBytes = maxNameBytes
-        self.maxAnimationDuration = maxAnimationDuration
-    }
+    public var maxPayloadBytes: Int = 128 * 1024 * 1024
+    public var maxJoints: Int = 256
+    public var maxAnimationClips: Int = 64
+    public var maxKeyframesPerTrack: Int = 16_384
+    public var maxTotalKeyframes: Int = 500_000
+    public var maxEventsPerClip: Int = 256
+    public var maxNameBytes: Int = 256
+    public var maxAnimationDuration: Float = 3600
 
     public static let standard = ModelPreviewLimits(
         maxFileSize: 64 * 1024 * 1024,

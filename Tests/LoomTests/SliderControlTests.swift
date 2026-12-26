@@ -41,10 +41,13 @@ final class SliderControlTests: XCTestCase {
         XCTAssertNil(collapsed.clicked(at: 5, step: 1, span: 10))
         XCTAssertEqual(collapsed.fraction(atY: 2.5, fallbackHeight: 10), 0.75, accuracy: 1e-9)
 
-        let runtime = try compile("VStack { Slider(0.5); Slider(0.5, vertical: true) }")
+        let runtime = try compile("VStack { Slider(0.5); Slider(50, min: 0, max: 100, step: 40, vertical: true) }")
         let sliders = elements(in: runtime.root, .slider)
         XCTAssertNil(LoomVerticalSlider(sliders[0]))
         XCTAssertNotNil(LoomVerticalSlider(sliders[1], size: CGSize(width: 24, height: 80)))
+        XCTAssertEqual(slider.clickedValue(at: 64, style: sliders[1].style) ?? -1, 20, accuracy: 1e-9)
+        XCTAssertEqual(slider.nudgedValue(from: 50, by: 15, style: sliders[1].style) ?? -1, 75, accuracy: 1e-9)
+        XCTAssertNil(slider.nudgedValue(from: 100, by: 15, style: sliders[1].style))
     }
 
     func testSliderStepFollowsCurrentValueAndAllowsMaxBetweenSteps() throws {
@@ -133,6 +136,11 @@ final class SliderControlTests: XCTestCase {
         XCTAssertEqual(LoomSeekBar.dragStep(for: s[3], fraction: 0.25, preview: 30), .seekPreview(fraction: 0.25, value: 30))
         XCTAssertEqual(LoomSeekBar.dragStep(for: s[4], fraction: 0.25, preview: 25), .seekLive(25))
         XCTAssertEqual(LoomSeekBar.dragStep(for: s[6], fraction: 0.25, preview: 25), .none)
+        let box = CGSize(width: 216, height: 80)
+        XCTAssertEqual(LoomSeekBar.trackFraction(s[0], at: CGPoint(x: 54, y: 0), in: box), 0.25, accuracy: 1e-12)
+        XCTAssertEqual(LoomSeekBar.trackFraction(s[1], at: CGPoint(x: 58, y: 0), in: box), 0.25, accuracy: 1e-12)
+        XCTAssertEqual(LoomSeekBar.trackFraction(s[3], at: CGPoint(x: 58, y: 0), in: box), 0.25, accuracy: 1e-12)
+        XCTAssertEqual(LoomSeekBar.trackFraction(s[5], at: CGPoint(x: 12, y: 20), in: CGSize(width: 20, height: 80)), 50.0 / 60.0, accuracy: 1e-12)
     }
 
     func testScrubStateHandlesHoverDisableBusyDetachAndCancel() throws {

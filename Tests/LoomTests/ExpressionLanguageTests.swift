@@ -232,13 +232,6 @@ final class ExpressionLanguageTests: XCTestCase {
         XCTAssertEqual(runtime.root.children.map(\.style.text), ["32", "16", "16"])
     }
 
-    func texts(_ e: Element) -> [String] {
-        var out: [String] = []
-        if e.kind == .text { out.append(e.style.text) }
-        for c in e.children { out += texts(c) }
-        return out
-    }
-
     func elements(_ e: Element, _ kind: NodeKind) -> [Element] {
         var out: [Element] = []
         if e.kind == kind { out.append(e) }
@@ -355,7 +348,7 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testLetsInsideRowsFollowReorderedItems() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state items = [["id": 1, "n": 10], ["id": 2, "n": 20]]
         VStack {
             for it in items key it.id {
@@ -364,7 +357,6 @@ final class ExpressionLanguageTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         XCTAssertEqual(texts(rt.root), ["1:20", "2:40"])
         rt.set("items", .list([.record(["id": 2, "n": 21]), .record(["id": 1, "n": 10]), .record(["id": 3, "n": 5])]))
         _ = rt.flush()
@@ -372,7 +364,7 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testNestedRowsSeeTheirOuterItemChange() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state items = [["id": 1, "x": "a"]]
         VStack {
             for it in items key it.id {
@@ -380,7 +372,6 @@ final class ExpressionLanguageTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         XCTAssertEqual(texts(rt.root), ["a0", "a1"])
         rt.set("items", .list([.record(["id": 1, "x": "z"])]))
         _ = rt.flush()
@@ -388,7 +379,7 @@ final class ExpressionLanguageTests: XCTestCase {
     }
 
     func testLetInsideConditionalBranch() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state on = false
         state v = 4
         VStack {
@@ -400,7 +391,6 @@ final class ExpressionLanguageTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         XCTAssertEqual(texts(rt.root), ["off"])
         rt.set("on", .bool(true))
         _ = rt.flush()

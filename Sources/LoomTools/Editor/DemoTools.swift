@@ -58,17 +58,9 @@ public struct LoomDemoStore {
 }
 
 public struct LoomDemoTools {
-    public var initialTool: LoomDemoTool
+    public var initialTool: LoomDemoTool = .properties
     public var store: LoomDemoStore?
     public var agent: (() -> LoomAgentTools?)?
     public var sourceLimits: ((String) -> String?)?
     public var localized: ((String, Locale) -> String?)?
-
-    public init(initialTool: LoomDemoTool = .properties, store: LoomDemoStore? = nil, agent: (() -> LoomAgentTools?)? = nil, sourceLimits: ((String) -> String?)? = nil, localized: ((String, Locale) -> String?)? = nil) {
-        self.initialTool = initialTool
-        self.store = store
-        self.agent = agent
-        self.sourceLimits = sourceLimits
-        self.localized = localized
-    }
 }

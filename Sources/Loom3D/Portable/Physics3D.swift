@@ -12,8 +12,6 @@ public struct ScenePhysicsStats {
     public var steps = 0
     public var lastStepMs: Double = 0
     public var paused = false
-
-    public init() {}
 }
 
 final class ScenePhysics {

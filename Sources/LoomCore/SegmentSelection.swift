@@ -11,8 +11,6 @@ public struct LoomSegmentSelection: Equatable {
     public var requestedID: String?
     public var followedPosition: Double?
 
-    public init() {}
-
     public static func allowsNone(_ value: Double, overlapping: Bool) -> Bool { overlapping || value == -1 }
 
     public static func index(of value: Double, count: Int, overlapping: Bool) -> Int? {

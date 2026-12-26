@@ -22,10 +22,7 @@ final class FireTimerTests: XCTestCase {
 
     private func openDocument(_ source: String) throws -> (screen: Screen, timer: FireTimer) {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { [weak self] _, args in
-            self?.events.append(contentsOf: args.map(\.text))
-            return true
-        }
+        screen.hear { [weak self] _, args in self?.events.append(contentsOf: args.map(\.text)) }
         screen.painter.wall = { [unowned self] in wall }
         screen.frame(size, scale: 2, time: 0)
         return (screen, FireTimer.of(try XCTUnwrap(screen.runtime.root.firstTimer)))

@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 public extension Element {
     var reorderableRow: (loop: Element, row: Element)? {
@@ -30,7 +31,7 @@ public extension Element {
             guard index >= 0, index < rowCount, let row = rows[index], row.isMovableRow else { return nil }
             var start = 0, end = rowCount - 1
             if let headers = sectionRows, !headers.isEmpty {
-                let next = headers.upperBound(of: index)
+                let next = headers.prefixEnd { $0 <= index }
                 if next > 0 {
                     let header = headers[next - 1]
                     guard header != index else { return nil }
@@ -84,11 +85,7 @@ public extension Element {
         func end(_ slot: CGRect) -> CGFloat { horizontal ? slot.maxX : slot.maxY }
         if main < start(first) { return 0 }
         if main >= end(last) { return slots.count - 1 }
-        var low = 0, high = slots.count
-        while low < high {
-            let middle = (low + high) / 2
-            if end(slots[middle]) <= main { low = middle + 1 } else { high = middle }
-        }
+        let low = slots.prefixEnd { end($0) <= main }
         return low < slots.count && main >= start(slots[low]) ? low : hole
     }
 }

@@ -16,21 +16,16 @@ public struct LoomProjectGraph {
         func action(_ index: Int32) {
             if functions.indices.contains(Int(index)) { actions.insert(functions[Int(index)]) }
         }
-        func walk(_ ops: [ActionOp]) {
-            for op in ops {
-                switch op {
-                case let .set(slot, _), let .append(slot, _), let .remove(slot, _), let .toggle(slot),
-                     let .setField(slot, _, _, _), let .setIndex(slot, _, _):
-                    if document.state.indices.contains(Int(slot)) { writes.insert(document.state[Int(slot)].name) }
+        for op in document.actions.flatMap(\.ops) {
+            op.visit {
+                if let slot = $0.writtenSlot, document.state.indices.contains(Int(slot)) { writes.insert(document.state[Int(slot)].name) }
+                switch $0 {
                 case let .host(index, _), let .awaitHost(index, _, _, _, _, _, _): action(index)
                 case let .awaitGroup(_, branches, _, _, _, _, _): branches.forEach { action($0.function) }
-                case let .animate(_, body), let .timer(_, _, _, _, body): walk(body)
-                case let .ifElse(_, yes, no): walk(yes); walk(no)
                 default: break
                 }
             }
         }
-        for item in document.actions { walk(item.ops) }
         let libraries = Set(functions.compactMap { $0.split(separator: ".").first.map(String.init) })
         return ["components": components.sorted(), "contracts": components.intersection(contracts).sorted(),
                 "sources": reads.sorted(), "actions": actions.sorted(), "writes": writes.sorted(),

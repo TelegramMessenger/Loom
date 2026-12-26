@@ -86,9 +86,7 @@ final class PortableRevealGlideTests: XCTestCase {
 
     private func turns() {
         for _ in 0..<4 {
-            let turn = expectation(description: "turn")
-            DispatchQueue.main.async { turn.fulfill() }
-            wait(for: [turn], timeout: 20)
+            awaitMain()
         }
     }
 

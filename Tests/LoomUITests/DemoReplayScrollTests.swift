@@ -141,9 +141,7 @@ final class DemoReplayScrollTests: XCTestCase {
     }
 
     private func makeView(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 220))
-        view.updateNow()
-        return view
+        return try rendered(source, width: 400, height: 220)
     }
 
     private func record(_ deltas: [CGFloat], in view: LoomView, scroll: Element, horizontal: Bool) -> DemoReplay {
@@ -162,9 +160,7 @@ final class DemoReplayScrollTests: XCTestCase {
     }
 
     private func checkExport(_ body: String, screen: String, expectedOffset: Int = 75) throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-scroll-replay-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try screen.write(to: folder.appendingPathComponent("scroll.loom"), atomically: true, encoding: .utf8)
         let test = folder.appendingPathComponent("scroll.test.loom")
         let end = try XCTUnwrap(body.lastIndex(of: "}"))

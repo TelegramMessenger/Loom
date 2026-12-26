@@ -461,9 +461,7 @@ final class ModalHostTests: XCTestCase {
         modal.refreshAnchor(settled: false)
         XCTAssertFalse(modal.isClosing)
         stage.anchor = CGRect(x: 9, y: 9, width: 50, height: 40)
-        let moved = expectation(description: "moved")
-        DispatchQueue.main.async { moved.fulfill() }
-        wait(for: [moved], timeout: 5)
+        awaitMain()
         XCTAssertEqual(modal.containerView.frame.origin, CGPoint(x: 9, y: 9))
         stage.anchor = nil
         modal.refreshAnchor()

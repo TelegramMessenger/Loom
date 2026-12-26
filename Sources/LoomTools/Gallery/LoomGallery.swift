@@ -82,14 +82,4 @@ public enum LoomGallery {
         }
         return base.merged(with: finder)
     }
-
-    public static func browserItems(_ pages: [LoomGalleryPage], context: @escaping () -> LoomUIContext, prelude: String?, completion: LoomCompletionData, themes: [(name: String, theme: LoomTheme)] = [], configure: ((inout LoomEditorConfiguration) -> Void)? = nil) -> [LoomEditorBrowserItem] {
-        pages.map { page in
-            LoomEditorBrowserItem(title: page.title, subtitle: page.summary, section: page.section) {
-                var config = configuration(page, context: context(), prelude: prelude, completion: completion, themes: themes)
-                configure?(&config)
-                return config
-            }
-        }
-    }
 }

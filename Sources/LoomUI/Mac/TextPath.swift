@@ -106,8 +106,7 @@ final class TextPathLetters {
             now: container.convertTime(CACurrentMediaTime(), from: nil),
             clusters: clusterSpecs
         ) else { return }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         for (c, at) in zip(clusters, plan.placements) {
             c.layer.position = at.point
             c.layer.transform = CATransform3DMakeRotation(at.angle, 0, 0, 1)
@@ -119,14 +118,8 @@ final class TextPathLetters {
             let angles = animation.angles.map { NSNumber(value: $0) }
             let times = animation.keyTimes.map { NSNumber(value: $0) }
             for (c, timeOffset) in zip(clusters, animation.timeOffsets) {
-                let move = CAKeyframeAnimation(keyPath: "position")
-                move.values = points
-                move.keyTimes = times
-                move.calculationMode = .linear
-                let turn = CAKeyframeAnimation(keyPath: "transform.rotation.z")
-                turn.values = angles
-                turn.keyTimes = times
-                turn.calculationMode = .linear
+                let move = CAKeyframeAnimation("position", values: points, times: times)
+                let turn = CAKeyframeAnimation("transform.rotation.z", values: angles, times: times)
                 for a in [move, turn] {
                     a.duration = animation.duration
                     a.repeatCount = .infinity
@@ -138,7 +131,7 @@ final class TextPathLetters {
                 c.layer.add(turn, forKey: LoomTextPathLayout.rotationAnimationKey)
             }
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func remove() {
@@ -185,8 +178,7 @@ final class TextStream {
         let curve = LoomCurve.timingFunction(LoomTextStreamPlan.timing)
         let edge = CAGradientLayer()
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         cover.name = "loom.stream.cover"
         cover.frame = plan.cover
         solid.anchorPoint = .zero
@@ -202,28 +194,17 @@ final class TextStream {
         host.mask = cover
         if let outgoing {
             parent.insertSublayer(outgoing, below: host)
-            let leave = CABasicAnimation(keyPath: "opacity")
-            leave.fromValue = 1
-            leave.toValue = 0
-            leave.duration = LoomTextStreamPlan.fadeOut
-            leave.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let leave = CABasicAnimation("opacity", from: 1, to: 0, seconds: LoomTextStreamPlan.fadeOut, curve: .init(name: .easeOut))
             outgoing.add(leave, forKey: "loom.stream.leave")
         }
         let begin = host.convertTime(CACurrentMediaTime() + plan.wait, from: nil)
-        let grow = CABasicAnimation(keyPath: "bounds.size.width")
-        grow.fromValue = plan.from
-        grow.toValue = plan.to
-        grow.duration = plan.duration
+        let grow = CABasicAnimation("bounds.size.width", from: plan.from, to: plan.to, seconds: plan.duration, curve: curve)
         grow.beginTime = begin
         grow.fillMode = .backwards
-        grow.timingFunction = curve
         let slide = grow.copy() as! CABasicAnimation
         slide.keyPath = "position.x"
         if !interrupted {
-            let show = CABasicAnimation(keyPath: "opacity")
-            show.fromValue = 0
-            show.toValue = 1
-            show.duration = LoomTextStreamPlan.fadeIn
+            let show = CABasicAnimation("opacity", from: 0, to: 1, seconds: LoomTextStreamPlan.fadeIn)
             show.beginTime = begin
             show.fillMode = .backwards
             edge.add(show, forKey: "loom.stream.show")
@@ -234,15 +215,14 @@ final class TextStream {
         }
         solid.add(grow, forKey: "loom.stream.grow")
         edge.add(slide, forKey: "loom.stream.slide")
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     func finish() {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         if host?.mask === cover { host?.mask = nil }
         outgoing?.removeFromSuperlayer()
         outgoing = nil
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }

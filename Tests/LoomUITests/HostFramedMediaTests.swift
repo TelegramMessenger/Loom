@@ -18,7 +18,7 @@ private final class Plain: LoomNativeControl {
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
-final class HostFramedMediaTests: XCTestCase {
+final class HostFramedMediaTests: LoomUITestCase {
     static let behaviors = [
         "1. A LoomHostFramedControl keeps the frame its host gives it: no layout pass, move, structural animation or theme change writes it",
         "2. It gets the Loom slot (the rect the layout gives the Media, after its padding) once on creation and again only when the slot changes",
@@ -26,27 +26,6 @@ final class HostFramedMediaTests: XCTestCase {
         "4. Other hosted views in the same LoomView keep Loom-owned frames (unchanged default)",
         "5. The view stays a subview of the LoomView, in paint order with nativesFollowPaintOrder",
     ]
-
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
-    private func makeView(_ source: String, configure: (LoomView) -> Void = { _ in }, media: @escaping LoomNativeControlFactory) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
-        configure(view)
-        view.media = media
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
-    }
 
     private static let source = """
     state x = 0
@@ -65,7 +44,7 @@ final class HostFramedMediaTests: XCTestCase {
     func testTheHostOwnsTheFrameAndGetsTheSlot() throws {
         let framed = HostFramed()
         let plain = Plain()
-        let view = try makeView(Self.source, media: { e, _ in e.style.image == "framed" ? framed as LoomNativeControl : plain })
+        let view = try hostedView(Self.source, media: { e, _ in e.style.image == "framed" ? framed as LoomNativeControl : plain })
         XCTAssertTrue(framed.view.superview === view, Self.behaviors[4])
         XCTAssertEqual(framed.slots, [NSRect(x: 0, y: 0, width: 50, height: 40)], Self.behaviors[1])
         XCTAssertEqual(framed.view.frame, .zero, Self.behaviors[0])
@@ -99,7 +78,7 @@ final class HostFramedMediaTests: XCTestCase {
 
     func testARecreatedControlGetsItsSlotAgain() throws {
         var made: [HostFramed] = []
-        let view = try makeView(Self.source, media: { e, _ in
+        let view = try hostedView(Self.source, media: { e, _ in
             guard e.style.image == "framed" else { return Plain() }
             let m = HostFramed()
             made.append(m)
@@ -115,7 +94,7 @@ final class HostFramedMediaTests: XCTestCase {
 
     func testAHostFramedViewKeepsThePaintOrder() throws {
         var made: [String: NSView] = [:]
-        let view = try makeView("""
+        let view = try hostedView("""
         state order = ["a", "b"]
         ZStack(alignment: .topLeading) {
             for m in order key m { Media(m).frame(width: 40, height: 40) }

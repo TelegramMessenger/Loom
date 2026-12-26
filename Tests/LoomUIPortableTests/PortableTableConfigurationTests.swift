@@ -6,11 +6,6 @@ import LoomCore
 import XCTest
 
 final class PortableTableConfigurationTests: XCTestCase {
-    private func view(_ source: String) throws -> LoomView {
-        LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(x: 0, y: 0, width: 100, height: 100), trust: .app)
-    }
-
-    private func numbers(_ keys: [Int]) -> Value { .list(keys.map { .int($0) }) }
 
     func testArgumentsWinAndPaddingFollowsTheEffectiveMargin() throws {
         let view = try view("""

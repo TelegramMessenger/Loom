@@ -39,18 +39,14 @@ private final class ProbeRow: LoomNativeControl {
     deinit { onRelease?() }
 }
 
-final class ScrollFrameCommitTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
+final class ScrollFrameCommitTests: LoomUITestCase {
     override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
         CATransaction.flush()
         super.tearDown()
     }
 
     private func makeView(rows: Int, make: @escaping () -> ProbeRow) throws -> (LoomView, Element) {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         state rowHeight = 50
         ScrollView {
@@ -58,13 +54,9 @@ final class ScrollFrameCommitTests: XCTestCase {
                 for r in rows key r { Media("row:\\(r)").frame(height: rowHeight).fillWidth().id("m\\(r)") }
             }
         }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400, encoded: true)
         view.media = { _, _ in make() }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         view.runtime.set("rows", .list((1 ... rows).map { .int($0) }))
         view.updateNow()
         CATransaction.flush()
@@ -139,9 +131,7 @@ final class ScrollFrameCommitTests: XCTestCase {
         let controller = LoomWindowScale()
         let doc = try LoomCompiler.compile("Text(\"Hello\").fillWidth()")
         for _ in 0..<2 {
-            let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 800, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
-            window.isReleasedWhenClosed = false
-            windows.append(window)
+            let window = keepWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 600))
             controller.install(on: window, percent: 100) { _ in .zero }
             let root = try XCTUnwrap(window.contentView)
             let view = LoomView(document: doc, frame: root.bounds)
@@ -176,19 +166,15 @@ final class ScrollFrameCommitTests: XCTestCase {
 
     func testScrollFrameDrainingDeliveriesCommitsWithTheRunLoop() throws {
         let probe = CommitProbe()
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         ScrollView {
             List(spacing: 0) {
                 for r in rows key r { Text("Row \\(r)").frame(height: 50).fillWidth().id("t\\(r)") }
             }
         }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        """, width: 300, height: 400, encoded: true)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         view.runtime.set("rows", .list((1 ... 40).map { .int($0) }))
         view.updateNow()
         let scroll = try XCTUnwrap(view.firstScroll())

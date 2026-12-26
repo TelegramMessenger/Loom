@@ -23,18 +23,13 @@ final class EditorBreakpointTests: XCTestCase {
             LoomCompilation.compileWithModules = previousModules
         }
         LoomCompilation.useInProcessCompiler()
-        let suite = "EditorBreakpointTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
         let source = """
         state total = 0
         on prepare() { total = 1 }
         on confirm() { total = 2 }
         Text(total)
         """
-        var config = LoomEditorConfiguration(title: "Totals", source: source, context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
-        let editor = LoomEditorView(config)
+        let editor = try LoomEditorView(editorConfiguration("Totals", source))
         let debugger = try XCTUnwrap(editor.journal.diagnostics.actionDebugger)
         let original = try XCTUnwrap(editor.preview?.runtime)
         let first = try XCTUnwrap(original.document.handlers.last?.action)

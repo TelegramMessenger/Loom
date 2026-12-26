@@ -398,12 +398,17 @@ void loom_host_on_place(void (*_Nonnull changed)(LoomWindowPlace place));
 void loom_host_on_corner(void (*_Nonnull moved)(float x, float y));
 void loom_host_place_window(uint32_t id, LoomWindowPlace place);
 void loom_host_float_window(uint32_t id);
+void loom_host_bare_window(uint32_t id);
+void loom_host_stay_on_top(uint32_t id, bool on_top);
+void loom_host_on_hold(void (*_Nonnull changed)(bool is_held, bool is_pulled));
 void loom_host_takes_mouse(bool takes);
 void loom_host_reframe_window(uint32_t id, LoomWindowPlace place);
-void loom_host_limit_window(uint32_t id, float width, float height);
+typedef struct { float least_width, least_height, most_width, most_height, ratio_width, ratio_height; } LoomHostLimits;
+void loom_host_limit_window(uint32_t id, LoomHostLimits limits);
 void loom_host_scale_window(uint32_t id, float scale);
 void loom_host_cover_title_bar(uint32_t id, float x, float y);
 void loom_host_move_window(uint32_t clicks);
+void loom_host_drag_window(void);
 float loom_host_frame_inset(const char *_Nonnull title, uint32_t color);
 void loom_host_full_screen(uint32_t wanted);
 uint32_t loom_host_select_window(uint32_t id);
@@ -804,7 +809,7 @@ static inline bool loom_film_copy(uint32_t id, uint8_t *_Nonnull planes, size_t 
 static inline void loom_video_pixels(uint32_t id, const uint8_t *_Nonnull data, size_t length, int64_t time, int64_t duration) {
     if (length > 0) { loom_video_frame(id, (LoomVideoPixels){data, length}, time, duration); }
 }
-bool loom_toasts_connect(const char *_Nonnull app, const char *_Nonnull name, const char *_Nonnull input, void (*_Nonnull activated)(const char *_Nonnull arguments, const char *_Nonnull typed));
+bool loom_toasts_connect(const char *_Nonnull app, const char *_Nonnull name, const char *_Nonnull icon, const char *_Nonnull input, void (*_Nonnull activated)(const char *_Nonnull arguments, const char *_Nonnull typed));
 uint32_t loom_toasts_setting(void);
 bool loom_toasts_unrestricted(void);
 bool loom_toasts_show(const char *_Nonnull xml, const char *_Nonnull tag, const char *_Nonnull group);

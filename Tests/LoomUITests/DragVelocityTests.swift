@@ -4,16 +4,9 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class DragVelocityTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
+final class DragVelocityTests: LoomUITestCase {
     private func makeView(_ extra: String = "") throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state vxs = []
         state vys = []
         state begins = []
@@ -24,23 +17,11 @@ final class DragVelocityTests: XCTestCase {
                 \(extra)
                 .id("pad")
         }
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
+        """, width: 400, height: 300, encoded: true))
     }
 
     private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint, _ t: TimeInterval) -> NSEvent {
         NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: t, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-    }
-
-    private func list(_ view: LoomView, _ name: String) -> [Value] {
-        if case let .list(items)? = view.runtime.value(of: name) { return items }
-        return []
     }
 
     func testVelocityFollowsTimestampedMovesAndBeganMarksTheFirstCall() throws {

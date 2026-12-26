@@ -44,7 +44,7 @@ final class MultiLoopListIdentityTests: XCTestCase {
         let first: Value = ["id": 1, "rank": .int(ranks[0])]
         let second: Value = ["id": 2, "rank": .int(ranks[1])]
         let runtime = LoomRuntime(document: document, initialState: ["rows": .list([first, second])], trust: .app)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LayoutEngine(measurer: ZeroMeasurer())
         let size = CGSize(width: 320, height: 240)
 
         func rowsInLoops() throws -> [[Element]] {
@@ -101,10 +101,5 @@ final class MultiLoopListIdentityTests: XCTestCase {
     private func loops(in root: Element) -> [Element] {
         if root.kind == .forEach { return [root] }
         return root.children.flatMap(loops)
-    }
-
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
-        func imageSize(_ element: Element) -> CGSize { .zero }
     }
 }

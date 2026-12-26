@@ -100,14 +100,6 @@ public struct LoomParticleColorKeyframe: Equatable {
     public var green: Double
     public var blue: Double
     public var alpha: Double
-
-    public init(time: Double, red: Double, green: Double, blue: Double, alpha: Double) {
-        self.time = time
-        self.red = red
-        self.green = green
-        self.blue = blue
-        self.alpha = alpha
-    }
 }
 
 public struct LoomParticleCell: Equatable {

@@ -393,9 +393,7 @@ final class DocumentMenuTests: DocumentMenuCase {
     }
 
     func testTheMenuLiesOverThePageUnderATitleBar() throws {
-        let inset = DesktopStage.frameInset
-        defer { DesktopStage.frameInset = inset }
-        DesktopStage.frameInset = { _, _ in 37 }
+        hold(DesktopStage.frameInset, { _, _ in 37 }) { DesktopStage.frameInset = $0 }
         try open(page("[\"One\", \"Two\"]"))
         let p = CGPoint(x: 60, y: 120)
         click(p, button: 1)

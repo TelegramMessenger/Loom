@@ -17,9 +17,7 @@ final class RecolorSpansTests: XCTestCase {
 
     private func stage(_ spans: String, _ modifiers: String, dark: Bool, opacity: Double = 1, width: Int = 220) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile("state op = \(opacity)\nVStack(align: .leading) { Text(spans: \(spans))\(modifiers).frame(width: \(width), height: 40, alignment: .topLeading).opacity(op).id(\"t\") }"), theme: try theme(dark), frame: NSRect(x: 0, y: 0, width: 240, height: 60), trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         addTeardownBlock { window.close() }
         view.updateNow()
         return view

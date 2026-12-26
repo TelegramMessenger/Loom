@@ -6,14 +6,13 @@ import XCTest
 
 final class ScrollRevealGapTests: XCTestCase {
     private func stage() throws -> (LoomView, Element) {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         import scroll
         state rows = range(200)
         ScrollView { List(spacing: 0) { for r in rows key r { Rect().frame(height: 40).fillWidth().id("r-\\(r)") } } }.id("s")
         on reveal(id) { scroll.reveal(id, 16, false) }
         on add(n) { rows.append(n); scroll.reveal("r-\\(n)", 16, false) }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 300), trust: .app)
-        view.updateNow()
+        """, width: 200, height: 300, trust: .app)
         let scroll = try XCTUnwrap(view.element(id: "s"))
         scroll.contentInsetTop = 50
         scroll.contentInsetBottom = 60

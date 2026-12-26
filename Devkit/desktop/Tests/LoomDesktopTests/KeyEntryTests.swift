@@ -4,8 +4,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class KeyEntryTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 120), inside = CGPoint(x: 30, y: 50), jump: UInt32 = 4
+final class KeyEntryTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 120) }
+    private let inside = CGPoint(x: 30, y: 50), jump: UInt32 = 4
     private let copy = Screen.copy
     private var records: [LoomRecord] = []
     private var submitted: [String] = []
@@ -21,7 +22,7 @@ final class KeyEntryTests: XCTestCase {
     override func tearDown() { Screen.copy = copy }
 
     private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         screen.emitted = { [unowned self] name, args in
             if name == "submit" { submitted.append(args.map(\.text).joined()) } else if case let .record(fields)? = args.first { records.append(fields) }
             return true
@@ -48,8 +49,7 @@ final class KeyEntryTests: XCTestCase {
     private func draw(_ screen: Screen) { screen.frame(size, scale: 1, time: 0) }
 
     private func click(_ screen: Screen, _ p: CGPoint, clicks: Int = 1, modifiers: UInt32 = 0) {
-        screen.down(p, button: 0, clicks: clicks, modifiers: modifiers)
-        screen.up(p, button: 0, clicks: clicks, modifiers: modifiers)
+        screen.click(p, clicks: clicks, modifiers: modifiers)
         draw(screen)
     }
 
@@ -257,10 +257,7 @@ final class KeyEntryTests: XCTestCase {
         }
         """)
         var hovers: [String] = [], session: UInt32?
-        screen.emitted = { name, args in
-            if name == "hover" { hovers.append(args.map(\.text).joined(separator: " ")) }
-            return true
-        }
+        screen.hear { name, args in if name == "hover" { hovers.append(args.map(\.text).joined(separator: " ")) } }
         screen.onFieldSync = { field, _ in session = field?.session }
         click(screen, CGPoint(x: 30, y: 10))
         screen.move(CGPoint(x: 30, y: 60), held: false)

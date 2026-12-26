@@ -13,8 +13,7 @@ final class CodeFieldTests: XCTestCase {
         state submits = []
         VStack(spacing: 0) { CodeField(count: \(count), code: $code).frame(width: \(count * 48 + 12), height: 40).disabled(locked).id("code").accessibility("Code").onChange { edits = edits + [newValue] }.onTap { submits = submits + [code] } }.padding(20)
         """)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 100))
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 100), trust: .app)
         window.contentView = view
         view.updateNow()
@@ -33,10 +32,6 @@ final class CodeFieldTests: XCTestCase {
 
     func digit(_ d: Int, _ field: CodeFieldLayer) {
         key([29, 18, 19, 20, 21, 23, 22, 26, 28, 25][d], field, "\(d)")
-    }
-
-    func slot(_ view: LoomView, _ name: String) -> Value {
-        view.runtime.value(of: name) ?? .null
     }
 
     func kinds(_ view: LoomView) -> [String] {
@@ -268,8 +263,7 @@ final class CodeFieldTests: XCTestCase {
         let doc = try LoomCompiler.compile("""
         VStack { CodeField(count: 4).disabled(true).frame(width: 204, height: 40).id("code"); Button("After") { } }.padding(20)
         """)
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        w.isReleasedWhenClosed = false
+        let w = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), trust: .app)
         w.contentView = view
         view.updateNow()
@@ -360,15 +354,6 @@ final class CodeFieldTests: XCTestCase {
         w.close()
     }
 
-    func click(_ point: CGPoint, _ w: NSWindow) {
-        for (type, pressure) in [(NSEvent.EventType.leftMouseDown, Float(1)), (.leftMouseUp, 0)] {
-            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: pressure)!
-            NSApplication.shared.postEvent(event, atStart: true)
-            let current = NSApplication.shared.nextEvent(matching: type == .leftMouseDown ? .leftMouseDown : .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) ?? event
-            w.sendEvent(current)
-        }
-    }
-
     func windowPoint(_ f: CodeFieldLayer, _ point: CGPoint, _ view: LoomView) -> CGPoint {
         view.convert(view.content.convert(point, from: f), to: nil)
     }
@@ -413,8 +398,7 @@ final class CodeFieldTests: XCTestCase {
         state shown = true
         VStack { if shown { CodeField(count: 4).secretField("c").frame(width: 204, height: 40).id("code") } }
         """)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         defer { window.close() }
         let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         window.contentView = view

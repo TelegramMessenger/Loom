@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ImageReleaseTests: XCTestCase {
+final class ImageReleaseTests: LoomUITestCase {
     private final class CachedImages: LoomImageSource {
         var cached: Set<String> = []
         var thumbnails: [String: CGImage] = [:]
@@ -45,14 +45,6 @@ final class ImageReleaseTests: XCTestCase {
         }
     }
 
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
     private func make(delay: TimeInterval?, images: CachedImages, setsDelay: Bool = true) throws -> (LoomView, NSWindow) {
         images.cached.formUnion(["photo:1", "photo:2"])
         let document = try LoomCompiler.compile("""
@@ -64,10 +56,7 @@ final class ImageReleaseTests: XCTestCase {
         """)
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 300), images: images, rendersInitially: false)
         if setsDelay { view.imageReleaseDelay = delay }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        windows.append(window)
-        window.contentView = view
+        let window = keepWindow(view)
         view.updateNow()
         return (view, window)
     }

@@ -7,25 +7,13 @@ import LoomNavigation
 import XCTest
 
 final class InlineEmojiPlaybackTests: XCTestCase {
-    private final class Media: LoomHostedArtwork {
-        let tint: LoomColor
-        var playback: [Bool] = []
-
-        init(_ tint: LoomColor) {
-            self.tint = tint
-            super.init()
-        }
-
-        override func playbackChanged() { playback.append(isPlayable) }
-    }
-
     private final class Source: LoomImageSource {
-        var media: [Media] = []
+        var media: [TintedArtwork] = []
         func handles(_ name: String) -> Bool { false }
         func loadImage(_ name: String, size: CGSize, scale: CGFloat, update: @escaping (LoomPixelImage?, Bool) -> Void) -> LoomImageRequest? { nil }
         func inlineMedia(_ id: String, size: CGSize, tint: LoomColor) -> LoomInlineMedia? {
             guard id == "play" else { return nil }
-            media.append(Media(tint))
+            media.append(TintedArtwork(tint))
             return media.last
         }
     }

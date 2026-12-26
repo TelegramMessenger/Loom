@@ -3,20 +3,7 @@
 import LoomCompiler
 import XCTest
 
-final class HoverTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-    private var events: [String] = []
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
-
+final class HoverTests: ScreenTestCase {
     func testLeavingTheWindowReportsTheLastPoint() throws {
         let screen = try open("""
         Rect().frame(width: 100, height: 100).margin(leading: 10, top: 20).onHover { emit("hover", hovering, x, y) }
@@ -34,8 +21,7 @@ final class HoverTests: XCTestCase {
         """)
         let point = CGPoint(x: 15, y: 25)
         screen.move(point, held: false)
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         screen.hoverAfterScroll(point)
         XCTAssertEqual(events, ["hover true 15 25"])
         screen.hoverAfterScroll(CGPoint(x: 16, y: 25))
@@ -242,8 +228,7 @@ final class HoverTests: XCTestCase {
         window.embedded = { _ in child }
         window.frame(size, scale: 1, time: 0)
         let point = CGPoint(x: 10, y: 20)
-        window.down(point, button: 0, clicks: 1, modifiers: 0)
-        window.up(point, button: 0, clicks: 1, modifiers: 0)
+        window.click(point)
         window.exit()
         XCTAssertEqual(events, ["child true 10 20", "child false 10 20"])
     }

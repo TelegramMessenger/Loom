@@ -6,26 +6,13 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class PortableTextInputTests: XCTestCase {
-    private static var clock = 0.0
+final class PortableTextInputTests: HeldMotionTestCase {
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private let host = LoomHostView(frame: CGRect(x: 10, y: 20, width: 100, height: 40))
 
     override func setUp() {
-        Self.clock = max(Self.clock, LoomHostMotion.latest, LoomHostClock.now)
-        LoomHostMotion.now = { Self.clock }
+        super.setUp()
         window.root.addSubview(host)
-    }
-
-    override func tearDown() {
-        wait(60)
-        LoomHostMotion.now = { LoomHostClock.now }
-        super.tearDown()
-    }
-
-    private func wait(_ seconds: Double) {
-        Self.clock += seconds
-        LoomHostMotion.advance(to: Self.clock)
     }
 
     func testClippingAndTheSecretRoleAreKept() throws {

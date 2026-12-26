@@ -2,7 +2,6 @@ import XCTest
 @testable import LoomUI
 
 final class GlassPressRegistryTests: XCTestCase {
-    private final class Item {}
     private typealias Entry = GlassPressEntry<Item, Item, Int, Item>
 
     func testPressFollowsANewLayerAndReleasesEachViewOnce() throws {

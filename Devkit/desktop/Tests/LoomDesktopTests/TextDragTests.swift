@@ -1,6 +1,6 @@
+import CLoomHost
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -44,12 +44,6 @@ final class TextDragTests: XCTestCase {
         field.edit.select(range)
         screen.frame(size, scale: 1, time: 0)
         return (screen, field)
-    }
-
-    private func element(_ screen: Screen, _ id: String) throws -> Element {
-        var found: Element?
-        screen.runtime.root.forEachDescendant { if $0.style.id == id { found = $0 } }
-        return try XCTUnwrap(found)
     }
 
     private func text(_ screen: Screen, _ id: String) throws -> String {

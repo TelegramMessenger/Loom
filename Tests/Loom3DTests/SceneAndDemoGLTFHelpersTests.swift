@@ -6,12 +6,7 @@ import LoomGLTF
 import LoomUI
 @testable import Loom3D
 
-final class SceneAndDemoGLTFHelpersTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class SceneAndDemoGLTFHelpersTests: Loom3DTestCase {
     func testDemoGLTFOutputIsDeterministicAcrossBuilds() throws {
         let first = DemoGLTF3D.glb()
         let second = DemoGLTF3D.glb()
@@ -38,8 +33,7 @@ final class SceneAndDemoGLTFHelpersTests: XCTestCase {
             Mesh(.box, size: [1, 1, 1]).position([0, 0, -2]).id("far")
         }.frame(width: 200, height: 200)
         """
-        let doc = try LoomCompiler.compile(src)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        let view = try loomView(src, width: 200, height: 200)
         view.updateNow()
         let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
         plugin.tick(0.25)

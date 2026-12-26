@@ -47,6 +47,23 @@ final class JSONScannerTests: XCTestCase {
         XCTAssertEqual(control.cursor, 0)
     }
 
+    func testMemberSeparatorSkipsWhitespaceOnBothSides() {
+        var scanner = LoomJSONScanner(Array(" \t: \r\ntrue false".utf8))
+        XCTAssertTrue(scanner.consumeMemberSeparator())
+        XCTAssertTrue(scanner.takeTrue())
+        XCTAssertFalse(scanner.consumeMemberSeparator())
+        XCTAssertTrue(scanner.takeFalse())
+    }
+
+    func testValueStartChecksDepthBeforeConsumingTheOpener() {
+        var scanner = LoomJSONScanner(Array("[ \tfalse]".utf8))
+        guard case .invalid = scanner.readValueStart(allowContainers: false, numbers: .exact) else { return XCTFail() }
+        XCTAssertEqual(scanner.cursor, 0)
+        guard case .array = scanner.readValueStart(allowContainers: true, numbers: .exact) else { return XCTFail() }
+        guard case .bool(false) = scanner.readValueStart(allowContainers: false, numbers: .exact) else { return XCTFail() }
+        XCTAssertTrue(scanner.take(93))
+    }
+
     func testContainerDelimitersAndSkipBytes() {
         var strict = LoomJSONScanner(Array(" , ]".utf8))
         XCTAssertEqual(strict.consumeContainerEnd(93, allowTrailingComma: false), false)

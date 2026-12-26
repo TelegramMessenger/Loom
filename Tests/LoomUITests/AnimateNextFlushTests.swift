@@ -5,17 +5,13 @@ import XCTest
 @testable import LoomUI
 
 private final class ProbeControl: LoomNativeControl {
-    let view: NSView = {
-        let view = NSView()
-        view.wantsLayer = true
-        return view
-    }()
+    let view: NSView = layerBackedView()
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
 final class AnimateNextFlushTests: XCTestCase {
     private func make() throws -> LoomView {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(#"""
+        let view = try loomView(#"""
         state first = 40
         ScrollView {
             VStack(spacing: 0) {
@@ -23,7 +19,7 @@ final class AnimateNextFlushTests: XCTestCase {
                 Rect().frame(height: 40).fillWidth().id("second")
             }
         }
-        """#).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """#, width: 300, height: 400, encoded: true)
         view.structuralAnimation = 0
         view.updateNow()
         return view
@@ -61,7 +57,7 @@ final class AnimateNextFlushTests: XCTestCase {
 
     func testTheNextFlushMovesHostedViewsOnTheGivenSpring() throws {
         let probe = ProbeControl()
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(#"""
+        let view = try loomView(#"""
         state first = 40
         ScrollView {
             VStack(spacing: 0) {
@@ -69,7 +65,7 @@ final class AnimateNextFlushTests: XCTestCase {
                 Media("probe").frame(width: 100, height: 40).id("second")
             }
         }
-        """#).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400), trust: .app)
+        """#, width: 300, height: 400, trust: .app, encoded: true)
         view.media = { _, _ in probe }
         view.structuralAnimation = 0
         view.updateNow()

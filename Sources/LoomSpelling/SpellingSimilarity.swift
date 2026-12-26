@@ -15,6 +15,7 @@ struct SpellingSimilarity {
         let reach = min(4, max(1, (wanted.count + 1) / 3))
         var best: [(word: [UInt16], cost: Int)] = [], seen = unlike, left = Self.mostForms, work = Self.effort
         var rows: [Int] = [], lowered: [UInt16] = [], rootWord: [UInt16] = [], form: [UInt16] = []
+        let trees = [rules.suffixes, rules.prefixes]
         func fits(_ length: Int) -> Bool { abs(length - wanted.count) <= reach }
         func offer(_ word: [UInt16]) {
             left -= 1
@@ -22,33 +23,23 @@ struct SpellingSimilarity {
             guard fits(word.count), let cost = distance(word, within: most, &rows, &lowered) else { return }
             let place = best.firstIndex { $0.cost > cost } ?? best.count
             guard place < limit else { return }
-            let owned = Array(word)
-            guard seen.insert(owned).inserted else { return }
-            best.insert((owned, cost), at: place)
+            guard seen.insert(word).inserted else { return }
+            best.insert((word, cost), at: place)
             if best.count > limit { best.removeLast() }
         }
         for root in roots() {
-            let start = words.offset(root), end = words.offset(root + 1)
             rootWord.removeAll(keepingCapacity: true)
-            rootWord.reserveCapacity(end - start)
-            for at in start ..< end { rootWord.append(words.letters[at]) }
+            rootWord.append(contentsOf: words[root])
             offer(rootWord)
             for flag in flags.flags(words.flags(root)) {
-                for index in rules.suffixes.byFlag[flag] ?? [] {
-                    work -= 1
-                    guard left > 0, work > 0 else { break }
-                    let affix = rules.suffixes.affixes[index]
-                    guard fits(rootWord.count - affix.strip.count + affix.add.count),
-                          rules.suffixes.appendAdded(index, atEndOf: rootWord, into: &form) else { continue }
-                    offer(form)
-                }
-                for index in rules.prefixes.byFlag[flag] ?? [] {
-                    work -= 1
-                    guard left > 0, work > 0 else { break }
-                    let affix = rules.prefixes.affixes[index]
-                    guard fits(rootWord.count - affix.strip.count + affix.add.count),
-                          rules.prefixes.appendAdded(index, atStartOf: rootWord, into: &form) else { continue }
-                    offer(form)
+                for tree in trees {
+                    for index in tree.byFlag[flag] ?? [] {
+                        work -= 1
+                        guard left > 0, work > 0 else { break }
+                        let affix = tree.affixes[index]
+                        guard fits(rootWord.count - affix.strip.count + affix.add.count), tree.appendAdded(index, to: rootWord, into: &form) else { continue }
+                        offer(form)
+                    }
                 }
             }
             if left <= 0 || work <= 0 { break }
@@ -73,9 +64,7 @@ struct SpellingSimilarity {
             mask |= 1 &<< UInt64(bit)
             if i > 0 { wantedBigrams |= SpellingWords.bigramBit(wanted[i - 1], letter) }
             let place: Int
-            if slotPlace[bit] != 0, slotLetter[bit] == letter {
-                place = Int(slotPlace[bit])
-            } else if let found = unique.firstIndex(of: letter) {
+            if let found = unique.firstIndex(of: letter) {
                 place = found + 1
             } else {
                 unique.append(letter)
@@ -139,8 +128,7 @@ struct SpellingSimilarity {
             }
         }
         var floor = 0, floorWord = Int.max
-        let deltas = [0, -1, 1, -2, -3, 2, -4, -5, 3, -6, -7, -8]
-        for delta in deltas {
+        for delta in [0, -1, 1, -2, -3, 2, -4, -5, 3, -6, -7, -8] {
             let length = wantedCount + delta
             guard length >= 1, length <= maxStoredLen else { continue }
             let bucketStart = simBuckets[length], bucketEnd = simBuckets[length + 1]
@@ -167,61 +155,31 @@ struct SpellingSimilarity {
                 let index = Int(simWords[pos])
                 let wordStart = Int(ends[index] & endMask)
                 var last = placeOf(letters[wordStart])
-                var score = 0
-                if last == firstGoal {
-                    score = 1
-                    var offset = 1
-                    let prefixLimit = min(length, wantedCount)
-                    while offset < prefixLimit {
-                        let place = placeOf(letters[wordStart &+ offset])
-                        if (fastShift ? (follows[last] & (1 &<< UInt64(place))) : (follows[last] & (1 << UInt64(place)))) != 0 { score &+= 3 }
-                        last = place
-                        if place != goal[offset] {
-                            offset &+= 1
-                            break
-                        }
-                        score &+= 1
-                        offset &+= 1
-                    }
-                    while offset < length {
-                        let place = placeOf(letters[wordStart &+ offset])
-                        if (fastShift ? (follows[last] & (1 &<< UInt64(place))) : (follows[last] & (1 << UInt64(place)))) != 0 { score &+= 3 }
-                        last = place
-                        offset &+= 1
-                    }
-                } else {
-                    for offset in 1 ..< length {
-                        let place = placeOf(letters[wordStart &+ offset])
-                        if (fastShift ? (follows[last] & (1 &<< UInt64(place))) : (follows[last] & (1 << UInt64(place)))) != 0 { score &+= 3 }
-                        last = place
-                    }
+                var score = last == firstGoal ? 1 : 0
+                var same = last == firstGoal ? min(length, wantedCount) : 0
+                for offset in 1 ..< length {
+                    let place = placeOf(letters[wordStart &+ offset])
+                    if (fastShift ? (follows[last] & (1 &<< UInt64(place))) : (follows[last] & (1 << UInt64(place)))) != 0 { score &+= 3 }
+                    last = place
+                    if offset < same { if place == goal[offset] { score &+= 1 } else { same = 0 } }
                 }
                 score = score &* 4 &- pen
                 guard score > floor || (ranked.count == Self.mostRoots && score == floor && index < floorWord) else { continue }
                 if ranked.count < Self.mostRoots {
                     ranked.append((index, score))
-                    if ranked.count == Self.mostRoots {
-                        for i in (0 ..< Self.mostRoots / 2).reversed() { siftDown(i) }
-                        floor = ranked[0].score
-                        floorWord = ranked[0].word
-                        minBigrams = neededBigrams(floor, pen)
-                        if minBigrams > maxPossibleBigrams { break }
-                        maxStrange = minBigrams == 0 ? 2 : min(2, maxPossibleBigrams - minBigrams)
-                        maxMiss = maxPossibleBigrams - minBigrams
-                    }
+                    guard ranked.count == Self.mostRoots else { continue }
+                    for i in (0 ..< Self.mostRoots / 2).reversed() { siftDown(i) }
                 } else {
                     ranked[0] = (index, score)
                     siftDown(0)
-                    let newFloor = ranked[0].score
-                    floorWord = ranked[0].word
-                    if newFloor != floor {
-                        floor = newFloor
-                        minBigrams = neededBigrams(floor, pen)
-                        if minBigrams > maxPossibleBigrams { break }
-                        maxStrange = minBigrams == 0 ? 2 : min(2, maxPossibleBigrams - minBigrams)
-                        maxMiss = maxPossibleBigrams - minBigrams
-                    }
                 }
+                floorWord = ranked[0].word
+                guard ranked[0].score != floor else { continue }
+                floor = ranked[0].score
+                minBigrams = neededBigrams(floor, pen)
+                if minBigrams > maxPossibleBigrams { break }
+                maxStrange = minBigrams == 0 ? 2 : min(2, maxPossibleBigrams - minBigrams)
+                maxMiss = maxPossibleBigrams - minBigrams
             }
         }
         ranked.sort { $0.score == $1.score ? $0.word < $1.word : $0.score > $1.score }

@@ -3,19 +3,10 @@ import XCTest
 @testable import LoomCore
 
 final class LoopKeyDefaultTests: XCTestCase {
-    private func runtime(_ source: String) throws -> LoomRuntime {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        return LoomRuntime(document: doc, trust: .app)
-    }
-
     private func loop(_ runtime: LoomRuntime) -> Element? {
         var found: Element?
         runtime.root.forEachDescendant { if found == nil, $0.kind == .forEach { found = $0 } }
         return found
-    }
-
-    private func record(_ fields: [String: Value]) -> Value {
-        .record(LoomRecord(fields))
     }
 
     func testRecordsWithAnIdKeepTheirRowsWhenOtherFieldsChange() throws {
@@ -23,11 +14,11 @@ final class LoopKeyDefaultTests: XCTestCase {
         state marks = []
         ZStack { for m in marks { Rect().frame(width: 4, height: 4).offset(x: m.x, y: 0).animation(0.2) } }
         """)
-        rt.set("marks", .list([record(["id": .int(7), "x": .double(1)]), record(["id": .int(9), "x": .double(2)])]))
+        rt.set("marks", .list([recordValue(["id": .int(7), "x": .double(1)]), recordValue(["id": .int(9), "x": .double(2)])]))
         _ = rt.flush()
         let before = loop(rt)?.children ?? []
         XCTAssertEqual(before.map(\.key), [.int(7), .int(9)])
-        rt.set("marks", .list([record(["id": .int(9), "x": .double(5)]), record(["id": .int(7), "x": .double(3)])]))
+        rt.set("marks", .list([recordValue(["id": .int(9), "x": .double(5)]), recordValue(["id": .int(7), "x": .double(3)])]))
         _ = rt.flush()
         let after = loop(rt)?.children ?? []
         XCTAssertEqual(after.count, 2)
@@ -69,7 +60,7 @@ final class LoopKeyDefaultTests: XCTestCase {
         state items = []
         VStack { for item in items { Text(item.value) } }
         """)
-        rt.set("items", .list([record(["key": .string("a"), "value": .string("1")]), record(["key": .string("b"), "value": .string("2")])]))
+        rt.set("items", .list([recordValue(["key": .string("a"), "value": .string("1")]), recordValue(["key": .string("b"), "value": .string("2")])]))
         _ = rt.flush()
         XCTAssertEqual(loop(rt)?.children.map(\.key), [.string("a"), .string("b")])
     }
@@ -79,11 +70,11 @@ final class LoopKeyDefaultTests: XCTestCase {
         state marks = []
         ZStack { for m in marks { Image(m.n).frame(width: 4, height: 4).offset(x: m.x, y: m.y) } }
         """)
-        rt.set("marks", .list([record(["n": .string("a"), "x": .double(1), "y": .double(0)])]))
+        rt.set("marks", .list([recordValue(["n": .string("a"), "x": .double(1), "y": .double(0)])]))
         _ = rt.flush()
         let before = loop(rt)?.children ?? []
         XCTAssertEqual(before.map(\.key), [.int(0)])
-        rt.set("marks", .list([record(["n": .string("a"), "x": .double(10), "y": .double(4)])]))
+        rt.set("marks", .list([recordValue(["n": .string("a"), "x": .double(10), "y": .double(4)])]))
         _ = rt.flush()
         let after = loop(rt)?.children ?? []
         XCTAssertEqual(after.count, 1)
@@ -111,7 +102,7 @@ final class LoopKeyDefaultTests: XCTestCase {
         state items = []
         VStack { for item in items key item.name { Text(item.name) } }
         """)
-        rt.set("items", .list([record(["id": .int(1), "name": .string("x")])]))
+        rt.set("items", .list([recordValue(["id": .int(1), "name": .string("x")])]))
         _ = rt.flush()
         XCTAssertEqual(loop(rt)?.children.map(\.key), [.string("x")])
     }
@@ -139,7 +130,7 @@ final class LoopKeyDefaultTests: XCTestCase {
         state peers: [Peer] = []
         VStack { for p in peers { Text(p.name) } }
         """)
-        rt.set("peers", .list([record(["id": .int(3), "name": .string("a")])]))
+        rt.set("peers", .list([recordValue(["id": .int(3), "name": .string("a")])]))
         _ = rt.flush()
         XCTAssertEqual(loop(rt)?.children.map(\.key), [.int(3)])
         guard let node = rt.document.nodes.first(where: { $0.kind == .forEach }), case let .expr(x)? = node.prop(.key) else { return XCTFail("keyed") }
@@ -170,10 +161,10 @@ final class LoopKeyDefaultTests: XCTestCase {
         state tabs = []
         HStack { for t in tabs { Text(t.title) }.onMove { tabs = tabs } }
         """)
-        rt.set("tabs", .list([record(["title": .string("A")]), record(["title": .string("B")])]))
+        rt.set("tabs", .list([recordValue(["title": .string("A")]), recordValue(["title": .string("B")])]))
         _ = rt.flush()
         let before = loop(rt)?.children ?? []
-        rt.set("tabs", .list([record(["title": .string("B")]), record(["title": .string("A")])]))
+        rt.set("tabs", .list([recordValue(["title": .string("B")]), recordValue(["title": .string("A")])]))
         _ = rt.flush()
         let after = loop(rt)?.children ?? []
         XCTAssertTrue(after[0] === before[1])

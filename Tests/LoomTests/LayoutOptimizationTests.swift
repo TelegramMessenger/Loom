@@ -161,14 +161,13 @@ final class LayoutOptimizationTests: XCTestCase {
         ]
         let size = CGSize(width: 240, height: 72)
         for (margin, vertical) in cases {
-            let document = try LoomCompiler.compile("""
+            let runtime = try loomRuntime("""
             state inset = 10
             VStack(spacing: 0, alignment: .leading) {
                 Rect().fillWidth().frame(height: 60 - \(vertical) * inset).margin(\(margin))
                 Rect().frame(width: 70, height: 12)
             }
             """)
-            let runtime = LoomRuntime(document: document)
             let engine = LayoutEngine(measurer: Measurer())
             engine.layout(runtime.root, in: size)
             let row = runtime.root.layoutChildren[0]
@@ -413,7 +412,7 @@ final class LayoutOptimizationTests: XCTestCase {
         ]
         let size = CGSize(width: 200, height: 100)
         for (alternatives, selectedGrows) in variants {
-            let document = try LoomCompiler.compile("""
+            let runtime = try loomRuntime("""
             state flexible = false
             VStack(spacing: 0) {
                 ViewThatFits {
@@ -422,7 +421,6 @@ final class LayoutOptimizationTests: XCTestCase {
                 Spacer()
             }
             """)
-            let runtime = LoomRuntime(document: document)
             let engine = LayoutEngine(measurer: Measurer())
             engine.layout(runtime.root, in: size)
             let fits = runtime.root.layoutChildren[0]
@@ -442,7 +440,7 @@ final class LayoutOptimizationTests: XCTestCase {
     }
 
     func testFitAlternativesKeepTheirFramesWhenHidden() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state wide = false
         state hide = false
         ViewThatFits {
@@ -450,7 +448,6 @@ final class LayoutOptimizationTests: XCTestCase {
             Text("bb").frame(minWidth: 16).hidden(hide)
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let fits = try XCTUnwrap(runtime.root)
         XCTAssertEqual(fits.children.count, 2)
         let first = try XCTUnwrap(fits.children.first)
@@ -482,13 +479,12 @@ final class LayoutOptimizationTests: XCTestCase {
     }
 
     func testTextCallbacksKeepTheirOrderAcrossReentrantMeasurementAndPlacement() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         VStack {
             Text("outer").frame(width: 17.5).padding(h: 1.25)
             Text("inner")
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let outer = runtime.root.children[0], inner = runtime.root.children[1]
         let measurer = Measurer()
         let engine = LayoutEngine(measurer: measurer)
@@ -585,18 +581,16 @@ final class LayoutOptimizationTests: XCTestCase {
             ("margin larger than frame", "top: 9, leading: 13", CGRect(x: 16, y: 13, width: 0, height: 0))
         ]
         for test in cases {
-            let document = try LoomCompiler.compile("Text(\"margin\").margin(\(test.margin))")
-            let runtime = LoomRuntime(document: document)
+            let runtime = try loomRuntime("Text(\"margin\").margin(\(test.margin))")
             engine.place(runtime.root, frame)
             XCTAssertEqual(runtime.root.frame, test.expected, test.name)
         }
     }
 
     func testTextPlacementKeepsInfiniteWidthAndAppliesMarginBeforePadding() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         Text("wide").padding(h: 2.25, v: 1).margin(top: 1.5, leading: 3.25, bottom: 2.5, trailing: 4.75)
         """)
-        let runtime = LoomRuntime(document: document)
         let text = try XCTUnwrap(runtime.root)
         let measurer = Measurer()
         let engine = LayoutEngine(measurer: measurer)
@@ -617,12 +611,11 @@ final class LayoutOptimizationTests: XCTestCase {
     }
 
     func testImageCallbacksAndPaddedScrollFrames() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         ScrollView(.horizontal) {
             Image("icon").frame(width: 80).padding(h: 1.25, v: 0.5)
         }.padding(h: 2, v: 1.5)
         """)
-        let runtime = LoomRuntime(document: document)
         let scroll = try XCTUnwrap(runtime.root)
         let image = try XCTUnwrap(scroll.children.first)
         let measurer = Measurer()

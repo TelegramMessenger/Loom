@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PointerLockTests: XCTestCase {
+final class PointerLockTests: ScreenTestCase {
     private final class Mouse {
         var moves: [CGSize] = []
         var locks = 0
@@ -21,8 +21,7 @@ final class PointerLockTests: XCTestCase {
         }
     }
 
-    private let size = CGSize(width: 200, height: 200), mouse = Mouse()
-    private var events: [String] = []
+    private let mouse = Mouse()
 
     override func setUp() {
         PointerLock.capture = mouse.capture
@@ -53,12 +52,8 @@ final class PointerLockTests: XCTestCase {
     """
 
     private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         screen.painter.isActive = { true }
-        screen.emitted = { [unowned self] name, arguments in
-            events.append(([name] + arguments.map(\.text)).joined(separator: " "))
-            return true
-        }
         Desktop.screen = screen
         draw(0)
         return screen
@@ -119,6 +114,16 @@ final class PointerLockTests: XCTestCase {
         draw(0.3)
         XCTAssertEqual(take(), ["look 3 0 true"])
         XCTAssertEqual(screen.runtime.value(of: "look")?.asList?.first?.asDouble, 23)
+    }
+
+    func testAPressThatTheGameCapturesDoesNotCarryTheWindow() throws {
+        let window = HostWindow(id: 7), drag = Desktop.drag
+        defer { Desktop.drag = drag }
+        var drags = 0
+        Desktop.drag = { drags += 1 }
+        (window.movesByBackground, window.isBorderless) = (true, true)
+        try window.perform { _ = try lock(#"Rect().frame(width: 200, height: 200).onLook { emit("look", dx, dy, locked) }"#) }
+        XCTAssertEqual(drags, 0)
     }
 
     func testClicksLandWhereTheLockBegan() throws {
@@ -263,7 +268,7 @@ final class PointerLockTests: XCTestCase {
 
     func testANestedScreenLocksAtItsOwnPlace() throws {
         let parent = try open("VStack(spacing: 0) { Rect().frame(width: 200, height: 100); Media(\"game\").frame(width: 200, height: 100) }")
-        let child = try Screen(document: LoomCompiler.compile("Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }.onTap { emit(\"tap\") }"), title: "", size: size, state: [:])
+        let child = try make("Rect().frame(width: 200, height: 100).onLook { emit(\"look\", dx, dy, locked) }.onTap { emit(\"tap\") }")
         child.painter.isActive = { true }
         child.emitted = parent.emitted
         parent.embedded = { $0 == "game" ? child : nil }

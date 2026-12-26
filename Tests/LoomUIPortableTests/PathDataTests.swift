@@ -37,6 +37,16 @@ final class PathDataTests: XCTestCase {
         ])
     }
 
+    func testCloseReopensAtTheStartWithoutReflectingThePreviousCurve() throws {
+        XCTAssertNil(parse("ZM1 2"))
+        let path = try XCTUnwrap(parse("M1\u{0C}2q3 4 5 6zt2 3 4 5"))
+        XCTAssertEqual(path.steps.joined(), "MQZMQQ")
+        XCTAssertEqual(path.points.suffix(5), [
+            CGPoint(x: 1, y: 2), CGPoint(x: 1, y: 2), CGPoint(x: 3, y: 5),
+            CGPoint(x: 5, y: 8), CGPoint(x: 7, y: 10)
+        ])
+    }
+
     func testArcsEndExactlyOnTheirPoint() throws {
         let half = try XCTUnwrap(parse("M0 0 A10 10 0 0 1 20 0"))
         XCTAssertEqual(half.steps.joined(), "MCC")

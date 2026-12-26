@@ -25,16 +25,7 @@ public struct LoomHapticBudget: Equatable {
     public var tapsPerSecond: Int
     public var patternTaps: Int
     public var patternSeconds: Double
-    public var minimumGapSeconds: Double
-
-    public init(actionSeconds: Double?, callsPerAction: Int, tapsPerSecond: Int, patternTaps: Int, patternSeconds: Double, minimumGapSeconds: Double = 0.02) {
-        self.actionSeconds = actionSeconds
-        self.callsPerAction = callsPerAction
-        self.tapsPerSecond = tapsPerSecond
-        self.patternTaps = patternTaps
-        self.patternSeconds = patternSeconds
-        self.minimumGapSeconds = minimumGapSeconds
-    }
+    public var minimumGapSeconds: Double = 0.02
 
     public static let plugin = LoomHapticBudget(actionSeconds: 2, callsPerAction: 4, tapsPerSecond: 8, patternTaps: 8, patternSeconds: 1)
     public static let app = LoomHapticBudget(actionSeconds: nil, callsPerAction: .max, tapsPerSecond: 30, patternTaps: 16, patternSeconds: 2)
@@ -47,11 +38,6 @@ public struct LoomHapticBudget: Equatable {
 public struct LoomHapticStep: Equatable {
     public var kind: LoomHapticKind
     public var delay: Double
-
-    public init(kind: LoomHapticKind, delay: Double) {
-        self.kind = kind
-        self.delay = delay
-    }
 }
 
 public struct LoomHapticGate: Equatable {

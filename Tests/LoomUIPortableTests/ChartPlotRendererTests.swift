@@ -1,5 +1,5 @@
 import Foundation
-import LoomCore
+@testable import LoomCore
 @testable import LoomUI
 import XCTest
 
@@ -61,9 +61,7 @@ final class ChartPlotRendererTests: XCTestCase {
     private func settle(_ queue: DispatchQueue) {
         for _ in 0 ..< 3 {
             queue.sync {}
-            let drained = expectation(description: "main queue")
-            DispatchQueue.main.async { drained.fulfill() }
-            wait(for: [drained], timeout: 10)
+            awaitMain()
         }
     }
 

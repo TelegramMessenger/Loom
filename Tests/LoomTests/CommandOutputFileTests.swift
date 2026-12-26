@@ -6,9 +6,7 @@ final class CommandOutputFileTests: XCTestCase {
     private func fixture() throws -> (URL, URL) {
         let executable = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("loomc")
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: executable.path), "loomc is not built beside the test bundle")
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-output-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         return (executable, folder)
     }
 

@@ -69,15 +69,6 @@ final class MeshGradientTests: XCTestCase {
         return SIMD3(min(out.x, 1), min(out.y, 1), min(out.z, 1))
     }
 
-    private func bytes(_ image: CGImage) -> [UInt8] {
-        let w = image.width, h = image.height
-        var out = [UInt8](repeating: 0, count: w * h * 4)
-        let ctx = CGContext(data: &out, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.setBlendMode(.copy)
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return out
-    }
-
     private func hex(_ value: Int) -> Value {
         .string(String(format: "#%06X", value))
     }
@@ -144,8 +135,7 @@ final class MeshGradientTests: XCTestCase {
             .frame(width: 40, height: 30).animation(duration: 0.3, curve: "easeInOut").id("bg")
         """, trust: .user)
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 40, height: 30), trust: .user, rendersInitially: false)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame, style: [.titled])
         view.adoptBacking(of: window)
         window.contentView = view
         defer { window.close() }
@@ -176,8 +166,7 @@ final class MeshGradientTests: XCTestCase {
 
     @MainActor private func windowed(_ document: Document, width: CGFloat, height: CGFloat, fps: Int) throws -> (LoomView, LoomTestAnimationClock, NSWindow) {
         let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: width, height: height), trust: .user, rendersInitially: false)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame, style: [.titled])
         view.adoptBacking(of: window)
         window.contentView = view
         return (view, try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: fps)), window)

@@ -385,9 +385,7 @@ final class WindowFrameLinksTests: XCTestCase {
         XCTAssertFalse(host.frames.isRunning)
         window.frameScreen = host.frames
         XCTAssertTrue(host.frames.isRunning)
-        let pause = expectation(description: "pause")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { pause.fulfill() }
-        wait(for: [pause], timeout: 5)
+        awaitMain(after: 0.08)
         XCTAssertEqual(ticks, 0)
         host.draw(3, at: 60)
         XCTAssertEqual(ticks, 3)

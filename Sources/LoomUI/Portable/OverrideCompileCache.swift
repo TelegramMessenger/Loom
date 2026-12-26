@@ -64,8 +64,6 @@ public final class LoomOverrideCompileCache {
     private var sourceBytes = 0
     private var compileCount = 0
 
-    public init() {}
-
     public var compiles: Int {
         lock.lock()
         defer { lock.unlock() }

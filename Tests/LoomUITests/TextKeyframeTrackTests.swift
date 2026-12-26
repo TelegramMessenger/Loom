@@ -5,20 +5,11 @@ import XCTest
 @testable import LoomUI
 
 @MainActor
-final class TextKeyframeTrackTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class TextKeyframeTrackTests: LoomUITestCase {
     private func make(_ source: String) throws -> (LoomView, LoomTestAnimationClock, TextLayer) {
         let doc = try Document(data: LoomCompiler.compile("ZStack(alignment: .topLeading) { \(source) }").encoded())
         let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 200, height: 80), rendersInitially: false)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame, style: [.titled])
         view.adoptBacking(of: window)
         window.contentView = view
         windows.append(window)
@@ -69,9 +60,7 @@ final class TextKeyframeTrackTests: XCTestCase {
     }
 
     func testRemovingTheTrackShowsTheTextAgain() throws {
-        let doc = try Document(data: LoomCompiler.compile("state on = true\non stop { on = false }\nZStack { Text(\"A\").keyframes(text: on ? [\"B\", \"C\"] : [], duration: 5).id(\"t\") }").encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 200, height: 80))
-        view.updateNow()
+        let view = try rendered("state on = true\non stop { on = false }\nZStack { Text(\"A\").keyframes(text: on ? [\"B\", \"C\"] : [], duration: 5).id(\"t\") }", width: 200, height: 80, encoded: true)
         var layer: TextLayer?
         view.runtime.root.forEachDescendant { if $0.style.id == "t" { layer = $0.renderObject as? TextLayer } }
         XCTAssertNotNil(layer?.textTrack)
@@ -83,10 +72,8 @@ final class TextKeyframeTrackTests: XCTestCase {
     }
 
     private func plain(_ source: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 300, height: 80))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let view = try loomView(source, width: 300, height: 80, encoded: true)
+        let window = makeWindow(frame: view.frame, style: [.titled])
         view.adoptBacking(of: window)
         window.contentView = view
         windows.append(window)
@@ -144,8 +131,7 @@ final class TextKeyframeTrackTests: XCTestCase {
         """
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let rain = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 300, height: 60), rendersInitially: false)
-        let window = NSWindow(contentRect: rain.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: rain.frame, style: [.titled])
         rain.adoptBacking(of: window)
         window.contentView = rain
         windows.append(window)

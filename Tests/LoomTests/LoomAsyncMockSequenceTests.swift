@@ -5,9 +5,7 @@ import XCTest
 
 final class LoomAsyncMockSequenceTests: XCTestCase {
     func testAsyncMocksRouteEachSequenceEntryToReplyOrCatch() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-async-mocks-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try """
         import api
         state status = "initial"
@@ -70,9 +68,7 @@ final class LoomAsyncMockSequenceTests: XCTestCase {
     }
 
     func testAsyncTwinOfAnActionTakesTheScenarioMock() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-async-twin-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try """
         import api
         state picked = "none"
@@ -119,9 +115,7 @@ final class LoomAsyncMockSequenceTests: XCTestCase {
     }
 
     func testAwaitedSleepRunsOnTheTestClock() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-async-sleep-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try """
         import time
         state status = "idle"
@@ -149,9 +143,7 @@ final class LoomAsyncMockSequenceTests: XCTestCase {
     }
 
     func testAwaitTimeoutRunsOnTheTestClock() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-async-timeout-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try """
         import time
         state status = "idle"

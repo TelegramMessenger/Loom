@@ -7,12 +7,7 @@ final class EditorLineIndexTests: XCTestCase {
     func testFormatKeepsCaretOnIndentedLine() throws {
         for separator in ["\n", "\r\n"] {
             let source = ["VStack {", " Text(\"🐈\")", " Text(\"Target\")", "}"].joined(separator: separator)
-            let suite = "EditorLineIndexTests.\(UUID().uuidString)"
-            let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-            defer { defaults.removePersistentDomain(forName: suite) }
-            var config = LoomEditorConfiguration(title: "Example", source: source, context: LoomUIContext(theme: .light, localize: { $0 }))
-            config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
-            let editor = LoomEditorView(config)
+            let editor = try LoomEditorView(editorConfiguration("Example", source))
             let caret = (source as NSString).range(of: "Target").location
             editor.codeView.setSelectedRange(NSRange(location: caret, length: 0))
             editor.format()
@@ -34,13 +29,7 @@ final class EditorLineIndexTests: XCTestCase {
 
     func testRealEditsKeepUTF16LineOffsetsInSync() throws {
         let source = "VStack {\r\n  Text(\"👩🏽‍💻abc\")\r\n  Text(\"Other\")\n}\n"
-        let suite = "EditorLineIndexTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: "Example", source: source, context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
-        config.compilesSource = false
-        let editor = LoomEditorView(config)
+        let editor = try LoomEditorView(editorConfiguration("Example", source, compiles: false))
 
         for (old, new) in [("abc", "a"), ("👩🏽‍💻", "é"), ("Other", "abc"), ("\r\n", ""),
                            ("abc", "abc\r\nnew"), ("}\n", "}")] {

@@ -1,7 +1,7 @@
 import Foundation
 
-public enum LoomContentsGravity: UInt8, Equatable, Sendable {
-    case resize, aspect, fill, center, left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight
+public enum LoomContentsGravity: String, Sendable {
+    case resize, aspect = "resizeAspect", fill = "resizeAspectFill", center, left, right, top, bottom, topLeft, topRight, bottomLeft, bottomRight
 }
 
 public enum LoomContentsOverflow {

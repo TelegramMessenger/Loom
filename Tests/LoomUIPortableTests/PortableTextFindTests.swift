@@ -258,9 +258,7 @@ final class PortableTextFindTests: XCTestCase {
         view.advanceScrolling()
         XCTAssertFalse(view.isCurrent(snapshot))
         view.advanceScrolling()
-        let turn = expectation(description: "the next turn")
-        DispatchQueue.main.async { turn.fulfill() }
-        wait(for: [turn], timeout: 5)
+        awaitMain()
         XCTAssertEqual(calls, 1)
     }
 
@@ -525,9 +523,7 @@ final class PortableTextFindTests: XCTestCase {
         view.updateNow()
         view.renderedRowsDidChange()
         XCTAssertEqual(surface.highlights.count, 1)
-        let turn = expectation(description: "the next turn")
-        DispatchQueue.main.async { turn.fulfill() }
-        wait(for: [turn], timeout: 5)
+        awaitMain()
         XCTAssertEqual(calls, 1)
         XCTAssertTrue(surface.highlights.isEmpty)
         view.onRenderedTextInvalidated = nil
@@ -543,9 +539,7 @@ final class PortableTextFindTests: XCTestCase {
         XCTAssertTrue(view.setFindHighlights(view.renderedTextSnapshot().matches("one"), color: color, selectedColor: color))
         view.updateNow()
         XCTAssertTrue(view.setFindHighlights(view.renderedTextSnapshot().matches("one"), color: color, selectedColor: color))
-        let turn = expectation(description: "the next turn")
-        DispatchQueue.main.async { turn.fulfill() }
-        wait(for: [turn], timeout: 5)
+        awaitMain()
         XCTAssertEqual(calls, 1)
         XCTAssertEqual(surface.highlights.count, 1)
     }

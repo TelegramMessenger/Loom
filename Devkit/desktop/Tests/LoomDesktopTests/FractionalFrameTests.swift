@@ -1,34 +1,21 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
 
-final class FractionalFrameTests: XCTestCase {
-    private struct Film {
-        let frame: (Double) -> Void
-        let step: (Int) -> Bool
-    }
-
-    private static var film: Film?
-    private let size = CGSize(width: 64, height: 44)
+final class FractionalFrameTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 64, height: 44) }
 
     private func draw(_ source: String, _ scale: Double, reuses: Bool = true, act: @escaping (Screen, Int) -> Bool = { _, _ in false }) throws -> TestPNG.Picture {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         var time = 0.0
         screen.painter.reusesRows = reuses
         screen.clock.uptime = { time }
-        Self.film = Film(frame: { [size] in screen.frame(size, scale: $0, time: time) }, step: { step in
+        return try XCTUnwrap(TestPNG.decode(captureData(size, scale, frame: { [size] in screen.frame(size, scale: $0, time: time) }, step: { step in
             time = Double(step + 1) / 60
             return act(screen, step)
-        })
-        defer { Self.film = nil }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), Float(scale), { _, _, scale, _ in FractionalFrameTests.film?.frame(Double(scale)) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { FractionalFrameTests.film?.step(Int($0)) ?? false }))
-        return try XCTUnwrap(TestPNG.decode(try Data(contentsOf: file)))
+        })))
     }
 
     private func page(_ view: String) -> String {
@@ -199,7 +186,7 @@ final class FractionalFrameTests: XCTestCase {
     }
 
     func testThePointerMeetsTheFractionalFrame() throws {
-        let screen = try Screen(document: LoomCompiler.compile(page("Rect().fill(\"#d02020\").frame(width: 40.796, height: 22.4).pixelSnap(false).id(\"box\")")), title: "", size: size, state: [:])
+        let screen = try make(page("Rect().fill(\"#d02020\").frame(width: 40.796, height: 22.4).pixelSnap(false).id(\"box\")"))
         _ = screen.session.layout(in: size)
         func meets(_ x: Double) -> Bool { screen.hit(CGPoint(x: x, y: 20)) { $0.style.id == "box" } != nil }
         XCTAssertEqual([11.55, 11.65, 52.35, 52.45].map(meets), [false, true, true, false])

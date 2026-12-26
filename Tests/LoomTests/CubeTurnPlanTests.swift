@@ -12,7 +12,7 @@ final class CubeTurnPlanTests: XCTestCase {
         XCTAssertEqual(times.last, 1)
         for i in forward.indices {
             let time = (times[i] + times[i + 1]) / 2
-            let expected = CGFloat(LoomResidualCurve.bezier(time, 0.42, 0, 0.58, 1))
+            let expected = CGFloat(LoomAnimationTiming.bezier(0.42, 0, 0.58, 1, time))
             XCTAssertEqual(forward[i], expected, accuracy: 0.000001)
             XCTAssertEqual(reverse[i], 1 - expected, accuracy: 0.000001)
         }

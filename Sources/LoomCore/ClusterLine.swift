@@ -259,7 +259,7 @@ public final class LoomClusterLine: LoomLineGeometry {
                 ? glyphs[last].trailingEdge : 0
             return LoomLineCaret(primary: edge, secondary: edge)
         }
-        let position = logical.orderedFirstIndex { NSMaxRange(glyphs[$0].range) > index }
+        let position = logical.prefixEnd { NSMaxRange(glyphs[$0].range) <= index }
         let glyph = glyphs[logical[position]]
         guard glyph.range.location <= index else { return LoomLineCaret(primary: 0, secondary: 0) }
         let isBoundary = glyph.range.location == index && position > 0
@@ -730,11 +730,11 @@ public struct LoomClusterBreaker {
     }
 
     private func index(at location: Int) -> Int {
-        clusters.orderedFirstIndex { NSMaxRange($0.range) > location }
+        clusters.prefixEnd { NSMaxRange($0.range) <= location }
     }
 
     private func isRightToLeft(atCluster cluster: Int) -> Bool {
-        let paragraph = paragraphs.orderedFirstIndex { $0.end > cluster }
+        let paragraph = paragraphs.prefixEnd { $0.end <= cluster }
         return paragraph < paragraphs.count && paragraphs[paragraph].isRightToLeft
     }
 
@@ -858,7 +858,7 @@ public struct LoomClusterText {
             clusters.append(.init(range: range, advance: advance, direction: kind.direction, isWhitespace: kind.isWhitespace,
                                   isTab: kind.direction == .tab, style: style, hasColor: hasColor))
         }
-        var first = selection.location == 0 ? 0 : runs.orderedFirstIndex { NSMaxRange($0.range) > selection.location }
+        var first = selection.location == 0 ? 0 : runs.prefixEnd { NSMaxRange($0.range) <= selection.location }
         while first < runs.count, runs[first].range.location < NSMaxRange(selection) {
             let style = styles[first]
             var last = first

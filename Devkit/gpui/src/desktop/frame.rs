@@ -1,4 +1,4 @@
-use super::window;
+use super::{carry, panes, window, wm};
 use gpui::{
     App, BorderStyle, Bounds, CursorStyle, Decorations, Hitbox, HitboxBehavior, Hsla, MouseButton, PathBuilder, Pixels, Point, ResizeEdge, Rgba, SharedString,
     TextAlign, TextRun, Tiling, TruncateFrom, Window, WindowButton, WindowButtonLayout, fill, font, outline, point, px, rgba, size,
@@ -19,6 +19,7 @@ const TITLE: f32 = 14.;
 pub struct Shape {
     tiling: Tiling,
     maximized: bool,
+    bare: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -54,15 +55,17 @@ pub fn swap(kept: &mut Kept) {
     kept.held = HELD.replace(kept.held);
 }
 
-fn shape(decorations: Decorations, maximized: bool, fullscreen: bool) -> Option<Shape> {
+fn shape(decorations: Decorations, maximized: bool, fullscreen: bool, bare: bool) -> Option<Shape> {
     match decorations {
-        Decorations::Client { tiling } if !fullscreen => Some(Shape { tiling, maximized }),
-        _ => None,
+        _ if fullscreen => None,
+        Decorations::Client { tiling } => Some(Shape { tiling, maximized, bare }),
+        Decorations::Server => bare.then_some(Shape { tiling: Tiling::default(), maximized, bare }),
     }
 }
 
 pub fn begin(window: &Window) {
-    SHAPE.set(shape(window.window_decorations(), window.is_maximized(), window.is_fullscreen()));
+    let bare = cfg!(any(test, not(target_os = "macos"))) && wm::is_bare(panes::current());
+    SHAPE.set(shape(window.window_decorations(), window.is_maximized(), window.is_fullscreen(), bare));
     ASKED.set(false);
 }
 
@@ -75,11 +78,11 @@ pub fn loom_host_frame_inset(title: char_p::Ref<'_>, color: u32) -> f32 {
         }
     });
     COLOR.set(color);
-    SHAPE.get().map_or(0., |_| BAR)
+    SHAPE.get().filter(|shape| !shape.bare).map_or(0., |_| BAR)
 }
 
 fn shown() -> Option<Shape> {
-    SHAPE.get().filter(|_| ASKED.get())
+    SHAPE.get().filter(|shape| shape.bare || ASKED.get())
 }
 
 fn edge(position: Point<Pixels>, extent: gpui::Size<Pixels>, shape: Shape) -> Option<ResizeEdge> {
@@ -116,6 +119,9 @@ fn buttons(width: Pixels, layout: WindowButtonLayout) -> impl Iterator<Item = (W
 }
 
 fn part(position: Point<Pixels>, extent: gpui::Size<Pixels>, shape: Shape, layout: WindowButtonLayout) -> Option<Part> {
+    if shape.bare {
+        return edge(position, extent, shape).map(Part::Edge);
+    }
     if let Some((button, _)) = (position.y < px(BAR)).then(|| buttons(extent.width, layout).find(|(_, bounds)| bounds.contains(&position))).flatten() {
         return Some(Part::Button(button));
     }
@@ -133,10 +139,10 @@ fn found(position: Point<Pixels>, window: &Window, cx: &App) -> Option<Part> {
     part(position, window.viewport_size(), shown()?, layout(cx))
 }
 
-pub fn press(position: Point<Pixels>, button: MouseButton, clicks: usize, window: &mut Window, cx: &App) -> bool {
+pub fn press(position: Point<Pixels>, button: MouseButton, clicks: usize, window: &mut Window, cx: &mut App) -> bool {
     let Some(part) = found(position, window, cx) else { return false };
     match (part, button) {
-        (Part::Edge(edge), MouseButton::Left) => window.start_window_resize(edge),
+        (Part::Edge(edge), MouseButton::Left) => carry::resize(edge, window, cx),
         (Part::Bar, MouseButton::Left) if clicks == 2 => window.zoom_window(),
         (Part::Bar, MouseButton::Right) => window.show_window_menu(position),
         (Part::Bar | Part::Button(_), MouseButton::Left) => HELD.set(Some((part, position))),
@@ -201,7 +207,10 @@ pub fn hitboxes(window: &mut Window, cx: &App) -> Vec<(Hitbox, CursorStyle)> {
     let Some(shape) = shown() else { return Vec::new() };
     let extent = window.viewport_size();
     let (width, height) = (f32::from(extent.width), f32::from(extent.height));
-    let mut zones = vec![(Bounds::new(point(px(0.), px(0.)), size(extent.width, px(BAR))), CursorStyle::Arrow)];
+    let mut zones = Vec::new();
+    if !shape.bare {
+        zones.push((Bounds::new(point(px(0.), px(0.)), size(extent.width, px(BAR))), CursorStyle::Arrow));
+    }
     let strips = [
         (0., CORNER, GRIP, height - 2. * CORNER),
         (width - GRIP, CORNER, GRIP, height - 2. * CORNER),
@@ -213,12 +222,14 @@ pub fn hitboxes(window: &mut Window, cx: &App) -> Vec<(Hitbox, CursorStyle)> {
         (width - CORNER, height - CORNER, CORNER, CORNER),
     ];
     for (x, y, w, h) in strips {
-        let middle = point(px((x + w / 2.).clamp(0., width - 1.)), px((y + h / 2.).clamp(0., height - 1.)));
+        let middle = point(px((x + w / 2.).clamp(0., (width - 1.).max(0.))), px((y + h / 2.).clamp(0., (height - 1.).max(0.))));
         if let Some(found) = edge(middle, extent, shape) {
             zones.push((Bounds::new(point(px(x), px(y)), size(px(w.max(0.)), px(h.max(0.)))), cursor(found)));
         }
     }
-    zones.extend(buttons(extent.width, layout(cx)).map(|(_, bounds)| (bounds, CursorStyle::Arrow)));
+    if !shape.bare {
+        zones.extend(buttons(extent.width, layout(cx)).map(|(_, bounds)| (bounds, CursorStyle::Arrow)));
+    }
     zones.into_iter().map(|(bounds, style)| (window.insert_hitbox(bounds, HitboxBehavior::Normal), style)).collect()
 }
 
@@ -233,6 +244,9 @@ pub fn paint(hitboxes: &[(Hitbox, CursorStyle)], window: &mut Window, cx: &mut A
     let Some(shape) = shown() else { return };
     for (hitbox, style) in hitboxes {
         window.set_cursor_style(*style, hitbox);
+    }
+    if shape.bare {
+        return;
     }
     let extent = window.viewport_size();
     let (background, text) = ink(COLOR.get());
@@ -297,8 +311,19 @@ mod tests {
 
     const EXTENT: gpui::Size<Pixels> = gpui::Size { width: px(900.), height: px(640.) };
 
+    const EDGES: [(f32, f32, ResizeEdge); 8] = [
+        (2., 300., ResizeEdge::Left),
+        (897., 300., ResizeEdge::Right),
+        (450., 2., ResizeEdge::Top),
+        (450., 637., ResizeEdge::Bottom),
+        (2., 2., ResizeEdge::TopLeft),
+        (897., 8., ResizeEdge::TopRight),
+        (8., 637., ResizeEdge::BottomLeft),
+        (888., 637., ResizeEdge::BottomRight),
+    ];
+
     fn free() -> Shape {
-        Shape { tiling: Tiling::default(), maximized: false }
+        Shape { tiling: Tiling::default(), maximized: false, bare: false }
     }
 
     fn close_only() -> WindowButtonLayout {
@@ -312,17 +337,33 @@ mod tests {
     #[test]
     fn only_a_window_that_draws_its_own_frame_has_a_bar_outside_full_screen() {
         let client = Decorations::Client { tiling: Tiling::default() };
-        assert_eq!(shape(client, false, false), Some(free()));
-        assert_eq!(shape(client, true, false), Some(Shape { maximized: true, ..free() }));
-        assert_eq!(shape(client, false, true), None);
-        assert_eq!(shape(Decorations::Server, false, false), None);
+        assert_eq!(shape(client, false, false, false), Some(free()));
+        assert_eq!(shape(client, true, false, false), Some(Shape { maximized: true, ..free() }));
+        assert_eq!(shape(client, false, true, false), None);
+        assert_eq!(shape(Decorations::Server, false, false, false), None);
+    }
+
+    #[test]
+    fn a_window_without_a_border_has_edges_and_no_bar_with_any_window_manager() {
+        let bare = Shape { bare: true, ..free() };
+        for decorations in [Decorations::Client { tiling: Tiling::default() }, Decorations::Server] {
+            assert_eq!(shape(decorations, false, false, true), Some(bare));
+            assert_eq!(shape(decorations, false, true, true), None);
+        }
+        for (x, y, edge) in EDGES {
+            assert_eq!(at(x, y, bare), Some(Part::Edge(edge)), "{x} {y}");
+        }
+        for (x, y) in [(450., 20.), (882., 18.), (450., 300.)] {
+            assert_eq!(at(x, y, bare), None, "{x} {y}");
+        }
+        SHAPE.set(Some(bare));
+        assert_eq!(loom_host_frame_inset(char_p::new("Film").as_ref(), 0), 0.);
+        SHAPE.set(None);
     }
 
     #[test]
     fn edges_and_corners_resize_and_the_rest_of_the_bar_moves() {
-        use ResizeEdge::*;
-        let edges = [(2., 300., Left), (897., 300., Right), (450., 2., Top), (450., 637., Bottom), (2., 2., TopLeft), (897., 8., TopRight), (8., 637., BottomLeft), (888., 637., BottomRight)];
-        for (x, y, edge) in edges {
+        for (x, y, edge) in EDGES {
             assert_eq!(at(x, y, free()), Some(Part::Edge(edge)), "{x} {y}");
         }
         assert_eq!(at(450., 20., free()), Some(Part::Bar));
@@ -340,7 +381,7 @@ mod tests {
 
     #[test]
     fn a_tiled_window_resizes_only_at_its_free_edges() {
-        let shape = Shape { tiling: Tiling { top: true, left: true, bottom: true, right: false }, maximized: false };
+        let shape = Shape { tiling: Tiling { top: true, left: true, bottom: true, right: false }, ..free() };
         assert_eq!(at(897., 300., shape), Some(Part::Edge(ResizeEdge::Right)));
         assert_eq!(at(897., 2., shape), Some(Part::Edge(ResizeEdge::Right)));
         assert_eq!(at(2., 300., shape), None);

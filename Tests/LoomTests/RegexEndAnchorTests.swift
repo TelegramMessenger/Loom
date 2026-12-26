@@ -4,7 +4,7 @@ import XCTest
 
 final class RegexEndAnchorTests: XCTestCase {
     func testCaptureCanStartAtEndOfInput() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state input = "receipt 🧾"
         state found = false
         state extracted = nil
@@ -22,7 +22,6 @@ final class RegexEndAnchorTests: XCTestCase {
         }
         Text("")
         """)
-        let runtime = LoomRuntime(document: document)
         _ = runtime.handle("run")
         XCTAssertEqual(runtime.value(of: "found"), .bool(true))
         XCTAssertEqual(runtime.value(of: "extracted"), .string(""))

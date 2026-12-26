@@ -4,23 +4,16 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class RetirementFrameTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
+final class RetirementFrameTests: LoomUITestCase {
     override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
         CATransaction.flush()
         super.tearDown()
     }
 
     private func makeView(_ source: String, structural: Double = 0, shown: Bool = false) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        let view = try loomView(source, width: 300, height: 100)
         view.structuralAnimation = structural
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let window = keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 100), deferred: true)
         if shown { window.orderFrontRegardless() }
         view.updateNow()
         CATransaction.flush()
@@ -60,9 +53,7 @@ final class RetirementFrameTests: XCTestCase {
 
     @MainActor private func manualView(_ source: String) throws -> (view: LoomView, clock: LoomTestAnimationClock) {
         let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 100), rendersInitially: false)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        windows.append(window)
+        let window = keepWindow(frame: view.frame, deferred: true)
         view.structuralAnimation = 0.1
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 60))
         window.contentView = view
@@ -347,7 +338,7 @@ final class RetirementFrameTests: XCTestCase {
     }
 
     func testALayerLeavesAtOnceWithoutAWindow() throws {
-        let view = LoomView(document: try LoomCompiler.compile(rows), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
+        let view = try loomView(rows, width: 300, height: 100)
         view.structuralAnimation = 60
         view.updateNow()
         let gone = try XCTUnwrap(view.element(id: "gone")?.renderObject as? LoomLayer)

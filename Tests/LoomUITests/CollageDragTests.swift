@@ -4,27 +4,9 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class CollageDragTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
-    func makeView(_ source: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
-    }
-
+final class CollageDragTests: LoomUITestCase {
     func testDragReadsTheHeldModifiers() throws {
-        let view = try makeView("""
+        let view = try hostedView("""
         state mods = nil
         state free = nil
         Rect().frame(width: 80, height: 60).onDrag { mods = modifiers; free = contains(modifiers, "shift") }.id("tile")
@@ -37,7 +19,7 @@ final class CollageDragTests: XCTestCase {
     }
 
     func testDragReportsTheGrabPointInTheViewsOwnCoordinates() throws {
-        let view = try makeView("""
+        let view = try hostedView("""
         state gx = -1
         state gy = -1
         state last = false
@@ -53,7 +35,7 @@ final class CollageDragTests: XCTestCase {
     }
 
     func testDoubleTapRunsOnTheSecondClickWithThePointInTheViewsOwnCoordinates() throws {
-        let view = try makeView("""
+        let view = try hostedView("""
         state moved = false
         state doubles = 0
         state px = -1
@@ -124,7 +106,7 @@ final class CollageDragTests: XCTestCase {
     """
 
     func testCollageTileLiftsShrinksAroundTheGrabPointAndReorders() throws {
-        let view = try makeView(CollageDragTests.collage)
+        let view = try hostedView(CollageDragTests.collage)
         view.gestureMouseDown(CGPoint(x: 100, y: 50))
         XCTAssertTrue(view.gestureMouseDragged(CGPoint(x: 120, y: 60)))
         let tile = try XCTUnwrap(view.element(id: "t0"))
@@ -143,7 +125,7 @@ final class CollageDragTests: XCTestCase {
     }
 
     func testMovingAKeyLastRaisesItsLayerAboveTheOthers() throws {
-        let view = try makeView("""
+        let view = try hostedView("""
         state order = [0, 1, 2]
         ZStack(alignment: .topLeading) {
             for slot in order key slot { Rect().fill("#3a6ea5").frame(width: 100, height: 100).offset(x: slot * 40).id("r" + str(slot)) }

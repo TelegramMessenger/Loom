@@ -46,7 +46,7 @@ extension GPUIMirror: GPUIDrawnTree {
     }
 
     func drawingArea(of node: GPUILayerState) -> CGRect? {
-        node.drawing.map { overflow(of: node, in: node.box) ?? Self.placed($0.size, $0.gravity, in: node.box) }
+        node.drawing.map { overflow(of: node, in: node.box) ?? LoomContentsOverflow.placed($0.size, gravity: $0.gravity, in: node.box) }
     }
 
     func space(of child: GPUILayerState, in parent: GPUILayerState, _ space: GPUIMirrorSpace) -> GPUIMirrorSpace {
@@ -1159,7 +1159,7 @@ final class GPUIMirror {
     }
 
     private func measureOverflow(of state: GPUILayerState, in bounds: CGRect) -> CGRect? {
-        if let drawing = state.drawing { return Self.placed(drawing.size, drawing.gravity, in: bounds) }
+        if let drawing = state.drawing { return LoomContentsOverflow.placed(drawing.size, gravity: drawing.gravity, in: bounds) }
         guard let contents = state.contents else { return nil }
         return area(of: contents, showing: contents.rect, in: bounds)
     }
@@ -1169,11 +1169,11 @@ final class GPUIMirror {
         let natural = LoomContentsOverflow.naturalSize(pixelWidth: CGFloat(image.width), pixelHeight: CGFloat(image.height),
                                                        contentsRect: part, scale: contents.scale)
         guard natural.width > 0, natural.height > 0 else { return nil }
-        return Self.placed(natural, contents.gravity, in: bounds)
+        return LoomContentsOverflow.placed(natural, gravity: contents.gravity, in: bounds)
     }
 
     private func draw(_ drawing: GPUILayerDrawing, in node: GPUIMirrorNode) {
-        let target = node.space.rect(overflow(of: node.state, in: node.bounds) ?? Self.placed(drawing.size, drawing.gravity, in: node.bounds))
+        let target = node.space.rect(overflow(of: node.state, in: node.bounds) ?? LoomContentsOverflow.placed(drawing.size, gravity: drawing.gravity, in: node.bounds))
         if let text = drawing.value as? GPUIText {
             emit(text, in: target, of: node)
         } else if let scene = drawing.value as? GPUIFlatScene {
@@ -1271,12 +1271,8 @@ final class GPUIMirror {
         let image = placement.image
         let matchesImage = image.map { contents.size.width == CGFloat($0.width) && contents.size.height == CGFloat($0.height) } ?? false
         let cached = !placement.fills && node.state.drawing == nil && matchesImage ? overflow(of: node.state, in: bounds) : nil
-        let target = node.space.rect(placement.fills ? bounds : (cached ?? Self.placed(part.natural, placement.gravity, in: bounds)))
+        let target = node.space.rect(placement.fills ? bounds : (cached ?? LoomContentsOverflow.placed(part.natural, gravity: placement.gravity, in: bounds)))
         return emit(contents, part.source, at: target, in: node, rounded: rounded)
-    }
-
-    static func placed(_ size: CGSize, _ gravity: LoomGravity, in bounds: CGRect) -> CGRect {
-        LoomContentsOverflow.placed(size, gravity: LoomContentsGravity(rawValue: gravity.rawValue) ?? .center, in: bounds)
     }
 
     private func emit(_ contents: GPUIMirrorResources.Shown, _ part: CGRect, at target: CGRect, in node: GPUIMirrorNode, rounded: Bool) -> Bool {
@@ -1321,7 +1317,7 @@ final class GPUIMirror {
         let fresh = resources.picture(video.image, in: node.layer)
         if fresh != nil { videoFrames.drew(video.image, of: node.layer) }
         guard let shown = fresh ?? video.drawn.flatMap({ resources.picture($0, in: node.layer) }) else { return }
-        let target = video.gravity == .resize ? rect : node.space.rect(Self.placed(shown.size, video.gravity, in: node.bounds))
+        let target = video.gravity == .resize ? rect : node.space.rect(LoomContentsOverflow.placed(shown.size, gravity: video.gravity, in: node.bounds))
         let whole = GPUIPicturePart.whole
         if emit(shown, whole, at: target, in: node, rounded: true) { return }
         scoped(.pushClip(rect, node.radii), .popClip) { _ = emit(shown, whole, at: target, in: node, rounded: false) }
@@ -1347,8 +1343,7 @@ final class LoomGPUILayerEdit {
     func open() {
         guard depth > 0, !isOpen else { return }
         isOpen = true
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
     }
 
     func scope<Result>(_ body: () -> Result) -> Result {
@@ -1357,7 +1352,7 @@ final class LoomGPUILayerEdit {
             depth -= 1
             if depth == 0, isOpen {
                 isOpen = false
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
             }
         }
         return body()

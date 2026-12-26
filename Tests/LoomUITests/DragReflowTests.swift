@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-@MainActor final class DragReflowTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+@MainActor final class DragReflowTests: LoomUITestCase {
     private func makeView(anchor: String) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile("""
         state side = 300
@@ -36,10 +28,7 @@ import XCTest
             .record(["id": .int(i), "text": .string("Row \(i) " + String(repeating: "wraps in a narrow list ", count: 1 + i % 7))])
         })], frame: NSRect(x: 0, y: 0, width: 700, height: 480))
         view.lazyKeep = 4
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        windows.append(makeWindow(view, style: [.titled]))
         view.updateNow()
         return view
     }

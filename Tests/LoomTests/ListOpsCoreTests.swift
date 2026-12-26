@@ -869,15 +869,14 @@ final class ListOpsCoreTests: XCTestCase {
     }
 
     private func heightList(_ ids: [Int]) throws -> (LoomRuntime, Element) {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state rows = []
         ScrollView {
             List(spacing: 0) {
                 for row in rows key row.id { Text(row.id).frame(height: row.h) }.rowHeight(row.h)
             }
         }
-        """)
-        let runtime = LoomRuntime(document: document, initialState: ["rows": .list(ids.map(heightRow))], trust: .app)
+        """, state: ["rows": .list(ids.map(heightRow))], trust: .app)
         LayoutEngine(measurer: FixedMeasurer()).layout(runtime.root, in: CGSize(width: 320, height: 480))
         return (runtime, try XCTUnwrap(runtime.lazyForEaches.first))
     }

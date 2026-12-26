@@ -4,9 +4,7 @@ import LoomCoreAnimation
 import LoomCoreAnimationCA
 import LoomGeometry
 
-final class LoomRevealMask: CAShapeLayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-
+final class LoomRevealMask: LoomActionlessShape {
     static func discrete(_ a: CAAnimation) -> CAAnimation {
         if let k = a as? CAKeyframeAnimation {
             k.calculationMode = .discrete
@@ -152,27 +150,7 @@ extension Renderer {
         if let cached = cachedHostInRoot, cached.host === host {
             return cached.origin
         }
-        var x: CGFloat = 0
-        var y: CGFloat = 0
-        var current: CALayer? = host
-        while let node = current, node !== root {
-            let b = node.bounds
-            guard b.origin == .zero else { return nil }
-            if let loom = node as? LoomMotionLayer {
-                guard !loom.modelHasTransform, !loom.modelHasSublayerTransform else { return nil }
-                let pos = node.position
-                x += pos.x - b.width * loom.modelAnchorPoint.x
-                y += pos.y - b.height * loom.modelAnchorPoint.y
-            } else {
-                guard CATransform3DIsIdentity(node.transform), CATransform3DIsIdentity(node.sublayerTransform) else { return nil }
-                let f = node.frame
-                x += f.minX
-                y += f.minY
-            }
-            current = node.superlayer
-        }
-        guard current === root, root.bounds.origin == .zero else { return nil }
-        let origin = CGPoint(x: x, y: y)
+        guard let origin = plainOrigin(of: host, in: root) else { return nil }
         cachedHostInRoot = (host, origin)
         return origin
     }
@@ -189,32 +167,31 @@ extension Renderer {
     }
 
     func layerRect(_ layer: CALayer, in ancestor: CALayer) -> CGRect {
-        let bounds = layer.bounds
-        guard bounds.origin == .zero else { return layer.convert(bounds, to: ancestor) }
+        plainOrigin(of: layer, in: ancestor).map { CGRect(origin: $0, size: layer.bounds.size) } ?? layer.convert(layer.bounds, to: ancestor)
+    }
+
+    private func plainOrigin(of layer: CALayer, in ancestor: CALayer) -> CGPoint? {
         var x: CGFloat = 0
         var y: CGFloat = 0
         var current: CALayer? = layer
         while let node = current, node !== ancestor {
+            let b = node.bounds
+            guard b.origin == .zero else { return nil }
             if let loom = node as? LoomMotionLayer {
-                guard !loom.modelHasTransform, !loom.modelHasSublayerTransform else { return layer.convert(bounds, to: ancestor) }
-                let b = node.bounds
-                guard b.origin == .zero else { return layer.convert(bounds, to: ancestor) }
+                guard !loom.modelHasTransform, !loom.modelHasSublayerTransform else { return nil }
                 let pos = node.position
                 x += pos.x - b.width * loom.modelAnchorPoint.x
                 y += pos.y - b.height * loom.modelAnchorPoint.y
             } else {
-                guard CATransform3DIsIdentity(node.transform), CATransform3DIsIdentity(node.sublayerTransform) else { return layer.convert(bounds, to: ancestor) }
-                let b = node.bounds
-                guard b.origin == .zero else { return layer.convert(bounds, to: ancestor) }
+                guard CATransform3DIsIdentity(node.transform), CATransform3DIsIdentity(node.sublayerTransform) else { return nil }
                 let f = node.frame
                 x += f.minX
                 y += f.minY
             }
             current = node.superlayer
         }
-        guard current === ancestor else { return layer.convert(bounds, to: ancestor) }
-        if ancestor.bounds.origin != .zero { return layer.convert(bounds, to: ancestor) }
-        return CGRect(x: x, y: y, width: bounds.width, height: bounds.height)
+        guard current === ancestor, ancestor.bounds.origin == .zero else { return nil }
+        return CGPoint(x: x, y: y)
     }
 
     func rootRect(_ rect: CGRect, in host: CALayer) -> CGRect {
@@ -239,10 +216,9 @@ extension Renderer {
     }
 
     func withoutLayerActions(_ body: () -> Void) {
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         body()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     @inline(__always)
@@ -577,9 +553,7 @@ extension Renderer {
 
     static func settle(_ l: CALayer, from shown: [(String, Any)], duration: Double) {
         for (path, value) in shown {
-            let a = CABasicAnimation(keyPath: path)
-            a.fromValue = value
-            a.duration = duration
+            let a = CABasicAnimation(path, from: value, seconds: duration)
             l.add(a, forKey: "loom.kf.settle." + path)
         }
     }
@@ -620,7 +594,7 @@ extension Renderer {
             function.getControlPoint(at: 2, values: &second)
             return (Double(first[0]), Double(first[1]), Double(second[0]), Double(second[1]))
         }
-        return (samples.map { NSValue(point: LoomEffects.conicEnd(center, angle: CGFloat($0.angle))) }, samples.map(\.time))
+        return (samples.map { NSValue(point: LoomGradientPlan.conicEnd(center, angle: CGFloat($0.angle))) }, samples.map(\.time))
     }
 
     static func strokeShapes(_ l: LoomLayer) -> [CAShapeLayer] {
@@ -662,11 +636,10 @@ extension Renderer {
         guard !id.isEmpty, !matched.isEmpty, let taken = matched.take(id) else { return false }
         let (from, corner, old) = taken
         if let old = old {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             old.removeAllAnimations()
             old.isHidden = true
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
         let start = host.convert(from, from: root)
         let curve = LoomCurve.matched(styleCurve: e.style.animationCurve, styleDuration: e.style.animation, limit: limits.duration, updateCurve: flushCurve, updateDuration: animation)
@@ -703,11 +676,7 @@ extension Renderer {
         if s.content.animation(forKey: LoomRevealMotion.key) != nil, let p = s.content.presentation() { start = p.position.x - shift }
         let from = -start
         s.cancelReveal()
-        let a = LoomRevealMotion.spring("position.x")
-        a.speed = Float(a.duration / LoomSlideMotion.duration(ofPages: pager != nil))
-        a.fromValue = start
-        a.toValue = s.content.position.x
-        a.isRemovedOnCompletion = true
+        let a = CASpringAnimation.slide("position.x", from: start, to: s.content.position.x, playedIn: LoomSlideMotion.duration(ofPages: pager != nil))
         a.delegate = LoomAnimationCompletion { [weak s, weak pager, weak self] finished in
             guard let s, s.revealFrom != nil, s.content.animation(forKey: LoomRevealMotion.key) == nil else { return }
             s.revealFrom = nil
@@ -724,10 +693,7 @@ extension Renderer {
         var p = e.parent
         while let x = p {
             if x.kind == .hscroll, let s = x.renderObject as? ScrollLayer, let shift = revealShifts[ObjectIdentifier(s)] {
-                let a = LoomRevealMotion.spring("position.x")
-                a.speed = Float(a.duration / LoomRevealMotion.duration)
-                a.fromValue = shift
-                a.toValue = 0
+                let a = CASpringAnimation.slide("position.x", from: shift, to: 0, playedIn: LoomRevealMotion.duration)
                 a.isAdditive = true
                 l.add(a, forKey: "loom.matched.reveal")
                 return
@@ -789,11 +755,7 @@ final class LoomPixelStepAction: NSObject, CAAction {
 
     static func makeTrack(keyPath: String, from: Double, to: Double, scale: CGFloat, curve: LoomCurve) -> CAAnimation? {
         guard let steps = LoomPixelStepTrack(from: from, to: to, scale: Double(scale), controls: controlPoints(curve)) else { return nil }
-        let k = CAKeyframeAnimation(keyPath: keyPath)
-        k.calculationMode = .discrete
-        k.values = steps.values.map { NSNumber(value: $0) }
-        k.keyTimes = steps.times.map { NSNumber(value: $0) }
-        k.duration = curve.duration
+        let k = CAKeyframeAnimation(keyPath, values: steps.values.map { NSNumber(value: $0) }, times: steps.times.map { NSNumber(value: $0) }, seconds: curve.duration, mode: .discrete)
         return curve.delay > 0 ? LoomCurve.afterCommit(k, delay: curve.delay) : k
     }
 

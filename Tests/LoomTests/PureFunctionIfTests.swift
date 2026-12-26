@@ -40,8 +40,7 @@ final class PureFunctionIfTests: XCTestCase {
     }
 
     func testAnIfWithoutAReturnOnEveryPathStaysAnActionFunction() throws {
-        let doc = try LoomCompiler.compile("state n = 0\nfunc bump(v) {\n    if v > 0 {\n        n = v\n    }\n}\non run(v) {\n    bump(v)\n}\nText(str(n))")
-        let runtime = LoomRuntime(document: doc)
+        let runtime = try loomRuntime("state n = 0\nfunc bump(v) {\n    if v > 0 {\n        n = v\n    }\n}\non run(v) {\n    bump(v)\n}\nText(str(n))")
         _ = runtime.handle("run", [.int(3)])
         XCTAssertEqual(runtime.value(of: "n"), .int(3))
     }

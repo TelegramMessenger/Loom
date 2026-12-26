@@ -11,6 +11,7 @@ final class PortableLoomViewTests: XCTestCase {
         let session: LoomLayoutSession
         var inputCaptureHint: String?
         var textFieldInset: CGFloat = 8
+        var alignsTextFieldsByWritingDirection = false
         var dragThreshold: CGFloat = 3
         var events: [String] = []
         var takesPinch = false
@@ -1100,6 +1101,15 @@ final class PortableLoomViewTests: XCTestCase {
         view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
         XCTAssertFalse(surface === first)
         XCTAssertEqual(surface.textFieldInset, 0)
+    }
+
+    func testTheAlignmentOfTextFieldsReachesEverySurface() throws {
+        view.alignsTextFieldsByWritingDirection = true
+        XCTAssertTrue(surface.alignsTextFieldsByWritingDirection)
+        let first = surface
+        view.update(context: LoomUIContext(theme: .light, localize: { $0 }), document: try LoomCompiler.compile("Rect()"))
+        XCTAssertFalse(surface === first)
+        XCTAssertTrue(surface.alignsTextFieldsByWritingDirection)
     }
 
     func testTheDragThresholdReachesEverySurface() throws {

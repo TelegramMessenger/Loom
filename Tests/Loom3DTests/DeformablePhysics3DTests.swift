@@ -18,8 +18,7 @@ final class DeformablePhysics3DTests: XCTestCase {
     override func tearDown() { Loom3D.headless = false }
 
     private func makeView(_ source: String) throws -> LoomView {
-        let document = try LoomCompiler.compile(source)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 440, height: 460), trust: .app)
+        let view = try loomView(source, width: 440, height: 460)
         view.updateNow()
         return view
     }

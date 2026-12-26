@@ -7,8 +7,6 @@ public struct LoomPlatformContext {
     public var makeGlass: LoomGlassFactory?
     public var makeGlassGroup: LoomGlassGroupFactory?
     public var textMenu: LoomTextMenuPresenter?
-
-    public init() {}
 }
 
 public extension LoomUIContext {

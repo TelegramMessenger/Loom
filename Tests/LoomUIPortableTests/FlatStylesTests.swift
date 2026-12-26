@@ -9,11 +9,6 @@ final class FlatStylesTests: XCTestCase {
         func imageSize(_ element: Element) -> CGSize { CGSize(width: 10, height: 10) }
     }
 
-    private func root<Result>(_ source: String, _ read: (Element) throws -> Result) throws -> Result {
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: .app)
-        return try withExtendedLifetime(runtime) { try read(XCTUnwrap(runtime.root)) }
-    }
-
     private func isFlat(_ source: String, scope: Flattener.Scope = .row, drawsItself: (Element) -> Bool = { _ in false }) throws -> Bool {
         try root(source) { Flattener.hasFlatStyles($0, scope: scope, drawsItself: drawsItself) }
     }

@@ -52,9 +52,7 @@ final class HostedMotionLayerTests: XCTestCase {
             plain.append(PlainLayer())
             return plain[plain.count - 1]
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         addTeardownBlock { window.close() }
         view.updateNow()
         return (view, window, motion, plain)

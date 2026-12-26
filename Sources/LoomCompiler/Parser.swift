@@ -556,16 +556,20 @@ struct Parser {
         return .conditional(cond, then, otherwise)
     }
 
-    private mutating func inlineLoopView() throws -> ViewAST {
-        let l = loc
-        next()
-        next()
+    private mutating func loopHead() throws -> (item: String, index: String?, items: ExprAST) {
         let item = try ident()
         var index: String? = nil
         if isSymbol(",") { next(); index = try ident() }
         guard isIdent("in") else { throw error("expected 'in'") }
         next()
-        let items = try expr()
+        return (item, index, try expr())
+    }
+
+    private mutating func inlineLoopView() throws -> ViewAST {
+        let l = loc
+        next()
+        next()
+        let (item, index, items) = try loopHead()
         let body = try viewBlock()
         guard !isSymbol(".") else { throw error("an inline for takes no modifiers") }
         return .inlineFor(item: item, index: index, items: items, body: body, loc: l)
@@ -574,12 +578,7 @@ struct Parser {
     private mutating func loopView() throws -> ViewAST {
         let l = loc
         next()
-        let item = try ident()
-        var index: String? = nil
-        if isSymbol(",") { next(); index = try ident() }
-        guard isIdent("in") else { throw error("expected 'in'") }
-        next()
-        let items = try expr()
+        let (item, index, items) = try loopHead()
         var key: ExprAST? = nil
         if isIdent("key") || isIdent("id") { next(); key = try expr() }
         let body = try viewBlock()
@@ -731,12 +730,7 @@ struct Parser {
 
     private mutating func loopStatement(_ l: Location) throws -> StmtAST {
         next()
-        let item = try ident()
-        var index: String? = nil
-        if isSymbol(",") { next(); index = try ident() }
-        guard isIdent("in") else { throw error("expected 'in'") }
-        next()
-        let items = try expr()
+        let (item, index, items) = try loopHead()
         return .forEach(item: item, index: index, items: items, body: try actionBlock(), loc: l)
     }
 

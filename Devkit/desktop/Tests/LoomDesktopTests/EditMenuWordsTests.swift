@@ -1,12 +1,10 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
 
 final class EditMenuWordsTests: XCTestCase {
-    private static var draws: () -> Void = {}
     private let size = CGSize(width: 900, height: 300)
     private let russian = ["VoiceOver.Common.Undo": "Отменить", "VoiceOver.Common.Redo": "Повторить", "uRl-iY-unG.title": "Вырезать", "x3v-GG-iWU.title": "Копировать", "gVA-U4-sdL.title": "Вставить",
                            "pa3-QI-u2k.title": "Удалить", "Ruw-6m-B2m.title": "Выбрать все", "Text.Context.Copy.Link": "Копировать ссылку"]
@@ -21,13 +19,8 @@ final class EditMenuWordsTests: XCTestCase {
 
     private func field(_ strings: [String: String], _ modifiers: String = "") throws -> (screen: Screen, menu: EditMenu) {
         let screen = try open("state text = \"word\"\nTextField(\"Name\", text: $text)\(modifiers).fillWidth().fillHeight()", strings)
-        rightClick(screen, CGPoint(x: 5, y: 150))
+        screen.click(CGPoint(x: 5, y: 150), button: 1)
         return (screen, try XCTUnwrap(screen.openMenu))
-    }
-
-    private func rightClick(_ screen: Screen, _ p: CGPoint) {
-        screen.down(p, button: 1, clicks: 1, modifiers: 0)
-        screen.up(p, button: 1, clicks: 1, modifiers: 0)
     }
 
     private func middle(of screen: Screen) throws -> CGPoint {
@@ -51,14 +44,14 @@ final class EditMenuWordsTests: XCTestCase {
 
     func testTheCopyMenusAreInTheLanguageOfTheApp() throws {
         let screen = try open("Text(\"[terms](https://example.com/terms)\").markdown().selectable().frame(width: 900, height: 300).onLink { emit(\"link\", url) }", russian)
-        rightClick(screen, try middle(of: screen))
+        screen.click(try middle(of: screen), button: 1)
         XCTAssertEqual(screen.openMenu?.rows.map(\.command), [.copyLink])
         XCTAssertEqual(screen.openMenu?.copied, "https://example.com/terms")
         XCTAssertEqual(screen.accessNodes().map(\.label), ["Копировать ссылку"])
         let text = try open("Text(\"word\").selectable().frame(width: 900, height: 300)", russian), word = try middle(of: text)
         for clicks in 1...2 { text.down(word, button: 0, clicks: clicks, modifiers: 0) }
         text.up(word, button: 0, clicks: 2, modifiers: 0)
-        rightClick(text, word)
+        text.click(word, button: 1)
         XCTAssertEqual(text.openMenu?.copied, "word")
         XCTAssertEqual(text.accessNodes().map(\.label), ["Копировать"])
     }
@@ -85,13 +78,9 @@ final class EditMenuWordsTests: XCTestCase {
 
     func testAWordWiderThanTheWidestMenuEndsInsideIt() throws {
         func picture(_ word: String) throws -> Data {
-            let (screen, menu) = try field(["Ruw-6m-B2m.title": word]), size = size, file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
+            let (screen, menu) = try field(["Ruw-6m-B2m.title": word]), size = size
             XCTAssertEqual(menu.frame.width, 320)
-            Self.draws = { for time in [1.0, 3] { screen.frame(size, scale: 1, time: time) } }
-            defer { Self.draws = {} }
-            XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { _, _, _, _ in EditMenuWordsTests.draws() }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-            return Data(try XCTUnwrap(TestPNG.decode(Data(contentsOf: file))).rgba)
+            return Data(try XCTUnwrap(TestPNG.decode(paintedData(size) { _ in for time in [1.0, 3] { screen.frame(size, scale: 1, time: time) } })).rgba)
         }
         let cut = try picture(String(repeating: "W", count: 40))
         XCTAssertEqual(cut, try picture(String(repeating: "W", count: 400)))

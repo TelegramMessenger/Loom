@@ -7,9 +7,8 @@ import LoomUI
 #endif
 import XCTest
 
-final class SwipeTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 200)
-    private var events: [String] = []
+final class SwipeTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 200) }
     private var now = 0.0
 
     private static let options = """
@@ -23,13 +22,9 @@ final class SwipeTests: XCTestCase {
     override func tearDown() { Screen.reportsLift = reportsLift }
 
     private func open(_ source: String, state: [String: Value] = [:], rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state, rightToLeft: rightToLeft)
-        (events, now) = ([], 0)
+        let screen = try make(source, state, rightToLeft: rightToLeft)
+        now = 0
         screen.clock.uptime = { [unowned self] in self.now }
-        screen.emitted = { name, arguments in
-            self.events.append(([name] + arguments.map(\.text)).joined(separator: " "))
-            return true
-        }
         pass(screen, 0)
         return screen
     }
@@ -60,8 +55,7 @@ final class SwipeTests: XCTestCase {
     }
 
     private func click(_ screen: Screen, _ x: CGFloat, _ y: CGFloat = 25) {
-        screen.down(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: x, y: y), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: x, y: y))
         pass(screen, 0)
     }
 

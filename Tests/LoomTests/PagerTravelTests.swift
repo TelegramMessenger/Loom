@@ -4,17 +4,12 @@ import LoomCore
 import XCTest
 
 final class PagerTravelTests: XCTestCase {
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
-        func imageSize(_ element: Element) -> CGSize { .zero }
-    }
-
     private func pager(page: Int, width: CGFloat = 220, rightToLeft: Bool = false, pages: Int = 3) throws -> Element {
         let runtime = LoomRuntime(document: try LoomCompiler.compile("""
         state page = \(page)
         Pager(selection: $page) { for i in range(\(pages)) key i { Rect() } }.padding(h: 10)
         """))
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LayoutEngine(measurer: ZeroMeasurer())
         engine.rightToLeft = rightToLeft
         let pager = try XCTUnwrap(runtime.root)
         engine.layout(pager, in: CGSize(width: width, height: 100))

@@ -44,21 +44,12 @@ final class ViewPluginStageTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (window, stage, view, plugin) = (nil, nil, nil, nil)
         super.tearDown()
     }
 
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(200, 200, 1, LoomHostClock.now)
-        }
-    }
+    private func draw() { stageFrames(CGSize(width: 200, height: 200), 2, step: 0.5) }
 
     func testAPluginHoldsBackTheTouchpadAndTheWheel() throws {
         let feed = try XCTUnwrap(view.scrollElement(id: "feed")), point = CGPoint(x: 40, y: 60), rests = Screen.endsScrollAtRest

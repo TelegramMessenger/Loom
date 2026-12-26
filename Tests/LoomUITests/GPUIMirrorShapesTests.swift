@@ -230,11 +230,8 @@ final class GPUIMirrorShapesTests: XCTestCase {
             ring.strokeColor = red
             ring.strokeStart = 0.012
             ring.strokeEnd = 0.0333
-            let animation = CAKeyframeAnimation(keyPath: "strokeStart")
-            animation.values = [0, 0.0333, 0.0333, 0]
-            animation.keyTimes = [0, 0.45, 0.55, 1]
+            let animation = CAKeyframeAnimation("strokeStart", values: [0, 0.0333, 0.0333, 0], times: [0, 0.45, 0.55, 1], seconds: 2.5)
             animation.timingFunctions = [.linear, .linear, .easeInEaseOut].map(CAMediaTimingFunction.init(name:))
-            animation.duration = 2.5
             animation.beginTime = 10
             animation.repeatCount = 2
             change(ring, animation)
@@ -254,10 +251,7 @@ final class GPUIMirrorShapesTests: XCTestCase {
             ("additive", false, [ring { $1.isAdditive = true }]),
             ("no key times", false, [ring { $1.keyTimes = nil }]),
             ("second animation", false, [ring { layer, _ in
-                let end = CABasicAnimation(keyPath: "strokeEnd")
-                end.fromValue = 0.02
-                end.toValue = 0.05
-                end.duration = 4
+                let end = CABasicAnimation("strokeEnd", from: 0.02, to: 0.05, seconds: 4)
                 end.beginTime = 10
                 layer.add(end, forKey: "end")
             }]),
@@ -294,11 +288,8 @@ final class GPUIMirrorShapesTests: XCTestCase {
         ring.strokeEnd = 0.0333
         group.addSublayer(ring)
         func trim(_ values: [Double], key: String = "trim") {
-            let animation = CAKeyframeAnimation(keyPath: "strokeStart")
-            animation.values = values
-            animation.keyTimes = [0, 0.5, 1]
+            let animation = CAKeyframeAnimation("strokeStart", values: values, times: [0, 0.5, 1], seconds: 2.5)
             animation.timingFunctions = [.linear, .easeInEaseOut].map(CAMediaTimingFunction.init(name:))
-            animation.duration = 2.5
             animation.beginTime = 10
             animation.repeatCount = 2
             ring.add(animation, forKey: key)
@@ -350,11 +341,8 @@ final class GPUIMirrorShapesTests: XCTestCase {
             let ring = shape(CGPath(ellipseIn: CGRect(x: 18, y: 2, width: 60, height: 60), transform: nil))
             ring.fillColor = nil
             ring.strokeColor = red
-            let animation = CAKeyframeAnimation(keyPath: "strokeStart")
-            animation.values = values
-            animation.keyTimes = [0, 1]
+            let animation = CAKeyframeAnimation("strokeStart", values: values, times: [0, 1], seconds: 4)
             animation.timingFunctions = [CAMediaTimingFunction(name: .linear)]
-            animation.duration = 4
             animation.beginTime = 10
             ring.add(animation, forKey: "trim")
             return ring
@@ -403,10 +391,7 @@ final class GPUIMirrorShapesTests: XCTestCase {
         bar.fillColor = nil
         bar.strokeColor = red
         bar.lineWidth = 6
-        let animation = CABasicAnimation(keyPath: "strokeEnd")
-        animation.fromValue = 0
-        animation.toValue = 1
-        animation.duration = 1
+        let animation = CABasicAnimation("strokeEnd", from: 0, to: 1, seconds: 1)
         animation.beginTime = 1
         bar.add(animation, forKey: "trim")
         group.addSublayer(bar)

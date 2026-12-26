@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
@@ -32,10 +31,7 @@ final class TokenTests: XCTestCase {
 
     private func show(_ source: String, rightToLeft: Bool = false) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }
@@ -43,8 +39,7 @@ final class TokenTests: XCTestCase {
     private static let plain = "TokenField(\"Find\", text: $query, tokens: people).id(\"t\")"
 
     private func click(_ screen: Screen, _ down: CGPoint, releasedAt up: CGPoint? = nil) {
-        screen.down(down, button: 0, clicks: 1, modifiers: 0)
-        screen.up(up ?? down, button: 0, clicks: 1, modifiers: 0)
+        screen.click(down, to: up ?? down)
         screen.frame(size, scale: 1, time: 0)
     }
 
@@ -73,12 +68,6 @@ final class TokenTests: XCTestCase {
         events = []
         screen.send("read")
         return events.last
-    }
-
-    private func measuresText() -> Bool {
-        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: image) }
-        return loom_host_capture(image.path, 96, 96, 1, { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false })
     }
 
     private func frame(_ screen: Screen, _ index: Int) -> CGRect { tokens(screen).dropFirst(index).first?.frame ?? .zero }
@@ -127,7 +116,7 @@ final class TokenTests: XCTestCase {
     }
 
     func testLongTitlesAreShortenedToTheField() throws {
-        XCTAssertTrue(measuresText())
+        prepareDesktopText()
         let titles = ["A", "A longer title", String(repeating: "A long title ", count: 20)].map { "\"\($0)\"" }.joined(separator: ", ")
         let screen = try open("TokenField(\"Find\", text: $query, tokens: [\(titles)])")
         let frames = tokens(screen).map(\.frame), widths = frames.map(\.width)
@@ -146,7 +135,7 @@ final class TokenTests: XCTestCase {
     }
 
     func testTheTextMovesBackWhenARemovedTokenMakesRoom() throws {
-        XCTAssertTrue(measuresText())
+        prepareDesktopText()
         let screen = try open(Self.plain, query: String(repeating: "m", count: 12))
         var session: UInt32?
         screen.onFieldSync = { field, _ in session = field?.session }
@@ -794,9 +783,7 @@ final class TokenTests: XCTestCase {
     }
 
     func testTheScrollSkinLeavesTheTokenFieldBarAlone() throws {
-        let saved = LoomScrollIndicator.style
-        defer { LoomScrollIndicator.style = saved }
-        LoomScrollIndicator.style = nil
+        hold(LoomScrollIndicator.style, nil) { LoomScrollIndicator.style = $0 }
         let screen = try open(Self.plain, people: 40, named: false), field = try element(screen, "t")
         let plain = try XCTUnwrap(ScrollBar.Track(field))
         LoomScrollIndicator.style = .init(width: 14, radius: 1, inset: 9, day: .black, night: .white, top: 10, bottom: 10, hoverWidth: 18, hold: 3, fade: 2)

@@ -100,11 +100,6 @@ public extension LoomNavigationStage {
 public struct LoomPageMotion {
     public var duration: TimeInterval
     public var timing: LoomStageTiming?
-
-    public init(duration: TimeInterval, timing: LoomStageTiming?) {
-        self.duration = duration
-        self.timing = timing
-    }
 }
 
 extension LoomStageGeometry {
@@ -189,8 +184,6 @@ public final class LoomSwipeBack {
     }
 
     private var underlays: [Underlay] = []
-
-    public init() {}
 
     public func removeUnderlays() {
         let views = underlays

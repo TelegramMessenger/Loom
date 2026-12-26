@@ -48,15 +48,9 @@ final class ListTestRenderer {
 }
 
 struct FuzzRNG {
-    var state: UInt64
-    init(seed: UInt64) { state = seed &* 0x9E37_79B9_7F4A_7C15 &+ 0x1234_5678 }
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
+    var source: SplitMix
+    init(seed: UInt64) { source = SplitMix(seed: seed &* 0x9E37_79B9_7F4A_7C15 &+ 0x1234_5678) }
+    mutating func next() -> UInt64 { source.next() }
     mutating func int(_ r: Range<Int>) -> Int { r.isEmpty ? r.lowerBound : r.lowerBound + Int(next() % UInt64(r.count)) }
     mutating func int(_ r: ClosedRange<Int>) -> Int { int(r.lowerBound..<(r.upperBound + 1)) }
     mutating func unit() -> Double { Double(next() >> 11) / Double(1 << 53) }

@@ -9,22 +9,6 @@ final class OverrideWatcherTests: XCTestCase {
     private var savedCompile: ((String, String?, LoomLibraries?, LoomTrust) throws -> (document: Document, sourceMap: [Int32: Range<Int>]))!
     private let counter = Counter()
 
-    final class Counter {
-        private let lock = NSLock()
-        private var main = 0
-        private var background = 0
-        func record() {
-            lock.lock()
-            if Thread.isMainThread { main += 1 } else { background += 1 }
-            lock.unlock()
-        }
-        var counts: (main: Int, background: Int) {
-            lock.lock()
-            defer { lock.unlock() }
-            return (main, background)
-        }
-    }
-
     override func setUp() {
         super.setUp()
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("loom-watch-\(UUID().uuidString)")

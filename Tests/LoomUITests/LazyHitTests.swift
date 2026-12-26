@@ -4,22 +4,10 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class LazyHitTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class LazyHitTests: LoomUITestCase {
     private func makeView(_ source: String) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 300), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let view = try loomView(source, width: 400, height: 300, encoded: true)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 400, height: 300), deferred: true)
         view.updateNow()
         return view
     }

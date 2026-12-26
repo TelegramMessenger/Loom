@@ -4,8 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class TabGroupTests: XCTestCase {
-    var windows: [NSWindow] = []
+final class TabGroupTests: LoomUITestCase {
     private var clock: TimeInterval = 100
 
     override func setUp() {
@@ -18,16 +17,15 @@ final class TabGroupTests: XCTestCase {
     }
 
     override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         LoomTabGroup.reduceMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
         LoomTabGroup.lensEnabled = { !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency }
         LoomTabGroup.now = { ProcessInfo.processInfo.systemUptime }
         LoomTabGroup.eventTime = { NSApp.currentEvent?.timestamp ?? LoomTabGroup.now() }
+        super.tearDown()
     }
 
     func makeView(reorder: Bool = true, hidden: Bool = false, locked: Bool = false, meta: Bool = true) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         \(meta ? "meta tabGroup = \"tabs\"" : "")
         meta tabGroupState = "group"
         state locked = \(locked)
@@ -53,14 +51,7 @@ final class TabGroupTests: XCTestCase {
             }.id("tabs").frame(width: 400, height: 48).margin(leading: 0, top: 100)
                 .accessibility("Tabs", role: "tabGroup").disabled(locked).busy(waiting)
         }
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
+        """, width: 400, height: 200, encoded: true))
     }
 
     private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint, at time: TimeInterval) -> NSEvent {

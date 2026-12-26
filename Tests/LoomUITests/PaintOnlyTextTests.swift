@@ -6,10 +6,7 @@ import LoomCompiler
 
 final class PaintOnlyTextTests: XCTestCase {
     private func view(_ source: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 320, height: 200))
-        view.updateNow()
-        return view
+        return try rendered(source, width: 320, height: 200, encoded: true)
     }
 
     private func box(_ view: LoomView, _ id: String) throws -> TextBox {

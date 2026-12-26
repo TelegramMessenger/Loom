@@ -34,8 +34,6 @@ public enum LoomContractTests {
         public var events = Set<String>()
         public var roles = Set<String>()
         public var conditional = [String]()
-
-        public init() {}
     }
 
     private static func withPool<T>(_ body: () throws -> T) rethrows -> T {

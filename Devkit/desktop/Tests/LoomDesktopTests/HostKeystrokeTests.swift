@@ -8,8 +8,7 @@ final class HostKeystrokeTests: XCTestCase {
     private func text(_ keys: String..., of field: String = "TextField(text: $text).frame(width: 200, height: 30)", typing typed: String = "abcd") throws -> String? {
         let screen = try Screen(document: LoomCompiler.compile("state text = \"\"\n\(field)"), title: "",
                                 size: CGSize(width: 200, height: 30), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         let steps = ["--click", "20,15", "--type", typed] + keys.flatMap { ["--key", $0] }
         XCTAssertTrue(try Desktop.run(screen, Options(["key.loom"] + steps + ["--shot", file.path])))
         return screen.runtime.value(of: "text")?.asString

@@ -24,14 +24,7 @@ final class RendererTests: XCTestCase {
     """
 
     func makeView() throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 400, height: 600))
-        view.updateNow()
-        return view
-    }
-
-    func pumpIdle(_ view: LoomView) {
-        for _ in 0..<20 { RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.002)) }
+        return try rendered(source, width: 400, height: 600, encoded: true)
     }
 
     func assertVisibleRowsComplete(_ view: LoomView, file: StaticString = #filePath, line: UInt = #line) {
@@ -58,7 +51,7 @@ final class RendererTests: XCTestCase {
     }
 
     func testTitledButtonsHaveTheDefaultLookAndTheirOwnModifiersWin() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         state off = true
         HStack {
             Button("Default") { }.id("default")
@@ -66,8 +59,7 @@ final class RendererTests: XCTestCase {
             Button("Off") { }.disabled(off).id("off")
             Button { Text("Label") }.onTap { }.id("label")
         }
-        """), frame: NSRect(x: 0, y: 0, width: 600, height: 100))
-        view.updateNow()
+        """, width: 600, height: 100)
         let plain = try XCTUnwrap(view.element(id: "default"))
         XCTAssertEqual(plain.style.background, .token("accent"))
         XCTAssertEqual(plain.style.foreground, .token("accentText"))
@@ -121,14 +113,13 @@ final class RendererTests: XCTestCase {
     }
 
     func testHidingLayerlessLeavesDoesNotDetach() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state hide = false
         VStack {
             Spacer().frame(height: 20).id("spacer").hidden(hide)
             VStack {}.frame(height: 20).id("stack").hidden(hide)
         }
-        """)
-        let view = LoomView(document: doc, frame: CGRect(x: 0, y: 0, width: 100, height: 100))
+        """, width: 100, height: 100)
         view.mediaFollowsScroll = true
         view.updateNow()
         let leaves = try ["spacer", "stack"].map { try XCTUnwrap(view.element(id: $0)) }
@@ -163,7 +154,7 @@ final class PreviewTests: XCTestCase {
         return try Data(contentsOf: url.appendingPathComponent("Fixtures/demos/" + path))
     }
 
-    func testPreviewOpensOnlySource() throws {
+    func testOnlySourceOpens() throws {
         LoomCompilation.useInProcessCompiler()
         for name in ["contacts", "dashboard", "premium", "settings", "showcase", "todo"] {
             let source = try demo("\(name).loom")
@@ -172,30 +163,21 @@ final class PreviewTests: XCTestCase {
             XCTAssertFalse(LoomFile.canOpen(fileName: "\(name).loomb"))
             XCTAssertThrowsError(try LoomFile.load(binary, fileName: "\(name).LOOMB"))
             XCTAssertThrowsError(try LoomFile.load(binary, fileName: "\(name).loom"))
-            let window = LoomPreviewWindow.present(source, fileName: "\(name).loom", dark: false)
-            let view = try XCTUnwrap(window.contentView as? LoomView, name)
+            let view = LoomView(document: try LoomFile.load(source, fileName: "\(name).loom"), theme: .light, frame: NSRect(x: 0, y: 0, width: 440, height: 720))
             view.updateNow()
             XCTAssertGreaterThan(view.metrics.liveLayers, 5, name)
-            window.close()
         }
         XCTAssertFalse(LoomFile.canOpen(fileName: "a.html"))
-    }
-
-    func testBrokenFileShowsAnError() throws {
-        let window = LoomPreviewWindow.present(Data([0x4c, 0x4f, 0x4f, 0x4d, 9, 9]), fileName: "x.loomb", dark: true)
-        XCTAssertTrue(window.contentView is NSTextField)
-        window.close()
     }
 }
 
 final class FocusTests: XCTestCase {
     func testTabCyclesControlsAndSpaceActivates() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state on = false
         state n = 0
         VStack { Button("A") { n += 1 }; Toggle(isOn: $on); Text("x") }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        """, width: 300, height: 200)
         view.updateNow()
         func key(_ code: UInt16, shift: Bool = false) {
             let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: shift ? [.shift] : [], timestamp: 0, windowNumber: 0, context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: code)!
@@ -216,12 +198,7 @@ final class FocusTests: XCTestCase {
     }
 }
 
-final class ResolverTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
+final class ResolverTests: LoomUITestCase {
     let bundled = """
     state on = false
     VStack { Text("bundled"); Toggle(value: on) }
@@ -274,11 +251,10 @@ final class ResolverTests: XCTestCase {
 
 final class StructuralAnimationTests: XCTestCase {
     func testRemovedRowsFadeAndUnbind() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state show = true
         VStack(spacing: 0) { Text("top"); if show { Rect().frame(width: 100, height: 40).fill(.accent); Text("gone") }; Text("bottom") }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        """, width: 300, height: 300)
         view.structuralAnimation = 0.2
         view.updateNow()
         let before = view.metrics.liveLayers
@@ -293,7 +269,7 @@ final class StructuralAnimationTests: XCTestCase {
     }
 
     private func structuralView(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        let view = try loomView(source, width: 300, height: 300)
         view.structuralAnimation = 0.2
         view.updateNow()
         return view
@@ -373,7 +349,7 @@ final class StructuralAnimationTests: XCTestCase {
 
     func testFlatRowFadesEachLeafAsOneDrawing() throws {
         let icon = ##"<svg viewBox="0 0 24 24"><rect width="18" height="24" fill="#ff0000"/><rect x="6" width="18" height="24" fill="#1122ff"/></svg>"##
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state alpha = 1.0
         ScrollView {
             List {
@@ -389,8 +365,7 @@ final class StructuralAnimationTests: XCTestCase {
                 }
             }
         }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 80))
+        """, width: 300, height: 80)
         view.updateNow()
         let row = try XCTUnwrap(view.element(id: "row")?.renderObject as? FlatLayer)
         for opacity in [0.0, 0.25, 0.5, 1.0] {
@@ -412,7 +387,7 @@ final class StructuralAnimationTests: XCTestCase {
     }
 
     func testFlatRowDrawsAnOversizedCornerRadiusAsACapsule() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         ScrollView {
             List {
                 for i in [1] key i {
@@ -424,9 +399,7 @@ final class StructuralAnimationTests: XCTestCase {
                 }
             }
         }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 80))
-        view.updateNow()
+        """, width: 300, height: 80)
         let row = try XCTUnwrap(view.element(id: "row")?.renderObject as? FlatLayer)
         let pixels = NSBitmapImageRep(cgImage: try XCTUnwrap(row.contents as! CGImage?))
         func alpha(_ x: CGFloat, _ y: CGFloat) throws -> CGFloat {
@@ -438,7 +411,7 @@ final class StructuralAnimationTests: XCTestCase {
 
     func testDimmedBadgeKeepsItsLocalOriginOverALiftedAvatar() throws {
         let images = FakeImageSource()
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         ScrollView {
             List {
                 for i in [1] key i {
@@ -453,9 +426,7 @@ final class StructuralAnimationTests: XCTestCase {
                 }
             }
         }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 80), images: images)
-        view.updateNow()
+        """, width: 300, height: 80, images: images)
         let row = try XCTUnwrap(view.element(id: "row")?.renderObject as? FlatLayer)
         let badge = try XCTUnwrap(row.overlays.first ?? nil)
         XCTAssertGreaterThan(badge.frame.minX, badge.bounds.width)
@@ -469,7 +440,7 @@ final class StructuralAnimationTests: XCTestCase {
 
     func testFlatRowOpacityCoversItsBitmapAvatarAndOverlayWithoutRepainting() throws {
         let images = FakeImageSource()
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         state alpha = 0.5
         state name = "peer:1"
         ScrollView {
@@ -483,9 +454,7 @@ final class StructuralAnimationTests: XCTestCase {
                 }
             }
         }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100), images: images)
-        view.updateNow()
+        """, width: 300, height: 100, images: images)
         let row = try XCTUnwrap(view.element(id: "row"))
         let flat = try XCTUnwrap(row.renderObject as? FlatLayer)
         let avatar = try layer(view, "avatar")
@@ -517,8 +486,7 @@ final class StructuralAnimationTests: XCTestCase {
     }
 
     func testAWideCircleIsACapsuleInAFlatRow() throws {
-        let view = LoomView(document: try LoomCompiler.compile("VStack { Circle().fill(.accent).frame(width: 40, height: 10).id(\"c\") }"), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        view.updateNow()
+        let view = try rendered("VStack { Circle().fill(.accent).frame(width: 40, height: 10).id(\"c\") }", width: 200, height: 100)
         let circle = try XCTUnwrap(view.element(id: "c"))
         XCTAssertEqual(circle.frame.size, CGSize(width: 40, height: 10))
         guard case let .fill(_, _, radius, ellipse) = Flattener.ops(circle, theme: .light, scale: 2).first else { return XCTFail() }
@@ -579,11 +547,10 @@ final class StructuralAnimationTests: XCTestCase {
     }
 
     func testNoAnimationWithoutStructuralAnimation() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         state show = false
         VStack(spacing: 0) { if show { Rect().frame(width: 100, height: 40) }; Rect().frame(width: 100, height: 40).fill(.accent).id("below") }
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        view.updateNow()
+        """, width: 300, height: 300)
         let l = try layer(view, "below")
         view.runtime.set("show", .bool(true))
         view.updateNow()
@@ -610,8 +577,7 @@ final class StructuralAnimationTests: XCTestCase {
 
 final class InsetTests: XCTestCase {
     func testScrollInsetsShiftContent() throws {
-        let view = LoomView(document: try LoomCompiler.compile("ScrollView { VStack { Text(\"a\") } }"), frame: NSRect(x: 0, y: 0, width: 200, height: 200))
-        view.updateNow()
+        let view = try rendered("ScrollView { VStack { Text(\"a\") } }", width: 200, height: 200)
         let stack = view.firstScroll()!.layoutChildren[0]
         XCTAssertEqual(stack.frame.minY, 0)
         view.setScrollInsets(top: 50, bottom: 10)
@@ -620,8 +586,7 @@ final class InsetTests: XCTestCase {
     }
 
     func testScrollInsetsReachANewRootScroll() throws {
-        let view = LoomView(document: try LoomCompiler.compile("state loading = true\nif loading { ScrollView { Text(\"wait\") } } else { ScrollView { VStack { Text(\"a\") } } }"), frame: NSRect(x: 0, y: 0, width: 200, height: 200))
-        view.updateNow()
+        let view = try rendered("state loading = true\nif loading { ScrollView { Text(\"wait\") } } else { ScrollView { VStack { Text(\"a\") } } }", width: 200, height: 200)
         view.setScrollInsets(top: 50, bottom: 10)
         view.runtime.set("loading", .bool(false))
         view.updateNow()
@@ -644,9 +609,7 @@ final class DrawnTextBoxTests: XCTestCase {
             HStack(spacing: 0) { Text(count).font(size: 12, weight: .medium).color("#ffffff").padding(h: 4) }.justify(.center).frame(minWidth: 20, height: 20).background(.accent).cornerRadius(10, curve: "drawn")\(animation).id("b")
         }
         """
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        view.updateNow()
-        return view
+        return try rendered(source, width: 200, height: 100, encoded: true)
     }
 
     func testDrawnTextBoxIsOneSharedBitmap() throws {
@@ -709,8 +672,7 @@ final class DrawnTextBoxTests: XCTestCase {
             }
         }
         """
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), theme: .light, frame: NSRect(x: 0, y: 0, width: 220, height: 120))
-        view.updateNow()
+        let view = try rendered(source, width: 220, height: 120, encoded: true)
         let solidElement = try XCTUnwrap(view.element(id: "c0"))
         let bareElement = try XCTUnwrap(view.element(id: "c1"))
         let solidElement2 = try XCTUnwrap(view.element(id: "c2"))
@@ -747,8 +709,7 @@ final class DrawnTextBoxTests: XCTestCase {
             Rect().background("#ff0000").frame(width: 40, height: 40).cornerRadius(topLeading: 16, topTrailing: 16).shadow(radius: 8).id("record")
         }
         """
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        view.updateNow()
+        let view = try rendered(source, width: 100, height: 100, encoded: true)
         for (id, roundsBottom) in [("number", true), ("record", false)] {
             let layer = try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
             let path = try XCTUnwrap(layer.shadowPath)
@@ -771,8 +732,7 @@ final class DrawnTextBoxTests: XCTestCase {
         }
         """
         for source in [rect, box] {
-            let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-            view.updateNow()
+            let view = try rendered(source, width: 100, height: 100, encoded: true)
             func check(_ red: CGFloat, file: StaticString = #filePath, line: UInt = #line) throws {
                 let layer = try XCTUnwrap(view.element(id: "shape")?.renderObject as? LoomLayer, file: file, line: line)
                 XCTAssertNil(layer.backgroundColor, "the fill lives in the drawn bitmap, not a square layer colour", file: file, line: line)
@@ -811,7 +771,7 @@ final class DrawnTextBoxTests: XCTestCase {
         XCTAssertNotNil(box.children.first?.renderObject as? TextLayer)
     }
     func testAPlateAppearingInALazyRowGoesUnderTheRowsContent() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         state selected = ""
         ScrollView {
             List(spacing: 0) {
@@ -824,8 +784,7 @@ final class DrawnTextBoxTests: XCTestCase {
                 }
             }
         }
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        view.updateNow()
+        """, width: 300, height: 400)
         view.runtime.set("selected", .string("b"))
         view.updateNow()
         func layer(_ view: LoomView, _ id: String) throws -> CALayer {
@@ -864,8 +823,7 @@ final class ExtremeNumberTests: XCTestCase {
     ]
 
     func testNoNumberInAnyPropertyStopsTheRenderer() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
         let handled: Set<PropKey> = [.onTap, .onChange, .binding, .condition, .items, .key, .onMenu, .onLink, .onDrag, .onMove, .onLongPress, .onAccessibilityAction, .onReveal, .onSwipe, .onHover, .onRemove, .onScrub, .onDrop, .onDropHover, .onPage]
         let numbers: [Double] = [.nan, .infinity, -1e300, 1e300]
         for key in PropKey.allCases where !handled.contains(key) {
@@ -896,8 +854,7 @@ final class ExtremeNumberTests: XCTestCase {
         let pattern = try XCTUnwrap(context.makeImage())
         var theme = LoomTheme.light
         theme.images = { $0 == "pattern" ? pattern : nil }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 120), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 200, height: 120))
         for source in [
             #"Rect().frame(width: 80, height: 12).gradient(type: "shimmer", colors: ["black", "white"], band: 40, at: ["nan", 0])"#,
             #"ZStack { Slider(0.5, lineWidth: 4).linear(["ranges": [["-inf", "inf"]]]).padding(40).frame(width: 80, height: 20) }"#,

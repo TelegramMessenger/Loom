@@ -4,8 +4,7 @@ import XCTest
 
 final class StackFramesTests: XCTestCase {
     func testStackFramesStayTheSame() throws {
-        let doc = try LoomCompiler.compile(StackFramesFixture.source)
-        let rt = LoomRuntime(document: doc)
+        let rt = try loomRuntime(StackFramesFixture.source)
         let le = LayoutEngine(measurer: StackFramesFixture.Measurer())
         le.layout(rt.root, in: CGSize(width: 233, height: 517))
         var out: [String] = []

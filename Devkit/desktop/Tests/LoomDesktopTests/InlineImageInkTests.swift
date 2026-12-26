@@ -5,8 +5,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class InlineImageInkTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 100)
+final class InlineImageInkTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 100) }
 
     func testRepeatedPictureFollowsItsRunAcrossColourAndThemeChanges() throws {
         prepareDesktopText()
@@ -23,7 +23,7 @@ final class InlineImageInkTests: XCTestCase {
             Image("badge").frame(width: 16, height: 16)
         }
         """
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         var inks = [Ink?]()
         screen.draw { name, canvas, _ in
             XCTAssertEqual(name, "badge")
@@ -50,7 +50,7 @@ final class InlineImageInkTests: XCTestCase {
         Text { Span("⭐").image("badge").color("#0088ff80").spoiler() }
             .selectable().frame(width: 300, height: 100).textAlign(.center)
         """
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         var opacity = [Double]()
         screen.draw { _, canvas, _ in
             XCTAssertEqual(canvas.inlineInk, Ink(rgba: 0x0088ff80))
@@ -64,8 +64,7 @@ final class InlineImageInkTests: XCTestCase {
         screen.frame(size, scale: 1, time: Spoilers.duration)
         XCTAssertEqual(opacity, [0.5, 1])
         let middle = CGPoint(x: size.width / 2, y: size.height / 2)
-        screen.down(middle, button: 0, clicks: 2, modifiers: 0)
-        screen.up(middle, button: 0, clicks: 2, modifiers: 0)
+        screen.click(middle, clicks: 2)
         XCTAssertEqual(screen.selectedText, "⭐")
     }
 

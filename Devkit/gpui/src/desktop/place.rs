@@ -1,4 +1,4 @@
-use super::{panes, window};
+use super::{panes, window, wm};
 use gpui::{
     AnyWindowHandle, App, Bounds, DisplayId, Pixels, Point, Size, TitlebarOptions, Window, WindowBounds, WindowKind,
     point,
@@ -31,7 +31,6 @@ pub struct LoomWindowPlace {
 #[derive(Clone, Copy, Default)]
 struct Start {
     place: Option<LoomWindowPlace>,
-    minimum: Option<Size<Pixels>>,
     buttons: Option<Point<Pixels>>,
     floats: bool,
 }
@@ -196,9 +195,12 @@ fn is_wayland(_: &Window) -> bool {
 }
 
 pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
-    let start = STARTS.with_borrow_mut(|starts| if starts.get(&id)?.floats { starts.remove(&id) } else { None })?;
+    let start = STARTS.with_borrow_mut(|starts| if starts.get(&id)?.floats || wm::is_bare(id) { starts.remove(&id) } else { None })?;
     let place = start.place.unwrap_or_default();
     let frame = LoomWindowPlace { width: place.width.max(1.), height: place.height.max(1.), ..place }.frame()?;
+    if wm::is_bare(id) {
+        return Some((frame, WindowKind::Normal));
+    }
     let parent = panes::front(cx, |window| (window.window_handle(), corner(window), is_wayland(window)));
     Some(match parent {
         Some((parent, origin, true)) => (frame, anchored(frame, parent, origin)),
@@ -208,10 +210,11 @@ pub fn floating(id: u32, cx: &mut App) -> Option<(Bounds<Pixels>, WindowKind)> {
 
 pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App) -> (WindowBounds, Option<Size<Pixels>>, Option<DisplayId>) {
     let start = STARTS.with_borrow_mut(|starts| starts.remove(&id)).unwrap_or_default();
-    let least = start.minimum.unwrap_or_default();
+    let minimum = wm::least(id).map(|least| self::extent(least.width.into(), least.height.into()));
+    let least = minimum.unwrap_or_default();
     let saved = start.place.and_then(|place| Some((place.state, place.frame()?)));
     let Some((state, mut frame)) = saved else {
-        return (WindowBounds::Windowed(Bounds::centered(near, extent.max(&least), cx)), start.minimum, near);
+        return (WindowBounds::Windowed(Bounds::centered(near, extent.max(&least), cx)), minimum, near);
     };
     frame.size = frame.size.max(&least).max(&size(px(LEAST), px(LEAST)));
     let screens = listed(cx);
@@ -224,7 +227,7 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
         2 => WindowBounds::Fullscreen(frame),
         _ => WindowBounds::Windowed(frame),
     };
-    (bounds, start.minimum, display)
+    (bounds, minimum, display)
 }
 
 pub fn scale(id: u32, window: &mut Window, cx: &mut App) {
@@ -347,13 +350,6 @@ pub fn loom_host_reframe_window(id: u32, place: LoomWindowPlace) {
 }
 
 #[ffi_export]
-pub fn loom_host_limit_window(id: u32, width: f32, height: f32) {
-    if !panes::is_open(id) && width.is_finite() && height.is_finite() {
-        STARTS.with_borrow_mut(|starts| starts.entry(id).or_default().minimum = Some(extent(width, height)));
-    }
-}
-
-#[ffi_export]
 pub fn loom_host_scale_window(id: u32, scale: f32) {
     if scale.is_finite() && scale > 0. {
         SCALES.with_borrow_mut(|scales| scales.insert(id, scale));
@@ -374,6 +370,11 @@ pub fn loom_host_move_window(clicks: u32) {
 }
 
 #[ffi_export]
+pub fn loom_host_drag_window() {
+    window::ask_drag();
+}
+
+#[ffi_export]
 pub fn loom_host_full_screen(wanted: u32) {
     window::ask_full_screen(match wanted {
         0 => Some(false),
@@ -385,10 +386,15 @@ pub fn loom_host_full_screen(wanted: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::desktop::wm::{LoomHostLimits, loom_host_bare_window, loom_host_limit_window};
     use gpui::{AppContext, TestAppContext};
 
     fn bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<Pixels> {
         Bounds::new(point(px(x), px(y)), size(px(width), px(height)))
+    }
+
+    fn limit(id: u32, least_width: f32, least_height: f32) {
+        loom_host_limit_window(id, LoomHostLimits { least_width, least_height, ..Default::default() });
     }
 
     fn screen(id: DisplayId, frame: Bounds<Pixels>, shift: f32) -> Screen {
@@ -444,7 +450,7 @@ mod tests {
                 assert_eq!(LoomWindowPlace::of(window).state, state);
                 assert_eq!(window.get_bounds(), work);
             }
-            loom_host_limit_window(90, 2000., 500.);
+            limit(90, 2000., 500.);
             loom_host_place_window(90, LoomWindowPlace { state: 0, x: 60., y: 40., width: 2300., height: 1300. });
             let (window, least, _) = opening(90, extent(500., 400.), None, cx);
             assert_eq!(least, Some(extent(2000., 500.)));
@@ -530,10 +536,11 @@ mod tests {
     fn a_start_is_used_once_and_keeps_the_minimum() {
         TestAppContext::single().update(|cx| {
             loom_host_place_window(90, LoomWindowPlace { state: 1, x: 10., y: 20., width: 300., height: 200. });
-            loom_host_limit_window(90, 320., 150.);
+            limit(90, 320., 150.);
             let (first, least, _) = opening(90, extent(500., 400.), None, cx);
             assert_eq!(first, WindowBounds::Maximized(bounds(10., 20., 320., 200.)));
             assert_eq!(least, Some(extent(320., 150.)));
+            wm::closed(90);
             let (second, least, _) = opening(90, extent(500., 400.), None, cx);
             assert_eq!((second.get_bounds().size, least), (extent(500., 400.), None));
             loom_host_place_window(90, LoomWindowPlace { state: 0, x: f32::NAN, y: 0., width: 300., height: 200. });
@@ -560,6 +567,16 @@ mod tests {
                 loom_host_float_window(id);
                 assert_eq!(floating(id, cx), Some((bounds(30., 20., 1., 1.), WindowKind::PopUp)));
             }
+        });
+    }
+
+    #[test]
+    fn a_bare_window_keeps_its_frame_and_stays_an_ordinary_window() {
+        TestAppContext::single().update(|cx| {
+            loom_host_place_window(94, LoomWindowPlace { state: 0, x: 40., y: 20., width: 160., height: 90. });
+            loom_host_bare_window(94);
+            assert_eq!(floating(94, cx), Some((bounds(40., 20., 160., 90.), WindowKind::Normal)));
+            assert!(floating(94, cx).is_none());
         });
     }
 

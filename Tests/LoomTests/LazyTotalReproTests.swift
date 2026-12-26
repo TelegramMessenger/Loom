@@ -22,7 +22,7 @@ final class LazyTotalReproTests: XCTestCase {
     private func layout(_ runtime: LoomRuntime, _ engine: LayoutEngine, _ size: CGSize) {
         realize(runtime)
         engine.layout(runtime.root, in: size)
-        RelayoutFuzzTests.settle(runtime.root)
+        settle(runtime.root)
     }
 
     private func make(_ document: Document) -> (LoomRuntime, LayoutEngine) {

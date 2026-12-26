@@ -2,16 +2,14 @@ import XCTest
 @testable import LoomCore
 
 final class MovingMaskTests: XCTestCase {
-    private func record(_ fields: [String: Value]) -> Value { .record(LoomRecord(fields)) }
-
     func testPendingAndThinkingReadTheirOptions() {
         XCTAssertEqual(LoomPendingSweep("pending", width: 200), LoomPendingSweep(band: 80, alpha: 0.3, period: 1, curve: .easeOut))
         XCTAssertEqual(LoomPendingSweep("thinking", width: 200), LoomPendingSweep(band: 200, alpha: 0.6, period: 1, curve: .easeInOut))
         XCTAssertEqual(LoomPendingSweep("thinking", width: 20)?.band, 80)
-        XCTAssertEqual(LoomPendingSweep(record(["value": "pending", "period": .int(2), "alpha": .double(1.5), "band": .int(-4)]), width: 50), LoomPendingSweep(band: 80, alpha: 1.5, period: 2))
+        XCTAssertEqual(LoomPendingSweep(recordValue(["value": "pending", "period": .int(2), "alpha": .double(1.5), "band": .int(-4)]), width: 50), LoomPendingSweep(band: 80, alpha: 1.5, period: 2))
         XCTAssertEqual(LoomPendingSweep(alpha: 1.5, period: 0).middle, 1)
         XCTAssertEqual(LoomPendingSweep(alpha: 1.5, period: 0).duration, 0.05)
-        for other in ["shimmer", "circle", .null, record(["image": "star"])] as [Value] { XCTAssertNil(LoomPendingSweep(other, width: 50)) }
+        for other in ["shimmer", "circle", .null, recordValue(["image": "star"])] as [Value] { XCTAssertNil(LoomPendingSweep(other, width: 50)) }
     }
 
     func testAShimmerIsFullInTheMiddleOfItsBand() throws {

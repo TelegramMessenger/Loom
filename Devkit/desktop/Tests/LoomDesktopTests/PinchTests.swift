@@ -4,21 +4,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PinchTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-    private var events: [String] = []
-
-    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        return screen
-    }
-
+final class PinchTests: ScreenTestCase {
     func testAPinchStaysWithTheViewItStartedOver() throws {
-        let screen = try open("""
+        let screen = try make("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 100).onMagnify { emit("top", magnification, ended, x, y, cancelled) }
             Rect().frame(width: 200, height: 100).onMagnify { emit("bottom", magnification, ended) }
@@ -33,28 +21,27 @@ final class PinchTests: XCTestCase {
     }
 
     func testReplacingTheScreenCancelsAPinchAtItsLastPoint() throws {
-        let screen = try open("Rect().fillWidth().fillHeight().onMagnify { emit(\"pinch\", magnification, ended, x, y, cancelled) }")
-        let previous = Desktop.screen
-        defer { Desktop.screen = previous }
-        Desktop.screen = screen
+        let screen = try make("Rect().fillWidth().fillHeight().onMagnify { emit(\"pinch\", magnification, ended, x, y, cancelled) }"), next = try make("Rect()")
+        hold(Desktop.screen, screen) { Desktop.screen = $0 }
         screen.frame(size, scale: 1, time: 0)
         screen.pinch(CGPoint(x: 10, y: 20), by: 0, .began)
         Desktop.screen = screen
         screen.pinch(CGPoint(x: 30, y: 40), by: 0.5, .changed)
-        Desktop.screen = try open("Rect()")
+        Desktop.screen = next
         screen.pinch(CGPoint(x: 50, y: 60), by: 0, .ended)
         XCTAssertEqual(events, ["pinch 0 false 10 20 false", "pinch 0.5 false 30 40 false", "pinch 0 true 30 40 true"])
     }
 
     func testReplacingAPinchedChildCancelsOnlyTheDepartingScreen() throws {
-        let window = try open("VStack(spacing: 0) { Rect().frame(width: 200, height: 50); Media(\"screen:child\").frame(width: 200, height: 150) }")
-        var child = try open("Rect().fillWidth().fillHeight().onMagnify { emit(\"old\", magnification, ended, x, y, cancelled) }")
+        let window = try make("VStack(spacing: 0) { Rect().frame(width: 200, height: 50); Media(\"screen:child\").frame(width: 200, height: 150) }")
+        var child = try make("Rect().fillWidth().fillHeight().onMagnify { emit(\"old\", magnification, ended, x, y, cancelled) }")
+        let next = try make("Rect().fillWidth().fillHeight().onMagnify { emit(\"new\", ended, cancelled) }")
         window.embedded = { _ in child }
         window.frame(size, scale: 1, time: 0)
         window.pinch(CGPoint(x: 30, y: 60), by: 0, .began)
         window.frame(size, scale: 1, time: 1)
         window.pinch(CGPoint(x: 40, y: 80), by: 0.5, .changed)
-        child = try open("Rect().fillWidth().fillHeight().onMagnify { emit(\"new\", ended, cancelled) }")
+        child = next
         window.frame(size, scale: 1, time: 2)
         window.pinch(CGPoint(x: 50, y: 90), by: 0, .ended)
         window.pinch(CGPoint(x: 50, y: 90), by: 0, .began)
@@ -63,9 +50,9 @@ final class PinchTests: XCTestCase {
     }
 
     func testADetachedDragCannotTakeTheNextPinch() throws {
-        let window = try open("Media(\"screen:child\").frame(width: 200, height: 200)")
-        let child = try open("Rect().fillWidth().fillHeight().onDrag { }.onMagnify { emit(\"old\", ended, cancelled) }")
-        let next = try open("Rect().fillWidth().fillHeight().onMagnify { emit(\"new\", ended, cancelled) }")
+        let window = try make("Media(\"screen:child\").frame(width: 200, height: 200)")
+        let child = try make("Rect().fillWidth().fillHeight().onDrag { }.onMagnify { emit(\"old\", ended, cancelled) }")
+        let next = try make("Rect().fillWidth().fillHeight().onMagnify { emit(\"new\", ended, cancelled) }")
         let p = CGPoint(x: 20, y: 50)
         window.embedded = { _ in child }
         window.frame(size, scale: 1, time: 0)
@@ -82,10 +69,8 @@ final class PinchTests: XCTestCase {
     }
 
     func testFinishingAPinchCanDismissItsOwnScreen() throws {
-        let screen = try open("Rect().fillWidth().fillHeight().onMagnify { emit(\"pinch\", ended, cancelled) }")
-        let previous = Desktop.screen
-        defer { Desktop.screen = previous }
-        Desktop.screen = screen
+        let screen = try make("Rect().fillWidth().fillHeight().onMagnify { emit(\"pinch\", ended, cancelled) }")
+        hold(Desktop.screen, screen) { Desktop.screen = $0 }
         screen.emitted = { _, args in
             self.events.append(args.map(\.text).joined(separator: " "))
             if args.first == .bool(true) { Desktop.screen = nil }
@@ -101,7 +86,7 @@ final class PinchTests: XCTestCase {
         let view = "Rect().frame(width: 200, height: 200).onMagnify { emit(\"pinch\", x, y) }", flips = ".flipsForRightToLeft()"
         let logical = ["pinch 180 90", "pinch 170 90"], physical = ["pinch 20 90", "pinch 30 90"]
         for (source, expected) in [(view, logical), (view + flips, logical), ("ZStack { \(view) }" + flips, logical), (view + ".layoutDirection(.leftToRight)", physical)] {
-            let screen = try open(source, rightToLeft: true)
+            let screen = try make(source, rightToLeft: true)
             screen.frame(size, scale: 1, time: 0)
             screen.pinch(CGPoint(x: 20, y: 90), by: 0, .began)
             screen.pinch(CGPoint(x: 30, y: 90), by: 0.5, .changed)
@@ -111,7 +96,7 @@ final class PinchTests: XCTestCase {
     }
 
     func testAPinchFollowsTheDraggedViewUntilThePinchEnds() throws {
-        let screen = try open("""
+        let screen = try make("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 100).onDrag { emit("drag", ended) }.onMagnify { emit("top", y, ended, cancelled) }
             Rect().frame(width: 200, height: 100).onMagnify { emit("bottom", ended) }
@@ -134,13 +119,13 @@ final class PinchTests: XCTestCase {
     }
 
     func testAPinchFollowsThePointerGestureAcrossEmbeddedScreenBoundaries() throws {
-        let window = try open("""
+        let window = try make("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 100).onPress { }.onMagnify { emit("parent", y, ended) }
             Media("screen:child").frame(width: 200, height: 100)
         }
         """)
-        let child = try open("Rect().fillWidth().fillHeight().onDrag { }.onMagnify { emit(\"child\", y, ended) }")
+        let child = try make("Rect().fillWidth().fillHeight().onDrag { }.onMagnify { emit(\"child\", y, ended) }")
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.frame(size, scale: 1, time: 0)
         let top = CGPoint(x: 20, y: 50), bottom = CGPoint(x: 20, y: 150)
@@ -155,13 +140,13 @@ final class PinchTests: XCTestCase {
     }
 
     func testADragWithoutMagnificationLeavesThePinchAtThePointer() throws {
-        let window = try open("""
+        let window = try make("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 100).onMagnify { emit("parent", ended) }
             Media("screen:child").frame(width: 200, height: 100)
         }
         """)
-        let child = try open("Rect().fillWidth().fillHeight().onDrag { }")
+        let child = try make("Rect().fillWidth().fillHeight().onDrag { }")
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.frame(size, scale: 1, time: 0)
         let away = CGPoint(x: 20, y: 50)
@@ -175,7 +160,7 @@ final class PinchTests: XCTestCase {
 
     func testADragCannotTakeANewPinchWhenItBecomesBusyOrDisabled() throws {
         for modifier in ["busy", "disabled"] {
-            let screen = try open("""
+            let screen = try make("""
             state locked = false
             VStack(spacing: 0) {
                 Rect().frame(width: 200, height: 100).onDrag { locked = true }.onMagnify { emit("top") }.\(modifier)(locked)
@@ -196,7 +181,7 @@ final class PinchTests: XCTestCase {
     }
 
     func testAControlAboveTakesThePinchFromAViewThatYields() throws {
-        let screen = try open("""
+        let screen = try make("""
         ZStack { Rect().frame(width: 200, height: 200).onMagnify { emit("pinch") }.yieldsToControls(); Rect().frame(width: 60, height: 60).onTap { emit("tap") } }
         """)
         screen.frame(size, scale: 1, time: 0)
@@ -207,7 +192,7 @@ final class PinchTests: XCTestCase {
     }
 
     func testAPinchedViewWithAnAnimationFollowsTheFingers() throws {
-        let screen = try open("""
+        let screen = try make("""
         state zoom = 1
         ZStack { Image("face").frame(width: 40, height: 40) }.frame(width: 200, height: 200)
             .scale(zoom).animation(duration: 1, curve: "linear").onMagnify { zoom = zoom + magnification }
@@ -225,8 +210,8 @@ final class PinchTests: XCTestCase {
     }
 
     func testAnEmbeddedScreenTakesThePinch() throws {
-        let window = try open("VStack(spacing: 0) { Rect().frame(width: 200, height: 50); Media(\"screen:child\").frame(width: 200, height: 150) }")
-        let child = try open("Rect().fillWidth().fillHeight().onMagnify { emit(\"child\", magnification, x, y) }")
+        let window = try make("VStack(spacing: 0) { Rect().frame(width: 200, height: 50); Media(\"screen:child\").frame(width: 200, height: 150) }")
+        let child = try make("Rect().fillWidth().fillHeight().onMagnify { emit(\"child\", magnification, x, y) }")
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.frame(size, scale: 1, time: 0)
         window.pinch(CGPoint(x: 30, y: 60), by: 0, .began)
@@ -235,7 +220,7 @@ final class PinchTests: XCTestCase {
     }
 
     func testATurnReachesTheDeepestViewThatTurnsAndKeepsIt() throws {
-        let screen = try open("""
+        let screen = try make("""
         ZStack {
             Rect().frame(width: 200, height: 200).onRotate { emit("outer", degrees) }
             Rect().frame(width: 100, height: 100).onRotate { emit("inner", degrees, ended, x, y, cancelled) }
@@ -250,7 +235,7 @@ final class PinchTests: XCTestCase {
     }
 
     func testAZoomAndATurnTogetherEachReachTheirOwnView() throws {
-        let screen = try open("""
+        let screen = try make("""
         ZStack {
             Rect().frame(width: 200, height: 200).onRotate { emit("turn", degrees, ended, cancelled) }
             Rect().frame(width: 100, height: 100).onMagnify { emit("zoom", magnification, ended, cancelled) }
@@ -267,7 +252,7 @@ final class PinchTests: XCTestCase {
     }
 
     func testADisabledViewGetsNoTurnAndAControlAboveTakesIt() throws {
-        let screen = try open("""
+        let screen = try make("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 100).onRotate { emit("off") }.disabled(true)
             ZStack { Rect().frame(width: 200, height: 100).onRotate { emit("turn") }.yieldsToControls(); Rect().frame(width: 40, height: 40).onTap { } }
@@ -284,42 +269,41 @@ final class PinchTests: XCTestCase {
     }
 
     func testARightToLeftViewReportsTheLogicalPositionOfATurn() throws {
-        let screen = try open("Rect().frame(width: 200, height: 200).onRotate { emit(\"turn\", degrees, x, y) }", rightToLeft: true)
+        let screen = try make("Rect().frame(width: 200, height: 200).onRotate { emit(\"turn\", degrees, x, y) }", rightToLeft: true)
         screen.frame(size, scale: 1, time: 0)
         screen.twist(CGPoint(x: 20, y: 90), by: 3, .began)
         XCTAssertEqual(events, ["turn 3 180 90"])
     }
 
     func testAnEmbeddedScreenTakesTheTurnAndItsReplacementCancelsIt() throws {
-        let window = try open("VStack(spacing: 0) { Rect().frame(width: 200, height: 50); Media(\"screen:child\").frame(width: 200, height: 150) }")
-        var child = try open("Rect().fillWidth().fillHeight().onRotate { emit(\"old\", degrees, x, y, cancelled) }")
+        let window = try make("VStack(spacing: 0) { Rect().frame(width: 200, height: 50); Media(\"screen:child\").frame(width: 200, height: 150) }")
+        let next = try make("Rect()")
+        var child = try make("Rect().fillWidth().fillHeight().onRotate { emit(\"old\", degrees, x, y, cancelled) }")
         window.embedded = { _ in child }
         window.frame(size, scale: 1, time: 0)
         window.twist(CGPoint(x: 30, y: 60), by: 0, .began)
         window.frame(size, scale: 1, time: 1)
         window.twist(CGPoint(x: 40, y: 80), by: 6, .changed)
-        child = try open("Rect()")
+        child = next
         window.frame(size, scale: 1, time: 2)
         window.twist(CGPoint(x: 50, y: 90), by: 6, .changed)
         XCTAssertEqual(events, ["old 0 30 10 false", "old 6 40 30 false", "old 0 40 30 true"])
     }
 
     func testATurnFollowsTheDraggedViewAndReplacingTheScreenCancelsIt() throws {
-        let screen = try open("""
+        let screen = try make("""
         VStack(spacing: 0) {
             Rect().frame(width: 200, height: 100).onDrag { }.onRotate { emit("top", ended, cancelled) }
             Rect().frame(width: 200, height: 100).onRotate { emit("bottom") }
         }
-        """)
-        let previous = Desktop.screen
-        defer { Desktop.screen = previous }
-        Desktop.screen = screen
+        """), next = try make("Rect()")
+        hold(Desktop.screen, screen) { Desktop.screen = $0 }
         screen.frame(size, scale: 1, time: 0)
         let away = CGPoint(x: 20, y: 150)
         screen.down(CGPoint(x: 20, y: 50), button: 0, clicks: 1, modifiers: 0)
         screen.move(away, held: true)
         screen.twist(away, by: 0, .began)
-        Desktop.screen = try open("Rect()")
+        Desktop.screen = next
         screen.twist(away, by: 1, .changed)
         XCTAssertEqual(events, ["top false false", "top true true"])
     }

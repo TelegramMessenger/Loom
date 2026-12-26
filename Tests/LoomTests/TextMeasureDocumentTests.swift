@@ -37,9 +37,7 @@ final class TextMeasureDocumentTests: XCTestCase {
     }
 
     func testTestBlocksMeasureTextWithTheSameShaping() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-text-measure-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let drawn = NSAttributedString(string: "Sample Contact ", attributes: [.font: NSFont.systemFont(ofSize: 13)]).size()
         let expected = LoomTextMeasure.measure("Sample Contact", font: .record(["size": .int(26), "weight": .string("medium")]), maxWidth: .int(300), lineLimit: nil)
         let wrapped = LoomTextMeasure.measure("Anna-Maria Kowalski-Brandt von Hohenberg", font: .int(13), maxWidth: .int(100), lineLimit: .int(2))

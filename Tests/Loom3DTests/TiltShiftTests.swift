@@ -6,12 +6,7 @@ import LoomCompiler
 import LoomCore
 import LoomUI
 
-final class TiltShiftTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class TiltShiftTests: Loom3DTestCase {
     func testTheArgumentCompilesParsesAndClamps() throws {
         XCTAssertNoThrow(try LoomCompiler.compile("Scene3D(background: \"#000\", tiltShift: [0.55, 0.12, 6]) { Mesh(.box) }.frame(height: 100)"))
         XCTAssertNoThrow(try LoomCompiler.compile("state on = true\nstate k = 0.5\nScene3D(background: \"#000\", tiltShift: on ? [k, 0.1, k * 8] : nil) { Mesh(.box) }.frame(height: 100)"))

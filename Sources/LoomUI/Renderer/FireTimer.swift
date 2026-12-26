@@ -18,9 +18,7 @@ final class FireTimer {
     private var shotRandom = LoomParticleRandom(0)
 
     static func of(_ e: Element) -> FireTimer {
-        let timer = e.renderObject as? FireTimer ?? FireTimer()
-        e.renderObject = timer
-        return timer
+        e.drawn(by: FireTimer())
     }
 
     func update(_ e: Element, _ palette: Palette, _ generation: Int, wall: Double) {

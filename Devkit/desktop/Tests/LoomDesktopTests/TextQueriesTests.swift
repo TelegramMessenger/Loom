@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class TextQueriesTests: XCTestCase {
+final class TextQueriesTests: ScreenTestCase {
     private struct Grid: TextLines {
         var ranges: [Range<Int>]
         var trailing = 0
@@ -229,7 +229,7 @@ final class TextQueriesTests: XCTestCase {
     func testTextSizeKeepsTheFractionalWidthThatTextMeasureRoundsUp() throws {
         prepareDesktopText()
         let size = CGSize(width: 300, height: 100)
-        let document = try LoomCompiler.compile("""
+        let screen = try open("""
         import text
         VStack {
             Text(str(text.size("End-to-end Encrypted", 13)[0])).id("size")
@@ -239,9 +239,7 @@ final class TextQueriesTests: XCTestCase {
             Text(str(text.measure("W", 13, 5)[0])).id("narrow")
             Text(str(text.measure("WWWW", 13, 8)[0])).id("narrower")
         }
-        """)
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
+        """, size: size)
         var shown: [String: Double] = [:]
         screen.runtime.root.forEachDescendant { if !$0.style.id.isEmpty { shown[$0.style.id] = Double($0.style.text) } }
         let face = screen.type.palette.face(FontSpec(size: 13))

@@ -19,15 +19,6 @@ final class ShortCircuitTests: XCTestCase {
         .string(""), .string("s"), .list([]), .list([.int(1)]), .record([:]), .record(["a": .int(1)]),
     ]
 
-    static func same(_ a: Value, _ b: Value) -> Bool {
-        switch (a, b) {
-        case let (.double(x), .double(y)): return x.bitPattern == y.bitPattern || (x.isNaN && y.isNaN)
-        case let (.list(x), .list(y)): return x.count == y.count && zip(x, y).allSatisfy { same($0, $1) }
-        case let (.record(x), .record(y)): return x.keys == y.keys && zip(x.values, y.values).allSatisfy { same($0, $1) }
-        default: return a == b
-        }
-    }
-
     static func eager(_ code: [Instr]) -> [Instr] {
         var code = code
         while let pc = code.lastIndex(where: { if case .shortCircuit = $0 { return true } else { return false } }) {
@@ -100,13 +91,13 @@ final class ShortCircuitTests: XCTestCase {
                 let expected = decided ? left : .int(7)
 
                 let vm = CountingEnvironment()
-                XCTAssertTrue(ShortCircuitTests.same(VM.eval(program[0], slots: [], locals: locals, env: vm, program: program), expected))
+                XCTAssertTrue(same(VM.eval(program[0], slots: [], locals: locals, env: vm, program: program), expected))
                 XCTAssertEqual(vm.calls, decided ? 0 : 1, "VM \(op) \(left)")
 
                 let tree = try XCTUnwrap(FastTree.build(code))
                 let treeEnv = CountingEnvironment()
                 var steps = 0
-                XCTAssertTrue(ShortCircuitTests.same(tree.eval([], locals, treeEnv, &steps), expected))
+                XCTAssertTrue(same(tree.eval([], locals, treeEnv, &steps), expected))
                 XCTAssertEqual(treeEnv.calls, decided ? 0 : 1, "FastTree \(op) \(left)")
 
                 for speculate in [true, false] {
@@ -114,7 +105,7 @@ final class ShortCircuitTests: XCTestCase {
                     let kernelEnv = CountingEnvironment()
                     var kernelSteps = 0
                     let got = try XCTUnwrap(kernel.run([], ValueBuffer(locals), kernelEnv, program, &kernelSteps))
-                    XCTAssertTrue(ShortCircuitTests.same(got, expected), "kernel \(op) \(left): \(got)")
+                    XCTAssertTrue(same(got, expected), "kernel \(op) \(left): \(got)")
                     XCTAssertEqual(kernelEnv.calls, decided ? 0 : 1, "kernel \(op) \(left) speculate \(speculate)")
                 }
             }
@@ -181,21 +172,21 @@ final class ShortCircuitTests: XCTestCase {
                         let expected = VM.binary(op, left, value)
                         var vmSteps = 0
                         let vm = VM.interpret(program[0], [], locals, nil, program, 0, &vmSteps, VMStack.current)
-                        XCTAssertTrue(ShortCircuitTests.same(vm, expected), "VM \(op) \(left) \(value): \(vm) vs \(expected)")
+                        XCTAssertTrue(same(vm, expected), "VM \(op) \(left) \(value): \(vm) vs \(expected)")
                         if let tree {
                             var treeSteps = 0
                             let got = tree.eval([], locals, nil, &treeSteps)
-                            XCTAssertTrue(ShortCircuitTests.same(got, expected), "FastTree \(op) \(left) \(value): \(got)")
+                            XCTAssertTrue(same(got, expected), "FastTree \(op) \(left) \(value): \(got)")
                             XCTAssertEqual(treeSteps, vmSteps, "FastTree steps \(op) \(left) \(value)")
                         }
                         for kernel in kernels {
                             var steps = 0
                             guard let got = kernel.run([], ValueBuffer(locals), nil, program, &steps) else { continue }
-                            XCTAssertTrue(ShortCircuitTests.same(got, expected), "kernel \(op) \(left) \(value): \(got)")
+                            XCTAssertTrue(same(got, expected), "kernel \(op) \(left) \(value): \(got)")
                         }
                         let fused = Expr(code: lazy).fusing()
                         let fusedValue = VM.eval(fused, slots: [], locals: locals, env: nil, program: [fused])
-                        XCTAssertTrue(ShortCircuitTests.same(fusedValue, expected))
+                        XCTAssertTrue(same(fusedValue, expected))
                         compared += 1
                     }
                 }
@@ -276,18 +267,18 @@ final class ShortCircuitTests: XCTestCase {
                     var eagerSteps = 0, lazySteps = 0
                     let expected = VM.interpret(eager[index], slots, locals, nil, eager, 0, &eagerSteps, VMStack.current)
                     let got = VM.interpret(expression, slots, locals, nil, lazy, 0, &lazySteps, VMStack.current)
-                    XCTAssertTrue(ShortCircuitTests.same(got, expected), "expr \(index) \(state): \(got) vs \(expected)")
+                    XCTAssertTrue(same(got, expected), "expr \(index) \(state): \(got) vs \(expected)")
                     XCTAssertLessThanOrEqual(lazySteps, eagerSteps)
                     if let tree {
                         var steps = 0
                         let value = tree.eval(slots, locals, nil, &steps)
-                        XCTAssertTrue(ShortCircuitTests.same(value, expected), "FastTree expr \(index): \(value) vs \(expected)")
+                        XCTAssertTrue(same(value, expected), "FastTree expr \(index): \(value) vs \(expected)")
                         XCTAssertEqual(steps, lazySteps, "FastTree steps expr \(index)")
                     }
                     for kernel in built {
                         var steps = 0
                         guard let value = kernel.run(slots, ValueBuffer(locals), nil, lazy, &steps) else { continue }
-                        XCTAssertTrue(ShortCircuitTests.same(value, expected), "kernel expr \(index): \(value) vs \(expected)")
+                        XCTAssertTrue(same(value, expected), "kernel expr \(index): \(value) vs \(expected)")
                     }
                 }
             }
@@ -306,7 +297,7 @@ final class ShortCircuitTests: XCTestCase {
             for args in KernelTests.arguments {
                 let expected = VM.eval(eager[i], slots: rt.slots, locals: args, env: nil, program: eager)
                 let got = VM.eval(doc.exprs[i], slots: rt.slots, locals: args, env: nil, program: doc.exprs)
-                XCTAssertTrue(ShortCircuitTests.same(got, expected), "expr \(i) args \(args): \(got.text) vs \(expected.text)")
+                XCTAssertTrue(same(got, expected), "expr \(i) args \(args): \(got.text) vs \(expected.text)")
             }
         }
     }

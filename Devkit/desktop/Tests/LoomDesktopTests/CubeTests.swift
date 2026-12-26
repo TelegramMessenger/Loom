@@ -119,11 +119,10 @@ final class CubeTests: XCTestCase {
     func testAClickReachesTheVisibleFace() throws {
         let screen = try open()
         var events: [String] = []
-        screen.emitted = { name, _ in events.append(name); return true }
+        screen.hear { name, _ in events.append(name) }
         func click(_ x: Double) -> [String] {
             events = []
-            screen.down(CGPoint(x: x, y: 100), button: 0, clicks: 1, modifiers: 0)
-            screen.up(CGPoint(x: x, y: 100), button: 0, clicks: 1, modifiers: 0)
+            screen.click(CGPoint(x: x, y: 100))
             return events
         }
         _ = drawn(screen)

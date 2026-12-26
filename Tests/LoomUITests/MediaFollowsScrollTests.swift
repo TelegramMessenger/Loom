@@ -19,21 +19,13 @@ private final class HostedFollowRow: LoomHostedLayer {
     func update(_ element: Element, size: CGSize, scale: CGFloat, space: CGColorSpace, theme: LoomTheme) {}
 }
 
-final class MediaFollowsScrollTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class MediaFollowsScrollTests: LoomUITestCase {
     private func makeView(follow: Bool, native: Bool, wrapped: Bool = false, tallRow: Int? = nil, hosted: Bool = false,
                           rowModifier: String = "", loopModifier: String = "", states: String = "") throws -> LoomView {
         let height = tallRow.map { "r == \($0) ? 100 : rowHeight" } ?? "rowHeight"
         let media = #"Media("row:\(r)").frame(height: \#(height)).fillWidth().id("m\(r)")"# + rowModifier
         let row = wrapped ? "VStack { \(media) }.background(.background)" : media
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         state rowHeight = 50
         \(states)
@@ -42,17 +34,13 @@ final class MediaFollowsScrollTests: XCTestCase {
                 for r in rows key r { \(row) }\(loopModifier)
             }
         }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400, encoded: true)
         view.hostedViewsFollowScroll = native
         view.mediaFollowsScroll = follow
         view.media = { _, _ in FollowRow() }
         if hosted { view.hostedLayers = { _ in HostedFollowRow() } }
         if tallRow != nil { view.runtime.rowHeightHint = { _, _ in 50 } }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         view.runtime.set("rows", .list((1...40).map { .int($0) }))
         view.updateNow()
         CATransaction.flush()
@@ -537,7 +525,7 @@ final class MediaFollowsScrollTests: XCTestCase {
     }
 
     func testHostedLayerFilterKeepsFollowedRowsLayerlessAndHostsOnlyAcceptedMedia() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state rows = []
         ZStack(alignment: .topLeading) {
             ScrollView(anchor: .bottom) {
@@ -547,8 +535,7 @@ final class MediaFollowsScrollTests: XCTestCase {
             }
             Media("player:40").frame(width: 40, height: 40).id("p40")
         }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """, width: 300, height: 400, encoded: true)
         view.mediaFollowsScroll = true
         view.media = { _, _ in FollowRow() }
         var made: [String: HostedFollowRow] = [:]
@@ -560,10 +547,7 @@ final class MediaFollowsScrollTests: XCTestCase {
             made[element.style.image] = layer
             return layer
         }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         view.runtime.set("rows", .list((1...40).map { .int($0) }))
         view.updateNow()
         CATransaction.flush()
@@ -837,7 +821,6 @@ final class MediaFollowsScrollTests: XCTestCase {
             XCTAssertEqual(children.filter { $0 as AnyObject === row }.count, 1)
         }
     }
-
 
     func testMountedMediaDocumentReusesTheExistingNativeScrollSpace() throws {
         let followed = try makeView(follow: true, native: true)

@@ -1,6 +1,6 @@
 import AppKit
 @testable import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 @testable import LoomUI
 

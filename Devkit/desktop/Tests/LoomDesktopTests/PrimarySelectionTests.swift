@@ -22,7 +22,7 @@ final class PrimarySelectionTests: XCTestCase {
 
     private func open(_ body: String) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile("state shown = \"alpha beta\"\nZStack(alignment: .topLeading) { \(body) }"), title: "", size: size, state: [:])
-        screen.emitted = { [unowned self] name, arguments in events.append(([name] + arguments.map(\.text)).joined(separator: " ")); return true }
+        screen.hear { [unowned self] name, arguments in events.append(([name] + arguments.map(\.text)).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }

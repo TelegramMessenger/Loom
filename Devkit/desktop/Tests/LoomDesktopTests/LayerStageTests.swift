@@ -2,7 +2,6 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import CLoomHost
 import LoomCore
 import LoomCoreAnimation
 @testable import LoomNavigation
@@ -21,9 +20,7 @@ final class LayerStageTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (window, stage) = (nil, nil)
         super.tearDown()
     }
@@ -36,13 +33,7 @@ final class LayerStageTests: XCTestCase {
         draw()
     }
 
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
-    }
+    private func draw() { stageFrames(size, 2, step: 0.5) }
 
     private func shown(_ key: String) -> [LoomRecord] {
         guard case let .list(items)? = stage.screen.runtime.value(of: "views") else { return [] }
@@ -50,6 +41,20 @@ final class LayerStageTests: XCTestCase {
             guard case let .record(record) = item, record[key] != .string("") else { return nil }
             return record
         }
+    }
+
+    func testALayerUnderTheViewsInsideIsDrawnUnderThem() throws {
+        let host = LoomHostView(frame: CGRect(origin: .zero, size: size)), photo = LoomHostView(frame: CGRect(x: 100, y: 50, width: 80, height: 60))
+        photo.backgroundColor = .loomSRGB(red: 1, green: 0, blue: 0, alpha: 1)
+        host.addSubview(photo)
+        let ground = SimpleLayer(frame: host.bounds), badge = SimpleLayer(frame: CGRect(x: 110, y: 60, width: 10, height: 10))
+        ground.backgroundColor = .loomSRGB(red: 0, green: 0, blue: 0, alpha: 0.9)
+        badge.backgroundColor = .loomSRGB(red: 0, green: 1, blue: 0, alpha: 1)
+        host.layer?.insertSublayer(ground, at: 0)
+        host.layer?.addSublayer(badge)
+        try show(host)
+        let widths = shown("width").compactMap { $0["width"]?.asDouble }.filter { [400, 80, 10].contains($0) }
+        XCTAssertEqual(widths.suffix(3), [400, 80, 10])
     }
 
     private func hosted(_ layer: SimpleLayer) throws {
@@ -121,9 +126,7 @@ final class LayerStageTests: XCTestCase {
     }
 
     func testAMenuPanelIsDrawnWithItsShadowAndItsRim() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         func colors(rim: Bool, shadow: LoomMenuPanel.Shadow?) throws -> [[UInt8]] {
             let content = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 100))
             content.backgroundColor = red
@@ -297,18 +300,12 @@ final class LayerStageTests: XCTestCase {
         XCTAssertEqual(inverted, [false, true])
     }
 
-    private func captured(at scale: Float = 1) throws -> TestPNG.Picture {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), scale, { width, height, scale, time in frame(width, height, scale, time) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try XCTUnwrap(TestPNG.decode(try Data(contentsOf: file)))
-    }
+    private func captured(at scale: Double = 1) throws -> TestPNG.Picture { try XCTUnwrap(TestPNG.decode(captureData(size, scale))) }
 
-    private func colors(_ points: [(Int, Int)], at scale: Float = 1) throws -> [String] {
+    private func colors(_ points: [(Int, Int)], at scale: Double = 1) throws -> [String] {
         let picture = try captured(at: scale)
         return points.map { x, y in
-            let color = picture.rgb(Int(Float(x) * scale), Int(Float(y) * scale))
+            let color = picture.rgb(Int(Double(x) * scale), Int(Double(y) * scale))
             return ["255 255 255": "clear", "255 0 0": "red", "0 255 0": "green", "0 0 255": "blue"]["\(color.r) \(color.g) \(color.b)"] ?? "\(color)"
         }
     }
@@ -485,9 +482,7 @@ final class LayerStageTests: XCTestCase {
     }
 
     func testAMixedLayerOverNothingKeepsItsOwnColor() throws {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let back = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 100)), layer = swatch(0, "overlayBlendMode", opacity: 0.5)
         layer.frame = CGRect(x: 0, y: 0, width: 80, height: 40)
         let half = LoomHostView(frame: CGRect(x: 100, y: 50, width: 40, height: 40)), view = LoomLayerView(layer)
@@ -934,7 +929,7 @@ final class LayerStageTests: XCTestCase {
                 layer.apply(curve, keyPath: "bounds", from: part.bounds, to: part.bounds, additive: true)
             }
             pass(0.5)
-            for scale in [Float(1), 1.25, 1.5] {
+            for scale in [1, 1.25, 1.5] {
                 XCTAssertEqual(try colors([(102, 48), (200, 47), (142, 88), (200, 87), (200, 100), (142, 163), (200, 168), (102, 204)], at: scale),
                                ["clear", "red", "red", "green", "blue", "red", "red", "clear"], "\(scale)")
             }

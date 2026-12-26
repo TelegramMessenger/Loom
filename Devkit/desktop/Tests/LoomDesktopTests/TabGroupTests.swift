@@ -4,8 +4,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class TabGroupTests: XCTestCase {
-    private let size = CGSize(width: 440, height: 100)
+final class TabGroupTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 440, height: 100) }
+    override var holdsClock: Bool { true }
     private let lensEnabled = TabGroup.lensEnabled
     private static let bar = """
     meta tabGroup = "tabs"
@@ -43,8 +44,7 @@ final class TabGroupTests: XCTestCase {
     override func tearDown() { TabGroup.lensEnabled = lensEnabled }
 
     private func open(_ source: String = bar, state: [String: Value] = [:], rightToLeft: Bool = false) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state, rightToLeft: rightToLeft)
-        screen.clock.uptime = { 0 }
+        let screen = try make(source, state, rightToLeft: rightToLeft)
         screen.frame(size, scale: 2, time: 0)
         return screen
     }
@@ -75,8 +75,6 @@ final class TabGroupTests: XCTestCase {
         press(screen, p)
         release(screen, p)
     }
-
-    private func slot(_ index: Int) -> CGRect { CGRect(x: 4 + 98 * index, y: 4, width: 98, height: 40) }
 
     func testTheMarkerRestsUnderTheSelectedTab() throws {
         for selected in 0..<4 {
@@ -464,8 +462,7 @@ final class TabGroupTests: XCTestCase {
     private func shot(_ source: String, dark: Bool, _ steps: [Options.Step] = [], onTestClock: Bool = false, then: (Screen) throws -> Void = { _ in }) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["group": group(1, reorder: true)])
         if dark { screen.painter.type.palette = try Palette(file: nil, name: "Night") }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         var options = try Options(["tabs.loom", "--shot", file.path, "--scale", "2"])
         options.steps = steps
         if onTestClock { Desktop.draw = { screen.frame(self.size, scale: $0, time: Desktop.ahead) } }

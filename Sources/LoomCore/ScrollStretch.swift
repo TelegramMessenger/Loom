@@ -14,17 +14,14 @@ public struct LoomScrollStretch {
         }
 
         public init(_ scroll: Element, bounces: Bool = true) {
-            if scroll.kind == .hscroll {
-                let elastic = scroll.style.stripElastic, mirrored = scroll.rightToLeft
-                self.init(furthest: max(0, scroll.contentSize.width - scroll.frame.width), length: scroll.frame.width,
-                          start: bounces && (mirrored ? elastic.bottom : elastic.top), end: bounces && (mirrored ? elastic.top : elastic.bottom))
-            } else {
-                let elastic = scroll.style.elastic
-                self.init(furthest: scroll.maxScrollOffset, length: scroll.frame.height, start: bounces && elastic.top, end: bounces && elastic.bottom)
-            }
+            let isStrip = scroll.kind == .hscroll, elastic = isStrip ? scroll.style.stripElastic : scroll.style.elastic, mirrored = isStrip && scroll.rightToLeft
+            self.init(furthest: scroll.furthestScrollOffset, length: isStrip ? scroll.frame.width : scroll.frame.height,
+                      start: bounces && (mirrored ? elastic.bottom : elastic.top), end: bounces && (mirrored ? elastic.top : elastic.bottom))
         }
 
         public func stretches(_ offset: CGFloat) -> Bool { offset < 0 || offset > furthest }
+
+        public func reaches(_ offset: CGFloat) -> Bool { stretches(offset) && held(offset) == offset }
 
         public func held(_ offset: CGFloat) -> CGFloat {
             min(max(offset, start ? -.infinity : 0), end ? .infinity : furthest)
@@ -59,7 +56,7 @@ public struct LoomScrollStretch {
         guard settling == nil else { return offset }
         guard !phase.isEmpty else {
             let next = offset - delta
-            guard delta != 0, track.stretches(next), track.held(next) == next else { return track.held(next) }
+            guard delta != 0, track.reaches(next) else { return track.held(next) }
             settle(from: offset, velocity: -delta / elapsed, along: track, scale: scale, at: now)
             return offset
         }
@@ -101,10 +98,5 @@ public struct LoomScrollStretch {
 }
 
 public extension Element {
-    var overscrollY: CGFloat {
-        let y = scrollOffset.y
-        if y < 0 { return y }
-        let maxY = maxScrollOffset
-        return y > maxY ? y - maxY : 0
-    }
+    var overscrollY: CGFloat { scrollOffset.y - min(max(0, scrollOffset.y), maxScrollOffset) }
 }

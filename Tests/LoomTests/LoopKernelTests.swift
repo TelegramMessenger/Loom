@@ -147,13 +147,12 @@ final class LoopKernelTests: XCTestCase {
     }
 
     func testLoopKernelEditsAreFlushed() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state ents = map(range(40), i => ["x": i, "v": 1])
         on step(dt) { for i in range(count(ents)) { ents[i].x = ents[i].x + ents[i].v * dt } }
         on same(dt) { for i in range(count(ents)) { ents[i].v = 1 } }
         VStack { Text("\\(ents[3].x)") }
-        """)
-        let rt = LoomRuntime(document: doc, trust: .app)
+        """, trust: .app)
         let flushes = Flushes()
         rt.delegate = flushes
         _ = rt.flush()

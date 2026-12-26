@@ -4,14 +4,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SecretDotsTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
-
-    private func open(_ text: String, _ modifiers: String = "", rightToLeft: Bool = false) throws -> (screen: Screen, field: Field, layout: FieldLayout) {
-        let source = "state text = \"\(text)\"\nVStack { TextField(\"Password\", text: $text).secure()\(modifiers).id(\"password\").frame(width: 200) }"
+final class SecretDotsTests: DesktopTextTestCase {
+    private func open(_ text: String, _ modifiers: String = "", binding: String = ", text: $text", rightToLeft: Bool = false) throws -> (screen: Screen, field: Field, layout: FieldLayout) {
+        let source = "state kind = \"\"\nstate text = \"\(text)\"\nVStack { TextField(\"Password\"\(binding)).secure()\(modifiers).id(\"password\").frame(width: 200) }"
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 240, height: 100), state: [:], rightToLeft: rightToLeft)
         screen.frame(screen.size, scale: 1, time: 0)
         XCTAssertTrue(screen.focus(on: "password"))
@@ -44,13 +39,30 @@ final class SecretDotsTests: XCTestCase {
                 XCTAssertEqual(Double(dot.midX), Double(left + right) / 2, accuracy: 0.01)
                 for (part, offset) in [(-0.5, offsets[index]), (0.5, offsets[index + 1])] {
                     let point = screen.window(element).apply(CGPoint(x: dot.midX + dot.width * CGFloat(part) * 0.8, y: dot.midY))
-                    screen.down(point, button: 0, clicks: 1, modifiers: 0)
-                    screen.up(point, button: 0, clicks: 1, modifiers: 0)
+                    screen.click(point)
                     XCTAssertEqual(field.edit.caret, offset)
                 }
             }
             let selected = try XCTUnwrap(layout.rects(0..<7).first)
             XCTAssertTrue(selected.minX <= dots[0].minX && selected.maxX >= dots[2].maxX)
+        }
+    }
+
+    func testEveryBackspaceTakesAWholeDotAndIsReportedAsDeleted() throws {
+        for (hidden, presses) in [(true, 4), (false, 7)] {
+            let (screen, field, _) = try open("", ".secure(\(hidden)).secretField(\"password\").onChange { kind = newValue.kind }", binding: "")
+            screen.type("รหัสที่")
+            XCTAssertEqual(screen.runtime.value(of: "kind"), "type")
+            for left in (0..<presses).reversed() {
+                screen.runtime.set("kind", "")
+                screen.key("backspace", modifiers: 0)
+                let dots = FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts).dots
+                XCTAssertEqual(hidden ? dots.count : field.edit.length, left)
+                XCTAssertEqual(screen.runtime.value(of: "kind"), "delete")
+            }
+            screen.runtime.set("kind", "")
+            screen.key("backspace", modifiers: 0)
+            XCTAssertEqual(screen.runtime.value(of: "kind"), "")
         }
     }
 
@@ -109,8 +121,7 @@ final class SecretDotsTests: XCTestCase {
                 let dot = try XCTUnwrap(end == 0 ? dots.first : dots.last)
                 field.edit.place(count / 2)
                 let point = screen.window(element).apply(CGPoint(x: dot.midX + dot.width * CGFloat(part), y: dot.midY))
-                screen.down(point, button: 0, clicks: 1, modifiers: 0)
-                screen.up(point, button: 0, clicks: 1, modifiers: 0)
+                screen.click(point)
                 XCTAssertEqual(field.edit.caret, end)
             }
         }

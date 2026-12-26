@@ -681,6 +681,30 @@ indirect enum StmtAST {
     case tryCatch(body: [StmtAST], error: String?, catchBody: [StmtAST], loc: Location)
     case callAction(name: String, args: [ExprAST], loc: Location)
     case returnStmt(ExprAST?, Location)
+
+    var expressions: [ExprAST] {
+        let all: [ExprAST?]
+        switch self {
+        case let .assign(_, e, _), let .compound(_, _, e, _), let .append(_, e, _), let .remove(_, e, _), let .local(_, e, _, _, _), let .ifElse(e, _, _), let .forEach(_, _, e, _, _): all = [e]
+        case let .setIndex(_, index, e, _): all = [index, e]
+        case let .setField(_, index, _, e, _): all = [index, e]
+        case let .timer(_, key, delay, _, _, _): all = [key, delay]
+        case let .emit(_, args), let .host(_, args, _), let .callAction(_, args, _): return args
+        case let .awaitStmt(_, args, timeout, _): all = args + [timeout]
+        case let .returnStmt(e, _): all = [e]
+        case .toggle, .cancelTimer, .animate, .tryCatch: return []
+        }
+        return all.compactMap { $0 }
+    }
+
+    var bodies: [[StmtAST]] {
+        switch self {
+        case let .animate(_, body), let .timer(_, _, _, _, body, _), let .forEach(_, _, _, body, _): return [body]
+        case let .ifElse(_, then, otherwise): return [then, otherwise]
+        case let .tryCatch(body, _, catchBody, _): return [body, catchBody]
+        default: return []
+        }
+    }
 }
 
 enum ArgValue {

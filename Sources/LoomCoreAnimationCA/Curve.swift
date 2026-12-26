@@ -15,6 +15,33 @@ public final class LoomAnimationCompletion: NSObject, CAAnimationDelegate {
     }
 }
 
+public extension CABasicAnimation {
+    convenience init(_ keyPath: String, from: Any? = nil, to: Any? = nil, seconds: Double = 0, curve: CAMediaTimingFunction? = nil) {
+        self.init(keyPath: keyPath)
+        (fromValue, toValue, duration, timingFunction) = (from, to, seconds, curve)
+    }
+}
+
+public extension CASpringAnimation {
+    convenience init(_ keyPath: String, mass: CGFloat, stiffness: CGFloat, damping: CGFloat, from: Any? = nil, to: Any? = nil, seconds: Double? = nil, playedIn: Double? = nil) {
+        self.init(keyPath, from: from, to: to, curve: .init(name: .linear))
+        (self.mass, self.stiffness, self.damping) = (mass, stiffness, damping)
+        duration = seconds ?? settlingDuration
+        if let playedIn { speed = Float(duration / playedIn) }
+    }
+
+    static func slide(_ keyPath: String, from: Any?, to: Any?, playedIn: Double? = nil) -> CASpringAnimation {
+        .init(keyPath, mass: LoomSlideMotion.mass, stiffness: LoomSlideMotion.stiffness, damping: LoomSlideMotion.damping, from: from, to: to, seconds: LoomSlideMotion.springDuration, playedIn: playedIn)
+    }
+}
+
+public extension CAKeyframeAnimation {
+    convenience init(_ keyPath: String, values: [Any]?, times: [NSNumber]? = nil, seconds: Double = 0, mode: CAAnimationCalculationMode = .linear, curve: CAMediaTimingFunction? = nil) {
+        self.init(keyPath: keyPath)
+        (self.values, keyTimes, duration, calculationMode, timingFunction) = (values, times, seconds, mode, curve)
+    }
+}
+
 private extension LoomAnimationTiming.Preset {
     var mediaName: CAMediaTimingFunctionName {
         switch self {
@@ -41,9 +68,7 @@ public extension LoomTiming {
 
 package enum LoomCellAnimations {
     package static func opacity(_ values: [CGFloat], seconds: Double) -> CAAnimation {
-        let animation = CAKeyframeAnimation(keyPath: "opacity")
-        animation.values = values
-        animation.duration = seconds
+        let animation = CAKeyframeAnimation("opacity", values: values, seconds: seconds)
         return animation
     }
 
@@ -116,26 +141,11 @@ extension LoomCurve {
         let a: CABasicAnimation
         switch kind {
         case let .spring(mass, stiffness, damping, springDuration):
-            let s = CASpringAnimation(keyPath: keyPath)
-            s.mass = CGFloat(mass)
-            s.stiffness = CGFloat(stiffness)
-            s.damping = CGFloat(damping)
-            if springDuration > 0 {
-                s.duration = springDuration
-                s.speed = Float(springDuration / duration)
-                s.timingFunction = timingFunction("linear")
-            } else {
-                s.duration = s.settlingDuration
-            }
-            a = s
+            a = CASpringAnimation(keyPath, mass: mass, stiffness: stiffness, damping: damping, seconds: springDuration > 0 ? springDuration : nil, playedIn: springDuration > 0 ? duration : nil)
         case let .timing(name):
-            a = CABasicAnimation(keyPath: keyPath)
-            a.duration = duration
-            a.timingFunction = timingFunction(name)
+            a = CABasicAnimation(keyPath, seconds: duration, curve: timingFunction(name))
         case let .bezier(x1, y1, x2, y2):
-            a = CABasicAnimation(keyPath: keyPath)
-            a.duration = duration
-            a.timingFunction = LoomTiming.bezier(x1, y1, x2, y2).function
+            a = CABasicAnimation(keyPath, seconds: duration, curve: LoomTiming.bezier(x1, y1, x2, y2).function)
         }
         return a
     }
@@ -190,11 +200,7 @@ public enum LoomBlobLayers {
     }
 
     public static func morph(on shape: CAShapeLayer, paths: [CGPath], begin: Double?, duration: Double) -> CAKeyframeAnimation {
-        let a = CAKeyframeAnimation(keyPath: "path")
-        a.values = paths
-        a.calculationMode = .linear
-        a.timingFunction = easeOut
-        a.duration = duration
+        let a = CAKeyframeAnimation("path", values: paths, seconds: duration, curve: easeOut)
         if let begin { a.beginTime = shape.convertTime(begin, from: nil) }
         a.fillMode = .both
         a.isRemovedOnCompletion = true
@@ -209,13 +215,9 @@ public enum LoomBlobLayers {
         duration: Double,
         target: CGFloat
     ) {
-        let anim = CAKeyframeAnimation(keyPath: "transform.scale")
-        anim.values = scales.map { NSNumber(value: Double($0)) }
+        let anim = CAKeyframeAnimation("transform.scale", values: scales.map { NSNumber(value: Double($0)) }, seconds: duration)
         anim.timingFunctions = timings
-        anim.calculationMode = .linear
-        anim.duration = duration
         anim.fillMode = .both
-        anim.isRemovedOnCompletion = true
         setScale(target, on: shape)
         shape.add(anim, forKey: key)
     }
@@ -239,18 +241,9 @@ public enum LoomBlobLayers {
         to: LoomTransform3D,
         removeOnCompletion: Bool
     ) {
-        let a = CASpringAnimation(keyPath: "transform")
-        a.mass = mass
-        a.stiffness = stiffness
-        a.damping = damping
-        a.duration = duration
-        a.initialVelocity = 0
-        a.timingFunction = linear
-        a.fromValue = NSValue(caTransform3D: CATransform3D(from))
-        a.toValue = NSValue(caTransform3D: CATransform3D(to))
+        let a = CASpringAnimation("transform", mass: mass, stiffness: stiffness, damping: damping, from: NSValue(caTransform3D: CATransform3D(from)), to: NSValue(caTransform3D: CATransform3D(to)), seconds: duration, playedIn: playback)
         a.isRemovedOnCompletion = removeOnCompletion
         a.fillMode = .forwards
-        a.speed = Float(a.duration / playback)
         layer.add(a, forKey: "transform")
     }
 }
@@ -294,12 +287,8 @@ package enum LoomFireTimerLayers {
         let follow = CAKeyframeAnimation(keyPath: "emitterPosition")
         follow.path = path
         follow.calculationMode = .paced
-        let turn = CABasicAnimation(keyPath: "emitterCells.spark.emissionLongitude")
-        turn.fromValue = FireTimerTiming.longitude(from)
-        turn.toValue = FireTimerTiming.longitude(to)
-        let births = CABasicAnimation(keyPath: "birthRate")
-        births.fromValue = 1
-        births.toValue = 1
+        let turn = CABasicAnimation("emitterCells.spark.emissionLongitude", from: FireTimerTiming.longitude(from), to: FireTimerTiming.longitude(to))
+        let births = CABasicAnimation("birthRate", from: 1, to: 1)
         for a in [follow, turn, births] as [CAPropertyAnimation] {
             a.beginTime = begin
             a.duration = duration
@@ -418,17 +407,6 @@ package enum LoomCubeTurn {
 }
 
 public extension LoomRevealMotion {
-    static func spring(_ keyPath: String) -> CASpringAnimation {
-        let a = CASpringAnimation(keyPath: keyPath)
-        a.mass = LoomSlideMotion.mass
-        a.stiffness = LoomSlideMotion.stiffness
-        a.damping = LoomSlideMotion.damping
-        a.initialVelocity = 0
-        a.duration = LoomSlideMotion.springDuration
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
-        return a
-    }
-
     static func position(near: Bool) -> CABasicAnimation { curve(near: near).basic(keyPath: "position") }
 
     static func flash(frame: CGRect, color: CGColor?, delay: Double, in host: CALayer) -> CALayer {
@@ -440,11 +418,8 @@ public extension LoomRevealMotion {
         flash.zPosition = 999
         flash.name = flashName
         host.addSublayer(flash)
-        let a = spring("opacity")
-        a.fromValue = 0
-        a.toValue = flashOpacity
+        let a = CASpringAnimation.slide("opacity", from: 0, to: flashOpacity)
         a.autoreverses = true
-        a.isRemovedOnCompletion = true
         a.fillMode = .forwards
         if delay > 0 {
             a.beginTime = flash.convertTime(CACurrentMediaTime(), from: nil) + delay
@@ -456,9 +431,7 @@ public extension LoomRevealMotion {
     }
 
     static func pulse(_ layer: CALayer, since: TimeInterval) {
-        let a = spring("opacity")
-        a.fromValue = layer.presentation()?.opacity ?? layer.opacity
-        a.toValue = flashOpacity
+        let a = CASpringAnimation.slide("opacity", from: layer.presentation()?.opacity ?? layer.opacity, to: flashOpacity)
         a.autoreverses = true
         a.beginTime = layer.convertTime(since, from: nil)
         layer.add(a, forKey: flashName)

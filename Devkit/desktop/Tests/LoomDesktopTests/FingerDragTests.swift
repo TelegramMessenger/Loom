@@ -8,10 +8,8 @@ import LoomNavigation
 #endif
 import XCTest
 
-final class FingerDragTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-    private var events: [String] = []
-    private var time = 0.0
+final class FingerDragTests: ScreenTestCase {
+    override var holdsClock: Bool { true }
 
     override func tearDown() {
         _ = finger(4, 0, 0)
@@ -21,13 +19,7 @@ final class FingerDragTests: XCTestCase {
 
     @discardableResult
     private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        (events, time) = ([], 0)
+        let screen = try make(source)
         Desktop.screen = screen
         settle()
         return screen
@@ -178,7 +170,7 @@ final class FingerDragTests: XCTestCase {
 
     func testAnEmbeddedScreenIsAskedAtItsOwnPlace() throws {
         let window = try open("VStack(spacing: 0) { Rect().frame(width: 200, height: 50); Media(\"screen:child\").frame(width: 200, height: 150) }")
-        let child = try Screen(document: LoomCompiler.compile("state v = 0.0\nVStack { Slider(value: $v, min: 0, max: 100).frame(width: 200, height: 20); Spacer() }"), title: "", size: size, state: [:])
+        let child = try make("state v = 0.0\nVStack { Slider(value: $v, min: 0, max: 100).frame(width: 200, height: 20); Spacer() }")
         window.embedded = { _ in child }
         settle()
         XCTAssertFalse(finger(0, 100, 10))
@@ -189,7 +181,7 @@ final class FingerDragTests: XCTestCase {
 
     func testAListAroundAnEmbeddedScreenStillScrolls() throws {
         let window = try open("ScrollView { VStack(spacing: 0) { Media(\"screen:child\").frame(width: 200, height: 50); Rect().frame(width: 200, height: 400) } }.frame(width: 200, height: 200)")
-        let child = try Screen(document: LoomCompiler.compile("Rect().frame(width: 200, height: 50).onDrag { }"), title: "", size: size, state: [:])
+        let child = try make("Rect().frame(width: 200, height: 50).onDrag { }")
         window.embedded = { _ in child }
         settle()
         XCTAssertFalse(finger(0, 100, 10))

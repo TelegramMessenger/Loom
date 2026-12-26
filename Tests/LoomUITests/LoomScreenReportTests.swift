@@ -146,9 +146,7 @@ final class AssistantContextResolverTests: XCTestCase {
         XCTAssertEqual(found(inside)?.id, "attached")
         root.assistantContextProvider = nil
 
-        let providers = AssistantContextResolver.windowProviders
-        defer { AssistantContextResolver.windowProviders = providers }
-        AssistantContextResolver.windowProviders = [{ _, _ in nil }, { found, point in found === window && point == outside ? Self.target("window", in: nil) : nil }]
+        hold(AssistantContextResolver.windowProviders, [{ _, _ in nil }, { found, point in found === window && point == outside ? Self.target("window", in: nil) : nil }]) { AssistantContextResolver.windowProviders = $0 }
         XCTAssertEqual(found(outside)?.id, "window")
         XCTAssertNil(found(inside))
     }

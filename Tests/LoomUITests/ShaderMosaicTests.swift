@@ -7,15 +7,6 @@ import XCTest
 @testable import LoomUI
 
 final class ShaderMosaicTests: XCTestCase {
-    private func bytes(_ image: CGImage) -> [UInt8] {
-        let w = image.width, h = image.height
-        var out = [UInt8](repeating: 0, count: w * h * 4)
-        let ctx = CGContext(data: &out, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-        ctx.setBlendMode(.copy)
-        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-        return out
-    }
-
     private func pattern(width: Int, height: Int) throws -> CGImage {
         let ctx = try XCTUnwrap(LoomShaderState.context(width, height))
         for y in 0..<height {

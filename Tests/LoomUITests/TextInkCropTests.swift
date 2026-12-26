@@ -50,11 +50,8 @@ final class TextInkCropTests: XCTestCase {
     }
 
     func testCroppedTextKeepsEveryInkedPixel() throws {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 420, height: 900))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView(source, width: 420, height: 900, encoded: true)
+        let window = makeWindow(view, style: [.titled])
         defer { window.close() }
         view.updateNow()
         var checked = 0, cropped = 0
@@ -102,8 +99,7 @@ final class TextInkCropTests: XCTestCase {
     }
 
     func testTextLayerShowsTheCentredCrop() throws {
-        let doc = try Document(data: LoomCompiler.compile(#"VStack { Text("Popcorn").id("p") }.padding(10)"#).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let view = try loomView(#"VStack { Text("Popcorn").id("p") }.padding(10)"#, width: 200, height: 100, encoded: true)
         let window = RetinaTestWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view
@@ -130,9 +126,7 @@ final class TextInkCropTests: XCTestCase {
         let e = try XCTUnwrap(element)
         let key = TextSystem.key(text: "Popcorn", like: e)
         XCTAssertTrue(view.textSystem.cachedWidths(key).contains { $0 < 1 }, "the zero-width layout made a box")
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 100), style: [.titled])
         defer { window.close() }
         view.setFrameSize(NSSize(width: 300, height: 100))
         view.updateNow()

@@ -219,14 +219,13 @@ final class IntegerOrderingTests: XCTestCase {
     }
 
     func testWarmedRuntimeKeepsItsIntegerComparisonsExact() throws {
-        let doc = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state output = nil
         on run(low, high) {
             output = low < high && high > low && !(low >= high) && !(high <= low)
         }
         Text("")
-        """)
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        """, trust: .app)
         for i in 0..<320 {
             XCTAssertTrue(runtime.handle("run", [.int(i), .int(i + 1)]))
         }

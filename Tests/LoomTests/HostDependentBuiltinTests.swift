@@ -6,18 +6,6 @@ import XCTest
 @testable import LoomCore
 
 final class HostDependentBuiltinTests: XCTestCase {
-    private final class FixedEnvironment: LoomEnvironment {
-        let loomLocale: Locale
-        let loomTimeZone: TimeZone
-
-        init(locale: String, zone: String) {
-            loomLocale = Locale(identifier: locale)
-            loomTimeZone = TimeZone(identifier: zone) ?? .current
-        }
-
-        func localized(_ key: String) -> String { key }
-    }
-
     private func run(_ expression: String, _ argument: Value = .null, locale: String = "en_US", zone: String = "UTC", imageSizes: ((String) -> CGSize?)? = nil) throws -> Value {
         let doc = try LoomCompiler.compile("state out = nil\non run(arg) { out = \(expression) }\nText(\"\")")
         let runtime = LoomRuntime(document: doc, environment: FixedEnvironment(locale: locale, zone: zone), imageSizes: imageSizes)

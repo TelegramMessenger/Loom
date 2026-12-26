@@ -7,13 +7,11 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class HostedWheelTests: XCTestCase {
-    private static let list = "ScrollView { VStack(spacing: 0) { for i in range(20) { Rect().frame(height: 40) } } }.fillWidth().fillHeight().id(\"list\")"
-    private static let strip = "ScrollView(.horizontal) { HStack(spacing: 0) { for i in range(20) { Rect().frame(width: 100, height: 100) } } }.fillWidth().fillHeight()"
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
-    private var hosted: [String: LoomView] = [:]
-    private var heard: [String] = []
+class HostedStageTestCase: XCTestCase {
+    var window: LoomViewWindow!
+    var stage: DesktopStage!
+    var hosted: [String: LoomView] = [:]
+    var heard: [String] = []
 
     override func setUpWithError() throws {
         try super.setUpWithError()
@@ -24,13 +22,15 @@ final class HostedWheelTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (window, stage, hosted, heard) = (nil, nil, [:], [])
         super.tearDown()
     }
+}
+
+final class HostedWheelTests: HostedStageTestCase {
+    private static let list = "ScrollView { VStack(spacing: 0) { for i in range(20) { Rect().frame(height: 40) } } }.fillWidth().fillHeight().id(\"list\")"
+    private static let strip = "ScrollView(.horizontal) { HStack(spacing: 0) { for i in range(20) { Rect().frame(width: 100, height: 100) } } }.fillWidth().fillHeight()"
 
     private func load(_ source: String, _ views: [String: String] = [:]) throws -> LoomView {
         let documents = try views.mapValues { try LoomCompiler.compile($0) }
@@ -60,13 +60,7 @@ final class HostedWheelTests: XCTestCase {
         return try XCTUnwrap(view.element(id: "page"))
     }
 
-    private func draw(_ frames: Int = 1) {
-        for _ in 0..<frames {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.01
-            frame(400, 300, 1, LoomHostClock.now)
-        }
-    }
+    private func draw(_ frames: Int = 1) { stageFrames(CGSize(width: 400, height: 300), frames, step: 0.01) }
 
     private func wheel(_ dy: Float, dx: Float = 0, precise: Bool = true, y: Float = 100) {
         scroll(100, y, dx, dy, precise)

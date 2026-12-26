@@ -172,8 +172,7 @@ final class MatchedGeometryTests: XCTestCase {
         screen.runtime.set("on", .bool(true))
         for time in [1, 1.1] { screen.frame(size, scale: 1, time: time) }
         for (place, clicks) in [(CGPoint(x: 20, y: 20), 0), (CGPoint(x: 170, y: 120), 1)] {
-            screen.down(place, button: 0, clicks: 1, modifiers: 0)
-            screen.up(place, button: 0, clicks: 1, modifiers: 0)
+            screen.click(place)
             screen.frame(size, scale: 1, time: 1.2)
             XCTAssertEqual(screen.runtime.value(of: "clicks"), .int(clicks))
         }

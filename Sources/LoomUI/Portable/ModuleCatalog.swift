@@ -5,12 +5,6 @@ public struct LoomServedSource: Equatable {
     public let id: String
     public let text: String
     public let url: URL
-
-    public init(id: String, text: String, url: URL) {
-        self.id = id
-        self.text = text
-        self.url = url
-    }
 }
 
 public final class LoomSourceCatalog {

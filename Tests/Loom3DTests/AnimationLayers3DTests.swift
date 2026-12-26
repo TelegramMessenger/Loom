@@ -8,12 +8,7 @@ import LoomModelPayload
 import LoomGLTF
 @testable import Loom3D
 
-final class AnimationLayers3DTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class AnimationLayers3DTests: Loom3DTestCase {
     private func rig() throws -> Model3DAsset {
         let j0 = ModelPreviewPayload.Joint(name: "base", parentIndex: -1)
         var inv1 = matrix_identity_float4x4
@@ -128,8 +123,7 @@ final class AnimationLayers3DTests: XCTestCase {
                 .id("robot")
         }.frame(width: 200, height: 200)
         """
-        let doc = try LoomCompiler.compile(src)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        let view = try loomView(src, width: 200, height: 200)
         view.updateNow()
         let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
         plugin.tick(0.2)

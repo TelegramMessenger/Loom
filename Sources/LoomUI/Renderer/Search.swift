@@ -58,12 +58,7 @@ final class SearchSlide {
     private var from = 0.0
     private var start = 0.0
 
-    static func of(_ e: Element) -> SearchSlide {
-        if let slide = e.renderObject as? SearchSlide { return slide }
-        let slide = SearchSlide()
-        e.renderObject = slide
-        return slide
-    }
+    static func of(_ e: Element) -> SearchSlide { e.drawn(by: SearchSlide()) }
 
     func offset(to x: Double, focused: Bool, still: Bool, at time: Double) -> Double {
         if let target, focused != self.focused, !still {
@@ -144,7 +139,7 @@ extension Painter {
             return loom_path_stroke(ink.faded(c.alpha).packed, Float(width * c.t.magnitude), 1, 1)
         }
         loom_path_begin()
-        disc(c, center, radius)
+        c.ellipse(Double(center.x), Double(center.y), radius, radius)
         let half = width / 2, bend = half * 0.5522847498
         for (index, arm) in icon.lines.flatMap({ [$0.start, $0.end] }).sorted(by: { atan2($0.y - center.y, $0.x - center.x) < atan2($1.y - center.y, $1.x - center.x) }).enumerated() {
             let dx = Double(arm.x - center.x), dy = Double(arm.y - center.y), length = hypot(dx, dy), ux = dx / length, uy = dy / length
@@ -158,15 +153,5 @@ extension Painter {
         }
         loom_path_close()
         loom_path_fill(ink.faded(c.alpha).packed, true)
-    }
-
-    private func disc(_ c: Canvas, _ center: CGPoint, _ r: Double) {
-        let x = Double(center.x), y = Double(center.y), k = r * 0.5522847498
-        c.move(x + r, y)
-        c.cubic(x + r, y + k, x + k, y + r, x, y + r)
-        c.cubic(x - k, y + r, x - r, y + k, x - r, y)
-        c.cubic(x - r, y - k, x - k, y - r, x, y - r)
-        c.cubic(x + k, y - r, x + r, y - k, x + r, y)
-        loom_path_close()
     }
 }

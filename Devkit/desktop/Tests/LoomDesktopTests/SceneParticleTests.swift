@@ -5,19 +5,13 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SceneParticleTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
+final class SceneParticleTests: ScreenTestCase {
+    override var holdsClock: Bool { true }
 
     override func setUp() { prepareDesktopText() }
 
     private func scene(_ nodes: String, _ arguments: String = "") -> String {
         "Scene3D(camera: .ortho(size: 4, position: [0, 0, 10], target: [0, 0, 0]), background: \"#000000\"\(arguments)) { \(nodes) }.frame(width: 200, height: 200)"
-    }
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
-        return screen
     }
 
     private func painted(_ screen: Screen) throws -> Int {
@@ -27,7 +21,7 @@ final class SceneParticleTests: XCTestCase {
 
     func testTheGlyphsOfParticlesComeFromTheMonospacedFont() throws {
         func inked(_ glyphs: String) throws -> Int {
-            let screen = try open(scene("Particles3D(count: 1, area: 0.1, life: 60, size: 3, lit: false, glyphs: \"\(glyphs)\")"))
+            let screen = try make(scene("Particles3D(count: 1, area: 0.1, life: 60, size: 3, lit: false, glyphs: \"\(glyphs)\")"))
             screen.frame(size, scale: 1, time: 0)
             return try painted(screen)
         }
@@ -39,7 +33,7 @@ final class SceneParticleTests: XCTestCase {
     }
 
     func testParticlesMoveInTheWindowUntilTheyArePaused() throws {
-        let screen = try open("state held = false\n" + scene("Particles3D(count: 40, area: 4, velocity: [0, -2, 0], life: 3, size: 0.4, lit: false)", ", paused: held"))
+        let screen = try make("state held = false\n" + scene("Particles3D(count: 40, area: 4, velocity: [0, -2, 0], life: 3, size: 0.4, lit: false)", ", paused: held"))
         screen.frame(size, scale: 1, time: 0)
         let scenes = try XCTUnwrap(screen.scenes), first = scenes.picture(0)?.pixels
         XCTAssertTrue(scenes.isRunning)
@@ -53,7 +47,7 @@ final class SceneParticleTests: XCTestCase {
     }
 
     func testTheWeatherModuleDrawsRain() throws {
-        let screen = try open("import weather from \"loom:weather\"\n" + scene("Light(.ambient, intensity: 1); weather.Rain(intensity: 0.5)"))
+        let screen = try make("import weather from \"loom:weather\"\n" + scene("Light(.ambient, intensity: 1); weather.Rain(intensity: 0.5)"))
         screen.frame(size, scale: 1, time: 0)
         XCTAssertGreaterThan(try painted(screen), 100)
         XCTAssertGreaterThan(try XCTUnwrap(screen.scenes).bufferBytes, 200 * 200 * 4)

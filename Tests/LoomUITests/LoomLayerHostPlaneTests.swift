@@ -10,10 +10,6 @@ private final class SpriteLayer: LoomHostedLayer {
 }
 
 final class LoomLayerHostPlaneTests: XCTestCase {
-    private func document(_ source: String) throws -> Document {
-        try Document(data: LoomCompiler.compile(source).encoded())
-    }
-
     private func reaches(_ layer: CALayer?, _ ancestor: CALayer) -> Bool {
         var current = layer
         while let x = current {

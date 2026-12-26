@@ -26,11 +26,8 @@ final class StickyHeaderTests: XCTestCase {
     }
 
     func make(_ items: Value, source: String = StickyHeaderTests.source) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 600))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView(source, width: 400, height: 600, encoded: true)
+        let window = makeWindow(view, style: [.titled])
         view.runtime.set("items", items)
         view.updateNow()
         return (view, window)
@@ -209,8 +206,7 @@ final class StickyHeaderTests: XCTestCase {
             }
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        view.updateNow()
+        let view = try rendered(source, width: 300, height: 400)
         func top(_ id: String) -> CGFloat? { view.element(id: id).map { view.rect(of: $0).minY } }
         scroll(view, to: 400)
         XCTAssertEqual(top("a0"), 0)

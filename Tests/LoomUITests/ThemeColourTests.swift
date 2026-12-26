@@ -135,10 +135,8 @@ final class ThemeColourTests: XCTestCase {
     }
 
     func testThemeSwitchPicksTheOtherSide() throws {
-        let doc = try Document(data: LoomCompiler.compile("VStack { Text(\"Hello\").color(light: \"#000000\", dark: \"#ffffff\"); Rect().frame(width: 20, height: 20).background(.accent, opacity: 0.25).id(\"r\") }").encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.contentView = view
+        let view = try loomView("VStack { Text(\"Hello\").color(light: \"#000000\", dark: \"#ffffff\"); Rect().frame(width: 20, height: 20).background(.accent, opacity: 0.25).id(\"r\") }", width: 200, height: 100, encoded: true)
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         var rect: Element?
         view.runtime.root.forEachDescendant { if $0.style.id == "r" { rect = $0 } }

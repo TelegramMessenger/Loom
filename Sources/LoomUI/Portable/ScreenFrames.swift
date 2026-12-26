@@ -36,8 +36,6 @@ public final class LoomFrameLink {
 public final class LoomScreenFrames {
     public static let shared = LoomScreenFrames()
 
-    public init() {}
-
     private final class Entry {
         weak var link: LoomFrameLink?
         init(_ link: LoomFrameLink) { self.link = link }

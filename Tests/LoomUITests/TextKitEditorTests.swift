@@ -7,21 +7,7 @@ final class TextKitEditorTests: XCTestCase {
     private let font = NSFont.systemFont(ofSize: 13)
     private let notFound = NSRange(location: NSNotFound, length: 0)
 
-    private func makeEditor(width: CGFloat = 300) -> (editor: LoomTextKitEditor, view: LoomView, window: NSWindow) {
-        let window = NSWindow(contentRect: NSRect(x: 120, y: 140, width: width, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        let view = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app, usesContextInk: true)
-        view.frame = NSRect(x: 0, y: 0, width: width, height: 200)
-        window.contentView?.addSubview(view)
-        let editor = LoomTextKitEditor(attributes: [.font: font, .foregroundColor: NSColor.black])
-        editor.caretBlinkInterval = 0
-        editor.isAutomaticSpellingCorrectionEnabled = false
-        editor.isAutomaticQuoteSubstitutionEnabled = false
-        editor.isAutomaticDashSubstitutionEnabled = false
-        editor.isAutomaticTextReplacementEnabled = false
-        editor.textInset = CGSize(width: 6, height: 4)
-        editor.attach(to: view)
-        return (editor, view, window)
-    }
+    private func makeEditor(width: CGFloat = 300) -> (editor: LoomTextKitEditor, view: LoomView, window: NSWindow) { textKitEditor(CGSize(width: width, height: 200), font: font, inset: CGSize(width: 6, height: 4)) }
 
     private func screenRect(_ rect: NSRect, in view: LoomView, window: NSWindow) -> NSRect {
         window.convertToScreen(view.convert(rect, to: nil))
@@ -344,6 +330,17 @@ final class TextKitEditorTests: XCTestCase {
             XCTAssertEqual(editor.selection, selection, command)
             XCTAssertFalse(editor.undoManager?.canUndo ?? true, command)
             XCTAssertNil(editor.pasteboard.string(forType: .string), command)
+        }
+    }
+
+    func testBackspaceErasesAsMuchAsNSTextView() {
+        for text in ["नमस्ते", "क\u{94D}\u{200D}", "ক্ষি", "ที่", "မြန်", "ខ្មែ", "\u{645}\u{651}\u{64E}", "\u{645}\u{6CC}\u{200C}", "\u{5E9}\u{5C1}\u{5B8}", "\u{1112}\u{1161}\u{11AB}", "a\u{302}\u{301}", "1️⃣", "👍🏽", "🇷🇺"] {
+            let (editor, view, _) = makeEditor(), system = NSTextView(), inputs: [any NSTextInputClient] = [view, system]
+            for input in inputs { input.insertText(text, replacementRange: notFound) }
+            while !system.string.isEmpty {
+                for input in inputs { input.doCommand(by: #selector(NSResponder.deleteBackward(_:))) }
+                XCTAssertEqual(editor.string, system.string, text)
+            }
         }
     }
 

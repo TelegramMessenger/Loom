@@ -4,12 +4,7 @@ import LoomCore
 public enum LoomCompiler {
     static let preludeBase = 1 << 40
 
-    public static func compile(_ source: String, prelude: String? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
-        try compileDocument(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
-                            resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings, includesSourceMap: false).document
-    }
-
-    public static func compile(_ source: String, prelude: String? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
+    public static func compile(_ source: String, prelude: String? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)? = nil) throws -> Document {
         try compileDocument(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
                             resources: resources, modules: modules, sourceID: sourceID, theme: theme, performanceChecks: performanceChecks, warnings: warnings, includesSourceMap: false).document
     }
@@ -53,6 +48,7 @@ public enum LoomCompiler {
             }
             if var overlay = result.appended {
                 overlay.add(parts)
+                overlay.joinReferences()
                 result.appended = overlay
             } else {
                 result.appended = parts
@@ -135,8 +131,8 @@ public enum LoomCompiler {
         try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust, resources: resources, modules: modules, sourceID: sourceID, theme: theme, warnings: warnings, includesSourceMap: false).document
     }
 
-    static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, resources: ((String) -> String?)?, modules: @escaping LoomModuleResolver, sourceID: String, moduleParseCache: ModuleParseCache?, usedFamilies: ([String]) -> Void) throws -> Document {
-        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: .app, resources: resources, modules: modules, sourceID: sourceID, warnings: nil, includesSourceMap: false, moduleParseCache: moduleParseCache, usedFamilies: usedFamilies).document
+    static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, moduleParseCache: ModuleParseCache? = nil, usedFamilies: ([String]) -> Void, spent: (Int) -> Void = { _ in }) throws -> Document {
+        try compileDocument(source, preparePrelude: { prelude }, libraries: libraries, trust: trust, resources: resources, modules: modules, sourceID: sourceID, warnings: nil, includesSourceMap: false, moduleParseCache: moduleParseCache, usedFamilies: usedFamilies, spent: spent).document
     }
 
     package static func compile(_ source: String, prelude: PreparedPrelude, libraries: LoomLibraries, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver?, sourceID: String? = nil, theme: LoomThemeVocabulary?, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, localizationReferences: (([(key: String, line: Int)]) -> Void)?) throws -> Document {
@@ -145,14 +141,9 @@ public enum LoomCompiler {
                             includesSourceMap: false, localizationReferences: localizationReferences).document
     }
 
-    public static func compileWithSourceMap(_ source: String, prelude: String? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
-        try compileDocument(source, preparePrelude: { try prelude.map(PreparedPrelude.init) }, libraries: libraries, trust: trust,
+    public static func compileWithSourceMap(_ source: String, prelude: String? = nil, preludeCache: PreludeCache? = nil, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+        try compileDocument(source, preparePrelude: { try prelude.map { try preludeCache?.prepare($0) ?? PreparedPrelude($0) } }, libraries: libraries, trust: trust,
                             resources: resources, modules: modules, sourceID: sourceID, warnings: warnings, includesSourceMap: true)
-    }
-
-    public static func compileWithSourceMap(_ source: String, prelude: String?, preludeCache: PreludeCache, libraries: LoomLibraries? = nil, trust: LoomTrust = .app, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver? = nil, sourceID: String? = nil, warnings: ((CompileError) -> Void)? = nil) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
-        try compileWithSourceMap(source, prelude: prelude, preludeCache: preludeCache, libraries: libraries, trust: trust,
-                                 resources: resources, modules: modules, sourceID: sourceID, moduleParseCache: nil, warnings: warnings)
     }
 
     package static func compileWithSourceMap(_ source: String, prelude: String?, preludeCache: PreludeCache, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)? = nil, modules: LoomModuleResolver?, sourceID: String?, moduleParseCache: ModuleParseCache?, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
@@ -161,7 +152,7 @@ public enum LoomCompiler {
                             moduleParseCache: moduleParseCache)
     }
 
-    private static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil, usedFamilies: ([String]) -> Void = { _ in }) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
+    private static func compileDocument(_ source: String, preparePrelude: () throws -> PreparedPrelude?, libraries: LoomLibraries?, trust: LoomTrust, resources: ((String) -> String?)?, modules: LoomModuleResolver? = nil, sourceID: String? = nil, theme: LoomThemeVocabulary? = nil, performanceChecks: Bool = false, warnings: ((CompileError) -> Void)?, includesSourceMap: Bool, moduleParseCache: ModuleParseCache? = nil, localizationReferences: (([(key: String, line: Int)]) -> Void)? = nil, usedFamilies: ([String]) -> Void = { _ in }, spent: (Int) -> Void = { _ in }) throws -> (document: Document, sourceMap: [Int32: Range<Int>]) {
         guard trust == .app || source.utf8.count <= LoomRuntimeLimits.sourceBytes else {
             throw CompileError(message: "source is larger than 1 MiB", line: 1, column: 1)
         }
@@ -230,6 +221,7 @@ public enum LoomCompiler {
             }
         }
         var gen = Codegen(file: file, includesSourceMap: includesSourceMap)
+        defer { spent(gen.work.units + gen.expansions) }
         gen.opaquePreludeScreens = opaquePreludeScreens
         gen.preludeComponents = preludeComponents
         gen.preludeFamilies = preludeFamilies
@@ -1155,25 +1147,12 @@ struct Codegen {
 
     static func writtenSlots(_ actions: [Action]) -> Set<Int32> {
         var written = Set<Int32>()
-        func visit(_ ops: [ActionOp]) {
-            for op in ops {
-                switch op {
-                case let .set(slot, _), let .append(slot, _), let .remove(slot, _), let .toggle(slot), let .setField(slot, _, _, _), let .setIndex(slot, _, _):
-                    written.insert(slot)
-                case let .animate(_, inner):
-                    visit(inner)
-                case let .timer(_, _, _, target, inner):
-                    if case let .state(slot) = target { written.insert(slot) }
-                    visit(inner)
-                case let .ifElse(_, a, b):
-                    visit(a)
-                    visit(b)
-                case .emit, .cancelTimer, .host, .bind, .setLocal, .awaitHost, .awaitGroup, .jump:
-                    break
-                }
+        for op in actions.flatMap(\.ops) {
+            op.visit {
+                if let slot = $0.writtenSlot { written.insert(slot) }
+                if case let .timer(_, _, _, .state(slot), _) = $0 { written.insert(slot) }
             }
         }
-        for action in actions { visit(action.ops) }
         return written
     }
 
@@ -1858,6 +1837,22 @@ struct Codegen {
         }
         guard case let .expr(e) = arg.value else { return }
         if let label = arg.label {
+            let plain: PropKey? = switch (kind, label) {
+            case (.hscroll, "reveal"), (.keyEntry, "text"): .text
+            case (.fireTimer, "deadline"): .value
+            case (.fireTimer, "timeout"): .maxValue
+            case (.fireTimer, "colors"), (.tokenField, "tokens"), (.pieChart, "items"): .steps
+            case (.fireTimer, "disc"): .inset
+            case (.colorPicker, "color"), (.timePicker, "time"), (.fireTimer, "sparksWhilePaused"), (.keyEntry, "selection"), (.tokenField, "failed"): .markers
+            case (.fireTimer, "paused"): .hold
+            case (.codeField, "count"): .columns
+            case (.media, "state"): .embedState
+            default: nil
+            }
+            if let plain {
+                props.append(Prop(plain, try propValue(e, scope)))
+                return
+            }
             switch (kind, label) {
             case (.textField, "text"), (.searchField, "text"), (.tokenField, "text"), (.slider, "value"), (.toggle, "isOn"), (.codeField, "code"), (_, "binding"):
                 props.append(Prop(.binding, try bindingSlot(e, loc, scope, advice: Codegen.bindingAdvice(kind, label))))
@@ -1866,9 +1861,6 @@ struct Codegen {
                 lintValue(.align, e, of: "alignment:", scope: scope, loc: loc)
                 props.append(Prop(.align, try propValue(e, scope)))
                 return
-            case (.hscroll, "reveal"):
-                props.append(Prop(.text, try propValue(e, scope)))
-                return
             case (.scroll, "offset"), (.hscroll, "offset"):
                 props.append(Prop(.scrollBinding, try slotTarget(e, "offset: takes a state binding: ScrollView(offset: $y)", loc, scope)))
                 return
@@ -1876,54 +1868,9 @@ struct Codegen {
                 guard case let .literal(.string(mode)) = e, mode == "horizontal" || mode == "pass" else { throw error("wheel: must be \"horizontal\" or \"pass\"", loc) }
                 props.append(Prop(.stripWheel, .constant(mode == "pass" ? .string(mode) : .bool(true))))
                 return
-            case (.fireTimer, "deadline"):
-                props.append(Prop(.value, try propValue(e, scope)))
-                return
-            case (.fireTimer, "timeout"):
-                props.append(Prop(.maxValue, try propValue(e, scope)))
-                return
-            case (.fireTimer, "colors"):
-                props.append(Prop(.steps, try propValue(e, scope)))
-                return
-            case (.fireTimer, "disc"):
-                props.append(Prop(.inset, try propValue(e, scope)))
-                return
-            case (.colorPicker, "color"):
-                props.append(Prop(.markers, try propValue(e, scope)))
-                return
-            case (.timePicker, "time"):
-                props.append(Prop(.markers, try propValue(e, scope)))
-                return
-            case (.fireTimer, "paused"):
-                props.append(Prop(.hold, try propValue(e, scope)))
-                return
-            case (.fireTimer, "sparksWhilePaused"):
-                props.append(Prop(.markers, try propValue(e, scope)))
-                return
-            case (.codeField, "count"):
-                props.append(Prop(.columns, try propValue(e, scope)))
-                return
             case (.searchField, "chrome"), (.tokenField, "chrome"), (.codeField, "chrome"):
                 guard case let .literal(.bool(drawn)) = e else { throw error("chrome: takes true or false", loc) }
                 if !drawn { props.append(Prop(.stripWheel, .constant(true))) }
-                return
-            case (.keyEntry, "text"):
-                props.append(Prop(.text, try propValue(e, scope)))
-                return
-            case (.keyEntry, "selection"):
-                props.append(Prop(.markers, try propValue(e, scope)))
-                return
-            case (.tokenField, "tokens"):
-                props.append(Prop(.steps, try propValue(e, scope)))
-                return
-            case (.tokenField, "failed"):
-                props.append(Prop(.markers, try propValue(e, scope)))
-                return
-            case (.media, "state"):
-                props.append(Prop(.embedState, try propValue(e, scope)))
-                return
-            case (.pieChart, "items"):
-                props.append(Prop(.steps, try propValue(e, scope)))
                 return
             default:
                 guard let key = PropKey.named(label) else { throw error("unknown argument \(label)", loc) }
@@ -2070,13 +2017,9 @@ struct Codegen {
         case let .ident(_, l), let .binding(_, l), let .call(_, _, l), let .lambda(_, _, l): return l
         case let .awaitCall(_, _, _, l): return l
         case let .field(base, _, l): return location(of: base) ?? l
-        case let .index(base, _): return location(of: base)
-        case let .unary(_, inner): return location(of: inner)
-        case let .binary(_, lhs, rhs): return location(of: lhs) ?? location(of: rhs)
-        case let .ternary(c, a, b): return location(of: c) ?? location(of: a) ?? location(of: b)
-        case let .interpolation(parts), let .list(parts): return parts.lazy.compactMap { location(of: $0) }.first
-        case let .record(fields): return fields.lazy.compactMap { location(of: $0.1) }.first
-        case .literal, .enumCase: return nil
+        default:
+            for part in e.parts { if let location = location(of: part) { return location } }
+            return nil
         }
     }
 
@@ -2116,27 +2059,8 @@ struct Codegen {
         }
     }
 
-    static func effectKey(_ name: String) -> PropKey? {
-        switch name {
-        case "gradient": return .gradient
-        case "shadow": return .shadowStyle
-        case "alphaMorphology": return .alphaMorphology
-        case "pointerTransform": return .pointerTransform
-        case "rotation3D": return .rotation3D
-        case "mask": return .mask
-        case "particles": return .particles
-        case "replicate": return .replicate
-        case "transform": return .transform
-        case "anchor": return .anchor
-        case "backdrop": return .backdrop
-        case "stroke": return .stroke
-        case "scrub": return .scrub
-        case "roll": return .roll
-        case "alongPath": return .alongPath
-        case "cube": return .cube
-        default: return nil
-        }
-    }
+    static let effects: Set<String> = ["gradient", "alphaMorphology", "pointerTransform", "rotation3D", "mask", "particles", "replicate", "transform", "anchor", "backdrop", "stroke", "scrub", "roll", "alongPath", "cube"]
+    static func effectKey(_ name: String) -> PropKey? { name == "shadow" ? .shadowStyle : effects.contains(name) ? PropKey.named(name) : nil }
 
     static let colorModifiers: Set<String> = ["color", "foreground", "background", "fill", "tint", "pressColor", "hoverColor", "ripple", "hoverTint", "pressTint", "borderColor", "border", "caretColor"]
     static let colorLabels: Set<String> = ["opacity", "alpha", "light", "dark"]
@@ -2750,35 +2674,9 @@ struct Codegen {
 
     static func actionKey(_ name: String?) -> PropKey {
         switch name {
-        case "onChange": return .onChange
-        case "onMenu": return .onMenu
-        case "onLink": return .onLink
-        case "onTextAction": return .onTextAction
-        case "onDrag": return .onDrag
-        case "onMove": return .onMove
-        case "reveal", "onReveal", "onSwipeDrag": return .onReveal
-        case "onLongPress": return .onLongPress
-        case "onSwipe": return .onSwipe
-        case "onHover": return .onHover
-        case "onRemove": return .onRemove
-        case "onFocus": return .onFocus
-        case "onScrub": return .onScrub
-        case "onPage": return .onPage
-        case "onDrop": return .onDrop
-        case "onDropHover": return .onDropHover
-        case "onDoubleTap": return .onDoubleTap
-        case "onMagnify": return .onMagnify
-        case "onRotate": return .onRotate
-        case "onPress": return .onPress
-        case "onScroll": return .onScroll
-        case "onLook": return .onLook
-        case "onZoom": return .onZoom
-        case "onZoomOut": return .onZoomOut
-        case "onAppear": return .onAppear
-        case "onDisappear": return .onDisappear
-        case "onFlight": return .onFlight
-        case "accessibilityAction", "onAccessibilityAction": return .onAccessibilityAction
-        case "onAccessibilityPress": return .onAccessibilityPress
+        case "reveal", "onSwipeDrag": return .onReveal
+        case "accessibilityAction": return .onAccessibilityAction
+        case let name? where name == "onMove" || actionModifierNames.contains(name): return PropKey.named(name) ?? .onTap
         default: return .onTap
         }
     }
@@ -2840,128 +2738,41 @@ struct Codegen {
         return "unknown \(what)\(suggestion); a block goes on .onTap, .onChange, .onMenu, .onLongPress, .onDoubleTap, .onMagnify, .onRotate, .onPress, .onScroll, .onLook, .onHover, .onDrag, .onSwipe, .onFocus, .onLink, .onTextAction, .onRemove, .onDrop, .onDropHover, .onScrub, .onPage, .onZoom, .onZoomOut, .reveal or .accessibilityAction"
     }
 
-    func actionScope(_ key: PropKey, _ scope: Scope) -> Scope {
+    static func actionLocalNames(_ key: PropKey) -> [String] {
         switch key {
-        case .onChange: return changeScope(scope)
-        case .onChangeOf:
-            let inner = Scope(parent: scope)
-            for (i, name) in ["newValue", "oldValue"].enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + 2
-            return inner
-        case .onLink: return linkScope(scope)
-        case .onTextAction:
-            let inner = Scope(parent: scope)
-            for (i, name) in ["phase", "id", "payload", "x", "y", "width", "height"].enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + 7
-            return inner
-        case .onDrag:
-            let inner = Scope(parent: scope)
-            for (i, name) in Codegen.dragFields.enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + Int32(Codegen.dragFields.count)
-            return inner
-        case .onReveal, .onAccessibilityAction:
-            let inner = Scope(parent: scope)
-            inner.locals["action"] = scope.localCount
-            inner.localCount = scope.localCount + 1
-            return inner
-        case .onAccessibilityAdjust:
-            let inner = Scope(parent: scope)
-            inner.locals[Codegen.adjustDirection] = scope.localCount
-            inner.localCount = scope.localCount + 1
-            return inner
-        case .onSwipe:
-            let inner = Scope(parent: scope)
-            inner.locals["direction"] = scope.localCount
-            inner.localCount = scope.localCount + 1
-            return inner
-        case .onHover:
-            let inner = Scope(parent: scope)
-            inner.locals["hovering"] = scope.localCount
-            inner.localCount = scope.localCount + 1
-            return inner
-        case .onFlight:
-            let inner = Scope(parent: scope)
-            inner.locals["landing"] = scope.localCount
-            inner.localCount = scope.localCount + 1
-            return inner
-        case .onRemove:
-            let inner = Scope(parent: scope)
-            inner.locals["id"] = scope.localCount
-            inner.localCount = scope.localCount + 1
-            return inner
-        case .onFocus:
-            let inner = Scope(parent: scope)
-            for (i, name) in ["focused", "responder", "animated"].enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + 3
-            return inner
-        case .onDropHover, .onDrop:
-            let inner = Scope(parent: scope)
-            let names = key == .onDrop ? ["kinds", "files", "text", "pasteboard"] : ["hovering", "kinds", "files", "text"]
-            for (i, name) in names.enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + Int32(names.count)
-            return inner
-        case .onDoubleTap:
-            let inner = Scope(parent: scope)
-            for (i, name) in ["x", "y"].enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + 2
-            return inner
-        case .onPress:
-            let inner = Scope(parent: scope)
-            for (i, name) in ["pressed", "x", "y"].enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + 3
-            return inner
-        case .onMagnify, .onRotate:
-            let inner = Scope(parent: scope)
-            for (i, name) in [key == .onMagnify ? "magnification" : "degrees", "ended", "x", "y", "cancelled"].enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + 5
-            return inner
-        case .onScroll:
-            let inner = Scope(parent: scope)
-            for (i, name) in ["dx", "dy", "phase", "momentum", "x", "y", "t", "precise", "modifiers", "inverted", "momentumPhase"].enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + 11
-            return inner
-        case .onLook:
-            let inner = Scope(parent: scope)
-            for (i, name) in ["dx", "dy", "locked"].enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + 3
-            return inner
-        case .onMove:
-            let inner = Scope(parent: scope)
-            for (i, name) in ["from", "to"].enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + 2
-            return inner
-        case .onScrub:
-            let inner = Scope(parent: scope)
-            for (i, name) in ["phase", "value"].enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + 2
-            return inner
-        case .onPage:
-            let inner = Scope(parent: scope)
-            for (i, name) in ["position", "animated"].enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + 2
-            return inner
-        case .onZoom:
-            let inner = Scope(parent: scope)
-            for (i, name) in ["x", "index"].enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
-            inner.localCount = scope.localCount + 2
-            return inner
-        case .onZoomOut:
-            return scope
-        default: return scope
+        case .onChange: return ["newValue"]
+        case .onChangeOf: return ["newValue", "oldValue"]
+        case .onLink: return ["url"]
+        case .onTextAction: return ["phase", "id", "payload", "x", "y", "width", "height"]
+        case .onDrag: return dragFields
+        case .onReveal, .onAccessibilityAction: return ["action"]
+        case .onAccessibilityAdjust: return [adjustDirection]
+        case .onSwipe: return ["direction"]
+        case .onHover: return ["hovering"]
+        case .onFlight: return ["landing"]
+        case .onRemove: return ["id"]
+        case .onFocus: return ["focused", "responder", "animated"]
+        case .onDropHover: return ["hovering", "kinds", "files", "text"]
+        case .onDrop: return ["kinds", "files", "text", "pasteboard"]
+        case .onDoubleTap: return ["x", "y"]
+        case .onPress: return ["pressed", "x", "y"]
+        case .onMagnify, .onRotate: return [key == .onMagnify ? "magnification" : "degrees", "ended", "x", "y", "cancelled"]
+        case .onScroll: return ["dx", "dy", "phase", "momentum", "x", "y", "t", "precise", "modifiers", "inverted", "momentumPhase"]
+        case .onLook: return ["dx", "dy", "locked"]
+        case .onMove: return ["from", "to"]
+        case .onScrub: return ["phase", "value"]
+        case .onPage: return ["position", "animated"]
+        case .onZoom: return ["x", "index"]
+        default: return []
         }
     }
 
-    func linkScope(_ scope: Scope) -> Scope {
+    func actionScope(_ key: PropKey, _ scope: Scope) -> Scope {
+        let names = Self.actionLocalNames(key)
+        guard !names.isEmpty else { return scope }
         let inner = Scope(parent: scope)
-        inner.locals["url"] = scope.localCount
-        inner.localCount = scope.localCount + 1
-        return inner
-    }
-
-    func changeScope(_ scope: Scope) -> Scope {
-        let inner = Scope(parent: scope)
-        inner.locals["newValue"] = scope.localCount
-        inner.localCount = scope.localCount + 1
+        for (i, name) in names.enumerated() { inner.locals[name] = scope.localCount + Int32(i) }
+        inner.localCount = scope.localCount + Int32(names.count)
         return inner
     }
 
@@ -3892,29 +3703,38 @@ struct Codegen {
         return declaresLocals ? [.ifElse(cond: try exprRef(.literal(.bool(true)), scope), then: branch, otherwise: [])] : branch
     }
 
+    @discardableResult
+    mutating func addActionLocal(_ name: String, _ e: ExprAST, mutable: Bool, declaredType: LoomType?, continuation: Bool, to ops: inout [ActionOp], _ scope: inout Scope, _ loc: Location) throws -> (awaits: Bool, type: LoomType?) {
+        let declaredType = linkedType(declaredType, scope)
+        if let declaredType {
+            try validateType(declaredType, loc)
+            if !continuation || !containsAwait(e) { try requireType(e, declaredType, scope: scope, loc: loc) }
+        }
+        if let target = Self.closure(e, in: scope) {
+            guard !mutable else { throw error("a closure needs an immutable let binding", loc) }
+            let inner = Scope(parent: scope)
+            inner.params[name] = (target.expression, target.scope)
+            inner.lets.insert(name)
+            scope = inner
+            return (false, declaredType)
+        }
+        if continuation && containsAwait(e) { return (true, declaredType) }
+        guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", loc) }
+        let slot = scope.localCount
+        let ref = try exprRef(e, scope)
+        ops.append(continuation ? .setLocal(index: slot, expr: ref) : .bind(expr: ref))
+        let inner = Scope(parent: scope)
+        inner.bindLocal(name, mutable: mutable, isLet: !mutable && loc.line > 0)
+        if let declaredType { inner.localTypes[name] = declaredType }
+        else if checksTypes { inner.localTypes[name] = inferredLocalType(continuation ? loweredExpressions[name] ?? e : e, mutable: mutable, scope) }
+        scope = inner
+        return (false, declaredType)
+    }
+
     mutating func addOps(of s: StmtAST, to ops: inout [ActionOp], _ scope: inout Scope) throws {
         switch s {
         case let .local(name, e, mutable, l, declaredType):
-            let declaredType = linkedType(declaredType, scope)
-            if let declaredType {
-                try validateType(declaredType, l)
-                try requireType(e, declaredType, scope: scope, loc: l)
-            }
-            if let target = Self.closure(e, in: scope) {
-                guard !mutable else { throw error("a closure needs an immutable let binding", l) }
-                let inner = Scope(parent: scope)
-                inner.params[name] = (target.expression, target.scope)
-                inner.lets.insert(name)
-                scope = inner
-                return
-            }
-            guard scope.localCount < Self.maxLocals else { throw error("more than \(Self.maxLocals) locals in scope", l) }
-            ops.append(.bind(expr: try exprRef(e, scope)))
-            let inner = Scope(parent: scope)
-            inner.bindLocal(name, mutable: mutable, isLet: !mutable && l.line > 0)
-            if let declaredType { inner.localTypes[name] = declaredType }
-            else if checksTypes { inner.localTypes[name] = inferredLocalType(e, mutable: mutable, scope) }
-            scope = inner
+            try addActionLocal(name, e, mutable: mutable, declaredType: declaredType, continuation: false, to: &ops, &scope, l)
         case let .assign(name, e, l):
             if let local = scope.lookupMutable(name) {
                 ops.append(.setLocal(index: local, expr: try exprRef(e, scope)))

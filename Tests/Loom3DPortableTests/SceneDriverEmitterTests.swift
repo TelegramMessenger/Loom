@@ -23,11 +23,7 @@ final class SceneDriverEmitterTests: XCTestCase {
         }
 
         func sync() throws {
-            _ = runtime.flush()
-            var container = runtime.root.kind == .scene3D ? runtime.root : nil
-            runtime.root.forEachDescendant { if $0.kind == .scene3D { container = $0 } }
-            let element = try XCTUnwrap(container)
-            element.frame = CGRect(x: 0, y: 0, width: 96, height: 96)
+            let element = try runtime.scene3D(96)
             driver.sync(element)
         }
 

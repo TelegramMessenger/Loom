@@ -160,6 +160,13 @@ public final class Node3D {
     public internal(set) var modelName = ""
     public internal(set) var modelAsset: Model3DAsset?
     public internal(set) var animPlayer: AnimationPlayer3D?
+    func become(_ kind: Kind, _ mesh: MeshEntry? = nil) {
+        self.kind = kind
+        self.mesh = mesh
+        modelAsset = nil
+        animPlayer = nil
+        modelName = ""
+    }
     var playSpec: Value = .null
     var clipSpeed: Float? {
         guard case let .record(r) = playSpec, let speed = r["speed"] else { return speedSpec }
@@ -349,6 +356,22 @@ public final class Node3D {
         }
         state.restRevision &+= 1
         state.rest = RestNode3D(structure: structure, parent: parentRevision, mesh: rest.mesh, ownBounds: hasBounds)
+        return true
+    }
+
+    @discardableResult
+    fileprivate func placeShape() -> Bool {
+        guard shown, let (low, high) = mesh.map({ ($0.lo, $0.hi) }) ?? (kind == .model ? modelBounds : nil) else { return false }
+        var placed = world
+        if size != F3(1, 1, 1) {
+            placed.columns.0 *= size.x
+            placed.columns.1 *= size.y
+            placed.columns.2 *= size.z
+        }
+        instance = placed
+        (lo, hi) = M3D.transformBounds(placed, low, high)
+        hasBounds = true
+        if mesh == nil, needsJointWorld { ensurePoseEvaluated() }
         return true
     }
 
@@ -567,8 +590,6 @@ public final class Scene3DModel {
     var bodiesChanged = false
     var hasBodies = false
 
-    public init() {}
-
     static func float(_ v: Value?, _ fallback: Float) -> Float {
         guard let d = v?.asDouble, d.isFinite else { return fallback }
         return Float(max(-1e6, min(1e6, d)))
@@ -738,29 +759,14 @@ public final class Scene3DModel {
         }
         switch r["kind"]?.asString ?? "group" {
         case "terrain":
-            n.kind = .terrain
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.terrain)
             applyTerrain(n, r["terrain"] ?? .record(LoomRecord([:])))
             structureDirty = true
         case "mesh":
-            n.kind = .mesh
-            if let geometry = r["geometry"], geometry != .null {
-                n.mesh = MeshLibrary.custom(geometry)
-            } else {
-                n.mesh = MeshLibrary.primitive(r["shape"]?.asString ?? "box")
-            }
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            let geometry = r["geometry"] ?? .null
+            n.become(.mesh, geometry == .null ? MeshLibrary.primitive(r["shape"]?.asString ?? "box") : MeshLibrary.custom(geometry))
         case "voxels":
-            n.kind = .voxels
-            n.mesh = r["model"].flatMap { MeshLibrary.voxel($0) }
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.voxels, r["model"].flatMap { MeshLibrary.voxel($0) })
         case "model":
             n.kind = .model
             n.mesh = nil
@@ -816,19 +822,11 @@ public final class Scene3DModel {
                 resolvePart(n)
             }
         case "particles":
-            n.kind = .particles
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.particles)
             let spec = ParticlesSpec3D(r["particles"], codes: glyphCodes)
             if n.particles != spec { n.particles = spec; batchesDirty = true }
         case "sprites":
-            n.kind = .sprites
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.sprites)
             if let spec = Sprites3D(r["sprites"], trust: trust) {
                 usesMaterialShaders = true
                 if !initial, var shown = n.sprites, shown.draws(like: spec) {
@@ -844,38 +842,22 @@ public final class Scene3DModel {
                 batchesDirty = true
             }
         case "emitter":
-            n.kind = .emitter
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.emitter)
             let spec = EmitterSpec3D(r["emitter"])
             if let emitter = n.emitter { emitter.update(spec) } else { n.emitter = Emitter3D(spec); emittersDirty = true }
             n.emitterTexture = spec.texture
             if n.emitterTexture != nil { usesMaterialShaders = true }
         case "grass":
-            n.kind = .grass
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.grass)
             let grassSpec = r["grass"] ?? .null
             if n.grass?.spec != grassSpec {
                 n.grass = GlyphGrass3D(spec: grassSpec, budget: GlyphGrass3D.cardBudget(trust), codes: glyphCodes)
                 batchesDirty = true
             }
         case "light":
-            n.kind = .light
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.light)
         case "panel":
-            n.kind = .panel
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.panel)
             if case let .record(pr) = e.style.panel3d {
                 n.panelMode = pr["mode"]?.asString == "texture" ? 1 : 0
                 n.panelWidth = max(0, min(1000, Scene3DModel.float(pr["width"], 0)))
@@ -888,11 +870,7 @@ public final class Scene3DModel {
                 }
             }
         default:
-            n.kind = .group
-            n.mesh = nil
-            n.modelAsset = nil
-            n.animPlayer = nil
-            n.modelName = ""
+            n.become(.group)
         }
         if let att = r["attach"] {
             if case let .string(j) = att {
@@ -1396,27 +1374,7 @@ public final class Scene3DModel {
                     n.setUpdatedLocalMatrix(local)
                     n.setUpdatedWorld(local)
                     n.hasBounds = false
-                    if let m = n.mesh, n.shown {
-                        let s = n.size
-                        var inst = local
-                        inst.columns.0 *= s.x
-                        inst.columns.1 *= s.y
-                        inst.columns.2 *= s.z
-                        n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
-                        n.hasBounds = true
-                    } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
-                        var inst = local
-                        if n.size != F3(1, 1, 1) {
-                            inst.columns.0 *= n.size.x
-                            inst.columns.1 *= n.size.y
-                            inst.columns.2 *= n.size.z
-                        }
-                        n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
-                        n.hasBounds = true
-                        if n.needsJointWorld { n.ensurePoseEvaluated() }
-                    }
+                    n.placeShape()
                     continue
                 }
                 var p = n.shownPos
@@ -1452,29 +1410,10 @@ public final class Scene3DModel {
                     n.setUpdatedWorld(local)
                 }
                 n.hasBounds = false
-                if let m = n.mesh, n.shown {
-                    let s = n.size
-                    var inst = n.world
-                    inst.columns.0 *= s.x
-                    inst.columns.1 *= s.y
-                    inst.columns.2 *= s.z
-                    n.instance = inst
-                    (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
-                    n.hasBounds = true
-                } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
-                    var inst = n.world
-                    if n.size != F3(1, 1, 1) {
-                        inst.columns.0 *= n.size.x
-                        inst.columns.1 *= n.size.y
-                        inst.columns.2 *= n.size.z
-                    }
-                    n.instance = inst
-                    (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
-                    n.hasBounds = true
-                    if n.needsJointWorld { n.ensurePoseEvaluated() }
-                } else if n.kind == .terrain, !hasCrossAttachments {
+                let placed = n.placeShape()
+                if n.kind == .terrain, !placed, !hasCrossAttachments {
                     n.terrain?.updateBounds(of: n)
-                } else if n.kind == .grass, let grass = n.grass, n.shown, !grass.cards.isEmpty {
+                } else if n.kind == .grass, !placed, let grass = n.grass, n.shown, !grass.cards.isEmpty {
                     n.instance = n.world
                     (n.lo, n.hi) = M3D.transformBounds(n.world, grass.lo, grass.hi)
                     n.hasBounds = true
@@ -1499,26 +1438,7 @@ public final class Scene3DModel {
                     } else {
                         continue
                     }
-                    if let m = n.mesh, n.shown {
-                        let s = n.size
-                        var inst = n.world
-                        inst.columns.0 *= s.x
-                        inst.columns.1 *= s.y
-                        inst.columns.2 *= s.z
-                        n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, m.lo, m.hi)
-                        n.hasBounds = true
-                    } else if n.kind == .model, let bounds = n.modelBounds, n.shown {
-                        var inst = n.world
-                        if n.size != F3(1, 1, 1) {
-                            inst.columns.0 *= n.size.x
-                            inst.columns.1 *= n.size.y
-                            inst.columns.2 *= n.size.z
-                        }
-                        n.instance = inst
-                        (n.lo, n.hi) = M3D.transformBounds(inst, bounds.0, bounds.1)
-                        n.hasBounds = true
-                    }
+                    n.placeShape()
                 }
             }
             var i = count - 1

@@ -56,8 +56,6 @@ final class DocumentPage: OpenedDocument {
     private(set) var bar = DocumentBar()
     private var search: DocumentSearch?
     private(set) var sections: DocumentSections?
-    private static var barOwner: Screen?
-
     init(_ screen: Screen, goesBack: Bool) {
         self.goesBack = goesBack
         super.init(screen)

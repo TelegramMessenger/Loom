@@ -4,24 +4,13 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class FlingTextTests: XCTestCase {
+final class FlingTextTests: VisibleWindowTestCase {
     private let frame = 1.0 / 120
     private var clock = 0.0
-    private var windows: [NSWindow] = []
-    private var ignoredOcclusion = false
 
     override func setUp() {
         super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
         clock = CACurrentMediaTime()
-    }
-
-    override func tearDown() {
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
     }
 
     private func makeList() throws -> (LoomView, Element) {
@@ -42,10 +31,7 @@ final class FlingTextTests: XCTestCase {
         """#)
         let bounds = NSRect(x: 0, y: 0, width: 320, height: 600)
         let view = LoomView(document: document, frame: bounds)
-        let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: bounds)
         view.updateNow()
         view.layerScrollMotion.glide.now = { [unowned self] in self.clock }
         return (view, try XCTUnwrap(view.firstScroll()))

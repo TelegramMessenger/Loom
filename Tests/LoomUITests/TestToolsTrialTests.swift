@@ -25,9 +25,7 @@ final class TestToolsTrialTests: XCTestCase {
     """
 
     private func folder(tests: String, mock: String? = nil) throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-trial-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try? FileManager.default.removeItem(at: url) }
+        let url = try temporaryFolder()
         try screen.write(to: url.appendingPathComponent("r.loom"), atomically: true, encoding: .utf8)
         try tests.write(to: url.appendingPathComponent("r.test.loom"), atomically: true, encoding: .utf8)
         if let mock { try mock.write(to: url.appendingPathComponent("r.mock.json"), atomically: true, encoding: .utf8) }

@@ -6,7 +6,7 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class PortableHostedLayerTests: XCTestCase {
+final class PortableHostedLayerTests: HeldMotionTestCase {
     private final class Sticker: LoomHostedArtwork {
         var spaces: [LoomColorSpace] = []
         var events: [String] = []
@@ -30,28 +30,13 @@ final class PortableHostedLayerTests: XCTestCase {
         override func viewDidChangeBackingProperties() { scales.append(window?.backingScaleFactor ?? 0) }
     }
 
-    private var now = 0.0
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private let red = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
     private let blue = LoomColor(red: 0, green: 0, blue: 1, alpha: 1)
 
-    override func setUp() {
-        super.setUp()
-        now = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in self.now }
-    }
-
     override func tearDown() {
         window.root.subviews.forEach { $0.removeFromSuperview() }
-        now += 30
-        LoomHostMotion.advance(to: now)
-        LoomHostMotion.now = { LoomHostClock.now }
         super.tearDown()
-    }
-
-    private func pass(_ seconds: Double) {
-        now += seconds
-        LoomHostMotion.advance(to: now)
     }
 
     private func placed(_ layer: SimpleLayer) throws -> SimpleLayer {

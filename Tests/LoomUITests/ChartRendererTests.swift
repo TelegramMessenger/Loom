@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ChartRendererTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows.removeAll()
-        super.tearDown()
-    }
-
+final class ChartRendererTests: LoomUITestCase {
     private func sampleData(count: Int = 30) -> (x: Value, series: Value) {
         let start = 1_704_067_200.0
         let xs = (0..<count).map { Value.double(start + Double($0) * 86_400) }
@@ -32,10 +24,7 @@ final class ChartRendererTests: XCTestCase {
     private func mount(_ source: String, state: [String: Value], size: NSSize = NSSize(width: 440, height: 420), theme: LoomTheme = .light) throws -> LoomView {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, theme: theme, initialState: state, frame: NSRect(origin: .zero, size: size))
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(origin: .zero, size: size), deferred: true)
         view.updateNow()
         return view
     }

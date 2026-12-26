@@ -28,10 +28,6 @@ final class DocumentTokensStateTests: XCTestCase {
         return try Document(data: LoomCompiler.compile(text, libraries: libraries, trust: .app).encoded())
     }
 
-    private func fill(_ view: LoomView, _ id: String) throws -> CGColor? {
-        (try XCTUnwrap(view.element(id: id)).renderObject as? CALayer)?.backgroundColor
-    }
-
     func testInitialStateColoursTheFirstFrame() throws {
         let view = LoomView(document: try document(source), theme: .dark, initialState: ["palette": .record(["surface": .string("red")])],
                             frame: NSRect(x: 0, y: 0, width: 100, height: 100))

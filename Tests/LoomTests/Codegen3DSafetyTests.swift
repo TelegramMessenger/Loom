@@ -3,17 +3,6 @@ import XCTest
 @testable import LoomCore
 
 final class Codegen3DSafetyTests: XCTestCase {
-    private func compileErrorMessage(_ source: String) -> String? {
-        do {
-            _ = try LoomCompiler.compile(source)
-            return nil
-        } catch let error as CompileError {
-            return error.message
-        } catch {
-            return String(describing: error)
-        }
-    }
-
     func testScene3DNodesPanel3DAndModifiersCompile() throws {
         var warnings: [CompileError] = []
         let source = """

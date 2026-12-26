@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class FirstRenderTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class FirstRenderTests: LoomUITestCase {
     private let source = """
     state title = "Title"
     ScrollView {
@@ -28,8 +20,7 @@ final class FirstRenderTests: XCTestCase {
     }
 
     private func window(_ space: NSColorSpace?) -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         if let space { window.colorSpace = space }
         windows.append(window)
         return window
@@ -90,8 +81,7 @@ final class FirstRenderTests: XCTestCase {
     }
 
     func testStandaloneDocumentKeepsHalfPointAlignmentBeforeAttachment() throws {
-        let doc = try LoomCompiler.compile(#"HStack { Rect().frame(width: 10, height: 37); Rect().frame(width: 10, height: 30).id("child") }.pixelCenter()"#)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 100, height: 37))
+        let view = try loomView(#"HStack { Rect().frame(width: 10, height: 37); Rect().frame(width: 10, height: 30).id("child") }.pixelCenter()"#, width: 100, height: 37)
         XCTAssertEqual(view.element(id: "child")?.frame.minY, 3.5)
     }
 

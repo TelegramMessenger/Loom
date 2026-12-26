@@ -267,11 +267,6 @@ struct LoomShaderMachineBuilder {
     var cost = 0.0
     var costs: [Double] = []
 
-    init(program: LoomShaderProgram, samplers: LoomShaderMachine.SamplerBox) {
-        self.program = program
-        self.samplers = samplers
-    }
-
     func fail() -> LoomShaderProgramError { LoomShaderProgramError("shader program does not fit the CPU evaluator") }
 
     mutating func alloc(_ n: Int) throws -> Int {

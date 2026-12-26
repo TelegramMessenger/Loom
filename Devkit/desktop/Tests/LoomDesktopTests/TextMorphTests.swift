@@ -4,19 +4,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class TextMorphTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 120)
-
-    override func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
+final class TextMorphTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 120) }
 
     private func change(_ screen: Screen, _ text: String, at time: Double) {
         screen.runtime.set("text", .string(text))
@@ -260,9 +249,7 @@ final class TextMorphTests: XCTestCase {
     }
 
     func testReducedMotionFadesTheText() throws {
-        let known = LoomStandardLibrary.reduceMotionOverride
-        defer { LoomStandardLibrary.reduceMotionOverride = known }
-        LoomStandardLibrary.reduceMotionOverride = true
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let screen = try open(label())
         change(screen, "Following", at: 1)
         XCTAssertNil(try shown(screen).morph)

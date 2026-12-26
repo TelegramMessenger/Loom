@@ -6,7 +6,7 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class PortableSlotMotionTests: XCTestCase {
+final class PortableSlotMotionTests: HeldMotionTestCase {
     private final class Clip: LoomHostProvider, LoomNativePlaybackControl, LoomNativeMotionControl, LoomNativeAnimatedControl {
         let nativeHost: LoomHost
         let appearanceSpringPivot: CGPoint?
@@ -43,25 +43,7 @@ final class PortableSlotMotionTests: XCTestCase {
         override func viewDidMoveToWindow() { windows += 1 }
     }
 
-    private static var clock = max(LoomHostClock.now, LoomHostMotion.latest)
     private let window = LoomViewWindow(size: CGSize(width: 300, height: 300))
-
-    override func setUp() {
-        super.setUp()
-        Self.clock = max(Self.clock, LoomHostMotion.latest)
-        LoomHostMotion.now = { Self.clock }
-    }
-
-    override func tearDown() {
-        wait(60)
-        LoomHostMotion.now = { LoomHostClock.now }
-        super.tearDown()
-    }
-
-    private func wait(_ seconds: Double) {
-        Self.clock += seconds
-        LoomHostMotion.advance(to: Self.clock)
-    }
 
     private func screen(_ source: String, trust: LoomTrust = .app, attached: Bool = true, _ media: @escaping LoomNativeControlFactory) throws -> LoomView {
         let view = LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: window.root.bounds, trust: trust)
@@ -119,15 +101,15 @@ final class PortableSlotMotionTests: XCTestCase {
         XCTAssertEqual(two.shownOpacity, 1)
         XCTAssertTrue(one.superview === view)
         XCTAssertNil(view.element(mounting: one))
-        wait(0.1)
+        pass(0.1)
         XCTAssertEqual(two.shownFrame.minX, place.minX + 60, accuracy: 0.01)
         XCTAssertEqual(one.shownOpacity, 0.5, accuracy: 0.001)
         XCTAssertEqual(one.shownFrame, place)
-        wait(0.11)
+        pass(0.11)
         XCTAssertNil(one.superview)
         XCTAssertEqual(one.shownOpacity, 1)
         XCTAssertEqual(two.shownFrame.minX, place.minX + 38, accuracy: 0.01)
-        wait(0.2)
+        pass(0.2)
         XCTAssertEqual(two.shownFrame, place)
         XCTAssertFalse(LoomHostMotion.isRunning)
         show(2, in: view)
@@ -149,11 +131,11 @@ final class PortableSlotMotionTests: XCTestCase {
         view.runtime.set("name", .string("code"))
         view.updateNow()
         let phone = try XCTUnwrap(made["phone"]), code = try XCTUnwrap(made["code"])
-        wait(0.1)
+        pass(0.1)
         XCTAssertEqual(code.shownFrame.minY - code.frame.minY, 15, accuracy: 0.01)
         XCTAssertEqual(phone.shownFrame.minX - phone.frame.minX, -15, accuracy: 0.01)
         XCTAssertTrue(phone.superview === view)
-        wait(0.11)
+        pass(0.11)
         XCTAssertEqual(code.shownFrame, code.frame)
         XCTAssertNil(phone.superview)
     }
@@ -167,13 +149,13 @@ final class PortableSlotMotionTests: XCTestCase {
         XCTAssertEqual(two.shownScale, CGSize(width: 0.5, height: 0.5))
         XCTAssertEqual(two.shownOpacity, 0)
         XCTAssertEqual(one.shownFrame, place)
-        wait(0.1)
+        pass(0.1)
         XCTAssertEqual(two.shownScale.width, 0.625, accuracy: 0.001)
         XCTAssertEqual(two.shownOpacity, 0.25, accuracy: 0.001)
         XCTAssertEqual(one.shownScale.width, 0.75, accuracy: 0.001)
         XCTAssertEqual(one.shownFrame.midX, place.midX, accuracy: 0.001)
         XCTAssertEqual(one.shownOpacity, 0.5, accuracy: 0.001)
-        wait(0.31)
+        pass(0.31)
         XCTAssertEqual(two.shownFrame, place)
         XCTAssertNil(one.superview)
         XCTAssertEqual(one.shownScale, CGSize(width: 1, height: 1))
@@ -184,17 +166,17 @@ final class PortableSlotMotionTests: XCTestCase {
         let view = try screen(steps("nativeSoftGrow@0.5/0.4|nativeSoftShrink@0.5/0.4")) { element, _ in LoomHostedControl(element.style.image == "one" ? one : two) }
         show(2, in: view)
         XCTAssertEqual(two.shownScale.width, 0.5)
-        wait(0.1)
+        pass(0.1)
         let grown = two.shownScale.width
         XCTAssertGreaterThan(grown, 0.5)
         XCTAssertEqual(one.shownScale.width, 1.5 - grown, accuracy: 0.001)
         XCTAssertGreaterThan(two.shownOpacity, 0.5)
-        wait(0.11)
+        pass(0.11)
         XCTAssertEqual(two.shownOpacity, 1)
         XCTAssertLessThan(two.shownScale.width, 1)
         XCTAssertEqual(one.shownOpacity, 0)
         XCTAssertTrue(one.superview === view)
-        wait(0.2)
+        pass(0.2)
         XCTAssertEqual(two.shownScale.width, 1)
         XCTAssertNil(one.superview)
     }
@@ -207,11 +189,11 @@ final class PortableSlotMotionTests: XCTestCase {
         let place = one.frame
         show(2, in: view)
         XCTAssertEqual(two.shownFrame, CGRect(x: place.minX + 40, y: place.minY + 20, width: 40, height: 20))
-        wait(0.2)
+        pass(0.2)
         XCTAssertEqual(two.shownFrame.maxX, place.maxX, accuracy: 0.001)
         XCTAssertEqual(one.shownFrame.midX, place.midX, accuracy: 0.001)
         XCTAssertLessThan(one.shownScale.width, 1)
-        wait(0.21)
+        pass(0.21)
         XCTAssertEqual(two.shownFrame, place)
     }
 
@@ -223,11 +205,11 @@ final class PortableSlotMotionTests: XCTestCase {
         show(2, in: view)
         XCTAssertEqual(two.shownOpacity, 0)
         XCTAssertEqual(one.shownOpacity, 0.5)
-        wait(0.1)
+        pass(0.1)
         XCTAssertEqual(two.shownOpacity, 0.25, accuracy: 0.001)
         XCTAssertEqual(one.shownOpacity, 0.25, accuracy: 0.001)
         XCTAssertEqual(one.cornerRadius, 8)
-        wait(0.11)
+        pass(0.11)
         XCTAssertEqual(two.shownOpacity, 0.5)
         XCTAssertNil(one.superview)
         XCTAssertEqual(one.alphaValue, 1)
@@ -240,7 +222,7 @@ final class PortableSlotMotionTests: XCTestCase {
         two.applyKeyframes(LoomKeyframes(values: ["y": [30, 30], "scale": [0.5, 0.5], "opacity": [0.4, 0.4]], duration: 1, repeatCount: 0, autoreverse: false, delay: 0, timing: .named("linear")),
                            LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)
         show(2, in: view)
-        wait(0.2)
+        pass(0.2)
         XCTAssertNil(one.superview)
         XCTAssertEqual(two.shownFrame.midX, two.frame.midX + 40, accuracy: 0.01)
         XCTAssertEqual(two.shownFrame.midY, two.frame.midY + 30, accuracy: 0.01)
@@ -253,23 +235,23 @@ final class PortableSlotMotionTests: XCTestCase {
         let view = try screen(steps("fade/0.2/linear|fade/0.4/linear")) { element, _ in LoomHostedControl(element.style.image == "one" ? one : two) }
         let windows = one.windows
         show(2, in: view)
-        wait(0.1)
+        pass(0.1)
         XCTAssertEqual(one.shownOpacity, 0.75, accuracy: 0.001)
         XCTAssertEqual(two.shownOpacity, 0.5, accuracy: 0.001)
         show(1, in: view)
         XCTAssertEqual(one.shownOpacity, 0)
         XCTAssertNotNil(view.element(mounting: one))
-        wait(0.1)
+        pass(0.1)
         XCTAssertEqual(one.shownOpacity, 0.5, accuracy: 0.001)
         XCTAssertEqual(two.shownOpacity, 0.375, accuracy: 0.001)
-        wait(0.11)
+        pass(0.11)
         XCTAssertEqual(one.shownOpacity, 1)
-        wait(1)
+        pass(1)
         XCTAssertTrue(one.superview === view)
         XCTAssertEqual(one.shownOpacity, 1)
         XCTAssertNil(two.superview)
         show(2, in: view)
-        wait(0.1)
+        pass(0.1)
         view.runtime.set("step", .int(1))
         view.updateNow(quietAppears: true)
         XCTAssertEqual(one.shownOpacity, 1)
@@ -287,7 +269,7 @@ final class PortableSlotMotionTests: XCTestCase {
         XCTAssertNotNil(view.element(mounting: one))
         show(0, in: view)
         XCTAssertTrue(one.superview === view)
-        wait(0.21)
+        pass(0.21)
         XCTAssertNil(one.superview)
     }
 
@@ -302,7 +284,7 @@ final class PortableSlotMotionTests: XCTestCase {
         XCTAssertEqual(second.changes, [true])
         XCTAssertEqual(view.controlTimelines.count, 1)
         XCTAssertTrue(one.superview === view)
-        wait(0.21)
+        pass(0.21)
         XCTAssertNil(one.superview)
         XCTAssertEqual(first.changes, [true, false])
     }
@@ -318,7 +300,7 @@ final class PortableSlotMotionTests: XCTestCase {
             }
             defer {
                 view.removeFromSuperview()
-                wait(1)
+                pass(1)
             }
             change(view)
             guard let shown = made.last, made.count == 2 else { return false }
@@ -359,7 +341,7 @@ final class PortableSlotMotionTests: XCTestCase {
         XCTAssertEqual(two.shownFrame, two.frame)
         show(1, in: view)
         XCTAssertEqual(one.shownFrame.minX, one.frame.minX + 80)
-        wait(1)
+        pass(1)
         view.media = factory
         show(2, in: view)
         XCTAssertEqual(two.shownFrame.minX, two.frame.minX + 80)
@@ -392,24 +374,24 @@ final class PortableSlotMotionTests: XCTestCase {
         XCTAssertEqual(one.frame, CGRect(x: 10, y: 110, width: 80, height: 40))
         XCTAssertEqual(one.viewport, CGRect(x: 0, y: 100, width: 100, height: 160))
         try shows(0, 0)
-        wait(0.1)
+        pass(0.1)
         try shows(0, 25)
         set("top", 0, in: view, Self.linear)
         try shows(0, 25)
-        wait(0.2)
+        pass(0.2)
         try shows(0, 12.5)
-        wait(0.21)
+        pass(0.21)
         try shows(0, 0)
         XCTAssertFalse(LoomHostMotion.isRunning)
         set("top", 50, in: view)
         try shows(0, 50)
         XCTAssertFalse(LoomHostMotion.isRunning)
         set("left", 40, in: view, Self.linear)
-        wait(0.1)
+        pass(0.1)
         try shows(10, 50)
         set("top", 70, in: view)
         try shows(10, 70)
-        wait(0.31)
+        pass(0.31)
         try shows(40, 70)
         one.slide(from: CGPoint(x: 0, y: 30), Self.linear, completion: nil)
         XCTAssertEqual(one.shownFrame, one.frame.offsetBy(dx: 0, dy: 30))
@@ -435,14 +417,14 @@ final class PortableSlotMotionTests: XCTestCase {
             XCTAssertEqual(shown.frame, CGRect(x: 10, y: 50, width: 120, height: 80), name)
             XCTAssertEqual(one.bounds.size, CGSize(width: 120, height: 80), name)
             assertEqual(shown.shownFrame, 10, 10, 80, 40, name)
-            wait(0.1)
+            pass(0.1)
             assertEqual(shown.shownFrame, 10, 20, 90, 50, name)
             XCTAssertEqual(one.shownFrame.size, shown.shownFrame.size, name)
             set("side", 0, in: view, Self.linear)
             assertEqual(shown.shownFrame, 10, 20, 90, 50, name)
-            wait(0.2)
+            pass(0.2)
             assertEqual(shown.shownFrame, 10, 15, 85, 45, name)
-            wait(0.21)
+            pass(0.21)
             XCTAssertEqual(shown.shownFrame, shown.frame, name)
             XCTAssertEqual(one.shownFrame.size, one.frame.size, name)
             XCTAssertFalse(LoomHostMotion.isRunning, name)
@@ -465,11 +447,11 @@ final class PortableSlotMotionTests: XCTestCase {
         XCTAssertEqual(one.viewport, CGRect(x: 0, y: 0, width: 100, height: 80))
         assertEqual(one.shownFrame, 0, 0, 80, 40)
         assertEqual(one.shownClips.viewport, 0, 0, 100, 40)
-        wait(0.1)
+        pass(0.1)
         assertEqual(one.shownFrame, 0, 0, 80, 50)
         assertEqual(one.shownClips.viewport, 0, 0, 100, 50)
         XCTAssertNil(one.slid)
-        wait(0.31)
+        pass(0.31)
         XCTAssertEqual(one.shownFrame, one.frame)
         XCTAssertEqual(one.shownClips.viewport, one.viewport)
     }
@@ -481,7 +463,7 @@ final class PortableSlotMotionTests: XCTestCase {
         layer.contents = try XCTUnwrap(LoomPixelImage(width: 8, height: 4, bytesPerRow: 32, pixels: [UInt8](repeating: 0, count: 128)))
         layer.addSublayer(inner)
         set("side", 40, in: view, Self.linear)
-        wait(0.1)
+        pass(0.1)
         assertEqual(one.paintedPicture?.frame, 0, 0, 90, 50)
         XCTAssertEqual(inner.shownFrame, CGRect(x: 5, y: 5, width: 10, height: 10))
         layer.apply(Self.linear, keyPath: "position", from: CGPoint.zero, to: CGPoint.zero, additive: true)
@@ -494,7 +476,7 @@ final class PortableSlotMotionTests: XCTestCase {
         XCTAssertEqual(layer.shownFrame.width, 90, accuracy: 0.01)
         layer.removeAnimation(forKey: "bounds")
         XCTAssertEqual(one.shownFrame.size, one.frame.size)
-        wait(0.31)
+        pass(0.31)
         assertEqual(one.paintedPicture?.frame, 0, 0, 120, 80)
     }
 
@@ -510,9 +492,9 @@ final class PortableSlotMotionTests: XCTestCase {
         show(2, in: view)
         set("side", 40, in: view, Self.linear)
         assertEqual(one.shownFrame, 100, 20, 80, 40)
-        wait(0.1)
+        pass(0.1)
         assertEqual(one.shownFrame, 80, 20, 90, 50)
-        wait(0.31)
+        pass(0.31)
         XCTAssertEqual(one.shownFrame, one.frame)
     }
 
@@ -522,7 +504,7 @@ final class PortableSlotMotionTests: XCTestCase {
             LoomViewSlot(one).move(to: place, curve: Self.linear)
             XCTAssertEqual(one.frame, .zero)
             assertEqual(one.shownFrame, 10, 20, 80, 40, "\(place)")
-            wait(0.1)
+            pass(0.1)
             assertEqual(one.shownFrame, 7.5, 15, 60, 30, "\(place)")
         }
     }
@@ -531,7 +513,7 @@ final class PortableSlotMotionTests: XCTestCase {
         let (one, _) = hosts()
         let view = try screen(Self.growing) { _, _ in LoomHostedControl(one) }
         set("side", 40, in: view, Self.linear)
-        wait(0.1)
+        pass(0.1)
         one.removeFromSuperview()
         XCTAssertEqual(one.shownFrame, one.frame)
         XCTAssertFalse(LoomHostMotion.isRunning)
@@ -543,7 +525,7 @@ final class PortableSlotMotionTests: XCTestCase {
         let page = CGRect(x: 0, y: 0, width: 300, height: 300)
         XCTAssertEqual(one.viewport, page)
         set("top", 100, in: view, Self.linear)
-        wait(0.1)
+        pass(0.1)
         XCTAssertEqual(one.shownFrame.minY, 35, accuracy: 0.01)
         XCTAssertEqual(one.shownClips.viewport, page)
     }
@@ -562,10 +544,10 @@ final class PortableSlotMotionTests: XCTestCase {
         set("top", 100, in: view, Self.linear)
         XCTAssertEqual(one.roundedClips.map(\.rect), [CGRect(x: 0, y: 100, width: 80, height: 180)])
         XCTAssertEqual(shown(), [0, 80])
-        wait(0.1)
+        pass(0.1)
         XCTAssertEqual(one.shownFrame.minY, 25, accuracy: 0.01)
         XCTAssertEqual(shown(), [25, 105])
-        wait(0.31)
+        pass(0.31)
         XCTAssertEqual(one.shownClips.rounded, one.roundedClips)
         set("radius", 0, in: view)
         XCTAssertEqual(shown(), [])
@@ -573,7 +555,7 @@ final class PortableSlotMotionTests: XCTestCase {
         set("top", 0, in: view, Self.linear)
         XCTAssertEqual(one.roundedClips.count, 1)
         XCTAssertEqual(shown(), [])
-        wait(0.41)
+        pass(0.41)
         XCTAssertEqual(shown(), [0, 80])
     }
 
@@ -600,10 +582,10 @@ final class PortableSlotMotionTests: XCTestCase {
         set("rows", 2, in: view)
         XCTAssertGreaterThan(one.frame.minY, place.minY + 20)
         XCTAssertEqual(one.shownFrame, place)
-        wait(0.1)
+        pass(0.1)
         XCTAssertGreaterThan(one.shownFrame.minY, place.minY + 5)
         XCTAssertLessThan(one.shownFrame.minY, one.frame.minY)
-        wait(0.11)
+        pass(0.11)
         XCTAssertEqual(one.shownFrame, one.frame)
     }
 
@@ -612,11 +594,11 @@ final class PortableSlotMotionTests: XCTestCase {
         let view = try screen(card(".transition(\"fade|fade\").animation(0.4)")) { _, _ in LoomHostedControl(one) }
         set("top", 100, in: view)
         XCTAssertEqual(one.shownFrame.minY, 10)
-        wait(0.1)
+        pass(0.1)
         XCTAssertLessThan(one.shownFrame.minY, 30)
-        wait(0.1)
+        pass(0.1)
         XCTAssertEqual(one.shownFrame.minY, 60, accuracy: 0.5)
-        wait(0.21)
+        pass(0.21)
         XCTAssertEqual(one.shownFrame.minY, 110)
         XCTAssertFalse(LoomHostMotion.isRunning)
     }
@@ -646,14 +628,14 @@ final class PortableSlotMotionTests: XCTestCase {
             let view = try screen(card(".transition(\"\(transition)\")")) { _, _ in control(one) }
             set("step", 0, in: view)
             set("step", 1, in: view)
-            wait(0.1)
+            pass(0.1)
             let shown = one.shownFrame
             XCTAssertNotEqual(shown.origin, one.frame.origin, transition)
             set("top", 100, in: view, Self.linear)
             XCTAssertEqual(one.shownFrame.minX, shown.minX, accuracy: 0.001, transition)
             XCTAssertEqual(one.shownFrame.minY, shown.minY, accuracy: 0.001, transition)
             XCTAssertEqual(one.shownFrame.width, shown.width, accuracy: 0.001, transition)
-            wait(0.41)
+            pass(0.41)
             XCTAssertEqual(one.shownFrame, one.frame, transition)
             view.removeFromSuperview()
         }
@@ -668,7 +650,7 @@ final class PortableSlotMotionTests: XCTestCase {
             }
             defer {
                 view.removeFromSuperview()
-                wait(1)
+                pass(1)
             }
             let place = shown.frame
             try change(view)
@@ -690,7 +672,7 @@ final class PortableSlotMotionTests: XCTestCase {
         let list = "state top = 0\nScrollView { VStack(spacing: 0) { Rect().frame(width: 40, height: 60 + top); Media(\"one\").frame(width: 80, height: 40); Rect().frame(width: 40, height: 900) } }.id(\"list\").frame(width: 300, height: 300)"
         XCTAssertTrue(try jumps(list, {
             self.set("top", 30, in: $0, Self.linear)
-            self.wait(1)
+            self.pass(1)
             try XCTUnwrap($0.element(id: "list")).scrollOffset.y = 50
             $0.followScrolling()
         }))
@@ -722,7 +704,7 @@ final class PortableSlotMotionTests: XCTestCase {
                 set("rows", 2, in: view)
                 XCTAssertNotEqual(one.frame, place, head + animation)
                 XCTAssertEqual(one.shownFrame, place, head + animation)
-                wait(20.1)
+                pass(20.1)
                 XCTAssertEqual(one.shownFrame, one.frame, head + animation)
                 XCTAssertFalse(LoomHostMotion.isRunning, head + animation)
                 view.removeFromSuperview()
@@ -739,7 +721,7 @@ final class PortableSlotMotionTests: XCTestCase {
                 for shown in [one, two] {
                     XCTAssertTrue([shown.shownFrame.minX, shown.shownFrame.width, CGFloat(shown.shownOpacity)].allSatisfy { $0.isFinite && abs($0) <= 200_000 }, transition)
                 }
-                wait(5.1)
+                pass(5.1)
             }
             XCTAssertNil(one.superview, transition)
             XCTAssertEqual(two.shownFrame, two.frame, transition)

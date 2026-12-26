@@ -11,7 +11,7 @@ private final class ScaledNative: LoomNativeControl {
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
-final class NativeScaleFollowTests: XCTestCase {
+final class NativeScaleFollowTests: LoomUITestCase {
     static let behaviour = [
         "a hosted native of a view with nativesFollowAncestorScale is placed at its unscaled frame and scaled about the same point as the ancestor that scales, with no animation involved",
         "inside a ScrollView that hosts its natives the scale lands on the media container, so the rows and the natives scale together",
@@ -19,25 +19,14 @@ final class NativeScaleFollowTests: XCTestCase {
         "a view that does not opt in places natives as before (at the scaled frame, no transform)",
     ]
 
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
     private func makeView(_ source: String, follows: Bool, scrolls: Bool) throws -> LoomView {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400, encoded: true)
         view.structuralAnimation = 0
         view.hostedViewsFollowScroll = scrolls
         view.mediaFollowsScroll = scrolls
         view.nativesFollowAncestorScale = follows
         view.media = { _, _ in ScaledNative() }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
         view.updateNow()
         CATransaction.flush()
         return view
@@ -60,14 +49,6 @@ final class NativeScaleFollowTests: XCTestCase {
         Media("row:1").frame(width: 100, height: 50).id("m1")
     }.fillWidth().fillHeight().scale(pinch).id("page")
     """
-
-    private func natives(_ view: LoomView) -> [NSView] {
-        var found: [NSView] = []
-        view.runtime.root.forEachDescendant { e in
-            if e.kind == .media, let v = view.nativeView(for: e) { found.append(v) }
-        }
-        return found
-    }
 
     private func frame(of layer: CALayer, in view: LoomView) throws -> CGRect {
         layer.convert(layer.bounds, to: try XCTUnwrap(view.layer))

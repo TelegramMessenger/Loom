@@ -13,8 +13,6 @@ final class SpanStyleIdentityTests: XCTestCase {
         }
     }
 
-    private func record(_ fields: [String: Value]) -> Value { .record(LoomRecord(fields)) }
-
     private func everySpan(_ spans: [Value], _ base: Value, _ fonts: LoomTextFontProvider?) -> LoomTextMeasure.StyleKey? {
         let names = spans.prefix(LoomTextMeasure.spanLimit).compactMap { LoomTextMeasure.styleKey(LoomTextMeasure.spanFontKey(LoomTextMeasure.spanRecord($0), base: base), fonts: fonts) }.map { "\($0.name)@\($0.size)" }
         return names.isEmpty ? nil : LoomTextMeasure.StyleKey(name: names.joined(separator: "|"), size: 0)
@@ -22,17 +20,17 @@ final class SpanStyleIdentityTests: XCTestCase {
 
     func testTheIdentityIsTheOneOfEverySpan() {
         let styles: [Value?] = [nil, .null, .string(""), .string("title"), .string("body"), .int(3), .string(String(repeating: "x", count: 65))]
-        let bases = [Value.null, .int(13)] + styles.map { record($0.map { ["style": $0, "size": .int(15)] } ?? ["size": .int(15)]) }
+        let bases = [Value.null, .int(13)] + styles.map { recordValue($0.map { ["style": $0, "size": .int(15)] } ?? ["size": .int(15)]) }
         var spans: [Value] = [.string("plain"), .null, .int(4)]
         for style in styles {
             for inner in styles {
                 var fields: [String: Value] = ["text": .string("a"), "size": .int(11)]
                 fields["style"] = style
-                fields["font"] = inner.map { record(["style": $0]) }
-                spans.append(record(fields))
+                fields["font"] = inner.map { recordValue(["style": $0]) }
+                spans.append(recordValue(fields))
             }
         }
-        spans.append(record(["text": .string("a"), "font": .int(20)]))
+        spans.append(recordValue(["text": .string("a"), "font": .int(20)]))
         let fonts = Fonts()
         var found = 0
         for base in bases {
@@ -51,8 +49,8 @@ final class SpanStyleIdentityTests: XCTestCase {
 
     func testSpansWithoutAStyleAskForNoFont() {
         let fonts = Fonts()
-        let spans = [record(["text": .string("a"), "weight": .string("bold")]), record(["text": .string("b"), "font": record(["size": .int(9)])])]
-        XCTAssertNil(LoomTextMeasure.spanStyleIdentity(spans, base: record(["size": .int(13)]), fonts: fonts))
+        let spans = [recordValue(["text": .string("a"), "weight": .string("bold")]), recordValue(["text": .string("b"), "font": recordValue(["size": .int(9)])])]
+        XCTAssertNil(LoomTextMeasure.spanStyleIdentity(spans, base: recordValue(["size": .int(13)]), fonts: fonts))
         XCTAssertEqual(fonts.calls, 0)
     }
 }

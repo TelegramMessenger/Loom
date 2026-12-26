@@ -130,8 +130,7 @@ final class StandardLibraryTests: XCTestCase {
             XCTAssertEqual(try eval("\(name)(3, 4) + 1", functions: "func \(name)(a, b) = a * b"), .int(13), name)
             XCTAssertNoThrow(try LoomCompiler.compile("func \(name)(a, b) = a * b\nRect().frame(width: \(name)(3, 4) + 1)"), name)
         }
-        let local = try LoomCompiler.compile("state p = 0.5\nstate out = 0\non run {\n    let mix = p >= 1 ? 1 : p\n    out = mix * 4\n}\nRect().frame(width: out)")
-        let runtime = LoomRuntime(document: local)
+        let runtime = try loomRuntime("state p = 0.5\nstate out = 0\non run {\n    let mix = p >= 1 ? 1 : p\n    out = mix * 4\n}\nRect().frame(width: out)")
         _ = runtime.handle("run")
         XCTAssertEqual(runtime.value(of: "out")?.asDouble, 2)
     }

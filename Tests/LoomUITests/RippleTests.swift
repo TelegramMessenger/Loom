@@ -4,12 +4,7 @@ import LoomCompiler
 import LoomCore
 @testable import LoomUI
 
-final class RippleTests: XCTestCase {
-    override class func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
+final class RippleTests: LoomUITestCase {
     private func pressableRow(_ modifiers: String, window: NSWindow) throws -> LoomView {
         let document = try LoomCompiler.compile("""
         VStack(spacing: 0) {
@@ -24,8 +19,7 @@ final class RippleTests: XCTestCase {
     }
 
     private func window() -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 200, height: 40))
         return window
     }
 
@@ -228,8 +222,7 @@ final class RippleTests: XCTestCase {
     }
 
     func testWheelScrollingUnderAHeldPressCarriesNoWaveToAnotherListRow() throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
         defer { window.close() }
         let document = try LoomCompiler.compile("""
         state items = map(range(0, 400), i => ["id": i])

@@ -3,17 +3,7 @@ import LoomCore
 
 extension LoomSearchEditor {
     package func fadeClear(from: Float, to: Float) {
-        let a = CASpringAnimation(keyPath: "opacity")
-        a.fromValue = from
-        a.toValue = to
-        a.mass = 3
-        a.stiffness = 1000
-        a.damping = 500
-        a.duration = 0.5
-        a.speed = Float(0.5 / 0.3)
-        a.timingFunction = CAMediaTimingFunction(name: .linear)
-        a.isRemovedOnCompletion = true
-        clear.add(a, forKey: "opacity")
+        clear.add(CASpringAnimation.slide("opacity", from: from, to: to, playedIn: 0.3), forKey: "opacity")
     }
 }
 

@@ -7,12 +7,7 @@ import LoomCore
 import LoomModelPayload
 import LoomUI
 
-final class MemoryReleaseTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class MemoryReleaseTests: Loom3DTestCase {
     func testModelCopiesLeaveTheCPUAfterUploadAndPartBoundsStay() throws {
         guard let metal = Metal3D.shared() else { throw XCTSkip("Metal unavailable") }
         let reference = try Model3DAsset(id: "parts", payload: ModelPartTests.payload())

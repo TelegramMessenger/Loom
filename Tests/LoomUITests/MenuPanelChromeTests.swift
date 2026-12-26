@@ -166,8 +166,7 @@ final class MenuPanelChromeTests: XCTestCase {
 
     @MainActor func testTopPanelExtraStripIsNotTopPanelEventAndClearsKeepOpen() async throws {
         let doc = try LoomCompiler.compile("state items = []\nText(\"Row\")")
-        let window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 500, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 200, y: 200, width: 500, height: 400), style: [.titled])
         let anchor = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 400))
         window.contentView = anchor
         window.orderFront(nil)
@@ -252,8 +251,7 @@ final class MenuPanelChromeTests: XCTestCase {
         let right = surfaceSize.width - x, bottom = surfaceSize.height - y
         let samplePoints = [(true, true, x, y), (true, false, right, y), (false, true, x, bottom), (false, false, right, bottom)]
         let solidFill = CGColor(red: 0.1, green: 0.5, blue: 0.9, alpha: 1)
-        let window = NSWindow(contentRect: NSRect(origin: .zero, size: NSSize(width: 300, height: 200)), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(origin: .zero, size: NSSize(width: 300, height: 200)))
         let root = NSView(frame: NSRect(origin: .zero, size: NSSize(width: 300, height: 200)))
         root.wantsLayer = true
         window.contentView = root

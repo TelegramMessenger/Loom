@@ -70,8 +70,7 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
         ]
         for prefix in ["", "/*🦆*/" + String(repeating: " ", count: 600), "/*" + String(repeating: "🦆", count: 130) + "*/"] {
             let source = prefix + "state numbers = [" + input + "]\nText(42)"
-            let document = try LoomCompiler.compile(source)
-            let runtime = LoomRuntime(document: document)
+            let runtime = try loomRuntime(source)
             XCTAssertEqual(runtime.value(of: "numbers"), .list(values))
             let tokens = LoomSyntax.tokens(source)
             let ranges = tokens.filter { $0.kind == .number }.map(\.range)
@@ -164,7 +163,7 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
                 arguments.first.flatMap { slots[$0.text] } ?? .null
             }
             XCTAssertEqual(value, expected, source)
-            let document = try LoomCompiler.compile("""
+            let runtime = try loomRuntime("""
             state nick = ""
             state name = "Ada"
             state retries = 0
@@ -172,7 +171,6 @@ final class CompilerDocAndSyntaxTests: XCTestCase {
             on evaluate() { result = \(source) }
             Text("")
             """)
-            let runtime = LoomRuntime(document: document)
             XCTAssertTrue(runtime.handle("evaluate"))
             XCTAssertEqual(runtime.value(of: "result"), expected, source)
         }

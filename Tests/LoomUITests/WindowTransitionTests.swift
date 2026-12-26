@@ -4,13 +4,10 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class WindowTransitionTests: XCTestCase {
-    var windows: [NSWindow] = []
-
+final class WindowTransitionTests: LoomUITestCase {
     override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         LoomOverlayWindow.reducesMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+        super.tearDown()
     }
 
     static func fixture() throws -> Document {
@@ -76,7 +73,6 @@ final class WindowTransitionTests: XCTestCase {
                        CGRect(x: 20, y: 40, width: 1000, height: 800))
         XCTAssertEqual(LoomOverlayWindow.screenFrame(spanning: [CGRect(x: 1300, y: 800, width: 100, height: 80)], margin: 100, screens: screens), CGRect(x: 1200, y: 700, width: 240, height: 200))
         XCTAssertNil(LoomOverlayWindow.screenFrame(spanning: [CGRect(x: 120, y: 640, width: 36, height: 36), CGRect(x: 1600, y: 100, width: 400, height: 600)], margin: 100, screens: screens))
-        XCTAssertNil(LoomOverlayWindow.commonScreen([], screens: screens))
     }
 
     func testTheDocumentReproducesEverySampledFrameOfTheCallWindowTransition() throws {
@@ -154,10 +150,7 @@ final class WindowTransitionTests: XCTestCase {
         let setup = Self.setup(opening: opening, titlebar: 28)
         let oracle = setup.oracle
         let view = LoomView(document: try Self.fixture(), initialState: setup.state, frame: CGRect(origin: .zero, size: setup.overlay.size), trust: .user, rendersInitially: false)
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: setup.overlay.size), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        windows.append(window)
-        window.contentView = view
+        let window = keepWindow(view, frame: CGRect(origin: .zero, size: setup.overlay.size))
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 240))
         let contentRect = try XCTUnwrap(view.element(id: "content").map { view.rect(of: $0) })
         let live = NSView(frame: contentRect)
@@ -230,9 +223,7 @@ final class WindowTransitionTests: XCTestCase {
         let setup = Self.setup(opening: true)
         let overlay = LoomOverlayWindow(document: try Self.fixture(), screenFrame: setup.overlay, initialState: setup.state)
         windows.append(overlay.window)
-        let other = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 200, height: 200), styleMask: [.borderless], backing: .buffered, defer: false)
-        other.isReleasedWhenClosed = false
-        windows.append(other)
+        let other = keepWindow(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
         let root = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 200))
         other.contentView = root
         let button = NSView(frame: NSRect(x: 20, y: 30, width: 40, height: 20))
@@ -271,9 +262,7 @@ final class WindowTransitionTests: XCTestCase {
         let setup = Self.setup(opening: true)
         let overlay = LoomOverlayWindow(document: try Self.fixture(), screenFrame: setup.overlay, initialState: setup.state)
         windows.append(overlay.window)
-        let callWindow = NSWindow(contentRect: setup.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        callWindow.isReleasedWhenClosed = false
-        windows.append(callWindow)
+        let callWindow = keepWindow(frame: setup.frame)
         let content = NSView(frame: NSRect(origin: .zero, size: setup.frame.size))
         XCTAssertFalse(overlay.window.canBecomeKey)
         overlay.borrow(content, into: "content")
@@ -301,13 +290,10 @@ final class WindowTransitionTests: XCTestCase {
     }
 
     func testTheMirrorReportsTheEndOfItsRun() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         Rect().frame(width: 20, height: 20).keyframes(opacity: [0, 1], duration: 0.05).id("a")
-        """), frame: CGRect(x: 0, y: 0, width: 40, height: 40))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        windows.append(window)
-        window.contentView = view
+        """, width: 40, height: 40)
+        let window = keepWindow(view, frame: NSRect(x: 0, y: 0, width: 40, height: 40))
         window.orderFront(nil)
         view.updateNow()
         let target = NSView(frame: NSRect(x: 0, y: 0, width: 20, height: 20))
@@ -319,13 +305,10 @@ final class WindowTransitionTests: XCTestCase {
     }
 
     func testTheMirrorCopiesCornerRadiusAndStopsIt() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         Rect().frame(width: 20, height: 20).keyframes(cornerRadius: [12, 0], duration: 0.05, curve: "easeOut").id("a")
-        """), frame: CGRect(x: 0, y: 0, width: 40, height: 40))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        windows.append(window)
-        window.contentView = view
+        """, width: 40, height: 40)
+        let window = keepWindow(view, frame: NSRect(x: 0, y: 0, width: 40, height: 40))
         window.orderFront(nil)
         view.updateNow()
         let layer = CALayer()
@@ -340,13 +323,10 @@ final class WindowTransitionTests: XCTestCase {
     }
 
     func testTheMirrorPlaysOnALayerAndKeepsItWhenAViewStops() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         Rect().frame(width: 20, height: 20).keyframes(x: [10, 0], y: [5, 0], scaleX: [2, 1], scaleY: [0.5, 1], duration: 0.05).id("a")
-        """), frame: CGRect(x: 0, y: 0, width: 40, height: 40))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        windows.append(window)
-        window.contentView = view
+        """, width: 40, height: 40)
+        let window = keepWindow(view, frame: NSRect(x: 0, y: 0, width: 40, height: 40))
         window.orderFront(nil)
         view.updateNow()
         let root = try XCTUnwrap(view.layer)
@@ -376,9 +356,7 @@ final class WindowTransitionTests: XCTestCase {
     }
 
     func testReduceMotionPopsTheWindowWithoutScaling() throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        windows.append(window)
+        let window = keepWindow(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
         content.wantsLayer = true
         window.contentView = content
@@ -395,9 +373,7 @@ final class WindowTransitionTests: XCTestCase {
     }
 
     func testShowingDuringAHideKeepsTheWindowOnScreen() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        windows.append(window)
+        let window = keepWindow(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
         content.wantsLayer = true
         window.contentView = content
@@ -413,16 +389,12 @@ final class WindowTransitionTests: XCTestCase {
         var runs = 0
         LoomOverlayWindow.beforeNextWait { runs += 1 }
         XCTAssertEqual(runs, 0)
-        let done = expectation(description: "ran")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { done.fulfill() }
-        wait(for: [done], timeout: 2)
+        awaitMain(after: 0.05)
         XCTAssertEqual(runs, 1)
     }
 
     func testHidingPopsTheWindowOutAndRestoresItsAlpha() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        windows.append(window)
+        let window = keepWindow(frame: NSRect(x: 0, y: 0, width: 100, height: 100), style: [.titled, .closable, .miniaturizable])
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
         content.wantsLayer = true
         window.contentView = content

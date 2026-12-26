@@ -12,7 +12,7 @@ struct Slide {
     init(_ strip: Element, from: CGFloat, at time: Double) {
         (view, place, start) = (strip.link, strip.scrollOffset.x, time)
         curve = LoomSlideMotion.curve(over: LoomSlideMotion.duration(ofPages: strip.isPager))
-        distance = min(max(0, from), strip.stripLimit) - strip.scrollOffset.x
+        distance = strip.clampedScrollOffset(from) - strip.scrollOffset.x
     }
 
     var strip: Element? { view.element }
@@ -24,7 +24,7 @@ struct Slide {
 
     func move(to offset: CGFloat?) {
         guard let strip else { return }
-        strip.scrollOffset.x = min(max(0, offset ?? target), strip.stripLimit)
+        strip.scrollOffset.x = strip.clampedScrollOffset(offset ?? target)
         guard strip.isPager else { return }
         strip.pagerOffset = strip.pagerOffset(showing: strip.scrollOffset.x)
     }
@@ -33,10 +33,6 @@ struct Slide {
         guard let strip, strip.isPager else { return place }
         return strip.pagerRest
     }
-}
-
-private extension Element {
-    var stripLimit: CGFloat { max(0, contentSize.width - frame.width) }
 }
 
 extension Screen {

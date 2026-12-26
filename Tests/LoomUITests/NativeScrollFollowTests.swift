@@ -5,7 +5,7 @@ import XCTest
 import LoomCoreAnimation
 @testable import LoomUI
 
-final class NativeScrollFollowTests: XCTestCase {
+final class NativeScrollFollowTests: VisibleWindowTestCase {
     private final class SwitchControl: LoomNativeControl {
         let view: NSView = {
             let v = NSView()
@@ -37,20 +37,12 @@ final class NativeScrollFollowTests: XCTestCase {
         }
     }
 
-    private var ignoredOcclusion = false
     private let frame = 1.0 / 120
     private var clock = 1000.0
 
     override func setUp() {
         super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
         clock = 1000
-    }
-
-    override func tearDown() {
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        super.tearDown()
     }
 
     private func make(header: Bool = false, inset: CGFloat = 60) throws -> Scene {
@@ -71,8 +63,7 @@ final class NativeScrollFollowTests: XCTestCase {
         context.nativeControls = [.toggle]
         context.makeNativeControl = { e, _ in e.kind == .toggle ? SwitchControl() : nil }
         let rect = NSRect(x: 0, y: 0, width: 300, height: 400)
-        let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: rect)
         let view = LoomView(document: doc, context: context, frame: rect)
         window.contentView = view
         view.setScrollInsets(top: inset, bottom: 0)

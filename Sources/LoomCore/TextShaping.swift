@@ -8,35 +8,17 @@ public struct LoomLineMetrics: Equatable {
     public let descent: CGFloat
     public let leading: CGFloat
 
-    public init(width: CGFloat, trailingWhitespace: CGFloat, ascent: CGFloat, descent: CGFloat, leading: CGFloat) {
-        self.width = width
-        self.trailingWhitespace = trailingWhitespace
-        self.ascent = ascent
-        self.descent = descent
-        self.leading = leading
-    }
-
     public var inkWidth: CGFloat { width - trailingWhitespace }
 }
 
 public struct LoomLineCaret: Equatable {
     public let primary: CGFloat
     public let secondary: CGFloat
-
-    public init(primary: CGFloat, secondary: CGFloat) {
-        self.primary = primary
-        self.secondary = secondary
-    }
 }
 
 public struct LoomLineExtent: Equatable {
     public let minX: CGFloat
     public let maxX: CGFloat
-
-    public init(minX: CGFloat, maxX: CGFloat) {
-        self.minX = minX
-        self.maxX = maxX
-    }
 
     public func union(_ other: Self) -> Self {
         Self(minX: min(minX, other.minX), maxX: max(maxX, other.maxX))
@@ -89,12 +71,6 @@ package struct LoomRunGlyph: Equatable {
     package let index: Int
     package let x: CGFloat
     package let advance: CGFloat
-
-    package init(index: Int, x: CGFloat, advance: CGFloat) {
-        self.index = index
-        self.x = x
-        self.advance = advance
-    }
 }
 
 package protocol LoomClusteredRun {

@@ -6,7 +6,7 @@ import XCTest
 
 final class MatchedExitTests: XCTestCase {
     private func make(blockTransition: String) throws -> LoomView {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state big = false
         ZStack(alignment: .topLeading) {
             if big {
@@ -17,7 +17,7 @@ final class MatchedExitTests: XCTestCase {
                 }.frame(width: 100, height: 100)\(blockTransition).id("block")
             }
         }
-        """).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        """, width: 300, height: 300, encoded: true)
         view.structuralAnimation = 0
         view.updateNow()
         return view
@@ -43,7 +43,7 @@ final class MatchedExitTests: XCTestCase {
     }
 
     func testAMatchedViewWithACornerAnchorStartsAtTheOldFrame() throws {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state big = false
         ZStack(alignment: .topLeading) {
             Rect().fill(.green).frame(width: 100, height: 100)
@@ -53,7 +53,7 @@ final class MatchedExitTests: XCTestCase {
                 Rect().fill(.red).frame(width: 40, height: 40).matchedGeometry("m").animation(duration: 0.3).id("old")
             }
         }
-        """).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        """, width: 300, height: 300, encoded: true)
         view.structuralAnimation = 0
         view.updateNow()
         view.runtime.set("big", .bool(true))
@@ -66,7 +66,7 @@ final class MatchedExitTests: XCTestCase {
     }
 
     private func makeUnstyled() throws -> LoomView {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state big = false
         ZStack(alignment: .topLeading) {
             if big {
@@ -75,14 +75,14 @@ final class MatchedExitTests: XCTestCase {
                 Rect().fill(.red).frame(width: 40, height: 40).matchedGeometry("m").id("old")
             }
         }
-        """).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        """, width: 300, height: 300, encoded: true)
         view.structuralAnimation = 0
         view.updateNow()
         return view
     }
 
     func testAMatchedMoveWithoutAStyleCurveUsesDefaultTimingAtTheStyleDuration() throws {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state big = false
         ZStack(alignment: .topLeading) {
             if big {
@@ -91,7 +91,7 @@ final class MatchedExitTests: XCTestCase {
                 Rect().fill(.red).frame(width: 40, height: 40).matchedGeometry("m").animation(0.3).id("old")
             }
         }
-        """).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        """, width: 300, height: 300, encoded: true)
         view.structuralAnimation = 0
         view.updateNow()
         view.runtime.set("big", .bool(true))
@@ -126,7 +126,7 @@ final class MatchedExitTests: XCTestCase {
     }
 
     func testAMatchedCircleStaysRoundWhileItGrows() throws {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state big = false
         ZStack(alignment: .topLeading) {
             if big {
@@ -135,7 +135,7 @@ final class MatchedExitTests: XCTestCase {
                 Circle().fill(.red).frame(width: 20, height: 20).matchedGeometry("m").animation(duration: 0.3).id("old")
             }
         }
-        """).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+        """, width: 300, height: 300, encoded: true)
         view.structuralAnimation = 0
         view.updateNow()
         view.runtime.set("big", .bool(true))
@@ -152,7 +152,7 @@ final class MatchedExitTests: XCTestCase {
 
     func testAMatchedCardBringsItsCornersAndShadowAlong() throws {
         for (fill, corners) in [("fill(.red)", "cornerRadius(4)"), ("gradient(colors: [\"red\", \"blue\"])", "cornerRadius(4)"), ("fill(.red)", "cornerRadius(4).cornerRadius(bottomLeading: 2)")] {
-            let view = LoomView(document: try Document(data: LoomCompiler.compile("""
+            let view = try loomView("""
             state big = false
             ZStack(alignment: .topLeading) {
                 if big {
@@ -161,7 +161,7 @@ final class MatchedExitTests: XCTestCase {
                     Rect().\(fill).\(corners).shadow(6).frame(width: 40, height: 30).matchedGeometry("m").animation(duration: 0.3).id("old")
                 }
             }
-            """).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 300))
+            """, width: 300, height: 300, encoded: true)
             view.structuralAnimation = 0
             view.updateNow()
             view.runtime.set("big", .bool(true))

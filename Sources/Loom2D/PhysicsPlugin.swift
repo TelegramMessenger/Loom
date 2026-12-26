@@ -396,21 +396,7 @@ final class P2MetalParticleRenderer: P2ParticleRenderer {
         if failed { return nil }
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
               let library = try? device.makeLibrary(source: shaderSource, options: nil),
-              let vertex = library.makeFunction(name: "loom2dParticleVertex"), let fragment = library.makeFunction(name: "loom2dParticleFragment") else {
-            failed = true
-            return nil
-        }
-        let d = MTLRenderPipelineDescriptor()
-        d.vertexFunction = vertex
-        d.fragmentFunction = fragment
-        let a = d.colorAttachments[0]!
-        a.pixelFormat = .bgra8Unorm
-        a.isBlendingEnabled = true
-        a.sourceRGBBlendFactor = .one
-        a.sourceAlphaBlendFactor = .one
-        a.destinationRGBBlendFactor = .oneMinusSourceAlpha
-        a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        guard let pipeline = try? device.makeRenderPipelineState(descriptor: d) else {
+              let pipeline = library.pipeline("loom2dParticleVertex", "loom2dParticleFragment", blends: true, depth: false) else {
             failed = true
             return nil
         }

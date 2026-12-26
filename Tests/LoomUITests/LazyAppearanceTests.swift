@@ -4,16 +4,9 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class LazyAppearanceTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
+final class LazyAppearanceTests: LoomUITestCase {
     private func makeView() throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state items = range(0, 300)
         state appeared = []
         state disappeared = []
@@ -28,14 +21,7 @@ final class LazyAppearanceTests: XCTestCase {
                 }
             }
         }.frame(width: 300, height: 300)
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
+        """, width: 300, height: 300, encoded: true))
     }
 
     private func ints(_ view: LoomView, _ name: String) -> [Int] {
@@ -91,7 +77,7 @@ final class LazyAppearanceTests: XCTestCase {
     }
 
     func testRowsSharingAKeyAppearOnce() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state items = [0, 0, 1, 2]
         state appeared = []
         state disappeared = []
@@ -104,13 +90,8 @@ final class LazyAppearanceTests: XCTestCase {
                 }
             }
         }.frame(width: 300, height: 300)
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
+        """, width: 300, height: 300, encoded: true)
+        shown(view)
         XCTAssertEqual(ints(view, "appeared"), [0, 1, 2])
         view.runtime.set("items", .list([0, 0, 1].map { .int($0) }))
         view.updateNow()
@@ -119,7 +100,7 @@ final class LazyAppearanceTests: XCTestCase {
     }
 
     func testAConditionalViewInsideARealizedRowAppearsAndDisappearsWithIt() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state items = range(0, 2)
         state open = false
         state log = []
@@ -132,13 +113,8 @@ final class LazyAppearanceTests: XCTestCase {
                 }
             }
         }.frame(width: 300, height: 300)
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
+        """, width: 300, height: 300, encoded: true)
+        shown(view)
         func log() -> [String] { (view.runtime.value(of: "log")?.asList ?? []).map { $0.text } }
         XCTAssertEqual(log(), [])
         view.runtime.set("open", .bool(true))
@@ -152,7 +128,7 @@ final class LazyAppearanceTests: XCTestCase {
 
 final class ViewAppearanceTests: XCTestCase {
     func testAConditionalViewAppearsAndDisappearsOncePerCreation() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state open = false
         state tick = 0
         state log = []
@@ -160,8 +136,7 @@ final class ViewAppearanceTests: XCTestCase {
             Text("\\(tick)")
             if open { Text("details").onAppear { log = log + ["in"] }.onDisappear { log = log + ["out"] }.id("details") }
         }
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 200))
+        """, width: 200, height: 200, encoded: true)
         view.updateNow()
         func log() -> [String] { (view.runtime.value(of: "log")?.asList ?? []).map { $0.text } }
         XCTAssertEqual(log(), [])
@@ -176,17 +151,14 @@ final class ViewAppearanceTests: XCTestCase {
     }
 
     func testOnlyTheChosenViewThatFitsAlternativeAppears() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state log = []
         ViewThatFits {
             HStack { Text("wide").onAppear { log = log + ["wide in"] }.onDisappear { log = log + ["wide out"] } }.frame(minWidth: 500)
             Text("narrow").onAppear { log = log + ["narrow in"] }.onDisappear { log = log + ["narrow out"] }
         }
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        """, width: 300, height: 200, encoded: true)
+        let window = makeWindow(view, deferred: true)
         defer { window.close() }
         view.updateNow()
         func log() -> [String] { (view.runtime.value(of: "log")?.asList ?? []).map { $0.text } }
@@ -197,15 +169,14 @@ final class ViewAppearanceTests: XCTestCase {
     }
 
     func testHidingTheChosenViewThatFitsAlternativeShowsTheNextOne() throws {
-        let doc = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state skip = false
         state log = []
         ViewThatFits {
             Text("first").hidden(skip).onAppear { log = log + ["first in"] }.onDisappear { log = log + ["first out"] }
             Text("second").onAppear { log = log + ["second in"] }
         }
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        """, width: 300, height: 200, encoded: true)
         view.updateNow()
         func log() -> [String] { (view.runtime.value(of: "log")?.asList ?? []).map { $0.text } }
         XCTAssertEqual(log(), ["first in"])

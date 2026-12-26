@@ -8,11 +8,7 @@ final class PathMiterTests: XCTestCase {
 
     private func shot(_ body: String) throws -> TestPNG.Picture {
         let source = "ZStack { \(body) }.frame(width: \(Self.size), height: \(Self.size)).background(\"#ffffff\")"
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: Self.size, height: Self.size), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["miter.loom", "--scale", "1", "--shot", file.path])))
-        return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
+        return try XCTUnwrap(TestPNG.decode(pictureData(source, CGSize(width: Self.size, height: Self.size), ["--scale", "1"])))
     }
 
     private func wedge(_ degrees: Double) -> String {

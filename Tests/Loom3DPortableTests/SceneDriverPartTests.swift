@@ -60,11 +60,7 @@ final class SceneDriverPartTests: XCTestCase {
         }.frame(width: 100, height: 100)
         """)
         let runtime = LoomRuntime(document: doc, trust: .app)
-        _ = runtime.flush()
-        var node = runtime.root.kind == .scene3D ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { node = $0 } }
-        let container = try XCTUnwrap(node)
-        container.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let container = try runtime.scene3D(100)
         let driver = SceneDriver3D(trust: .app)
         driver.scene.modelResolver = { _, _ in asset }
         driver.sync(container)

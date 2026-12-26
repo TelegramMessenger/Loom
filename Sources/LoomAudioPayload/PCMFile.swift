@@ -120,34 +120,35 @@ struct PCMFile {
 
     @inline(__always)
     private func fillFloats(_ samples: inout [Float], width: Int, isLittle: Bool, frames: Int, bytes: [UInt8]) -> Bool {
-        let stride = width * channels
-        for channel in 0..<channels {
-            var place = range.lowerBound + channel * width
-            var out = channel * frames
-            for _ in 0..<frames {
-                let value = width == 4 ? Double(Float(bitPattern: Self.word(bytes, place, isLittle: isLittle)))
-                    : Double(bitPattern: Self.longWord(bytes, place, isLittle: isLittle))
-                guard abs(value) <= Double(LoomAudioPayload.maxAmplitude) else { return false }
-                samples[out] = Float(value)
-                place &+= stride
-                out &+= 1
-            }
+        Self.fillPlanes(&samples, width: width, frames: frames, channels: channels, start: range.lowerBound, failFast: true) { place in
+            let value = width == 4 ? Double(Float(bitPattern: Self.word(bytes, place, isLittle: isLittle)))
+                : Double(bitPattern: Self.longWord(bytes, place, isLittle: isLittle))
+            return (Float(value), abs(value) <= Double(LoomAudioPayload.maxAmplitude))
         }
-        return true
     }
 
     @inline(__always)
     private func deinterleave(_ samples: inout [Float], width: Int, frames: Int, read: (Int) -> Float) {
+        _ = Self.fillPlanes(&samples, width: width, frames: frames, channels: channels, start: range.lowerBound) { (read($0), true) }
+    }
+
+    @inline(__always)
+    static func fillPlanes(_ samples: inout [Float], width: Int, frames: Int, channels: Int, start: Int = 0, failFast: Bool = false, read: (Int) -> (Float, Bool)) -> Bool {
         let stride = width * channels
+        var valid = true
         for channel in 0..<channels {
-            var place = range.lowerBound + channel * width
+            var place = start + channel * width
             var out = channel * frames
             for _ in 0..<frames {
-                samples[out] = read(place)
+                let (sample, fits) = read(place)
+                if failFast && !fits { return false }
+                samples[out] = sample
+                valid = fits && valid
                 place &+= stride
                 out &+= 1
             }
         }
+        return valid
     }
 
     @inline(__always)

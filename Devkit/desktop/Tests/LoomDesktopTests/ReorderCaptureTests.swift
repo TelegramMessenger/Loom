@@ -89,10 +89,7 @@ final class ReorderCaptureTests: XCTestCase {
         var events: [[String]] = []
         var updates = 0
         var observed: Reorder?
-        screen.emitted = { name, args in
-            events.append([name] + args.map(\.text))
-            return true
-        }
+        screen.hear { name, args in events.append([name] + args.map(\.text)) }
         func updateRows() {
             updates += 1
             screen.change(0) { $0.set("rows", .list(action.rows.map { .int($0) })) }

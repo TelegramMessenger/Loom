@@ -42,8 +42,7 @@ final class ListTableTests: XCTestCase {
     }
 
     func testRejectedPatchResetsTheSlot() throws {
-        let doc = try LoomCompiler.compile("state rows = []\nList { for row in rows key row { Text(str(row)) } }")
-        let runtime = LoomRuntime(document: doc, trust: .app)
+        let runtime = try loomRuntime("state rows = []\nList { for row in rows key row { Text(str(row)) } }", trust: .app)
         let result = runtime.publishList("rows", updates: [.remove(key: .int(4), at: 4)], count: 1) { [.int(1)] }
         XCTAssertFalse(result.incremental)
         XCTAssertEqual(runtime.value(of: "rows")?.asList, [.int(1)])

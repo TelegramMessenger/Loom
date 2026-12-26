@@ -30,8 +30,7 @@ final class TallLetterRasterTests: XCTestCase {
     }
 
     private func render(_ source: String) throws -> (view: LoomView, window: NSWindow) {
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 500, height: 900))
+        let view = try loomView(source, width: 500, height: 900, encoded: true)
         let window = RetinaTestWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.contentView = view

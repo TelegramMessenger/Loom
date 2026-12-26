@@ -4,7 +4,7 @@ import XCTest
 @testable import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 
-final class HoverPointTests: XCTestCase {
+final class HoverPointTests: LoomUITestCase {
     static let behaviors = [
         "1. An onHover block that reads x or y runs on every pointer move over the view, with x, y in the view",
         "2. Leaving the view runs it once with hovering false and the last point it saw",
@@ -12,23 +12,9 @@ final class HoverPointTests: XCTestCase {
         "4. A name the document defines keeps its meaning",
     ]
 
-    private var windows: [NSWindow] = []
-
-    override class func setUp() {
-        super.setUp()
-        LoomCompilation.useInProcessCompiler()
-    }
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
     private func makeView(_ source: String) throws -> LoomView {
         let frame = NSRect(x: 0, y: 0, width: 300, height: 400)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: frame)
         window.contentView = view
         windows.append(window)

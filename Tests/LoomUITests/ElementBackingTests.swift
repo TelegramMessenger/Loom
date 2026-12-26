@@ -6,9 +6,7 @@ import XCTest
 
 final class ElementBackingTests: XCTestCase {
     private func view(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: .light, frame: NSRect(x: 0, y: 0, width: 60, height: 40))
-        view.updateNow()
-        return view
+        return try rendered(source, width: 60, height: 40)
     }
 
     private func pixel(_ image: CGImage, _ x: Int, _ y: Int) throws -> [UInt8] {

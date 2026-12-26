@@ -23,8 +23,7 @@ final class RenderLimitsTests: XCTestCase {
     }
 
     static func scene(_ source: String) throws -> (view: LoomView, scene: Scene3DModel) {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 240, height: 180), trust: .app)
+        let view = try loomView(source, width: 240, height: 180)
         view.startSources()
         view.updateNow()
         let scene = try XCTUnwrap(view.plugin(LoomScenePlugin.self)).scene

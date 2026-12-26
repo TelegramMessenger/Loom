@@ -6,16 +6,14 @@ import XCTest
 
 final class AccessibilityGroupRefreshTests: XCTestCase {
     func testNamedActionsKeepTheirIndexesAndRejectUnavailableActions() throws {
-        let document = try LoomCompiler.compile("""
+        let view = try rendered("""
         state canInstall = false
         state canCheck = true
         state lastAction = -1
         Button("Updates") {}
             .accessibilityAction([canInstall ? "Install" : "", canCheck ? "Check" : ""]) { lastAction = action }
             .id("updates")
-        """)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 400, height: 280), trust: .app)
-        view.updateNow()
+        """, width: 400, height: 280, trust: .app)
         let updates = try XCTUnwrap(view.element(id: "updates"))
         let check = try XCTUnwrap(view.customActions(for: updates).first)
         XCTAssertEqual(view.customActions(for: updates).map(\.name), ["Check"])
@@ -46,8 +44,7 @@ final class AccessibilityGroupRefreshTests: XCTestCase {
         }
         """)
         let frame = CGRect(x: 0, y: 0, width: 400, height: 280)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let view = LoomView(document: document, frame: frame)
         window.contentView = view

@@ -10,14 +10,9 @@ import LoomCore
 import LoomGalleryDemos
 import LoomTools
 
-final class Ascii3DTests: XCTestCase {
-    override func setUp() {
-        Loom3D.install()
-    }
-
+final class Ascii3DTests: Loom3DTestCase {
     func scene3d(_ source: String) throws -> LoomRecord {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 120), trust: .app)
+        let view = try loomView(source, width: 200, height: 120)
         Loom3D.headless = true
         defer { Loom3D.headless = false }
         view.updateNow()

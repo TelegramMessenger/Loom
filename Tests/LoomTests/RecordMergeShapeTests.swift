@@ -4,12 +4,11 @@ import XCTest
 
 final class RecordMergeShapeTests: XCTestCase {
     func testOverlappingPatchesKeepTheBaseShapeAndReplaceAllSuppliedFields() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
             state output = nil
             on merge(base, patch) { output = mergeRecord(base, patch) }
             Text("")
-            """)
-        let runtime = LoomRuntime(document: document, trust: .app)
+            """, trust: .app)
         let fields = Dictionary(uniqueKeysWithValues: (0..<256).map { ("field\($0)", Value.int($0)) })
         let base = LoomRecord(fields)
         let patch = ["field2": Value.null, "field30": .string("updated"), "field99": .int(-1)]

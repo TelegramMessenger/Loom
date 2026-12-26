@@ -66,10 +66,6 @@ final class LazyRowRecycleTests: XCTestCase {
         LoomRuntime(document: try LoomCompiler.compile(source), initialState: state, trust: trust)
     }
 
-    private func list(_ rt: LoomRuntime) throws -> Element {
-        try XCTUnwrap(rt.lazyForEaches.first)
-    }
-
     private func realizeWindow(_ rt: LoomRuntime, _ list: Element, _ range: Range<Int>) {
         for i in range { _ = rt.realize(list, row: i) }
         _ = rt.flush()

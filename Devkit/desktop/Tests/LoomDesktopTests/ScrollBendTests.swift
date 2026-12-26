@@ -4,7 +4,7 @@ import LoomCompiler
 import LoomGeometry
 import XCTest
 
-final class ScrollBendTests: XCTestCase {
+final class ScrollBendTests: ScreenTestCase {
     private let width = 160
     private let height = 100
 
@@ -37,12 +37,8 @@ final class ScrollBendTests: XCTestCase {
             if cover.upperBound < height { layers.append(block("clear", height - cover.upperBound)) }
             body += " VStack(spacing: 0) { \(layers.joined(separator: " ")) }"
         }
-        let document = try LoomCompiler.compile("ZStack { \(body) }.fillWidth().fillHeight()")
-        let screen = try Screen(document: document, title: "", size: CGSize(width: width, height: height), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["bend.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        let screen = try make("ZStack { \(body) }.fillWidth().fillHeight()", size: CGSize(width: width, height: height))
+        return try pictureData(screen)
     }
 
     func testOnlyTheBottomBandChanges() throws {

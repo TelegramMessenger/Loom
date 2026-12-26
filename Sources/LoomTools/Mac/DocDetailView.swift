@@ -270,12 +270,7 @@ final class DocDetailView: NSView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         documentHost.addSubview(stack)
         documentHost.translatesAutoresizingMaskIntoConstraints = false
-        NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: documentHost.topAnchor),
-            stack.leadingAnchor.constraint(equalTo: documentHost.leadingAnchor),
-            stack.trailingAnchor.constraint(equalTo: documentHost.trailingAnchor),
-            stack.bottomAnchor.constraint(equalTo: documentHost.bottomAnchor),
-        ])
+        pin(stack, to: documentHost)
 
         scroll.documentView = documentHost
         scroll.drawsBackground = false
@@ -291,14 +286,10 @@ final class DocDetailView: NSView {
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(emptyLabel)
 
+        pin(scroll, to: self)
+        pin(emptyLabel, to: self, .centerX, .centerY)
         NSLayoutConstraint.activate([
-            scroll.topAnchor.constraint(equalTo: topAnchor),
-            scroll.leadingAnchor.constraint(equalTo: leadingAnchor),
-            scroll.trailingAnchor.constraint(equalTo: trailingAnchor),
-            scroll.bottomAnchor.constraint(equalTo: bottomAnchor),
             documentHost.widthAnchor.constraint(equalTo: scroll.widthAnchor),
-            emptyLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            emptyLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
             emptyLabel.leadingAnchor.constraint(greaterThanOrEqualTo: leadingAnchor, constant: 12),
             emptyLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -12),
         ])
@@ -651,7 +642,7 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
     }
 
     private func applyAppearance() {
-        layer?.backgroundColor = EditorDesign.sidebarBackground(dark: isDark).cgColor
+        layer?.backgroundColor = EditorDesignPalette.sidebarBackground(dark: isDark).color.cgColor
     }
 
     private func build() {
@@ -723,17 +714,12 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
             v.translatesAutoresizingMaskIntoConstraints = false
             detailPane.addSubview(v)
         }
+        pin(detailView, to: detailPane, .top, .leading, .trailing)
+        pin(detailSep, to: detailPane, .leading, .trailing)
+        pin(detailFooter, to: detailPane, .leading, .trailing, .bottom)
         NSLayoutConstraint.activate([
-            detailView.topAnchor.constraint(equalTo: detailPane.topAnchor),
-            detailView.leadingAnchor.constraint(equalTo: detailPane.leadingAnchor),
-            detailView.trailingAnchor.constraint(equalTo: detailPane.trailingAnchor),
             detailView.bottomAnchor.constraint(equalTo: detailSep.topAnchor),
-            detailSep.leadingAnchor.constraint(equalTo: detailPane.leadingAnchor),
-            detailSep.trailingAnchor.constraint(equalTo: detailPane.trailingAnchor),
             detailSep.bottomAnchor.constraint(equalTo: detailFooter.topAnchor),
-            detailFooter.leadingAnchor.constraint(equalTo: detailPane.leadingAnchor),
-            detailFooter.trailingAnchor.constraint(equalTo: detailPane.trailingAnchor),
-            detailFooter.bottomAnchor.constraint(equalTo: detailPane.bottomAnchor),
             detailFooter.heightAnchor.constraint(equalToConstant: 34),
         ])
 
@@ -749,10 +735,10 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
+        pin(headerBar, to: self, .top, .leading, .trailing)
+        pin(topSep, to: self, .leading, .trailing)
+        pin(split, to: self, .leading, .trailing, .bottom)
         NSLayoutConstraint.activate([
-            headerBar.topAnchor.constraint(equalTo: topAnchor),
-            headerBar.leadingAnchor.constraint(equalTo: leadingAnchor),
-            headerBar.trailingAnchor.constraint(equalTo: trailingAnchor),
             headerBar.heightAnchor.constraint(equalToConstant: 30),
             searchField.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 2),
             searchField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
@@ -763,12 +749,7 @@ final class LibraryBrowserView: NSView, NSTableViewDataSource, NSTableViewDelega
             filterControl.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
             filterControl.heightAnchor.constraint(equalToConstant: 22),
             topSep.topAnchor.constraint(equalTo: filterControl.bottomAnchor, constant: 6),
-            topSep.leadingAnchor.constraint(equalTo: leadingAnchor),
-            topSep.trailingAnchor.constraint(equalTo: trailingAnchor),
             split.topAnchor.constraint(equalTo: topSep.bottomAnchor),
-            split.leadingAnchor.constraint(equalTo: leadingAnchor),
-            split.trailingAnchor.constraint(equalTo: trailingAnchor),
-            split.bottomAnchor.constraint(equalTo: bottomAnchor),
             tableScroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 140),
             detailPane.heightAnchor.constraint(greaterThanOrEqualToConstant: 180),
         ])

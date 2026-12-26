@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 
 struct TextEditorMarks<Value: Equatable> {
     private(set) var runs: [(range: NSRange, value: Value)] = []
@@ -6,12 +7,12 @@ struct TextEditorMarks<Value: Equatable> {
     mutating func set(_ value: Value, in range: NSRange) {
         guard range.length > 0 else { return }
         clear(range)
-        insert((range, value), at: runs.partitioned { $0.range.location <= range.location })
+        insert((range, value), at: runs.prefixEnd { $0.range.location <= range.location })
     }
 
     mutating func clear(_ range: NSRange) {
         guard range.length > 0 else { return }
-        let first = runs.partitioned { NSMaxRange($0.range) <= range.location }, end = runs.partitioned { $0.range.location < NSMaxRange(range) }
+        let first = runs.prefixEnd { NSMaxRange($0.range) <= range.location }, end = runs.prefixEnd { $0.range.location < NSMaxRange(range) }
         guard first < end else { return }
         runs.replaceSubrange(first..<end, with: runs[first..<end].flatMap { run -> [(range: NSRange, value: Value)] in
             let head = NSRange(location: run.range.location, length: max(0, range.location - run.range.location))

@@ -7,9 +7,7 @@ final class AutomaticCompletionTests: XCTestCase {
     private func withEditor(_ run: (LoomCodeEditorView, LoomCodeTextView) throws -> Void) throws {
         let frame = NSRect(x: 0, y: 0, width: 650, height: 480)
         let editor = LoomCodeEditorView(frame: frame)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = editor
+        let window = makeWindow(editor, frame: frame)
         defer { window.close() }
         let view = try XCTUnwrap(editor.subviews.compactMap { ($0 as? NSScrollView)?.documentView as? LoomCodeTextView }.first)
         defer { view.hidePopovers() }

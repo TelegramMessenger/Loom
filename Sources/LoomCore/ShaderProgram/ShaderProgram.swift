@@ -144,59 +144,8 @@ public enum LoomShaderIntrinsic: Int, CaseIterable, Sendable {
     case pow, atan2, fmod, mod, min, max, step, clamp, mix, smoothstep, fma
     case transpose, determinant
 
-    public var name: String {
-        switch self {
-        case .abs: "abs"
-        case .sign: "sign"
-        case .floor: "floor"
-        case .ceil: "ceil"
-        case .round: "round"
-        case .trunc: "trunc"
-        case .fract: "fract"
-        case .sqrt: "sqrt"
-        case .rsqrt: "rsqrt"
-        case .exp: "exp"
-        case .exp2: "exp2"
-        case .log: "log"
-        case .log2: "log2"
-        case .sin: "sin"
-        case .cos: "cos"
-        case .tan: "tan"
-        case .asin: "asin"
-        case .acos: "acos"
-        case .atan: "atan"
-        case .sinh: "sinh"
-        case .cosh: "cosh"
-        case .tanh: "tanh"
-        case .saturate: "saturate"
-        case .radians: "radians"
-        case .degrees: "degrees"
-        case .fwidth: "fwidth"
-        case .dfdx: "dfdx"
-        case .dfdy: "dfdy"
-        case .length: "length"
-        case .normalize: "normalize"
-        case .distance: "distance"
-        case .dot: "dot"
-        case .cross: "cross"
-        case .reflect: "reflect"
-        case .refract: "refract"
-        case .faceforward: "faceforward"
-        case .pow: "pow"
-        case .atan2: "atan2"
-        case .fmod: "fmod"
-        case .mod: "mod"
-        case .min: "min"
-        case .max: "max"
-        case .step: "step"
-        case .clamp: "clamp"
-        case .mix: "mix"
-        case .smoothstep: "smoothstep"
-        case .fma: "fma"
-        case .transpose: "transpose"
-        case .determinant: "determinant"
-        }
-    }
+    private static let names = allCases.map { String(describing: $0) }
+    public var name: String { Self.names[rawValue] }
 
     public static let byName: [String: LoomShaderIntrinsic] = Dictionary(uniqueKeysWithValues: allCases.map { ($0.name, $0) })
 

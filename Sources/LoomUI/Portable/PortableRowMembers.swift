@@ -45,7 +45,7 @@ public extension LoomView {
     func closeReveal(animated: Bool = true) { surface.closeSwipedRow() }
 
     func scroll(_ element: Element, byX dx: CGFloat) {
-        guard element.moveStrip(by: dx) else { return }
+        guard element.moveScroll(by: dx) else { return }
         needsLayout = true
         LoomHostMotion.requestFrame(in: window)
     }

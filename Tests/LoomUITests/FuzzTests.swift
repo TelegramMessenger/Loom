@@ -49,9 +49,7 @@ final class FuzzTests: XCTestCase {
     }
 
     func testRunReportsAChildThatFailsAfterFinishingItsBatch() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-fuzz-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let executable = folder.appendingPathComponent("child")
         try "#!/bin/sh\necho \"$4\"\necho done\nkill -ABRT $$\n".write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)

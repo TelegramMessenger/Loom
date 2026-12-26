@@ -23,12 +23,10 @@ final class TestAnimationClockTests: XCTestCase {
     @MainActor func testAReplayedVoiceBlobFollowsItsLevelAndRestsWhereItStops() throws {
         SnapshotReplay.begin(7)
         defer { SnapshotReplay.end() }
-        let document = try LoomCompiler.compile("""
+        let view = try rendered("""
         state on = true
         VoiceBlob(level: 1, max: 1, animated: on, blobs: [[0.5, 1], [0.7, 0.8], [0, 0]]).id("speaker")
-        """)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 100, height: 100))
-        view.updateNow()
+        """, width: 100, height: 100)
         let layer = try XCTUnwrap(view.element(id: "speaker")?.renderObject as? VoiceBlobLayer)
         let circle = layer.blobs[2].shape, wave = layer.blobs[1].shape
         XCTAssertNotNil(layer.waves.animation(forKey: "transform"))

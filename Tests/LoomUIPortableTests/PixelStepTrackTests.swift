@@ -27,7 +27,7 @@ final class PixelStepTrackTests: XCTestCase {
         XCTAssertEqual(track.times, track.times.sorted())
         XCTAssertLessThan(track.times[100], 0.35)
         let time = LoomPixelStepTrack.time(forProgress: 0.5, easeOut)
-        XCTAssertEqual(LoomResidualCurve.bezier(time, easeOut.0, easeOut.1, easeOut.2, easeOut.3), 0.5, accuracy: 1e-5)
+        XCTAssertEqual(LoomAnimationTiming.bezier(easeOut.0, easeOut.1, easeOut.2, easeOut.3, time), 0.5, accuracy: 1e-5)
     }
 
     func testAMoveWithoutAStepHasNoTrack() {

@@ -8,8 +8,7 @@ final class MaskOutlineTests: XCTestCase {
     private let data = "M 20 20 L 70 20 L 70 60 L 40 60 L 20 75 Z"
 
     private func stage(_ arguments: String) throws -> (LoomView, LoomPathMask) {
-        let view = LoomView(document: try LoomCompiler.compile("state wide = 2.8\nRect().fill(\"#ff0000\").frame(width: 100, height: 90).mask(path: \"\(data)\", \(arguments)).id(\"m\")"), frame: NSRect(x: 0, y: 0, width: 100, height: 90), trust: .app)
-        view.updateNow()
+        let view = try rendered("state wide = 2.8\nRect().fill(\"#ff0000\").frame(width: 100, height: 90).mask(path: \"\(data)\", \(arguments)).id(\"m\")", width: 100, height: 90, trust: .app)
         return (view, try XCTUnwrap((view.element(id: "m")?.renderObject as? CALayer)?.mask as? LoomPathMask))
     }
 

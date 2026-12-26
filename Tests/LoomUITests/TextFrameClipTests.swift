@@ -4,27 +4,15 @@ import XCTest
 @testable import LoomCore
 @_spi(LoomTools) @testable import LoomUI
 
-final class TextFrameClipTests: XCTestCase {
+final class TextFrameClipTests: LoomUITestCase {
     static let legacyBehaviors = [
         "1. A legacy view sets cornerRadius 10 with the continuous curve on every direct sublayer, so its text views clip glyph ink at their frame corners; CA clamps the radius to half the frame height",
         "2. A Loom Text expresses that clip with .cornerRadius(10, curve: \"continuous\").clip(): the text layer clips to its own frame with the clamped continuous corner, and the glyph raster itself is unchanged",
     ]
 
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
     private func render(_ source: String) throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let view = try loomView(source, width: 300, height: 200, encoded: true)
+        keepWindow(view, deferred: true)
         view.updateNow()
         return view
     }

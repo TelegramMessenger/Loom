@@ -7,9 +7,7 @@ import XCTest
 
 final class DeveloperCommandDiagnosticsTests: XCTestCase {
     private func workspace() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-cli-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: url) }
+        let url = try temporaryFolder()
         return url
     }
 

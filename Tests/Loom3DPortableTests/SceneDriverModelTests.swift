@@ -36,11 +36,7 @@ final class SceneDriverModelTests: XCTestCase {
         }.frame(width: 64, height: 64)
         """
         let runtime = LoomRuntime(document: try LoomCompiler.compile(source), trust: driver.scene.trust)
-        _ = runtime.flush()
-        var node = runtime.root.kind == .scene3D ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { node = $0 } }
-        let container = try XCTUnwrap(node)
-        container.frame = CGRect(x: 0, y: 0, width: 64, height: 64)
+        let container = try runtime.scene3D(64)
         driver.sync(container)
         return container
     }

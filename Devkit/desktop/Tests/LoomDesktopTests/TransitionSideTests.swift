@@ -1,17 +1,9 @@
-@testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
 
 final class TransitionSideTests: XCTestCase {
-    private struct Drawn: Equatable {
-        let name: String
-        let alpha: Double
-        let rect: CGRect
-    }
-
     private final class Stage {
         let painter: Painter
         let session: LoomLayoutSession
@@ -61,17 +53,7 @@ final class TransitionSideTests: XCTestCase {
         func blur(_ e: Element, over own: Double = 0) -> Double? { painter.transitions.pose(e)?.blur.over(own) }
     }
 
-    private static var drawing: (() -> Void)?
-
-    private func picture(_ stage: Stage, at time: Double) throws -> Data {
-        Self.drawing = { stage.paint(time) }
-        defer { Self.drawing = nil }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, 100, 100, 1, { _, _, _, _ in TransitionSideTests.drawing?() },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try Data(contentsOf: file)
-    }
+    private func picture(_ stage: Stage, at time: Double) throws -> Data { try paintedData(CGSize(width: 100, height: 100)) { _ in stage.paint(time) } }
 
     private func image(_ name: String, _ modifiers: String = "") -> String { "Image(\"\(name)\").frame(width: 40, height: 40).id(\"\(name)\")\(modifiers)" }
 

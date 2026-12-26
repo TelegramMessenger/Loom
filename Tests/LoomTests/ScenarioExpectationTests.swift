@@ -60,9 +60,7 @@ final class ScenarioExpectationTests: XCTestCase {
     }
 
     private func makeFolder() throws -> URL {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-scenario-expect-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try #"state title = "Ready"; Text(title).id("title")"#.write(
             to: folder.appendingPathComponent("status.loom"), atomically: true, encoding: .utf8
         )

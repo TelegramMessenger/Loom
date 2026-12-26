@@ -4,20 +4,16 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PressScaleTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 100), inside = CGPoint(x: 80, y: 50), outside = CGPoint(x: 5, y: 5)
+final class PressScaleTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 100) }
+    override var holdsClock: Bool { true }
+    private let inside = CGPoint(x: 80, y: 50), outside = CGPoint(x: 5, y: 5)
     private var drawn: [String: CGRect] = [:]
-    private var events: [String] = []
 
     private func open(_ source: String, state: [String: Value] = [:]) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state)
-        screen.clock.uptime = { 0 }
+        let screen = try make(source, state)
         screen.draw { name, canvas, rect in
             self.drawn[name] = canvas.t.bounds(rect)
-            return true
-        }
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
             return true
         }
         paint(screen, 0)

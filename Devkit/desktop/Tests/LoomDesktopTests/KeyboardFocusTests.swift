@@ -4,22 +4,12 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class KeyboardFocusTests: XCTestCase {
-    override class func setUp() {
-        super.setUp()
-        prepareDesktopText()
-    }
-
-    private let size = CGSize(width: 200, height: 100)
-    private var events: [String] = []
+final class KeyboardFocusTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 100) }
+    override var holdsClock: Bool { true }
 
     private func make(_ source: String, _ size: CGSize) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        let screen = try make(source)
         return screen
     }
 
@@ -158,8 +148,7 @@ final class KeyboardFocusTests: XCTestCase {
         """)
         _ = press(screen, "tab")
         XCTAssertNotNil(screen.focused)
-        screen.down(CGPoint(x: 100, y: 25), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 100, y: 25), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 100, y: 25))
         XCTAssertNil(screen.focused)
         _ = press(screen, "tab", "tab")
         XCTAssertEqual(focusedID(screen), "gone")
@@ -349,10 +338,7 @@ final class KeyboardFocusTests: XCTestCase {
             return true
         }
         screen.painter.glassLabels.rasterize = { text, _, _, _ in GlassLabel(advance: Double(text.count) * 7) }
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in self.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         var time = 0.0
         func press(_ keys: String...) -> [String] {
             events = []
@@ -385,8 +371,7 @@ final class KeyboardFocusTests: XCTestCase {
 
     private func run(_ source: String, _ keys: String...) throws -> Screen {
         let screen = try make(source, size)
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         XCTAssertTrue(try Desktop.run(screen, Options(["key.loom"] + keys.flatMap { ["--key", $0] } + ["--shot", file.path])))
         return screen
     }

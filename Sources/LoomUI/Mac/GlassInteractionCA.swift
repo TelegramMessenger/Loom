@@ -10,10 +10,6 @@ struct LoomGlassPlacementMotion {
         animation.setValue(time, forKey: LoomGlassPlacementScanPolicy.installationKey)
     }
 
-    static func isGeometryPath(_ path: String) -> Bool {
-        LoomGlassPlacementCurve.isGeometryPath(path)
-    }
-
     static func geometry(_ animation: CAAnimation) -> CABasicAnimation? {
         LoomGlassPlacementScanPolicy.geometry(animation, children: (animation as? CAAnimationGroup).map { $0.animations ?? [] },
                                               basic: { $0 as? CABasicAnimation }, path: { $0.keyPath })
@@ -192,10 +188,6 @@ final class LoomGlassTouch {
         LoomGlassTouchPlan.target(e)
     }
 
-    static func ancestorPressed(_ e: Element) -> Element? {
-        LoomGlassTouchPlan.ancestorPressed(e)
-    }
-
     static func transform(size: CGSize, tracking: Bool, stretch: CGPoint, lift: Double = 4) -> CATransform3D {
         let s = LoomGlassTouchPlan.stretch(size: size, tracking: tracking, delta: stretch, lift: lift)
         return transform(s)
@@ -207,8 +199,7 @@ final class LoomGlassTouch {
         l.pressTransform = press
         let style = l.owner.flatMap { Renderer.localTransform($0, $0.style, pose: true) } ?? CATransform3DIdentity
         let target = press.map { CATransform3DConcat(style, $0) } ?? style
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         let from = l.presentation()?.transform ?? l.transform
         l.removeAnimation(forKey: key)
         l.transform = target
@@ -218,7 +209,7 @@ final class LoomGlassTouch {
             a.fillMode = .both
             l.add(a, forKey: key)
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         if let tier = l.surface?.hostedGlass?.group {
             Renderer.pressGlassMembers(of: l, in: tier, transform: press ?? CATransform3DIdentity, spring: spring)
         }
@@ -264,13 +255,8 @@ extension LoomView {
 
 extension LoomView {
     static func pressSpring(keyPath: String, on: Bool) -> CASpringAnimation {
-        let spring = CASpringAnimation(keyPath: keyPath)
         let parameters = GlassPressDispatchPolicy.spring
-        spring.mass = parameters.mass
-        spring.stiffness = parameters.stiffness
-        spring.damping = parameters.damping
-        spring.duration = spring.settlingDuration
-        spring.timingFunction = CAMediaTimingFunction(name: .linear)
+        let spring = CASpringAnimation(keyPath, mass: parameters.mass, stiffness: parameters.stiffness, damping: parameters.damping)
         let playback = GlassPressDispatchPolicy.playback(settlingDuration: spring.duration, pressed: on)
         spring.speed = playback.speed
         spring.isRemovedOnCompletion = playback.remove

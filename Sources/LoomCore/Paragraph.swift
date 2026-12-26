@@ -94,10 +94,6 @@ public struct LoomParagraphShape {
     public internal(set) var embeddedItems: [EmbeddedItem] = []
     public internal(set) var decorations: [Decoration] = []
     let options: LoomParagraphOptions
-
-    init(options: LoomParagraphOptions) {
-        self.options = options
-    }
 }
 
 public struct LoomParagraph {

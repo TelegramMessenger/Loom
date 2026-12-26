@@ -50,8 +50,6 @@ public struct LoomShownLetters {
     public var copies: [(offset: Double, opacity: Double)] = []
     public var opacity = 1.0
     public var copyColor: ColorRef?
-
-    public init(text: String) { self.text = text }
 }
 
 public struct LoomLetterTrack {

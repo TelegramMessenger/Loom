@@ -122,8 +122,7 @@ final class FirstLineIndentTests: XCTestCase {
         screen.emitted = { opened.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
         func press(_ x: CGFloat, clicks: Int) {
             let point = CGPoint(x: x, y: label.layerFrame.minY + 8)
-            screen.down(point, button: 0, clicks: clicks, modifiers: 0)
-            screen.up(point, button: 0, clicks: clicks, modifiers: 0)
+            screen.click(point, clicks: clicks)
         }
         press(right - 4, clicks: 2)
         XCTAssertEqual(screen.selectedText, "two")

@@ -24,8 +24,7 @@ final class HorizontalLoadMoreTests: XCTestCase {
         """)
         for rtl in [false, true] {
             let frame = NSRect(x: 0, y: 0, width: 100, height: 60)
-            let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false
+            let window = makeWindow(frame: frame, deferred: true)
             defer { window.close() }
             let view = LoomView(document: doc, frame: frame)
             if rtl { view.userInterfaceLayoutDirection = .rightToLeft }
@@ -60,8 +59,7 @@ final class HorizontalLoadMoreTests: XCTestCase {
         on loadMore(id) { loads = loads + 1 }
         """)
         let frame = NSRect(x: 0, y: 0, width: 100, height: 60)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let view = LoomView(document: doc, frame: frame)
         window.contentView = view

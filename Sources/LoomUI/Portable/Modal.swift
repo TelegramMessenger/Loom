@@ -90,35 +90,12 @@ extension LoomModalView {
     public var isPresented: Bool { isShown }
     public var containerFrame: CGRect { surfaces.container.frame }
 
-    static var stack: ModalStack<LoomModalView> {
-        get { LoomModalHostDefaults.stack }
-        set { LoomModalHostDefaults.stack = newValue }
-    }
-
-    public static var windowRedirect: ((LoomPlatformWindow) -> LoomPlatformWindow)? {
-        get { LoomModalHostDefaults.windowRedirect }
-        set { LoomModalHostDefaults.windowRedirect = newValue }
-    }
-
-    public static var parentViewRedirect: ((LoomPlatformWindow) -> LoomPlatformView?)? {
-        get { LoomModalHostDefaults.parentViewRedirect }
-        set { LoomModalHostDefaults.parentViewRedirect = newValue }
-    }
-
-    public static var installWindowEscapeHandler: ((LoomPlatformWindow, @escaping () -> Void) -> (() -> Void)?)? {
-        get { LoomModalHostDefaults.installWindowEscapeHandler }
-        set { LoomModalHostDefaults.installWindowEscapeHandler = newValue }
-    }
-
-    public static var isExternalOverlayRoot: ((LoomPlatformView) -> Bool)? {
-        get { LoomModalHostDefaults.isExternalOverlayRoot }
-        set { LoomModalHostDefaults.isExternalOverlayRoot = newValue }
-    }
-
-    public static var floatsAboveModals: (LoomPlatformView) -> Bool {
-        get { LoomModalHostDefaults.floatsAboveModals }
-        set { LoomModalHostDefaults.floatsAboveModals = newValue }
-    }
+    static var stack = ModalStack<LoomModalView>()
+    public static var windowRedirect: ((LoomPlatformWindow) -> LoomPlatformWindow)?
+    public static var parentViewRedirect: ((LoomPlatformWindow) -> LoomPlatformView?)?
+    public static var installWindowEscapeHandler: ((LoomPlatformWindow, @escaping () -> Void) -> (() -> Void)?)?
+    public static var isExternalOverlayRoot: ((LoomPlatformView) -> Bool)?
+    public static var floatsAboveModals: (LoomPlatformView) -> Bool = { $0 is LoomFloatingAboveModals }
 
     static var allCorners: LoomPlatformCorners { LoomModalMorph.allCorners }
     static var reduceMorph: () -> Bool { LoomModalMorph.reduceMotion }
@@ -211,15 +188,6 @@ extension LoomModalView {
     }
 
     func insetContent(by footerHeight: CGFloat) { (content as? LoomView)?.footerInset = footerHeight }
-}
-
-private enum LoomModalHostDefaults {
-    static var stack = ModalStack<LoomModalView>()
-    static var windowRedirect: ((LoomPlatformWindow) -> LoomPlatformWindow)?
-    static var parentViewRedirect: ((LoomPlatformWindow) -> LoomPlatformView?)?
-    static var installWindowEscapeHandler: ((LoomPlatformWindow, @escaping () -> Void) -> (() -> Void)?)?
-    static var isExternalOverlayRoot: ((LoomPlatformView) -> Bool)?
-    static var floatsAboveModals: (LoomPlatformView) -> Bool = { $0 is LoomFloatingAboveModals }
 }
 
 extension ModalViewSurface {
@@ -362,6 +330,17 @@ struct ModalMorphFlight<View: ModalSurface> {
     let image: View.Picture?
     let control: ModalMorphOrigin<View.Picture, View.Corners, View.Live>.Shape
     let live: View.Live?
+}
+
+extension LoomDocumentModal.MorphRequest {
+    init(_ flight: ModalMorphFlight<ModalViewSurface>, in host: LoomPlatformView, content: LoomPlatformView, border: (width: CGFloat, color: LoomColor?), style: LoomModalView.Style, modal: CGRect,
+         restore: @escaping (LoomPlatformView) -> Void, completion: @escaping () -> Void) {
+        var opening = true, startingFrame: CGRect?
+        if case let .closing(frame) = flight.direction { (opening, startingFrame) = (false, frame) }
+        self.init(opening: opening, host: host, liveContent: content, restore: restore, image: flight.image, background: style.background, borderWidth: border.width, borderColor: border.color,
+                  cornerRadius: style.cornerRadius, controlCornerRadius: flight.control.radius, controlCorners: flight.control.corners, control: flight.control.rect, modal: modal,
+                  liveControl: opening ? nil : flight.live.map { ($0.layer, $0.host) }, startingFrame: startingFrame, completion: completion)
+    }
 }
 
 struct ModalPresentation<View: ModalSurface> {

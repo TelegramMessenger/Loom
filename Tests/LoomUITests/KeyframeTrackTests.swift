@@ -20,12 +20,11 @@ final class KeyframeTrackTests: XCTestCase {
                 XCTAssertEqual(ours.settlingTime(distance: distance, tolerance: tolerance), channel.settlingTime, accuracy: 1e-12)
             }
         }
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         import motion
         Rect().frame(width: 10, height: 10).keyframes(x: motion.springSamples(10, 20, 21, 0.84, 5, 0.4),
             y: [motion.springSettle(600, 0.2, 22.5, 0.74), motion.springImpulse(0.05, 20, 0.45), motion.springRemaining(0.1, 23.56, 1)], duration: 1).id("a")
-        """), frame: CGRect(x: 0, y: 0, width: 50, height: 20))
-        view.updateNow()
+        """, width: 50, height: 20)
         let curve = LoomSpringCurve(omega: 21, damping: 0.84)
         let tracks = try XCTUnwrap(view.element(id: "a")?.style.keyframes?.values)
         let samples = try XCTUnwrap(tracks["x"])
@@ -39,7 +38,7 @@ final class KeyframeTrackTests: XCTestCase {
     }
 
     func testCornerRadiusMaskAndLongTracksRunOnTheViewsOwnLayers() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         state on = true
         ZStack(alignment: .topLeading) {
             Rect().fill("#ff0000").frame(width: 100, height: 60).cornerRadius(8).shadow(color: "#000000", radius: 10, y: 4, opacity: 0.5).anchor(.center)
@@ -47,8 +46,7 @@ final class KeyframeTrackTests: XCTestCase {
             Rect().fill("#00ff00").frame(width: 100, height: 60).margin(top: 80)
                 .keyframes(maskWidth: on ? [20, 100] : [], maskHeight: on ? [10, 60] : [], maskRadius: on ? [5, 0] : [], maskY: on ? [-10, 0] : [], opacity: [1, 1], duration: 0.3).id("b")
         }
-        """), frame: CGRect(x: 0, y: 0, width: 200, height: 200))
-        view.updateNow()
+        """, width: 200, height: 200)
         let a = try XCTUnwrap(view.element(id: "a")?.renderObject as? CALayer)
         let radius = try XCTUnwrap(a.animation(forKey: "loom.kf.cornerRadius") as? CAKeyframeAnimation)
         XCTAssertEqual(radius.values?.count, 300)
@@ -76,15 +74,14 @@ final class KeyframeTrackTests: XCTestCase {
     }
 
     func testInvertedMaskKeepsEverythingOutsideTheRoundedRect() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         ZStack(alignment: .topLeading) {
             Rect().fill("#00ff00").frame(width: 200, height: 100)
                 .keyframes(maskWidth: [24, 300], maskHeight: [24, 300], maskRadius: [12, 150], maskX: [-60, -60], maskY: [20, 20], maskInvert: true, maskCurve: "circular", duration: 0.5, curve: [0.22, 1, 0.36, 1]).id("b")
             Rect().fill("#ff0000").frame(width: 200, height: 100).margin(top: 120)
                 .keyframes(maskWidth: [24, 300], maskHeight: [24, 300], maskRadius: [12, 150], duration: 0.5).id("c")
         }
-        """), frame: CGRect(x: 0, y: 0, width: 300, height: 300))
-        view.updateNow()
+        """, width: 300, height: 300)
         let b = try XCTUnwrap(view.element(id: "b")?.renderObject as? CALayer)
         let mask = try XCTUnwrap(b.mask)
         let ring: CGFloat = 200 + 100 + 2 * 60
@@ -128,10 +125,9 @@ final class KeyframeTrackTests: XCTestCase {
         XCTAssertNil(target.layer?.mask)
     }
     func testMirroredBlurTrackInstallsAGaussianFilterAndAnimatesItsRadius() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         Rect().frame(width: 10, height: 10).keyframes(opacity: [1, 0], y: [0, -5], blur: [0, 5, 900], duration: 0.28, curve: "linear").id("dissolve")
-        """), frame: CGRect(x: 0, y: 0, width: 50, height: 20), trust: .app)
-        view.updateNow()
+        """, width: 50, height: 20, trust: .app)
         let layer = CALayer()
         layer.frame = CGRect(x: 0, y: 0, width: 40, height: 20)
         XCTAssertTrue(view.mirrorKeyframes(of: "dissolve", onto: layer))
@@ -147,10 +143,9 @@ final class KeyframeTrackTests: XCTestCase {
     }
 
     func testAMirrorCanCompleteWhenItsTimelineIsCutShort() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         Rect().frame(width: 10, height: 10).keyframes(opacity: [1, 0], duration: 5, curve: "linear").id("fade")
-        """), frame: CGRect(x: 0, y: 0, width: 50, height: 20), trust: .app)
-        view.updateNow()
+        """, width: 50, height: 20, trust: .app)
         let finishing = CALayer()
         let cut = CALayer()
         var finished = 0
@@ -175,9 +170,9 @@ final class KeyframeTrackTests: XCTestCase {
             (down, "scale: [1, 1.5, 1]", 1.5, -1.5, 0), (down, "scaleX: [1, 1.5, 1]", 1.5, -1, 0), (down, "scaleY: [-1, -1.5, -1]", 1, -1.5, 0), (down, "rotation: [0, 30, 0]", 1, -1, 30),
             (left + "." + right, "scale: [1, 1.5, 1]", 1.5, 1.5, 0),
         ] as [(String, String, CGFloat, CGFloat, CGFloat)] {
-            let view = LoomView(document: try LoomCompiler.compile("""
+            let view = try loomView("""
             Rect().\(mirror).frame(width: 40, height: 20).keyframes(\(track), duration: 1).id("icon")
-            """), frame: CGRect(x: 0, y: 0, width: 80, height: 40), trust: .app)
+            """, width: 80, height: 40, trust: .app)
             view.userInterfaceLayoutDirection = .rightToLeft
             view.updateNow()
             let icon = try XCTUnwrap(view.element(id: "icon")?.renderObject as? CALayer), name = "\(mirror) \(track)"

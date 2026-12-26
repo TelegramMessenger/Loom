@@ -18,6 +18,7 @@ public protocol LoomViewSurface: AnyObject {
     var measuresText: Bool { get }
     var inputCaptureHint: String? { get set }
     var textFieldInset: CGFloat { get set }
+    var alignsTextFieldsByWritingDirection: Bool { get set }
     var dragThreshold: CGFloat { get set }
     func wear(_ theme: LoomTheme)
     func report(to view: LoomRuntimeDelegate)
@@ -219,6 +220,10 @@ public extension LoomViewSurface {
     }
     var textFieldInset: CGFloat {
         get { 8 }
+        set {}
+    }
+    var alignsTextFieldsByWritingDirection: Bool {
+        get { false }
         set {}
     }
     var dragThreshold: CGFloat {
@@ -595,6 +600,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
     public var inputCaptureHint: String? { didSet { surface.inputCaptureHint = inputCaptureHint } }
     public var textFieldInset: CGFloat = 8 { didSet { surface.textFieldInset = textFieldInset } }
+    var alignsTextFieldsByWritingDirection = false { didSet { surface.alignsTextFieldsByWritingDirection = alignsTextFieldsByWritingDirection } }
     public var dragThreshold = LoomPressTravel.dragThreshold { didSet { surface.dragThreshold = dragThreshold } }
     public internal(set) var playbackActive = true
     var renderedTextState: LoomRenderedTextState?
@@ -743,6 +749,11 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             context.theme = newValue
             applyTheme(previous: previous)
         }
+    }
+
+    var documentTheme: LoomTheme {
+        let meta = runtime.document.meta
+        return theme.applyingDocumentTokens(meta, state: meta["tokensState"]?.asString.flatMap { runtime.value(of: $0) })
     }
 
     private func applyTheme(previous: LoomTheme) {
@@ -986,6 +997,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.pointerCursor = cursor
         surface.inputCaptureHint = inputCaptureHint
         surface.textFieldInset = textFieldInset
+        surface.alignsTextFieldsByWritingDirection = alignsTextFieldsByWritingDirection
         surface.allowsSwipe = swipe
         surface.dragThreshold = dragThreshold
         surface.freezesPointerTransforms = freezesPointerTransforms
@@ -1345,6 +1357,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
             for element in mounted where !kept.contains(ObjectIdentifier(element)) { unmount(element) }
         }
         mounted = live
+        let theme = documentTheme
         for element in live {
             let control = slots.mount(element, frame: slotPlace(of: element), theme: theme)
             slots.host(of: element)?.hostView.map { _ = house($0, of: element) }

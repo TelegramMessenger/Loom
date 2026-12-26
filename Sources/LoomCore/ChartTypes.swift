@@ -80,14 +80,6 @@ public struct LoomChartStrings: Hashable {
     public var revenueXtr: String = "Revenue"
     public var revenueUsd: String = "Revenue in USD"
 
-    public init(zoomOut: String = "Zoom Out", total: String = "Total", all: String = "All", revenueTon: String = "Revenue (TON)", revenueXtr: String = "Revenue") {
-        self.zoomOut = zoomOut
-        self.total = total
-        self.all = all
-        self.revenueTon = revenueTon
-        self.revenueXtr = revenueXtr
-    }
-
     public static func parse(_ v: Value) -> LoomChartStrings {
         guard case let .record(r) = v else { return LoomChartStrings() }
         var out = LoomChartStrings()
@@ -184,8 +176,6 @@ public struct ChartRangeSelection {
     private var savedOverview: ClosedRange<Double>?
     private var wasZoomed = false
 
-    public init() {}
-
     public var range: ClosedRange<Double> { interaction ?? external }
 
     public mutating func configure(_ range: ClosedRange<Double>, zoomed: Bool, changedData: Bool) {
@@ -251,13 +241,6 @@ public struct ChartBarBucket: Equatable {
     public var width: Double
     public var index: Int
     public var values: [Double]
-
-    public init(x: Double, width: Double, index: Int, values: [Double]) {
-        self.x = x
-        self.width = width
-        self.index = index
-        self.values = values
-    }
 }
 
 public struct ChartVerticalScale: Equatable {
@@ -274,24 +257,12 @@ public struct ChartYTick: Equatable {
     public var value: Double
     public var normalizedY: Double
     public var label: String
-
-    public init(value: Double, normalizedY: Double, label: String) {
-        self.value = value
-        self.normalizedY = normalizedY
-        self.label = label
-    }
 }
 
 public struct ChartXTick: Equatable {
     public var x: Double
     public var index: Int
     public var label: String
-
-    public init(x: Double, index: Int, label: String) {
-        self.x = x
-        self.index = index
-        self.label = label
-    }
 }
 
 public struct ChartHitResult: Equatable {
@@ -299,13 +270,6 @@ public struct ChartHitResult: Equatable {
     public var x: Double
     public var normalizedX: Double
     public var pieSeriesIndex: Int?
-
-    public init(index: Int, x: Double, normalizedX: Double, pieSeriesIndex: Int? = nil) {
-        self.index = index
-        self.x = x
-        self.normalizedX = normalizedX
-        self.pieSeriesIndex = pieSeriesIndex
-    }
 }
 
 public struct ChartPieSlice: Equatable {
@@ -315,13 +279,4 @@ public struct ChartPieSlice: Equatable {
     public var startAngle: Double
     public var endAngle: Double
     public var percentText: String
-
-    public init(seriesIndex: Int, sum: Double, fraction: Double, startAngle: Double, endAngle: Double, percentText: String) {
-        self.seriesIndex = seriesIndex
-        self.sum = sum
-        self.fraction = fraction
-        self.startAngle = startAngle
-        self.endAngle = endAngle
-        self.percentText = percentText
-    }
 }

@@ -16,21 +16,13 @@ final class SegmentsWheelTests: XCTestCase {
     """
 
     private func make() throws -> (LoomView, Element, SegmentsLayer, CGPoint) {
-        let view = LoomView(document: try LoomCompiler.compile(Self.source), frame: NSRect(x: 0, y: 0, width: 260, height: 400))
-        view.updateNow()
+        let view = try rendered(Self.source, width: 260, height: 400)
         let page = try XCTUnwrap(view.firstScroll())
         let segments = try XCTUnwrap(view.element(id: "s"))
         let layer = try XCTUnwrap(segments.renderObject as? SegmentsLayer)
         XCTAssertGreaterThan(layer.maximumScrollOffset, 0)
         let frame = view.absoluteFrame(segments)
         return (view, page, layer, CGPoint(x: frame.midX, y: frame.midY))
-    }
-
-    private func wheel(dy: Int32 = 0, dx: Int32 = 0, phase: Int64 = 0, momentum: Int64 = 0) -> NSEvent {
-        let cg = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 2, wheel1: dy, wheel2: dx, wheel3: 0)!
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.setIntegerValueField(.scrollWheelEventMomentumPhase, value: momentum)
-        return NSEvent(cgEvent: cg)!
     }
 
     func testAGestureWaitsForFourPointsThenKeepsTheAxisItChose() throws {

@@ -28,7 +28,7 @@ final class LayoutWorkFuzzTests: XCTestCase {
         func layout(_ size: CGSize) {
             _ = runtime.flush()
             engine.layout(runtime.root, in: size)
-            Fuzz.settle(runtime.root)
+            settle(runtime.root)
         }
 
         func shot() -> Fuzz.Shot {

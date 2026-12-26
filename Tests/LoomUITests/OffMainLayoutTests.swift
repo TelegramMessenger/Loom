@@ -37,10 +37,7 @@ final class OffMainLayoutTests: XCTestCase {
     }
 
     func makeChat() throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile(Self.chatList).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 420, height: 720))
-        view.updateNow()
-        return view
+        return try rendered(Self.chatList, width: 420, height: 720, encoded: true)
     }
 
     func settle(_ view: LoomView) {
@@ -83,7 +80,7 @@ final class OffMainLayoutTests: XCTestCase {
                 }
             }
             """
-            let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 320, height: 400))
+            let view = try loomView(source, width: 320, height: 400, encoded: true)
             view.textSystem.sharedBoxes = nil
             view.updateNow()
             settle(view)
@@ -138,8 +135,7 @@ final class OffMainLayoutTests: XCTestCase {
             }
             return .record(["id": .int(i), "spans": .list(spans)])
         }
-        let document = try LoomCompiler.compile(source)
-        let view = LoomView(document: document, initialState: ["posts": .list(posts)], frame: NSRect(x: 0, y: 0, width: 420, height: 720))
+        let view = try loomView(source, width: 420, height: 720, state: ["posts": .list(posts)])
         view.textSystem.sharedBoxes = nil
         view.updateNow()
         settle(view)
@@ -253,9 +249,7 @@ final class OffMainLayoutTests: XCTestCase {
     func testSynchronousBitmapsLandInTheSameRender() throws {
         var rows: [String] = []
         for i in 0..<120 { rows.append("HStack { Text(\"Title \(i)\"); Spacer(); Text(\"Value \(i)\").color(.secondary) }.padding(8)") }
-        let doc = try Document(data: LoomCompiler.compile("ScrollView { VStack(spacing: 0) { \(rows.joined(separator: "\n")) } }").encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 4800))
-        view.updateNow()
+        let view = try rendered("ScrollView { VStack(spacing: 0) { \(rows.joined(separator: "\n")) } }", width: 400, height: 4800, encoded: true)
         var texts = 0
         view.runtime.root.forEachDescendant { e in
             guard e.kind == .text, let layer = e.renderObject as? TextLayer else { return }
@@ -287,9 +281,7 @@ final class OffMainLayoutTests: XCTestCase {
         for i in 0..<60 {
             rows.append("HStack(alignment: .top) { VStack(spacing: 2, alignment: .leading) { Text(\"Setting \\(\(i))\").font(.headline); Text(\"\(OffMainLayoutTests.messages[i % 7])\").color(.secondary).lineLimit(\(i % 3)) }; Spacer(); Text(\"Value \(i) with a longer tail\").textAlign(.trailing) }.padding(h: 16, v: 10)")
         }
-        let doc = try Document(data: LoomCompiler.compile("ScrollView { VStack(spacing: 0) { \(rows.joined(separator: "\n")); Text(\"\(OffMainLayoutTests.messages[5])\").textAlign(.center).padding(20) } }").encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 380, height: 4000))
-        view.updateNow()
+        let view = try rendered("ScrollView { VStack(spacing: 0) { \(rows.joined(separator: "\n")); Text(\"\(OffMainLayoutTests.messages[5])\").textAlign(.center).padding(20) } }", width: 380, height: 4000, encoded: true)
         var parallel: [CGRect] = []
         var texts = 0
         view.runtime.root.forEachDescendant { e in
@@ -308,9 +300,7 @@ final class OffMainLayoutTests: XCTestCase {
     func testAnUpdateOfAlreadyShapedTextsKeepsEachTextsOwnBoxAndRaster() throws {
         TextLayer.drawsIntoStores = false
         defer { TextLayer.drawsIntoStores = true }
-        let doc = try Document(data: LoomCompiler.compile("state t = 0\nGrid(columns: 8) { for i in range(48) { Text(\"\\(t + i % 6)\").font(size: 11) } }").encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        view.updateNow()
+        let view = try rendered("state t = 0\nGrid(columns: 8) { for i in range(48) { Text(\"\\(t + i % 6)\").font(size: 11) } }", width: 400, height: 300, encoded: true)
         for t in [1, 0, 1] {
             view.runtime.set("t", .int(t))
             view.updateNow()
@@ -341,9 +331,7 @@ final class OffMainLayoutTests: XCTestCase {
         XCTAssertEqual(Set(images.keys), Set((0..<6).map { "\($0)" }))
     }
     func testRecycledRowNeverShowsAnotherRowsBitmap() throws {
-        let doc = try Document(data: LoomCompiler.compile("ScrollView { List { for i in range(3000) { HStack { Text(\"Row \\(i)\"); Spacer() }.padding(h: 14, v: 10) } } }").encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 600))
-        view.updateNow()
+        let view = try rendered("ScrollView { List { for i in range(3000) { HStack { Text(\"Row \\(i)\"); Spacer() }.padding(h: 14, v: 10) } } }", width: 400, height: 600, encoded: true)
         settle(view)
         var old: [ObjectIdentifier] = []
         view.runtime.root.forEachDescendant { e in

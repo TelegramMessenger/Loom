@@ -6,9 +6,8 @@ import LoomCore
 import LoomUI
 import XCTest
 
-final class LateImageTests: XCTestCase {
-    private let size = CGSize(width: 400, height: 300)
-    private static var film: (frame: (Double) -> Void, step: (Int) -> Bool)?
+final class LateImageTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 400, height: 300) }
 
     private var album: [String: Images.ThemePicture] = [:]
     private var watched: Set<String> = []
@@ -26,30 +25,22 @@ final class LateImageTests: XCTestCase {
     }
 
     private func screen(_ source: String, icons: LoomIconCatalog? = nil) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+        let screen = try make(source)
         wear(screen, icons: icons)
         return screen
     }
 
     private func shot(_ screen: Screen, steps: Int = 0, before: @escaping () -> Void = {}, _ step: @escaping (Int) -> Void = { _ in }) throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         var time = 0.0
-        Self.film = ({ [size] in
+        return try captureData(size, 2, frame: { [size] in
             before()
             screen.frame(size, scale: $0, time: time)
-        }, { index in
+        }, step: { index in
             guard index < steps else { return false }
             time = Double(index + 1) / 2
             step(index)
             return true
         })
-        defer {
-            Self.film = nil
-            try? FileManager.default.removeItem(at: file)
-        }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 2, { _, _, scale, _ in LateImageTests.film?.frame(Double(scale)) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { LateImageTests.film?.step(Int($0)) ?? false }))
-        return try Data(contentsOf: file)
     }
 
     private func picture(_ side: Int, _ color: (Int, Int) -> [UInt8]) -> Images.ThemePicture {

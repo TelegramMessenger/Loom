@@ -289,8 +289,7 @@ final class Model3DTests: XCTestCase {
                 .id("rig")
         }.frame(width: 200, height: 200)
         """
-        let doc = try LoomCompiler.compile(src)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        let view = try loomView(src, width: 200, height: 200)
         view.updateNow()
         let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
 
@@ -331,8 +330,7 @@ final class Model3DTests: XCTestCase {
             Mesh(.sphere).size(0.2).attach(to: "hero", joint: "rightHand").id("orb")
         }.frame(width: 300, height: 300)
         """
-        let doc = try LoomCompiler.compile(src)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300), trust: .app)
+        let view = try loomView(src, width: 300, height: 300)
         view.updateNow()
         let plugin = try XCTUnwrap(view.plugin(LoomScenePlugin.self))
 

@@ -4,21 +4,6 @@ import LoomGeometry
 import XCTest
 
 final class LazyRowRecycleChangeTests: XCTestCase {
-    private func open(_ row: String, state: String = "") throws -> (runtime: LoomRuntime, list: Element) {
-        let source = """
-        state items = []
-        \(state)
-        ScrollView {
-            List {
-                for it in items key it.id { \(row) }
-            }
-        }
-        """
-        let items = (0..<8).map { Value.record(["id": .int($0), "title": .string("t\($0)")]) }
-        let runtime = LoomRuntime(document: try LoomCompiler.compile(source), initialState: ["items": .list(items)], trust: .app)
-        return (runtime, try XCTUnwrap(runtime.lazyForEaches.first))
-    }
-
     func testRecyclingARowForAnotherItemDoesNotRunOnChange() throws {
         let (runtime, list) = try open("Text(it.title).onChange(of: it.title) { changes += 1 }", state: "state changes = 0")
         _ = runtime.realize(list, row: 0)

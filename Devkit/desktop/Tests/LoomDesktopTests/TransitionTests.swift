@@ -30,27 +30,13 @@ final class TransitionTests: XCTestCase {
         withExtendedLifetime((runtime, transitions)) { XCTAssertNil(row) }
     }
 
-    private struct Drawn: Equatable {
-        let name: String
-        let alpha: Double
-        let rect: CGRect
-    }
-
-    private final class Stage {
-        let painter: Painter
-        let session: LoomLayoutSession
-        var size = CGSize(width: 200, height: 200)
+    private final class Stage: PaintStage {
         private var drawn: [Drawn] = []
         private(set) var wake: Double?
 
         init(_ source: String) throws {
-            let document = try LoomCompiler.compile(source)
-            let palette = try Palette(file: nil, name: "Day"), images = try Images(icons: nil, media: nil)
-            let type = Typesetter(palette: palette, images: images)
-            painter = Painter(type: type, images: images, document: document)
-            session = LoomLayoutSession(document: document, measurer: type, visibleRowsOnly: true)
+            try super.init(source, CGSize(width: 200, height: 200), paper: Ink(1, 1, 1), follows: true)
             session.flushed = { [transitions = painter.transitions] in transitions.flushed($0, animation: $1) }
-            painter.follow(session)
             painter.art = { [unowned self] name, canvas, rect in
                 drawn.append(Drawn(name: name, alpha: (canvas.alpha * 1000).rounded() / 1000, rect: canvas.t.bounds(rect)))
                 return true
@@ -68,10 +54,8 @@ final class TransitionTests: XCTestCase {
         func draw(_ time: Double, on: Bool? = nil, animated: Double = 0) -> [Drawn] {
             if animated > 0 { session.runtime.animateNextFlush(animated) }
             if let on { session.runtime.set("on", .bool(on)) }
-            let root = session.layout(in: size)
-            painter.time = time
             drawn = []
-            wake = painter.paint(root, size: size, background: Ink(1, 1, 1))
+            wake = frame(time)
             return drawn
         }
     }
@@ -972,15 +956,11 @@ final class TransitionTests: XCTestCase {
             }
             """), title: "", size: CGSize(width: 200, height: 100), state: [:])
             var events: [String] = []
-            screen.emitted = { name, _ in
-                events.append(name)
-                return true
-            }
+            screen.hear { name, _ in events.append(name) }
             screen.clock.uptime = { 0 }
             func click(_ time: Double) {
                 screen.frame(CGSize(width: 200, height: 100), scale: 1, time: time)
-                screen.down(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
-                screen.up(CGPoint(x: 100, y: 50), button: 0, clicks: 1, modifiers: 0)
+                screen.click(CGPoint(x: 100, y: 50))
             }
             click(0)
             screen.change(0) { $0.set("on", .bool(false)) }

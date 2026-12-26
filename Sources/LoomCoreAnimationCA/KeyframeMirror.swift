@@ -31,12 +31,9 @@ public enum LoomKeyframeMirroring {
             }
         }
         func make(_ path: String, _ values: [Any], additive: Bool, track: String?, times: [Double]?) -> CAAnimation {
-            let a = CAKeyframeAnimation(keyPath: path)
-            a.values = values
-            a.keyTimes = times?.map { NSNumber(value: $0) }
+            let a = CAKeyframeAnimation(path, values: values, times: times?.map { NSNumber(value: $0) }, seconds: plan.duration)
             a.timingFunctions = timing.functions(for: track, values: values.count)
             a.isAdditive = additive
-            a.duration = plan.duration
             a.repeatCount = plan.repeatCount
             a.autoreverses = plan.autoreverses
             a.isRemovedOnCompletion = plan.repeatCount != .infinity && !plan.holds

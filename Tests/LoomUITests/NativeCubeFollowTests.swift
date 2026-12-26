@@ -20,7 +20,7 @@ private final class CubePage: LoomHostFramedControl {
 }
 
 @MainActor
-final class NativeCubeFollowTests: XCTestCase {
+final class NativeCubeFollowTests: LoomUITestCase {
     private static let box = CGRect(x: 270, y: 20, width: 360, height: 640)
     private static let source = """
     state progress = 0.0
@@ -33,14 +33,6 @@ final class NativeCubeFollowTests: XCTestCase {
     }.frame(width: 900, height: 700).cube(on ? ["progress": progress, "direction": direction, "settle": true, "box": [270, 20, 360, 640]] : nil).id("cube")
     """
 
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
     private func host(framesPerSecond: Int = 120) throws -> (LoomView, LoomTestAnimationClock, [String: NSView]) {
         let document = try Document(data: LoomCompiler.compile(Self.source).encoded())
         var pages: [String: NSView] = [:]
@@ -49,8 +41,7 @@ final class NativeCubeFollowTests: XCTestCase {
             pages[element.style.image] = page.view
             return page
         }, trust: .app, rendersInitially: false)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame)
         view.adoptBacking(of: window)
         window.contentView = view
         windows.append(window)

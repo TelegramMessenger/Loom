@@ -5,11 +5,7 @@ import XCTest
 @testable import LoomUI
 
 private final class MotionMedia: LoomNativeControl {
-    let view: NSView = {
-        let view = NSView()
-        view.wantsLayer = true
-        return view
-    }()
+    let view: NSView = layerBackedView()
     func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
 }
 
@@ -21,14 +17,14 @@ final class NativeMediaMotionTests: XCTestCase {
     }
 
     private func view(_ transition: String = "springGrow|springShrink") throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state items = [["k": "a", "x": 0], ["k": "b", "x": 24], ["k": "c", "x": 48]]
         ZStack(alignment: .topLeading) {
             for b in items key b.k {
                 Media("m:\\(b.k)").frame(width: 30, height: 30).margin(leading: b.x).transition("\(transition)").animation(duration: 0.2, curve: "easeInOut")
             }
         }
-        """), frame: NSRect(x: 0, y: 0, width: 300, height: 40))
+        """, width: 300, height: 40)
         view.media = { [unowned self] e, _ in
             let m = MotionMedia()
             self.made[e.style.image] = m

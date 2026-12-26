@@ -38,8 +38,7 @@ extension LoomScenePlugin {
         }
         placements = next
         PanelPlacement.sortByDepth(&order)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         var slots = PanelPlacement.Slots()
         var moved = false
         for (e, p) in order {
@@ -53,7 +52,7 @@ extension LoomScenePlugin {
         }
         panelsBehind = anyBehind
         updateBackdrop()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         if moved { view.pluginMovedLayers() }
     }
 
@@ -198,21 +197,19 @@ extension LoomScenePlugin {
         let layer: CALayer? = renderer?.layer ?? hostStorage.fallback
         guard let l = layer else { return }
         if l.superlayer !== host {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             host.addSublayer(l)
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             needsDraw = true
         }
         let frame = l === hostStorage.fallback ? CGRect(x: 0, y: max(0, host.bounds.height / 2 - 9), width: host.bounds.width, height: 18) : host.bounds
         if l.frame != frame {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             if renderer != nil {
                 l.contentsGravity = ScenePluginPolicy.stretchesPicture(width: frame.width, height: frame.height, from: (l.bounds.width, l.bounds.height)) ? .resize : .center
             }
             l.frame = frame
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             needsDraw = true
         }
     }

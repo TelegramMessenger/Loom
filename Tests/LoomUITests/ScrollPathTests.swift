@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class ScrollPathTests: XCTestCase {
-    private var window: NSWindow?
-
-    override func tearDown() {
-        window?.close()
-        window = nil
-        super.tearDown()
-    }
-
+final class ScrollPathTests: OneWindowTestCase {
     private func page(_ path: String, extra: String = "", layers: LoomHostedLayerFactory? = nil) throws -> (view: LoomView, scroll: Element, title: CALayer) {
         let frame = NSRect(x: 0, y: 0, width: 200, height: 300)
         let view = LoomView(document: try LoomCompiler.compile("""
@@ -28,9 +20,7 @@ final class ScrollPathTests: XCTestCase {
         }.fillWidth().fillHeight()
         """), frame: frame, trust: .app)
         view.hostedLayers = layers
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, frame: frame)
         self.window = window
         view.updateNow()
         let title = try XCTUnwrap(view.element(withId: "title")?.renderObject as? CALayer)
@@ -38,33 +28,6 @@ final class ScrollPathTests: XCTestCase {
     }
 
     private let path = ".scrollPath(offset: y, at: [-1000, 0, 1000], y: [2008, 1008, 8], scale: [1, 1, 0.5])"
-
-    private func event(_ dy: CGFloat, phase: Int64, at time: Double) throws -> NSEvent {
-        let cg = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: Int32(dy.rounded()), wheel2: 0, wheel3: 0))
-        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: 1)
-        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
-        cg.timestamp = CGEventTimestamp(time * 1e9)
-        return try XCTUnwrap(NSEvent(cgEvent: cg))
-    }
-
-    private func fling(_ view: LoomView, step: CGFloat) throws {
-        let frame = 1.0 / 120
-        var clock = CACurrentMediaTime()
-        view.layerScrollMotion.glide.now = { clock }
-        func send(_ dy: CGFloat, _ phase: Int64) throws {
-            view.scrollWheel(with: try event(dy, phase: phase, at: clock), at: CGPoint(x: 100, y: 100))
-            view.layerScrollMotion.tick(frame)
-            clock += frame
-        }
-        try send(0, 128)
-        try send(step, 1)
-        for _ in 0 ..< 9 { try send(step, 2) }
-        try send(0, 4)
-        for _ in 0 ..< 3 {
-            clock += frame
-            view.layerScrollMotion.tick(frame)
-        }
-    }
 
     func testAViewPlacedFromTheOffsetFliesOnTheTrackOfTheRows() throws {
         let (view, scroll, title) = try page(path)

@@ -29,10 +29,7 @@ final class PinnedHeaderTests: XCTestCase {
 
     private func open(_ source: String, _ state: [String: Value] = PinnedHeaderTests.rows()) throws -> Screen {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: state)
-        screen.emitted = { name, values in
-            self.events.append(([name] + values.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, values in self.events.append(([name] + values.map(\.text)).joined(separator: " ")) }
         events = []
         _ = paint(screen)
         return screen
@@ -50,8 +47,7 @@ final class PinnedHeaderTests: XCTestCase {
     }
 
     private func click(_ screen: Screen, _ y: Double, x: Double = 50, button: UInt32 = 0) {
-        screen.down(CGPoint(x: x, y: y), button: button, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: x, y: y), button: button, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: x, y: y), button: button)
     }
 
     func testTheHeaderIsDrawnOnceOverTheRowsAndIsPushedOff() throws {

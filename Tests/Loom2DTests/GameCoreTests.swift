@@ -6,11 +6,7 @@ import LoomCompiler
 import LoomCore
 import LoomGame
 
-final class GameCoreTests: XCTestCase {
-    override func setUp() {
-        Loom2D.install()
-    }
-
+final class GameCoreTests: Loom2DTestCase {
     static let art = #"""
     pixels tiles(palette: ["g": "#4caf50", "d": "#795548", "s": "#9e9e9e", "y": "#ffeb3b"], size: [32, 8], data: """
     gggggggg dddddddd ssssssss yyyyyyyy

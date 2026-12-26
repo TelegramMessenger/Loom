@@ -6,14 +6,13 @@ import XCTest
 
 final class AlphaMorphologyTests: XCTestCase {
     func testRoundTripLimitsAndIndependentBlur() throws {
-        let document = try Document(data: LoomCompiler.compile("""
+        let view = try loomView("""
         state radius = -9000
         state enabled = true
         Rect().frame(width: 40, height: 40)
             .alphaMorphology(enabled ? ["radius": radius, "blur": 9000, "color": "red", "threshold": 0.5] : null)
             .blur(2).id("cut")
-        """).encoded())
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 40, height: 40))
+        """, width: 40, height: 40, encoded: true)
         let layer = try XCTUnwrap(view.element(id: "cut")?.renderObject as? LoomLayer)
         let filters = try XCTUnwrap(layer.surface?.morphology?.filters as? [CIFilter])
         XCTAssertEqual(filters.map(\.name), ["CIMorphologyMinimum", "CIGaussianBlur", "CIColorMatrix", "CIColorClamp", "CIColorMatrix"])
@@ -33,16 +32,14 @@ final class AlphaMorphologyTests: XCTestCase {
     }
 
     func testARecycledLayerIsNoLongerRasterized() throws {
-        let document = try LoomCompiler.compile("""
+        let view = try rendered("""
         state outlined = true
         state plain = false
         ZStack {
             if outlined { Rect().frame(width: 20, height: 20).alphaMorphology(radius: 2, color: "white").id("cut") }
             if plain { Rect().frame(width: 20, height: 20).id("plain") }
         }.frame(width: 40, height: 40)
-        """)
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 40, height: 40))
-        view.updateNow()
+        """, width: 40, height: 40)
         let layer = try XCTUnwrap(view.element(id: "cut")?.renderObject as? LoomLayer)
         XCTAssertTrue(layer.shouldRasterize)
         view.runtime.set("outlined", .bool(false))
@@ -71,16 +68,14 @@ final class AlphaMorphologyTests: XCTestCase {
         ctx.setFillColor(NSColor.red.cgColor)
         ctx.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
         let source = BakedSource(image: try XCTUnwrap(ctx.makeImage()))
-        let document = try LoomCompiler.compile("""
+        let view = try rendered("""
         state side = 20
         state outlined = true
         ZStack {
             Image("photo:baked").frame(width: side, height: side).cornerRadius(4)
                 .alphaMorphology(outlined ? ["radius": 2, "color": "white"] : null).id("image")
         }.frame(width: 60, height: 60)
-        """)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 60, height: 60), images: source)
-        view.updateNow()
+        """, width: 60, height: 60, images: source)
         let layer = try XCTUnwrap(view.element(id: "image")?.renderObject as? ImageLayer)
         let morphology = try XCTUnwrap(layer.surface?.morphology?.filters)
         XCTAssertEqual((layer.filters as? [NSObject])?.count, morphology.count)
@@ -153,10 +148,9 @@ final class AlphaMorphologyTests: XCTestCase {
             XCTAssertEqual(Array(expanded[center ..< center + 4]), [255, 255, 255, 255])
             view.runtime.set("blur", .int(1))
             view.updateNow()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             source.filters = layer.filters
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             let softened = try probe.pixels()
             let side = scale * 40
             let nativeEdges = scale == 1 ? [(14,255), (12,218), (12,255)] :
@@ -182,17 +176,15 @@ final class AlphaMorphologyTests: XCTestCase {
             view.runtime.set("blur", .int(0))
             view.runtime.set("radius", .int(-3))
             view.updateNow()
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             source.filters = layer.filters
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             let contracted = try probe.pixels()
             XCTAssertEqual(alpha(contracted, 15, 20), 0)
             XCTAssertEqual(alpha(contracted, 20, 20), 255)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             art.opacity = 0.25
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             XCTAssertEqual(alpha(try probe.pixels(), 20, 20), 0)
         }
     }

@@ -5,14 +5,13 @@ import LoomCore
 final class HostModuleTests: XCTestCase {
     func testRegisteredHostModuleResolvesWithoutAFileResolver() throws {
         LoomHostModules.register("probehost:greeting", text: "func greet(name) = \"Hi, \" + name\n")
-        let document = try LoomCompiler.compile(#"""
+        let runtime = try loomRuntime(#"""
         import "probehost:greeting"
         state name = "Ann"
         state output = nil
         on run() { output = greet(name) }
         VStack {}
         """#)
-        let runtime = LoomRuntime(document: document)
         XCTAssertTrue(runtime.handle("run", []))
         XCTAssertEqual(runtime.value(of: "output"), .string("Hi, Ann"))
         XCTAssertTrue(LoomBuiltinModules.isBuiltin("probehost:greeting"))
@@ -21,13 +20,12 @@ final class HostModuleTests: XCTestCase {
 
     func testAliasedHostModuleAndUnknownHostPath() throws {
         LoomHostModules.register("probehost:math", text: "func twice(x) = x * 2\n")
-        let document = try LoomCompiler.compile(#"""
+        let runtime = try loomRuntime(#"""
         import m from "probehost:math"
         state output = nil
         on run() { output = m.twice(21) }
         VStack {}
         """#)
-        let runtime = LoomRuntime(document: document)
         XCTAssertTrue(runtime.handle("run", []))
         XCTAssertEqual(runtime.value(of: "output"), .int(42))
         XCTAssertThrowsError(try LoomCompiler.compile("import \"probehost:missing\"\nVStack {}"))
@@ -39,13 +37,12 @@ final class HostModuleTests: XCTestCase {
         let before = LoomScreenBuild.identity(tool: tool, prelude: nil)
         LoomHostModules.register("probehost:value", text: "func value() = 2\n")
         XCTAssertNotEqual(before, LoomScreenBuild.identity(tool: tool, prelude: nil))
-        let document = try LoomCompiler.compile(#"""
+        let runtime = try loomRuntime(#"""
         import "probehost:value"
         state output = nil
         on run() { output = value() }
         VStack {}
         """#)
-        let runtime = LoomRuntime(document: document)
         XCTAssertTrue(runtime.handle("run", []))
         XCTAssertEqual(runtime.value(of: "output"), .int(2))
     }

@@ -255,22 +255,16 @@ final class PortableScrollMembersTests: XCTestCase {
         return (view, { players.map(\.isPlaying) })
     }
 
-    private func pause() {
-        let done = expectation(description: "time passes")
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { done.fulfill() }
-        wait(for: [done], timeout: 5)
-    }
-
     func testPlayersWaitForAFastScrollToEnd() throws {
         let fast = try players(scrolledBy: 5000, at: LoomHostMotion.now())
-        pause()
+        awaitMain(after: 0.6)
         XCTAssertEqual(fast.playing(), [true, true])
     }
 
     func testPlayersStartDuringASlowScrollOnly() throws {
         let later = LoomHostMotion.now() + 60
         let slow = try players(scrolledBy: 0.5, at: later), fast = try players(scrolledBy: 5000, at: later)
-        pause()
+        awaitMain(after: 0.6)
         XCTAssertEqual([slow.playing(), fast.playing()], [[true, true], [false, false]])
     }
 }

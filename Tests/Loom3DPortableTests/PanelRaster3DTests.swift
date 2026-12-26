@@ -23,17 +23,9 @@ final class PanelRaster3DTests: XCTestCase {
         "Panel3D(.texture, \(arguments)) { Rect() }.frame(width: 100, height: 100)\(look)"
     }
 
-    private func scene(_ runtime: LoomRuntime) throws -> Element {
-        var found = runtime.root.kind == .scene3D ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { found = $0 } }
-        return try XCTUnwrap(found)
-    }
-
     private func draw(_ runtime: LoomRuntime, _ texels: [SIMD4<UInt8>] = [SIMD4(255, 0, 0, 255)], width: Int = 1, sprite: SceneSprite3D? = nil) throws -> Bool {
         shown = runtime
-        _ = runtime.flush()
-        let scene = try scene(runtime)
-        scene.frame = CGRect(x: 0, y: 0, width: side, height: side)
+        let scene = try runtime.scene3D(CGFloat(side))
         scene.forEachDescendant { if $0.style.panel3d != .null { $0.frame = CGRect(x: 0, y: 0, width: 100, height: 100) } }
         driver.holdsPanels = true
         driver.sync(scene)
@@ -445,7 +437,7 @@ final class PanelRaster3DTests: XCTestCase {
     func testAPanelAtRestIsNotDrawnAgainAndLeavesWithItsPicture() throws {
         let runtime = try stage("if shown { \(panel(".position([x, 0, 0])")) }")
         XCTAssertTrue(try draw(runtime))
-        driver.sync(try scene(runtime))
+        driver.sync(try runtime.scene3D(CGFloat(side)))
         XCTAssertFalse(driver.wantsClock)
         XCTAssertFalse(driver.draw(width: side, height: side))
         let bytes = driver.bufferBytes

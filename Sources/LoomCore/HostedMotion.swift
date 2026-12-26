@@ -66,30 +66,15 @@ public struct LoomHostedMotion: Equatable {
     package static let softFade = Fade(duration: 0.2, timing: .named("easeOut"))
 
     package init?(entering side: LoomTransition.Side, of owner: Element, size: CGSize, flipped: Bool) {
-        let motion = LoomSideMotion(side, animation: owner.style.animation, curve: owner.style.animationCurve)
-        duration = motion.duration
-        if let slide = LoomSlide(side.name) {
-            (self.slide, fade) = Self.sliding(slide, side, motion, size: size, flipped: flipped)
-            scale = nil
-            return
-        }
-        slide = nil
-        switch side.name {
-        case "nativeSoftGrow":
-            scale = Scale(factor: side.scale ?? 0.1, pace: .gentleSpring, aroundPivot: false)
-            fade = Self.softFade
-        case "grow", "springGrow":
-            let springs = side.name == "springGrow"
-            scale = Scale(factor: side.scale ?? 0.2, pace: springs ? .bouncySpring : .timing(motion.timing), aroundPivot: springs)
-            fade = Fade(duration: motion.duration, timing: motion.timing)
-        case "fade", "opacity":
-            scale = nil
-            fade = Fade(duration: motion.duration, timing: motion.timing)
-        default: return nil
-        }
+        guard LoomSlide(side.name) != nil || ["nativeSoftGrow", "grow", "springGrow", "fade", "opacity"].contains(side.name) else { return nil }
+        self.init(side, of: owner, size: size, flipped: flipped, isEntering: true)
     }
 
     public init(leaving side: LoomTransition.Side, of owner: Element, size: CGSize, flipped: Bool) {
+        self.init(side, of: owner, size: size, flipped: flipped, isEntering: false)
+    }
+
+    private init(_ side: LoomTransition.Side, of owner: Element, size: CGSize, flipped: Bool, isEntering: Bool) {
         let motion = LoomSideMotion(side, animation: owner.style.animation, curve: owner.style.animationCurve)
         duration = motion.duration
         if let slide = LoomSlide(side.name) {
@@ -99,16 +84,15 @@ public struct LoomHostedMotion: Equatable {
         }
         slide = nil
         switch side.name {
-        case "nativeSoftShrink":
+        case isEntering ? "nativeSoftGrow" : "nativeSoftShrink":
             scale = Scale(factor: side.scale ?? 0.1, pace: .gentleSpring, aroundPivot: false)
             fade = Self.softFade
-        case "shrink", "springShrink":
-            scale = Scale(factor: side.scale ?? 0.2, pace: side.name == "springShrink" ? .bouncySpring : .timing(motion.timing), aroundPivot: false)
-            fade = Fade(duration: motion.duration, timing: motion.timing)
-        default:
-            scale = nil
-            fade = Fade(duration: motion.duration, timing: motion.timing)
+            return
+        case isEntering ? "grow" : "shrink": scale = Scale(factor: side.scale ?? 0.2, pace: .timing(motion.timing), aroundPivot: false)
+        case isEntering ? "springGrow" : "springShrink": scale = Scale(factor: side.scale ?? 0.2, pace: .bouncySpring, aroundPivot: isEntering)
+        default: scale = nil
         }
+        fade = Fade(duration: motion.duration, timing: motion.timing)
     }
 
     private static func sliding(_ slide: LoomSlide, _ side: LoomTransition.Side, _ motion: LoomSideMotion, size: CGSize, flipped: Bool) -> (Slide, Fade?) {

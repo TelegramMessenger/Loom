@@ -20,53 +20,37 @@ final class SpellingSuggester {
         private var marks: [UInt8] = Array(repeating: 0, count: 256)
         private var hashes: [UInt64] = []
 
-        mutating func clear() {
-            units.removeAll(keepingCapacity: true)
-            ends.removeAll(keepingCapacity: true)
-            ends.append(0)
-            hashes.removeAll(keepingCapacity: true)
-            for i in marks.indices { marks[i] = 0 }
-        }
-
         mutating func insert(_ word: [UInt16], hash: SpellingHash) -> Bool {
             let mark = hash.mark, mask = marks.count - 1
             var slot = hash.slot & mask
             while marks[slot] != 0 {
-                if marks[slot] == mark {
-                    let id = Int(table[slot]), start = Int(ends[id]), end = Int(ends[id + 1])
-                    if end - start == word.count {
-                        var equal = true
-                        for i in 0 ..< word.count where units[start &+ i] != word[i] { equal = false; break }
-                        if equal { return false }
-                    }
-                }
+                let id = Int(table[slot])
+                if marks[slot] == mark, units[Int(ends[id]) ..< Int(ends[id + 1])].elementsEqual(word) { return false }
                 slot = (slot + 1) & mask
             }
             if hashes.count * 2 >= marks.count {
                 grow()
                 return insert(word, hash: hash)
             }
-            let id = UInt32(hashes.count)
+            table[slot] = UInt32(hashes.count)
+            marks[slot] = mark
             hashes.append(hash.value)
             units.append(contentsOf: word)
             ends.append(UInt32(units.count))
-            table[slot] = id
-            marks[slot] = mark
             return true
         }
 
         private mutating func grow() {
-            let newSize = marks.count * 2, mask = newSize - 1
-            var newTable = Array(repeating: UInt32(0), count: newSize)
-            var newMarks = Array(repeating: UInt8(0), count: newSize)
-            for id in 0 ..< hashes.count {
-                let hash = SpellingHash(value: hashes[id]), mark = hash.mark
-                var slot = hash.slot & mask
-                while newMarks[slot] != 0 { slot = (slot + 1) & mask }
-                newTable[slot] = UInt32(id)
-                newMarks[slot] = mark
+            let size = marks.count * 2
+            table = Array(repeating: 0, count: size)
+            marks = Array(repeating: 0, count: size)
+            for (id, value) in hashes.enumerated() {
+                let hash = SpellingHash(value: value)
+                var slot = hash.slot & (size - 1)
+                while marks[slot] != 0 { slot = (slot + 1) & (size - 1) }
+                table[slot] = UInt32(id)
+                marks[slot] = hash.mark
             }
-            (table, marks) = (newTable, newMarks)
         }
     }
 
@@ -101,7 +85,7 @@ final class SpellingSuggester {
         for form in forms { edit(form, joins: false) }
         add(found)
         if result.isEmpty, rules.joins {
-            tried.clear()
+            tried = WordPool()
             for form in forms where joined < Self.joinedWords { edit(form, joins: true) }
             add(found)
         }
@@ -144,7 +128,7 @@ final class SpellingSuggester {
     }
 
     private func suits(_ word: [UInt16], hash: SpellingHash, joins: Bool) -> Bool {
-        works {
+        word.first != 0x2D && works {
             let verdict = reader.look(word, hash: hash)
             if let reading = verdict.reading {
                 let set = reader.stem(reading)
@@ -154,16 +138,12 @@ final class SpellingSuggester {
         }
     }
 
-    private func offer(_ word: [UInt16], joins: Bool) {
-        offer(word, hash: SpellingHash(word, word.indices), joins: joins)
-    }
-
-    private func offer(_ word: [UInt16], hash: SpellingHash, joins: Bool) {
+    private func offer(_ word: [UInt16], hash: SpellingHash? = nil, joins: Bool) {
+        let hash = hash ?? SpellingHash(word, word.indices)
         guard left > 0, !word.isEmpty, !joins || joined < Self.joinedWords, tried.insert(word, hash: hash), suits(word, hash: hash, joins: joins) else { return }
-        let owned = Array(word)
-        guard seen.insert(owned).inserted else { return }
+        guard seen.insert(word).inserted else { return }
         if joins { joined += 1 }
-        found.append(owned)
+        found.append(word)
     }
 
     private func offer(pair: [UInt16]) {
@@ -187,11 +167,9 @@ final class SpellingSuggester {
             if made.contains(0x20) { offer(pair: made) } else { offer(made, joins: joins) }
         }
         if rules.splits, !joins, count > 2 {
-            var pair = [UInt16](repeating: 0, count: count + 1)
+            var pair = [0x20] + word
             for at in 1 ..< count {
-                for i in 0 ..< at { pair[i] = word[i] }
-                pair[at] = 0x20
-                for i in at ..< count { pair[i + 1] = word[i] }
+                pair.swapAt(at - 1, at)
                 if words.contains(pair) { offer(pair: pair) }
             }
         }
@@ -236,7 +214,6 @@ final class SpellingSuggester {
         for i in 0 ..< count { pow[i + 1] = pow[i] &* SpellingHash.factor }
         var prefix = [UInt64](repeating: 0, count: count + 1)
         for i in 0 ..< count { prefix[i + 1] = (prefix[i] &+ UInt64(word[i]) &+ 1) &* SpellingHash.factor }
-        let baseHash = prefix[count]
         var suffix = [UInt64](repeating: 0, count: count + 1)
         for i in (0 ..< count).reversed() {
             suffix[i] = (UInt64(word[i]) &+ 1) &* pow[count - i] &+ suffix[i + 1]
@@ -258,31 +235,18 @@ final class SpellingSuggester {
         }
         for at in 0 ..< count {
             for target in 0 ..< count where abs(target - at) > 1 && left > 0 {
-                let moved = word[at]
-                if target < at {
-                    for i in 0 ..< target { probe[i] = word[i] }
-                    probe[target] = moved
-                    for i in target ..< at { probe[i + 1] = word[i] }
-                    for i in (at + 1) ..< count { probe[i] = word[i] }
-                } else {
-                    for i in 0 ..< at { probe[i] = word[i] }
-                    for i in (at + 1) ... target { probe[i - 1] = word[i] }
-                    probe[target] = moved
-                    for i in (target + 1) ..< count { probe[i] = word[i] }
-                }
+                probe.insert(probe.remove(at: at), at: target)
                 offer(probe, joins: joins)
+                probe.insert(probe.remove(at: target), at: at)
             }
         }
-        probe = word
         for letter in letters {
             guard left > 0 else { break }
-            let letterVal = UInt64(letter)
             for at in (0 ..< count).reversed() where word[at] != letter && left > 0 {
-                let old = word[at]
                 probe[at] = letter
-                let h = baseHash &+ (letterVal &- UInt64(old)) &* pow[count - at]
+                let h = prefix[count] &+ (UInt64(letter) &- UInt64(word[at])) &* pow[count - at]
                 offer(probe, hash: SpellingHash(value: h), joins: joins)
-                probe[at] = old
+                probe[at] = word[at]
             }
         }
         for at in 0 ..< max(0, count - 4) where word[at] == word[at + 2] && word[at + 1] == word[at + 3] {

@@ -11,10 +11,6 @@ public final class LoomOverlayWindow: LoomOverlayPanel {
         set { LoomWindowPop.reducesMotion = newValue }
     }
 
-    public static func commonScreen(_ rects: [CGRect], screens: [CGRect]? = nil) -> CGRect? {
-        OverlayFrame.screen(holding: rects, of: screens ?? LoomScreens.frames)
-    }
-
     public static func screenFrame(spanning rects: [CGRect], margin: CGFloat = 0, screens: [CGRect]? = nil) -> CGRect? {
         OverlayFrame.onScreen(spanning: rects, margin: margin, screens: screens ?? LoomScreens.frames)
     }
@@ -89,9 +85,7 @@ extension LoomSnapshotImages {
     }
 }
 
-final class LoomOverlayLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomOverlayLayer: LoomActionlessCALayer {}
 
 extension LoomView {
     var effectsHost: CALayer? { layer }
@@ -145,23 +139,15 @@ extension LoomParabola {
     public static func animate(_ flying: CALayer, from: CGPoint, to: CGPoint, duration: Double, elevation: CGFloat = 50,
                                peak: Double = 2, begin: CFTimeInterval = 0, removeOnCompletion: Bool = true, completion: ((Bool) -> Void)? = nil) {
         let path = points(from: from, to: to, elevation: elevation)
-        let move = CAKeyframeAnimation(keyPath: "position")
-        move.values = path.map { NSValue(point: $0) }
-        move.duration = duration
-        move.calculationMode = .linear
-        move.timingFunction = CAMediaTimingFunction(name: .linear)
+        let move = CAKeyframeAnimation("position", values: path.map { NSValue(point: $0) }, seconds: duration, curve: .init(name: .linear))
         move.beginTime = begin
         move.fillMode = .both
         move.isRemovedOnCompletion = removeOnCompletion
         move.delegate = completion.map(LoomAnimationCompletion.init)
         flying.add(move, forKey: "position")
         if peak != 1 {
-            let grow = CABasicAnimation(keyPath: "transform.scale")
-            grow.fromValue = 1
-            grow.toValue = peak
-            grow.duration = duration / 2
+            let grow = CABasicAnimation("transform.scale", from: 1, to: peak, seconds: duration / 2, curve: .init(name: .linear))
             grow.autoreverses = true
-            grow.timingFunction = CAMediaTimingFunction(name: .linear)
             grow.beginTime = begin
             grow.fillMode = .both
             grow.isRemovedOnCompletion = removeOnCompletion

@@ -10,10 +10,6 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         override var backingScaleFactor: CGFloat { scale }
     }
 
-    private final class FlippedHost: NSView {
-        override var isFlipped: Bool { true }
-    }
-
     private let size = CGSize(width: 143, height: 57)
     private let authoredSize = CGSize(width: 38, height: 32)
     private let slice = "slice 16 21 15 16"
@@ -99,7 +95,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.scale = windowScale
         window.colorSpace = .sRGB
-        let host = FlippedHost(frame: view.frame)
+        let host = FlippedContainer(frame: view.frame)
         host.wantsLayer = true
         window.contentView = host
         if attachToWindow {
@@ -107,7 +103,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
             host.addSubview(view)
         }
         view.updateNow()
-        if attachToWindow { CATransaction.flush() }
+        if attachToWindow { LoomLayerTransaction.flush() }
         return (window, view, mask, fill)
     }
 
@@ -123,13 +119,11 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         let bubble = try maskImage(scale: 2)
         let name = "sliced." + UUID().uuidString
         theme.images = { $0 == name ? bubble : nil }
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         state name = "\(name)"
         state mode = "\(slice)"
         VStack { Image(name).contentMode(mode).frame(width: 90, height: 45).id("image") }
-        """)
-        let view = LoomView(document: doc, theme: theme, frame: NSRect(x: 0, y: 0, width: 160, height: 60), images: images)
-        view.updateNow()
+        """, width: 160, height: 60, theme: theme, images: images)
         let layer = try XCTUnwrap(view.element(id: "image")?.renderObject as? ImageLayer)
         XCTAssertEqual(layer.contentsCenter, center)
         let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
@@ -163,10 +157,9 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         let previousOwnerFlip = mask.previousOwnerFlip
         XCTAssertNotNil(previousOwnerFlip)
 
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         LoomView.renderLayerWithoutMask(layer, in: context)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
 
         XCTAssertTrue(layer.mask === mask)
         XCTAssertTrue(layer.isGeometryFlipped)
@@ -201,7 +194,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
         maskLayer.contentsCenter = center
         maskLayer.contents = mask
         owner.mask = maskLayer
-        CATransaction.flush()
+        LoomLayerTransaction.flush()
         return owner
     }
 
@@ -260,7 +253,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
 
         view.runtime.set("spec", .record(["image": .string("bubble.mask"), "slice": .string(slice), "assetScale": .double(assetScale)]))
         view.updateNow()
-        CATransaction.flush()
+        LoomLayerTransaction.flush()
         XCTAssertFalse(owner.isGeometryFlipped)
         XCTAssertTrue(owner.mask === direct)
         XCTAssertTrue(direct.contentsAreFlipped())
@@ -509,9 +502,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
             }
             withExtendedLifetime(pending) {
                 LoomCaptureMask.drainForTesting()
-                let drained = expectation(description: "capture mask delivery drained")
-                DispatchQueue.main.async { drained.fulfill() }
-                wait(for: [drained], timeout: 5)
+                awaitMain()
                 XCTAssertFalse(owner.mask is LoomCaptureMask)
                 XCTAssertNil(LoomCaptureMask.request(on: owner))
             }
@@ -578,7 +569,7 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
 
     private func flushPresentation(in window: ScaleWindow) {
         window.displayIfNeeded()
-        CATransaction.flush()
+        LoomLayerTransaction.flush()
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
     }
 
@@ -656,12 +647,11 @@ final class ChatBubbleSliceMaskTests: XCTestCase {
                 let content = view.content
                 let mediaTime = CACurrentMediaTime()
                 let parentTime = try XCTUnwrap(content.superlayer).convertTime(mediaTime, from: nil)
-                CATransaction.begin()
-                CATransaction.setDisableActions(true)
+                LoomLayerTransaction.begin(animated: false)
                 content.beginTime = parentTime - content.timeOffset
                 content.timeOffset = 0
                 content.speed = 1
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
                 let deadline = Date(timeIntervalSinceNow: 2)
                 while family.superlayer != nil && Date() < deadline {
                     flushPresentation(in: window)

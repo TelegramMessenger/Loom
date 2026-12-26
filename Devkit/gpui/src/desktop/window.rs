@@ -1,11 +1,11 @@
-use super::{access, drag_out, drops, field, frame, glass, glide::Momentum, held_keys, media, panes, place, shield, stage, stages, stay, surface, text};
+use super::{access, carry, drag_out, drops, field, frame, glass, glide::Momentum, held_keys, media, panes, place, shield, stage, stages, stay, surface, text, wm};
 #[cfg(target_os = "linux")]
 use super::webkit;
 use gpui::{
     App, AppContext, AsyncApp, Bounds, ClipboardItem, Context, FocusHandle, InteractiveElement, IntoElement,
     KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowHandle, WindowKind, WindowOptions, Pixels, canvas, div, px, size,
+    ParentElement, Render, ScrollDelta, ScrollEvent, Styled, Subscription, Task, TaskExt, Window, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
+    WindowHandle, WindowKind, WindowOptions, Pixels, Point, canvas, div, px, size,
 };
 use futures::{StreamExt, channel::mpsc::UnboundedSender};
 use safer_ffi::prelude::*;
@@ -49,6 +49,7 @@ struct Pending {
     hide: bool,
     full_screen: Option<Option<bool>>,
     moves: Option<u32>,
+    drags: bool,
     takes_mouse: Option<bool>,
 }
 
@@ -61,6 +62,7 @@ struct Signals {
 static SIGNALS: Mutex<Signals> = Mutex::new(Signals { waiting: false, send: None });
 
 const EARLY: f64 = 0.004;
+const SOFTWARE_PACE: f64 = 1. / 30.;
 const UNDRAWN: Duration = Duration::from_secs(2);
 
 thread_local! {
@@ -540,6 +542,9 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     if let Some(clicks) = pending.moves.filter(|_| turns) {
         if clicks == 2 { window.titlebar_double_click() } else { window.start_window_move() }
     }
+    if pending.drags && turns {
+        carry::start(window, cx);
+    }
     if let Some(takes) = pending.takes_mouse {
         window.set_input_region(if takes { None } else { Some(&[]) });
     }
@@ -560,7 +565,8 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     }
     let delay = pending.wake.into_iter().chain(access::next_update(now())).reduce(f64::min);
     let due = |wait: f64| STAGED_AT.get() + wait - EARLY;
-    let paced = pending.pace.map(due);
+    let least = if glass::loom_renderer_is_software() { SOFTWARE_PACE } else { 0. };
+    let paced = pending.pace.map(|wait| due(wait.max(least)));
     let linked = pending.link.filter(|wait| wait.is_finite()).map(due);
     if pending.link.is_some() {
         LINKED.set(linked);
@@ -669,6 +675,10 @@ fn canonical(stroke: &Keystroke, shift_held: bool, shifted: impl Fn(&str) -> Str
         key if shift_held && !stroke.modifiers.shift && letter_shortcut(stroke.modifiers) && key.chars().count() == 1 && !NAMED.contains(&key) => {
             NAMED[50..61].iter().chain(&NAMED[39..49]).copied().find(|base| shifted(base) == key)
                 .map_or((key, stroke.modifiers), |base| (base, Modifiers { shift: true, ..stroke.modifiers }))
+        }
+        key if !shift_held && !stroke.modifiers.shift && letter_shortcut(stroke.modifiers) && (key == "'" || !NAMED.contains(&key)) => {
+            let with_shift = shifted(key);
+            (NAMED[39..49].iter().copied().find(|digit| *digit == with_shift).unwrap_or(key), stroke.modifiers)
         }
         key => (key, stroke.modifiers),
     }
@@ -798,8 +808,22 @@ fn step(x: f32, y: f32, dx: f32, dy: f32) -> bool {
     )
 }
 
+#[cfg(target_os = "linux")]
+pub(super) fn moved(position: gpui::Point<Pixels>, window: &mut Window, cx: &mut App) {
+    panes::enter(window);
+    super::idle::received();
+    input(|h| (h.mouse)(0, position.x.into(), position.y.into(), 0, 0, 0));
+    settle(window, cx);
+}
+
 pub(super) fn left(window: &mut Window, cx: &mut App) {
     input(|h| (h.mouse)(3, -1., -1., 0, 0, 0));
+    settle(window, cx);
+}
+
+pub(super) fn release_press(position: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    drag_out::released();
+    input(|h| (h.mouse)(2, position.x.into(), position.y.into(), 0, 1, mask(window.modifiers())));
     settle(window, cx);
 }
 
@@ -816,6 +840,9 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseMoveEvent, phase, window, cx| {
         if phase.bubble() && (!cx.has_active_drag() || drag_out::carries_text()) && !drag_out::takes_moves() {
             panes::enter(window);
+            if carry::moved(e.pressed_button.is_some(), window, cx) {
+                return;
+            }
             if drag_out::lost_release(e.pressed_button) {
                 cancel_press();
                 settle(window, cx);
@@ -831,6 +858,9 @@ fn listen(window: &mut Window) {
     window.on_mouse_event(|e: &MouseDownEvent, phase, window, cx| {
         if phase.bubble() && !drag_out::replaying() {
             panes::enter(window);
+            if e.button == MouseButton::Left {
+                carry::pressed(window, cx);
+            }
             if frame::press(e.position, e.button, e.click_count, window, cx) {
                 input(|h| (h.mouse)(5, -1., -1., button(e.button), 1, mask(e.modifiers)));
                 settle(window, cx);
@@ -843,6 +873,8 @@ fn listen(window: &mut Window) {
             }
             let clicks = e.click_count as u32;
             input(|h| (h.mouse)(1, e.position.x.into(), e.position.y.into(), button(e.button), clicks, mask(e.modifiers)));
+            #[cfg(target_os = "linux")]
+            super::pointer_lock::follow(e.position, window, cx);
             settle(window, cx);
             window.prevent_default();
         }
@@ -854,7 +886,7 @@ fn listen(window: &mut Window) {
         }
         if phase.bubble() && (!cx.has_active_drag() || carries_text) {
             panes::enter(window);
-            if frame::release(e.position, window, cx) {
+            if frame::release(e.position, window, cx) || e.button == MouseButton::Left && carry::released(e.position, window, cx) {
                 return;
             }
             let clicks = e.click_count as u32;
@@ -989,6 +1021,7 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     #[cfg(any(target_os = "linux", target_os = "windows"))]
     super::window_icon::show(pane, window);
     place::scale(pane, window, cx);
+    wm::apply(pane, window);
     surface::opened();
     surface::set_visible(window.is_visible());
     if let Some(id) = IDENTITY.with_borrow(Option::clone) {
@@ -1039,6 +1072,8 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     let bounds = cx.observe_window_bounds(window, |_, window, cx| {
         panes::enter(window);
         place::moved(window, cx);
+        carry::changed(window, cx);
+        wm::apply(panes::current(), window);
         #[cfg(target_os = "windows")]
         super::web::moved();
     });
@@ -1116,6 +1151,10 @@ pub(super) fn ask_move(clicks: u32) {
     PENDING.with_borrow_mut(|p| p.moves = Some(clicks));
 }
 
+pub(super) fn ask_drag() {
+    PENDING.with_borrow_mut(|p| p.drags = true);
+}
+
 pub(super) fn change_windows(cx: &mut App) {
     open_asked(cx);
     panes::close_asked(cx);
@@ -1125,7 +1164,7 @@ pub(super) fn open_asked(cx: &mut App) {
     for asked in panes::asked() {
         let near = if cfg!(target_os = "macos") { None } else { panes::front_display(cx) };
         let options = match place::floating(asked.id, cx) {
-            Some((frame, kind)) => floating_options(frame, kind),
+            Some((frame, kind)) => floating_options(asked.id, frame, kind),
             None => options(asked.id, asked.title, place::extent(asked.width, asked.height), near, cx),
         };
         let window = cx.open_window(options, move |window, cx| cx.new(|cx| pane_view(asked.id, window, cx)));
@@ -1149,15 +1188,18 @@ fn await_later(id: u32, window: Task<gpui::Result<WindowHandle<Screen>>>, cx: &m
     .detach();
 }
 
-fn floating_options(frame: Bounds<Pixels>, kind: WindowKind) -> WindowOptions {
+fn floating_options(id: u32, frame: Bounds<Pixels>, kind: WindowKind) -> WindowOptions {
     let (frame, display_id) = place::destination(frame);
+    let is_resizable = kind == WindowKind::Normal;
     WindowOptions {
         display_id,
         window_bounds: Some(WindowBounds::Windowed(frame)),
         titlebar: None,
         focus: false,
         kind,
-        is_resizable: false,
+        is_resizable,
+        window_min_size: wm::least(id).filter(|_| is_resizable),
+        window_decorations: is_resizable.then_some(WindowDecorations::Client),
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     }
@@ -1259,6 +1301,7 @@ pub fn loom_host_run(
                     let switched = signalled && super::screen_reader::changed();
                     cx.update(|cx| {
                         change_windows(cx);
+                        wm::change_asked(cx);
                         place::move_asked(cx);
                         for handle in panes::windows() {
                             let _ = handle.update(cx, |_, window, cx| {
@@ -1744,6 +1787,16 @@ mod tests {
         RECEIVED.with_borrow_mut(|r| r.push(Received::Paste));
     }
 
+    #[test]
+    fn a_window_without_a_border_keeps_its_least_size() {
+        let frame = Bounds::new(gpui::point(px(40.), px(20.)), size(px(320.), px(180.)));
+        let least = |kind| floating_options(96, frame, kind).window_min_size;
+        assert_eq!(least(WindowKind::Normal), None);
+        wm::loom_host_limit_window(96, wm::LoomHostLimits { least_width: 120., least_height: 67.5, ..Default::default() });
+        assert_eq!(least(WindowKind::Normal), Some(size(px(120.), px(67.5))));
+        assert_eq!(least(WindowKind::PopUp), None);
+    }
+
     fn received(strokes: &[&'static str]) -> Vec<Vec<Received>> {
         pressed(strokes, false)
     }
@@ -1851,6 +1904,7 @@ mod tests {
         static FRAME_REDRAWS: Cell<bool> = const { Cell::new(false) };
         static MOUSE_REDRAWS: Cell<bool> = const { Cell::new(false) };
         static PACES: Cell<bool> = const { Cell::new(false) };
+        static SOFTWARE: Cell<bool> = const { Cell::new(false) };
         static STEPS: Cell<bool> = const { Cell::new(false) };
     }
 
@@ -1863,6 +1917,9 @@ mod tests {
         stage::loom_quad(PREPARED.get() as f32, 0., 10., 10., 0., 0., 0., 0., 0xff00_00ff, 0., 0);
         if FRAME_REDRAWS.get() {
             loom_host_redraw();
+        }
+        if SOFTWARE.get() {
+            glass::ask_renderer(now(), || Some(true));
         }
         if PACES.get() {
             loom_host_pace(1. / 60.);
@@ -2046,6 +2103,15 @@ mod tests {
         PACES.set(false);
         assert_eq!(counts, [(0, 0), (1, 1), (0, 0), (1, 1), (0, 0), (1, 1)]);
         assert_eq!(touched, [(1, 1); 6]);
+    }
+
+    #[test]
+    fn without_a_graphics_card_a_paced_picture_gets_thirty_frames_a_second() {
+        (PACES.set(true), SOFTWARE.set(true));
+        let counts = prepared_and_shown(Animated { frame_redraws: false, mouse_redraws: None, is_described: false });
+        (PACES.set(false), SOFTWARE.set(false));
+        glass::reset();
+        assert_eq!(counts, [(0, 0), (0, 0), (0, 0), (1, 1), (0, 0), (0, 0)]);
     }
 
     #[test]
@@ -2302,6 +2368,31 @@ mod tests {
         assert_eq!(received(&signs), sent(0));
         assert!(received(&["/", "shift-?", "ctrl-alt-["]).iter().all(Vec::is_empty));
         field::reset();
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn control_and_a_number_key_send_the_digit_that_needs_shift() {
+        let (control, none) = (Modifiers::control(), Modifiers::none());
+        for (row, digits) in [("&é\"'(-è_çà", "12345-7890"), ("&é\"'(§è!çà", "1234567890"), ("+ěščřžýáíé", "1234567890"), ("+ľščťžýáíé", "1234567890"), ("ąčęėįšųū90", "ąčęėįšųū90")] {
+            let row: Vec<String> = row.chars().map(String::from).collect();
+            let layout = |key: &str| match row.iter().position(|sign| sign == key) {
+                Some(at) if row[9] != "0" => "1234567890"[at..=at].to_owned(),
+                _ => key.to_uppercase(),
+            };
+            for (sign, digit) in row.iter().zip(digits.chars().map(String::from)) {
+                let sent = |shift_held, modifiers| {
+                    let stroke = Keystroke { key: sign.clone(), key_char: None, modifiers };
+                    let (key, modifiers) = canonical(&stroke, shift_held, layout);
+                    (key.to_owned(), modifiers)
+                };
+                assert_eq!(sent(false, control), (digit, control));
+                for modifiers in [none, Modifiers::alt(), Modifiers { alt: true, ..control }, Modifiers::control_shift()] {
+                    assert_eq!(sent(false, modifiers), (sign.clone(), modifiers));
+                }
+                assert_eq!(sent(true, none), (sign.clone(), none));
+            }
+        }
     }
 
     #[test]

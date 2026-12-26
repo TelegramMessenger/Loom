@@ -47,8 +47,7 @@ final class ModalPresentationTests: XCTestCase {
     }
 
     func window(_ frame: NSRect = NSRect(x: 100, y: 100, width: 500, height: 400)) -> NSWindow {
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         window.contentView = NSView(frame: NSRect(origin: .zero, size: frame.size))
         return window
     }

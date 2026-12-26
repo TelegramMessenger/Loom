@@ -125,8 +125,7 @@ final class LimitsTests: XCTestCase {
     }
 
     func testAnEagerListUpdateUnderTheElementBudgetKeepsEveryRow() throws {
-        let document = try Document(data: LoomCompiler.compile("state items = []\nVStack { for item in items { Text(\"\\(item)\") } }").encoded())
-        let r = LoomRuntime(document: document, initialState: ["items": .list((0..<30).map(Value.int))], trust: .untrusted, maximumElements: 100)
+        let r = try loomRuntime("state items = []\nVStack { for item in items { Text(\"\\(item)\") } }", state: ["items": .list((0..<30).map(Value.int))], maximumElements: 100, encoded: true)
         _ = r.flush()
         let built = r.liveElements
         r.set("items", .list((0..<31).map(Value.int)))

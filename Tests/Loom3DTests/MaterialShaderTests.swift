@@ -6,12 +6,7 @@ import XCTest
 import LoomCore
 @testable import LoomUI
 
-final class MaterialShaderTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class MaterialShaderTests: Loom3DTestCase {
     static let shaders = #"""
     shader screenLens """
     LOOM_MATERIAL(screenLens) {

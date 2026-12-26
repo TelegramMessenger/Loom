@@ -6,20 +6,8 @@ import XCTest
 final class InlineEmojiSlotTests: XCTestCase {
     private typealias Item = (rect: CGRect, id: String, spoiler: Bool)
 
-    private final class Media: LoomHostedArtwork {
-        let tint: LoomColor
-        var playback: [Bool] = []
-
-        init(_ tint: LoomColor) {
-            self.tint = tint
-            super.init()
-        }
-
-        override func playbackChanged() { playback.append(isPlayable) }
-    }
-
     private final class Source: LoomImageSource {
-        var media: [Media] = []
+        var media: [TintedArtwork] = []
         var loads: [(name: String, show: (LoomPixelImage?, Bool) -> Void)] = []
         var cancelled: [String] = []
 
@@ -32,7 +20,7 @@ final class InlineEmojiSlotTests: XCTestCase {
 
         func inlineMedia(_ id: String, size: CGSize, tint: LoomColor) -> LoomInlineMedia? {
             guard id.hasPrefix("play:") else { return nil }
-            media.append(Media(tint))
+            media.append(TintedArtwork(tint))
             return media.last
         }
     }

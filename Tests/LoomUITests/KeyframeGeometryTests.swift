@@ -95,15 +95,7 @@ private struct ReferenceFlight {
     }
 }
 
-final class KeyframeGeometryTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class KeyframeGeometryTests: LoomUITestCase {
     static let flight = #"""
 func wSmooth(v) = clamp(v, 0, 1) * clamp(v, 0, 1) * (3 - 2 * clamp(v, 0, 1))
 func wFlight(c, time, start, arrival0, hold0) {
@@ -180,14 +172,9 @@ func wFlightFrames(from, to, dismissing, src, card) = map(range(121), i => wCard
 """#
 
     private func makeView(_ source: String, native: Bool = false) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 400), trust: .app)
+        let view = try loomView(source, width: 400, height: 400, trust: .app)
         if native { view.media = { _, _ in MotionNative() } }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
+        return shown(view)
     }
 
     private func numbers(_ v: Value?) -> [CGFloat] { (v?.asList ?? []).map { CGFloat($0.asDouble ?? .nan) } }
@@ -280,8 +267,7 @@ func wFlightFrames(from, to, dismissing, src, card) = map(range(121), i => wCard
         for (index, value) in (mirror.values ?? []).enumerated() {
             let mirrored = try XCTUnwrap((value as? NSValue)?.caTransform3DValue)
             let drawn = try XCTUnwrap((sourceAnimation.values?[index] as? NSValue)?.caTransform3DValue)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             let savedNative = layer.transform, savedSource = source.transform
             layer.transform = mirrored
             source.transform = drawn
@@ -293,7 +279,7 @@ func wFlightFrames(from, to, dismissing, src, card) = map(range(121), i => wCard
             }
             layer.transform = savedNative
             source.transform = savedSource
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
         let mask = try XCTUnwrap(LoomKeyframeGeometry.mask(of: layer))
         let sourceMask = try XCTUnwrap(LoomKeyframeGeometry.mask(of: source))

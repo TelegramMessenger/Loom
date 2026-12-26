@@ -1,4 +1,5 @@
 import Foundation
+import LoomCoreAnimation
 
 public enum LoomWallpaperGradient {
     static let basePositions: [CGPoint] = [
@@ -109,20 +110,7 @@ public enum LoomWallpaperGradient {
     }
 
     static func curve(_ x: CGFloat) -> CGFloat {
-        let x1: CGFloat = 0.23, y1: CGFloat = 1.0, x2: CGFloat = 0.32, y2: CGFloat = 1.0
-        func a(_ a1: CGFloat, _ a2: CGFloat) -> CGFloat { 1.0 - 3.0 * a2 + 3.0 * a1 }
-        func b(_ a1: CGFloat, _ a2: CGFloat) -> CGFloat { 3.0 * a2 - 6.0 * a1 }
-        func c(_ a1: CGFloat) -> CGFloat { 3.0 * a1 }
-        func bezier(_ t: CGFloat, _ a1: CGFloat, _ a2: CGFloat) -> CGFloat { ((a(a1, a2) * t + b(a1, a2)) * t + c(a1)) * t }
-        func slope(_ t: CGFloat, _ a1: CGFloat, _ a2: CGFloat) -> CGFloat { 3.0 * a(a1, a2) * t * t + 2.0 * b(a1, a2) * t + c(a1) }
-        var t = x
-        for _ in 0 ..< 4 {
-            let s = slope(t, x1, x2)
-            if s == 0 { break }
-            t -= (bezier(t, x1, x2) - x) / s
-        }
-        let value = bezier(t, y1, y2)
-        return value >= 0.997 ? 1.0 : value
+        CGFloat(LoomAnimationTiming.snappingBezier(0.23, 1, 0.32, 1, Double(x)))
     }
 
     public static func morphSteps(duration: Double) -> [CGFloat] {

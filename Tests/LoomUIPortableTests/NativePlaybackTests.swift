@@ -41,9 +41,7 @@ final class NativePlaybackTests: XCTestCase {
     }
 
     private func wait(seconds: Double) {
-        let done = expectation(description: "time passes")
-        DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { done.fulfill() }
-        wait(for: [done], timeout: 5)
+        awaitMain(after: seconds)
     }
 
     func testMediaWaitsForAFastScrollToEndAndForADwellDuringASlowOne() throws {

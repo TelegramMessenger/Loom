@@ -55,8 +55,7 @@ final class ElementTreeTests: XCTestCase {
     func testTheTreeNeedsAShotAndAPlaceToWriteTo() throws {
         XCTAssertThrowsError(try Options(["tree.loom", "--tree", "out.json"]))
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 20, height: 20), state: [:])
-        let shot = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: shot) }
+        let shot = temporaryFile(".png")
         XCTAssertThrowsError(try Desktop.run(screen, Options(["tree.loom", "--shot", shot.path, "--tree", "/no/such/folder/out.json"])))
     }
 }

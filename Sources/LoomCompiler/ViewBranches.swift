@@ -43,14 +43,23 @@ struct BuiltBranches {
 
 extension ExprAST {
     var parts: [ExprAST] {
+        var all: [ExprAST] = []
+        _ = hasPart {
+            all.append($0)
+            return false
+        }
+        return all
+    }
+
+    func hasPart(where test: (ExprAST) throws -> Bool) rethrows -> Bool {
         switch self {
-        case .literal, .enumCase, .ident, .binding: return []
-        case let .list(items), let .interpolation(items), let .call(_, items, _): return items
-        case let .awaitCall(_, arguments, timeout, _): return arguments + (timeout.map { [$0] } ?? [])
-        case let .record(fields): return fields.map(\.1)
-        case let .unary(_, x), let .field(x, _, _), let .lambda(_, x, _): return [x]
-        case let .binary(_, a, b), let .index(a, b): return [a, b]
-        case let .ternary(a, b, c): return [a, b, c]
+        case .literal, .enumCase, .ident, .binding: return false
+        case let .list(items), let .interpolation(items), let .call(_, items, _): return try items.contains(where: test)
+        case let .awaitCall(_, arguments, timeout, _): return try arguments.contains(where: test) || timeout.map(test) == true
+        case let .record(fields): return try fields.contains { try test($0.1) }
+        case let .unary(_, x), let .field(x, _, _), let .lambda(_, x, _): return try test(x)
+        case let .binary(_, a, b), let .index(a, b): return try test(a) || test(b)
+        case let .ternary(a, b, c): return try test(a) || test(b) || test(c)
         }
     }
 
@@ -63,13 +72,8 @@ extension ExprAST {
     }
 
     var containsLambda: Bool {
-        switch self {
-        case .lambda: return true
-        case .literal, .enumCase, .ident, .binding: return false
-        case let .unary(_, x), let .field(x, _, _): return x.containsLambda
-        case let .binary(_, a, b), let .index(a, b): return a.containsLambda || b.containsLambda
-        default: return parts.contains(where: \.containsLambda)
-        }
+        if case .lambda = self { return true }
+        return hasPart(where: \.containsLambda)
     }
 }
 

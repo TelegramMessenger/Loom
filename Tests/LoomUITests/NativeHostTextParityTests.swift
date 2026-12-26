@@ -5,12 +5,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class NativeHostTextParityTests: XCTestCase {
-    override func tearDown() {
-        LoomHostText.shared.removeAll()
-        super.tearDown()
-    }
-
+final class NativeHostTextParityTests: HostTextTestCase {
     private let names = [
         "Alice Cooper",
         "W",

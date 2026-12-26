@@ -5,25 +5,7 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class RowReplayTests: XCTestCase {
-    private struct Film {
-        let size: CGSize
-        let scale: Float
-        let frame: (Double) -> Void
-        let step: (Int) -> Bool
-    }
-
-    private static var film: Film?
-
-    private func picture(_ film: Film) throws -> Data {
-        Self.film = film
-        defer { Self.film = nil }
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, Float(film.size.width), Float(film.size.height), film.scale, { _, _, scale, _ in RowReplayTests.film?.frame(Double(scale)) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { RowReplayTests.film?.step(Int($0)) ?? false }))
-        return try Data(contentsOf: file)
-    }
+final class RowReplayTests: ScreenTestCase {
 
     private let source = """
     state rows = []
@@ -58,15 +40,11 @@ final class RowReplayTests: XCTestCase {
         })
     }
 
-    private func feed(_ change: String = "", steps: Int, scale: Float, reuses: Bool) throws -> (picture: Data, replayed: Int) {
+    private func feed(_ change: String = "", steps: Int, scale: Double, reuses: Bool) throws -> (picture: Data, replayed: Int) {
         let size = CGSize(width: 260, height: 300), source = source.replacingOccurrences(of: ".padding(4)", with: ".padding(4)" + change)
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["rows": rows(30)])
-        var time = 0.0
         screen.painter.reusesRows = reuses
-        screen.clock.uptime = { time }
-        let picture = try picture(Film(size: size, scale: scale, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
-            guard step < steps else { return false }
-            time = Double(step + 1) / 60
+        let picture = try film(screen, size, scale, steps: steps) { step in
             screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: step % 9 == 8 ? 11.3 : step % 5 == 4 ? -3.7 : -6, precise: true)
             switch step {
             case 8: screen.change(0) { $0.set("rows", self.rows(30, edited: 2)) }
@@ -76,13 +54,12 @@ final class RowReplayTests: XCTestCase {
             case 32: screen.change(0.2) { $0.set("rows", self.rows(31, edited: 3)) }
             default: break
             }
-            return true
-        }))
+        }
         return (picture, screen.painter.replayed)
     }
 
     func testReplayedRowsLookLikePaintedOnes() throws {
-        for scale in [Float(1), 2] {
+        for scale in [1.0, 2] {
             for steps in [3, 7, 9, 13, 15, 18, 21, 25, 27, 31, 33, 37, 48] {
                 let painted = try feed(steps: steps, scale: scale, reuses: false), replayed = try feed(steps: steps, scale: scale, reuses: true)
                 XCTAssertEqual(painted.replayed, 0)
@@ -114,9 +91,7 @@ final class RowReplayTests: XCTestCase {
     """
 
     private func shelf(_ picture: String, steps: Int, scrolls: Bool = false, reuses: Bool = true, each: @escaping (Screen, Int) -> Void = { _, _ in }) throws -> (picture: Data, replayed: Int) {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let leaf = """
         <svg width="24" height="24" viewBox="0 0 24 24"><linearGradient id="g"><stop stop-color="#00aa44"/><stop offset="1" stop-color="#0044aa"/></linearGradient>\
         <path d="M12 2C18 6 22 10 20 20C10 22 4 16 2 6L7 9Z" fill="url(#g)"/><path d="M3 21L21 3" stroke="currentColor" stroke-width="2" stroke-dasharray="4 3"/></svg>
@@ -128,18 +103,14 @@ final class RowReplayTests: XCTestCase {
         let page = folder.appendingPathComponent("page.loom"), size = CGSize(width: 160, height: 240)
         try Data(shelf.replacingOccurrences(of: "PICTURE", with: picture).utf8).write(to: page)
         let screen = try Screen(Options([page.path, "--icons", folder.path, "--size", "160,240"]))
-        var time = 0.0, earlier = 0
+        var earlier = 0
         screen.painter.reusesRows = reuses
-        screen.clock.uptime = { time }
-        let picture = try self.picture(Film(size: size, scale: 2, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
-            guard step < steps else { return false }
+        let picture = try film(screen, size, 2, steps: steps) { step in
             if step == 0 { earlier = screen.painter.replayed }
-            time = Double(step + 1) / 60
             screen.change(0) { $0.set("count", .int(step)) }
             if scrolls { screen.scroll(CGPoint(x: 80, y: 120), dx: 0, dy: step == 5 ? 4 : -7, precise: true) }
             each(screen, step)
-            return true
-        }))
+        }
         return (picture, screen.painter.replayed - earlier)
     }
 
@@ -290,25 +261,25 @@ final class RowReplayTests: XCTestCase {
     .fillWidth().fillHeight()
     """
 
-    private func play(of source: String? = nil, _ steps: Int, scale: Float = 2, reuses: Bool, _ act: @escaping (Int, Screen) -> Void) throws -> (picture: Data, replays: [Int]) {
+    private func play(of source: String? = nil, _ steps: Int, scale: Double = 2, reuses: Bool, _ act: @escaping (Int, Screen) -> Void) throws -> (picture: Data, replays: [Int]) {
         let size = CGSize(width: 260, height: 300)
         let screen = try Screen(document: LoomCompiler.compile(source ?? list), title: "", size: size, state: ["rows": numbers(0..<40)])
         var time = 0.0, counts: [Int] = []
         screen.painter.reusesRows = reuses
         screen.clock.uptime = { time }
-        let picture = try picture(Film(size: size, scale: scale, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
+        let picture = try captureData(size, scale, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
             counts.append(screen.painter.replayed)
             guard step < steps else { return false }
             time = Double(step + 1) / 60
             act(step, screen)
             return true
-        }))
+        })
         return (picture, zip(counts.dropFirst(), counts).map { $0 - $1 })
     }
 
     private func numbers(_ values: some Sequence<Int>) -> Value { .list(values.map(Value.int)) }
 
-    private func compare(of source: String? = nil, _ steps: some Sequence<Int>, scale: Float = 2, _ act: @escaping (Int, Screen) -> Void) throws {
+    private func compare(of source: String? = nil, _ steps: some Sequence<Int>, scale: Double = 2, _ act: @escaping (Int, Screen) -> Void) throws {
         for count in steps {
             let painted = try play(of: source, count, scale: scale, reuses: false, act), replayed = try play(of: source, count, scale: scale, reuses: true, act)
             XCTAssertEqual(replayed.picture, painted.picture, "step \(count) at \(scale)x")
@@ -525,7 +496,7 @@ final class RowReplayTests: XCTestCase {
             default: break
             }
         }
-        for scale in [Float(1), 1.25, 1.5, 2] { try compare(of: source, [3, 5, 6, 7, 10, 11, 14, 15] + (scale == scale.rounded() ? [18, 19, 22] : []), scale: scale, act) }
+        for scale in [1.0, 1.25, 1.5, 2] { try compare(of: source, [3, 5, 6, 7, 10, 11, 14, 15] + (scale == scale.rounded() ? [18, 19, 22] : []), scale: scale, act) }
         let replays = try play(of: source, 22, reuses: true, act).replays
         XCTAssertEqual(replays[2], 6)
         XCTAssertLessThan(replays[5], 6)
@@ -547,16 +518,14 @@ final class RowReplayTests: XCTestCase {
         XCTAssertGreaterThan(replays[14], 5)
     }
 
-    private func messages(_ part: String, steps: Int, scale: Float = 1, resizes: Range<Int> = 0..<0, reuses: Bool) throws -> (picture: Data, replayed: Int, kept: Int, resting: Int) {
+    private func messages(_ part: String, steps: Int, scale: Double = 1, resizes: Range<Int> = 0..<0, reuses: Bool) throws -> (picture: Data, replayed: Int, kept: Int, resting: Int) {
         let size = CGSize(width: 200, height: 220)
         let document = try LoomCompiler.compile("""
         ScrollView { for n in \(Array(0..<20)) key n {
             ZStack(alignment: .topLeading) { \(part) Text("Row \\(n)").font(size: 12) }.fillWidth().frame(height: 36).hoverColor("highlight")
         } }.fillWidth().fillHeight()
         """)
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), media = folder.appendingPathComponent("media.json")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder(), media = folder.appendingPathComponent("media.json")
         let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
         for name in ["sample.png", "sample.gif"] { try FileManager.default.copyItem(at: devkit.appendingPathComponent("media/fixtures/" + name), to: folder.appendingPathComponent(name)) }
         try #"{"still": "sample.png", "moving": "sample.gif"}"#.write(to: media, atomically: true, encoding: .utf8)
@@ -564,7 +533,7 @@ final class RowReplayTests: XCTestCase {
         var time = 0.0, now = size
         screen.painter.reusesRows = reuses
         screen.clock.uptime = { time }
-        let picture = try picture(Film(size: size, scale: scale, frame: { screen.frame(now, scale: $0, time: time) }, step: { step in
+        let picture = try captureData(size, scale, frame: { screen.frame(now, scale: $0, time: time) }, step: { step in
             guard step < steps else { return false }
             time = Double(step + 1) / 60
             if resizes.contains(step) {
@@ -574,7 +543,7 @@ final class RowReplayTests: XCTestCase {
             }
             if step == 9 { screen.move(CGPoint(x: 80, y: 90), held: false) }
             return true
-        }))
+        })
         let rows = screen.painter.rows.values
         return (picture, screen.painter.replayed, rows.filter { $0.setting != nil && $0.record.end > $0.record.start }.count, rows.filter { $0.rests > 0 }.count)
     }
@@ -587,7 +556,7 @@ final class RowReplayTests: XCTestCase {
                    #"Rect().fill("red").border("accent", width: 3).frame(width: 40, height: 20).offset(x: 6).mask("capsule")"#,
                    #"Rect().fill("red").frame(width: 40, height: 20).mask(image: "still")"#,
                    #"HStack { Text("12").font(size: 10) }.frame(width: 40, height: 20).glass(radius: 10, tint: "accent", border: false, shadow: false, look: "baked")"#]
-        for scale in [Float(1), 2] {
+        for scale in [1.0, 2] {
             for steps in [2, 8, 13, 24] {
                 let plain = try messages(#"Rect().fill("red").frame(width: 40, height: 20)"#, steps: steps, scale: scale, reuses: true)
                 for part in whole + cut {
@@ -625,7 +594,7 @@ final class RowReplayTests: XCTestCase {
         func page(_ body: String) throws -> Data {
             let document = try LoomCompiler.compile("component Card() { ZStack { for part in [1] key part { content } Rect().fill(\"accent\").frame(width: 30, height: 30) } } for n in [1, 2] key n { \(body) }"), size = CGSize(width: 80, height: 120)
             let screen = try Screen(document: document, title: "", size: size, state: [:])
-            return try picture(Film(size: size, scale: 1, frame: { screen.frame(size, scale: $0, time: 0) }, step: { $0 < 3 }))
+            return try captureData(size, 1, frame: { screen.frame(size, scale: $0, time: 0) }, step: { $0 < 3 })
         }
         let red = #"Rect().fill("red").frame(width: 50, height: 20)"#
         XCTAssertEqual(try page("Card { \(red).zIndex(1) }"), try page("ZStack { \(raised) }"))
@@ -678,7 +647,7 @@ final class RowReplayTests: XCTestCase {
             default: break
             }
         }
-        for scale in [Float(1), 1.5, 2] { try compare(of: lively(), [3, 5, 6, 7, 10, 11, 14, 15] + (scale == 1.5 ? [] : [18, 19, 22]), scale: scale, act) }
+        for scale in [1.0, 1.5, 2] { try compare(of: lively(), [3, 5, 6, 7, 10, 11, 14, 15] + (scale == 1.5 ? [] : [18, 19, 22]), scale: scale, act) }
         let replays = try play(of: lively(), 22, reuses: true, act).replays
         XCTAssertEqual([replays[2], replays[8], replays[12], replays[21]], [40, 40, 40, 40])
     }
@@ -689,7 +658,7 @@ final class RowReplayTests: XCTestCase {
             if step == 10 { screen.change(0.3) { $0.set("open", .int(3)) } }
             if step == 13 || step == 16 { screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: -9, precise: true) }
         }
-        for scale in [Float(1), 2] { try compare(of: lively(), [4, 5, 8, 11, 12, 14, 17, 18, 22, 29, 34], scale: scale, act) }
+        for scale in [1.0, 2] { try compare(of: lively(), [4, 5, 8, 11, 12, 14, 17, 18, 22, 29, 34], scale: scale, act) }
         XCTAssertGreaterThanOrEqual(try XCTUnwrap(play(of: lively(), 40, reuses: true, act).replays[6..<10].min()), 39)
     }
 
@@ -729,12 +698,8 @@ final class RowReplayTests: XCTestCase {
     private func nest(steps: Int, motion: Double, listed: Bool) throws -> (picture: Data, listed: Int) {
         let size = CGSize(width: 220, height: 320)
         let screen = try Screen(document: LoomCompiler.compile("meta structuralAnimation = \(motion)\n" + nest), title: "", size: size, state: ["rows": rows(9)])
-        var time = 0.0
         screen.painter.reusesChildren = listed
-        screen.clock.uptime = { time }
-        let picture = try picture(Film(size: size, scale: 1, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
-            guard step < steps else { return false }
-            time = Double(step + 1) / 20
+        let picture = try film(screen, size, 1, steps: steps, rate: 20) { step in
             switch step {
             case 1 where motion == 0: screen.move(CGPoint(x: 30, y: 40), held: false)
             case 3: screen.change(0) { $0.set("wide", true) }
@@ -746,8 +711,7 @@ final class RowReplayTests: XCTestCase {
             case 17: screen.change(0) { $0.set("shown", true) }
             default: break
             }
-            return true
-        }))
+        }
         return (picture, screen.painter.listed)
     }
 
@@ -792,18 +756,13 @@ final class RowReplayTests: XCTestCase {
             let changes = (0..<5).map { _ in (what: random(6), animation: [0, 0.15][random(2)]) }
             let pictures = try [true, false].map { listed -> Data in
                 let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-                var time = 0.0
                 screen.painter.reusesChildren = listed
-                screen.clock.uptime = { time }
-                return try picture(Film(size: size, scale: 1, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
-                    guard step < changes.count else { return false }
-                    time = Double(step + 1) / 20
+                return try film(screen, size, 1, steps: changes.count, rate: 20) { step in
                     let (what, animation) = changes[step]
                     screen.change(animation) { runtime in
                         if what < 3 { runtime.set("f\(what)", .bool(step % 2 == 0)) } else if what == 3 { runtime.set("items", .list((0...step).map(Value.int))) }
                     }
-                    return true
-                }))
+                }
             }
             XCTAssertEqual(pictures[0], pictures[1], source)
         }
@@ -812,15 +771,10 @@ final class RowReplayTests: XCTestCase {
     private func sections(_ source: String, _ rows: Value, steps: Int, listed: Bool, _ act: @escaping (Screen, Int) -> Void) throws -> (picture: Data, listed: Int) {
         let size = CGSize(width: 200, height: 220)
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["rows": rows])
-        var time = 0.0
         screen.painter.reusesChildren = listed
-        screen.clock.uptime = { time }
-        let picture = try picture(Film(size: size, scale: 1, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
-            guard step < steps else { return false }
-            time = Double(step + 1) / 60
+        let picture = try film(screen, size, 1, steps: steps) { step in
             act(screen, step)
-            return true
-        }))
+        }
         return (picture, screen.painter.listed)
     }
 
@@ -899,15 +853,10 @@ final class RowReplayTests: XCTestCase {
         for steps in [1, 6, 7, 8, 9, 11, 14, 20] {
             let shown = try [true, false].map { listed -> (picture: Data, covers: [Bool]) in
                 let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["rows": rows])
-                var time = 0.0
                 screen.painter.reusesChildren = listed
-                screen.clock.uptime = { time }
-                let picture = try picture(Film(size: size, scale: 1, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
-                    guard step < steps else { return false }
-                    time = Double(step + 1) / 60
+                let picture = try film(screen, size, 1, steps: steps) { step in
                     screen.scroll(CGPoint(x: 100, y: 100), dx: 0, dy: step < 6 ? -1_300 : 110, precise: true)
-                    return true
-                }))
+                }
                 XCTAssertEqual(screen.painter.listed > 0, listed)
                 let loop = try XCTUnwrap(screen.runtime.lazyForEaches.first), places = loop.layoutParent?.layoutChildren.compactMap { $0.locals.last?.asInt } ?? []
                 XCTAssertGreaterThan(places.count, 5)
@@ -930,19 +879,18 @@ final class RowReplayTests: XCTestCase {
         }
     }
 
-    private func scrolled(_ row: String, height: Int = 30, by dy: Double = -2, scale: Float = 1, look: String = "", reuses: Bool) throws -> (picture: Data, replayed: Int) {
+    private func scrolled(_ row: String, height: Int = 30, by dy: Double = -2, scale: Double = 1, look: String = "", reuses: Bool) throws -> (picture: Data, replayed: Int) {
         let size = CGSize(width: 120, height: 200)
-        let document = try LoomCompiler.compile("ScrollView { for n in \(Array(0..<20)) key n { VStack(alignment: \"leading\") { \(row) }.frame(width: 80, height: \(height)) } }.fillWidth().fillHeight()\(look)")
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        let screen = try make("ScrollView { for n in \(Array(0..<20)) key n { VStack(alignment: \"leading\") { \(row) }.frame(width: 80, height: \(height)) } }.fillWidth().fillHeight()\(look)", size: size)
         screen.painter.reusesRows = reuses
-        let picture = try picture(Film(size: size, scale: scale, frame: { screen.frame(size, scale: $0, time: 1) }, step: { step in
+        let picture = try captureData(size, scale, frame: { screen.frame(size, scale: $0, time: 1) }, step: { step in
             screen.scroll(CGPoint(x: 60, y: 60), dx: 0, dy: dy, precise: true)
             return step < 16
-        }))
+        })
         return (picture, screen.painter.replayed)
     }
 
-    private func slide(_ places: [CGPoint], width: Double = 200, scale: Float, reuses: Bool) throws -> (picture: Data, replays: [Int]) {
+    private func slide(_ places: [CGPoint], width: Double = 200, scale: Double, reuses: Bool) throws -> (picture: Data, replays: [Int]) {
         let size = CGSize(width: 200, height: 180)
         func place(_ p: CGPoint) -> [String: Value] { ["x": .double(Double(p.x)), "y": .double(Double(p.y))] }
         let window = try Screen(document: LoomCompiler.compile("""
@@ -965,13 +913,13 @@ final class RowReplayTests: XCTestCase {
             screen.painter.reusesRows = reuses
             screen.clock.uptime = { time }
         }
-        let picture = try picture(Film(size: size, scale: scale, frame: { window.frame(size, scale: $0, time: time) }, step: { step in
+        let picture = try captureData(size, scale, frame: { window.frame(size, scale: $0, time: time) }, step: { step in
             counts.append(child.painter.replayed)
             guard step + 1 < places.count else { return false }
             time = Double(step + 1) / 60
             window.show(place(places[step + 1]))
             return true
-        }))
+        })
         return (picture, zip(counts.dropFirst(), counts).map { $0 - $1 })
     }
 
@@ -985,7 +933,7 @@ final class RowReplayTests: XCTestCase {
         ]
         for way in ways {
             for count in 2...way.count {
-                for scale in [Float(1), 2] {
+                for scale in [1.0, 2] {
                     let places = Array(way.prefix(count)), painted = try slide(places, scale: scale, reuses: false), replayed = try slide(places, scale: scale, reuses: true)
                     XCTAssertEqual(replayed.picture, painted.picture, "\(places) at \(scale)x")
                 }
@@ -1013,11 +961,10 @@ final class RowReplayTests: XCTestCase {
 
     func testARowThatScrolledAwayLetsGoOfASecret() throws {
         let size = CGSize(width: 120, height: 200)
-        let document = try LoomCompiler.compile("ScrollView { for n in \(Array(0..<20)) key n { VStack { Text(\"\").secretText(\"code\").frame(width: 80, height: 30) } } }.fillWidth().fillHeight()")
-        let screen = try Screen(document: document, title: "", size: size, state: [:])
+        let screen = try make("ScrollView { for n in \(Array(0..<20)) key n { VStack { Text(\"\").secretText(\"code\").frame(width: 80, height: 30) } } }.fillWidth().fillHeight()", size: size)
         screen.setSecretText("a1234", for: "code")
         var texts: [UInt32] = [], kept: [UInt32]?
-        _ = try picture(Film(size: size, scale: 1, frame: { screen.frame(size, scale: $0, time: 1) }, step: { step in
+        _ = try captureData(size, 1, frame: { screen.frame(size, scale: $0, time: 1) }, step: { step in
             switch step {
             case 0:
                 XCTAssertFalse(screen.painter.rows.isEmpty)
@@ -1028,13 +975,13 @@ final class RowReplayTests: XCTestCase {
             default: break
             }
             return step < 5
-        }))
+        })
         XCTAssertEqual(texts.count, 20)
         XCTAssertEqual(kept, [])
     }
 
     func testRowsOnHalfPixelsStayInPlaceWhenTheyScroll() throws {
-        for scale in [Float(1.25), 1.5, 1.75] {
+        for scale in [1.25, 1.5, 1.75] {
             for row in ["Rect().fill(\"red\").frame(width: 30, height: 12)", "Text(\"boxed\").background(\"accent\")", "Divider()", "Text(\"line\").underline()"] {
                 for dy in [-2.0, -7, -11.3] {
                     let painted = try scrolled(row, height: 21, by: dy, scale: scale, reuses: false), replayed = try scrolled(row, height: 21, by: dy, scale: scale, reuses: true)
@@ -1066,12 +1013,12 @@ final class RowReplayTests: XCTestCase {
             XCTAssertTrue(loom_image_show(id, 1, 1, [255, 0, 0, 255], 4))
             screen.images.host = { name, _ in name == "icon" ? HostPicture(id: id) : nil }
             var time = 0.0
-            return try picture(Film(size: size, scale: 1, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
+            return try captureData(size, 1, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
                 guard step == 0, replacing else { return false }
                 XCTAssertTrue(loom_image_show(id, 1, 1, [0, 0, 255, 255], 4))
                 time = 1.0 / 60
                 return true
-            }))
+            })
         }
         let updated = try icon(reusing: false, replacing: true)
         XCTAssertNotEqual(try icon(reusing: false, replacing: false), updated)
@@ -1098,15 +1045,10 @@ final class RowReplayTests: XCTestCase {
             }
             .fillWidth().fillHeight()
             """), title: "", size: size, state: ["rows": rows(first)])
-            var time = 0.0
             screen.painter.reusesRows = reuses
-            screen.clock.uptime = { time }
-            let picture = try picture(Film(size: size, scale: 2, frame: { screen.frame(size, scale: $0, time: time) }, step: { step in
-                guard step < steps else { return false }
-                time = Double(step + 1) / 60
+            let picture = try film(screen, size, 2, steps: steps) { step in
                 if step % 3 == 0 { screen.change(0) { $0.set("rows", rows(max(first, 2 + step / 3))) } }
-                return true
-            }))
+            }
             return (picture, screen.painter.replayed)
         }
         var pictures: Set<Data> = []

@@ -37,41 +37,29 @@ final class PointerLightTests: XCTestCase {
 
     """
 
-    private final class Stage {
-        let painter: Painter
-        let session: LoomLayoutSession
-        let size = CGSize(width: 200, height: 100)
-        var time = 0.0
+    private final class Stage: PaintStage {
 
         init(_ modifiers: String, view: String = "MetalView(\"shown\", 0, [0.3, 0.3, 0.3, 0.3])", state: String = "", page: String? = nil) throws {
-            let document = try LoomCompiler.compile(PointerLightTests.shaders + """
+            try super.init(PointerLightTests.shaders + """
             state on = true
             \(state)
             \(page ?? "ZStack(alignment: .topLeading) { if on { \(view).frame(width: 100, height: 100).pointerTransform(reference: \"card\", \(modifiers)).id(\"light\") } }.frame(width: 200, height: 100).id(\"card\")")
-            """, trust: .app)
-            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            painter = Painter(type: type, images: images, document: document)
+            """, CGSize(width: 200, height: 100), paper: Ink(1, 1, 1), trust: .app)
             painter.trusted = true
-            session = LoomLayoutSession(document: document, measurer: type)
             draw(after: 0)
         }
 
         @discardableResult
         func draw(after seconds: Double = 1.0 / 60, _ changes: [String: Value] = [:]) -> Double? {
-            for (name, value) in changes { session.runtime.set(name, value) }
             time += seconds
-            painter.time = time
-            return painter.paint(session.layout(in: size), size: size, background: Ink(1, 1, 1))
+            return frame(time, changes)
         }
 
         func point(_ x: Double, _ y: Double) { painter.tilts.pointer = CGPoint(x: x, y: y) }
 
         func settle() -> Int? { (1...600).first { _ in draw() == nil } }
 
-        func element() throws -> Element {
-            func find(_ e: Element) -> Element? { e.style.id == "light" ? e : e.children.lazy.compactMap(find).first }
-            return try XCTUnwrap(session.runtime.root.flatMap(find))
-        }
+        func element() throws -> Element { try XCTUnwrap(find("light")) }
 
         func light() throws -> SIMD4<Float> { try lit(element()).values[1] }
 
@@ -89,11 +77,7 @@ final class PointerLightTests: XCTestCase {
     }
 
     private func shot(_ source: String, _ steps: [String] = []) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile(Self.shaders + source, trust: .app), title: "", size: CGSize(width: 100, height: 100), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["light.loom"] + steps + ["--shot", file.path])))
-        return try Data(contentsOf: file)
+        try pictureData(Self.shaders + source, CGSize(width: 100, height: 100), steps, trust: .app)
     }
 
     func testFillsEffectsAndPassesShowTheArgumentOfThePointer() throws {

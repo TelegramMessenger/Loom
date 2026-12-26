@@ -7,9 +7,7 @@ import XCTest
 
 final class LoomDeveloperToolsTests: XCTestCase {
     private func workspace() throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-tools-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: url) }
+        let url = try temporaryFolder()
         return url
     }
 
@@ -274,11 +272,7 @@ final class LoomDeveloperToolsTests: XCTestCase {
         """
         let frame = NSRect(x: 0, y: 0, width: 1200, height: 800)
         let window = NSWindow(contentRect: frame, styleMask: [.titled], backing: .buffered, defer: false)
-        let suite = "EditorSnapshotsTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        var config = LoomEditorConfiguration(title: "Snapshots", source: source, context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
+        var config = try editorConfiguration("Snapshots", source)
         config.demoTools = LoomDemoTools(initialTool: .snapshots)
         let editor = LoomEditorView(config, frame: frame)
         window.contentView = editor

@@ -1,7 +1,6 @@
 #if LOOM_CAPTURE && LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 @testable import LoomNavigation
@@ -25,22 +24,13 @@ final class ModalShotTests: XCTestCase {
 
     override func tearDown() {
         LoomModalView.closeAll()
-        Desktop.endDocuments()
+        Desktop.leaveStage()
         Desktop.drawsFrames = wasDrawing
         LoomModalView.reduceMotion = wasReduced
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
-        LoomView.makeSurface = nil
         super.tearDown()
     }
 
-    private func capture() throws -> TestPNG.Picture {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 2, { frame($0, $1, $2, $3) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try XCTUnwrap(TestPNG.decode(Data(contentsOf: file)))
-    }
+    private func capture() throws -> TestPNG.Picture { try XCTUnwrap(TestPNG.decode(captureData(size, 2))) }
 
     private func page(_ source: String, _ frame: CGRect) throws -> LoomView {
         LoomView(document: try LoomCompiler.compile(source), theme: .light, frame: frame, trust: .app)

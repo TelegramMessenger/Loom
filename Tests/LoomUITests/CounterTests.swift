@@ -4,24 +4,17 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class CounterTests: XCTestCase {
-    private var windows: [NSWindow] = []
+final class CounterTests: LoomUITestCase {
     private static var time: CFTimeInterval = 0
 
     override func tearDown() {
         CounterLayer.clock = CACurrentMediaTime
-        windows.forEach { $0.close() }
-        windows = []
         super.tearDown()
     }
 
     private func makeView(_ source: String) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 200))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let view = try loomView(source, width: 300, height: 200, encoded: true)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 200), deferred: true)
         view.updateNow()
         return view
     }

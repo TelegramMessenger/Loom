@@ -40,11 +40,7 @@ final class LineHeightTests: XCTestCase {
     func testAccentsAndDescendersAreDrawnInFull() throws {
         func shot(_ text: String, _ modifiers: String) throws -> Data {
             let source = "ZStack(alignment: .topLeading) { Text(\"\(text)\").font(size: 15).color(\"#000000\")\(modifiers) }.fillWidth().fillHeight().background(\"#ffffff\")"
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 80, height: 60), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["line.loom", "--scale", "2", "--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData(source, CGSize(width: 80, height: 60), ["--scale", "2"])
         }
         let text = "ÅẾgj", normal = ".offset(x: 20, y: 20)"
         let type = try typesetter()
@@ -69,11 +65,7 @@ final class LineHeightTests: XCTestCase {
         }
         func shot(_ lines: [String], scale: Int) throws -> Data {
             let source = "ZStack(alignment: .topLeading) {\n\(lines.joined(separator: "\n"))\n}.fillWidth().fillHeight().background(\"#ffffff\")"
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 240, height: 900), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["line.loom", "--scale", String(scale), "--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData(source, CGSize(width: 240, height: 900), ["--scale", String(scale)])
         }
         for scale in [1, 2] {
             let picture = try shot(rows.map(\.0), scale: scale)

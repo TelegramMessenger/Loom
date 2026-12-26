@@ -14,7 +14,7 @@ final class ListOpsRowHeightRefreshTests: XCTestCase {
     }
 
     private func checkCompactState(with ops: [LoomListOp], expectedKeys: [Int], expectedHeights: [CGFloat]) throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
             state compact = false
             state rows = [["id": 1, "extra": 1], ["id": 2, "extra": 2], ["id": 3, "extra": 3]]
             ScrollView {
@@ -25,9 +25,8 @@ final class ListOpsRowHeightRefreshTests: XCTestCase {
                 }
             }
             """, trust: .app)
-        let runtime = LoomRuntime(document: document, trust: .app)
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
-        let engine = LayoutEngine(measurer: Measurer())
+        let engine = LayoutEngine(measurer: ZeroMeasurer())
         let size = CGSize(width: 320, height: 72)
         engine.layout(runtime.root, in: size)
         XCTAssertTrue(list.offsetsValid)
@@ -43,10 +42,5 @@ final class ListOpsRowHeightRefreshTests: XCTestCase {
         XCTAssertEqual(list.rowHeights, expectedHeights)
         XCTAssertEqual(list.rowOffsets, [0, expectedHeights[0], expectedHeights[0] + expectedHeights[1]])
         XCTAssertTrue(try XCTUnwrap(list.lazyRows).allSatisfy { $0 == nil })
-    }
-
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
-        func imageSize(_ element: Element) -> CGSize { .zero }
     }
 }

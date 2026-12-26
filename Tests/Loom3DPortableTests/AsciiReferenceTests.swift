@@ -4,74 +4,11 @@ import LoomSIMD
 import XCTest
 
 final class AsciiReferenceTests: XCTestCase {
-    private struct Generator {
-        var state: UInt64
-
-        mutating func below(_ count: Int) -> Int {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return Int((state >> 33) % UInt64(count))
-        }
-
-        mutating func unit() -> Float { Float(below(4096)) / 4095 }
-        mutating func byte() -> UInt8 { UInt8(below(256)) }
-    }
-
-    private func frame(_ random: inout Generator, cols: Int, rows: Int, width: Int, height: Int) -> AsciiInput3D {
-        var input = AsciiInput3D(width: width, height: height, cols: cols, rows: rows, pixels: [], depth: [], info: [], config: Ascii3DConfig())
-        let isSmooth = random.below(3) == 0
-        for y in 0..<height {
-            for x in 0..<width {
-                let block = (x / 5 + y / 3) % 3, isNoise = random.below(4) == 0
-                input.depth.append(isNoise ? random.unit() : isSmooth ? 0.5 + Float(x) * 0.001 : [0.2, 0.6, 1][block])
-                input.info.append(SIMD4(random.byte(), isNoise ? UInt8(random.below(8)) : UInt8(block), UInt8(random.below(3)), isNoise ? random.byte() : UInt8(block * 90)))
-                input.pixels += isNoise ? [random.byte(), random.byte(), random.byte(), 255] : [UInt8(block * 100), 80, UInt8(block * 60), 255]
-            }
-        }
-        input.sets = [AsciiNodeSets.defaults, F4(0.7, 0.4, 1, 1), F4(1.6, 0, 0, 1)]
-        input.tints = [.zero, F4(0.6, 0.1, -0.1, 0.7), .zero]
-        return input
-    }
-
-    private func edges(_ input: AsciiInput3D) -> [UInt8] {
-        let width = input.width, height = input.height
-        func at(_ x: Int, _ y: Int) -> Int { min(max(y, 0), height - 1) * width + min(max(x, 0), width - 1) }
-        func luma(_ x: Int, _ y: Int) -> Float {
-            let i = at(x, y) * 4
-            return Float(input.pixels[i]) / 255 * 0.2126 + Float(input.pixels[i + 1]) / 255 * 0.7152 + Float(input.pixels[i + 2]) / 255 * 0.0722
-        }
-        func narrow(_ x: Int, _ y: Int) -> Float { (luma(x - 1, y) + 2 * luma(x, y) + luma(x + 1, y)) / 4 }
-        func wide(_ x: Int, _ y: Int) -> Float { (luma(x - 2, y) + 4 * luma(x - 1, y) + 6 * luma(x, y) + 4 * luma(x + 1, y) + luma(x + 2, y)) / 16 }
-        func detail(_ i: Int) -> Float {
-            let x = i % width, y = i / width
-            let fine = (narrow(x, y - 1) + 2 * narrow(x, y) + narrow(x, y + 1)) / 4
-            let side = wide(x, y - 2) + 4 * wide(x, y - 1) + 4 * wide(x, y + 1) + wide(x, y + 2)
-            return fine - (side + 6 * wide(x, y)) / 16 > 0.004 ? 1 : 0
-        }
-        func direction(_ x: Float, _ y: Float) -> UInt8 {
-            let angle = atan2(y, x)
-            return UInt8((angle < 0 ? angle + 3.1415927 : angle) / 0.7853982 + 0.5) & 3
-        }
-        func edge(_ i: Int) -> UInt8 {
-            func signs(_ x: Int, _ y: Int) -> F3 {
-                let p = at(i % width + x, i / width + y)
-                return F3(input.depth[p], Float(input.info[p].w) / 255, detail(p))
-            }
-            let a = signs(-1, -1), b = signs(0, -1), c = signs(1, -1), d = signs(-1, 0), e = signs(1, 0), f = signs(-1, 1), g = signs(0, 1), h = signs(1, 1)
-            let right: F3 = c + 2 * e + h, left: F3 = a + 2 * d + f, below: F3 = f + 2 * g + h, above: F3 = a + 2 * b + c
-            let x = right - left, y = below - above, strength = x * x + y * y, center = input.depth[i]
-            let bend = abs(4 * center - b.x - g.x - d.x - e.x), near = max(1e-6, 1 - max(center, b.x, g.x, d.x, e.x))
-            if bend > 0.6 * near, strength.x > 0 { return 5 + direction(x.x, y.x) }
-            if strength.y > 0.55 * 0.55, center < 1 { return 1 + direction(x.y, y.y) }
-            return input.info[i].y != 1 && input.info[i].y != 2 && strength.z > 2.25 ? 1 + direction(x.z, y.z) : 0
-        }
-        return (0..<width * height).map(edge)
-    }
-
     func testEdgesFollowTheirFormulaForEveryWidth() {
-        var random = Generator(state: 1), found = Set<UInt8>()
+        var random = AsciiRandom(state: 1), found = Set<UInt8>()
         for width in 1...21 {
             for height in [1, 2, 3, 4, 7, 12] {
-                let input = frame(&random, cols: 1, rows: 1, width: width, height: height), expected = edges(input)
+                let input = asciiFrame(&random, cols: 1, rows: 1, width: width, height: height), expected = asciiEdges(input)
                 var search = AsciiEdges3D(input), result = [UInt8](repeating: 9, count: width % 2 == 0 ? width * height : 0)
                 search.find(into: &result)
                 XCTAssertEqual(result, expected, "\(width) x \(height)")
@@ -122,10 +59,10 @@ final class AsciiReferenceTests: XCTestCase {
     }
 
     func testThePictureFollowsItsFormulaForEveryLook() {
-        var random = Generator(state: 2), modes = Set<Float>()
+        var random = AsciiRandom(state: 2), modes = Set<Float>()
         for look in 0..<48 {
             let cols = 1 + random.below(5), rows = 1 + random.below(4), cell = SIMD2(4 + random.below(9), 6 + random.below(9))
-            var input = frame(&random, cols: cols, rows: rows, width: cols * 6, height: rows * 8)
+            var input = asciiFrame(&random, cols: cols, rows: rows, width: cols * 6, height: rows * 8)
             (input.cellWidth, input.cellHeight, input.fineLevel) = (cell.x, cell.y, 1 + look % 4)
             input.config.crisp = look % 2 == 0
             input.config.levels = look % 3 == 0 ? 2 + random.below(6) : 0

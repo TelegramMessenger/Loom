@@ -40,7 +40,7 @@ extension LoomEditorView {
     func scheduleToolRefresh() {
         toolTimer?.invalidate()
         toolTimer = nil
-        guard browserActive, window != nil,
+        guard window != nil,
               tool == .store || tool == .sources || tool == .tasks || tool == .accessibility else { return }
         let timer = Timer(timeInterval: 0.35, repeats: true) { [weak self] _ in self?.refreshDemoTool() }
         RunLoop.main.add(timer, forMode: .common)
@@ -238,7 +238,7 @@ extension LoomEditorView {
         stopPerformanceClock = nil
         displayFrameMs = nil
         lastPerformanceRefresh = 0
-        guard performanceOverlay, browserActive, let preview else { return }
+        guard performanceOverlay, let preview else { return }
         stopPerformanceClock = preview.loomFrames(maxFps: 0) { [weak self] elapsed in
             guard let self, elapsed > 0 else { return }
             let now = ProcessInfo.processInfo.systemUptime

@@ -1,34 +1,24 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 import XCTest
 
 final class PointerTiltTests: XCTestCase {
-    private final class Stage {
-        let painter: Painter
-        let session: LoomLayoutSession
-        let size = CGSize(width: 200, height: 100)
-        var time = 0.0
-
+    private final class Stage: PaintStage {
         init(_ modifiers: String, state: String = "", draws: Bool = true) throws {
-            let document = try LoomCompiler.compile("""
+            try super.init("""
             \(state)
             ZStack(alignment: .topLeading) { Rect().frame(width: 100, height: 100).pointerTransform(reference: "card", \(modifiers)).id("layer") }
                 .frame(width: 200, height: 100).id("card")
-            """)
-            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            painter = Painter(type: type, images: images, document: document)
-            session = LoomLayoutSession(document: document, measurer: type)
+            """, CGSize(width: 200, height: 100), paper: Ink(1, 1, 1))
             if draws { draw(after: 0) }
         }
 
         @discardableResult
         func draw(after seconds: Double = 1.0 / 60, _ changes: [String: Value] = [:]) -> Double? {
-            for (name, value) in changes { session.runtime.set(name, value) }
             time += seconds
-            painter.time = time
-            return painter.paint(session.layout(in: size), size: size, background: Ink(1, 1, 1))
+            return frame(time, changes)
         }
 
         func aim(_ x: Double, _ y: Double) {
@@ -40,10 +30,7 @@ final class PointerTiltTests: XCTestCase {
             for _ in 0..<frames { draw() }
         }
 
-        func layer() throws -> Element {
-            func find(_ e: Element) -> Element? { e.style.id == "layer" ? e : e.children.lazy.compactMap(find).first }
-            return try XCTUnwrap(find(session.runtime.root))
-        }
+        func layer() throws -> Element { try XCTUnwrap(find("layer")) }
 
         func tilt() throws -> PointerTilts.Tilt { try XCTUnwrap(painter.tilts.tilt(layer(), painter.palette, painter.type.generation)) }
         func pose() throws -> (state: LoomPointerTransformState, spec: LoomPointerTransformSpec) { try XCTUnwrap(painter.tilts.pose(of: layer())) }
@@ -217,11 +204,7 @@ final class PointerTiltTests: XCTestCase {
     func testThePictureMovesWithThePointer() throws {
         func shot(_ modifiers: String, _ steps: [String]) throws -> Data {
             let source = "ZStack { Rect().fill(\"#ff0000\").frame(width: 40, height: 40)\(modifiers) }.fillWidth().fillHeight().id(\"card\")"
-            let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 100, height: 100), state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["tilt.loom"] + steps + ["--shot", file.path])))
-            return try Data(contentsOf: file)
+            return try pictureData(source, CGSize(width: 100, height: 100), steps)
         }
         let tilt = ".pointerTransform(reference: \"card\", parallaxX: 20, raw: true)", waits = Array(repeating: ["--wait", "0.1"], count: 30).flatMap { $0 }
         let rest = try shot("", [])

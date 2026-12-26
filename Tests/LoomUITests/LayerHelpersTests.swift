@@ -47,12 +47,10 @@ final class LayerHelpersTests: XCTestCase {
             try assertSuppressesActions(blur.layer.delegate)
         }
 
-        let codeDoc = try LoomCompiler.compile("""
+        let view = try rendered("""
         state code = ""
         CodeField(count: 4, code: $code).frame(width: 204, height: 40).id("c")
-        """)
-        let view = LoomView(document: codeDoc, frame: CGRect(x: 0, y: 0, width: 240, height: 60))
-        view.updateNow()
+        """, width: 240, height: 60)
         let field = try XCTUnwrap(view.element(id: "c")?.renderObject as? CodeFieldLayer)
         let boxSublayer = try XCTUnwrap(field.cellLayers.first)
         try assertSuppressesActions(boxSublayer.delegate)

@@ -4,20 +4,8 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class DocumentEventsTests: XCTestCase {
-    private var ignoredOcclusion = false
+final class DocumentEventsTests: VisibleWindowTestCase {
     private var clock = 1000.0
-
-    override func setUp() {
-        super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-    }
-
-    override func tearDown() {
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        super.tearDown()
-    }
 
     private let source = """
     state phases = []
@@ -32,9 +20,8 @@ final class DocumentEventsTests: XCTestCase {
     """
 
     private func make(_ source: String, trust: LoomTrust = .app) throws -> (LoomView, NSWindow) {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        let view = try loomView(source, width: 300, height: 400)
         view.runtime.trust = trust
         window.contentView = view
         view.updateNow()

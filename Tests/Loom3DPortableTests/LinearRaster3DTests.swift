@@ -23,10 +23,7 @@ final class LinearRaster3DTests: XCTestCase {
         }
 
         func sync() {
-            _ = runtime.flush()
-            var found = runtime.root.kind == .scene3D ? runtime.root : nil
-            runtime.root.forEachDescendant { if $0.kind == .scene3D { found = $0 } }
-            found?.frame = CGRect(x: 0, y: 0, width: 40, height: 40)
+            let found = try? runtime.scene3D(40)
             if let found { driver.sync(found) }
         }
 

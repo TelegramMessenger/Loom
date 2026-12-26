@@ -94,7 +94,7 @@ final class CoreEfficiencyTests: XCTestCase {
     }
 
     func testFullListWalkKeepsOffsetsAndEstimate() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state n = 50
         ScrollView {
             List(spacing: 2) {
@@ -102,7 +102,6 @@ final class CoreEfficiencyTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: doc)
         let fe = try XCTUnwrap(rt.lazyForEaches.first)
         for i in 0..<5 { rt.realize(fe, row: i) }
         final class M: TextMeasurer {

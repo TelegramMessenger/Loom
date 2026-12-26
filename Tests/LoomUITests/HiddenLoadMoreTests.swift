@@ -22,8 +22,7 @@ final class HiddenLoadMoreTests: XCTestCase {
         on loadMore(id) { if id == "items" { loads = loads + 1 } }
         """)
         let frame = NSRect(x: 0, y: 0, width: 300, height: 240)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let view = LoomView(document: doc, frame: frame)
         window.contentView = view
@@ -57,8 +56,7 @@ final class HiddenLoadMoreTests: XCTestCase {
 
     private func hosted(_ source: String) throws -> (LoomView, NSWindow) {
         let frame = NSRect(x: 0, y: 0, width: 300, height: 240)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         let view = LoomView(document: try LoomCompiler.compile(source), frame: frame)
         window.contentView = view
         view.updateNow()
@@ -123,8 +121,7 @@ final class HiddenLoadMoreTests: XCTestCase {
         on loadMore(id) { loads = loads + 1 }
         """)
         let frame = NSRect(x: 0, y: 0, width: 300, height: 240)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let view = LoomView(document: doc, frame: frame)
         window.contentView = view

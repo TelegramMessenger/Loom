@@ -5,15 +5,8 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class BusySpeechTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 300)
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { _, _ in true }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
+final class BusySpeechTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 300) }
 
     private func wait(_ screen: Screen, _ waiting: Bool) {
         screen.change(0) { $0.set("waiting", .bool(waiting)) }

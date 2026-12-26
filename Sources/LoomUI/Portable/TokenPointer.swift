@@ -33,8 +33,6 @@ struct LoomTokenScroll: Equatable {
     var bounds: CGRect { CGRect(origin: CGPoint(x: 0, y: offset), size: size) }
     var knob: CGRect? { LoomTokenFlow.knob(content: content, visible: size, offset: offset) }
 
-    init(size: CGSize) { self.size = size }
-
     mutating func move(to y: CGFloat) -> Bool {
         let target = min(max(0, y), limit)
         guard offset != target else { return false }

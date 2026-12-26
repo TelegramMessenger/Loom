@@ -5,12 +5,8 @@ import XCTest
 @_spi(LoomTools) @testable import LoomUI
 
 @MainActor
-final class SampledKeyframesTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
+final class SampledKeyframesTests: LoomUITestCase {
     override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
         TextLayer.reducesMotion = { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
         super.tearDown()
     }
@@ -18,18 +14,13 @@ final class SampledKeyframesTests: XCTestCase {
     private func make(_ source: String, trust: LoomTrust = .app) throws -> (LoomView, LoomTestAnimationClock) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, theme: .light, frame: NSRect(x: 0, y: 0, width: 300, height: 120), trust: trust, rendersInitially: false)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame, style: [.titled])
         view.adoptBacking(of: window)
         window.contentView = view
         windows.append(window)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 100))
         view.updateNow()
         return (view, clock)
-    }
-
-    private func layer(_ view: LoomView, _ id: String) throws -> LoomLayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
     }
 
     private func pair(_ tracks: String, sampled: Bool = true) -> String {

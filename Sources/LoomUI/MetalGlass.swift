@@ -3,9 +3,7 @@ import LoomCore
 
 typealias LoomGlassSurface = IOSurface
 
-final class LoomMetalGlassLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-
+final class LoomMetalGlassLayer: LoomActionlessCALayer {
     static func captureRoot(for host: CALayer, still: Bool = false) -> CALayer {
         var root = host
         while let up = root.superlayer, !(up.delegate is LoomHost) { root = up }
@@ -24,74 +22,6 @@ final class LoomMetalGlassLayer: CALayer {
     }
 }
 
-public enum LoomMetalGlassSettings {
-    @_spi(LoomTools) public static var enabled: Bool {
-        get { LoomMetalGlass.enabled }
-        set { LoomMetalGlass.enabled = newValue }
-    }
-
-    @_spi(LoomTools) public static var gpuiFrames: (drawn: Int, missed: Int) {
-        (LoomGlassBackends.shared.gpui?.draws ?? 0, LoomGlassBackends.shared.gpui?.misses ?? 0)
-    }
-
-    @_spi(LoomTools) public static var clock: (() -> Double)? {
-        get { LoomMetalGlass.clock }
-        set { LoomMetalGlass.clock = newValue }
-    }
-
-    @_spi(LoomTools) public static var frameGrid: MetalGlassSegmentedLens.FrameGrid? {
-        get { LoomMetalGlass.frameGrid }
-        set { LoomMetalGlass.frameGrid = newValue }
-    }
-
-    @_spi(LoomTools) public static var workingSpace: CGColorSpace? {
-        get { LoomMetalGlass.workingSpace }
-        set { LoomMetalGlass.workingSpace = newValue }
-    }
-
-    @_spi(LoomTools) public static var forceNoFramebufferFetch: Bool {
-        get {
-            if #available(macOS 10.14, *) { return LoomMetalGlassPipelines.forceFetchFree }
-            return true
-        }
-        set {
-            if #available(macOS 10.14, *) { LoomMetalGlassPipelines.forceFetchFree = newValue }
-        }
-    }
-
-    @_spi(LoomTools) public static func pressFrame(backdrop: CGImage, canvas: CGSize, frame fa: CGRect, radius: Double, dark: Bool, key: Bool,
-                                                   pressScale ps: Double, glowOpacity: Double, glowSize: Double, glowCenter: CGPoint, bigGlowOpacity: Double) -> CGImage? {
-        guard #available(macOS 10.14, *), let pipelines = LoomMetalGlassPipelines.shared else { return nil }
-        let W = backdrop.width, H = backdrop.height, k = Double(W) / Double(canvas.width)
-        guard let ctx = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: W * 4, space: LoomRasterSpace.sRGB,
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue) else { return nil }
-        ctx.draw(backdrop, in: CGRect(x: 0, y: 0, width: W, height: H))
-        let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: W, height: H, mipmapped: false)
-        d.usage = [.shaderRead, .renderTarget]
-        guard let data = ctx.data, let tex = pipelines.device.makeTexture(descriptor: d) else { return nil }
-        tex.replace(region: MTLRegionMake2D(0, 0, W, H), mipmapLevel: 0, withBytes: data, bytesPerRow: ctx.bytesPerRow)
-        let w = fa.width * CGFloat(ps), h = fa.height * CGFloat(ps)
-        let fr = CGRect(x: fa.minX - (w - fa.width) / 2, y: fa.minY - (h - fa.height) / 2, width: w, height: h)
-        var look = MetalGlassLook()
-        look.dark = dark
-        look.keyWindow = key
-        var scene = look.recipe(smoothness: 8).scene(canvas: [Double(canvas.width), Double(canvas.height)], scale: k,
-                                                     elements: [([Double(fr.minX), Double(fr.minY), Double(fr.width), Double(fr.height)], radius * ps)], layerScale: ps)
-        scene.renderOptions.targetGamma = 2.2
-        let pyramid = MetalGlassPyramidPlan(scene: scene)
-        let plan = LoomMetalGlassGroup.Plan(root: scene, scene: scene, pyramid: pyramid, geometry: pyramid.geometry, canvas: CGRect(origin: .zero, size: canvas),
-                                            originPixels: [0, 0], rootPixels: [W, H], width: W, height: H)
-        var st = MetalGlassPress.State(scale: ps, glowCenter: glowCenter, glowSize: glowSize, glowOpacity: glowOpacity, bigGlowOpacity: bigGlowOpacity, active: true)
-        st.glowBaseSize = MetalGlassPress.glowSide(width: Double(fa.width), height: Double(fa.height))
-        let composite = pipelines.render(plan, backdrop: tex, overlay: nil, keepComposite: true, press: [GlassProgramPress(state: st, frame: fr, radius: radius * ps, dark: dark)], content: { cb, out in
-            let map: (CGPoint) -> CGPoint = { CGPoint(x: fr.minX + $0.x * CGFloat(ps), y: fr.minY + $0.y * CGFloat(ps)) }
-            return LoomGlassSegmentedRenderer.glows(st, shape: fr, map: map, scale: ps, pipelines: pipelines, cb: cb, out: out, canvas: canvas,
-                                                    s: k, gamma: 2.2, radius: radius * ps, dark: dark)
-        })
-        return LoomShaders.readBack(composite)
-    }
-}
-
 final class LoomMetalGlass {
     static var enabled = ProcessInfo.processInfo.environment["TG_LOOM_METAL_GLASS"] == "1" || LoomGlassBackends.shared.isRequestedByEnvironment
     static var reduceTransparency: () -> Bool = { LoomAccessibilityDisplay.reduceTransparency() }
@@ -100,8 +30,6 @@ final class LoomMetalGlass {
     static var stillKey = true
     static var clock: (() -> Double)?
     static var frameGrid: MetalGlassSegmentedLens.FrameGrid?
-    static var platterPressLead: Double?
-    static var hidStallRepeat: Bool?
     static var workingSpace: CGColorSpace?
     static var usable: Bool {
         guard enabled, !reduceTransparency() else { return false }
@@ -360,21 +288,25 @@ final class LoomMetalGlassGroup {
         return plan
     }
 
+    private static func hash(_ c: CALayer, into h: inout Hasher) -> Bool {
+        h.combine(ObjectIdentifier(c))
+        h.combine(c.position.x)
+        h.combine(c.position.y)
+        h.combine(c.bounds.width)
+        h.combine(c.bounds.height)
+        h.combine(c.opacity)
+        h.combine(c.shownContents.map(ObjectIdentifier.init))
+        h.combine(c.backgroundColor)
+        if !CATransform3DIsIdentity(c.transform) { h.combine(transform: c.transform) }
+        if let live = c as? LiveTextLayer { h.combine(live.version) }
+        return c.animationKeys()?.isEmpty == false
+    }
+
     static func hashContent(_ layer: CALayer, skipping output: CALayer, into h: inout Hasher) -> Bool {
         var active = false
         func visit(_ l: CALayer) {
             for c in l.sublayers ?? [] where c !== output && !c.isHidden {
-                h.combine(ObjectIdentifier(c))
-                h.combine(c.position.x)
-                h.combine(c.position.y)
-                h.combine(c.bounds.width)
-                h.combine(c.bounds.height)
-                h.combine(c.opacity)
-                h.combine(c.shownContents.map(ObjectIdentifier.init))
-                h.combine(c.backgroundColor)
-                if !CATransform3DIsIdentity(c.transform) { h.combine(transform: c.transform) }
-                if let live = c as? LiveTextLayer { h.combine(live.version) }
-                if c.animationKeys()?.isEmpty == false { active = true }
+                if hash(c, into: &h) { active = true }
                 visit(c)
             }
         }
@@ -451,20 +383,10 @@ final class LoomMetalGlassGroup {
                 }
                 let check = limit.excludes(c, in: l, clip: clip)
                 if check.skip { continue }
-                h.combine(ObjectIdentifier(c))
-                h.combine(c.position.x)
-                h.combine(c.position.y)
-                h.combine(c.bounds.width)
-                h.combine(c.bounds.height)
+                if hash(c, into: &h) { active = true }
                 h.combine(c.bounds.minX)
                 h.combine(c.bounds.minY)
-                h.combine(c.opacity)
-                h.combine(c.shownContents.map(ObjectIdentifier.init))
-                h.combine(c.backgroundColor)
-                if !CATransform3DIsIdentity(c.transform) { h.combine(transform: c.transform) }
-                if let live = c as? LiveTextLayer { h.combine(live.version) }
                 if let shape = c as? CAShapeLayer { h.combine(shape.path.map(ObjectIdentifier.init)); h.combine(shape.fillColor) }
-                if c.animationKeys()?.isEmpty == false { active = true }
                 visit(c, check.clip)
             }
         }
@@ -635,12 +557,11 @@ final class LoomMetalGlassGroup {
             self.lastGPUSeconds = seconds
             guard ok, let owner, let root, self.owner === owner else { return }
             for (glass, highlight) in zip(self.current, highlights) { glass.shownHighlight = highlight }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             frame.present(on: self.output)
             self.place(plan, owner: owner, root: root, scale: scale, live: true)
             showIcons()
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }) != nil else {
             drawState.rejectSubmission()
             (latest, targets.next) = before
@@ -701,9 +622,7 @@ extension LoomMetalGlassGroup.Plan {
 
 extension CALayer: TabInkLayer {}
 
-final class LoomInkedIconMask: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomInkedIconMask: LoomActionlessCALayer {}
 
 extension LoomTabIconInk where Layer == CALayer {
     convenience init() {
@@ -913,9 +832,9 @@ final class LoomMetalGlassBatch {
             let ok = cb.error == nil
             let seconds = cb.loomGPUSeconds / Double(max(1, done.count))
             DispatchQueue.main.async {
-                CATransaction.begin()
+                LoomLayerTransaction.begin()
                 for completion in done { completion(ok, seconds) }
-                CATransaction.commit()
+                LoomLayerTransaction.commit()
             }
         }
         pipelines.submit(cb, holding: held)
@@ -1116,15 +1035,7 @@ final class LoomMetalGlassPipelines {
             d.colorAttachments[1].pixelFormat = overlay
             if writesOverlay { a.writeMask = [] } else { d.colorAttachments[1].writeMask = [] }
         }
-        if blend {
-            a.isBlendingEnabled = true
-            a.rgbBlendOperation = .add
-            a.alphaBlendOperation = .add
-            a.sourceRGBBlendFactor = .one
-            a.sourceAlphaBlendFactor = .one
-            a.destinationRGBBlendFactor = .oneMinusSourceAlpha
-            a.destinationAlphaBlendFactor = .oneMinusSourceAlpha
-        }
+        if blend { a.blendOver() }
         guard let p = try? device.makeRenderPipelineState(descriptor: d) else { return nil }
         pipelines[key] = p
         return p
@@ -1208,6 +1119,20 @@ final class LoomMetalGlassPipelines {
         cb.commit()
         if let delay = release.used(at: CACurrentMediaTime(), delay: LoomMetalGlassPipelines.idleRelease) { scheduleRelease(after: delay) }
         return serial
+    }
+
+    private func finish(_ cb: MTLCommandBuffer, _ out: MTLTexture, _ completion: ((Bool, Double) -> Void)?) -> MTLTexture? {
+        guard let completion else {
+            finish(cb)
+            return cb.error == nil ? out : nil
+        }
+        cb.addCompletedHandler { done in
+            let ok = done.error == nil
+            let seconds = done.loomGPUSeconds
+            DispatchQueue.main.async { completion(ok, seconds) }
+        }
+        submit(cb)
+        return out
     }
 
     func finish(_ cb: MTLCommandBuffer) {
@@ -1357,11 +1282,7 @@ final class LoomMetalGlassPipelines {
             guard let made else { return nil }
             fields.append(made)
         }
-        let rp = MTLRenderPassDescriptor()
-        rp.colorAttachments[0].texture = a
-        rp.colorAttachments[0].loadAction = .clear
-        rp.colorAttachments[0].clearColor = MTLClearColor(red: clamp, green: 0, blue: 0, alpha: 0)
-        rp.colorAttachments[0].storeAction = .store
+        let rp = MTLRenderPassDescriptor(clearing: a, to: MTLClearColor(red: clamp, green: 0, blue: 0, alpha: 0))
         guard let clear = cb.makeRenderCommandEncoder(descriptor: rp) else { return nil }
         clear.endEncoding()
         let sides = [a, b]
@@ -1395,11 +1316,7 @@ final class LoomMetalGlassPipelines {
     func capture(origin: CGPoint, width: Int, height: Int, scale: CGFloat, background: CGColor, space: CGColorSpace, owner: AnyObject? = nil, make: () -> CALayer) -> MTLTexture? {
         guard let texture = cached("backdrop.\(owner.map { ObjectIdentifier($0).hashValue } ?? 0)", width, height, .bgra8Unorm), let clear = queue.makeCommandBuffer() else { return nil }
         let color = LoomCaptureClear(background.converted(to: space, intent: .defaultIntent, options: nil)?.components)
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = texture
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .store
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(color.red, color.green, color.blue, color.alpha)
+        let pass = MTLRenderPassDescriptor(clearing: texture, to: MTLClearColorMake(color.red, color.green, color.blue, color.alpha))
         guard let encoder = clear.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         encoder.endEncoding()
         clear.commit()
@@ -1412,21 +1329,20 @@ final class LoomMetalGlassPipelines {
             renderer = r
             rendererSpace = space
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         let root = make()
         root.isGeometryFlipped = false
         let canvas = LoomElementCapture.canvas(root, layout: LoomCaptureCanvas(width: width, height: height, scale: scale), origin: origin)
         r.layer = canvas
         r.bounds = canvas.bounds
-        CATransaction.commit()
-        CATransaction.flush()
+        LoomLayerTransaction.commit()
+        LoomLayerTransaction.flush()
         r.beginFrame(atTime: CACurrentMediaTime(), timeStamp: nil)
         r.addUpdate(r.bounds)
         r.render()
         r.endFrame()
         r.layer = nil
-        CATransaction.flush()
+        LoomLayerTransaction.flush()
         return texture
     }
 
@@ -1466,17 +1382,7 @@ final class LoomMetalGlassPipelines {
             batch.completions.append(completion)
             return out
         }
-        if let completion {
-            cb.addCompletedHandler { done in
-                let ok = done.error == nil
-                let seconds = done.loomGPUSeconds
-                DispatchQueue.main.async { completion(ok, seconds) }
-            }
-            submit(cb)
-            return out
-        }
-        finish(cb)
-        return cb.error == nil ? out : nil
+        return finish(cb, out, completion)
     }
 
     func crop(_ cb: MTLCommandBuffer, from src: MTLTexture, at o: [Int], width: Int, height: Int, owner: AnyObject) -> MTLTexture? {
@@ -1942,10 +1848,9 @@ extension Renderer {
         if m.glowsOnly, st != nil, st == m.pressState { return }
         if !m.glowsOnly {
             let base = m.restTransform ?? l.transform
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             l.transform = st.map { CATransform3D($0.transform(size: l.bounds.size, anchor: l.anchorPoint, rest: LoomTransform3D(base))) } ?? base
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
         }
         m.pressState = st
         m.group?.dirty = true
@@ -2194,17 +2099,7 @@ extension LoomMetalGlassPipelines {
         guard let out = keepComposite ? device.makeTexture(descriptor: LoomMetalGlassPipelines.surfaceDescriptor(w, h)) : cached("control.composite", w, h, .bgra8Unorm),
               copy(cb, from: backdrop, to: out), content(cb, out) else { return nil }
         if let overlay, !diff(cb, composite: out, backdrop: backdrop, into: overlay, keep: keep) { return nil }
-        if let completion {
-            cb.addCompletedHandler { done in
-                let ok = done.error == nil
-                let seconds = done.loomGPUSeconds
-                DispatchQueue.main.async { completion(ok, seconds) }
-            }
-            submit(cb)
-            return out
-        }
-        finish(cb)
-        return cb.error == nil ? out : nil
+        return finish(cb, out, completion)
     }
 }
 
@@ -2490,8 +2385,6 @@ extension LoomGlassWarmUp {
 final class LoomGlassGPUI {
     private let renderer: ValueTransformer
     private var stats = LoomGlassDrawStats()
-    var draws: Int { stats.draws }
-    var misses: Int { stats.misses }
 
     init?(_ renderer: ValueTransformer) {
         guard (renderer.transformedValue(["glass"]) as? NSNumber)?.boolValue == true else { return nil }

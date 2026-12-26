@@ -5,23 +5,6 @@ import XCTest
 @testable import Loom2D
 
 final class ConfettiTests: XCTestCase {
-    private func sequence(_ values: [Float]) -> () -> Float {
-        var index = 0
-        return {
-            let value = values[index % values.count]
-            index += 1
-            return value
-        }
-    }
-
-    private func seeded(_ seed: UInt32) -> () -> Float {
-        var state = seed
-        return {
-            state = state &* 1664525 &+ 1013904223
-            return Float(state >> 8) / Float(1 << 24)
-        }
-    }
-
     func testConfettiCountsKeepTheirDefaultsAndBounds() {
         XCTAssertEqual(P2Confetti.burstCount, 80)
         XCTAssertEqual(P2Confetti.confettiCount, 150)

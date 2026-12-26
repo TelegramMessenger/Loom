@@ -63,13 +63,8 @@ final class EditorDiagnosticRangesTests: XCTestCase {
 
     func testReopeningDiagnosticsUsesQuickFixesForTheCurrentSourceAndRows() throws {
         _ = NSApplication.shared
-        let suite = "EditorDiagnosticRangesTests.\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
         let source = #"Text("Café").frame(width: 40).padding(2)"#
-        var config = LoomEditorConfiguration(title: "Diagnostics", source: source, context: LoomUIContext(theme: .light, localize: { $0 }))
-        config.layoutStore = LoomEditorLayoutStore(defaults: defaults)
-        let editor = LoomEditorView(config, frame: NSRect(x: 0, y: 0, width: 1240, height: 800), backgroundCompilation: true)
+        let editor = try LoomEditorView(editorConfiguration("Diagnostics", source), frame: NSRect(x: 0, y: 0, width: 1240, height: 800), backgroundCompilation: true)
         let padding = try XCTUnwrap(source.range(of: ".padding"))
         let column = source.distance(from: source.startIndex, to: padding.lowerBound) + 1
         let warning = LoomCompilation.Failure(message: "padding after a fixed .frame", line: 1, column: column)

@@ -1,4 +1,3 @@
-import CLoomHost
 @testable import LoomDesktop
 @testable import LoomRenderer
 import LoomCompiler
@@ -13,11 +12,7 @@ final class NaturalTextAlignmentTests: XCTestCase {
         var link = CGRect.null
     }
 
-    override func setUpWithError() throws {
-        let image = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: image) }
-        XCTAssertTrue(loom_host_capture(image.path, 16, 16, 1, { _, _, _, _ in }, { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-    }
+    override func setUp() { prepareDesktopText() }
 
     private func show(_ lines: [String], _ modifiers: String, rightToLeft: Bool = false) throws -> (shown: Shown, screen: Screen) {
         let source = "VStack(alignment: .leading) { Text(spans: [\(lines.joined(separator: #", ["text": "\n"], "#))]).font(size: 13)\(modifiers) }.onLink { emit(\"open\", url) }"
@@ -58,8 +53,7 @@ final class NaturalTextAlignmentTests: XCTestCase {
         screen.emitted = { opened.append(([$0] + $1.map(\.text)).joined(separator: " ")); return true }
         for frame in [leading, natural.link] {
             let point = CGPoint(x: frame.midX, y: frame.midY)
-            screen.down(point, button: 0, clicks: 1, modifiers: 0)
-            screen.up(point, button: 0, clicks: 1, modifiers: 0)
+            screen.click(point)
         }
         XCTAssertEqual(opened, ["open home"])
     }

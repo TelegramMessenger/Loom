@@ -1,14 +1,16 @@
 # Loom Demo tools
 
-The Demo browser: the editor browser over `LoomGallery`, with a working page for every developer pane (properties, state, events, tree, journal, profile, preview settings, accessibility, store, sources, timers, bytecode, diagnostics, snapshots, record and replay, agent console). Read it to learn a pane by trying it, or to open the gallery from a host. The pages of examples are listed in [editor.md](editor.md#demo-gallery).
+The Demo pages of `LoomGallery`, a working page for every developer pane (properties, state, events, tree, journal, profile, preview settings, accessibility, store, sources, timers, bytecode, diagnostics, snapshots, record and replay, agent console). Read it to learn a pane by trying it, or to open the gallery from a host. The pages of examples are listed in [editor.md](editor.md#demo-gallery).
 
 ```swift
 LoomEditorView.openDemo = {
-    _ = LoomEditorBrowserWindow.present(title: "Loom Demo", items: LoomGallery.browserItems(context: { context }, prelude: prelude, completion: LoomCompletionData()))
+    if let page = LoomGallery.page("state") {
+        LoomEditorWindow.present(LoomGallery.configuration(page, context: context, prelude: prelude, completion: LoomCompletionData()))
+    }
 }
 ```
 
-The browser lives in `Sources/LoomTools/Gallery/`; a host opens it from its developer screen, normally in Debug builds only. Setting `LoomEditorView.openDemo` also shows a **Demo** button in the editor's top bar. The preview toolbar has **Inspect**, width, theme, a tool picker, and **Reset state**. The picker displays the current pane’s name. The sidebar’s **Developer tools** section contains a working page for every pane. The sidebar filter also searches those descriptions. Filtering keeps the existing sidebar rows when the matching pages and section visibility stay the same.
+The pages live in `Sources/LoomTools/Gallery/`; a host opens them from its developer screen, normally in Debug builds only. Setting `LoomEditorView.openDemo` also shows a **Demo** button in the editor's top bar. The preview toolbar has **Inspect**, width, theme, a tool picker, and **Reset state**. The picker displays the current pane’s name.
 
 | Pane | Demo page | Try it |
 |---|---|---|
@@ -38,12 +40,6 @@ Capture includes the Loom preview’s rendered layers and its visible AppKit con
 On macOS 10.15 and later, the default Demo browser resolves the Loom-demo commit before downloading. It fetches manifests and referenced files from that commit and stores the revision and SHA-256 file digests with the staged installation. When the same commit is returned on a later refresh, the browser checks both manifests and all referenced files against the stored digests before reusing the catalog. A missing or changed file triggers a fresh download. A failed or cancelled download leaves the previous catalog available.
 
 If the commit lookup is unavailable, the browser uses the regular branch download. This is also the download path on earlier macOS versions and for custom download URLs. Set `LOOM_DEMOS_DIR` to read demos from a local checkout.
-
-## Page switching
-
-The browser keeps the four most recently used editors warm, including their text selection, runtime, scroll position and rendered preview. It keeps up to 16 recent successful compilations per browser. Edits invalidate the compiled entry and retain the draft for the life of the window. A cold browser page compiles on a background worker while the current preview remains visible. The compiler reuses the parsed prelude when its source matches. An unsuccessful edit leaves the warm editor’s last working preview in place.
-
-Inactive pages stop live source subscriptions and cancel timers and awaits. Returning to a warm page restarts its sources with the retained runtime. A host can invalidate the Demo cache when its data changes, for example when the signed-in account changes.
 
 ## Rules and pitfalls
 

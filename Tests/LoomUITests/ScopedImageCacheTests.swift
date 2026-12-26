@@ -6,7 +6,7 @@ private final class CacheClock {
     var now: CFAbsoluteTime = 1000
 }
 
-private func pixels(_ image: CGImage) -> Data {
+private func bytesOf(_ image: CGImage) -> Data {
     (image.dataProvider?.data as Data?) ?? Data()
 }
 
@@ -41,7 +41,7 @@ final class ScopedImageCacheTests: XCTestCase {
 
     private func insert(_ cache: LoomScopedImageCache, key: Int, side: Int = 128) -> Data {
         let image = filledImage(side: side, seed: UInt8(key % 250))
-        let bytes = pixels(image)
+        let bytes = bytesOf(image)
         cache.setImage(image, sampleBuffer: nil, forKey: key)
         return bytes
     }
@@ -97,7 +97,7 @@ final class ScopedImageCacheTests: XCTestCase {
             XCTAssertEqual(cache.residentCost, 0)
             guard let restored = cache.image(forKey: 1) else { continue }
             XCTAssertFalse(cache.isVolatile(forKey: 1))
-            XCTAssertEqual(pixels(restored.0), original)
+            XCTAssertEqual(bytesOf(restored.0), original)
             XCTAssertEqual(cache.residentCost, original.count)
             return
         }
@@ -125,7 +125,7 @@ final class ScopedImageCacheTests: XCTestCase {
         XCTAssertNil(cache.image(forKey: 1))
         XCTAssertEqual(cache.count, 0)
         let refilled = insert(cache, key: 1)
-        XCTAssertEqual(cache.image(forKey: 1).map { pixels($0.0) }, refilled)
+        XCTAssertEqual(cache.image(forKey: 1).map { bytesOf($0.0) }, refilled)
     }
 
     func testSmallEntriesShareRegionsAndComeBackIdentical() {
@@ -137,7 +137,7 @@ final class ScopedImageCacheTests: XCTestCase {
         XCTAssertEqual(cache.volatileCount, 120)
         XCTAssertLessThanOrEqual(cache.volatileRegionCount, 120 * 32 * 32 * 4 / LoomPurgeableImages.sharedRegionLimit + 1)
         for key in [0, 57, 119] {
-            XCTAssertEqual(cache.image(forKey: key).map { pixels($0.0) }, originals[key])
+            XCTAssertEqual(cache.image(forKey: key).map { bytesOf($0.0) }, originals[key])
         }
         cache.simulatePurge(forKey: 1)
         XCTAssertNil(cache.image(forKey: 1))
@@ -171,8 +171,7 @@ final class ScopedImageCacheTests: XCTestCase {
         let image = filledImage(side: 8, seed: 3)
         cache.setImage(image, sampleBuffer: nil, forKey: 1)
         autoreleasepool {
-            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: .borderless, backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false
+            let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 100, height: 100), deferred: true)
             let scroll = NSScrollView(frame: window.contentView!.bounds)
             let row = NSView(frame: NSRect(x: 0, y: 0, width: 10, height: 10))
             scroll.documentView = row
@@ -198,7 +197,7 @@ final class ScopedImageCacheTests: XCTestCase {
     func testConcurrentAccessKeepsPixelsIntact() {
         let clock = CacheClock()
         let cache = makeCache(clock, countLimit: 40, byteLimit: 64 * 64 * 4 * 32)
-        let originals = (0..<64).map { pixels(filledImage(side: 64, seed: UInt8($0))) }
+        let originals = (0..<64).map { bytesOf(filledImage(side: 64, seed: UInt8($0))) }
         DispatchQueue.concurrentPerform(iterations: 8) { worker in
             for step in 0..<400 {
                 let key = (worker * 31 + step * 7) % 64
@@ -207,7 +206,7 @@ final class ScopedImageCacheTests: XCTestCase {
                 case 1: _ = cache.removeUnused()
                 default:
                     if let image = cache.image(forKey: key) {
-                        XCTAssertEqual(pixels(image.0), originals[key])
+                        XCTAssertEqual(bytesOf(image.0), originals[key])
                     }
                 }
             }
@@ -216,13 +215,13 @@ final class ScopedImageCacheTests: XCTestCase {
     func testParkedImagesStayOutOfTheFootprint() throws {
         let images = (0..<24).map { filledImage(side: 512, seed: UInt8($0)) }
         let bytes = images.count * 512 * 512 * 4
-        let sources = images.map { ($0, pixels($0)) }
+        let sources = images.map { ($0, bytesOf($0)) }
         guard let before = footprintBytes() else { throw XCTSkip("footprint is unavailable") }
         let stores = sources.compactMap { LoomPurgeableImages(copying: [$0]) }
         guard let after = footprintBytes() else { throw XCTSkip("footprint is unavailable") }
         XCTAssertEqual(stores.count, images.count)
         XCTAssertLessThan(after - before, bytes / 10, "parked copies of \(bytes >> 20) MB must not count")
-        let kept = zip(stores, sources).compactMap { store, source in store.makeImage().map { (pixels($0), source.1) } }
+        let kept = zip(stores, sources).compactMap { store, source in store.makeImage().map { (bytesOf($0), source.1) } }
         if kept.isEmpty { throw XCTSkip("the system took every parked image back") }
         for (parked, original) in kept { XCTAssertEqual(parked, original) }
     }

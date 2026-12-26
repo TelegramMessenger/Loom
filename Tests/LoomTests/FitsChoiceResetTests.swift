@@ -14,7 +14,7 @@ final class FitsChoiceResetTests: XCTestCase {
     }
 
     func testEmptiedFitsDropsItsChoice() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state c0 = 2
         VStack {
         ViewThatFits {
@@ -27,7 +27,6 @@ final class FitsChoiceResetTests: XCTestCase {
         }.frame(width: "50%")
         }
         """)
-        let runtime = LoomRuntime(document: document)
         let engine = LayoutEngine(measurer: Measurer())
         let size = CGSize(width: 90, height: 800)
         engine.layout(runtime.root, in: size)

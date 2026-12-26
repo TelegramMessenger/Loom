@@ -13,16 +13,12 @@ final class WindowInputTests: XCTestCase {
         on windowInput(kind, dx, dy, phase, precise, over, momentum) { emit("input", kind, dx, dy, phase, precise, over, momentum) }
         \(source)
         """), title: "", size: size, state: [:])
-        screen.emitted = { event, arguments in
-            self.events.append(((name.isEmpty ? [] : [name]) + (event == "input" ? [] : [event]) + arguments.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { event, arguments in self.events.append(((name.isEmpty ? [] : [name]) + (event == "input" ? [] : [event]) + arguments.map(\.text)).joined(separator: " ")) }
         return screen
     }
 
     private func press(_ screen: Screen, _ x: Double, _ y: Double, _ button: UInt32) {
-        screen.down(CGPoint(x: x, y: y), button: button, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: x, y: y), button: button, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: x, y: y), button: button)
     }
 
     func testWheelsAndClicksArriveBeforeTheirViewsGetThem() throws {

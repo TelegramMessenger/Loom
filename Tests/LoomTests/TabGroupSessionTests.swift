@@ -5,13 +5,8 @@ import XCTest
 final class TabGroupSessionTests: XCTestCase {
     private typealias Step = LoomTabGroupSession.Step
 
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
-        func imageSize(_ element: Element) -> CGSize { .zero }
-    }
-
     private final class Bar: LoomTabGroupSession {
-        private let engine = LayoutEngine(measurer: Measurer())
+        private let engine = LayoutEngine(measurer: ZeroMeasurer())
         private var steps: [Step] = []
         var page: LoomRuntime?
         var lens = Lens.flat

@@ -3,13 +3,6 @@ import XCTest
 @testable import LoomCore
 
 final class GameHotPathTests: XCTestCase {
-    func texts(_ e: Element) -> [String] {
-        var out: [String] = []
-        if e.kind == .text { out.append(e.style.text) }
-        for c in e.children { out += texts(c) }
-        return out
-    }
-
     func render(_ source: String, trust: LoomTrust = .app) throws -> (Document, LoomRuntime) {
         let doc = try LoomCompiler.compile(source)
         let back = try Document(data: doc.encoded())

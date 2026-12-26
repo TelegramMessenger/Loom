@@ -4,23 +4,11 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class SharedTransitionRuleTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class SharedTransitionRuleTests: LoomUITestCase {
     private func view(_ source: String, structural: Double = 0) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let view = try loomView(source, width: 200, height: 100)
         view.structuralAnimation = structural
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
+        shown(view)
         CATransaction.flush()
         return view
     }

@@ -80,12 +80,8 @@ private extension Instr {
 
 private extension ActionOp {
     var emits: Bool {
-        switch self {
-        case .emit: return true
-        case let .animate(_, ops), let .timer(_, _, _, _, ops): return ops.contains(where: \.emits)
-        case let .ifElse(_, then, otherwise): return then.contains(where: \.emits) || otherwise.contains(where: \.emits)
-        default: return false
-        }
+        if case .emit = self { return true }
+        return blocks.contains { $0.contains(where: \.emits) }
     }
 
     func renumbered(_ expression: (Int32) -> Int32, _ action: (Int32) -> Int32) -> ActionOp {

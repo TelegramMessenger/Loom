@@ -11,9 +11,7 @@ final class LoomTransformLayer: CATransformLayer {
     override func action(forKey event: String) -> CAAction? { NSNull() }
 }
 
-final class LoomMaskHostLayer: CALayer {
-    override func action(forKey event: String) -> CAAction? { NSNull() }
-}
+final class LoomMaskHostLayer: LoomActionlessCALayer {}
 
 final class LoomSurface {
     var replicator: LoomReplicatorLayer?
@@ -314,11 +312,7 @@ extension Renderer {
         }
         emitter.birthRate = 0
         if effectBudget != nil, !emitterGate.take((hostView as? LoomView)?.userActions ?? 0) { return }
-        let a = CABasicAnimation(keyPath: "birthRate")
-        a.fromValue = 1
-        a.toValue = 1
-        a.duration = max(0.02, seconds)
-        a.isRemovedOnCompletion = true
+        let a = CABasicAnimation("birthRate", from: 1, to: 1, seconds: max(0.02, seconds))
         emitter.add(a, forKey: Renderer.burstKey)
     }
 
@@ -570,11 +564,7 @@ extension Renderer {
             let from = previous ?? 0
             cubeSettles[id] = from
             let start = Renderer.cubePivoted(Renderer.cubeSublayerTransform(progress: from, direction: state.direction, half: half), dx: offset.dx, dy: offset.dy)
-            let settle = CABasicAnimation(keyPath: "sublayerTransform")
-            settle.fromValue = NSValue(caTransform3D: start)
-            settle.toValue = NSValue(caTransform3D: sublayer)
-            settle.duration = 0.25
-            settle.timingFunction = Renderer.cubeSettleCurve
+            let settle = CABasicAnimation("sublayerTransform", from: NSValue(caTransform3D: start), to: NSValue(caTransform3D: sublayer), seconds: 0.25, curve: Renderer.cubeSettleCurve)
             l.add(settle, forKey: "cube")
         } else if !state.settle {
             l.removeAnimation(forKey: "cube")
@@ -605,11 +595,7 @@ extension Renderer {
         let from = previous.map { state.faceOpacity(index, at: $0) } ?? opacity
         if l.modelOpacity != opacity { l.opacity = opacity }
         if animated, from != opacity {
-            let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = from
-            fade.toValue = opacity
-            fade.duration = 0.25
-            fade.timingFunction = Renderer.cubeFadeCurve
+            let fade = CABasicAnimation("opacity", from: from, to: opacity, seconds: 0.25, curve: Renderer.cubeFadeCurve)
             l.add(fade, forKey: "cubeFade")
         }
     }
@@ -634,10 +620,9 @@ public enum LoomLayerSnapshot {
             context.translateBy(x: 0, y: size.height)
             context.scaleBy(x: 1, y: -1)
         }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         draw(layer, in: context, scale: scale)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         return context.makeImage()
     }
 
@@ -816,13 +801,12 @@ public extension LoomLayerSnapshot {
 
     static func render(_ host: LoomLayerHost, in context: CGContext, at origin: CGPoint = .zero) {
         if host.hasPendingUpdate { host.updateNow() }
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         context.saveGState()
         context.translateBy(x: origin.x, y: origin.y)
         draw(host.layer, in: context, scale: host.scale, documentOrigin: origin)
         context.restoreGState()
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 }
 

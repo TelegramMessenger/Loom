@@ -4,15 +4,6 @@ import Foundation
 import XCTest
 
 final class TextMorphPlanTests: XCTestCase {
-    private final class FixedShaper: LoomTextShaper {
-        func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-            (0 ..< text.utf16.count).map { index in
-                let unit = (text as NSString).character(at: index)
-                return LoomGlyphCluster(range: NSRange(location: index, length: 1), advance: 10, rightToLeft: (0x0590 ... 0x08FF).contains(unit))
-            }
-        }
-    }
-
     #if canImport(AppKit) && canImport(CoreText)
     private let font = LoomFont.systemFont(ofSize: 13)
     #else

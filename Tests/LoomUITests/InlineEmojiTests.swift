@@ -60,17 +60,9 @@ final class InlineEmojiTests: XCTestCase {
     func render(_ source: String, images: LoomImageSource) throws -> (LoomView, NSWindow) {
         let doc = try Document(data: LoomCompiler.compile(source).encoded())
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 400, height: 200), images: images, rendersInitially: false)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
-    }
-
-    func text(_ view: LoomView) -> Element? {
-        var out: Element?
-        view.runtime.root.forEachDescendant { if $0.kind == .text, out == nil { out = $0 } }
-        return out
     }
 
     private final class DeferredImages: LoomImageSource {
@@ -176,7 +168,7 @@ final class InlineEmojiTests: XCTestCase {
 
             let (view, window) = try render("VStack { Text { Span(\"Hello there \(word)\"); Span(\"🤡\").emoji(\"5\"); Span(\" hello\") }.frame(width: 90) }", images: EmojiSource())
             defer { window.close() }
-            let box = try XCTUnwrap(self.text(view)?.textLayout as? TextBox)
+            let box = try XCTUnwrap(LoomUITests.text(view)?.textLayout as? TextBox)
             XCTAssertFalse(box.truncated)
             XCTAssertEqual(CTLineGetStringRange(box.lines[1]).location, 12, "the second line starts with the word")
             XCTAssertEqual(box.emojiRects().map(\.id), ["5"])
@@ -489,12 +481,10 @@ final class InlineEmojiTests: XCTestCase {
 
     func testEmojiKeepsItsImageUntilTheNewSizeArrives() throws {
         let source = DeferredImages()
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         state size = 13
         VStack { Text { Span("Status "); Span("⭐").emoji("1") }.font(size: size) }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 60), images: source)
-        view.updateNow()
+        """, width: 200, height: 60, images: source)
         let layer = try XCTUnwrap(text(view)?.renderObject as? TextLayer)
         let old = FakeImageSource.image("old size")
         try XCTUnwrap(source.updates.first)(old, false)
@@ -721,8 +711,7 @@ final class InlineEmojiTests: XCTestCase {
         let source = MediaSource()
         let doc = try Document(data: LoomCompiler.compile("VStack { Text { Span(\"a \"); Span(\"🤡\").emoji(\"lottie:x\") } }").encoded())
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: .zero, images: source)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 200), style: [.titled])
         window.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
         window.contentView?.addSubview(view)
         defer { window.contentView = nil; window.close() }

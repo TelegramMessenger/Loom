@@ -118,10 +118,7 @@ final class ShaderTime {
     fileprivate var fillMotion: FillMotion?
 
     static func of(_ e: Element) -> ShaderTime {
-        if let known = e.renderObject as? ShaderTime { return known }
-        let made = ShaderTime()
-        e.renderObject = made
-        return made
+        e.drawn(by: ShaderTime())
     }
 
     func sample(_ value: Value, running: Bool, in painter: Painter, start: Double = -.infinity, end: Double = .infinity) -> Bool {
@@ -337,8 +334,7 @@ extension Painter {
             return false
         }
         guard !c.t.area(bounds).shared(visible).isEmpty else { return false }
-        let batch = e.renderObject as? ShaderInstances ?? ShaderInstances()
-        e.renderObject = batch
+        let batch = e.drawn(by: ShaderInstances())
         return batch.draw(e, fields, self, c, bounds, radii)
     }
 

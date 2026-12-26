@@ -15,12 +15,6 @@ enum LoomShimmerLayout {
         let side: Int
 
         var bounds: CGRect { CGRect(x: 0, y: 0, width: side, height: side) }
-
-        var contentsCenter: CGRect {
-            let n = CGFloat(side)
-            let c = (n - 1) / 2
-            return CGRect(x: c / n, y: c / n, width: 1 / n, height: 1 / n)
-        }
     }
 
     struct BandBitmap: Equatable {

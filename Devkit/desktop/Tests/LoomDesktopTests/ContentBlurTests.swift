@@ -5,11 +5,7 @@ import XCTest
 
 final class ContentBlurTests: XCTestCase {
     private func shot(_ body: String) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile("ZStack { \(body) }.fillWidth().fillHeight()"), title: "", size: CGSize(width: 160, height: 100), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["blur.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData("ZStack { \(body) }.fillWidth().fillHeight()", CGSize(width: 160, height: 100))
     }
 
     func testEveryKindOfContentIsBlurred() throws {

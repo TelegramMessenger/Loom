@@ -22,9 +22,7 @@ final class WindowFramesStageTests: XCTestCase {
     override func tearDown() {
         (Desktop.drivesFrames, Desktop.front, Desktop.isHidden, Desktop.frameHost) = (false, nil, loom_window_hidden, Desktop.FrameHost())
         Screen.isWindowActive = isWindowActive
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (window, stage) = (nil, nil)
         super.tearDown()
     }
@@ -109,6 +107,8 @@ final class WindowFramesStageTests: XCTestCase {
         let other = try openOthers([true])[0]
         var hidden: Set<UInt32> = [0]
         Desktop.isHidden = { hidden.contains($0) }
+        XCTAssertTrue(LoomWindowFrames.driving(window) === Desktop.main.frames)
+        XCTAssertNil(LoomWindowFrames.driving(nil))
         Screen.isWindowActive = { false }
         Desktop.front = Desktop.main
         let link = LoomScreenFrames.shared.link(maxFps: 0) { _ in }
@@ -123,13 +123,11 @@ final class WindowFramesStageTests: XCTestCase {
 
     func testAHiddenWindowStopsTheLoadingRingUntilShownAgain() throws {
         let stage = try PaintStage("InfiniteProgress(nil).frame(width: 40, height: 40)")
-        let previous = RenderWindows.current
-        defer { RenderWindows.current = previous }
-        RenderWindows.current = HostWindow(id: 42)
+        hold(RenderWindows.current, HostWindow(id: 42)) { RenderWindows.current = $0 }
         Desktop.isHidden = { $0 == 42 }
-        XCTAssertNil(stage.frame(0))
+        XCTAssertNil(stage.frame(0) ?? stage.painter.paced)
         Desktop.isHidden = { _ in false }
-        XCTAssertEqual(stage.frame(1), 1.0 / 60)
+        XCTAssertEqual([stage.frame(1), stage.painter.paced], [nil, 1.0 / 60])
     }
 
     func testAWindowThatIsGoneAsksForNothing() throws {

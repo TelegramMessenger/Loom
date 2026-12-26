@@ -25,7 +25,6 @@ struct CheckWork {
     var layouts = 0
     var shapings = 0
     var paints = 0
-    var blurredArea: CGFloat = 0
 }
 
 struct CheckItem {

@@ -6,13 +6,12 @@ import XCTest
 
 final class ElementRasterTests: XCTestCase {
     func testAnElementRendersAloneAtTheRequestedScaleTopDown() throws {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         VStack(spacing: 0) {
             Rect().fill("#FF0000").frame(width: 30, height: 10).id("top")
             Rect().fill("#0000FF").frame(width: 30, height: 10).id("bottom")
         }
-        """), frame: CGRect(x: 0, y: 0, width: 30, height: 20), trust: .app)
-        view.updateNow()
+        """, width: 30, height: 20, trust: .app)
         CATransaction.flush()
         let (image, frame) = try XCTUnwrap(view.renderedImage(ofElement: "bottom", scale: 2))
         XCTAssertEqual(frame, CGRect(x: 0, y: 10, width: 30, height: 10))

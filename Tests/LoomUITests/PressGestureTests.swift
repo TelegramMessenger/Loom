@@ -4,16 +4,9 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class PressGestureTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
+final class PressGestureTests: LoomUITestCase {
     private func makeView() throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state downs = 0
         state ups = 0
         state lastX = -1.0
@@ -34,18 +27,7 @@ final class PressGestureTests: XCTestCase {
                 .id("target")
             Rect().frame(width: 80, height: 60).margin(leading: 250, top: 50).onTap { taps += 10 }.id("plain")
         }
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 400, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
-    }
-
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        """, width: 400, height: 300, encoded: true))
     }
 
     private func value(_ view: LoomView, _ name: String) -> Double {
@@ -73,14 +55,13 @@ final class PressGestureTests: XCTestCase {
             Rect().fill("#336699").frame(width: 200, height: 100).onTap { taps += 1 }\(cover)
         }
         """
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state text = ""
         state taps = 0
         state changes = 0
         \(inScroll ? "ScrollView { \(stack) }" : stack)
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        """, width: 200, height: 100)
+        let window = makeWindow(frame: view.frame, style: [.titled])
         let content = NSView(frame: view.frame)
         window.contentView = content
         content.addSubview(view)
@@ -146,8 +127,7 @@ final class PressGestureTests: XCTestCase {
         let down = try XCTUnwrap(NSEvent.mouseEvent(with: .leftMouseDown, location: view.convert(CGPoint(x: 130, y: 70), to: nil), modifierFlags: [.control], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
         view.mouseDown(with: down)
         XCTAssertEqual(value(view, "downs"), 0)
-        let plain = LoomView(document: try Document(data: LoomCompiler.compile("Rect().frame(width: 10, height: 10).onTap { }").encoded()), frame: NSRect(x: 0, y: 0, width: 40, height: 40))
-        plain.updateNow()
+        let plain = try rendered("Rect().frame(width: 10, height: 10).onTap { }", width: 40, height: 40, encoded: true)
         XCTAssertFalse(plain.runtime.pressHandlers)
         plain.pressBegin(at: CGPoint(x: 5, y: 5))
         XCTAssertNil(plain.gestures.press)

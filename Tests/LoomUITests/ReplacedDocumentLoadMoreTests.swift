@@ -16,8 +16,7 @@ final class ReplacedDocumentLoadMoreTests: XCTestCase {
             """)
         }
         let frame = NSRect(x: 0, y: 0, width: 300, height: 240)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let view = LoomView(document: try page("First screen"), frame: frame)
         window.contentView = view

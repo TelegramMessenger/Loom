@@ -79,13 +79,6 @@ final class NativeSlotRegistryTests: XCTestCase {
         }
     }
 
-    private final class Layer: LoomHostLayer {
-        var frame = CGRect.zero
-        var bounds = CGRect.zero
-        var isHidden = false
-        func removeFromSuperlayer() {}
-    }
-
     func testNestedLayoutWinsAndAReusedViewStaysWithItsNewOwner() throws {
         try checkHandoff(removeFirst: true)
         try checkHandoff(removeFirst: false)
@@ -143,7 +136,7 @@ final class NativeSlotRegistryTests: XCTestCase {
     }
 
     private final class Artwork: LoomLayerProvider {
-        let nativeContent: LoomHostLayer = Layer()
+        let nativeContent: LoomHostLayer = PlainHostLayer()
         weak var host: LoomHost?
         var source = ""
         func attached(to host: LoomHost?) { self.host = host }

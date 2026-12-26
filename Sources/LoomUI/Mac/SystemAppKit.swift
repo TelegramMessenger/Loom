@@ -90,8 +90,6 @@ extension LoomHapticTiming {
 }
 
 public final class LoomSystemHapticPerformer: LoomHapticPerformer {
-    public init() {}
-
     public func perform(_ kind: LoomHapticKind, timing: LoomHapticTiming) {
         NSHapticFeedbackManager.defaultPerformer.perform(kind.feedbackPattern, performanceTime: timing.performanceTime)
     }
@@ -231,34 +229,19 @@ public extension LoomScreenReport {
 }
 
 final class CheckboxLayer: LoomLayer {
-    final class Mark: CALayer, LoomCheckboxMark {
+    final class Mark: LoomActionlessCALayer, LoomCheckboxMark {
         static var motions = LoomCheckboxMotions<CAAnimation>()
-        private static let settlingDuration = spring().settlingDuration
-
-        private static func spring() -> CASpringAnimation {
-            let spring = CASpringAnimation(keyPath: LoomCheckboxTrack.transform.rawValue)
-            spring.mass = LoomCheckboxMotionPlan.mass
-            spring.stiffness = LoomCheckboxMotionPlan.stiffness
-            spring.damping = LoomCheckboxMotionPlan.damping
-            return spring
-        }
+        private static let settlingDuration = LoomBlobLayers.settlingDuration(mass: LoomCheckboxMotionPlan.mass, stiffness: LoomCheckboxMotionPlan.stiffness, damping: LoomCheckboxMotionPlan.damping)
 
         static func fade(from: Float, to: Float) -> CAAnimation {
-            let fade = CABasicAnimation(keyPath: LoomCheckboxTrack.opacity.rawValue)
-            fade.fromValue = from
-            fade.toValue = to
-            fade.duration = LoomCheckboxMotionPlan.fadeDuration
-            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            let fade = CABasicAnimation(LoomCheckboxTrack.opacity.rawValue, from: from, to: to, seconds: LoomCheckboxMotionPlan.fadeDuration, curve: .init(name: .easeOut))
             return fade
         }
 
         static func bounce(from: LoomTransform3D, to: LoomTransform3D) -> CAAnimation {
-            let bounce = spring()
-            bounce.duration = settlingDuration
+            let bounce = CASpringAnimation(LoomCheckboxTrack.transform.rawValue, mass: LoomCheckboxMotionPlan.mass, stiffness: LoomCheckboxMotionPlan.stiffness, damping: LoomCheckboxMotionPlan.damping,
+                                           from: NSValue(caTransform3D: CATransform3D(from)), to: NSValue(caTransform3D: CATransform3D(to)), seconds: settlingDuration)
             bounce.speed = LoomCheckboxMotionPlan.springSpeed(settlingDuration: settlingDuration)
-            bounce.timingFunction = CAMediaTimingFunction(name: .linear)
-            bounce.fromValue = NSValue(caTransform3D: CATransform3D(from))
-            bounce.toValue = NSValue(caTransform3D: CATransform3D(to))
             return bounce
         }
 
@@ -275,7 +258,6 @@ final class CheckboxLayer: LoomLayer {
         func plays(_ track: LoomCheckboxTrack) -> Bool { animation(forKey: track.rawValue) != nil }
         func play(_ motion: CAAnimation, on track: LoomCheckboxTrack) { add(motion, forKey: track.rawValue) }
         func stop() { removeAllAnimations() }
-        override func action(forKey event: String) -> CAAction? { NSNull() }
     }
 
     let mark = Mark()

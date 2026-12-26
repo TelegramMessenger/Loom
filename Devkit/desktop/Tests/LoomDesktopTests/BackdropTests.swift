@@ -1,6 +1,5 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomGeometry
@@ -14,10 +13,7 @@ final class BackdropTests: XCTestCase {
     private func shot(_ modifiers: String, under content: String = "Text(\"Behind\").font(30)", night: Bool = false) throws -> Data {
         let body = "ZStack { Rect().gradient(colors: [\"#ff0000\", \"#0000ff\"], angle: 0).frame(width: 160, height: 100) \(content) Rect().frame(width: 120, height: 80)\(modifiers) }.fillWidth().fillHeight()"
         let screen = try Screen(document: LoomCompiler.compile(body), title: "", size: CGSize(width: 160, height: 100), state: [:], palette: Palette(file: nil, name: night ? "Night" : "Day"))
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["backdrop.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(screen)
     }
 
     func testMaterialsReadTheirBlurAndTones() throws {
@@ -72,9 +68,7 @@ final class BackdropTests: XCTestCase {
     }
 
     func testReducedTransparencyDrawsThePlateInPlaceOfTheBlur() throws {
-        let reduced = GlassSetting.systemReducesTransparency
-        defer { GlassSetting.systemReducesTransparency = reduced }
-        GlassSetting.systemReducesTransparency = false
+        hold(GlassSetting.systemReducesTransparency, false) { GlassSetting.systemReducesTransparency = $0 }
         let blur = try shot(".backdrop(blur: 6)"), live = try shot(".backdrop(material: \"ultraDark\")")
         GlassSetting.systemReducesTransparency = true
         XCTAssertNotEqual(try shot(".backdrop(material: \"ultraDark\")"), live)

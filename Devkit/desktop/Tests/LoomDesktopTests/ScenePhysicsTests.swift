@@ -39,10 +39,7 @@ final class ScenePhysicsTests: XCTestCase {
         }.frame(width: 96, height: 96)
         """)
         var events: [String] = []
-        screen.emitted = { name, args in
-            events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in events.append(([name] + args.map(\.text)).joined(separator: " ")) }
         let scenes = try XCTUnwrap(screen.scenes)
         let initial = try XCTUnwrap(scenes.picture(0)).pixels
         XCTAssertTrue(scenes.isRunning)
@@ -148,10 +145,7 @@ final class ScenePhysicsTests: XCTestCase {
         }
         """)
         var arrivals: [String] = []
-        screen.emitted = { name, args in
-            arrivals.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
+        screen.hear { name, args in arrivals.append(([name] + args.map(\.text)).joined(separator: " ")) }
         let scenes = try XCTUnwrap(screen.scenes)
         func play(_ seconds: Int) {
             let start = screen.clock.advanced
@@ -164,8 +158,7 @@ final class ScenePhysicsTests: XCTestCase {
         play(2)
         XCTAssertFalse(scenes.isRunning)
         let resting = try XCTUnwrap(scenes.picture(0)).pixels
-        screen.down(CGPoint(x: 48, y: 86), button: 0, clicks: 1, modifiers: 0)
-        screen.up(CGPoint(x: 48, y: 86), button: 0, clicks: 1, modifiers: 0)
+        screen.click(CGPoint(x: 48, y: 86))
         screen.frame(screen.size, scale: 1, time: screen.clock.advanced)
         XCTAssertTrue(scenes.isRunning)
         play(8)

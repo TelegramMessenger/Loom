@@ -10,7 +10,6 @@ public struct MetalGlassLensStretchLaw: Sendable {
     public var stiffness = 200.0
     public var dampingFraction = 0.56
     public var quantum = 1.0 / 300
-    public init() {}
 }
 
 struct MetalGlassLensStretch {

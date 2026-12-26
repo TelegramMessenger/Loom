@@ -1,7 +1,6 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
@@ -39,20 +38,11 @@ final class HostedEditorMenuTests: XCTestCase {
 
     override func tearDown() {
         editor.detach()
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (window, stage, view, editor) = (nil, nil, nil, nil)
     }
 
-    private func settle() {
-        for _ in 0..<4 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
-    }
+    private func settle() { stageFrames(size, 4, step: 0.5) }
 
     private func write(_ text: String, selecting selection: NSRange) {
         editor.setAttributedText(NSAttributedString(string: text, attributes: editor.typingAttributes))

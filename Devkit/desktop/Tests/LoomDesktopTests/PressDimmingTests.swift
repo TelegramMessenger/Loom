@@ -4,15 +4,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PressDimmingTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 100), point = CGPoint(x: 100, y: 50)
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { _, _ in true }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
+final class PressDimmingTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 100) }
+    private let point = CGPoint(x: 100, y: 50)
 
     private func pressed(_ modifiers: String, reducesMotion: Bool = false) throws -> Double {
         let screen = try open("ZStack { Image(\"face\").frame(width: 100, height: 40) }.fillWidth().fillHeight()\(modifiers).onTap {}")

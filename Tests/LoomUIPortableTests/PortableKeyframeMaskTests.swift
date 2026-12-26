@@ -6,28 +6,13 @@ import LoomCore
 @testable import LoomUI
 import XCTest
 
-final class PortableKeyframeMaskTests: XCTestCase {
-    private var now = 0.0
+final class PortableKeyframeMaskTests: HeldMotionTestCase {
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private let red = LoomColor(red: 1, green: 0, blue: 0, alpha: 1)
 
-    override func setUp() {
-        super.setUp()
-        now = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in self.now }
-    }
-
     override func tearDown() {
         window.root.subviews.forEach { $0.removeFromSuperview() }
-        now += 1000
-        LoomHostMotion.advance(to: now)
-        LoomHostMotion.now = { LoomHostClock.now }
         super.tearDown()
-    }
-
-    private func pass(_ seconds: Double) {
-        now += seconds
-        LoomHostMotion.advance(to: now)
     }
 
     private func page(_ frame: CGRect = CGRect(x: 20, y: 10, width: 100, height: 80)) -> LoomHostView {

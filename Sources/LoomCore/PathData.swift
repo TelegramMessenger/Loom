@@ -17,107 +17,10 @@ public enum LoomPathData {
 
     public static func parse(_ data: String, into path: LoomPathSink) -> Bool {
         guard data.utf8.count <= 64 << 10 else { return false }
-        var scanner = SVGPathScanner(Array(data.utf8))
-        var isEmpty = true
-        var command: UInt8 = 0
-        var point = CGPoint.zero
-        var start = CGPoint.zero
-        var cubicControl: CGPoint?
-        var quadControl: CGPoint?
-        var closed = false
-        while scanner.skipSeparators() {
-            if let letter = scanner.command() {
-                command = letter
-            } else if command == 0 || command == UInt8(ascii: "Z") || command == UInt8(ascii: "z") {
-                return false
-            }
-            let relative = command >= UInt8(ascii: "a")
-            let kind = relative ? command - 32 : command
-            func pair() -> CGPoint? {
-                guard let x = scanner.number(), let y = scanner.number() else { return nil }
-                return relative ? CGPoint(x: point.x + x, y: point.y + y) : CGPoint(x: x, y: y)
-            }
-            if kind == UInt8(ascii: "M") {
-                guard let p = pair() else { return false }
-                path.pathMove(p)
-                isEmpty = false
-                point = p
-                start = p
-                closed = false
-                cubicControl = nil
-                quadControl = nil
-                command = relative ? UInt8(ascii: "l") : UInt8(ascii: "L")
-                continue
-            }
-            if kind == UInt8(ascii: "Z") {
-                guard !isEmpty else { return false }
-                path.pathClose()
-                point = start
-                closed = true
-                cubicControl = nil
-                quadControl = nil
-                continue
-            }
-            guard !isEmpty else { return false }
-            if closed {
-                path.pathMove(point)
-                closed = false
-            }
-            var nextCubic: CGPoint?
-            var nextQuad: CGPoint?
-            switch kind {
-            case UInt8(ascii: "L"):
-                guard let p = pair() else { return false }
-                path.pathLine(p)
-                point = p
-            case UInt8(ascii: "H"):
-                guard let x = scanner.number() else { return false }
-                point = CGPoint(x: relative ? point.x + x : x, y: point.y)
-                path.pathLine(point)
-            case UInt8(ascii: "V"):
-                guard let y = scanner.number() else { return false }
-                point = CGPoint(x: point.x, y: relative ? point.y + y : y)
-                path.pathLine(point)
-            case UInt8(ascii: "C"):
-                guard let c1 = pair(), let c2 = pair(), let p = pair() else { return false }
-                path.pathCurve(p, control1: c1, control2: c2)
-                point = p
-                nextCubic = c2
-            case UInt8(ascii: "S"):
-                let c1 = cubicControl.map { CGPoint(x: 2 * point.x - $0.x, y: 2 * point.y - $0.y) } ?? point
-                guard let c2 = pair(), let p = pair() else { return false }
-                path.pathCurve(p, control1: c1, control2: c2)
-                point = p
-                nextCubic = c2
-            case UInt8(ascii: "Q"):
-                guard let c = pair(), let p = pair() else { return false }
-                path.pathQuad(p, control: c)
-                point = p
-                nextQuad = c
-            case UInt8(ascii: "T"):
-                let c = quadControl.map { CGPoint(x: 2 * point.x - $0.x, y: 2 * point.y - $0.y) } ?? point
-                guard let p = pair() else { return false }
-                path.pathQuad(p, control: c)
-                point = p
-                nextQuad = c
-            case UInt8(ascii: "A"):
-                guard let rx = scanner.number(), let ry = scanner.number(), let rotation = scanner.number(),
-                      let large = scanner.flag(), let sweep = scanner.flag(), let p = pair() else { return false }
-                emitArc(from: (Double(point.x), Double(point.y)), radii: (Double(rx), Double(ry)), rotation: Double(rotation), large: large, sweep: sweep, to: (Double(p.x), Double(p.y))) { segment in
-                    switch segment {
-                    case let .line(x, y): path.pathLine(CGPoint(x: x, y: y))
-                    case let .cubic(c1x, c1y, c2x, c2y, ex, ey, _):
-                        path.pathCurve(CGPoint(x: ex, y: ey), control1: CGPoint(x: c1x, y: c1y), control2: CGPoint(x: c2x, y: c2y))
-                    }
-                }
-                point = p
-            default:
-                return false
-            }
-            cubicControl = nextCubic
-            quadControl = nextQuad
-        }
-        return !isEmpty
+        let bytes = Array(data.utf8)
+        var sink = RuntimePathSink(path: path)
+        var parser = SVGPathParser<RuntimePathSink>(bytes, range: bytes.indices)
+        return parser.parse(from: (0, 0), maxPoints: .max, into: &sink)
     }
 
     public static func emitArc(from start: (x: Double, y: Double), radii: (x: Double, y: Double), rotation: Double, large: Bool, sweep: Bool, to end: (x: Double, y: Double), emit: (ArcSegment) -> Void) {
@@ -181,59 +84,208 @@ public enum LoomPathData {
     }
 }
 
-private struct SVGPathScanner {
-    private let bytes: [UInt8]
-    private var index = 0
+@usableFromInline
+package protocol SVGPathSink {
+    static var isRuntimePath: Bool { get }
+    var coordinateCount: Int { get }
+    mutating func move(_ x: Double, _ y: Double)
+    mutating func line(_ x: Double, _ y: Double)
+    mutating func cubic(_ a: Double, _ b: Double, _ c: Double, _ d: Double, _ x: Double, _ y: Double)
+    mutating func quad(_ a: Double, _ b: Double, _ x: Double, _ y: Double)
+    mutating func continueArc()
+    mutating func close()
+}
 
-    init(_ bytes: [UInt8]) {
-        self.bytes = bytes
+private struct RuntimePathSink: SVGPathSink {
+    static let isRuntimePath = true
+    let path: LoomPathSink
+    var coordinateCount: Int { 0 }
+
+    private func point(_ x: Double, _ y: Double) -> CGPoint {
+        CGPoint(x: x, y: y)
     }
 
-    private static func isSeparator(_ c: UInt8) -> Bool {
-        c == UInt8(ascii: " ") || c == UInt8(ascii: ",") || c == UInt8(ascii: "\n") || c == UInt8(ascii: "\t") || c == UInt8(ascii: "\r") || c == 0x0C
+    func move(_ x: Double, _ y: Double) {
+        path.pathMove(point(x, y))
     }
 
-    private static func isCommand(_ c: UInt8) -> Bool {
-        switch c | 0x20 {
-        case UInt8(ascii: "m"), UInt8(ascii: "l"), UInt8(ascii: "h"), UInt8(ascii: "v"), UInt8(ascii: "c"), UInt8(ascii: "s"),
-             UInt8(ascii: "q"), UInt8(ascii: "t"), UInt8(ascii: "a"), UInt8(ascii: "z"): return true
-        default: return false
-        }
+    func line(_ x: Double, _ y: Double) {
+        path.pathLine(point(x, y))
     }
 
-    mutating func skipSeparators() -> Bool {
-        while index < bytes.count, Self.isSeparator(bytes[index]) { index += 1 }
-        return index < bytes.count
+    func cubic(_ a: Double, _ b: Double, _ c: Double, _ d: Double, _ x: Double, _ y: Double) {
+        path.pathCurve(point(x, y), control1: point(a, b), control2: point(c, d))
     }
 
-    mutating func command() -> UInt8? {
-        guard index < bytes.count, Self.isCommand(bytes[index]) else { return nil }
-        index += 1
-        return bytes[index - 1]
+    func quad(_ a: Double, _ b: Double, _ x: Double, _ y: Double) {
+        path.pathQuad(point(x, y), control: point(a, b))
     }
 
-    mutating func flag() -> Bool? {
-        _ = skipSeparators()
-        guard index < bytes.count else { return nil }
-        switch bytes[index] {
-        case UInt8(ascii: "0"):
-            index += 1
-            return false
-        case UInt8(ascii: "1"):
-            index += 1
-            return true
-        default:
-            return nil
-        }
-    }
+    func continueArc() {}
 
-    mutating func number() -> CGFloat? {
-        _ = skipSeparators()
-        guard let value = LoomNumberText.read(bytes, at: &index), abs(value) <= 1e9 else { return nil }
-        return CGFloat(value)
+    func close() {
+        path.pathClose()
     }
 }
 
+@usableFromInline
+package struct SVGPathParser<Sink: SVGPathSink> {
+    @usableFromInline
+    package typealias Point = (x: Double, y: Double)
+
+    @usableFromInline
+    package let bytes: [UInt8]
+    @usableFromInline
+    package var index: Int
+    @usableFromInline
+    package let end: Int
+
+    @inlinable
+    package init(_ bytes: [UInt8], range: Range<Int>) {
+        self.bytes = bytes
+        index = range.lowerBound
+        end = range.upperBound
+    }
+
+    @inline(__always)
+    @inlinable
+    package static func skipSeparators(_ bytes: [UInt8], _ index: inout Int, _ end: Int) {
+        while index < end {
+            let c = bytes[index]
+            guard c <= 0x2c, c == 0x20 || c == 0x2c || c == 0x09 || c == 0x0a || c == 0x0d || (Sink.isRuntimePath && c == 0x0c) else { return }
+            index &+= 1
+        }
+    }
+
+    @inline(never)
+    @inlinable
+    package mutating func number() -> Double? {
+        let bytes = bytes, end = Sink.isRuntimePath ? bytes.count : min(end, bytes.count)
+        var next = index
+        guard let value = LoomNumberText.read(bytes, at: &next, end: end), !Sink.isRuntimePath || abs(value) <= 1e9 else { return nil }
+        Self.skipSeparators(bytes, &next, end)
+        index = next
+        return value
+    }
+
+    @inline(__always)
+    @inlinable
+    package mutating func flag() -> Bool? {
+        guard index < end, bytes[index] == 0x30 || bytes[index] == 0x31 else { return nil }
+        let value = bytes[index] == 0x31
+        index &+= 1
+        Self.skipSeparators(bytes, &index, end)
+        return value
+    }
+
+    @inlinable
+    package mutating func parse(from origin: Point, maxPoints: Int, into sink: inout Sink) -> Bool {
+        let runtime = Sink.isRuntimePath
+        let initialCount = sink.coordinateCount
+        var command: UInt8 = 0
+        var point = origin
+        var start: Point?
+        var cubicControl: Point?
+        var quadControl: Point?
+        var closed = false
+        Self.skipSeparators(bytes, &index, end)
+        while true {
+            if index == end { return !runtime || start != nil }
+            guard runtime || sink.coordinateCount - initialCount < maxPoints else { return false }
+            let ch = bytes[index]
+            switch ch | 0x20 {
+            case UInt8(ascii: "m"), UInt8(ascii: "l"), UInt8(ascii: "h"), UInt8(ascii: "v"), UInt8(ascii: "c"), UInt8(ascii: "s"),
+                 UInt8(ascii: "q"), UInt8(ascii: "t"), UInt8(ascii: "a"), UInt8(ascii: "z"):
+                command = ch
+                index &+= 1
+                Self.skipSeparators(bytes, &index, end)
+            default:
+                guard command != 0, (command | 0x20) != UInt8(ascii: "z") else { return false }
+            }
+            let relative = command >= UInt8(ascii: "a")
+            let kind = command & ~0x20
+            @inline(__always)
+            func pair() -> Point? {
+                guard let x = number(), let y = number() else { return nil }
+                return relative ? (point.x + x, point.y + y) : runtime ? (x, y) : (0 + x, 0 + y)
+            }
+            func reflected(_ control: Point?) -> Point {
+                guard let control else { return point }
+                return (2 * point.x - control.x, 2 * point.y - control.y)
+            }
+
+            if kind == UInt8(ascii: "M") {
+                guard let p = pair() else { return false }
+                sink.move(p.x, p.y)
+                point = p
+                start = p
+                closed = false
+                cubicControl = nil
+                quadControl = nil
+                command = relative ? UInt8(ascii: "l") : UInt8(ascii: "L")
+                continue
+            }
+            guard let start else {
+                if !runtime && kind == UInt8(ascii: "Z") { continue }
+                return false
+            }
+            if closed && kind != UInt8(ascii: "Z") {
+                sink.move(point.x, point.y)
+                closed = false
+            }
+            var nextCubic: Point?
+            var nextQuad: Point?
+            switch kind {
+            case UInt8(ascii: "L"):
+                guard let p = pair() else { return false }
+                sink.line(p.x, p.y)
+                point = p
+            case UInt8(ascii: "H"):
+                guard let x = number() else { return false }
+                point.x = relative ? point.x + x : runtime ? x : 0 + x
+                sink.line(point.x, point.y)
+            case UInt8(ascii: "V"):
+                guard let y = number() else { return false }
+                point.y = relative ? point.y + y : runtime ? y : 0 + y
+                sink.line(point.x, point.y)
+            case UInt8(ascii: "C"), UInt8(ascii: "S"):
+                guard let c1 = kind == UInt8(ascii: "C") ? pair() : reflected(cubicControl),
+                      let c2 = pair(), let p = pair() else { return false }
+                sink.cubic(c1.x, c1.y, c2.x, c2.y, p.x, p.y)
+                point = p
+                nextCubic = c2
+            case UInt8(ascii: "Q"), UInt8(ascii: "T"):
+                guard let c = kind == UInt8(ascii: "Q") ? pair() : reflected(quadControl),
+                      let p = pair() else { return false }
+                sink.quad(c.x, c.y, p.x, p.y)
+                point = p
+                nextQuad = c
+            case UInt8(ascii: "A"):
+                guard let rx = number(), let ry = number(), let rotation = number(),
+                      let large = flag(), let sweep = flag(), let p = pair() else { return false }
+                LoomPathData.emitArc(from: point, radii: (rx, ry), rotation: rotation, large: large, sweep: sweep, to: p) { segment in
+                    switch segment {
+                    case let .line(x, y): sink.line(x, y)
+                    case let .cubic(a, b, c, d, x, y, continues):
+                        sink.cubic(a, b, c, d, x, y)
+                        if continues { sink.continueArc() }
+                    }
+                }
+                if runtime || point != p { point = p }
+            case UInt8(ascii: "Z"):
+                sink.close()
+                point = start
+                closed = runtime
+            default:
+                return false
+            }
+            cubicControl = nextCubic
+            quadControl = nextQuad
+        }
+    }
+}
+
+@usableFromInline
 package enum LoomNumberText {
     @inline(__always)
     @inlinable

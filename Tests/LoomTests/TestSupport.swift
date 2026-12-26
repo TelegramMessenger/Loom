@@ -1,0 +1,163 @@
+import Foundation
+import LoomGeometry
+import XCTest
+@testable import LoomCompiler
+@testable import LoomCore
+
+class ZeroMeasurer: TextMeasurer {
+    func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
+    func imageSize(_ element: Element) -> CGSize { .zero }
+}
+
+class DocumentCacheTestCase: XCTestCase {
+    private var savedLimits: (documents: Int, bytes: Int, enabled: Bool)!
+
+    override func setUp() {
+        super.setUp()
+        savedLimits = (LoomDocumentCache.documentLimit, LoomDocumentCache.byteLimit, LoomDocumentCache.isEnabled)
+        LoomDocumentCache.purge()
+        LoomDocumentCache.isEnabled = true
+    }
+
+    override func tearDown() {
+        LoomDocumentCache.purge()
+        LoomDocumentCache.documentLimit = savedLimits.documents
+        LoomDocumentCache.byteLimit = savedLimits.bytes
+        LoomDocumentCache.isEnabled = savedLimits.enabled
+        super.tearDown()
+    }
+}
+
+class FixedEnvironment: LoomEnvironment {
+    let loomLocale: Locale
+    let loomTimeZone: TimeZone
+
+    init(locale: String, zone: String) {
+        loomLocale = Locale(identifier: locale)
+        loomTimeZone = TimeZone(identifier: zone) ?? .current
+    }
+
+    func localized(_ key: String) -> String { key }
+}
+
+func texts(_ e: Element) -> [String] {
+    var out: [String] = []
+    if e.kind == .text { out.append(e.style.text) }
+    for c in e.children { out += texts(c) }
+    return out
+}
+
+func diagnostic(_ source: String) -> String {
+    do {
+        _ = try LoomCompiler.compile(source)
+        return "compiled"
+    } catch {
+        return "\(error)"
+    }
+}
+
+func same(_ a: Value?, _ b: Value?) -> Bool {
+    switch (a, b) {
+    case (nil, nil): return true
+    case let (a?, b?): return KConstant.identical(a, b)
+    default: return false
+    }
+}
+
+func open(_ row: String, state: String = "") throws -> (runtime: LoomRuntime, list: Element) {
+    let source = """
+    state items = []
+    \(state)
+    ScrollView {
+        List {
+            for it in items key it.id { \(row) }
+        }
+    }
+    """
+    let items = (0..<8).map { Value.record(["id": .int($0), "title": .string("t\($0)")]) }
+    let runtime = LoomRuntime(document: try LoomCompiler.compile(source), initialState: ["items": .list(items)], trust: .app)
+    return (runtime, try XCTUnwrap(runtime.lazyForEaches.first))
+}
+
+func settle(_ e: Element) {
+    e.dirty = []
+    e.touched = false
+    for c in e.children { settle(c) }
+}
+
+func compileErrorMessage(_ source: String) -> String? {
+    do {
+        _ = try LoomCompiler.compile(source)
+        return nil
+    } catch let error as CompileError {
+        return error.message
+    } catch {
+        return String(describing: error)
+    }
+}
+
+func compileError(_ source: String) -> CompileError? {
+    do {
+        _ = try LoomCompiler.compile(source)
+        return nil
+    } catch {
+        return error as? CompileError
+    }
+}
+
+func same(_ a: Value, _ b: Value) -> Bool {
+    switch (a, b) {
+    case let (.double(x), .double(y)): return x.bitPattern == y.bitPattern || (x.isNaN && y.isNaN)
+    case let (.list(x), .list(y)): return x.count == y.count && zip(x, y).allSatisfy { same($0, $1) }
+    case let (.record(x), .record(y)): return x.keys == y.keys && zip(x.values, y.values).allSatisfy { same($0, $1) }
+    default: return a == b
+    }
+}
+
+class Fonts: LoomTextFontProvider {
+    var family = "Georgia"
+
+    func loomTextFont(style: String, weight: String?, size: CGFloat?) -> LoomFont? {
+        guard style == "title" else { return nil }
+        return LoomFont.named(family, size: size ?? 17)
+    }
+}
+
+func frames(_ e: Element, _ out: inout [CGRect]) {
+    for c in e.layoutChildren {
+        out.append(c.frame)
+        frames(c, &out)
+    }
+}
+
+func loomRuntime(_ source: String, state: [String: Value] = [:], libraries: LoomLibraries? = nil, trust: LoomTrust = .untrusted, maximumElements: Int = LoomRuntimeLimits.elements, encoded: Bool = false) throws -> LoomRuntime {
+    let document = try LoomCompiler.compile(source, libraries: libraries)
+    return LoomRuntime(document: encoded ? try Document(data: document.encoded()) : document, initialState: state, libraries: libraries, trust: trust, maximumElements: maximumElements)
+}
+
+func runtime(_ source: String) throws -> LoomRuntime { try loomRuntime(source, trust: .app, encoded: true) }
+
+func scans(_ kernel: Kernel) -> Int {
+    kernel.code.filter { $0.op == .scanFieldV || $0.op == .scanFieldS }.count
+}
+
+func list(_ rt: LoomRuntime) throws -> Element {
+    try XCTUnwrap(rt.lazyForEaches.first)
+}
+
+func recordValue(_ fields: [String: Value]) -> Value { .record(LoomRecord(fields)) }
+
+extension XCTestCase {
+    func awaitMain(after seconds: Double? = nil) {
+        let turned = expectation(description: "main queue")
+        if let seconds { DispatchQueue.main.asyncAfter(deadline: .now() + seconds) { turned.fulfill() } } else { DispatchQueue.main.async { turned.fulfill() } }
+        wait(for: [turned], timeout: 10)
+    }
+
+    func temporaryFolder() throws -> URL {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        return folder
+    }
+}

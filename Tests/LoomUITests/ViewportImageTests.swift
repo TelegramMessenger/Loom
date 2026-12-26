@@ -6,14 +6,6 @@ import XCTest
 @testable import LoomUI
 
 final class ViewportImageTests: XCTestCase {
-    private final class ClosureLink: NSObject {
-        let action: () -> Void
-
-        init(action: @escaping () -> Void) {
-            self.action = action
-        }
-    }
-
     private func gradient() throws -> CGImage {
         let context = try XCTUnwrap(CGContext(data: nil, width: 1, height: 32, bitsPerComponent: 8, bytesPerRow: 0,
                                               space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -108,8 +100,7 @@ final class ViewportImageTests: XCTestCase {
     func testAnImageInAViewTakenOutOfItsWindowKeepsItsSlice() throws {
         let (view, _) = try view(mode: "viewport 0 -30 200 460"), (parent, _) = try self.view(mode: "stretch")
         let image = try layers(view).image, slice = image.contentsRect
-        let window = NSWindow(contentRect: view.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: view.frame)
         defer { window.close() }
         window.contentView?.addSubview(parent)
         parent.addSubview(view)

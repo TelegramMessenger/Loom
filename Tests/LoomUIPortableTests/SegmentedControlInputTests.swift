@@ -9,9 +9,9 @@ final class SegmentedControlInputTests: XCTestCase {
         MetalGlassSegmentedLayout(labels: labels, advances: labels.map { Double($0.count) * 8 }, size: size)
     }
 
-    private func input(selected: Int = 0, frameGrid: MetalGlassSegmentedLens.FrameGrid? = nil, lead: Double? = nil, stall: Bool? = nil) -> LoomGlassSegmentedInput {
+    private func input(selected: Int = 0, frameGrid: MetalGlassSegmentedLens.FrameGrid? = nil) -> LoomGlassSegmentedInput {
         LoomGlassSegmentedInput(labels: ["Day", "Week"], size: .large, selected: selected, measure: layout) { [unowned self] in
-            LoomGlassReplayClock(time: now, frameGrid: frameGrid, platterPressLead: lead, hidStallRepeat: stall)
+            LoomGlassReplayClock(time: now, frameGrid: frameGrid)
         }
     }
 
@@ -63,12 +63,10 @@ final class SegmentedControlInputTests: XCTestCase {
 
     func testAReplayedClockSetsTheTimingOfTheLens() {
         let grid = MetalGlassSegmentedLens.FrameGrid(origin: 9, period: 1.0 / 120)
-        let input = input(frameGrid: grid, lead: 0.02, stall: true)
+        let input = input(frameGrid: grid)
         input.press(at: middle(input, 0))
         XCTAssertEqual(input.model.frameGrid?.origin, 9)
         XCTAssertEqual(input.model.latency.releaseStallFrames, 0)
-        XCTAssertEqual(input.model.platterPressLead, 0.02)
-        XCTAssertTrue(input.model.hidStallRepeat)
         XCTAssertEqual(input.modelTime(), 10)
     }
 

@@ -165,15 +165,14 @@ public final class LoomMenuPanel: LoomPresentationSlot {
         fill.frame = layout.content
         content.frame = layout.content
         let outline = CGPath(roundedRect: shape, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         shadowLayer?.update(shape: outline, in: shape)
         if hasRim {
             rimLayer.frame = shape
             hairlineLayer.frame = layout.hairline
             hairlineLayer.cornerRadius = radius + look.hairline.outset
         }
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
     }
 
     package static func makeGlass(cornerRadius: CGFloat) -> NSView? {

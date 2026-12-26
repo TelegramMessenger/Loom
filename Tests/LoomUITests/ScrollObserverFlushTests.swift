@@ -6,7 +6,7 @@ import XCTest
 
 final class ScrollObserverFlushTests: XCTestCase {
     private func make(coalesces: Bool) throws -> LoomView {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(#"""
+        let view = try loomView(#"""
         state ids = range(0, 200)
         state pinned = false
         ZStack(alignment: .topLeading) {
@@ -21,7 +21,7 @@ final class ScrollObserverFlushTests: XCTestCase {
                 Rect().frame(width: 36, height: 36).id("pinned")
             }
         }.fillWidth().fillHeight()
-        """#).encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400), trust: .app)
+        """#, width: 300, height: 400, trust: .app, encoded: true)
         view.structuralAnimation = 0
         view.coalescesListScrollUpdates = coalesces
         view.updateNow()

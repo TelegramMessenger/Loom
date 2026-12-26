@@ -24,8 +24,7 @@ final class MagnifyTests: XCTestCase {
     private func make() -> (LoomMagnifyView, NSView, NSWindow) {
         let content = NSView(frame: .zero)
         let view = LoomMagnifyView(content, contentSize: NSSize(width: 160, height: 100))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 160), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 240, height: 160), deferred: true)
         view.frame = NSRect(x: 0, y: 0, width: 240, height: 160)
         window.contentView?.addSubview(view)
         view.layoutSubtreeIfNeeded()
@@ -129,9 +128,7 @@ final class MagnifyTests: XCTestCase {
         view.onMagnify = { reported.append($0) }
         func zoomInAndWait() {
             view.zoomIn()
-            let settled = expectation(description: "zoom reported")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { settled.fulfill() }
-            wait(for: [settled], timeout: 2)
+            awaitMain(after: 0.4)
         }
         zoomInAndWait()
         view.resetMagnify()

@@ -7,18 +7,11 @@ import SpriteKit
 
 final class SurfaceTests: XCTestCase {
     func render(_ source: String, trust: LoomTrust = .app, size: CGFloat = 300) throws -> (LoomView, NSWindow) {
-        let doc = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: size, height: size))
+        let view = try loomView(source, width: size, height: size, encoded: true)
         view.trust = trust
-        let window = NSWindow(contentRect: view.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, style: [.titled])
         view.updateNow()
         return (view, window)
-    }
-
-    func layer(_ view: LoomView, _ id: String) throws -> LoomLayer {
-        try XCTUnwrap(view.element(id: id)?.renderObject as? LoomLayer)
     }
 
     func testParticlesBuildAnEmitterAndStayWithinUntrustedLimits() throws {
@@ -286,21 +279,18 @@ final class SurfaceTests: XCTestCase {
             light.backgroundColor = NSColor(srgbRed: 0.80, green: 0.46, blue: 0.21, alpha: 0.42).cgColor
             probe.root.addSublayer(base)
             base.addSublayer(light)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             light.compositingFilter = "plusL"
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             let reference = try probe.pixels()
             XCTAssertGreaterThan(Set(reference).count, 6)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             light.compositingFilter = nil
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             XCTAssertFalse(try probe.pixels() == reference)
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             light.compositingFilter = blend
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             XCTAssertTrue(try probe.pixels() == reference)
         }
     }

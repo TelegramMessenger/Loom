@@ -4,15 +4,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class RowIdentityTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class RowIdentityTests: LoomUITestCase {
     private static let derived = """
     state rows = []
     state tapped = nil
@@ -89,11 +81,8 @@ final class RowIdentityTests: XCTestCase {
     }
 
     private func make(_ source: String, rows: [Value], height: CGFloat = 600) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: height), trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        let view = try loomView(source, width: 400, height: height, trust: .app)
+        keepWindow(view, deferred: true)
         view.runtime.set("rows", .list(rows))
         view.updateNow()
         return view

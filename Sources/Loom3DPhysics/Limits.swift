@@ -22,8 +22,6 @@ public struct P3Watchdog {
     public private(set) var paused = false
     public var clock: (() -> Double)?
 
-    public init() {}
-
     mutating func record(_ ms: Double, budget: Double, steps: Int) {
         let measured = clock?() ?? ms
         if measured > budget {

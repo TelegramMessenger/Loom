@@ -30,8 +30,7 @@ final class AccessibilityScrollAreaTests: XCTestCase {
         }.id("outer")
         """)
         let frame = NSRect(x: 0, y: 0, width: 240, height: 180)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let view = LoomView(document: doc, frame: frame)
         window.contentView = view
@@ -82,8 +81,7 @@ final class AccessibilityScrollAreaTests: XCTestCase {
         }.frame(width: 200, height: 50).accessibility("Reactions", role: kind)
         """)
         let frame = NSRect(x: 0, y: 0, width: 200, height: 50)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let view = LoomView(document: doc, frame: frame)
         window.contentView = view
@@ -110,8 +108,7 @@ final class AccessibilityScrollAreaTests: XCTestCase {
         }.frame(width: 200, height: 50).accessibility("Reactions")
         """)
         let frame = NSRect(x: 0, y: 0, width: 200, height: 50)
-        let window = NSWindow(contentRect: frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame, deferred: true)
         defer { window.close() }
         let view = LoomView(document: doc, frame: frame)
         window.contentView = view

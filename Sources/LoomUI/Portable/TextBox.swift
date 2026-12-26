@@ -1,4 +1,5 @@
 import Foundation
+import LoomGeometry
 import LoomCore
 
 struct TextInk: Equatable {
@@ -237,11 +238,7 @@ final class TextBox {
 
     func line(at start: Int, count: Int) -> LoomShapedLine? {
         let end = truncated ? lines.count - 1 : lines.count
-        var low = 0, high = end
-        while low < high {
-            let middle = (low + high) / 2
-            if lines[middle].characterRange.location < start { low = middle + 1 } else { high = middle }
-        }
+        let low = (0..<end).prefixEnd { lines[$0].characterRange.location < start }
         return low < end && lines[low].characterRange == NSRange(location: start, length: count) ? lines[low] : nil
     }
 

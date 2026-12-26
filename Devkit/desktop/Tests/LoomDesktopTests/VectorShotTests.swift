@@ -10,11 +10,7 @@ final class VectorShotTests: XCTestCase {
     }
 
     private func render(_ source: String, _ steps: [String] = []) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: CGSize(width: 100, height: 100), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["vector.loom", "--shot", file.path] + steps)))
-        return try Data(contentsOf: file)
+        return try pictureData(source, CGSize(width: 100, height: 100), steps)
     }
 
     func testAKeptDrawingFollowsItsPlaceColorSizeAndContent() throws {

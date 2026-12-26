@@ -6,7 +6,7 @@ import XCTest
 
 final class FixedAlphaColorTests: XCTestCase {
     private func value(_ expression: String) throws -> Value {
-        let view = LoomView(document: try LoomCompiler.compile("import time\nstate amount = 1\nstate c = nil\non run { c = \(expression) }\nText(\"\")"), frame: NSRect(x: 0, y: 0, width: 10, height: 10), trust: .app)
+        let view = try loomView("import time\nstate amount = 1\nstate c = nil\non run { c = \(expression) }\nText(\"\")", width: 10, height: 10, trust: .app)
         XCTAssertTrue(view.runtime.handle("run", []))
         return view.runtime.value(of: "c") ?? .null
     }
@@ -43,8 +43,7 @@ final class FixedAlphaColorTests: XCTestCase {
     func testALayerFollowsTheThemeWithASetAlpha() throws {
         var theme = LoomTheme.light
         theme.colors["glass"] = CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.2)
-        let view = LoomView(document: try LoomCompiler.compile("Rect().fill(color(.glass, setAlpha: 1)).frame(width: 10, height: 10).id(\"r\")"), theme: theme, frame: NSRect(x: 0, y: 0, width: 20, height: 20), trust: .app)
-        view.updateNow()
+        let view = try rendered("Rect().fill(color(.glass, setAlpha: 1)).frame(width: 10, height: 10).id(\"r\")", width: 20, height: 20, theme: theme, trust: .app)
         let layer = try XCTUnwrap(view.element(id: "r")?.renderObject as? CALayer)
         XCTAssertEqual(layer.backgroundColor?.alpha, 1)
         var next = LoomTheme.dark

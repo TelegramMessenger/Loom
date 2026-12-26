@@ -11,11 +11,7 @@ final class SceneDriverPhysicsTests: XCTestCase {
     }
 
     private func sync(_ runtime: LoomRuntime, _ driver: SceneDriver3D) throws {
-        _ = runtime.flush()
-        var node = runtime.root.kind == .scene3D ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { node = $0 } }
-        let container = try XCTUnwrap(node)
-        container.frame = CGRect(x: 0, y: 0, width: 96, height: 96)
+        let container = try runtime.scene3D(96)
         driver.sync(container)
     }
 

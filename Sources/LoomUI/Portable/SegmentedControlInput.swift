@@ -4,8 +4,6 @@ import LoomCore
 struct LoomGlassReplayClock {
     let time: Double
     let frameGrid: MetalGlassSegmentedLens.FrameGrid?
-    let platterPressLead: Double?
-    let hidStallRepeat: Bool?
 }
 
 final class LoomGlassSegmentedInput: GlassSegmentedInput {
@@ -44,8 +42,6 @@ final class LoomGlassSegmentedInput: GlassSegmentedInput {
         }
         model.frameGrid = replay.frameGrid
         if replay.frameGrid != nil { model.latency.releaseStallFrames = 0 }
-        if let lead = replay.platterPressLead { model.platterPressLead = lead }
-        if let stall = replay.hidStallRepeat { model.hidStallRepeat = stall }
         return replay.time
     }
 

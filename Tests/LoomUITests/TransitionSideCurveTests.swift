@@ -6,7 +6,7 @@ import XCTest
 
 final class TransitionSideCurveTests: XCTestCase {
     private func make(_ transition: String, animation: String = ".animation(duration: 0.25, curve: \"easeOut\")") throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try loomView("""
         state shown = false
         ZStack(alignment: .topLeading) {
             Rect().frame(width: 40, height: 40).fill(.red)
@@ -14,7 +14,7 @@ final class TransitionSideCurveTests: XCTestCase {
                 Rect().frame(width: 40, height: 40).fill(.blue).transition("\(transition)")\(animation).id("overlay")
             }
         }
-        """), frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        """, width: 200, height: 100)
         view.trust = .app
         view.structuralAnimation = 0
         view.updateNow()
@@ -131,9 +131,7 @@ final class TransitionSideCurveTests: XCTestCase {
 
     func testAViewThatLeavesWhileItGrowsShrinksFromTheSizeOnScreen() throws {
         let view = try make("grow/8/linear|shrink/8/linear")
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view)
         defer { window.close() }
         CATransaction.flush()
         _ = try appear(view)

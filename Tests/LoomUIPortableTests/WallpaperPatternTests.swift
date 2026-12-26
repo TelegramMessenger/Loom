@@ -28,14 +28,6 @@ final class WallpaperPatternTests: XCTestCase {
     private let size = CGSize(width: 100, height: 200)
     private let args = LoomWallpaperPatternArgs(size: nil, tiled: true, blend: true, opacity: 0.5, fromBottom: true)
 
-    private func image() throws -> LoomPixelImage {
-        #if canImport(CoreGraphics)
-        return try XCTUnwrap(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8, bytesPerRow: 8, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage())
-        #else
-        return try XCTUnwrap(LoomPixelImage(width: 2, height: 2, bytesPerRow: 8, pixels: [UInt8](repeating: 0, count: 16)))
-        #endif
-    }
-
     func testAReadyPatternIsReturnedAtOnceAndLoadedOnce() throws {
         let source = Source(), pattern = LoomWallpaperPattern(), dots = try image()
         source.ready = dots

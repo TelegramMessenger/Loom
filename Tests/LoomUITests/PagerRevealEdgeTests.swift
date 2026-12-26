@@ -4,30 +4,13 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class PagerRevealEdgeTests: XCTestCase {
+final class PagerRevealEdgeTests: VisibleWindowTestCase {
     static let behaviour = [
         "a swipe over a reveal row inside a Pager reveals it as before when the row has no edge: option",
         "with edge: n the row claims a horizontal swipe only within n points of its leading or trailing side, and the pager takes a swipe that starts farther in",
         "while a row with edge: is open the pager does not page",
         "outside a Pager edge: still limits where a swipe starts the reveal",
     ]
-
-    private var window: NSWindow?
-    private var ignoredOcclusion = false
-
-    override func setUp() {
-        super.setUp()
-        ignoredOcclusion = LoomView.framesIgnoreOcclusion
-        LoomView.framesIgnoreOcclusion = true
-    }
-
-    override func tearDown() {
-        window?.contentView = nil
-        window?.close()
-        window = nil
-        LoomView.framesIgnoreOcclusion = ignoredOcclusion
-        super.tearDown()
-    }
 
     private func source(edge: String, pager: Bool = true) -> String {
         let list = """
@@ -51,9 +34,8 @@ final class PagerRevealEdgeTests: XCTestCase {
     }
 
     private func make(_ source: String) throws -> LoomView {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 330), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 400, height: 330))
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 400, height: 330))
+        let view = try loomView(source, width: 400, height: 330)
         view.hostedViewsFollowScroll = true
         window.contentView = view
         self.window = window

@@ -18,26 +18,17 @@ private final class ProjectedRow: LoomHostedControl, LoomSceneProjectedControl {
     }
 }
 
-final class SceneProjectionTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class SceneProjectionTests: LoomUITestCase {
     private func makeView(follow: Bool) throws -> (LoomView, [ProjectedRow]) {
         let inner = try Document(data: LoomCompiler.compile(##"Rect().fill("#ff0000").frame(width: 40, height: 40)"##).encoded())
-        let doc = try LoomCompiler.compile(#"""
+        let view = try loomView(#"""
         state rows = []
         ScrollView {
             List(spacing: 0) {
                 for r in rows key r { HStack { Media("row:\(r)").frame(width: 40, height: 40).id("m\(r)") }.frame(height: 50).fillWidth() }
             }
         }
-        """#)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 300, height: 400))
+        """#, width: 300, height: 400, encoded: true)
         view.mediaFollowsScroll = follow
         view.hostedViewsFollowScroll = follow
         var made: [ProjectedRow] = []
@@ -46,10 +37,7 @@ final class SceneProjectionTests: XCTestCase {
             made.append(row)
             return row
         }
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 400), styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, frame: NSRect(x: 0, y: 0, width: 300, height: 400), deferred: true)
         view.runtime.set("rows", .list((1...20).map { .int($0) }))
         view.updateNow()
         CATransaction.flush()
@@ -102,19 +90,15 @@ final class SceneProjectionTests: XCTestCase {
 
     func testAProjectedControlKeepsTheRoundedClipOfItsTile() throws {
         let inner = try Document(data: LoomCompiler.compile(##"Rect().fill("#ff0000").frame(width: 40, height: 40)"##).encoded())
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state radius = 10
         ScrollView { VStack { ZStack { Media("tile").frame(width: 40, height: 40) }.frame(width: 40, height: 40).cornerRadius(radius).clip() } }
-        """)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        """, width: 100, height: 100, encoded: true)
         view.mediaFollowsScroll = true
         view.hostedViewsFollowScroll = true
         let row = ProjectedRow(inner)
         view.media = { _, _ in row }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view, deferred: true)
         view.updateNow()
         let plane = try XCTUnwrap(view.sceneProjection(of: row.projectedView))
         XCTAssertTrue(plane.masksToBounds && plane.cornerRadius == 10 && plane.mask == nil)

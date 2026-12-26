@@ -1,21 +1,14 @@
+import CLoomHost
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import XCTest
 
-final class PointerHoverTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 200)
-    private var events: [String] = []
-    private var time = 0.0
-
+final class PointerHoverTests: ScreenTestCase {
     private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map { $0 == .null ? "null" : $0.text }).joined(separator: " "))
-            return true
-        }
+        let screen = try make(source)
+        screen.hear { name, args in self.events.append(([name] + args.map { $0 == .null ? "null" : $0.text }).joined(separator: " ")) }
         screen.frame(size, scale: 1, time: 0)
         return screen
     }

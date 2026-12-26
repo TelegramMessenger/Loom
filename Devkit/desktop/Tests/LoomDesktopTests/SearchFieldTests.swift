@@ -4,23 +4,12 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class SearchFieldTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 30), text = CGPoint(x: 100, y: 15), button = CGPoint(x: 282, y: 15)
-    private var events: [String] = []
-
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.emitted = { name, args in
-            self.events.append(([name] + args.map(\.text)).joined(separator: " "))
-            return true
-        }
-        screen.frame(size, scale: 1, time: 0)
-        return screen
-    }
+final class SearchFieldTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 30) }
+    private let text = CGPoint(x: 100, y: 15), button = CGPoint(x: 282, y: 15)
 
     private func click(_ screen: Screen, _ down: CGPoint, releasedAt up: CGPoint? = nil) {
-        screen.down(down, button: 0, clicks: 1, modifiers: 0)
-        screen.up(up ?? down, button: 0, clicks: 1, modifiers: 0)
+        screen.click(down, to: up ?? down)
         screen.frame(size, scale: 1, time: 0)
     }
 
@@ -50,9 +39,7 @@ final class SearchFieldTests: XCTestCase {
     }
 
     func testThemeIconsTintOnlyTheMagnifierAndTokenClearButton() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         func icon(_ name: String, _ color: String) throws {
             let svg = "<svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\"><path d=\"M0 0H16V16H0Z\" fill=\"\(color)\"/></svg>"
             try Data(svg.utf8).write(to: folder.appendingPathComponent(name + ".svg"))

@@ -4,27 +4,15 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class LazyGridTests: XCTestCase {
-    private var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.close() }
-        windows = []
-        super.tearDown()
-    }
-
+final class LazyGridTests: LoomUITestCase {
     private func items(_ keys: [Int]) -> Value {
         .list(keys.map { .record(["id": .int($0)]) })
     }
 
     private func make(_ source: String, keys: [Int], width: CGFloat = 347, height: CGFloat = 400, window windowed: Bool = true) throws -> LoomView {
-        let doc = try LoomCompiler.compile(source)
-        let view = LoomView(document: try Document(data: doc.encoded()), frame: NSRect(x: 0, y: 0, width: width, height: height))
+        let view = try loomView(source, width: width, height: height, encoded: true)
         if windowed {
-            let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-            window.isReleasedWhenClosed = false
-            window.contentView = view
-            windows.append(window)
+            keepWindow(view, deferred: true)
         }
         view.runtime.set("items", items(keys))
         view.updateNow()
@@ -422,15 +410,13 @@ final class LazyGridTests: XCTestCase {
     }
 
     func testEagerGridWithoutLazyRows() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try rendered("""
         LazyGrid(columns: 2, spacing: 6) {
             Rect().frame(height: 30).id("a")
             Rect().frame(height: 30).id("b")
             Rect().frame(height: 30).id("c")
         }
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 206, height: 200))
-        view.updateNow()
+        """, width: 206, height: 200)
         XCTAssertEqual(view.element(id: "b")?.frame, CGRect(x: 106, y: 0, width: 100, height: 30))
         XCTAssertEqual(view.element(id: "c")?.frame, CGRect(x: 0, y: 36, width: 100, height: 30))
     }
@@ -681,7 +667,7 @@ final class LazyGridTests: XCTestCase {
     }
 
     func testHorizontalRevealRealisesAnUnrealisedColumn() throws {
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state items = []
         state selected = "c250"
         ScrollView(.horizontal, reveal: selected) {
@@ -689,8 +675,7 @@ final class LazyGridTests: XCTestCase {
                 for item in items key item.id { Rect().fill("#3366cc").frame(width: 50, height: 30).id("c\\(item.id)") }
             }
         }.frame(height: 30)
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 30))
+        """, width: 300, height: 30)
         view.runtime.set("items", items(Array(0..<300)))
         view.updateNow()
         let cell = try XCTUnwrap(view.element(id: "c250"))

@@ -4,7 +4,7 @@ import XCTest
 
 final class ImageNameLayoutTests: XCTestCase {
     func testImageNameChangeInFixedFrameRepaintsWithoutLayout() throws {
-        let doc = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state fixed = "a"
         state free = "a"
         VStack {
@@ -12,7 +12,6 @@ final class ImageNameLayoutTests: XCTestCase {
             Image(free).frame(width: 40)
         }
         """)
-        let rt = LoomRuntime(document: doc)
         _ = rt.flush()
         rt.root.dirty = []
         rt.root.forEachDescendant { $0.dirty = [] }

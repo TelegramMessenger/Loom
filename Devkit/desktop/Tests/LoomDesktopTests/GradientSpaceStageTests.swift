@@ -7,16 +7,9 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class GradientSpaceStageTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-    }
-
+final class GradientSpaceStageTests: DesktopStageTestCase {
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         super.tearDown()
     }
 
@@ -32,8 +25,7 @@ final class GradientSpaceStageTests: XCTestCase {
         window.root.addSubview(view)
         let stage = try DesktopStage(window, title: "Spaces")
         stage.show()
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         XCTAssertTrue(try Desktop.run(stage.screen, Options(["spaces.loom", "--scale", "1", "--shot", file.path])))
         view.removeFromSuperview()
         return try Data(contentsOf: file)

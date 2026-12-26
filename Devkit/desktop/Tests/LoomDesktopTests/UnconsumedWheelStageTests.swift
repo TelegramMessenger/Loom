@@ -32,8 +32,7 @@ final class UnconsumedWheelStageTests: XCTestCase {
     }
 
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
+        Desktop.leaveStage()
         HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
         (window, stage, heard) = (nil, nil, [])
@@ -48,19 +47,17 @@ final class UnconsumedWheelStageTests: XCTestCase {
         return view
     }
 
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
-    }
+    private func draw() { stageFrames(size, 2, step: 0.5) }
 
     private func listen(_ view: LoomView, _ answer: Bool = true) {
         view.onUnconsumedScrollWheel = { [weak self] event in
             self?.heard.append(Heard(dy: event.scrollingDeltaY, phase: event.eventPhase, momentum: event.eventMomentum, precise: event.hasPreciseScrollingDeltas))
             return answer
         }
+    }
+
+    private func hear(_ priority: HandlerPriority = .supreme, _ answer: @escaping (LoomInputEvent) -> KeyHandlerResult) {
+        window.router.setPointer(.scroll, with: self, priority: priority, answer)
     }
 
     private func lift() {
@@ -73,15 +70,18 @@ final class UnconsumedWheelStageTests: XCTestCase {
 
     func testANotchNothingScrollsReachesTheFallbackOnceInLines() throws {
         let view = try show(plain, frame: CGRect(x: 20, y: 30, width: 300, height: 200))
-        var places: [CGPoint] = []
+        var places: [CGPoint] = [], distances: [CGPoint] = []
         view.onUnconsumedScrollWheel = { [weak self] event in
             places.append(event.locationInWindow)
+            distances.append(CGPoint(x: event.deltaX, y: event.deltaY))
             self?.heard.append(Heard(dy: event.scrollingDeltaY, phase: event.eventPhase, momentum: event.eventMomentum, precise: event.hasPreciseScrollingDeltas))
             return true
         }
         wheel(-40, precise: false)
         XCTAssertEqual(heard, [Heard(dy: -1, precise: false)])
         XCTAssertEqual(places, [CGPoint(x: 100, y: 100)])
+        scroll(100, 100, 40, -80, true)
+        XCTAssertEqual(distances, [CGPoint(x: 0, y: -1), CGPoint(x: 4, y: -8)])
     }
 
     func testAGestureAndItsGlideReachTheFallbackWithTheirPhases() throws {
@@ -126,6 +126,67 @@ final class UnconsumedWheelStageTests: XCTestCase {
         XCTAssertEqual(heard.count, 2)
     }
 
+    func testTheWindowHearsEachStepOnceAlsoWhileTextIsTypedAndTheListStillScrolls() throws {
+        prepareDesktopText()
+        let area = try XCTUnwrap(try show(list).element(id: "list")), editor = LoomTypesetEditor()
+        defer { withExtendedLifetime(editor) {} }
+        editor.attach(to: try show(plain, frame: CGRect(x: 0, y: 260, width: 400, height: 40)))
+        draw()
+        var held: [LoomModifierFlags] = [], places: [CGPoint] = []
+        hear { [unowned self] event in
+            heard.append(Heard(dy: event.scrollingDeltaY, phase: event.eventPhase, momentum: event.eventMomentum, precise: event.hasPreciseScrollingDeltas))
+            held.append(event.eventModifiers)
+            places.append(event.locationInWindow)
+            return .rejected
+        }
+        for types in [false, true] {
+            if types {
+                for kind: UInt32 in 1...2 { mouse(kind, 100, 280, 0, 1, 0) }
+                draw()
+            }
+            XCTAssertEqual(stage.isTyping, types)
+            (heard, held, places) = ([], [], [])
+            let start = area.scrollOffset.y
+            scroll(100, 100, 0, -40, false, modifiers: 4)
+            XCTAssertEqual(heard, [Heard(dy: -1, precise: false)], "\(types)")
+            XCTAssertEqual(held, [.option], "\(types)")
+            XCTAssertEqual(places, [CGPoint(x: 100, y: 100)], "\(types)")
+            XCTAssertEqual(area.scrollOffset.y, start + 40, "\(types)")
+            wheel(-3, precise: true)
+            XCTAssertEqual(heard, [Heard(dy: -1, precise: false), Heard(dy: -3, phase: .began)], "\(types)")
+            XCTAssertEqual(area.scrollOffset.y, start + 43, "\(types)")
+            lift()
+        }
+    }
+
+    func testTheAnswerOfAWindowHandlerDecidesWhoHearsANotchNext() throws {
+        let area = try XCTUnwrap(try show(list).element(id: "list"))
+        var order: [String] = [], answer = KeyHandlerResult.rejected
+        hear(.low) { _ in order.append("low"); return .rejected }
+        hear(.high) { _ in order.append("high"); return answer }
+        let steps: [(answer: KeyHandlerResult, order: [String], offset: CGFloat)] = [(.rejected, ["high", "low"], 40), (.invokeNext, ["high"], 80), (.invoked, ["high"], 80)]
+        for step in steps {
+            (order, answer) = ([], step.answer)
+            wheel(-40, precise: false)
+            XCTAssertEqual(order, step.order, "\(step.answer)")
+            XCTAssertEqual(area.scrollOffset.y, step.offset, "\(step.answer)")
+        }
+    }
+
+    func testTheWindowHearsANotchThatNothingTakesAndOneThatAViewTakes() throws {
+        let view = try show(plain)
+        var order: [String] = [], keeps = false
+        let monitor = LoomPortableInput.shared.monitor([.scroll]) { _ in order.append("monitor"); return false }
+        defer { monitor.cancel() }
+        view.onHostScrollWheel = { _ in order.append("view"); return keeps }
+        hear { _ in order.append("window"); return .rejected }
+        for answer in [false, true] {
+            (order, keeps) = ([], answer)
+            wheel(-40, precise: false)
+            XCTAssertEqual(order, ["monitor", "window", "view"], "\(answer)")
+        }
+    }
+
     func testAListKeepsItsWheelsEvenAtBothEnds() throws {
         let view = try show(list), area = try XCTUnwrap(view.element(id: "list"))
         listen(view)
@@ -142,6 +203,19 @@ final class UnconsumedWheelStageTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(area.scrollOffset.y, 1300)
         lift()
         XCTAssertEqual(heard, [])
+        for isPulled in [true, false] {
+            draw()
+            view.scrollElasticity = .automatic
+            wheel(-600, precise: true)
+            XCTAssertGreaterThan(area.scrollOffset.y, 1300)
+            if !isPulled { lift() }
+            view.scrollElasticity = .none
+            draw()
+            XCTAssertEqual(area.scrollOffset.y, 1300)
+            wheel(-600, precise: true)
+            XCTAssertEqual(area.scrollOffset.y, 1300)
+            lift()
+        }
     }
 
     func testAListThatFitsPassesNotchesAndKeepsGesturesItWouldStretchFor() throws {

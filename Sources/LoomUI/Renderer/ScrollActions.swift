@@ -47,8 +47,7 @@ final class ScrollActions {
     }
 
     func turn(_ e: Element, _ action: Access.Action, toPercent percent: Double, in screen: Screen) {
-        let horizontal = e.kind == .hscroll
-        let current = destination(of: e) ?? (horizontal ? e.scrollOffset.x : e.scrollOffset.y)
+        let horizontal = e.kind == .hscroll, current = destination(of: e) ?? e.scrollPosition
         let target: CGFloat?
         switch action {
         case .increment: target = e.scrollOffset(turning: horizontal ? .right : .down, from: current)
@@ -87,7 +86,7 @@ final class ScrollActions {
             let scroll = destination.scroll
             screen.endGlide()
             cancel(scroll)
-            let current = position(scroll), end = clamp(scroll, destination.offset)
+            let current = scroll.scrollPosition, end = scroll.clampedScrollOffset(destination.offset)
             let animates = request.animated && !screen.reducesMotion && !scroll.isPager && current != end && screen.fieldIsVisible(target)
             var from = current, to = end
             if !animates || scroll.kind == .scroll {
@@ -95,7 +94,7 @@ final class ScrollActions {
                 settle(request, target, scroll, screen, session)
                 if destination.sticksToBottom { scroll.sticksToBottom = true }
                 guard animates else { continue }
-                to = position(scroll)
+                to = scroll.scrollPosition
                 from = start(scroll, from: current, to: to, at: time)
                 move(screen, scroll, from)
                 if destination.sticksToBottom { scroll.sticksToBottom = true }
@@ -112,7 +111,7 @@ final class ScrollActions {
             }
             let progress = screen.reducesMotion ? 1 : Self.curve(scroll).progress(at: time - motion.start)
             motion.to = revisedOffset(motion.request, target, scroll) ?? motion.to
-            move(screen, scroll, clamp(scroll, motion.to + motion.displacement * CGFloat(1 - progress)))
+            move(screen, scroll, scroll.clampedScrollOffset(motion.to + motion.displacement * CGFloat(1 - progress)))
             if motion.sticksToBottom { scroll.sticksToBottom = true }
             if progress == 1 {
                 motions[id] = nil
@@ -142,7 +141,7 @@ final class ScrollActions {
         case .anchor, .reveal:
             guard let destination = request.destination(from: target),
                   destination.scroll === scroll, destination.offset.isFinite else { return nil }
-            return clamp(scroll, destination.offset)
+            return scroll.clampedScrollOffset(destination.offset)
         }
     }
 
@@ -151,7 +150,7 @@ final class ScrollActions {
         session.keptElements.append(target)
         layOut(target, session, screen)
         for _ in 0..<3 {
-            guard let end = revisedOffset(request, target, scroll), abs(end - position(scroll)) > 0.5 else { break }
+            guard let end = revisedOffset(request, target, scroll), abs(end - scroll.scrollPosition) > 0.5 else { break }
             move(screen, scroll, end)
             layOut(target, session, screen)
         }
@@ -172,23 +171,13 @@ final class ScrollActions {
         return -plan.startPosition(far: plan.far)
     }
 
-    private func position(_ e: Element) -> CGFloat {
-        e.kind == .hscroll ? e.scrollOffset.x : e.scrollOffset.y
-    }
-
     private func goal(_ scroll: Element) -> CGFloat? {
         guard let motion = motions[ObjectIdentifier(scroll)], motion.scroll === scroll,
               let target = motion.target, target.style.id == motion.request.id else { return nil }
         return revisedOffset(motion.request, target, scroll) ?? motion.to
     }
 
-    private func clamp(_ e: Element, _ value: CGFloat) -> CGFloat {
-        e.kind == .hscroll ? LoomScrollTargeting.clampedOffset(value, contentLength: e.contentSize.width, viewportLength: e.frame.width) : min(e.maxScrollOffset, max(0, value))
-    }
-
     private func move(_ screen: Screen, _ scroll: Element, _ value: CGFloat) {
-        let step = ScrollStep(targetID: scroll.style.id, axis: scroll.kind == .hscroll ? .horizontal : .vertical,
-                              newOffset: Double(value), consumed: Double(value - position(scroll)))
-        screen.apply(step, to: scroll, fromAction: true)
+        screen.apply(ScrollStep(to: value, of: scroll), to: scroll, fromAction: true)
     }
 }

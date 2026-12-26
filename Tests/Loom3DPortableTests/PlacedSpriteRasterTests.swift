@@ -31,18 +31,11 @@ final class PlacedSpriteRasterTests: XCTestCase {
         """#
         let document = try LoomCompiler.compile(source, trust: .app)
         let runtime = LoomRuntime(document: document, trust: .app)
-        _ = runtime.flush()
-        var container: Element? = runtime.root.kind == .scene3D ? runtime.root : nil
-        runtime.root.forEachDescendant { if $0.kind == .scene3D { container = $0 } }
-        let scene = try XCTUnwrap(container)
-        scene.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let scene = try runtime.scene3D(100)
         let driver = SceneDriver3D(trust: .app, materials: SceneDriver3D.materials(in: document))
         driver.sync(scene)
         XCTAssertTrue(driver.draw(width: 100, height: 100))
-        func pixel(_ x: Int, _ y: Int) -> SIMD4<UInt8> {
-            let at = (y * driver.width + x) * 4
-            return SIMD4(driver.pixels[at], driver.pixels[at + 1], driver.pixels[at + 2], driver.pixels[at + 3])
-        }
+        func pixel(_ x: Int, _ y: Int) -> SIMD4<UInt8> { driver.pixel(x, y) }
         XCTAssertEqual(pixel(15, 50), SIMD4(64, 0, 128, 191))
         XCTAssertEqual(pixel(39, 50), SIMD4(0, 255, 0, 255))
         XCTAssertEqual(pixel(50, 50), SIMD4(64, 64, 128, 255))

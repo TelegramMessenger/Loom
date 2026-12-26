@@ -6,10 +6,8 @@ import XCTest
 
 final class HitShapeTests: XCTestCase {
     private func view(_ source: String) throws -> LoomView {
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let view = try loomView(source, width: 200, height: 200, trust: .app, encoded: true)
+        let window = makeWindow(view)
         addTeardownBlock { window.close() }
         view.updateNow()
         return view

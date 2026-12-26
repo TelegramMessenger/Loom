@@ -5,7 +5,7 @@ import XCTest
 @testable import LoomUI
 
 final class ShortCircuitRenderTests: XCTestCase {
-    private func rendered(_ view: LoomView) -> [String] {
+    private func shownTexts(_ view: LoomView) -> [String] {
         var out: [String] = []
         view.runtime.root.forEachDescendant { if let layer = $0.renderObject as? TextLayer { out.append(layer.box?.key.text ?? "") } }
         return out
@@ -22,7 +22,7 @@ final class ShortCircuitRenderTests: XCTestCase {
     }
 
     func testTheViewRedrawsWhenTheLeftSideFlips() throws {
-        let document = try Document(data: LoomCompiler.compile("""
+        let view = try rendered("""
         state gate = false
         state value = 1
         state fallback = nil
@@ -34,10 +34,8 @@ final class ShortCircuitRenderTests: XCTestCase {
                 Text(fallback ?? (value > 2 ? "hi" : "lo"))
             }
         }
-        """).encoded())
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 300, height: 4000))
-        view.updateNow()
-        XCTAssertEqual(rendered(view), expected(gate: false, value: 1, fallback: nil))
+        """, width: 300, height: 4000, encoded: true)
+        XCTAssertEqual(shownTexts(view), expected(gate: false, value: 1, fallback: nil))
         var gate = false, value = 1
         var fallback: String?
         let steps: [(String, Value)] = [
@@ -53,7 +51,7 @@ final class ShortCircuitRenderTests: XCTestCase {
                 case "value": value = new.asInt ?? 0
                 default: fallback = new.asString
                 }
-                XCTAssertEqual(rendered(view), expected(gate: gate, value: value, fallback: fallback), "round \(round) after \(name) = \(new)")
+                XCTAssertEqual(shownTexts(view), expected(gate: gate, value: value, fallback: fallback), "round \(round) after \(name) = \(new)")
             }
         }
     }

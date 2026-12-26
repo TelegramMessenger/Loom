@@ -11,8 +11,7 @@ private final class PointerLockWindow: NSWindow {
     override var occlusionState: NSWindow.OcclusionState { shown ? [.visible] : [] }
 }
 
-final class PointerLockTests: XCTestCase {
-    private var windows: [NSWindow] = []
+final class PointerLockTests: LoomUITestCase {
     private var locks = 0
     private var unlocks = 0
     private var savedCapture = LoomView.pointerCapture
@@ -29,8 +28,6 @@ final class PointerLockTests: XCTestCase {
 
     override func tearDown() {
         LoomView.releaseActivePointerLock()
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         LoomView.pointerCapture = savedCapture
         LoomView.appIsActive = savedActive
         XCTAssertEqual(locks, unlocks)
@@ -285,7 +282,10 @@ final class PointerLockTests: XCTestCase {
         XCTAssertFalse(view.pointerLocked)
         window.key = true
 
+        window.acceptsMouseMovedEvents = true
         try click(view)
+        NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        XCTAssertTrue(view.pointerLocked)
         window.shown = false
         NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
         XCTAssertFalse(view.pointerLocked)
@@ -306,6 +306,7 @@ final class PointerLockTests: XCTestCase {
         try click(view)
         NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: window)
         XCTAssertFalse(view.pointerLocked)
+        XCTAssertTrue(window.acceptsMouseMovedEvents)
         XCTAssertEqual(locks, 7)
         XCTAssertEqual(unlocks, 7)
     }
@@ -357,10 +358,8 @@ final class PointerLockTests: XCTestCase {
     }
 
     func testADroppedLockRestoresTheCursor() throws {
-        let doc = try Document(data: LoomCompiler.compile("state n = 0\nRect().onLook { n += 1 }").encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 10, height: 10))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let view = try loomView("state n = 0\nRect().onLook { n += 1 }", width: 10, height: 10, encoded: true)
+        let window = makeWindow(frame: view.frame)
         defer { window.close() }
         var lock: LoomPointerLock? = LoomPointerLock(element: view.runtime.root, point: .zero, window: window, capture: LoomView.pointerCapture)
         XCTAssertNotNil(lock)

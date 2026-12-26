@@ -17,11 +17,7 @@ final class CanvasEdgeTests: XCTestCase {
                 loom_quad(0, 0, 40, 60, 0, 0, 0, 0, 0x000000ff, 0, 0)
                 for area in areas { loom_quad(Float(area.left), Float(area.top), Float(area.right - area.left), 2, 0, 0, 0, 0, 0xffffffff, 0, 0) }
             }
-            let screen = try Screen(document: LoomCompiler.compile("Rect()"), title: "", size: size, state: [:])
-            let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-            defer { try? FileManager.default.removeItem(at: file) }
-            XCTAssertTrue(try Desktop.run(screen, Options(["edges.loom", "--shot", file.path, "--scale", "\(scale)"])))
-            let width = Int(40 * scale), bytes = try DocumentShaderTests.unpacked(Data(contentsOf: file), width, Int(60 * scale))
+            let width = Int(40 * scale), bytes = try DocumentShaderTests.unpacked(pictureData("Rect()", size, ["--scale", "\(scale)"]), width, Int(60 * scale))
             var canvas = Canvas()
             canvas.scale = scale
             for (area, step) in zip(areas, steps) {

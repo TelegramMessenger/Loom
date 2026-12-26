@@ -6,12 +6,7 @@ import LoomCore
 import LoomModelPayload
 import LoomUI
 
-final class GlyphVariantLimitTests: XCTestCase {
-    override func setUp() {
-        super.setUp()
-        Loom3D.install()
-    }
-
+final class GlyphVariantLimitTests: Loom3DTestCase {
     static func manyMaterials(_ count: Int) -> ModelPreviewPayload {
         var meshes: [ModelPreviewPayload.Mesh] = [], materials: [ModelPreviewPayload.Material] = []
         for k in 0..<count {
@@ -28,13 +23,12 @@ final class GlyphVariantLimitTests: XCTestCase {
     func testAlphabetsMapsUpTo32MaterialsAndRejectsMore() throws {
         ModelLibrary.register(name: "many.glb", payload: try ModelPreviewPayload.decode(Self.manyMaterials(20).encoded(), limits: .standard))
         let entries = (0..<20).map { String(format: "\"part%02d\": [\"alphabet\": \"%@\", \"cutout\": 0.%d]", $0, String(repeating: "#", count: $0 % 8 + 1), $0 % 9 + 1) }
-        let doc = try LoomCompiler.compile("""
+        let view = try loomView("""
         state map = [\(entries.joined(separator: ", "))]
         Scene3D(background: "#000") {
             Model("many.glb").material(.glyphs("#ffffff", alphabets: map, alphabet: "stone")).id("m")
         }.frame(width: 200, height: 100)
-        """)
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 200, height: 100), trust: .app)
+        """, width: 200, height: 100)
         view.startSources()
         view.updateNow()
         let scene = try XCTUnwrap(view.plugin(LoomScenePlugin.self)).scene

@@ -2,15 +2,6 @@ import XCTest
 @testable import LoomCompiler
 
 final class BraceErrorTests: XCTestCase {
-    private func diagnostic(_ source: String) -> String {
-        do {
-            _ = try LoomCompiler.compile(source)
-            return "compiled"
-        } catch {
-            return "\(error)"
-        }
-    }
-
     func testAMissingBraceIsReportedAtTheBlockItBelongsTo() {
         XCTAssertEqual(diagnostic("""
         component Row(title) {

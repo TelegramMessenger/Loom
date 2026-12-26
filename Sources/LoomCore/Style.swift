@@ -522,90 +522,36 @@ public struct Insets: Hashable {
     public var vertical: CGFloat { top + bottom }
 }
 
-
-protocol StyleValueBox: AnyObject, Hashable {
-    associatedtype Payload: Hashable
-    var v: Payload { get set }
-    init()
-    init(copy other: Self)
+protocol StylePart: Hashable {
+    static var defaults: Self { get }
 }
 
-extension StyleValueBox {
-    @inline(__always)
-    static func == (a: Self, b: Self) -> Bool { a === b || a.v == b.v }
-    @inline(__always)
+final class StyleBox<Part: StylePart>: Hashable {
+    var v: Part
+    init(_ v: Part) { self.v = v }
+    static func == (a: StyleBox, b: StyleBox) -> Bool { a === b || a.v == b.v }
     func hash(into h: inout Hasher) { h.combine(v) }
 }
 
-@inline(__always)
-private func mutateStyleBox<Box: StyleValueBox>(_ box: inout Box?, _ body: (inout Box.Payload) -> Void) {
-    if box != nil, isKnownUniquelyReferenced(&box), let existing = box {
-        body(&existing.v)
-        return
-    }
-    let fresh = box.map(Box.init(copy:)) ?? Box()
-    body(&fresh.v)
+private func uniqueBox<Part: StylePart>(_ box: inout StyleBox<Part>?) -> StyleBox<Part> {
+    if isKnownUniquelyReferenced(&box), let box { return box }
+    let fresh = StyleBox(box?.v ?? Part.defaults)
     box = fresh
+    return fresh
 }
 
-final class RareFxBox: StyleValueBox {
-    var v: RareFx
-    init() { self.v = RareFx() }
-    init(copy other: RareFxBox) { self.v = other.v }
-}
-final class RareTextBox: StyleValueBox {
-    var v: RareText
-    init() { self.v = RareText() }
-    init(copy other: RareTextBox) { self.v = other.v }
-}
-final class RareControlBox: StyleValueBox {
-    var v: RareControl
-    init() { self.v = RareControl() }
-    init(copy other: RareControlBox) { self.v = other.v }
-}
-final class RareChartBox: StyleValueBox {
-    var v: RareChart
-    init() { self.v = RareChart() }
-    init(copy other: RareChartBox) { self.v = other.v }
-}
-final class RareAccessBox: StyleValueBox {
-    var v: RareAccess
-    init() { self.v = RareAccess() }
-    init(copy other: RareAccessBox) { self.v = other.v }
-}
-final class RareMotionBox: StyleValueBox {
-    var v: RareMotion
-    init() { self.v = RareMotion() }
-    init(copy other: RareMotionBox) { self.v = other.v }
-}
-final class RareInteractBox: StyleValueBox {
-    var v: RareInteract
-    init() { self.v = RareInteract() }
-    init(copy other: RareInteractBox) { self.v = other.v }
-}
-final class RareLayoutBox: StyleValueBox {
-    var v: RareLayout
-    init() { self.v = RareLayout() }
-    init(copy other: RareLayoutBox) { self.v = other.v }
-}
-final class RareBox: StyleValueBox {
-    var v: Rare
-    init() { self.v = Rare() }
-    init(copy other: RareBox) { self.v = other.v }
-}
-
-@usableFromInline struct Rare: Hashable {
+struct Rare: StylePart {
     var tint: ColorRef? = nil
     var borderColor: ColorRef? = nil
     var borderWidth: CGFloat = 0
     var shadow: CGFloat = 0
-    @usableFromInline var animation: Double = 0
-    @usableFromInline var offsetX: CGFloat = 0
-    @usableFromInline var offsetY: CGFloat = 0
-    @usableFromInline var scale: CGFloat = 1
-    @usableFromInline var scaleX: CGFloat = 1
-    @usableFromInline var scaleY: CGFloat = 1
-    @usableFromInline var rotation: CGFloat = 0
+    var animation: Double = 0
+    var offsetX: CGFloat = 0
+    var offsetY: CGFloat = 0
+    var scale: CGFloat = 1
+    var scaleX: CGFloat = 1
+    var scaleY: CGFloat = 1
+    var rotation: CGFloat = 0
     var id: String = ""
     var pixelCenter: Bool = false
     var fractionalFrame: Bool = false
@@ -652,14 +598,14 @@ final class RareBox: StyleValueBox {
     var controlled: Bool = false
     var hardEdges: Bool = false
     var hold: Bool = false
-    var fx: RareFxBox? = nil
-    var text: RareTextBox? = nil
-    var control: RareControlBox? = nil
-    var access: RareAccessBox? = nil
-    var motion: RareMotionBox? = nil
-    var interact: RareInteractBox? = nil
-    var layout: RareLayoutBox? = nil
-    @usableFromInline static let defaults = Rare()
+    var fx: StyleBox<RareFx>? = nil
+    var text: StyleBox<RareText>? = nil
+    var control: StyleBox<RareControl>? = nil
+    var access: StyleBox<RareAccess>? = nil
+    var motion: StyleBox<RareMotion>? = nil
+    var interact: StyleBox<RareInteract>? = nil
+    var layout: StyleBox<RareLayout>? = nil
+    static let defaults = Rare()
 
     var hasPhysics: Bool {
         guard let f = fx else { return false }
@@ -668,420 +614,368 @@ final class RareBox: StyleValueBox {
     }
 }
 
-@usableFromInline struct RareFx: Hashable {
-    @usableFromInline var contentTransition: String = ""
-    @usableFromInline var gradient: Value = .null
-    @usableFromInline var shadowStyle: Value = .null
-    @usableFromInline var blur: CGFloat = 0
-    @usableFromInline var alphaMorphology: Value = .null
-    @usableFromInline var pointerTransform: Value = .null
-    @usableFromInline var rotation3D: Value = .null
-    @usableFromInline var mask: Value = .null
-    @usableFromInline var pathData: String = ""
-    @usableFromInline var particles: Value = .null
-    @usableFromInline var replicate: Value = .null
-    @usableFromInline var transform: Value = .null
-    @usableFromInline var anchor: Value = .null
-    @usableFromInline var blend: String = ""
-    @usableFromInline var sampling: String = ""
-    @usableFromInline var backdrop: Value = .null
-    @usableFromInline var stroke: Value = .null
-    @usableFromInline var dash: Value = .null
-    @usableFromInline var lineCap: String = ""
-    @usableFromInline var lineJoin: String = ""
-    @usableFromInline var fillRule: String = ""
-    @usableFromInline var speed: CGFloat = 1
-    @usableFromInline var timeOffset: CGFloat = 0
-    @usableFromInline var beginTime: CGFloat = 0
-    @usableFromInline var scrub: CGFloat? = nil
-    @usableFromInline var maskContent: Bool = false
-    @usableFromInline var preventsCapture: Bool = false
-    @usableFromInline var hidesBackface: Bool = false
-    @usableFromInline var cube: Value = .null
-    @usableFromInline var vector: LoomVector? = nil
-    @usableFromInline var rasterize: Value = .null
-    @usableFromInline var shader: Value = .null
-    @usableFromInline var physics: Value = .null
-    @usableFromInline var body: Value = .null
-    @usableFromInline var joint: Value = .null
-    @usableFromInline var scene3d: Value = .null
-    @usableFromInline var node3d: Value = .null
-    @usableFromInline var panel3d: Value = .null
-    @usableFromInline var game: Value = .null
-    @usableFromInline var sound: Value = .null
-    @usableFromInline var audio: Value = .null
-    @usableFromInline var snapshotSource: Value = .null
-    @usableFromInline static let defaults = RareFx()
+struct RareFx: StylePart {
+    var contentTransition: String = ""
+    var gradient: Value = .null
+    var shadowStyle: Value = .null
+    var blur: CGFloat = 0
+    var alphaMorphology: Value = .null
+    var pointerTransform: Value = .null
+    var rotation3D: Value = .null
+    var mask: Value = .null
+    var pathData: String = ""
+    var particles: Value = .null
+    var replicate: Value = .null
+    var transform: Value = .null
+    var anchor: Value = .null
+    var blend: String = ""
+    var sampling: String = ""
+    var backdrop: Value = .null
+    var stroke: Value = .null
+    var dash: Value = .null
+    var lineCap: String = ""
+    var lineJoin: String = ""
+    var fillRule: String = ""
+    var speed: CGFloat = 1
+    var timeOffset: CGFloat = 0
+    var beginTime: CGFloat = 0
+    var scrub: CGFloat? = nil
+    var maskContent: Bool = false
+    var preventsCapture: Bool = false
+    var hidesBackface: Bool = false
+    var cube: Value = .null
+    var vector: LoomVector? = nil
+    var rasterize: Value = .null
+    var shader: Value = .null
+    var physics: Value = .null
+    var body: Value = .null
+    var joint: Value = .null
+    var scene3d: Value = .null
+    var node3d: Value = .null
+    var panel3d: Value = .null
+    var game: Value = .null
+    var sound: Value = .null
+    var audio: Value = .null
+    var snapshotSource: Value = .null
+    static let defaults = RareFx()
 }
 
-@usableFromInline struct RareText: Hashable {
-    @usableFromInline var placeholder: String = ""
-    @usableFromInline var markdown: String = ""
-    @usableFromInline var markdownInk: ColorRef? = nil
-    @usableFromInline var markdownLink: String = ""
-    @usableFromInline var markdownLinkInk: ColorRef? = nil
-    @usableFromInline var placeholderLines: Int = 1
-    @usableFromInline var strikethrough: Bool = false
-    @usableFromInline var underline: Bool = false
-    @usableFromInline var legacyStrike: Bool = false
-    @usableFromInline var selectable: Bool = false
-    @usableFromInline var selectWhole: Bool = false
-    @usableFromInline var justify: String = ""
-    @usableFromInline var secure: Bool = false
-    @usableFromInline var limit: Int = 0
-    @usableFromInline var secretField: String = ""
-    @usableFromInline var secretText: String = ""
-    @usableFromInline var secretFormat: String = ""
-    @usableFromInline var allow: String = ""
-    @usableFromInline var prefix: String = ""
-    @usableFromInline var suffix: String = ""
-    @usableFromInline var contentType: String = ""
-    @usableFromInline var compact: Bool = false
-    @usableFromInline var overlapping: Bool = false
-    @usableFromInline var fit: Bool = false
-    @usableFromInline var glassSize: String = ""
-    @usableFromInline var spans: Value = .null
-    @usableFromInline var contentMode: String = ""
-    @usableFromInline var crossfade: Double = 0
-    @usableFromInline var crossfadesHosted: Bool = false
-    @usableFromInline var counter: String = ""
-    @usableFromInline var counterCount: String? = nil
-    @usableFromInline var counterKerned: Bool = false
-    @usableFromInline var counterReversed: Bool = false
-    @usableFromInline var roll: Value = .null
-    @usableFromInline var alongPath: Value = .null
-    @usableFromInline var truncation: UInt8 = 0
-    @usableFromInline var firstLineIndent: CGFloat = 0
-    @usableFromInline var kerning: CGFloat = 0
-    @usableFromInline var glyphRange: Value = .null
-    @usableFromInline var smoothFonts: Bool = false
-    @usableFromInline var rich: Value = .null
-    @usableFromInline static let defaults = RareText()
+struct RareText: StylePart {
+    var placeholder: String = ""
+    var markdown: String = ""
+    var markdownInk: ColorRef? = nil
+    var markdownLink: String = ""
+    var markdownLinkInk: ColorRef? = nil
+    var placeholderLines: Int = 1
+    var strikethrough: Bool = false
+    var underline: Bool = false
+    var legacyStrike: Bool = false
+    var selectable: Bool = false
+    var selectWhole: Bool = false
+    var justify: String = ""
+    var secure: Bool = false
+    var limit: Int = 0
+    var secretField: String = ""
+    var secretText: String = ""
+    var secretFormat: String = ""
+    var allow: String = ""
+    var prefix: String = ""
+    var suffix: String = ""
+    var contentType: String = ""
+    var compact: Bool = false
+    var overlapping: Bool = false
+    var fit: Bool = false
+    var glassSize: String = ""
+    var spans: Value = .null
+    var contentMode: String = ""
+    var crossfade: Double = 0
+    var crossfadesHosted: Bool = false
+    var counter: String = ""
+    var counterCount: String? = nil
+    var counterKerned: Bool = false
+    var counterReversed: Bool = false
+    var roll: Value = .null
+    var alongPath: Value = .null
+    var truncation: UInt8 = 0
+    var firstLineIndent: CGFloat = 0
+    var kerning: CGFloat = 0
+    var glyphRange: Value = .null
+    var smoothFonts: Bool = false
+    var rich: Value = .null
+    static let defaults = RareText()
 }
 
-@usableFromInline struct RareControl: Hashable {
-    @usableFromInline var minValue: Double = 0
-    @usableFromInline var maxValue: Double = 1
-    @usableFromInline var columns: Int = 2
-    @usableFromInline var onChange: Int32? = nil
-    @usableFromInline var onDrag: Int32? = nil
-    @usableFromInline var onMove: Int32? = nil
-    @usableFromInline var steps: Value = .null
-    @usableFromInline var markers: Value = .null
-    @usableFromInline var progress: Double? = nil
-    @usableFromInline var progressUpdateID: Int? = nil
-    @usableFromInline var finishRingFadeOnUpdate: Bool = false
-    @usableFromInline var pager: Bool = false
-    @usableFromInline var elastic: LoomElastic? = nil
-    @usableFromInline var position: Double? = nil
-    @usableFromInline var lineWidth: CGFloat? = nil
-    @usableFromInline var twist: Bool = true
-    @usableFromInline var clockwise: Bool = true
-    @usableFromInline var vertical: Bool = false
-    @usableFromInline var cancelIcon: String = ""
-    @usableFromInline var iconOffset: CGPoint = .zero
-    @usableFromInline var inset: CGFloat = 0
-    @usableFromInline var cutout: Bool = false
-    @usableFromInline var badge: CGRect? = nil
-    @usableFromInline var animated: Bool = true
-    @usableFromInline var force: Bool = false
-    @usableFromInline var loading: Bool = false
-    @usableFromInline var step: Double? = nil
-    @usableFromInline var reveal: Value = .null
-    @usableFromInline var loadMore: Value = .null
-    @usableFromInline var scrollBinding: Int32? = nil
-    @usableFromInline var geometryBinding: Int32? = nil
-    @usableFromInline var menuPoint: Bool = false
-    @usableFromInline var tapPoint: Bool = false
-    @usableFromInline var hoverPoint: Bool = false
-    @usableFromInline var onReveal: Int32? = nil
-    @usableFromInline var checkmark: String = ""
-    @usableFromInline var offTint: ColorRef? = nil
-    @usableFromInline var disabledTint: ColorRef? = nil
-    @usableFromInline var blobs: Value = .null
-    @usableFromInline var gridMode: Bool = false
-    @usableFromInline var rowSpacing: CGFloat? = nil
-    @usableFromInline var minCellWidth: CGFloat = 0
-    @usableFromInline var cellHeight: CGFloat = 0
-    @usableFromInline var glassWave: Value = .null
-    @usableFromInline var glassGroup: CGFloat = -1
-    @usableFromInline var linear: Value = .null
-    @usableFromInline var playback: Value = .null
-    @usableFromInline var knob: CGFloat? = nil
-    @usableFromInline var origin: Double? = nil
-    var chart: RareChartBox?
+struct RareControl: StylePart {
+    var minValue: Double = 0
+    var maxValue: Double = 1
+    var columns: Int = 2
+    var onChange: Int32? = nil
+    var onDrag: Int32? = nil
+    var onMove: Int32? = nil
+    var steps: Value = .null
+    var markers: Value = .null
+    var progress: Double? = nil
+    var progressUpdateID: Int? = nil
+    var finishRingFadeOnUpdate: Bool = false
+    var pager: Bool = false
+    var elastic: LoomElastic? = nil
+    var position: Double? = nil
+    var lineWidth: CGFloat? = nil
+    var twist: Bool = true
+    var clockwise: Bool = true
+    var vertical: Bool = false
+    var cancelIcon: String = ""
+    var iconOffset: CGPoint = .zero
+    var inset: CGFloat = 0
+    var cutout: Bool = false
+    var badge: CGRect? = nil
+    var animated: Bool = true
+    var force: Bool = false
+    var loading: Bool = false
+    var step: Double? = nil
+    var reveal: Value = .null
+    var loadMore: Value = .null
+    var scrollBinding: Int32? = nil
+    var geometryBinding: Int32? = nil
+    var menuPoint: Bool = false
+    var tapPoint: Bool = false
+    var hoverPoint: Bool = false
+    var onReveal: Int32? = nil
+    var checkmark: String = ""
+    var offTint: ColorRef? = nil
+    var disabledTint: ColorRef? = nil
+    var blobs: Value = .null
+    var gridMode: Bool = false
+    var rowSpacing: CGFloat? = nil
+    var minCellWidth: CGFloat = 0
+    var cellHeight: CGFloat = 0
+    var glassWave: Value = .null
+    var glassGroup: CGFloat = -1
+    var linear: Value = .null
+    var playback: Value = .null
+    var knob: CGFloat? = nil
+    var origin: Double? = nil
+    var chart: StyleBox<RareChart>?
 
-    @usableFromInline static let defaults = RareControl()
+    static let defaults = RareControl()
 }
 
-@usableFromInline struct RareChart: Hashable {
-    @usableFromInline var chartType: String = "line"
-    @usableFromInline var series: Value = .null
-    @usableFromInline var axisX: Value = .null
-    @usableFromInline var chartRange: Value = .null
-    @usableFromInline var chartVisible: Value = .null
-    @usableFromInline var chartOptions: Value = .null
-    @usableFromInline var chartRangeBinding: Int32? = nil
-    @usableFromInline var chartVisibleBinding: Int32? = nil
-    @usableFromInline var onZoom: Int32? = nil
-    @usableFromInline var onZoomOut: Int32? = nil
-    @usableFromInline static let defaults = RareChart()
+struct RareChart: StylePart {
+    var chartType: String = "line"
+    var series: Value = .null
+    var axisX: Value = .null
+    var chartRange: Value = .null
+    var chartVisible: Value = .null
+    var chartOptions: Value = .null
+    var chartRangeBinding: Int32? = nil
+    var chartVisibleBinding: Int32? = nil
+    var onZoom: Int32? = nil
+    var onZoomOut: Int32? = nil
+    static let defaults = RareChart()
 }
 
-@usableFromInline struct RareAccess: Hashable {
-    @usableFromInline var accessibilityLabel: String = ""
-    @usableFromInline var accessibilityRole: String = ""
-    @usableFromInline var accessibilityValue: Value = .null
-    @usableFromInline var accessibilityHelp: String = ""
-    @usableFromInline var accessibilitySelected: Bool? = nil
-    @usableFromInline var accessibilityAction: String = ""
-    @usableFromInline var accessibilityActions: [String] = []
-    @usableFromInline var onAccessibilityAction: Int32? = nil
-    @usableFromInline var onAccessibilityPress: Int32? = nil
-    @usableFromInline var onAccessibilityAdjust: Int32? = nil
-    @usableFromInline var accessibilityUnclippedFrame = false
-    @usableFromInline static let defaults = RareAccess()
+struct RareAccess: StylePart {
+    var accessibilityLabel: String = ""
+    var accessibilityRole: String = ""
+    var accessibilityValue: Value = .null
+    var accessibilityHelp: String = ""
+    var accessibilitySelected: Bool? = nil
+    var accessibilityAction: String = ""
+    var accessibilityActions: [String] = []
+    var onAccessibilityAction: Int32? = nil
+    var onAccessibilityPress: Int32? = nil
+    var onAccessibilityAdjust: Int32? = nil
+    var accessibilityUnclippedFrame = false
+    static let defaults = RareAccess()
 }
 
-@usableFromInline struct RareMotion: Hashable {
-    @usableFromInline var colorCurve: LoomCurve? = nil
-    @usableFromInline var animationCurve: LoomCurve? = nil
-    @usableFromInline var animationAppear: String = ""
-    @usableFromInline var keyframes: LoomKeyframes? = nil
-    @usableFromInline var matchedGeometry: String = ""
-    @usableFromInline var transition: String = ""
-    @usableFromInline var zIndex: Double = 0
-    @usableFromInline static let defaults = RareMotion()
+struct RareMotion: StylePart {
+    var colorCurve: LoomCurve? = nil
+    var animationCurve: LoomCurve? = nil
+    var animationAppear: String = ""
+    var keyframes: LoomKeyframes? = nil
+    var matchedGeometry: String = ""
+    var transition: String = ""
+    var zIndex: Double = 0
+    static let defaults = RareMotion()
 }
 
-@usableFromInline struct RareInteract: Hashable {
-    @usableFromInline var onMenu: Int32? = nil
-    @usableFromInline var onLink: Int32? = nil
-    @usableFromInline var pressColor: ColorRef? = nil
-    @usableFromInline var tapOnPress: Bool = false
-    @usableFromInline var moveDisabled: Bool = false
-    @usableFromInline var pressScale: CGFloat = 1
-    @usableFromInline var hoverColor: ColorRef? = nil
-    @usableFromInline var ripple: ColorRef? = nil
-    @usableFromInline var pressOpacity: CGFloat = 0.6
-    @usableFromInline var onLongPress: Int32? = nil
-    @usableFromInline var onSwipe: Int32? = nil
-    @usableFromInline var onHover: Int32? = nil
-    @usableFromInline var onRemove: Int32? = nil
-    @usableFromInline var onScrub: Int32? = nil
-    @usableFromInline var onPage: Int32? = nil
-    @usableFromInline var hoverImage: String = ""
-    @usableFromInline var pressImage: String = ""
-    @usableFromInline var hoverTint: ColorRef? = nil
-    @usableFromInline var pressTint: ColorRef? = nil
-    @usableFromInline var cursor: String = ""
-    @usableFromInline var tooltip: String = ""
-    @usableFromInline var onDrop: Int32? = nil
-    @usableFromInline var onDropHover: Int32? = nil
-    @usableFromInline var onFocus: Int32? = nil
-    @usableFromInline var dropKinds: UInt8 = DropKinds.all
-    @usableFromInline var onDoubleTap: Int32? = nil
-    @usableFromInline var onTextAction: Int32? = nil
-    @usableFromInline var onMagnify: Int32? = nil
-    @usableFromInline var onRotate: Int32? = nil
-    @usableFromInline var onPress: Int32? = nil
-    @usableFromInline var onScroll: Int32? = nil
-    @usableFromInline var onLook: Int32? = nil
-    @usableFromInline static let defaults = RareInteract()
+struct RareInteract: StylePart {
+    var onMenu: Int32? = nil
+    var onLink: Int32? = nil
+    var pressColor: ColorRef? = nil
+    var tapOnPress: Bool = false
+    var moveDisabled: Bool = false
+    var pressScale: CGFloat = 1
+    var hoverColor: ColorRef? = nil
+    var ripple: ColorRef? = nil
+    var pressOpacity: CGFloat = 0.6
+    var onLongPress: Int32? = nil
+    var onSwipe: Int32? = nil
+    var onHover: Int32? = nil
+    var onRemove: Int32? = nil
+    var onScrub: Int32? = nil
+    var onPage: Int32? = nil
+    var hoverImage: String = ""
+    var pressImage: String = ""
+    var hoverTint: ColorRef? = nil
+    var pressTint: ColorRef? = nil
+    var cursor: String = ""
+    var tooltip: String = ""
+    var onDrop: Int32? = nil
+    var onDropHover: Int32? = nil
+    var onFocus: Int32? = nil
+    var dropKinds: UInt8 = DropKinds.all
+    var onDoubleTap: Int32? = nil
+    var onTextAction: Int32? = nil
+    var onMagnify: Int32? = nil
+    var onRotate: Int32? = nil
+    var onPress: Int32? = nil
+    var onScroll: Int32? = nil
+    var onLook: Int32? = nil
+    static let defaults = RareInteract()
 }
 
-@usableFromInline struct RareLayout: Hashable {
-    @usableFromInline var aspect: CGFloat? = nil
-    @usableFromInline var priority: CGFloat = 0
-    @usableFromInline var minWidth: CGFloat? = nil
-    @usableFromInline var minHeight: CGFloat? = nil
-    @usableFromInline var margin: Insets? = nil
-    @usableFromInline var widthPercent: CGFloat? = nil
-    @usableFromInline var heightPercent: CGFloat? = nil
-    @usableFromInline var corners: Value = .null
-    @usableFromInline var borderSides: Value = .null
-    @usableFromInline var alignSelf: Value = .null
-    @usableFromInline var contentInsets: Value = .null
-    @usableFromInline var scrollerInsets: Value = .null
-    @usableFromInline static let defaults = RareLayout()
+struct RareLayout: StylePart {
+    var aspect: CGFloat? = nil
+    var priority: CGFloat = 0
+    var minWidth: CGFloat? = nil
+    var minHeight: CGFloat? = nil
+    var margin: Insets? = nil
+    var widthPercent: CGFloat? = nil
+    var heightPercent: CGFloat? = nil
+    var corners: Value = .null
+    var borderSides: Value = .null
+    var alignSelf: Value = .null
+    var contentInsets: Value = .null
+    var scrollerInsets: Value = .null
+    static let defaults = RareLayout(aspect: nil)
 }
 
-public struct Style: Hashable {
-    var rare: RareBox? = nil
+@dynamicMemberLookup public struct Style: Hashable {
+    var rare: StyleBox<Rare>? = nil
 
-    private mutating func mutateRare(_ f: (inout Rare) -> Void) {
-        mutateStyleBox(&rare, f)
-    }
+    private mutating func ownRare() -> StyleBox<Rare> { uniqueBox(&rare) }
     @inline(__always)
-    private mutating func mutateBox<Box: StyleValueBox>(_ part: WritableKeyPath<Rare, Box?>, _ f: (inout Box.Payload) -> Void) {
-        var box: Box?
-        mutateRare { swap(&box, &$0[keyPath: part]) }
-        mutateStyleBox(&box, f)
-        mutateRare { swap(&box, &$0[keyPath: part]) }
+    private mutating func own<Part: StylePart>(_ part: WritableKeyPath<Rare, StyleBox<Part>?>) -> StyleBox<Part> {
+        let rare = ownRare()
+        var box: StyleBox<Part>?
+        swap(&box, &rare.v[keyPath: part])
+        let own = uniqueBox(&box)
+        rare.v[keyPath: part] = own
+        return own
     }
-    private mutating func mutateFx(_ f: (inout RareFx) -> Void) {
-        mutateBox(\.fx, f)
+    private mutating func ownFx() -> StyleBox<RareFx> { own(\.fx) }
+    private mutating func ownText() -> StyleBox<RareText> { own(\.text) }
+    private mutating func ownControl() -> StyleBox<RareControl> { own(\.control) }
+    private mutating func ownAccess() -> StyleBox<RareAccess> { own(\.access) }
+    private mutating func ownMotion() -> StyleBox<RareMotion> { own(\.motion) }
+    private mutating func ownInteract() -> StyleBox<RareInteract> { own(\.interact) }
+    private mutating func ownLayout() -> StyleBox<RareLayout> { own(\.layout) }
+    private mutating func ownChart() -> StyleBox<RareChart> {
+        let control = ownControl()
+        var chart: StyleBox<RareChart>?
+        swap(&chart, &control.v.chart)
+        let own = uniqueBox(&chart)
+        control.v.chart = own
+        return own
     }
-    private mutating func mutateText(_ f: (inout RareText) -> Void) {
-        mutateBox(\.text, f)
+
+    subscript<T: Equatable>(dynamicMember part: WritableKeyPath<Rare, T>) -> T {
+        @inline(__always) get { rare?.v[keyPath: part] ?? Rare.defaults[keyPath: part] }
+        @inline(__always) set {
+            if rare == nil && newValue == Rare.defaults[keyPath: part] { return }
+            ownRare().v[keyPath: part] = newValue
+        }
     }
-    private mutating func mutateControl(_ f: (inout RareControl) -> Void) {
-        mutateBox(\.control, f)
+    subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareFx, T>) -> T {
+        @inline(__always) get { rare?.v.fx?.v[keyPath: part] ?? RareFx.defaults[keyPath: part] }
+        @inline(__always) set {
+            if rare?.v.fx == nil && newValue == RareFx.defaults[keyPath: part] { return }
+            ownFx().v[keyPath: part] = newValue
+        }
     }
-    private mutating func mutateAccess(_ f: (inout RareAccess) -> Void) {
-        mutateBox(\.access, f)
+    subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareText, T>) -> T {
+        @inline(__always) get { rare?.v.text?.v[keyPath: part] ?? RareText.defaults[keyPath: part] }
+        @inline(__always) set {
+            if rare?.v.text == nil && newValue == RareText.defaults[keyPath: part] { return }
+            ownText().v[keyPath: part] = newValue
+        }
     }
-    private mutating func mutateMotion(_ f: (inout RareMotion) -> Void) {
-        mutateBox(\.motion, f)
+    subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareControl, T>) -> T {
+        @inline(__always) get { rare?.v.control?.v[keyPath: part] ?? RareControl.defaults[keyPath: part] }
+        @inline(__always) set {
+            if rare?.v.control == nil && newValue == RareControl.defaults[keyPath: part] { return }
+            ownControl().v[keyPath: part] = newValue
+        }
     }
-    private mutating func mutateInteract(_ f: (inout RareInteract) -> Void) {
-        mutateBox(\.interact, f)
+    subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareAccess, T>) -> T {
+        @inline(__always) get { rare?.v.access?.v[keyPath: part] ?? RareAccess.defaults[keyPath: part] }
+        @inline(__always) set {
+            if rare?.v.access == nil && newValue == RareAccess.defaults[keyPath: part] { return }
+            ownAccess().v[keyPath: part] = newValue
+        }
     }
-    private mutating func mutateLayout(_ f: (inout RareLayout) -> Void) {
-        mutateBox(\.layout, f)
+    subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareMotion, T>) -> T {
+        @inline(__always) get { rare?.v.motion?.v[keyPath: part] ?? RareMotion.defaults[keyPath: part] }
+        @inline(__always) set {
+            if rare?.v.motion == nil && newValue == RareMotion.defaults[keyPath: part] { return }
+            ownMotion().v[keyPath: part] = newValue
+        }
     }
-    private mutating func mutateChart(_ f: (inout RareChart) -> Void) {
-        var chart: RareChartBox?
-        mutateControl { swap(&chart, &$0.chart) }
-        mutateStyleBox(&chart, f)
-        mutateControl { swap(&chart, &$0.chart) }
+    subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareInteract, T>) -> T {
+        @inline(__always) get { rare?.v.interact?.v[keyPath: part] ?? RareInteract.defaults[keyPath: part] }
+        @inline(__always) set {
+            if rare?.v.interact == nil && newValue == RareInteract.defaults[keyPath: part] { return }
+            ownInteract().v[keyPath: part] = newValue
+        }
+    }
+    subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareLayout, T>) -> T {
+        @inline(__always) get { rare?.v.layout?.v[keyPath: part] ?? RareLayout.defaults[keyPath: part] }
+        @inline(__always) set {
+            if rare?.v.layout == nil && newValue == RareLayout.defaults[keyPath: part] { return }
+            ownLayout().v[keyPath: part] = newValue
+        }
+    }
+    subscript<T: Equatable>(dynamicMember part: WritableKeyPath<RareChart, T>) -> T {
+        @inline(__always) get { rare?.v.control?.v.chart?.v[keyPath: part] ?? RareChart.defaults[keyPath: part] }
+        @inline(__always) set {
+            if rare?.v.control?.v.chart == nil && newValue == RareChart.defaults[keyPath: part] { return }
+            ownChart().v[keyPath: part] = newValue
+        }
     }
 
     public var tint: ColorRef? {
-        get { rare?.v.tint ?? nil }
-        set { mutateRare { $0.tint = newValue } }
-    }
-    public var borderColor: ColorRef? {
-        get { rare?.v.borderColor ?? nil }
-        set { mutateRare { $0.borderColor = newValue } }
-    }
-    public var borderWidth: CGFloat {
-        get { rare?.v.borderWidth ?? 0 }
-        set { mutateRare { $0.borderWidth = newValue } }
-    }
-    public var shadow: CGFloat {
-        get { rare?.v.shadow ?? 0 }
-        set { mutateRare { $0.shadow = newValue } }
-    }
-    public var minValue: Double {
-        get { rare?.v.control?.v.minValue ?? 0 }
-        set { mutateControl { $0.minValue = newValue } }
-    }
-    public var maxValue: Double {
-        get { rare?.v.control?.v.maxValue ?? 1 }
-        set { mutateControl { $0.maxValue = newValue } }
-    }
-    public var placeholder: String {
-        get { rare?.v.text?.v.placeholder ?? "" }
-        set { mutateText { $0.placeholder = newValue } }
-    }
-    public var columns: Int {
-        get { rare?.v.control?.v.columns ?? 2 }
-        set { mutateControl { $0.columns = newValue } }
-    }
-    public var onChange: Int32? {
-        get { rare?.v.control?.v.onChange ?? nil }
-        set { mutateControl { $0.onChange = newValue } }
-    }
-    public var onMenu: Int32? {
-        get { rare?.v.interact?.v.onMenu ?? nil }
-        set { mutateInteract { $0.onMenu = newValue } }
-    }
-    public var onLink: Int32? {
-        get { rare?.v.interact?.v.onLink ?? nil }
-        set { mutateInteract { $0.onLink = newValue } }
+        get { self[dynamicMember: \Rare.tint] }
+        set { self[dynamicMember: \Rare.tint] = newValue }
     }
     public var markdown: String {
-        get { rare?.v.text?.v.markdown ?? "" }
-        set { mutateText { $0.markdown = newValue } }
-    }
-    public var spans: Value {
-        get { rare?.v.text?.v.spans ?? .null }
-        set { mutateText { $0.spans = newValue } }
-    }
-    public var rich: Value {
-        get { rare?.v.text?.v.rich ?? .null }
-        set { mutateText { $0.rich = newValue } }
-    }
-    public var contentMode: String {
-        get { rare?.v.text?.v.contentMode ?? "" }
-        set { mutateText { $0.contentMode = newValue } }
-    }
-    public var crossfade: Double {
-        get { rare?.v.text?.v.crossfade ?? 0 }
-        set { mutateText { $0.crossfade = newValue } }
-    }
-    public var crossfadesHosted: Bool {
-        get { rare?.v.text?.v.crossfadesHosted ?? false }
-        set { mutateText { $0.crossfadesHosted = newValue } }
-    }
-    public var counter: String {
-        get { rare?.v.text?.v.counter ?? "" }
-        set { mutateText { $0.counter = newValue } }
-    }
-    public var counterCount: String? {
-        get { rare?.v.text?.v.counterCount }
-        set { mutateText { $0.counterCount = newValue } }
-    }
-    public var counterKerned: Bool {
-        get { rare?.v.text?.v.counterKerned ?? false }
-        set { mutateText { $0.counterKerned = newValue } }
-    }
-    public var counterReversed: Bool {
-        get { rare?.v.text?.v.counterReversed ?? false }
-        set { mutateText { $0.counterReversed = newValue } }
-    }
-    public var roll: Value {
-        get { rare?.v.text?.v.roll ?? .null }
-        set { mutateText { $0.roll = newValue } }
-    }
-    public var alongPath: Value {
-        get { rare?.v.text?.v.alongPath ?? .null }
-        set { mutateText { $0.alongPath = newValue } }
+        get { self[dynamicMember: \RareText.markdown] }
+        set { self[dynamicMember: \RareText.markdown] = newValue }
     }
     public var markdownInk: ColorRef? {
-        get { rare?.v.text?.v.markdownInk ?? nil }
-        set { mutateText { $0.markdownInk = newValue } }
+        get { self[dynamicMember: \RareText.markdownInk] }
+        set { self[dynamicMember: \RareText.markdownInk] = newValue }
     }
     public var markdownLink: String {
-        get { rare?.v.text?.v.markdownLink ?? "" }
-        set { mutateText { $0.markdownLink = newValue } }
+        get { self[dynamicMember: \RareText.markdownLink] }
+        set { self[dynamicMember: \RareText.markdownLink] = newValue }
     }
-    public var markdownLinkInk: ColorRef? {
-        get { rare?.v.text?.v.markdownLinkInk ?? nil }
-        set { mutateText { $0.markdownLinkInk = newValue } }
+    public var truncation: UInt8 {
+        get { self[dynamicMember: \RareText.truncation] }
+        set { self[dynamicMember: \RareText.truncation] = newValue }
     }
-    public var animation: Double {
-        get { rare?.v.animation ?? 0 }
-        set { mutateRare { $0.animation = newValue } }
+    public var kerning: CGFloat {
+        get { self[dynamicMember: \RareText.kerning] }
+        set { self[dynamicMember: \RareText.kerning] = newValue }
     }
-    public var offsetX: CGFloat {
-        get { rare?.v.offsetX ?? 0 }
-        set { mutateRare { $0.offsetX = newValue } }
+    public var linear: Value {
+        get { self[dynamicMember: \RareControl.linear] }
+        set { self[dynamicMember: \RareControl.linear] = newValue }
     }
-    public var offsetY: CGFloat {
-        get { rare?.v.offsetY ?? 0 }
-        set { mutateRare { $0.offsetY = newValue } }
-    }
-    public var scale: CGFloat {
-        get { rare?.v.scale ?? 1 }
-        set { mutateRare { $0.scale = newValue } }
-    }
-    public var scaleX: CGFloat {
-        get { rare?.v.scaleX ?? 1 }
-        set { mutateRare { $0.scaleX = newValue } }
-    }
-    public var scaleY: CGFloat {
-        get { rare?.v.scaleY ?? 1 }
-        set { mutateRare { $0.scaleY = newValue } }
-    }
-    public var colorCurve: LoomCurve? {
-        get { rare?.v.motion?.v.colorCurve ?? nil }
-        set { mutateMotion { $0.colorCurve = newValue } }
-    }
-    public var contentTransition: String {
-        get { rare?.v.fx?.v.contentTransition ?? "" }
-        set { mutateFx { $0.contentTransition = newValue } }
+    public var playback: Value {
+        get { self[dynamicMember: \RareControl.playback] }
+        set { self[dynamicMember: \RareControl.playback] = newValue }
     }
 
     public var pushesContent: Bool {
@@ -1103,519 +997,11 @@ public struct Style: Hashable {
         return true
     }
 
-    public var placeholderLines: Int {
-        get { rare?.v.text?.v.placeholderLines ?? 1 }
-        set { mutateText { $0.placeholderLines = newValue } }
-    }
-    public var rotation: CGFloat {
-        get { rare?.v.rotation ?? 0 }
-        set { mutateRare { $0.rotation = newValue } }
-    }
-    public var id: String {
-        get { rare?.v.id ?? "" }
-        set { mutateRare { $0.id = newValue } }
-    }
-    public var accessibilityLabel: String {
-        get { rare?.v.access?.v.accessibilityLabel ?? "" }
-        set { mutateAccess { $0.accessibilityLabel = newValue } }
-    }
-    public var accessibilityRole: String {
-        get { rare?.v.access?.v.accessibilityRole ?? "" }
-        set { mutateAccess { $0.accessibilityRole = newValue } }
-    }
-    public var accessibilityValue: Value {
-        get { rare?.v.access?.v.accessibilityValue ?? .null }
-        set { mutateAccess { $0.accessibilityValue = newValue } }
-    }
-    public var accessibilityHelp: String {
-        get { rare?.v.access?.v.accessibilityHelp ?? "" }
-        set { mutateAccess { $0.accessibilityHelp = newValue } }
-    }
-    public var accessibilityUnclippedFrame: Bool {
-        get { rare?.v.access?.v.accessibilityUnclippedFrame ?? false }
-        set { mutateAccess { $0.accessibilityUnclippedFrame = newValue } }
-    }
-    public var accessibilitySelected: Bool? {
-        get { rare?.v.access?.v.accessibilitySelected }
-        set { mutateAccess { $0.accessibilitySelected = newValue } }
-    }
-    public var animationCurve: LoomCurve? {
-        get { rare?.v.motion?.v.animationCurve ?? nil }
-        set { mutateMotion { $0.animationCurve = newValue } }
-    }
-    public var animationAppear: String {
-        get { rare?.v.motion?.v.animationAppear ?? "" }
-        set { mutateMotion { $0.animationAppear = newValue } }
-    }
     var hasKeyframes: Bool { rare?.v.motion?.v.keyframes != nil }
     var hasColorCurve: Bool { rare?.v.motion?.v.colorCurve != nil }
-    public var keyframes: LoomKeyframes? {
-        get { rare?.v.motion?.v.keyframes ?? nil }
-        set { mutateMotion { $0.keyframes = newValue } }
-    }
-    public var matchedGeometry: String {
-        get { rare?.v.motion?.v.matchedGeometry ?? "" }
-        set { mutateMotion { $0.matchedGeometry = newValue } }
-    }
-    public var onDrag: Int32? {
-        get { rare?.v.control?.v.onDrag ?? nil }
-        set { mutateControl { $0.onDrag = newValue } }
-    }
-    public var firstLineIndent: CGFloat {
-        get { rare?.v.text?.v.firstLineIndent ?? 0 }
-        set { mutateText { $0.firstLineIndent = newValue } }
-    }
-    public var kerning: CGFloat {
-        get { rare?.v.text?.v.kerning ?? 0 }
-        set { mutateText { $0.kerning = newValue } }
-    }
-    public var glyphRange: Value {
-        get { rare?.v.text?.v.glyphRange ?? .null }
-        set { mutateText { $0.glyphRange = newValue } }
-    }
-    public var truncation: UInt8 {
-        get { rare?.v.text?.v.truncation ?? 0 }
-        set { mutateText { $0.truncation = newValue } }
-    }
-    public var checkmark: String {
-        get { rare?.v.control?.v.checkmark ?? "" }
-        set { mutateControl { $0.checkmark = newValue } }
-    }
-    public var hardEdges: Bool {
-        get { rare?.v.hardEdges ?? false }
-        set { mutateRare { $0.hardEdges = newValue } }
-    }
-    public var hold: Bool {
-        get { rare?.v.hold ?? false }
-        set { mutateRare { $0.hold = newValue } }
-    }
-    public var smoothFonts: Bool {
-        get { rare?.v.text?.v.smoothFonts ?? false }
-        set { mutateText { $0.smoothFonts = newValue } }
-    }
-    public var gridMode: Bool {
-        get { rare?.v.control?.v.gridMode ?? false }
-        set { if !newValue && rare?.v.control == nil { return }; mutateControl { $0.gridMode = newValue } }
-    }
-    public var rowSpacing: CGFloat? {
-        get { rare?.v.control?.v.rowSpacing }
-        set { if newValue == nil && rare?.v.control == nil { return }; mutateControl { $0.rowSpacing = newValue } }
-    }
-    public var minCellWidth: CGFloat {
-        get { rare?.v.control?.v.minCellWidth ?? 0 }
-        set { if newValue == 0 && rare?.v.control == nil { return }; mutateControl { $0.minCellWidth = newValue } }
-    }
-    public var cellHeight: CGFloat {
-        get { rare?.v.control?.v.cellHeight ?? 0 }
-        set { if newValue == 0 && rare?.v.control == nil { return }; mutateControl { $0.cellHeight = newValue } }
-    }
-    public var glassWave: Value {
-        get { rare?.v.control?.v.glassWave ?? .null }
-        set { if newValue == .null && rare?.v.control == nil { return }; mutateControl { $0.glassWave = newValue } }
-    }
-    public var glassGroup: CGFloat {
-        get { rare?.v.control?.v.glassGroup ?? -1 }
-        set { if newValue < 0 && rare?.v.control == nil { return }; mutateControl { $0.glassGroup = newValue } }
-    }
-    public var blobs: Value {
-        get { rare?.v.control?.v.blobs ?? .null }
-        set { mutateControl { $0.blobs = newValue } }
-    }
-    public var linear: Value {
-        get { rare?.v.control?.v.linear ?? .null }
-        set { mutateControl { $0.linear = newValue } }
-    }
-    public var playback: Value {
-        get { rare?.v.control?.v.playback ?? .null }
-        set { mutateControl { $0.playback = newValue } }
-    }
-    public var offTint: ColorRef? {
-        get { rare?.v.control?.v.offTint ?? nil }
-        set { mutateControl { $0.offTint = newValue } }
-    }
-    public var disabledTint: ColorRef? {
-        get { rare?.v.control?.v.disabledTint ?? nil }
-        set { mutateControl { $0.disabledTint = newValue } }
-    }
-    public var reveal: Value {
-        get { rare?.v.control?.v.reveal ?? .null }
-        set { mutateControl { $0.reveal = newValue } }
-    }
-    public var loadMore: Value {
-        get { rare?.v.control?.v.loadMore ?? .null }
-        set { mutateControl { $0.loadMore = newValue } }
-    }
-    public var scrollBinding: Int32? {
-        get { rare?.v.control?.v.scrollBinding }
-        set { mutateControl { $0.scrollBinding = newValue } }
-    }
-    public var geometryBinding: Int32? {
-        get { rare?.v.control?.v.geometryBinding }
-        set { mutateControl { $0.geometryBinding = newValue } }
-    }
-    public var menuPoint: Bool {
-        get { rare?.v.control?.v.menuPoint ?? false }
-        set { mutateControl { $0.menuPoint = newValue } }
-    }
-    public var tapPoint: Bool {
-        get { rare?.v.control?.v.tapPoint ?? false }
-        set { mutateControl { $0.tapPoint = newValue } }
-    }
-    public var hoverPoint: Bool {
-        get { rare?.v.control?.v.hoverPoint ?? false }
-        set { mutateControl { $0.hoverPoint = newValue } }
-    }
-    public var onReveal: Int32? {
-        get { rare?.v.control?.v.onReveal }
-        set { mutateControl { $0.onReveal = newValue } }
-    }
-    public var onMove: Int32? {
-        get { rare?.v.control?.v.onMove ?? nil }
-        set { mutateControl { $0.onMove = newValue } }
-    }
-    public var transition: String {
-        get { rare?.v.motion?.v.transition ?? "" }
-        set { mutateMotion { $0.transition = newValue } }
-    }
-    public var zIndex: Double {
-        get { rare?.v.motion?.v.zIndex ?? 0 }
-        set { mutateMotion { $0.zIndex = newValue } }
-    }
-    public var aspect: CGFloat? {
-        get { rare?.v.layout?.v.aspect ?? nil }
-        set { mutateLayout { $0.aspect = newValue } }
-    }
-    public var strikethrough: Bool {
-        get { rare?.v.text?.v.strikethrough ?? false }
-        set { mutateText { $0.strikethrough = newValue } }
-    }
-    public var underline: Bool {
-        get { rare?.v.text?.v.underline ?? false }
-        set { mutateText { $0.underline = newValue } }
-    }
-    public var legacyStrike: Bool {
-        get { rare?.v.text?.v.legacyStrike ?? false }
-        set { if !newValue && rare?.v.text == nil { return }; mutateText { $0.legacyStrike = newValue } }
-    }
-    public var selectable: Bool {
-        get { rare?.v.text?.v.selectable ?? false }
-        set { mutateText { $0.selectable = newValue } }
-    }
-    public var selectWhole: Bool {
-        get { rare?.v.text?.v.selectWhole ?? false }
-        set { mutateText { $0.selectWhole = newValue } }
-    }
-    public var priority: CGFloat {
-        get { rare?.v.layout?.v.priority ?? 0 }
-        set { mutateLayout { $0.priority = newValue } }
-    }
-    public var pressColor: ColorRef? {
-        get { rare?.v.interact?.v.pressColor ?? nil }
-        set { mutateInteract { $0.pressColor = newValue } }
-    }
-    public var tapOnPress: Bool {
-        get { rare?.v.interact?.v.tapOnPress ?? false }
-        set { mutateInteract { $0.tapOnPress = newValue } }
-    }
-    public var moveDisabled: Bool {
-        get { rare?.v.interact?.v.moveDisabled ?? false }
-        set { mutateInteract { $0.moveDisabled = newValue } }
-    }
-    public var pressScale: CGFloat {
-        get { rare?.v.interact?.v.pressScale ?? 1 }
-        set { mutateInteract { $0.pressScale = newValue } }
-    }
-    public var hoverColor: ColorRef? {
-        get { rare?.v.interact?.v.hoverColor ?? nil }
-        set { mutateInteract { $0.hoverColor = newValue } }
-    }
-    public var ripple: ColorRef? {
-        get { rare?.v.interact?.v.ripple ?? nil }
-        set { mutateInteract { $0.ripple = newValue } }
-    }
-    public var pressOpacity: CGFloat {
-        get { rare?.v.interact?.v.pressOpacity ?? 0.6 }
-        set { mutateInteract { $0.pressOpacity = newValue } }
-    }
-    public var onLongPress: Int32? {
-        get { rare?.v.interact?.v.onLongPress ?? nil }
-        set { mutateInteract { $0.onLongPress = newValue } }
-    }
-    public var onSwipe: Int32? {
-        get { rare?.v.interact?.v.onSwipe ?? nil }
-        set { mutateInteract { $0.onSwipe = newValue } }
-    }
-    public var onHover: Int32? {
-        get { rare?.v.interact?.v.onHover ?? nil }
-        set { mutateInteract { $0.onHover = newValue } }
-    }
-    public var onRemove: Int32? {
-        get { rare?.v.interact?.v.onRemove ?? nil }
-        set { mutateInteract { $0.onRemove = newValue } }
-    }
-    public var onScrub: Int32? {
-        get { rare?.v.interact?.v.onScrub ?? nil }
-        set { mutateInteract { $0.onScrub = newValue } }
-    }
-    public var onPage: Int32? {
-        get { rare?.v.interact?.v.onPage ?? nil }
-        set { mutateInteract { $0.onPage = newValue } }
-    }
-    public var hoverImage: String {
-        get { rare?.v.interact?.v.hoverImage ?? "" }
-        set { if newValue.isEmpty && rare?.v.interact == nil { return }; mutateInteract { $0.hoverImage = newValue } }
-    }
-    public var pressImage: String {
-        get { rare?.v.interact?.v.pressImage ?? "" }
-        set { if newValue.isEmpty && rare?.v.interact == nil { return }; mutateInteract { $0.pressImage = newValue } }
-    }
-    public var hoverTint: ColorRef? {
-        get { rare?.v.interact?.v.hoverTint }
-        set { if newValue == nil && rare?.v.interact == nil { return }; mutateInteract { $0.hoverTint = newValue } }
-    }
-    public var pressTint: ColorRef? {
-        get { rare?.v.interact?.v.pressTint }
-        set { if newValue == nil && rare?.v.interact == nil { return }; mutateInteract { $0.pressTint = newValue } }
-    }
-    public var cursor: String {
-        get { rare?.v.interact?.v.cursor ?? "" }
-        set { if newValue.isEmpty && rare?.v.interact == nil { return }; mutateInteract { $0.cursor = newValue } }
-    }
-    public var tooltip: String {
-        get { rare?.v.interact?.v.tooltip ?? "" }
-        set { if newValue.isEmpty && rare?.v.interact == nil { return }; mutateInteract { $0.tooltip = newValue } }
-    }
     public var hasStateContent: Bool {
         guard let i = rare?.v.interact else { return false }
         return !i.v.hoverImage.isEmpty || !i.v.pressImage.isEmpty || i.v.hoverTint != nil || i.v.pressTint != nil
-    }
-    public var onDrop: Int32? {
-        get { rare?.v.interact?.v.onDrop ?? nil }
-        set { mutateInteract { $0.onDrop = newValue } }
-    }
-    public var onDropHover: Int32? {
-        get { rare?.v.interact?.v.onDropHover ?? nil }
-        set { mutateInteract { $0.onDropHover = newValue } }
-    }
-    public var onDoubleTap: Int32? {
-        get { rare?.v.interact?.v.onDoubleTap ?? nil }
-        set { mutateInteract { $0.onDoubleTap = newValue } }
-    }
-    public var onTextAction: Int32? {
-        get { rare?.v.interact?.v.onTextAction ?? nil }
-        set { mutateInteract { $0.onTextAction = newValue } }
-    }
-    public var onMagnify: Int32? {
-        get { rare?.v.interact?.v.onMagnify ?? nil }
-        set { mutateInteract { $0.onMagnify = newValue } }
-    }
-    public var onRotate: Int32? {
-        get { rare?.v.interact?.v.onRotate ?? nil }
-        set { mutateInteract { $0.onRotate = newValue } }
-    }
-    public var onPress: Int32? {
-        get { rare?.v.interact?.v.onPress ?? nil }
-        set { mutateInteract { $0.onPress = newValue } }
-    }
-    public var onScroll: Int32? {
-        get { rare?.v.interact?.v.onScroll ?? nil }
-        set { mutateInteract { $0.onScroll = newValue } }
-    }
-    public var onLook: Int32? {
-        get { rare?.v.interact?.v.onLook ?? nil }
-        set { mutateInteract { $0.onLook = newValue } }
-    }
-    public var onFocus: Int32? {
-        get { rare?.v.interact?.v.onFocus ?? nil }
-        set { mutateInteract { $0.onFocus = newValue } }
-    }
-    public var dropKinds: UInt8 {
-        get { rare?.v.interact?.v.dropKinds ?? RareInteract.defaults.dropKinds }
-        set { mutateInteract { $0.dropKinds = newValue } }
-    }
-    public var justify: String {
-        get { rare?.v.text?.v.justify ?? "" }
-        set { mutateText { $0.justify = newValue } }
-    }
-    public var minWidth: CGFloat? {
-        get { rare?.v.layout?.v.minWidth ?? nil }
-        set { mutateLayout { $0.minWidth = newValue } }
-    }
-    public var minHeight: CGFloat? {
-        get { rare?.v.layout?.v.minHeight ?? nil }
-        set { mutateLayout { $0.minHeight = newValue } }
-    }
-    public var steps: Value {
-        get { rare?.v.control?.v.steps ?? .null }
-        set { mutateControl { $0.steps = newValue } }
-    }
-    public var markers: Value {
-        get { rare?.v.control?.v.markers ?? .null }
-        set { mutateControl { $0.markers = newValue } }
-    }
-    public var gradient: Value {
-        get { rare?.v.fx?.v.gradient ?? .null }
-        set { mutateFx { $0.gradient = newValue } }
-    }
-    public var shadowStyle: Value {
-        get { rare?.v.fx?.v.shadowStyle ?? .null }
-        set { mutateFx { $0.shadowStyle = newValue } }
-    }
-    public var blur: CGFloat {
-        get { rare?.v.fx?.v.blur ?? 0 }
-        set { mutateFx { $0.blur = newValue } }
-    }
-    public var rotation3D: Value {
-        get { rare?.v.fx?.v.rotation3D ?? .null }
-        set { mutateFx { $0.rotation3D = newValue } }
-    }
-    public var pointerTransform: Value {
-        get { rare?.v.fx?.v.pointerTransform ?? .null }
-        set { mutateFx { $0.pointerTransform = newValue } }
-    }
-    public var alphaMorphology: Value {
-        get { rare?.v.fx?.v.alphaMorphology ?? .null }
-        set { mutateFx { $0.alphaMorphology = newValue } }
-    }
-    public var mask: Value {
-        get { rare?.v.fx?.v.mask ?? .null }
-        set { mutateFx { $0.mask = newValue } }
-    }
-    public var pathData: String {
-        get { rare?.v.fx?.v.pathData ?? "" }
-        set { mutateFx { $0.pathData = newValue } }
-    }
-    public var shader: Value {
-        get { rare?.v.fx?.v.shader ?? .null }
-        set { mutateFx { $0.shader = newValue } }
-    }
-    public var physics: Value {
-        get { rare?.v.fx?.v.physics ?? .null }
-        set { mutateFx { $0.physics = newValue } }
-    }
-    public var body: Value {
-        get { rare?.v.fx?.v.body ?? .null }
-        set { mutateFx { $0.body = newValue } }
-    }
-    public var joint: Value {
-        get { rare?.v.fx?.v.joint ?? .null }
-        set { mutateFx { $0.joint = newValue } }
-    }
-    public var scene3d: Value {
-        get { rare?.v.fx?.v.scene3d ?? .null }
-        set { mutateFx { $0.scene3d = newValue } }
-    }
-    public var node3d: Value {
-        get { rare?.v.fx?.v.node3d ?? .null }
-        set { mutateFx { $0.node3d = newValue } }
-    }
-    public var panel3d: Value {
-        get { rare?.v.fx?.v.panel3d ?? .null }
-        set { mutateFx { $0.panel3d = newValue } }
-    }
-    public var game: Value {
-        get { rare?.v.fx?.v.game ?? .null }
-        set { mutateFx { $0.game = newValue } }
-    }
-    public var sound: Value {
-        get { rare?.v.fx?.v.sound ?? .null }
-        set { mutateFx { $0.sound = newValue } }
-    }
-    public var audio: Value {
-        get { rare?.v.fx?.v.audio ?? .null }
-        set { mutateFx { $0.audio = newValue } }
-    }
-    public var snapshotSource: Value {
-        get { rare?.v.fx?.v.snapshotSource ?? .null }
-        set { mutateFx { $0.snapshotSource = newValue } }
-    }
-    public var particles: Value {
-        get { rare?.v.fx?.v.particles ?? .null }
-        set { mutateFx { $0.particles = newValue } }
-    }
-    public var replicate: Value {
-        get { rare?.v.fx?.v.replicate ?? .null }
-        set { mutateFx { $0.replicate = newValue } }
-    }
-    public var transform: Value {
-        get { rare?.v.fx?.v.transform ?? .null }
-        set { mutateFx { $0.transform = newValue } }
-    }
-    public var anchor: Value {
-        get { rare?.v.fx?.v.anchor ?? .null }
-        set { mutateFx { $0.anchor = newValue } }
-    }
-    public var blend: String {
-        get { rare?.v.fx?.v.blend ?? "" }
-        set { mutateFx { $0.blend = newValue } }
-    }
-    public var sampling: String {
-        get { rare?.v.fx?.v.sampling ?? "" }
-        set { mutateFx { $0.sampling = newValue } }
-    }
-    public var backdrop: Value {
-        get { rare?.v.fx?.v.backdrop ?? .null }
-        set { mutateFx { $0.backdrop = newValue } }
-    }
-    public var stroke: Value {
-        get { rare?.v.fx?.v.stroke ?? .null }
-        set { mutateFx { $0.stroke = newValue } }
-    }
-    public var dash: Value {
-        get { rare?.v.fx?.v.dash ?? .null }
-        set { mutateFx { $0.dash = newValue } }
-    }
-    public var lineCap: String {
-        get { rare?.v.fx?.v.lineCap ?? "" }
-        set { mutateFx { $0.lineCap = newValue } }
-    }
-    public var lineJoin: String {
-        get { rare?.v.fx?.v.lineJoin ?? "" }
-        set { mutateFx { $0.lineJoin = newValue } }
-    }
-    public var fillRule: String {
-        get { rare?.v.fx?.v.fillRule ?? "" }
-        set { mutateFx { $0.fillRule = newValue } }
-    }
-    public var speed: CGFloat {
-        get { rare?.v.fx?.v.speed ?? 1 }
-        set { mutateFx { $0.speed = newValue } }
-    }
-    public var timeOffset: CGFloat {
-        get { rare?.v.fx?.v.timeOffset ?? 0 }
-        set { mutateFx { $0.timeOffset = newValue } }
-    }
-    public var beginTime: CGFloat {
-        get { rare?.v.fx?.v.beginTime ?? 0 }
-        set { mutateFx { $0.beginTime = newValue } }
-    }
-    public var scrub: CGFloat? {
-        get { rare?.v.fx?.v.scrub }
-        set { mutateFx { $0.scrub = newValue } }
-    }
-    public var vector: LoomVector? {
-        get { rare?.v.fx?.v.vector }
-        set { mutateFx { $0.vector = newValue } }
-    }
-    public var rasterize: Value {
-        get { rare?.v.fx?.v.rasterize ?? .null }
-        set { mutateFx { $0.rasterize = newValue } }
-    }
-    public var pixelCenter: Bool {
-        get { rare?.v.pixelCenter ?? false }
-        set { mutateRare { $0.pixelCenter = newValue } }
-    }
-    public var fractionalFrame: Bool {
-        get { rare?.v.fractionalFrame ?? false }
-        set { mutateRare { $0.fractionalFrame = newValue } }
-    }
-    public var layoutDirection: UInt8 {
-        get { rare?.v.layoutDirection ?? 0 }
-        set { mutateRare { $0.layoutDirection = newValue } }
-    }
-    public var flipsForRightToLeft: Bool {
-        get { rare?.v.flipsForRightToLeft ?? false }
-        set { mutateRare { $0.flipsForRightToLeft = newValue } }
     }
     public static let inheritedDirection: UInt8 = 0
     public static let leftToRightDirection: UInt8 = 1
@@ -1627,227 +1013,7 @@ public struct Style: Hashable {
         default: return inheritedDirection
         }
     }
-    public var roundCenter: Bool {
-        get { rare?.v.roundCenter ?? false }
-        set { mutateRare { $0.roundCenter = newValue } }
-    }
 
-    var roundCenterX: Bool {
-        get { rare?.v.roundCenterX ?? false }
-        set { mutateRare { $0.roundCenterX = newValue } }
-    }
-    var pixelShares: Bool {
-        get { rare?.v.pixelShares ?? false }
-        set { mutateRare { $0.pixelShares = newValue } }
-    }
-    public var ceilShares: Bool {
-        get { rare?.v.ceilShares ?? false }
-        set { mutateRare { $0.ceilShares = newValue } }
-    }
-    public var aboveNatives: Bool {
-        get { rare?.v.aboveNatives ?? false }
-        set { mutateRare { $0.aboveNatives = newValue } }
-    }
-    public var aboveNativesInScroll: Bool {
-        get { rare?.v.aboveNativesInScroll ?? false }
-        set { mutateRare { $0.aboveNativesInScroll = newValue } }
-    }
-
-    public var belowNatives: Bool {
-        get { rare?.v.belowNatives ?? false }
-        set { mutateRare { $0.belowNatives = newValue } }
-    }
-
-    public var scrollIndicators: Bool {
-        get { rare?.v.scrollIndicators ?? true }
-        set { mutateRare { $0.scrollIndicators = newValue } }
-    }
-
-    public var bendsBottom: Bool {
-        get { rare?.v.bendsBottom ?? false }
-        set { mutateRare { $0.bendsBottom = newValue } }
-    }
-
-    public var yieldsToControls: Bool {
-        get { rare?.v.yieldsToControls ?? false }
-        set { mutateRare { $0.yieldsToControls = newValue } }
-    }
-
-    public var declinesFocus: Bool {
-        get { rare?.v.declinesFocus ?? false }
-        set { mutateRare { $0.declinesFocus = newValue } }
-    }
-    public var dragThreshold: CGFloat? {
-        get { rare?.v.dragThreshold }
-        set { mutateRare { $0.dragThreshold = newValue } }
-    }
-    public var longPressDelay: Double? {
-        get { rare?.v.longPressDelay }
-        set { mutateRare { $0.longPressDelay = newValue } }
-    }
-    public var onAppear: Int32? {
-        get { rare?.v.onAppear }
-        set { mutateRare { $0.onAppear = newValue } }
-    }
-    public var onDisappear: Int32? {
-        get { rare?.v.onDisappear }
-        set { mutateRare { $0.onDisappear = newValue } }
-    }
-    public var flightSource: String {
-        get { rare?.v.flightSource ?? "" }
-        set { mutateRare { $0.flightSource = newValue } }
-    }
-    public var flightTarget: Value {
-        get { rare?.v.flightTarget ?? .null }
-        set { mutateRare { $0.flightTarget = newValue } }
-    }
-
-    public var rowPin: Value {
-        get { rare?.v.rowPin ?? .null }
-        set { mutateRare { $0.rowPin = newValue } }
-    }
-
-    public var scrollPath: Value {
-        get { rare?.v.scrollPath ?? .null }
-        set { mutateRare { $0.scrollPath = newValue } }
-    }
-    public var onFlight: Int32? {
-        get { rare?.v.onFlight }
-        set { mutateRare { $0.onFlight = newValue } }
-    }
-    public var embedState: Value {
-        get { rare?.v.embedState ?? .null }
-        set { mutateRare { $0.embedState = newValue } }
-    }
-    public var symbol: Value {
-        get { rare?.v.symbol ?? .null }
-        set { mutateRare { $0.symbol = newValue } }
-    }
-    public var skipsTab: Bool {
-        get { rare?.v.skipsTab ?? false }
-        set { mutateRare { $0.skipsTab = newValue } }
-    }
-    public var busy: Bool {
-        get { rare?.v.busy ?? false }
-        set { mutateRare { $0.busy = newValue } }
-    }
-
-    public var hitThrough: Bool {
-        get { rare?.v.hitThrough ?? false }
-        set { mutateRare { $0.hitThrough = newValue } }
-    }
-    public var roundHit: Bool {
-        get { rare?.v.roundHit ?? false }
-        set { mutateRare { $0.roundHit = newValue } }
-    }
-
-    public var holdsFirst: Bool {
-        get { rare?.v.holdsFirst ?? false }
-        set { mutateRare { $0.holdsFirst = newValue } }
-    }
-
-    public var linearGray: Bool {
-        get { rare?.v.linearGray ?? false }
-        set { mutateRare { $0.linearGray = newValue } }
-    }
-
-    public var originalColors: Bool {
-        get { rare?.v.originalColors ?? false }
-        set { mutateRare { $0.originalColors = newValue } }
-    }
-
-    public var greyTint: Bool {
-        get { rare?.v.greyTint ?? false }
-        set { mutateRare { $0.greyTint = newValue } }
-    }
-
-    public var windowPointerPress: Bool {
-        get { rare?.v.windowPointerPress ?? false }
-        set { mutateRare { $0.windowPointerPress = newValue } }
-    }
-
-    public var caretColor: ColorRef? {
-        get { rare?.v.caretColor ?? nil }
-        set { mutateRare { $0.caretColor = newValue } }
-    }
-
-    public var morphRadius: Value {
-        get { rare?.v.morphRadius ?? .null }
-        set { mutateRare { $0.morphRadius = newValue } }
-    }
-
-    public var alignsOverflow: Bool {
-        get { rare?.v.alignsOverflow ?? false }
-        set { mutateRare { $0.alignsOverflow = newValue } }
-    }
-    public var stripWheel: Bool {
-        get { rare?.v.stripWheel ?? false }
-        set { mutateRare { $0.stripWheel = newValue } }
-    }
-    public var stripPassesWheel: Bool {
-        get { rare?.v.stripPassesWheel ?? false }
-        set { if !newValue && rare == nil { return }; mutateRare { $0.stripPassesWheel = newValue } }
-    }
-    public var blocksPaging: Bool {
-        get { rare?.v.blocksPaging ?? false }
-        set { if !newValue && rare == nil { return }; mutateRare { $0.blocksPaging = newValue } }
-    }
-    public var swallowsScroll: Bool {
-        get { rare?.v.swallowsScroll ?? false }
-        set { if !newValue && rare == nil { return }; mutateRare { $0.swallowsScroll = newValue } }
-    }
-    public var controlled: Bool {
-        get { rare?.v.controlled ?? false }
-        set { if !newValue && rare == nil { return }; mutateRare { $0.controlled = newValue } }
-    }
-    public var overlapping: Bool {
-        get { rare?.v.text?.v.overlapping ?? false }
-        set { mutateText { $0.overlapping = newValue } }
-    }
-    public var fit: Bool {
-        get { rare?.v.text?.v.fit ?? false }
-        set { mutateText { $0.fit = newValue } }
-    }
-    public var glassSize: String {
-        get { rare?.v.text?.v.glassSize ?? "" }
-        set { mutateText { $0.glassSize = newValue } }
-    }
-    public var compact: Bool {
-        get { rare?.v.text?.v.compact ?? false }
-        set { mutateText { $0.compact = newValue } }
-    }
-    public var margin: Insets? {
-        get { rare?.v.layout?.v.margin }
-        set { mutateLayout { $0.margin = newValue } }
-    }
-    public var widthPercent: CGFloat? {
-        get { rare?.v.layout?.v.widthPercent }
-        set { mutateLayout { $0.widthPercent = newValue } }
-    }
-    public var heightPercent: CGFloat? {
-        get { rare?.v.layout?.v.heightPercent }
-        set { mutateLayout { $0.heightPercent = newValue } }
-    }
-    public var corners: Value {
-        get { rare?.v.layout?.v.corners ?? .null }
-        set { mutateLayout { $0.corners = newValue } }
-    }
-    public var borderSides: Value {
-        get { rare?.v.layout?.v.borderSides ?? .null }
-        set { mutateLayout { $0.borderSides = newValue } }
-    }
-    public var contentInsets: Value {
-        get { rare?.v.layout?.v.contentInsets ?? .null }
-        set { mutateLayout { $0.contentInsets = newValue } }
-    }
-    public var scrollerInsets: Value {
-        get { rare?.v.layout?.v.scrollerInsets ?? .null }
-        set { mutateLayout { $0.scrollerInsets = newValue } }
-    }
-    public var alignSelf: Value {
-        get { rare?.v.layout?.v.alignSelf ?? .null }
-        set { mutateLayout { $0.alignSelf = newValue } }
-    }
     public var layoutBox: (margin: Insets?, width: CGFloat?, height: CGFloat?)? {
         guard let l = rare?.v.layout else { return nil }
         let m = l.v.margin, w = l.v.widthPercent, h = l.v.heightPercent
@@ -1865,169 +1031,12 @@ public struct Style: Hashable {
         return f.v.dash != .null && f.v.pathData.isEmpty
 
     }
-    public var progress: Double? {
-        get { rare?.v.control?.v.progress }
-        set { mutateControl { $0.progress = newValue } }
-    }
-    public var progressUpdateID: Int? {
-        get { rare?.v.control?.v.progressUpdateID }
-        set { mutateControl { $0.progressUpdateID = newValue } }
-    }
-    public var finishRingFadeOnUpdate: Bool {
-        get { rare?.v.control?.v.finishRingFadeOnUpdate ?? false }
-        set { mutateControl { $0.finishRingFadeOnUpdate = newValue } }
-    }
-    public var pager: Bool {
-        get { rare?.v.control?.v.pager ?? false }
-        set { mutateControl { $0.pager = newValue } }
-    }
     public var elastic: LoomElastic {
         get { rare?.v.control?.v.elastic ?? .both }
-        set { mutateControl { $0.elastic = newValue } }
+        set { ownControl().v.elastic = newValue }
     }
     public var stripElastic: LoomElastic { rare?.v.control?.v.elastic ?? .none }
-    public var position: Double? {
-        get { rare?.v.control?.v.position }
-        set { mutateControl { $0.position = newValue } }
-    }
-    public var lineWidth: CGFloat? {
-        get { rare?.v.control?.v.lineWidth }
-        set { mutateControl { $0.lineWidth = newValue } }
-    }
-    public var knob: CGFloat? {
-        get { rare?.v.control?.v.knob }
-        set { if newValue == nil && rare?.v.control == nil { return }; mutateControl { $0.knob = newValue } }
-    }
-    public var origin: Double? {
-        get { rare?.v.control?.v.origin }
-        set { if newValue == nil && rare?.v.control == nil { return }; mutateControl { $0.origin = newValue } }
-    }
-    public var step: Double? {
-        get { rare?.v.control?.v.step }
-        set { mutateControl { $0.step = newValue } }
-    }
-    public var accessibilityAction: String {
-        get { rare?.v.access?.v.accessibilityAction ?? "" }
-        set { mutateAccess { $0.accessibilityAction = newValue } }
-    }
-    public var accessibilityActions: [String] {
-        get { rare?.v.access?.v.accessibilityActions ?? [] }
-        set { mutateAccess { $0.accessibilityActions = newValue } }
-    }
-    public var onAccessibilityAction: Int32? {
-        get { rare?.v.access?.v.onAccessibilityAction }
-        set { mutateAccess { $0.onAccessibilityAction = newValue } }
-    }
 
-    public var onAccessibilityPress: Int32? {
-        get { rare?.v.access?.v.onAccessibilityPress }
-        set { mutateAccess { $0.onAccessibilityPress = newValue } }
-    }
-
-    public var onAccessibilityAdjust: Int32? {
-        get { rare?.v.access?.v.onAccessibilityAdjust }
-        set { mutateAccess { $0.onAccessibilityAdjust = newValue } }
-    }
-    public var twist: Bool {
-        get { rare?.v.control?.v.twist ?? true }
-        set { mutateControl { $0.twist = newValue } }
-    }
-    public var clockwise: Bool {
-        get { rare?.v.control?.v.clockwise ?? true }
-        set { mutateControl { $0.clockwise = newValue } }
-    }
-    public var vertical: Bool {
-        get { rare?.v.control?.v.vertical ?? false }
-        set { mutateControl { $0.vertical = newValue } }
-    }
-    public var cancelIcon: String {
-        get { rare?.v.control?.v.cancelIcon ?? "" }
-        set { mutateControl { $0.cancelIcon = newValue } }
-    }
-    public var iconOffset: CGPoint {
-        get { rare?.v.control?.v.iconOffset ?? .zero }
-        set { mutateControl { $0.iconOffset = newValue } }
-    }
-    public var inset: CGFloat {
-        get { rare?.v.control?.v.inset ?? 0 }
-        set { mutateControl { $0.inset = newValue } }
-    }
-    public var cutout: Bool {
-        get { rare?.v.control?.v.cutout ?? false }
-        set { mutateControl { $0.cutout = newValue } }
-    }
-    public var badge: CGRect? {
-        get { rare?.v.control?.v.badge }
-        set { mutateControl { $0.badge = newValue } }
-    }
-    public var animated: Bool {
-        get { rare?.v.control?.v.animated ?? true }
-        set { mutateControl { $0.animated = newValue } }
-    }
-    public var force: Bool {
-        get { rare?.v.control?.v.force ?? false }
-        set { mutateControl { $0.force = newValue } }
-    }
-    public var loading: Bool {
-        get { rare?.v.control?.v.loading ?? false }
-        set { mutateControl { $0.loading = newValue } }
-    }
-    public var chartType: String {
-        get { rare?.v.control?.v.chart?.v.chartType ?? "line" }
-        set { mutateChart { $0.chartType = newValue } }
-    }
-    public var series: Value {
-        get { rare?.v.control?.v.chart?.v.series ?? .null }
-        set { mutateChart { $0.series = newValue } }
-    }
-    public var axisX: Value {
-        get { rare?.v.control?.v.chart?.v.axisX ?? .null }
-        set { mutateChart { $0.axisX = newValue } }
-    }
-    public var chartRange: Value {
-        get { rare?.v.control?.v.chart?.v.chartRange ?? .null }
-        set { mutateChart { $0.chartRange = newValue } }
-    }
-    public var chartVisible: Value {
-        get { rare?.v.control?.v.chart?.v.chartVisible ?? .null }
-        set { mutateChart { $0.chartVisible = newValue } }
-    }
-    public var chartOptions: Value {
-        get { rare?.v.control?.v.chart?.v.chartOptions ?? .null }
-        set { mutateChart { $0.chartOptions = newValue } }
-    }
-    public var chartRangeBinding: Int32? {
-        get { rare?.v.control?.v.chart?.v.chartRangeBinding }
-        set { mutateChart { $0.chartRangeBinding = newValue } }
-    }
-    public var chartVisibleBinding: Int32? {
-        get { rare?.v.control?.v.chart?.v.chartVisibleBinding }
-        set { mutateChart { $0.chartVisibleBinding = newValue } }
-    }
-    public var onZoom: Int32? {
-        get { rare?.v.control?.v.chart?.v.onZoom }
-        set { mutateChart { $0.onZoom = newValue } }
-    }
-    public var onZoomOut: Int32? {
-        get { rare?.v.control?.v.chart?.v.onZoomOut }
-        set { mutateChart { $0.onZoomOut = newValue } }
-    }
-    public var maskContent: Bool {
-        get { rare?.v.fx?.v.maskContent ?? false }
-        set { mutateFx { $0.maskContent = newValue } }
-    }
-    public var preventsCapture: Bool {
-        get { rare?.v.fx?.v.preventsCapture ?? false }
-        set { mutateFx { $0.preventsCapture = newValue } }
-    }
-    public var hidesBackface: Bool {
-        get { rare?.v.fx?.v.hidesBackface ?? false }
-        set { mutateFx { $0.hidesBackface = newValue } }
-    }
-    public var cube: Value {
-        get { rare?.v.fx?.v.cube ?? .null }
-        set { mutateFx { $0.cube = newValue } }
-    }
     public var hasEffects: Bool {
         guard rare != nil else { return false }
         return hasNonShapeEffects || hasBoxShape
@@ -2043,14 +1052,14 @@ public struct Style: Hashable {
             return Style.surface(f)
         }
     }
-    static func surface(_ f: RareFxBox) -> Bool {
+    static func surface(_ f: StyleBox<RareFx>) -> Bool {
         f.v.alphaMorphology != .null || f.v.pointerTransform != .null || f.v.particles != .null || f.v.replicate != .null || f.v.transform != .null || f.v.anchor != .null || !f.v.blend.isEmpty || !f.v.sampling.isEmpty || f.v.backdrop != .null
             || f.v.stroke != .null || f.v.dash != .null || !f.v.lineCap.isEmpty || !f.v.lineJoin.isEmpty || !f.v.fillRule.isEmpty
             || f.v.speed != 1 || f.v.timeOffset != 0 || f.v.beginTime != 0 || f.v.scrub != nil || f.v.maskContent
     }
     public var flightTargetId: String? {
         let id: String?
-        switch flightTarget {
+        switch self.flightTarget {
         case let .string(name): id = name
         case let .record(fields): id = fields["id"]?.asString
         default: id = nil
@@ -2068,58 +1077,20 @@ public struct Style: Hashable {
         if let c = b.v.control, c.v.glassGroup >= 0 || c.v.onReveal != nil && c.v.reveal != .null { return true }
         return hasEffects
     }
-    public var stepCount: Int { steps.asList?.count ?? 0 }
+    public var stepCount: Int { self.steps.asList?.count ?? 0 }
     public var stepsTitled: Bool {
-        guard let list = steps.asList else { return false }
+        guard let list = self.steps.asList else { return false }
         return list.contains {
             if case let .record(r) = $0 { return r["title"] != nil }
             return true
         }
     }
 
-    public var secure: Bool {
-        get { rare?.v.text?.v.secure ?? false }
-        set { mutateText { $0.secure = newValue } }
-    }
-    public var limit: Int {
-        get { rare?.v.text?.v.limit ?? 0 }
-        set { mutateText { $0.limit = newValue } }
-    }
-    public var secretField: String {
-        get { rare?.v.text?.v.secretField ?? "" }
-        set { mutateText { $0.secretField = newValue } }
-    }
-    public var secretText: String {
-        get { rare?.v.text?.v.secretText ?? "" }
-        set { mutateText { $0.secretText = newValue } }
-    }
-    public var secretFormat: String {
-        get { rare?.v.text?.v.secretFormat ?? "" }
-        set { mutateText { $0.secretFormat = newValue } }
-    }
-    public var allow: String {
-        get { rare?.v.text?.v.allow ?? "" }
-        set { mutateText { $0.allow = newValue } }
-    }
-    public var prefix: String {
-        get { rare?.v.text?.v.prefix ?? "" }
-        set { mutateText { $0.prefix = newValue } }
-    }
-    public var suffix: String {
-        get { rare?.v.text?.v.suffix ?? "" }
-        set { mutateText { $0.suffix = newValue } }
-    }
-    public var contentType: String {
-        get { rare?.v.text?.v.contentType ?? "" }
-        set { mutateText { $0.contentType = newValue } }
-    }
-
     public var rawText = ""
-    @inlinable
     public var text: String {
         get {
             if !rawText.isEmpty { return rawText }
-            let s = spans
+            let s = self.spans
             return s.isNull ? "" : LoomSpans.plainText(s)
         }
         set { rawText = newValue }
@@ -2187,9 +1158,9 @@ public struct Style: Hashable {
     }
 
     private mutating func editMargin(_ f: (inout Insets) -> Void) {
-        var m = margin ?? Insets()
+        var m = self.margin ?? Insets()
         f(&m)
-        margin = m == Insets() ? nil : m
+        self.margin = m == Insets() ? nil : m
     }
 
     static func percent(_ v: Value) -> CGFloat? {
@@ -2219,18 +1190,17 @@ public struct Style: Hashable {
 
     static func opacity(_ v: Value) -> CGFloat { finite(v) ?? 1 }
 
-    static func applyPose(_ key: PropKey, _ v: Value, to rare: inout RareBox?) {
+    static func applyPose(_ key: PropKey, _ v: Value, to rare: inout StyleBox<Rare>?) {
         let number = finite(v)
-        mutateStyleBox(&rare) {
-            switch key {
-            case .offsetX: $0.offsetX = number ?? 0
-            case .offsetY: $0.offsetY = number ?? 0
-            case .scale: $0.scale = number ?? 1
-            case .scaleX: $0.scaleX = number ?? 1
-            case .scaleY: $0.scaleY = number ?? 1
-            case .rotation: $0.rotation = number ?? 0
-            default: break
-            }
+        let own = uniqueBox(&rare)
+        switch key {
+        case .offsetX: own.v.offsetX = number ?? 0
+        case .offsetY: own.v.offsetY = number ?? 0
+        case .scale: own.v.scale = number ?? 1
+        case .scaleX: own.v.scaleX = number ?? 1
+        case .scaleY: own.v.scaleY = number ?? 1
+        case .rotation: own.v.rotation = number ?? 0
+        default: break
         }
     }
 
@@ -2249,22 +1219,22 @@ public struct Style: Hashable {
         case .paddingLeading: padding.leading = Style.finite(v) ?? 0
         case .paddingTrailing: padding.trailing = Style.finite(v) ?? 0
         case .width:
-            if let pct = Style.percent(v) { width = nil; widthPercent = pct } else { width = Style.length(v); if widthPercent != nil { widthPercent = nil } }
+            if let pct = Style.percent(v) { width = nil; self.widthPercent = pct } else { width = Style.length(v); if self.widthPercent != nil { self.widthPercent = nil } }
         case .height:
-            if let pct = Style.percent(v) { height = nil; heightPercent = pct } else { height = Style.length(v); if heightPercent != nil { heightPercent = nil } }
-        case .minWidth: minWidth = Style.length(v)
+            if let pct = Style.percent(v) { height = nil; self.heightPercent = pct } else { height = Style.length(v); if self.heightPercent != nil { self.heightPercent = nil } }
+        case .minWidth: self.minWidth = Style.length(v)
         case .maxWidth: maxWidth = Style.length(v)
-        case .minHeight: minHeight = Style.length(v)
+        case .minHeight: self.minHeight = Style.length(v)
         case .maxHeight: maxHeight = Style.length(v)
         case .grow: grow = Style.finite(v) ?? (v.isTruthy ? 1 : 0)
         case .background: background = ColorRef(v)
         case .foreground: foreground = ColorRef.operand(v)
-        case .tint: tint = ColorRef(v)
+        case .tint: self.tint = ColorRef(v)
         case .cornerRadius: cornerRadius = Style.finite(v) ?? 0
-        case .borderColor: borderColor = ColorRef.operand(v)
-        case .borderWidth: borderWidth = Style.finite(v) ?? 0
+        case .borderColor: self.borderColor = ColorRef.operand(v)
+        case .borderWidth: self.borderWidth = Style.finite(v) ?? 0
         case .opacity: opacity = Style.opacity(v)
-        case .shadow: shadow = Style.finite(v) ?? 0
+        case .shadow: self.shadow = Style.finite(v) ?? 0
         case .font, .fontSize, .fontWeight, .monospaced, .fontDesign, .fontFeatures:
             fontSet = true
             applyFont(key, v)
@@ -2274,192 +1244,192 @@ public struct Style: Hashable {
             naturalTextAlignment = v.text == "natural"
         case .image: image = v.text
         case .value: value = Style.number(v) ?? 0
-        case .minValue: minValue = Style.number(v) ?? 0
-        case .maxValue: maxValue = Style.number(v) ?? 1
-        case .placeholder: placeholder = v.text
+        case .minValue: self.minValue = Style.number(v) ?? 0
+        case .maxValue: self.maxValue = Style.number(v) ?? 1
+        case .placeholder: self.placeholder = v.text
         case .columns:
-            columns = max(1, min(64, v.asInt ?? 2))
-            gridMode = true
-        case .rowSpacing: rowSpacing = Style.finite(v)
+            self.columns = max(1, min(64, v.asInt ?? 2))
+            self.gridMode = true
+        case .rowSpacing: self.rowSpacing = Style.finite(v)
         case .minCellWidth:
-            minCellWidth = max(0, Style.finite(v) ?? 0)
-            gridMode = true
-        case .cellHeight: cellHeight = max(0, Style.finite(v) ?? 0)
+            self.minCellWidth = max(0, Style.finite(v) ?? 0)
+            self.gridMode = true
+        case .cellHeight: self.cellHeight = max(0, Style.finite(v) ?? 0)
         case .hidden: hidden = v.isTruthy
         case .clip: clip = v.isTruthy
         case .animation:
             let (duration, curve) = LoomCurve.parse(v)
-            animation = duration
-            if curve != nil || animationCurve != nil { animationCurve = curve }
+            self.animation = duration
+            if curve != nil || self.animationCurve != nil { self.animationCurve = curve }
             var appear = ""
             if case let .record(r) = v, let a = r["appear"] { appear = a.text }
-            if appear != animationAppear { animationAppear = appear }
+            if appear != self.animationAppear { self.animationAppear = appear }
         case .offsetX, .offsetY, .scale, .scaleX, .scaleY, .rotation: Style.applyPose(key, v, to: &rare)
         case .colorAnimation:
             let (duration, curve) = LoomCurve.parse(v)
-            colorCurve = duration > 0 ? (curve ?? LoomCurve(kind: .timing("default"), duration: duration, delay: 0)) : nil
+            self.colorCurve = duration > 0 ? (curve ?? LoomCurve(kind: .timing("default"), duration: duration, delay: 0)) : nil
         case .contentTransition:
             let name = v.text
-            if !name.isEmpty || !contentTransition.isEmpty { contentTransition = name }
-        case .placeholderLines: placeholderLines = max(0, v.asInt ?? 1)
-        case .rich: rich = v
-        case .blobs: blobs = v
-        case .glassWave: glassWave = v
-        case .glassGroup: glassGroup = v == .null || v == .bool(false) ? -1 : max(0, Style.finite(v) ?? 0)
-        case .linear: linear = v
-        case .playback: playback = v
-        case .id: id = v.text
-        case .accessibilityLabel: accessibilityLabel = v.text
-        case .accessibilityRole: accessibilityRole = v.text
-        case .accessibilityValue: accessibilityValue = v
-        case .accessibilityHelp: accessibilityHelp = v.text
-        case .accessibilitySelected: accessibilitySelected = v == .null ? nil : v.isTruthy
-        case .accessibilityUnclippedFrame: accessibilityUnclippedFrame = v.isTruthy
-        case .keyframes: keyframes = LoomKeyframes.parse(v)
-        case .matchedGeometry: matchedGeometry = v.text
+            if !name.isEmpty || !self.contentTransition.isEmpty { self.contentTransition = name }
+        case .placeholderLines: self.placeholderLines = max(0, v.asInt ?? 1)
+        case .rich: self.rich = v
+        case .blobs: self.blobs = v
+        case .glassWave: self.glassWave = v
+        case .glassGroup: self.glassGroup = v == .null || v == .bool(false) ? -1 : max(0, Style.finite(v) ?? 0)
+        case .linear: self.linear = v
+        case .playback: self.playback = v
+        case .id: self.id = v.text
+        case .accessibilityLabel: self.accessibilityLabel = v.text
+        case .accessibilityRole: self.accessibilityRole = v.text
+        case .accessibilityValue: self.accessibilityValue = v
+        case .accessibilityHelp: self.accessibilityHelp = v.text
+        case .accessibilitySelected: self.accessibilitySelected = v == .null ? nil : v.isTruthy
+        case .accessibilityUnclippedFrame: self.accessibilityUnclippedFrame = v.isTruthy
+        case .keyframes: self.keyframes = LoomKeyframes.parse(v)
+        case .matchedGeometry: self.matchedGeometry = v.text
         case .transition:
-            transition = v.text
-            if !LoomExitLifting.used, transition.utf8.contains(UInt8(ascii: "+")), transition.contains("+lift") { LoomExitLifting.used = true }
-        case .zIndex: zIndex = max(-1000, min(1000, v.asDouble ?? 0))
-        case .aspect: aspect = Style.finite(v)
-        case .strikethrough: strikethrough = v.isTruthy
-        case .underline: underline = v.isTruthy
-        case .strikeStyle: legacyStrike = v.asString == "legacy"
+            self.transition = v.text
+            if !LoomExitLifting.used, self.transition.utf8.contains(UInt8(ascii: "+")), self.transition.contains("+lift") { LoomExitLifting.used = true }
+        case .zIndex: self.zIndex = max(-1000, min(1000, v.asDouble ?? 0))
+        case .aspect: self.aspect = Style.finite(v)
+        case .strikethrough: self.strikethrough = v.isTruthy
+        case .underline: self.underline = v.isTruthy
+        case .strikeStyle: self.legacyStrike = v.asString == "legacy"
         case .selectable:
-            selectable = v.isTruthy
-            selectWhole = v.asString == "all"
-        case .priority: priority = Style.finite(v) ?? 0
+            self.selectable = v.isTruthy
+            self.selectWhole = v.asString == "all"
+        case .priority: self.priority = Style.finite(v) ?? 0
         case .disabled: disabled = v.isTruthy
-        case .pressColor: pressColor = ColorRef(v)
-        case .tapOnPress: tapOnPress = v.isTruthy
-        case .moveDisabled: moveDisabled = v.isTruthy
-        case .pressScale: pressScale = Style.finite(v) ?? 1
-        case .hoverColor: hoverColor = ColorRef(v)
-        case .ripple: ripple = ColorRef(v)
-        case .pressOpacity: pressOpacity = Style.finite(v) ?? 0.6
-        case .justify: justify = v.text
+        case .pressColor: self.pressColor = ColorRef(v)
+        case .tapOnPress: self.tapOnPress = v.isTruthy
+        case .moveDisabled: self.moveDisabled = v.isTruthy
+        case .pressScale: self.pressScale = Style.finite(v) ?? 1
+        case .hoverColor: self.hoverColor = ColorRef(v)
+        case .ripple: self.ripple = ColorRef(v)
+        case .pressOpacity: self.pressOpacity = Style.finite(v) ?? 0.6
+        case .justify: self.justify = v.text
         case .markdown:
             switch v {
             case let .bool(on):
-                markdown = on ? "semibold" : ""
-                markdownInk = nil
-                markdownLink = ""
-                markdownLinkInk = nil
+                self.markdown = on ? "semibold" : ""
+                self.markdownInk = nil
+                self.markdownLink = ""
+                self.markdownLinkInk = nil
             case let .record(r):
-                markdown = r["links"]?.isTruthy == true ? "links" : r["weight"].map { $0.text } ?? "semibold"
-                markdownInk = r["color"].flatMap(ColorRef.init)
-                markdownLink = r["link"].map { $0.text } ?? ""
-                markdownLinkInk = r["linkColor"].flatMap(ColorRef.init)
+                self.markdown = r["links"]?.isTruthy == true ? "links" : r["weight"].map { $0.text } ?? "semibold"
+                self.markdownInk = r["color"].flatMap(ColorRef.init)
+                self.markdownLink = r["link"].map { $0.text } ?? ""
+                self.markdownLinkInk = r["linkColor"].flatMap(ColorRef.init)
             default:
-                markdown = v.text
-                markdownInk = nil
-                markdownLink = ""
-                markdownLinkInk = nil
+                self.markdown = v.text
+                self.markdownInk = nil
+                self.markdownLink = ""
+                self.markdownLinkInk = nil
             }
-        case .steps: steps = v
-        case .markers: markers = v
-        case .gradient: gradient = v
-        case .shadowStyle: shadowStyle = v
-        case .blur: blur = Style.finite(v) ?? 0
-        case .alphaMorphology: alphaMorphology = v
-        case .pointerTransform: pointerTransform = v
-        case .rotation3D: rotation3D = v
-        case .mask: mask = v
-        case .pathData: pathData = v.text
-        case .particles: particles = v
-        case .replicate: replicate = v
-        case .transform: transform = v
-        case .anchor: anchor = v
-        case .blend: blend = v.text
-        case .sampling: sampling = v.text
-        case .pixelSnap: fractionalFrame = v == .bool(false)
-        case .layoutDirection: layoutDirection = Style.direction(v)
-        case .flipsForRightToLeft: flipsForRightToLeft = v == .null ? false : v.isTruthy
-        case .backdrop: backdrop = v
-        case .stroke: stroke = v
-        case .dash: dash = v
-        case .lineCap: lineCap = v.text
-        case .lineJoin: lineJoin = v.text
-        case .fillRule: fillRule = v.text
-        case .speed: speed = Style.finite(v) ?? 1
-        case .timeOffset: timeOffset = Style.finite(v) ?? 0
-        case .beginTime: beginTime = Style.finite(v) ?? 0
+        case .steps: self.steps = v
+        case .markers: self.markers = v
+        case .gradient: self.gradient = v
+        case .shadowStyle: self.shadowStyle = v
+        case .blur: self.blur = Style.finite(v) ?? 0
+        case .alphaMorphology: self.alphaMorphology = v
+        case .pointerTransform: self.pointerTransform = v
+        case .rotation3D: self.rotation3D = v
+        case .mask: self.mask = v
+        case .pathData: self.pathData = v.text
+        case .particles: self.particles = v
+        case .replicate: self.replicate = v
+        case .transform: self.transform = v
+        case .anchor: self.anchor = v
+        case .blend: self.blend = v.text
+        case .sampling: self.sampling = v.text
+        case .pixelSnap: self.fractionalFrame = v == .bool(false)
+        case .layoutDirection: self.layoutDirection = Style.direction(v)
+        case .flipsForRightToLeft: self.flipsForRightToLeft = v == .null ? false : v.isTruthy
+        case .backdrop: self.backdrop = v
+        case .stroke: self.stroke = v
+        case .dash: self.dash = v
+        case .lineCap: self.lineCap = v.text
+        case .lineJoin: self.lineJoin = v.text
+        case .fillRule: self.fillRule = v.text
+        case .speed: self.speed = Style.finite(v) ?? 1
+        case .timeOffset: self.timeOffset = Style.finite(v) ?? 0
+        case .beginTime: self.beginTime = Style.finite(v) ?? 0
         case .scrub:
             switch v {
-            case .null: scrub = nil
-            case let .record(r): scrub = (r["by"] ?? r["value"]).flatMap(Style.length) ?? 0
-            default: scrub = Style.finite(v) ?? 0
+            case .null: self.scrub = nil
+            case let .record(r): self.scrub = (r["by"] ?? r["value"]).flatMap(Style.length) ?? 0
+            default: self.scrub = Style.finite(v) ?? 0
             }
-        case .maskContent: maskContent = v.isTruthy
-        case .preventsCapture: preventsCapture = v.isTruthy
-        case .backface: hidesBackface = v == .null ? false : !v.isTruthy
-        case .cube: cube = v
-        case .compact: compact = v.isTruthy
-        case .overlapping: overlapping = v.isTruthy
-        case .fit: fit = v.isTruthy
-        case .glassSize: glassSize = v.asString ?? ""
+        case .maskContent: self.maskContent = v.isTruthy
+        case .preventsCapture: self.preventsCapture = v.isTruthy
+        case .backface: self.hidesBackface = v == .null ? false : !v.isTruthy
+        case .cube: self.cube = v
+        case .compact: self.compact = v.isTruthy
+        case .overlapping: self.overlapping = v.isTruthy
+        case .fit: self.fit = v.isTruthy
+        case .glassSize: self.glassSize = v.asString ?? ""
         case .progress:
             if case let .record(options) = v, let value = options["value"]?.asDouble {
-                progress = value
-                progressUpdateID = options["updateID"]?.asInt
-                finishRingFadeOnUpdate = options["finishFadeOnUpdate"] == .bool(true)
+                self.progress = value
+                self.progressUpdateID = options["updateID"]?.asInt
+                self.finishRingFadeOnUpdate = options["finishFadeOnUpdate"] == .bool(true)
             } else {
-                progress = v.asDouble
-                if progressUpdateID != nil { progressUpdateID = nil }
-                if finishRingFadeOnUpdate { finishRingFadeOnUpdate = false }
+                self.progress = v.asDouble
+                if self.progressUpdateID != nil { self.progressUpdateID = nil }
+                if self.finishRingFadeOnUpdate { self.finishRingFadeOnUpdate = false }
             }
-        case .pager: pager = v.isTruthy
+        case .pager: self.pager = v.isTruthy
         case .elastic: elastic = LoomElastic(v)
-        case .position: position = v == .null ? nil : v.asDouble.flatMap { $0.isFinite ? $0 : nil }
-        case .lineWidth: lineWidth = v.asCoordinate
-        case .knob: knob = Style.finite(v).flatMap { $0 > 0 ? CGFloat($0) : nil }
-        case .origin: origin = Style.finite(v).map { Double($0) }
-        case .step: step = Style.number(v)
+        case .position: self.position = v == .null ? nil : v.asDouble.flatMap { $0.isFinite ? $0 : nil }
+        case .lineWidth: self.lineWidth = v.asCoordinate
+        case .knob: self.knob = Style.finite(v).flatMap { $0 > 0 ? CGFloat($0) : nil }
+        case .origin: self.origin = Style.finite(v).map { Double($0) }
+        case .step: self.step = Style.number(v)
         case .accessibilityAction:
             if let names = v.asList {
-                accessibilityActions = names.map { $0.text }
-                accessibilityAction = accessibilityActions.first ?? ""
+                self.accessibilityActions = names.map { $0.text }
+                self.accessibilityAction = self.accessibilityActions.first ?? ""
             } else {
-                if !accessibilityActions.isEmpty { accessibilityActions = [] }
-                accessibilityAction = v.text
+                if !self.accessibilityActions.isEmpty { self.accessibilityActions = [] }
+                self.accessibilityAction = v.text
             }
-        case .twist: twist = v.isTruthy
-        case .clockwise: clockwise = v.isTruthy
-        case .vertical: vertical = v.isTruthy
-        case .cancelIcon: cancelIcon = v.asString ?? ""
+        case .twist: self.twist = v.isTruthy
+        case .clockwise: self.clockwise = v.isTruthy
+        case .vertical: self.vertical = v.isTruthy
+        case .cancelIcon: self.cancelIcon = v.asString ?? ""
         case .iconOffset:
             let l = v.asList ?? []
-            iconOffset = CGPoint(x: l.first?.asCoordinate ?? 0, y: l.dropFirst().first?.asCoordinate ?? 0)
-        case .inset: inset = v.asCoordinate ?? 0
-        case .cutout: cutout = v.isTruthy
-        case .animated: animated = v.isTruthy
-        case .force: force = v.isTruthy
-        case .loading: loading = v.isTruthy
+            self.iconOffset = CGPoint(x: l.first?.asCoordinate ?? 0, y: l.dropFirst().first?.asCoordinate ?? 0)
+        case .inset: self.inset = v.asCoordinate ?? 0
+        case .cutout: self.cutout = v.isTruthy
+        case .animated: self.animated = v.isTruthy
+        case .force: self.force = v.isTruthy
+        case .loading: self.loading = v.isTruthy
         case .badge:
             let l = (v.asList ?? []).map { $0.asCoordinate ?? 0 }
-            badge = l.count == 4 ? CGRect(x: l[0], y: l[1], width: l[2], height: l[3]) : nil
-        case .ceilShares: ceilShares = v.isTruthy
+            self.badge = l.count == 4 ? CGRect(x: l[0], y: l[1], width: l[2], height: l[3]) : nil
+        case .ceilShares: self.ceilShares = v.isTruthy
         case .aboveNatives:
             if case let .record(r) = v {
-                aboveNatives = r["value"]?.isTruthy ?? true
-                aboveNativesInScroll = aboveNatives && (r["inScroll"]?.isTruthy ?? false)
+                self.aboveNatives = r["value"]?.isTruthy ?? true
+                self.aboveNativesInScroll = self.aboveNatives && (r["inScroll"]?.isTruthy ?? false)
             } else {
-                aboveNatives = v.isTruthy
-                if aboveNativesInScroll { aboveNativesInScroll = false }
+                self.aboveNatives = v.isTruthy
+                if self.aboveNativesInScroll { self.aboveNativesInScroll = false }
             }
-        case .belowNatives: belowNatives = v.isTruthy
-        case .scrollIndicators: scrollIndicators = v == .null || v.isTruthy
-        case .bendsBottom: bendsBottom = v.isTruthy
-        case .yieldsToControls: yieldsToControls = v.isTruthy
-        case .takesFocus: declinesFocus = v != .null && !v.isTruthy
-        case .dragThreshold: dragThreshold = Style.finite(v).map { max(0, $0) }
-        case .longPressDelay: longPressDelay = Style.finite(v).map { min(10, max(0, Double($0))) }
-        case .focusable: skipsTab = v != .null && !v.isTruthy
-        case .busy: if v.isTruthy || busy { busy = v.isTruthy }
-        case .hitThrough: hitThrough = v.isTruthy
-        case .grayscale: if v.isTruthy || linearGray { linearGray = v.isTruthy }
-        case .greyTint: if v.isTruthy || greyTint { greyTint = v.isTruthy }
-        case .caretColor: if v != .null || caretColor != nil { caretColor = ColorRef(v) }
+        case .belowNatives: self.belowNatives = v.isTruthy
+        case .scrollIndicators: self.scrollIndicators = v == .null || v.isTruthy
+        case .bendsBottom: self.bendsBottom = v.isTruthy
+        case .yieldsToControls: self.yieldsToControls = v.isTruthy
+        case .takesFocus: self.declinesFocus = v != .null && !v.isTruthy
+        case .dragThreshold: self.dragThreshold = Style.finite(v).map { max(0, $0) }
+        case .longPressDelay: self.longPressDelay = Style.finite(v).map { min(10, max(0, Double($0))) }
+        case .focusable: self.skipsTab = v != .null && !v.isTruthy
+        case .busy: if v.isTruthy || self.busy { self.busy = v.isTruthy }
+        case .hitThrough: self.hitThrough = v.isTruthy
+        case .grayscale: if v.isTruthy || self.linearGray { self.linearGray = v.isTruthy }
+        case .greyTint: if v.isTruthy || self.greyTint { self.greyTint = v.isTruthy }
+        case .caretColor: if v != .null || self.caretColor != nil { self.caretColor = ColorRef(v) }
         case .morphRadius:
             let next: Value
             switch v {
@@ -2467,33 +1437,33 @@ public struct Style: Hashable {
             case .int, .double: next = .double(max(0, v.asDouble ?? 0))
             default: next = .bool(v.isTruthy)
             }
-            if next != .bool(false) || morphRadius != .null { morphRadius = next == .bool(false) ? .null : next }
-        case .windowPointerPress: if v == .null || v.isTruthy || windowPointerPress { windowPointerPress = v == .null || v.isTruthy }
-        case .renderingMode: if v == .string("original") || originalColors { originalColors = v == .string("original") }
+            if next != .bool(false) || self.morphRadius != .null { self.morphRadius = next == .bool(false) ? .null : next }
+        case .windowPointerPress: if v == .null || v.isTruthy || self.windowPointerPress { self.windowPointerPress = v == .null || v.isTruthy }
+        case .renderingMode: if v == .string("original") || self.originalColors { self.originalColors = v == .string("original") }
         case .holdsFirst:
             let holds = v == .null || v.isTruthy
-            if holds || holdsFirst { holdsFirst = holds }
-        case .hitShape: if v == .string("circle") || roundHit { roundHit = v == .string("circle") }
-        case .alignsOverflow: alignsOverflow = v.isTruthy
+            if holds || self.holdsFirst { self.holdsFirst = holds }
+        case .hitShape: if v == .string("circle") || self.roundHit { self.roundHit = v == .string("circle") }
+        case .alignsOverflow: self.alignsOverflow = v.isTruthy
         case .stripWheel:
-            stripWheel = v.isTruthy
-            stripPassesWheel = v.asString == "pass"
-        case .blocksPaging: blocksPaging = v.isTruthy
-        case .swallowsScroll: swallowsScroll = v.isTruthy
-        case .controlled: controlled = v.isTruthy
-        case .scrollBinding: scrollBinding = v.asInt.flatMap { Int32(exactly: $0) }
-        case .geometryBinding: geometryBinding = v.asInt.flatMap { Int32(exactly: $0) }
-        case .menuPoint: menuPoint = v.isTruthy
-        case .tapPoint: tapPoint = v.isTruthy
-        case .hoverPoint: hoverPoint = v.isTruthy
+            self.stripWheel = v.isTruthy
+            self.stripPassesWheel = v.asString == "pass"
+        case .blocksPaging: self.blocksPaging = v.isTruthy
+        case .swallowsScroll: self.swallowsScroll = v.isTruthy
+        case .controlled: self.controlled = v.isTruthy
+        case .scrollBinding: self.scrollBinding = v.asInt.flatMap { Int32(exactly: $0) }
+        case .geometryBinding: self.geometryBinding = v.asInt.flatMap { Int32(exactly: $0) }
+        case .menuPoint: self.menuPoint = v.isTruthy
+        case .tapPoint: self.tapPoint = v.isTruthy
+        case .hoverPoint: self.hoverPoint = v.isTruthy
         case .pixelCenter:
-            pixelCenter = v.isTruthy
-            roundCenter = v.asString == "round"
-            roundCenterX = v.asString == "roundX"
-            pixelShares = v.asString == "shares"
+            self.pixelCenter = v.isTruthy
+            self.roundCenter = v.asString == "round"
+            self.roundCenterX = v.asString == "roundX"
+            self.pixelShares = v.asString == "shares"
         case .margin:
             let p = Style.finite(v) ?? 0
-            margin = p == 0 ? nil : Insets(top: p, leading: p, bottom: p, trailing: p)
+            self.margin = p == 0 ? nil : Insets(top: p, leading: p, bottom: p, trailing: p)
         case .marginH: let p = Style.finite(v) ?? 0; editMargin { $0.leading = p; $0.trailing = p }
         case .marginV: let p = Style.finite(v) ?? 0; editMargin { $0.top = p; $0.bottom = p }
         case .marginTop: let p = Style.finite(v) ?? 0; editMargin { $0.top = p }
@@ -2504,17 +1474,17 @@ public struct Style: Hashable {
             fontSet = true
             let n = v.asDouble.map { CGFloat($0) }.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
             if key == .lineHeight { font.lineHeightMultiple = n } else { font.lineHeightPoints = n }
-        case .corners: corners = v
-        case .borderSides: borderSides = v
-        case .contentInsets: contentInsets = v
-        case .scrollerInsets: scrollerInsets = v
-        case .alignSelf: alignSelf = v
-        case .rasterize: rasterize = v
+        case .corners: self.corners = v
+        case .borderSides: self.borderSides = v
+        case .contentInsets: self.contentInsets = v
+        case .scrollerInsets: self.scrollerInsets = v
+        case .alignSelf: self.alignSelf = v
+        case .rasterize: self.rasterize = v
         case .svg: break
         case .spans:
-            spans = v
+            self.spans = v
             if !rawText.isEmpty { rawText = "" }
-        case .contentMode: contentMode = v.text
+        case .contentMode: self.contentMode = v.text
         case .crossfade:
             var seconds = v
             var hosted = false
@@ -2523,77 +1493,77 @@ public struct Style: Hashable {
                 hosted = r["hosted"]?.isTruthy ?? false
             }
             switch seconds {
-            case .null: crossfade = 0.2
-            case let .bool(on): crossfade = on ? 0.2 : 0
-            default: crossfade = max(0, seconds.asDouble ?? 0.2)
+            case .null: self.crossfade = 0.2
+            case let .bool(on): self.crossfade = on ? 0.2 : 0
+            default: self.crossfade = max(0, seconds.asDouble ?? 0.2)
             }
-            if hosted || crossfadesHosted { crossfadesHosted = hosted }
+            if hosted || self.crossfadesHosted { self.crossfadesHosted = hosted }
         case .counter:
-            if case let .string(mode) = v { counter = mode } else { counter = v.isTruthy ? "numeric" : "" }
-        case .counterCount: counterCount = v == .null ? nil : (v.asString ?? v.asInt.map { String($0) })
-        case .counterKerned: counterKerned = v.isTruthy
-        case .counterReversed: counterReversed = v.isTruthy
-        case .roll: roll = v
-        case .alongPath: alongPath = v
-        case .shader: shader = v
-        case .physics: physics = v
-        case .body: body = v
-        case .joint: joint = v
-        case .scene3d: scene3d = v
-        case .node3d: node3d = v
-        case .panel3d: panel3d = v
-        case .game: game = v
-        case .sound: sound = v
-        case .audio: audio = v
-        case .snapshotSource: snapshotSource = v
-        case .reveal: reveal = v
-        case .loadMore: loadMore = v
-        case .firstLineIndent: firstLineIndent = max(0, Style.finite(v) ?? 0)
-        case .kerning: kerning = max(-100, min(100, Style.finite(v) ?? 0))
-        case .glyphRange: glyphRange = v
+            if case let .string(mode) = v { self.counter = mode } else { self.counter = v.isTruthy ? "numeric" : "" }
+        case .counterCount: self.counterCount = v == .null ? nil : (v.asString ?? v.asInt.map { String($0) })
+        case .counterKerned: self.counterKerned = v.isTruthy
+        case .counterReversed: self.counterReversed = v.isTruthy
+        case .roll: self.roll = v
+        case .alongPath: self.alongPath = v
+        case .shader: self.shader = v
+        case .physics: self.physics = v
+        case .body: self.body = v
+        case .joint: self.joint = v
+        case .scene3d: self.scene3d = v
+        case .node3d: self.node3d = v
+        case .panel3d: self.panel3d = v
+        case .game: self.game = v
+        case .sound: self.sound = v
+        case .audio: self.audio = v
+        case .snapshotSource: self.snapshotSource = v
+        case .reveal: self.reveal = v
+        case .loadMore: self.loadMore = v
+        case .firstLineIndent: self.firstLineIndent = max(0, Style.finite(v) ?? 0)
+        case .kerning: self.kerning = max(-100, min(100, Style.finite(v) ?? 0))
+        case .glyphRange: self.glyphRange = v
         case .truncation:
             switch v.text {
-            case "middle": truncation = 1
-            case "head", "start": truncation = 2
-            case "balance": truncation = 3
-            case "clip": truncation = 4
-            default: truncation = 0
+            case "middle": self.truncation = 1
+            case "head", "start": self.truncation = 2
+            case "balance": self.truncation = 3
+            case "clip": self.truncation = 4
+            default: self.truncation = 0
             }
-        case .checkmark: checkmark = v.asString ?? ""
-        case .hoverImage: hoverImage = v.text
-        case .pressImage: pressImage = v.text
-        case .hoverTint: hoverTint = ColorRef(v)
-        case .pressTint: pressTint = ColorRef(v)
-        case .cursor: cursor = v.text
-        case .tooltip: tooltip = v.text
-        case .secure: secure = v.isTruthy
-        case .smoothFonts: smoothFonts = v.isTruthy
-        case .hardEdges: hardEdges = v.isTruthy
-        case .hold: hold = v.isTruthy
-        case .offTint: offTint = ColorRef(v)
-        case .disabledTint: disabledTint = ColorRef(v)
-        case .limit: limit = max(0, v.asInt ?? 0)
-        case .secretField: secretField = v.text
-        case .secretText: secretText = v.text
-        case .secretFormat: secretFormat = v.text
-        case .allow: allow = v.text
-        case .prefix: prefix = v.text
-        case .suffix: suffix = v.text
-        case .contentType: contentType = v.text
-        case .dropKinds: dropKinds = DropKinds.parse(v)
-        case .chartType: chartType = v.text
-        case .series: series = v
-        case .axisX: axisX = v
-        case .chartRange: chartRange = v
-        case .chartVisible: chartVisible = v
-        case .chartOptions: chartOptions = v
+        case .checkmark: self.checkmark = v.asString ?? ""
+        case .hoverImage: self.hoverImage = v.text
+        case .pressImage: self.pressImage = v.text
+        case .hoverTint: self.hoverTint = ColorRef(v)
+        case .pressTint: self.pressTint = ColorRef(v)
+        case .cursor: self.cursor = v.text
+        case .tooltip: self.tooltip = v.text
+        case .secure: self.secure = v.isTruthy
+        case .smoothFonts: self.smoothFonts = v.isTruthy
+        case .hardEdges: self.hardEdges = v.isTruthy
+        case .hold: self.hold = v.isTruthy
+        case .offTint: self.offTint = ColorRef(v)
+        case .disabledTint: self.disabledTint = ColorRef(v)
+        case .limit: self.limit = max(0, v.asInt ?? 0)
+        case .secretField: self.secretField = v.text
+        case .secretText: self.secretText = v.text
+        case .secretFormat: self.secretFormat = v.text
+        case .allow: self.allow = v.text
+        case .prefix: self.prefix = v.text
+        case .suffix: self.suffix = v.text
+        case .contentType: self.contentType = v.text
+        case .dropKinds: self.dropKinds = DropKinds.parse(v)
+        case .chartType: self.chartType = v.text
+        case .series: self.series = v
+        case .axisX: self.axisX = v
+        case .chartRange: self.chartRange = v
+        case .chartVisible: self.chartVisible = v
+        case .chartOptions: self.chartOptions = v
         case .onAppear, .onDisappear, .onFlight: break
-        case .flightSource: flightSource = v.text
-        case .flightTarget: flightTarget = v
-        case .rowPin: rowPin = v
-        case .scrollPath: scrollPath = v
-        case .embedState: embedState = v
-        case .symbol: symbol = v
+        case .flightSource: self.flightSource = v.text
+        case .flightTarget: self.flightTarget = v
+        case .rowPin: self.rowPin = v
+        case .scrollPath: self.scrollPath = v
+        case .embedState: self.embedState = v
+        case .symbol: self.symbol = v
         case .changeOf, .onChangeOf: break
         case .onTap, .onChange, .onMenu, .onLink, .onTextAction, .onDrag, .onMove, .onLongPress, .onSwipe, .onHover, .onRemove, .onScrub, .onAccessibilityAction, .onAccessibilityPress, .onAccessibilityAdjust, .onReveal, .binding, .condition, .items, .key, .rowHeight, .sticky, .section, .onDrop, .onDropHover, .onPage, .onDoubleTap, .onMagnify, .onRotate, .onPress, .onScroll, .onLook, .onFocus, .onZoom, .onZoomOut: break
         }

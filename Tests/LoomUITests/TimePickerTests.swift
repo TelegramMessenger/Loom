@@ -14,8 +14,7 @@ final class TimePickerTests: XCTestCase {
         state changes = 0
         VStack(spacing: 0, alignment: .leading) { Text("Opening").id("label"); TimePicker(time: time).frame(width: 120, height: 30).glass(radius: 16).id("t").disabled(locked)\(accessibility).onChange { \(keep ? "time = newValue; " : "")seen = newValue; changes = changes + 1 }; Spacer() }.padding(20)
         """)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         let view = LoomView(document: doc, context: LoomUIContext(theme: .light, localize: { $0 }), frame: NSRect(x: 0, y: 0, width: 300, height: 100), trust: .app)
         window.contentView = view
         view.updateNow()
@@ -334,15 +333,6 @@ final class TimePickerTests: XCTestCase {
         w.close()
     }
 
-    func click(_ point: CGPoint, _ w: NSWindow) {
-        for (type, pressure) in [(NSEvent.EventType.leftMouseDown, Float(1)), (.leftMouseUp, 0)] {
-            let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: pressure)!
-            NSApplication.shared.postEvent(event, atStart: true)
-            let current = NSApplication.shared.nextEvent(matching: type == .leftMouseDown ? .leftMouseDown : .leftMouseUp, until: .distantPast, inMode: .default, dequeue: true) ?? event
-            w.sendEvent(current)
-        }
-    }
-
     func testClicksOutsideTheFieldsDontFocus() throws {
         let (w, view) = try make()
         w.setFrameOrigin(NSPoint(x: -10000, y: -10000))
@@ -477,8 +467,7 @@ final class TimePickerTests: XCTestCase {
         }
         """)
         let frame = NSRect(x: 0, y: 0, width: 300, height: 100)
-        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: frame)
         defer { window.close() }
         let view = LoomView(document: doc, frame: frame)
         window.contentView = view
@@ -529,8 +518,7 @@ final class TimePickerTests: XCTestCase {
         state time = ["hours": 9, "minutes": 5]
         VStack { if shown { TimePicker(time: time).frame(width: 120, height: 30).id("t") } }
         """)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 100), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         defer { window.close() }
         let shown = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 100))
         window.contentView = shown

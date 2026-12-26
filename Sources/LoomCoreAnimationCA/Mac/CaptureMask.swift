@@ -33,13 +33,12 @@ public final class LoomCaptureMask: AVSampleBufferDisplayLayer {
     package static func make(deliver: @escaping (@escaping () -> Void) -> Void, _ done: @escaping (LoomCaptureMask) -> Void) {
         queue.addOperation {
             guard #available(macOS 10.15, *), let sample = opaqueSample else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
+            LoomLayerTransaction.begin(animated: false)
             let mask = LoomCaptureMask()
             mask.preventsCapture = true
             mask.videoGravity = .resize
             if let timebase = stoppedTimebase { mask.controlTimebase = timebase }
-            CATransaction.commit()
+            LoomLayerTransaction.commit()
             if #available(macOS 14.0, *) {
                 mask.sampleBufferRenderer.enqueue(sample)
             } else {

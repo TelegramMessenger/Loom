@@ -4,19 +4,16 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class ThemeReaderTests: XCTestCase {
-    private let size = CGSize(width: 200, height: 100), point = CGPoint(x: 50, y: 50)
-
-    private func open(_ source: String) throws -> Screen {
-        try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
-    }
+final class ThemeReaderTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 200, height: 100) }
+    private let point = CGPoint(x: 50, y: 50)
 
     private func numbers(_ value: Value?) -> [Double]? { value?.asList?.compactMap(\.asDouble) }
 
     private func numbers(_ ink: Ink) -> [Double] { [ink.r, ink.g, ink.b, ink.a] }
 
     func testComponentsAndKeyFollowTheTheme() throws {
-        let screen = try open("""
+        let screen = try make("""
         import theme
         state ink = nil from theme.components(.text)
         state pair = nil from theme.components([.accent, "#ff000080", "nosuchtoken"])
@@ -42,7 +39,7 @@ final class ThemeReaderTests: XCTestCase {
     }
 
     func testComponentsIncludeTheTokensOfTheDocument() throws {
-        let screen = try open("""
+        let screen = try make("""
         import theme
         meta tokens = ["card": "accent"]
         meta tokensState = "t"
@@ -52,14 +49,13 @@ final class ThemeReaderTests: XCTestCase {
         """)
         screen.frame(size, scale: 1, time: 0)
         XCTAssertEqual(numbers(screen.runtime.value(of: "card")), [1, 0, 0, 1])
-        screen.down(point, button: 0, clicks: 1, modifiers: 0)
-        screen.up(point, button: 0, clicks: 1, modifiers: 0)
+        screen.click(point)
         screen.frame(size, scale: 1, time: 1)
         XCTAssertEqual(numbers(screen.runtime.value(of: "card")), [0, 0, 1, 1])
     }
 
     func testScaleFollowsTheWindow() throws {
-        let screen = try open("import theme\nstate scale = 0 from theme.scale()\nText(str(scale))")
+        let screen = try make("import theme\nstate scale = 0 from theme.scale()\nText(str(scale))")
         screen.frame(size, scale: 1.5, time: 0)
         XCTAssertEqual(screen.runtime.value(of: "scale")?.asDouble, 1.5)
         screen.frame(size, scale: 2, time: 1)

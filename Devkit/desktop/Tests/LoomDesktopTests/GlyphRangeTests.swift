@@ -7,8 +7,7 @@ import XCTest
 final class GlyphRangeTests: XCTestCase {
     private func shot(_ body: String, scale: Double = 2) throws -> (picture: Data, texts: [Typesetter.Placed]) {
         let screen = try Screen(document: LoomCompiler.compile("ZStack(alignment: .topLeading) { \(body) }.font(size: 14).padding(20)"), title: "", size: CGSize(width: 320, height: 160), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
+        let file = temporaryFile(".png")
         XCTAssertTrue(try Desktop.run(screen, Options(["pieces.loom", "--scale", "\(scale)", "--shot", file.path])))
         var texts: [Typesetter.Placed] = []
         screen.change(0) { $0.root.forEachDescendant { if $0.kind == .text { texts.append(screen.type.placed($0)) } } }

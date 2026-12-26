@@ -40,11 +40,10 @@ final class ContentSwapTests: XCTestCase {
         layer.backgroundColor = blue
         probe.root.addSublayer(layer)
         _ = try probe.pixels()
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
+        LoomLayerTransaction.begin(animated: false)
         layer.backgroundColor = red
         layer.add(CATransition(transition), forKey: kCATransition)
-        CATransaction.commit()
+        LoomLayerTransaction.commit()
         return try shares.map { share in
             probe.root.timeOffset = 1 + share * transition.duration
             return try probe.pixels()

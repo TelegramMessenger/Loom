@@ -136,10 +136,7 @@ final class ToggleMotionTests: XCTestCase {
     }
 
     private func shot(_ screen: Screen) throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["toggle.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(screen)
     }
 
     func testTheTrackFadesBetweenItsColours() throws {

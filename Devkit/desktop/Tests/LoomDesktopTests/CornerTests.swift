@@ -6,11 +6,7 @@ import XCTest
 
 final class CornerTests: XCTestCase {
     private func shot(_ body: String) throws -> Data {
-        let screen = try Screen(document: LoomCompiler.compile("ZStack { \(body) }.fillWidth().fillHeight().background(\"#ffffff\")"), title: "", size: CGSize(width: 120, height: 80), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["corner.loom", "--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData("ZStack { \(body) }.fillWidth().fillHeight().background(\"#ffffff\")", CGSize(width: 120, height: 80))
     }
 
     private func clipped(_ content: String, _ radius: Int) -> String {
@@ -64,9 +60,7 @@ final class CornerTests: XCTestCase {
     }
 
     func testFillAndCenterImagesRoundCornersWithoutExplicitClip() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let sample = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../media/fixtures/sample.jpg").standardizedFileURL
         try FileManager.default.copyItem(at: sample, to: folder.appendingPathComponent("sample.jpg"))
         try Data(#"{"photo": "sample.jpg"}"#.utf8).write(to: folder.appendingPathComponent("media.json"))

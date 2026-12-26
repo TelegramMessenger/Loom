@@ -16,14 +16,11 @@ private final class GridPlayer: LoomHostedLayer {
     func setPlayable(_ playable: Bool) { self.playable.append(playable) }
 }
 
-final class EmojiPickerScrollTests: XCTestCase {
-    private var windows: [NSWindow] = []
+final class EmojiPickerScrollTests: LoomUITestCase {
     private var made: [String: GridPlayer] = [:]
 
     override func tearDown() {
         made = [:]
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         Renderer.skipsCoveredGridWalks = true
         Renderer.skipsStableHostedPlayback = true
         Renderer.skipsUnchangedRevisits = true
@@ -41,10 +38,7 @@ final class EmojiPickerScrollTests: XCTestCase {
                 return player
             }
         }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
+        keepWindow(view)
         view.runtime.set("items", .list(items))
         view.updateNow()
         view.refreshInlinePlayback()

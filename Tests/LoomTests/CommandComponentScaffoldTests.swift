@@ -5,9 +5,7 @@ import XCTest
 
 final class CommandComponentScaffoldTests: XCTestCase {
     func testComponentScaffoldsCompileAndRunTheirGeneratedFixtures() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("loom-component-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        addTeardownBlock { try FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         let command = LoomDeveloperCommand(currentDirectory: folder)
 
         for (name, symbol) in [("text", "TextComponent"), ("v-stack", "VStackComponent"), ("status-label", "StatusLabel")] {

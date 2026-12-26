@@ -21,9 +21,7 @@ final class KeyReleaseStageTests: XCTestCase {
 
     override func tearDown() {
         key(1, 0, 0)
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (window, stage) = (nil, nil)
         super.tearDown()
     }

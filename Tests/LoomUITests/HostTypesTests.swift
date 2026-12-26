@@ -43,9 +43,8 @@ final class HostTypesTests: XCTestCase {
 
     func testAHostedLayerNamesItsHostAndTheLayerOfItsElement() throws {
         let source = "HStack(spacing: 0) { Rect().frame(width: 10, height: 10) Media(\"a\").frame(width: 20, height: 10).id(\"a\") }"
-        let view = LoomView(document: try LoomCompiler.compile(source), frame: NSRect(x: 0, y: 0, width: 30, height: 10), trust: .app)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 40), styleMask: .borderless, backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let view = try loomView(source, width: 30, height: 10, trust: .app)
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 100, height: 40), deferred: true)
         defer { window.close() }
         let dot = HostedDot(), loose = CALayer()
         view.hostedLayers = { _ in dot }
@@ -61,8 +60,7 @@ final class HostTypesTests: XCTestCase {
     }
 
     func testWindowTakesAPortableFocusTarget() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 40), styleMask: .borderless, backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 100, height: 40), deferred: true)
         let controller = FocusController()
         window.contentView?.addSubview(controller.field)
         XCTAssertFalse(window.hasTextResponder)
@@ -71,8 +69,7 @@ final class HostTypesTests: XCTestCase {
     }
 
     func testAnEditableDocumentEditorCountsAsATextResponder() {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 40), styleMask: .borderless, backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
+        let window = makeWindow(frame: NSRect(x: 0, y: 0, width: 100, height: 40), deferred: true)
         let view = LoomView(document: Document(nodes: [Node(kind: .spacer)]), trust: .app)
         let editor = LoomTextKitEditor()
         window.contentView?.addSubview(view)

@@ -1,5 +1,5 @@
 final class SpellingReader {
-    enum Place { case alone, first, middle, last }
+    enum Place { case alone, first, opening, middle, last }
     enum Answer { case unknown, forbidden, known }
 
     struct Reading {
@@ -14,6 +14,7 @@ final class SpellingReader {
     let dictionary: LoomSpellingDictionary
     private(set) var left = effort
     var checked: [Range<Int>: Bool] = [:]
+    var isOpen = false
 
     init(_ dictionary: LoomSpellingDictionary) { self.dictionary = dictionary }
 

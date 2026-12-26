@@ -10,8 +10,7 @@ final class ShimmerLayoutTests: XCTestCase {
         XCTAssertEqual(slice.inset, 9)
         XCTAssertEqual(slice.side, 19)
         XCTAssertEqual(slice.bounds, CGRect(x: 0, y: 0, width: 19, height: 19))
-        XCTAssertEqual(slice.contentsCenter, CGRect(x: 9.0 / 19.0, y: 9.0 / 19.0, width: 1.0 / 19.0, height: 1.0 / 19.0))
-        XCTAssertEqual(LoomShimmerLayout.contentsCenter(pixelWidth: 19), slice.contentsCenter)
+        XCTAssertEqual(LoomShimmerLayout.contentsCenter(pixelWidth: slice.side), CGRect(x: 9.0 / 19.0, y: 9.0 / 19.0, width: 1.0 / 19.0, height: 1.0 / 19.0))
 
         let fractional = try XCTUnwrap(LoomShimmerLayout.nineSlice(radius: 2.1, scale: 2))
         XCTAssertEqual(fractional.inset, 5)

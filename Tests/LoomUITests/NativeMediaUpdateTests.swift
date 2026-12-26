@@ -17,7 +17,7 @@ private final class CountingMedia: LoomNativeControl {
 
 final class NativeMediaUpdateTests: XCTestCase {
     @MainActor func testAMediaControlIsUpdatedOnlyWhenItsElementChanges() throws {
-        let document = try LoomCompiler.compile("""
+        let view = try loomView("""
         state label = "a"
         state name = "first"
         state x = 0
@@ -25,13 +25,10 @@ final class NativeMediaUpdateTests: XCTestCase {
             Text(label)
             Media(name).frame(width: 40, height: 40).offset(x: x)
         }
-        """)
-        let view = LoomView(document: document, frame: NSRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
+        """, width: 200, height: 200, trust: .app)
         let control = CountingMedia()
         view.media = { _, _ in control }
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: true)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
+        let window = makeWindow(view, deferred: true)
         defer { window.close() }
         view.updateNow()
         let created = control.updates

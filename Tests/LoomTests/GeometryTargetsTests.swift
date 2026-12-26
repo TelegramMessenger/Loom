@@ -4,14 +4,13 @@ import XCTest
 
 final class GeometryTargetsTests: XCTestCase {
     func testScrollAndGeometryBindingsShareOneTarget() throws {
-        let document = try LoomCompiler.compile("""
+        let runtime = try loomRuntime("""
         state offset = 0
         state geometry = nil
         ScrollView(offset: $offset) {
             Text("Content")
         }.geometry($geometry)
         """)
-        let runtime = LoomRuntime(document: document)
 
         XCTAssertEqual(runtime.geometryTargets.count, 1)
         let element = try XCTUnwrap(runtime.geometryTargets.first?.element)
@@ -42,7 +41,7 @@ final class GeometryTargetsTests: XCTestCase {
     }
 
     func testLazyRowsRegisterInOrderAndPruneAfterUnrealization() throws {
-        let document = try LoomCompiler.compile(#"""
+        let runtime = try loomRuntime(#"""
         state geometry = nil
         ScrollView {
             List {
@@ -51,8 +50,7 @@ final class GeometryTargetsTests: XCTestCase {
                 }
             }
         }
-        """#)
-        let runtime = LoomRuntime(document: document, trust: .app)
+        """#, trust: .app)
         let list = try XCTUnwrap(runtime.lazyForEaches.first)
 
         XCTAssertTrue(runtime.geometryTargets.isEmpty)

@@ -105,7 +105,7 @@ final class LazyGridLayoutTests: XCTestCase {
                 reads += 1
                 return .bool((args[0].asInt ?? -1) % 4 == 0)
             }
-            let document = try LoomCompiler.compile("""
+            let rt = try loomRuntime("""
             import probe
             state items = range(12)
             ScrollView {
@@ -117,7 +117,6 @@ final class LazyGridLayoutTests: XCTestCase {
                 }
             }
             """, libraries: libraries)
-            let rt = LoomRuntime(document: document, libraries: libraries)
             let rows = try forEach(rt)
             XCTAssertEqual(rows.sectionRows, [0, 4, 8])
             XCTAssertEqual(rows.stickyRows, modifier == "sticky" ? [0, 4, 8] : nil)
@@ -647,11 +646,10 @@ final class LazyGridLayoutTests: XCTestCase {
         }
         """
         for (lazy, body) in [(true, loop), (false, cells.joined(separator: "\n"))] {
-            let document = try LoomCompiler.compile("""
+            let rt = try loomRuntime("""
             state items = range(4)
             ScrollView { LazyGrid(columns: 2, spacing: 4, cellHeight: 60) { \(body) } }
             """)
-            let rt = LoomRuntime(document: document)
             XCTAssertEqual(rt.lazyForEaches.isEmpty, !lazy)
             realiseAll(rt, LayoutEngine(measurer: FixedMeasurer()))
             let frames = try ["card", "own", "limited", "half"].map { try XCTUnwrap(LayoutEngine.descendant(of: rt.root, id: $0)).frame }
@@ -672,11 +670,10 @@ final class LazyGridLayoutTests: XCTestCase {
         ]
         let loop = "for i in items key i { if i == 0 { \(cells[0]) } else if i == 1 { \(cells[1]) } else { \(cells[2]) } }"
         for (lazy, body) in [(true, loop), (false, cells.joined(separator: "\n"))] {
-            let document = try LoomCompiler.compile("""
+            let rt = try loomRuntime("""
             state items = range(3)
             ScrollView { LazyGrid(columns: 3, spacing: 10) { \(body) } }
             """)
-            let rt = LoomRuntime(document: document)
             XCTAssertEqual(rt.lazyForEaches.isEmpty, !lazy)
             realiseAll(rt, LayoutEngine(measurer: FixedMeasurer()))
             let frames = try ["half", "whole", "free"].map { try XCTUnwrap(LayoutEngine.descendant(of: rt.root, id: $0)).frame }
@@ -689,7 +686,7 @@ final class LazyGridLayoutTests: XCTestCase {
     }
 
     func testUniformGridUsesItsCellHeightBeforeRealizationAndReflowsTheFirstHeader() throws {
-        let document = try LoomCompiler.compile("""
+        let rt = try loomRuntime("""
         state items = range(7)
         ScrollView {
             LazyGrid(columns: 2, spacing: 4, cellHeight: 60) {
@@ -700,7 +697,6 @@ final class LazyGridLayoutTests: XCTestCase {
             }
         }
         """)
-        let rt = LoomRuntime(document: document)
         let engine = LayoutEngine(measurer: FixedMeasurer())
         let rows = try forEach(rt)
         let size = CGSize(width: 320, height: 480)

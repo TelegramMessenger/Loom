@@ -4,16 +4,9 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class LazyDragKeyTests: XCTestCase {
-    var windows: [NSWindow] = []
-
-    override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
-    }
-
+final class LazyDragKeyTests: LoomUITestCase {
     private func makeView() throws -> LoomView {
-        let doc = try Document(data: LoomCompiler.compile("""
+        return shown(try loomView("""
         state items = map(range(0, 300), i => ["id": i, "v": 0])
         state moves = []
         state ends = []
@@ -29,23 +22,7 @@ final class LazyDragKeyTests: XCTestCase {
                 }
             }
         }.frame(width: 300, height: 300)
-        """).encoded())
-        let view = LoomView(document: doc, frame: NSRect(x: 0, y: 0, width: 300, height: 300))
-        let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = view
-        windows.append(window)
-        view.updateNow()
-        return view
-    }
-
-    private func event(_ view: LoomView, _ type: NSEvent.EventType, _ p: CGPoint) -> NSEvent {
-        NSEvent.mouseEvent(with: type, location: view.convert(p, to: nil), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: view.window?.windowNumber ?? 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
-    }
-
-    private func list(_ view: LoomView, _ name: String) -> [Value] {
-        if case let .list(items)? = view.runtime.value(of: name) { return items }
-        return []
+        """, width: 300, height: 300, encoded: true))
     }
 
     private func recycleFirstRow(_ view: LoomView) throws {

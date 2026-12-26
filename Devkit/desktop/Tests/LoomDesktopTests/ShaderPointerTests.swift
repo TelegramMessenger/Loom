@@ -15,27 +15,19 @@ final class ShaderPointerTests: XCTestCase {
     \"\"\"
     """
 
-    private final class Stage {
-        let painter: Painter
-        let session: LoomLayoutSession
-        let size = CGSize(width: 100, height: 100)
-        var time = 0.0
+    private final class Stage: PaintStage {
 
         init(_ modifiers: String, state: String = "") throws {
             let source = "\(ShaderPointerTests.shaders)\n\(state)\nZStack { MetalView(\"light\", args: [0, 0]).frame(width: 40, height: 40).pointerTransform(reference: \"card\", shaderArgument: 1\(modifiers)).id(\"layer\") }.frame(width: 100, height: 100).id(\"card\")"
-            let images = try Images(icons: nil, media: nil), type = Typesetter(palette: try Palette(file: nil, name: "Day"), images: images)
-            session = LoomLayoutSession(document: try LoomCompiler.compile(source, trust: .app), measurer: type)
-            painter = Painter(type: type, images: images, document: session.runtime.document)
+            try super.init(source, CGSize(width: 100, height: 100), paper: .clear, trust: .app)
             painter.trusted = true
             draw()
         }
 
         @discardableResult
         func draw(_ changes: [String: Value] = [:]) -> Double? {
-            for (name, value) in changes { session.runtime.set(name, value) }
             time += 1.0 / 60
-            painter.time = time
-            return painter.paint(session.layout(in: size), size: size, background: .clear)
+            return frame(time, changes)
         }
 
         func aim(_ x: Double, _ y: Double) { painter.tilts.pointer = CGPoint(x: x, y: y) }
@@ -47,20 +39,15 @@ final class ShaderPointerTests: XCTestCase {
         }
 
         func light() throws -> SIMD4<Float> {
-            func find(_ e: Element) -> Element? { e.style.id == "layer" ? e : e.children.lazy.compactMap(find).first }
             var arguments = ShaderArguments([], painter.palette)
-            painter.tilts.aim(&arguments, of: try XCTUnwrap(find(session.runtime.root)))
+            painter.tilts.aim(&arguments, of: try XCTUnwrap(find("layer")))
             return arguments.values[1]
         }
     }
 
     private func shot(_ view: String, _ steps: [String] = []) throws -> Data {
         let source = "\(Self.shaders)\nZStack { \(view) }.fillWidth().fillHeight().id(\"card\")"
-        let screen = try Screen(document: LoomCompiler.compile(source, trust: .app), title: "", size: CGSize(width: 100, height: 100), state: [:])
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["light.loom"] + steps + ["--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(source, CGSize(width: 100, height: 100), steps, trust: .app)
     }
 
     private func checkLight(_ view: (String) -> String, line: UInt = #line) throws {

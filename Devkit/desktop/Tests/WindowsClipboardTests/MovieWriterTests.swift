@@ -1,6 +1,6 @@
 #if os(Windows) && LOOM_PLATFORM_SERVICES
 import Foundation
-import HostInput
+@testable import HostInput
 import PlatformServices
 import PlatformWindows
 import XCTest

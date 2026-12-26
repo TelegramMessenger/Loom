@@ -6,8 +6,8 @@ import LoomCore
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
-final class PortableAnimationEndsTests: XCTestCase {
-    private var now = 0.0, start = 0.0
+final class PortableAnimationEndsTests: HeldMotionTestCase {
+    private var start = 0.0
     private var ended: [String] = []
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
     private let page = LoomHostView(frame: CGRect(x: 0, y: 0, width: 200, height: 200))
@@ -26,14 +26,7 @@ final class PortableAnimationEndsTests: XCTestCase {
 
     override func tearDown() {
         page.removeFromSuperview()
-        pass(30)
-        LoomHostMotion.now = { LoomHostClock.now }
         super.tearDown()
-    }
-
-    private func pass(_ seconds: Double) {
-        now += seconds
-        LoomHostMotion.advance(to: now)
     }
 
     private func layer(of view: LoomHostView) throws -> SimpleLayer { try XCTUnwrap(view.layer) }

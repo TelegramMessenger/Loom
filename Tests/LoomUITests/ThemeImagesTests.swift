@@ -73,9 +73,7 @@ final class ThemeImagesTests: XCTestCase {
     """
 
     private func view(_ theme: LoomTheme) throws -> LoomView {
-        let view = LoomView(document: try LoomCompiler.compile(source), theme: theme, frame: NSRect(x: 0, y: 0, width: 300, height: 400))
-        view.updateNow()
-        return view
+        return try rendered(source, width: 300, height: 400, theme: theme)
     }
 
     private func imageLayers(_ view: LoomView) -> [(CGRect, CGImage?)] {

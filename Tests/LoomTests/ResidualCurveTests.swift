@@ -4,11 +4,11 @@ import LoomCoreAnimation
 
 final class ResidualCurveTests: XCTestCase {
     func testBezierHoldsItsEndsAndTheLinearDiagonal() {
-        XCTAssertEqual(LoomResidualCurve.bezier(-1, 0.42, 0, 0.58, 1), 0)
-        XCTAssertEqual(LoomResidualCurve.bezier(2, 0.42, 0, 0.58, 1), 1)
-        XCTAssertEqual(LoomResidualCurve.bezier(0.5, 0.42, 0, 0.58, 1), 0.5, accuracy: 1e-6)
+        XCTAssertEqual(LoomAnimationTiming.bezier(0.42, 0, 0.58, 1, -1), 0)
+        XCTAssertEqual(LoomAnimationTiming.bezier(0.42, 0, 0.58, 1, 2), 1)
+        XCTAssertEqual(LoomAnimationTiming.bezier(0.42, 0, 0.58, 1, 0.5), 0.5, accuracy: 1e-6)
         for x in stride(from: 0.1, through: 0.9, by: 0.1) {
-            XCTAssertEqual(LoomResidualCurve.bezier(x, 1.0 / 3, 1.0 / 3, 2.0 / 3, 2.0 / 3), x, accuracy: 1e-6)
+            XCTAssertEqual(LoomAnimationTiming.bezier(1.0 / 3, 1.0 / 3, 2.0 / 3, 2.0 / 3, x), x, accuracy: 1e-6)
         }
     }
 

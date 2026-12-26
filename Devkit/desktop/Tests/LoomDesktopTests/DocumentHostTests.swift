@@ -7,13 +7,12 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class DocumentHostTests: XCTestCase {
+final class DocumentHostTests: ScreenTestCase {
     func testAHostUpdatesTheMountedDocumentAndReportsTheCurrentViewport() throws {
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         state title = "Before"
         VStack { Text(title).id("title") }
-        """)
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        """, size: CGSize(width: 300, height: 100))
         let host: any LoomDocumentHost = screen
         screen.frame(screen.initialSize, scale: 1, time: 0)
         XCTAssertEqual(host.bounds.size, screen.initialSize)
@@ -51,14 +50,13 @@ final class DocumentHostTests: XCTestCase {
     }
 
     func testSecretInputCanBeFilledAndSubmittedByTheHostOrTheKeyboard() throws {
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         state edits = []
         VStack {
             TextField("Password").secure(true).secretField("password").id("entry")
                 .onChange { edits = edits + [newValue] }
         }
-        """)
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        """, size: CGSize(width: 300, height: 100))
         let host: any LoomSecretFieldHost = screen
         let field = host.secretField("password")
         var attachments = 0, submissions: [String] = [], legacy: [String] = []
@@ -175,7 +173,7 @@ final class DocumentHostTests: XCTestCase {
     }
 
     func testCodeBindingLosesTheOldValueAndReattachesOnlyToASecretField() throws {
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         state shown = true
         VStack {
             if shown {
@@ -184,8 +182,7 @@ final class DocumentHostTests: XCTestCase {
                 TextField("Name").id("code")
             }
         }
-        """)
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        """, size: CGSize(width: 300, height: 100))
         let host: any LoomSecretFieldHost = screen
         let field = host.secretField("code")
         var attachments = 0, submissions: [String] = []
@@ -237,8 +234,7 @@ final class DocumentHostTests: XCTestCase {
         let secret = #"TextField("Password").secure(true).secretField("password").id("entry")"#
         let ordinary = #"TextField("Nonsecret").id("password")"#
         for fields in [[secret, ordinary], [ordinary, secret]] {
-            let document = try LoomCompiler.compile("VStack {\n" + fields.joined(separator: "\n") + "\n}")
-            let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+            let screen = try make("VStack {\n" + fields.joined(separator: "\n") + "\n}", size: CGSize(width: 300, height: 100))
             let host: any LoomSecretFieldHost = screen
             let field = host.secretField("password")
             var submissions: [String] = []
@@ -260,8 +256,7 @@ final class DocumentHostTests: XCTestCase {
     }
 
     func testHostCodeInputNormalizesDigitsAndSubmitsOnlyACompleteCode() throws {
-        let document = try LoomCompiler.compile(#"VStack { CodeField(count: 4).secretField("code") }"#)
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        let screen = try make(#"VStack { CodeField(count: 4).secretField("code") }"#, size: CGSize(width: 300, height: 100))
         let field = screen.secretField("code")
         var submissions: [String] = []
         field.onSubmit = { submissions.append($0) }
@@ -277,11 +272,10 @@ final class DocumentHostTests: XCTestCase {
     }
 
     func testChangingAFieldsRoleDoesNotExposeThePreviousValue() throws {
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         state hidden = true
         VStack { TextField("Input").secretField(hidden ? "key" : "").id("key") }
-        """)
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        """, size: CGSize(width: 300, height: 100))
         let field = screen.secretField("key")
         screen.frame(screen.initialSize, scale: 1, time: 0)
         XCTAssertTrue(field.focus())
@@ -303,13 +297,12 @@ final class DocumentHostTests: XCTestCase {
     }
 
     func testAFieldRequestedDuringAttachmentIsReadyInTheSameFrame() throws {
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         VStack {
             TextField("First").secretField("a")
             TextField("Second").secretField("b")
         }
-        """)
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        """, size: CGSize(width: 300, height: 100))
         let first = screen.secretField("a")
         var second: LoomSecretField?
         var calls = 0
@@ -329,13 +322,12 @@ final class DocumentHostTests: XCTestCase {
     }
 
     func testValuesSetBeforeLayoutReachTheRightKindOfField() throws {
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         VStack {
             TextField("Name").id("name")
             TextField("Password").secretField("proxy.password")
         }
-        """)
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        """, size: CGSize(width: 300, height: 100))
         screen.setText("name", "Public")
         screen.setText("proxy.password", "Synthetic")
         XCTAssertEqual(screen.text("name"), "Public")
@@ -366,11 +358,10 @@ final class DocumentHostTests: XCTestCase {
     }
 
     func testSynchronousLayoutRetiresASecretEditorBeforeTheNextFrame() throws {
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         state hidden = true
         VStack { TextField("Input").secretField(hidden ? "key" : "").id("key") }
-        """)
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        """, size: CGSize(width: 300, height: 100))
         let host: any LoomSecretFieldHost = screen
         let field = host.secretField("key")
         screen.frame(screen.initialSize, scale: 1, time: 0)
@@ -399,11 +390,10 @@ final class DocumentHostTests: XCTestCase {
     }
 
     func testResizingACodeFieldTruncatesTheStoredAndFocusedCode() throws {
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         state length = 6
         VStack { CodeField(count: length).secretField("code") }
-        """)
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        """, size: CGSize(width: 300, height: 100))
         let field = screen.secretField("code")
         var submissions: [String] = []
         field.onSubmit = { submissions.append($0) }
@@ -427,7 +417,7 @@ final class DocumentHostTests: XCTestCase {
     }
 
     func testLegacyValuesWaitForTheirFieldAndNeverPopulateAPublicNamesake() throws {
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         state ready = false
         VStack {
             TextField("Public").id("key")
@@ -436,8 +426,7 @@ final class DocumentHostTests: XCTestCase {
                 TextField("Name").id("name")
             }
         }
-        """)
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 140), state: [:])
+        """, size: CGSize(width: 300, height: 140))
         let field = screen.secretField("key")
         screen.setText("name", "Public name")
         screen.setText("key", "Synthetic")
@@ -454,11 +443,10 @@ final class DocumentHostTests: XCTestCase {
     }
 
     func testAttachmentCanHideItsFieldSynchronouslyWithoutReenteringAttachment() throws {
-        let document = try LoomCompiler.compile("""
+        let screen = try make("""
         state hidden = true
         VStack { TextField("Input").secretField(hidden ? "key" : "").id("key") }
-        """)
-        let screen = try Screen(document: document, title: "", size: CGSize(width: 300, height: 100), state: [:])
+        """, size: CGSize(width: 300, height: 100))
         let field = screen.secretField("key")
         var attachments = 0
         field.onAttach = { [weak screen, weak field] in

@@ -4,22 +4,6 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-private final class FlippedContainer: NSView {
-    override var isFlipped: Bool { true }
-}
-
-private final class Box: LoomNativeControl {
-    let view = NSView()
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-}
-
-private final class FramedBox: LoomHostFramedControl {
-    let view = NSView()
-    var slots: [CGRect] = []
-    func update(_ element: Element, theme: LoomTheme, animated: Bool) {}
-    func slotChanged(_ frame: CGRect) { slots.append(frame) }
-}
-
 private final class DiscShape: LoomHostedHitShape {
     let layer = CALayer()
     var center = CGPoint(x: 40, y: 40)
@@ -27,7 +11,7 @@ private final class DiscShape: LoomHostedHitShape {
     func takesPointer(at point: CGPoint) -> Bool { hypot(point.x - center.x, point.y - center.y) < 15 }
 }
 
-final class AboveNativesInScrollTests: XCTestCase {
+final class AboveNativesInScrollTests: LoomUITestCase {
     static let behaviors = [
         "1. Without LoomView.aboveNativesInScrolls, aboveNatives inside a ScrollView is ignored (unchanged default)",
         "2. With it, on a natively scrolled page (an embedded page), an aboveNatives subtree inside a vertical ScrollView draws in a raised view inside the scroll's native container, above the scroll's hosted views",
@@ -40,12 +24,9 @@ final class AboveNativesInScrollTests: XCTestCase {
         "9. On a page shorter than its viewport the raised subtree is cut by the viewport, not by the content, so it stays whole while the content shrinks around it",
     ]
 
-    private var windows: [NSWindow] = []
     private var boxes: [String: NSView] = [:]
 
     override func tearDown() {
-        windows.forEach { $0.contentView = nil; $0.close() }
-        windows = []
         boxes = [:]
         super.tearDown()
     }
@@ -59,15 +40,12 @@ final class AboveNativesInScrollTests: XCTestCase {
         configure(view)
         view.media = { [weak self] e, _ in
             if e.style.image == "avatar", let framed { return framed }
-            let box = Box()
+            let box = EmptyControl()
             self?.boxes[e.style.image] = box.view
             return box
         }
         container.addSubview(view)
-        let window = NSWindow(contentRect: container.frame, styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = container
-        windows.append(window)
+        keepWindow(container, style: [.titled])
         view.updateNow()
         CATransaction.flush()
         return (view, container)

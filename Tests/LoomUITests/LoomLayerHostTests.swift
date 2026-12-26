@@ -21,10 +21,6 @@ private final class VisibilityPlayer: LoomHostedLayer {
 }
 
 final class LoomLayerHostTests: XCTestCase {
-    private func document(_ source: String) throws -> Document {
-        try Document(data: LoomCompiler.compile(source).encoded())
-    }
-
     private func layerTree(_ layer: CALayer) -> [CALayer] {
         var out: [CALayer] = []
         func visit(_ l: CALayer) {

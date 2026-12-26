@@ -6,9 +6,9 @@ import LoomCompiler
 import LoomCore
 import XCTest
 
-final class GameTests: XCTestCase {
-    private let size = CGSize(width: 160, height: 120)
-    private var time = 0.0
+final class GameTests: ScreenTestCase {
+    override var size: CGSize { CGSize(width: 160, height: 120) }
+    override var holdsClock: Bool { true }
 
     private static let art = """
     import p2d
@@ -20,10 +20,8 @@ final class GameTests: XCTestCase {
     """
 
     private func open(_ source: String) throws -> Screen {
-        time = 0
         GlassHost.capturing = false
-        let screen = try Screen(document: try LoomCompiler.compile(source), title: "", size: size, state: [:])
-        screen.clock.uptime = { 0 }
+        let screen = try make(source)
         screen.frame(size, scale: 1, time: 0)
         return screen
     }
@@ -44,10 +42,7 @@ final class GameTests: XCTestCase {
 
     private func shot(_ body: String, scale: Int = 1, _ steps: [String] = []) throws -> Data {
         let screen = try open(Self.art + "ZStack(align: .topLeading) { \(body) }.frame(width: 160, height: 120)")
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(try Desktop.run(screen, Options(["game.loom", "--scale", "\(scale)"] + steps + ["--shot", file.path])))
-        return try Data(contentsOf: file)
+        return try pictureData(screen, ["--scale", "\(scale)"] + steps)
     }
 
     private func world(_ children: String, _ arguments: String = "") -> String {
@@ -89,9 +84,7 @@ final class GameTests: XCTestCase {
     }
 
     func testAPictureFromAFileIsShownOnceItIsRead() throws {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
+        let folder = try temporaryFolder()
         try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAD0lEQVR4nGNgYGD4//8/AAYBAv4CsjmuAAAAAElFTkSuQmCC")).write(to: folder.appendingPathComponent("two.png"))
         try Data(#"{"two": "two.png"}"#.utf8).write(to: folder.appendingPathComponent("media.json"))
         func shot(_ body: String) throws -> Data {
@@ -124,8 +117,7 @@ final class GameTests: XCTestCase {
         XCTAssertEqual(screen.window(card).apply(CGPoint(x: 20, y: 20)), CGPoint(x: 120, y: 100))
         XCTAssertEqual(Painter.window(card, screen.painter.bodies).apply(CGPoint(x: 20, y: 20)), CGPoint(x: 120, y: 100))
         func press(_ p: CGPoint) {
-            screen.down(p, button: 0, clicks: 1, modifiers: 0)
-            screen.up(p, button: 0, clicks: 1, modifiers: 0)
+            screen.click(p)
         }
         press(CGPoint(x: 118, y: 98))
         XCTAssertEqual(screen.runtime.value(of: "taps"), .int(1))
@@ -168,21 +160,11 @@ final class GameTests: XCTestCase {
         XCTAssertTrue(screen.clock.frames.isEmpty)
     }
 
-    private static var paint: () -> Void = {}
-
     private func pixel(at x: UInt32, _ draw: @escaping () -> Void) throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        Self.paint = {
+        try paintedData(size) { _ in
             draw()
             loom_host_cut(x, 0, 1, 1)
         }
-        defer {
-            Self.paint = {}
-            try? FileManager.default.removeItem(at: file)
-        }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { _, _, _, _ in GameTests.paint() },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        return try Data(contentsOf: file)
     }
 
     func testNewEditsDoNotStarveADeferredTile() throws {

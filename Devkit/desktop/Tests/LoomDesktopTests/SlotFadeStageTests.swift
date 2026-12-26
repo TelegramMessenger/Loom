@@ -1,28 +1,19 @@
 #if LOOM_PORTABLE
 @testable import LoomDesktop
 @testable import LoomRenderer
-import CLoomHost
 import LoomCompiler
 import LoomCore
 import LoomNavigation
 @testable import LoomUI
 import XCTest
 
-final class SlotFadeStageTests: XCTestCase {
+final class SlotFadeStageTests: DesktopStageTestCase {
     private var window: LoomViewWindow!
     private var stage: DesktopStage!
     private let size = CGSize(width: 200, height: 200)
 
-    override func setUp() {
-        super.setUp()
-        DesktopStage.install()
-    }
-
     override func tearDown() {
-        Desktop.endDocuments()
-        LoomView.makeSurface = nil
-        LoomHostMotion.now = { LoomHostClock.now }
-        LoomHostMotion.onNeedsFrame = nil
+        Desktop.leaveStage()
         (window, stage) = (nil, nil)
         super.tearDown()
     }
@@ -55,20 +46,10 @@ final class SlotFadeStageTests: XCTestCase {
         return view
     }
 
-    private func draw() {
-        for _ in 0..<2 {
-            _ = RunLoop.main.run(mode: .default, before: .distantPast)
-            Desktop.ahead += 0.5
-            frame(Float(size.width), Float(size.height), 1, LoomHostClock.now)
-        }
-    }
+    private func draw() { stageFrames(size, 2, step: 0.5) }
 
     private func strengths(_ rows: [Int], x: Int = 100) throws -> [Double] {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
-        defer { try? FileManager.default.removeItem(at: file) }
-        XCTAssertTrue(loom_host_capture(file.path, Float(size.width), Float(size.height), 1, { width, height, scale, time in frame(width, height, scale, time) },
-                                        { _, _, _, _, _, _ in }, { _, _, _, _, _ in }, { _, _, _ in }, { _ in false }))
-        let picture = try XCTUnwrap(TestPNG.decode(try Data(contentsOf: file)))
+        let picture = try XCTUnwrap(TestPNG.decode(captureData(size)))
         return rows.map { row in
             let color = picture.rgb(x, row)
             XCTAssertEqual(color.r, 255, "\(x), \(row)")

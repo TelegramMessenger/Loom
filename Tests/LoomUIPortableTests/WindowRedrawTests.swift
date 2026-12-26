@@ -59,6 +59,62 @@ final class WindowRedrawTests: XCTestCase {
         for changed in [layer, child, mask] { XCTAssertEqual(windows { changed.backgroundColor = .black }, only) }
     }
 
+    func testASlowPictureSharesTheFrameThatALinkBringsSoon() throws {
+        let layer = hostedLayer(in: first), driving = LoomWindowFrames.driving, only: Set = [ObjectIdentifier(first)]
+        let frames = LoomWindowFrames(now: { [unowned self] in time }) { _ in }
+        LoomWindowFrames.driving = { [unowned self] in $0 === first ? frames : nil }
+        defer { LoomWindowFrames.driving = driving }
+        func change(after seconds: Double) -> Set<ObjectIdentifier> {
+            time += seconds
+            return windows { layer.contents = nil }
+        }
+        XCTAssertEqual(change(after: 0.033), only)
+        let link = try XCTUnwrap(frames.makeDisplayLink { _ in })
+        link.setRate(LoomFrameRatePreference(minimum: 60, maximum: 60, preferred: 60))
+        func step() {
+            time += 1.0 / 120
+            frames.step(at: time, refresh: 1.0 / 120)
+        }
+        step()
+        XCTAssertEqual(change(after: 0.008), [])
+        XCTAssertEqual(change(after: 0.004), only)
+        XCTAssertEqual(windows { layer.position.x += 1 }, only)
+        XCTAssertEqual(change(after: 0.05), only)
+        for _ in 0..<3 { step() }
+        XCTAssertEqual(change(after: 0.004), [])
+        link.setRate(LoomFrameRatePreference(minimum: 10, maximum: 10, preferred: 10))
+        for _ in 0..<3 { step() }
+        XCTAssertEqual(change(after: 0.004), only)
+        link.invalidate()
+        XCTAssertEqual(change(after: 0.033), only)
+    }
+
+    func testAPictureThatWaitsForALinkIsDrawnWhenTheLinkEnds() throws {
+        let layer = hostedLayer(in: first), other = hostedLayer(in: second), driving = LoomWindowFrames.driving, only: Set = [ObjectIdentifier(first)]
+        let frames = LoomWindowFrames(now: { [unowned self] in time }) { _ in }
+        LoomWindowFrames.driving = { [unowned self] in $0 === first ? frames : nil }
+        defer { LoomWindowFrames.driving = driving }
+        for isDrawn in [false, true] {
+            var link = try XCTUnwrap(frames.makeDisplayLink { _ in }) as LoomDisplayLink?
+            time += 0.033
+            frames.step(at: time, refresh: 1.0 / 120)
+            XCTAssertEqual(windows { layer.contents = nil }, [])
+            XCTAssertEqual(windows { other.contents = nil }, [ObjectIdentifier(second)])
+            if isDrawn { frames.step(at: time + 0.008, refresh: 1.0 / 120) }
+            XCTAssertEqual(windows { if isDrawn { link?.invalidate() } else { link = nil } }, isDrawn ? [] : only)
+        }
+        let link = try XCTUnwrap(frames.makeDisplayLink { _ in })
+        time += 0.033
+        layer.contents = nil
+        let own = (0..<120).filter { _ in
+            time += 1.0 / 120
+            frames.step(at: time, refresh: 1.0 / 120)
+            return windows { layer.contents = nil } == only
+        }
+        XCTAssertEqual(own.count, 120)
+        link.invalidate()
+    }
+
     func testOnlyTheWindowOfAMovingViewKeepsDrawing() {
         let view = LoomHostView(frame: CGRect(x: 0, y: 0, width: 10, height: 10)), timing = LoomAnimationTiming(kind: .timing("easeOut"), duration: 0.01, delay: 0)
         first.root.addSubview(view)

@@ -4,15 +4,6 @@ import XCTest
 @testable import LoomUI
 
 final class TextEditorTypesetterComparisonTests: XCTestCase {
-    private struct Seeded: RandomNumberGenerator {
-        var state: UInt64
-
-        mutating func next() -> UInt64 {
-            state = state &* 6364136223846793005 &+ 1442695040888963407
-            return state ^ (state >> 29)
-        }
-    }
-
     private static let rules = TextEditorLineRules(
         line: { rect, _ in CGRect(x: rect.minX + 9, y: rect.minY, width: rect.width - 24, height: rect.height) },
         before: { $0 % 3 == 0 ? 4 : 0 }, after: { $0 % 3 == 1 ? 7 : 0 }

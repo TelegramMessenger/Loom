@@ -6,7 +6,7 @@ import LoomCore
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
-final class PortableRowMotionTests: XCTestCase {
+final class PortableRowMotionTests: HeldMotionTestCase {
     private final class Surface: LoomViewSurface {
         private struct Move {
             let start: Double
@@ -83,28 +83,17 @@ final class PortableRowMotionTests: XCTestCase {
     }.frame(width: 200, height: 100)
     """
 
-    private var now = 0.0
     private let window = LoomViewWindow(size: CGSize(width: 200, height: 200))
 
     override func setUp() {
         super.setUp()
-        now = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in self.now }
         LoomView.makeSurface = { Surface($0) }
     }
 
     override func tearDown() {
         window.root.subviews.forEach { $0.removeFromSuperview() }
-        now += 30
-        LoomHostMotion.advance(to: now)
-        LoomHostMotion.now = { LoomHostClock.now }
         LoomView.makeSurface = nil
         super.tearDown()
-    }
-
-    private func pass(_ seconds: Double) {
-        now += seconds
-        LoomHostMotion.advance(to: now)
     }
 
     private func view(_ source: String = PortableRowMotionTests.stack) throws -> LoomView {

@@ -3,15 +3,9 @@ import LoomGeometry
 
 public struct LoomPointerTransformControls: Equatable, Sendable {
     public static let fields: Set<String> = ["roll", "suspended", "frozen"]
-    public var roll: Double
-    public var suspended: Bool
-    public var frozen: Bool
-
-    public init(roll: Double = 0, suspended: Bool = false, frozen: Bool = false) {
-        self.roll = roll
-        self.suspended = suspended
-        self.frozen = frozen
-    }
+    public var roll: Double = 0
+    public var suspended: Bool = false
+    public var frozen: Bool = false
 
     public static func split(_ specification: Value) -> (specification: Value, controls: LoomPointerTransformControls) {
         guard case let .record(record) = specification, fields.contains(where: { record[$0] != nil }) else {
@@ -94,11 +88,6 @@ public struct LoomPointerTransformSpec: Equatable, Sendable {
 public struct LoomPointerTransformResult: Equatable, Sendable {
     public let transform: LoomTransform3D?
     public let shiftVisible: Bool
-
-    public init(transform: LoomTransform3D?, shiftVisible: Bool) {
-        self.transform = transform
-        self.shiftVisible = shiftVisible
-    }
 }
 
 public struct LoomPointerTransformState: Equatable, Sendable {
@@ -111,8 +100,6 @@ public struct LoomPointerTransformState: Equatable, Sendable {
     public var suspended = false
     public var frozen = false
     public var shaderElapsed: Double = 0
-
-    public init() {}
 
     public var moving: Bool { !frozen && (pose != target || velocity != .zero) }
 

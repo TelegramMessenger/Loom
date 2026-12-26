@@ -4,8 +4,6 @@ import LoomGeometry
 import XCTest
 
 final class TabGroupPillTests: XCTestCase {
-    private final class Item {}
-
     private let layout = LoomTabGroupLayout(size: CGSize(width: 408, height: 48), count: 4, scale: 2)
     private let items = (0 ..< 4).map { _ in Item() }
     private var keys: [ObjectIdentifier] { items.map(ObjectIdentifier.init) }

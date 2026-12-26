@@ -59,14 +59,7 @@ public struct GlassProgramTexture: Equatable, Sendable {
     public var width: Int
     public var height: Int
     public var format: GlassProgramFormat
-    public var mips: Int
-
-    public init(width: Int, height: Int, format: GlassProgramFormat, mips: Int = 1) {
-        self.width = width
-        self.height = height
-        self.format = format
-        self.mips = mips
-    }
+    public var mips: Int = 1
 }
 
 public enum GlassProgramTarget: Equatable, Sendable {
@@ -101,15 +94,6 @@ public struct GlassProgramStep: Equatable, Sendable {
     public var target: GlassProgramTarget
     public var action: GlassProgramAction
     public var bindings: [GlassProgramBinding]
-
-    public init(shader: GlassProgramShader, entry: GlassProgramEntry, target: GlassProgramTarget, action: GlassProgramAction,
-                bindings: [GlassProgramBinding]) {
-        self.shader = shader
-        self.entry = entry
-        self.target = target
-        self.action = action
-        self.bindings = bindings
-    }
 }
 
 public struct GlassProgramImage: Equatable, Sendable {
@@ -121,12 +105,6 @@ public struct GlassProgramImage: Equatable, Sendable {
     public var id: UInt64
     public var texture: GlassProgramTexture
     public var content: Content
-
-    public init(id: UInt64, texture: GlassProgramTexture, content: Content) {
-        self.id = id
-        self.texture = texture
-        self.content = content
-    }
 }
 
 public struct GlassProgram: Equatable, Sendable {
@@ -141,13 +119,6 @@ public struct GlassProgram: Equatable, Sendable {
     public var textures: [GlassProgramTexture]
     public var images: [GlassProgramImage]
     public var steps: [GlassProgramStep]
-
-    public init(bounds: [Float], textures: [GlassProgramTexture], images: [GlassProgramImage], steps: [GlassProgramStep]) {
-        self.bounds = bounds
-        self.textures = textures
-        self.images = images
-        self.steps = steps
-    }
 
     public var isValid: Bool {
         guard bounds.count == 4, bounds.allSatisfy({ $0.isFinite && abs($0) <= 1e6 }), textures.count <= GlassProgram.maxTextures,

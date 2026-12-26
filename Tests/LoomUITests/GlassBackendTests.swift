@@ -35,12 +35,6 @@ final class GlassBackendTests: XCTestCase {
         return warmUps
     }
 
-    private func drainMainQueue() {
-        let done = expectation(description: "main queue")
-        DispatchQueue.main.async { done.fulfill() }
-        wait(for: [done], timeout: 5)
-    }
-
     func testSelectingGPUIWarmsItUpOnceAfterTheCurrentTurn() {
         var warmUps = 0
         let backends = LoomGlassBackends(environment: ["TG_LOOM_GLASS_BACKEND": "gpui"], find: { _ in
@@ -49,17 +43,17 @@ final class GlassBackendTests: XCTestCase {
         }, warm: { _ in warmUps += 1 })
         backends.prepare()
         XCTAssertEqual(warmUps, 0)
-        drainMainQueue()
+        awaitMain()
         XCTAssertEqual(warmUps, 1)
         _ = (backends.gpui, backends.active)
         backends.prepare()
-        drainMainQueue()
+        awaitMain()
         XCTAssertEqual(warmUps, 1)
     }
 
     func testMetalAndAMissingRendererAreNotWarmedUp() {
-        XCTAssertEqual(warmUps([:]) { $0.prepare(); drainMainQueue(); _ = $0.gpui }, 0)
-        XCTAssertEqual(warmUps(["TG_LOOM_GLASS_BACKEND": "gpui"], supported: false) { $0.prepare(); drainMainQueue() }, 0)
+        XCTAssertEqual(warmUps([:]) { $0.prepare(); awaitMain(); _ = $0.gpui }, 0)
+        XCTAssertEqual(warmUps(["TG_LOOM_GLASS_BACKEND": "gpui"], supported: false) { $0.prepare(); awaitMain() }, 0)
     }
 
     func testEachDeviceIsWarmedUpOnce() throws {

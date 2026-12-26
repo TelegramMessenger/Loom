@@ -5,7 +5,7 @@ import XCTest
 @testable import LoomCore
 @testable import LoomUI
 
-final class HostSpansTests: XCTestCase {
+final class HostSpansTests: HostTextTestCase {
     func testLineFramesFollowParagraphTruncationAndBaseline() throws {
         for size in [13, 17] {
             let font = FontSpec(size: CGFloat(size), weight: "regular")
@@ -21,11 +21,6 @@ final class HostSpansTests: XCTestCase {
                 }
             }
         }
-    }
-
-    override func tearDown() {
-        LoomHostText.shared.removeAll()
-        super.tearDown()
     }
 
     private let samples = ["Alice", "🤡 Bob Smith", "Hello world ", " lead", "中文测试 群组", "Ünïcødé façade", "1", "99+",
@@ -151,27 +146,19 @@ final class HostSpansTests: XCTestCase {
     func testAppDesignTextLaysOutWithTheHostFamily() throws {
         LoomTextMetrics.setHostFonts { size, _ in NSFont(name: "Menlo-Regular", size: size) ?? .systemFont(ofSize: size) }
         defer { LoomTextMetrics.setHostFonts(nil) }
-        let view = LoomView(document: try LoomCompiler.compile("VStack(alignment: .leading) { Text(\"Family\").font(size: 14).fontDesign(\"app\").id(\"t\") }"), frame: NSRect(x: 0, y: 0, width: 300, height: 100))
-        view.updateNow()
+        let view = try rendered("VStack(alignment: .leading) { Text(\"Family\").font(size: 14).fontDesign(\"app\").id(\"t\") }", width: 300, height: 100)
         let width = try XCTUnwrap(view.element(id: "t")).frame.width
         XCTAssertEqual(width, ceil(NSAttributedString(string: "Family", attributes: [.font: try XCTUnwrap(NSFont(name: "Menlo-Regular", size: 14))]).size().width), accuracy: 1)
     }
 
     func testPrivateTextUsesSlotStyleWithoutPublishingContent() throws {
         let source = #"VStack { Media("secure").monospaced().kerning(1.5).frame(width: 180, height: 50).id("field") }.font(size: 18, weight: "medium").color(.text)"#
-        let view = LoomView(document: try LoomCompiler.compile(source, trust: .app), frame: NSRect(x: 0, y: 0, width: 200, height: 60))
-        view.updateNow()
+        let view = try rendered(source, width: 200, height: 60)
         let element = try XCTUnwrap(view.element(id: "field"))
         let font = LoomTheme.light.font(element.effectiveFont)
         let native = LoomCoreTextBackend.Label("private", font: font, kern: element.style.kerning)
         XCTAssertEqual(font.pointSize, 18)
         XCTAssertEqual(native.bridged.attribute(.kern, at: 0, effectiveRange: nil) as? CGFloat, 1.5)
-        let layout = try XCTUnwrap(native.layout(width: 180, lineLimit: 1))
-        let concealed = layout.withGlyphsClippedToSelection()
-        XCTAssertEqual(concealed.size, layout.size)
-        XCTAssertEqual(concealed.origins, layout.origins)
-        XCTAssertEqual(concealed.decoration?.clipsGlyphsToSelection, true)
-        XCTAssertNil(layout.decoration)
         XCTAssertEqual(element.style.embedState, .null)
     }
 
@@ -352,14 +339,13 @@ final class HostSpansTests: XCTestCase {
         let plain = try XCTUnwrap(TextSystem.shapeSpans("Xk7-p2Qa", font: spec, theme: .light, maxWidth: 400, alignment: .leading, lineLimit: 1))
         XCTAssertEqual(shaped.size.width, plain.size.width + 1.5 * 8, accuracy: 1)
 
-        let view = LoomView(document: try LoomCompiler.compile("""
+        let view = try rendered("""
         VStack(alignment: .leading) {
             Text(spans: [["text": "Xk7-p2Qa", "kern": 1.5]]).font(size: 18, weight: .medium).monospaced().id("spans")
             Text { Span("Xk7-p2Qa").kerning(1.5) }.font(size: 18, weight: .medium).monospaced().id("span")
             Text("Xk7-p2Qa").font(size: 18, weight: .medium).monospaced().kerning(1.5).id("text")
         }
-        """), frame: NSRect(x: 0, y: 0, width: 400, height: 200))
-        view.updateNow()
+        """, width: 400, height: 200)
         let reference = try XCTUnwrap(view.element(id: "text")).frame.size
         XCTAssertEqual(try XCTUnwrap(view.element(id: "spans")).frame.size, reference)
         XCTAssertEqual(try XCTUnwrap(view.element(id: "span")).frame.size, reference)

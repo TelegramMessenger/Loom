@@ -4,16 +4,11 @@ import LoomCore
 import XCTest
 
 final class ScrollDestinationTests: XCTestCase {
-    private final class Measurer: TextMeasurer {
-        func measureText(_ element: Element, maxWidth: CGFloat) -> CGSize { .zero }
-        func imageSize(_ element: Element) -> CGSize { .zero }
-    }
-
     private struct Page {
         let session: LoomLayoutSession
 
         init(_ source: String, rightToLeft: Bool) throws {
-            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: Measurer())
+            session = LoomLayoutSession(document: try LoomCompiler.compile(source), measurer: ZeroMeasurer())
             session.engine.rightToLeft = rightToLeft
             _ = session.layout(in: CGSize(width: 200, height: 200))
         }

@@ -362,7 +362,7 @@ final class LayoutWorkCountTests: XCTestCase {
                 for key in ["font", "details"] { session.runtime.set(key, state[key]!) }
                 _ = session.layout(in: viewport)
             }
-            RelayoutFuzzTests.settle(root)
+            settle(root)
         }
         print("Nested p95 ns \(edits.sorted()[949]), resize \(resizes.sorted()[94]), \(work)")
         XCTAssertLessThan(work.texts, 4_000)
@@ -386,7 +386,7 @@ final class LayoutWorkCountTests: XCTestCase {
         let session = LoomLayoutSession(document: doc, measurer: m)
         var size = CGSize(width: 120, height: 300)
         let root = session.layout(in: size)
-        RelayoutFuzzTests.settle(root)
+        settle(root)
         let text = Value.string("one two three four five six seven eight")
         let calls = m.calls
         let placed = session.engine.placeCount

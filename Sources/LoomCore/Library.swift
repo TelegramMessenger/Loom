@@ -157,7 +157,6 @@ public struct LoomLibrary: Equatable {
 
 public struct LoomCallError: Error {
     public let value: Value
-    public init(value: Value) { self.value = value }
 }
 
 public final class LoomCallToken {

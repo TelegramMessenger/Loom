@@ -6,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class NativeContainerTests: XCTestCase {
+final class NativeContainerTests: HeldMotionTestCase {
     private class LibraryControl: LoomHostProvider {
         let library = LoomHostView(frame: CGRect(x: 7, y: 7, width: 300, height: 300))
         var nativeHost: LoomHost { library }
@@ -41,19 +41,6 @@ final class NativeContainerTests: XCTestCase {
     }.frame(width: 300, height: 200)
     """
 
-    private let now = LoomHostMotion.now
-    private var time = 0.0
-
-    override func setUp() {
-        super.setUp()
-        time = max(LoomHostClock.now, LoomHostMotion.latest)
-        LoomHostMotion.now = { [unowned self] in time }
-    }
-
-    override func tearDown() {
-        LoomHostMotion.now = now
-        super.tearDown()
-    }
 
     private func stage(_ control: LoomNativeControl, _ source: String? = nil) throws -> (LoomView, LoomNativeContainer) {
         let container = LoomNativeContainer.wrapping(control)
@@ -107,11 +94,6 @@ final class NativeContainerTests: XCTestCase {
         let (_, topped) = try stage(LibraryControl(), "Media(\"video\").frame(width: 80, height: 60).cornerRadius(topLeading: 6, topTrailing: 9)")
         XCTAssertEqual(topped.view.cornerRadius, 9)
         XCTAssertEqual(topped.view.layer?.loomContinuousCorners, false)
-    }
-
-    private func pass(_ seconds: Double) {
-        time += seconds
-        LoomHostMotion.advance(to: time)
     }
 
     func testARadiusGlidesFromWhatIsShownAndJumpsWithoutAnAnimation() throws {
