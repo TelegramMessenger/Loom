@@ -10,7 +10,7 @@ final class PortableTextTests: XCTestCase {
             return units.indices.map { index in
                 let unit = units[index]
                 let newline = unit == 0x0A || unit == 0x0D
-                return LoomGlyphCluster(range: NSRange(location: index, length: 1), advance: newline ? 0 : 10 + style.kern, rightToLeft: (0x0590...0x08FF).contains(unit))
+                return LoomGlyphCluster(range: NSRange(location: index, length: 1), advance: newline ? 0 : 10 + style.kern)
             }
         }
     }
@@ -174,10 +174,10 @@ final class PortableTextTests: XCTestCase {
 
     func testEstimatedShaperCoversEveryUnitAndKnowsDirections() {
         let string = "Hi 👨‍👩‍👧 漢 שלום\n"
-        let clusters = LoomEstimatedTextShaper().clusters(of: string, style: LoomClusterStyle(font: font))
+        let shaper = LoomEstimatedTextShaper(), clusters = shaper.clusters(of: string, style: LoomClusterStyle(font: font))
         XCTAssertEqual(clusters.reduce(0) { $0 + $1.range.length }, string.utf16.count)
         XCTAssertEqual(clusters.last?.advance, 0)
-        XCTAssertEqual(clusters.filter(\.rightToLeft).count, 4)
+        XCTAssertEqual(shaper.readingParts(of: string).filter { $0.level == 1 }.map(\.end), [15, 16, 17, 18])
     }
 
     #if !canImport(CoreGraphics)

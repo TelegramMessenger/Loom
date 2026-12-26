@@ -36,8 +36,7 @@ private final class MeasuredShaper: LoomTextShaper {
         return text.map { character in
             let start = end
             end += character.utf16.count
-            let isRightToLeft = character.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) }
-            return LoomGlyphCluster(range: NSRange(location: start, length: end - start), advance: width(end) - width(start), rightToLeft: isRightToLeft)
+            return LoomGlyphCluster(range: NSRange(location: start, length: end - start), advance: width(end) - width(start))
         }
     }
 

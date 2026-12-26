@@ -20,10 +20,7 @@ class TintedArtwork: LoomHostedArtwork {
 
 class FixedShaper: LoomTextShaper {
     func clusters(of text: String, style: LoomClusterStyle) -> [LoomGlyphCluster] {
-        (0 ..< text.utf16.count).map { index in
-            let unit = (text as NSString).character(at: index)
-            return LoomGlyphCluster(range: NSRange(location: index, length: 1), advance: 10, rightToLeft: (0x0590 ... 0x08FF).contains(unit))
-        }
+        (0 ..< text.utf16.count).map { LoomGlyphCluster(range: NSRange(location: $0, length: 1), advance: 10) }
     }
 }
 

@@ -110,7 +110,8 @@ public final class HostedText {
             case let .fill(rect, color): return Ink(color).map { [.fill(rect, $0)] } ?? []
             case let .letters(pieces):
                 return pieces.map { piece in
-                    var span = Span(text: piece.text, face: palette.face(FontSpec(piece.style.font)), kern: Double(piece.style.kern))
+                    let mark = piece.isRightToLeft && !LoomTextDirection.startsRightToLeft(piece.text) ? "\u{200F}" : ""
+                    var span = Span(text: mark + piece.text, face: palette.face(FontSpec(piece.style.font)), kern: Double(piece.style.kern))
                     if piece.style.font.isItalic { span.flags |= 1 }
                     if piece.style.underline { span.flags |= 2 }
                     if piece.style.strikethrough { span.flags |= 4 }
@@ -232,6 +233,8 @@ final class LabelShaper: LoomTextShaper {
     }
 
     func lineBreaks(in text: String) -> [Int]? { shaper.lineBreaks(in: text) }
+
+    func readingParts(of text: String) -> [LoomReadingPart] { shaper.readingParts(of: text) }
 
     func mask(of text: String, font: LoomFont, scale: CGFloat, x: CGFloat) -> LoomTextMask? {
         let face = palette.face(FontSpec(font))

@@ -53,6 +53,7 @@ public struct LoomHostTextPiece {
     public let line: Int
     public let style: LoomHostTextStyle
     public let isMark: Bool
+    public let isRightToLeft: Bool
     public let frame: CGRect
     public let baseline: CGFloat
 }
@@ -85,7 +86,7 @@ public extension LoomHostTextLayout {
                     guard let minX = part.map(\.x).min(), let maxX = part.map({ $0.x + $0.advance }).max(), let first = part.map(\.index).min(), let last = part.map(\.index).max() else { return nil }
                     let next = glyphs.lazy.map(\.index).filter { $0 > last }.min() ?? end, range = NSRange(location: first, length: next - first)
                     guard isMark || next <= string.length else { return nil }
-                    return LoomHostTextPiece(text: isMark ? "\u{2026}" : string.substring(with: range), range: range, line: index, style: style, isMark: isMark,
+                    return LoomHostTextPiece(text: isMark ? "\u{2026}" : string.substring(with: range), range: range, line: index, style: style, isMark: isMark, isRightToLeft: CTRunGetStatus(run).contains(.rightToLeft),
                                              frame: CGRect(x: origin.x + minX, y: origin.y - font.ascender, width: maxX - minX, height: font.ascender - font.descender), baseline: origin.y)
                 }
             }
@@ -137,7 +138,7 @@ public extension LoomHostTextLayout {
             return runs.compactMap { run in
                 let ascent = run.first.style.font.ascender, descent = -run.first.style.font.descender
                 guard run.first.isToken || NSMaxRange(run.range) <= string.length else { return nil }
-                return LoomHostTextPiece(text: run.first.isToken ? "\u{2026}" : string.substring(with: run.range), range: run.range, line: index, style: run.first.style, isMark: run.first.isToken,
+                return LoomHostTextPiece(text: run.first.isToken ? "\u{2026}" : string.substring(with: run.range), range: run.range, line: index, style: run.first.style, isMark: run.first.isToken, isRightToLeft: run.first.isRightToLeft,
                                          frame: CGRect(x: origin.x + run.minX, y: origin.y - ascent, width: run.maxX - run.minX, height: ascent + descent), baseline: origin.y)
             }
         }

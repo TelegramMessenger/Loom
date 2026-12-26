@@ -16,9 +16,9 @@ use std::{
     hash::{Hash, Hasher},
     ops::Range,
     rc::Rc,
-    sync::{Arc, Mutex, OnceLock, PoisonError},
+    sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError},
 };
-use unicode_bidi::{BidiClass, BidiDataSource, BidiInfo, HardcodedBidiData, Level, ParagraphBidiInfo, ParagraphInfo, bidi_class};
+use unicode_bidi::{BidiClass, BidiDataSource, BidiInfo, HardcodedBidiData, Level, ParagraphBidiInfo, ParagraphInfo, bidi_class, data_source::BidiMatchedOpeningBracket};
 
 const ELLIPSIS: &str = "\u{2026}";
 const MAX_TEXT: usize = 1 << 20;
@@ -140,6 +140,19 @@ pub struct LoomTextGlyph {
     emoji: bool,
 }
 
+struct QuickClasses;
+
+impl BidiDataSource for QuickClasses {
+    fn bidi_class(&self, c: char) -> BidiClass {
+        static NEAR: LazyLock<Vec<BidiClass>> = LazyLock::new(|| ('\0'..'\u{700}').map(bidi_class).collect());
+        NEAR.get(c as usize).copied().unwrap_or_else(|| bidi_class(c))
+    }
+
+    fn bidi_matched_opening_bracket(&self, c: char) -> Option<BidiMatchedOpeningBracket> {
+        if c < '\u{700}' && !matches!(c, '(' | ')' | '[' | ']' | '{' | '}') { None } else { HardcodedBidiData.bidi_matched_opening_bracket(c) }
+    }
+}
+
 struct ReadingOrder {
     classes: Vec<BidiClass>,
     levels: Vec<Level>,
@@ -147,18 +160,34 @@ struct ReadingOrder {
 }
 
 impl ReadingOrder {
+    fn of(text: &str) -> Option<Rc<Self>> {
+        right_to_left(text).then(|| {
+            let order = || Rc::new(Self::new(text));
+            STATE.with_borrow_mut(|s| if s.broken == text { s.order.get_or_insert_with(order).clone() } else { order() })
+        })
+    }
+
     fn new(text: &str) -> Self {
         let mut classes = vec![BidiClass::L; text.len()];
         let mut levels = vec![Level::ltr(); text.len()];
         let mut paragraphs = Vec::new();
         let mut start = 0;
-        for paragraph in text.split_inclusive(|c| matches!(c, '\n' | '\r' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2029}')) {
+        for paragraph in text.split_inclusive(|c| matches!(c, '\n' | '\u{c}' | '\r' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2028}' | '\u{2029}')) {
             let end = start + paragraph.len();
+            if reads_only_right_to_left(paragraph) {
+                for (i, c) in paragraph.char_indices() {
+                    classes[start + i..start + i + c.len_utf8()].fill(QuickClasses.bidi_class(c));
+                }
+                levels[start..end].fill(Level::rtl());
+                paragraphs.push(ParagraphInfo { range: start..end, level: Level::rtl() });
+                start = end;
+                continue;
+            }
             let parts = turning_parts(paragraph);
             let level = parts.is_some().then(Level::ltr);
             let parts = parts.unwrap_or_else(|| std::iter::once(0..paragraph.len()).collect());
             let turning: String = parts.iter().map(|part| &paragraph[part.clone()]).collect();
-            let order = ParagraphBidiInfo::new(&turning, level);
+            let order = ParagraphBidiInfo::new_with_data_source(&QuickClasses, &turning, level);
             let mut from = 0;
             for part in parts {
                 let to = from + part.len();
@@ -171,6 +200,33 @@ impl ReadingOrder {
         }
         Self { classes, levels, paragraphs }
     }
+
+    fn parts(&self, text: &str) -> Vec<LoomTextLevel> {
+        let mut parts: Vec<LoomTextLevel> = Vec::new();
+        let mut end = 0;
+        for paragraph in &self.paragraphs {
+            for (i, c) in text[paragraph.range.clone()].char_indices() {
+                end += c.len_utf16() as u32;
+                let part = LoomTextLevel { end, level: self.levels[paragraph.range.start + i].number(), paragraph: paragraph.level.number() };
+                match parts.last_mut() {
+                    Some(last) if (last.level, last.paragraph) == (part.level, part.paragraph) => last.end = end,
+                    _ => parts.push(part),
+                }
+            }
+        }
+        parts
+    }
+}
+
+fn reads_only_right_to_left(paragraph: &str) -> bool {
+    use BidiClass::*;
+    let mut has_letter = false;
+    let keeps_direction = paragraph.chars().all(|c| {
+        let class = QuickClasses.bidi_class(c);
+        has_letter |= matches!(class, R | AL);
+        matches!(class, R | AL | NSM | ON | WS | CS | ES | ET | S | B | BN)
+    });
+    keeps_direction && has_letter
 }
 
 fn turning_parts(paragraph: &str) -> Option<Vec<Range<usize>>> {
@@ -279,7 +335,9 @@ struct State {
     base: Option<Style>,
     rows: Vec<Row>,
     clusters: Vec<LoomTextCluster>,
+    parts: Vec<LoomTextLevel>,
     broken: String,
+    order: Option<Rc<ReadingOrder>>,
     breaks: Vec<(usize, u32)>,
     features: HashMap<u32, Vec<String>>,
     blocks: HashMap<u32, Rc<Block>>,
@@ -1024,7 +1082,7 @@ fn clusters_of(text: &str, advances: &[(usize, f32)], colored: impl FnOnce() -> 
             let alone = never_joins(&text[..index]) || never_joins(&text[..to]);
             match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
                 Some(last) => last.length += 1,
-                None => clusters.push(LoomTextCluster { start: index as u32, length: 1, advance, rtl: false, color: false }),
+                None => clusters.push(LoomTextCluster { start: index as u32, length: 1, advance, color: false }),
             }
         }
         return;
@@ -1045,7 +1103,7 @@ fn clusters_of(text: &str, advances: &[(usize, f32)], colored: impl FnOnce() -> 
         let alone = never_joins(&text[..from]) || never_joins(piece);
         match clusters.last_mut().filter(|_| glyphs == 0 && !alone) {
             Some(last) => last.length += length,
-            None => clusters.push(LoomTextCluster { start: units, length, advance, rtl: right_to_left(piece), color: colored.iter().any(|at| (from..to).contains(at)) }),
+            None => clusters.push(LoomTextCluster { start: units, length, advance, color: colored.iter().any(|at| (from..to).contains(at)) }),
         }
         units += length;
     }
@@ -2215,7 +2273,6 @@ pub struct LoomTextCluster {
     pub start: u32,
     pub length: u32,
     pub advance: f32,
-    pub rtl: bool,
     pub color: bool,
 }
 
@@ -2249,7 +2306,7 @@ pub fn loom_text_shape(text: char_p::Ref<'_>, family: char_p::Ref<'_>, size: f32
     let mut style = text_style(family, size, weight, flags, 0, 0., kern);
     add_fallbacks(&mut style.font, text);
     let spans = [Span { range: 0..text.len(), style }];
-    let shaper = Shaper::new(&system, text, &spans);
+    let shaper = Shaper { system: &system, text, spans: &spans, order: ReadingOrder::of(text), has_tabs: text.contains('\t') };
     STATE.with_borrow_mut(|s| {
         shaper.clusters(&mut s.clusters);
         s.clusters.len() as u32
@@ -2274,8 +2331,11 @@ pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
         }
         let (start, counted) = s.breaks.last().copied().unwrap_or_default();
         line_breaks(text, start, |end, units| s.breaks.push((end, counted + units)));
-        s.broken.clear();
-        s.broken.push_str(text);
+        if s.broken != text {
+            s.order = None;
+            s.broken.clear();
+            s.broken.push_str(text);
+        }
         s.breaks.len() as u32
     })
 }
@@ -2283,6 +2343,31 @@ pub fn loom_text_breaks(text: char_p::Ref<'_>) -> u32 {
 #[ffi_export]
 pub fn loom_text_break(index: u32) -> u32 {
     STATE.with_borrow(|s| s.breaks.get(index as usize).map_or(0, |(_, units)| *units))
+}
+
+#[derive_ReprC]
+#[repr(C)]
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct LoomTextLevel {
+    pub end: u32,
+    pub level: u8,
+    pub paragraph: u8,
+}
+
+#[ffi_export]
+pub fn loom_text_levels(text: char_p::Ref<'_>) -> u32 {
+    let _stage = stages::enter(stages::Stage::Shaping);
+    let text = text.to_str();
+    let parts = ReadingOrder::of(text).map_or_else(Vec::new, |order| order.parts(text));
+    STATE.with_borrow_mut(|s| {
+        s.parts = parts;
+        s.parts.len() as u32
+    })
+}
+
+#[ffi_export]
+pub fn loom_text_level(index: u32) -> LoomTextLevel {
+    STATE.with_borrow(|s| s.parts.get(index as usize).copied().unwrap_or_default())
 }
 
 #[ffi_export]
@@ -2692,9 +2777,35 @@ pub mod tests {
     }
 
     #[test]
+    fn levels_are_counted_in_the_units_of_the_caller() {
+        let parts = |text: &str| {
+            let count = loom_text_levels(std::ffi::CString::new(text).unwrap().as_ref().into());
+            (0..count).map(|i| loom_text_level(i)).map(|part| (part.end, part.level, part.paragraph)).collect::<Vec<_>>()
+        };
+        assert!(parts("one 🙂 2").is_empty());
+        assert_eq!(parts("🙂 שלום 12\nab"), [(8, 1, 1), (10, 2, 1), (11, 1, 1), (13, 0, 0)]);
+        assert!(parts("ab").is_empty());
+    }
+
+    #[test]
+    fn the_order_of_a_text_is_kept_only_until_the_next_text() {
+        let text = c"שלום 12";
+        let kept = || STATE.with_borrow(|s| s.order.clone());
+        loom_text_breaks(text.into());
+        loom_text_levels(text.into());
+        let order = kept().unwrap();
+        assert!(Rc::ptr_eq(&order, &ReadingOrder::of("שלום 12").unwrap()));
+        assert_eq!(ReadingOrder::of("12 שלום").unwrap().paragraphs[0].level, Level::rtl());
+        loom_text_levels(c"abc שלום".into());
+        assert!(Rc::ptr_eq(&order, &kept().unwrap()));
+        loom_text_breaks(c"".into());
+        assert!(kept().is_none());
+    }
+
+    #[test]
     fn the_reading_order_of_random_texts_matches_the_whole_algorithm() {
         let system = system();
-        let plain = "aZ\u{439}\u{65e5}  \u{5d0}\u{5e9}\u{645}\u{663}12+$%,:!\t\n\r\u{1c}\u{85}\u{2029}\u{301}\u{64b}\u{200d}\u{200e}\u{200f}\u{61c}";
+        let plain = "aZ\u{439}\u{65e5}  \0\u{5d0}\u{5e9}\u{645}\u{663}\u{66a}\u{60c}12+$%,:!\t\n\u{c}\r\u{1c}\u{85}\u{2028}\u{2029}\u{301}\u{64b}\u{200d}\u{200e}\u{200f}\u{61c}";
         let brackets = "([)]\u{2329}\u{3009}";
         let controls = "\u{202a}\u{202b}\u{202c}\u{202d}\u{202e}\u{2066}\u{2067}\u{2068}\u{2069}";
         let letters = [plain.to_owned(), format!("{plain}{brackets}"), format!("{plain}{brackets}{controls}")].map(|set| set.chars().collect::<Vec<_>>());
@@ -2709,29 +2820,42 @@ pub mod tests {
         };
         let mut texts: Vec<String> = (0..6000).map(random).collect();
         texts.extend(('\u{590}'..='\u{8ff}').map(|c| format!("x \u{5d0}{c}1 x")));
-        let mut turned = 0;
+        texts.extend(('\0'..='\u{ffff}').map(|c| format!("({c}\u{5d0}{c}) {c}")));
+        let quiet: Vec<_> = "\u{5d0}\u{5e9}\u{645}\u{60c}\u{66a} +$,:!()[]\0\t\n\u{2029}\u{301}\u{64b}\u{200d}\u{200f}\u{61c}".chars().collect();
+        let others: Vec<_> = letters.concat();
+        texts.extend((0..6000).map(|_| (0..1 + next(30)).map(|_| if next(30) == 0 { others[next(others.len())] } else { quiet[next(quiet.len())] }).collect()));
+        let (mut turned, mut quick) = (0, 0);
         for text in texts {
+            quick += usize::from(reads_only_right_to_left(&text));
             let shaper = Shaper::new(&system, &text, &[]);
             let Some(order) = &shaper.order else { continue };
-            let whole = BidiInfo::new(&text, None);
-            assert_eq!(order.levels, whole.levels, "{text:?}");
-            assert_eq!(order.paragraphs, whole.paragraphs, "{text:?}");
-            for paragraph in &whole.paragraphs {
-                let mut places: Vec<_> = text.char_indices().map(|(i, _)| i).filter(|i| paragraph.range.contains(i)).collect();
-                places.push(paragraph.range.end);
-                let (a, b) = (places[next(places.len())], places[next(places.len())]);
-                let line = a.min(b)..a.max(b);
-                if line.is_empty() {
-                    continue;
+            let (mut start, mut paragraphs) = (0, 0);
+            for part in text.split_inclusive(['\u{c}', '\u{2028}']) {
+                let whole = BidiInfo::new(part, None);
+                assert_eq!(order.levels[start..start + part.len()], whole.levels, "{text:?}");
+                paragraphs += whole.paragraphs.len();
+                for paragraph in &whole.paragraphs {
+                    let shifted = |range: &Range<usize>| start + range.start..start + range.end;
+                    assert!(order.paragraphs.contains(&ParagraphInfo { range: shifted(&paragraph.range), level: paragraph.level }), "{text:?}");
+                    let mut places: Vec<_> = part.char_indices().map(|(i, _)| i).filter(|i| paragraph.range.contains(i)).collect();
+                    places.push(paragraph.range.end);
+                    let (a, b) = (places[next(places.len())], places[next(places.len())]);
+                    let line = a.min(b)..a.max(b);
+                    if line.is_empty() {
+                        continue;
+                    }
+                    let along = |(run, rtl): (Range<usize>, bool)| if rtl { run.rev().collect::<Vec<_>>() } else { run.collect() };
+                    let (levels, runs) = whole.visual_runs(paragraph, line.clone());
+                    let expected: Vec<_> = runs.into_iter().flat_map(|run| along((shifted(&run), levels[run.start].is_rtl()))).collect();
+                    assert_eq!(shaper.visual_runs(&shifted(&line)).into_iter().flat_map(along).collect::<Vec<_>>(), expected, "{text:?} {line:?}");
+                    turned += usize::from(paragraph.level.is_ltr() && whole.levels[line].iter().any(|level| level.is_rtl()));
                 }
-                let along = |(run, rtl): (Range<usize>, bool)| if rtl { run.rev().collect::<Vec<_>>() } else { run.collect() };
-                let (levels, runs) = whole.visual_runs(paragraph, line.clone());
-                let expected: Vec<_> = runs.into_iter().flat_map(|run| along((run.clone(), levels[run.start].is_rtl()))).collect();
-                assert_eq!(shaper.visual_runs(&line).into_iter().flat_map(along).collect::<Vec<_>>(), expected, "{text:?} {line:?}");
-                turned += usize::from(paragraph.level.is_ltr() && whole.levels[line].iter().any(|level| level.is_rtl()));
+                start += part.len();
             }
+            assert_eq!(order.paragraphs.len(), paragraphs, "{text:?}");
         }
-        assert!(turned > 1000, "{turned}");
+        assert!(turned > 1000 && quick > 3000, "{turned} {quick}");
+        assert!(!reads_only_right_to_left(""));
     }
 
     #[test]

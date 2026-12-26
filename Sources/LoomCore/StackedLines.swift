@@ -35,8 +35,21 @@ public final class LoomEstimatedTextShaper: LoomTextShaper {
         return text.map { character in
             let range = NSRange(location: location, length: character.utf16.count)
             location += range.length
-            return LoomGlyphCluster(range: range, advance: Self.advance(character, font: style.font) + style.kern, rightToLeft: Self.isRightToLeft(character))
+            return LoomGlyphCluster(range: range, advance: Self.advance(character, font: style.font) + style.kern)
         }
+    }
+
+    static func readingParts(of text: String) -> [LoomReadingPart] {
+        guard LoomTextDirection.containsRightToLeft(text) else { return [] }
+        var parts: [LoomReadingPart] = [], end = 0
+        for line in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
+            let paragraph = LoomTextDirection.startsRightToLeft(String(line)) ? 1 : 0
+            for character in line + text[line.endIndex...].prefix(1) {
+                end += character.utf16.count
+                parts.append(LoomReadingPart(end: end, level: isRightToLeft(character) ? 1 : character.isWhitespace ? paragraph : paragraph * 2, paragraph: paragraph))
+            }
+        }
+        return parts
     }
 
     private static func advance(_ character: Character, font: LoomFont) -> CGFloat {
