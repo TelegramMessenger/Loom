@@ -1,13 +1,14 @@
-use crate::{Cell, bucket_queue::BucketQueue};
+use crate::{Cell, bucket_queue::BucketQueue, rows::Rows};
 
 pub const MAX_CELLS: usize = 1 << 20;
 pub const BLOCKED: u8 = 255;
+const SMALL: usize = 1 << 12;
 const PER_UNIT: f32 = 16.0;
 const DIAGONAL: f32 = std::f32::consts::SQRT_2;
 
 const MOVES: [(i32, i32); 8] = [(-1, -1), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)];
 const LENGTHS: [f32; 8] = [DIAGONAL, 1.0, DIAGONAL, 1.0, 1.0, DIAGONAL, 1.0, DIAGONAL];
-const STRAIGHT: [bool; 8] = [false, true, false, true, true, false, true, false];
+const SIDES: u32 = 0b0101_1010;
 const DIRECTIONS: u32 = 7;
 const DONE: u32 = 8;
 const STAMP: u32 = 16;
@@ -43,10 +44,16 @@ impl<'a> Grid<'a> {
     }
 
     #[inline(always)]
-    fn neighbours<T: Copy>(&self, all: &[T], index: usize, x: u32, y: u32, outside: T) -> [T; 8] {
+    fn neighbours<T: Copy, const PADDED: bool>(&self, all: &[T], index: usize, x: u32, y: u32, outside: T) -> [T; 8] {
         let width = self.width;
-        let (is_first, is_last) = (x == 0, x as usize + 1 == width);
         let none = [outside; 3];
+        if PADDED {
+            let around: &[T] = &all[index - width - 1..][..2 * width + 3];
+            let row = |start: usize| -> [T; 3] { around[start..].first_chunk().copied().unwrap_or(none) };
+            let (above, here, below) = (row(0), row(width), row(2 * width));
+            return [above[0], above[1], above[2], here[0], here[2], below[0], below[1], below[2]];
+        }
+        let (is_first, is_last) = (x == 0, x as usize + 1 == width);
         let row = |middle: usize| -> [T; 3] {
             if !is_first && !is_last {
                 return all[middle - 1..].first_chunk().copied().unwrap_or(none);
@@ -63,12 +70,13 @@ impl<'a> Grid<'a> {
         [above[0], above[1], above[2], here[0], here[2], below[0], below[1], below[2]]
     }
 
-    fn is_walkable(&self, cell: Cell, threshold: u8) -> bool {
-        self.index(cell).is_some_and(|index| self.cells[index] < threshold)
-    }
-
-    fn cell(&self, index: usize) -> Cell {
-        [(index % self.width) as i32, (index / self.width) as i32]
+    fn pad(&self, padded: &mut Vec<u8>) {
+        let width = self.width + 2;
+        padded.clear();
+        padded.resize(width * (self.height + 2), BLOCKED);
+        for (wide, row) in padded[width..].chunks_exact_mut(width).zip(self.cells.chunks_exact(self.width)) {
+            wide[1..=self.width].copy_from_slice(row);
+        }
     }
 
     fn line_is_clear(&self, from: Cell, to: Cell, threshold: u8) -> bool {
@@ -85,27 +93,26 @@ impl<'a> Grid<'a> {
         if from[0] == to[0] {
             return self.cells[first..=last].iter().step_by(self.width).all(|cell| *cell < threshold);
         }
-        let [mut x, mut y] = from;
-        let dx = i64::from(to[0].abs_diff(x));
-        let dy = i64::from(to[1].abs_diff(y));
-        let (step_x, step_y) = ((to[0] - x).signum(), (to[1] - y).signum());
-        let (mut ix, mut iy) = (0, 0);
-        while ix < dx || iy < dy {
-            let decision = (1 + 2 * ix) * dy - (1 + 2 * iy) * dx;
-            if decision == 0
-                && !(self.is_walkable([x + step_x, y], threshold) && self.is_walkable([x, y + step_y], threshold))
-            {
-                return false;
+        let (dx, dy) = (i64::from(to[0].abs_diff(from[0])), i64::from(to[1].abs_diff(from[1])));
+        let across = if to[0] > from[0] { 1 } else { usize::MAX };
+        let along = if to[1] > from[1] { self.width } else { self.width.wrapping_neg() };
+        let (mut index, mut decision) = (start, dy - dx);
+        while index != end {
+            let (beside, above) = (index.wrapping_add(across), index.wrapping_add(along));
+            if decision == 0 {
+                if self.cells[beside].max(self.cells[above]) >= threshold {
+                    return false;
+                }
+                index = beside.wrapping_add(along);
+                decision = 2 * (dy - dx);
+            } else if decision < 0 {
+                index = beside;
+                decision += 2 * dy;
+            } else {
+                index = above;
+                decision -= 2 * dx;
             }
-            if decision <= 0 {
-                x += step_x;
-                ix += 1;
-            }
-            if decision >= 0 {
-                y += step_y;
-                iy += 1;
-            }
-            if !self.is_walkable([x, y], threshold) {
+            if self.cells[index] >= threshold {
                 return false;
             }
         }
@@ -149,6 +156,7 @@ pub struct GridPathfinder {
     records: Vec<Record>,
     stamp: u32,
     queue: BucketQueue,
+    padded: Vec<u8>,
     last_expanded: i64,
 }
 
@@ -185,19 +193,50 @@ impl GridPathfinder {
             path.push(from);
             return true;
         }
-        if !self.search(grid, start, goal, diagonal, max_expanded.max(0)) {
+        let limit = max_expanded.max(0);
+        let is_found = if blocked.len() <= SMALL {
+            let mut padded = std::mem::take(&mut self.padded);
+            grid.pad(&mut padded);
+            let wide = Grid { width: grid.width + 2, height: grid.height + 2, cells: &padded };
+            let start = start + wide.width + 1 + 2 * from[1] as usize;
+            let is_found = self.trace::<true>(wide, start, to.map(|axis| axis + 1), diagonal, limit, path);
+            path.iter_mut().for_each(|[x, y]| (*x, *y) = (*x - 1, *y - 1));
+            self.padded = padded;
+            is_found
+        } else {
+            self.trace::<false>(grid, start, to, diagonal, limit, path)
+        };
+        if !is_found {
             return false;
-        }
-        let offsets = grid.offsets();
-        let mut current = goal;
-        path.push(to);
-        while current != start {
-            current = current.wrapping_sub(offsets[(self.records[current].state & DIRECTIONS) as usize]);
-            path.push(grid.cell(current));
         }
         path.reverse();
         if smooth {
             grid.smooth(path);
+        }
+        true
+    }
+
+    fn trace<const PADDED: bool>(
+        &mut self,
+        grid: Grid,
+        start: usize,
+        to: Cell,
+        diagonal: bool,
+        limit: i64,
+        path: &mut Vec<Cell>,
+    ) -> bool {
+        let mut current = to[1] as usize * grid.width + to[0] as usize;
+        if !self.search::<PADDED>(grid, start, current, diagonal, limit) {
+            return false;
+        }
+        let offsets = grid.offsets();
+        let mut cell = to;
+        path.push(cell);
+        while current != start {
+            let direction = (self.records[current].state & DIRECTIONS) as usize;
+            current = current.wrapping_sub(offsets[direction]);
+            cell = [cell[0] - MOVES[direction].0, cell[1] - MOVES[direction].1];
+            path.push(cell);
         }
         true
     }
@@ -213,17 +252,25 @@ impl GridPathfinder {
         self.stamp
     }
 
-    fn search(&mut self, grid: Grid, start: usize, goal: usize, diagonal: bool, limit: i64) -> bool {
+    fn search<const PADDED: bool>(
+        &mut self,
+        grid: Grid,
+        start: usize,
+        goal: usize,
+        diagonal: bool,
+        limit: i64,
+    ) -> bool {
         let stamp = self.next_stamp(grid.cells.len());
         let Self { records, queue, last_expanded, .. } = self;
-        let (records, width) = (&mut records[..grid.cells.len()], grid.width);
+        let records = &mut records[..grid.cells.len()];
         let offsets = grid.offsets();
-        let (goal_x, goal_y) = ((goal % width) as u32, (goal / width) as u32);
+        let rows = Rows::new(grid.width);
+        let ([goal_x, goal_y], [start_x, start_y]) = (rows.split(goal as u32), rows.split(start as u32));
         let heuristic = |x: u32, y: u32| {
             let (dx, dy) = (x.abs_diff(goal_x), y.abs_diff(goal_y));
             if diagonal { dx.max(dy) as f32 + (DIAGONAL - 1.0) * dx.min(dy) as f32 } else { (dx + dy) as f32 }
         };
-        let score = heuristic((start % width) as u32, (start / width) as u32);
+        let score = heuristic(start_x, start_y);
         queue.start(score, PER_UNIT);
         records[start] = Record { cost: 0.0, state: stamp };
         queue.push(start as u32, score, 0.0, PER_UNIT);
@@ -241,26 +288,27 @@ impl GridPathfinder {
             if current == goal {
                 return true;
             }
-            let y = node / width as u32;
-            let x = node - y * width as u32;
-            let near = grid.neighbours(grid.cells, current, x, y, BLOCKED);
-            let known = grid.neighbours(records, current, x, y, Record::default());
-            let (mut open, mut improved) = ([false; 8], [false; 8]);
+            let [x, y] = rows.split(node);
+            let near = grid.neighbours::<_, PADDED>(grid.cells, current, x, y, BLOCKED);
+            let known = grid.neighbours::<_, PADDED>(records, current, x, y, Record::default());
             let mut costs = [0.0; 8];
             for direction in 0..8 {
-                let cost = node_cost + LENGTHS[direction] * (1.0 + f32::from(near[direction]) * 0.0625);
-                let Record { cost: before, state } = known[direction];
-                costs[direction] = cost;
-                open[direction] = near[direction] != BLOCKED;
-                improved[direction] = (state < stamp) | (state & DONE == 0) & (cost < before);
+                costs[direction] = node_cost + LENGTHS[direction] * (1.0 + f32::from(near[direction]) * 0.0625);
             }
-            let sides =
-                [open[1] & open[3], true, open[1] & open[4], true, true, open[6] & open[3], true, open[6] & open[4]];
-            let mut better = 0u32;
+            let (mut before, mut states) = ([0.0; 8], [0; 8]);
             for direction in 0..8 {
-                let is_allowed = open[direction] & sides[direction] & (diagonal | STRAIGHT[direction]);
-                better |= u32::from(is_allowed & improved[direction]) << direction;
+                (before[direction], states[direction]) = (known[direction].cost, known[direction].state);
             }
+            let (mut improved, mut open) = (0u32, 0u32);
+            for direction in 0..8 {
+                let is_better = (states[direction] < stamp)
+                    | (states[direction] & DONE == 0) & (costs[direction] < before[direction]);
+                improved |= u32::from(is_better) << direction;
+                open |= u32::from(near[direction] != BLOCKED) << direction;
+            }
+            let corner = |a: u32, b: u32, direction: u32| (open >> a & open >> b & 1) << direction;
+            let corners = corner(1, 3, 0) | corner(1, 4, 2) | corner(6, 3, 5) | corner(6, 4, 7);
+            let mut better = open & improved & (SIDES | if diagonal { corners } else { 0 });
             while better != 0 {
                 let direction = better.trailing_zeros() as usize;
                 better &= better - 1;
