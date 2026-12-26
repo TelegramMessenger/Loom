@@ -31,6 +31,15 @@ final class AsciiCells3DTests: XCTestCase {
         XCTAssertEqual(input.sample(SIMD2(1, 2)), F3(0, 0, 1))
     }
 
+    func testEveryGrayTakesTheTintOfItsLightness() throws {
+        for gray in (10...255).filter({ $0 < 60 || $0 > 190 }) {
+            var input = frame(gray: UInt8(gray))
+            input.config.hueShift = 1
+            let ink = try first(input).ink
+            XCTAssertEqual(ink.x > ink.z, gray > 190, "\(gray) \(ink)")
+        }
+    }
+
     func testLightAndDarkPaperAndNodeExposure() throws {
         var input = frame()
         let gray = try first(input)

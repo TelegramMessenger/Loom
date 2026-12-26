@@ -9,11 +9,12 @@ use windows::{
         Foundation::{E_FAIL, E_INVALIDARG, HWND, LPARAM, LRESULT, RECT, WPARAM},
         System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx},
         UI::{
+            HiDpi::GetDpiForWindow,
             Input::KeyboardAndMouse::{GetActiveWindow, GetFocus, SetFocus},
             Shell::{DefSubclassProc, SHCreateMemStream, SetWindowSubclass},
             WindowsAndMessaging::{
                 CreateWindowExW, DestroyWindow, GetParent, HWND_MESSAGE, HWND_TOP, IsChild, IsWindow, MoveWindow, SW_HIDE, SW_SHOWNA, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-                SetParent, SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WM_LBUTTONDOWN, WM_PARENTNOTIFY, WM_RBUTTONDOWN, WS_CHILD, WS_CLIPCHILDREN,
+                SetParent, SetWindowPos, ShowWindow, USER_DEFAULT_SCREEN_DPI, WINDOW_EX_STYLE, WM_LBUTTONDOWN, WM_PARENTNOTIFY, WM_RBUTTONDOWN, WS_CHILD, WS_CLIPCHILDREN,
             },
         },
     },
@@ -614,21 +615,24 @@ impl Page {
         }
     }
 
-    pub fn place(&self, window: u64, area: Area, clip: Area) {
+    pub fn place(&self, window: u64, area: Area, clip: Area, scale: f64) {
         if self.closed.get() {
             return;
         }
         if !unsafe { IsWindow(Some(self.pane)) }.as_bool() {
             return self.fail();
         }
-        unsafe {
-            let _ = SetParent(self.pane, Some(HWND(window as _)));
+        let window = HWND(window as _);
+        let dpi = unsafe {
+            let _ = SetParent(self.pane, Some(window));
             let _ = MoveWindow(self.pane, clip.x, clip.y, clip.width, clip.height, false);
             let _ = SetWindowPos(self.pane, Some(HWND_TOP), 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
             let _ = ShowWindow(self.pane, SW_SHOWNA);
-        }
+            GetDpiForWindow(window)
+        };
         let (left, top) = (area.x - clip.x, area.y - clip.y);
-        self.show(true, Some(RECT { left, top, right: left + area.width, bottom: top + area.height }));
+        let bounds = RECT { left, top, right: left + area.width, bottom: top + area.height };
+        self.show(true, Some((bounds, zoom(scale, dpi))));
         if !self.shown.replace(true) {
             self.ask_for_keys();
         }
@@ -689,12 +693,12 @@ impl Page {
         }
     }
 
-    fn show(&self, visible: bool, bounds: Option<RECT>) {
+    fn show(&self, visible: bool, place: Option<(RECT, f64)>) {
         self.enqueue(move |page, _| {
             if let Some(controller) = &*page.controller.borrow() {
                 unsafe {
-                    if let Some(bounds) = bounds {
-                        let _ = controller.SetBounds(bounds);
+                    if let Some((bounds, zoom)) = place {
+                        let _ = controller.SetBoundsAndZoomFactor(bounds, zoom);
                     }
                     let _ = controller.SetIsVisible(visible);
                     let _ = controller.NotifyParentWindowPositionChanged();
@@ -757,6 +761,10 @@ unsafe extern "system" fn notice(pane: HWND, message: u32, first: WPARAM, second
     unsafe { DefSubclassProc(pane, message, first, second) }
 }
 
+fn zoom(scale: f64, dpi: u32) -> f64 {
+    scale * f64::from(USER_DEFAULT_SCREEN_DPI) / f64::from(dpi)
+}
+
 fn live(page: &Weak<Page>) -> Option<Rc<Page>> {
     page.upgrade().filter(|page| !page.closed.get())
 }
@@ -772,4 +780,15 @@ fn hear(page: &Weak<Page>, args: Option<ICoreWebView2WebMessageReceivedEventArgs
     let (text, source) = unsafe { (string(|text| args.TryGetWebMessageAsString(text)), string(|source| args.Source(source))) };
     tell(page, Event::Message { text, source, main });
     Ok(())
+}
+
+#[cfg(test)]
+mod zoom_tests {
+    use super::zoom;
+
+    #[test]
+    fn a_page_grows_with_the_interface_and_not_twice_with_the_monitor() {
+        let zooms = [(1., 96), (1.5, 96), (1.5, 144), (2.25, 144), (3., 192)].map(|(scale, dpi)| zoom(scale, dpi));
+        assert_eq!(zooms, [1., 1.5, 1., 1.5, 1.5]);
+    }
 }

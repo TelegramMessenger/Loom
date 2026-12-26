@@ -170,7 +170,7 @@ extension LoomView {
         for name in key + visibility {
             windowObservations.watch(name, of: window) { [weak self] in
                 guard let self else { return }
-                syncHostedPlayback()
+                refreshInlinePlayback()
                 if pausesWhenInactive, key.contains(name) { inactivePauseChanged() }
             }
         }

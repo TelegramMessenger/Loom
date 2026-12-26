@@ -260,7 +260,10 @@ package struct LoomMenuScreen {
 }
 
 extension LoomHostWindow {
-    package var menuFrame: CGRect { LoomMenuScreen.flipped(frame) }
+    package var menuFrame: CGRect {
+        let page = (self as? LoomViewWindow)?.root.frame.origin ?? .zero
+        return LoomMenuScreen.flipped(frame.offsetBy(dx: page.x, dy: page.y))
+    }
     package var menuScreen: LoomMenuScreen? { LoomMenuScreen(visibleFrame: menuFrame, scale: backingScaleFactor) }
     package var fillsScreen: Bool { false }
     package func menuPoint(_ point: CGPoint) -> CGPoint { LoomMenuScreen.flipped(convertPoint(toScreen: point)) }

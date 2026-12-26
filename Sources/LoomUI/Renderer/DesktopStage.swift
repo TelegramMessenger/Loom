@@ -135,7 +135,7 @@ extension Screen: LoomViewSurface {
         return down ? operate(name) || playKey(name, modifiers: isRepeat ? 32 : 0) != nil : releaseKey(name)
     }
 
-    private func swipeHandler(at p: CGPoint) -> Element? { hit(p) { $0.style.onSwipe != nil && !$0.style.disabled }?.element }
+    private func swipeHandler(at p: CGPoint) -> Element? { hit(p, LoomViewSwipe.takes)?.element }
 
     public func capturesGesture(_ kind: LoomEventKind, at p: CGPoint) -> Bool {
         LoomPointerLockPolicy.gestureCaptureAction(
@@ -569,10 +569,10 @@ extension Screen: LoomViewSurface {
             let host = detached.accessibilityParent()
             return (host == nil, detached === view ? (host as? LoomView)?.surface as? Screen : nil)
         }
-        takesAccess = { [weak self] point in
-            guard let view = self?.hostingView, let window = view.window else { return true }
-            let place = window.convertPoint(toScreen: point)
-            return sequence(first: view as LoomHostView, next: \.superview).allSatisfy { ($0 as? LoomView)?.hostAccessibilityHitTest == nil || $0.accessibilityHitTest(place) != nil }
+        accessHitTest = { [weak self] in
+            guard let view = self?.hostingView, let window = view.window else { return nil }
+            let hosts = sequence(first: view as LoomHostView, next: \.superview).filter { ($0 as? LoomView)?.hostAccessibilityHitTest != nil }
+            return hosts.isEmpty ? nil : { point in hosts.allSatisfy { $0.accessibilityHitTest(window.convertPoint(toScreen: point)) != nil } }
         }
         userScrolled = { [weak self] in self?.hostingView?.userScrolled() }
         glideStarted = { [weak self] in self?.hostingView?.onGlidePath?($0) }
@@ -1109,6 +1109,9 @@ public final class DesktopStage: LoomWindowSystem {
         LoomTypesetEditor.copiesText = { Screen.copy($0) }
         LoomTypesetEditor.dragsText = { RenderWindows.current.dragText($0) }
         _ = TextQueries.install
+        #if os(Linux) || os(Windows)
+        if LoomFont.source == nil { LoomFont.source = DesktopFonts() }
+        #endif
         if LoomPictureBackends.current == nil { LoomPictureBackends.current = PicturePixels() }
         if let palette = try? Palette(file: nil, name: "Day") { LoomTextShapers.current = LabelShaper(palette) }
         LoomHostMotion.now = { Shot.uptime + RenderWindows.ahead }
@@ -1511,7 +1514,7 @@ public final class DesktopStage: LoomWindowSystem {
 
     private func order(of view: LoomHostView) -> [PlacedPane] { (view as? PlacedPane).map { [$0] } ?? view.subviews.flatMap(order) }
 
-    private static func scaled(_ rect: CGRect, _ scale: CGSize) -> CGRect { CGRect(x: rect.minX * scale.width, y: rect.minY * scale.height, width: rect.width * scale.width, height: rect.height * scale.height) }
+    private static func scaled(_ rect: CGRect, _ scale: CGSize) -> CGRect { rect.isNull ? rect : CGRect(x: rect.minX * scale.width, y: rect.minY * scale.height, width: rect.width * scale.width, height: rect.height * scale.height) }
 
     private func collect(_ view: LoomHostView, at origin: CGPoint, scale outer: CGSize = CGSize(width: 1, height: 1), clip: CGRect, rounding: Rounding = Rounding(), opacity: Double, into placed: inout [Placed]) {
         let frame = Self.scaled(view.shownFrame, outer).offsetBy(dx: origin.x, dy: origin.y), opacity = opacity * (view.isAppearing ? max(view.shownOpacity, 0.0019) : view.shownOpacity)
@@ -1865,6 +1868,8 @@ public final class DesktopStage: LoomWindowSystem {
         if name == "tab", modifiers & 14 == 0, !isTyping, !screen.editing, entersPane(back: modifiers & 1 != 0) { return true }
         guard let event = offeredKey ?? key(.keyDown, name, modifiers: modifiers) else { return false }
         if !holdsText { window.applyResponder(for: event) }
+        let before = editor(window.focusedTextInput), selectedBefore = before?.input.selectedText
+        defer { if let now = editor(window.focusedTextInput), now.view === before?.view { offerSelection(of: now, unless: selectedBefore) } }
         return window.send(event)
     }
 
@@ -2100,13 +2105,13 @@ public final class DesktopStage: LoomWindowSystem {
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
         if kind == 1, button == 2, pastesSelection(at: p) { return true }
         let pressed = kind == 2 && button == 0 ? editor(window.pressedTextInput) : nil
-        defer { pressed.map(offerSelection) }
+        defer { pressed.map { offerSelection(of: $0) } }
         return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3 && !showsMenu
     }
 
-    private func offerSelection(of editor: Editor) {
+    private func offerSelection(of editor: Editor, unless before: String? = nil) {
         let selected = editor.input.selectedText
-        if !selected.isEmpty { Screen.offerSelection?(selected) }
+        if !selected.isEmpty, selected != before, !editor.view.isInSecureTextField { Screen.offerSelection?(selected) }
     }
 
     private func pastesSelection(at p: CGPoint) -> Bool {

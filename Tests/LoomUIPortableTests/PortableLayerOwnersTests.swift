@@ -170,10 +170,10 @@ final class PortableLayerOwnersTests: XCTestCase {
         let sticker = try XCTUnwrap(made["a"])
         XCTAssertEqual(sticker.plays.last, true)
         sticker.content.isHidden = true
-        view.syncHostedPlayback()
+        view.refreshInlinePlayback()
         XCTAssertEqual(sticker.plays.last, false)
         sticker.content.isHidden = false
-        view.syncHostedPlayback()
+        view.refreshInlinePlayback()
         XCTAssertEqual(sticker.plays.last, true)
     }
 }

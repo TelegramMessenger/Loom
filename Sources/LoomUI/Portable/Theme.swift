@@ -98,16 +98,8 @@ public struct LoomFontFamily: Hashable {
     private static var storedCurrent = LoomFontFamily.system
 
     public static var current: LoomFontFamily {
-        get {
-            currentLock.lock()
-            defer { currentLock.unlock() }
-            return storedCurrent
-        }
-        set {
-            currentLock.lock()
-            storedCurrent = newValue
-            currentLock.unlock()
-        }
+        get { currentLock.withLock { storedCurrent } }
+        set { currentLock.withLock { storedCurrent = newValue } }
     }
 
     public func digits(_ size: CGFloat, weight: LoomFontWeight) -> LoomFont {
@@ -278,7 +270,7 @@ public struct LoomTheme {
         switch LoomThemeFonts.source(of: spec) {
         case .digits: font = fontFamily?.digits(size, weight: weight) ?? LoomFont.monospacedDigitSystemFont(ofSize: size, weight: weight)
         case .monospaced: font = LoomFont.monospacedSystemFont(ofSize: size, weight: weight)
-        case .host: font = LoomTextMetrics.hostFont(size: size, weight: weight) ?? LoomFont.systemFont(ofSize: size, weight: weight)
+        case .host: font = LoomTextMeasure.hostFont(size: size, weight: weight) ?? LoomFont.systemFont(ofSize: size, weight: weight)
         case .family: font = fontFamily?.font(size, weight: weight) ?? LoomFont.systemFont(ofSize: size, weight: weight)
         }
         let designed = LoomThemeFonts.design(of: spec).map { font.designed($0, size: size) } ?? font

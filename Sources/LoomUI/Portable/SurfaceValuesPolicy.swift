@@ -17,11 +17,6 @@ enum LoomSurfaceValues {
 
 enum LoomSurfaceStyle {
     enum Sampling: String { case nearest, linear, trilinear }
-    enum Blend: Equatable {
-        case named(String)
-        case filter(String)
-    }
-
     static func dashPattern(_ v: Value) -> [Double]? { LoomStrokeDash(v)?.pattern }
 
     static func samplingFilters(_ name: String) -> (minify: Sampling, magnify: Sampling) {
@@ -29,14 +24,6 @@ enum LoomSurfaceStyle {
         case "nearest": return (.nearest, .nearest)
         case "trilinear": return (.trilinear, .linear)
         default: return (.linear, .linear)
-        }
-    }
-
-    static func blendFilter(_ name: String) -> Blend? {
-        switch LoomBlendMode.filter(name) {
-        case let .named(key): return .named(key)
-        case let .filter(key): return .filter(key)
-        case nil: return nil
         }
     }
 }

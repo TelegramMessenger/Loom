@@ -93,6 +93,54 @@ class DesktopStageTextTestCase: DesktopStageTestCase {
     }
 }
 
+class SteppedScreenTestCase: ScreenTestCase {
+    func run(_ screen: Screen, _ seconds: Double) {
+        for _ in 0..<Int((seconds * 60).rounded()) {
+            time += 1.0 / 60
+            screen.frame(size, scale: 1, time: time)
+        }
+    }
+
+    func set(_ screen: Screen, _ name: String, _ value: Value) {
+        screen.runtime.set(name, value)
+        screen.frame(size, scale: 1, time: time)
+    }
+}
+
+class PictureTestCase: XCTestCase {
+    func shot(_ body: String) throws -> Data {
+        return try pictureData("ZStack { \(body) }.fillWidth().fillHeight().background(\"#ffffff\")", CGSize(width: 120, height: 80))
+    }
+}
+
+class OpenStageTestCase: DesktopStageTestCase {
+    var window: LoomViewWindow!
+    var stage: DesktopStage!
+
+    override func tearDown() {
+        Desktop.leaveStage()
+        (window, stage) = (nil, nil)
+        super.tearDown()
+    }
+}
+
+class WindowStageTestCase: OpenStageTestCase {
+    var size: CGSize { CGSize(width: 400, height: 300) }
+    var title: String { "Loom" }
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        window = LoomViewWindow(size: size)
+        stage = try DesktopStage(window, title: title)
+        stage.show()
+    }
+
+    func lift() {
+        guard stage.endScroll(.ended) != true else { return }
+        _ = stage.screen.lift()
+    }
+}
+
 final class TestSheet: LoomHostView, PaintedPane {
     var picture: UInt32?
     let cursor: UInt32 = 2
@@ -241,5 +289,21 @@ extension XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         return folder
+    }
+}
+
+final class DesktopInputEvent: LoomInputEvent {
+    let eventKind: LoomEventKind, eventWindow: LoomHostWindow? = nil
+    let eventPhase: LoomEventPhase, eventMomentum: LoomEventPhase = [], eventModifiers: LoomModifierFlags = []
+    let rawScrollDelta = (x: 0.0, y: 0.0, count: 0)
+    let timestamp: TimeInterval, locationInWindow: CGPoint
+    let eventNumber = 0, clickCount: Int
+    let deltaX: CGFloat = 0, deltaY: CGFloat = 0, scrollingDeltaX: CGFloat, scrollingDeltaY: CGFloat = 0, magnification: CGFloat = 0
+    let hasPreciseScrollingDeltas: Bool, isDirectionInvertedFromDevice = false, isARepeat = false
+    let rotation: Float = 0, keyCode: UInt16 = 0
+    let characters: String? = nil, charactersIgnoringModifiers: String? = nil
+
+    init(_ kind: LoomEventKind, at point: CGPoint, clickCount: Int = 1, dx: CGFloat = 0, phase: LoomEventPhase = [], precise: Bool = false, time: TimeInterval = LoomHostMotion.now()) {
+        (eventKind, locationInWindow, self.clickCount, scrollingDeltaX, eventPhase, hasPreciseScrollingDeltas, timestamp) = (kind, point, clickCount, dx, phase, precise, time)
     }
 }

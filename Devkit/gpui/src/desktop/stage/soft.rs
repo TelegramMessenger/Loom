@@ -196,6 +196,7 @@ pub(super) struct Layers {
     drawn: Vec<Drawn>,
     held: FastMap<Vec<u32>, Held<Arc<RenderImage>>>,
     turned: FastMap<Vec<u32>, Held<(u64, Rc<EffectImage>)>>,
+    stencils: blend::soft::Stencils,
     canvases: FastMap<Vec<u32>, Canvas>,
     flats: FastMap<Vec<u32>, still::Flat>,
     is_moving: bool,
@@ -210,7 +211,7 @@ pub(super) struct Layers {
     fill_pixels: usize,
     flat_pixels: usize,
     turns: [bool; 2],
-    read_areas: [Vec<Bounds<Pixels>>; 2],
+    read_areas: [Vec<(usize, Bounds<Pixels>)>; 2],
     mixed: Option<usize>,
     softened: [Vec<(u64, bool)>; 2],
     scratch_key: Vec<u32>,
@@ -264,7 +265,11 @@ impl Layers {
     }
 
     pub(super) fn reads(&self, area: &Bounds<Pixels>) -> bool {
-        self.read_areas.iter().flatten().any(|read| read.intersects(area))
+        self.read_areas.iter().flatten().any(|(_, read)| read.intersects(area))
+    }
+
+    pub(super) fn reads_item(&self, item: usize, area: &Bounds<Pixels>) -> bool {
+        self.read_areas[0].iter().any(|(end, read)| item <= *end && read.intersects(area))
     }
 
     pub(super) fn shift(&mut self, start: usize) {
@@ -312,6 +317,7 @@ impl Layers {
         }
         self.lenses.sweep();
         self.turned.retain(|_, held| std::mem::take(&mut held.painted));
+        self.stencils.sweep();
         self.canvases.retain(|_, canvas| std::mem::take(&mut canvas.used));
         self.flats.retain(|_, flat| std::mem::take(&mut flat.used));
         self.sources.sweep();

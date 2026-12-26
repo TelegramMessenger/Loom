@@ -244,7 +244,8 @@ public struct LoomRowPinPlan {
         items = specs.indices.map { index in
             guard let pin = pins[index] else { return nil }
             let level = specs[index].spec.level
-            let leaders = level == 0 ? [] : specs.indices.filter { specs[$0].spec.level < level && pins[$0] != nil }
+            let edge = specs[index].spec.edge
+            let leaders = level == 0 ? [] : specs.indices.filter { specs[$0].spec.level < level && specs[$0].spec.edge == edge && pins[$0] != nil }
             return Item(spec: specs[index].spec, pin: pin, leading: leaders.compactMap { pins[$0] }, leaders: leaders)
         }
         self.viewport = viewport

@@ -6,28 +6,22 @@ import LoomCore
 @_spi(LoomDesktop) @testable import LoomUI
 import XCTest
 
-final class HostDustTests: DesktopStageTestCase {
-    private var window: LoomViewWindow!
-    private var stage: DesktopStage!
+final class HostDustTests: OpenStageTestCase {
     private var page: LoomView!
     private let size = CGSize(width: 200, height: 100)
     private let dust = SpoilerDust.make()
     private let word = CGRect(x: 60, y: 40, width: 80, height: 20)
-    private var drew = false
 
     override func setUp() {
         super.setUp()
-        drew = Desktop.drawsFrames
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
     }
 
     override func tearDown() {
-        Desktop.drawsFrames = drew
-        Desktop.leaveStage()
+        super.tearDown()
         LoomDustLayer.drawsSpecks = nil
         LoomHostMotion.now = { LoomHostClock.now }
-        (page, window, stage) = (nil, nil, nil)
-        super.tearDown()
+        page = nil
     }
 
     private func cover(_ words: [CGRect]) {
@@ -146,7 +140,6 @@ final class HostDustTests: DesktopStageTestCase {
     }
 
     func testACaptureShowsTheDustOverTheWordOnly() throws {
-        DesktopStage.install()
         cover([CGRect(x: 60, y: 70, width: 80, height: 20)])
         SpoilerDust.freeze(dust, true)
         dust.contentsScale = 1

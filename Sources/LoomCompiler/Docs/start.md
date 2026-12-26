@@ -4,6 +4,10 @@ What Loom is, the build loop, what works without a host, what a document cannot 
 
 [Mental model](#mental-model) · [The build loop](#the-build-loop) · [Standalone and host](#standalone-and-host) · [What a document cannot see or do](#what-a-document-cannot-see-or-do) · [SwiftUI names with a Loom form](#swiftui-names-with-a-loom-form) · [Rules and pitfalls](#rules-and-pitfalls) · [Where to look](#where-to-look)
 
+## Drive a screen
+
+Start with the screen driver. After building LoomDesktop, run `python3 tools/drive/drive.py my.loom --steps '[{"press":"save"}]'` from the Loom checkout. In Telegram run `tools/loom/loom drive chatlist.list --steps '[{"press":"chat-1"}]'`. Omit steps to list targets. Use ids or role and text. Never click coordinates. Reserve screenshots for appearance.
+
 ## Mental model
 
 Loom is a declarative UI engine for macOS, Linux and Windows. A `.loom` file in a small SwiftUI-like language compiles to a validated, data-only document that renders natively: with Core Animation layers on macOS, through GPUI on Linux and Windows.
@@ -35,12 +39,16 @@ VStack(spacing: 12, alignment: .leading) {
 ```sh
 loomc new screen screens/my.screen    # my.screen.loom, .test.loom and .mock.json in screens/
 loomc check screens                   # compile and lint; 0 errors and 0 warnings is the goal
+loomc check screens --fix             # writes the repairs a check is certain about; --dry-run shows them
 loomc test my.screen.loom             # run the tests in my.screen.test.loom
 loomc shot my.screen.loom out.png     # render at 2x; --scenario name, --dark, or --all <dir>
 loomc tree my.screen.loom             # every element with its kind, id, frame and text
 loomc docs Toggle                     # one entry: a view, a modifier or a function
 loomc docs search scroll bottom       # lines that mention every word, in any order
 ```
+
+Check when a change is complete and again before you show, install or publish it, not after every keystroke. Let `--fix` write the certain repairs, then repair the rest by hand.
+Over MCP every edit already answers with the `findings` of the changed file; `loom_check` looks at a whole project, and its `fix: true` repairs it.
 
 Pass `--trust user` or `--trust untrusted` to `check` and `test` for plugins and widgets. Look at every PNG you render, in both themes.
 

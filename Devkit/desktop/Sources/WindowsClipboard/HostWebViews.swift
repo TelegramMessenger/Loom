@@ -83,6 +83,8 @@ public final class HostWebPage {
         let window: UInt32
         let area: CGRect
         let clip: CGRect
+        let width: CGFloat
+        var scale: CGFloat { width > 0 ? area.width / width : 1 }
     }
 
     let id: UInt32
@@ -92,7 +94,6 @@ public final class HostWebPage {
     private var lastCall: UInt64 = 0
     private var place: Place?
     private var shown: Place?
-    private var isPlacing = false
     private var hasEnded = false
     private(set) var hasFocus = false
     private var focusStep: Int32?
@@ -104,7 +105,7 @@ public final class HostWebPage {
         pane?.page = self
     }
 
-    public func show(in window: UInt32, area: CGRect, clip: CGRect) { move(to: Place(window: window, area: area, clip: clip)) }
+    public func show(in window: UInt32, area: CGRect, clip: CGRect) { move(to: Place(window: window, area: area, clip: clip, width: pane?.bounds.width ?? 0)) }
     public func hide() { move(to: nil) }
 
     public func focus(step: Int32 = 0) { moveFocus(step) }
@@ -126,32 +127,26 @@ public final class HostWebPage {
     public func windowChanged() { client?.receive(.window(pane?.hostWindow)) }
 
     private func press(_ button: UInt32, at point: CGPoint) {
-        guard let pane, let shown, shown.area.width > 0 else { return }
-        let scale = pane.bounds.width / shown.area.width
-        let place = CGPoint(x: (shown.clip.minX - shown.area.minX + point.x) * scale, y: (shown.clip.minY - shown.area.minY + point.y) * scale)
+        guard let shown else { return }
+        let place = CGPoint(x: (shown.clip.minX - shown.area.minX + point.x) / shown.scale, y: (shown.clip.minY - shown.area.minY + point.y) / shown.scale)
         WindowsPlatform.onMain { [weak self] in self?.pane?.pageWasPressed(button, at: place) }
     }
 
     private func move(to next: Place?) {
         guard place != next else { return }
         place = next
-        guard !isPlacing else { return }
-        isPlacing = true
         WindowsPlatform.onMain { [weak self] in self?.settle() }
     }
 
     private func settle() {
-        isPlacing = false
         guard HostWebViews.pages[id] === self, shown != place else { return }
-        shown = place
-        let window = place.map { loom_window_handle($0.window) } ?? 0
-        guard let place, window != 0 else { return loom_web_hide(id) }
-        settle(in: window, area: place.area, clip: place.clip)
+        settle(in: place.map { loom_window_handle($0.window) } ?? 0)
     }
 
-    func settle(in window: UInt64, area: CGRect, clip: CGRect) {
-        shown = Place(window: shown?.window ?? 0, area: area, clip: clip)
-        loom_web_place(id, window, LoomWebArea(area), LoomWebArea(clip))
+    func settle(in window: UInt64) {
+        shown = place
+        guard let place, window != 0 else { return loom_web_hide(id) }
+        loom_web_place(id, window, LoomWebArea(place.area), LoomWebArea(place.clip), Double(place.scale))
     }
 
     fileprivate func allows(_ navigation: UInt64, kind: Int32, flags: UInt32, _ url: String) -> Bool {

@@ -1,8 +1,8 @@
-use super::{Fill, Frame, Group, Item, Outline, Scene, Shape, Stage, Stop, stage, visible_tail};
+use super::{Fill, Frame, Group, Item, Outline, Scene, Shape, Stage, Stop, damage, stage, visible_tail};
 use crate::desktop::{group, panes, window::staged_at};
 use gpui::{AnyElement, App, AppContext, Bounds, Context, Entity, Hsla, IntoElement, Pixels, Render, StyleRefinement, Styled, Window, canvas, rgba};
 use safer_ffi::prelude::*;
-use std::ops::Range;
+use std::{cell::Cell, ops::Range};
 
 const NEAR: usize = 16;
 const LONGEST: usize = 64;
@@ -23,6 +23,7 @@ pub(super) struct Cycle {
 pub(super) struct Cycling {
     pub(super) item: usize,
     key: u64,
+    shown: Bounds<Pixels>,
     cycle: Cycle,
 }
 
@@ -41,10 +42,10 @@ impl Cycling {
 
 impl Stage {
     pub(super) fn push_path(&mut self, outline: Outline, fill: Fill) {
-        let (item, key, cycle) = (self.frame.items.len(), outline.key, self.cycle.take());
+        let (at, key, area, cycle) = (self.frame.items.len(), outline.key, outline.area, self.cycle.take());
         self.push(None, Shape::Path(outline, fill));
-        if let Some(cycle) = cycle && self.frame.items.len() > item {
-            self.frame.cycles.push(Cycling { item, key, cycle });
+        if let Some(cycle) = cycle && let Some(item) = self.frame.items.get(at) {
+            self.frame.cycles.push(Cycling { item: at, key, shown: area.intersect(&item.clip), cycle });
         }
     }
 
@@ -54,9 +55,10 @@ impl Stage {
         cycles.iter().all(|cycling| {
             depth = depth_after(items.get(at..cycling.item).unwrap_or_default(), depth);
             at = cycling.item;
-            match items.get(at).map(|item| &item.shape) {
-                Some(Shape::Path(outline, Fill::Solid(color))) => {
-                    depth == 0 && outline.key == cycling.key && *color == cycling.color(colors, staged_at()) && !self.layers.reads(&outline.area)
+            match items.get(at) {
+                Some(Item { clip, shape: Shape::Path(outline, Fill::Solid(color)), .. }) => {
+                    let is_whole = cycling.shown.intersect(clip) == cycling.shown;
+                    depth == 0 && is_whole && outline.key == cycling.key && *color == cycling.color(colors, staged_at()) && !self.layers.reads_item(at, &outline.area)
                 }
                 _ => false,
             }
@@ -122,15 +124,12 @@ impl Scene {
     }
 
     pub fn next_turn(&self) -> Option<f64> {
-        next_turn(self.cycles(), self.time)
+        next_turn(self.cycles(), self.time).into_iter().chain(self.next_part(false)).reduce(f64::min)
     }
 
     pub fn turns_by(&self, time: f64) -> bool {
         self.cycles().iter().any(|Cycling { cycle, .. }| cycle.turn(time) > cycle.turn(self.time))
-    }
-
-    pub fn at(&self, time: f64) -> Self {
-        Self { frame: self.frame.clone(), cursor: self.cursor, time }
+            || [true, false].into_iter().filter_map(|follows| self.next_part(follows)).any(|due| due <= time)
     }
 
     fn visible_start(&self, scale: f32) -> usize {
@@ -139,10 +138,12 @@ impl Scene {
 
     fn turning(&self) -> Vec<Range<usize>> {
         let mut turning: Vec<Range<usize>> = Vec::new();
-        for Cycling { item, .. } in self.cycles() {
+        let mut moving: Vec<_> = self.cycles().iter().map(|cycling| cycling.item..cycling.item + 1).chain(self.parts.iter().map(|part| part.items.clone())).collect();
+        moving.sort_by_key(|items| items.start);
+        for items in moving {
             match turning.last_mut() {
-                Some(last) if item - last.end < NEAR => last.end = item + 1,
-                _ => turning.push(*item..item + 1),
+                Some(last) if items.start.saturating_sub(last.end) < NEAR => last.end = last.end.max(items.end),
+                _ => turning.push(items),
             }
         }
         turning
@@ -513,6 +514,7 @@ impl Render for Still {
                     }
                 }
                 scene.paint_items(range, window, cx);
+                damage::STILL.set(true);
             },
         )
         .size_full()
@@ -522,11 +524,14 @@ impl Render for Still {
 pub struct Steps {
     stills: Vec<Entity<Still>>,
     turning: Vec<Range<usize>>,
+    painted: Cell<Vec<Bounds<Pixels>>>,
 }
 
 impl Steps {
     pub fn new(scene: &Scene, cx: &mut App) -> Self {
-        Self::around(scene.turning(), scene, cx)
+        let mut still = scene.clone();
+        still.parts.clear();
+        Self::around(scene.turning(), &still, cx)
     }
 
     pub fn between(shown: &Scene, scene: &Scene, kept: Option<&Self>, cx: &mut App) -> Option<Self> {
@@ -535,7 +540,7 @@ impl Steps {
         }
         let diff = Diff::new(shown, scene);
         if let Some(kept) = kept && let Some(turning) = reuse(diff, scene, kept) {
-            return Some(Self { stills: kept.stills.clone(), turning });
+            return Some(Self { stills: kept.stills.clone(), turning, painted: kept.painted.take().into() });
         }
         let turning = diff_turning(diff, scene, kept)?;
         Some(Self::around(turning, scene, cx))
@@ -545,7 +550,7 @@ impl Steps {
         let starts = std::iter::once(0).chain(turning.iter().map(|items| items.end));
         let ends = turning.iter().map(|items| items.start).chain([scene.items().len()]);
         let stills = starts.zip(ends).map(|(start, end)| cx.new(|_| Still { scene: scene.clone(), items: start..end })).collect();
-        Self { stills, turning }
+        Self { stills, turning, painted: Cell::default() }
     }
 
     pub fn prepaint(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) -> Vec<AnyElement> {
@@ -566,6 +571,7 @@ impl Steps {
                 scene.paint_items(items.clone(), window, cx);
             }
         }
+        scene.mark_parts(&self.turning, &self.painted, window);
     }
 }
 
@@ -573,7 +579,7 @@ impl Steps {
 pub fn loom_path_cycle(colors: c_slice::Ref<'_, u32>, time: f64, every: f64) -> bool {
     stage(|s| {
         let ahead = time - staged_at();
-        if s.layers.is_open() || s.blend.is_some() || !s.stops.is_empty() || !(1..=LONGEST).contains(&colors.len()) || !ahead.is_finite() || !(every > 0.) {
+        if s.parts.is_open() || s.layers.is_open() || s.blend.is_some() || !s.stops.is_empty() || !(1..=LONGEST).contains(&colors.len()) || !ahead.is_finite() || !(every > 0.) {
             return false;
         }
         let start = s.frame.colors.len();

@@ -7,7 +7,6 @@ import XCTest
 
 final class PointerTransformTests: XCTestCase {
     @MainActor func testInputCompositionAndReturnWithoutLayout() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let source = """
         state offset = 5
         state active = true
@@ -18,16 +17,12 @@ final class PointerTransformTests: XCTestCase {
             Text("Title").pointerTransform(active ? ["reference": "tile", "parallaxX": 4, "parallaxY": 4, "returnSpring": 0] : null).id("title")
         }.frame(width: 100, height: 64).id("tile")
         """
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 100, height: 64), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = makeWindow(view)
-        defer { window.close() }
+        let (view, clock) = try shown(source, CGSize(width: 100, height: 64))
         let face = try XCTUnwrap(view.element(id: "face")?.renderObject as? LoomLayer)
         let title = try XCTUnwrap(view.element(id: "title")?.renderObject as? LoomLayer)
         let metrics = view.metrics
         let timestamp = clock.time
-        let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(CGPoint(x: 75, y: 48), to: nil), modifierFlags: [], timestamp: timestamp, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
+        let move = try XCTUnwrap(NSEvent.mouseEvent(with: .mouseMoved, location: view.convert(CGPoint(x: 75, y: 48), to: nil), modifierFlags: [], timestamp: timestamp, windowNumber: view.window!.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0))
         view.mouseMoved(with: move)
         XCTAssertEqual(view.frameClock?.subscriberCount, 1)
         for _ in 0..<240 { clock.advance() }
@@ -86,13 +81,17 @@ final class PointerTransformTests: XCTestCase {
         XCTAssertFalse(view.frameClockRunning)
     }
 
-    @MainActor private func stage(_ body: String, state: String = "") throws -> (LoomView, LoomTestAnimationClock) {
-        let source = "state sway = 0.0\nstate selected = false\nstate still = false\n\(state)ZStack { \(body) }.frame(width: 100, height: 64).id(\"tile\")"
-        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: CGRect(x: 0, y: 0, width: 100, height: 64), trust: .app, rendersInitially: false)
+    @MainActor private func shown(_ source: String, _ size: CGSize) throws -> (LoomView, LoomTestAnimationClock) {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
+        let view = LoomView(document: try Document(data: LoomCompiler.compile(source).encoded()), frame: CGRect(origin: .zero, size: size), trust: .app, rendersInitially: false)
         let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
         let window = makeWindow(view)
         addTeardownBlock { window.close() }
         return (view, clock)
+    }
+
+    @MainActor private func stage(_ body: String, state: String = "") throws -> (LoomView, LoomTestAnimationClock) {
+        try shown("state sway = 0.0\nstate selected = false\nstate still = false\n\(state)ZStack { \(body) }.frame(width: 100, height: 64).id(\"tile\")", CGSize(width: 100, height: 64))
     }
 
     @MainActor private func point(_ view: LoomView, _ clock: LoomTestAnimationClock, _ p: CGPoint) throws {
@@ -105,7 +104,6 @@ final class PointerTransformTests: XCTestCase {
     """
 
     @MainActor func testStateRollEqualsTheHostRoll() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let (view, clock) = try stage(controlled)
         let (host, hostClock) = try stage(controlled)
         let face = try XCTUnwrap(view.element(id: "face")?.renderObject as? LoomLayer), other = try XCTUnwrap(host.element(id: "face")?.renderObject as? LoomLayer)
@@ -133,7 +131,6 @@ final class PointerTransformTests: XCTestCase {
     }
 
     @MainActor func testSuspendedReturnsToRestAndIgnoresThePointerUntilItIsSetBack() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let (view, clock) = try stage(controlled)
         let face = try XCTUnwrap(view.element(id: "face")?.renderObject as? LoomLayer)
         try point(view, clock, CGPoint(x: 75, y: 48))
@@ -155,7 +152,6 @@ final class PointerTransformTests: XCTestCase {
     }
 
     @MainActor func testFrozenHoldsThePoseWithoutFramesAndThenMovesToTheLatestPointer() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let (view, clock) = try stage(controlled)
         let face = try XCTUnwrap(view.element(id: "face")?.renderObject as? LoomLayer)
         try point(view, clock, CGPoint(x: 75, y: 48))
@@ -212,7 +208,6 @@ final class PointerTransformTests: XCTestCase {
     }
 
     @MainActor func testCornerOriginFitAndThicknessMatchCornerAnchoredProjection() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let size = CGSize(width: 360, height: 214)
         let thickness = 9 * size.width / 370
         let source = """
@@ -223,11 +218,7 @@ final class PointerTransformTests: XCTestCase {
                 .pointerTransform(reference: "card", pitch: 6.5, yaw: 6.5, perspective: 800, origin: [0, 0], fit: true, thickness: \(thickness), returnSpring: 0).id("face")
         }.frame(width: \(size.width), height: \(size.height)).id("card")
         """
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: CGRect(origin: .zero, size: size), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = makeWindow(view)
-        defer { window.close() }
+        let (view, clock) = try shown(source, size)
         let face = try XCTUnwrap(view.element(id: "face")?.renderObject as? LoomLayer)
         let edge = try XCTUnwrap(view.element(id: "edge")?.renderObject as? LoomLayer)
         XCTAssertEqual(edge.opacity, 0)
@@ -272,7 +263,6 @@ final class PointerTransformTests: XCTestCase {
     }
 
     @MainActor func testRawRotationAndRollReachTheShaderArgument() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let source = """
         ZStack {
             Rect().fill("blue").frame(width: 100, height: 100)
@@ -280,11 +270,7 @@ final class PointerTransformTests: XCTestCase {
                 .shader("identity", [0, 0, 0, 0]).transform(matrix: [1, 0, 0, 1.65, 0, 0]).id("shine")
         }.frame(width: 200, height: 100).id("card")
         """
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = makeWindow(view)
-        defer { window.close() }
+        let (view, clock) = try shown(source, CGSize(width: 200, height: 100))
         let shine = try XCTUnwrap(view.element(id: "shine")?.renderObject as? LoomLayer)
         view.renderer.pointerTransforms?.move(to: CGPoint(x: 150, y: 25))
         for _ in 0..<12 { clock.advance() }
@@ -304,7 +290,6 @@ final class PointerTransformTests: XCTestCase {
     }
 
     @MainActor func testColorTableFollowsThePointerAndSurvivesADocumentUpdate() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let source = """
         state fade = 1
         state table = true
@@ -313,11 +298,7 @@ final class PointerTransformTests: XCTestCase {
                 .pointerTransform(reference: "card", raw: true, returnSpring: 0, colors: table ? ["#000000", "#808080", "#FFFFFF"] : [], colorAxis: 1).id("shine")
         }.fillWidth().fillHeight().id("card")
         """
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = makeWindow(view)
-        defer { window.close() }
+        let (view, clock) = try shown(source, CGSize(width: 200, height: 100))
         let shine = try XCTUnwrap(view.element(id: "shine")?.renderObject as? LoomLayer)
         func gray() -> CGFloat? {
             guard let color = shine.backgroundColor?.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil), let components = color.components, components.count >= 3 else { return nil }
@@ -460,7 +441,6 @@ final class PointerTransformTests: XCTestCase {
     }
 
     @MainActor func testShaderFpsCapsArgumentWritesAndWritesTheSettledPose() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let source = """
         ZStack {
             Rect().fill("blue").frame(width: 100, height: 100)
@@ -471,11 +451,7 @@ final class PointerTransformTests: XCTestCase {
                 .shader("identity", [0, 0, 0, 0]).id("capped")
         }.frame(width: 200, height: 100).id("card")
         """
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = makeWindow(view)
-        defer { window.close() }
+        let (view, clock) = try shown(source, CGSize(width: 200, height: 100))
         let every = try XCTUnwrap(try XCTUnwrap(view.element(id: "every")?.renderObject as? LoomLayer).shader)
         let capped = try XCTUnwrap(try XCTUnwrap(view.element(id: "capped")?.renderObject as? LoomLayer).shader)
         view.renderer.pointerTransforms?.move(to: CGPoint(x: 170, y: 20))
@@ -504,7 +480,6 @@ final class PointerTransformTests: XCTestCase {
     }
 
     @MainActor func testARollWhileThePointerMovesWaitsForTheNextFrameAndKeepsTheShaderCap() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let source = """
         ZStack {
             Rect().fill("blue").frame(width: 100, height: 100)
@@ -512,11 +487,7 @@ final class PointerTransformTests: XCTestCase {
                 .shader("identity", [0, 0, 0, 0]).id("capped")
         }.frame(width: 200, height: 100).id("card")
         """
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = makeWindow(view)
-        defer { window.close() }
+        let (view, clock) = try shown(source, CGSize(width: 200, height: 100))
         let layer = try XCTUnwrap(view.element(id: "capped")?.renderObject as? LoomLayer)
         let shader = try XCTUnwrap(layer.shader)
         var notifications = 0
@@ -552,7 +523,6 @@ final class PointerTransformTests: XCTestCase {
     }
 
     @MainActor func testPointerArgumentReachesAShaderPassSlot() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let source = """
         state level = 0.5
         ZStack {
@@ -561,11 +531,7 @@ final class PointerTransformTests: XCTestCase {
                 .pointerTransform(reference: "card", raw: true, returnSpring: 0, shaderArgument: 0).id("bevel")
         }.frame(width: 200, height: 100).id("card")
         """
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 100), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = makeWindow(view)
-        defer { window.close() }
+        let (view, clock) = try shown(source, CGSize(width: 200, height: 100))
         let bevel = try XCTUnwrap(view.element(id: "bevel")?.renderObject as? LoomLayer)
         view.renderer.pointerTransforms?.move(to: CGPoint(x: 150, y: 25))
         for _ in 0..<12 { clock.advance() }
@@ -689,18 +655,13 @@ final class PointerTransformTests: XCTestCase {
     }
 
     @MainActor func testFreezeHoldsThePoseAndResumesTowardTheLatestPointer() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let source = """
         ZStack {
             Rect().fill("blue").frame(width: 200, height: 120)
                 .pointerTransform(reference: "card", pitch: 6.5, yaw: 6.5, perspective: 800, returnSpring: 0).id("face")
         }.frame(width: 200, height: 120).id("card")
         """
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = makeWindow(view)
-        defer { window.close() }
+        let (view, clock) = try shown(source, CGSize(width: 200, height: 120))
         let driver = try XCTUnwrap(view.renderer.pointerTransforms)
         driver.move(to: CGPoint(x: 190, y: 10))
         for _ in 0..<12 { clock.advance() }
@@ -722,7 +683,6 @@ final class PointerTransformTests: XCTestCase {
     }
 
     @MainActor func testABindingMountedUnderAHoveringPointerTakesThePoseOfItsReference() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { throw XCTSkip("Tests animated pointer motion") }
         let source = """
         state extra = false
         state amount = 4
@@ -735,11 +695,7 @@ final class PointerTransformTests: XCTestCase {
             }
         }.frame(width: 200, height: 120).id("card")
         """
-        let document = try Document(data: LoomCompiler.compile(source).encoded())
-        let view = LoomView(document: document, frame: CGRect(x: 0, y: 0, width: 200, height: 120), trust: .app, rendersInitially: false)
-        let clock = try XCTUnwrap(LoomTestAnimationClock(view: view, framesPerSecond: 120))
-        let window = makeWindow(view)
-        defer { window.close() }
+        let (view, clock) = try shown(source, CGSize(width: 200, height: 120))
         let driver = try XCTUnwrap(view.renderer.pointerTransforms)
         driver.move(to: CGPoint(x: 190, y: 10))
         for _ in 0..<240 { clock.advance() }

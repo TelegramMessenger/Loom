@@ -30,14 +30,9 @@ final class NativeControlRetireTests: XCTestCase {
         super.tearDown()
     }
 
-    func testAControlWhoseDeinitUpdatesTheViewIsReleasedAfterAContextRefresh() throws {
-        let source = """
-        state typed = "a"
-        VStack {
-            TextField("first", text: $typed).id("first").frame(height: 16)
-            Text("tail").id("tail")
-        }
-        """
+    private var reentered = 0
+
+    private func input(_ source: String) throws -> (LoomView, NSWindow, LoomUIContext) {
         let doc = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.nativeControls = [.textField]
@@ -46,12 +41,22 @@ final class NativeControlRetireTests: XCTestCase {
         let window = makeWindow(view, frame: NSRect(x: 0, y: 0, width: 240, height: 120), style: [.titled])
         view.updateNow()
         XCTAssertEqual(view.natives.count, 1)
-
-        var reentered = 0
-        ReentrantInput.onDeinit = { [weak view] in
-            reentered += 1
+        ReentrantInput.onDeinit = { [weak self, weak view] in
+            self?.reentered += 1
             view?.updateNow()
         }
+        return (view, window, context)
+    }
+
+    func testAControlWhoseDeinitUpdatesTheViewIsReleasedAfterAContextRefresh() throws {
+        let source = """
+        state typed = "a"
+        VStack {
+            TextField("first", text: $typed).id("first").frame(height: 16)
+            Text("tail").id("tail")
+        }
+        """
+        let (view, window, context) = try input(source)
         view.update(context: context)
         XCTAssertEqual(reentered, 0)
 
@@ -96,20 +101,7 @@ final class NativeControlRetireTests: XCTestCase {
             Text("tail").id("tail")
         }
         """
-        let doc = try Document(data: LoomCompiler.compile(source, trust: .app).encoded())
-        var context = LoomUIContext(theme: .light, localize: { $0 })
-        context.nativeControls = [.textField]
-        context.makeNativeControl = { element, _ in element.kind == .textField ? ReentrantInput() : nil }
-        let view = LoomView(document: doc, context: context, frame: NSRect(x: 0, y: 0, width: 240, height: 120))
-        let window = makeWindow(view, frame: NSRect(x: 0, y: 0, width: 240, height: 120), style: [.titled])
-        view.updateNow()
-        XCTAssertEqual(view.natives.count, 1)
-
-        var reentered = 0
-        ReentrantInput.onDeinit = { [weak view] in
-            reentered += 1
-            view?.updateNow()
-        }
+        let (view, window, _) = try input(source)
         view.runtime.set("show", .bool(false))
         view.updateNow()
         XCTAssertEqual(view.natives.count, 0)

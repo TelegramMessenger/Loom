@@ -64,6 +64,7 @@ struct Signals {
 static SIGNALS: Mutex<Signals> = Mutex::new(Signals { waiting: false, send: None });
 
 const EARLY: f64 = 0.004;
+const SOON: f64 = 0.02;
 const SOFTWARE_PACE: f64 = 1. / 30.;
 const UNDRAWN: Duration = Duration::from_secs(2);
 
@@ -273,9 +274,18 @@ fn follow(window: &mut Window, cx: &App) {
         window.on_next_frame(|window, cx| {
             panes::enter(window);
             FOLLOWING.set(false);
-            match PACED.get().into_iter().chain(LINKED.get()).reduce(f64::min) {
+            let frame = PACED.get().into_iter().chain(LINKED.get()).reduce(f64::min);
+            match frame.into_iter().chain(next_look()).reduce(f64::min) {
                 Some(due) if now() < due => follow(window, cx),
-                Some(_) if !STAGING.get() && surface::request_redraw() => advance(window, cx),
+                Some(_) if !STAGING.get() && surface::request_redraw() => {
+                    if frame.is_some_and(|due| due <= now()) {
+                        return advance(window, cx);
+                    }
+                    turn_scene(window, cx);
+                    if frame.is_some() {
+                        follow(window, cx);
+                    }
+                }
                 _ => {}
             }
         });
@@ -330,10 +340,12 @@ fn restage(window: &mut Window, cx: &mut App) {
     };
     let Some(scene) = stage_frame(shown.bounds, window, cx) else { return };
     if scene == shown.scene && !field::moved() && !access::changed() {
+        SHOWN.set(Some(Shown { scene, ..shown }));
         surface::unchanged();
         settle(window, cx);
     } else {
-        let steps = (!window.is_a11y_active()).then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten().map(Rc::new);
+        let is_kept = !window.is_a11y_active() && !shown.scene.has_parts() && !scene.has_parts();
+        let steps = is_kept.then(|| stage::Steps::between(&shown.scene, &scene, shown.steps.as_deref(), cx)).flatten().map(Rc::new);
         if steps.is_some() {
             cx.notify(shown.view);
         } else {
@@ -351,6 +363,10 @@ fn next_turn() -> Option<f64> {
     SHOWN.with_borrow(|shown| shown.as_ref()?.scene.next_turn())
 }
 
+fn next_look() -> Option<f64> {
+    SHOWN.with_borrow(|shown| shown.as_ref()?.scene.next_look())
+}
+
 fn turn_scene(window: &mut Window, cx: &mut App) {
     if STAGING.get() || NEXT.with_borrow(Option::is_some) {
         return;
@@ -362,13 +378,14 @@ fn turn_scene(window: &mut Window, cx: &mut App) {
     else {
         return restage(window, cx);
     };
+    let Some(scene) = shown.scene.step(time) else { return restage(window, cx) };
     let steps = shown.steps.clone().unwrap_or_else(|| Rc::new(stage::Steps::new(&shown.scene, cx)));
     cx.notify(shown.view);
-    NEXT.set(Some(Shown { scene: shown.scene.at(time), steps: Some(steps), ..shown }));
+    NEXT.set(Some(Shown { scene, steps: Some(steps), ..shown }));
 }
 
 fn await_turn(window: &mut Window, cx: &mut App) {
-    let Some(at) = next_turn() else { return };
+    let Some(at) = next_turn().filter(|_| next_look().is_none()) else { return };
     if TURN_AT.replace(Some(at)) == Some(at) {
         return;
     }
@@ -381,7 +398,7 @@ fn await_turn(window: &mut Window, cx: &mut App) {
                 if TURN_AT.get() != Some(at) {
                     return;
                 }
-                if next_turn() != Some(at) || !surface::request_redraw() {
+                if next_turn() != Some(at) || next_look().is_some() || !surface::request_redraw() {
                     return TURN_AT.set(None);
                 }
                 await_frame(window, cx);
@@ -508,6 +525,22 @@ fn selected(_: &App) -> Option<String> {
     None
 }
 
+fn paced(time: f64, wait: f64) -> f64 {
+    time + wait.max(if glass::loom_renderer_is_software() { SOFTWARE_PACE } else { 0. }) - EARLY
+}
+
+pub fn due(time: f64, wait: f64) -> (f64, bool) {
+    if wait > SOON { (time + wait, false) } else { (paced(time, wait), true) }
+}
+
+pub fn ask(wait: f64) {
+    if wait <= SOON {
+        loom_host_pace(wait);
+    } else if wait.is_finite() {
+        loom_host_wake(wait);
+    }
+}
+
 pub fn settle(window: &mut Window, cx: &mut App) {
     panes::enter(window);
     #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -574,10 +607,8 @@ pub fn settle(window: &mut Window, cx: &mut App) {
         request_frame(window, cx);
     }
     let delay = pending.wake.into_iter().chain(access::next_update(now())).reduce(f64::min);
-    let due = |wait: f64| STAGED_AT.get() + wait - EARLY;
-    let least = if glass::loom_renderer_is_software() { SOFTWARE_PACE } else { 0. };
-    let paced = pending.pace.map(|wait| due(wait.max(least)));
-    let linked = pending.link.filter(|wait| wait.is_finite()).map(due);
+    let paced = pending.pace.map(|wait| paced(STAGED_AT.get(), wait));
+    let linked = pending.link.filter(|wait| wait.is_finite()).map(|wait| STAGED_AT.get() + wait - EARLY);
     if pending.link.is_some() {
         LINKED.set(linked);
     }
@@ -589,6 +620,8 @@ pub fn settle(window: &mut Window, cx: &mut App) {
     }
     if paced.is_some() {
         PACED.set(paced);
+    }
+    if paced.is_some() || next_look().is_some() {
         follow(window, cx);
     } else if let Some(due) = linked {
         rest_until(due, window, cx);
@@ -1012,13 +1045,34 @@ pub fn load_fonts(cx: &mut App) {
 }
 
 fn report_presence(window: &Window) {
+    note_presence(window);
+    tell_presence();
+}
+
+fn note_presence(window: &Window) {
     ACTIVE.set(window.is_window_active() && window.is_visible());
-    let (active, visible) = panes::report(window);
+    panes::report(window);
+    #[cfg(target_os = "windows")]
+    super::window_handle::report(window);
+}
+
+fn tell_presence() {
+    let (active, visible) = panes::presence();
     for changed in PRESENCE.with_borrow(Vec::clone) {
         changed(active, visible);
     }
-    #[cfg(target_os = "windows")]
-    super::window_handle::report(window);
+}
+
+fn tell_presence_after_the_next_window(window: &Window, cx: &App) {
+    let handle = window.window_handle();
+    cx.spawn(async move |cx| {
+        cx.update(|cx| {
+            let _ = handle.update(cx, |_, window, _| panes::enter(window));
+            tell_presence();
+            panes::enter_front();
+        });
+    })
+    .detach();
 }
 
 pub fn screen_view(window: &mut Window, cx: &mut Context<Screen>) -> Screen {
@@ -1052,11 +1106,14 @@ pub(super) fn pane_view(pane: u32, window: &mut Window, cx: &mut Context<Screen>
     let activation = cx.observe_window_activation(window, move |_, window, cx| {
         panes::enter(window);
         stay::seen(pane, window);
-        if !window.is_window_active() {
+        if window.is_window_active() {
+            report_presence(window);
+        } else {
             super::pointer_lock::loom_pointer_unlock();
             tell_modifiers(Modifiers::none(), window, cx);
+            note_presence(window);
+            tell_presence_after_the_next_window(window, cx);
         }
-        report_presence(window);
         #[cfg(target_os = "linux")]
         super::monitors::follow(pane, window, cx);
         if !window.is_window_active() && held_keys::release_all() {
@@ -1290,91 +1347,93 @@ pub fn loom_host_run(
     HOOKS.set(Some(Hooks { frame, input: Some(Input { mouse, scroll, key }) }));
     #[cfg(target_os = "windows")]
     super::trace::install();
+    #[cfg(target_os = "windows")]
+    loom_win32_shell::fault::tell_the_program();
     let title = title.to_str().to_owned();
     let extent = place::extent(width, height);
     REFUSED.set(false);
-    let ended = std::panic::catch_unwind(|| {
-        let platform = platform();
-        text::install_platform(platform.text_system());
-        let app = gpui::Application::with_platform(platform).with_quit_mode(gpui::QuitMode::LastWindowClosed);
-        app.run(move |cx: &mut App| {
-            #[cfg(target_os = "windows")]
-            if let Some(folder) = SHADERS.take() {
-                cx.set_shader_cache_directory(folder);
-            }
-            load_fonts(cx);
-            #[cfg(target_os = "windows")]
-            super::displays::watch(cx);
-            #[cfg(target_os = "windows")]
-            super::notify_icon::watch(cx);
-            #[cfg(target_os = "windows")]
-            super::taskbar::watch(cx);
-            #[cfg(target_os = "windows")]
-            super::window_handle::watch(cx);
-            #[cfg(target_os = "windows")]
-            super::workspace::watch(cx);
-            #[cfg(target_os = "linux")]
-            super::monitors::watch(cx);
-            #[cfg(target_os = "linux")]
-            super::keyboard::watch(cx);
-            #[cfg(target_os = "windows")]
-            super::layouts::watch(cx);
-            super::idle::watch(cx);
-            let first = options(0, title, extent, None, cx);
-            let window = cx.open_window(first, screen);
-            let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
-            cx.spawn(async move |cx| {
-                let Some(window) = opened(window, cx).await else {
-                    cx.update(refuse);
-                    return Ok(());
-                };
-                window.update(cx, |_, window, _| glass::prepare(window))?;
-                #[cfg(target_os = "linux")]
-                window.update(cx, |_, window, cx| super::activation::follow(window, cx))?;
-                #[cfg(target_os = "linux")]
-                cx.spawn(async move |cx| super::parent::name(window.into(), cx).await).detach();
-                #[cfg(feature = "capture")]
-                if TICK.get().is_some() {
-                    window.update(cx, |_, window, _| window.resize(extent))?;
-                }
-                while let Some(signalled) = ready.next().await {
-                    if signalled {
-                        attend();
-                    }
-                    let switched = signalled && super::screen_reader::changed();
-                    cx.update(|cx| {
-                        change_windows(cx);
-                        wm::change_asked(cx);
-                        place::move_asked(cx);
-                        for handle in panes::windows() {
-                            let _ = handle.update(cx, |_, window, cx| {
-                                panes::enter(window);
-                                place::scale(panes::current(), window, cx);
-                                if switched {
-                                    if !super::screen_reader::is_running() {
-                                        access::withdraw(window, cx);
-                                    }
-                                    window.refresh();
-                                }
-                                if signalled {
-                                    settle(window, cx);
-                                } else if surface::request_redraw() {
-                                    request_frame(window, cx);
-                                }
-                            });
-                        }
-                        stay::settle(cx);
-                    });
-                }
-                gpui::Result::<()>::Ok(())
-            })
-            .detach_and_log_err(cx);
-            cx.activate(true);
-        });
+    let Ok(platform) = std::panic::catch_unwind(platform) else {
+        return false;
+    };
+    text::install_platform(platform.text_system());
+    let app = gpui::Application::with_platform(platform).with_quit_mode(gpui::QuitMode::LastWindowClosed);
+    app.run(move |cx: &mut App| {
+        #[cfg(target_os = "windows")]
+        if let Some(folder) = SHADERS.take() {
+            cx.set_shader_cache_directory(folder);
+        }
+        load_fonts(cx);
+        #[cfg(target_os = "windows")]
+        super::displays::watch(cx);
+        #[cfg(target_os = "windows")]
+        super::notify_icon::watch(cx);
+        #[cfg(target_os = "windows")]
+        super::taskbar::watch(cx);
+        #[cfg(target_os = "windows")]
+        super::window_handle::watch(cx);
+        #[cfg(target_os = "windows")]
+        super::workspace::watch(cx);
         #[cfg(target_os = "linux")]
-        super::pasteboard::keep();
+        super::monitors::watch(cx);
+        #[cfg(target_os = "linux")]
+        super::keyboard::watch(cx);
+        #[cfg(target_os = "windows")]
+        super::layouts::watch(cx);
+        super::idle::watch(cx);
+        let first = options(0, title, extent, None, cx);
+        let window = cx.open_window(first, screen);
+        let mut ready = futures::stream::select(media::notify().map(|_| false), signals().map(|_| true));
+        cx.spawn(async move |cx| {
+            let Some(window) = opened(window, cx).await else {
+                cx.update(refuse);
+                return Ok(());
+            };
+            window.update(cx, |_, window, _| glass::prepare(window))?;
+            #[cfg(target_os = "linux")]
+            window.update(cx, |_, window, cx| super::activation::follow(window, cx))?;
+            #[cfg(target_os = "linux")]
+            cx.spawn(async move |cx| super::parent::name(window.into(), cx).await).detach();
+            #[cfg(feature = "capture")]
+            if TICK.get().is_some() {
+                window.update(cx, |_, window, _| window.resize(extent))?;
+            }
+            while let Some(signalled) = ready.next().await {
+                if signalled {
+                    attend();
+                }
+                let switched = signalled && super::screen_reader::changed();
+                cx.update(|cx| {
+                    change_windows(cx);
+                    wm::change_asked(cx);
+                    place::move_asked(cx);
+                    for handle in panes::windows() {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            panes::enter(window);
+                            place::scale(panes::current(), window, cx);
+                            if switched {
+                                if !super::screen_reader::is_running() {
+                                    access::withdraw(window, cx);
+                                }
+                                window.refresh();
+                            }
+                            if signalled {
+                                settle(window, cx);
+                            } else if surface::request_redraw() {
+                                request_frame(window, cx);
+                            }
+                        });
+                    }
+                    stay::settle(cx);
+                });
+            }
+            gpui::Result::<()>::Ok(())
+        })
+        .detach_and_log_err(cx);
+        cx.activate(true);
     });
-    ended.is_ok() && !REFUSED.get()
+    #[cfg(target_os = "linux")]
+    super::pasteboard::keep();
+    !REFUSED.get()
 }
 
 #[cfg(feature = "capture")]

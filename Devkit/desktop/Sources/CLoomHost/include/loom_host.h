@@ -59,6 +59,15 @@ uint32_t loom_text_levels(const char *_Nonnull text);
 LoomTextLevel loom_text_level(uint32_t index);
 void loom_text_features(uint32_t set, const char *_Nonnull tags);
 LoomTextFace loom_text_face(const char *_Nonnull family, float size, float weight, uint32_t flags);
+#if defined(_WIN32) || (defined(__linux__) && !defined(__ANDROID__))
+typedef struct {
+    LoomTextFace metrics;
+    float weight;
+    bool italic;
+} LoomRegisteredFont;
+void loom_text_register(const char *_Nonnull path);
+LoomRegisteredFont loom_text_registered(const char *_Nonnull name);
+#endif
 typedef struct {
     float left, right;
     uint32_t start, glyphs;
@@ -152,6 +161,8 @@ static inline bool loom_path_cycle_part(const uint32_t *_Nonnull colors, size_t 
     return loom_path_cycle((LoomColors){colors + start, count}, time, every);
 }
 void loom_path_name(uint64_t name);
+void loom_part_begin(void);
+uint32_t loom_part_end(double wait, double (*_Nonnull draw)(uint32_t part, double elapsed));
 uint64_t loom_path_kept(void);
 bool loom_path_again(uint64_t kept, uint32_t color);
 typedef struct { float a, b, c, d, tx, ty; } LoomMatrix;
@@ -734,7 +745,7 @@ void loom_web_reload(uint32_t id);
 void loom_web_stop(uint32_t id);
 void loom_web_call(uint32_t id, uint64_t ticket, const char *_Nonnull method, const char *_Nonnull parameters);
 void loom_web_set_background(uint32_t id, uint8_t red, uint8_t green, uint8_t blue);
-void loom_web_place(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip);
+void loom_web_place(uint32_t id, uint64_t window, LoomWebArea area, LoomWebArea clip, double scale);
 void loom_web_hide(uint32_t id);
 void loom_web_focus(uint32_t id, int32_t step);
 void loom_web_unfocus(uint32_t id);
@@ -745,16 +756,6 @@ static inline void loom_web_respond_bytes(uint32_t id, uint64_t ticket, int32_t 
 }
 void loom_web_close(uint32_t id);
 void loom_web_clear_cache(const char *_Nonnull folder);
-typedef struct { float x, y, width, height; } LoomTextPlace;
-typedef struct { double angle; bool read; } LoomTextPage;
-void loom_text_languages(void (*_Nonnull found)(const char *_Nonnull language));
-uint32_t loom_text_side(void);
-LoomTextPage loom_text_read(uint32_t id, const char *_Nonnull language, LoomClipboardBytes gray, uint32_t width, uint32_t height,
-                            void (*_Nonnull word)(uint32_t id, uint32_t line, LoomTextPlace place, const char *_Nonnull text));
-static inline LoomTextPage loom_text_pixels(uint32_t id, const char *_Nonnull language, const uint8_t *_Nonnull data, size_t length, uint32_t width, uint32_t height,
-                                            void (*_Nonnull word)(uint32_t id, uint32_t line, LoomTextPlace place, const char *_Nonnull text)) {
-    return loom_text_read(id, language, (LoomClipboardBytes){data, length}, width, height, word);
-}
 bool loom_hello_state(uint32_t id, void (*_Nonnull reply)(uint32_t id, int32_t availability, uint32_t present, uint32_t enrolled));
 bool loom_hello_verify(uint32_t id, uint64_t window, const char *_Nonnull message, void (*_Nonnull reply)(uint32_t id, int32_t result));
 void loom_hello_cancel(uint32_t id);

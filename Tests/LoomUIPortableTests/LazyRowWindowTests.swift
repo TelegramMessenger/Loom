@@ -26,7 +26,22 @@ final class LazyRowWindowTests: XCTestCase {
 
     private func stale(_ list: Element, _ lower: CGFloat, _ upper: CGFloat, pinned: Int = -1, retained: Int = -1, selected: Int? = nil, limit: Int = 100) -> [Int]? {
         LoomStaleRows(in: list, offsets: list.rowOffsets, lower: lower, upper: upper)?
-            .indices(in: list, pinned: pinned, retained: retained, selected: selected, limit: limit)
+            .indices(in: list, limit: limit, inUse: selected.map { [list.lazyRows?[$0]].compactMap { $0 } } ?? []) { $0 == pinned || $0 == retained }
+    }
+
+    func testARowKeepsItsScrolledStripOnlyForItselfAndNotWithoutLimit() throws {
+        let list = try list("state rows = range(300)\nScrollView { List(spacing: 0) { for n in rows key n { ScrollView(.horizontal) { HStack { Text(str(n)); Rect().frame(width: 900, height: 20) } }.frame(width: 200, height: 20) } } }")
+        func strip(_ index: Int) -> Element? { list.lazyRows?[index]?.children.first }
+        func strips() -> [Int] { (0..<list.rowCount).filter { (strip($0)?.scrollPosition ?? 0) > 0 } }
+        for index in 0..<list.rowCount { strip(index)?.scrollPosition = 40 }
+        let far = try XCTUnwrap(stale(list, 4000, 4200, limit: .max))
+        XCTAssertEqual(Set(0..<300).subtracting(far), Set(167..<243), "the shown rows and the 64 nearest to them")
+        for index in far { runtime.unrealize(list, row: index) }
+        XCTAssertEqual(strips(), Array(167..<243))
+        runtime.set("rows", .list((1000..<1200).map { .int($0) } + [.int(170)]))
+        _ = runtime.flush()
+        for index in 0..<list.rowCount { runtime.realize(list, row: index) }
+        XCTAssertEqual(strips(), [200], "only the row that is still there keeps its place")
     }
 
     func testTheSearchFindsTheSameRowAsAWalkFromTheTop() {
@@ -45,12 +60,12 @@ final class LazyRowWindowTests: XCTestCase {
 
     func testAWindowStartsOneRowEarlyAndAGridAtTheFirstCellOfItsRow() throws {
         let column = try column()
-        XCTAssertEqual(LoomRowSearch.last(before: 410, in: column, offsets: column.rowOffsets), 20)
-        XCTAssertEqual(LoomRowSearch.last(before: 400, in: column, offsets: column.rowOffsets), 19)
-        XCTAssertEqual(LoomRowSearch.last(before: -50, in: column, offsets: column.rowOffsets), 0)
+        XCTAssertEqual(column.row(before: 410), 20)
+        XCTAssertEqual(column.row(before: 400), 19)
+        XCTAssertEqual(column.row(before: -50), 0)
         let grid = try list("ScrollView { LazyGrid(columns: 4, spacing: 0) { for n in range(80) key n { Rect().frame(height: 20) } } }")
         XCTAssertEqual(LoomRowSearch.first(atOrAfter: 110, in: grid.rowOffsets), 24)
-        XCTAssertEqual(LoomRowSearch.last(before: 110, in: grid, offsets: grid.rowOffsets), 20)
+        XCTAssertEqual(grid.row(before: 110), 20)
     }
 
     func testAWindowGrowsWithEverythingTheListPassesOnItsWay() {

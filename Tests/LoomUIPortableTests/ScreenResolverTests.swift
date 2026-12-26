@@ -26,23 +26,19 @@ final class ScreenResolverTests: XCTestCase {
     private let prelude = Prelude()
     private var root: URL!
     private var overrides: URL!
-    private var savedCompile = LoomCompilation.compile
-    private var savedCompileWithModules = LoomCompilation.compileWithModules
+    private let compilers = (LoomCompilation.compile, LoomCompilation.compileWithModules)
 
     override func setUp() {
         super.setUp()
         root = FileManager.default.temporaryDirectory.appendingPathComponent("loom-resolver-\(UUID().uuidString)").resolvingSymlinksInPath()
         overrides = root.appendingPathComponent("overrides")
         try? FileManager.default.createDirectory(at: overrides, withIntermediateDirectories: true)
-        savedCompile = LoomCompilation.compile
-        savedCompileWithModules = LoomCompilation.compileWithModules
         LoomCompilation.compile = { try LoomCompiler.compileWithSourceMap($0, prelude: $1, libraries: $2, trust: $3) }
         LoomCompilation.compileWithModules = { try LoomCompiler.compileWithSourceMap($0, prelude: $1, libraries: $2, trust: $3, modules: $4, sourceID: $5) }
     }
 
     override func tearDown() {
-        LoomCompilation.compile = savedCompile
-        LoomCompilation.compileWithModules = savedCompileWithModules
+        (LoomCompilation.compile, LoomCompilation.compileWithModules) = compilers
         LoomScreenResolver.activeSkin = nil
         LoomScreenResolver.lockedScreen = nil
         LoomScreenResolver.versioning = nil

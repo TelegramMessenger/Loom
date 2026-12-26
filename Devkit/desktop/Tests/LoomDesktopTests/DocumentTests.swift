@@ -21,6 +21,14 @@ final class DocumentTests: XCTestCase {
         try contents.write(to: folder.appendingPathComponent(file), atomically: true, encoding: .utf8)
     }
 
+    private static let recipeCases = [(screen: "chat.recipe.loom", scenario: "reply"), (screen: "media.recipe.loom", scenario: "selecting"), (screen: "profile.recipe.loom", scenario: "edit")]
+
+    private var recipeFolder: URL? {
+        let root = (0..<5).reduce(URL(fileURLWithPath: #filePath)) { folder, _ in folder.deletingLastPathComponent() }
+        let recipes = root.appendingPathComponent("Sources/LoomCompiler/Docs/recipes")
+        return FileManager.default.fileExists(atPath: recipes.path) ? recipes : nil
+    }
+
     func testModeRejectsConflictingOptions() throws {
         let path = folder.appendingPathComponent("compose.loom")
         let options = try Options(["--test", path.path, "--filter", "send"])
@@ -598,21 +606,9 @@ final class DocumentTests: XCTestCase {
     }
 
     func testRecipesRunThroughQueryValidateAndJournal() throws {
-        let recipes = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/LoomCompiler/Docs/recipes")
-        guard FileManager.default.fileExists(atPath: recipes.path) else { return }
+        guard let recipes = recipeFolder else { return }
 
-        let cases: [(screen: String, scenario: String)] = [
-            ("chat.recipe.loom", "reply"),
-            ("media.recipe.loom", "selecting"),
-            ("profile.recipe.loom", "edit"),
-        ]
-        for entry in cases {
+        for entry in Self.recipeCases {
             let screen = recipes.appendingPathComponent(entry.screen)
             let queryOptions = try Options([screen.path, "--query", "kind=text"])
             let queryPayload = try DesktopDocumentTests.query(screen, predicate: "kind=text", options: queryOptions)
@@ -769,16 +765,9 @@ final class DocumentTests: XCTestCase {
     }
 
     func testRecipesRunThroughInspectProfileAndBudget() throws {
-        let recipes = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/LoomCompiler/Docs/recipes")
-        guard FileManager.default.fileExists(atPath: recipes.path) else { return }
+        guard let recipes = recipeFolder else { return }
 
-        for name in ["chat.recipe.loom", "media.recipe.loom", "profile.recipe.loom"] {
+        for name in Self.recipeCases.map(\.screen) {
             let screen = recipes.appendingPathComponent(name)
 
             let inspectOptions = try Options([screen.path, "--inspect"])
@@ -953,16 +942,9 @@ final class DocumentTests: XCTestCase {
     }
 
     func testRecipesRunThroughRecordAndProfileReportsElements() throws {
-        let recipes = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/LoomCompiler/Docs/recipes")
-        guard FileManager.default.fileExists(atPath: recipes.path) else { return }
+        guard let recipes = recipeFolder else { return }
 
-        for name in ["chat.recipe.loom", "media.recipe.loom", "profile.recipe.loom"] {
+        for name in Self.recipeCases.map(\.screen) {
             let screen = recipes.appendingPathComponent(name)
             let baseline = try DesktopDocumentTests.record(screen, options: try Options([screen.path, "--record"]))
             XCTAssertEqual(baseline["frames"] as? Int, 1, name)
@@ -971,12 +953,7 @@ final class DocumentTests: XCTestCase {
             XCTAssertEqual(baseline["matched"] as? Bool, true, name)
         }
 
-        let cases: [(screen: String, scenario: String)] = [
-            ("chat.recipe.loom", "reply"),
-            ("media.recipe.loom", "selecting"),
-            ("profile.recipe.loom", "edit"),
-        ]
-        for entry in cases {
+        for entry in Self.recipeCases {
             let screen = recipes.appendingPathComponent(entry.screen)
             let recordOptions = try Options([screen.path, "--record", "--scenario", entry.scenario])
             let report = try DesktopDocumentTests.record(screen, options: recordOptions)
@@ -1102,14 +1079,7 @@ final class DocumentTests: XCTestCase {
         let hugeOptions = try Options([tiny.path, "--previews", hugeVariants])
         XCTAssertThrowsError(try DesktopDocumentTests.previews(tiny, variantsText: hugeVariants, options: hugeOptions))
 
-        let recipes = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Sources/LoomCompiler/Docs/recipes")
-        guard FileManager.default.fileExists(atPath: recipes.path) else { return }
+        guard let recipes = recipeFolder else { return }
         let chat = recipes.appendingPathComponent("chat.recipe.loom")
         let out = folder.appendingPathComponent("chat-sheet.png")
         let variants = #"[{"label":"Default","scenario":"default","theme":"light","width":340,"height":420},{"label":"Reply","scenario":"reply","theme":"dark","width":340,"height":420}]"#

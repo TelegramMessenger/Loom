@@ -18,15 +18,8 @@ public final class LoomDeveloperTools {
         self.root = root
         self.profile = profile
         self.trust = trust
-        registry = profile.libraries()
-        for library in libraries where registry.libraries[library.name] == nil {
-            registry.declare(library)
-        }
+        registry = LoomPortableCheck.buildRegistry(profile: profile, libraries: libraries)
         strings = root.flatMap { root in profile.tooling.stringsPath.map { LoomPortableCheck.loadStrings(root.appendingPathComponent($0)) } } ?? [:]
-    }
-
-    public static func testFiles(_ path: URL) throws -> [URL] {
-        try LoomTestReport.testFiles(path)
     }
 
     public func test(_ path: URL, filter: String? = nil, scenario selected: String? = nil, screenSource: String? = nil) throws -> LoomTestReport {
@@ -45,11 +38,9 @@ public final class LoomDeveloperTools {
 
     public func test(fixture file: URL, document: Document, registry: LoomLibraries, trust: LoomTrust = .app,
                      invoke: (name: String, arguments: [Value])? = nil, filter: String? = nil, context: ((LoomScenario) -> LoomUIContext)? = nil) throws -> LoomTestReport {
-        let source = try String(contentsOf: file, encoding: .utf8)
-        let blocks = try LoomFixtureBlock.parse(source, keyword: "test")
-        guard !blocks.isEmpty else { throw LoomToolError("expected at least one test") }
-        let cases = blocks.filter { test in filter.map { $0.isEmpty || test.name.localizedCaseInsensitiveContains($0) } ?? true }
-        let screen = file.deletingPathExtension().deletingPathExtension().appendingPathExtension("loom")
+        let blocks = try LoomTestReport.loadFixture(file)
+        let cases = LoomTestReport.filterCases(blocks, filter: filter)
+        let screen = LoomTestReport.fixtureScreen(for: file)
         let scenarios = try LoomScenarioFile.load(beside: screen)
         let results = withoutReducedMotion {
             LoomTestReport.run(cases, file: file.path, selected: nil, scenarios: scenarios) { scenario in
@@ -74,8 +65,9 @@ public final class LoomDeveloperTools {
     }
 
     static func themeVocabulary(root: URL?, profile: LoomHostProfile) -> LoomThemeVocabulary? {
+        guard profile.name == LoomHostProfile.engine.name else { return nil }
         let themes = root.flatMap { root in profile.tooling.themeDirectory.map { LoomTheme.importThemes(from: root.appendingPathComponent($0)) } } ?? []
-        return themes.isEmpty && profile.name == LoomHostProfile.engine.name ? Self.standaloneTheme : nil
+        return themes.isEmpty ? Self.standaloneTheme : nil
     }
 
     func compileFixtureScreen(_ file: URL, source text: String? = nil, registry: LoomLibraries) throws -> Document {

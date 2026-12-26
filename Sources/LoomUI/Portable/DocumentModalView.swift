@@ -100,6 +100,11 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
     }
     #endif
 
+    func hides(_ area: CGRect) -> Bool {
+        guard !view.isHidden, view.frame.contains(area) else { return false }
+        return LoomWindowCover.hides(loomView.bounds, by: loomView.runtime.root, frame: { loomView.rect(of: $0) }, alpha: { loomView.theme.color($0, default: "clear").alpha })
+    }
+
     func passesThrough(hit: LoomPlatformView?) -> Bool { redirectsMouse && (hit === view || hit === loomView) }
 
     private func parentDidResize() {
@@ -207,5 +212,12 @@ public final class LoomDocumentModalView: LoomDocumentModalBase {
         case .footer: return footerView.map { HostedControl(view: $0) }
         case nil: return nil
         }
+    }
+}
+
+extension LoomPlatformView {
+    func lies(over view: LoomPlatformView) -> Bool {
+        guard let siblings = superview?.subviews, let own = siblings.firstIndex(where: { $0 === self }) else { return false }
+        return siblings[..<own].contains { view === $0 || view.isDescendant(of: $0) }
     }
 }

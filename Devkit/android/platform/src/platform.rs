@@ -156,7 +156,7 @@ impl AndroidPlatform {
                     let is_touch = matches!(&input, gpui::PlatformInput::Touch(touch) if touch.phase == TouchPhase::Ended);
                     window.dispatch(input);
                     if is_touch {
-                        self.text_input.borrow_mut().show_again();
+                        self.text_input.borrow().show_again();
                     }
                 }
                 Received::Key { stroke, pressed, held } => window.key(stroke, pressed, held),

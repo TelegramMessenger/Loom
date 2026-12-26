@@ -12,14 +12,19 @@ enum Content {
     Cut,
     Round,
     RoundCut,
+    Pill,
     Faded,
     Grouped,
     Blurred,
     Mixed,
     Behind,
+    Above,
+    Between,
     Covered,
     Apart,
     Cast,
+    Veiled,
+    Paced,
     Other,
     Offbeat,
     Gone,
@@ -50,10 +55,50 @@ thread_local! {
     static STAGED: Cell<u32> = const { Cell::new(0) };
     static PLAYED: Cell<bool> = const { Cell::new(false) };
     static LAST: Cell<f64> = const { Cell::new(0.) };
+    static WAIT: Cell<Option<f64>> = const { Cell::new(None) };
+    static ENDS: Cell<f64> = const { Cell::new(f64::INFINITY) };
+    static MARKS: RefCell<Vec<(u32, f32, f32)>> = const { RefCell::new(Vec::new()) };
 }
 
 fn block(x: f32, y: f32, w: f32, h: f32, color: u32) {
     loom_quad(x, y, w, h, 6., 6., 6., 6., color, 0., 0);
+}
+
+fn mark(x: f32, y: f32, time: f64) {
+    let (step, turn) = ((time / EVERY) as usize, (time * 1.3).fract() as f32);
+    let lines = [2, 0, 1, 3, 0, 4, 1][step % 7];
+    for line in 0..lines {
+        loom_path_begin();
+        loom_path_move(x + 9. * line as f32, y);
+        loom_path_line(x + 30. * turn, y + 14.);
+        loom_path_stroke(0xff3b30c0, 3.3, 1, 1);
+    }
+    if lines > 2 {
+        block(x + 20. * turn, y + 4., 8., 8., 0x34c75980);
+    }
+}
+
+fn wait(time: f64) -> f64 {
+    WAIT.get().filter(|_| time < ENDS.get()).unwrap_or(-1.)
+}
+
+extern "C" fn mark_again(part: u32, elapsed: f64) -> f64 {
+    let (_, x, y) = MARKS.with_borrow(|marks| *marks.iter().find(|mark| mark.0 == part).unwrap());
+    let time = LAST.get() + elapsed;
+    assert!(!loom_path_cycle(COLORS.as_slice().into(), time, EVERY));
+    mark(x, y, time);
+    wait(time)
+}
+
+fn moving(x: f32, y: f32, time: f64) {
+    loom_part_begin();
+    mark(x, y, time);
+    let part = loom_part_end(wait(time), mark_again);
+    MARKS.with_borrow_mut(|marks| marks.push((part, x, y)));
+    PLAYED.set(PLAYED.get() & (part > 0 || wait(time) < 0.));
+    loom_path_begin();
+    loom_path_move(x, y);
+    loom_path_line(x + 20., y + 14.);
 }
 
 fn wheel(x: f32, y: f32, time: f64, every: f64, colors: &[u32]) {
@@ -128,7 +173,11 @@ extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
     let content = CONTENT.get();
     loom_quad(0., 0., 120., 90., 0., 0., 0., 0., 0x1c2733ff, 0., 0);
     block(4., 4., 60., 40., 0x3390ecff);
-    let ring = |x, y| wheel(x, y, time, EVERY, &COLORS);
+    MARKS.take();
+    let ring = |x, y| match WAIT.get() {
+        Some(_) => moving(x, y, time),
+        None => wheel(x, y, time, EVERY, &COLORS),
+    };
     match content {
         Content::Bare => ring(10., 10.),
         Content::Two => {
@@ -147,6 +196,12 @@ extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
             let (x, y, radius) = if content == Content::Round { (-10., -10., 4.) } else { (8., 8., 12.) };
             loom_round_end(x, y, 80., 50., radius, radius, radius, radius, false);
         }
+        Content::Pill => {
+            loom_round_begin();
+            block(0., 0., 80., 60., 0x204080ff);
+            ring(16., 9.);
+            loom_round_end(8., 6., 50., 20., 10., 10., 10., 10., false);
+        }
         Content::Faded => {
             assert!(loom_fade_begin());
             block(4., 4., 60., 40., 0x208020ff);
@@ -161,12 +216,14 @@ extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
         }
         Content::Blurred => {
             loom_blur_begin();
+            block(2., 2., 6., 6., 0x208020ff);
             ring(10., 10.);
             assert!(!PLAYED.get());
             assert!(loom_blur_end(3.));
         }
         Content::Mixed => {
             assert!(loom_fade_begin());
+            block(2., 2., 6., 6., 0x208020ff);
             ring(10., 10.);
             assert!(loom_mix_end(1, false, 1.));
         }
@@ -174,6 +231,18 @@ extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
             ring(10., 10.);
             loom_blend(1, false);
             block(20., 4., 30., 30., 0xff8080ff);
+        }
+        Content::Above => {
+            loom_blend(1, false);
+            block(4., 4., 90., 60., 0xff8080ff);
+            ring(10., 10.);
+        }
+        Content::Between => {
+            loom_blend(1, false);
+            block(4., 4., 90., 60., 0xff8080ff);
+            ring(10., 10.);
+            loom_blend(1, false);
+            block(20., 4., 30., 30., 0x80ff80ff);
         }
         Content::Covered => {
             ring(10., 10.);
@@ -196,6 +265,17 @@ extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
             loom_shadow(30., 20., 50., 40., 6., 6., 6., 6., 0., 2., 12., 0., false, 0x000000a0);
             loom_quad(30., 20., 50., 40., 6., 6., 6., 6., 0xffffffff, 0., 0);
             ring(40., 30.);
+        }
+        Content::Veiled => {
+            ring(76., 60.);
+            loom_fade_begin();
+            block(90., 58., 20., 12., 0x208020ff);
+            block(96., 62., 20., 12., 0x802020ff);
+            loom_fade_end(0.6);
+        }
+        Content::Paced => {
+            ring(10., 10.);
+            loom_host_pace(0.1);
         }
         Content::Other => wheel(10., 10., time, EVERY, &[0x00ff00ff, 0x0000ffff, 0xff0000ff]),
         Content::Offbeat => {
@@ -274,6 +354,7 @@ impl Stand {
 
 impl Drop for Stand {
     fn drop(&mut self) {
+        SHOWS_DAMAGE.set(false);
         TEST_TIME.set(None);
         forget();
         surface::recycle();
@@ -289,8 +370,16 @@ fn fresh(content: Content, scale: f32, time: f64) -> Vec<u8> {
     stand.pixels()
 }
 
-const PLAYING: [Content; 9] = [Content::Bare, Content::Two, Content::Cut, Content::Round, Content::Covered, Content::Apart, Content::Cast, Content::Other, Content::Behind];
-const STAGING_AGAIN: [Content; 6] = [Content::RoundCut, Content::Faded, Content::Grouped, Content::Blurred, Content::Mixed, Content::Offbeat];
+fn each_mark(mut check: impl FnMut(f32)) {
+    for (wait, scale) in [(None, 1.), (None, 2.), (Some(EVERY), 1.), (Some(1. / 60.), 1.5)] {
+        WAIT.set(wait);
+        check(scale);
+    }
+    WAIT.set(None);
+}
+
+const PLAYING: [Content; 12] = [Content::Bare, Content::Above, Content::Between, Content::Two, Content::Cut, Content::Round, Content::Covered, Content::Apart, Content::Cast, Content::Veiled, Content::Other, Content::Behind];
+const STAGING_AGAIN: [Content; 7] = [Content::RoundCut, Content::Pill, Content::Faded, Content::Grouped, Content::Blurred, Content::Mixed, Content::Offbeat];
 
 fn moment(step: u32) -> f64 {
     10.001 + f64::from(step) * EVERY
@@ -299,7 +388,7 @@ fn moment(step: u32) -> f64 {
 #[test]
 fn a_step_shows_what_a_whole_frame_shows() {
     let _guard = exclusive();
-    for scale in [1., 2.] {
+    each_mark(|scale| {
         for content in PLAYING.into_iter().chain(STAGING_AGAIN) {
             let whole: Vec<_> = (1..=7).map(|step| fresh(content, scale, moment(step))).collect();
             assert!(whole.windows(2).all(|pair| pair[0] != pair[1]), "{content:?} turns");
@@ -310,40 +399,44 @@ fn a_step_shows_what_a_whole_frame_shows() {
                 assert!(stand.pixels() == *whole, "{content:?} at {scale}, step {step}");
             }
             let after = stand.painted();
-            let staged = if STAGING_AGAIN.contains(&content) || content == Content::Behind && !glass::loom_glass_supported() { 7..=16 } else { 0..=0 };
+            let staged = if STAGING_AGAIN.contains(&content) || matches!(content, Content::Behind | Content::Between) && !glass::loom_glass_supported() { 7..=16 } else { 0..=0 };
             assert!(staged.contains(&(after.0 - before.0)), "{content:?} staged {} times", after.0 - before.0);
             assert!((7..=8).contains(&(after.1 - before.1)), "{content:?} painted {} times", after.1 - before.1);
         }
-    }
+    });
 }
 
 #[test]
 fn a_late_step_shows_the_turn_of_its_time() {
     let _guard = exclusive();
-    let late = [1, 2, 9, 10, 33, 2000, 2001];
-    let whole = late.map(|step| fresh(Content::Two, 1., moment(step)));
-    let mut stand = Stand::new(Content::Two, 1.);
-    let staged = stand.painted().0;
-    for (step, whole) in late.into_iter().zip(whole) {
-        stand.pass(moment(step));
-        assert!(stand.pixels() == whole, "step {step}");
-    }
-    assert_eq!(stand.painted().0, staged);
+    each_mark(|scale| {
+        let late = [1, 2, 9, 10, 33, 2000, 2001];
+        let whole = late.map(|step| fresh(Content::Two, scale, moment(step)));
+        let mut stand = Stand::new(Content::Two, scale);
+        let staged = stand.painted().0;
+        for (step, whole) in late.into_iter().zip(whole) {
+            stand.pass(moment(step));
+            assert!(stand.pixels() == whole, "step {step}");
+        }
+        assert_eq!(stand.painted().0, staged);
+    });
 }
 
 #[test]
 fn a_frame_between_two_steps_shows_the_turn_of_its_time() {
     let _guard = exclusive();
-    let whole = fresh(Content::Two, 1., moment(1));
-    let mut stand = Stand::new(Content::Two, 1.);
-    stand.tick(RequestFrameOptions::default());
-    TEST_TIME.set(Some(moment(1)));
-    let staged = stand.painted().0;
-    loom_host_redraw();
-    stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
-    stand.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
-    assert!(stand.painted().0 > staged);
-    assert!(stand.pixels() == whole);
+    each_mark(|scale| {
+        let whole = fresh(Content::Two, scale, moment(1));
+        let mut stand = Stand::new(Content::Two, scale);
+        stand.tick(RequestFrameOptions::default());
+        TEST_TIME.set(Some(moment(1)));
+        let staged = stand.painted().0;
+        loom_host_redraw();
+        stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
+        stand.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+        assert!(stand.painted().0 > staged);
+        assert!(stand.pixels() == whole);
+    });
 }
 
 #[test]
@@ -383,65 +476,145 @@ fn a_window_where_nothing_turns_draws_nothing() {
 #[test]
 fn a_changed_or_removed_wheel_leaves_nothing_behind() {
     let _guard = exclusive();
-    for next in [Content::Other, Content::Gone, Content::Two, Content::Faded] {
-        let whole = fresh(next, 2., moment(4));
-        let mut stand = Stand::new(Content::Bare, 2.);
-        (1..=3).for_each(|step| stand.pass(moment(step)));
-        CONTENT.set(next);
-        loom_host_redraw();
-        stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
-        stand.pass(moment(4));
-        assert!(stand.pixels() == whole, "{next:?}");
-        let painted = stand.painted();
-        stand.pass(moment(30));
-        assert_eq!(stand.painted() == painted, next == Content::Gone);
-    }
+    each_mark(|scale| {
+        for next in [Content::Other, Content::Gone, Content::Two, Content::Faded] {
+            let whole = fresh(next, scale, moment(4));
+            let mut stand = Stand::new(Content::Bare, scale);
+            (1..=3).for_each(|step| stand.pass(moment(step)));
+            CONTENT.set(next);
+            loom_host_redraw();
+            stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
+            stand.pass(moment(4));
+            assert!(stand.pixels() == whole, "{next:?}");
+            let painted = stand.painted();
+            stand.pass(moment(30));
+            assert_eq!(stand.painted() == painted, next == Content::Gone);
+        }
+    });
 }
 
 #[test]
 fn a_hidden_window_takes_no_steps() {
     let _guard = exclusive();
-    let whole = fresh(Content::Two, 2., moment(26));
-    let mut stand = Stand::new(Content::Two, 2.);
-    (1..=2).for_each(|step| stand.pass(moment(step)));
-    let platform = stand.cx.platform().window(stand.window).unwrap();
-    platform.simulate_visibility_change(gpui::WindowVisibility::Hidden);
-    stand.pass(moment(3));
-    let hidden = stand.painted();
-    (4..=25).for_each(|step| stand.pass(moment(step)));
-    assert_eq!(stand.painted(), hidden, "a hidden window draws no steps");
-    platform.simulate_visibility_change(gpui::WindowVisibility::Visible);
-    stand.pass(moment(26));
-    assert!(stand.pixels() == whole, "after it was hidden");
+    each_mark(|scale| {
+        let whole = fresh(Content::Two, scale, moment(26));
+        let mut stand = Stand::new(Content::Two, scale);
+        (1..=2).for_each(|step| stand.pass(moment(step)));
+        let platform = stand.cx.platform().window(stand.window).unwrap();
+        platform.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        stand.pass(moment(3));
+        let hidden = stand.painted();
+        (4..=25).for_each(|step| stand.pass(moment(step)));
+        assert_eq!(stand.painted(), hidden, "a hidden window draws no steps");
+        platform.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        stand.pass(moment(26));
+        assert!(stand.pixels() == whole, "after it was hidden");
+    });
 }
 
 #[test]
 fn a_new_device_and_a_new_size_paint_everything_again() {
     let _guard = exclusive();
-    let whole = fresh(Content::Two, 2., moment(28));
-    let mut stand = Stand::new(Content::Two, 2.);
-    (1..=27).for_each(|step| stand.pass(moment(step)));
-    let staged = stand.painted().0;
-    TEST_TIME.set(Some(moment(28)));
-    stand.cx.executor().advance_clock(Duration::from_secs_f64(EVERY));
-    stand.cx.run_until_parked();
-    stand.tick(RequestFrameOptions { force_render: true, ..Default::default() });
-    assert_eq!(stand.painted().0, staged);
-    assert!(stand.pixels() == whole, "with a new graphics device");
-    stand.cx.platform().window(stand.window).unwrap().simulate_resize(size(px(140.), px(90.)));
-    stand.pass(moment(29));
-    assert_eq!(stand.painted().0, staged + 1, "a new size is a new frame");
+    each_mark(|scale| {
+        let whole = fresh(Content::Two, scale, moment(28));
+        let mut stand = Stand::new(Content::Two, scale);
+        (1..=27).for_each(|step| stand.pass(moment(step)));
+        let staged = stand.painted().0;
+        TEST_TIME.set(Some(moment(28)));
+        stand.cx.executor().advance_clock(Duration::from_secs_f64(EVERY));
+        stand.cx.run_until_parked();
+        stand.tick(RequestFrameOptions { force_render: true, ..Default::default() });
+        assert_eq!(stand.painted().0, staged);
+        assert!(stand.pixels() == whole, "with a new graphics device");
+        stand.cx.platform().window(stand.window).unwrap().simulate_resize(size(px(140.), px(90.)));
+        stand.pass(moment(29));
+        assert_eq!(stand.painted().0, staged + 1, "a new size is a new frame");
+    });
 }
 
 #[test]
 fn every_step_is_staged_while_a_screen_reader_listens() {
     let _guard = exclusive();
-    let mut stand = Stand::new(Content::Bare, 1.);
-    let before = stand.painted();
-    gpui::VisualTestContext::from_window(stand.window, &stand.cx).simulate_accessibility_activation();
-    stand.repaint();
-    (1..=4).for_each(|step| stand.pass(moment(step)));
-    assert!(stand.painted().0 - before.0 >= 5);
+    each_mark(|scale| {
+        let mut stand = Stand::new(Content::Bare, scale);
+        let before = stand.painted();
+        gpui::VisualTestContext::from_window(stand.window, &stand.cx).simulate_accessibility_activation();
+        stand.repaint();
+        (1..=4).for_each(|step| stand.pass(moment(step)));
+        assert!(stand.painted().0 - before.0 >= 5);
+    });
+}
+
+#[test]
+fn a_part_is_drawn_again_as_often_as_it_asks() {
+    let _guard = exclusive();
+    for (wait, steps) in [(0., 240), (1. / 60., 120), (EVERY, 48)] {
+        WAIT.set(Some(wait));
+        let mut stand = Stand::new(Content::Bare, 1.);
+        let before = stand.painted();
+        for frame in 1..=240 {
+            TEST_TIME.set(Some(10. + f64::from(frame) / 120.));
+            stand.cx.executor().advance_clock(Duration::from_secs_f64(1. / 120.));
+            stand.cx.run_until_parked();
+            stand.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+        }
+        let after = stand.painted();
+        assert_eq!((after.0 - before.0, after.1 - before.1), (0, steps), "every {wait} s");
+    }
+    WAIT.set(None);
+}
+
+#[test]
+fn a_part_that_ends_leaves_a_window_at_rest() {
+    let _guard = exclusive();
+    for wait in [EVERY, 1. / 60.] {
+        (WAIT.set(Some(wait)), ENDS.set(moment(3)));
+        let whole = fresh(Content::Bare, 1., moment(3));
+        let mut stand = Stand::new(Content::Bare, 1.);
+        let staged = stand.painted().0;
+        (1..=2).for_each(|step| stand.pass(moment(step)));
+        assert_eq!(stand.painted().0, staged, "every {wait} s");
+        stand.pass(moment(3));
+        let ended = stand.painted();
+        assert_eq!(ended.0, staged + 1, "every {wait} s");
+        (4..=60).for_each(|step| stand.pass(moment(step)));
+        assert!(stand.pixels() == whole, "every {wait} s");
+        assert_eq!(stand.painted(), ended, "every {wait} s");
+    }
+    (WAIT.set(None), ENDS.set(f64::INFINITY));
+}
+
+#[test]
+fn a_part_leaves_the_pace_of_the_frames_beside_it() {
+    let _guard = exclusive();
+    for wait in [EVERY, 1. / 60.] {
+        WAIT.set(Some(wait));
+        let mut stand = Stand::new(Content::Paced, 1.);
+        let before = stand.painted();
+        (1..=60).for_each(|step| stand.pass(moment(step)));
+        let after = stand.painted();
+        assert_eq!((after.0 - before.0, after.1 - before.1), (20, 60), "every {wait} s");
+    }
+    WAIT.set(None);
+}
+
+#[test]
+fn an_equal_frame_hands_its_parts_on() {
+    let _guard = exclusive();
+    for wait in [EVERY, 1. / 60.] {
+        WAIT.set(Some(wait));
+        let whole = fresh(Content::Two, 1., moment(1));
+        let mut stand = Stand::new(Content::Two, 1.);
+        let before = stand.painted();
+        loom_host_redraw();
+        stand.cx.update_window(stand.window, |_, window, cx| settle(window, cx)).unwrap();
+        stand.tick(RequestFrameOptions { bypass_inactive_throttling: true, ..Default::default() });
+        assert_eq!((stand.painted().0, stand.painted().1), (before.0 + 1, before.1), "every {wait} s");
+        stand.pass(moment(1));
+        assert_eq!(stand.painted().0, before.0 + 1, "every {wait} s");
+        assert!(stand.pixels() == whole, "every {wait} s");
+    }
+    WAIT.set(None);
 }
 
 impl Stand {
@@ -863,4 +1036,80 @@ fn randomized_in_group_gradient_and_dual_edits_match_whole_frames() {
         }
         assert!(kept > 50, "scale {scale}: kept only {kept}");
     }
+}
+
+const GREEN: [u8; 3] = [0x00, 0xc8, 0x53];
+const RED: [u8; 3] = [0xff, 0x17, 0x44];
+
+fn marked(pixels: &[u8], plain: &[u8], width: usize) -> Option<([usize; 4], [u8; 3])> {
+    let changed = pixels.as_chunks::<4>().0.iter().zip(plain.as_chunks::<4>().0).enumerate().filter(|(_, (pixel, plain))| pixel != plain);
+    let area = changed.map(|(at, _)| [at % width, at / width, at % width + 1, at / width + 1]).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
+    let [b, g, r, _] = pixels.as_chunks::<4>().0[area[1] * width + area[0]];
+    Some((area, [r, g, b]))
+}
+
+#[test]
+fn a_blinking_block_is_marked_alone_and_a_whole_frame_around_the_window() {
+    let _guard = exclusive();
+    let still: Vec<Part> = (0..60).map(|at| Part::Block([(at % 10) as f32 * 11., (at / 10) as f32 * 12., 9., 9.], 2., 0x3390ec80)).collect();
+    let caret = [&still[..40], &[Part::Block([30., 30., 2., 14.], 0., 0xff0000ff)], &still[40..]].concat();
+    let other: Vec<Part> = still.iter().rev().copied().collect();
+    let plain = [&still, &caret, &other].map(|parts| whole(parts, 2.));
+    PARTS.set(still.clone());
+    SHOWS_DAMAGE.set(true);
+    let mut stand = Stand::new(Content::Parts, 2.);
+    let (window, part) = (Some(([0, 0, 240, 180], RED)), Some(([56, 56, 68, 92], GREEN)));
+    assert_eq!(marked(&stand.pixels(), &plain[0], 240), window, "the first frame");
+    let frames = [(&caret, &plain[1], window, "everything around it is painted once"), (&still, &plain[0], part, "gone"), (&caret, &plain[1], part, "shown"), (&other, &plain[2], window, "everything changed")];
+    for (parts, plain, mark, name) in frames {
+        stand.change(parts);
+        assert_eq!(marked(&stand.pixels(), plain, 240), mark, "{name}");
+    }
+}
+
+#[test]
+fn a_block_that_left_is_marked_once_beside_a_turning_wheel() {
+    let _guard = exclusive();
+    let still: Vec<Part> = (0..64).map(|at| Part::Block([(at % 10) as f32 * 11., 28. + (at / 10) as f32 * 9., 8., 7.], 2., 0x3390ec80)).collect();
+    let caret = [&[Part::Wheel(10., 8.)], &still[..], &[Part::Block([96., 70., 2., 14.], 0., 0xff0000ff)]].concat();
+    let bare = &caret[..caret.len() - 1];
+    let plain = [(1, &caret[..]), (1, bare), (2, bare)].map(|(step, parts)| whole_at(parts, 1., moment(step)));
+    PARTS.set(caret.clone());
+    SHOWS_DAMAGE.set(true);
+    let mut stand = Stand::new(Content::Parts, 1.);
+    let seen = |stand: &mut Stand, plain| marked(&stand.pixels(), plain, 120).unwrap();
+    stand.pass(moment(1));
+    assert_eq!(seen(&mut stand, &plain[0]), ([0, 0, 120, 90], RED));
+    for (parts, plain) in [(bare, &plain[1]), (&caret, &plain[0]), (bare, &plain[1])] {
+        stand.change(parts);
+        let (area, color) = seen(&mut stand, plain);
+        assert!(area[3] > 80, "{area:?} {color:?}");
+    }
+    assert_eq!(seen(&mut stand, &plain[1]).1, GREEN);
+    let staged = stand.painted().0;
+    stand.pass(moment(2));
+    let (area, color) = seen(&mut stand, &plain[2]);
+    assert_eq!((stand.painted().0, color), (staged, GREEN));
+    assert!(area[2] < 60 && area[3] < 40, "{area:?}");
+}
+
+#[test]
+fn a_moving_part_is_marked_where_it_is_now() {
+    let _guard = exclusive();
+    WAIT.set(Some(EVERY));
+    let plain: Vec<_> = (1..=8).map(|step| fresh(Content::Bare, 1., moment(step))).collect();
+    SHOWS_DAMAGE.set(true);
+    let mut stand = Stand::new(Content::Bare, 1.);
+    let staged = stand.painted().0;
+    stand.pass(moment(1));
+    for (step, shots) in (2..).zip(plain.windows(2)) {
+        stand.pass(moment(step));
+        let (mark, color) = marked(&stand.pixels(), &shots[1], 120).unwrap();
+        let (change, _) = marked(&shots[0], &shots[1], 120).unwrap();
+        let is_around = mark[0] <= change[0] && mark[1] <= change[1] && mark[2] >= change[2] && mark[3] >= change[3];
+        let is_close = mark.iter().zip(change).all(|(mark, change)| mark.abs_diff(change) < 15);
+        assert!(color == GREEN && is_around && is_close, "step {step}: {mark:?} around {change:?}");
+    }
+    assert_eq!(stand.painted().0, staged);
+    WAIT.set(None);
 }

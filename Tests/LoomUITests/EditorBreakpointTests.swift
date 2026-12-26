@@ -16,12 +16,8 @@ final class EditorBreakpointTests: XCTestCase {
     func testRecompilingKeepsTheMenuAndBindsTheNewAction() throws {
         guard LoomDiagnostics.isAvailable else { return }
         _ = NSApplication.shared
-        let previous = LoomCompilation.compile
-        let previousModules = LoomCompilation.compileWithModules
-        defer {
-            LoomCompilation.compile = previous
-            LoomCompilation.compileWithModules = previousModules
-        }
+        let compilers = (LoomCompilation.compile, LoomCompilation.compileWithModules)
+        defer { (LoomCompilation.compile, LoomCompilation.compileWithModules) = compilers }
         LoomCompilation.useInProcessCompiler()
         let source = """
         state total = 0

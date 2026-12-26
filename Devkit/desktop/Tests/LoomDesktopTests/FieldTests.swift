@@ -183,22 +183,18 @@ final class FieldTests: DesktopTextTestCase {
             (".limit(3)", [("a", ["12a"]), ("abc", ["12a"]), ("b", ["12a", "12b"]), ("cde", ["12a", "12b"])], ["12a", "12b", "12c"])
         ]
         for (modifier, drafts, committed) in cases {
-            let screen = try make("""
+            let screen = try open("""
             state amount = "12"
             VStack { TextField("Amount", text: $amount).id("amount")\(modifier).onChange { emit("changed", amount) } }
             """, size: CGSize(width: 300, height: 100))
-            var session: UInt64?, changes: [String] = []
-            screen.onFieldSync = { field, _ in session = field?.editor.sessionID }
-            screen.hear { _, args in changes.append(args.map(\.text).joined()) }
-            screen.frame(screen.size, scale: 1, time: 0)
             XCTAssertTrue(screen.focus(on: "amount"))
-            let id = UInt32(try XCTUnwrap(session))
+            let id = try XCTUnwrap(screen.painter.field).session
             for (draft, expected) in drafts {
                 screen.edit(1, session: id, range: nil, text: draft, selected: nil)
-                XCTAssertEqual(changes, expected, "\(modifier) \(draft)")
+                XCTAssertEqual(events, expected.map { "changed \($0)" }, "\(modifier) \(draft)")
             }
             screen.edit(2, session: id, range: nil, text: "", selected: nil)
-            XCTAssertEqual(changes, committed, modifier)
+            XCTAssertEqual(events, committed.map { "changed \($0)" }, modifier)
         }
     }
 
@@ -944,9 +940,23 @@ final class FieldTests: DesktopTextTestCase {
         let (screen, field) = try directionScreen("שלום לכולם")
         field.edit.place(0)
         screen.key("left", modifiers: 18)
-        XCTAssertEqual(field.edit.caret, 4)
+        XCTAssertEqual(field.edit.caret, LoomSystem.current == .windows ? 5 : 4)
         screen.key("right", modifiers: 18)
         XCTAssertEqual(field.edit.caret, 0)
+    }
+
+    func testAWordGoesWithTheSpaceBehindItOnWindowsOnly() throws {
+        let windows = LoomSystem.current == .windows, (screen, field) = try noteScreen("one two three", kind: "SearchField")
+        field.edit.place(0)
+        screen.key("right", modifiers: 18)
+        XCTAssertEqual(field.edit.caret, windows ? 4 : 3)
+        screen.key("right", modifiers: 19)
+        XCTAssertEqual(field.edit.selected, windows ? "two " : " two")
+        field.edit.place(0)
+        screen.key("delete", modifiers: 18)
+        XCTAssertEqual(field.edit.text, windows ? "two three" : " two three")
+        screen.key("z", modifiers: 16)
+        XCTAssertEqual(field.edit.text, "one two three")
     }
 
     private func stepsStrayingFromWhatIsSeen(_ screen: Screen, _ field: Field) throws -> [String] {

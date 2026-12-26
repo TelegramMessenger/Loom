@@ -90,16 +90,6 @@ enum AsciiColor {
     static func oklab(_ rgb: F3) -> F3 { fromLinear(linear(rgb)) }
 
     @inline(__always)
-    static func fromLinearL(_ rgb: F3) -> Float {
-        if rgb == .zero { return 0 }
-        let r = rgb.x, g = rgb.y, b = rgb.z
-        let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b)
-        let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b)
-        let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b)
-        return 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s
-    }
-
-    @inline(__always)
     static func fromLinear(_ rgb: F3) -> F3 {
         if rgb == .zero { return .zero }
         let r = rgb.x, g = rgb.y, b = rgb.z

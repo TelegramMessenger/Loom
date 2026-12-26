@@ -32,11 +32,6 @@ public extension Loom3D {
     }
 
     static var headless = false
-
-    static var forceNoMetal: Bool {
-        get { Metal3D.disabled }
-        set { Metal3D.disabled = newValue }
-    }
 }
 
 public struct LoomSceneStats {
