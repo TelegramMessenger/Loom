@@ -339,3 +339,17 @@ fn double(s: &str) -> Option<f64> {
     let x = if bits == 0 { 0. } else { mantissa * 2f64.powi(power.clamp(-512, 512) as i32) };
     Some(if s.starts_with('-') { -x } else { x })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn integer_conversion_stops_at_both_endpoints() {
+        let limit: f64 = 9.2e18;
+        for sign in [-1., 1.] {
+            assert_eq!(Double(sign * limit).as_int(), None);
+            assert_eq!(Double(sign * limit.next_down()).as_int(), Some((sign * limit.next_down()) as i64));
+        }
+    }
+}

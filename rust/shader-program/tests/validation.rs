@@ -285,3 +285,36 @@ fn a_loop_of_no_rounds_never_hides_the_work_of_the_other_branch() {
     assert!(cost(never(), vec![Stmt::Result(Some(Expr::Call(0, vec![])))]) > 1000.);
     assert!(cost(vec![Stmt::Result(Some(Expr::Call(0, vec![])))], never()) > 1000.);
 }
+
+#[test]
+fn a_shape_orders_keys_by_their_composed_text() {
+    let mut bytes = b"\x02\x03e\xcc\x81\x01f\x01\x02\x00\x01\x00".to_vec();
+    assert!(Program::decode(&bytes).unwrap_err().ends_with("shape keys not sorted"));
+    bytes.swap(9, 10);
+    assert_eq!(Program::decode(&bytes).unwrap_err(), "not a Loom shader program");
+}
+
+#[test]
+fn swizzles_check_indices_and_unique_destinations_even_when_types_match() {
+    let rhs = Expr::Construct(Type::FLOAT2, vec![Expr::Float(0.)]);
+    let assign = |lanes| Stmt::Assign(0, vec![PathStep::Swizzle(lanes)], rhs.clone());
+    let test = |s| program(vec![Type::FLOAT4], vec![s]).validate();
+    assert!(test(assign(vec![0, 1])).is_ok());
+    assert_eq!(test(assign(vec![0, 0])).unwrap_err(), "bad shader assignment");
+    let p = program(vec![], vec![]);
+    let read = |i| p.type_of(&Expr::Swizzle(Box::new(rhs.clone()), vec![i]), 0);
+    assert_eq!(read(1), Ok(Type::FLOAT));
+    assert_eq!(read(2).unwrap_err(), "bad shader expression");
+}
+
+#[test]
+fn the_last_bit_of_a_limit_is_checked_before_conversion() {
+    let mut bytes = vec![0x80; 9];
+    bytes.push(2);
+    assert_eq!(Program::decode(&bytes).unwrap_err(), "loom decode error at 10: varint overflow");
+    let biggest = f32::MAX as f64;
+    for n in [biggest.next_up(), -biggest.next_up()] {
+        let e = List(vec![Int(3), List(vec![Int(0), Value::Double(n)])]);
+        assert_eq!(Program::from_value(&value(vec![e], 0, 1)).unwrap_err(), "bad shader float");
+    }
+}

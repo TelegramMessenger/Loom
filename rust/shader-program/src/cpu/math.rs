@@ -37,11 +37,6 @@ fn bits(x: i32) -> f32 {
     f32::from_bits(x as u32)
 }
 
-#[inline]
-fn first_nan(x: f32, value: f32) -> f32 {
-    if x.is_nan() { f32::from_bits(x.to_bits() | 0x400000) } else { value }
-}
-
 impl Kernel {
     pub(super) fn active_only(self) -> bool {
         use I::*;
@@ -129,9 +124,9 @@ impl Kernel {
             Convert(S::Int, S::Float) => one!(|x| signed(x) as f32),
             Convert(S::Uint, S::Float) => one!(|x: f32| x.to_bits() as f32),
             Convert(_, _) => r[dst] = r[a],
-            Binary(B::Add, S::Float) => two!(|x, y| first_nan(x, x + y)),
+            Binary(B::Add, S::Float) => two!(|x, y| x + y),
             Binary(B::Subtract, S::Float) => two!(|x, y| x - y),
-            Binary(B::Multiply, S::Float) => two!(|x, y| first_nan(x, x * y)),
+            Binary(B::Multiply, S::Float) => two!(|x, y| x * y),
             Binary(B::Divide, S::Float) => two!(|x, y| x / y),
             Binary(B::Add, _) => int!(i32::wrapping_add),
             Binary(B::Subtract, _) => int!(i32::wrapping_sub),
@@ -262,10 +257,7 @@ pub(super) fn geometry<const N: usize>(r: &mut [Lanes<N>], dst: usize, k: I, [a,
         for j in 0..3 {
             let x = (j + 1) % 3;
             let y = (j + 2) % 3;
-            r[dst + j] = std::array::from_fn(|i| {
-                first_nan(r[a + x][i], r[a + x][i] * r[b + y][i])
-                    - first_nan(if j == 1 { r[b + x][i] } else { r[a + y][i] }, r[a + y][i] * r[b + x][i])
-            });
+            r[dst + j] = std::array::from_fn(|i| r[a + x][i] * r[b + y][i] - r[a + y][i] * r[b + x][i]);
         }
         return;
     }
@@ -284,9 +276,9 @@ pub(super) fn geometry<const N: usize>(r: &mut [Lanes<N>], dst: usize, k: I, [a,
                 let d = x[i] - y[i];
                 d * d
             } else {
-                first_nan(y[i], x[i] * y[i])
+                x[i] * y[i]
             };
-            dot[i] = first_nan(dot[i], dot[i] + product);
+            dot[i] += product;
         }
     }
     match k {

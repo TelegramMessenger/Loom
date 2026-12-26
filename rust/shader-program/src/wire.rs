@@ -175,10 +175,10 @@ impl<'a> Reader<'a> {
                 return Err(self.error("bad shape"));
             }
             left -= n;
-            let mut keys = Vec::new();
+            let mut keys: Vec<&str> = Vec::new();
             for _ in 0..n {
                 let key = self.string()?;
-                if keys.last().is_some_and(|&prev| prev >= key) {
+                if keys.last().is_some_and(|&prev| !loom_strings::less(prev, key)) {
                     return Err(self.error("shape keys not sorted"));
                 }
                 keys.push(key);
