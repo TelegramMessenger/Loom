@@ -95,7 +95,11 @@ public struct LoomScreenResolver {
     public static var versioning: LoomOverrideVersioning?
 
     public var directory: URL?
-    public var prelude: String?
+    private var loadPrelude: () -> String?
+    public var prelude: String? {
+        get { loadPrelude() }
+        set { loadPrelude = { newValue } }
+    }
     public var libraries: LoomLibraries = .standard
     public var signer: LoomOverrideSigner?
     public var requireSignatures = false
@@ -111,9 +115,9 @@ public struct LoomScreenResolver {
 
     public var overrideLibraries: LoomLibraries { refusesSensitive ? libraries.refusingSensitive() : libraries }
 
-    public init(directory: URL?, prelude: String?, signer: LoomOverrideSigner? = nil, requireSignatures: Bool = false) {
+    public init(directory: URL?, prelude: @autoclosure @escaping () -> String?, signer: LoomOverrideSigner? = nil, requireSignatures: Bool = false) {
         self.directory = directory
-        self.prelude = prelude
+        self.loadPrelude = prelude
         self.signer = signer
         self.requireSignatures = requireSignatures
     }

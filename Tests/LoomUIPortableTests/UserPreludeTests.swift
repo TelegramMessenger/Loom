@@ -95,7 +95,7 @@ final class UserPreludeTests: XCTestCase {
     }
 
     func resolver(_ store: LoomUserPrelude? = nil) -> LoomScreenResolver {
-        var resolver = LoomScreenResolver(directory: directory, prelude: prelude, signer: LoomOverrideSigner { [key] in key }, requireSignatures: true)
+        var resolver = LoomScreenResolver(directory: directory, prelude: self.prelude, signer: LoomOverrideSigner { [key] in key }, requireSignatures: true)
         resolver.libraries = Self.libraries()
         resolver.grantsAppAccess = true
         resolver.userPrelude = store
@@ -130,6 +130,19 @@ final class UserPreludeTests: XCTestCase {
 
     func writeComponents(_ source: String) throws {
         try resolver().writeComponents(source)
+    }
+
+    func testOnlyCompilingAnOverrideNeedsThePrelude() throws {
+        var requests = 0
+        func load() -> String? {
+            requests += 1
+            return nil
+        }
+        let resolver = LoomScreenResolver(directory: nil, prelude: load())
+        _ = resolver.resolve(id: "title", bundled: try LoomCompiler.compile("Text(1)"))
+        XCTAssertEqual(requests, 0)
+        _ = try resolver.compileOverride(id: "title", data: Data("Text(2)".utf8))
+        XCTAssertEqual(requests, 1)
     }
 
     func testAChangedModuleReplacesTheDecodedScreen() throws {
@@ -551,9 +564,9 @@ final class UserPreludeTests: XCTestCase {
     }
 
     func testWithoutAnInstallKeyCopiesAreSignedForThisSessionOnly() throws {
-        try LoomScreenResolver(directory: directory, prelude: prelude).writeComponents("let pageInset = 40")
+        try LoomScreenResolver(directory: directory, prelude: self.prelude).writeComponents("let pageInset = 40")
         func keyless(_ store: LoomUserPrelude) -> LoomScreenResolver {
-            var resolver = LoomScreenResolver(directory: directory, prelude: prelude, signer: LoomOverrideSigner { nil })
+            var resolver = LoomScreenResolver(directory: directory, prelude: self.prelude, signer: LoomOverrideSigner { nil })
             resolver.libraries = Self.libraries()
             resolver.grantsAppAccess = true
             resolver.userPrelude = store

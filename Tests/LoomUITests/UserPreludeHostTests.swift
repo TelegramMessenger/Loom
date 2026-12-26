@@ -63,7 +63,7 @@ final class UserPreludeHostTests: XCTestCase {
     }
 
     func resolver(_ store: LoomUserPrelude? = nil) -> LoomScreenResolver {
-        var resolver = LoomScreenResolver(directory: directory, prelude: prelude, signer: LoomOverrideSigner { [key] in key }, requireSignatures: true)
+        var resolver = LoomScreenResolver(directory: directory, prelude: self.prelude, signer: LoomOverrideSigner { [key] in key }, requireSignatures: true)
         resolver.libraries = OverrideAccessTests.libraries()
         resolver.grantsAppAccess = true
         resolver.userPrelude = store

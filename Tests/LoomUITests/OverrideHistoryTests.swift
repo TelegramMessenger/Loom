@@ -35,12 +35,6 @@ final class OverrideHistoryTests: XCTestCase {
         super.tearDown()
     }
 
-    func tempDir() -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("loom-history-\(UUID().uuidString)")
-        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
-        return url
-    }
-
     func testPreviewWithoutScenarioActionsDeliversZeroDelayMocks() throws {
         let root = tempDir()
         defer { try? FileManager.default.removeItem(at: root) }

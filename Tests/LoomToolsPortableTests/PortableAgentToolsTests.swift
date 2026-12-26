@@ -527,7 +527,7 @@ final class PortableAgentToolsTests: XCTestCase {
         let homeURL = repo.appendingPathComponent(screenPath("shop.home"))
         var context = LoomUIContext(theme: .light, localize: { $0 })
         context.libraries = LoomPortableCheck.buildRegistry(profile: profile, libraries: [])
-        let host = DraftHost(resolver: LoomScreenResolver(directory: overrides, prelude: profile.prelude),
+        let host = DraftHost(resolver: LoomScreenResolver(directory: overrides, prelude: self.profile.prelude),
                              bundled: { ["shop.home": homeURL] }, overrides: overrides, vocabulary: .init(),
                              context: { context }, strings: { [:] })
         let tools = LoomEditingTools(editing: host)
