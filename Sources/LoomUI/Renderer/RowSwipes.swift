@@ -44,7 +44,7 @@ final class RowSwipe: LoomRowSwipe<SwipeOption> {
 final class RowSwipes {
     private enum Gesture {
         case row
-        case drag(Element, LoomSwipeSamples)
+        case drag(LoomSwipeDragSession)
         case view(Element, CGFloat)
     }
 
@@ -139,10 +139,9 @@ final class RowSwipes {
         }
         guard LoomSwipeOptionLists.allowsDrag(fields, direction: dx, rightToLeft: e.rightToLeft) else { return false }
         shut()
-        var samples = LoomSwipeSamples()
-        samples.add(0, at: now)
-        gesture = .drag(e, samples)
-        report(e, samples, "began", now)
+        let drag = LoomSwipeDragSession(width: e.frame.width) { e }
+        gesture = .drag(drag)
+        drag.begin(at: now, perform: perform)
         move(by: wheel)
         return true
     }
@@ -158,10 +157,8 @@ final class RowSwipes {
         case .row:
             guard let swipe = open else { return gesture = nil }
             _ = swipe.run.drag(to: swipe.run.samples.translation + turned(dx), sampledAt: now, now: now, reduceMotion: reducesMotion())
-        case .drag(let e, var samples):
-            samples.add(samples.translation + turned(dx), at: now)
-            gesture = .drag(e, samples)
-            report(e, samples, "changed", now)
+        case let .drag(drag):
+            drag.move(turned(dx), relative: true, at: now, perform: perform)
         case let .view(e, moved): gesture = .view(e, moved + dx)
         case nil: break
         }
@@ -176,7 +173,7 @@ final class RowSwipes {
         case .row:
             guard let swipe = open else { return }
             if swipe.run.lift(at: swipe.run.samples.translation, sampledAt: now, now: now, cancelled: cancelled, animated: !reducesMotion()), let option = swipe.primary { deliver(swipe, option) }
-        case let .drag(e, samples): report(e, samples, cancelled ? "cancelled" : "ended", now)
+        case let .drag(drag): drag.finish(cancelled: cancelled, at: now, perform: perform)
         case let .view(e, moved):
             guard !cancelled, abs(moved) > 50, !e.style.disabled, let action = e.style.onSwipe else { return }
             perform(action, e, [.int((moved > 0) != e.rightToLeft ? -1 : 1)])
@@ -307,11 +304,6 @@ final class RowSwipes {
         case .close: settle(swipe)
         }
         if let action = e.style.onReveal { perform(action, e, [.string(option.id)]) }
-    }
-
-    private func report(_ e: Element, _ samples: LoomSwipeSamples, _ phase: String, _ now: Double) {
-        guard let action = e.style.onReveal else { return }
-        perform(action, e, [LoomSwipeSamples.report(phase: phase, translation: samples.translation, velocity: samples.velocity(at: now), width: e.frame.width, rightToLeft: e.rightToLeft)])
     }
 
     func title(_ option: SwipeOption, inside: Bool) -> TextBlock {
