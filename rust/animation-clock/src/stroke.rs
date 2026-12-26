@@ -18,6 +18,7 @@ impl Easing {
         (finite && (0.0..=1.0).contains(&x1) && (0.0..=1.0).contains(&x2)).then_some(Self { x1, y1, x2, y2 })
     }
 
+    #[inline]
     pub fn value(&self, progress: f64) -> f64 {
         bezier(self.x1, self.y1, self.x2, self.y2, progress)
     }
@@ -31,6 +32,7 @@ pub enum Segment {
 }
 
 impl Segment {
+    #[inline]
     pub fn progress(&self, time: f64, start: f64, end: f64) -> f64 {
         match self {
             Self::Hold => {

@@ -8,7 +8,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description="Run the Swift and the Rust clock benchmarks alternately on one core and print the medians.")
 parser.add_argument("out", type=Path, help="directory for build products")
 parser.add_argument("--runs", type=int, default=3)
-parser.add_argument("--core", default=str(max(os.sched_getaffinity(0))), help="core for taskset")
+parser.add_argument("--core", default=str(min(os.sched_getaffinity(0))), help="core for taskset")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
@@ -28,7 +28,12 @@ subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manife
 
 
 def run(program):
-    done = subprocess.run(["taskset", "-c", args.core, program], capture_output=True, text=True, check=True)
+    done = subprocess.run(["taskset", "-c", args.core, program], capture_output=True, text=True)
+    if done.returncode and "affinity" in done.stderr:
+        print("could not pin to core", args.core, ": running without taskset")
+        done = subprocess.run([program], capture_output=True, text=True)
+    if done.returncode:
+        raise SystemExit(f"{program.name} stopped with {done.returncode}: {done.stderr[:400]}")
     rows = {}
     for line in done.stdout.splitlines():
         name, *rest = [part.strip() for part in line.split("|")]

@@ -188,7 +188,7 @@ fn main() {
     }
     let mut rng = Rng(79);
     let keys: Vec<Key> = (0..=1000).map(|n| Key { at: n as f64 / 1000.0, value: rng.unit() }).collect();
-    let track = ScalarTrack { values: Values::Keyframes(keys), duration: 2.0, curve: Curve::EaseInOut, repeats: true };
+    let track = ScalarTrack::new(Values::Keyframes(keys), 2.0, Curve::EaseInOut, true);
     let (spent, sum) = timed(|| (0..2_000_000).map(|i| track.sample(i as f64 * 0.00137).unwrap_or(0.0)).sum());
     println!("scalar track 2000000 samples (1001 keys) | {:.1} ns each | sum {sum:.3}", spent / 2e6 * 1e9);
     let times: Vec<f64> = (0..=1000).map(|n| n as f64 / 1000.0).collect();

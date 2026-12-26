@@ -129,7 +129,7 @@ fn track(mut fields: Fields, out: &mut String) -> Result<(), Box<dyn std::error:
         let count = fields.count()?;
         Values::Keyframes((0..count).map(|_| Ok(Key { at: fields.number()?, value: fields.number()? })).collect::<Result<_, Box<dyn std::error::Error>>>()?)
     };
-    let track = ScalarTrack { values, duration, curve, repeats };
+    let track = ScalarTrack::new(values, duration, curve, repeats);
     flag(out, track.is_valid());
     for elapsed in fields.numbers()? {
         optional(out, track.sample(elapsed));

@@ -193,6 +193,7 @@ impl Timing {
     }
 }
 
+#[inline]
 pub fn bezier(x1: f64, y1: f64, x2: f64, y2: f64, x: f64) -> f64 {
     if x.is_nan() || x <= 0.0 {
         return 0.0;

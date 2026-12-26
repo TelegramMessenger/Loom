@@ -43,14 +43,25 @@ pub enum Values {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScalarTrack {
-    pub values: Values,
-    pub duration: f64,
-    pub curve: Curve,
-    pub repeats: bool,
+    values: Values,
+    duration: f64,
+    curve: Curve,
+    repeats: bool,
+    valid: bool,
 }
 
 impl ScalarTrack {
+    pub fn new(values: Values, duration: f64, curve: Curve, repeats: bool) -> Self {
+        let mut track = Self { values, duration, curve, repeats, valid: false };
+        track.valid = track.checked();
+        track
+    }
+
     pub fn is_valid(&self) -> bool {
+        self.valid
+    }
+
+    fn checked(&self) -> bool {
         let ok = self.duration.is_finite() && self.duration > 0.0;
         if !ok {
             return false;
