@@ -89,7 +89,7 @@ final class TextEditorLayoutsTests: XCTestCase {
         }
     }
 
-    private func turns(_ text: String) -> Bool { text.unicodeScalars.contains(where: LoomBidiLine.isRightToLeft) }
+    private func turns(_ text: String) -> Bool { text.unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript) }
 
     private func isWrapped(_ editor: Editor) -> Bool {
         let text = editor.string as NSString

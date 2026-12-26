@@ -271,7 +271,9 @@ struct FieldLayout {
         showsHint = edit.text.isEmpty && prefix == 0
         let wrapped = Field.wraps(e, empty: showsHint)
         let plain = CGRect(x: e.rightToLeft ? edge : inset, y: 0, width: max(0, e.frame.width - edge - inset), height: e.frame.height)
-        mirrored = e.rightToLeft && !multiline && (e.kind == .searchField || e.kind == .tokenField || e.style.textAlign == .end)
+        let isSearch = e.kind == .searchField || e.kind == .textField && type.alignsTextFieldsByWritingDirection
+        mirrored = !multiline && (isSearch && !showsHint ? edit.marked?.lowerBound != 0 && LoomTextDirection.startsRightToLeft(edit.committedText)
+            : e.rightToLeft && (e.kind == .searchField || e.kind == .tokenField || e.style.textAlign == .end))
         block = Field.block(e, type, width: plain.width, text: edit.text)
         search = e.kind == .searchField ? SearchLayout(e, block: block, images: type.images, focused: field != nil || texts.search(e) != nil, hasText: !edit.text.isEmpty) : nil
         area = search?.area ?? (e.kind == .tokenField ? type.tokens(e).area(e) : plain)
@@ -519,4 +521,11 @@ struct FieldLayout {
     }
 
     var page: Int { LoomTextEdit.linesPerPage(height: Double(area.height) - Field.margin * 2, lineHeight: block.height) }
+}
+
+extension Screen {
+    public var alignsTextFieldsByWritingDirection: Bool {
+        get { type.alignsTextFieldsByWritingDirection }
+        set { type.alignsTextFieldsByWritingDirection = newValue }
+    }
 }

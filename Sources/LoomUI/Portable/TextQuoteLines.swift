@@ -2,10 +2,6 @@ import Foundation
 import LoomCore
 
 extension TextSystem {
-    static let quoteRadius = TextQuoteMetrics.radius
-    static let quoteBar = TextQuoteMetrics.bar
-    static let quoteHeaderBar = TextQuoteMetrics.headerBar
-
     static func quotedLines(_ breaker: LoomTypesetter.Breaker, text: LoomCoreTextBackend.Label, width: CGFloat, limit: Int, quotes: [(range: NSRange, quote: LoomQuote)], lineHeight: CGFloat, spacing: CGFloat, truncation: Int, attrs: LoomCoreTextBackend.Style, font: FontSpec, theme: LoomTheme) -> (lines: [LoomShapedLine], origins: [CGPoint], width: CGFloat, height: CGFloat, truncated: Bool, boxes: [TextQuote], source: LoomShapedLine?) {
         let headers = quoteHeaderLines(quotes, font: font, theme: theme)
         let lift = attrs.font.map { LoomTextBaseline.lift($0, lineHeight: lineHeight, spacing: spacing) } ?? 0

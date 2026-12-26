@@ -85,22 +85,3 @@ public struct LoomTextLine: Equatable {
         self.glyphCount = glyphCount
     }
 }
-
-public protocol LoomTextPalette {
-    var identity: Int { get }
-}
-
-public protocol LoomTextLayout: AnyObject {
-    var size: CGSize { get }
-    var lineHeight: CGFloat { get }
-    var lineGeometry: [LoomTextLine] { get }
-    var truncated: Bool { get }
-    func characterIndex(at point: CGPoint) -> Int?
-    func offset(ofCharacter index: Int) -> CGPoint?
-}
-
-public protocol LoomTextBackend: AnyObject {
-    func layout(_ request: LoomTextRequest, palette: LoomTextPalette) -> LoomTextLayout?
-    func lineHeight(_ font: FontSpec, palette: LoomTextPalette) -> CGFloat
-    func width(_ text: String, font: FontSpec, trailingWhitespace: Bool, palette: LoomTextPalette) -> CGFloat
-}

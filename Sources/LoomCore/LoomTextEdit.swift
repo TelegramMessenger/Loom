@@ -238,7 +238,7 @@ public struct LoomTextEdit: Equatable, Sendable {
 
     private var snapshot: Snapshot { Snapshot(text: text, anchor: anchor, caret: caret) }
 
-    var committedText: String { origin?.text ?? text }
+    public var committedText: String { origin?.text ?? text }
 
     private var pendingUndo: Snapshot? {
         guard let groupStart, !Self.same(groupStart.text, committedText) else { return nil }

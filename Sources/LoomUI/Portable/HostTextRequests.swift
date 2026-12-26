@@ -1,8 +1,6 @@
 import Foundation
 import LoomCore
 
-extension LoomTheme: LoomTextPalette {}
-
 private struct LineFrameKey: Hashable {
     let bytes: [UInt8]
     let font: FontSpec
@@ -33,7 +31,7 @@ private enum LineFrames {
 
 extension LoomTextMetrics {
     public static func width(_ text: String, font spec: FontSpec, trailingWhitespace: Bool = true) -> CGFloat {
-        TextSystem.backend.width(text, font: spec, trailingWhitespace: trailingWhitespace, palette: LoomTheme.light)
+        LoomCoreTextBackend.shared.width(text, font: spec, trailingWhitespace: trailingWhitespace, palette: .light)
     }
 
     public static func drawingSize(_ text: String, font spec: FontSpec) -> CGSize {
@@ -41,11 +39,11 @@ extension LoomTextMetrics {
     }
 
     public static func hostSize(_ text: String, font spec: FontSpec, maxWidth: CGFloat = .greatestFiniteMagnitude, lineLimit: Int? = nil) -> CGSize {
-        TextSystem.backend.layout(LoomTextRequest(text, font: spec, maxWidth: maxWidth, lineLimit: lineLimit ?? 0), palette: LoomTheme.light)?.size ?? .zero
+        LoomCoreTextBackend.shared.coreLayout(LoomTextRequest(text, font: spec, maxWidth: maxWidth, lineLimit: lineLimit ?? 0), theme: .light)?.size ?? .zero
     }
 
     public static func lineHeight(_ spec: FontSpec) -> CGFloat {
-        TextSystem.backend.lineHeight(spec, palette: LoomTheme.light)
+        LoomTextBaseline.lineHeight(font(spec, theme: .light))
     }
 
     public static func containerSize(_ text: String, font spec: FontSpec, width: CGFloat = .greatestFiniteMagnitude) -> CGSize {
@@ -81,30 +79,8 @@ extension TextSystem {
         return height + LoomTextBaseline.spacing(lineHeight: height)
     }
 
-    private static let backendLock = NSLock()
-    private static var activeBackend: LoomTextBackend = LoomCoreTextBackend.shared
-
-    public static var backend: LoomTextBackend {
-        get {
-            backendLock.lock()
-            defer { backendLock.unlock() }
-            return activeBackend
-        }
-        set {
-            backendLock.lock()
-            let previous = activeBackend
-            activeBackend = newValue
-            backendLock.unlock()
-            withExtendedLifetime(previous) {}
-        }
-    }
-
-    public static func layout(_ request: LoomTextRequest, palette: LoomTextPalette) -> LoomTextLayout? {
-        backend.layout(request, palette: palette)
-    }
-
     public static func shapeSpans(_ request: LoomTextRequest, theme: LoomTheme) -> LoomHostTextLayout? {
-        (layout(request, palette: theme) as? LoomCoreTextLayout)?.host
+        LoomCoreTextBackend.shared.coreLayout(request, theme: theme)?.host
     }
 
     public static func shapeSpans(_ text: LoomRichText, font: FontSpec, color: ColorRef? = nil, theme: LoomTheme, maxWidth: CGFloat,

@@ -1571,8 +1571,8 @@ public final class TextSystem: TextMeasurer {
         let (line, truncated, truncationSource) = TextSystem.truncate(original, maxWidth: width, truncation: LoomCoreTextBackend.truncation(k.truncation)) {
             truncationToken(font: base.0, attributes: attrs)
         }
-        let size = CGSize(width: ceil(TextSystem.attributedLineWidth(line)), height: base.2 + base.3)
-        let x = TextSystem.attributedLineContainsRightToLeftRuns(line) ? line.pen(flush: 1, width: size.width) : 0
+        let size = CGSize(width: ceil(LoomTypesetter.lineWidth(line)), height: base.2 + base.3)
+        let x = line.containsRightToLeft ? line.pen(flush: 1, width: size.width) : 0
         let baseline = CGPoint(x: x, y: base.2 - base.3 * 2 + LoomTextBaseline.lift(base.0, lineHeight: base.2, spacing: base.3))
         let box = TextBox(key: k, width: truncated ? width : .greatestFiniteMagnitude, lines: [line],
                           origins: [baseline], size: size, usesNativeFont: true)
@@ -1602,7 +1602,7 @@ public final class TextSystem: TextMeasurer {
         let size = CGSize(width: ceil(min(width, lineWidth)), height: grid.advance)
         var x: CGFloat = 0
         if k.align != .start || k.naturalAlignment {
-            if !k.naturalAlignment || TextSystem.attributedLineContainsRightToLeftRuns(line) {
+            if !k.naturalAlignment || line.containsRightToLeft {
                 let free = size.width - lineWidth
                 x += k.align == .center ? free / 2 : free
             }
@@ -1776,7 +1776,7 @@ public final class TextSystem: TextMeasurer {
             let occupied = w + firstLineIndent
             if occupied <= width {
                 let free = ceil(occupied) - occupied
-                let trailing = k.align == .end || (k.naturalAlignment && TextSystem.attributedLineContainsRightToLeftRuns(line))
+                let trailing = k.align == .end || (k.naturalAlignment && line.containsRightToLeft)
                 let x = indent.left + (k.align == .center ? free / 2 : (trailing ? free : 0))
                 let cacheWidth = firstLineIndent == k.firstLineIndent ? CGFloat.greatestFiniteMagnitude : width
                 let box = TextBox(key: k, width: cacheWidth, lines: [line], origins: [CGPoint(x: x, y: prepared.grid.baseline(0))], size: CGSize(width: ceil(occupied), height: prepared.grid.advance), usesNativeFont: prepared.usesNativeFont)

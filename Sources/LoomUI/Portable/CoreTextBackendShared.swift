@@ -2,7 +2,7 @@ import Foundation
 import LoomCore
 import LoomGeometry
 
-public final class LoomCoreTextLayout: LoomTextLayout {
+public final class LoomCoreTextLayout {
     public let host: LoomHostTextLayout
     public let lineGeometry: [LoomTextLine]
     public let truncated: Bool
@@ -41,7 +41,7 @@ public final class LoomCoreTextLayout: LoomTextLayout {
     }
 }
 
-public final class LoomCoreTextBackend: LoomTextBackend {
+public final class LoomCoreTextBackend {
     struct LayoutKey: Hashable {
         let request: LoomTextRequest
         let nativeFont: LoomFont?
@@ -113,16 +113,12 @@ public final class LoomCoreTextBackend: LoomTextBackend {
         }
     }
 
-    public func lineHeight(_ font: FontSpec, palette: LoomTextPalette) -> CGFloat {
-        LoomTextBaseline.lineHeight(LoomTextMetrics.font(font, theme: palette as? LoomTheme))
-    }
-
-    public func width(_ text: String, font: FontSpec, trailingWhitespace: Bool, palette: LoomTextPalette) -> CGFloat {
+    public func width(_ text: String, font: FontSpec, trailingWhitespace: Bool, palette: LoomTheme) -> CGFloat {
         guard !text.isEmpty else { return 0 }
         let key = WidthKey(text: text, font: font, trailingWhitespace: trailingWhitespace, palette: palette.identity,
                            fonts: LoomTextMetrics.fontsRevision, shaper: LoomTextShapers.revision)
         if let cached = lock.withLock({ widths[key] ?? previousWidths[key] }) { return cached }
-        let metrics = Self.line(text, font: LoomTextMetrics.font(font, theme: palette as? LoomTheme)).metrics
+        let metrics = Self.line(text, font: LoomTextMetrics.font(font, theme: palette)).metrics
         let result = trailingWhitespace ? metrics.width : metrics.inkWidth
         lock.withLock {
             guard widthLimit > 0, text.utf8.count <= 4096 else { return }
@@ -133,10 +129,6 @@ public final class LoomCoreTextBackend: LoomTextBackend {
             widths[key] = result
         }
         return result
-    }
-
-    public func layout(_ request: LoomTextRequest, palette: LoomTextPalette) -> LoomTextLayout? {
-        coreLayout(request, theme: palette as? LoomTheme ?? .light)
     }
 
     public func coreLayout(_ request: LoomTextRequest, theme: LoomTheme, nativeFont: LoomFont? = nil, nativeInk: LoomColor? = nil,
@@ -538,14 +530,6 @@ extension LoomCoreTextBackend.Label.Span {
 }
 
 extension TextSystem {
-    static func attributedLineWidth(_ line: LoomShapedLine) -> CGFloat {
-        LoomTypesetter.lineWidth(line)
-    }
-
-    static func attributedLineContainsRightToLeftRuns(_ line: LoomShapedLine) -> Bool {
-        line.containsRightToLeft
-    }
-
     static func truncate(_ original: LoomShapedLine, maxWidth: CGFloat, truncation: LoomLineTruncation,
                          token: () -> LoomShapedLine) -> (line: LoomShapedLine, truncated: Bool, source: LoomShapedLine?) {
         let result = LoomTypesetter.truncate(original, maxWidth: maxWidth, truncation: truncation, token: token)

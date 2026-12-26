@@ -3,7 +3,6 @@ import Foundation
 public enum LoomUTF16Boundary: Equatable, Hashable, Sendable {
     case down
     case up
-    case nearest
 }
 
 public struct LoomUTF16Range: Equatable, Hashable, Sendable {
@@ -16,10 +15,6 @@ public struct LoomUTF16Range: Equatable, Hashable, Sendable {
         self.start = min(a, b)
         self.end = max(a, b)
     }
-
-    public var location: Int { start }
-    public var length: Int { end - start }
-    public var isEmpty: Bool { start == end }
 }
 
 public struct LoomFieldSurrounding: Equatable, Hashable, Sendable {
@@ -90,7 +85,6 @@ public struct LoomFieldEditor: Equatable, Sendable {
         switch rounding {
         case .down: return index
         case .up: return index + 1
-        case .nearest: return past <= edit.offset(character: index + 1) - offset ? index : index + 1
         }
     }
 

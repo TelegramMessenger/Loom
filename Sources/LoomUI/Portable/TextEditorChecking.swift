@@ -166,7 +166,7 @@ extension LoomTextEditor {
         let matches = substitutions(kind, in: range)
         let order = TextEditorMenuPolicy.sortedReplacementIndices(ranges: matches.map(\.range), inside: range)
         guard !order.isEmpty else { return true }
-        var applied: [TextEditorMenuPolicy.ReplacementEdit] = []
+        var applied: [LoomTextCheckingSession.AppliedSubstitution] = []
         let changed = editAsOneStep {
             for match in order.map({ matches[$0] }) where replace(match.range, keepingStyleIn: match.replacement) {
                 applied.append(.init(range: match.range, replacementLength: (match.replacement as NSString).length))

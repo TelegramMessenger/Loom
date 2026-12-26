@@ -11,11 +11,11 @@ extension TextQuote {
 
     var headerOrigin: CGPoint { TextQuoteMetrics.headerOrigin(in: frame, ascent: headerAscent, height: headerHeight) }
 
-    var bar: CGRect { TextQuoteMetrics.barFrame(in: frame, width: TextSystem.quoteBar) }
+    var bar: CGRect { TextQuoteMetrics.barFrame(in: frame) }
 
     func drawBar(in ctx: CGContext) {
         ctx.saveGState()
-        LoomHostTextLayout.drawQuoteBar(ctx, frame: frame, radius: TextSystem.quoteRadius, lineWidth: TextSystem.quoteBar, tint: color, secondary: secondary, tertiary: tertiary)
+        LoomHostTextLayout.drawQuoteBar(ctx, frame: frame, radius: TextQuoteMetrics.radius, lineWidth: TextQuoteMetrics.bar, tint: color, secondary: secondary, tertiary: tertiary)
         ctx.restoreGState()
     }
 
@@ -37,7 +37,7 @@ extension TextBox {
     }
 
     func drawQuotes(in ctx: CGContext, fills: LoomTextFills = LoomTextFills()) {
-        let radius = TextSystem.quoteRadius
+        let radius = TextQuoteMetrics.radius
         for q in quotes {
             ctx.setFillColor(q.fill)
             fills.roundedRect(q.frame, radius: radius, in: ctx)

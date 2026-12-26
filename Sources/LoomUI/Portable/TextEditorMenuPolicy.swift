@@ -3,11 +3,6 @@ import Foundation
 public enum TextEditorMenuPolicy {
     public static let maxSpellingGuesses = 8
 
-    public struct ReplacementEdit: Equatable {
-        public let range: NSRange
-        public let replacementLength: Int
-    }
-
     public struct SelectionState: Equatable {
         public let range: NSRange
         public let updatesTypingAttributes: Bool
@@ -47,7 +42,7 @@ public enum TextEditorMenuPolicy {
             .sorted { ranges[$0].location > ranges[$1].location }
     }
 
-    public static func adjustedSelection(initial: NSRange, scope: NSRange, applied: [ReplacementEdit]) -> SelectionState {
+    public static func adjustedSelection(initial: NSRange, scope: NSRange, applied: [LoomTextCheckingSession.AppliedSubstitution]) -> SelectionState {
         let hadSelection = initial.length > 0
         var end = NSMaxRange(scope)
         var caret = initial.location

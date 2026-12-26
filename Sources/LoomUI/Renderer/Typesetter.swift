@@ -572,6 +572,7 @@ public final class Typesetter: TextMeasurer, LoomSpanTextLayout {
     var hostedText: ((Value) -> HostedText?)?
     let spoilers = Spoilers()
     public var textFieldInset: CGFloat = 8
+    var alignsTextFieldsByWritingDirection = false
     var measureChild: ((Element, CGSize) -> CGSize?)?
     var measureNative: ((Element, CGFloat) -> CGSize?)?
     var rects: (TextBlock, Mark, (Int) -> CGPoint) -> [CGRect] = { block, mark, origin in

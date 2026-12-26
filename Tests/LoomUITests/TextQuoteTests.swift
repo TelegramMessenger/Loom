@@ -81,7 +81,7 @@ final class TextQuoteTests: XCTestCase {
         XCTAssertNotNil(q.tertiary)
         let bar = try XCTUnwrap(q.headerFrame)
         XCTAssertEqual(bar.minY, q.frame.minY)
-        XCTAssertEqual(bar.height, TextSystem.quoteHeaderBar)
+        XCTAssertEqual(bar.height, TextQuoteMetrics.headerBar)
         XCTAssertEqual(q.frame.height, try XCTUnwrap(bare.quotes.first).frame.height + TextQuoteMetrics.headerSpace)
         XCTAssertEqual(headed.link(at: CGPoint(x: bar.midX, y: bar.midY)), "copy:0")
         XCTAssertNil(headed.link(at: CGPoint(x: bar.midX, y: bar.maxY + 6)))

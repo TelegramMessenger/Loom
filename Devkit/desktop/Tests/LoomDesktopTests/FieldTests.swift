@@ -546,7 +546,7 @@ final class FieldTests: ScreenTestCase {
 
     func testTheCaretStaysInViewAfterTrailingSpaces() throws {
         prepareDesktopText()
-        for (kind, text, rightToLeft) in [("TextField", "a line that is longer than its field     ", false), ("SearchField", "one     ", true)] {
+        for (kind, text, rightToLeft) in [("TextField", "a line that is longer than its field     ", false), ("TextField", "one     ", true), ("SearchField", "one     ", true)] {
             let size = CGSize(width: 200, height: 40)
             let screen = try make("state note = \"\"\nVStack { \(kind)(\"Note\", text: $note).id(\"note\").frame(width: 160) }", size: size, rightToLeft: rightToLeft)
             var focused: Field?
@@ -771,10 +771,10 @@ final class FieldTests: ScreenTestCase {
         XCTAssertEqual(field.edit.caret, 5)
     }
 
-    private func directionScreen(_ text: String, _ kind: String = "TextField", _ modifiers: String = "", width: Double = 300) throws -> (Screen, Field) {
+    private func directionScreen(_ text: String, _ kind: String = "TextField", _ modifiers: String = "", width: Double = 300, rightToLeft: Bool = false) throws -> (Screen, Field) {
         prepareDesktopText()
         let document = try LoomCompiler.compile("state note = \"\"\nVStack { \(kind)(\"Note\", text: $note)\(modifiers).id(\"note\").frame(width: \(width)) }")
-        let size = CGSize(width: width + 40, height: 240), screen = try Screen(document: document, title: "", size: size, state: ["note": .string(text)])
+        let size = CGSize(width: width + 40, height: 240), screen = try Screen(document: document, title: "", size: size, state: ["note": .string(text)], rightToLeft: rightToLeft)
         screen.frame(size, scale: 1, time: 0)
         XCTAssertTrue(screen.focus(on: "note"))
         screen.frame(size, scale: 1, time: 0.1)
@@ -783,6 +783,74 @@ final class FieldTests: ScreenTestCase {
 
     private func caret(_ screen: Screen, _ field: Field) throws -> CGRect {
         FieldLayout(try XCTUnwrap(field.element), screen.type, field: field, texts: screen.painter.texts).caret(field.edit.caret)
+    }
+
+    func testASearchTextStartsAtTheEdgeItsFirstLetterAsksFor() throws {
+        for rightToLeft in [false, true] {
+            for (kind, text, startsRight) in [("SearchField", "שלום", true), ("SearchField", "مرحبا", true), ("SearchField", "سلام hi", true), ("SearchField", "12 שלום", true),
+                                              ("SearchField", "hello", false), ("SearchField", "hi שלום", false), ("SearchField", "123", false),
+                                              ("TextField", "שלום", rightToLeft), ("TextField", "hello", rightToLeft)] {
+                let (screen, field) = try directionScreen("", kind, rightToLeft: rightToLeft), name = "\(kind) \(text) \(rightToLeft)"
+                let element = try XCTUnwrap(field.element)
+                XCTAssertEqual(try caret(screen, field).midX > element.frame.width / 2, rightToLeft, name)
+                for letter in text { screen.type(String(letter)) }
+                screen.frame(CGSize(width: 340, height: 240), scale: 1, time: 0.2)
+                let layout = FieldLayout(element, screen.type, field: field, texts: screen.painter.texts), rects = layout.rects(0..<field.edit.length)
+                XCTAssertEqual(field.edit.text, text)
+                if startsRight {
+                    XCTAssertEqual(try XCTUnwrap(rects.map(\.maxX).max()), layout.area.maxX, accuracy: 3, name)
+                } else {
+                    XCTAssertEqual(try XCTUnwrap(rects.map(\.minX).min()), layout.area.minX, accuracy: 3, name)
+                }
+            }
+        }
+    }
+
+    func testTheCaretThePointerAndMarkedTextFollowASearchTextToTheRight() throws {
+        let (screen, field) = try directionScreen("", "SearchField"), element = try XCTUnwrap(field.element)
+        func layout() -> FieldLayout { FieldLayout(element, screen.type, field: field, texts: screen.painter.texts) }
+        func x(_ offset: Int) -> CGFloat { layout().caret(offset).minX }
+        let area = layout().area, line = layout().caret(0).midY
+        func at(_ x: CGFloat) -> CGPoint { screen.window(element).apply(CGPoint(x: x, y: line)) }
+        XCTAssertEqual(x(0), area.minX, accuracy: 3)
+        screen.type("שלום")
+        XCTAssertEqual(x(0), area.maxX, accuracy: 3)
+        XCTAssertLessThan(x(4), x(0) - 10)
+        let behind = at(x(4) - 20)
+        screen.down(at(area.maxX - 1), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(field.edit.caret, 0)
+        screen.move(behind, held: true)
+        screen.up(behind, button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(field.edit.selected, "שלום")
+        XCTAssertEqual(try XCTUnwrap(layout().rects(field.edit.selection).first).maxX, area.maxX, accuracy: 3)
+        screen.key("end", modifiers: 0)
+        screen.edit(1, session: field.session, range: nil, text: "ab", selected: nil)
+        XCTAssertEqual(field.edit.marked, 4..<6)
+        XCTAssertEqual(x(0), area.maxX, accuracy: 3)
+        XCTAssertLessThan(try XCTUnwrap(layout().rects(4..<6).first).maxX, x(1))
+        screen.edit(2, session: field.session, range: nil, text: "", selected: nil)
+        XCTAssertEqual(x(0), area.maxX, accuracy: 3)
+        field.edit.select(0..<6)
+        screen.key("backspace", modifiers: 0)
+        XCTAssertEqual(field.edit.text, "")
+        XCTAssertEqual(x(0), area.minX, accuracy: 3)
+        screen.edit(1, session: field.session, range: nil, text: "של", selected: nil)
+        XCTAssertEqual(try XCTUnwrap(layout().rects(0..<2).first).minX, area.minX, accuracy: 3)
+        screen.edit(2, session: field.session, range: nil, text: "", selected: nil)
+        XCTAssertEqual(try XCTUnwrap(layout().rects(0..<2).first).maxX, area.maxX, accuracy: 3)
+        field.edit.select(0..<2)
+        screen.edit(1, session: field.session, range: nil, text: "ab", selected: nil)
+        XCTAssertEqual(x(0), area.minX, accuracy: 3)
+        screen.key("backspace", modifiers: 0)
+        XCTAssertEqual(field.edit.text, "")
+        screen.type("של" + String(repeating: " שלום", count: 20))
+        XCTAssertGreaterThan(layout().textWidth, Double(area.width))
+        XCTAssertEqual(x(field.edit.length), area.minX, accuracy: 3)
+        screen.key("home", modifiers: 0)
+        XCTAssertEqual(x(0), area.maxX, accuracy: 3)
+        field.edit.select(0..<field.edit.length)
+        screen.type("hi")
+        XCTAssertEqual(x(0), area.minX, accuracy: 3)
     }
 
     func testTheArrowsFollowWhatIsSeenInATextOfTwoDirections() throws {

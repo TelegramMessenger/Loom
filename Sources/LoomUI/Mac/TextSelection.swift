@@ -372,13 +372,7 @@ extension LoomView {
 
     func textCursorName(at p: CGPoint) -> String? {
         LoomPointerShape.overText(isConcealed: spoiler(at: p) != nil, action: textActionCursorName(at: p), isLink: link(at: p) != nil,
-                                  isField: lazyField(at: p) != nil, isSelectable: isOverSelectableText(p))
-    }
-
-    private func isOverSelectableText(_ p: CGPoint) -> Bool {
-        guard pointerCensus.contains(.selectableText), let (e, _) = hitTextInteraction(at: p, matching: { $0.kind == .text && $0.style.selectable }), let box = textBox(e) else { return false }
-        let local = textPoint(e, box, root: p)
-        return local.x >= 0 && local.y >= 0 && local.x <= box.size.width && local.y <= box.size.height
+                                  isField: lazyField(at: p) != nil, isSelectable: pointerCensus.contains(.selectableText) && selectableText(at: p) != nil)
     }
 
     func textActionCursorName(at p: CGPoint) -> String? {

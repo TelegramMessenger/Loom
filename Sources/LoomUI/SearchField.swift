@@ -29,12 +29,12 @@ final class LoomSearchFieldControl: LoomFocusProvider, LoomHostProvider, LoomHos
         search.onText = { [weak self] text in self?.report(text) }
         search.onState = { [weak self] state, _, animated in
             guard let self else { return }
-            if LoomSearchFieldControlPlan.shouldClearQueryOnStateChange(isNone: state == .none) { self.report("") }
-            self.onFocus?(LoomSearchFieldControlPlan.shouldReportFocus(isFocusState: state == .focus), self.search.isResponder, animated)
+            if state == .none { self.report("") }
+            self.onFocus?(state == .focus, self.search.isResponder, animated)
         }
         search.onResponder = { [weak self] responder in
             guard let self else { return }
-            self.onFocus?(LoomSearchFieldControlPlan.shouldReportFocus(isFocusState: self.search.state == .focus), responder, true)
+            self.onFocus?(self.search.state == .focus, responder, true)
         }
         search.onCommand = { [weak self] selector in
             if self?.onCommand?(selector) == true { return true }
@@ -93,7 +93,7 @@ final class LoomSearchFieldControl: LoomFocusProvider, LoomHostProvider, LoomHos
     }
 
     private static func style(_ key: Key, _ theme: LoomTheme) -> LoomSearchField.Style {
-        let imageScale = theme.resolvedImageScale(fallback: LoomSearchFieldControlPlan.defaultImageScale)
+        let imageScale = theme.resolvedImageScale(fallback: 2)
         let icons = LoomSearchFieldIcons(tint: key.tint, gray: key.icon, placeholder: key.placeholder, themeImage: { theme.images?($0) },
                                          recolor: recolor, glyph: { glyph($0, color: $1, scale: imageScale) })
         return LoomSearchField.Style(background: key.background, searchImage: icons.search, clearImage: icons.clear, placeholder: key.title,

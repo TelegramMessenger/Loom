@@ -89,6 +89,7 @@ open class LoomSearchFieldBase {
         let view = LoomView(document: LoomPlans.search, context: context, trust: .app, rendersInitially: false)
         view.backgroundToken = "clear"
         view.textFieldInset = 3
+        view.alignsTextFieldsByWritingDirection = true
         view.onUpdate = { [weak self] _ in self?.textChanged() }
         view.onHostFieldCommand = { [weak self] in self?.takes($0) ?? false }
         if let style = field?.style { syncEditorStyle(style, in: view.runtime) }

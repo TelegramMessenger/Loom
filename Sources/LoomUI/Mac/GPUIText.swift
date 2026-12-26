@@ -708,7 +708,7 @@ final class GPUIText: GPUIDrawing {
             return true
         }
         for quote in box.quotes {
-            let frame = quote.frame, radius = TextSystem.quoteRadius
+            let frame = quote.frame, radius = TextQuoteMetrics.radius
             guard fill(frame, radius: radius, color: quote.fill) else { return nil }
             if let line = quote.header, let bar = quote.headerFrame {
                 guard fill(bar, radius: radius, squaresBottom: true, color: quote.headerFill) else { return nil }
@@ -721,7 +721,7 @@ final class GPUIText: GPUIDrawing {
                 guard mark(rect, { quote.drawIcon(icon, at: rect, in: $0) }) else { return nil }
             }
             let isPlain = quote.secondary == nil && LoomGPUIFlatScenePlan.isWhole(minX: left + frame.minX, minY: top + frame.minY, width: frame.width, height: frame.height, scale: scale)
-            guard isPlain ? fill(frame, radius: radius, columns: TextSystem.quoteBar, color: quote.color) : mark(quote.bar, quote.drawBar) else { return nil }
+            guard isPlain ? fill(frame, radius: radius, columns: TextQuoteMetrics.bar, color: quote.color) : mark(quote.bar, quote.drawBar) else { return nil }
         }
         for (figure, tint) in backgrounds {
             if case let .rounded(rect, radius) = figure {

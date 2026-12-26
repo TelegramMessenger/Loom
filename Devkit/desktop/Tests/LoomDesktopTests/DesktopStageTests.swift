@@ -6086,7 +6086,7 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertNil(first())
     }
 
-    func testTheCommandKeysOfASearchFieldReachItsApp() throws {
+    private func shownSearchField() throws -> LoomSearchField {
         let image = try XCTUnwrap(LoomBitmap.image([UInt8](repeating: 255, count: 16), width: 2, height: 2, bytesPerRow: 8, space: LoomRasterSpace.sRGB))
         let field = LoomSearchField(frame: CGRect(x: 0, y: 0, width: 200, height: 30),
                                     style: .init(background: .clear, searchImage: image, clearImage: image, placeholder: "Search", textColor: .black, placeholderColor: .black))
@@ -6094,6 +6094,11 @@ final class DesktopStageTests: XCTestCase {
         let presentation = field.makeLoomPresentation(document: try LoomCompiler.compile(chrome))
         presentation.frame = CGRect(x: 0, y: 0, width: 200, height: 30)
         try show(presentation)
+        return field
+    }
+
+    func testTheCommandKeysOfASearchFieldReachItsApp() throws {
+        let field = try shownSearchField()
         func press(_ name: String, _ modifiers: UInt32 = 0) throws {
             key(0, UInt32(try XCTUnwrap(Screen.keys.firstIndex(of: name))), modifiers)
             settle()
@@ -6135,6 +6140,30 @@ final class DesktopStageTests: XCTestCase {
         XCTAssertEqual(field.query, "")
         XCTAssertEqual(field.state, .none)
         XCTAssertFalse(field.isResponder)
+    }
+
+    func testTheTextOfASearchFieldStartsAtTheEdgeItsFirstLetterAsksFor() throws {
+        defer { LoomView.setInterfaceRightToLeft(false) }
+        let field = try shownSearchField()
+        field.focus()
+        settle()
+        let editor = try XCTUnwrap((field.textInput as? LoomViewInput)?.view?.surface as? Screen)
+        for rightToLeft in [false, true] {
+            LoomView.setInterfaceRightToLeft(rightToLeft)
+            for (text, startsRight) in [("שלום", true), ("hello", false), ("سلام", true), ("123", false)] {
+                field.setString("")
+                settle()
+                let typed = try XCTUnwrap(editor.painter.field), name = "\(text) \(rightToLeft)"
+                for letter in text { typeText(0, session: typed.session, text: String(letter)) }
+                settle()
+                XCTAssertEqual(field.query, text, name)
+                let word = try XCTUnwrap(stage.screen.caret(typed.session, 0..<typed.edit.length), name)
+                XCTAssertEqual(startsRight ? word.maxX : word.minX, startsRight ? 195 : 5, accuracy: 2, name)
+                typed.edit.place(0)
+                for kind: UInt32 in 0...2 { mouse(kind, 100, Float(word.midY), 0, 1, 0) }
+                XCTAssertEqual(typed.edit.caret, typed.edit.length, name)
+            }
+        }
     }
 
     func testAHostFindsATokenWhereAClickTakesIt() throws {

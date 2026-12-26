@@ -99,7 +99,7 @@ final class TextKitLayout: TextEditorLayout {
     }
 
     static func bidiLine(_ textStorage: NSTextStorage, range: NSRange, full: NSRange, origin: CGFloat = 0) -> LoomBidiLine? {
-        guard range.length > 0, (textStorage.string as NSString).substring(with: range).unicodeScalars.contains(where: LoomBidiLine.isRightToLeft) else { return nil }
+        guard range.length > 0, (textStorage.string as NSString).substring(with: range).unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript) else { return nil }
         let rightToLeft = LoomWritingDirection.paragraphIsRightToLeft(textStorage, at: range.location) ?? false
         let content = NSMutableAttributedString(attributedString: textStorage.attributedSubstring(from: range))
         let style = NSMutableParagraphStyle()

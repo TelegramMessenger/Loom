@@ -331,7 +331,7 @@ extension LoomTextEditor {
     }
 
     func rightToLeftRanges(in lines: [NSRange]) -> [NSRange] {
-        guard string.unicodeScalars.contains(where: LoomBidiLine.isRightToLeft) else { return [] }
+        guard string.unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript) else { return [] }
         return lines.flatMap { $0.length == 0 ? [] : bidiLine(at: $0.location, upstream: false)?.rightToLeftRuns ?? [] }
     }
 

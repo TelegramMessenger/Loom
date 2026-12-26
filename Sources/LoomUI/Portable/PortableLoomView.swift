@@ -18,6 +18,7 @@ public protocol LoomViewSurface: AnyObject {
     var measuresText: Bool { get }
     var inputCaptureHint: String? { get set }
     var textFieldInset: CGFloat { get set }
+    var alignsTextFieldsByWritingDirection: Bool { get set }
     var dragThreshold: CGFloat { get set }
     func wear(_ theme: LoomTheme)
     func report(to view: LoomRuntimeDelegate)
@@ -219,6 +220,10 @@ public extension LoomViewSurface {
     }
     var textFieldInset: CGFloat {
         get { 8 }
+        set {}
+    }
+    var alignsTextFieldsByWritingDirection: Bool {
+        get { false }
         set {}
     }
     var dragThreshold: CGFloat {
@@ -595,6 +600,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
     }
     public var inputCaptureHint: String? { didSet { surface.inputCaptureHint = inputCaptureHint } }
     public var textFieldInset: CGFloat = 8 { didSet { surface.textFieldInset = textFieldInset } }
+    var alignsTextFieldsByWritingDirection = false { didSet { surface.alignsTextFieldsByWritingDirection = alignsTextFieldsByWritingDirection } }
     public var dragThreshold = LoomPressTravel.dragThreshold { didSet { surface.dragThreshold = dragThreshold } }
     public internal(set) var playbackActive = true
     var renderedTextState: LoomRenderedTextState?
@@ -986,6 +992,7 @@ public final class LoomView: LoomHostView, LoomRuntimeDelegate, LoomDocumentHost
         surface.pointerCursor = cursor
         surface.inputCaptureHint = inputCaptureHint
         surface.textFieldInset = textFieldInset
+        surface.alignsTextFieldsByWritingDirection = alignsTextFieldsByWritingDirection
         surface.allowsSwipe = swipe
         surface.dragThreshold = dragThreshold
         surface.freezesPointerTransforms = freezesPointerTransforms

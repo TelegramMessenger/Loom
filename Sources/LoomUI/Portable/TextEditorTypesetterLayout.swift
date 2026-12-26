@@ -280,7 +280,7 @@ final class TextEditorTypesetterLayout: TextEditorLayout {
     }
 
     func bidiLine(_ range: NSRange, in line: TextEditorLine) -> LoomBidiLine? {
-        guard range.length > 0, characters.substring(with: range).unicodeScalars.contains(where: LoomBidiLine.isRightToLeft),
+        guard range.length > 0, characters.substring(with: range).unicodeScalars.contains(where: LoomTextDirection.belongsToRightToLeftScript),
               let (typeset, _, start, _) = place(at: range.location) else { return nil }
         let runs = typeset.rightToLeftRuns.map { NSIntersectionRange($0.moved(start), range) }.filter { $0.length > 0 }
         return LoomBidiLine(range: range, full: line.range, rightToLeftBase: isRightToLeft(at: range.location), rightToLeftRuns: runs) { typeset.caret(at: $0 - start) }
