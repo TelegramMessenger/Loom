@@ -1,0 +1,156 @@
+import argparse
+import concurrent.futures
+import os
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+GRAPHICS = "#if canImport(CoreGraphics)\nimport CoreGraphics\n#endif\n"
+PARTS = ["swipe", "momentum", "band", "gesture", "glide", "keyframes", "radial", "linear", "press", "fire"]
+WHOLE = ["LoomGeometry/LoomGeometry", "LoomGeometry/Transform3D", "LoomGeometry/PixelPivot", "LoomGeometry/RippleGeometry",
+         "LoomGeometry/RadialProgressTrack", "LoomGeometry/RadialProgressRingMotion", "LoomGeometry/RadialProgressGeometry",
+         "LoomCoreAnimation/ResidualCurve", "LoomCoreAnimation/Timing", "LoomCore/SegmentCurves", "LoomCore/SwipeMotion",
+         "LoomCore/ScrollMomentumModel", "LoomCore/ScrollRubberBandModel", "LoomUI/Portable/ScrollGestureVelocityModel",
+         "LoomCore/GlidePlan", "LoomCore/KeyframeSampler", "LoomCore/RadialProgressModel", "LoomCore/LinearProgress",
+         "LoomCore/FireTimerTiming"]
+CUT = [("", "LoomCore/MetalGlassControls", ["public struct MetalGlassSpring:"]),
+       ("", "LoomCore/PointerEvents", ["public struct LoomEventPhase:"]),
+       ("", "LoomCore/Motion", ["public struct LoomTimingCurve {", "public struct LoomSpringCurve:"]),
+       ("", "LoomCore/PressFeedback", ["public struct LoomPressScale {", "public struct LoomPressFade:", "public struct LoomRippleWave:"]),
+       ("struct LoomScrollStretch", "LoomCore/ScrollStretch", ["public struct Track:"]),
+       ("enum LoomKeyframeGeometryMath", "LoomCore/KeyframeGeometryMath", ["package static func foldsOffset("]),
+       ("enum StrokeTrim", "LoomCore/StrokeTrim", ["public static func keyframe("]),
+       ("enum LoomPressFeedback", "LoomCore/PressFeedback",
+        ["public static let spring =", "public static let springDuration", "public static let springCurve", "public static let fadeCurve",
+         "public static let rippleCurve", "public static func remaining(", "public static func fadeDuration("])]
+MEASURED = [("swipe", 3_000_000), ("swipe-layout", 3_000_000), ("momentum", 30_000_000), ("band", 10_000_000), ("gesture", 10_000_000),
+            ("glide", 30_000_000), ("glide-plan", 5_000_000), ("glide-samples", 200_000), ("keyframes", 4_000_000),
+            ("keyframes-long", 2_000_000), ("keyframes-warp", 150_000), ("radial", 10_000_000), ("radial-frames", 3_000_000),
+            ("linear", 4_000_000), ("linear-parts", 10_000_000), ("playback", 30_000_000), ("press", 6_000_000), ("fire", 200_000)]
+
+parser = argparse.ArgumentParser(description="Compare whole movements in Rust and Swift frame by frame to the last bit, then measure one frame.")
+parser.add_argument("out", type=Path, help="directory for the Swift reference and the Rust build")
+parser.add_argument("--part", choices=PARTS, action="append", help="compare only this model, can be repeated")
+parser.add_argument("--cases", type=int, default=20_000, help="random movements for each model")
+parser.add_argument("--first", type=int, default=0, help="number of the first movement")
+parser.add_argument("--checks", action="store_true", help="build the Rust side with overflow checks and debug assertions")
+parser.add_argument("--measure", action="store_true", help="measure one frame of each model instead of comparing")
+arguments = parser.parse_args()
+crate = Path(__file__).resolve().parent
+sources = crate.parents[1] / "Sources"
+out = arguments.out.resolve()
+swift_program, rust_target = out / "swift/reference", out / ("checked" if arguments.checks else "target")
+rust_program = rust_target / "release/examples/compare"
+
+
+def declaration(text, start):
+    place = text.index(start)
+    line = text.index("\n", place)
+    depth = text.count("{", place, line) - text.count("}", place, line)
+    while depth > 0:
+        end = text.index("\n", line + 1)
+        depth += text.count("{", line, end) - text.count("}", line, end)
+        line = end
+    return text[place:line] + "\n"
+
+
+def without_modules(text):
+    return re.sub(r"^(@_exported )?import Loom\w+\n", "", text, flags=re.M)
+
+
+def build():
+    folder = swift_program.parent
+    folder.mkdir(parents=True, exist_ok=True)
+    files = []
+    for name in WHOLE:
+        files.append(folder / f"{name.replace('/', '-')}.swift")
+        files[-1].write_text(GRAPHICS + without_modules((sources / f"{name}.swift").read_text()))
+    cut = GRAPHICS + "import Foundation\n\n"
+    for owner, name, starts in CUT:
+        text = (sources / f"{name}.swift").read_text()
+        found = "\n".join(declaration(text, start) for start in starts)
+        if "scroll: Element" in found:
+            found = found.replace(declaration(found, "public init(_ scroll: Element"), "")
+        cut += f"{owner} {{\n{found}}}\n\n" if owner else found + "\n"
+    files.append(folder / "cut.swift")
+    files[-1].write_text(cut)
+    for name in ["support", "cases", "measure", "main"]:
+        files.append(folder / f"{name}.swift")
+        files[-1].write_text(GRAPHICS + (crate / f"reference/{name}.swift").read_text())
+    subprocess.run([os.environ.get("SWIFTC", "swiftc"), "-O", "-wmo", "-suppress-warnings", "-package-name", "loom",
+                    "-module-name", "reference", *files, "-o", swift_program], check=True)
+    checks = {"CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS": "true", "CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS": "true"} if arguments.checks else {}
+    subprocess.run(["cargo", "build", "--quiet", "--release", "--offline", "-j", "4", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
+                   env=os.environ | checks | {"CARGO_TARGET_DIR": str(rust_target)}, check=True)
+
+
+def answers(program, *options):
+    return subprocess.run([program, *map(str, options)], text=True, stdout=subprocess.PIPE, check=True).stdout.splitlines()
+
+
+def both(pool, *options):
+    return pool.map(lambda program: answers(program, *options), (swift_program, rust_program))
+
+
+def compare(pool, part):
+    swift, rust = both(pool, part, arguments.first, arguments.cases)
+    if len(swift) != arguments.cases or len(rust) != arguments.cases:
+        raise SystemExit(f"{part}: a version stopped too early")
+    for expected, actual in zip(swift, rust):
+        if expected != actual:
+            number = expected.split()[0]
+            old, new = both(pool, part, number, 1, "loud")
+            frame = "before the first frame"
+            for before, after in zip(old, new):
+                if before.startswith("frame"):
+                    frame = before
+                if before != after:
+                    raise SystemExit(f"{part}: movement {number}, {frame}\nSwift: {before}\nRust:  {after}")
+            raise SystemExit(f"{part}: movement {number}\nSwift: {expected}\nRust:  {actual}")
+    frames, values, rests, restless = (sum(int(line.split()[column]) for line in swift) for column in (2, 3, 4, 5))
+    refused = sum(int(line.split()[5]) for line in swift if line.split()[1] == "0")
+    print(f"{part:<10} {len(swift):>7} movements {frames:>10} frames {values:>12} values, no difference; "
+          f"{rests} ended and stayed still, {restless} did not ({refused} of them with broken numbers)", flush=True)
+
+
+def cost(program, name, count):
+    with tempfile.TemporaryFile("w+") as report:
+        run = subprocess.Popen(["/usr/bin/time", "-l", program, "measure", name, str(count)], text=True, stdout=subprocess.PIPE, stderr=report)
+        total = float(run.stdout.read())
+        _, status, usage = os.wait4(run.pid, 0)
+        run.returncode = status
+        report.seek(0)
+        text = report.read()
+    cycles, memory = (float(re.search(rf"(\d+)\s+{label}", text)[1]) for label in ("cycles elapsed", "peak memory footprint"))
+    return usage.ru_utime * 1e9, cycles, memory, total
+
+
+def frame_costs(name, count):
+    runs, starts = {swift_program: [], rust_program: []}, {swift_program: [], rust_program: []}
+    for _ in range(7):
+        for program in runs:
+            runs[program].append(cost(program, name, count))
+            starts[program].append(cost(program, name, 1))
+    for program, own in runs.items():
+        nanoseconds, cycles = ((min(run[column] for run in own) - min(run[column] for run in starts[program])) / count for column in (0, 1))
+        yield nanoseconds, cycles, min(run[2] for run in own), own[0][3]
+
+
+def measure():
+    print("model            Swift ns   Rust ns  Swift cycles  Rust cycles  times   Swift KB  Rust KB")
+    for name, count in MEASURED:
+        old, new = frame_costs(name, count)
+        if abs(old[3] - new[3]) > 1e-9 * abs(old[3]):
+            raise SystemExit(f"{name}: the measured frames differ, {old[3]} and {new[3]}")
+        print(f"{name:<15} {old[0]:>9.1f} {new[0]:>9.1f} {old[1]:>13.0f} {new[1]:>12.0f} {old[1] / new[1]:>6.2f} "
+              f"{old[2] / 1024:>10.0f} {new[2] / 1024:>8.0f}", flush=True)
+
+
+build()
+if arguments.measure:
+    measure()
+else:
+    with concurrent.futures.ThreadPoolExecutor(2) as workers:
+        for part in arguments.part or PARTS:
+            compare(workers, part)
