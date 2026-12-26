@@ -15,3 +15,4 @@ loom-spelling = { path = "../spelling" }
 loom-runtime = { path = "../runtime" }
 loom-render = { path = "../render" }
 loom-vectors = { path = "../vectors" }
+loom-raster-3d = { path = "../raster-3d" }

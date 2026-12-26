@@ -2,7 +2,7 @@
 
 use crate::{
     DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, REFUSED_ANSWER, find, free, radial,
-    read, spelling,
+    raster, read, spelling,
 };
 use loom_physics_ffi::{
     LONGEST_INPUT, LOOM_PHYSICS_ERR_BUFFER_TOO_SMALL, LOOM_PHYSICS_ERR_INVALID_ARGS,
@@ -233,6 +233,157 @@ extern "C" fn loom_bridge_free(id: u64) -> bool {
 #[unsafe(no_mangle)]
 extern "C" fn loom_spelling_words(text: *const u16, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || lend(text, length, spelling::words))
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_raster_renderer() -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, raster::renderer)
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_raster_mesh(
+    kind: u32,
+    vertices: *const u32,
+    words: usize,
+    indices: *const u32,
+    count: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(vertices, words, |v| {
+            lend(indices, count, |i| raster::mesh(kind, v, i))
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_raster_texture(
+    kind: u32,
+    width: usize,
+    height: usize,
+    pixels: *const u8,
+    length: usize,
+) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(pixels, length, |p| raster::texture(kind, width, height, p))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_raster_bytes(renderer: u64) -> usize {
+    guard(0, || raster::bytes(renderer))
+}
+
+fn fill_picture(
+    (input, count): (*const u32, usize),
+    (pixels, length): (*mut u8, usize),
+    (depth, info, samples): (*mut f32, *mut u8, usize),
+    work: impl FnOnce(&[u32], &mut [u8], &mut [f32], &mut [[u8; 4]]) -> bool,
+) -> u32 {
+    if count > 64 << 20 || length > 256 << 20 || samples > (256 << 20) / 12 {
+        return REFUSED;
+    }
+    if samples == 0 {
+        return fill(input, count, pixels, length, |frame, pixels| {
+            work(frame, pixels, &mut [], &mut [])
+        });
+    }
+    let Some(bytes) = samples.checked_mul(4) else {
+        return REFUSED;
+    };
+    if !is_whole(depth, samples)
+        || !is_whole(info, bytes)
+        || overlaps(input, count, depth, samples)
+        || overlaps(input, count, info, bytes)
+        || overlaps(pixels, length, depth, samples)
+        || overlaps(pixels, length, info, bytes)
+        || overlaps(depth, samples, info, bytes)
+    {
+        return REFUSED;
+    }
+    fill(input, count, pixels, length, |frame, pixels| {
+        lend_mut(depth, samples, |depth| {
+            lend_mut(info, bytes, |info| {
+                depth
+                    .zip(info)
+                    .is_some_and(|(z, meta)| work(frame, pixels, z, meta.as_chunks_mut::<4>().0))
+            })
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_raster_draw(
+    renderer: u64,
+    frame: *const u32,
+    words: usize,
+    pixels: *mut u8,
+    length: usize,
+    depth: *mut f32,
+    info: *mut u8,
+    samples: usize,
+) -> u64 {
+    guard(u64::from(FAILED), || {
+        let mut flags = None;
+        let state = fill_picture(
+            (frame, words),
+            (pixels, length),
+            (depth, info, samples),
+            |frame, pixels, depth, info| {
+                flags = raster::draw(renderer, frame, pixels, depth, info);
+                flags.is_some()
+            },
+        );
+        u64::from(state) | u64::from(flags.unwrap_or_default()) << 32
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_raster_materials(id: u64, words: *const u32, count: usize) -> LoomBridgeAnswer {
+    guard(FAILED_ANSWER, || {
+        lend(words, count, |src| raster::materials(id, src))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_raster_owners(
+    id: u64,
+    lane: usize,
+    band: usize,
+    output: *mut u32,
+    length: usize,
+) -> u32 {
+    guard(FAILED, || {
+        if length > 4 * 16 * loom_raster_3d::MAX_SIDE {
+            return REFUSED;
+        }
+        lend_mut(output, length, |dst| {
+            if dst.is_some_and(|dst| raster::owners(id, lane, band, dst)) {
+                DONE
+            } else {
+                REFUSED
+            }
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_raster_resolve(
+    id: u64,
+    lane: usize,
+    band: usize,
+    colors: *const u32,
+    count: usize,
+    output: *mut u8,
+    length: usize,
+) -> u32 {
+    guard(FAILED, || {
+        if count != length || length > 4 * 16 * loom_raster_3d::MAX_SIDE {
+            return REFUSED;
+        }
+        fill(colors, count, output, length, |colors, output| {
+            raster::resolve(id, lane, band, colors, output)
+        })
+    })
 }
 
 #[unsafe(no_mangle)]
@@ -816,6 +967,152 @@ mod tests {
         assert!(!loom_bridge_free(fragile.id));
         assert!(find::<Fragile>(fragile.id).is_none());
         assert_eq!(state([0x61, 0x62].as_ptr(), 2), DONE);
+    }
+}
+
+#[cfg(test)]
+mod raster_tests {
+    use super::*;
+    use std::ptr::null_mut;
+
+    #[test]
+    fn picture_checks_every_pair_of_buffers_and_contains_panics() {
+        let mut input = [1_u32; 2];
+        let mut pixels = [0_u32; 2];
+        let mut depth = [0_f32; 2];
+        let mut info = [0_u8; 8];
+        let (a, b, c, d) = (
+            input.as_mut_ptr(),
+            pixels.as_mut_ptr().cast::<u8>(),
+            depth.as_mut_ptr(),
+            info.as_mut_ptr(),
+        );
+        let call = |w, p, z, i, n| fill_picture((w, 2), (p, 8), (z, i, n), |_, _, _, _| true);
+        assert_eq!(call(a, b, c, d, 2), DONE);
+        assert_eq!(call(a, b, null_mut(), null_mut(), 0), DONE);
+        for (p, z, i) in [
+            (a.cast(), c, d),
+            (b, a.cast(), d),
+            (b, c, a.cast()),
+            (b, b.cast(), d),
+            (b, c, b),
+            (b, c, c.cast()),
+            (b, c.wrapping_byte_add(1), d),
+            (b, null_mut(), d),
+            (b, c, null_mut()),
+        ] {
+            assert_eq!(call(a, p, z, i, 2), REFUSED);
+        }
+        assert_eq!(call(a, b, c, d, usize::MAX), REFUSED);
+        assert_eq!(
+            fill_picture((a, 2), (b, 8), (c, d, 2), |_, _, _, _| panic!("picture")),
+            FAILED
+        );
+    }
+
+    fn empty_scene(background: u32, ascii: bool) -> Vec<u32> {
+        let mut words = vec![4, 3, 1, u32::from(ascii), background, 10];
+        words.resize(49, 0);
+        words
+    }
+
+    #[test]
+    fn independent_windows_reject_truncated_and_extra_words() {
+        std::thread::scope(|scope| {
+            for color in [0xff112233, 0xffabcdef] {
+                scope.spawn(move || {
+                    let window = loom_raster_renderer();
+                    assert_eq!(window.state, DONE);
+                    let mut input = empty_scene(color, false);
+                    let mut pixels = [0; 48];
+                    let draw = |data: &[u32], out: &mut [u8]| {
+                        loom_raster_draw(
+                            window.id,
+                            data.as_ptr(),
+                            data.len(),
+                            out.as_mut_ptr(),
+                            out.len(),
+                            null_mut(),
+                            null_mut(),
+                            0,
+                        ) as u32
+                    };
+                    for n in 0..input.len() {
+                        assert_eq!(draw(&input[..n], &mut pixels), REFUSED);
+                    }
+                    input.push(0);
+                    assert_eq!(draw(&input, &mut pixels), REFUSED);
+                    input.pop();
+                    assert_eq!(draw(&input, &mut pixels[..47]), REFUSED);
+                    for lanes in [1, 6, 0] {
+                        input[2] = lanes;
+                        assert_eq!(draw(&input, &mut pixels), DONE);
+                        assert_eq!(pixels.as_slice(), color.to_le_bytes().repeat(12));
+                    }
+                    input[3] = 1;
+                    assert_eq!(draw(&input, &mut pixels), REFUSED);
+                    let mut depth = [0_f32; 12];
+                    let mut info = [0_u8; 48];
+                    assert_eq!(
+                        loom_raster_draw(
+                            window.id,
+                            input.as_ptr(),
+                            input.len(),
+                            pixels.as_mut_ptr(),
+                            48,
+                            depth.as_mut_ptr(),
+                            info.as_mut_ptr(),
+                            12
+                        ) as u32,
+                        DONE
+                    );
+                    assert!(loom_bridge_free(window.id));
+                    assert!(!loom_bridge_free(window.id));
+                    input[3] = 0;
+                    assert_eq!(draw(&input, &mut pixels), REFUSED);
+                });
+            }
+        });
+    }
+
+    #[test]
+    fn only_live_mesh_handles_can_be_drawn() {
+        let vertices = [0_u32; 15];
+        let indices = [0_u32, 1, 2];
+        let make =
+            |length, count| loom_raster_mesh(0, vertices.as_ptr(), length, indices.as_ptr(), count);
+        assert_eq!(make(14, 3).state, REFUSED);
+        assert_eq!(make(10, 3).state, REFUSED);
+        assert_eq!(make(15, 2).state, REFUSED);
+        let mesh = make(15, 3);
+        assert_eq!(mesh.state, DONE);
+        let texture = loom_raster_texture(0, 1, 1, [255; 4].as_ptr(), 4);
+        assert_eq!(texture.state, DONE);
+        let window = loom_raster_renderer();
+        let mut words = empty_scene(0, false);
+        words[47] = 1;
+        words.resize(70, 0);
+        let mut pixels = [0; 48];
+        let mut draw = |id: u64| {
+            words[48] = id as u32;
+            words[49] = (id >> 32) as u32;
+            loom_raster_draw(
+                window.id,
+                words.as_ptr(),
+                words.len(),
+                pixels.as_mut_ptr(),
+                48,
+                null_mut(),
+                null_mut(),
+                0,
+            ) as u32
+        };
+        assert_eq!(draw(texture.id), REFUSED);
+        assert_eq!(draw(mesh.id), DONE);
+        assert!(loom_bridge_free(mesh.id));
+        assert_eq!(draw(mesh.id), REFUSED);
+        assert!(loom_bridge_free(texture.id));
+        assert!(loom_bridge_free(window.id));
     }
 }
 

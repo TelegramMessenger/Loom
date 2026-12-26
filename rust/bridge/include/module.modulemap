@@ -5,5 +5,6 @@ module CLoomBridge {
     header "loom_radial.h"
     header "loom_spelling.h"
     header "loom_page.h"
+    header "loom_raster.h"
     export *
 }

@@ -5,6 +5,7 @@ mod mac_display;
 mod page;
 pub use page::with_page_snapshot;
 mod radial;
+mod raster;
 mod spelling;
 
 #[doc(hidden)]
