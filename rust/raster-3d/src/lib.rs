@@ -1,0 +1,293 @@
+#![forbid(unsafe_code)]
+
+mod geometry;
+mod lane;
+pub mod math;
+
+use geometry::{Frame, Triangle};
+use lane::Lane;
+
+pub use math::{IDENTITY, Matrix};
+use std::{fmt, sync::Arc, thread};
+
+pub const MAX_SIDE: usize = 16_384;
+pub const MAX_LANES: usize = 6;
+const BAND: usize = 16;
+const MAX_TRIANGLES: usize = 4_000_000;
+const DEFAULT_SET: [f32; 4] = [1., 0., 0., 1.];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    InvalidSize,
+    InvalidMesh,
+    Limit,
+    Worker,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+impl std::error::Error for Error {}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Vertex {
+    pub position: [f32; 3],
+    pub normal: [f32; 3],
+    pub color: u32,
+    pub uv: [f32; 2],
+}
+
+#[derive(Debug)]
+struct MeshData {
+    vertices: Vec<Vertex>,
+    indices: Vec<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Mesh(Arc<MeshData>);
+
+impl Mesh {
+    pub fn new(vertices: Vec<Vertex>, indices: Vec<u32>) -> Result<Self, Error> {
+        if vertices.len() > MAX_TRIANGLES * 3 || indices.len() > MAX_TRIANGLES * 3 {
+            return Err(Error::Limit);
+        }
+        if !indices.len().is_multiple_of(3) || indices.iter().any(|&i| i as usize >= vertices.len()) {
+            return Err(Error::InvalidMesh);
+        }
+        Ok(Self(Arc::new(MeshData { vertices, indices })))
+    }
+    pub fn vertices(&self) -> &[Vertex] {
+        &self.0.vertices
+    }
+    pub fn indices(&self) -> &[u32] {
+        &self.0.indices
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Surface {
+    pub kind: u8,
+    pub metalness: f32,
+    pub gloss: f32,
+    pub shininess: f32,
+    pub highlight_edge: f32,
+    pub culls: bool,
+    pub flips_back: bool,
+    pub casts: bool,
+    pub receives: bool,
+    pub ascii_style: u8,
+    pub ascii_set: u8,
+}
+
+impl Surface {
+    pub fn new(kind: u8, roughness: u8, metalness: u8) -> Self {
+        let gloss = 1. - roughness as f32 / 255.;
+        let shininess = (10. * gloss + 1.).exp2();
+        Self {
+            kind: kind & 3,
+            metalness: metalness as f32 / 255.,
+            gloss,
+            shininess,
+            highlight_edge: (-20. / shininess).exp2(),
+            culls: true,
+            flips_back: false,
+            casts: true,
+            receives: true,
+            ascii_style: 0,
+            ascii_set: 0,
+        }
+    }
+}
+impl Default for Surface {
+    fn default() -> Self {
+        Self::new(0, 128, 0)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Instance {
+    pub mesh: Mesh,
+    pub transform: Matrix,
+    pub color: u32,
+    pub surface: Surface,
+}
+
+#[derive(Clone, Debug)]
+pub struct View {
+    pub view_proj: Matrix,
+    pub eye: [f32; 3],
+    pub right: [f32; 3],
+    pub up: [f32; 3],
+    pub background: u32,
+    pub ascii: bool,
+    pub triangles: usize,
+}
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            view_proj: IDENTITY,
+            eye: [0.; 3],
+            right: [1., 0., 0.],
+            up: [0., 1., 0.],
+            background: 0,
+            ascii: false,
+            triangles: MAX_TRIANGLES,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct AsciiSets {
+    sets: [[f32; 4]; 8],
+    tints: [[f32; 4]; 8],
+    count: usize,
+}
+impl Default for AsciiSets {
+    fn default() -> Self {
+        Self { sets: [DEFAULT_SET; 8], tints: [[0.; 4]; 8], count: 1 }
+    }
+}
+impl AsciiSets {
+    pub fn index(&mut self, key: [f32; 4], tint: [f32; 4]) -> u8 {
+        if let Some(id) = (0..self.count).find(|&i| self.sets[i] == key && self.tints[i] == tint) {
+            return id as u8;
+        }
+        if self.count == 8 {
+            return 0;
+        }
+        let id = self.count;
+        self.sets[id] = key;
+        self.tints[id] = tint;
+        self.count += 1;
+        id as u8
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Scene {
+    pub view: View,
+    pub instances: Vec<Instance>,
+    pub ascii_sets: AsciiSets,
+}
+
+#[derive(Debug)]
+pub struct Image<'a> {
+    pub width: usize,
+    pub height: usize,
+    pub pixels: &'a [u8],
+    pub depth: &'a [f32],
+    pub info: &'a [[u8; 4]],
+    pub sets: &'a [[f32; 4]],
+    pub tints: &'a [[f32; 4]],
+}
+
+#[derive(Default)]
+pub struct Renderer {
+    frame: Frame,
+    lanes: Vec<Lane>,
+    requested: usize,
+    pixels: Vec<u8>,
+    depth: Vec<f32>,
+    info: Vec<[u8; 4]>,
+    ascii_sets: AsciiSets,
+}
+
+fn resize<T: Clone>(v: &mut Vec<T>, size: usize, value: T) -> Result<(), Error> {
+    if size > v.len() {
+        v.try_reserve_exact(size - v.len()).map_err(|_| Error::Limit)?;
+    }
+    v.resize(size, value);
+    Ok(())
+}
+
+impl Renderer {
+    pub fn set_lanes(&mut self, lanes: usize) {
+        self.requested = lanes.min(MAX_LANES);
+    }
+    pub fn bytes(&self) -> usize {
+        self.pixels.capacity()
+            + 4 * (self.depth.capacity() + self.info.capacity())
+            + self.frame.bytes()
+            + self.lanes.iter().map(Lane::bytes).sum::<usize>()
+    }
+    pub fn release(&mut self) {
+        *self = Self { requested: self.requested, ..Self::default() };
+    }
+
+    pub fn draw(&mut self, scene: &Scene, width: usize, height: usize) -> Result<Image<'_>, Error> {
+        if !(1..=MAX_SIDE).contains(&width) || !(1..=MAX_SIDE).contains(&height) {
+            return Err(Error::InvalidSize);
+        }
+        let area = width * height;
+        let ascii = scene.view.ascii;
+        if area > (256 << 20) / if ascii { 12 } else { 4 } {
+            return Err(Error::Limit);
+        }
+        let frame = &mut self.frame;
+        frame.prepare(scene, width, height)?;
+        resize(&mut self.pixels, area * 4, 0)?;
+        if ascii {
+            resize(&mut self.depth, area, 1.)?;
+            resize(&mut self.info, area, [0; 4])?;
+            self.ascii_sets = scene.ascii_sets.clone();
+        } else if !self.depth.is_empty() {
+            self.depth = Vec::new();
+            self.info = Vec::new();
+        }
+        let count = if self.requested != 0 {
+            self.requested
+        } else {
+            let cores = thread::available_parallelism().map_or(1, usize::from);
+            (area / 32768).clamp(1, MAX_LANES).min(cores)
+        }
+        .min(frame.bands.len());
+        self.lanes.resize_with(count, Lane::default);
+        let frame = &*frame;
+        let mut pixels = &mut self.pixels[..];
+        let mut depth = &mut self.depth[..];
+        let mut info = &mut self.info[..];
+        thread::scope(|scope| -> Result<(), Error> {
+            let mut top = 0;
+            for (i, lane) in self.lanes.iter_mut().enumerate() {
+                let bottom = ((i + 1) * frame.bands.len() / count * BAND).min(height);
+                let length = (bottom - top) * width;
+                let (rgba, rest) = pixels.split_at_mut(length * 4);
+                pixels = rest;
+                let n = if ascii { length } else { 0 };
+                let (z, rest) = depth.split_at_mut(n);
+                depth = rest;
+                let (meta, rest) = info.split_at_mut(n);
+                info = rest;
+                let mut draw = move || lane.draw(frame, top, rgba, z, meta);
+                if i + 1 == count {
+                    draw()
+                } else {
+                    thread::Builder::new().spawn_scoped(scope, draw).map_err(|_| Error::Worker)?;
+                }
+                top = bottom;
+            }
+            Ok(())
+        })?;
+        Ok(Image {
+            width,
+            height,
+            pixels: &self.pixels,
+            depth: &self.depth,
+            info: &self.info,
+            sets: if ascii { &self.ascii_sets.sets } else { &[] },
+            tints: if ascii { &self.ascii_sets.tints } else { &[] },
+        })
+    }
+}
+
+fn ascii_info(style: u8, set: u8, eye: [f32; 3], world: [f32; 3], normal: [f32; 3]) -> [u8; 4] {
+    use math::{dot, sub};
+    let delta = sub(eye, world);
+    let distance = dot(delta, delta).sqrt();
+    let length = dot(normal, normal).max(1e-8).sqrt();
+    let facing = dot(normal.map(|x| x / length), [0.36, 0.8, 0.48]) * 0.5 + 0.5;
+    let byte = |x: f32| (x.clamp(0., 1.) * 255.).round_ties_even() as u8;
+    [byte(distance / (distance + 8.)), style, set, byte(facing)]
+}
