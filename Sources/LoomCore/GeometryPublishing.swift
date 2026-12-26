@@ -73,7 +73,8 @@ extension LoomRuntime {
         }
         if pruning { pruneGeometryTargets() }
         for (e, action) in events {
-            perform(action: action, on: e, arguments: [e.kind.isScroll ? e.publishedScrollOffset : e.publishedGeometry])
+            let value = e.style.scrollBinding == nil ? e.publishedGeometry : e.publishedScrollOffset
+            perform(action: action, on: e, arguments: [value])
         }
         return changed
     }

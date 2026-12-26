@@ -72,6 +72,38 @@ final class GeometryPublishingTests: XCTestCase {
         XCTAssertFalse(runtime.publishGeometry())
     }
 
+    func testScrollChangeHandlersReceiveGeometryUnlessOffsetIsBound() throws {
+        let geometryOnly = try make("""
+        state geometry = null
+        state seen = []
+        ScrollView {
+            Rect().frame(width: 100, height: 300)
+        }.frame(width: 100, height: 100).geometry($geometry).onChange { seen.append(newValue) }
+        """).0
+        let scroll = try XCTUnwrap(geometryOnly.geometryTargets.first?.element)
+        XCTAssertTrue(geometryOnly.publishGeometry(scrolled: scroll))
+        let expected = try XCTUnwrap(geometryOnly.value(of: "geometry"))
+        XCTAssertEqual(geometryOnly.value(of: "seen"), .list([expected]))
+        scroll.scrollOffset.y = 100
+        XCTAssertTrue(geometryOnly.publishGeometry(scrolled: scroll))
+        XCTAssertEqual(geometryOnly.value(of: "seen")?.asList?.last, geometryOnly.value(of: "geometry"))
+
+        let withOffset = try make("""
+        state offset = 0
+        state geometry = null
+        state seen = []
+        ScrollView(offset: $offset) {
+            Rect().frame(width: 100, height: 300)
+        }.frame(width: 100, height: 100).geometry($geometry).onChange { seen.append(newValue) }
+        """).0
+        let offsetScroll = try XCTUnwrap(withOffset.geometryTargets.first?.element)
+        XCTAssertTrue(withOffset.publishGeometry(scrolled: offsetScroll))
+        XCTAssertEqual(withOffset.value(of: "seen"), .list([.int(0)]))
+        offsetScroll.scrollOffset.y = 100
+        XCTAssertTrue(withOffset.publishGeometry(scrolled: offsetScroll))
+        XCTAssertEqual(withOffset.value(of: "seen")?.asList?.last, .int(100))
+    }
+
     private let feedbackSource = """
     state box = null
     state width = 50
