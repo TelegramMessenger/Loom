@@ -2,13 +2,13 @@ mod huffman;
 mod sequences;
 mod states;
 
+use crate::copy::OVERRUN;
 use crate::xxhash64;
 use huffman::Huffman;
 
 const LARGEST_BLOCK: usize = 1 << 17;
 const SMALLEST_BLOCK: usize = 4;
 const USUAL_RATIO: usize = 16;
-const MARGIN: usize = 32;
 
 #[derive(Default)]
 struct Tables {
@@ -71,7 +71,7 @@ pub fn frames(input: &[u8], expected: usize) -> Option<Vec<u8>> {
     let mut decoder = Decoder {
         input,
         expected,
-        output: vec![0; size + MARGIN],
+        output: vec![0; size + OVERRUN],
         produced: 0,
         literals: Vec::new(),
     };
@@ -88,9 +88,9 @@ pub fn frames(input: &[u8], expected: usize) -> Option<Vec<u8>> {
 impl Decoder<'_> {
     fn make_room(&mut self, count: usize) {
         let wanted = self.produced + count;
-        if self.output.len() < wanted.min(self.expected) + MARGIN {
+        if self.output.len() < wanted.min(self.expected) + OVERRUN {
             let size = wanted.max(self.output.len() * 2).min(self.expected);
-            self.output.resize(size + MARGIN, 0);
+            self.output.resize(size + OVERRUN, 0);
         }
     }
 

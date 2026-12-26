@@ -2,12 +2,25 @@ use crate::checksum::adler32;
 use crate::copy::{OVERRUN, repeat};
 use std::sync::LazyLock;
 
-const QUICK_BITS: usize = 10;
-const LITERAL: u32 = 1 << 8;
-const BLOCK_END: u32 = 1 << 9;
-const LINK: u32 = 1 << 10;
-const FIRST_SIZE: usize = 1 << 16;
-const LONGEST_WRITE: usize = 258 + OVERRUN;
+const LITERAL_BITS: usize = 11;
+const DISTANCE_BITS: usize = 8;
+const LITERAL: u32 = 1 << 12;
+const BLOCK_END: u32 = 1 << 13;
+const LINK: u32 = 1 << 14;
+const INVALID: u32 = LINK | BLOCK_END;
+const JOINED: u32 = 1 << 15;
+const WORTH_JOINING: usize = 1 << 12;
+const LARGEST_RATIO: usize = 1032;
+const SHORTEST_MATCH: usize = 3;
+const LONGEST_MATCH: usize = 258;
+const LONGEST_READ: usize = 24;
+const LONGEST_DISTANCE: u32 = 15 + 13;
+const LITERALS_AT_ONCE: usize = 6;
+const LONGEST_WRITE: usize = LITERALS_AT_ONCE + LONGEST_MATCH + OVERRUN;
+
+type Literals = Table<LITERAL_BITS, { 2 << LITERAL_BITS }>;
+type Distances = Table<DISTANCE_BITS, { 2 << DISTANCE_BITS }>;
+type Metas = Table<7, { 1 << 7 }>;
 
 const LENGTHS: [(u32, u32); 29] = [
     (3, 0),
@@ -47,11 +60,11 @@ const META_ORDER: [usize; 19] = [
 static META_MEANINGS: [u32; 19] = plain_meanings();
 static LITERAL_MEANINGS: [u32; 288] = literal_meanings();
 static DISTANCE_MEANINGS: [u32; 32] = distance_meanings();
-static FIXED: LazyLock<(Table, Table)> = LazyLock::new(|| {
+static FIXED: LazyLock<(Literals, Distances)> = LazyLock::new(|| {
     let mut lengths = [8; 288];
     lengths[144..256].fill(9);
     lengths[256..280].fill(7);
-    let mut tables = (Table::default(), Table::default());
+    let mut tables = (Literals::new(), Distances::new());
     let _ = tables.0.build(&LITERAL_MEANINGS, &lengths, false);
     let _ = tables.1.build(&DISTANCE_MEANINGS, &[5; 32], false);
     tables
@@ -73,34 +86,38 @@ const fn literal_meanings() -> [u32; 288] {
     let mut index = 0;
     while index < LENGTHS.len() {
         let (base, extra) = LENGTHS[index];
-        meanings[257 + index] = base << 16 | extra << 4;
+        meanings[257 + index] = (base - SHORTEST_MATCH as u32) << 24 | extra;
         index += 1;
     }
-    meanings[286] = 0;
-    meanings[287] = 0;
+    meanings[286] = INVALID;
+    meanings[287] = INVALID;
     meanings
 }
 
 const fn distance_meanings() -> [u32; 32] {
-    let mut meanings = [0; 32];
+    let mut meanings = [INVALID; 32];
     let mut base = 1;
     let mut index = 0;
     while index < 30 {
         let extra = if index < 4 { 0 } else { index as u32 / 2 - 1 };
-        meanings[index] = base << 16 | extra << 4;
+        meanings[index] = base << 16 | extra;
         base += 1 << extra;
         index += 1;
     }
     meanings
 }
 
-#[derive(Default)]
-struct Table {
-    entries: Vec<u32>,
-    quick_bits: usize,
+struct Table<const QUICK_BITS: usize, const SIZE: usize> {
+    entries: Box<[u32; SIZE]>,
 }
 
-impl Table {
+impl<const QUICK_BITS: usize, const SIZE: usize> Table<QUICK_BITS, SIZE> {
+    fn new() -> Self {
+        Self {
+            entries: Box::new([0; SIZE]),
+        }
+    }
+
     fn build(&mut self, meanings: &[u32], lengths: &[u8], is_meta: bool) -> Option<()> {
         let mut counts = [0usize; 16];
         for length in lengths {
@@ -109,92 +126,101 @@ impl Table {
         counts[0] = 0;
         let mut places = [0usize; 17];
         let mut left = 1usize;
-        let mut longest = 1;
         for length in 1..16 {
             left = (left * 2).checked_sub(counts[length])?;
             places[length + 1] = places[length] + counts[length];
-            if counts[length] > 0 {
-                longest = length;
-            }
         }
         let used = places[16];
         if left > 0 && used > 0 && (is_meta || used != counts[1]) {
             return None;
         }
         let mut symbols = [0u16; 288];
-        for (symbol, length) in lengths
-            .iter()
-            .enumerate()
-            .filter(|(_, length)| **length > 0)
-        {
-            let place = &mut places[usize::from(*length)];
-            symbols[*place] = symbol as u16;
-            *place += 1;
+        for (symbol, length) in lengths.iter().enumerate() {
+            if *length > 0 {
+                let place = &mut places[usize::from(*length)];
+                symbols[*place] = symbol as u16;
+                *place += 1;
+            }
         }
-        self.fill(meanings, &symbols[..used], &counts, longest);
+        self.fill(meanings, &symbols[..used], &counts);
         Some(())
     }
 
-    fn fill(&mut self, meanings: &[u32], symbols: &[u16], counts: &[usize; 16], longest: usize) {
-        let quick_bits = longest.min(QUICK_BITS);
+    fn fill(&mut self, meanings: &[u32], symbols: &[u16], counts: &[usize; 16]) {
         let mut symbols = symbols.iter();
         let mut next_entry = |length: usize| {
             let meaning = symbols
                 .next()
-                .map_or(0, |symbol| meanings[usize::from(*symbol)]);
-            if meaning == 0 {
-                0
+                .map_or(INVALID, |symbol| meanings[usize::from(*symbol)]);
+            if meaning == INVALID {
+                INVALID
             } else {
-                meaning | length as u32
+                meaning + (length << 8 | length) as u32
             }
         };
-        self.quick_bits = quick_bits;
-        self.entries.clear();
-        self.entries.push(0);
+        self.entries[0] = INVALID;
         let mut code = 0;
-        for (length, count) in (1..=quick_bits).zip(&counts[1..]) {
-            self.entries.extend_from_within(..);
+        let mut end = 1;
+        for (length, count) in (1..=QUICK_BITS).zip(&counts[1..]) {
+            self.entries.copy_within(..end, end);
+            end *= 2;
             for _ in 0..*count {
                 self.entries[code] = next_entry(length);
                 code = following(code, length);
             }
         }
-        let size = self.entries.len();
         let mut start = 0;
-        for length in quick_bits + 1..=longest {
+        for length in QUICK_BITS + 1..16 {
             for remaining in (1..=counts[length]).rev() {
-                if code < size {
-                    let mut bits = length - quick_bits;
+                if code < 1 << QUICK_BITS {
+                    let mut bits = length - QUICK_BITS;
                     let mut free = (1usize << bits).saturating_sub(remaining);
                     while free > 0 {
                         bits += 1;
-                        free = (free * 2).saturating_sub(counts[quick_bits + bits]);
+                        free = (free * 2).saturating_sub(counts[QUICK_BITS + bits]);
                     }
-                    start = self.entries.len();
-                    self.entries.resize(start + (1 << bits), 0);
-                    self.entries[code] = (start as u32) << 16 | (bits as u32) << 4 | LINK;
+                    start = end;
+                    end += 1 << bits;
+                    self.entries[code] = (start as u32) << 16 | LINK | bits as u32;
                 }
                 let entry = next_entry(length);
-                let first = start + (code >> quick_bits);
-                for place in self.entries[first..]
-                    .iter_mut()
-                    .step_by(1 << (length - quick_bits))
-                {
-                    *place = entry;
+                let first = start + (code >> QUICK_BITS);
+                for place in (first..end).step_by(1 << (length - QUICK_BITS)) {
+                    self.entries[place] = entry;
                 }
                 code = following(code, length);
             }
         }
     }
 
-    #[inline(always)]
-    fn entry(&self, held: u64) -> u32 {
-        let entry = self.entries[held as usize & ((1 << self.quick_bits) - 1)];
-        if entry & LINK == 0 {
-            entry
-        } else {
-            self.entries[value(entry, held >> self.quick_bits)]
+    fn join_literals(&mut self) {
+        for index in (0..1 << QUICK_BITS).rev() {
+            let first = self.entries[index];
+            if first & LITERAL == 0 {
+                continue;
+            }
+            let second = self.entries[index >> (first & 15)];
+            let both = (first & 0x0F0F) + (second & 0x0FFF);
+            if second & (LINK | BLOCK_END) == 0 && both >> 8 <= QUICK_BITS as u32 {
+                let place = if second & LITERAL == 0 { 24 } else { 16 };
+                let value = second >> place << 24;
+                self.entries[index] = value | first & 0xFF_0000 | JOINED | second & LITERAL | both;
+            }
         }
+    }
+
+    #[inline(always)]
+    fn quick(&self, held: u64) -> u32 {
+        self.entries[held as usize & ((1 << QUICK_BITS) - 1)]
+    }
+
+    #[inline(always)]
+    fn linked(&self, entry: u32, held: u64) -> u32 {
+        if entry & INVALID != LINK {
+            return entry;
+        }
+        let place = (entry >> 16) as usize + low_bits(held >> QUICK_BITS, entry & 0xFF);
+        self.entries[place & (SIZE - 1)]
     }
 }
 
@@ -208,8 +234,13 @@ fn following(mut code: usize, length: usize) -> usize {
 }
 
 #[inline(always)]
-fn value(entry: u32, held: u64) -> usize {
-    (entry >> 16) as usize + (held as usize & ((1 << (entry >> 4 & 15)) - 1))
+fn low_bits(held: u64, count: u32) -> usize {
+    (held & !(u64::MAX << (count & 63))) as usize
+}
+
+#[inline(always)]
+fn extra(entry: u32, held: u64) -> usize {
+    low_bits(held, entry & 0xFF) >> (entry >> 8 & 15)
 }
 
 #[inline(always)]
@@ -222,7 +253,7 @@ struct Inflater<'a> {
     cursor: usize,
     held: u64,
     held_count: usize,
-    expected: usize,
+    limit: usize,
     output: Vec<u8>,
     filled: usize,
 }
@@ -230,8 +261,7 @@ struct Inflater<'a> {
 pub fn zlib(input: &[u8], expected: usize) -> Option<Vec<u8>> {
     let ([method, flags], rest) = input.split_first_chunk()?;
     let (body, check) = rest.split_last_chunk()?;
-    if body.is_empty()
-        || method & 0x0F != 8
+    if method & 0x0F != 8
         || method >> 4 > 7
         || flags & 0x20 != 0
         || !u16::from_be_bytes([*method, *flags]).is_multiple_of(31)
@@ -242,31 +272,41 @@ pub fn zlib(input: &[u8], expected: usize) -> Option<Vec<u8>> {
 }
 
 pub fn raw(input: &[u8], expected: usize) -> Option<Vec<u8>> {
+    if expected > input.len().saturating_mul(LARGEST_RATIO) {
+        return None;
+    }
+    let (output, used) = unpack(input, expected)?;
+    (used == input.len() && output.len() == expected).then_some(output)
+}
+
+fn unpack(input: &[u8], limit: usize) -> Option<(Vec<u8>, usize)> {
     let mut inflater = Inflater {
         input,
         cursor: 0,
         held: 0,
         held_count: 0,
-        expected,
-        output: Vec::new(),
+        limit,
+        output: vec![0; limit.checked_add(LONGEST_WRITE)?],
         filled: 0,
     };
     inflater.run()?;
-    (inflater.cursor == input.len() && inflater.filled == expected).then_some(inflater.output)
+    inflater.output.truncate(inflater.filled);
+    Some((inflater.output, inflater.cursor))
 }
 
 impl Inflater<'_> {
     fn run(&mut self) -> Option<()> {
-        let mut literals = Table::default();
-        let mut distances = Table::default();
+        let mut tables = None;
         loop {
             let is_last = self.bits(1)? == 1;
             match self.bits(2)? {
                 0 => self.copy_stored()?,
                 1 => self.expand(&FIXED.0, &FIXED.1)?,
                 2 => {
-                    self.read_codes(&mut literals, &mut distances)?;
-                    self.expand(&literals, &distances)?;
+                    let (literals, distances) =
+                        tables.get_or_insert_with(|| (Literals::new(), Distances::new()));
+                    self.read_codes(literals, distances)?;
+                    self.expand(literals, distances)?;
                 }
                 _ => return None,
             }
@@ -274,15 +314,6 @@ impl Inflater<'_> {
                 self.return_whole_bytes();
                 return Some(());
             }
-        }
-    }
-
-    fn grow(&mut self, count: usize) {
-        if self.output.len() < self.filled + count {
-            let size = (self.output.len() * 2)
-                .max(self.filled + count)
-                .max(FIRST_SIZE);
-            self.output.resize(size.min(self.expected), 0);
         }
     }
 
@@ -323,17 +354,21 @@ impl Inflater<'_> {
         Some(value)
     }
 
-    fn entry(&mut self, table: &Table) -> Option<u32> {
+    fn entry<const QUICK_BITS: usize, const SIZE: usize>(
+        &mut self,
+        table: &Table<QUICK_BITS, SIZE>,
+    ) -> Option<(u32, usize)> {
         if self.held_count < 15 {
             self.fill();
         }
-        let entry = table.entry(self.held);
-        let length = (entry & 15) as usize;
-        if entry == 0 || length > self.held_count {
+        let entry = table.linked(table.quick(self.held), self.held);
+        let length = (entry >> 8 & 15) as usize;
+        if entry == INVALID || length > self.held_count {
             return None;
         }
         self.drop(length);
-        Some(entry)
+        let extra = self.bits((entry & 0xFF) as usize - length)?;
+        Some((entry, extra))
     }
 
     fn copy_stored(&mut self) -> Option<()> {
@@ -345,17 +380,16 @@ impl Inflater<'_> {
         }
         self.return_whole_bytes();
         let bytes = self.input[self.cursor..].get(..count)?;
-        if count > self.expected - self.filled {
+        if count > self.limit - self.filled {
             return None;
         }
-        self.grow(count);
         self.output[self.filled..self.filled + count].copy_from_slice(bytes);
         self.filled += count;
         self.cursor += count;
         Some(())
     }
 
-    fn read_codes(&mut self, literals: &mut Table, distances: &mut Table) -> Option<()> {
+    fn read_codes(&mut self, literals: &mut Literals, distances: &mut Distances) -> Option<()> {
         let literal_count = self.bits(5)? + 257;
         let distance_count = self.bits(5)? + 1;
         let meta_count = self.bits(4)? + 4;
@@ -366,13 +400,13 @@ impl Inflater<'_> {
         for place in &META_ORDER[..meta_count] {
             meta_lengths[*place] = self.bits(3)? as u8;
         }
-        let mut meta = Table::default();
+        let mut meta = Metas::new();
         meta.build(&META_MEANINGS, &meta_lengths, true)?;
         let mut lengths = [0; 286 + 30];
         let lengths = &mut lengths[..literal_count + distance_count];
         let mut count = 0;
         while count < lengths.len() {
-            let (value, times) = match self.entry(&meta)? >> 16 {
+            let (value, times) = match self.entry(&meta)?.0 >> 16 {
                 16 => (*lengths[..count].last()?, self.bits(2)? + 3),
                 17 => (0, self.bits(3)? + 3),
                 18 => (0, self.bits(7)? + 11),
@@ -386,104 +420,163 @@ impl Inflater<'_> {
         }
         let (literal_lengths, distance_lengths) = lengths.split_at(literal_count);
         literals.build(&LITERAL_MEANINGS, literal_lengths, false)?;
+        if self.input.len() - self.cursor > WORTH_JOINING {
+            literals.join_literals();
+        }
         distances.build(&DISTANCE_MEANINGS, distance_lengths, false)
     }
 
-    fn expand(&mut self, literals: &Table, distances: &Table) -> Option<()> {
-        let start = self.filled;
+    fn expand(&mut self, literals: &Literals, distances: &Distances) -> Option<()> {
         loop {
-            let entry = self.entry(literals)?;
-            if entry & BLOCK_END != 0 {
-                return Some(());
-            }
-            self.write(entry, distances)?;
-            if self.filled - start < 8 {
-                continue;
-            }
-            if self.output.len() - self.filled < 512 {
-                self.grow((self.expected - self.filled).min(512));
-            }
-            if self.expand_quickly(literals, distances) {
-                return Some(());
-            }
-        }
-    }
-
-    fn expand_quickly(&mut self, literals: &Table, distances: &Table) -> bool {
-        let input = self.input;
-        let output = self.output.as_mut_slice();
-        let (mut held, mut held_count) = (self.held, self.held_count);
-        let (mut cursor, mut filled) = (self.cursor, self.filled);
-        let mut is_finished = false;
-        while filled + LONGEST_WRITE <= output.len() {
-            if held_count < 48 {
-                let Some(word) = word(&input[cursor..]) else {
-                    break;
-                };
-                held |= word << held_count;
-                cursor += (63 - held_count) >> 3;
-                held_count |= 56;
-            }
-            let entry = literals.entry(held);
-            let mut used = (entry & 15) as usize;
-            if entry & LITERAL != 0 {
-                output[filled] = (entry >> 16) as u8;
-                filled += 1;
-                held >>= used;
-                held_count -= used;
-                continue;
-            }
-            if entry & BLOCK_END != 0 {
-                held >>= used;
-                held_count -= used;
-                is_finished = true;
-                break;
-            }
-            if entry == 0 {
-                break;
-            }
-            let length = value(entry, held >> used);
-            used += (entry >> 4 & 15) as usize;
-            let far = distances.entry(held >> used);
-            if far == 0 {
-                break;
-            }
-            used += (far & 15) as usize;
-            let distance = value(far, held >> used);
-            if distance > filled {
-                break;
-            }
-            used += (far >> 4 & 15) as usize;
-            held >>= used;
-            held_count -= used;
-            repeat(output, filled, distance, length);
-            filled += length;
-        }
-        (self.held, self.held_count) = (held, held_count);
-        (self.cursor, self.filled) = (cursor, filled);
-        is_finished
-    }
-
-    fn write(&mut self, entry: u32, distances: &Table) -> Option<()> {
-        if entry & LITERAL != 0 {
-            if self.filled == self.expected {
+            let is_finished = self.expand_quickly(literals, distances)?;
+            if self.filled > self.limit {
                 return None;
             }
-            self.grow(1);
-            self.output[self.filled] = (entry >> 16) as u8;
-            self.filled += 1;
-            return Some(());
+            if is_finished {
+                return Some(());
+            }
+            let (entry, extra) = self.entry(literals)?;
+            if entry & BLOCK_END != 0 {
+                return Some(());
+            }
+            if entry & (LITERAL | JOINED) != 0 {
+                self.write((entry >> 16) as u8)?;
+            }
+            if entry & LITERAL == 0 {
+                let length = SHORTEST_MATCH + (entry >> 24) as usize + extra;
+                self.copy_match(length, distances)?;
+            } else if entry & JOINED != 0 {
+                self.write((entry >> 24) as u8)?;
+            }
         }
-        let length = (entry >> 16) as usize + self.bits((entry >> 4 & 15) as usize)?;
-        let far = self.entry(distances)?;
-        let distance = (far >> 16) as usize + self.bits((far >> 4 & 15) as usize)?;
-        if distance > self.filled || length > self.expected - self.filled {
+    }
+
+    fn expand_quickly(&mut self, literals: &Literals, distances: &Distances) -> Option<bool> {
+        let input = self.input;
+        let output = self.output.as_mut_slice();
+        let (mut held, mut held_count) = (self.held, self.held_count as u32);
+        let (mut cursor, mut filled) = (self.cursor, self.filled);
+        let mut is_finished = false;
+        macro_rules! refill {
+            ($ahead:expr, $place:expr) => {
+                if let Some(word) = word(&$ahead[$place..]) {
+                    held |= word << (held_count & 63);
+                    $place += (!held_count >> 3 & 7) as usize;
+                    held_count |= 56;
+                }
+            };
+        }
+        macro_rules! drop {
+            ($entry:expr) => {
+                held >>= $entry & 63;
+                held_count = held_count.wrapping_sub($entry & 0xFF);
+            };
+        }
+        if held_count < 15 {
+            if input.len() - cursor < LONGEST_READ {
+                return Some(false);
+            }
+            refill!(input, cursor);
+        }
+        let mut entry = literals.quick(held);
+        while let Some(ahead) = input[cursor..].first_chunk::<LONGEST_READ>()
+            && let Some((before, room)) = output.split_at_mut_checked(filled)
+            && let Some(room) = room.first_chunk_mut::<LONGEST_WRITE>()
+        {
+            let mut read = 0;
+            let mut written = 0;
+            macro_rules! put {
+                () => {
+                    room[written..written + 2]
+                        .copy_from_slice(&((entry >> 16) as u16).to_le_bytes());
+                    written += 1 + (entry / JOINED & 1) as usize;
+                    drop!(entry);
+                    entry = literals.quick(held);
+                };
+            }
+            refill!(ahead, read);
+            if entry & LITERAL != 0 {
+                put!();
+                if entry & LITERAL != 0 {
+                    put!();
+                    if entry & LITERAL != 0 {
+                        put!();
+                        cursor += read;
+                        filled += written;
+                        continue;
+                    }
+                }
+            }
+            if entry & INVALID != 0 {
+                entry = literals.linked(entry, held);
+                if entry & INVALID == INVALID {
+                    return None;
+                }
+                if entry & LITERAL != 0 {
+                    put!();
+                    cursor += read;
+                    filled += written;
+                    continue;
+                }
+                if entry & BLOCK_END != 0 {
+                    drop!(entry);
+                    cursor += read;
+                    filled += written;
+                    is_finished = true;
+                    break;
+                }
+            }
+            room[written] = (entry >> 16) as u8;
+            written += (entry / JOINED) as usize & 1;
+            let length = SHORTEST_MATCH + (entry >> 24) as usize + extra(entry, held);
+            drop!(entry);
+            let mut far = distances.quick(held);
+            if held_count < LONGEST_DISTANCE + LITERAL_BITS as u32 {
+                refill!(ahead, read);
+            }
+            if far & LINK != 0 {
+                far = distances.linked(far, held);
+                if far == INVALID {
+                    return None;
+                }
+            }
+            let distance = (far >> 16) as usize + extra(far, held);
+            drop!(far);
+            entry = literals.quick(held);
+            cursor += read;
+            filled += written;
+            if distance > filled {
+                return None;
+            }
+            if distance >= OVERRUN + LITERALS_AT_ONCE && length <= OVERRUN {
+                let source = before.len() + written - distance;
+                room[written..written + OVERRUN].copy_from_slice(&before[source..source + OVERRUN]);
+            } else {
+                repeat(output, filled, distance, length);
+            }
+            filled += length;
+        }
+        (self.held, self.held_count) = (held, held_count as usize);
+        (self.cursor, self.filled) = (cursor, filled);
+        Some(is_finished)
+    }
+
+    fn write(&mut self, byte: u8) -> Option<()> {
+        if self.filled == self.limit {
             return None;
         }
-        self.grow(length);
-        for place in self.filled..self.filled + length {
-            self.output[place] = self.output[place - distance];
+        self.output[self.filled] = byte;
+        self.filled += 1;
+        Some(())
+    }
+
+    fn copy_match(&mut self, length: usize, distances: &Distances) -> Option<()> {
+        let (far, extra) = self.entry(distances)?;
+        let distance = (far >> 16) as usize + extra;
+        if distance > self.filled || length > self.limit - self.filled {
+            return None;
         }
+        repeat(&mut self.output, self.filled, distance, length);
         self.filled += length;
         Some(())
     }

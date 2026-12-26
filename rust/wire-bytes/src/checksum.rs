@@ -54,19 +54,33 @@ pub fn crc32(bytes: &[u8]) -> u32 {
 }
 
 pub fn adler32(bytes: &[u8]) -> u32 {
-    const PRIME: u32 = 65521;
+    const PRIME: u64 = 65521;
+    const WIDTH: usize = 32;
+    const ROWS: usize = u16::MAX as usize / u8::MAX as usize;
     let mut low = 1;
     let mut high = 0;
-    for part in bytes.chunks(5552) {
-        let count = part.len() as u32;
-        let mut sum = 0u32;
-        let mut weighted = 0u32;
-        for (byte, weight) in part.iter().zip((1..=count).rev()) {
-            sum += u32::from(*byte);
-            weighted += u32::from(*byte) * weight;
+    for part in bytes.chunks(ROWS * WIDTH) {
+        let mut columns = [0u16; WIDTH];
+        let mut before = [0u32; WIDTH];
+        let (rows, tail) = part.as_chunks::<WIDTH>();
+        for row in rows {
+            for index in 0..WIDTH {
+                before[index] += u32::from(columns[index]);
+                columns[index] += u16::from(row[index]);
+            }
         }
-        high = (high + low * count + weighted % PRIME) % PRIME;
-        low = (low + sum) % PRIME;
+        high += low * (rows.len() * WIDTH) as u64;
+        for index in 0..WIDTH {
+            let column = u64::from(columns[index]);
+            high += u64::from(before[index]) * WIDTH as u64 + column * (WIDTH - index) as u64;
+            low += column;
+        }
+        for byte in tail {
+            low += u64::from(*byte);
+            high += low;
+        }
+        low %= PRIME;
+        high %= PRIME;
     }
-    high << 16 | low
+    (high << 16 | low) as u32
 }

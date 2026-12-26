@@ -5,6 +5,7 @@ use loom_wire_bytes::{
 
 const ZLIB: &str =
     "eAEFwTERgCAAAMD3jsVNR0fuLEADBgvQgcUItqAGEdwp4p1B+IcFASs2HDiRkFFQ8aChY+ADRFy40fDix44JG68H5Q==";
+const LONG_RUN: &str = "eNrtwQEBAAAAgJD+r+4ICgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGoADwAB";
 const FRAME: &str =
     "KLUv/QRorQEAAkYMF8CnNdB779Yz/27N37a1sn8YDMNDKHYKV1+O/F5cOPsrT378bpz48ODA29fT0c/NBwB9prF0";
 
@@ -59,7 +60,11 @@ fn memory_follows_the_input_and_not_the_stated_size() {
     .concat();
     let filler = [&[0x50, 0x2A, 0x4D, 0x18, 0, 0, 8, 0][..], &vec![0; 1 << 19]].concat();
     assert_eq!(decode_zstandard(&[stated, filler].concat(), huge), None);
-    assert_eq!(inflate_raw(&[1, 0, 0, 0xFF, 0xFF], usize::MAX), None);
+    for stated in [5 * 1032, 5 * 1032 + 1, huge, usize::MAX] {
+        assert_eq!(inflate_raw(&[1, 0, 0, 0xFF, 0xFF], stated), None);
+    }
+    let run = decode_base64(LONG_RUN.as_bytes()).unwrap();
+    assert_eq!(inflate_zlib(&run, 1 << 16), Some(vec![0; 1 << 16]));
 }
 
 #[test]

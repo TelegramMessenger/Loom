@@ -226,6 +226,11 @@ for content in contents + large:
                 place = rng.randrange(len(data))
                 add_raw(data[2:place] + rng.randbytes(1) + data[place + 1:-4])
 
+patterns = [(rng.randbytes(distance) * length)[:length] for distance in range(1, 60) for length in (700, 40_000)]
+for content in patterns + [bytes(8 << 20)]:
+    for expected in (len(content), len(content) + 1, len(content) - 1):
+        add(b"z", expected, zlib.compress(content, 9))
+
 for round in range(6000):
     literal_count, distance_count = rng.randrange(257, 289), rng.randrange(1, 33)
     literal_lengths = split_lengths(rng.randrange(2, 200), rng.randrange(9, 16))
@@ -299,6 +304,9 @@ if zstd:
                 for _ in range(60):
                     place = rng.randrange(len(data))
                     add(b"s", len(content), data[:place] + rng.randbytes(1) + data[place + 1:])
+    for content in patterns + [bytes(8 << 20)]:
+        for level in (1, 19):
+            add(b"s", len(content), zstd.compress(content, level))
 for _ in range(20000):
     add(b"s", rng.randrange(300), frame(packed(*rng.randbytes(rng.randrange(1, 40)))))
 
