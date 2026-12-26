@@ -45,17 +45,37 @@ fn ask(cx: &mut TestAppContext, window: AnyWindowHandle) {
 
 fn begin(cx: &mut TestAppContext, main: AnyWindowHandle) {
     STARTS_HIDDEN.set(true);
-    cx.update_window(main, |_, window, _| began(window)).unwrap();
+    cx.update_window(main, |_, window, _| super::begin(Kind::X11, window)).unwrap();
+}
+
+const KINDS: [Kind; 4] = [Kind::X11, Kind::Wayland, Kind::Windows, Kind::Other];
+
+#[test]
+fn each_system_opens_the_window_unshown_only_where_it_can_be_brought_back() {
+    for (kind, minimize, expected) in [
+        (Kind::X11, false, Start::Unshown),
+        (Kind::X11, true, Start::Unshown),
+        (Kind::Windows, false, Start::Unshown),
+        (Kind::Wayland, true, Start::Minimized),
+        (Kind::Wayland, false, Start::Shown),
+        (Kind::Other, false, Start::Shown),
+        (Kind::Other, true, Start::Shown),
+    ] {
+        assert_eq!(start(kind, minimize), expected, "{kind:?} {minimize}");
+    }
+    let unshown: Vec<_> = KINDS.into_iter().filter(|&kind| [false, true].into_iter().any(|minimize| start(kind, minimize) == Start::Unshown)).collect();
+    assert_eq!(unshown, [Kind::X11, Kind::Windows]);
+    for kind in KINDS {
+        assert_eq!(start(kind, true) == Start::Unshown, start(kind, false) == Start::Unshown, "{kind:?}");
+    }
 }
 
 #[test]
-fn only_the_first_window_of_a_program_that_starts_hidden_is_opened_unshown() {
-    open(|cx, _| {
-        for (hidden, id, shown) in [(false, 0, true), (true, 0, false), (true, 1, true)] {
-            STARTS_HIDDEN.set(hidden);
-            assert_eq!(cx.update(|cx| window::options(id, String::new(), size(px(300.), px(200.)), None, cx).show), shown, "{hidden} {id}");
-        }
-    });
+fn a_program_that_starts_hidden_opens_its_main_window_unshown_only_on_x11_and_windows() {
+    for (hidden, compositor) in [(false, "X11"), (true, "X11"), (true, "Wayland"), (true, "headless"), (true, "")] {
+        STARTS_HIDDEN.set(hidden);
+        assert_eq!(opens_main_unshown(compositor), hidden && (compositor == "X11" || cfg!(target_os = "windows")), "{hidden} {compositor}");
+    }
 }
 
 #[test]
@@ -98,7 +118,7 @@ fn a_window_that_started_hidden_shows_without_an_icon_but_not_before_the_icon_ha
 #[test]
 fn a_program_that_did_not_ask_keeps_its_window_shown() {
     open(|cx, main| {
-        cx.update_window(main, |_, window, _| began(window)).unwrap();
+        cx.update_window(main, |_, window, _| super::begin(Kind::X11, window)).unwrap();
         assert!(!is_hidden());
         ask(cx, main);
         assert!(!is_hidden());

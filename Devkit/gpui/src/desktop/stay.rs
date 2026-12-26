@@ -62,26 +62,58 @@ pub fn loom_host_start_hidden(wanted: bool) {
     STARTS_HIDDEN.set(wanted);
 }
 
-pub fn shows_main_at_start() -> bool {
-    !STARTS_HIDDEN.get()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    X11,
+    Wayland,
+    Windows,
+    Other,
 }
 
-pub fn began(window: &Window) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+    Unshown,
+    Minimized,
+    Shown,
+}
+
+fn kind_of(compositor: &str) -> Kind {
+    match compositor {
+        _ if cfg!(target_os = "windows") => Kind::Windows,
+        "X11" => Kind::X11,
+        "Wayland" => Kind::Wayland,
+        _ => Kind::Other,
+    }
+}
+
+fn start(kind: Kind, minimize: bool) -> Start {
+    match kind {
+        Kind::X11 | Kind::Windows => Start::Unshown,
+        Kind::Wayland if minimize => Start::Minimized,
+        Kind::Wayland | Kind::Other => Start::Shown,
+    }
+}
+
+pub fn opens_main_unshown(compositor: &str) -> bool {
+    STARTS_HIDDEN.get() && start(kind_of(compositor), false) == Start::Unshown
+}
+
+pub fn began(window: &Window, cx: &App) {
+    begin(kind_of(cx.compositor_name()), window);
+}
+
+fn begin(kind: Kind, window: &Window) {
     if !STARTS_HIDDEN.take() {
         return;
     }
-    let way = match HasWindowHandle::window_handle(window).ok().map(|handle| handle.as_raw()) {
+    let way = match start(kind, window.window_controls().minimize) {
+        #[cfg(any(target_os = "linux", target_os = "windows", test))]
+        Start::Unshown => Some(Way::Unmapped),
         #[cfg(target_os = "linux")]
-        Some(RawWindowHandle::Xcb(_) | RawWindowHandle::Xlib(_)) => Some(Way::Unmapped),
-        #[cfg(target_os = "linux")]
-        Some(RawWindowHandle::Wayland(_)) if window.window_controls().minimize => {
+        Start::Minimized => {
             window.minimize_window();
             Some(Way::Minimized)
         }
-        #[cfg(target_os = "windows")]
-        Some(RawWindowHandle::Win32(_)) => Some(Way::Unmapped),
-        #[cfg(test)]
-        None => Some(Way::Unmapped),
         _ => None,
     };
     FRESH.set(way.is_some());

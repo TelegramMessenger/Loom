@@ -1296,7 +1296,7 @@ pub(super) fn options(id: u32, title: String, extent: gpui::Size<Pixels>, near: 
         display_id,
         window_min_size: least,
         titlebar,
-        show: id != stay::MAIN || stay::shows_main_at_start(),
+        show: id != stay::MAIN || !stay::opens_main_unshown(cx.compositor_name()),
         #[cfg(feature = "capture")]
         is_resizable: TICK.get().is_none(),
         ..Default::default()
@@ -1390,7 +1390,7 @@ pub fn loom_host_run(
                 return Ok(());
             };
             window.update(cx, |_, window, _| glass::prepare(window))?;
-            window.update(cx, |_, window, _| stay::began(window))?;
+            window.update(cx, |_, window, cx| stay::began(window, cx))?;
             #[cfg(target_os = "linux")]
             window.update(cx, |_, window, cx| super::activation::follow(window, cx))?;
             #[cfg(target_os = "linux")]
