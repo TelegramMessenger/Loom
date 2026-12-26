@@ -304,7 +304,10 @@ impl<'a> Builder<'a> {
             clip: self.add_clip(clip)?,
             ..Node::group()
         };
-        self.pattern_windows.insert(group.clip);
+        let window_clip = group.clip as usize;
+        self.pattern_windows
+            .resize(self.pattern_windows.len().max(window_clip + 1), false);
+        self.pattern_windows[window_clip] = true;
         self.c.nodes.push(group);
         self.spend()?;
         let first = self.c.nodes.len();

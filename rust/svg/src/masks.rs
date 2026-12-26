@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use crate::attributes::Name;
 use crate::build::Builder;
 use crate::geometry::{Rect, Transform, max, min};
@@ -12,7 +14,7 @@ pub(crate) struct Leaf {
     pub index: usize,
     pub transform: Transform,
     pub opacity: f32,
-    pub clips: Vec<(i32, Transform)>,
+    pub clips: Rc<[(i32, Transform)]>,
     pub has_effect: bool,
 }
 
@@ -204,7 +206,7 @@ impl<'a> Builder<'a> {
             let Some(&window) = leaf
                 .clips
                 .iter()
-                .find(|(index, _)| self.pattern_windows.contains(index))
+                .find(|(index, _)| self.pattern_windows.get(*index as usize) == Some(&true))
             else {
                 boxes.push(
                     self.c
@@ -323,11 +325,12 @@ impl<'a> Builder<'a> {
             end: usize,
             transform: Transform,
             opacity: f32,
-            clips: Vec<(i32, Transform)>,
+            clips: Rc<[(i32, Transform)]>,
             has_effect: bool,
         }
         let mut groups: Vec<Group> = Vec::new();
-        let mut out = Vec::new();
+        let mut out = Vec::with_capacity(self.c.nodes.len().saturating_sub(start));
+        let none: Rc<[(i32, Transform)]> = Rc::from([]);
         for (index, node) in self.c.nodes.iter().enumerate().skip(start) {
             while groups.last().is_some_and(|g| g.end <= index) {
                 groups.pop();
@@ -338,9 +341,13 @@ impl<'a> Builder<'a> {
                 .transform(node.transform)
                 .then(last.map_or(Transform::IDENTITY, |g| g.transform));
             let opacity = node.opacity * last.map_or(1.0, |g| g.opacity);
-            let mut clips = last.map_or_else(Vec::new, |g| g.clips.clone());
+            let mut clips = last.map_or_else(|| none.clone(), |g| g.clips.clone());
             if node.clip >= 0 {
-                clips.push((node.clip, transform));
+                clips = clips
+                    .iter()
+                    .copied()
+                    .chain([(node.clip, transform)])
+                    .collect();
             }
             if node.group && groups.len() >= self.limits.max_depth {
                 return error("drawing nested too deeply");
@@ -529,7 +536,7 @@ impl<'a> Builder<'a> {
         let clip = self.add_clip(clip)?;
         self.cover_group(start, clip, opacity)?;
         if let [only] = parts {
-            for &(index, transform) in &only.clips {
+            for &(index, transform) in only.clips.iter() {
                 let mut moved = self.c.clips[index as usize];
                 moved.transform =
                     self.add_transform(self.c.transform(moved.transform).then(transform));
