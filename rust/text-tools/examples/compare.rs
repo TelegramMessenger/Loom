@@ -1,4 +1,7 @@
-use loom_text_tools::{Template, each_run, has_complete_tail, links, marks, needs_parsing, parse};
+use loom_text_tools::{
+    Kind, Pairs, Template, Window, clusters, each_run, has_complete_tail, is_space_unit, links, marks, needs_parsing,
+    pairs, pairs_in, parse, window,
+};
 use std::error::Error;
 use std::hint::black_box;
 use std::io::{self, BufRead, BufWriter, Write};
@@ -30,6 +33,12 @@ fn hex(text: &str) -> String {
 
 fn show(range: &Range<usize>) -> String {
     format!("{}-{}", range.start, range.end)
+}
+
+fn show_pairs(pairs: Pairs) -> String {
+    let each = |run: &loom_text_tools::Run| (0..run.count).map(|at| (run.old + at, run.new + at)).collect::<Vec<_>>();
+    let pairs: Vec<_> = pairs.runs().iter().flat_map(each).collect();
+    list(&pairs, ",", |(old, new)| format!("{old}-{new}"))
 }
 
 fn list<T>(items: &[T], separator: &str, show: impl FnMut(&T) -> String) -> String {
@@ -132,6 +141,42 @@ fn main() -> Result<(), Box<dyn Error>> {
                 run.run(
                     || texts.iter().map(|text| needs_parsing(text, true)).collect::<Vec<_>>(),
                     |needs| needs.iter().map(|&needs| if needs { '1' } else { '0' }).collect(),
+                )?;
+            }
+            ["clusters", start, count, text] => {
+                let (text, start) = (units(text), start.parse::<usize>()?);
+                let range = start..start + count.parse::<usize>()?;
+                run.run(
+                    || clusters(&text, range.clone()),
+                    |found| {
+                        let letter = |kind| match kind {
+                            Kind::Word => "w",
+                            Kind::Space => "s",
+                            Kind::Mark => "m",
+                        };
+                        list(&found, ",", |(range, kind)| format!("{}+{}{}", range.start, range.len(), letter(*kind)))
+                    },
+                )?;
+            }
+            ["window", spaces, old, new] => {
+                let (old, new) = (units(old), units(new));
+                run.run(|| window(&old, &new, spaces == "1"), |found| show(&found.old) + " " + &show(&found.new))?;
+            }
+            ["pairs", old, new] => {
+                let (old, new) = (units(old), units(new));
+                run.run(|| pairs(&old, &new), show_pairs)?;
+            }
+            ["part", old, new, edges] => {
+                let (old, new) = (units(old), units(new));
+                let edges: Vec<usize> = edges.split(',').map(str::parse).collect::<Result<_, _>>()?;
+                let window = Window { old: edges[0]..edges[1], new: edges[2]..edges[3] };
+                run.run(|| pairs_in(&old, &new, &window), show_pairs)?;
+            }
+            ["space", text] => {
+                let text = units(text);
+                run.run(
+                    || (0..text.len()).map(|at| is_space_unit(&text, at)).collect::<Vec<_>>(),
+                    |found| found.iter().map(|&space| if space { '1' } else { '0' }).collect(),
                 )?;
             }
             ["kind", value] => {

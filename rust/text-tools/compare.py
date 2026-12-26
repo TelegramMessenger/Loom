@@ -6,11 +6,12 @@ import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Compare the Rust and Swift text tools: the same places, texts and bits of every number.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
-parser.add_argument("tools", nargs="*", help="links, markdown, or nothing for all")
+parser.add_argument("tools", nargs="*", help="links, markdown, changes, or nothing for all")
 parser.add_argument("--cases", type=int, default=60_000, help="random inputs for each tool")
 parser.add_argument("--built", action="store_true", help="use the two programs of an earlier run")
 parser.add_argument("--seed", type=int, default=3953)
@@ -29,7 +30,7 @@ rng = random.Random(args.seed)
 def build():
     shutil.copy(crate / "compare.swift", out / "main.swift")
     swiftc = [os.environ.get("SWIFTC", "swiftc"), "-O", "-wmo", "-suppress-warnings", "-package-name", "loom", "-module-cache-path", out / "modules"]
-    names = ("Markdown", "MarkdownMarks", "ExactEdits", "LinkScanner")
+    names = ("Markdown", "MarkdownMarks", "ExactEdits", "LinkScanner", "TextMorphDiff")
     subprocess.run([*swiftc, *(core / f"{name}.swift" for name in names), "main.swift", "-o", swift_program], check=True, cwd=out)
     subprocess.run(["cargo", "build", "--release", "--locked", "-j", "4", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                    env=dict(os.environ, CARGO_TARGET_DIR=str(out / "target")), check=True)
@@ -176,10 +177,86 @@ def markdown_lines():
         yield f"template {utf8('👍' * 100_000)},{utf8('a' * (length - 200_000))},{utf8('b' * 9)} {utf8('**' + chr(0xE000) + '**' + chr(0xE001) + '[c' + chr(0xE002) + '](x)' + chr(0xE000) * 2)} 1"
 
 
+def changed(text):
+    known = re.split("( )", text)
+    words = known[:]
+    for _ in range(rng.randrange(1, 4)):
+        place = rng.randrange(len(words) + 1)
+        words[place:place + rng.randrange(3)] = [rng.choice(known)] * rng.randrange(3)
+    units = units_of("".join(words))
+    if units and rng.random() < 0.5:
+        place = rng.randrange(len(units))
+        units[place:place + rng.randrange(3)] = units[rng.randrange(len(units)):][:rng.randrange(3)]
+    return units
+
+
+joined_by_macos = set() if sys.platform == "darwin" else {*"\u200D\u0BCD\u06DD\u070F\u08E2\U000110BD\U000110CD", *map(chr, range(0x600, 0x606)), *map(chr, range(0xF860, 0xF900))}
+
+
+def as_stored(units):
+    return utf16(units if sys.platform == "darwin" else bytes.fromhex(utf16(units)).decode("utf-16-be", "replace"))
+
+
+def overlap(letters):
+    places = [tuple(map(int, letter[:-1].split("+"))) for letter in letters.split(",") if letter]
+    return any(start + count > after for (start, count), (after, _) in zip(places, places[1:]))
+
+
+def overlapping(texts):
+    found = set()
+    for line, swift, rust in results([f"clusters 0 {len(text) // 4} {text}" for text in texts]) if sys.platform != "darwin" else []:
+        if overlap(rust):
+            found.add(line.split()[-1])
+        elif swift != rust:
+            raise SystemExit(f"letters differ\ninput {line}\nswift {swift}\nrust  {rust}")
+    print(f"changing text: {len(found)} of {len(texts)} texts left out, their letters overlap on macOS only", flush=True)
+    return found
+
+
+def change_lines():
+    beside = "a{0} {0}a "
+    if sys.platform == "darwin":
+        beside += "{0}\u200D👩 👩\u200C{0} 👩{0}\u200D👩 {0}👩 \u0915\u094D{0} {0}\u094D\u0915 \u0915{0}\u0915 \u1100{0}\u1161 "
+    skip, _ = unknown("characters in changing text", lambda text: [
+        "clusters 0 {} {}".format(len(units), utf16(units)) for units in [units_of("".join(beside.format(c) for c in text))]]
+        + ["pairs " + utf16("".join(f"{c}. " for c in text)) + " " + utf16("".join(f"{unicodedata.normalize('NFD', c)}. " for c in text))])
+    skip |= joined_by_macos
+    hard = ["\u0301", "\u0323", "\u0903", "\u094D", "\u0915", "\u09CD", "\u034F", "\u200D", "\u200D", "\u200C", "\uFE0F", "\u20E3", "\u1100", "\u1161", "\u11A5", "\u11A8", "\u11FF", "가", "각", "\uF860", "\uF861", "\uF862",
+            "\uF867", "\uF86B", "\uF86C", "\uF870", "\uF884", "\uFF9E", "\u0600", "𑂽", "👩", "💻", "❤", "🏽", "🏴", "🇺", "🇦", "🇺🇦", "\U000E0067", "\U000E007F", "\u108F", "\u103D", "\u0E33", "𠀀", "𑁆", "Ⓐ", "\u2160", "𝅥", "\0", "\r\n",
+            "\u00AD", "\u200B", "\u2028", "\u00A0", "\u3000", "𖵨", "𖵨", "é", "e\u0301", "ệ", "e\u0323\u0302", "e\u0302\u0323", "Å", "\u212B", "日", "本", "ש", "ع"]
+    plain = ["a", "b", "ab", "word", "Word", "1", "23", "да", "нет", "ё", ".", ",", "-", " ", " ", " ", " ", "\n", "the message ", "arrives late ", "* "]
+    texts = [text for text in test_strings() if not skip.intersection(text)]
+    texts += [mixed(rng.choice([plain, hard, plain + hard]), rng.choice([6, 14, 60]), skip) for _ in range(args.cases)]
+    texts += [mixed(plain, 400, skip) for _ in range(args.cases // 100)]
+    changes = []
+    for text in texts:
+        units = units_of(text) if rng.random() < 0.9 else damaged(text)
+        other = changed(text) if rng.random() < 0.8 else units_of(rng.choice(texts))
+        if not skip.intersection("".join(map(chr, units + other))):
+            changes.append((as_stored(units), as_stored(other)))
+    for part in ("\u0301", "\u200D", "\u200C", "\u0600", "\u0915\u094D", "\u1100", "\uF860", "\uF86C", "👩\u200D", "👩\u200C", "a ", "a", "\u0E33", "\u0344", "\u0323\u0301"):
+        if not skip.intersection(part):
+            changes += [(utf16(part * 2000), utf16(new)) for new in (part * 1000 + "x" + part * 1000, "y" + part * 2000)]
+    apart = overlapping(list(dict.fromkeys(text for pair in changes for text in pair)))
+    for old, new in changes:
+        if old in apart or new in apart:
+            continue
+        yield f"pairs {old} {new}"
+        yield f"window {rng.randrange(2)} {old} {new}"
+        length = len(old) // 4
+        start = rng.randrange(length + 1)
+        count = rng.randrange(length - start + 1)
+        yield f"clusters {start} {count} {old}"
+        if length < 200:
+            first = rng.randrange(len(new) // 4 + 1)
+            yield f"part {old} {new} {start},{start + count},{first},{rng.randrange(first, len(new) // 4 + 1)}"
+            yield f"space {old}"
+
+
 if not args.built:
     build()
 everyday = [chr(value) for value in range(0x20, 0x3100)] + list("👍🏽🇺🇦👩💻")
 anything = scalars()
-tools = {"links": link_lines, "markdown": markdown_lines}
+tools = {"links": link_lines, "markdown": markdown_lines, "changes": change_lines}
 for name in args.tools or tools:
     compare(name, tools[name]())

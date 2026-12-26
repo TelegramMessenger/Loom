@@ -25,6 +25,7 @@ func string(_ hex: Substring) -> String {
 func hex(_ text: String) -> String { text.utf8.map { ($0 < 16 ? "0" : "") + String($0, radix: 16) }.joined() }
 func show(_ range: Range<Int>) -> String { "\(range.lowerBound)-\(range.upperBound)" }
 func show(_ range: NSRange) -> String { show(range.location..<range.location + range.length) }
+func show(_ pairs: [Int: Int]) -> String { pairs.sorted { $0.key < $1.key }.map { "\($0)-\($1)" }.joined(separator: ",") }
 
 let newest = 16
 let rounds = CommandLine.arguments.dropFirst().first.flatMap { Int($0) }
@@ -98,9 +99,34 @@ while let input = readLine() {
             return LoomMarkdownCode(open: edges[0], content: edges[0]..<edges[1], end: edges[1])
         }
         run({ LoomMarkdown.links(in: text, code: code) }) { $0.map { "\($0.open):\($0.close):\(show($0.target)):\($0.end)" }.joined(separator: ",") }
+    case "clusters":
+        let text = units(f[3]), source = NSString(characters: text, length: text.count)
+        run({ TextMorphDiff.graphemes(source, in: NSRange(location: Int(f[1])!, length: Int(f[2])!)) }) { $0.map { "\($0.location)+\($0.text.utf16.count)" + ($0.kind == .word ? "w" : $0.kind == .space ? "s" : "m") }.joined(separator: ",") }
+    case "window":
+        let a = units(f[2]), b = units(f[3]), spaces = f[1] == "1"
+        let old = NSString(characters: a, length: a.count), new = NSString(characters: b, length: b.count)
+        run({ TextMorphDiff.window(old, new, expandToSpace: spaces) }) { show($0.a) + " " + show($0.b) }
+    case "pairs":
+        let a = units(f[1]), b = units(f[2])
+        let old = NSString(characters: a, length: a.count), new = NSString(characters: b, length: b.count)
+        run({ TextMorphDiff.pairs(old, new) }, show)
+    case "part":
+        let a = units(f[1]), b = units(f[2]), edges = f[3].split(separator: ",").map { Int($0)! }
+        let old = NSString(characters: a, length: a.count), new = NSString(characters: b, length: b.count)
+        run({
+            var pairs: [Int: Int] = [:]
+            TextMorphDiff.pairs(in: old, new, rangeA: NSRange(edges[0]..<edges[1]), rangeB: NSRange(edges[2]..<edges[3]), into: &pairs)
+            return pairs
+        }, show)
+    case "space":
+        let text = units(f[1]), source = NSString(characters: text, length: text.count)
+        run({ text.indices.map { TextMorphDiff.isSpaceUnit(source, at: $0) } }) { $0.map { $0 ? "1" : "0" }.joined() }
     case "kind":
-        let properties = Unicode.Scalar(UInt32(f[1], radix: 16)!)!.properties
-        run({ (properties.age?.major ?? .max) > newest || properties.generalCategory == .privateUse }) { $0 ? "new" : "known" }
+        let letter = Unicode.Scalar(UInt32(f[1], radix: 16)!)!, properties = letter.properties
+        let isWord = ["Letter", "Mark", "Number"].contains { "\(properties.generalCategory)".hasSuffix($0) }
+        run({
+            (properties.age?.major ?? .max) > newest || properties.generalCategory == .privateUse || isWord != CharacterSet.alphanumerics.contains(letter)
+        }) { $0 ? "new" : "known" }
     default: fatalError("mode")
     }
     if output.utf8.count > 1 << 16 {
