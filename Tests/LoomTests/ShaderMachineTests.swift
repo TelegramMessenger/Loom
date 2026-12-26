@@ -260,13 +260,13 @@ final class ShaderMachineTests: XCTestCase {
     func testAPlacedSpriteCoversExactlyItsPixels() throws {
         let fragment = try LoomShaderMachine(LoomShaderLanguage.compile("LOOM_INSTANCE(dot) { return half4(instance.uv.x, instance.uv.y, position.x * 0.1, 1); }", name: "dot"))
         let placer = try LoomShaderMachine(LoomShaderLanguage.compile("LOOM_PLACE(spot) { return float4x4(float4(u.args[0].xy, u.args[0].z, 0), float4(0), float4(0), float4(1, 0, 0, 0)); }", name: "spot"))
-        for (x, y, side) in [(8.3, 3, 7), (0.2, 5.6, 5), (5, 3, 1.2), (5, 3, 40)] as [(Float, Float, Float)] {
+        for (x, y, side) in [(8.3, 3, 7), (0.2, 5.6, 5), (5, 3, 1.2), (5, 3, 40), (5, 3, 3), (1e20, 3, 7), (-1e20, 3, 7), (3e38, 3, 3e38), (5, 3, 1e30)] as [(Float, Float, Float)] {
             var color = [SIMD4<Float>](repeating: .zero, count: 60)
             LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: 1, size: SIMD2(10, 6), width: 10, height: 6, time: 0, arguments: [SIMD4(x, y, side, 0)], into: &color)
             for row in 0 ..< 6 {
                 for column in 0 ..< 10 {
                     let px = Float(column) + 0.5, u = (px - x) / side + 0.5, v = (Float(row) + 0.5 - y) / side + 0.5
-                    let isInside = u >= 0 && u <= 1 && v >= 0 && v <= 1
+                    let isInside = u >= 0 && u < 1 && v >= 0 && v < 1
                     XCTAssertEqual(color[row * 10 + column], isInside ? SIMD4(u, v, px * 0.1, 1) : .zero, "\(column), \(row), side \(side)")
                 }
             }

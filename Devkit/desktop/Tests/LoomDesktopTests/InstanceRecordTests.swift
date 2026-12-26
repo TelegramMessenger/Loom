@@ -2,7 +2,7 @@
 @testable import LoomRenderer
 import CLoomHost
 import LoomCompiler
-import LoomCore
+@testable import LoomCore
 @_spi(LoomDesktop) import LoomUI
 import XCTest
 
@@ -100,7 +100,7 @@ final class InstanceRecordTests: XCTestCase {
         func picture(_ arguments: [SIMD4<Float>], _ records: [Value]) throws -> [UInt8] {
             let raster = InstanceRaster(width: 2, height: 1, size: CGSize(width: 2, height: 1), fragment: nil, texture: texture, arguments: arguments, time: 0)
             let packed = LoomShaderInstanceSpec.pack(try records.map { try XCTUnwrap(LoomShaderInstanceSpec($0)) }, shown: [], atlas: LoomShaderAtlas(texture.grid))
-            for i in records.indices { raster.draw(try XCTUnwrap(InstanceQuad(packed, at: i))) }
+            for i in records.indices { raster.draw(try XCTUnwrap(LoomShaderQuad(packed, at: i))) }
             return InstanceRaster.bgra(raster.color)
         }
         let one: Value = ["x": 0.5, "y": 0.5, "width": 1, "height": 1, "cell": 1], both: Value = ["x": 1, "y": 0.5, "width": 2, "height": 1, "opacity": 0.5]
@@ -142,7 +142,7 @@ final class InstanceRecordTests: XCTestCase {
                                             arguments: [SIMD4(1, 0.5, 0.25, tint)], time: 0)
                 var plain = [SIMD4<Float>](repeating: .zero, count: width * height)
                 for i in 0 ..< 9 {
-                    let n = Float(i), quad = InstanceQuad(center: SIMD2(n * 3 + 1, 14 - n), size: SIMD2(4 + n, i == 4 ? -6 : 9.25), angle: n * 0.7, opacity: 1 - n / 12, index: i, cell: n,
+                    let n = Float(i), quad = LoomShaderQuad(center: SIMD2(n * 3 + 1, 14 - n), size: SIMD2(4 + n, i == 4 ? -6 : 9.25), angle: n * 0.7, opacity: 1 - n / 12, index: i, cell: n,
                                                           cellRect: texture.grid.rect(at: i % 2), args: SIMD4(i == 5 ? .nan : 2, 0.5, -1, 0.75))
                     raster.draw(quad)
                     let c = cos(quad.angle), s = sin(quad.angle)
