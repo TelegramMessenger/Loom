@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 import sys
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -113,6 +114,31 @@ def local(swift, folder):
             yield source
 
 
+def compare_state(swift, rust, bundle, env):
+    with tempfile.TemporaryFile() as diagnostics:
+        with subprocess.Popen([swift, "core", bundle], env=env, stdout=subprocess.PIPE, stderr=diagnostics) as reference:
+            try:
+                checked = subprocess.run([rust, bundle], stdin=reference.stdout, capture_output=True, timeout=180)
+                reference.stdout.close()
+                code = reference.wait(timeout=30)
+            finally:
+                reference.kill()
+            diagnostics.seek(0)
+            message = checked.stderr.decode(errors="replace").strip()
+            if code:
+                errors = diagnostics.read().decode(errors="replace").splitlines()
+                message += "\n" + next((line for line in reversed(errors) if not line.startswith("ASSERT ")), f"Swift exited {code}")
+            summary = checked.stdout.decode(errors="replace").strip()
+            counts = re.fullmatch(r"(\d+)/(\d+) state steps match", summary)
+            return {
+                "summary": summary,
+                "matched_steps": int(counts[1]) if counts else 0,
+                "expected_steps": int((bundle / "steps").read_text()),
+                "first_issue": message.strip()[:1000],
+                "swift_exit": code, "rust_exit": checked.returncode,
+            }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("selection", choices=["smoke", "local", "telegram", "all"])
@@ -120,6 +146,7 @@ def main():
     parser.add_argument("--swift", type=Path, default=OUT / "swift/release/loom-runtime-record")
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--rust-decoder", type=Path)
+    parser.add_argument("--rust-session", type=Path)
     parser.add_argument("--compare", type=Path, default=OUT / "rust/release/loom-runtime-proof")
     args = parser.parse_args()
     os.environ.update(TZ="UTC", LC_ALL="C")
@@ -166,13 +193,20 @@ def main():
                 result["rust_model_same"] = decoded.returncode == 0 and decoded.stdout == expected
                 if not result["rust_model_same"]:
                     result["rust_model_error"] = decoded.stderr.strip() or decoded.stdout.strip()
+            if args.rust_session:
+                try:
+                    result["rust_state"] = compare_state(args.swift, args.rust_session, bundle, env)
+                except subprocess.TimeoutExpired as error:
+                    result["rust_state"] = dict(matched_steps=0, expected_steps=int((bundle / "steps").read_text()),
+                                                first_issue=str(error), swift_exit=None, rust_exit=None)
             checked = subprocess.run([args.compare, args.swift, args.candidate or args.swift, bundle], env=env, capture_output=True, check=True, timeout=180)
             assertions = sorted(set(line for line in checked.stderr.decode(errors="replace").splitlines() if line.startswith("ASSERT ")))
             if assertions:
                 result["assertions"] = assertions
             result.update(same=True, recorded=True)
         except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
-            result["error"] = (error.stderr or str(error).encode()).decode(errors="replace")[:2000]
+            lines = (error.stderr or str(error).encode()).decode(errors="replace").splitlines()
+            result["error"] = "\n".join(line for line in lines if not line.startswith("ASSERT "))[:2000] or str(error)
             if error.cmd[0] == args.compare:
                 try:
                     subprocess.run([args.swift, "record", bundle], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True, timeout=180)
@@ -182,18 +216,26 @@ def main():
         return result
 
     same = recorded = assertions = model_failed = 0
+    state_same = state_expected = state_failed = 0
     with manifest.open("w") as results, ThreadPoolExecutor(max_workers=2) as workers:
         for item in workers.map(check, enumerate(cases)):
             print(json.dumps(item), file=results, flush=True)
             assertions += len(item.get("assertions", []))
             model_failed += item.get("rust_model_same") is False
+            if "rust_state" in item:
+                state = item["rust_state"]
+                state_same += state["matched_steps"]
+                state_expected += state["expected_steps"]
+                state_failed += state["rust_exit"] != 0 or state["swift_exit"] != 0
             same += item["same"]
             recorded += item["recorded"]
             if not item["same"]:
                 print(item["page"], item["error"][:220], flush=True)
     print(f"{recorded} of {len(cases)} pages recorded, {same} of {len(cases)} pages the same")
     print(f"{assertions} failed fixture assertions")
-    return int(same != len(cases) or assertions > 0 or model_failed > 0)
+    if args.rust_session:
+        print(f"{state_same} of {state_expected} Rust state steps match, {state_failed} incomplete or differing bundles")
+    return int(same != len(cases) or assertions > 0 or model_failed > 0 or state_failed > 0)
 
 
 if __name__ == "__main__":

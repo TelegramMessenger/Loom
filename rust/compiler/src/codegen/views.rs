@@ -774,6 +774,9 @@ impl Codegen<'_> {
                 props.push(Prop::new(key, self.prop_value(&Ast::Record(fields), scope)?));
             }
         }
+        if matches!(kind, NodeKind::Chart | NodeKind::ChartPreview | NodeKind::ChartLegend) {
+            plain = self.chart_arguments(kind, &args, scope, loc, &mut props)?;
+        }
         let mut button_exclusive = false;
         if kind == NodeKind::Button
             && let Some(idx) = plain.iter().position(|a| a.label.as_deref() == Some("exclusive"))
@@ -1091,6 +1094,72 @@ impl Codegen<'_> {
         }
         let wrapper = self.add(Node::new(NodeKind::Zstack, dedupe(props), vec![index, mask]));
         if split < rest.len() { self.masked(wrapper, &rest[split..], scope) } else { Ok(wrapper) }
+    }
+
+    fn chart_arguments(
+        &mut self,
+        kind: NodeKind,
+        args: &[Arg],
+        scope: &Scope,
+        loc: Location,
+        props: &mut Vec<Prop>,
+    ) -> Result<Vec<Arg>> {
+        let mut remaining = Vec::new();
+        let mut options = None;
+        let mut fields = Vec::new();
+        for (index, arg) in args.iter().enumerate() {
+            let loc = arg.loc.unwrap_or(loc);
+            let label = arg.label.as_deref();
+            let e = match &arg.value {
+                ArgValue::Action(stmts) => {
+                    let key = argument_action_key(label)
+                        .ok_or_else(|| error(unknown_action_argument(label.unwrap_or("")), Some(loc)))?;
+                    self.action_prop(key, stmts, scope, false, props)?;
+                    continue;
+                }
+                ArgValue::Expr(e) => e,
+            };
+            let key = match label {
+                Some("type") => PropKey::ChartType,
+                Some("series") => PropKey::Series,
+                Some("x") => PropKey::AxisX,
+                Some("range") => PropKey::ChartRange,
+                Some("visible") => PropKey::ChartVisible,
+                None if index == 0 && kind == NodeKind::ChartLegend => PropKey::Series,
+                None if index == 0 => PropKey::ChartType,
+                Some("options") => {
+                    options = Some(e);
+                    continue;
+                }
+                Some(
+                    name @ ("dualAxis" | "xFormat" | "currency" | "rate" | "zoomable" | "zoomed" | "zoomToPie"
+                    | "header" | "title" | "style" | "animated" | "loading" | "skeletonSeries" | "error"
+                    | "strings" | "minRange" | "paged"),
+                ) => {
+                    fields.push((name.to_owned(), e.clone()));
+                    continue;
+                }
+                _ => {
+                    remaining.push(arg.clone());
+                    continue;
+                }
+            };
+            let value = if matches!(key, PropKey::ChartVisible | PropKey::ChartRange) && is_binding(e, scope) {
+                self.binding_slot(e, loc, Some(scope), None)?
+            } else {
+                self.prop_value(e, scope)?
+            };
+            props.push(Prop::new(key, value));
+        }
+        if !fields.is_empty() {
+            if let Some(base) = options {
+                fields.insert(0, ("_base".into(), base.clone()));
+            }
+            props.push(Prop::new(PropKey::ChartOptions, self.prop_value(&Ast::Record(fields), scope)?));
+        } else if let Some(base) = options {
+            props.push(Prop::new(PropKey::ChartOptions, self.prop_value(base, scope)?));
+        }
+        Ok(remaining)
     }
 
     fn positional(

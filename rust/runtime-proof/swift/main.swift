@@ -128,6 +128,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
     let tests = dir.appendingPathComponent("page.test.loom")
     let blocks = FileManager.default.fileExists(atPath: tests.path) ? try LoomFixtureBlock.parse(String(contentsOf: tests, encoding: .utf8), keyword: "test") : []
     let registry = try tools.fixtureRegistry(for: file)
+    let core = CommandLine.arguments.dropFirst().first == "core"
     var step = 0
     for script in plan.scripts {
         var scenario = try scenarios.resolve(script.scenario)
@@ -136,6 +137,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         }
         var clock: (() -> Double) = { 0 }
         let now = { clock() }
+        registry.implement("time.media") { _ in .double(now()) }
         LoomHostMotion.now = now
         LoomStandardLibrary.hostTime = LoomHostTime(now: now, date: { 1_700_000_000 + now() }, wait: { _,_ in {} })
         var identifier = 0
@@ -157,8 +159,28 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         try screen.execute(.record(["advance": .int(0)]))
         frame.frame(screen)
         var snapshot = Snapshot()
+        var event = "open"
+        var arguments: Value = .record(scenario.state)
+        if core {
+            screen.test.observeCommand = { op, positional, named in
+                switch op {
+                case "set": (event, arguments) = (op, .record(named))
+                case "handle": (event, arguments) = (op, .list(positional + (named["args"]?.asList ?? [])))
+                case "expect", "expectCall", "expectEvent": event = "observe"
+                default: event = op
+                }
+            }
+        }
         func sample(_ name: String, since start: UInt64) {
-            if bench {
+            if core {
+                var data = Data()
+                coreValue(.string(event), into: &data)
+                coreValue(arguments, into: &data)
+                coreValue(.record(Dictionary(uniqueKeysWithValues: zip(document.state.map(\.name), screen.runtime.slots))), into: &data)
+                var count = UInt32(data.count).littleEndian
+                withUnsafeBytes(of: &count) { FileHandle.standardOutput.write(Data($0)) }
+                FileHandle.standardOutput.write(data)
+            } else if bench {
                 let elapsed = DispatchTime.now().uptimeNanoseconds - start
                 var usage = proc_taskinfo()
                 let size = Int32(MemoryLayout.size(ofValue: usage))
@@ -172,6 +194,8 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
         sample("open " + script.name, since: start)
         for command in script.steps {
             let start = DispatchTime.now().uptimeNanoseconds
+            event = command.op
+            arguments = .null
             var assertion: String?
             do {
                 switch command.op {
@@ -193,7 +217,7 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                         assertion = message
                     }
                 case "scrollIfPresent":
-                    if let target = screen.firstScrollable(includeHorizontal: true) { screen.scroll(target, by: 240) }
+                    if let target = screen.firstScrollable(includeHorizontal: true) { screen.scroll(target, by: 240) } else { event = "observe" }
                     screen.update()
                 case "frame":
                     try screen.execute(.record(["advance": .double(1000.0 / 60)]))
@@ -205,11 +229,11 @@ func replay(_ dir: URL, bench: Bool, tools: LoomDeveloperTools) throws {
                 frame.frame(screen)
             } catch { throw LoomToolError("\(script.name), step \(step) \(command.source ?? command.op): \(error)") }
             sample(command.source.map { command.op + " " + $0 } ?? command.op, since: start)
-            if let assertion, !bench {
+            if let assertion, !bench && !core {
                 FileHandle.standardOutput.write(Data("\(step - 1)\t-\tassertion\t\(string(assertion))\n".utf8))
             }
         }
-        if !bench {
+        if !bench && !core {
             FileHandle.standardOutput.write(Data("\(step - 1)\t-\tcomplete\tt\n".utf8))
         }
     }
@@ -249,12 +273,12 @@ do {
         for scene in Scenario.all {
             var seed = SeededData(seed: scene.seed)
             let state = scene.state(&seed)
-            var mock: [String: Any] = ["state": state.mapValues(\.json), "width": scene.size.width, "height": scene.size.height]
+            var mock: [String: Any] = ["state": state.mapValues(\.json), "width": min(2048, scene.size.width), "height": min(2048, scene.size.height)]
             if scene.name == "chatlist-live" { mock["update"] = ["connection": "Connecting"] }
             try JSONSerialization.data(withJSONObject: mock, options: [.sortedKeys]).write(to: folder.appendingPathComponent(scene.name + ".mock.json"))
         }
     case ("prepare",3): try prepare(URL(fileURLWithPath: args[1]), into: URL(fileURLWithPath: args[2]), tools: tools)
-    case ("record",2), ("bench",2): try replay(URL(fileURLWithPath: args[1]), bench: args[0] == "bench", tools: tools)
+    case ("record",2), ("bench",2), ("core",2): try replay(URL(fileURLWithPath: args[1]), bench: args[0] == "bench", tools: tools)
     default: throw LoomToolError("invalid recorder arguments")
     }
 } catch {
