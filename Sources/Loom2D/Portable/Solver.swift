@@ -223,28 +223,11 @@ struct P2ContactKernels {
 
 extension P2World {
     func colorContacts() {
-        var coloring = ContactColoring(mostPoints: 2)
-        swap(&coloring, &self.coloring)
-        defer { swap(&coloring, &self.coloring) }
-        coloring.begin(bodies: contacts.count > 0 ? sims.count : 0)
+        let mask = ContactFlags.touching | ContactFlags.sensor | ContactFlags.leftOut
         let cs = contacts
-        let st = states
-        solvedContacts.resize(contacts.count, 0)
-        let solved = solvedContacts
-        var solvedCount = 0
-        for i in 0..<contacts.count {
-            guard cs[i].flags & (ContactFlags.touching | ContactFlags.sensor | ContactFlags.leftOut) == ContactFlags.touching else { continue }
-            let a = Int(cs[i].bodyA), b = Int(cs[i].bodyB)
-            let fa = st[a].flags, fb = st[b].flags
-            guard (fa | fb) & BodyFlags.awake != 0 else { continue }
-            let color = coloring.pick(a, b, dynamicA: fa & BodyFlags.dynamic != 0, dynamicB: fb & BodyFlags.dynamic != 0)
-            cs[i].color = coloring.count(color, points: color == ContactColoring.overflow || cs[i].manifold.count > 1 ? 2 : 1)
-            solved[solvedCount] = Int32(i)
-            solvedCount += 1
+        let total = coloring.color(contacts: cs, states: states, solved: &solvedContacts, bodies: sims.count, activeMask: mask) { i, color in
+            color == ContactColoring.overflow || cs[i].manifold.count > 1 ? 2 : 1
         }
-        let total = coloring.layOut()
-        solvedContacts.resize(solvedCount, 0)
-        for k in 0..<solvedCount { coloring.place(solved[k], cs[solved[k]].color) }
         bundles.resize(total.bundles, P2Bundle())
         bundlePoints.resize(total.points, P2PointW())
     }

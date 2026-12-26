@@ -85,7 +85,7 @@ struct P2BodyState: IslandState {
     var delta: FW { FW(lowHalf: dp, highHalf: dq) }
 }
 
-struct P2BodySim: IslandSim {
+struct P2BodySim: PhysicsSim {
     var c: V2 = .zero
     var q: V2 = V2(1, 0)
     var c0: V2 = .zero
@@ -108,19 +108,20 @@ struct P2BodySim: IslandSim {
     var firstJoint: Int32 = -1
     var userData: Int32 = 0
     var generation: UInt32 = 0
+    @inline(__always) var isStatic: Bool { type == .static }
+    @inline(__always) var isKinematic: Bool { type == .kinematic }
+    @inline(__always) var isDynamic: Bool { type == .dynamic }
     @inline(__always) var origin: V2 { c - rotate(q, localCenter) }
     @inline(__always) var transform: P2Transform { P2Transform(p: c - rotate(q, localCenter), q: q) }
 }
 
-struct ShapeFlags {
-    static let alive: UInt8 = 1
-    static let sensor: UInt8 = 2
-    static let events: UInt8 = 4
-    static let moved: UInt8 = 8
+typealias ShapeFlags = PhysicsShapeFlags
+
+extension ShapeFlags {
     static let oneWay: UInt8 = 16
 }
 
-struct P2ShapeData {
+struct P2ShapeData: PhysicsShape {
     var body: Int32
     var next: Int32
     var count: Int32
@@ -139,23 +140,21 @@ struct P2ShapeData {
     var userData: Int32
 }
 
-struct CollideResult {
-    static let processed: UInt8 = 1
-    static let disjoint: UInt8 = 2
-    static let touching: UInt8 = 4
+typealias CollideResult = PhysicsCollideResult
+
+extension CollideResult {
     static let approaching: UInt8 = 8
     static let covered: UInt8 = 16
     static let onStatic: UInt8 = 32
 }
 
-struct ContactFlags {
-    static let touching: UInt8 = 1
-    static let sensor: UInt8 = 2
-    static let events: UInt8 = 4
+typealias ContactFlags = PhysicsContactFlags
+
+extension ContactFlags {
     static let leftOut: UInt8 = 8
 }
 
-struct P2Contact {
+struct P2Contact: PhysicsContact {
     var shapeA: Int32
     var shapeB: Int32
     var bodyA: Int32
@@ -241,9 +240,6 @@ public final class P2World {
     var lastStaticContact = P2Buffer<Int32>(capacity: 64)
     var finalizeResults = P2Buffer<UInt8>(capacity: 64)
     var sweepResults = P2Buffer<Float>(capacity: 16)
-    private final class BroadPhaseScratch {
-        var pairs: [SIMD2<Int32>] = []
-    }
 
     struct Buffers {
         let states: P2Buffer<P2BodyState>
@@ -255,7 +251,7 @@ public final class P2World {
 
     var buffers: Buffers { Buffers(states: states, sims: sims, shapes: shapes, polygons: polygons, contacts: contacts) }
 
-    private let broadPhase = (0..<p2Workers.maxWorkers).map { _ in BroadPhaseScratch() }
+    private let broadPhase = (0..<p2Workers.maxWorkers).map { _ in PairScratch() }
     var joints = P2Buffer<P2Joint>(capacity: 16)
     var freeJoints = P2Buffer<Int32>(capacity: 4)
     var activeJoints = P2Buffer<Int32>(capacity: 16)
@@ -379,9 +375,8 @@ public final class P2World {
             st.w = d.fixedRotation ? 0 : d.angularVelocity
         }
         let id: Int32
-        if freeBodies.count > 0 {
-            id = freeBodies[freeBodies.count - 1]
-            freeBodies.removeLast()
+        if let recycled = freeBodies.popSlot() {
+            id = recycled
             sim.generation = sims[id].generation &+ 1
             sims[id] = sim
             states[id] = st
@@ -399,21 +394,8 @@ public final class P2World {
 
     public func destroyBody(_ body: Int32) {
         guard isValid(body), body != groundBodyIndex else { return }
-        var j = sims[body].firstJoint
-        while j != -1 {
-            let next = joints[j].bodyA == body ? joints[j].nextA : joints[j].nextB
-            destroyJoint(j)
-            j = next
-        }
-        var i = contacts.count - 1
-        while i >= 0 {
-            if contacts[i].bodyA == body || contacts[i].bodyB == body {
-                let other = contacts[i].bodyA == body ? contacts[i].bodyB : contacts[i].bodyA
-                if contacts[i].flags & ContactFlags.touching != 0 { wake(other) }
-                destroyContact(i, report: true)
-            }
-            i -= 1
-        }
+        destroyBodyJoints(of: body, sims: sims, joints: joints, destroy: destroyJoint)
+        destroyBodyContacts(of: body, contacts: contacts, wake: wake) { destroyContact($0, report: true) }
         var s = sims[body].firstShape
         while s != -1 {
             let next = shapes[s].next
@@ -550,16 +532,13 @@ public final class P2World {
     }
 
     public func wake(_ body: Int32) {
-        guard isValid(body), sims[body].type != .static else { return }
-        if states[body].flags & BodyFlags.awake == 0 { awakeBodyCount += 1 }
-        states[body].flags |= BodyFlags.awake
-        sims[body].sleepTime = 0
+        guard isValid(body) else { return }
+        wakeWorldBody(body, states: states, sims: sims, awakeBodyCount: &awakeBodyCount)
     }
 
     public func sleep(_ body: Int32) {
-        guard isValid(body), sims[body].type != .static else { return }
-        if states[body].flags & BodyFlags.awake != 0 { awakeBodyCount = max(0, awakeBodyCount - 1) }
-        states[body].stop()
+        guard isValid(body) else { return }
+        _ = sleepWorldBody(body, states: states, sims: sims, awakeBodyCount: &awakeBodyCount)
     }
 
     // MARK: shapes
@@ -582,9 +561,8 @@ public final class P2World {
         if d.events { flags |= ShapeFlags.events }
         var data = P2ShapeData(body: body, next: sims[body].firstShape, count: Int32(hull.points.count), radius: hull.radius, density: max(0, d.density.isFinite ? d.density : 0), friction: max(0, d.friction), restitution: max(0, d.restitution), rollingResistance: max(0, d.rollingResistance), category: d.categoryBits, mask: d.maskBits, flags: flags, tree: sims[body].type == .static ? 0 : 1, proxy: -1, fat: P2AABB(lower: .zero, upper: .zero), centroid: hull.centroid, userData: d.userData)
         let id: Int32
-        if freeShapes.count > 0 {
-            id = freeShapes[freeShapes.count - 1]
-            freeShapes.removeLast()
+        if let recycled = freeShapes.popSlot() {
+            id = recycled
             data.flags |= shapes[id].flags & ShapeFlags.moved
             shapes[id] = data
             polygons[Int(id)] = polygon
@@ -621,12 +599,7 @@ public final class P2World {
     public func isSensor(_ shape: Int32) -> Bool { isLiveShape(shape) && shapes[shape].flags & ShapeFlags.sensor != 0 }
     public func shapeBody(_ shape: Int32) -> Int32 { isLiveShape(shape) ? shapes[shape].body : -1 }
 
-    func markMoved(_ s: Int32) {
-        if shapes[s].flags & ShapeFlags.moved == 0 {
-            shapes[s].flags |= ShapeFlags.moved
-            moveBuffer.append(s)
-        }
-    }
+    func markMoved(_ s: Int32) { markShapeMoved(s, shapes: shapes, moves: &moveBuffer) }
 
     func updateMass(_ body: Int32) {
         var mass: Float = 0, inertia: Float = 0, center = V2.zero
@@ -820,77 +793,25 @@ public final class P2World {
         }
     }
 
-    @inline(__always) func shouldCollide(_ a: Int32, _ b: Int32) -> Bool { shouldCollide(a, b, shapes, sims) }
+    @inline(__always) func shouldCollide(_ a: Int32, _ b: Int32) -> Bool {
+        shouldShapesCollide(a, b, shapes: shapes, sims: sims, joints: joints)
+    }
 
     @inline(__always) private func shouldCollide(_ a: Int32, _ b: Int32, _ sh: P2Buffer<P2ShapeData>, _ sm: P2Buffer<P2BodySim>) -> Bool {
-        let sa = sh[a], sb = sh[b]
-        if sa.body == sb.body { return false }
-        if sa.category & sb.mask == 0 || sb.category & sa.mask == 0 { return false }
-        let ta = sm[sa.body].type, tb = sm[sb.body].type
-        if sa.flags & ShapeFlags.sensor != 0 && sb.flags & ShapeFlags.sensor != 0 { return false }
-        if ta != .dynamic && tb != .dynamic {
-            guard (sa.flags | sb.flags) & ShapeFlags.sensor != 0, ta == .kinematic || tb == .kinematic else { return false }
-        }
-        var j = sm[sa.body].firstJoint
-        while j != -1 {
-            let jt = joints[j]
-            if !jt.collideConnected && ((jt.bodyA == sa.body && jt.bodyB == sb.body) || (jt.bodyB == sa.body && jt.bodyA == sb.body)) { return false }
-            j = jt.bodyA == sa.body ? jt.nextA : jt.nextB
-        }
-        return true
+        shouldShapesCollide(a, b, shapes: sh, sims: sm, joints: joints)
     }
 
     func updatePairs() {
-        let n = moveBuffer.count
-        guard n > 0 else { return }
-        let workers = n >= 256 ? max(1, min(def.workers, p2Workers.maxWorkers)) : 1
-        let blocks = workers
-        let moves = moveBuffer
-        let sh = shapes
-        let sm = sims
-        let blockSize = (n + blocks - 1) / blocks
-        let existing = pairs, staticTree = self.staticTree, dynamicTree = self.dynamicTree
-        @inline(__always) func collect(_ lo: Int, _ hi: Int, _ output: inout [SIMD2<Int32>]) {
-            output.removeAll(keepingCapacity: true)
-            for m in lo..<hi {
-                let s = moves[m]
-                guard sh[Int(s)].flags & ShapeFlags.alive != 0 else { continue }
-                let box = sh[Int(s)].fat
-                @inline(__always) func candidate(_ t: Int32) {
-                    if t == s { return }
-                    if existing.find(pairKey(s, t)) != -1 { return }
-                    guard self.shouldCollide(s, t) else { return }
-                    if output.count < p2MaxContacts { output.append(SIMD2(s, t)) }
-                }
-                dynamicTree.visit(box) { candidate($0) }
-                if sh[Int(s)].tree != 0 && sm[Int(sh[Int(s)].body)].type != .static { staticTree.visit(box) { candidate($0) } }
-            }
-        }
-        @inline(__always) func find(_ lo: Int, _ hi: Int) {
-            let scratch = broadPhase[lo / blockSize]
-            collect(lo, hi, &scratch.pairs)
-        }
-        if workers > 1 {
-            p2Workers.run(workers: workers) { worker, sync in
-                let r = StageRunner(sync: sync, worker: worker, workers: workers)
-                r.distribute(n, block: blockSize) { lo, hi in find(lo, hi) }
-            }
-        } else {
-            find(0, n)
-        }
-        for m in 0..<n { shapes[moves[m]].flags &= ~ShapeFlags.moved }
-        for b in 0..<blocks {
-            for p in broadPhase[b].pairs {
-                let key = pairKey(p.x, p.y)
-                if pairs.find(key) != -1 { continue }
-                createContact(p.x, p.y, key)
-            }
-        }
-        moveBuffer.removeAll()
+        updateContactPairs(
+            moves: &moveBuffer, shapes: shapes, sims: sims, joints: joints,
+            existing: pairs, staticTree: staticTree, dynamicTree: dynamicTree,
+            pool: p2Workers, requestedWorkers: def.workers, maxContacts: p2MaxContacts, scratch: broadPhase,
+            skipMovedTwins: false, create: createContact
+        )
     }
 
     func createContact(_ s: Int32, _ t: Int32, _ key: UInt64) {
-        guard contacts.count < p2MaxContacts else { return }
+        guard pairs.find(key) == -1, contacts.count < p2MaxContacts else { return }
         var a = s, b = t
         if shapes[a].count == 1 && shapes[b].count > 1 { swap(&a, &b) }
         let sa = shapes[a], sb = shapes[b]
@@ -908,13 +829,7 @@ public final class P2World {
             let e = P2ContactEvent(shapeA: c.shapeA, shapeB: c.shapeB, bodyA: c.bodyA, bodyB: c.bodyB, point: sims[c.bodyA].c + c.manifold.p0.anchorA, speed: 0)
             if c.flags & ContactFlags.sensor != 0 { sensorEndEvents.append(e) } else { endEvents.append(e) }
         }
-        pairs.remove(pairKey(c.shapeA, c.shapeB))
-        let last = contacts.count - 1
-        if i != last {
-            let moved = contacts[last]
-            pairs.update(pairKey(moved.shapeA, moved.shapeB), Int32(i))
-        }
-        contacts.swapRemove(i)
+        removeContactPair(at: i, contacts: &contacts, pairs: &pairs)
     }
 
     func updateContact(_ i: Int, _ world: Buffers) -> UInt8 {
@@ -998,74 +913,36 @@ public final class P2World {
         let count = contacts.count
         collideResults.resize(count, 0)
         let results = collideResults
-        let world = buffers, states = self.states
-        let workers = count >= 2048 ? max(1, min(def.workers, p2Workers.maxWorkers)) : 1
+        let world = buffers
         staticContacts.resize(count, StaticContact(contact: -1))
         let found = staticContacts
+        p2Workers.distribute(count, threshold: 2048, requested: def.workers, block: 64, before: { self.dynamicTree.rebuild() }) { _, lo, hi in
+            for i in lo..<hi { results[i] = self.updateContact(i, world) }
+        }
         var foundCount = 0
-        if workers > 1 {
-            p2Workers.run(workers: workers) { worker, sync in
-                if worker == workers - 1 { self.dynamicTree.rebuild() }
-                let r = StageRunner(sync: sync, worker: worker, workers: workers)
-                r.distribute(count, block: 64) { lo, hi in
-                    for i in lo..<hi { results[i] = self.updateContact(i, world) }
-                }
-            }
-            for i in 0..<count where results[i] & CollideResult.onStatic != 0 {
-                found[foundCount] = StaticContact(contact: Int32(i))
-                foundCount += 1
-            }
-        } else {
-            dynamicTree.rebuild()
-            for i in 0..<count {
-                let result = updateContact(i, world)
-                results[i] = result
-                if result & CollideResult.onStatic != 0 {
-                    found[foundCount] = StaticContact(contact: Int32(i))
-                    foundCount += 1
-                }
-            }
+        for i in 0..<count where results[i] & CollideResult.onStatic != 0 {
+            found[foundCount] = StaticContact(contact: Int32(i))
+            foundCount += 1
         }
         dropContactsBehindOthers(foundCount, world, for: dt)
-        var i = count - 1
-        let awakeMask = BodyFlags.awake
-        while i >= 0 {
-            defer { i -= 1 }
-            let result = results[i]
-            guard result & CollideResult.processed != 0 else { continue }
-            if result & CollideResult.disjoint != 0 {
-                destroyContact(i, report: true)
-                continue
-            }
+        finishCollidePass(
+            count: count, results: results, contacts: contacts, states: states,
+            clearMask: ContactFlags.touching | ContactFlags.leftOut,
+            destroy: { destroyContact($0, report: true) }, wake: wake
+        ) { i, touching in
             let c = contacts[i]
-            let fa = states[c.bodyA].flags, fb = states[c.bodyB].flags
-            let wasTouching = c.flags & ContactFlags.touching != 0
-            let touching = result & CollideResult.touching != 0
-            if touching {
-                contacts[i].flags |= ContactFlags.touching
-            } else {
-                contacts[i].flags &= ~(ContactFlags.touching | ContactFlags.leftOut)
+            let m = c.manifold
+            var speed: Float = 0
+            if touching && c.flags & (ContactFlags.sensor | ContactFlags.leftOut) == 0 {
+                let rA = m.p0.anchorA, rB = m.p0.anchorB
+                let dv = states[c.bodyB].v + cross(states[c.bodyB].w, rB) - states[c.bodyA].v - cross(states[c.bodyA].w, rA)
+                speed = -dot(dv, m.normal)
             }
-            if touching != wasTouching {
-                if touching {
-                    if fa & awakeMask == 0 { wake(c.bodyA) }
-                    if fb & awakeMask == 0 { wake(c.bodyB) }
-                }
-                if c.flags & ContactFlags.events != 0 {
-                    let m = c.manifold
-                    var speed: Float = 0
-                    if touching && c.flags & (ContactFlags.sensor | ContactFlags.leftOut) == 0 {
-                        let rA = m.p0.anchorA, rB = m.p0.anchorB
-                        let dv = states[c.bodyB].v + cross(states[c.bodyB].w, rB) - states[c.bodyA].v - cross(states[c.bodyA].w, rA)
-                        speed = -dot(dv, m.normal)
-                    }
-                    let e = P2ContactEvent(shapeA: c.shapeA, shapeB: c.shapeB, bodyA: c.bodyA, bodyB: c.bodyB, point: sims[c.bodyA].c + m.p0.anchorA, speed: speed)
-                    if c.flags & ContactFlags.sensor != 0 {
-                        if touching { sensorBeginEvents.append(e) } else { sensorEndEvents.append(e) }
-                    } else {
-                        if touching { beginEvents.append(e) } else { endEvents.append(e) }
-                    }
-                }
+            let e = P2ContactEvent(shapeA: c.shapeA, shapeB: c.shapeB, bodyA: c.bodyA, bodyB: c.bodyB, point: sims[c.bodyA].c + m.p0.anchorA, speed: speed)
+            if c.flags & ContactFlags.sensor != 0 {
+                if touching { sensorBeginEvents.append(e) } else { sensorEndEvents.append(e) }
+            } else {
+                if touching { beginEvents.append(e) } else { endEvents.append(e) }
             }
         }
     }
@@ -1186,7 +1063,7 @@ public final class P2World {
         finalizeResults.resize(count, 0)
         let results = finalizeResults
         let polygons = self.polygons
-        @inline(__always) func run(_ lo: Int, _ hi: Int) {
+        p2Workers.distribute(count, threshold: 1024, requested: def.workers, block: 256) { _, lo, hi in
             for k in lo..<hi {
                 let i = Int(awakeList[k])
                 let state = st[i]
@@ -1220,15 +1097,6 @@ public final class P2World {
                 }
                 results[k] = moved
             }
-        }
-        let workers = count >= 1024 ? max(1, min(def.workers, p2Workers.maxWorkers)) : 1
-        if workers > 1 {
-            p2Workers.run(workers: workers) { worker, sync in
-                let r = StageRunner(sync: sync, worker: worker, workers: workers)
-                r.distribute(count, block: 256) { lo, hi in run(lo, hi) }
-            }
-        } else {
-            run(0, count)
         }
         var fast = self.fast
         fast.removeAll()
@@ -1325,22 +1193,12 @@ public final class P2World {
         let results = sweepResults
         let list = fast
         let world = buffers
-        let workers = count >= 64 ? max(1, min(def.workers, p2Workers.maxWorkers)) : 1
-        do {
-            let staticTree = self.staticTree, dynamicTree = self.dynamicTree
-            if workers > 1 {
-                p2Workers.run(workers: workers) { worker, sync in
-                    let r = StageRunner(sync: sync, worker: worker, workers: workers)
-                    r.distribute(count, block: 16) { lo, hi in
-                        for k in lo..<hi { results[k] = self.sweep(list[k], world, staticTree, dynamicTree) }
-                    }
-                }
-            } else {
-                for k in 0..<count { results[k] = sweep(list[k], world, staticTree, dynamicTree) }
-            }
+        let staticTree = self.staticTree, dynamicTree = self.dynamicTree
+        p2Workers.distribute(count, threshold: 64, requested: def.workers, block: 16) { _, lo, hi in
+            for k in lo..<hi { results[k] = self.sweep(list[k], world, staticTree, dynamicTree) }
         }
         var tree = P2Tree()
-        swap(&tree, &dynamicTree)
+        swap(&tree, &self.dynamicTree)
         for k in 0..<count {
             let body = list[k]
             let tMin = results[k]
@@ -1351,7 +1209,7 @@ public final class P2World {
             }
             updateBodyAABBs(body, world, &tree)
         }
-        swap(&tree, &dynamicTree)
+        swap(&tree, &self.dynamicTree)
     }
 
     private static func timeOfImpact(_ shape: P2ShapeData, _ v: P2Vertices, _ sim: P2BodySim, _ other: P2ShapeData, _ obstacle: P2Vertices, tMax: Float) -> Float {
@@ -1386,25 +1244,13 @@ public final class P2World {
     }
 
     func sleepIslands(_ dt: Float) {
-        var islands = BodyIslands()
-        swap(&islands, &islandParent)
-        defer { swap(&islands, &islandParent) }
-        if !join(&islands, wakingAllowed: false) {
-            let states = states, contacts = contacts, joints = joints
-            awake.list(sims.count) { states[$0].flags & BodyFlags.alive != 0 }
-            solvedContacts.list(contacts.count) { contacts[$0].flags & (ContactFlags.touching | ContactFlags.sensor) == ContactFlags.touching }
-            activeJoints.list(joints.count) { joints[$0].alive }
-            join(&islands, wakingAllowed: true)
-        }
-        awakeBodyCount = islands.sleep(awake, states, sims, after: def.timeToSleep, platform: sleep)
-    }
-
-    @discardableResult
-    private func join(_ islands: inout BodyIslands, wakingAllowed: Bool) -> Bool {
-        let states = states, sims = sims, contacts = contacts, joints = joints
-        return islands.join(awake, states, sims, contacts: solvedContacts, joints: activeJoints, wakingAllowed: wakingAllowed) {
-            (contacts[$0].bodyA, contacts[$0].bodyB)
-        } joint: {
+        let states = states, sims = sims, joints = joints
+        awakeBodyCount = islandParent.sleepWorld(
+            awake: &awake, states: states, sims: sims,
+            contacts: contacts, solvedContacts: &solvedContacts, contactMask: ContactFlags.touching | ContactFlags.sensor,
+            joints: joints, activeJoints: &activeJoints,
+            after: def.timeToSleep, platform: sleep
+        ) {
             let joint = joints[$0]
             if joint.type == .mouse || joint.type == .motor || joint.isDriven, joint.bodyB >= 0 { sims[joint.bodyB].sleepTime = 0 }
             if joint.isDriven, states[joint.bodyA].flags & BodyFlags.dynamic != 0 { sims[joint.bodyA].sleepTime = 0 }

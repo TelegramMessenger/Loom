@@ -1313,4 +1313,36 @@ final class Loom3DPhysicsTests: XCTestCase {
         XCTAssertEqual(m.mass, box.mass, accuracy: 1e-3)
         for k in 0..<3 { XCTAssertEqual(m.inertia[k][k], box.inertia[k][k], accuracy: 1e-3) }
     }
+
+    func testAwakeBodyCountTracksCreateSleepWakeAndDestroy() {
+        let w = world()
+        let b = w.createBody(P3BodyDef(type: .dynamic))
+        XCTAssertEqual(w.awakeBodyCount, 1)
+        XCTAssertFalse(w.isSleeping)
+        _ = w.createBody(P3BodyDef(type: .static))
+        XCTAssertEqual(w.awakeBodyCount, 1)
+        w.sleep(b)
+        XCTAssertEqual(w.awakeBodyCount, 0)
+        XCTAssertTrue(w.isSleeping)
+        w.sleep(b)
+        XCTAssertEqual(w.awakeBodyCount, 0)
+        w.wake(b)
+        XCTAssertEqual(w.awakeBodyCount, 1)
+        XCTAssertFalse(w.isSleeping)
+        w.destroyBody(b)
+        XCTAssertEqual(w.awakeBodyCount, 0)
+        XCTAssertTrue(w.isSleeping)
+    }
+
+    func testZeroVelocityDoesNotWakeSleepingBody() {
+        let w = world()
+        let b = w.createBody(P3BodyDef(type: .dynamic))
+        w.sleep(b)
+        XCTAssertFalse(w.isAwake(b))
+        w.setLinearVelocity(b, .zero)
+        w.setAngularVelocity(b, .zero)
+        XCTAssertFalse(w.isAwake(b))
+        XCTAssertEqual(w.awakeBodyCount, 0)
+        XCTAssertTrue(w.isSleeping)
+    }
 }

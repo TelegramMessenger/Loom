@@ -96,6 +96,26 @@
         }
         return awakeCount
     }
+
+    @inlinable @inline(__always) package mutating func sleepWorld<State: IslandState, Sim: IslandSim, Contact: PhysicsContact, Joint: PhysicsJoint>(
+        awake: inout PhysicsBuffer<Int32>, states: PhysicsBuffer<State>, sims: PhysicsBuffer<Sim>,
+        contacts: PhysicsBuffer<Contact>, solvedContacts: inout PhysicsBuffer<Int32>, contactMask: UInt8,
+        joints: PhysicsBuffer<Joint>, activeJoints: inout PhysicsBuffer<Int32>,
+        after timeToSleep: Float,
+        platform: (Int32) -> Void,
+        joint: (Int32) -> (Int32, Int32)
+    ) -> Int {
+        var local = BodyIslands()
+        swap(&local, &self)
+        defer { swap(&local, &self) }
+        if !local.join(awake, states, sims, contacts: solvedContacts, joints: activeJoints, wakingAllowed: false, contact: { (contacts[Int($0)].bodyA, contacts[Int($0)].bodyB) }, joint: joint) {
+            awake.list(sims.count) { states[$0].flags & BodyFlags.alive != 0 }
+            solvedContacts.list(contacts.count) { contacts[$0].flags & contactMask == PhysicsContactFlags.touching }
+            activeJoints.list(joints.count) { joints[$0].alive }
+            _ = local.join(awake, states, sims, contacts: solvedContacts, joints: activeJoints, wakingAllowed: true, contact: { (contacts[Int($0)].bodyA, contacts[Int($0)].bodyB) }, joint: joint)
+        }
+        return local.sleep(awake, states, sims, after: timeToSleep, platform: platform)
+    }
 }
 
 @usableFromInline package enum BodyFlags {
@@ -122,5 +142,12 @@ extension PhysicsBuffer where T == Int32 {
     @inlinable package mutating func list(_ count: Int, where holds: (Int) -> Bool) {
         removeAll()
         for i in 0..<count where holds(i) { append(Int32(i)) }
+    }
+
+    @inlinable @inline(__always) package mutating func popSlot() -> Int32? {
+        guard count > 0 else { return nil }
+        let id = self[count - 1]
+        removeLast()
+        return id
     }
 }

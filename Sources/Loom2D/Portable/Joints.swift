@@ -40,7 +40,7 @@ public struct P2JointDef {
     }
 }
 
-struct P2Joint {
+struct P2Joint: PhysicsJoint {
     var type: P2JointType
     var alive: Bool
     var collideConnected: Bool
@@ -122,9 +122,8 @@ extension P2World {
         guard isValid(a), isValid(b), a != b, sims[a].type == .dynamic || sims[b].type == .dynamic else { return rejectAdmission("Invalid joint definition, body reference or joint limit reached") }
         let j = P2Joint(type: d.type, alive: true, collideConnected: d.collideConnected, enableSpring: d.enableSpring, enableLimit: d.enableLimit, enableMotor: d.enableMotor, bodyA: a, bodyB: b, nextA: sims[a].firstJoint, nextB: sims[b].firstJoint, localA: d.localAnchorA, localB: d.localAnchorB, referenceAngle: d.referenceAngle, length: max(d.length, p2LinearSlop), minLength: max(d.minLength, 0), maxLength: max(d.maxLength, d.minLength), hertz: max(0, d.hertz), dampingRatio: max(0, d.dampingRatio), lower: min(d.lower, d.upper), upper: max(d.lower, d.upper), motorSpeed: d.motorSpeed, maxMotorTorque: max(0, d.maxMotorTorque), maxForce: max(0, d.maxForce), maxTorque: max(0, d.maxTorque), target: d.target, linearOffset: d.linearOffset, angularOffset: d.angularOffset, linearHertz: max(0, d.linearHertz), angularHertz: max(0, d.angularHertz), localAxisA: normalize(d.localAxisA))
         let id: Int32
-        if freeJoints.count > 0 {
-            id = freeJoints[freeJoints.count - 1]
-            freeJoints.removeLast()
+        if let recycled = freeJoints.popSlot() {
+            id = recycled
             joints[id] = j
         } else {
             id = Int32(joints.count)
@@ -145,31 +144,11 @@ extension P2World {
         return id
     }
 
-    private func unlink(_ body: Int32, _ joint: Int32) {
-        var prev: Int32 = -1
-        var j = sims[body].firstJoint
-        while j != -1 {
-            let next = joints[j].bodyA == body ? joints[j].nextA : joints[j].nextB
-            if j == joint {
-                if prev == -1 {
-                    sims[body].firstJoint = next
-                } else if joints[prev].bodyA == body {
-                    joints[prev].nextA = next
-                } else {
-                    joints[prev].nextB = next
-                }
-                return
-            }
-            prev = j
-            j = next
-        }
-    }
-
     public func destroyJoint(_ joint: Int32) {
         guard joint >= 0, Int(joint) < joints.count, joints[joint].alive else { return }
         let a = joints[joint].bodyA, b = joints[joint].bodyB
-        unlink(a, joint)
-        unlink(b, joint)
+        unlinkBodyJoint(joint, from: a, sims: sims, joints: joints)
+        unlinkBodyJoint(joint, from: b, sims: sims, joints: joints)
         joints[joint].alive = false
         freeJoints.append(joint)
         wake(a)

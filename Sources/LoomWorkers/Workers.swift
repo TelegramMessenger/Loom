@@ -9,8 +9,8 @@ private func sched_yield() {
 }
 #endif
 
-package final class WorkerPool {
-    package let maxWorkers = max(1, min(6, ProcessInfo.processInfo.activeProcessorCount / 2))
+@usableFromInline package final class WorkerPool {
+    @usableFromInline package let maxWorkers = max(1, min(6, ProcessInfo.processInfo.activeProcessorCount / 2))
     private let name: String
     private let lock = NSLock()
     private var wake: [DispatchSemaphore] = []
@@ -43,7 +43,7 @@ package final class WorkerPool {
         }
     }
 
-    package func run(workers requested: Int, _ body: (Int, StageSync) -> Void) {
+    @usableFromInline package func run(workers requested: Int, _ body: (Int, StageSync) -> Void) {
         let workers = min(requested, maxWorkers)
         if workers <= 1 {
             body(0, stages)
@@ -64,6 +64,27 @@ package final class WorkerPool {
                 if spins < 256 { l2d_pause() } else { sched_yield() }
             }
             job = nil
+        }
+    }
+
+    @inlinable @inline(__always) package func distribute(
+        _ count: Int,
+        threshold: Int,
+        requested: Int,
+        block: Int,
+        before: (() -> Void)? = nil,
+        _ work: (Int, Int, Int) -> Void
+    ) {
+        let workers = count >= threshold ? max(1, min(requested, maxWorkers)) : 1
+        if workers > 1 {
+            run(workers: workers) { worker, sync in
+                if let before, worker == workers - 1 { before() }
+                let runner = StageRunner(sync: sync, worker: worker, workers: workers)
+                runner.distribute(count, block: block) { lo, hi in work(worker, lo, hi) }
+            }
+        } else {
+            before?()
+            work(0, 0, count)
         }
     }
 }
@@ -113,7 +134,7 @@ private func makeCounter() -> Counter {
     return LockedCounter()
 }
 
-package final class StageSync {
+@usableFromInline package final class StageSync {
     private let next = makeCounter()
     private let completed = makeCounter()
 
@@ -122,11 +143,11 @@ package final class StageSync {
         completed.reset()
     }
 
-    package func claim() -> Int {
+    @usableFromInline package func claim() -> Int {
         Int(next.increment())
     }
 
-    package func barrier(target: Int32) {
+    @usableFromInline package func barrier(target: Int32) {
         if completed.increment() == target - 1 { return }
         var spins = 0
         while completed.load() < target {
@@ -136,13 +157,13 @@ package final class StageSync {
     }
 }
 
-package struct StageRunner {
+@usableFromInline package struct StageRunner {
     @usableFromInline let sync: StageSync
     @usableFromInline let worker: Int
     @usableFromInline let workers: Int
     @usableFromInline var target: Int32 = 0
 
-    package init(sync: StageSync, worker: Int, workers: Int) {
+    @usableFromInline package init(sync: StageSync, worker: Int, workers: Int) {
         self.sync = sync
         self.worker = worker
         self.workers = workers
