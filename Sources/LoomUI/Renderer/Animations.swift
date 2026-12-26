@@ -827,7 +827,7 @@ final class Animations {
     private var nextUpdate: (curve: LoomCurve, onlyMoves: Bool)?
     private var left: [ObjectIdentifier: (element: Element, frame: CGRect)] = [:]
     private var size = CGSize.zero
-    private var shifts: [ObjectIdentifier: (element: Element, carried: CGPoint, slid: CGPoint)] = [:]
+    var shifts: [ObjectIdentifier: (element: Element, carried: CGPoint, slid: CGPoint)] = [:]
     private var slides: [ObjectIdentifier: Slide] = [:]
     private let matching: Set<Int32>
     private var matched = LoomMatchedViews<(frame: CGRect, radii: Radii)>()

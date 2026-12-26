@@ -399,7 +399,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             transitions.flushed($0, animation: $1)
             if let self, let made, self.type.spoilers.cover(outside: made.runtime.root) { self.spoilersChanged?() }
         }
-        made.willMoveRows = { [weak self] in self?.pictureMovingRows($0) }
+        made.willMoveRows = { [weak self] rows in for row in rows { self?.painter.rowMoves.pictures[ObjectIdentifier(row)] = self.flatMap { FlightPicture.taken(of: row, in: $0) } } }
         SystemDisplay.adopt(made.runtime, given: state)
         if document.meta["requires"] == nil, !document.handlers.contains(where: { $0.name == Document.openingMetaHandler }) {
             self.state = [:]
