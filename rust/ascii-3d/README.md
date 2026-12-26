@@ -18,6 +18,7 @@ inputs and makes additional pictures with a fixed seed. Rust checks every cell b
 The reference needs no XCTest, so it builds the same way on Linux, macOS and Windows.
 
 Swift takes its cube root from the C library, and the last bit of `cbrtf` is not the same in all of them.
-Rust brings one of its own that is rounded correctly everywhere. The reference therefore rounds a cube
-root of double precision. Everything else is the Swift source as it is.
+`f32::cbrt` is no way out: on Windows it is the function of the system too. The crate has a cube root of
+its own, a few additions, multiplications and divisions that give the nearest number on every system.
+The reference rounds a cube root of double precision. Everything else is the Swift source as it is.
 A second run uses the cube root of the system and counts the cells that change.

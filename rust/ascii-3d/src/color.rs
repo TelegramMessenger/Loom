@@ -75,9 +75,9 @@ impl Rgb {
         if self == Self::ZERO {
             return self;
         }
-        let l = (0.41222146 * r + 0.53633255 * g + 0.051445995 * b).cbrt();
-        let m = (0.2119035 * r + 0.6806995 * g + 0.10739696 * b).cbrt();
-        let s = (0.08830246 * r + 0.28171885 * g + 0.6299787 * b).cbrt();
+        let l = cube_root(0.41222146 * r + 0.53633255 * g + 0.051445995 * b);
+        let m = cube_root(0.2119035 * r + 0.6806995 * g + 0.10739696 * b);
+        let s = cube_root(0.08830246 * r + 0.28171885 * g + 0.6299787 * b);
         Self(
             0.21045426 * l + 0.7936178 * m - 0.004072047 * s,
             1.9779985 * l - 2.4285922 * m + 0.4505937 * s,
@@ -109,6 +109,19 @@ impl Rgb {
         hue += delta * t.abs() * strength * 0.55;
         Self(self.0, chroma * hue.cos(), chroma * hue.sin())
     }
+}
+
+fn cube_root(x: f32) -> f32 {
+    if x == 0. || !x.is_finite() {
+        return x;
+    }
+    let v = f64::from(x.abs());
+    let mut root = f64::from_bits(v.to_bits() / 3 + (682 << 52) - (1 << 47));
+    for _ in 0..2 {
+        let cube = root * root * root;
+        root *= (cube + v + v) / (cube + cube + v);
+    }
+    (root as f32).copysign(x)
 }
 
 pub(crate) fn byte(x: f32) -> u8 {
@@ -150,5 +163,23 @@ impl Display {
     }
     pub fn rgb(&self, c: Rgb) -> [u8; 3] {
         [self.lookup(c.0), self.lookup(c.1), self.lookup(c.2)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cube_root_is_the_nearest_number_on_every_system() {
+        for x in (1..f32::INFINITY.to_bits()).step_by(997).map(f32::from_bits) {
+            let nearest = f64::from(x).cbrt() as f32;
+            assert_eq!(cube_root(x), nearest, "{x:e}");
+            assert_eq!(cube_root(-x), -nearest, "{x:e}");
+        }
+        for x in [0., -0., f32::INFINITY, f32::NEG_INFINITY] {
+            assert_eq!(cube_root(x).to_bits(), x.to_bits());
+        }
+        assert!(cube_root(f32::NAN).is_nan());
     }
 }
