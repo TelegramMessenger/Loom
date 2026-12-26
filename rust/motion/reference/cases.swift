@@ -52,6 +52,10 @@ func swipe(_ random: inout Random, _ record: inout Record) {
             record.add(button.slot); record.add(button.opacity); record.add(button.scale); record.add(button.background)
             record.add(button.radius); record.add(button.icon); record.add(button.title); record.add(button.titleOpacity)
         }
+        for index in 0 ..< 2 {
+            let after = LoomSwipeGeometry.at(motion.parameters.count + index, reveal: motion.body.value, expansion: motion.expansion.value, parameters: motion.parameters)
+            for value in [after.center, after.width, after.scale, after.opacity] { record.add(value) }
+        }
         for index in frame.buttons.indices { record.add(motion.playsIcon(index, in: layout, playing: index % 2 == 0)) }
     }
     for _ in 0 ..< 1 + random.below(4) {
@@ -131,10 +135,7 @@ func momentum(_ random: inout Random, _ record: inout Record) {
         if !(time < model.durationUntilStop) { left -= 1 }
         _ = clock.tick(&random)
     }
-    if left == 0 {
-        let end = model.position(at: clock.now + 1e6 - start)
-        record.rest(same([end], [model.destinationOrigin]))
-    }
+    record.rest(same([model.position(at: max(clock.now - start, model.durationUntilStop) + 1e6)], [model.destinationOrigin]))
 }
 
 private func bandGeometry(_ random: inout Random) -> ScrollRubberBandModel.Geometry {
@@ -236,8 +237,9 @@ func glide(_ random: inout Random, _ record: inout Record) {
         record.add(plan.frames.phase); record.add(plan.frames.period)
     }
     func keys(from time: Double, until limit: Double?, _ record: inout Record) {
-        guard plan.finish - time < 60 else { return }
-        let samples = plan.samples(from: time, until: limit)
+        let isLong = limit == nil && plan.finish - time >= 60
+        if isLong { record.shortened += 1 }
+        let samples = plan.samples(from: time, until: isLong ? time + 60 : limit)
         record.add(samples.times.count)
         for value in samples.times { record.add(value) }
         for value in samples.offsets { record.add(Double(value)) }
@@ -264,10 +266,8 @@ func glide(_ random: inout Random, _ record: inout Record) {
         if time >= plan.finish { left -= 1 }
         _ = clock.tick(&random)
     }
-    if left == 0 {
-        let late = [clock.now, clock.now + 1, clock.now + 1e6].map { max($0, plan.finish) }
-        record.rest(late.allSatisfy { same([plan.offset(at: $0), plan.speed(at: $0)], [plan.rest, 0]) })
-    }
+    let late = [clock.now, clock.now + 1, clock.now + 1e6].map { max($0, plan.finish) }
+    record.rest(plan.finish.isFinite && late.allSatisfy { same([plan.offset(at: $0), plan.speed(at: $0)], [plan.rest, 0]) })
 }
 
 private func timing(_ random: inout Random) -> LoomTiming {
@@ -327,7 +327,7 @@ func keyframes(_ random: inout Random, _ record: inout Record) {
         if progress == nil { ended += 1 }
         _ = clock.tick(&random)
     }
-    if ended == 4 { record.rest((1 ... 5).allSatisfy { timer.progress(at: max(clock.now, timer.end) + Double($0 * $0)) == nil }) }
+    if timer.end == .infinity { record.endless += 1 } else { record.rest((1 ... 5).allSatisfy { timer.progress(at: max(clock.now, timer.end) + Double($0 * $0)) == nil }) }
 }
 
 private func add(_ content: RadialFrame.Content, _ record: inout Record) {
@@ -408,12 +408,16 @@ func radial(_ random: inout Random, _ record: inout Record) {
         for point in path.points { record.add(point.x); record.add(point.y) }
         for distance in path.distances { record.add(distance) }
     }
-    guard !model.isAnimating else { return }
+    if model.isAnimating {
+        clock.now = max(clock.now, model.horizon)
+        model.advance(to: clock.now)
+        add(RadialFrame(model, at: clock.now), &record)
+    }
     func still(_ time: Double) -> [Double] {
         let frame = model.frame(at: time)
         return [frame.ringAlpha, frame.progress, frame.alpha, frame.scale, frame.oldAlpha, frame.rotationBegin, frame.rotationFrom, Double(model.frames(from: time).count), model.horizon]
     }
-    record.rest(same(still(clock.now), still(clock.now + 1)) && same(still(clock.now), still(clock.now + 1e6)))
+    record.rest(!model.isAnimating && same(still(clock.now), still(clock.now + 1)) && same(still(clock.now), still(clock.now + 1e6)))
 }
 
 private func curve(_ random: inout Random) -> LoomCurve {
@@ -488,6 +492,10 @@ func linear(_ random: inout Random, _ record: inout Record) {
             }
             _ = clock.tick(&random)
         }
+        if let moving = glide {
+            let late = clock.now + 1e5, later = clock.now + 1e6
+            record.rest(moving.place(end, at: late) == moving.place(end, at: later) && moving.isOver(at: late) && moving.isOver(at: later))
+        }
     }
     var run = LoomLinearPlayback()
     var source = LoomLinearOptions.Playback(duration: random.number(1, 20), begin: random.chance(2) ? nil : clock.now - random.between(0, 5), offset: random.number(0, 5),
@@ -511,10 +519,9 @@ func linear(_ random: inout Random, _ record: inout Record) {
         if random.chance(8) { clock.now += random.between(0, 4) }
         _ = clock.tick(&random)
     }
-    if run.isPlaying, source.speed > 0, source.speed.isFinite, source.duration.isFinite, source.offset.isFinite, abs(source.duration) < 1e6, abs(source.offset) < 1e6 {
-        let late = clock.now + 1e8
-        record.rest(!run.isRunning(at: late) && run.wait(at: late, steps: 400) == nil)
-    }
+    if run.isPlaying, source.speed <= 0 { record.endless += 1 }
+    let late = clock.now + 1e8
+    record.rest((source.speed <= 0 || !run.isRunning(at: late)) && run.wait(at: late, steps: 400) == nil)
 }
 
 func press(_ random: inout Random, _ record: inout Record) {
@@ -587,7 +594,7 @@ func fire(_ random: inout Random, _ record: inout Record) {
         for spark in sparks { record.add(spark.position); record.add(spark.opacity) }
         _ = clock.tick(&random)
     }
-    guard state.counting, !paused else { return }
+    guard state.counting, !paused else { record.endless += 1; return }
     let late = clock.now + 1e5
     _ = state.events(at: late, hasEvents: true)
     record.rest([0, 1, 1e6].allSatisfy { more in

@@ -118,6 +118,8 @@ struct Record {
     var frames = 0
     var rests = 0
     var restless = 0
+    var endless = 0
+    var shortened = 0
 
     mutating func frame() {
         frames += 1

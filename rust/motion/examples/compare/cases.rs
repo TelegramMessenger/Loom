@@ -80,6 +80,11 @@ fn show_swipe(motion: &SwipeMotion, layout: &SwipeLayout, frames: &mut Vec<Butto
         record.rect(&button.title);
         record.number(button.title_opacity);
     }
+    for index in 0..2 {
+        let (count, parameters) = (motion.parameters().count, motion.parameters());
+        let after = SwipeGeometry::at(count + index, motion.body().value, motion.expansion().value, parameters);
+        record.numbers(&[after.center, after.width, after.scale, after.opacity]);
+    }
     for index in 0..frames.len() {
         record.flag(icon_plays_in(motion, index, layout, index % 2 == 0));
     }
@@ -196,9 +201,9 @@ fn momentum(random: &mut Random, record: &mut Record) {
         }
         clock.tick(random);
     }
-    if left == 0 {
-        record.rest(same(&[model.position(clock.now + 1e6 - start)], &[model.destination()]));
-    }
+    let (elapsed, stop) = (clock.now - start, model.duration_until_stop());
+    let late = if stop >= elapsed { stop } else { elapsed } + 1e6;
+    record.rest(same(&[model.position(late)], &[model.destination()]));
 }
 
 fn band_geometry(random: &mut Random) -> BandGeometry {
@@ -337,12 +342,14 @@ fn show_plan(plan: &GlidePlan, record: &mut Record) {
 }
 
 fn show_keys(plan: &GlidePlan, time: f64, limit: Option<f64>, samples: &mut GlideSamples, record: &mut Record) {
-    if plan.finish() - time < 60.0 {
-        plan.samples(time, limit, samples);
-        record.count(samples.times.len());
-        record.numbers(&samples.times);
-        record.numbers(&samples.offsets);
+    let is_long = limit.is_none() && plan.finish() - time >= 60.0;
+    if is_long {
+        record.shorten();
     }
+    plan.samples(time, if is_long { Some(time + 60.0) } else { limit }, samples);
+    record.count(samples.times.len());
+    record.numbers(&samples.times);
+    record.numbers(&samples.offsets);
 }
 
 fn glide(random: &mut Random, record: &mut Record) {
@@ -395,13 +402,11 @@ fn glide(random: &mut Random, record: &mut Record) {
         }
         clock.tick(random);
     }
-    if left == 0 {
-        let is_still = [clock.now, clock.now + 1.0, clock.now + 1e6].into_iter().all(|time| {
-            let time = if plan.finish() >= time { plan.finish() } else { time };
-            same(&[plan.offset(time), plan.speed(time)], &[plan.rest(), 0.0])
-        });
-        record.rest(is_still);
-    }
+    let is_still = [clock.now, clock.now + 1.0, clock.now + 1e6].into_iter().all(|time| {
+        let time = if plan.finish() >= time { plan.finish() } else { time };
+        same(&[plan.offset(time), plan.speed(time)], &[plan.rest(), 0.0])
+    });
+    record.rest(plan.finish().is_finite() && is_still);
 }
 
 fn timing(random: &mut Random) -> Timing {
@@ -511,7 +516,9 @@ fn keyframes(random: &mut Random, record: &mut Record) {
         }
         clock.tick(random);
     }
-    if ended == 4 {
+    if timer.end() == f64::INFINITY {
+        record.endless();
+    } else {
         let last = if timer.end() >= clock.now { timer.end() } else { clock.now };
         record.rest((1..=5).all(|step| timer.progress(last + f64::from(step * step)).is_none()));
     }
@@ -625,7 +632,10 @@ fn radial(random: &mut Random, record: &mut Record) {
         record.numbers(&path.distances);
     }
     if model.is_animating() {
-        return;
+        let end = model.horizon();
+        clock.now = if end >= clock.now { end } else { clock.now };
+        model.advance(clock.now);
+        show_frame(&Frame::new(&model, clock.now), record);
     }
     let still = |time: f64| {
         let frame = model.frame(time);
@@ -635,7 +645,7 @@ fn radial(random: &mut Random, record: &mut Record) {
         [[frame.ring_alpha, frame.progress, body.alpha, body.scale], turn].concat()
     };
     let now = still(clock.now);
-    record.rest(same(&now, &still(clock.now + 1.0)) && same(&now, &still(clock.now + 1e6)));
+    record.rest(!model.is_animating() && same(&now, &still(clock.now + 1.0)) && same(&now, &still(clock.now + 1e6)));
 }
 
 fn curve(random: &mut Random) -> Curve {
@@ -741,6 +751,11 @@ fn linear(random: &mut Random, record: &mut Record) {
             }
             clock.tick(random);
         }
+        if let Some(moving) = glide {
+            let (late, later) = (clock.now + 1e5, clock.now + 1e6);
+            let is_still = moving.place(end, late) == moving.place(end, later);
+            record.rest(is_still && moving.is_over(late) && moving.is_over(later));
+        }
     }
     play(random, record, &mut clock, &end);
 }
@@ -793,11 +808,11 @@ fn play(random: &mut Random, record: &mut Record, clock: &mut Clock, end: &Linea
         }
         clock.tick(random);
     }
-    let is_ordinary = source.speed > 0.0 && source.speed.is_finite();
-    if run.is_playing() && is_ordinary && source.duration.abs() < 1e6 && source.offset.abs() < 1e6 {
-        let late = clock.now + 1e8;
-        record.rest(!run.is_running(late) && run.wait(late, 400.0).is_none());
+    if run.is_playing() && source.speed <= 0.0 {
+        record.endless();
     }
+    let late = clock.now + 1e8;
+    record.rest((source.speed <= 0.0 || !run.is_running(late)) && run.wait(late, 400.0).is_none());
 }
 
 fn press(random: &mut Random, record: &mut Record) {
@@ -926,6 +941,7 @@ fn fire(random: &mut Random, record: &mut Record) {
         clock.tick(random);
     }
     if !state.is_counting() || paused {
+        record.endless();
         return;
     }
     let late = clock.now + 1e5;

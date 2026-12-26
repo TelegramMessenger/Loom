@@ -1,4 +1,8 @@
 use loom_motion::{Point, Rect};
+use std::process::exit;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::thread;
+use std::time::Duration;
 
 pub struct Random {
     state: u64,
@@ -81,11 +85,22 @@ pub struct Record {
     pub frames: usize,
     pub rests: usize,
     pub restless: usize,
+    pub endless: usize,
+    pub shortened: usize,
 }
 
 impl Record {
     pub fn new(is_loud: bool) -> Self {
-        Self { is_loud, hash: 0xCBF2_9CE4_8422_2325, values: 0, frames: 0, rests: 0, restless: 0 }
+        Self {
+            is_loud,
+            hash: 0xCBF2_9CE4_8422_2325,
+            values: 0,
+            frames: 0,
+            rests: 0,
+            restless: 0,
+            endless: 0,
+            shortened: 0,
+        }
     }
 
     pub fn frame(&mut self) {
@@ -101,6 +116,14 @@ impl Record {
         } else {
             self.restless += 1;
         }
+    }
+
+    pub fn endless(&mut self) {
+        self.endless += 1;
+    }
+
+    pub fn shorten(&mut self) {
+        self.shortened += 1;
     }
 
     pub fn number(&mut self, value: f64) {
@@ -146,6 +169,21 @@ impl Record {
             None => self.number(-77.5),
         }
     }
+}
+
+pub fn watch(current: &'static AtomicU64) {
+    thread::spawn(move || {
+        let mut seen = u64::MAX;
+        loop {
+            thread::sleep(Duration::from_secs(1));
+            let movement = current.load(Ordering::Relaxed);
+            if movement == seen {
+                eprintln!("{movement}");
+                exit(3);
+            }
+            seen = movement;
+        }
+    });
 }
 
 pub fn same(a: &[f64], b: &[f64]) -> bool {

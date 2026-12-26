@@ -86,7 +86,13 @@ def build():
 
 
 def answers(program, *options):
-    return subprocess.run([program, *map(str, options)], text=True, stdout=subprocess.PIPE, check=True).stdout.splitlines()
+    run = subprocess.run([program, *map(str, options)], text=True, capture_output=True)
+    if run.returncode == 3:
+        language = "Swift" if program == swift_program else "Rust"
+        raise SystemExit(f"{options[0]}: movement {run.stderr.strip()} does not end in {language}")
+    if run.returncode:
+        raise SystemExit(f"{options[0]}: {run.stderr}")
+    return run.stdout.splitlines()
 
 
 def both(pool, *options):
@@ -108,10 +114,11 @@ def compare(pool, part):
                 if before != after:
                     raise SystemExit(f"{part}: movement {number}, {frame}\nSwift: {before}\nRust:  {after}")
             raise SystemExit(f"{part}: movement {number}\nSwift: {expected}\nRust:  {actual}")
-    frames, values, rests, restless = (sum(int(line.split()[column]) for line in swift) for column in (2, 3, 4, 5))
+    frames, values, rests, restless, endless, shortened = (sum(int(line.split()[column]) for line in swift) for column in range(2, 8))
     refused = sum(int(line.split()[5]) for line in swift if line.split()[1] == "0")
     print(f"{part:<10} {len(swift):>7} movements {frames:>10} frames {values:>12} values, no difference; "
-          f"{rests} ended and stayed still, {restless} did not ({refused} of them with broken numbers)", flush=True)
+          f"{rests} ended and stayed still, {restless} did not ({refused} of them with broken numbers), "
+          f"{endless} have no end, {shortened} lists of keys cut after a minute", flush=True)
 
 
 def cost(program, name, count):
