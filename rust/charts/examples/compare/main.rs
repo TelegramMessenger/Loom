@@ -325,7 +325,7 @@ fn tip(data: &ChartData, input: &mut Reader, out: &mut Writer) {
     }
 }
 
-fn count(input: &mut Reader, out: &mut Writer) {
+fn count(input: &mut Reader, out: &mut Writer) -> Result<(), Error> {
     let (mut counting, mut hover, mut model) = (CountUp::default(), Hover::default(), Vec::new());
     let pie = PieLayout { size: Size { width: input.number(), height: input.number() }, stroke_width: input.number() };
     out.rect(pie.chart_frame());
@@ -343,7 +343,7 @@ fn count(input: &mut Reader, out: &mut Writer) {
         model = next;
         out.int(hover.frames() as i64);
         for &time in &later {
-            out.flag(counting.advance(&model, time));
+            out.flag(counting.advance(&model, time)?);
             out.int(counting.steps());
             out.int(hover.frame(time) as i64);
             out.flag(hover.is_running(time));
@@ -374,6 +374,7 @@ fn count(input: &mut Reader, out: &mut Writer) {
             hover.finish(time);
         }
     }
+    Ok(())
 }
 
 fn run(state: &mut State, input: &mut Reader, out: &mut Writer) -> Result<(), Error> {
@@ -536,7 +537,7 @@ fn run(state: &mut State, input: &mut Reader, out: &mut Writer) -> Result<(), Er
         }
         "page" => {
             let (index, count) = (input.int(), input.index());
-            out.window(zoom_window(index, count));
+            out.window(zoom_window(index, count)?);
             out.span(Some(page_range(index, count)));
             out.int(page_index(input.number(), count) as i64);
         }
@@ -548,7 +549,7 @@ fn run(state: &mut State, input: &mut Reader, out: &mut Writer) -> Result<(), Er
             out.numbers(&flags.map(f64::from));
             out.index(FORMATS.iter().position(|other| *other == format));
         }
-        "count" => count(input, out),
+        "count" => count(input, out)?,
         "tracks" => {
             for track in tracks() {
                 out.point(track.direction);

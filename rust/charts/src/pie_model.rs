@@ -2,8 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::f64::consts::PI;
 use std::sync::LazyLock;
 
-use crate::number::{max, min};
+use crate::number::{max, min, to_int};
 use crate::plot::{Point, Rect, Size};
+use crate::types::Error;
 
 const HOVER_RATE: f64 = 120.0;
 const HOVER_STEP: f64 = 0.016 * 8.0 * 60.0 / HOVER_RATE;
@@ -83,20 +84,20 @@ impl CountUp {
         }
     }
 
-    pub fn advance<Look>(&mut self, items: &[PieItem<Look>], time: f64) -> bool {
+    pub fn advance<Look>(&mut self, items: &[PieItem<Look>], time: f64) -> Result<bool, Error> {
         let raw = ((time - self.start) * Self::RATE + 0.0001).floor();
         if !self.is_running() || !raw.is_finite() {
-            return false;
+            return Ok(false);
         }
-        let due = 1 + max(0.0, min((i64::MAX - 2) as f64, raw)) as i64;
+        let due = 1 + to_int(max(0.0, raw))?;
         if due <= self.steps {
-            return false;
+            return Ok(false);
         }
         while self.steps < due && self.is_running() {
             self.step(items);
             self.steps += 1;
         }
-        true
+        Ok(true)
     }
 
     fn retarget<Look: PartialEq>(&mut self, items: &[PieItem<Look>], previous: &[PieItem<Look>]) {

@@ -25,6 +25,7 @@ KINDS = range(8)
 LINE, AREA, STACKED_AREA, BARS, STACKED_BARS, PERCENT, STEP, PIE = KINDS
 AUTO, DAY, HOUR, MINUTES5, TIME_OF_DAY = range(5)
 INF, NAN = math.inf, math.nan
+NEGATIVE_NANS = struct.unpack(">2d", bytes.fromhex("fff7d35d5aadf508fff8000000000000"))
 
 
 def build():
@@ -40,12 +41,12 @@ def build():
                       ("LoomCore/ChartHoverOverlay", "extension ChartInteractionState")):
         text = (sources / f"{name}.swift").read_text(encoding="utf-8").replace("import LoomCore\n", "")
         copies.append(out / Path(f"{name}.swift").name)
-        copies[-1].write_text(text.split(end)[0] if end else text, encoding="utf-8")
+        copies[-1].write_text(text.split(end)[0] if end else text, encoding="utf-8", newline="\n")
     names = """ChartMath ChartPlotGeometry ChartTypes ChartData ChartTooltip PieChartModel PieChartSimulation ChartXLabels
                ChartPreviewInteraction ChartPlotOverlay FixedText SystemLocale ChartAxisLayout ChartScales""".split()
     subprocess.run([swiftc, *flags, "-module-name", "reference", *(sources / f"LoomCore/{name}.swift" for name in names), *copies,
                     *sorted((crate / "reference").glob("*.swift")), *objects, "-o", swift_program], check=True)
-    subprocess.run(["cargo", "build", "--release", "--offline", "-j", "4", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
+    subprocess.run(["cargo", "build", "--release", "--locked", "--offline", "-j", "4", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                    check=True, env=env)
 
 
@@ -106,12 +107,15 @@ def tested():
     case = Batch()
     for value in (-1e-7, -.001, -.0049, -.006, .006, 999.96, 999960, -999960, 999960000, 999900, NAN, INF, -INF, 0., -0., 1e-12, -1e-12, .05, .5, -.25, 1,
                   1.5, 12.34, -42.7, 1000, 1500, 12340, 1e6, 2550000, 1e9, -3.45e9, 42, -42, 999, -1000, 12345, 1234567, -12345678, 12345.67, -1234567.5,
-                  999.996, 12.3, 1.15, 1e16, 1.5e9, 123456789, -5e8, 12.5, 10, 5e8, 2e9, -500, -2e9, -.5, 30):
+                  999.996, 999.95, 999.9499999999999, 999950, 999949.9999999999, 999950000, 999949999.9999999, 12.3, 1.15, 1e16, 1.5e9, 123456789, -5e8, 12.5, 10, 5e8, 2e9, -500, -2e9, -.5, 30):
         for rate in (1, 5.2, 1.5, .013, 1.01, 0, -1, NAN, INF):
             case.add("number", num(value), num(rate))
+    for value in NEGATIVE_NANS:
+        case.add("number", num(value), num(1))
     case.data([3, 1, 2], [[30, 10, 20]], step="align")
     case.data([4, 2, 2, 3], [[40, 21, 22, 30, 999], [4.5, 1], []], step="align")
     case.data(list(range(299, -1, -1)), [[index * 2 for index in range(295)]], step="align")
+    case.data([index * 7 % 5 for index in range(60)], [list(range(60)), list(range(50))], step="align")
     case.data([], [[INF, NAN, 1e101, -3], [2]], step="align")
     case.data([], [], step="align")
     for x in ([10, 10, 20], [10, 10, 10], [5], []):
@@ -124,7 +128,7 @@ def tested():
     case.pie([], [.5, 1], span)
     for selected in (512, 513):
         case.pie([1, 0], None, span, selected)
-    for index, count in ((0, 30), (12, 30), (29, 30), (2, 4), *((index, 7) for index in range(7))):
+    for index, count in ((0, 30), (12, 30), (29, 30), (-1 << 63, 30), (2, 4), *((index, 7) for index in range(7))):
         case.add("page", index, count, num((index + .5) / count))
     case.data([1, 2, 3], [[1, 2, 3], [10, 20, 30]])
     case.pie([1, 1], None, (0, 1), 1)
@@ -158,6 +162,14 @@ def tested():
     for window in ((0, 1067), (1, 1066), (17, 933), (32, 932), (64, 128), (933, 934)):
         for kind in (STACKED_AREA, STACKED_BARS):
             case.limits(kind, [], [.75, .5, 0], window)
+    for signs in ((0., -0., 5.), (-0., 0., 5.), (0., -0., -5.), (-0., 0., -5.)):
+        mixed = [signs[2]] * 192
+        mixed[5], mixed[9] = signs[:2]
+        case.data(list(range(192)), [[sign for sign in signs for _ in range(64)], mixed])
+        for visible in ([1, 0], [0, 1]):
+            case.limits(LINE, visible, None, (0, 192))
+    case.data([-0., 1, 2], [[1, 2, 3]])
+    case.hit(0)
     for row in ([0, 0, 0], [-4, 0, -2]):
         case.data([0, 1, 2], [row, row])
         for kind in (BARS, STACKED_BARS, STACKED_AREA, STEP):
@@ -173,6 +185,8 @@ def tested():
                          ((0, 1), 175), ((0, 25000), 175), ((0, 2500000), 175), ((0, 25), 175), ((0, 3e9), 350), ((0, 2.5e13), 175), ((0, 45000), 350)):
         for currency, rate in (("", None), ("TON", None), ("TON", 5.2), ("XTR", None), ("XTR", .013), ("", .5)):
             case.scale(span, height, currency=currency, rate=rate)
+    for span, height in (((0, 512), 85 * 512 / 1.5), ((0, 513), 85 * 513 / 1.5), ((1e17, 1e17 + 3000), 175)):
+        case.scale(span, height)
     case.scale((0, 100), percent=True)
     case.scale((0, 30), shown=(5, 5))
     long = list(range(410))
@@ -285,6 +299,8 @@ def tested():
         case.add(*head, 3, text("a"), text("none"), text("b"), 1, 1, 0, 2, 3, 3, num(5), text("b"), num(5, 5.05, 5.1, 9))
         case.add(*head, 2, text("a"), text("b"), 100, 1, 300, 2, num(5), "-", num(5.001, *(5 + frame / 120 for frame in range(1, 31)), 60, 61),
                  2, text("b"), text("c"), 300, 2, 7, 1, num(70), text("c"), num(70.05, 71))
+        for time in (1.5e17, 1.54e17, 1e300):
+            case.add(*head, 2, text("a"), text("b"), 10, 1, 30, 2, num(0), "-", num(time))
     case.add("tracks")
     for value in (0, .5, .99, 1, .2, .575, .65, .7, .85, .925, 1.2, -1, 7, NAN, INF, -INF, 1e300):
         case.add("ease", num(value))
@@ -480,7 +496,7 @@ def randomized(seed, charts):
 def execute(program, mode, lines, name, place=(None, None)):
     zone, language = place
     source, target = out / f"{name}.cases", out / f"{name}.results"
-    source.write_text("".join(line + "\n" for line in lines), encoding="utf-8")
+    source.write_text("".join(line + "\n" for line in lines), encoding="utf-8", newline="\n")
     environment, options = dict(env), []
     if zone:
         environment |= {"TZ": zone, "LC_ALL": f"{language}.UTF-8"}

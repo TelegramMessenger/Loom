@@ -30,7 +30,18 @@ pub(crate) fn to_int(value: f64) -> Result<i64, Error> {
 }
 
 fn fixed(value: f64, digits: usize) -> String {
-    if value.is_nan() { "nan".into() } else { format!("{value:.digits$}") }
+    if value.is_nan() { not_a_number(value).into() } else { format!("{value:.digits$}") }
+}
+
+fn not_a_number(value: f64) -> &'static str {
+    const INDEFINITE: u64 = 0xfff8 << 48;
+    if value.is_sign_positive() || cfg!(target_vendor = "apple") {
+        "nan"
+    } else if cfg!(windows) && value.to_bits() == INDEFINITE {
+        "-nan(ind)"
+    } else {
+        "-nan"
+    }
 }
 
 fn trimmed(value: f64, digits: usize) -> String {

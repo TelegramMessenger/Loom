@@ -5,7 +5,7 @@ use crate::data::ChartData;
 use crate::number::max;
 use crate::plot::Point;
 use crate::scale::visible_window;
-use crate::types::Span;
+use crate::types::{Error, Span};
 
 const TOGETHER: usize = 4;
 
@@ -19,10 +19,11 @@ pub struct PieSlice {
     pub percent: i64,
 }
 
-pub fn zoom_window(index: i64, count: usize) -> Range<usize> {
+pub fn zoom_window(index: i64, count: usize) -> Result<Range<usize>, Error> {
     let width = count.min(7);
-    let start = index.saturating_sub(width as i64 / 2).clamp(0, (count - width) as i64) as usize;
-    start..start + width
+    let first = index.checked_sub(width as i64 / 2).ok_or(Error::OutOfRange)?;
+    let start = first.clamp(0, (count - width) as i64) as usize;
+    Ok(start..start + width)
 }
 
 pub fn pie_slices(
