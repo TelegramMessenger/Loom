@@ -60,12 +60,7 @@ fn public_signature_vectors_get_their_answers() {
                 };
                 integers(&signature).is_some_and(|(r, s)| curve.verify(r, s, &digest, &key))
             };
-            assert_eq!(
-                accepted,
-                test[3].flag(),
-                "{algorithm} {}",
-                test[0].describe()
-            );
+            assert_eq!(accepted, test[3].flag(), "{algorithm} {}", test[0].text());
             count += 1;
         }
     }
@@ -76,7 +71,7 @@ fn public_signature_vectors_get_their_answers() {
 fn degenerate_sums_on_p256_get_their_answers() {
     let root = fixture("p256-edge-signatures.json");
     for case in root.items() {
-        let bytes = ["point", "digest", "r", "s"].map(|field| case[field].hex());
+        let bytes = ["point", "digest", "r", "s"].map(|field| hex(case[field].text()));
         let [point, digest, r, s] = &bytes;
         assert_eq!(
             Curve::P256.verify(r, s, digest, point),
@@ -97,10 +92,10 @@ fn unusual_moduli_and_large_curve_signatures_get_their_answers() {
         let (point, digest, signature) = (test[1].base64(), test[2].base64(), test[3].base64());
         let accepted =
             integers(&signature).is_some_and(|(r, s)| Curve::P521.verify(r, s, &digest, &point));
-        assert_eq!(accepted, test[4].flag(), "{}", test[0].describe());
+        assert_eq!(accepted, test[4].flag(), "{}", test[0].text());
     }
     for test in moduli {
-        let name = test[0].describe();
+        let name = test[0].text();
         let bytes = [1, 2, 3, 4].map(|index| test[index].base64());
         let [modulus, exponent, digest, signature] = &bytes;
         let digest = digest[..].try_into().unwrap();
@@ -118,6 +113,13 @@ fn unusual_moduli_and_large_curve_signatures_get_their_answers() {
             "{name}"
         );
     }
+}
+
+fn hex(text: &str) -> Vec<u8> {
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).unwrap())
+        .collect()
 }
 
 fn previous(value: &[u8]) -> Vec<u8> {

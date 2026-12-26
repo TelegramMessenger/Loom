@@ -79,10 +79,6 @@ impl Value {
         }
     }
 
-    pub fn describe(&self) -> &str {
-        self.text()
-    }
-
     pub fn flag(&self) -> bool {
         matches!(self, Self::Flag(true))
     }
@@ -99,14 +95,6 @@ impl Value {
             Self::Record(fields) => fields,
             _ => panic!("not a record"),
         }
-    }
-
-    pub fn hex(&self) -> Vec<u8> {
-        self.text()
-            .as_bytes()
-            .chunks(2)
-            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
-            .collect()
     }
 
     pub fn base64(&self) -> Vec<u8> {
