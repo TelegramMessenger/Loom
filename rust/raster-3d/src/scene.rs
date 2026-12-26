@@ -1,3 +1,5 @@
+mod workers;
+
 use crate::{gloss, grass, lane, panel, shading, shadow};
 use std::{fmt, num::NonZeroUsize, ops::Range, thread};
 
@@ -253,15 +255,41 @@ struct BandBuffers {
 #[derive(Default)]
 pub struct SceneRaster {
     buffers: Vec<BandBuffers>,
-    flat_colors: Vec<u32>,
+    pool: Option<workers::Pool>,
     view: View,
     image: Image,
+    submitted: usize,
+    geometry: Geometry,
+}
+
+#[derive(Default)]
+struct Geometry {
     width: usize,
     height: usize,
-    submitted: usize,
+    clear: [u8; 4],
+    vignette: f32,
     vertices: Vec<lane::Vertex>,
     triangles: Vec<Triangle>,
     bands: Vec<Vec<u32>>,
+    flat_colors: Vec<u32>,
+}
+
+impl Geometry {
+    fn frame(&self) -> Frame<'_> {
+        Frame {
+            width: self.width,
+            height: self.height,
+            vertices: &self.vertices,
+            triangles: &self.triangles,
+            bands: &self.bands,
+            clear: self.clear,
+            flat_colors: (!self.flat_colors.is_empty()).then_some(self.flat_colors.as_slice()),
+            layers: None,
+            mask: None,
+            linear: false,
+            vignette: self.vignette,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -291,16 +319,16 @@ impl SceneRaster {
         }
 
         let bands = height.div_ceil(BAND_HEIGHT);
-        self.bands.resize_with(bands, Vec::new);
-        for band in &mut self.bands {
+        self.geometry.bands.resize_with(bands, Vec::new);
+        for band in &mut self.geometry.bands {
             band.clear();
         }
         self.view = view;
-        self.width = width;
-        self.height = height;
+        self.geometry.width = width;
+        self.geometry.height = height;
         self.submitted = 0;
-        self.vertices.clear();
-        self.triangles.clear();
+        self.geometry.vertices.clear();
+        self.geometry.triangles.clear();
         Ok(())
     }
 
@@ -321,9 +349,10 @@ impl SceneRaster {
         let mut last_color = None;
         let mut normal = [0.0; 3];
         let mut color = [0.0; 4];
-        let origin = self.vertices.len();
+        let origin = self.geometry.vertices.len();
         let half = self.half();
-        self.vertices
+        self.geometry
+            .vertices
             .try_reserve(mesh.vertices.len())
             .map_err(|_| RenderError::AllocationFailed)?;
         for vertex in mesh.vertices {
@@ -343,7 +372,7 @@ impl SceneRaster {
             }
             let [x, y, z] = vertex.position;
             let [wx, wy, wz, _] = mul(transform, [x, y, z, 1.0]);
-            self.vertices.push(project_vertex(
+            self.geometry.vertices.push(project_vertex(
                 Vertex {
                     clip: mul(whole, [x, y, z, 1.0]),
                     world: [wx, wy, wz],
@@ -363,11 +392,11 @@ impl SceneRaster {
         instance: Instance<'_>,
         map: &mut shadow::ShadowMap,
     ) -> Result<bool, RenderError> {
-        let origin = self.vertices.len();
+        let origin = self.geometry.vertices.len();
         let added = self.add(instance)?;
         if added {
             for triangle in instance.mesh.indices.as_chunks::<3>().0 {
-                let points = triangle.map(|id| self.vertices[origin + id as usize].world);
+                let points = triangle.map(|id| self.geometry.vertices[origin + id as usize].world);
                 if points.iter().flatten().all(|value| value.is_finite()) {
                     map.cast(points, instance.surface.culls, None, None);
                 }
@@ -380,8 +409,9 @@ impl SceneRaster {
         if !self.check_submission(model.vertices.len(), model.indices)? {
             return Ok(false);
         }
-        let origin = self.vertices.len();
-        self.vertices
+        let origin = self.geometry.vertices.len();
+        self.geometry
+            .vertices
             .try_reserve(model.vertices.len())
             .map_err(|_| RenderError::AllocationFailed)?;
         let normals = normal_columns(model.transform);
@@ -393,38 +423,40 @@ impl SceneRaster {
         }
         let view = self.view;
         let half = self.half();
-        self.vertices.extend(model.vertices.iter().map(|vertex| {
-            let (position, normal) = vertex.pose(model.bones);
-            let [x, y, z, _] = mul(
-                model.transform,
-                [position[0], position[1], position[2], 1.0],
-            );
-            let mut world = [x, y, z];
-            if vertex.card_offset != 0 {
-                let horizontal = f32::from(vertex.card_offset as i16) * card_scale;
-                let vertical = f32::from((vertex.card_offset >> 16) as i16) * card_scale;
-                for (axis, component) in world.iter_mut().enumerate() {
-                    *component += view.right[axis] * horizontal + view.up[axis] * vertical;
+        self.geometry
+            .vertices
+            .extend(model.vertices.iter().map(|vertex| {
+                let (position, normal) = vertex.pose(model.bones);
+                let [x, y, z, _] = mul(
+                    model.transform,
+                    [position[0], position[1], position[2], 1.0],
+                );
+                let mut world = [x, y, z];
+                if vertex.card_offset != 0 {
+                    let horizontal = f32::from(vertex.card_offset as i16) * card_scale;
+                    let vertical = f32::from((vertex.card_offset >> 16) as i16) * card_scale;
+                    for (axis, component) in world.iter_mut().enumerate() {
+                        *component += view.right[axis] * horizontal + view.up[axis] * vertical;
+                    }
                 }
-            }
-            let mut color = tint;
-            if vertex.inverted_color != 0 {
-                let own = unpack_color(!vertex.inverted_color);
-                for channel in 0..if model.reads_alpha { 4 } else { 3 } {
-                    color[channel] *= own[channel];
+                let mut color = tint;
+                if vertex.inverted_color != 0 {
+                    let own = unpack_color(!vertex.inverted_color);
+                    for channel in 0..if model.reads_alpha { 4 } else { 3 } {
+                        color[channel] *= own[channel];
+                    }
                 }
-            }
-            project_vertex(
-                Vertex {
-                    clip: mul(view.view_projection, [world[0], world[1], world[2], 1.0]),
-                    world,
-                    normal: turn_normal(normals, normal),
-                    color,
-                    uv: [vertex.uv[0], 1.0 - vertex.uv[1]],
-                },
-                half,
-            )
-        }));
+                project_vertex(
+                    Vertex {
+                        clip: mul(view.view_projection, [world[0], world[1], world[2], 1.0]),
+                        world,
+                        normal: turn_normal(normals, normal),
+                        color,
+                        uv: [vertex.uv[0], 1.0 - vertex.uv[1]],
+                    },
+                    half,
+                )
+            }));
         self.submit_indices(origin, model.indices, model.surface);
         Ok(true)
     }
@@ -438,12 +470,14 @@ impl SceneRaster {
         if !self.check_submission(vertices.len(), indices)? {
             return Ok(false);
         }
-        let origin = self.vertices.len();
+        let origin = self.geometry.vertices.len();
         let half = self.half();
-        self.vertices
+        self.geometry
+            .vertices
             .try_reserve(vertices.len())
             .map_err(|_| RenderError::AllocationFailed)?;
-        self.vertices
+        self.geometry
+            .vertices
             .extend(vertices.iter().map(|&vertex| project_vertex(vertex, half)));
         self.submit_indices(origin, indices, surface);
         Ok(true)
@@ -465,7 +499,7 @@ impl SceneRaster {
     }
 
     pub fn finish(&mut self, workers: Option<NonZeroUsize>) -> Result<&Image, RenderError> {
-        self.render_bands(0..self.bands.len(), workers, Passes::default())
+        self.render_bands(0..self.geometry.bands.len(), workers, Passes::default())
     }
 
     pub fn finish_lit(
@@ -476,7 +510,7 @@ impl SceneRaster {
         textures: &[shading::Texture<'_>],
     ) -> Result<&Image, RenderError> {
         let unlit = shading::Surface::new(shading::Surface::UNLIT, 128, 0, false);
-        self.finish_bands(0..self.bands.len(), workers, |fragment| {
+        self.finish_bands(0..self.geometry.bands.len(), workers, |fragment| {
             let surface = surfaces.get(fragment.material).unwrap_or(&unlit);
             let mut base = fragment.color;
             if let Ok(texture) = usize::try_from(surface.texture)
@@ -501,7 +535,7 @@ impl SceneRaster {
     }
 
     pub fn band_count(&self) -> usize {
-        self.bands.len()
+        self.geometry.bands.len()
     }
 
     pub fn finish_bands(
@@ -527,7 +561,7 @@ impl SceneRaster {
         layers: &Layers<'_>,
     ) -> Result<&Image, RenderError> {
         self.render_bands(
-            0..self.bands.len(),
+            0..self.geometry.bands.len(),
             workers,
             Passes {
                 shade: Some(&shade),
@@ -544,7 +578,7 @@ impl SceneRaster {
         mask: impl Fn(Coverage) -> bool + Sync,
     ) -> Result<&Image, RenderError> {
         self.render_bands(
-            0..self.bands.len(),
+            0..self.geometry.bands.len(),
             workers,
             Passes {
                 shade: Some(&shade),
@@ -560,7 +594,7 @@ impl SceneRaster {
         shade: impl Fn(Fragment) -> [f32; 3] + Sync,
     ) -> Result<&Image, RenderError> {
         self.render_bands(
-            0..self.bands.len(),
+            0..self.geometry.bands.len(),
             workers,
             Passes {
                 shade: Some(&|fragment| gloss::encode_color(shade(fragment))),
@@ -576,12 +610,12 @@ impl SceneRaster {
         workers: Option<NonZeroUsize>,
         passes: Passes<'_>,
     ) -> Result<&Image, RenderError> {
-        let width = self.width;
-        let height = self.height;
+        let width = self.geometry.width;
+        let height = self.geometry.height;
         if width == 0 {
             return Err(RenderError::FrameNotStarted);
         }
-        if bands.start > bands.end || bands.end > self.bands.len() {
+        if bands.start > bands.end || bands.end > self.geometry.bands.len() {
             return Err(RenderError::InvalidBands);
         }
         let size = width * height;
@@ -591,7 +625,7 @@ impl SceneRaster {
             reserve_length(&mut self.image.depth, size)?;
             self.image.rgba.resize(size * 4, 0);
             self.image.depth.resize(size, 1.0);
-            if bands.len() != self.bands.len() {
+            if bands.len() != self.geometry.bands.len() {
                 for pixel in self.image.rgba.as_chunks_mut::<4>().0 {
                     pixel.copy_from_slice(&clear);
                 }
@@ -614,54 +648,62 @@ impl SceneRaster {
         );
         let lanes = requested.min(MAX_WORKERS).min(bands.len());
         let shade = passes.shade;
+        let layers = passes
+            .layers
+            .map(|layers| PreparedLayers::new(layers, height));
+        let geometry = &mut self.geometry;
+        geometry.flat_colors.clear();
+        if shade.is_none()
+            && !passes.linear
+            && geometry
+                .triangles
+                .iter()
+                .all(|triangle| triangle.flat.is_some())
+        {
+            reserve_length(&mut geometry.flat_colors, geometry.triangles.len() + 1)?;
+            geometry.flat_colors.push(u32::from_le_bytes(clear));
+            geometry.flat_colors.extend(
+                geometry
+                    .triangles
+                    .iter()
+                    .map(|triangle| u32::from_le_bytes(triangle.flat.unwrap())),
+            );
+        }
+        geometry.clear = clear;
+        geometry.vignette = if self.view.vignette.is_finite() && !passes.linear {
+            self.view.vignette.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if lanes > 1
+            && shade.is_none()
+            && passes.mask.is_none()
+            && layers.is_none()
+            && !passes.linear
+            && bands.len() == self.geometry.bands.len()
+        {
+            if self.buffers.is_empty() {
+                self.buffers.push(BandBuffers::default());
+            }
+            self.pool.get_or_insert_with(workers::Pool::default).paint(
+                lanes,
+                &mut self.geometry,
+                &mut self.image,
+                &mut self.buffers[0],
+            )?;
+            return Ok(&self.image);
+        }
         let from = bands.start * BAND_HEIGHT * width;
         let to = (bands.end * BAND_HEIGHT).min(height) * width;
         let mut output = (
             &mut self.image.rgba[from * 4..to * 4],
             &mut self.image.depth[from..to],
         );
-        let layers = passes
-            .layers
-            .map(|layers| PreparedLayers::new(layers, height));
-        self.flat_colors.clear();
-        let flat_colors = if shade.is_none()
-            && !passes.linear
-            && self
-                .triangles
-                .iter()
-                .all(|triangle| triangle.flat.is_some())
-        {
-            reserve_length(&mut self.flat_colors, self.triangles.len() + 1)?;
-            self.flat_colors.push(u32::from_le_bytes(clear));
-            self.flat_colors.extend(
-                self.triangles
-                    .iter()
-                    .map(|triangle| u32::from_le_bytes(triangle.flat.unwrap())),
-            );
-            Some(self.flat_colors.as_slice())
-        } else {
-            None
-        };
         let frame = Frame {
-            width,
-            height,
-            vertices: &self.vertices,
-            triangles: &self.triangles,
-            bands: &self.bands,
-            clear,
-            flat_colors,
             layers: layers.as_ref(),
             mask: passes.mask,
             linear: passes.linear,
-            vignette: if self.view.vignette.is_finite() {
-                if passes.linear {
-                    0.0
-                } else {
-                    self.view.vignette.clamp(0.0, 1.0)
-                }
-            } else {
-                0.0
-            },
+            ..self.geometry.frame()
         };
         if self.buffers.len() < lanes {
             self.buffers.resize_with(lanes, BandBuffers::default);
@@ -706,7 +748,7 @@ impl SceneRaster {
     }
 
     fn check_submission(&self, vertices: usize, indices: &[u32]) -> Result<bool, RenderError> {
-        if self.width == 0 {
+        if self.geometry.width == 0 {
             return Err(RenderError::FrameNotStarted);
         }
         if indices.len() % 3 != 0 || indices.iter().any(|&index| index as usize >= vertices) {
@@ -716,14 +758,17 @@ impl SceneRaster {
     }
 
     fn half(&self) -> [f32; 2] {
-        [self.width as f32 * 0.5, self.height as f32 * 0.5]
+        [
+            self.geometry.width as f32 * 0.5,
+            self.geometry.height as f32 * 0.5,
+        ]
     }
 
     fn submit_indices(&mut self, origin: usize, indices: &[u32], surface: Surface) {
         self.submitted += indices.len() / 3;
         for triangle in indices.as_chunks::<3>().0 {
             let ids = std::array::from_fn(|i| origin + triangle[i] as usize);
-            let [a, b, c] = ids.map(|id| self.vertices[id].code);
+            let [a, b, c] = ids.map(|id| self.geometry.vertices[id].code);
             if (a | b | c) & INVALID != 0 || a & b & c & OUTSIDE != 0 {
                 continue;
             }
@@ -736,7 +781,7 @@ impl SceneRaster {
     }
 
     fn clip(&mut self, ids: [usize; 3], surface: Surface) {
-        let [a, b, c] = ids.map(|id| self.vertices[id]);
+        let [a, b, c] = ids.map(|id| self.geometry.vertices[id]);
         let mut polygon = [a; 8];
         let mut clipped = [a; 8];
         polygon[..3].copy_from_slice(&[a, b, c]);
@@ -778,16 +823,16 @@ impl SceneRaster {
             }
         }
 
-        let origin = self.vertices.len();
+        let origin = self.geometry.vertices.len();
         let half = self.half();
         for mut vertex in polygon[..count].iter().copied() {
             vertex.code = 0;
             vertex.project(half);
             if vertex.code != 0 {
-                self.vertices.truncate(origin);
+                self.geometry.vertices.truncate(origin);
                 return;
             }
-            self.vertices.push(vertex);
+            self.geometry.vertices.push(vertex);
         }
         for i in 1..count - 1 {
             self.submit([origin, origin + i, origin + i + 1], surface);
@@ -795,22 +840,27 @@ impl SceneRaster {
     }
 
     fn submit(&mut self, ids: [usize; 3], surface: Surface) {
-        let positions = ids.map(|id| self.vertices[id].screen);
-        if let Some(mut triangle) = Triangle::new(ids, positions, surface, self.width, self.height)
-        {
-            let [first, second, third] = ids.map(|id| self.vertices[id].color);
+        let positions = ids.map(|id| self.geometry.vertices[id].screen);
+        if let Some(mut triangle) = Triangle::new(
+            ids,
+            positions,
+            surface,
+            self.geometry.width,
+            self.geometry.height,
+        ) {
+            let [first, second, third] = ids.map(|id| self.geometry.vertices[id].color);
             if first == second && first == third {
                 triangle.flat = Some(vertex_rgba(first));
             }
-            let Ok(id) = u32::try_from(self.triangles.len() + 1) else {
+            let Ok(id) = u32::try_from(self.geometry.triangles.len() + 1) else {
                 return;
             };
             let bands = triangle.raster.min_y as usize / BAND_HEIGHT
                 ..=triangle.raster.max_y as usize / BAND_HEIGHT;
-            for band in &mut self.bands[bands] {
+            for band in &mut self.geometry.bands[bands] {
                 band.push(id);
             }
-            self.triangles.push(triangle);
+            self.geometry.triangles.push(triangle);
         }
     }
 }
@@ -1672,7 +1722,7 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(raster.vertices[0].world, [-0.125, -0.5, 0.25]);
+        assert_eq!(raster.geometry.vertices[0].world, [-0.125, -0.5, 0.25]);
         let image = raster
             .finish_bands(0..4, passes(3), |fragment| {
                 assert_eq!(fragment.material, 5);
