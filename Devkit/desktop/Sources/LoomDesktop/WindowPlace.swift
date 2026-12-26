@@ -38,7 +38,7 @@ extension LoomWindowLimits {
 
 extension HostWindow {
     func start(at place: WindowPlace?, minimumSize: CGSize?) {
-        if let place { loom_host_place_window(id, place.hosted) }
+        if let place { Desktop.placeWindow(id, place.hosted) }
         guard let minimumSize else { return }
         var limits = presented?.limits ?? LoomWindowLimits()
         limits.minimum = minimumSize
@@ -73,6 +73,7 @@ extension HostWindow {
 
 extension Desktop {
     static var turnFullScreen: (Bool?) -> Void = { loom_host_full_screen($0.map { $0 ? 1 : 0 } ?? 2) }
+    static var placeWindow: (UInt32, LoomWindowPlace) -> Void = loom_host_place_window
 
     static func fullScreen(_ args: [Value], from document: Screen) -> Bool {
         guard document.runtime.trust >= .app else { return false }

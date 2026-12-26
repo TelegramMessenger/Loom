@@ -83,6 +83,14 @@ impl LoomWindowPlace {
         Self { state, x: origin.x.into(), y: origin.y.into(), width: size.width.into(), height: size.height.into() }
     }
 
+    fn at(self, frame: Bounds<Pixels>) -> WindowBounds {
+        match self.state {
+            1 => WindowBounds::Maximized(frame),
+            2 => WindowBounds::Fullscreen(frame),
+            _ => WindowBounds::Windowed(frame),
+        }
+    }
+
     pub fn bounds(self) -> Option<Bounds<Pixels>> {
         let numbers = [self.x, self.y, self.width, self.height];
         (numbers.into_iter().all(f32::is_finite) && self.width > 0. && self.height > 0.)
@@ -213,9 +221,9 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
     let start = STARTS.with_borrow_mut(|starts| starts.remove(&id)).unwrap_or_default();
     let minimum = wm::least(id).map(|least| self::extent(least.width.into(), least.height.into()));
     let least = minimum.unwrap_or_default();
-    let saved = start.place.and_then(|place| Some((place.state, place.frame()?)));
-    let Some((state, mut frame)) = saved else {
-        return (WindowBounds::Windowed(Bounds::centered(near, extent.max(&least), cx)), minimum, near);
+    let place = start.place.unwrap_or_default();
+    let Some(mut frame) = place.frame() else {
+        return (place.at(Bounds::centered(near, extent.max(&least), cx)), minimum, near);
     };
     frame.size = frame.size.max(&least).max(&size(px(LEAST), px(LEAST)));
     let screens = listed(cx);
@@ -223,12 +231,7 @@ pub fn opening(id: u32, extent: Size<Pixels>, near: Option<DisplayId>, cx: &App)
     frame.size = frame.size.max(&least);
     let (frame, display) = located(frame, &screens);
     let display = display.filter(|_| cfg!(target_os = "windows"));
-    let bounds = match state {
-        1 => WindowBounds::Maximized(frame),
-        2 => WindowBounds::Fullscreen(frame),
-        _ => WindowBounds::Windowed(frame),
-    };
-    (bounds, minimum, display)
+    (place.at(frame), minimum, display)
 }
 
 pub fn tell_work_area(id: u32, window: &Window, cx: &App) {
@@ -316,6 +319,12 @@ pub fn forget() {
     WORK_AREA.set(None);
 }
 
+pub fn opened(bounds: Option<WindowBounds>) {
+    if matches!(bounds, Some(WindowBounds::Fullscreen(_))) {
+        TURNING.set(Some((true, Instant::now())));
+    }
+}
+
 pub fn turn(window: &Window, asked: Option<bool>) {
     let coming = TURNING.get().filter(|(_, since)| since.elapsed() < PATIENCE).map(|(wanted, _)| wanted);
     let current = coming.unwrap_or(window.is_fullscreen());
@@ -361,7 +370,8 @@ pub fn loom_host_reframe_window(id: u32, place: LoomWindowPlace) {
         MOVES.with_borrow_mut(|moves| moves.insert(id, place));
         window::loom_host_signal();
     } else {
-        loom_host_place_window(id, place);
+        let state = STARTS.with_borrow(|starts| starts.get(&id)?.place).map_or(place.state, |start| start.state);
+        loom_host_place_window(id, LoomWindowPlace { state, ..place });
     }
 }
 
@@ -471,6 +481,31 @@ mod tests {
             let (window, least, _) = opening(90, extent(500., 400.), None, cx);
             assert_eq!(least, Some(extent(2000., 500.)));
             assert_eq!(window.get_bounds(), bounds(0., 0., 2000., 1080.));
+        });
+    }
+
+    #[test]
+    fn a_window_without_a_place_keeps_its_state_on_the_screen_in_front() {
+        TestAppContext::single().update(|cx| {
+            let near = cx.primary_display().map(|screen| screen.id());
+            for state in 0..=2 {
+                loom_host_place_window(90, LoomWindowPlace { state, ..Default::default() });
+                let (window, _, display) = opening(90, extent(500., 400.), near, cx);
+                assert_eq!((LoomWindowPlace::of(window).state, display), (state, near));
+                assert_eq!(window.get_bounds(), Bounds::centered(near, extent(500., 400.), cx));
+            }
+        });
+    }
+
+    #[test]
+    fn a_window_moved_before_it_opens_keeps_its_state() {
+        TestAppContext::single().update(|cx| {
+            let moved = LoomWindowPlace { state: 0, x: 60., y: 40., width: 300., height: 200. };
+            for state in 0..=2 {
+                loom_host_place_window(90, LoomWindowPlace { state, ..Default::default() });
+                loom_host_reframe_window(90, moved);
+                assert_eq!(LoomWindowPlace::of(opening(90, extent(500., 400.), None, cx).0), LoomWindowPlace { state, ..moved });
+            }
         });
     }
 
@@ -718,5 +753,22 @@ mod tests {
         CHANGED.set(None);
         LAST.set(None);
         assert_eq!(GOT.take(), [0, 2, 0]);
+    }
+
+    #[test]
+    fn a_window_that_opens_full_screen_is_not_turned_back() {
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|_, _| gpui::Empty);
+        cx.update_window(window.into(), |_, window, _| {
+            let frame = bounds(0., 0., 400., 300.);
+            for (opens, turns) in [(WindowBounds::Fullscreen(frame), false), (WindowBounds::Windowed(frame), true)] {
+                TURNING.set(None);
+                opened(Some(opens));
+                turn(window, Some(true));
+                assert_eq!(window.is_fullscreen(), turns);
+            }
+        })
+        .unwrap();
+        TURNING.set(None);
     }
 }

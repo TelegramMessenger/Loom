@@ -25,7 +25,7 @@ final class PresentedWindowsTests: XCTestCase {
 
     private let main = Window(size: CGSize(width: 300, height: 200))
     private var asked: [(UInt32, Bool?)] = []
-    private let turn = Desktop.turnFullScreen, retitle = Desktop.retitle, shield = Desktop.shield, signal = Desktop.signal, isWindowActive = Screen.isWindowActive
+    private let turn = Desktop.turnFullScreen, place = Desktop.placeWindow, retitle = Desktop.retitle, shield = Desktop.shield, signal = Desktop.signal, isWindowActive = Screen.isWindowActive
     private let presenter = PresentedWindows.shared
     private let hooks = (Desktop.stayOnTop, Desktop.limit, Desktop.move, Desktop.drag, Desktop.onHold, DesktopStage.frameInset)
 
@@ -48,7 +48,7 @@ final class PresentedWindowsTests: XCTestCase {
         Desktop.window = Desktop.main
         Desktop.endDocuments()
         Desktop.main.place = nil
-        (Desktop.turnFullScreen, Desktop.retitle, Desktop.shield, Desktop.signal, Screen.isWindowActive, LoomPresentedWindow.presenter) = (turn, retitle, shield, signal, isWindowActive, nil)
+        (Desktop.turnFullScreen, Desktop.placeWindow, Desktop.retitle, Desktop.shield, Desktop.signal, Screen.isWindowActive, LoomPresentedWindow.presenter) = (turn, place, retitle, shield, signal, isWindowActive, nil)
         (Desktop.stayOnTop, Desktop.limit, Desktop.move, Desktop.drag, Desktop.onHold, DesktopStage.frameInset) = hooks
     }
 
@@ -334,9 +334,10 @@ final class PresentedWindowsTests: XCTestCase {
     #endif
 
     func testAWindowKeepsItsStateWhileItIsHidden() throws {
-        var titles: [String] = []
+        var titles: [String] = [], places: [WindowPlace] = []
         let window = try window(), field = LoomHostView(frame: .zero)
         Desktop.retitle = { titles.append($0) }
+        Desktop.placeWindow = { places.append(WindowPlace($1)) }
         window.makeKeyAndOrderFront(nil)
         weak var first = presenter.host(of: window)?.stage
         window.makeFirstResponder(field)
@@ -349,6 +350,7 @@ final class PresentedWindowsTests: XCTestCase {
         let host = try XCTUnwrap(presenter.host(of: window))
         draw(host)
         XCTAssertEqual(titles, ["Hidden"])
+        XCTAssertEqual(places, [WindowPlace(frame: .zero), WindowPlace(frame: .zero, state: .fullScreen)])
         host.moved(to: WindowPlace(frame: window.frame))
         XCTAssertTrue(window.isShownFullScreen)
         XCTAssertTrue(window.focusTarget === field)
@@ -584,7 +586,6 @@ final class PresentedWindowsTests: XCTestCase {
         func withdraw(_ window: LoomPresentedWindow) {}
         func place(_ window: LoomPresentedWindow, _ frame: CGRect) { frames.append(frame) }
         func setFullScreen(_ window: LoomPresentedWindow, _ full: Bool) {}
-        func setTitle(_ window: LoomPresentedWindow, _ title: String) {}
     }
 
     private static let wide = CGSize(width: 16, height: 9)
