@@ -4,6 +4,35 @@ import LoomGeometry
 import XCTest
 
 final class LazyRowRecycleAppearanceTests: XCTestCase {
+    func testLazyLoopRunsItsOwnHandlersBeforeItsRows() throws {
+        let source = """
+        state items = [1, 2]
+        state shown = true
+        state appeared = []
+        state gone = []
+        if shown {
+            List {
+                for it in items key it { Text("a")
+                    .onAppear { appeared.append("row" + it) }
+                    .onDisappear { gone.append("row" + it) }
+                }
+            }
+            .onAppear { appeared.append("list") }
+            .onDisappear { gone.append("list") }
+        }
+        """
+        let session = LoomLayoutSession(document: try LoomCompiler.compile(source),
+                                        measurer: FixedMeasurer(), trust: .app, visibleRowsOnly: true)
+        let runtime = session.runtime
+        _ = session.layout(in: CGSize(width: 100, height: 200))
+        _ = session.runAppearanceHandlers()
+        XCTAssertEqual(runtime.value(of: "appeared"), .list([.string("list"), .string("row1"), .string("row2")]))
+        runtime.set("shown", .bool(false))
+        _ = session.layout(in: CGSize(width: 100, height: 200))
+        _ = session.runAppearanceHandlers()
+        XCTAssertEqual(runtime.value(of: "gone"), .list([.string("list"), .string("row1"), .string("row2")]))
+    }
+
     func testReleasedRowsRunOnDisappearForTheirOwnItems() throws {
         let source = """
         state items = []

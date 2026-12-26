@@ -51,6 +51,11 @@ package final class LoomAppearanceTracker {
         }
         func visit(_ e: Element) {
             if e.isLazy, listHasHandlers(e, document: document) {
+                if e.style.onAppear != nil || e.style.onDisappear != nil {
+                    let id = ObjectIdentifier(e)
+                    seen[id] = place(e)
+                    if views.removeValue(forKey: id) == nil, let action = e.style.onAppear { appeared.append((e, action)) }
+                }
                 track(list: e)
                 return
             }
