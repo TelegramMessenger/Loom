@@ -1300,7 +1300,7 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             }
         }
         if held, selectingText, var selection = painter.selection, let e = selection.element, let local = inside(p, of: e),
-           hypot(p.x - pressStart.x, p.y - pressStart.y) > 2 {
+           selection.hasDragged || hypot(p.x - pressStart.x, p.y - pressStart.y) > 2 {
             selection.extend(to: type.selectable(e).offset(local, under: selection.unit != .character))
             painter.selection = selection
             if !selection.range.isEmpty {
