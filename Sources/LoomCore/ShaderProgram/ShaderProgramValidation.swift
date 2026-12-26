@@ -1,85 +1,10 @@
 extension LoomShaderProgram {
-    public func validate() throws {
-        guard !functions.isEmpty, functions.count <= LoomShaderLimits.functions else { throw LoomShaderProgramError("a shader program needs an entry function") }
-        guard globals.count == globalValues.count, globals.count <= LoomShaderLimits.locals else { throw LoomShaderProgramError("bad shader constants") }
-        for (t, values) in zip(globals, globalValues) {
-            guard t.isValid, t.columns == 1, values.count == max(t.count, 1) else { throw LoomShaderProgramError("bad shader constant") }
-            for v in values {
-                guard Self.isConstant(v), try type(of: v, in: nil, function: functions.count) == t.element else { throw LoomShaderProgramError("bad shader constant") }
-            }
-        }
-        for (index, f) in functions.enumerated() {
-            guard f.parameters >= 0, f.parameters <= f.locals.count, f.locals.count <= LoomShaderLimits.locals, f.returns.isValid, !f.returns.isArray else { throw LoomShaderProgramError("bad shader function") }
-            for (slot, t) in f.locals.enumerated() {
-                guard t.isValid, slot >= f.parameters || !t.isArray else { throw LoomShaderProgramError("bad shader local") }
-            }
-            if index == functions.count - 1 {
-                guard f.parameters == 0, f.returns == kind.returnType else { throw LoomShaderProgramError("the shader entry returns \(kind.returnType)") }
-            }
-            var checker = Checker(program: self, function: f, index: index)
-            try checker.block(f.body, loops: [], iterations: 1)
-        }
-    }
-
     public static func isConstant(_ e: LoomShaderExpr) -> Bool {
         switch e {
         case .float, .int, .uint, .bool: true
         case let .construct(_, args): args.allSatisfy(isConstant)
         case let .unary(.negate, a): isConstant(a)
         default: false
-        }
-    }
-
-    private struct Checker {
-        let program: LoomShaderProgram
-        let function: LoomShaderFunction
-        let index: Int
-
-        mutating func block(_ body: [LoomShaderStmt], loops: [Int], iterations: Int) throws {
-            for s in body { try stmt(s, loops: loops, iterations: iterations) }
-        }
-
-        mutating func stmt(_ s: LoomShaderStmt, loops: [Int], iterations: Int) throws {
-            switch s {
-            case let .assign(slot, path, e):
-                guard function.locals.indices.contains(slot), !loops.contains(slot) else { throw LoomShaderProgramError("bad shader assignment") }
-                var t = function.locals[slot]
-                for (i, step) in path.enumerated() {
-                    switch step {
-                    case let .swizzle(c):
-                        guard t.isVector, i == path.count - 1, Set(c).count == c.count, c.allSatisfy({ $0 < t.size }) else { throw LoomShaderProgramError("bad shader assignment") }
-                        t = LoomShaderType(t.scalar, c.count)
-                    case let .index(e):
-                        guard try integer(e), t.isArray || t.isVector || t.isMatrix else { throw LoomShaderProgramError("bad shader assignment") }
-                        t = t.element
-                    }
-                }
-                guard try type(e) == t, !t.isArray else { throw LoomShaderProgramError("assigned value does not match \(t)") }
-            case let .branch(c, a, b):
-                guard try type(c) == .bool else { throw LoomShaderProgramError("a condition is a bool") }
-                try block(a, loops: loops, iterations: iterations)
-                try block(b, loops: loops, iterations: iterations)
-            case let .loop(slot, start, count, step, body):
-                guard function.locals.indices.contains(slot), !loops.contains(slot), function.locals[slot] == .int || function.locals[slot] == .uint,
-                      count >= 0, count <= LoomShaderLimits.loopIterations, step != 0, Int32(exactly: Int(start) + count * Int(step)) != nil
-                else { throw LoomShaderProgramError("bad shader loop") }
-                let total = iterations * max(count, 1)
-                guard total <= LoomShaderLimits.nestedIterations else { throw LoomShaderProgramError("nested shader loops run at most \(LoomShaderLimits.nestedIterations) times") }
-                try block(body, loops: loops + [slot], iterations: total)
-            case let .result(e):
-                guard let e, try type(e) == function.returns else { throw LoomShaderProgramError("a return value must be \(function.returns)") }
-            case .exit, .skip:
-                guard !loops.isEmpty else { throw LoomShaderProgramError("break and continue belong in a loop") }
-            }
-        }
-
-        func integer(_ e: LoomShaderExpr) throws -> Bool {
-            let t = try type(e)
-            return t == .int || t == .uint
-        }
-
-        func type(_ e: LoomShaderExpr) throws -> LoomShaderType {
-            try program.type(of: e, in: function, function: index)
         }
     }
 

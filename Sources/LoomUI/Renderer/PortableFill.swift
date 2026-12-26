@@ -99,7 +99,7 @@ final class PortableFills {
 
     private func machine(_ name: String) -> LoomShaderMachine? {
         if let known = machines[name] { return known }
-        guard let program = programs[name], let made = try? LoomShaderMachine(program) else { return nil }
+        guard let program = programs[name], let made = try? LoomShaderMachine(program), made.cost.isFinite else { return nil }
         machines[name] = made
         return made
     }
@@ -241,11 +241,14 @@ final class PortableFills {
         let share = Self.movingBudget / Double(max(1, movingLists)), left = max(Self.movingBudget - recorded, Self.movingBudget / 16)
         let limit = keeps ? Self.recordBudget : holds ? share : min(share, left)
         let steps = passes.map { ShaderStep($0, shaders) }, chain = steps.reduce(0) { $0 + $1.cost }
-        let weight = Self.pixelWork + (fragment == nil ? 0 : work(name))
+        let weight = Self.pixelWork + (fragment.map { max($0.cost, work(name)) } ?? 0)
         let cells = atlas?.cells ?? texture.map { LoomShaderAtlas($0.grid) }
-        let packed = LoomShaderInstanceSpec.pack(targets, shown: positions, atlas: cells)
+        var packed = LoomShaderInstanceSpec.pack(targets, shown: positions, atlas: cells)
         let quads = targets.indices.compactMap { at -> LoomShaderQuad? in
-            if atlas != nil, cells?.cell(index: targets[at].cell, glyph: targets[at].glyph) == nil { return nil }
+            if atlas != nil, cells?.cell(index: targets[at].cell, glyph: targets[at].glyph) == nil {
+                packed[at * LoomShaderInstanceSpec.floatsPerInstance + 4] = 0
+                return nil
+            }
             return LoomShaderQuad(packed, at: at)
         }
         func cost() -> Double {
@@ -268,7 +271,7 @@ final class PortableFills {
         }
         func paint() -> [UInt8] {
             let raster = InstanceRaster(width: width, height: height, size: size, fragment: fragment, texture: texture, inputs: inputs, arguments: arguments.values, time: time)
-            quads.forEach(raster.draw)
+            guard raster.draw(quads, packed: packed, size: size, arguments: arguments.values, time: time) else { return [] }
             let bgra = InstanceRaster.bgra(raster.color, covers: steps.isEmpty)
             if steps.isEmpty { return bgra }
             var work = Double.infinity

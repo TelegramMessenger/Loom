@@ -166,7 +166,7 @@ final class SceneRaster3D {
                                            time: time, arguments: sprites.shown, into: layer)
                 }
                 layer.forEachPixel(mix)
-            } else {
+            } else if width * height <= 16 << 20 {
                 var layer = [SIMD4<Float>](repeating: .zero, count: width * height)
                 for (sprites, fragment, placer) in jobs {
                     LoomPlacedSprites.draw(fragment: fragment, placer: placer, count: sprites.count, size: points, width: width, height: height,

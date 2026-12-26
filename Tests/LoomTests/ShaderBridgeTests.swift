@@ -1,0 +1,51 @@
+import LoomCompiler
+@testable import LoomCore
+import XCTest
+
+final class ShaderBridgeTests: XCTestCase {
+    func testFrameUsesEveryPixelAndRejectsOverBudgetWork() throws {
+        let source = "LOOM_FILL(s) { return half4(position, u.time, u.args[0].x); }"
+        let program = try LoomShaderLanguage.compile(source, name: "s")
+        let machine = try LoomShaderMachine(program)
+        machine.set(.time, SIMD4(7, 0, 0, 0))
+        machine.setArgument(0, SIMD4(0.25, 0, 0, 0))
+        var pixels = [SIMD4<Float>](repeating: .zero, count: 33)
+        let budget = machine.cost * 33
+        for limit in [budget.nextDown, .infinity, .nan] {
+            XCTAssertFalse(machine.draw(width: 11, height: 3, budget: limit, into: &pixels))
+        }
+        XCTAssertFalse(machine.draw(width: Int.max, height: 2, budget: budget, into: &pixels))
+        XCTAssertTrue(machine.draw(width: 11, height: 3, budget: budget, into: &pixels))
+        for i in pixels.indices {
+            XCTAssertEqual(pixels[i], SIMD4(Float(i % 11) + 0.5, Float(i / 11) + 0.5, 7, 0.25))
+        }
+        let other = try LoomShaderMachine(program)
+        XCTAssertEqual(other.run(), .zero)
+        XCTAssertEqual(machine.run().w, 0.25)
+    }
+
+    func testChangingACopyLeavesTheOriginalProgramAndItsWorkersAlone() throws {
+        let first = try LoomShaderLanguage.compile("LOOM_FILL(s) { return half4(1); }", name: "s")
+        let second = try LoomShaderLanguage.compile("LOOM_FILL(s) { return half4(2); }", name: "s")
+        var decoded = try LoomShaderProgram(value: first.value)
+        XCTAssertEqual(decoded, first)
+        let original = try LoomShaderMachine(decoded)
+        decoded.functions = second.functions
+        XCTAssertEqual(decoded.metalSource(name: "s"), second.metalSource(name: "s"))
+        XCTAssertEqual(try LoomShaderMachine(decoded).run(), SIMD4(repeating: 2))
+        XCTAssertEqual(original.run(), SIMD4(repeating: 1))
+        XCTAssertTrue(decoded.metalSource(name: "invalid name").isEmpty)
+        decoded.functions = []
+        XCTAssertThrowsError(try decoded.validate())
+        XCTAssertTrue(decoded.wgslSource().isEmpty)
+    }
+
+    func testPackedInstancesUseTheirCellAndBlendInOrder() throws {
+        let source = "LOOM_INSTANCE(s) { return half4(instance.cellUV, instance.index, 0.5); }"
+        let m = try LoomShaderMachine(LoomShaderLanguage.compile(source, name: "s"))
+        let quad: [Float] = [1, 0.5, 2, 1, 1, 0, 1, 0, 0.25, 0, 0.5, 1, 0, 0, 0, 0, 0, 0, 0, 0]
+        var pixels = [SIMD4<Float>](repeating: .zero, count: 2)
+        XCTAssertTrue(m.drawRecords(quad + quad, width: 2, size: SIMD2(2, 1), arguments: [], time: 0, into: &pixels))
+        XCTAssertEqual(pixels, [SIMD4(0.5625, 0.75, 1, 0.75), SIMD4(0.9375, 0.75, 1, 0.75)])
+    }
+}

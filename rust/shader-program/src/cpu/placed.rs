@@ -24,17 +24,21 @@ impl PlacedLayer {
         self.allocated
     }
     pub fn for_each_pixel(&self, mut visit: impl FnMut(usize, Pixel)) {
+        self.for_each_tile(|start, w, data| {
+            for (k, &p) in data.iter().enumerate() {
+                if p.iter().any(|&x| x > 0.) {
+                    visit(start + k / w * self.width + k % w, p)
+                }
+            }
+        })
+    }
+    pub fn for_each_tile(&self, mut visit: impl FnMut(usize, usize, &[Pixel])) {
         let cols = self.width.div_ceil(TILE);
         for &i in &self.touched {
             let left = i % cols * TILE;
             let top = i / cols * TILE;
-            let w = TILE.min(self.width - left);
             if let Some(tile) = &self.tiles[i] {
-                for (k, &p) in tile.iter().enumerate() {
-                    if p.iter().any(|&x| x > 0.) {
-                        visit((top + k / w) * self.width + left + k % w, p)
-                    }
-                }
+                visit(top * self.width + left, TILE.min(self.width - left), tile)
             }
         }
     }
@@ -162,6 +166,7 @@ pub struct Coverage<const N: usize = 8> {
     pixels: usize,
     instances: usize,
     saved: Vec<Lanes<N>>,
+    drawing: bool,
 }
 
 impl<const N: usize> Coverage<N> {
@@ -181,10 +186,19 @@ impl<const N: usize> Coverage<N> {
             pixels: (width * height / 8).max(1),
             instances: 512,
             saved: Vec::new(),
+            drawing: false,
         })
     }
+    pub fn for_draw(width: usize, height: usize, size: [f32; 2], pixels: usize) -> Option<Self> {
+        let mut coverage = Self::new(width, height, size)?;
+        coverage.instances = 16_384;
+        coverage.pixels = pixels;
+        coverage.drawing = true;
+        Some(coverage)
+    }
     pub fn add(&mut self, placer: &mut Machine<N>, count: usize, time: f32, args: &[Pixel]) -> bool {
-        if count > self.instances || placer.kind != Kind::Place || args.len() != 8 {
+        if count > self.instances || placer.kind != Kind::Place || args.len() > 8 || (!self.drawing && args.len() != 8)
+        {
             return false;
         }
         self.instances -= count;
@@ -220,7 +234,7 @@ impl Placement<'_> {
         &self,
         fragment: &mut Machine<N>,
         placer: &mut Machine<N>,
-        mut target: Target<'_>,
+        target: Target<'_>,
         sampler: &mut Sampler<'_>,
     ) {
         let (w, h) = (self.width, self.height);
@@ -232,11 +246,44 @@ impl Placement<'_> {
             Target::Layer(layer) if (w, h) != (layer.width, layer.height) => return,
             _ => {}
         }
-        let scale = [w as f32 / self.size[0], h as f32 / self.size[1]];
         fragment.begin(w, h, self.size, self.time, self.arguments);
         placer.begin(w, h, self.size, self.time, self.arguments);
-        for index in 0..self.count {
-            let Some(q) = Quad::place(placer, index) else { continue };
+        self.paint(fragment, (0..self.count).filter_map(|index| Quad::place(placer, index)), false, target, sampler);
+    }
+
+    pub fn records<const N: usize>(
+        &self,
+        fragment: &mut Machine<N>,
+        packed: &[f32],
+        out: &mut [Pixel],
+        sampler: &mut Sampler<'_>,
+    ) -> bool {
+        let (w, h) = (self.width, self.height);
+        if !dimensions(w, h)
+            || out.len() != w * h
+            || self.count.checked_mul(20) != Some(packed.len())
+            || !self.size.iter().all(|&x| x > 0. && x.is_finite())
+            || fragment.kind != Kind::Instance
+        {
+            return false;
+        }
+        let quads = (0..self.count).filter_map(|index| Quad::unpack(packed, index));
+        fragment.begin(w, h, self.size, self.time, self.arguments);
+        self.paint(fragment, quads, true, Target::Dense(out), sampler);
+        true
+    }
+
+    fn paint<const N: usize>(
+        &self,
+        fragment: &mut Machine<N>,
+        quads: impl Iterator<Item = Quad>,
+        records: bool,
+        mut target: Target<'_>,
+        sampler: &mut Sampler<'_>,
+    ) {
+        let (w, h) = (self.width, self.height);
+        let scale = [w as f32 / self.size[0], h as f32 / self.size[1]];
+        for q in quads {
             fragment.set_quad(&q);
             let Some([xs, ys]) = q.bounds(w, h, scale) else { continue };
             let (c, s) = (q.angle.cos(), angle_sine(q.angle));
@@ -259,7 +306,13 @@ impl Placement<'_> {
                     }
                     fragment.set_lanes(Input::Position, &[px, [py; N]]);
                     fragment.set_lanes(Input::InstanceUv, &[u, v]);
-                    fragment.set_lanes(Input::InstanceCellUv, &[u, v]);
+                    if records {
+                        let [x, y, width, height] = q.cell_rect;
+                        fragment
+                            .set_lanes(Input::InstanceCellUv, &[u.map(|p| x + p * width), v.map(|p| y + p * height)]);
+                    } else {
+                        fragment.set_lanes(Input::InstanceCellUv, &[u, v]);
+                    }
                     let made = fragment.run_with(mask, sampler);
                     while mask != 0 {
                         let i = mask.trailing_zeros() as usize;
@@ -269,7 +322,7 @@ impl Placement<'_> {
                             continue;
                         }
                         for (k, x) in source.iter_mut().enumerate() {
-                            *x = if *x <= 0. { 0. } else { x.min(if k == 3 { 1. } else { 65504. }) }
+                            *x = if *x <= 0. { 0. } else { x.min(if records || k == 3 { 1. } else { 65504. }) }
                         }
                         let dst = match &mut target {
                             Target::Dense(data) => &mut data[y * w + x + i],
@@ -278,7 +331,10 @@ impl Placement<'_> {
                                 pixel
                             }
                         };
-                        *dst = std::array::from_fn(|k| source[k] + dst[k] * (1. - source[3]));
+                        *dst = std::array::from_fn(|k| {
+                            let value = source[k] + dst[k] * (1. - source[3]);
+                            if records { value.clamp(0., 1.) } else { value }
+                        });
                     }
                 }
             }

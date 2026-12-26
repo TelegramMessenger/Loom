@@ -96,6 +96,12 @@ final class InstanceRaster {
         }
     }
 
+    func draw(_ quads: [LoomShaderQuad], packed: [Float], size: CGSize, arguments: [SIMD4<Float>], time: Float) -> Bool {
+        guard let fragment else { quads.forEach(draw); return true }
+        if quads.isEmpty { return true }
+        return fragment.drawRecords(packed, width: width, size: SIMD2(Float(size.width), Float(size.height)), arguments: arguments, time: time, into: &color)
+    }
+
     func draw(_ quad: LoomShaderQuad) {
         var color: [SIMD4<Float>] = []
         swap(&color, &self.color)

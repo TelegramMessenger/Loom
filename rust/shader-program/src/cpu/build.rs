@@ -97,9 +97,9 @@ pub(super) fn compile<const N: usize>(p: &Program) -> Result<Machine<N>> {
     prepare.drain(..settled);
     Ok(Machine {
         kind: p.kind,
-        code: b.code,
-        prepare,
-        frames: b.frames,
+        code: b.code.into(),
+        prepare: prepare.into(),
+        frames: b.frames.into(),
         registers,
         inputs: b.inputs,
         arguments: b.arguments,

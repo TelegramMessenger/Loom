@@ -6,6 +6,7 @@ mod pack;
 use crate::*;
 use math::Kernel;
 use std::ops::Range;
+use std::sync::Arc;
 
 type Lanes<const N: usize> = [f32; N];
 pub type Sampler<'a> = dyn FnMut(Image, [f32; 2], Option<f32>) -> [f32; 4] + 'a;
@@ -63,12 +64,12 @@ struct Frame {
     cost: f64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Machine<const N: usize = 8> {
     kind: Kind,
-    code: Vec<Op>,
-    prepare: Vec<Op>,
-    frames: Vec<Frame>,
+    code: Arc<[Op]>,
+    prepare: Arc<[Op]>,
+    frames: Arc<[Frame]>,
     registers: Vec<Lanes<N>>,
     inputs: [Option<usize>; Input::ALL.len()],
     arguments: [Option<usize>; 8],

@@ -1,3 +1,7 @@
+import Foundation
+import CLoomBridge
+import LoomBridge
+
 public struct LoomShaderType: Hashable, Sendable, CustomStringConvertible {
     public enum Scalar: Int, Sendable {
         case float, int, uint, bool
@@ -228,17 +232,220 @@ public struct LoomShaderFunction: Hashable, Sendable {
 }
 
 public struct LoomShaderProgram: Hashable, Sendable {
-    public var kind: LoomShaderKind
-    public var globals: [LoomShaderType]
-    public var globalValues: [[LoomShaderExpr]]
-    public var functions: [LoomShaderFunction]
+    public var kind: LoomShaderKind {
+        didSet { storage = Storage(fields) }
+    }
+    private var storage: Storage
+    private var fields: Fields {
+        get { storage.fields() }
+        set { storage = Storage(newValue) }
+    }
+    public var globals: [LoomShaderType] {
+        get { fields.globals }
+        set { fields.globals = newValue }
+    }
+    public var globalValues: [[LoomShaderExpr]] {
+        get { fields.globalValues }
+        set { fields.globalValues = newValue }
+    }
+    public var functions: [LoomShaderFunction] {
+        get { fields.functions }
+        set { fields.functions = newValue }
+    }
 
     public init(kind: LoomShaderKind, globals: [LoomShaderType], globalValues: [[LoomShaderExpr]], functions: [LoomShaderFunction]) {
         self.kind = kind
-        self.globals = globals
-        self.globalValues = globalValues
-        self.functions = functions
+        storage = Storage(Fields(globals: globals, globalValues: globalValues, functions: functions))
+    }
+
+    public init(value: Value) throws {
+        let (kind, object) = try Self.read(value, typed: false)
+        self.kind = kind
+        storage = Storage(object)
     }
 
     public var entry: LoomShaderFunction { functions[functions.count - 1] }
+    public static func == (a: Self, b: Self) -> Bool { a.kind == b.kind && a.fields == b.fields }
+    public func hash(into hasher: inout Hasher) { hasher.combine(kind); hasher.combine(fields) }
+
+    func compiled() throws -> LoomBridgeObject { try storage.program { try Self.read(value, typed: true).1 } }
+    public func validate() throws { _ = try compiled() }
+
+    public var work: Double {
+        guard let program = try? compiled() else { return .infinity }
+        return withExtendedLifetime(program) { loom_shader_work(program.id) }
+    }
+
+    public func metalSource(name: String) -> String {
+        guard LoomShaderCode.isIdentifier(name), let program = try? compiled() else { return "" }
+        let name = Array(name.utf8)
+        return withExtendedLifetime(program) {
+            let result = loom_shader_metal(program.id, name, name.count)
+            return (try? String(decoding: result.bytes(), as: UTF8.self)) ?? ""
+        }
+    }
+
+    public func wgslSource() -> String {
+        guard let program = try? compiled() else { return "" }
+        return withExtendedLifetime(program) {
+            (try? String(decoding: loom_shader_wgsl(program.id).bytes(), as: UTF8.self)) ?? ""
+        }
+    }
+
+    private struct Fields: Hashable, Sendable {
+        var globals: [LoomShaderType]
+        var globalValues: [[LoomShaderExpr]]
+        var functions: [LoomShaderFunction]
+    }
+
+    private final class Storage: @unchecked Sendable {
+        private let lock = NSLock()
+        private var materialized: Fields?
+        private var object: LoomBridgeObject?
+
+        init(_ fields: Fields) { materialized = fields }
+        init(_ program: LoomBridgeObject) { object = program }
+
+        func program(_ make: () throws -> LoomBridgeObject) throws -> LoomBridgeObject {
+            if let known = lock.withLock({ object }) { return known }
+            let made = try make()
+            return lock.withLock {
+                if let object { return object }
+                object = made
+                return made
+            }
+        }
+
+        func fields() -> Fields {
+            lock.withLock {
+                if let materialized { return materialized }
+                guard let object, let words = try? loom_shader_fields(object.id).numbers() else {
+                    return Fields(globals: [], globalValues: [], functions: [])
+                }
+                let view = View(words)
+                guard let result = try? view.fields() else { return Fields(globals: [], globalValues: [], functions: []) }
+                materialized = result
+                return result
+            }
+        }
+    }
+}
+
+extension LoomShaderProgram {
+    private static func read(_ value: Value, typed: Bool) throws -> (LoomShaderKind, LoomBridgeObject) {
+        guard case let .record(r) = value, r["v"]?.asInt == version, case let .string(name)? = r["kind"],
+              let kind = LoomShaderKind(rawValue: name), let code = LoomShaderKind.allCases.firstIndex(of: kind),
+              let g = r["g"], let gv = r["gv"], let f = r["f"] else { throw LoomShaderProgramError("not a Loom shader program") }
+        var words = [UInt64(code)]
+        func put(_ v: Value, _ depth: Int) throws {
+            guard words.count < 2 << 20, depth <= 264 else { throw LoomShaderProgramError("shader program is too large") }
+            switch v {
+            case let .int(i):
+                if let small = UInt32(exactly: i) { words.append(UInt64(small)) }
+                else { words.append(0x2_0000_0000); words.append(UInt64(bitPattern: Int64(i))) }
+            case let .list(items):
+                guard items.count <= 1 << 20 else { throw LoomShaderProgramError("shader program is too large") }
+                words.append(0x1_0000_0000 + UInt64(items.count))
+                for item in items { try put(item, depth + 1) }
+            case let .bool(b): words.append(b ? 0x2_0000_0003 : 0x2_0000_0002)
+            case let .double(n): words.append(0x2_0000_0001); words.append(n.bitPattern)
+            case let .string(s):
+                if s.utf8.count <= 16_384, let n = Double(s) { words.append(0x2_0000_0001); words.append(n.bitPattern) }
+                else { words.append(0x2_0000_0004) }
+            case let .record(function) where depth == 1:
+                words.append(0x2_0000_0005)
+                try put(function["p"]?.asInt.map(Value.int) ?? .null, 2)
+                try put(function["l"] ?? .null, 2)
+                try put(function["r"]?.asInt.map(Value.int) ?? .null, 2)
+                try put(function["b"] ?? .null, 2)
+            default: words.append(0x2_0000_0004)
+            }
+        }
+        try put(g, 0)
+        try put(gv, 0)
+        try put(f, 0)
+        let answer = loom_shader_program(words, words.count, typed)
+        if answer.length > 0, let reason = try? answer.bytes() {
+            throw LoomShaderProgramError(String(decoding: reason, as: UTF8.self))
+        }
+        do { return (kind, try LoomBridgeObject(answer)) }
+        catch { throw LoomShaderProgramError("bad shader program") }
+    }
+
+    private final class View {
+        private var words: ArraySlice<UInt32>
+        private let bad = LoomShaderProgramError("bad shader program")
+        init(_ words: [UInt32]) { self.words = words[...] }
+
+        private func word() throws -> UInt32 {
+            guard let v = words.popFirst() else { throw bad }
+            return v
+        }
+        private func int() throws -> Int { Int(try word()) }
+        private func tag<T: RawRepresentable>() throws -> T where T.RawValue == Int {
+            guard let t = T(rawValue: try int()) else { throw bad }
+            return t
+        }
+        private func type() throws -> LoomShaderType { try LoomShaderType(code: int()) }
+        private func list<T>(_ read: () throws -> T) throws -> [T] {
+            let n = try int()
+            guard n <= words.count else { throw bad }
+            return try (0..<n).map { _ in try read() }
+        }
+        func fields() throws -> Fields {
+            let functions = try list { () -> LoomShaderFunction in
+                let body = try list(statement), locals = try list(type), parameters = try int()
+                return LoomShaderFunction(parameters: parameters, locals: locals, returns: try type(), body: body)
+            }
+            let globals = try list(type), values = try list { try list(expression) }
+            guard try int() == version, words.isEmpty else { throw bad }
+            return Fields(globals: globals, globalValues: values, functions: functions)
+        }
+        private func statement() throws -> LoomShaderStmt {
+            let n = try int()
+            switch try int() {
+            case 0:
+                let slot = try int()
+                let path = try list { () -> LoomShaderPathStep in
+                    guard try int() == 2 else { throw bad }
+                    return try int() == 0 ? .swizzle(try list(int)) : .index(try expression())
+                }
+                return try .assign(slot, path, expression())
+            case 1: return try .branch(expression(), list(statement), list(statement))
+            case 2: return try .loop(int(), start: Int32(bitPattern: word()), count: int(), step: Int32(bitPattern: word()), list(statement))
+            case 3: return try .result(n == 2 ? expression() : nil)
+            case 4: return .exit
+            case 5: return .skip
+            default: throw bad
+            }
+        }
+        private func expression() throws -> LoomShaderExpr {
+            let n = try int()
+            func args() throws -> [LoomShaderExpr] {
+                guard (2...18).contains(n) else { throw bad }
+                return try (2..<n).map { _ in try expression() }
+            }
+            switch try int() {
+            case 0: return try .float(Float(bitPattern: word()))
+            case 1: return try .int(Int32(bitPattern: word()))
+            case 2: return try .uint(word())
+            case 3: return try .bool(word() != 0)
+            case 4: return try .local(int())
+            case 5: return try .global(int())
+            case 6: return try .input(tag())
+            case 7: return try .argument(expression())
+            case 8: return try .unary(tag(), expression())
+            case 9: return try .binary(tag(), expression(), expression())
+            case 10: return try .select(expression(), expression(), expression())
+            case 11: return try .call(int(), args())
+            case 12: return try .intrinsic(tag(), args())
+            case 13: return try .construct(type(), args())
+            case 14: return try .convert(tag(), expression())
+            case 15: return try .swizzle(expression(), list(int))
+            case 16: return try .index(expression(), expression())
+            case 17: return try .sample(tag(), expression(), n == 4 ? expression() : nil)
+            default: throw bad
+            }
+        }
+    }
 }

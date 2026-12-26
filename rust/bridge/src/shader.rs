@@ -1,0 +1,451 @@
+#![forbid(unsafe_code)]
+
+use crate::{LoomBridgeAnswer, bytes, find, keep};
+use loom_shader_program::{Input, Kind, Machine, Program, Sampler, Value};
+use std::sync::{Mutex, OnceLock};
+
+type Cpu = Machine<8>;
+type Worker = Mutex<Cpu>;
+const MAX_WORDS: usize = 2 << 20;
+pub(crate) const MAX_PIXELS: usize = 16 << 20;
+const MAX_WORK: f64 = 600_000_000.;
+
+struct Shader {
+    program: Program,
+    machine: OnceLock<Result<Cpu, String>>,
+}
+
+struct Words<'a>(&'a [u64]);
+
+impl Words<'_> {
+    fn take(&mut self) -> Option<u64> {
+        let (word, tail) = self.0.split_first()?;
+        self.0 = tail;
+        Some(*word)
+    }
+
+    fn value(&mut self, depth: usize) -> Option<Value<'static>> {
+        if depth > 264 {
+            return None;
+        }
+        let tag = self.take()?;
+        Some(match tag {
+            0..=0xffff_ffff => Value::Int(tag as i64),
+            0x1_0000_0000..=0x1_0010_0000 => {
+                let n = tag as u32 as usize;
+                if n > self.0.len() {
+                    return None;
+                }
+                let mut list = Vec::with_capacity(n.min(1024));
+                for _ in 0..n {
+                    list.push(self.value(depth + 1)?);
+                }
+                Value::List(list)
+            }
+            0x2_0000_0000 => Value::Int(self.take()? as i64),
+            0x2_0000_0001 => Value::Double(f64::from_bits(self.take()?)),
+            0x2_0000_0002 => Value::Bool(false),
+            0x2_0000_0003 => Value::Bool(true),
+            0x2_0000_0004 => Value::Null,
+            0x2_0000_0005 if depth == 1 => Value::Record(vec![
+                ("p", self.value(2)?),
+                ("l", self.value(2)?),
+                ("r", self.value(2)?),
+                ("b", self.value(2)?),
+            ]),
+            _ => return None,
+        })
+    }
+
+    fn program(&mut self) -> Option<Value<'static>> {
+        let name = Kind::ALL.get(usize::try_from(self.take()?).ok()?)?.name();
+        let value = Value::Record(vec![
+            ("v", Value::Int(Program::VERSION)),
+            ("kind", Value::String(name)),
+            ("g", self.value(0)?),
+            ("gv", self.value(0)?),
+            ("f", self.value(0)?),
+        ]);
+        self.0.is_empty().then_some(value)
+    }
+}
+
+pub(crate) fn program(words: Option<&[u64]>, typed: bool) -> LoomBridgeAnswer {
+    let Some(value) = words
+        .filter(|w| w.len() <= MAX_WORDS)
+        .and_then(|w| Words(w).program())
+    else {
+        return bytes(|| None);
+    };
+    let made = if typed {
+        Program::from_typed_value(&value)
+    } else {
+        Program::from_value(&value)
+    };
+    match made {
+        Ok(program) => keep(
+            |_| 0,
+            || {
+                Some(Shader {
+                    program,
+                    machine: OnceLock::new(),
+                })
+            },
+        ),
+        Err(reason) => bytes(|| Some(reason.into_bytes())),
+    }
+}
+
+pub(crate) fn work(id: u64) -> Option<f64> {
+    find::<Shader>(id)?.program.work().ok()
+}
+
+pub(crate) fn source(id: u64, name: Option<&[u8]>) -> LoomBridgeAnswer {
+    bytes(|| {
+        let shader = find::<Shader>(id)?;
+        let source = match name {
+            Some(name) => shader.program.metal_source(std::str::from_utf8(name).ok()?),
+            None => shader.program.wgsl_source(),
+        };
+        source.ok().map(String::into_bytes)
+    })
+}
+
+pub(crate) fn fields(id: u64) -> LoomBridgeAnswer {
+    fn write(v: &Value<'_>, out: &mut Vec<u8>) -> Option<()> {
+        let word = match v {
+            Value::Bool(b) => u32::from(*b),
+            Value::Int(i) => *i as u32,
+            Value::Double(x) => (*x as f32).to_bits(),
+            Value::Record(fields) => {
+                for (_, value) in fields {
+                    write(value, out)?;
+                }
+                return Some(());
+            }
+            Value::List(items) => {
+                out.extend((items.len() as u32).to_le_bytes());
+                for item in items {
+                    write(item, out)?;
+                }
+                return Some(());
+            }
+            Value::String(_) => return Some(()),
+            Value::Null => return None,
+        };
+        out.extend(word.to_le_bytes());
+        Some(())
+    }
+    bytes(|| {
+        let mut out = Vec::new();
+        write(&find::<Shader>(id)?.program.value().ok()?, &mut out)?;
+        Some(out)
+    })
+}
+
+pub(crate) fn machine(id: u64) -> LoomBridgeAnswer {
+    keep(
+        |_| 0,
+        || {
+            let shader = find::<Shader>(id)?;
+            let prototype = shader
+                .machine
+                .get_or_init(|| Cpu::new(&shader.program))
+                .as_ref()
+                .ok()?;
+            Some(Mutex::new(prototype.clone()))
+        },
+    )
+}
+
+pub(crate) fn info(id: u64, out: &mut [u64]) -> bool {
+    let Some(worker) = find::<Worker>(id) else {
+        return false;
+    };
+    let Ok(m) = worker.try_lock() else {
+        return false;
+    };
+    let [cost, used, size] = out else {
+        return false;
+    };
+    *cost = m.cost().to_bits();
+    *used = Input::ALL
+        .iter()
+        .fold(0, |mask, &i| mask | (u64::from(m.uses(i)) << (i as u8)));
+    *size = m.register_bytes() as u64;
+    true
+}
+
+fn set(m: &mut Cpu, mut changes: u64, values: &[f32]) -> bool {
+    let (slots, tail) = values.as_chunks::<4>();
+    if slots.len() != 8 + Input::ALL.len() * 4 + 5
+        || !tail.is_empty()
+        || changes >> (8 + Input::ALL.len()) != 0
+    {
+        return false;
+    }
+    while changes != 0 {
+        let bit = changes.trailing_zeros() as usize;
+        changes &= changes - 1;
+        if bit < 8 {
+            m.set_argument(bit, slots[bit]);
+        } else {
+            let i = bit - 8;
+            let input = Input::ALL[i];
+            let at = 8 + 4 * i;
+            let mut lanes = [[0.; 8]; 9];
+            let rows = &mut lanes[..input.ty().components()];
+            for (row, v) in rows.iter_mut().zip(&slots[at..]) {
+                row[..4].copy_from_slice(v);
+                row[4..].copy_from_slice(v);
+            }
+            m.set_lanes(input, rows);
+        }
+    }
+    true
+}
+
+pub(crate) fn run(
+    id: u64,
+    changes: u64,
+    slots: &[f32],
+    mode: u32,
+    out: &mut [f32],
+    sample: &mut Sampler<'_>,
+) -> bool {
+    let Some(worker) = find::<Worker>(id) else {
+        return false;
+    };
+    let Ok(mut m) = worker.try_lock() else {
+        return false;
+    };
+    let Some(result) = out.first_chunk_mut::<16>() else {
+        return false;
+    };
+    if mode > 16
+        || !allowed(m.cost(), mode.count_ones() as usize, MAX_WORK)
+        || !set(&mut m, changes, slots)
+    {
+        return false;
+    }
+    if mode == 16 {
+        let Some(v) = m.place() else { return false };
+        *result = v;
+    } else {
+        for (channel, v) in result
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(m.run_with(mode, sample))
+        {
+            channel.copy_from_slice(&v[..4]);
+        }
+    }
+    true
+}
+
+fn allowed(cost: f64, pixels: usize, budget: f64) -> bool {
+    budget.is_finite() && cost.is_finite() && cost * pixels as f64 <= budget.min(MAX_WORK)
+}
+
+pub(crate) fn draw(
+    id: u64,
+    changes: u64,
+    slots: &[f32],
+    width: usize,
+    out: &mut [f32],
+    budget: f64,
+    sample: &mut Sampler<'_>,
+) -> bool {
+    let Some(worker) = find::<Worker>(id) else {
+        return false;
+    };
+    let Ok(mut m) = worker.try_lock() else {
+        return false;
+    };
+    let (pixels, tail) = out.as_chunks_mut::<4>();
+    if !(1..=16384).contains(&width)
+        || pixels.is_empty()
+        || !tail.is_empty()
+        || pixels.len() > MAX_PIXELS
+        || !pixels.len().is_multiple_of(width)
+        || pixels.len() / width > 16384
+        || m.kind() != Kind::Fill
+        || !allowed(m.cost(), pixels.len(), budget)
+        || !set(&mut m, changes, slots)
+    {
+        return false;
+    }
+    for (y, row) in pixels.chunks_exact_mut(width).enumerate() {
+        m.row(0.5, y as f32 + 0.5, 1., row, sample)
+    }
+    true
+}
+
+use loom_shader_program::{Coverage, PlacedLayer, Placement, Target};
+
+type Layer = Mutex<PlacedLayer>;
+type Check = Mutex<Coverage<8>>;
+
+pub(crate) fn layer(width: usize, height: usize) -> LoomBridgeAnswer {
+    keep(|_| 0, || PlacedLayer::new(width, height).map(Mutex::new))
+}
+
+pub(crate) fn tiles(id: u64, visit: impl FnMut(usize, usize, &[[f32; 4]])) -> bool {
+    let Some(layer) = find::<Layer>(id) else {
+        return false;
+    };
+    let Ok(layer) = layer.try_lock() else {
+        return false;
+    };
+    layer.for_each_tile(visit);
+    true
+}
+
+pub(crate) fn allocated(id: u64) -> Option<usize> {
+    Some(find::<Layer>(id)?.try_lock().ok()?.allocated_pixels())
+}
+
+pub(crate) fn coverage(width: usize, height: usize, size: [f32; 2]) -> LoomBridgeAnswer {
+    keep(
+        |_| 0,
+        || Coverage::<8>::new(width, height, size).map(Mutex::new),
+    )
+}
+
+pub(crate) fn add(id: u64, placer: u64, count: usize, time: f32, args: &[f32]) -> bool {
+    let Some((check, worker)) = find::<Check>(id).zip(find::<Worker>(placer)) else {
+        return false;
+    };
+    let (Ok(mut coverage), Ok(mut placer)) = (check.try_lock(), worker.try_lock()) else {
+        return false;
+    };
+    let (args, tail) = args.as_chunks::<4>();
+    tail.is_empty()
+        && allowed(placer.cost(), count, MAX_WORK)
+        && coverage.add(&mut placer, count, time, args)
+}
+
+pub(crate) struct Sprites {
+    pub(crate) fragment: u64,
+    pub(crate) placer: u64,
+    pub(crate) count: usize,
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) size: [f32; 2],
+    pub(crate) time: f32,
+}
+
+impl Sprites {
+    pub(crate) fn draw(&self, args: &[f32], target: Target<'_>, sample: &mut Sampler<'_>) -> bool {
+        let Some((f, p)) = find::<Worker>(self.fragment).zip(find::<Worker>(self.placer)) else {
+            return false;
+        };
+        let (Ok(mut fragment), Ok(mut placer)) = (f.try_lock(), p.try_lock()) else {
+            return false;
+        };
+        let (arguments, tail) = args.as_chunks::<4>();
+        let Self {
+            width,
+            height,
+            count,
+            time,
+            size,
+            ..
+        } = *self;
+        if !tail.is_empty()
+            || fragment.kind() != Kind::Instance
+            || count > 16_384
+            || !allowed(placer.cost(), count * 2, MAX_WORK)
+            || !fragment.cost().is_finite()
+        {
+            return false;
+        }
+        let budget = MAX_WORK - placer.cost() * (count * 2) as f64;
+        let limit = ((budget / fragment.cost().max(1.)) as usize).min(MAX_PIXELS);
+        let Some(mut coverage) = Coverage::for_draw(width, height, size, limit) else {
+            return false;
+        };
+        if !coverage.add(&mut placer, count, time, arguments) {
+            return false;
+        }
+        let job = Placement {
+            width,
+            height,
+            count,
+            time,
+            size,
+            arguments,
+        };
+        job.draw(&mut fragment, &mut placer, target, sample);
+        true
+    }
+
+    pub(crate) fn layer(&self, args: &[f32], id: u64, sample: &mut Sampler<'_>) -> bool {
+        let Some(layer) = find::<Layer>(id) else {
+            return false;
+        };
+        let Ok(mut layer) = layer.try_lock() else {
+            return false;
+        };
+        self.draw(args, Target::Layer(&mut layer), sample)
+    }
+}
+
+pub(crate) fn records(
+    id: u64,
+    size: [f32; 2],
+    width: usize,
+    params: &[f32],
+    packed: &[f32],
+    out: &mut [f32],
+    sample: &mut Sampler<'_>,
+) -> bool {
+    let Some(worker) = find::<Worker>(id) else {
+        return false;
+    };
+    let Ok(mut fragment) = worker.try_lock() else {
+        return false;
+    };
+    let Some((&time, args)) = params.split_first() else {
+        return false;
+    };
+    let (arguments, tail) = args.as_chunks::<4>();
+    let (pixels, remainder) = out.as_chunks_mut::<4>();
+    if !tail.is_empty()
+        || !remainder.is_empty()
+        || !(1..=16384).contains(&width)
+        || !pixels.len().is_multiple_of(width)
+        || arguments.len() > 8
+        || !packed.len().is_multiple_of(20)
+        || packed.len() > 20 * 16384
+    {
+        return false;
+    }
+    let height = pixels.len() / width;
+    let count = packed.len() / 20;
+    let scale = [width as f32 / size[0], height as f32 / size[1]];
+    if !(1..=16384).contains(&height) || !scale.iter().all(|x| x.is_finite() && *x > 0.) {
+        return false;
+    }
+    let mut covered = 0usize;
+    for i in 0..count {
+        if let Some([x, y]) = loom_shader_program::Quad::unpack(packed, i)
+            .and_then(|q| q.bounds(width, height, scale))
+        {
+            covered = covered.saturating_add(x.len() * y.len());
+        }
+    }
+    if covered > MAX_PIXELS || !allowed(fragment.cost(), covered, MAX_WORK) {
+        return false;
+    }
+    Placement {
+        width,
+        height,
+        count,
+        time,
+        size,
+        arguments,
+    }
+    .records(&mut fragment, packed, pixels, sample)
+}

@@ -319,7 +319,7 @@ final class RasterMaterials3D {
 
     func slot(_ name: String, kind: LoomShaderKind = .material, in scene: Scene3DModel) -> Int? {
         if let known = slots[name] { return known }
-        guard let program = scene.portableMaterials[name], program.kind == kind, let machine = try? LoomShaderMachine(program) else {
+        guard let program = scene.portableMaterials[name], program.kind == kind, let machine = try? LoomShaderMachine(program), machine.cost.isFinite else {
             slots[name] = .some(nil)
             return nil
         }

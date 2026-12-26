@@ -93,6 +93,7 @@ public enum LoomShaderCode {
         guard let program = program(info) else { return nil }
         var checked = info
         checked.source = program.metalSource(name: info.name)
+        guard !checked.source.isEmpty else { return nil }
         return checked
     }
 

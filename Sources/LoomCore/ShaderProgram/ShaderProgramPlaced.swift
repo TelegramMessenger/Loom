@@ -1,87 +1,43 @@
+import CLoomBridge
 import Foundation
-
-private protocol PlacedSpriteTarget {
-    mutating func blend(_ source: SIMD4<Float>, at index: Int, x: Int, y: Int)
-}
-
-extension Array: PlacedSpriteTarget where Element == SIMD4<Float> {
-    @inline(__always) fileprivate mutating func blend(_ source: SIMD4<Float>, at index: Int, x: Int, y: Int) {
-        self[index] = source + self[index] * (1 - source.w)
-    }
-}
+import LoomBridge
 
 public final class LoomPlacedSpriteLayer {
-    private static let side = 32
-    private static let maxSide = 16_384
-
-    private final class Tile {
-        let width: Int
-        let height: Int
-        var colors: [SIMD4<Float>]
-
-        init(width: Int, height: Int) {
-            self.width = width
-            self.height = height
-            colors = Array(repeating: .zero, count: width * height)
-        }
-    }
-
     fileprivate let width: Int
     fileprivate let height: Int
-    private let columns: Int
-    private let tileCount: Int
-    private var tiles: [Tile?] = []
-    private var touched: [Int] = []
-    private var lastIndex = -1
-    private var lastTile: Tile?
-    private(set) var allocatedPixels = 0
+    fileprivate let object: LoomBridgeObject
+    var allocatedPixels: Int { loom_shader_allocated(object.id) }
 
     public init?(width: Int, height: Int) {
-        guard (1...Self.maxSide).contains(width), (1...Self.maxSide).contains(height) else { return nil }
+        guard let layer = try? LoomBridgeObject(loom_shader_layer(width, height)) else { return nil }
         self.width = width
         self.height = height
-        columns = (width - 1) / Self.side + 1
-        tileCount = columns * ((height - 1) / Self.side + 1)
+        object = layer
+    }
+
+    private final class Visitor {
+        let width: Int
+        let body: (Int, SIMD4<Float>) -> Void
+        init(_ width: Int, _ body: @escaping (Int, SIMD4<Float>) -> Void) {
+            self.width = width
+            self.body = body
+        }
     }
 
     public func forEachPixel(_ body: (Int, SIMD4<Float>) -> Void) {
-        for index in touched {
-            guard let tile = tiles[index] else { continue }
-            let left = index % columns * Self.side, top = index / columns * Self.side
-            let values = tile.colors
-            for y in 0 ..< tile.height {
-                let row = (top + y) * width + left, start = y * tile.width
-                for x in 0 ..< tile.width {
-                    let v = values[start + x]
-                    if v.w > 0 || v.x > 0 || v.y > 0 || v.z > 0 { body(row + x, v) }
-                }
+        withoutActuallyEscaping(body) { visit in
+            let visitor = Visitor(width, visit)
+            withExtendedLifetime(visitor) {
+                _ = loom_shader_tiles(object.id, { context, start, columns, data, count in
+                    let v = Unmanaged<Visitor>.fromOpaque(context).takeUnretainedValue()
+                    for i in 0..<count {
+                        let p = i * 4
+                        let color = SIMD4(data[p], data[p + 1], data[p + 2], data[p + 3])
+                        if any(color .> 0) { v.body(start + i / columns * v.width + i % columns, color) }
+                    }
+                }, Unmanaged.passUnretained(visitor).toOpaque())
             }
         }
-    }
-}
-
-extension LoomPlacedSpriteLayer: PlacedSpriteTarget {
-    @inline(__always) fileprivate func blend(_ source: SIMD4<Float>, at index: Int, x: Int, y: Int) {
-        if tiles.isEmpty {
-            guard source != .zero else { return }
-            tiles = Array(repeating: nil, count: tileCount)
-        }
-        let column = x / Self.side, row = y / Self.side, key = row * columns + column
-        if key != lastIndex {
-            lastIndex = key
-            lastTile = tiles[key]
-        }
-        if lastTile == nil {
-            guard source != .zero else { return }
-            let tile = Tile(width: min(Self.side, width - column * Self.side), height: min(Self.side, height - row * Self.side))
-            tiles[key] = tile
-            lastTile = tile
-            touched.append(key)
-            allocatedPixels += tile.width * tile.height
-        }
-        guard let tile = lastTile else { return }
-        let at = (y % Self.side) * tile.width + x % Self.side
-        tile.colors[at] = source + tile.colors[at] * (1 - source.w)
     }
 }
 
@@ -133,14 +89,6 @@ extension LoomShaderQuad {
         self.init(center: SIMD2(v[0], v[1]), size: SIMD2(v[2], v[3]) * v[4], angle: v[5], opacity: v[6], index: index, cell: v[7],
                   cellRect: SIMD4(v[8], v[9], v[10], v[11]), cellBox: SIMD4(v[16], v[17], v[18], v[19]), args: SIMD4(v[12], v[13], v[14], v[15]))
     }
-
-    fileprivate init?(from placer: LoomShaderMachine, at index: Int) {
-        placer.set(.instanceIndex, SIMD4(Float(index), 0, 0, 0))
-        let p = placer.place()
-        guard p.count == 16, p.allSatisfy(\.isFinite), p[12] > 0, p[2] > 0 else { return nil }
-        self.init(center: SIMD2(p[0], p[1]), size: SIMD2(repeating: p[2]), angle: p[3], opacity: min(p[12], 1), index: index, cell: p[13],
-                  cellBox: SIMD4(p[8], p[9], p[10], p[11]), args: SIMD4(p[4], p[5], p[6], p[7]))
-    }
 }
 
 extension LoomShaderMachine {
@@ -165,71 +113,48 @@ extension LoomShaderMachine {
 }
 
 package struct LoomPlacedSpriteCoverage {
-    private var remainingPixels: Int
-    private var remainingInstances = 512
-    private let width: Int
-    private let height: Int
-    private let size: SIMD2<Float>
-    private let scale: SIMD2<Float>
+    private let coverage: LoomBridgeObject
 
     package init?(width: Int, height: Int, size: SIMD2<Float>) {
-        guard (1...16_384).contains(width), (1...16_384).contains(height), size.x > 0, size.y > 0,
-              size.x.isFinite, size.y.isFinite else { return nil }
-        self.width = width
-        self.height = height
-        self.size = size
-        scale = SIMD2(Float(width) / size.x, Float(height) / size.y)
-        guard scale.x.isFinite, scale.y.isFinite else { return nil }
-        remainingPixels = max(1, width * height / 8)
+        guard let object = try? LoomBridgeObject(loom_shader_coverage(width, height, size.x, size.y)) else { return nil }
+        coverage = object
     }
 
     package mutating func add(placer: LoomShaderMachine, count: Int, time: Float, arguments: [SIMD4<Float>]) -> Bool {
-        guard count >= 0, count <= remainingInstances, placer.kind == .place, arguments.count == 8 else { return false }
-        remainingInstances -= count
-        let saved = placer.lanes
-        defer { placer.lanes = saved }
-        placer.begin(width: width, height: height, size: size, time: time, arguments: arguments)
-        for index in 0 ..< count {
-            guard let box = LoomShaderQuad(from: placer, at: index)?.box(width: width, height: height, scale: scale) else { continue }
-            let area = box.x.count * box.y.count
-            guard area <= remainingPixels else { return false }
-            remainingPixels -= area
+        guard count >= 0, arguments.count == 8, placer.cost.isFinite else { return false }
+        return withExtendedLifetime(placer) {
+            arguments.withUnsafeBytes {
+                loom_shader_add(coverage.id, placer.worker.id, count, time, $0.bindMemory(to: Float.self).baseAddress!, 32)
+            }
         }
-        return true
     }
 }
 
 public enum LoomPlacedSprites {
     public static func draw(fragment: LoomShaderMachine, placer: LoomShaderMachine, count: Int, size: SIMD2<Float>, width: Int, height: Int,
                             time: Float, arguments: [SIMD4<Float>], into color: inout [SIMD4<Float>]) {
-        guard size.x > 0, size.y > 0, width > 0, height > 0, color.count == width * height else { return }
-        drawPlaced(fragment: fragment, placer: placer, count: count, size: size, width: width, height: height, time: time, arguments: arguments, into: &color)
+        guard (1...16_384).contains(width), (1...16_384).contains(height), color.count == width * height, color.count <= 16 << 20 else { return }
+        color.withUnsafeMutableBytes {
+            draw(fragment, placer, count, size, width, height, time, arguments, 0, $0.bindMemory(to: Float.self).baseAddress, $0.count / 4)
+        }
     }
 
     public static func draw(fragment: LoomShaderMachine, placer: LoomShaderMachine, count: Int, size: SIMD2<Float>, width: Int, height: Int,
                             time: Float, arguments: [SIMD4<Float>], into layer: LoomPlacedSpriteLayer) {
-        guard size.x > 0, size.y > 0, width == layer.width, height == layer.height else { return }
-        var target = layer
-        drawPlaced(fragment: fragment, placer: placer, count: count, size: size, width: width, height: height, time: time, arguments: arguments, into: &target)
+        guard width == layer.width, height == layer.height else { return }
+        withExtendedLifetime(layer) { draw(fragment, placer, count, size, width, height, time, arguments, layer.object.id, nil, 0) }
     }
 
-    @inline(__always) private static func drawPlaced<T: PlacedSpriteTarget>(fragment: LoomShaderMachine, placer: LoomShaderMachine, count: Int, size: SIMD2<Float>, width: Int, height: Int,
-                                                           time: Float, arguments: [SIMD4<Float>], into color: inout T) {
-        let scale = SIMD2(Float(width) / size.x, Float(height) / size.y)
-        func light(_ v: Float) -> Float { min(max(v, 0), 65_504) }
-        for machine in [fragment, placer] { machine.begin(width: width, height: height, size: size, time: time, arguments: arguments) }
-        for index in 0 ..< count {
-            guard let quad = LoomShaderQuad(from: placer, at: index) else { continue }
-            fragment.set(quad)
-            quad.raster(width: width, height: height, scale: scale) { x, y, inside, px, py, u, v in
-                fragment.set(.position, lanes: px, SIMD4(repeating: py))
-                fragment.set(.instanceUV, lanes: u, v)
-                fragment.set(.instanceCellUV, lanes: u, v)
-                let made = fragment.run(inside)
-                for i in 0 ..< 4 where inside[i] {
-                    let v = SIMD4(made.x[i], made.y[i], made.z[i], made.w[i])
-                    guard v.x.isFinite, v.y.isFinite, v.z.isFinite, v.w.isFinite else { continue }
-                    color.blend(SIMD4(light(v.x), light(v.y), light(v.z), min(max(v.w, 0), 1)), at: y * width + x + i, x: x + i, y: y)
+    private static func draw(_ fragment: LoomShaderMachine, _ placer: LoomShaderMachine, _ count: Int, _ size: SIMD2<Float>, _ width: Int,
+                             _ height: Int, _ time: Float, _ arguments: [SIMD4<Float>], _ layer: UInt64, _ pixels: UnsafeMutablePointer<Float>?, _ length: Int) {
+        guard count > 0, count <= LoomShaderCode.maxAppInstances, fragment.cost.isFinite, placer.cost.isFinite else { return }
+        withExtendedLifetime((fragment, placer)) {
+            arguments.withUnsafeBytes { data in
+                var empty: Float = 0
+                withUnsafePointer(to: &empty) { spare in
+                    _ = loom_shader_sprites(fragment.worker.id, placer.worker.id, count, width, height, size.x, size.y, time,
+                                            data.bindMemory(to: Float.self).baseAddress ?? spare, min(arguments.count, 8) * 4,
+                                            layer, pixels, length, fragment.callback, fragment.context)
                 }
             }
         }

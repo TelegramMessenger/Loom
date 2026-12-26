@@ -14,34 +14,53 @@ crate = Path(__file__).resolve().parent
 exe = ".exe" if os.name == "nt" else ""
 
 
+def reference(out):
+    base = "4def79d1f1058af0f3d139b44c582764a3a59552"
+    paths = ["Sources/LoomCore/ShaderProgram", "Sources/LoomCompiler/ShaderLanguage"]
+    names = subprocess.check_output(["git", "ls-tree", "-r", "--name-only", base, "--", *paths], cwd=root)
+    files = [name for name in names.decode("utf-8").splitlines() if name.endswith(".swift")]
+    if len(files) != 12:
+        raise ValueError(f"missing Swift sources at {base}")
+    code = ["@testable import LoomCore"]
+    for name in files:
+        code.append(subprocess.check_output(["git", "show", f"{base}:{name}"], cwd=root).decode("utf-8"))
+    path = out / "Programs.swift"
+    path.write_text("\n".join(code), encoding="utf-8")
+    return path
+
+
 def build(out, scratch, tools):
     linker = ["-use-ld=lld"] if sys.platform == "linux" else []
+    cargo = ["cargo", "build", "--release", "-j", "6", "--target-dir", out / "target"]
+    subprocess.run([*cargo, "-p", "loom-bridge"], cwd=crate, check=True)
+    library = out / "target/release"
     if tools:
         products = tools.resolve()
         suffix = "-tool"
     else:
-        env = dict(os.environ, LOOM_PORTABLE="1")
+        env = dict(os.environ, LOOM_PORTABLE="1", LOOM_BRIDGE_LIBRARY=str(library))
         cmd = ["swift", "build", "-c", "release", "--build-system", "native", "--disable-automatic-resolution",
-               "-j", "8", "-Xswiftc", "-enable-testing", "--scratch-path", scratch, "--target", "LoomCompiler"]
+               "-j", "6", "-Xswiftc", "-enable-testing", "--scratch-path", scratch, "--target", "LoomCompiler"]
         if linker:
             cmd += ["-Xswiftc", *linker]
         subprocess.run(cmd, cwd=root, env=env, check=True)
         path = subprocess.check_output(cmd + ["--show-bin-path"], cwd=root, env=env)
         products = Path(path.decode().strip())
         suffix = ""
-    code = (crate / "reference.swift").read_text(encoding="utf-8") + "\n" + fixtures()
+    code = "\n".join((crate / file).read_text(encoding="utf-8") for file in ["reference.swift", "checks.swift"]) + "\n" + fixtures()
     (out / "main.swift").write_text(code, encoding="utf-8")
     modules = ["LoomCompiler", "LoomCore", "LoomCoreAnimation", "LoomGeometry", "LoomGame", "LoomSIMD",
-               "LoomPortableSIMD", "LoomWireBytes", "LoomTiledImport", "LoomAsepriteImport"]
+               "LoomPortableSIMD", "LoomWireBytes", "LoomTiledImport", "LoomAsepriteImport", "LoomBridge"]
     objects = [p for name in modules for p in (products / (name + suffix + ".build")).glob("*.o")]
-    testing = []
-    if sys.platform == "darwin":
-        platform = Path(subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-platform-path"], text=True).strip()) / "Developer"
-        frameworks, libraries = platform / "Library/Frameworks", platform / "usr/lib"
-        testing = ["-F", frameworks, "-I", libraries, "-L", libraries, "-Xlinker", "-rpath", "-Xlinker", frameworks, "-Xlinker", "-rpath", "-Xlinker", libraries]
-    subprocess.run(["swiftc", "-O", *linker, *testing, "-wmo", "-package-name", "loom", "-I", products / ("Modules" + suffix),
-                    out / "main.swift", *objects, "-o", out / ("swift" + exe)], cwd=root, check=True)
-    subprocess.run(["cargo", "build", "-j", "8", "--release", "--example", "compare", "--target-dir", out / "target"], cwd=crate, check=True)
+    response = out / "swift.rsp"
+    response.write_text("".join(f'"{p.as_posix()}"\n' for p in objects), encoding="utf-8")
+    flags = ["-I", crate.parent / "bridge/include", "-L", library, "-lloom_bridge"]
+    if os.name == "nt":
+        flags += ["-lntdll", "-luserenv", "-lws2_32", "-ldbghelp", "-lbcrypt", "-Xlinker", "/STACK:16777216"]
+    for name, extra in [("swift", [reference(out)]), ("switched", ["-D", "SWITCH"])]:
+        subprocess.run(["swiftc", "-O", *linker, "-wmo", "-package-name", "loom", "-I", products / ("Modules" + suffix),
+                        *flags, out / "main.swift", *extra, "@" + str(response), "-o", out / (name + exe)], cwd=root, check=True)
+    subprocess.run([*cargo, "-p", "loom-shader-program", "--example", "compare"], cwd=crate, check=True)
 
 
 def corpus(swift):
@@ -242,6 +261,31 @@ def check_gpu(swift, rust, programs, bundled=False):
     print("Sources", len(programs), "pairs in bytes", dict(sizes), flush=True)
 
 
+def through_bridge(swift, switched, cases, valid):
+    def compare_answers(args, programs, numeric=False):
+        count = 0
+        for start in range(0, len(programs), 128):
+            inputs = programs[start:start+128]
+            data = b"".join(base64.b64encode(p) + b"\\n" for p in inputs)
+            def lines(driver):
+                return subprocess.check_output([driver, *args], input=data, cwd=root).splitlines()
+            left, right = lines(swift), lines(switched)
+            if args[0] != "placed" and len(left) != len(inputs):
+                raise ValueError(f"missing {args} answers at {start}")
+            for a, b in zip(left, right, strict=True):
+                if a != b and not (numeric and all(same(x, y) for x, y in zip(a.split(), b.split(), strict=True))):
+                    raise ValueError(f"bridge {args} answer {count}: {a[:160]!r} != {b[:160]!r}")
+                count += 1
+        if not count:
+            raise ValueError(f"missing bridge results for {args}")
+        print("Swift through the bridge", *args, count, "answers", flush=True)
+
+    compare_answers(["decode"], [p for _, p in cases])
+    compare_answers(["gpu"], [p for p, _ in valid])
+    compare_answers(["cpu", "12"], [p for p, work in valid if work <= 1e6], numeric=True)
+    compare_answers(["placed"], compiled(swift, sprite_programs()))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)
@@ -262,6 +306,7 @@ def main():
     cases = list(corpus(swift))
     programs = [p for tag, p in cases if tag in ("test", "document", "random")]
     valid = compare(swift, rust, itertools.chain(cases, marked(programs), damaged(programs)))
+    through_bridge(swift, out / ("switched" + exe), cases, valid)
     check_placed(swift, rust)
     check_limits(swift, rust)
     check_memory(swift, rust)

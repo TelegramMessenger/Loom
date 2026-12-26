@@ -68,7 +68,7 @@ def fixtures():
 """
     code = limits + generator + maker + "\n" + language + "}\n" + machine + "}\n"
     code = code.replace("LoomShaderLanguage.compile(", "capture(")
-    code = code.replace(": XCTestCase", "")
+    code = code.replace(": XCTestCase", "").replace("import XCTest", "")
     names = re.findall(r"func (test\w+)\(\) throws", machine)
     calls = ["Desktop.capturePrograms()", "l.testWGSLFixturesAreCurrent()", "l.testLoopsBecomeCountedLoops()",
              "l.testOpenLoopsKeepTheSmallestLimitTheirBoundGives()", "l.testImplicitConversionsBecomeExplicit()",

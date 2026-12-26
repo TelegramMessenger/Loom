@@ -9,6 +9,7 @@ extension Codegen {
         guard var info = LoomShaderCode.analyze(name: name, source: shader.source, line: shader.loc.line) else { return nil }
         if case let .success(program) = portableShader(at: index) {
             info.source = program.metalSource(name: name)
+            guard !info.source.isEmpty else { return nil }
             info.program = program.value
         }
         analyzedShaders[index] = info

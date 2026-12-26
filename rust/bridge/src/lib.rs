@@ -7,6 +7,7 @@ mod page;
 pub use page::with_page_snapshot;
 mod radial;
 mod regex;
+mod shader;
 mod spelling;
 mod vectors;
 mod text_tools;

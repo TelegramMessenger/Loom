@@ -43,6 +43,7 @@ dependencies = [
  "loom-regex",
  "loom-render",
  "loom-runtime",
+ "loom-shader-program",
  "loom-spelling",
  "loom-text-tools",
  "loom-vectors",
