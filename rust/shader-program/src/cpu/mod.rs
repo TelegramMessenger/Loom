@@ -45,7 +45,7 @@ enum Op {
     Scatter(Box<Assignment>),
     Branch { cond: usize, no: usize, end: usize },
     Loop { at: usize, start: i32, count: usize, step: i32, end: usize },
-    Gate { cond: usize, yes: bool, end: usize },
+    Gate { cond: usize, yes: bool, skip: usize },
     Call { function: usize, dst: usize },
     Result,
     Exit,
@@ -339,10 +339,10 @@ fn run<const N: usize>(
                 flow.active = inner.active | inner.left;
                 pc = end;
             }
-            Op::Gate { cond, yes, end } => {
+            Op::Gate { cond, yes, skip } => {
                 let taken = flow.active & flags(r[cond]);
                 if if yes { taken == 0 } else { taken == flow.active } {
-                    pc = end
+                    pc += skip
                 }
             }
             Op::Call { function, dst } => {

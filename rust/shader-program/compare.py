@@ -258,6 +258,13 @@ def main():
     values = ["position.x", "sin(position.x)", "float(int(position.x))", f"{condition} ? position.x : 22.0"]
     partial = [("partial return", "s", f"LOOM_FILL(s) {{ if ({condition}) {{ return half4({e}); }} }}") for e in values]
     probes.extend(compiled(swift, partial))
+    helpers = []
+    for i in range(6):
+        bound = 16 if i == 0 else 1024
+        rhs = "1" if i == 0 else f"f{i-1}()"
+        helpers.append(f"int f{i}() {{ return 0; for (int j=0; j<{bound}; j++) {{ int a={rhs}; }} }}")
+    helpers.append("LOOM_FILL(s) { float4 v = float4(0); v[f5()] = position.x; return half4(v); }")
+    probes.extend(compiled(swift, [("index cost", "s", "\n".join(helpers))]))
     check_cpu(swift, rust, probes, 148)
     check_cpu(swift, rust, [data for data, work in valid if work <= 1e6], 12)
     large = [data for data, work in valid if work > 1e6]

@@ -186,3 +186,57 @@ fn masked_runs_retain_the_whole_store_until_a_lane_branches() {
         assert_eq!([v[1], v[3]], expected);
     }
 }
+
+#[test]
+fn index_cost_precedes_the_assigned_value() {
+    let mut functions = vec![];
+    for i in 0..6 {
+        let value = if i == 0 { Expr::Int(1) } else { Expr::Call(i - 1, vec![]) };
+        functions.push(Function {
+            parameters: 0,
+            locals: vec![Type::INT, Type::INT],
+            returns: Type::INT,
+            body: vec![
+                Stmt::Result(Some(Expr::Int(0))),
+                Stmt::Loop {
+                    slot: 0,
+                    start: 0,
+                    count: if i == 0 { 2 } else { 1024 },
+                    step: 1,
+                    body: vec![Stmt::Assign(1, vec![], value)],
+                },
+            ],
+        });
+    }
+    let mut p = program(
+        vec![Type::FLOAT4],
+        vec![Stmt::Assign(0, vec![PathStep::Index(Expr::Call(5, vec![]))], x()), Stmt::Result(Some(Expr::Local(0)))],
+    );
+    p.functions.splice(0..0, functions);
+    assert_eq!(Machine::<4>::new(&p).unwrap().cost().to_bits(), 4851506000344124421);
+}
+
+#[test]
+fn assigned_value_runs_before_a_conditional_index() {
+    let sample =
+        |image| Expr::Swizzle(Box::new(Expr::Sample(image, Box::new(Expr::Input(Input::Position)), None)), vec![0]);
+    let choose = |yes, no| Expr::Select(Box::new(op(Binary::Less, x(), Expr::Float(0.))), Box::new(yes), Box::new(no));
+    let index = Expr::Convert(Scalar::Int, Box::new(choose(sample(Image::Input1), Expr::Float(3.))));
+    let value = choose(sample(Image::Input0), Expr::Float(5.));
+    let p = program(
+        vec![Type::FLOAT4],
+        vec![Stmt::Assign(0, vec![PathStep::Index(index)], value), Stmt::Result(Some(Expr::Local(0)))],
+    );
+    let mut m = Machine::<4>::new(&p).unwrap();
+    m.set_lanes(Input::Position, &[[-1., 1., -1., 1.]]);
+    let mut reads = vec![];
+    let out = m.run_with(15, &mut |image, _, _| {
+        reads.push(image);
+        [if image == Image::Input0 { 7. } else { 1. }; 4]
+    });
+    assert_eq!(reads, [Image::Input0; 4].into_iter().chain([Image::Input1; 4]).collect::<Vec<_>>());
+    assert_eq!(out[1], [7., 0., 7., 0.]);
+    assert_eq!(out[3], [0., 5., 0., 5.]);
+    m.set_lanes(Input::Position, &[[1.; 4]]);
+    assert_eq!(m.run_with(15, &mut |_, _, _| panic!("unselected sample"))[3], [5.; 4]);
+}

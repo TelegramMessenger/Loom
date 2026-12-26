@@ -177,7 +177,25 @@ impl Builder<'_> {
                 Stmt::Assign(slot, path, e) => {
                     let dst = self.locals[*slot];
                     let n = self.ty(e)?.components();
+                    let start = self.code.len();
+                    let mut steps = Vec::new();
+                    let mut t = self.p.functions[self.frames.len()].locals[*slot];
+                    for step in path {
+                        if let PathStep::Index(i) = step {
+                            steps.push(Index {
+                                at: self.expr(i, d + 1)?,
+                                last: t.len_for_index() - 1,
+                                width: t.element().components(),
+                                unsigned: self.ty(i)?.scalar == Scalar::Uint,
+                            });
+                            t = t.element();
+                        }
+                    }
+                    let index_ops = self.code.len() - start;
                     let src = self.expr(e, d + 1)?;
+                    if index_ops != 0 {
+                        self.code[start..].rotate_left(index_ops);
+                    }
                     self.cost += (1 + n) as f64;
                     if path.is_empty() {
                         let invariant = d == 1
@@ -187,31 +205,16 @@ impl Builder<'_> {
                             && self.stable[src..src + n].iter().all(|&v| v);
                         self.emit(Op::Store(dst, src, n), dst, n, invariant);
                     } else {
-                        let mut t = self.p.functions[self.frames.len()].locals[*slot];
-                        let mut steps = vec![];
-                        let mut map = (0..n as u8).collect();
-                        for step in path {
-                            match step {
-                                PathStep::Swizzle(c) => {
-                                    map = c.clone();
-                                    if n > 1 && src == dst {
-                                        let known = self.cost;
-                                        self.charge(n)?;
-                                        self.cost = known;
-                                    }
-                                }
-                                PathStep::Index(i) => {
-                                    let at = self.expr(i, d + 1)?;
-                                    steps.push(Index {
-                                        at,
-                                        last: t.len_for_index() - 1,
-                                        width: t.element().components(),
-                                        unsigned: self.ty(i)?.scalar == Scalar::Uint,
-                                    });
-                                    t = t.element();
-                                }
+                        let map = if let Some(PathStep::Swizzle(c)) = path.last() {
+                            if n > 1 && src == dst {
+                                let known = self.cost;
+                                self.charge(n)?;
+                                self.cost = known;
                             }
-                        }
+                            c.clone()
+                        } else {
+                            (0..n as u8).collect()
+                        };
                         if steps.is_empty() && n == 1 {
                             self.code.push(Op::Store(dst + map[0] as usize, src, 1))
                         } else {
@@ -265,7 +268,7 @@ impl Builder<'_> {
         if self.code.len() == pc + 1 {
             self.code.pop();
         } else {
-            self.code[pc] = Op::Gate { cond, yes, end: self.code.len() }
+            self.code[pc] = Op::Gate { cond, yes, skip: self.code.len() - pc - 1 }
         }
         Ok(at)
     }
