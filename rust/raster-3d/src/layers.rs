@@ -8,7 +8,12 @@ use std::ops::Range;
 
 type Basis = [[f64; 4]; 4];
 
-fn basis(view: Matrix) -> Option<Basis> {
+const MAX_COORDINATE: f32 = 4096.;
+const DEPTH_MARGIN: f64 = 0.0001;
+const AXIS_MARGIN: f64 = 0.0002;
+const EDGE_SLOTS: usize = 2048;
+
+fn inverse_basis(view: Matrix) -> Option<Basis> {
     let mut a = view.map(|col| col.map(f64::from));
     let mut b = crate::IDENTITY.map(|col| col.map(f64::from));
     for i in 0..4 {
@@ -53,8 +58,14 @@ pub(crate) struct Layers {
 struct Point {
     xy: [f64; 2],
     z: f64,
-    corner: bool,
+    on_sample: bool,
     key: u32,
+}
+
+struct Bounds {
+    low: [f64; 3],
+    high: [f64; 3],
+    min_w: f64,
 }
 
 struct Layer {
@@ -78,7 +89,7 @@ struct Exception {
     rows: Range<usize>,
 }
 
-fn order(layers: &mut [Layer], z: [f64; 4], depth: usize) -> bool {
+fn back_to_front(layers: &mut [Layer], z: [f64; 4], depth: usize) -> bool {
     if layers.len() < 2 {
         return true;
     }
@@ -101,7 +112,7 @@ fn order(layers: &mut [Layer], z: [f64; 4], depth: usize) -> bool {
             let (left, right) = layers.split_at_mut(split);
             let reverse = z[i] > plane * z[3];
             let n = right.len();
-            if !order(left, z, depth + 1) || !order(right, z, depth + 1) {
+            if !back_to_front(left, z, depth + 1) || !back_to_front(right, z, depth + 1) {
                 return false;
             }
             if reverse {
@@ -148,29 +159,22 @@ impl Layers {
         if count > budget.min(262144) || count * bands > 64 * 1024 * 1024 {
             return false;
         }
-        let Some(b) = basis(scene.view.view_proj) else {
+        let Some(b) = inverse_basis(scene.view.view_proj) else {
             return false;
         };
         self.basis = b;
-        self.slots.resize(2048, 0);
+        self.slots.resize(EDGE_SLOTS, 0);
         true
     }
 
-    pub fn add(&mut self, obj: &Instance, whole: Matrix, color: u32, half: [f32; 2]) -> bool {
+    fn project(&mut self, obj: &Instance, whole: Matrix, half: [f32; 2]) -> Option<Bounds> {
         let mut low = [f64::INFINITY; 3];
         let mut high = [f64::NEG_INFINITY; 3];
-        let mut top = usize::MAX;
-        let mut bottom = 0;
-        let mut tol = 2e-6f64;
-
-        self.pending.clear();
-        self.pending.reserve(obj.mesh.indices().len());
-        self.slots.fill(0);
         let [a, b, c, d] = self.basis;
         let [hw, hh] = half.map(|x| 1. / f64::from(x));
         let mut min_w = f64::INFINITY;
         let vertices = obj.mesh.vertices();
-        self.points.resize(vertices.len(), Point { xy: [0.; 2], z: 0., corner: false, key: 0 });
+        self.points.resize(vertices.len(), Point { xy: [0.; 2], z: 0., on_sample: false, key: 0 });
         for (v, p) in vertices.iter().zip(&mut self.points) {
             let [x, y, z] = v.position;
             let [x, y, clip_z, w] = transform(whole, [x, y, z, 1.]);
@@ -182,24 +186,24 @@ impl Layers {
                 & (w > 0.)
                 & (x.abs() <= 8. * w)
                 & (y.abs() <= 8. * w)
-                & (sx.abs() <= 1048576.)
-                & (sy.abs() <= 1048576.)
+                & (sx.abs() <= MAX_COORDINATE * 256.)
+                & (sy.abs() <= MAX_COORDINATE * 256.)
                 & (clip_z >= 0.)
                 & (clip_z <= w)
                 & inv.is_finite()
-                & (z <= 0.9999))
+                & (z <= (1. - DEPTH_MARGIN) as f32))
             {
-                return false;
+                return None;
             }
             let nearest = |v: f32| (v as f64 + 0.5f64.copysign(v as f64)) as i32;
             let ix = nearest(sx);
             let iy = nearest(sy);
-            let corner = matches!((ix & 255, iy & 255), (96, 32) | (224, 96) | (32, 160) | (160, 224));
+            let on_sample = matches!((ix & 255, iy & 255), (96, 32) | (224, 96) | (32, 160) | (160, 224));
             let x = ix as f64 / 256.;
             let y = iy as f64 / 256.;
             let z = f64::from(z);
             let key = (ix as u32).wrapping_mul(0x9e3779b1) ^ (iy as u32).wrapping_mul(0x85ebca77);
-            *p = Point { xy: [x, y], z, corner, key };
+            *p = Point { xy: [x, y], z, on_sample, key };
             let nx = x * hw - 1.;
             let ny = 1. - y * hh;
             let h: [f64; 4] = std::array::from_fn(|i| a[i] * nx + b[i] * ny + c[i] * z + d[i]);
@@ -217,6 +221,20 @@ impl Layers {
                 }
             }
         }
+        Some(Bounds { low, high, min_w })
+    }
+
+    pub fn add(&mut self, obj: &Instance, whole: Matrix, color: u32, half: [f32; 2]) -> bool {
+        let Some(Bounds { mut low, mut high, min_w }) = self.project(obj, whole, half) else {
+            return false;
+        };
+        let mut top = usize::MAX;
+        let mut bottom = 0;
+        let mut depth_error = 2e-6f64;
+
+        self.pending.clear();
+        self.pending.reserve(obj.mesh.indices().len());
+        self.slots.fill(0);
         let exceptions = self.exceptions.len();
         let edges = self.edges.len();
         let row = |y: f64| ((y * 256.) as i32 + 31).max(0) as usize / 64;
@@ -234,10 +252,10 @@ impl Layers {
             let h = extent(y, v, t);
             let dz = extent(p.z, q.z, r.z);
             let error = (2e-10 * (w + h) + 2e-6 * dz * (w + 1.) * (h + 1.)) / area;
-            if error + 1e-6 > tol {
-                tol = error + 1e-6;
+            if error + 1e-6 > depth_error {
+                depth_error = error + 1e-6;
             }
-            if p.corner | q.corner | r.corner {
+            if p.on_sample | q.on_sample | r.on_sample {
                 let first = row(y.min(v.min(t)));
                 let end = row(y.max(v.max(t))) + 1;
                 top = top.min(first);
@@ -249,8 +267,9 @@ impl Layers {
                 continue;
             }
             for [i, j] in [[a, c], [c, b], [b, a]] {
-                let key = (self.points[i as usize].key ^ self.points[j as usize].key) >> 21;
-                let slot = &mut self.slots[key as usize & 2047];
+                let key = (self.points[i as usize].key ^ self.points[j as usize].key)
+                    >> (u32::BITS - EDGE_SLOTS.trailing_zeros());
+                let slot = &mut self.slots[key as usize & (EDGE_SLOTS - 1)];
                 if *slot != 0 {
                     let link = &mut self.pending[*slot as usize - 1];
                     if *link == [j, i]
@@ -266,7 +285,7 @@ impl Layers {
                 *slot = self.pending.len() as u32;
             }
         }
-        if tol >= 0.0001 {
+        if depth_error >= DEPTH_MARGIN {
             return false;
         }
         for &[i, j] in &self.pending {
@@ -295,7 +314,8 @@ impl Layers {
         if self.edges.len() - edges > obj.mesh.indices().len() / 2 || self.exceptions.len() > 4096 {
             return false;
         }
-        let denom = min_w - tol * c[3].abs();
+        let c = self.basis[2];
+        let denom = min_w - depth_error * c[3].abs();
         if denom < 1e-5 {
             return false;
         }
@@ -304,7 +324,7 @@ impl Layers {
                 return false;
             }
             let reach = low[i].abs().max(high[i].abs());
-            let pad = 0.0002 + tol * (c[i].abs() + reach * c[3].abs()) / denom;
+            let pad = AXIS_MARGIN + depth_error * (c[i].abs() + reach * c[3].abs()) / denom;
             low[i] -= pad;
             high[i] += pad;
         }
@@ -320,7 +340,7 @@ impl Layers {
     }
 
     pub fn finish(&mut self, bands: &mut [Vec<u32>]) -> bool {
-        if !order(&mut self.layers, self.basis[2], 0) {
+        if !back_to_front(&mut self.layers, self.basis[2], 0) {
             return false;
         }
         for (i, l) in self.layers.iter().enumerate() {
