@@ -251,6 +251,15 @@ final class PieChartTests: XCTestCase {
         let wrapped = PieChartSector(index: 0, count: 1, start: 6, end: 7.2, radius: 90)
         XCTAssertTrue(PieChartShade.holds(wrapped, angle: 0.3, distance: 60, reach: 4))
     }
+    func testFixtureModeSettlesTheTotalWithoutRolling() throws {
+        prepareDesktopText()
+        let (screen, element) = try open(), chart = PieChart.of(element)
+        screen.painter.isFixture = true
+        settle(screen)
+        screen.send("more")
+        screen.frame(size, scale: 2, time: 4.05)
+        XCTAssertTrue(chart.roll == nil && !chart.isMoving(at: 4.05))
+    }
 }
 
 private extension Element {

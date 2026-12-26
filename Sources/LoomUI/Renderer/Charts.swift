@@ -101,32 +101,6 @@ final class ChartOutlines {
     }
 }
 
-struct ChartPlane {
-    let data: ChartData
-    let type: ChartType
-    let size: CGSize
-    let scale: CGFloat
-    let range: ClosedRange<Double>
-    let left: ClosedRange<Double>
-    let right: ClosedRange<Double>?
-    let weights: [Double]
-    let isPreview: Bool
-
-    init(_ data: ChartData, _ type: ChartType, size: CGSize, scale: CGFloat, range: ClosedRange<Double>, left: ClosedRange<Double>, right: ClosedRange<Double>?, weights: [Double]) {
-        self.init(ChartPlotInput(data: data, type: type, size: size, scale: scale, range: range, left: left, right: right, weights: weights))
-    }
-
-    init(_ input: ChartPlotInput) {
-        (data, type, size, scale, range) = (input.data, input.type, input.size, input.scale, input.range)
-        (left, right, weights, isPreview) = (input.left, input.right, input.weights, input.preview)
-    }
-
-    func shapes(_ layout: ChartShapes, hovered: Int? = nil) -> [ChartShape] {
-        layout.makePaths(ChartPlotInput(data: data, type: type, size: size, scale: scale, range: range, left: left, right: right, weights: weights,
-                                        hoveredIndex: hovered, preview: isPreview))
-    }
-}
-
 struct ChartPlot {
     struct Key: Equatable {
         let size: CGSize
@@ -141,7 +115,7 @@ struct ChartPlot {
     }
 
     let area: CGRect
-    let plane: ChartPlane
+    let plane: ChartPlotInput
     private let layout = ChartShapes()
     private let shapes: [ChartShape]
     let slices: [ChartPieSlice]
@@ -156,21 +130,20 @@ struct ChartPlot {
         title = ChartHeaderLayout(options: options).title(data: data, range: viewport.range, type: type, pieDay: state.pieZoom.map { $0.data.x[$0.selectedIndex] })
         leftTicks = viewport.leftTicks
         rightTicks = viewport.rightTicks
-        plane = ChartPlane(data, type, size: area.size, scale: scale, range: viewport.range, left: viewport.left, right: viewport.right, weights: state.motion.weights)
+        plane = ChartPlotInput(data: data, type: type, size: area.size, scale: scale, range: viewport.range, left: viewport.left, right: viewport.right, weights: state.motion.weights)
         slices = state.pieSlices
-        shapes = data.isEmpty || type == .pie ? [] : plane.shapes(layout)
+        shapes = data.isEmpty || type == .pie ? [] : layout.makePaths(plane)
     }
 
     func shapes(hovered: Int?) -> [ChartShape] {
-        guard let hovered, plane.type == .bars || plane.type == .stackedBars else { return shapes }
-        return plane.shapes(layout, hovered: hovered)
+        guard let hovered, plane.type.isBar else { return shapes }
+        return layout.makePaths(plane.highlighting(hovered))
     }
 }
 
 final class ChartState: ChartDisplaying {
     private var interaction = ChartInteractionState()
     var data: ChartData { interaction.data }
-    var type: ChartType { interaction.chartType }
     var options: ChartOptions { interaction.options }
     var mask: [Bool] { interaction.visibleMask }
     var zoom: ChartPieZoom? { interaction.pieZoom }
@@ -183,8 +156,6 @@ final class ChartState: ChartDisplaying {
     var scale: CGFloat = 2
     var zoomOut = CGRect.zero
     private let cache = ChartDataCache(includeValues: true)
-    private var givenRange = Value.null
-    private var givenSeries = Value.null
     private var needsAim = true
     private var drawn: (key: ChartPlot.Key, plot: ChartPlot)?
     private(set) var outlines = ChartOutlines()
@@ -193,8 +164,11 @@ final class ChartState: ChartDisplaying {
     private var stepped = 0.0
     private var leaving: (state: ChartState, fade: ChartFade)?
 
-    static func of(_ e: Element) -> ChartState {
+    static func of(_ e: Element) -> ChartState { of(e, reducesMotion: nil) }
+
+    static func of(_ e: Element, reducesMotion: Bool?) -> ChartState {
         let state = e.drawn(by: ChartState())
+        if let reducesMotion { state.reducesMotion = reducesMotion }
         state.sync(e)
         return state
     }
@@ -208,16 +182,15 @@ final class ChartState: ChartDisplaying {
     private func sync(_ e: Element) {
         let s = e.style
         let (data, type, options) = cache.resolve(s)
-        guard data != self.data || type != self.type || options != self.options || s.chartRange != givenRange || s.chartVisible != givenSeries else { return }
+        guard !interaction.matches(data: data, type: type, options: options, range: s.chartRange, visible: s.chartVisible) else { return }
         let change = interaction.prepare(data: data, type: type, options: options, reduceMotion: reducesMotion)
-        if change.reveal { leave() }
+        if change.reveal { leave(for: options) }
         if change.changedData {
             _ = interaction.clearHover()
             outlines = ChartOutlines()
             drawn = nil
         }
-        (givenRange, givenSeries) = (s.chartRange, s.chartVisible)
-        interaction.configure(change, data: data, type: type, options: options, range: givenRange, visible: givenSeries)
+        interaction.configure(change, data: data, type: type, options: options, range: s.chartRange, visible: s.chartVisible)
         needsAim = true
     }
 
@@ -234,22 +207,21 @@ final class ChartState: ChartDisplaying {
     }
 
     func showPie(_ zoom: ChartPieZoom?) {
-        leave()
+        leave(for: options)
         interaction.showPie(zoom)
         needsAim = true
         drawn = nil
     }
 
-    private func picture() -> ChartState {
+    private func leave(for options: ChartOptions) {
+        guard ChartFade.runs(options, reduceMotion: reducesMotion) else { return }
         let picture = ChartState()
         picture.interaction = interaction
         _ = picture.interaction.clearHover()
         picture.needsAim = needsAim
         picture.drawn = drawn
-        return picture
+        leaving = (picture, ChartFade())
     }
-
-    func leave() { leaving = (picture(), ChartFade()) }
 
     func fading(at time: Double, still: Bool) -> (picture: ChartState, progress: Double)? {
         guard leaving != nil, ChartFade.runs(options, reduceMotion: still), let progress = leaving?.fade.progress(at: time), let picture = leaving?.state else {
@@ -313,9 +285,8 @@ final class ChartPreview: ChartPreviewDisplaying {
     var scale: CGFloat = 2
     private(set) var outlines = ChartOutlines()
     private let cache = ChartDataCache(includeValues: true)
-    private var given: (range: Value, visible: Value) = (.null, .null)
     private var key: ChartPreviewPlotKey<Bool>?
-    private var small: (plane: ChartPlane, shapes: [ChartShape])?
+    private var small: (plane: ChartPlotInput, shapes: [ChartShape])?
 
     static func of(_ e: Element) -> ChartPreview {
         let preview = e.drawn(by: ChartPreview())
@@ -328,9 +299,8 @@ final class ChartPreview: ChartPreviewDisplaying {
     private func sync(_ e: Element) {
         let s = e.style
         let (data, type, options) = cache.resolve(s)
-        guard data != state.data || type != state.chartType || options != state.options || s.chartRange != given.range || s.chartVisible != given.visible else { return }
-        given = (s.chartRange, s.chartVisible)
-        guard state.configure(data: data, type: type, options: options, range: given.range, visible: given.visible) else { return }
+        guard !state.matches(data: data, type: type, options: options, range: s.chartRange, visible: s.chartVisible) else { return }
+        guard state.configure(data: data, type: type, options: options, range: s.chartRange, visible: s.chartVisible) else { return }
         outlines = ChartOutlines()
         key = nil
     }
@@ -344,11 +314,11 @@ final class ChartPreview: ChartPreviewDisplaying {
         key = nil
     }
 
-    func miniature(_ size: CGSize) -> (plane: ChartPlane, shapes: [ChartShape])? {
+    func miniature(_ size: CGSize) -> (plane: ChartPlotInput, shapes: [ChartShape])? {
         switch state.plotStep(replacing: &key, size: size, scale: scale, space: false, themeIdentity: 0) {
         case .keep: break
         case .clear: small = nil
-        case let .draw(input): small = (ChartPlane(input), ChartShapes().makePaths(input))
+        case let .draw(input): small = (input, ChartShapes().makePaths(input))
         }
         return small
     }

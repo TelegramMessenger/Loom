@@ -36,6 +36,19 @@ public struct PieChartModel<Color: Equatable, Badge: Equatable, Particle: Equata
 
     public init(items: [Item] = []) { self.items = items }
 
+    public init(style: ElementStyle, dark: Bool = false, particleScale: CGFloat = 2,
+                color: (ColorRef?, String) -> Color, badge: (Value) -> Badge?, particle: (String) -> Particle?) {
+        items = Self.items(style.steps, color: { color($0, "accent") }, badge: badge, particle: particle)
+        text = style.text
+        stroke = color(style.borderColor, "background")
+        strokeWidth = style.lineWidth ?? 1
+        textColor = color(style.foreground, "text")
+        labelColor = color(style.tint, "white")
+        tooltipTint = color(PieChartBubble.tint, "card")
+        self.dark = dark
+        self.particleScale = particleScale
+    }
+
     public static func items(_ value: Value, color: (ColorRef?) -> Color, badge: (Value) -> Badge?, particle: (String) -> Particle?) -> [Item] {
         (value.asList ?? []).enumerated().compactMap { index, entry in
             guard case let .record(fields) = entry else { return nil }

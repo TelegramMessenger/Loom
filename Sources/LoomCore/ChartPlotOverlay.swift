@@ -28,7 +28,7 @@ public struct ChartPlotOverlay: Equatable {
     public let bullets: [Bullet]
 
     public static func showsCrosshair(for type: ChartType) -> Bool {
-        type != .bars && type != .stackedBars && type != .pie
+        !type.isBar && type != .pie
     }
 
     public static func showsBullets(for type: ChartType) -> Bool {
@@ -45,8 +45,7 @@ public struct ChartPlotOverlay: Equatable {
         viewport: ChartPlotViewport
     ) {
         guard type != .pie, let index = hoveredIndex, index >= 0, index < data.count else { return nil }
-        let leadingInterval = data.leadingInterval(for: type)
-        let plotXMin = data.xMin - leadingInterval
+        let plotXMin = data.plotXMin(for: type)
         let span = max(1e-9, data.xMax - plotXMin)
         let visLo = plotXMin + viewport.range.lowerBound * span
         let visHi = plotXMin + viewport.range.upperBound * span

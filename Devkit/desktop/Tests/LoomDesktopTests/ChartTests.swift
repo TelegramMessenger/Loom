@@ -340,8 +340,8 @@ final class ChartTests: XCTestCase {
             ChartSeries(id: "y1", name: "Left", color: nil, darkColor: nil, values: [10, 30, 90, 20, 50, 40, 60])
         ])
         for type in [ChartType.bars, .stackedBars] {
-            let plane = ChartPlane(data, type, size: CGSize(width: 368, height: 175), scale: 2, range: 0...1, left: 0...200, right: nil, weights: [1, 1])
-            let rects = plane.shapes(ChartShapes()).flatMap { shape -> [CGRect] in
+            let plane = ChartPlotInput(data: data, type: type, size: CGSize(width: 368, height: 175), scale: 2, range: 0...1, left: 0...200, right: nil, weights: [1, 1])
+            let rects = ChartShapes().makePaths(plane).flatMap { shape -> [CGRect] in
                 guard case let .bars(rects) = shape.path else { return [] }
                 return rects
             }
@@ -360,8 +360,8 @@ final class ChartTests: XCTestCase {
             ChartSeries(id: "y0", name: "Joined", color: nil, darkColor: nil, values: [40, 80, 60]),
             ChartSeries(id: "y1", name: "Left", color: nil, darkColor: nil, values: [10, 30, 90])
         ])
-        let plane = ChartPlane(data, .bars, size: CGSize(width: 300, height: 100), scale: 2, range: 0...1, left: 0...100, right: nil, weights: [1, 1])
-        let layout = ChartShapes(), plain = plane.shapes(layout), hovered = plane.shapes(layout, hovered: 1)
+        let plane = ChartPlotInput(data: data, type: .bars, size: CGSize(width: 300, height: 100), scale: 2, range: 0...1, left: 0...100, right: nil, weights: [1, 1])
+        let layout = ChartShapes(), plain = layout.makePaths(plane), hovered = layout.makePaths(plane.highlighting(1))
         XCTAssertEqual(plain.map(\.path), hovered.map(\.path))
         XCTAssertEqual(plain.compactMap(\.highlight), [])
         XCTAssertEqual(hovered.compactMap(\.highlight), plain.compactMap { shape in

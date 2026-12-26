@@ -38,14 +38,14 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     private var titleLayer: CALayer?
     private var titleLaidOut = false
     private var zoomOutLayers: (button: CALayer, label: CALayer)?
-    private let axesLayer = CALayer()
-    private let baselineLayer = CALayer()
+    private let axesLayer = LoomActionlessDelegate.layer()
+    private let baselineLayer = LoomActionlessDelegate.layer()
     private var gridLayers: [CALayer] = []
     private var leftTickLayers: [CALayer] = []
     private var rightTickLayers: [CALayer] = []
     private var xTickLayers: [CALayer] = []
     private var axes = ChartAxesState<CGColorSpace, (image: CGImage, size: CGSize)>()
-    private let plotLayer = CALayer()
+    private let plotLayer = LoomActionlessDelegate.layer()
     private var seriesShapes: [CAShapeLayer] = []
     private var areaGradients: [CAGradientLayer] = []
     private var areaMasks: [CAShapeLayer] = []
@@ -71,9 +71,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     override func commonInit() {
         super.commonInit()
         delegate = LoomActionlessDelegate.shared
-        for l in [headerLayer, axesLayer, baselineLayer, plotLayer] {
-            l.delegate = LoomActionlessDelegate.shared
-        }
+        headerLayer.delegate = LoomActionlessDelegate.shared
         plotLayer.masksToBounds = true
         axesLayer.addSublayer(baselineLayer)
         addSublayer(plotLayer)
@@ -89,9 +87,6 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
 
     var effectiveRange: ClosedRange<Double> { state.range }
 
-    private var leadingInterval: Double { data.leadingInterval(for: effectiveType) }
-    private var plotXMin: Double { data.xMin - leadingInterval }
-
     func reset() {
         stopTicking()
         dataCache.clear()
@@ -102,41 +97,27 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
         axes = ChartAxesState()
         lastTooltipKey = nil
         plotRedraws = 0
-        for s in seriesShapes { s.removeFromSuperlayer() }
-        seriesShapes.removeAll()
-        for gradient in areaGradients { gradient.removeFromSuperlayer() }
-        areaGradients.removeAll()
+        clearPool(&seriesShapes)
+        clearPool(&areaGradients)
         areaMasks.removeAll()
-        for highlight in highlights { highlight.removeFromSuperlayer() }
-        highlights.removeAll()
+        clearPool(&highlights)
         seriesColors.removeAll()
-        for l in pieLabelLayers { l.removeFromSuperlayer() }
-        pieLabelLayers.removeAll()
-        for b in bulletLayers { b.removeFromSuperlayer() }
-        bulletLayers.removeAll()
-        for l in gridLayers { l.removeFromSuperlayer() }
-        gridLayers.removeAll()
-        for l in leftTickLayers { l.removeFromSuperlayer() }
-        leftTickLayers.removeAll()
-        for l in rightTickLayers { l.removeFromSuperlayer() }
-        rightTickLayers.removeAll()
-        for l in xTickLayers { l.removeFromSuperlayer() }
-        xTickLayers.removeAll()
-        tooltipLayer?.removeFromSuperlayer()
-        tooltipLayer = nil
+        clearPool(&pieLabelLayers)
+        clearPool(&bulletLayers)
+        clearPool(&gridLayers)
+        clearPool(&leftTickLayers)
+        clearPool(&rightTickLayers)
+        clearPool(&xTickLayers)
         skeletonLayer?.stop()
-        skeletonLayer?.removeFromSuperlayer()
+        for layer in [tooltipLayer, skeletonLayer, errorLayer, overlayLayer, titleLayer, zoomOutLayers?.button] { layer?.removeFromSuperlayer() }
+        tooltipLayer = nil
         skeletonLayer = nil
-        errorLayer?.removeFromSuperlayer()
         errorLayer = nil
-        overlayLayer?.removeFromSuperlayer()
         overlayLayer = nil
         hoverLineLayer = nil
         headerLayer.layoutTitle = nil
-        titleLayer?.removeFromSuperlayer()
         titleLayer = nil
         titleLaidOut = false
-        zoomOutLayers?.button.removeFromSuperlayer()
         zoomOutLayers = nil
         zoomOutButtonFrame = .zero
     }
@@ -350,8 +331,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
 
     private func showErrorState() {
         let layer = errorLayer ?? {
-            let l = CALayer()
-            l.delegate = LoomActionlessDelegate.shared
+            let l = LoomActionlessDelegate.layer()
             addSublayer(l)
             errorLayer = l
             return l
@@ -382,9 +362,8 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
                                                                   pieDay: pieZoom.map { $0.data.x[$0.selectedIndex] })
 
         if let rendered = ChartTextCache.label(titleText, size: 14, weight: .bold, color: palette.text, scale: scale, space: rasterSpace) {
-            let titleLayer = self.titleLayer ?? CALayer()
+            let titleLayer = self.titleLayer ?? LoomActionlessDelegate.layer()
             if self.titleLayer == nil {
-                titleLayer.delegate = LoomActionlessDelegate.shared
                 headerLayer.insertSublayer(titleLayer, at: 0)
                 self.titleLayer = titleLayer
             }
@@ -437,11 +416,9 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     }
 
     private func makeZoomOutLayers() -> (button: CALayer, label: CALayer) {
-        let button = CALayer()
-        button.delegate = LoomActionlessDelegate.shared
+        let button = LoomActionlessDelegate.layer()
         button.cornerRadius = ChartHeaderLayout.buttonRadius
-        let label = CALayer()
-        label.delegate = LoomActionlessDelegate.shared
+        let label = LoomActionlessDelegate.layer()
         button.addSublayer(label)
         headerLayer.addSublayer(button)
         zoomOutLayers = (button, label)
@@ -456,9 +433,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
             return
         case .hide:
             baselineLayer.isHidden = true
-            for layers in [gridLayers, leftTickLayers, rightTickLayers, xTickLayers] {
-                for layer in layers { layer.isHidden = true }
-            }
+            hide([gridLayers, leftTickLayers, rightTickLayers, xTickLayers])
         case let .draw(vertical, labelFormat):
             if let vertical { updateYAxis(vertical) }
             if let labelFormat { updateXAxis(plotRect: pr, range: viewport.range, format: labelFormat, scale: scale) }
@@ -467,7 +442,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
 
     private func updateXAxis(plotRect pr: CGRect, range: ClosedRange<Double>, format: ChartXFormat, scale: CGFloat) {
         ensurePool(&xTickLayers, count: axes.ticks.count, parent: axesLayer)
-        let usedCount = axes.placeLabels(data: data, plotXMin: plotXMin, plotRect: pr, range: range, size: { $0.size }, make: { value in
+        let usedCount = axes.placeLabels(data: data, plotXMin: data.plotXMin(for: effectiveType), plotRect: pr, range: range, size: { $0.size }, make: { value in
             ChartTextCache.label(ChartMath.formatXLabel(value, format: format), size: 11, weight: .regular, color: palette.secondary, scale: scale, space: rasterSpace)
         }, place: { slot, image, frame in
             let layer = xTickLayers[slot]
@@ -588,13 +563,9 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
         case .keep:
             return
         case .clear:
-            for s in seriesShapes { s.isHidden = true }
-            for gradient in areaGradients { gradient.isHidden = true }
-            for highlight in highlights { highlight.isHidden = true }
-            for l in pieLabelLayers { l.isHidden = true }
+            hide([seriesShapes, areaGradients, highlights, pieLabelLayers])
         case .pie:
-            for gradient in areaGradients { gradient.isHidden = true }
-            for highlight in highlights { highlight.isHidden = true }
+            hide([areaGradients, highlights])
             renderPiePlot(plotRect: pr, scale: scale)
             plotRedraws += 1
         case let .series(request):
@@ -674,14 +645,12 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
     }
 
     private func makeHoverLine(plotRect: CGRect) -> CALayer {
-        let overlay = CALayer()
-        overlay.delegate = LoomActionlessDelegate.shared
+        let overlay = LoomActionlessDelegate.layer()
         overlay.frame = plotRect
         insertSublayer(overlay, below: headerLayer)
         overlayLayer = overlay
 
-        let line = CALayer()
-        line.delegate = LoomActionlessDelegate.shared
+        let line = LoomActionlessDelegate.layer()
         overlay.addSublayer(line)
         hoverLineLayer = line
         return line
@@ -701,8 +670,7 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
             space: rasterSpace
         )
         let tip = tooltipLayer ?? {
-            let l = CALayer()
-            l.delegate = LoomActionlessDelegate.shared
+            let l = LoomActionlessDelegate.layer()
             l.zPosition = 20
             l.shadowColor = LoomTheme.rgb(0x000000)
             l.shadowRadius = 8
@@ -747,12 +715,8 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
         ctx.strokePath()
 
         func color(_ ink: ChartTooltipDrawing.Ink) -> CGColor {
-            switch ink {
-            case .text: return palette.text
-            case .softText: return palette.text.copy(alpha: 0.75) ?? palette.text
-            case .secondary: return palette.secondary
-            case let .series(series): return palette.seriesColor(data.series[series], index: series, theme: theme)
-            }
+            ink.color(text: palette.text, secondary: palette.secondary, faded: { $0.copy(alpha: CGFloat($1)) ?? $0 },
+                      series: { palette.seriesColor(data.series[$0], index: $0, theme: theme) })
         }
         for mark in drawing.marks {
             switch mark {
@@ -780,6 +744,15 @@ final class ChartLayer: LoomLayer, ChartDisplaying {
             areaGradients.append(gradient)
             areaMasks.append(mask)
         }
+    }
+
+    private func hide(_ pools: [[CALayer]]) {
+        for layers in pools { for layer in layers { layer.isHidden = true } }
+    }
+
+    private func clearPool<Layer: CALayer>(_ pool: inout [Layer]) {
+        for layer in pool { layer.removeFromSuperlayer() }
+        pool.removeAll()
     }
 
     private func ensurePool<Layer: CALayer>(_ pool: inout [Layer], count: Int, parent: CALayer, below sibling: CALayer? = nil) {
