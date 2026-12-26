@@ -1,3 +1,4 @@
 [workspace]
-members = ["audio-payload", "compiler", "physics", "render", "runtime", "runtime-proof", "tools"]
+members = ["*"]
+exclude = ["target"]
 resolver = "3"
