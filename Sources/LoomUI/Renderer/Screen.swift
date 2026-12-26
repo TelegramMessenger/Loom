@@ -1942,12 +1942,13 @@ public final class Screen: LoomRuntimeDelegate, LoomFrameDriver {
             if let (e, local) = hit(p, Self.interactive), e === pressed, clears(e, at: local) { cancelSearch(e) }
             return
         }
+        let tapsText = clicks == 1 && painter.selection?.range.isEmpty != false
         if let actionOnPress {
-            if clicks == 1, painter.selection?.range.isEmpty != false, let now = textActionHit(at: p), now.isSame(as: actionOnPress) { perform("tap", now) }
+            if tapsText, let now = textActionHit(at: p), now.isSame(as: actionOnPress) { perform("tap", now) }
             return
         }
         if let (e, target) = linkOnPress {
-            if clicks == 1, hypot(p.x - pressStart.x, p.y - pressStart.y) < 4, spoiler(at: p) == nil,
+            if tapsText, hypot(p.x - pressStart.x, p.y - pressStart.y) < 4, spoiler(at: p) == nil,
                let (now, current) = link(at: p), now === e, target.utf8.elementsEqual(current.utf8) { open(e, target) }
             return
         }
