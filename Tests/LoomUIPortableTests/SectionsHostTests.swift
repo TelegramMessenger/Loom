@@ -41,6 +41,19 @@ final class SectionsHostTests: HeldMotionTestCase {
     func testThePageThatComesInIsReplacedAndSlidesOn() { replacePage(1) }
     func testThePageThatLeavesIsReplacedAndSlidesOn() { replacePage(0) }
 
+    func testAPageThatMovedToOtherSectionsStaysThereWhenTheOldOnesLetGo() {
+        for unmount in [true, false] {
+            let page = LoomHostView(frame: .zero)
+            var old: LoomSections? = LoomSections(frame: window.root.bounds, count: 2)
+            let next = LoomSections(frame: window.root.bounds, count: 2)
+            old?.setContent(page, at: 0)
+            next.setContent(page, at: 0)
+            if unmount { old?.setContent(nil, at: 0) }
+            old = nil
+            XCTAssertTrue(page.superview === next.view)
+        }
+    }
+
     func testTheCallbackOfAStoppedSlideCanUseItsView() {
         let timing = LoomAnimationTiming(kind: .timing("linear"), duration: 1, delay: 0)
         let stops: [(LoomHostView) -> Void] = [

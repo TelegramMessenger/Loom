@@ -4,25 +4,7 @@ import LoomUI
 import XCTest
 
 final class NativeSlotRegistryTests: XCTestCase {
-    private final class Host: LoomHost {
-        var frame = CGRect.zero
-        var bounds: CGRect { CGRect(origin: .zero, size: frame.size) }
-        var isHidden = false
-        var childHosts: [LoomHost] { children }
-        private weak var parent: Host?
-        private var children: [Host] = []
-
-        func add(_ child: Host) {
-            child.removeFromSuperview()
-            child.parent = self
-            children.append(child)
-        }
-
-        func removeFromSuperview() {
-            parent?.children.removeAll { $0 === self }
-            parent = nil
-        }
-    }
+    private typealias Host = LoomPlatformView
 
     private final class HostedControl: LoomHostedControl {
         var onUpdate: ((HostedControl) -> Void)?
@@ -67,7 +49,7 @@ final class NativeSlotRegistryTests: XCTestCase {
                 return control
             }, attach: { _, _ in
                 if phase == .attachment { changed?(.null) }
-                parent.add(child)
+                parent.addSubview(child)
             }, onChange: { element, _ in
                 changes += 1
                 active?.unmount(element)
@@ -114,7 +96,7 @@ final class NativeSlotRegistryTests: XCTestCase {
             }
             return control
         }, attach: { _, _ in
-            parent.add(child)
+            parent.addSubview(child)
             let callback = replace
             replace = nil
             callback?()
@@ -196,8 +178,7 @@ final class NativeSlotRegistryTests: XCTestCase {
         }, attach: { host, view in
             XCTAssertTrue(host === parent)
             XCTAssertTrue(view === child)
-            guard let host = host as? Host, let view = view as? Host else { return }
-            host.add(view)
+            parent.addSubview(child)
             attachments += 1
         }, onChange: { element, value in
             XCTAssertTrue(element === first)
@@ -236,7 +217,7 @@ final class NativeSlotRegistryTests: XCTestCase {
         let host = Host(), child = Host()
         let control = HostedControl(child)
         let registry = LoomNativeSlotRegistry(host: host, factory: { _, _ in control },
-                                              attach: { _, _ in host.add(child) }, onChange: { _, _ in })
+                                              attach: { _, _ in host.addSubview(child) }, onChange: { _, _ in })
         var context = LoomUIContext(theme: .dark, localize: { $0 })
         XCTAssertTrue(registry.mount(element, frame: .zero, theme: context.theme) === control)
         XCTAssertEqual(control.isDark, true)
@@ -262,7 +243,7 @@ final class NativeSlotRegistryTests: XCTestCase {
             let control = HostedControl(Host())
             control.onUpdate = { _ in updates[element === elements[0] ? 0 : 1] += 1 }
             return control
-        }, attach: { _, child in (child as? Host).map(host.add) }, onChange: { _, _ in })
+        }, attach: { _, child in (child as? Host).map(host.addSubview) }, onChange: { _, _ in })
         func mount(_ frame: CGRect, _ theme: LoomTheme) -> [Int] {
             for element in elements { XCTAssertNotNil(registry.mount(element, frame: frame, theme: theme)) }
             return updates
@@ -294,7 +275,7 @@ final class NativeSlotRegistryTests: XCTestCase {
             return control
         }, attach: { host, view in
             guard let host = host as? Host, let view = view as? Host else { return XCTFail("Unexpected host") }
-            host.add(view)
+            host.addSubview(view)
         }, onChange: { element, _ in
             activeRegistry?.unmount(element)
         })
