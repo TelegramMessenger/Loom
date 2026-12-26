@@ -170,22 +170,16 @@ final class PageTests: DocumentsCase {
         XCTAssertTrue(isBack)
     }
 
-    private func capture(_ paint: @escaping () -> Void) throws -> URL {
-        let file = folder.appendingPathComponent("frame.png")
-        try paintedData(size) { _ in paint() }.write(to: file)
-        return file
-    }
-
     private func colors(after seconds: Double, at places: [CGFloat]) throws -> [[UInt8]] {
-        var step = seconds, read = false
-        let picture = try loom_image_open(capture {
+        var step = seconds
+        let picture = try paintedData(size) { _ in
             self.draw(after: step)
             step = 0
-        }.path), width = Int(size.width), count = width * Int(size.height) * 4
-        defer { loom_image_close(picture) }
-        var bgra = [UInt8](repeating: 0, count: count)
-        _ = try capture { if !read { read = loom_image_copy(picture, &bgra, count) } }
-        XCTAssertTrue(read)
+        }
+        let width = Int(size.width)
+        let bgra = try capturedPixels(picture, byteCount: width * Int(size.height) * 4) { read in
+            _ = try paintedData(size) { _ in read() }
+        }
         return places.map { Array(bgra[((400 * width + Int($0)) * 4)...].prefix(3)) }
     }
 

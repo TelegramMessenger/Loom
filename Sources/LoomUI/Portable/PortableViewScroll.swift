@@ -19,7 +19,7 @@ final class LoomViewScrolling {
 
     struct Watched {
         weak var element: Element?
-        var offset: CGPoint
+        var offset: CGPoint?
     }
 
     var moves: [Move] = []
@@ -138,6 +138,7 @@ public extension LoomView {
 
     func scrollByUser(_ element: Element, by dy: CGFloat) {
         cancelPendingMinimalReveal()
+        if dy != 0 { preservePendingScroll(element) }
         surface.stopGlide(of: element)
         let stopped = scrolling.index(of: element).map { scrolling.moves.remove(at: $0) }
         releaseHeldPositionForNavigation(element)
@@ -151,6 +152,13 @@ public extension LoomView {
     }
 
     func userScrolled() { pendingReveal = nil }
+
+    @_spi(LoomDesktop) func preservePendingScroll(_ element: Element) {
+        guard !scrollObservers.entries.isEmpty,
+              let index = scrolling.watched.firstIndex(where: { $0.element === element }),
+              let offset = scrolling.watched[index].offset, offset != element.scrollOffset else { return }
+        scrolling.watched[index].offset = nil
+    }
 
     var observesLiveScroll: Bool { !scrollObservers.live.isEmpty }
 

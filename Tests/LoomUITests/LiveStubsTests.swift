@@ -56,8 +56,7 @@ final class LiveStubsTests: XCTestCase {
     private var directory: URL!
     private var bundled: URL!
     private var declarations: URL!
-    private var savedCompile: ((String, String?, LoomLibraries?, LoomTrust) throws -> (document: Document, sourceMap: [Int32: Range<Int>]))!
-    private var savedCompileWithModules: ((String, String?, LoomLibraries?, LoomTrust, LoomModuleResolver?, String?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]))?
+    private let compilers = (LoomCompilation.compile, LoomCompilation.compileWithModules)
     private var registry: LoomLiveRegistry?
     private var subscriptions: [LoomLiveRevisions.Subscription] = []
     private var events: [LoomLiveStubs.Event] = []
@@ -103,21 +102,13 @@ final class LiveStubsTests: XCTestCase {
         for folder in [directory, bundled, declarations.deletingLastPathComponent()] {
             try? FileManager.default.createDirectory(at: folder!, withIntermediateDirectories: true)
         }
-        savedCompile = LoomCompilation.compile
-        savedCompileWithModules = LoomCompilation.compileWithModules
-        LoomCompilation.compile = { source, prelude, libraries, trust in
-            try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: trust)
-        }
-        LoomCompilation.compileWithModules = { source, prelude, libraries, trust, modules, sourceID in
-            try LoomCompilation.inProcess(source, prelude: prelude, libraries: libraries, trust: trust, modules: modules, sourceID: sourceID)
-        }
+        LoomCompilation.useInProcessCompiler()
     }
 
     override func tearDown() {
         subscriptions.removeAll()
         registry = nil
-        LoomCompilation.compile = savedCompile
-        LoomCompilation.compileWithModules = savedCompileWithModules
+        (LoomCompilation.compile, LoomCompilation.compileWithModules) = compilers
         try? FileManager.default.removeItem(at: root)
         super.tearDown()
     }

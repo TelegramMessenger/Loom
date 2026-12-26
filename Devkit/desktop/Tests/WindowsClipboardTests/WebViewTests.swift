@@ -64,7 +64,7 @@ final class WebViewTests: XCTestCase {
         var log: [String] = [], messages: [PlatformWebMessage] = [], windows: [PlatformWindow?] = []
         var allows: (URL?) -> Bool = { _ in true }
 
-        init(store: PlatformWebStore = .ephemeral, folder: URL = WebViewTests.folder, _ change: (PlatformWebViewSetup) -> Void = { _ in }) {
+        init(store: PlatformWebStore = .ephemeral, folder: URL = WebViewTests.folder) {
             let setup = PlatformWebViewSetup(messageName: "app", store: store)
             setup.loaders = ["site": { url, reply in
                 let name = url.lastPathComponent, page = WebViewTests.pages[name]
@@ -73,7 +73,6 @@ final class WebViewTests: XCTestCase {
                 reply(.success(PlatformWebResponse(status: page == nil ? 404 : 200, headers: headers, body: Data((page ?? "none").utf8))))
                 return nil
             }]
-            change(setup)
             view = WindowsWebViews(host: HostWebViews(folder: folder)).makeView(setup) { [unowned self] in receive($0) }
         }
 
@@ -196,11 +195,15 @@ final class WebViewTests: XCTestCase {
     func testThePageFollowsItsPlaceInTheWindow() throws {
         try showing("two") { shown in
             XCTAssertNil(GetWindow(shown.window, UINT(GW_CHILD)))
-            shown.settle(CGRect(x: 10, y: -20, width: 200, height: 100), clip: CGRect(x: 10, y: 0, width: 200, height: 80))
+            for (points, width) in [(0, 200), (100, 100), (50, 50)] {
+                shown.pane.bounds.size.width = CGFloat(points)
+                shown.settle(CGRect(x: 10, y: -20, width: 200, height: 100), clip: CGRect(x: 10, y: 0, width: 200, height: 80))
+                let ratio = shown.browser.ask("while (Math.abs(innerWidth - \(width)) > 1) await new Promise(next => setTimeout(next, 10)); return innerWidth * devicePixelRatio")
+                XCTAssertEqual(try XCTUnwrap(ratio as? Double), 200, accuracy: 2)
+            }
             var rect = RECT()
             GetClientRect(try XCTUnwrap(GetWindow(shown.window, UINT(GW_CHILD))), &rect)
             XCTAssertEqual([rect.right, rect.bottom], [200, 80])
-            XCTAssertEqual(try XCTUnwrap(shown.browser.ask("return innerWidth * devicePixelRatio") as? Double), 200, accuracy: 2)
             shown.browser.view.close()
             XCTAssertNil(GetWindow(shown.window, UINT(GW_CHILD)))
         }
@@ -241,7 +244,10 @@ final class WebViewTests: XCTestCase {
         let page: HostWebPage
         let window: HWND
 
-        func settle(_ area: CGRect, clip: CGRect) { page.settle(in: UInt64(UInt(bitPattern: window)), area: area, clip: clip) }
+        func settle(_ area: CGRect = CGRect(x: 0, y: 0, width: 400, height: 300), clip: CGRect? = nil) {
+            page.show(in: 0, area: area, clip: clip ?? area)
+            page.settle(in: UInt64(UInt(bitPattern: window)))
+        }
 
         func heard() -> String { browser.ask("return keys.splice(0).join(' ')") as? String ?? "" }
 
@@ -282,8 +288,8 @@ final class WebViewTests: XCTestCase {
 
     private func typing(in name: String = "keys", _ body: (Shown) throws -> Void) throws {
         try showing(name) { shown in
-            let all = CGRect(x: 0, y: 0, width: 400, height: 300), end = Date(timeIntervalSinceNow: 10)
-            shown.settle(all, clip: all)
+            let end = Date(timeIntervalSinceNow: 10)
+            shown.settle()
             SetActiveWindow(shown.window)
             shown.page.focus(step: 1)
             while !shown.page.hasFocus, Date() < end { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01)) }
@@ -296,9 +302,8 @@ final class WebViewTests: XCTestCase {
 
     func testAPageThatIsStillStartingLeavesTheKeysToTheApp() throws {
         try showing("fields", before: { shown in
-            let all = CGRect(x: 0, y: 0, width: 400, height: 300)
             SetActiveWindow(shown.window)
-            shown.settle(all, clip: all)
+            shown.settle()
             shown.page.focus()
             RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.01))
             shown.page.unfocus()

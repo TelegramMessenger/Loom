@@ -6,7 +6,24 @@ import XCTest
 @testable import LoomDesktop
 @testable import LoomRenderer
 
-final class FontFamilyTests: XCTestCase {
+final class FontFamilyTests: DesktopStageTextTestCase {
+    func testARegisteredFaceShapesTheTextOfATheme() {
+        let query: Value = ["name": "IBMPlexSans-SmBld", "size": 20]
+        _ = LoomTextMeasure.font(query)
+        let devkit = (0..<4).reduce(URL(fileURLWithPath: #filePath)) { path, _ in path.deletingLastPathComponent() }
+        let file = devkit.appendingPathComponent("gpui/fonts/IBMPlexSans-SemiBold.ttf")
+        XCTAssertNil(LoomFont.named(file.path, size: 20))
+        LoomFont.register(file)
+        let family = LoomFontFamily(id: "plex", postScriptName: "IBMPlexSans", styles: [(.medium, "SmBld")])
+        let font = family.medium(20)
+        XCTAssertEqual(font.fontName, "IBMPlexSans-SmBld")
+        XCTAssertEqual(LoomTextMeasure.font(query), font)
+        XCTAssertEqual(font.weight, .semibold)
+        XCTAssertEqual(font.ascender - font.descender, 26, accuracy: 0.01)
+        let clusters = LoomTextShapers.current.clusters(of: "mmmm", style: LoomClusterStyle(font: font))
+        XCTAssertEqual(clusters.reduce(0) { $0 + $1.advance }, 71.04, accuracy: 0.1)
+    }
+
     func testAFontThatAHostChoseKeepsItsFamilyOnTheWayToTheFace() throws {
         let palette = try Palette(file: nil, name: "Day")
         XCTAssertEqual(palette.face(FontSpec(LoomFont(face: LoomFontFace(name: "Fira Sans"), size: 17))).family, "Fira Sans")
@@ -15,7 +32,6 @@ final class FontFamilyTests: XCTestCase {
     }
 
     func testAStyleOfTheAppIsDrawnInItsOwnFont() throws {
-        prepareDesktopText()
         var theme = LoomTheme(colors: [:], isDark: false)
         theme.fontFamily = .serif
         let plain = try Palette(theme), regular = try XCTUnwrap(LoomFont.named("Menlo-Regular", size: 11.5)), bold = try XCTUnwrap(LoomFont.named("CourierNewPS-BoldMT", size: 11.5))
@@ -31,7 +47,6 @@ final class FontFamilyTests: XCTestCase {
     }
 
     func testARunThatNamesItsFontGetsThatFamily() throws {
-        prepareDesktopText()
         let type = try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
         var named = LoomRun(location: 5, length: 5), code = LoomRun(location: 10, length: 4), rounded = LoomRun(location: 14, length: 3)
         named.fontName = "Fira Sans"
@@ -51,7 +66,6 @@ final class FontFamilyTests: XCTestCase {
     }
 
     func testAFamilyThatIsNotInstalledStillDrawsAndMeasuresTextWithTheFallbackFont() throws {
-        prepareDesktopText()
         let type = try Typesetter(palette: Palette(file: nil, name: "light"), images: Images(icons: nil, media: nil))
         func placed(_ name: String?) -> Typesetter.Placed {
             var run = LoomRun(location: 0, length: 11)

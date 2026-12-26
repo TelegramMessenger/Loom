@@ -48,14 +48,26 @@ public struct LoomFontMetrics: Hashable, Sendable {
     public var underlineThickness: CGFloat
 
     public static func system(size: CGFloat) -> LoomFontMetrics {
-        LoomFontMetrics(ascender: size * 0.967, descender: size * -0.211, capHeight: size * 0.705, xHeight: size * 0.526,
+        measured(size: size, ascender: size * 0.967, descender: size * -0.211, capHeight: size * 0.705)
+    }
+
+    public static func measured(size: CGFloat, ascender: CGFloat, descender: CGFloat, leading: CGFloat = 0, capHeight: CGFloat, xHeight: CGFloat? = nil) -> LoomFontMetrics {
+        LoomFontMetrics(ascender: ascender, descender: descender, leading: leading, capHeight: capHeight, xHeight: xHeight ?? size * 0.526,
                         underlinePosition: size * -0.1, underlineThickness: size * 0.05)
     }
 }
 
 public protocol LoomFontSource: AnyObject {
     func metrics(of face: LoomFontFace, size: CGFloat) -> LoomFontMetrics?
+    func resolve(_ name: String, size: CGFloat) -> (face: LoomFontFace, metrics: LoomFontMetrics)?
     func register(_ file: URL)
+}
+
+public extension LoomFontSource {
+    func resolve(_ name: String, size: CGFloat) -> (face: LoomFontFace, metrics: LoomFontMetrics)? {
+        let face = LoomFontFace(name: name)
+        return metrics(of: face, size: size).map { (face, $0) }
+    }
 }
 
 public final class LoomFont: LoomAttributeValue {
@@ -78,19 +90,10 @@ public final class LoomFont: LoomAttributeValue {
         super.init()
     }
 
-    public convenience init(name: String, size: CGFloat, ascender: CGFloat, descender: CGFloat, leading: CGFloat = 0, capHeight: CGFloat) {
-        self.init(name: name, size: size, ascender: ascender, descender: descender, leading: leading, capHeight: capHeight, isMonospaced: false)
-    }
-
-    public convenience init(name: String, size: CGFloat, ascender: CGFloat, descender: CGFloat, leading: CGFloat = 0, capHeight: CGFloat, isMonospaced: Bool) {
+    public convenience init(name: String, size: CGFloat, ascender: CGFloat, descender: CGFloat, leading: CGFloat = 0, capHeight: CGFloat, isMonospaced: Bool = false) {
         var face = LoomFontFace(name: name)
         face.isMonospaced = isMonospaced
-        var metrics = LoomFontMetrics.system(size: size)
-        metrics.ascender = ascender
-        metrics.descender = descender
-        metrics.leading = leading
-        metrics.capHeight = capHeight
-        self.init(face: face, size: size, metrics: metrics)
+        self.init(face: face, size: size, metrics: .measured(size: size, ascender: ascender, descender: descender, leading: leading, capHeight: capHeight))
     }
 
     public override func isEqual(_ object: Any?) -> Bool {
@@ -133,12 +136,15 @@ public extension LoomFont {
     static func loomMonospaced(ofSize size: CGFloat, weight: LoomFontWeight) -> LoomFont { monospacedSystemFont(ofSize: size, weight: weight) }
 
     static func named(_ name: String, size: CGFloat) -> LoomFont? {
-        let face = LoomFontFace(name: name)
-        if let metrics = source?.metrics(of: face, size: size) { return LoomFont(face: face, size: size, metrics: metrics) }
+        if let font = source?.resolve(name, size: size) { return LoomFont(face: font.face, size: size, metrics: font.metrics) }
         return LoomThemeFonts.isFixedPitch(name) ? monospacedSystemFont(ofSize: size, weight: name.contains("Bold") ? .bold : .regular) : nil
     }
 
-    static func register(_ file: URL) { source?.register(file) }
+    static func register(_ file: URL) {
+        guard let source else { return }
+        source.register(file)
+        LoomTextMeasure.resetFonts()
+    }
     static func attribute(_ value: Any?) -> LoomFont? { value as? LoomFont }
 
     var fontName: String { face.name }

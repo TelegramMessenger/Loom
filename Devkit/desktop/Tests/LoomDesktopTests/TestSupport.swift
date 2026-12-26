@@ -86,16 +86,8 @@ class DesktopStageTestCase: XCTestCase {
     }
 }
 
-class LayerWindowTestCase: DesktopStageTestCase {
-    var window: LoomViewWindow!
-    var stage: DesktopStage!
+class LayerWindowTestCase: OpenStageTestCase {
     var size = CGSize(width: 400, height: 300)
-
-    override func tearDown() {
-        Desktop.leaveStage()
-        (window, stage) = (nil, nil)
-        super.tearDown()
-    }
 
     func openWindow(_ title: String, with view: LoomHostView? = nil) throws {
         window = LoomViewWindow(size: size)
@@ -117,6 +109,54 @@ class DesktopStageTextTestCase: DesktopStageTestCase {
     override class func setUp() {
         super.setUp()
         prepareDesktopText()
+    }
+}
+
+class SteppedScreenTestCase: ScreenTestCase {
+    func run(_ screen: Screen, _ seconds: Double) {
+        for _ in 0..<Int((seconds * 60).rounded()) {
+            time += 1.0 / 60
+            screen.frame(size, scale: 1, time: time)
+        }
+    }
+
+    func set(_ screen: Screen, _ name: String, _ value: Value) {
+        screen.runtime.set(name, value)
+        screen.frame(size, scale: 1, time: time)
+    }
+}
+
+class PictureTestCase: XCTestCase {
+    func shot(_ body: String) throws -> Data {
+        return try pictureData("ZStack { \(body) }.fillWidth().fillHeight().background(\"#ffffff\")", CGSize(width: 120, height: 80))
+    }
+}
+
+class OpenStageTestCase: DesktopStageTestCase {
+    var window: LoomViewWindow!
+    var stage: DesktopStage!
+
+    override func tearDown() {
+        Desktop.leaveStage()
+        (window, stage) = (nil, nil)
+        super.tearDown()
+    }
+}
+
+class WindowStageTestCase: OpenStageTestCase {
+    var size: CGSize { CGSize(width: 400, height: 300) }
+    var title: String { "Loom" }
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        window = LoomViewWindow(size: size)
+        stage = try DesktopStage(window, title: title)
+        stage.show()
+    }
+
+    func lift() {
+        guard stage.endScroll(.ended) != true else { return }
+        _ = stage.screen.lift()
     }
 }
 
@@ -242,6 +282,18 @@ func captureData(_ size: CGSize, _ scale: Double = 1, frame: ((Double) -> Void)?
 
 func paintedData(_ size: CGSize, _ frame: @escaping (Double) -> Void) throws -> Data { try captureData(size, frame: frame) }
 
+func capturedPixels(_ picture: Data, byteCount: Int, draw: (@escaping () -> Void) throws -> Void) throws -> [UInt8] {
+    let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+    defer { try? FileManager.default.removeItem(at: file) }
+    try picture.write(to: file)
+    let id = loom_image_open(file.path)
+    defer { loom_image_close(id) }
+    var bytes = [UInt8](repeating: 0, count: byteCount), read = false
+    try draw { if !read { read = loom_image_copy(id, &bytes, byteCount) } }
+    XCTAssertTrue(read)
+    return bytes
+}
+
 func film(_ screen: Screen, _ size: CGSize, _ scale: Double, steps: Int, rate: Double = 60, _ act: @escaping (Int) -> Void) throws -> Data {
     var time = 0.0
     screen.clock.uptime = { time }
@@ -277,5 +329,21 @@ extension XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         return folder
+    }
+}
+
+final class DesktopInputEvent: LoomInputEvent {
+    let eventKind: LoomEventKind, eventWindow: LoomHostWindow? = nil
+    let eventPhase: LoomEventPhase, eventMomentum: LoomEventPhase = [], eventModifiers: LoomModifierFlags = []
+    let rawScrollDelta = (x: 0.0, y: 0.0, count: 0)
+    let timestamp: TimeInterval, locationInWindow: CGPoint
+    let eventNumber = 0, clickCount: Int
+    let deltaX: CGFloat = 0, deltaY: CGFloat = 0, scrollingDeltaX: CGFloat, scrollingDeltaY: CGFloat = 0, magnification: CGFloat = 0
+    let hasPreciseScrollingDeltas: Bool, isDirectionInvertedFromDevice = false, isARepeat = false
+    let rotation: Float = 0, keyCode: UInt16 = 0
+    let characters: String? = nil, charactersIgnoringModifiers: String? = nil
+
+    init(_ kind: LoomEventKind, at point: CGPoint, clickCount: Int = 1, dx: CGFloat = 0, phase: LoomEventPhase = [], precise: Bool = false, time: TimeInterval = LoomHostMotion.now()) {
+        (eventKind, locationInWindow, self.clickCount, scrollingDeltaX, eventPhase, hasPreciseScrollingDeltas, timestamp) = (kind, point, clickCount, dx, phase, precise, time)
     }
 }

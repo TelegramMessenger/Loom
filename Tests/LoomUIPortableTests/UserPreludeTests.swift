@@ -34,8 +34,7 @@ final class UserPreludeTests: XCTestCase {
     var providerCalls = 0
     var directory: URL!
     var cacheDirectory: URL!
-    var savedCompile: ((String, String?, LoomLibraries?, LoomTrust) throws -> (document: Document, sourceMap: [Int32: Range<Int>]))!
-    var savedCompileWithModules: ((String, String?, LoomLibraries?, LoomTrust, LoomModuleResolver?, String?) throws -> (document: Document, sourceMap: [Int32: Range<Int>]))?
+    let compilers = (LoomCompilation.compile, LoomCompilation.compileWithModules)
     let counter = Counter()
 
     override func setUp() {
@@ -55,8 +54,6 @@ final class UserPreludeTests: XCTestCase {
         directory = root.appendingPathComponent("overrides")
         cacheDirectory = root.appendingPathComponent("cache")
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        savedCompile = LoomCompilation.compile
-        savedCompileWithModules = LoomCompilation.compileWithModules
         let counter = self.counter
         LoomCompilation.compile = { source, prelude, libraries, trust in
             counter.record()
@@ -70,8 +67,7 @@ final class UserPreludeTests: XCTestCase {
     }
 
     override func tearDown() {
-        LoomCompilation.compile = savedCompile
-        LoomCompilation.compileWithModules = savedCompileWithModules
+        (LoomCompilation.compile, LoomCompilation.compileWithModules) = compilers
         LoomScreenResolver.lockedScreen = nil
         try? FileManager.default.removeItem(at: directory.deletingLastPathComponent())
         super.tearDown()

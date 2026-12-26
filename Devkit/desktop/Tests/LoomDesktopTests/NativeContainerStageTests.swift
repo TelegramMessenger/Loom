@@ -26,9 +26,9 @@ final class NativeContainerStageTests: LayerWindowTestCase {
     }
 
     override func tearDown() {
+        super.tearDown()
         HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
-        super.tearDown()
     }
 
     private func show(_ layer: SimpleLayer, _ media: String) throws -> LoomView {

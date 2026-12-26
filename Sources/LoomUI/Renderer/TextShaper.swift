@@ -2,17 +2,32 @@ import CLoomHost
 import Foundation
 import LoomCore
 
+#if os(Linux) || os(Windows)
+final class DesktopFonts: LoomFontSource {
+    func register(_ file: URL) { loom_text_register(file.path) }
+
+    func metrics(of face: LoomFontFace, size: CGFloat) -> LoomFontMetrics? { resolve(face.name, size: size)?.metrics }
+
+    func resolve(_ name: String, size: CGFloat) -> (face: LoomFontFace, metrics: LoomFontMetrics)? {
+        guard name != LoomFontFace.systemName else { return nil }
+        let info = loom_text_registered(name)
+        guard info.weight > 0 else { return nil }
+        var face = LoomFontFace(name: name, weight: .init(number: Double(info.weight)))
+        face.isItalic = info.italic
+        let metrics = info.metrics
+        return (face, .measured(size: size, ascender: CGFloat(metrics.ascent) * size, descender: -CGFloat(metrics.descent) * size,
+                                capHeight: CGFloat(metrics.cap_height) * size, xHeight: CGFloat(metrics.x_height) * size))
+    }
+}
+#endif
+
 final class HostTextShaper: LoomTextShaper {
     struct Cut: Hashable {
         let face: Face
         let italic: Bool
     }
 
-    struct Metrics {
-        let ascent: Double
-        let descent: Double
-        let font: LoomFont
-    }
+    typealias Metrics = (ascent: Double, descent: Double, font: LoomFont)
 
     struct Paragraph: Hashable {
         let text: String
@@ -73,29 +88,23 @@ final class HostTextShaper: LoomTextShaper {
     func index(_ cut: Cut) -> Int {
         if let index = indices[cut] { return index }
         let face = cut.face
-        let made = Self.lineMetrics(withFonts(for: face) { loom_text_face(face.family, Float(face.size), Float(face.weight), Self.flags(cut)) }, for: face)
+        let host = withFonts(for: face) { loom_text_face(face.family, Float(face.size), Float(face.weight), Self.flags(cut)) }
         #if canImport(AppKit)
+        let made = host
         let font = LoomFont.systemFont(ofSize: CGFloat(face.size))
         #else
+        var made = host
+        if face.family == Palette.system {
+            made.ascent = Float(face.size * 1950 / 2048)
+            made.descent = Float(face.size * 494 / 2048)
+        }
         let font = LoomFont(name: face.family, size: CGFloat(face.size), ascender: CGFloat(made.ascent), descender: -CGFloat(made.descent),
                             capHeight: CGFloat(made.cap_height))
         #endif
         cuts.append(cut)
-        metrics.append(Metrics(ascent: Double(made.ascent), descent: Double(made.descent), font: font))
+        metrics.append((Double(made.ascent), Double(made.descent), font))
         indices[cut] = cuts.count - 1
         return cuts.count - 1
-    }
-
-    private static func lineMetrics(_ host: LoomTextFace, for face: Face) -> LoomTextFace {
-        #if !os(macOS)
-        if face.family == Palette.system {
-            var measured = host
-            measured.ascent = Float(face.size * 1950 / 2048)
-            measured.descent = Float(face.size * 494 / 2048)
-            return measured
-        }
-        #endif
-        return host
     }
 
     func metrics(_ face: Face) -> Metrics { metrics[index(Cut(face: face, italic: false))] }

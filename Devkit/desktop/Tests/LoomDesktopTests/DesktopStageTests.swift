@@ -76,26 +76,12 @@ final class DesktopStageTests: LayerWindowTestCase {
         }
     }
 
-    private final class Click: LoomInputEvent {
-        let eventKind: LoomEventKind, locationInWindow: CGPoint
-        let eventWindow: LoomHostWindow? = nil
-        let eventPhase: LoomEventPhase = [], eventMomentum: LoomEventPhase = [], eventModifiers: LoomModifierFlags = []
-        let rawScrollDelta = (x: 0.0, y: 0.0, count: 0)
-        let timestamp = LoomHostMotion.now()
-        let eventNumber = 0, clickCount = 1
-        let deltaX: CGFloat = 0, deltaY: CGFloat = 0, scrollingDeltaX: CGFloat = 0, scrollingDeltaY: CGFloat = 0, magnification: CGFloat = 0
-        let hasPreciseScrollingDeltas = false, isDirectionInvertedFromDevice = false, isARepeat = false
-        let rotation: Float = 0, keyCode: UInt16 = 0
-        let characters: String? = nil, charactersIgnoringModifiers: String? = nil
-
-        init(_ kind: LoomEventKind, at point: CGPoint) { (eventKind, locationInWindow) = (kind, point) }
-    }
+    private typealias Click = DesktopInputEvent
 
     private func slotted(_ source: String) throws -> (stage: DesktopStage, view: LoomView, slot: LoomViewSlot) {
-        let drew = Desktop.drawsFrames, window = LoomViewWindow(size: CGSize(width: 100, height: 100)), slot = LoomViewSlot(LoomHostView(frame: .zero))
-        addTeardownBlock { Desktop.drawsFrames = drew }
+        let window = LoomViewWindow(size: CGSize(width: 100, height: 100)), slot = LoomViewSlot(LoomHostView(frame: .zero))
         prepareDesktopText()
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: window.root.bounds, media: { _, _ in slot }, trust: .app)
         window.root.addSubview(view)
         return (try DesktopStage(window, title: "Slot"), view, slot)
@@ -502,9 +488,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAFixtureOfAViewUsesTheMenuTheFocusTheKeysAndTheRowsOfItsScreen() throws {
-        let drew = Desktop.drawsFrames, reduced = LoomStandardLibrary.reduceMotionOverride
-        defer { (Desktop.drawsFrames, LoomStandardLibrary.reduceMotionOverride) = (drew, reduced) }
-        (Desktop.drawsFrames, LoomStandardLibrary.reduceMotionOverride) = (true, true)
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
+        hold(LoomStandardLibrary.reduceMotionOverride, true) { LoomStandardLibrary.reduceMotionOverride = $0 }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -1171,10 +1156,8 @@ final class DesktopStageTests: LayerWindowTestCase {
         try press("tab")
         XCTAssertTrue(pane.steps.isEmpty)
         XCTAssertEqual(view.focusedFieldId, "code")
-        let beep = Screen.beep
-        defer { Screen.beep = beep }
         var beeps = 0
-        Screen.beep = { beeps += 1 }
+        hold(Screen.beep, { beeps += 1 }) { Screen.beep = $0 }
         try press("up")
         try press("down")
         XCTAssertEqual(beeps, 2)
@@ -2582,8 +2565,8 @@ final class DesktopStageTests: LayerWindowTestCase {
             XCTAssertEqual(drops.drag(40, 40), ["page card true"])
             XCTAssertEqual(drops.drag(10, 10), ["page card false"])
             XCTAssertEqual(drops.leave(), ["page zone false 2"])
-            XCTAssertEqual(drops.drag(40, 40), ["page zone true 2"])
-            XCTAssertEqual(drops.drop(40, 40), ["page card true", "page drop [/tmp/a, /tmp/b]", "page card false", "page zone false 2"])
+            XCTAssertEqual(drops.drag(40, 40), ["page zone true 2", "page card true"])
+            XCTAssertEqual(drops.drop(40, 40), ["page drop [/tmp/a, /tmp/b]", "page card false", "page zone false 2"])
             XCTAssertEqual(drops.leave(), [])
             if hosted.contains("onTap") {
                 mouse(1, 40, 40, 0, 1, 0)
@@ -2798,10 +2781,8 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testADropHandsOverTheBoardThatHoldsItsFilesUntilTheDragIsOver() throws {
-        let board = Screen.dragBoard
-        defer { Screen.dragBoard = board }
         var written: [[String]] = []
-        Screen.dragBoard = ("drag", { files, _ in written.append(files) })
+        hold(Screen.dragBoard, ("drag", { files, _ in written.append(files) })) { Screen.dragBoard = $0 }
         let page = "ZStack { Media(\"list\").fillWidth().fillHeight(); ZStack {}.fillWidth().fillHeight().aboveNatives().onDrop { emit(\"drop\", pasteboard) } }.fillWidth().fillHeight()"
         let drops = try showDrops(page, over: "Rect()" + Self.dropTarget)
         _ = drops.drag(10, 10)
@@ -2930,9 +2911,7 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     private func blue(_ source: String, _ hosting: Hosting, of page: String = "Rect().fill(\"#0000ff\").fillWidth().fillHeight()", overflows: Bool = false, at points: [(Int, Int)], after change: (LoomView) -> Void = { _ in }) throws -> [Bool] {
-        let drew = Desktop.drawsFrames
-        defer { Desktop.drawsFrames = drew }
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
         let view = LoomView(document: try LoomCompiler.compile(source), context: context(.standard), frame: CGRect(x: 0, y: 0, width: 200, height: 200), trust: .app)
         let content = LoomView(document: try LoomCompiler.compile(page), context: context(.standard), trust: .app)
         switch hosting {
@@ -3995,6 +3974,16 @@ final class DesktopStageTests: LayerWindowTestCase {
         XCTAssertEqual(shown, [[0, 0, 0], [0, 0, 0], [255, 255, 255], [255, 255, 255]])
     }
 
+    func testAViewShrunkToNothingHidesWhatIsOutsideItsList() throws {
+        let shown = try colors([(50, 50)], [{
+            let child = LoomHostView(frame: $0.bounds), frames = LoomKeyframes(values: ["scale": [0, 0]], duration: 9, repeatCount: 1, autoreverse: false, delay: 0, timing: .named("linear"))
+            (child.backgroundColor, child.viewport) = (.black, .null)
+            $0.addSubview(child)
+            $0.applyKeyframes(frames, LoomKeyframeMirrorOptions(maximumDuration: 60, maximumRepeats: 1), completion: nil)
+        }])
+        XCTAssertEqual(shown, [[255, 255, 255]])
+    }
+
     func testABoxAsAMaskCutsAViewAndItsChildren() throws {
         let shown = try colors([(50, 10), (3, 23), (97, 23), (50, 23), (3, 97), (97, 97)], [{
             $0.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
@@ -4339,10 +4328,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         let plain = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
         try show(view)
         window.root.addSubview(plain)
-        let editor = LoomTypesetEditor(), copy = Screen.copy
+        let editor = LoomTypesetEditor()
         var copied = ""
-        Screen.copy = { copied = $0; return true }
-        defer { Screen.copy = copy }
+        hold(Screen.copy, { copied = $0; return true }) { Screen.copy = $0 }
         editor.attach(to: plain)
         settle()
         XCTAssertFalse(stage.isTyping)
@@ -4436,10 +4424,9 @@ final class DesktopStageTests: LayerWindowTestCase {
         let plain = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), frame: CGRect(x: 20, y: 200, width: 200, height: 100), trust: .app)
         try show(words)
         window.root.addSubview(plain)
-        let editor = LoomTypesetEditor(), copy = Screen.copy
+        let editor = LoomTypesetEditor()
         var copied: [String] = []
-        Screen.copy = { copied.append($0); return true }
-        defer { Screen.copy = copy }
+        hold(Screen.copy, { copied.append($0); return true }) { Screen.copy = $0 }
         editor.attach(to: plain)
         editor.setAttributedText(NSAttributedString(string: "one two", attributes: editor.typingAttributes))
         settle()
@@ -5259,10 +5246,9 @@ final class DesktopStageTests: LayerWindowTestCase {
     }
 
     func testAShakenViewSwingsOnTheStageAndBeepsOnce() throws {
-        let view = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent)"), context: context(.standard), frame: CGRect(x: 50, y: 50, width: 100, height: 40)), beep = Screen.beep
-        defer { Screen.beep = beep }
+        let view = LoomView(document: try LoomCompiler.compile("Rect().fill(.accent)"), context: context(.standard), frame: CGRect(x: 50, y: 50, width: 100, height: 40))
         var beeps = 0
-        Screen.beep = { beeps += 1 }
+        hold(Screen.beep, { beeps += 1 }) { Screen.beep = $0 }
         try show(view)
         view.shake()
         view.shake(beep: false)

@@ -100,6 +100,11 @@ final class AssetValueTests: XCTestCase {
         }
     }
 
+    func testDictatorKeepsTheStorageOfALocalWidget() throws {
+        let storage: LoomAssetValue = .record(["draft": .string(String(repeating: "x", count: 100_000))])
+        XCTAssertEqual(try LoomAssetValuePayload.decode(LoomAssetValuePayload.encode(storage, limits: .localWidgetStorage), limits: .localWidgetStorage), storage)
+    }
+
     func testParserEnforcesRoleAndDepthLimits() throws {
         let list = Data("[1]".utf8)
         XCTAssertThrowsError(try LoomAssetJSONParser.parse(list, limits: .widgetState, requiresRecord: true))
@@ -118,13 +123,9 @@ final class AssetValueTests: XCTestCase {
             seed ^= seed << 13
             seed ^= seed >> 7
             seed ^= seed << 17
-            if let parsed = try? LoomAssetJSONParser.parse(mutate(json, seed: seed, mode: index % 3), limits: .json, requiresRecord: false) {
-                let payload = try LoomAssetValuePayload.encode(parsed, limits: .json)
-                XCTAssertEqual(try LoomAssetValuePayload.decode(payload, limits: .json), parsed)
-            }
-            if let parsed = try? LoomAssetValuePayload.decode(mutate(reply, seed: seed, mode: index % 3), limits: .json) {
-                let payload = try LoomAssetValuePayload.encode(parsed, limits: .json)
-                XCTAssertEqual(try LoomAssetValuePayload.decode(payload, limits: .json), parsed)
+            let parsed = try? LoomAssetJSONParser.parse(mutate(json, seed: seed, mode: index % 3), limits: .json, requiresRecord: false)
+            for value in [parsed, try? LoomAssetValuePayload.decode(mutate(reply, seed: seed, mode: index % 3), limits: .json)].compactMap({ $0 }) {
+                XCTAssertEqual(try LoomAssetValuePayload.decode(LoomAssetValuePayload.encode(value, limits: .json), limits: .json), value)
             }
         }
     }
@@ -145,10 +146,8 @@ final class AssetValueTests: XCTestCase {
             seed ^= seed << 13
             seed ^= seed >> 7
             seed ^= seed << 17
-            let input = mutate(legacy, seed: seed, mode: iteration % 3)
-            if let value = try? LoomAssetLegacyStoreParser.parse(input, blob: true, limits: .storeBlob) {
-                let reply = try LoomAssetValuePayload.encode(value, limits: .storeBlob)
-                XCTAssertEqual(try LoomAssetValuePayload.decode(reply, limits: .storeBlob), value)
+            if let value = try? LoomAssetLegacyStoreParser.parse(mutate(legacy, seed: seed, mode: iteration % 3), blob: true, limits: .storeBlob) {
+                XCTAssertEqual(try LoomAssetValuePayload.decode(LoomAssetValuePayload.encode(value, limits: .storeBlob), limits: .storeBlob), value)
             }
         }
     }

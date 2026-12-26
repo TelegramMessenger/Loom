@@ -54,25 +54,28 @@ public enum LoomDesktopProgram {
                 print(report.summary)
                 exit(report.failed == 0 ? 0 : 1)
             }
-            if options.inspect, let screen = options.screen {
-                let elements = try DesktopDocumentTests.inspect(screen, options: options)
-                if options.question != nil {
-                    print(try DesktopDocumentTests.jsonString(elements))
-                } else {
-                    print(LoomElementInspector.describeTree(elements))
+            func reportJSON(_ value: Any, checking: Bool = false) throws -> Never {
+                print(try DesktopDocumentTests.jsonString(value))
+                exit(!checking || (value as? [String: Any])?["passed"] as? Bool == true ? 0 : 1)
+            }
+            if let screen = options.screen {
+                if options.drive {
+                    try DesktopDocumentTests.drive(screen, options: options)
+                    exit(0)
                 }
-                exit(0)
+                if options.inspect {
+                    let elements = try DesktopDocumentTests.inspect(screen, options: options)
+                    if options.question != nil { try reportJSON(elements) }
+                    print(LoomElementInspector.describeTree(elements))
+                    exit(0)
+                }
+                if let predicate = options.query { try reportJSON(DesktopDocumentTests.query(screen, predicate: predicate, options: options)) }
+                if options.validate { try reportJSON(DesktopDocumentTests.validate(screen, options: options)) }
+                if options.budget { try reportJSON(DesktopDocumentTests.budget(screen, options: options), checking: true) }
+                if options.record { try reportJSON(DesktopDocumentTests.record(screen, options: options)) }
             }
-            if let predicate = options.query, let screen = options.screen {
-                let payload = try DesktopDocumentTests.query(screen, predicate: predicate, options: options)
-                print(try DesktopDocumentTests.jsonString(payload))
-                exit(0)
-            }
-            if options.validate, let screen = options.screen {
-                let findings = try DesktopDocumentTests.validate(screen, options: options)
-                print(try DesktopDocumentTests.jsonString(findings))
-                exit(0)
-            }
+            if let contracts = options.contractTest { try reportJSON(DesktopDocumentTests.contractTest(contracts, options: options), checking: true) }
+            if let variants = options.previews { try reportJSON(DesktopDocumentTests.previews(options.screen, variantsText: variants, options: options)) }
             if let output = options.journal, let screen = options.screen {
                 let journal = try DesktopDocumentTests.journal(screen, writing: output, options: options)
                 let errors = journal.entries.filter { $0.kind == "error" }.map { $0.value?.asString ?? $0.name }
@@ -84,28 +87,6 @@ public enum LoomDesktopProgram {
                 print(report.summary(top: options.top ?? 15, unavailableReason: "hardware instruction counters are only available on macOS", countUnit: "elements"))
                 exit(0)
             }
-            if options.budget, let screen = options.screen {
-                let report = try DesktopDocumentTests.budget(screen, options: options)
-                print(try DesktopDocumentTests.jsonString(report))
-                exit(report["passed"] as? Bool == true ? 0 : 1)
-            }
-            if let contracts = options.contractTest {
-                let report = try DesktopDocumentTests.contractTest(contracts, options: options)
-                print(try DesktopDocumentTests.jsonString(report))
-                exit(report["passed"] as? Bool == true ? 0 : 1)
-            }
-            if options.record, let screen = options.screen {
-                let report = try DesktopDocumentTests.record(screen, options: options)
-                print(try DesktopDocumentTests.jsonString(report))
-                exit(0)
-            }
-            if let variants = options.previews {
-                let report = try DesktopDocumentTests.previews(options.screen, variantsText: variants, options: options)
-                print(try DesktopDocumentTests.jsonString(report))
-                exit(0)
-            }
-            #endif
-            #if LOOM_CAPTURE
             if options.check, let screen = options.screen {
                 do {
                     let report = try ScreenCheck.run(screen, options: options)

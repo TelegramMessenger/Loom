@@ -462,14 +462,11 @@ final class TabGroupTests: ScreenTestCase {
     private func shot(_ source: String, dark: Bool, _ steps: [Options.Step] = [], onTestClock: Bool = false, then: (Screen) throws -> Void = { _ in }) throws -> Data {
         let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: ["group": group(1, reorder: true)])
         if dark { screen.painter.type.palette = try Palette(file: nil, name: "Night") }
-        let file = temporaryFile(".png")
-        var options = try Options(["tabs.loom", "--shot", file.path, "--scale", "2"])
-        options.steps = steps
         if onTestClock { Desktop.draw = { screen.frame(self.size, scale: $0, time: Desktop.ahead) } }
         defer { Desktop.draw = nil }
-        XCTAssertTrue(try Desktop.run(screen, options))
+        let picture = try pictureData(screen, ["--scale", "2"], steps: steps)
         try then(screen)
-        return try Data(contentsOf: file)
+        return picture
     }
 
     func testTheMarkerHasTheLookOfTheMac() throws {

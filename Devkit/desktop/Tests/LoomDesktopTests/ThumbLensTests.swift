@@ -159,13 +159,11 @@ final class ThumbLensTests: DesktopTextTestCase {
     }
 
     private func red(_ screen: Screen, _ point: CGPoint, at time: Double) throws -> Double {
-        let file = temporaryFile(".png")
         Desktop.draw = { [unowned self] _ in
             PressFades.areInstant = false
             draw(screen, at: time)
         }
-        XCTAssertTrue(try Desktop.run(screen, Options(["lens.loom", "--scale", "1", "--shot", file.path])))
-        return Double(try XCTUnwrap(TestPNG.decode(Data(contentsOf: file))).rgb(Int(point.x), Int(point.y)).r)
+        return Double(try XCTUnwrap(TestPNG.decode(pictureData(screen, ["--scale", "1"]))).rgb(Int(point.x), Int(point.y)).r)
     }
 
     private func thumbPoint(_ control: String, in screen: Screen) throws -> CGPoint {

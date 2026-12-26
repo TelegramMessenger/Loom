@@ -47,6 +47,21 @@ extension LoomTestReport {
         }
     }
 
+    static func loadFixture(_ file: URL) throws -> [LoomFixtureBlock] {
+        let source = try String(contentsOf: file, encoding: .utf8)
+        let blocks = try LoomFixtureBlock.parse(source, keyword: "test")
+        guard !blocks.isEmpty else { throw LoomToolError("expected at least one test") }
+        return blocks
+    }
+
+    static func fixtureScreen(for file: URL) -> URL {
+        file.deletingPathExtension().deletingPathExtension().appendingPathExtension("loom")
+    }
+
+    static func filterCases(_ blocks: [LoomFixtureBlock], filter: String?) -> [LoomFixtureBlock] {
+        blocks.filter { test in filter.map { $0.isEmpty || test.name.localizedCaseInsensitiveContains($0) } ?? true }
+    }
+
     @_spi(LoomDesktop) public static func run(_ path: URL, filter: String?, scenario selected: String?,
                            open: (URL) throws -> (LoomScenario) throws -> LoomTestScreen) throws -> LoomTestReport {
         let files = try testFiles(path)
@@ -54,12 +69,10 @@ extension LoomTestReport {
         var results: [LoomTestReport.Result] = []
         for file in files {
             do {
-                let source = try String(contentsOf: file, encoding: .utf8)
-                let blocks = try LoomFixtureBlock.parse(source, keyword: "test")
-                guard !blocks.isEmpty else { throw LoomToolError("expected at least one test") }
-                let cases = blocks.filter { test in filter.map { $0.isEmpty || test.name.localizedCaseInsensitiveContains($0) } ?? true }
+                let blocks = try loadFixture(file)
+                let cases = filterCases(blocks, filter: filter)
                 if cases.isEmpty { continue }
-                let screen = file.deletingPathExtension().deletingPathExtension().appendingPathExtension("loom")
+                let screen = fixtureScreen(for: file)
                 let make: (LoomScenario) throws -> LoomTestScreen
                 do {
                     make = try open(screen)

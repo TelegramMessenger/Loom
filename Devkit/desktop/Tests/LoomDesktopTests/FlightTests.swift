@@ -1234,14 +1234,8 @@ final class FlightTests: XCTestCase {
     }
 
     private func pixel(of picture: Data, _ x: Double, _ y: Double) throws -> [UInt8] {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png"), width = Int(Self.size.width)
-        try picture.write(to: file)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let id = loom_image_open(file.path), count = width * Int(Self.size.height) * 4
-        defer { loom_image_close(id) }
-        var bgra = [UInt8](repeating: 0, count: count), read = false
-        _ = try shot { if !read { read = loom_image_copy(id, &bgra, count) } }
-        XCTAssertTrue(read)
+        let width = Int(Self.size.width)
+        let bgra = try capturedPixels(picture, byteCount: width * Int(Self.size.height) * 4) { _ = try shot($0) }
         return Array(bgra[((Int(y) * width + Int(x)) * 4)...].prefix(4))
     }
 

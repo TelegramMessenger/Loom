@@ -6,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class NativeControlStageTests: XCTestCase {
+final class NativeControlStageTests: OpenStageTestCase {
     private final class Input: LoomNativeTextInput, LoomHostProvider, LoomFocusProvider {
         let field = LoomHostView(frame: .zero)
         var nativeHost: LoomHost { field }
@@ -26,21 +26,11 @@ final class NativeControlStageTests: XCTestCase {
         SearchField("City", text: $city).frame(width: 200, height: 40).accessibilityLabel("City").id("city")
     }
     """
-    private var stage: DesktopStage!
-    private var drew = false
 
     override func setUp() {
         super.setUp()
-        DesktopStage.install()
         prepareDesktopText()
-        (drew, Desktop.drawsFrames) = (Desktop.drawsFrames, true)
-    }
-
-    override func tearDown() {
-        Desktop.leaveStage()
-        Desktop.drawsFrames = drew
-        stage = nil
-        super.tearDown()
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
     }
 
     private func context(_ theme: LoomTheme = .light, hosted input: Input?) -> LoomUIContext {
@@ -93,6 +83,29 @@ final class NativeControlStageTests: XCTestCase {
         XCTAssertEqual(view.element(id: "tall")?.frame.height, 28)
     }
 
+    func testTheTextOfAFieldOfTheAppStartsAtItsEdgeAsOnTheMac() throws {
+        let words = "one two three four five six seven eight nine"
+        let source = """
+        state text = "\(words)"
+        VStack(alignment: .leading, spacing: 0) {
+            TextField("Name", text: $text).frame(width: 200, height: 40).id("line")
+            TextField("Bio", text: $text).lineLimit(4).frame(width: 200).id("lines")
+            TextField("Bio", text: $text).lineLimit(4).padding(leading: 30).frame(width: 200).id("padded")
+        }
+        """
+        for isOfTheApp in [true, false] {
+            DesktopStage.install()
+            let make: LoomNativeControlFactory? = isOfTheApp ? { _, _ in nil } : nil
+            let (view, screen) = try show(source, LoomUIContext(theme: .light, localize: { $0 }, nativeControls: [.textField], makeNativeControl: make, measureNativeControl: { _, _ in nil }))
+            let places = try ["line", "lines", "padded"].map { id -> [CGFloat] in
+                let e = try XCTUnwrap(view.element(id: id)), layout = FieldLayout(e, screen.type, field: nil, texts: screen.painter.texts)
+                return [layout.caret(0).minX, layout.area.minX, layout.area.maxX]
+            }
+            XCTAssertEqual(places, isOfTheApp ? [[0, 0, 192], [0, 0, 192], [30, 30, 192]] : [[10, 10, 190], [10, 10, 190], [30, 30, 190]])
+            Desktop.leaveStage()
+        }
+    }
+
     func testFocusGoesToTheControlAndNotToAHiddenField() throws {
         let input = Input()
         let (view, screen) = try show(source, context(hosted: input))
@@ -105,6 +118,21 @@ final class NativeControlStageTests: XCTestCase {
         XCTAssertTrue(screen.focus(on: "city"))
         XCTAssertFalse(view.window?.focusTarget === input.field)
         XCTAssertEqual(view.focusedFieldId, "city")
+    }
+
+    func testAViewMayUpdateWhileTheFieldOfItsFormerDocumentLosesTheFocus() throws {
+        let input = Input(), (view, screen) = try show(source, context(hosted: input))
+        XCTAssertTrue(screen.focus(on: "name"))
+        var updates = 0
+        let observer = NotificationCenter.default.addObserver(forName: LoomViewWindow.didChangeFocusNotification, object: view.window, queue: nil) { _ in
+            updates += 1
+            view.update(context: self.context(.dark, hosted: input))
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        view.update(context: context(hosted: input), document: try LoomCompiler.compile(source.replacingOccurrences(of: "City", with: "Town")))
+        XCTAssertEqual(updates, 1)
+        XCTAssertNil(view.window?.focusTarget)
+        XCTAssertTrue(input.field.superview === view)
     }
 
     func testAClickReachesAViewAboveNativesAndNotTheHostedControlUnderIt() throws {

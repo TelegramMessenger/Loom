@@ -10,21 +10,18 @@ final class HostDustTests: LayerWindowTestCase {
     private var page: LoomView!
     private let dust = SpoilerDust.make()
     private let word = CGRect(x: 60, y: 40, width: 80, height: 20)
-    private var drew = false
 
     override func setUp() {
         super.setUp()
         size = CGSize(width: 200, height: 100)
-        drew = Desktop.drawsFrames
-        Desktop.drawsFrames = true
+        hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
     }
 
     override func tearDown() {
-        Desktop.drawsFrames = drew
+        super.tearDown()
         LoomDustLayer.drawsSpecks = nil
         LoomHostMotion.now = { LoomHostClock.now }
         page = nil
-        super.tearDown()
     }
 
     private func cover(_ words: [CGRect]) {
@@ -140,7 +137,6 @@ final class HostDustTests: LayerWindowTestCase {
     }
 
     func testACaptureShowsTheDustOverTheWordOnly() throws {
-        DesktopStage.install()
         cover([CGRect(x: 60, y: 70, width: 80, height: 20)])
         SpoilerDust.freeze(dust, true)
         dust.contentsScale = 1

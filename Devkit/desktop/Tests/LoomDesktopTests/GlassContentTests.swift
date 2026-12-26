@@ -9,29 +9,18 @@ final class GlassContentTests: ScreenTestCase {
     override var size: CGSize { CGSize(width: 400, height: 300) }
 
     private func capture(_ screen: Screen, _ steps: [String] = [], scale: Double = 2) throws -> Data {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         let ahead = Desktop.ahead
-        defer {
-            Desktop.ahead = ahead
-            try? FileManager.default.removeItem(at: file)
-        }
-        let options = try Options(["glass.loom", "--scale", String(scale), "--shot", file.path] + steps)
-        XCTAssertTrue(try Desktop.run(screen, options))
-        return try Data(contentsOf: file)
+        defer { Desktop.ahead = ahead }
+        return try pictureData(screen, ["--scale", String(scale)] + steps)
     }
 
     private func shot(_ source: String, _ steps: [String] = []) throws -> [UInt8] {
         let screen = try make(source)
-        let file = temporaryFile(".png")
-        try capture(screen, steps).write(to: file)
-        let id = loom_image_open(file.path)
-        defer { loom_image_close(id) }
-        var bytes = [UInt8](repeating: 0, count: 800 * 600 * 4), read = false
-        Desktop.draw = { _ in if !read { read = loom_image_copy(id, &bytes, bytes.count) } }
-        defer { Desktop.draw = nil }
-        _ = try capture(screen, scale: 1)
-        XCTAssertTrue(read)
-        return bytes
+        return try capturedPixels(capture(screen, steps), byteCount: 800 * 600 * 4) { read in
+            Desktop.draw = { _ in read() }
+            defer { Desktop.draw = nil }
+            _ = try capture(screen, scale: 1)
+        }
     }
 
     private func rgb(_ bytes: [UInt8], _ x: Double, _ y: Double) -> [UInt8] {

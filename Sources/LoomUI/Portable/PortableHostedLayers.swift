@@ -187,7 +187,7 @@ extension LoomView {
         guard playsHostedLayers, playbackActive else { return nil }
         if documentLayer != nil { return bounds }
         let viewport = visibleRect
-        guard showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible), !viewport.isEmpty, window?.isForeground == true, LoomHostedPlayback.shows(element, in: viewport, rect: { rect(of: $0) }) else { return nil }
+        guard showsFrames(ignoringOcclusion: LoomFrameClock.assumeVisible), !viewport.isEmpty, window?.isForeground == true, !LoomDocumentModal.covers(self), LoomHostedPlayback.shows(element, in: viewport, rect: { rect(of: $0) }) else { return nil }
         return viewport
     }
 
@@ -249,18 +249,19 @@ extension LoomView {
     func syncHostedLayers() {
         for mounted in mountedLayers where mounted.isCurrent { mounted.view.syncHost() }
         for mounted in mountedEmoji.values { mounted.plane.shownIn = isShown ? self : nil }
-        syncHostedPlayback()
+        refreshInlinePlayback()
     }
 
-    func syncHostedPlayback() {
+    func refreshInlinePlayback() {
         syncEmojiPlayback()
         let viewport = visibleRect
         var starts = hostedPace.starts(in: viewport, at: LoomHostMotion.now())
-        var waits = syncNativePlayback(in: viewport, &starts)
+        let isCovered = LoomDocumentModal.covers(self)
+        var waits = syncNativePlayback(in: viewport, isCovered: isCovered, &starts)
         for mounted in mountedLayers where mounted.isCurrent {
             mounted.setShown(documentLayer != nil ? playsHostedLayers : isShown)
             if mounted.isCurrent, mounted.hosted.playsMedia {
-                let plays = canPlay(mounted, in: viewport, dwell: starts.dwell), admitted = plays && admits(mounted, &starts, in: viewport)
+                let plays = canPlay(mounted, in: viewport, isCovered: isCovered, dwell: starts.dwell), admitted = plays && admits(mounted, &starts, in: viewport)
                 if !plays { mounted.visibleSince = 0 }
                 mounted.setPlayable(admitted)
                 if plays, !admitted { waits = true }
@@ -282,8 +283,8 @@ extension LoomView {
         return LoomLayerRaster.composed(hosted, over: document, scale: scale) ?? document
     }
 
-    private func canPlay(_ mounted: LoomMountedLayer, in viewport: CGRect, dwell: Double) -> Bool {
-        guard playsHostedLayers, playbackActive else { return false }
+    private func canPlay(_ mounted: LoomMountedLayer, in viewport: CGRect, isCovered: Bool, dwell: Double) -> Bool {
+        guard playsHostedLayers, playbackActive, !isCovered || mounted.hosted.playsInBackgroundWindow else { return false }
         if documentLayer != nil { return true }
         let element = mounted.element, ancestor = mounted.hosted.playbackVisibleAncestorID, plays = mounted.hosted.playsInBackgroundWindow || window?.isForeground == true
         guard !mounted.view.isHidden, !mounted.view.hosted.isHidden, mounted.layer?.isHidden == false else { return false }
@@ -335,7 +336,7 @@ public extension LoomView {
             hostedPace.isOn = newValue
             hostedPace.follower.map(removeScrollObserver)
             hostedPace.follower = newValue ? addScrollObserver { [weak self] in self?.hostedPace.note($0.scrollOffset, at: LoomHostMotion.now()) } : nil
-            syncHostedPlayback()
+            refreshInlinePlayback()
         }
     }
 
@@ -355,7 +356,7 @@ public extension LoomView {
         DispatchQueue.main.asyncAfter(deadline: .now() + LoomHostedPace.dwell + 0.02) { [weak self] in
             guard let self else { return }
             self.hostedPace.retries = false
-            self.syncHostedPlayback()
+            self.refreshInlinePlayback()
         }
     }
 }

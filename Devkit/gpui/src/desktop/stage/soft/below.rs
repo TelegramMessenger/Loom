@@ -54,7 +54,7 @@ fn read(s: &mut Stage, area: Bounds<Pixels>, step: f32, look: &impl Look) -> Opt
     let first = s.layering.fades.last().copied().unwrap_or(0);
     let items = s.frame.items.get(first..s.frame.items.len() - usize::from(casts_shadow(s, look)))?;
     let mut group = Group::collect(&area, items, first, &s.frame.stops, &s.layers.drawn, true)?;
-    s.layers.is_moving |= group.lacks_steps && !s.layers.read_areas[1].iter().any(|read| area.intersect(read) == area);
+    s.layers.is_moving |= group.lacks_steps && !s.layers.read_areas[1].iter().any(|(_, read)| area.intersect(read) == area);
     (group.bounds, group.fit_pixels, group.is_sharp) = (area, true, step == 1.);
     if group.is_sharp {
         group.step_letters(s.scale);
@@ -124,7 +124,8 @@ pub(in crate::desktop::stage) fn paint_below(s: &mut Stage, look: &impl Look) ->
         return false;
     }
     s.replay.lose();
-    s.layers.read_areas[0].push(area);
+    let end = if s.parts.is_open() { usize::MAX } else { s.frame.items.len() };
+    s.layers.read_areas[0].push((end, area));
     let Some(data) = read(s, area, step, look) else { return false };
     if look.opacity() < 1. && casts_shadow(s, look) {
         cut_shadow(s, look);
@@ -164,10 +165,12 @@ mod tests {
         stage::{
             STAGE, begin, end, expect_single_frame,
             layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end},
-            loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next, loom_path_again, loom_path_begin, loom_path_close, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_path_name, loom_quad, loom_shadow, rect,
+            loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next, loom_path_again, loom_path_begin, loom_path_close, loom_path_cycle, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_path_name, loom_path_stroke, loom_quad, loom_shadow, rect,
+            part::{loom_part_begin, loom_part_end},
             replay::{LoomStretch, loom_record_begin, loom_record_end, loom_replay, loom_replay_number},
             reset,
         },
+        window::staged_at,
     };
 
     fn start() {
@@ -265,6 +268,79 @@ mod tests {
         assert!(greens[1].0 < 40 && !greens[1].1);
         assert_eq!(greens[1], greens[2]);
         assert_eq!(STAGE.with_borrow(|s| [rect(0., 0., 60., 60.), rect(110., 0., 90., 90.)].map(|area| s.layers.reads(&area))), [true, false]);
+    }
+
+    #[test]
+    fn a_wheel_turns_by_itself_only_above_every_backdrop() {
+        let _guard = exclusive();
+        let wheel = || {
+            loom_path_begin();
+            loom_path_move(10., 10.);
+            loom_path_line(30., 30.);
+            assert!(loom_path_cycle([0xff0000ff; 2].as_slice().into(), staged_at(), 0.04));
+            loom_path_stroke(0xff0000ff, 3., 1, 1);
+        };
+        let in_round = || {
+            loom_round_begin();
+            wheel();
+            loom_round_end(-20., -20., 240., 240., 4., 4., 4., 4., false);
+        };
+        let in_fade = || {
+            loom_fade_begin();
+            wheel();
+            loom_fade_end(0.5);
+        };
+        let views: [(&dyn Fn(), [bool; 3]); 3] = [(&wheel, [true, true, false]), (&in_round, [true, true, false]), (&in_fade, [true; 3])];
+        for (view, (show, held)) in views.into_iter().enumerate() {
+            for (place, is_held) in held.into_iter().enumerate() {
+                start();
+                for step in 0..3 {
+                    if step > 0 {
+                        assert!(drop(0., 0., 60., 60.));
+                    }
+                    if step == place {
+                        show();
+                    }
+                }
+                assert_eq!(STAGE.with_borrow_mut(|s| s.end_cycles()).is_some(), is_held, "view {view} at {place}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_plays_by_itself_only_above_every_backdrop() {
+        let _guard = exclusive();
+        extern "C" fn square(_: u32, _: f64) -> f64 {
+            quad(10., 10., 20., 20., 0xff0000ff);
+            1.
+        }
+        let part = |show: &dyn Fn()| {
+            loom_part_begin();
+            show();
+            assert!(loom_part_end(1., square) > 0);
+        };
+        let full = || quad(10., 10., 20., 20., 0xff0000ff);
+        let reading = || {
+            full();
+            assert!(drop(0., 0., 60., 60.));
+        };
+        let shows: [(&dyn Fn(), [bool; 3]); 3] = [(&full, [false, false, true]), (&|| (), [false, false, true]), (&reading, [false; 3])];
+        for (show, (draw, played)) in shows.into_iter().enumerate() {
+            for (place, plays) in played.into_iter().enumerate() {
+                start();
+                for step in 0..3 {
+                    if step > 0 {
+                        assert!(drop(0., 0., 60., 60.));
+                    }
+                    if step == place {
+                        part(draw);
+                    }
+                }
+                let scene = end();
+                let stepped = scene.has_parts() && scene.step(staged_at() + 2.).is_some();
+                assert_eq!(stepped, plays, "show {show} at {place}");
+            }
+        }
     }
 
     #[test]

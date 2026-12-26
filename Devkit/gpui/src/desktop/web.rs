@@ -224,9 +224,9 @@ pub fn loom_web_set_background(id: u32, red: u8, green: u8, blue: u8) {
 }
 
 #[ffi_export]
-pub fn loom_web_place(id: u32, window: u64, area: WebArea, clip: WebArea) {
+pub fn loom_web_place(id: u32, window: u64, area: WebArea, clip: WebArea, scale: f64) {
     if let Some(page) = page(id) {
-        page.place(window, area.into(), clip.into());
+        page.place(window, area.into(), clip.into(), scale);
     }
 }
 
@@ -346,7 +346,7 @@ mod tests {
                 if let Some(window) = processes::find(handle).filter(|_| opened) {
                     let area = WebArea { x: INSET, y: INSET, width: 300, height: 200 };
                     loom_web_open(PAGE, name.as_ref(), c"".into(), c"".into(), true, false, false);
-                    loom_web_place(PAGE, handle, area, area);
+                    loom_web_place(PAGE, handle, area, area, f64::from(window.GetDpiForWindow()) / 96.);
                     let before = knows_its_place(&window, cx).await;
                     let flags = co::SWP::NOSIZE | co::SWP::NOACTIVATE | co::SWP::NOZORDER;
                     let moved = window.SetWindowPos(HwndPlace::None, POINT::with(400, 250), SIZE::default(), flags).is_ok();

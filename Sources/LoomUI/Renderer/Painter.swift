@@ -308,6 +308,15 @@ public final class Painter {
         expect(seconds)
     }
 
+    func play(_ draw: @escaping (Double) -> Double?) {
+        loom_part_begin()
+        let wait = draw(0), part = loom_part_end(wait ?? -1) { RenderWindows.parts[RenderWindows.current.id]?[$0]?($1) ?? -1 }
+        guard let wait else { return }
+        guard part > 0 else { return wait > 0 ? pace(wait) : again(1.0 / 60) }
+        RenderWindows.parts[RenderWindows.current.id, default: [:]][part] = draw
+        spoil()
+    }
+
     func expect(_ seconds: Double) {
         watch?.ask(in: seconds)
         if seconds > 0.05 { wake = min(wake ?? seconds, seconds) } else { paced = min(paced ?? seconds, seconds) }
@@ -1059,6 +1068,9 @@ public final class Painter {
         }
         var c = canvas
         c.t = place
+        #if LOOM_CAPTURE
+        watch?.sample(e, c.t.bounds(bounds), c.alpha)
+        #endif
         if look.isFrameOnly { return drawChildren(e, c, visible) }
         paint(e, look, nil, c, bounds, look.radii(e, frame.size), resting: c.place, visible)
     }
@@ -1156,6 +1168,9 @@ public final class Painter {
         let resting = c.place
         if let press = externalGlassPose(e, size: frame.size) { c.t = press.then(c.t) }
         let bounds = CGRect(origin: .zero, size: frame.size)
+        #if LOOM_CAPTURE
+        watch?.sample(e, c.t.bounds(bounds), c.alpha)
+        #endif
         let area = c.t.area(bounds)
         if !drawsGone, !isBetweenFrames, animations.matches(e), swapSide?.old == nil {
             spoil()

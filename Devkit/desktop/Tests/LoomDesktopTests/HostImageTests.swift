@@ -180,17 +180,12 @@ final class HostImageTests: LayerWindowTestCase {
     }
 
     private func shot(_ window: LoomViewWindow, _ steps: [String] = [], patience: Double = 60, during pause: @escaping () -> Void = {}) throws -> (picture: TestPNG.Picture, seconds: Double) {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         let saved = (Desktop.ahead, GlassHost.capturing, Desktop.pause, DesktopStage.picturePatience, LoomHostMotion.now)
-        defer {
-            (Desktop.ahead, GlassHost.capturing, Desktop.pause, DesktopStage.picturePatience, LoomHostMotion.now) = saved
-            try? FileManager.default.removeItem(at: file)
-        }
+        defer { (Desktop.ahead, GlassHost.capturing, Desktop.pause, DesktopStage.picturePatience, LoomHostMotion.now) = saved }
         let stage = try DesktopStage(window, title: "Shot"), start = Date()
         stage.show()
         (Desktop.pause, DesktopStage.picturePatience) = ({ _ in pause() }, patience)
-        XCTAssertTrue(try Desktop.run(stage.screen, Options(["shot.loom", "--scale", "2"] + steps + ["--shot", file.path])))
-        return (try XCTUnwrap(TestPNG.decode(Data(contentsOf: file))), Date().timeIntervalSince(start))
+        return (try XCTUnwrap(TestPNG.decode(pictureData(stage.screen, ["--scale", "2"] + steps))), Date().timeIntervalSince(start))
     }
 
     private let portraits = """

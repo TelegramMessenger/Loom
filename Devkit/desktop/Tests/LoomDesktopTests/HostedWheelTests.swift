@@ -7,24 +7,13 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-class HostedStageTestCase: XCTestCase {
-    var window: LoomViewWindow!
-    var stage: DesktopStage!
+class HostedStageTestCase: WindowStageTestCase {
     var hosted: [String: LoomView] = [:]
     var heard: [String] = []
 
-    override func setUpWithError() throws {
-        try super.setUpWithError()
-        DesktopStage.install()
-        window = LoomViewWindow(size: CGSize(width: 400, height: 300))
-        stage = try DesktopStage(window, title: "Loom")
-        stage.show()
-    }
-
     override func tearDown() {
-        Desktop.leaveStage()
-        (window, stage, hosted, heard) = (nil, nil, [:], [])
         super.tearDown()
+        (hosted, heard) = ([:], [])
     }
 }
 
@@ -67,9 +56,10 @@ final class HostedWheelTests: HostedStageTestCase {
         draw()
     }
 
-    private func lift() {
-        guard stage.endScroll(.ended) != true else { return }
-        _ = stage.screen.lift()
+    private func removePage() {
+        hosted["page"]?.removeFromSuperview()
+        hosted = [:]
+        draw(2)
     }
 
     private func listen(_ name: String, _ answer: Bool) throws {
@@ -84,14 +74,29 @@ final class HostedWheelTests: HostedStageTestCase {
         let rows = ["Text(\"row\").fillWidth().fillHeight().onTap { emit(\"tap\") }", "ZStack {}.background(\"clear\").fillWidth().fillHeight().onMenu { emit(\"menu\") }"]
         for (row, precise) in rows.flatMap({ [($0, false), ($0, true)] }) {
             let page = try self.page(["*": row])
-            for (_, view) in hosted where view !== hosted["page"] {
+            let root = try XCTUnwrap(hosted["page"])
+            for (_, view) in hosted where view !== root {
                 view.acceptsFocus = false
                 view.hostHitTest = { _, fallback in fallback() }
             }
+            func returnsToTop(line: UInt = #line, _ input: () -> Void) {
+                var offsets: [CGFloat] = []
+                root.onScroll = { offsets.append($0.scrollOffset.y) }
+                page.scrollOffset.y = 20
+                input()
+                draw(2)
+                XCTAssertEqual(offsets, [0], line: line)
+            }
+            returnsToTop { wheel(20, precise: precise) }
+            returnsToTop { root.scrollByUser(page, by: -20) }
+            returnsToTop { stage.screen.key("up", modifiers: 0) }
+            let pageScreen = try XCTUnwrap(root.surface as? Screen)
+            returnsToTop { pageScreen.click(CGPoint(x: 396, y: 1)) }
+            root.onScroll = nil
             for _ in 0..<30 { wheel(-20, precise: precise) }
             XCTAssertEqual(page.scrollOffset.y, 600)
             lift()
-            hosted["page"]?.removeFromSuperview()
+            root.removeFromSuperview()
             hosted = [:]
         }
     }
@@ -192,9 +197,7 @@ final class HostedWheelTests: HostedStageTestCase {
             XCTAssertEqual(page.scrollOffset.y, 303, first)
             XCTAssertEqual(list.scrollOffset.y, 20, first)
             lift()
-            hosted["page"]?.removeFromSuperview()
-            hosted = [:]
-            draw(2)
+            removePage()
         }
     }
 
@@ -208,9 +211,7 @@ final class HostedWheelTests: HostedStageTestCase {
             XCTAssertEqual(page.scrollOffset.y, 200)
             XCTAssertEqual(list.scrollOffset.y, 20)
             lift()
-            hosted["page"]?.removeFromSuperview()
-            hosted = [:]
-            draw(2)
+            removePage()
         }
     }
 
@@ -259,9 +260,7 @@ final class HostedWheelTests: HostedStageTestCase {
             XCTAssertEqual(asked, ["r0", "page"])
             XCTAssertEqual(page.scrollOffset.y, 20)
             lift()
-            hosted["page"]?.removeFromSuperview()
-            hosted = [:]
-            draw(2)
+            removePage()
         }
     }
 
@@ -307,9 +306,7 @@ final class HostedWheelTests: HostedStageTestCase {
             XCTAssertEqual(page.scrollOffset.y, 180)
             let heard = [.began] + [LoomEventPhase](repeating: .changed, count: 8) + [.ended]
             XCTAssertEqual(phases, ["r0": heard, "fallback": heard])
-            hosted["page"]?.removeFromSuperview()
-            hosted = [:]
-            draw(2)
+            removePage()
         }
     }
 
@@ -327,9 +324,7 @@ final class HostedWheelTests: HostedStageTestCase {
             monitor.cancel()
             XCTAssertEqual(phases.first, .began)
             XCTAssertEqual(phases.filter { $0 == .ended }.count, 1)
-            hosted["page"]?.removeFromSuperview()
-            hosted = [:]
-            draw(2)
+            removePage()
         }
     }
 
@@ -369,9 +364,7 @@ final class HostedWheelTests: HostedStageTestCase {
             wheel(-20)
             lift()
             XCTAssertEqual(phases, [.began, .changed, .changed, .ended])
-            hosted["page"]?.removeFromSuperview()
-            hosted = [:]
-            draw(2)
+            removePage()
         }
     }
 
@@ -417,6 +410,25 @@ final class HostedWheelTests: HostedStageTestCase {
             wheel(-20, precise: precise)
             XCTAssertEqual(heard, ["page"])
         }
+    }
+
+    func testAWheelAsksOnlyTheNativeViewsOfTheRowUnderIt() throws {
+        let view = try load("ZStack(alignment: .topLeading) { \(Self.list); Media(\"row\").fillWidth().fillHeight(); Media(\"cover\").fillWidth().fillHeight() }.fillWidth().fillHeight()", ["row": "Text(\"row\").onTap { emit(\"tap\") }.fillWidth().fillHeight()", "cover": "Text(\"cover\")"])
+        show(view)
+        hosted["cover"]?.passesThroughNonInteractive = true
+        draw(2)
+        for name in ["row", "cover"] {
+            let screen = try XCTUnwrap(hosted[name]?.surface as? Screen), isReached = try XCTUnwrap(screen.isReached)
+            screen.isReached = { [weak self] in
+                self?.heard.append(name)
+                return isReached($0)
+            }
+        }
+        wheel(-20, precise: false)
+        heard = []
+        wheel(-20, precise: false)
+        XCTAssertEqual(view.element(id: "list")?.scrollOffset.y, 40)
+        XCTAssertEqual(heard, ["row", "row"], "once to find the row and once for the page's own hover")
     }
 
     func testTheHostHandlerOfAHolderTakesTheWheelBeforeThePage() throws {

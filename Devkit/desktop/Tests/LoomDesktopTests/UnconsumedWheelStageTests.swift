@@ -6,7 +6,7 @@ import LoomNavigation
 import LoomUI
 import XCTest
 
-final class UnconsumedWheelStageTests: LayerWindowTestCase {
+final class UnconsumedWheelStageTests: WindowStageTestCase {
     private struct Heard: Equatable {
         var dy: CGFloat = 0
         var phase: LoomEventPhase = []
@@ -21,14 +21,13 @@ final class UnconsumedWheelStageTests: LayerWindowTestCase {
     override func setUpWithError() throws {
         try super.setUpWithError()
         HeldClock.catchUp()
-        try openWindow("Loom")
     }
 
     override func tearDown() {
+        super.tearDown()
         HeldClock.letGo()
         LoomHostMotion.onNeedsFrame = nil
         heard = []
-        super.tearDown()
     }
 
     private func show(_ source: String, frame area: CGRect? = nil) throws -> LoomView {
@@ -50,11 +49,6 @@ final class UnconsumedWheelStageTests: LayerWindowTestCase {
 
     private func hear(_ priority: HandlerPriority = .supreme, _ answer: @escaping (LoomInputEvent) -> KeyHandlerResult) {
         window.router.setPointer(.scroll, with: self, priority: priority, answer)
-    }
-
-    private func lift() {
-        guard stage.endScroll(.ended) != true else { return }
-        _ = stage.screen.lift()
     }
 
     private func wheel(_ dy: Float, precise: Bool) { scroll(100, 100, 0, dy, precise) }

@@ -219,11 +219,12 @@ extension LoomView {
             return
         }
         let windowVisible = LoomFrameClock.assumeVisible || window.occlusionState.contains(.visible)
-        let foregroundWindow = window.isForeground && windowVisible
+        let isCovered = LoomDocumentModal.covers(self)
+        let foregroundWindow = window.isForeground && windowVisible && !isCovered
         let background = !foregroundWindow && renderer.playsInBackgroundWindow && windowVisible
         let playbackWindow = foregroundWindow || background
         renderer.backgroundPlayback = background
-        guard playbackWindow || renderer.viewportPlaybackHosts.count > 0 else {
+        guard playbackWindow || !isCovered && renderer.viewportPlaybackHosts.count > 0 else {
             stopInlinePlayback()
             return
         }
@@ -235,7 +236,7 @@ extension LoomView {
         renderer.hostedStartBudget = starts.budget
         renderer.heldHostedStarts = false
         if !renderer.nativePlayback.isEmpty { updateNativePlayback(visible: playbackWindow ? visible : nil) }
-        renderer.updateInlinePlayback(visible: playbackWindow ? attachedViewport : nil, attachedViewport: attachedViewport)
+        renderer.updateInlinePlayback(visible: playbackWindow ? attachedViewport : nil, attachedViewport: isCovered ? nil : attachedViewport)
         if renderer.heldHostedStarts, !hostedPace.retries {
             hostedPace.retries = true
             DispatchQueue.main.asyncAfter(deadline: .now() + LoomHostedPace.dwell + 0.02) { [weak self] in
