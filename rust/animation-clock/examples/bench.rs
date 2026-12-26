@@ -53,7 +53,7 @@ struct Made {
     frames: Option<Rc<Frames>>,
 }
 
-fn make_change(rng: &mut Rng, layers: &[LayerId], index: usize, keyed: usize) -> Made {
+fn make_change(rng: &mut Rng, layers: &[LayerId], index: usize, keyed: usize, shared: usize, group: &mut Option<Timing>) -> Made {
     let layer = layers[index % layers.len()];
     let property = [Property::PositionX, Property::PositionY, Property::Opacity][(index / layers.len()) % 3];
     let duration = 4.0 + rng.unit() * 8.0;
@@ -77,6 +77,13 @@ fn make_change(rng: &mut Rng, layers: &[LayerId], index: usize, keyed: usize) ->
             Timing::new(Kind::Spring { mass: 1.0, stiffness, damping, spring_duration: duration }, duration, delay)
         }
     };
+    let timing = match group {
+        Some(first) if shared > 0 && !index.is_multiple_of(shared) => *first,
+        _ => {
+            *group = Some(timing);
+            timing
+        }
+    };
     let mut frames = None;
     if index < keyed {
         let count = 200;
@@ -96,13 +103,14 @@ fn commit(timeline: &mut Timeline, time: f64, made: &[Made], out: &mut Output) {
     timeline.commit(time, &changes, out);
 }
 
-fn scene(name: &str, animations: usize, keyed: usize, fps: f64, late: bool, churn: usize) {
+fn scene(name: &str, animations: usize, keyed: usize, fps: f64, late: bool, churn: usize, shared: usize) {
     let mut rng = Rng(0x9E3779B97F4A7C15);
     let mut timeline = Timeline::new();
     let layers: Vec<LayerId> = (0..(animations / 3).max(1)).map(|_| timeline.make_layer(LayerState::default())).collect();
     let (mut updates, mut completions) = (0, 0);
     let mut out = Output::default();
-    let first: Vec<Made> = (0..animations).map(|index| make_change(&mut rng, &layers, index, keyed)).collect();
+    let mut group = None;
+    let first: Vec<Made> = (0..animations).map(|index| make_change(&mut rng, &layers, index, keyed, shared, &mut group)).collect();
     commit(&mut timeline, 0.0, &first, &mut out);
     updates += out.updates.len();
     completions += out.completions.len();
@@ -123,7 +131,7 @@ fn scene(name: &str, animations: usize, keyed: usize, fps: f64, late: bool, chur
             let made: Vec<Made> = (0..churn)
                 .map(|_| {
                     let index = rng.below(animations);
-                    make_change(&mut rng, &layers, index, keyed)
+                    make_change(&mut rng, &layers, index, keyed, 0, &mut None)
                 })
                 .collect();
             commit(&mut timeline, now, &made, &mut out);
@@ -144,11 +152,12 @@ fn timed(body: impl FnOnce() -> f64) -> (f64, f64) {
 }
 
 fn main() {
-    scene("timeline 6000 anims 60fps", 6000, 0, 60.0, false, 0);
-    scene("timeline 6000 anims 120fps", 6000, 0, 120.0, false, 0);
-    scene("timeline 6000 anims 120fps late frames", 6000, 0, 120.0, true, 0);
-    scene("timeline 3000 anims, 300 with 200 keyframes, 120fps late", 3000, 300, 120.0, true, 0);
-    scene("timeline 6000 anims, 400 replaced every 4th frame, 120fps", 6000, 0, 120.0, false, 400);
+    scene("timeline 6000 anims 60fps", 6000, 0, 60.0, false, 0, 0);
+    scene("timeline 6000 anims 120fps", 6000, 0, 120.0, false, 0, 0);
+    scene("timeline 6000 anims 120fps late frames", 6000, 0, 120.0, true, 0, 0);
+    scene("timeline 3000 anims, 300 with 200 keyframes, 120fps late", 3000, 300, 120.0, true, 0, 0);
+    scene("timeline 6000 anims, in groups of 100 sharing a timing, 120fps", 6000, 0, 120.0, false, 0, 100);
+    scene("timeline 6000 anims, 400 replaced every 4th frame, 120fps", 6000, 0, 120.0, false, 400, 0);
     {
         let mut rng = Rng(77);
         let (mut pacer, mut costs, mut time, mut flips) = (FramePacer::default(), Vec::new(), 1.0, 0);

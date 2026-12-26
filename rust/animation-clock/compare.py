@@ -8,6 +8,7 @@ from pathlib import Path
 parser = argparse.ArgumentParser(description="Compare Rust and Swift animation clock results by the bits of every number.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
 parser.add_argument("--random", type=int, default=100_000, help="random cases per kind")
+parser.add_argument("--grouped", type=int, default=300_000, help="timeline cases whose commits hold several changes with one identical timing")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
@@ -231,9 +232,9 @@ def timing_token():
     return f"f {hexbits(tame(0.1, 3))} {hexbits(tame(-0.5, 0.9))} {hexbits(delay)}"
 
 
-def change_token(layers):
-    layer = rng.randrange(layers)
-    prop = rng.choice("xyo")
+def change_token(layers, timing=None, layer=None, prop=None):
+    layer = rng.randrange(layers) if layer is None else layer
+    prop = rng.choice("xyo") if prop is None else prop
     destination = tame(-300, 300) if prop != "o" else tame(-0.5, 1.5)
     if rng.random() < 0.03:
         destination = number(-1, 1)
@@ -252,7 +253,7 @@ def change_token(layers):
             parts = [rng.choice(["h", "l", "l", "i", "o", "b", "c " + " ".join(hexbits(v) for v in (tame(-0.1, 1.1), tame(-2, 2), tame(-0.1, 1.1), tame(-2, 2)))]) for _ in range(total)]
             segments = " ".join([str(total)] + parts)
     token = "n" if rng.random() < 0.3 else str(rng.randrange(1000))
-    return " ".join(filter(None, [str(layer), prop, hexbits(destination), timing_token(), str(len(frames)), flat, segments, token]))
+    return " ".join(filter(None, [str(layer), prop, hexbits(destination), timing or timing_token(), str(len(frames)), flat, segments, token]))
 
 
 def case_timeline():
@@ -269,6 +270,34 @@ def case_timeline():
             ops.append("r " + str(rng.randrange(layers)))
         else:
             changes = [change_token(layers) for _ in range(rng.choice([0, 1, 1, 2, 3, 6]))]
+            ops.append(" ".join(["c", hexbits(time), str(len(changes))] + changes))
+    return f"timeline {layers} {initial} {len(ops)} " + " ".join(ops)
+
+
+def playing_timing():
+    while True:
+        token = timing_token()
+        if token != "n":
+            return token
+
+
+def case_groups():
+    layers = rng.randint(3, 10)
+    initial = " ".join(hexbits(tame(-100, 100)) for _ in range(layers * 3))
+    ops, time = [], rng.choice([0.0, 5.0])
+    slots = [(layer, prop) for layer in range(layers) for prop in "xyo"]
+    shared = [playing_timing() for _ in range(rng.randint(1, 3))]
+    for _ in range(rng.randint(3, 16)):
+        pick = rng.random()
+        time += rng.choice([0.0, 0.016, 0.05, 0.3, 0.8, 2.0, 6.0])
+        if pick < 0.4:
+            ops.append("a " + hexbits(time))
+        elif pick < 0.5:
+            ops.append("r " + str(rng.randrange(layers)))
+        else:
+            timing = rng.choice(shared)
+            members = rng.sample(slots, rng.randint(1, min(len(slots), 12)))
+            changes = [change_token(layers, rng.choice([timing, timing, timing, playing_timing()]), layer, prop) for layer, prop in members]
             ops.append(" ".join(["c", hexbits(time), str(len(changes))] + changes))
     return f"timeline {layers} {initial} {len(ops)} " + " ".join(ops)
 
@@ -308,6 +337,7 @@ CASES = [case_timing, case_spring, case_bezier, case_settling, case_residual, ca
 lines = []
 for make in CASES:
     lines.extend(make() for _ in range(args.random))
+lines.extend(case_groups() for _ in range(args.grouped))
 rng.shuffle(lines)
 
 def run(program, inputs):

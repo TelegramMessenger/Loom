@@ -143,6 +143,7 @@ struct Track {
     hint: u32,
     layer: u32,
     property: Property,
+    group: u64,
 }
 
 impl Track {
@@ -150,8 +151,7 @@ impl Track {
         self.layer as usize * 3 + self.property.index()
     }
 
-    fn value(&mut self, time: f64) -> f64 {
-        let fraction = self.timing.progress(time - self.start);
+    fn value(&mut self, fraction: f64) -> f64 {
         let value = match &self.frames {
             None => self.from * (1.0 - fraction) + self.to * fraction,
             Some(frames) => interpolate(frames, &mut self.hint, (self.from, self.to), fraction),
@@ -180,6 +180,7 @@ pub struct Timeline {
     touched: Vec<u32>,
     valid: Vec<bool>,
     free: Vec<u32>,
+    groups: u64,
 }
 
 fn animates(from: f64, to: f64, duration: f64) -> bool {
@@ -289,6 +290,8 @@ impl Timeline {
             self.prepare(changes);
         }
         self.settle(now, !changes.is_empty(), out);
+        let mut group = 0;
+        let mut grouped = None;
         for (index, change) in changes.iter().enumerate() {
             let Some(layer) = self.resolve(change.layer) else {
                 finish(change.token, false, out);
@@ -305,6 +308,11 @@ impl Timeline {
             match change.timing {
                 Some(timing) if timing.duration > 0.0 && (change.frames.as_ref().is_some_and(|frames| !frames.keyframes.is_empty()) || animates(from, to, timing.duration)) => {
                     let end = (now + (timing.delay + timing.duration)).next_down().next_down();
+                    if grouped != Some(timing) {
+                        group = self.groups;
+                        self.groups += 1;
+                        grouped = Some(timing);
+                    }
                     self.tracks.push(Track {
                         timing,
                         start: now,
@@ -316,6 +324,7 @@ impl Timeline {
                         hint: 0,
                         layer: layer as u32,
                         property: change.property,
+                        group,
                     });
                     present(&mut self.layers, layer, change.property, from, out);
                 }
@@ -347,10 +356,19 @@ impl Timeline {
     fn settle(&mut self, now: f64, replacing: bool, out: &mut Output) {
         let Self { tracks, layers, last, starts, valid, .. } = self;
         let mut kept = 0;
+        let (mut known, mut fraction) = (u64::MAX, 0.0);
         for read in 0..tracks.len() {
             let track = &mut tracks[read];
             let done = now > track.start && now >= track.end;
-            let value = if done { track.to } else { track.value(now) };
+            let value = if done {
+                track.to
+            } else {
+                if known != track.group {
+                    fraction = track.timing.progress(now - track.start);
+                    known = track.group;
+                }
+                track.value(fraction)
+            };
             let slot = track.slot();
             if replacing && last[slot] != NONE && valid[last[slot] as usize] {
                 starts[slot] = value;

@@ -192,3 +192,26 @@ fn a_big_input_runs_on_a_small_stack() {
     });
     assert_eq!(run.unwrap().join().unwrap(), 0);
 }
+
+#[test]
+fn animations_sharing_a_timing_and_a_start_show_what_each_would_alone() {
+    let spring = Timing::spring(0.8, 0.3, 0.05);
+    let curve = Timing::new(Kind::Bezier(0.2, 0.9, 0.3, 1.2), 1.5, 0.0);
+    let timings = [spring, spring, spring, curve, curve, linear(2.0), curve, spring];
+    let mut timeline = Timeline::new();
+    let mut out = Output::default();
+    let layers: Vec<LayerId> = timings.iter().map(|_| timeline.make_layer(LayerState::default())).collect();
+    let starts = [0.0, 0.0, 0.1, 0.1, 0.1, 0.1, 0.0, 0.1];
+    for start in [0.0, 0.1] {
+        let changes: Vec<Change> = (0..timings.len()).filter(|&at| starts[at] == start).map(|at| move_to(layers[at], 1.0, timings[at], 0)).collect();
+        timeline.commit(start, &changes, &mut out);
+    }
+    for step in 1..60 {
+        let now = 0.1 + step as f64 * 0.05;
+        timeline.advance(now, &mut out);
+        for (at, layer) in layers.iter().enumerate() {
+            let shown = timeline.presentation(*layer, Property::PositionX).unwrap();
+            assert_eq!(shown.to_bits(), timings[at].progress(now - starts[at]).to_bits());
+        }
+    }
+}

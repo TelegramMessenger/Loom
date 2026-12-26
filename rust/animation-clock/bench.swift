@@ -32,24 +32,26 @@ func seconds(_ body: () -> Void) -> Double {
     return Double(d.components.seconds) + Double(d.components.attoseconds) / 1e18
 }
 
-func timeline(_ name: String, animations: Int, keyed: Int, fps: Double, late: Bool, churn: Int) {
+func timeline(_ name: String, animations: Int, keyed: Int, fps: Double, late: Bool, churn: Int, shared: Int = 0) {
     var rng = Rng(state: 0x9E3779B97F4A7C15)
     var updates = 0, completions = 0
     let timeline = LoomAnimationTimeline(render: { updates += $0.count })
     let layerCount = max(1, animations / 3)
     let layers = (0..<layerCount).map { _ in timeline.makeLayer() }
     let properties: [LoomAnimationProperty] = [.positionX, .positionY, .opacity]
+    var group: LoomAnimationTiming?
     func makeChange(_ transaction: inout LoomAnimationTimeline.Transaction, _ index: Int) {
         let layer = layers[index % layerCount], property = properties[(index / layerCount) % 3]
         let duration = 4 + rng.unit() * 8, delay = rng.unit() * 0.5
         let kind = rng.below(10)
-        let timing: LoomAnimationTiming
+        var timing: LoomAnimationTiming
         switch kind {
         case 0, 1, 2, 3: timing = LoomAnimationTiming(kind: .timing(["easeInOut", "easeIn", "easeOut", "default", "linear"][kind]), duration: duration, delay: delay)
         case 4, 5: timing = LoomAnimationTiming(kind: .bezier(rng.unit(), rng.unit() * 2 - 0.5, rng.unit(), rng.unit() * 2 - 0.5), duration: duration, delay: delay)
         case 6, 7: timing = .spring(response: 1 + rng.unit() * 3, bounce: rng.unit() * 0.6, delay: delay)
         default: timing = LoomAnimationTiming(kind: .spring(mass: 1, stiffness: 80 + rng.unit() * 200, damping: 5 + rng.unit() * 20, springDuration: duration), duration: duration, delay: delay)
         }
+        if shared > 0, index % shared != 0, let first = group { timing = first } else { group = timing }
         var frames: [LoomAnimationKeyframe] = []
         var segments: [StrokeKeyframes.Segment]?
         if index < keyed {
@@ -86,6 +88,7 @@ if mode == "bench" {
     timeline("timeline 6000 anims 120fps", animations: 6000, keyed: 0, fps: 120, late: false, churn: 0)
     timeline("timeline 6000 anims 120fps late frames", animations: 6000, keyed: 0, fps: 120, late: true, churn: 0)
     timeline("timeline 3000 anims, 300 with 200 keyframes, 120fps late", animations: 3000, keyed: 300, fps: 120, late: true, churn: 0)
+    timeline("timeline 6000 anims, in groups of 100 sharing a timing, 120fps", animations: 6000, keyed: 0, fps: 120, late: false, churn: 0, shared: 100)
     timeline("timeline 6000 anims, 400 replaced every 4th frame, 120fps", animations: 6000, keyed: 0, fps: 120, late: false, churn: 400)
     do {
         var rng = Rng(state: 77)
