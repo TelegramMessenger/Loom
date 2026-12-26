@@ -81,26 +81,7 @@ impl<'a> Builder<'a> {
         Some(target)
     }
 
-    pub fn draw_masked(
-        &mut self,
-        e: usize,
-        target: usize,
-        space: Transform,
-        draw: impl FnOnce(&mut Self) -> Result<(), Error>,
-    ) -> Result<(), Error> {
-        let previous = self.masked;
-        let start = self.c.nodes.len();
-        self.masked = Some(e);
-        let result = draw(self).and_then(|()| {
-            self.masked = None;
-            let mode = self.mask_mode(e);
-            self.apply_mask(target, start, space, mode)
-        });
-        self.masked = previous;
-        result
-    }
-
-    fn apply_mask(
+    pub fn apply_mask(
         &mut self,
         target: usize,
         start: usize,
@@ -251,7 +232,7 @@ impl<'a> Builder<'a> {
         Ok((outline, outline.inset(-edge, -edge)))
     }
 
-    fn mask_mode(&mut self, e: usize) -> Option<String> {
+    pub fn mask_mode(&mut self, e: usize) -> Option<String> {
         if self.tree[e].attrs.others.contains_key("mask-mode") {
             self.warn("mask-mode is only read from the style attribute");
             return None;

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::attributes::Name;
 use crate::build::Builder;
@@ -7,6 +8,7 @@ use crate::geometry::{Rect, Transform, max, min};
 use crate::gradients::box_fraction;
 use crate::style::{Style, fraction};
 use crate::vector::{Effect, MAX_SHADOWS, Node, Shadow};
+use crate::walk::{Task, Visit};
 use crate::xml::Element;
 use crate::{Error, WORK_LIMIT, error, numbers, text};
 
@@ -654,33 +656,40 @@ impl<'a> Builder<'a> {
     pub fn draw_filtered(
         &mut self,
         e: usize,
-        filters: &[Filter],
+        filters: Vec<Filter>,
         root: bool,
-        style: &Style,
+        style: &Rc<Style>,
         place: Transform,
         opacity: f32,
         clips: &[i32],
     ) -> Result<(), Error> {
         let used: Vec<i32> = clips.iter().copied().filter(|&c| c >= 0).collect();
         let mut groups = Vec::new();
-        let result =
-            self.filtered_content(e, filters, root, style, place, opacity, &used, &mut groups);
-        for &group in groups.iter().rev() {
-            self.close_group(group);
-        }
-        result
+        let opened = self.open_filter_groups(&used, place, opacity, &mut groups);
+        let start = self.c.nodes.len();
+        self.work.push(Task::Filtered {
+            filters,
+            groups,
+            start,
+            place,
+        });
+        opened?;
+        self.filtered = Some(e);
+        self.work.push(Task::Visit(Visit {
+            e,
+            root,
+            parent: Rc::clone(style),
+            pending: Transform::IDENTITY,
+            extra: Transform::IDENTITY,
+        }));
+        Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn filtered_content(
+    fn open_filter_groups(
         &mut self,
-        e: usize,
-        filters: &[Filter],
-        root: bool,
-        style: &Style,
+        used: &[i32],
         place: Transform,
         opacity: f32,
-        used: &[i32],
         groups: &mut Vec<usize>,
     ) -> Result<(), Error> {
         for index in 0..used.len().max(1) {
@@ -696,19 +705,10 @@ impl<'a> Builder<'a> {
             groups.push(self.c.nodes.len());
             self.c.nodes.push(group);
         }
-        let start = self.c.nodes.len();
-        self.filtered = Some(e);
-        self.element(e, root, style, Transform::IDENTITY, Transform::IDENTITY)?;
-        self.filtered = None;
-        for filter in filters {
-            if self.c.nodes.len() > start {
-                self.apply_filter(filter, start, place)?;
-            }
-        }
         Ok(())
     }
 
-    fn apply_filter(
+    pub fn apply_filter(
         &mut self,
         filter: &Filter,
         start: usize,

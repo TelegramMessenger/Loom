@@ -8,6 +8,7 @@ use crate::style::{Paint as SvgPaint, Style};
 use crate::stylesheet::{self, Sheet};
 use crate::transform::aspect;
 use crate::vector::{Content, Limits, Node};
+use crate::walk::Task;
 use crate::xml::{self, Element};
 use crate::{Error, WORK_LIMIT, error, numbers, text};
 
@@ -57,6 +58,7 @@ pub(crate) struct Builder<'a> {
     pub visit_limit: i64,
     pub visit_budget: i64,
     pub steps: usize,
+    pub work: Vec<Task>,
 }
 
 impl<'a> Builder<'a> {
@@ -95,6 +97,7 @@ impl<'a> Builder<'a> {
             visit_limit,
             visit_budget: visit_limit,
             steps: 0,
+            work: Vec::new(),
         }
     }
 

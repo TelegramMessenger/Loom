@@ -21,6 +21,7 @@ mod tables;
 mod text;
 mod transform;
 pub mod vector;
+mod walk;
 mod xml;
 
 use std::fmt;

@@ -7,6 +7,7 @@ use crate::path::PathSink;
 use crate::style::{Style, fraction, is_inherit, keyword};
 use crate::transform::{aspect, fit};
 use crate::vector::{Clip, Node, Paint, Verb};
+use crate::walk::{Group, Task, Visit};
 use crate::xml::Element;
 use crate::{Error, error, numbers, text};
 
@@ -77,14 +78,14 @@ impl<'a> Builder<'a> {
             .or(first)
     }
 
-    pub fn element(
-        &mut self,
-        e: usize,
-        root: bool,
-        parent: &Style,
-        pending: Transform,
-        extra: Transform,
-    ) -> Result<(), Error> {
+    pub fn visit(&mut self, visit: Visit) -> Result<(), Error> {
+        let Visit {
+            e,
+            root,
+            parent,
+            pending,
+            extra,
+        } = visit;
         self.spend_visit(1)?;
         let name = self.tree[e].name.clone();
         if IGNORED.contains(&name.as_ref()) || !self.tree[e].is_for_english() {
@@ -103,11 +104,12 @@ impl<'a> Builder<'a> {
             return Ok(());
         }
         let font_size = self.font_size;
-        let style = self.inherit(parent, &p, root);
+        let style = self.inherit(&parent, &p, root);
+        if style.font_size != font_size {
+            self.work.push(Task::Font(font_size));
+        }
         self.font_size = style.font_size;
-        let result = self.styled(e, &name, &mut p, root, parent, style, pending, extra);
-        self.font_size = font_size;
-        result
+        self.styled(e, &name, &mut p, root, &parent, style, pending, extra)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -117,7 +119,7 @@ impl<'a> Builder<'a> {
         name: &str,
         p: &mut Rc<Attributes<'a>>,
         root: bool,
-        parent: &Style,
+        parent: &Rc<Style>,
         style: Style,
         pending: Transform,
         extra: Transform,
@@ -146,10 +148,22 @@ impl<'a> Builder<'a> {
             && self.masked != Some(e)
             && let Some(target) = p.get(Name::Mask).and_then(|mask| self.mask_reference(mask))
         {
-            let space = local.then(pending);
-            return self.draw_masked(e, target, space, |builder| {
-                builder.element(e, root, parent, pending, extra)
+            self.work.push(Task::Masked {
+                e,
+                target,
+                space: local.then(pending),
+                previous: self.masked,
+                start: self.c.nodes.len(),
             });
+            self.masked = Some(e);
+            self.work.push(Task::Visit(Visit {
+                e,
+                root,
+                parent: Rc::clone(parent),
+                pending,
+                extra,
+            }));
+            return Ok(());
         }
         let opacity = if filtered {
             1.0
@@ -166,12 +180,13 @@ impl<'a> Builder<'a> {
             .iter()
             .chain([&clip])
             .any(|&c| c >= 0 && !self.c.clips[c as usize].user_space);
-        self.box_clip_depth += usize::from(boxed);
-        let result = self.clipped(
+        if boxed {
+            self.box_clip_depth += 1;
+            self.work.push(Task::Boxed);
+        }
+        self.clipped(
             e, name, p, root, parent, style, pending, local, filtered, opacity, clip, &outer,
-        );
-        self.box_clip_depth -= usize::from(boxed);
-        result
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -181,9 +196,9 @@ impl<'a> Builder<'a> {
         name: &str,
         p: &mut Rc<Attributes<'a>>,
         root: bool,
-        parent: &Style,
+        parent: &Rc<Style>,
         style: Style,
-        pending: Transform,
+        mut pending: Transform,
         mut local: Transform,
         filtered: bool,
         opacity: f32,
@@ -202,7 +217,7 @@ impl<'a> Builder<'a> {
             }
             .then(pending);
             let clips: Vec<i32> = outer.iter().copied().chain([clip]).collect();
-            return self.draw_filtered(e, &filters, root, parent, place, opacity, &clips);
+            return self.draw_filtered(e, filters, root, parent, place, opacity, &clips);
         }
         let viewport = self.viewport;
         let mut visible = None;
@@ -218,24 +233,31 @@ impl<'a> Builder<'a> {
             without_position(p);
         }
         let mut groups = Vec::new();
-        let result = self.drawn(
-            e,
-            name,
-            p,
-            style,
-            pending,
-            local,
-            visible,
-            opacity,
-            clip,
-            outer,
-            &mut groups,
-        );
-        for &group in groups.iter().rev() {
-            self.close_group(group);
+        let opened = self.open_clip_groups(outer, &mut local, &mut pending, &mut groups);
+        if !groups.is_empty() || self.viewport != viewport {
+            self.work.push(Task::Closing { groups, viewport });
         }
-        self.viewport = viewport;
-        result
+        opened?;
+        self.drawn(e, name, p, style, pending, local, visible, opacity, clip)
+    }
+
+    fn open_clip_groups(
+        &mut self,
+        outer: &[i32],
+        local: &mut Transform,
+        pending: &mut Transform,
+        groups: &mut Vec<usize>,
+    ) -> Result<(), Error> {
+        for &clip in outer {
+            self.spend()?;
+            let mut n = Node::group();
+            n.transform = self.add_transform(local.then(*pending));
+            n.clip = clip;
+            groups.push(self.c.nodes.len());
+            self.c.nodes.push(n);
+            (*local, *pending) = (Transform::IDENTITY, Transform::IDENTITY);
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -245,23 +267,12 @@ impl<'a> Builder<'a> {
         name: &str,
         p: &Attributes<'a>,
         style: Style,
-        mut pending: Transform,
-        mut local: Transform,
+        pending: Transform,
+        local: Transform,
         visible: Option<Rect>,
         opacity: f32,
         clip: i32,
-        outer: &[i32],
-        groups: &mut Vec<usize>,
     ) -> Result<(), Error> {
-        for &clip in outer {
-            self.spend()?;
-            let mut n = Node::group();
-            n.transform = self.add_transform(local.then(pending));
-            n.clip = clip;
-            groups.push(self.c.nodes.len());
-            self.c.nodes.push(n);
-            (local, pending) = (Transform::IDENTITY, Transform::IDENTITY);
-        }
         match name {
             "g" | "svg" | "a" | "switch" => {
                 if name == "a" {
@@ -273,33 +284,28 @@ impl<'a> Builder<'a> {
                 } else {
                     self.tree[e].children.clone()
                 };
-                if opacity < 1.0 || clip >= 0 {
+                let placed = local.then(pending);
+                let (index, inner) = if opacity < 1.0 || clip >= 0 {
                     self.spend()?;
                     let index = self.c.nodes.len();
                     let mut n = Node::group();
-                    n.transform = self.add_transform(local.then(pending));
+                    n.transform = self.add_transform(placed);
                     n.opacity = opacity;
                     n.clip = clip;
                     self.c.nodes.push(n);
-                    for child in children {
-                        self.element(
-                            child,
-                            false,
-                            &style,
-                            Transform::IDENTITY,
-                            Transform::IDENTITY,
-                        )?;
-                    }
-                    self.close_group(index);
+                    (Some(index), Transform::IDENTITY)
                 } else {
-                    let t = local.then(pending);
-                    for child in children {
-                        self.element(child, false, &style, t, Transform::IDENTITY)?;
-                    }
-                }
-                if let Some(visible) = visible {
-                    self.clip_contents(start, visible, local.then(pending))?;
-                }
+                    (None, placed)
+                };
+                self.work.push(Task::Group(Box::new(Group {
+                    index,
+                    start,
+                    visible: visible.map(|visible| (visible, placed)),
+                    children,
+                    next: 0,
+                    style: Rc::new(style),
+                    pending: inner,
+                })));
                 Ok(())
             }
             "use" => self.use_element(e, p, &style, local, pending, opacity, clip),
