@@ -13,6 +13,9 @@ version = "0.1.0"
 [[package]]
 name = "loom-compiler"
 version = "0.1.0"
+dependencies = [
+ "loom-regex",
+]
 
 [[package]]
 name = "loom-game"
@@ -24,6 +27,10 @@ version = "0.1.0"
 
 [[package]]
 name = "loom-physics"
+version = "0.1.0"
+
+[[package]]
+name = "loom-regex"
 version = "0.1.0"
 
 [[package]]

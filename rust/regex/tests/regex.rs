@@ -1,0 +1,173 @@
+use loom_regex::{Cache, Filter, INPUT_LIMIT, evaluation_cost, extract, find_all, matches, problem};
+
+const TRIM: &str = r"[\p{L}\p{M}\p{N}]((.|\n|\r)*[\p{L}\p{M}\p{N}])?";
+
+fn all<'a>(text: &'a str, pattern: &str) -> Vec<&'a str> {
+    find_all(text, pattern, 64, 0).unwrap()
+}
+
+#[test]
+fn matches_anywhere_in_the_text() {
+    for (text, pattern, expected) in [
+        ("say hello", "hello", true),
+        ("say hello", "^hello", false),
+        ("tab\tend", r"\s", true),
+        ("abc", "a{2}", false),
+        ("aab", "^a{2}b$", true),
+        ("#12ABEF", "^#[0-9A-F]{6}$", true),
+        ("name@example.com", r"^[^@\s]+@[a-z.]+$", true),
+        ("a\nb", "a.b", false),
+        ("a\nb", r"a\nb", true),
+        ("", "", true),
+        ("x", "(a|b)*c?x$", true),
+        ("catalog", r"\bcat\b", false),
+        ("a cat.", r"\bcat\b", true),
+        ("catalog", r"\Bal\B", true),
+    ] {
+        assert_eq!(matches(text, pattern), Some(expected), "{pattern} on {text}");
+    }
+}
+
+#[test]
+fn finds_the_first_and_longest_repetition() {
+    assert_eq!(all("a1 b22 c333", r"\d+"), ["1", "22", "333"]);
+    assert_eq!(all("aaa", "a*"), ["aaa", ""]);
+    assert_eq!(all("ab", "x*"), ["", "", ""]);
+    assert_eq!(all("abcd", "ab|abcd"), ["ab"]);
+    assert_eq!(all("aaaaa", "a{2,3}"), ["aaa", "aa"]);
+    assert_eq!(all("one, two", TRIM), ["one, two"]);
+    assert_eq!(extract("  two words  ", TRIM, 0), Some("two words"));
+}
+
+#[test]
+fn returns_the_requested_group() {
+    assert_eq!(extract("key=value; k2=v2", r"(\w+)=(\w+)", 2), Some("value"));
+    assert_eq!(find_all("key=value; k2=v2", r"(\w+)=(\w+)", 32, 2), Some(vec!["value", "v2"]));
+    assert_eq!(extract("aab", "(a)*b", 1), Some("a"));
+    assert_eq!(extract("bx", "(x)*", 1), None);
+    assert_eq!(find_all("bx", "(x)*", 32, 1), Some(vec!["x"]));
+    assert_eq!(extract("abc", "(a|b*)*c", 1), Some(""));
+    assert_eq!(find_all("aXbX", "(a)X|bX", 32, 1), Some(vec!["a"]));
+    assert_eq!(find_all("ab", "(a)b", 32, 2), Some(vec![]));
+}
+
+#[test]
+fn reads_whole_characters() {
+    assert_eq!(all("Привет, мир! e\u{301}te\u{301}", r"[\p{L}\p{M}]+"), ["Привет", "мир", "e\u{301}te\u{301}"]);
+    assert_eq!(all("😀😎🙂", "."), ["😀", "😎", "🙂"]);
+    assert_eq!(all("a😀b", r"\P{L}"), ["😀"]);
+    assert_eq!(all("ё٣²", r"\p{N}"), ["٣", "²"]);
+    assert_eq!(all("жук", "[а-ж]"), ["ж"]);
+    assert_eq!(all("жук", r"\w"), [""; 0]);
+    assert_eq!(matches("👨\u{200d}👩", "^..$"), Some(false));
+    assert_eq!(matches("👨\u{200d}👩", "^...$"), Some(true));
+}
+
+#[test]
+fn refuses_what_is_over_a_limit() {
+    let long = "a".repeat(INPUT_LIMIT);
+    assert_eq!(matches("a", &"a".repeat(128)), Some(false));
+    assert_eq!(matches("a", &"a".repeat(129)), None);
+    assert_eq!(matches(&long, "a"), Some(true));
+    assert_eq!(matches(&(long.clone() + "a"), "a"), None);
+    assert_eq!(matches(&long, &"a".repeat(14)), Some(true));
+    assert_eq!(matches(&long, &"a".repeat(15)), None);
+    assert_eq!(matches("a", "a{128}"), Some(false));
+    assert_eq!(matches("a", "a{129}"), None);
+    assert_eq!(matches(&"a".repeat(507), "a{128}"), Some(true));
+    assert_eq!(matches(&"a".repeat(508), "a{128}"), None);
+    assert_eq!(matches("a", &("(".repeat(16) + "a" + &")".repeat(16))), Some(true));
+    assert_eq!(matches("a", &("(".repeat(17) + "a" + &")".repeat(17))), None);
+}
+
+#[test]
+fn refuses_groups_and_matches_over_the_limit() {
+    let nine = "(a)".repeat(9);
+    assert_eq!(extract("aaaaaaaaa", &nine, 8), Some("a"));
+    for group in [-1, 9, i64::MAX, i64::MIN] {
+        assert_eq!(extract("aaaaaaaaa", &nine, group), None);
+        assert_eq!(find_all("aaaaaaaaa", &nine, 1, group), None);
+    }
+    for (limit, count) in [(i64::MIN, 1), (0, 1), (63, 63), (64, 64), (65, 64), (i64::MAX, 64)] {
+        assert_eq!(find_all(&"a".repeat(100), "a", limit, 0).unwrap().len(), count);
+    }
+}
+
+#[test]
+fn stops_when_the_work_is_used_up() {
+    let long = "a".repeat(INPUT_LIMIT);
+    for (text, pattern, count) in
+        [(&long[..], "a*b|a", 6), (&long, "(a*b)|a", 7), (&long, "(a?)*b|a", 3), (&long[..300], "(a?)*b|a", 25)]
+    {
+        assert_eq!(all(text, pattern).len(), count, "{pattern}");
+    }
+    assert_eq!(all(&(long[..4000].to_string() + "b"), "(a*)*b").len(), 1);
+}
+
+#[test]
+fn counts_the_cost_of_the_expanded_pattern() {
+    assert_eq!(evaluation_cost(7, "^#[0-9A-F]{6}$"), 8 * 52);
+    assert_eq!(evaluation_cost(7, "abc"), 32);
+    assert_eq!(evaluation_cost(7, "a{2"), 32);
+    assert_eq!(evaluation_cost(4096, &"a".repeat(15)), 0);
+    assert_eq!(evaluation_cost(4097, "a"), 0);
+    assert_eq!(evaluation_cost(1, &"a".repeat(129)), 0);
+}
+
+#[test]
+fn says_what_is_wrong_with_a_pattern() {
+    for (pattern, expected) in [
+        ("a+?", "a lazy repetition is not supported (character 3)"),
+        ("a++", "a possessive repetition is not supported (character 3)"),
+        ("a{2}{3}", "two repetitions in a row are not supported (character 5)"),
+        ("*a", "* has nothing to repeat (character 1)"),
+        ("a{x}", r"a count is written {2}, {2,} or {2,5}, and a { as text \\{ (character 2)"),
+        ("a}", r"a } as text is written \\} (character 2)"),
+        ("(?=a)", "looking ahead is not supported (character 1)"),
+        ("(?i)a", "flags such as (?i) are not supported (character 1)"),
+        ("(?:a)", "groups without a capture (?:…) are not supported, write (…) (character 1)"),
+        ("é(a", "a ( has no ) (character 2)"),
+        ("a)", "a ) has no ( (character 2)"),
+        ("[]", r"a class needs a character, and a ] in it is written \\] (character 1)"),
+        ("[b-a]", "a range in a class goes from a lower to a higher character (character 4)"),
+        ("[a", "a [ has no ] (character 1)"),
+        (r"[\D]", r"\\D is not supported in a class, for any character write (.|\\n|\\r) (character 2)"),
+        (r"\p{Lu}", r"only \\p{L}, \\p{M} and \\p{N} are supported (character 1)"),
+        (r"(a)\1", r"references such as \\1 are not supported (character 4)"),
+        (r"\q", r"\\q is not supported (character 1)"),
+        (r"\é", "é needs no backslash (character 1)"),
+        (r"a\", "a backslash at the end stands for nothing (character 2)"),
+        ("a{129}", r"a count is written {2}, {2,} or {2,5}, and a { as text \\{ (character 2)"),
+        ("(ab){64}", "its counts make it longer than 128 bytes"),
+    ] {
+        assert_eq!(problem(pattern).as_deref(), Some(expected), "{pattern}");
+        assert_eq!(matches("a", pattern), None, "{pattern}");
+    }
+    assert_eq!(problem(&"a".repeat(129)).as_deref(), Some("it is longer than 128 bytes"));
+    assert_eq!(problem(TRIM), None);
+}
+
+#[test]
+fn a_cache_changes_no_result() {
+    let cache = Cache::default();
+    for _ in 0..2 {
+        for index in 0..200 {
+            let (text, pattern) = (format!("x{index}y"), format!("{index}(y)"));
+            assert_eq!(cache.matches(&text, &pattern), Some(true));
+            assert_eq!(cache.extract(&text, &pattern, 0), Some(&text[1..]));
+            assert_eq!(cache.find_all(&text, &pattern, 9, 1), Some(vec!["y"]));
+            assert_eq!(cache.matches(&text, "("), None);
+        }
+    }
+}
+
+#[test]
+fn a_filter_reads_the_whole_text() {
+    let digits = Filter::new("[0-9]").unwrap();
+    assert!(digits.matches(&"0123456789".repeat(400)) && digits.matches(""));
+    assert!(!digits.matches("12a4") && !digits.matches("1234٣"));
+    let pairs = Filter::new("ab|c").unwrap();
+    assert!(pairs.matches("abcab") && !pairs.matches("aba"));
+    assert!(digits.admits(INPUT_LIMIT) && !digits.admits(INPUT_LIMIT + 1));
+    assert!(Filter::new("[").is_none());
+}
