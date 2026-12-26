@@ -1,5 +1,7 @@
-use crate::vector::{Limits, Picture};
-use std::collections::HashSet;
+use crate::vector::{Kept, Limits, Picture};
+use std::borrow::Cow;
+use std::hash::{BuildHasher, RandomState};
+use std::sync::OnceLock;
 
 pub const MAGIC: &[u8; 4] = b"LVT2";
 pub const MAX_ENTRIES: usize = 16_384;
@@ -60,8 +62,49 @@ pub fn encode(entries: &[Entry]) -> Result<Vec<u8>, String> {
 
 pub struct Table {
     bytes: Vec<u8>,
-    starts: Vec<u32>,
+    places: Vec<Place>,
+    index: Index,
     limits: Limits,
+}
+
+struct Place {
+    start: u32,
+    kept: OnceLock<Option<Box<Kept>>>,
+}
+
+struct Index {
+    slots: Vec<u32>,
+    seed: u64,
+}
+
+fn hash(name: &[u8], seed: u64) -> u64 {
+    let end = name.last_chunk().copied().unwrap_or_else(|| {
+        let mut short = [0; 8];
+        short[..name.len()].copy_from_slice(name);
+        short
+    });
+    name.as_chunks().0.iter().chain([&end]).fold(seed ^ name.len() as u64, |hash, word| {
+        let product = u128::from(hash ^ u64::from_le_bytes(*word)) * 0x9e37_79b9_7f4a_7c15;
+        (product >> 64) as u64 ^ product as u64
+    })
+}
+
+impl Index {
+    fn find(&self, name: &[u8], is_same: impl Fn(usize) -> bool) -> Result<usize, (usize, u32)> {
+        let hash = hash(name, self.seed);
+        let mark = (hash >> 32) as u32 & !0xffff;
+        let mut slot = hash as usize & (self.slots.len() - 1);
+        loop {
+            let place = (self.slots[slot] & 0xffff) as usize;
+            if place == 0 {
+                return Err((slot, mark));
+            }
+            if self.slots[slot] & !0xffff == mark && is_same(place - 1) {
+                return Ok(place - 1);
+            }
+            slot = (slot + 1) & (self.slots.len() - 1);
+        }
+    }
 }
 
 fn split(bytes: &[u8]) -> Option<(&[u8], u8, &[u8])> {
@@ -87,12 +130,14 @@ impl Table {
         if count > MAX_ENTRIES {
             return Err("too many vectors".into());
         }
-        let mut starts = Vec::with_capacity(count);
-        let mut seen = HashSet::new();
-        let (mut at, mut last): (usize, &[u8]) = (8, b"");
+        let mut places: Vec<Place> = Vec::with_capacity(count);
+        let mut index = Index { slots: vec![0; (count * 2).next_power_of_two()], seed: RandomState::new().hash_one(0) };
+        let mut at = 8;
         for _ in 0..count {
             let (name, scaling, picture) =
                 split(&bytes[at..]).filter(|(name, ..)| !name.is_empty()).ok_or("truncated name")?;
+            let size = 6 + name.len() + picture.len();
+            let name = plain_name(name);
             let name = std::str::from_utf8(name).ok().filter(|name| is_valid_name(name)).ok_or("bad vector name")?;
             if scaling > Scaling::Raster as u8 {
                 return Err(format!("bad scaling for {name}"));
@@ -100,42 +145,44 @@ impl Table {
             if picture.is_empty() {
                 return Err(format!("truncated vector {name}"));
             }
-            if name.as_bytes() <= last && seen.is_empty() {
-                seen.extend(starts.iter().map(|start| name_at(&bytes, *start)));
-            }
-            if !seen.is_empty() && !seen.insert(name.as_bytes()) {
+            let Err((slot, mark)) =
+                index.find(name.as_bytes(), |place| name_at(&bytes, places[place].start) == name.as_bytes())
+            else {
                 return Err(format!("duplicate vector name {name}"));
-            }
-            last = name.as_bytes();
-            starts.push(at as u32);
-            at += 6 + name.len() + picture.len();
+            };
+            places.push(Place { start: at as u32, kept: OnceLock::new() });
+            index.slots[slot] = mark | places.len() as u32;
+            at += size;
         }
         if at != bytes.len() {
             return Err("trailing bytes".into());
         }
-        if !seen.is_empty() {
-            drop(seen);
-            starts.sort_unstable_by_key(|start| name_at(&bytes, *start));
-        }
-        Ok(Self { bytes, starts, limits })
+        Ok(Self { bytes, places, index, limits })
     }
 
     pub fn len(&self) -> usize {
-        self.starts.len()
+        self.places.len()
     }
 
     pub fn is_empty(&self) -> bool {
-        self.starts.is_empty()
+        self.places.is_empty()
     }
 
-    pub fn names(&self) -> impl ExactSizeIterator<Item = &str> {
-        self.starts.iter().map(|start| std::str::from_utf8(name_at(&self.bytes, *start)).unwrap_or_default())
+    pub fn names(&self) -> Vec<&str> {
+        let name = |place: &Place| std::str::from_utf8(name_at(&self.bytes, place.start)).unwrap_or_default();
+        let mut names: Vec<_> = self.places.iter().map(name).collect();
+        names.sort_unstable();
+        names
     }
 
-    fn find(&self, name: &str) -> Option<(u8, &[u8])> {
-        let name = name.replace('\u{212a}', "K");
-        let place = self.starts.binary_search_by_key(&name.as_bytes(), |start| name_at(&self.bytes, *start)).ok()?;
-        split(&self.bytes[self.starts[place] as usize..]).map(|(_, scaling, picture)| (scaling, picture))
+    fn find(&self, name: &str) -> Option<usize> {
+        let plain = if name.is_ascii() { Cow::Borrowed(name) } else { name.replace('\u{212a}', "K").into() };
+        let name = plain.as_bytes();
+        self.index.find(name, |place| name_at(&self.bytes, self.places[place].start) == name).ok()
+    }
+
+    fn entry(&self, place: usize) -> Option<(&[u8], u8, &[u8])> {
+        split(&self.bytes[self.places[place].start as usize..])
     }
 
     pub fn contains(&self, name: &str) -> bool {
@@ -143,22 +190,31 @@ impl Table {
     }
 
     pub fn scaling(&self, name: &str) -> Option<Scaling> {
-        self.find(name)
-            .map(|(scaling, _)| if scaling == Scaling::Raster as u8 { Scaling::Raster } else { Scaling::Vector })
+        let (_, scaling, _) = self.entry(self.find(name)?)?;
+        Some(if scaling == Scaling::Raster as u8 { Scaling::Raster } else { Scaling::Vector })
     }
 
     pub fn picture_bytes(&self, name: &str) -> Option<&[u8]> {
-        self.find(name).map(|(_, picture)| picture)
+        self.entry(self.find(name)?).map(|(.., picture)| picture)
     }
 
     pub fn picture(&self, name: &str) -> Option<Picture<'_>> {
-        Picture::decode(self.picture_bytes(name)?, &self.limits).ok()
+        let place = self.find(name)?;
+        let read = || {
+            let (.., bytes) = self.entry(place)?;
+            Picture::decode(bytes, &self.limits).ok().map(|picture| Kept::new(picture, &self.bytes).into())
+        };
+        self.places[place].kept.get_or_init(read).as_ref().map(|kept| kept.picture(&self.bytes))
     }
+}
+
+fn plain_name(name: &[u8]) -> &[u8] {
+    name.strip_prefix(b"\xef\xbb\xbf").unwrap_or(name)
 }
 
 fn name_at(bytes: &[u8], start: u32) -> &[u8] {
     let start = start as usize;
-    &bytes[start + 1..start + 1 + usize::from(bytes[start])]
+    plain_name(&bytes[start + 1..start + 1 + usize::from(bytes[start])])
 }
 
 fn is_space(byte: u8) -> bool {

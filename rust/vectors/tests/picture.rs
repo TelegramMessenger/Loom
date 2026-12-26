@@ -10,12 +10,13 @@ fn triangle() -> Picture<'static> {
         view_box: [0.0, 0.0, 24.0, 24.0],
         verbs: vec![0, 1, 1, 4].into(),
         points: [1.0, 2.0, 20.0, 2.0, 10.0, 22.0].into_iter().collect(),
-        nodes: vec![Node { is_group: true, end: 2, effect: 0, ..Node::default() }, shape],
+        nodes: vec![Node { is_group: true, end: 2, effect: 0, ..Node::default() }, shape].into(),
         effects: vec![VectorEffect {
             blur: 1.5,
             shadows: vec![VectorShadow { dx: -2.0, dy: 3.0, color: 0x1234_5678, ..VectorShadow::default() }],
             ..VectorEffect::default()
-        }],
+        }]
+        .into(),
         ..Picture::default()
     }
 }
@@ -42,7 +43,7 @@ fn every_shortened_picture_is_refused() {
 fn limits_of_untrusted_pictures_stay() {
     let mut picture = triangle();
     picture.nodes = (1..=2_001).map(|end| Node { end, ..Node::default() }).collect();
-    picture.effects.clear();
+    picture.effects.to_mut().clear();
     assert_eq!(picture.validate(&Limits::APP), Ok(()));
     assert_eq!(picture.validate(&Limits::UNTRUSTED), Err("too many elements"));
 }
@@ -53,7 +54,7 @@ fn a_table_finds_its_pictures_by_name() {
     let entry = |name, scaling| Entry { name, scaling, picture: &picture };
     let bytes = table::encode(&[entry("small-1.dot", Scaling::Raster), entry("Icon_Check", Scaling::Vector)]).unwrap();
     let table = Table::open(bytes.clone(), Limits::APP).unwrap();
-    assert_eq!(table.names().collect::<Vec<_>>(), ["Icon_Check", "small-1.dot"]);
+    assert_eq!(table.names(), ["Icon_Check", "small-1.dot"]);
     assert_eq!(table.scaling("small-1.dot"), Some(Scaling::Raster));
     assert_eq!(table.picture("Icon_Check"), Some(triangle()));
     assert_eq!(table.picture("Icon_Missing"), None);
@@ -77,4 +78,39 @@ fn scaling_comes_from_the_root_element() {
     ] {
         assert_eq!(scaling_of_svg(text), scaling, "{text}");
     }
+}
+
+#[test]
+fn a_table_remembers_pictures_and_refusals() {
+    let picture = triangle().encode();
+    let broken = [&picture[..], &[0]].concat();
+    let names: Vec<_> = (0..1000).map(|number| format!("icon.{number}")).collect();
+    let entry = |(place, name)| {
+        let picture = if place % 7 == 0 { &broken } else { &picture };
+        Entry { name, scaling: Scaling::Vector, picture }
+    };
+    let entries: Vec<_> = names.iter().map(String::as_str).enumerate().map(entry).collect();
+    let table = Table::open(table::encode(&entries).unwrap(), Limits::APP).unwrap();
+    std::thread::scope(|scope| {
+        for _ in 0..4 {
+            scope.spawn(|| {
+                for _ in 0..3 {
+                    for (place, name) in names.iter().enumerate() {
+                        assert_eq!(table.picture(name), (place % 7 != 0).then(triangle), "{name}");
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn a_byte_order_mark_does_not_belong_to_a_name() {
+    let picture = triangle().encode();
+    let entry = |name| Entry { name, scaling: Scaling::Vector, picture: &picture };
+    let mut bytes = table::encode(&[entry("abcd")]).unwrap();
+    bytes[9..12].copy_from_slice("\u{feff}".as_bytes());
+    let table = Table::open(bytes, Limits::APP).unwrap();
+    assert_eq!(table.names(), ["d"]);
+    assert!(table.contains("d") && !table.contains("\u{feff}d"));
 }

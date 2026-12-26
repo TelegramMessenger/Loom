@@ -281,13 +281,13 @@ def damaged(data, count, first=0):
 
 
 def name():
-    return rng.choice(["a", "b", "K", "k", "\u212a", "icon.small-1", "Icon_Check", "", "../a", "é", "x" * 128, "x" * 129, "\ufeffa", "a\0", "Z", "0"])
+    return rng.choice(["a", "b", "K", "k", "\u212a", "icon.small-1", "Icon_Check", "", "../a", "é", "x" * 128, "x" * 129, "\ufeffa", "\ufeff\ufeffa", "\ufeff", "a\0", "Z", "0"])
 
 
-def table(pictures):
-    names = [name() for _ in range(rng.randrange(6))] if rng.random() < 0.5 else [f"n{rng.randrange(40)}" for _ in range(rng.randrange(12))]
-    if rng.random() < 0.5:
-        names = sorted(set(names))
+def table(pictures, names=None):
+    if names is None:
+        names = [name() for _ in range(rng.randrange(6))] if rng.random() < 0.5 else [f"n{rng.randrange(40)}" for _ in range(rng.randrange(12))]
+        names = sorted(set(names)) if rng.random() < 0.5 else names
     data = b"LVT2" + struct.pack("<I", len(names))
     for text in names:
         text = text.encode()
@@ -326,9 +326,11 @@ def compare_pictures():
 def compare_tables():
     bodies = [seed[1:] for seed in encode("tables", [picture() for _ in range(400)])] + [b"\0"]
     seeds = [table(bodies) for _ in range(20_000)]
-    marked = [seed for seed in seeds if b"\xef\xbb\xbfa" in seed]
-    print(f"{len(marked)} tables have a name that starts with a byte order mark: Foundation drops the mark on the Mac and keeps it on Linux, Rust refuses it as on Linux")
-    compare("tables", [(b"l", data) for seed in seeds if seed not in marked for data in (seed, *damaged(seed, 3))])
+    if answers(swift_program, "mark", [(b"l", table(bodies[:1], ["\ufeffa"]))])[0].startswith(b"!"):
+        plain = [seed for seed in seeds if b"\xef\xbb\xbf" not in seed]
+        print(f"{len(seeds) - len(plain)} tables with a byte order mark in a name left out: this Foundation refuses them, a newer one and Rust drop the mark")
+        seeds = plain
+    compare("tables", [(b"l", data) for seed in seeds for data in (seed, *damaged(seed, 3))])
     names = [[(name() if rng.random() < 0.1 else f"n{rng.randrange(60)}").encode() for _ in range(rng.randrange(9))] for _ in range(20_000)]
     entries = [b"".join(bytes([len(text)]) + text + bytes([rng.randrange(2), rng.randrange(1, 9)]) for text in listed) for listed in names]
     order_of_other_alphabets = lambda data, answer: answer[:1] if re.search(b"[\xc3\xe2\xef]", data) else answer

@@ -148,9 +148,10 @@ pub(crate) fn unpack(picture: &mut Picture) {
     let found = picture.dashes.range(start, count).and_then(|values| read(values, picture));
     if let Some((effects, used)) = found {
         picture.dashes.truncate(start);
-        picture.effects = effects;
+        picture.effects = effects.into();
+        let nodes = picture.nodes.to_mut();
         for (node, effect) in used {
-            picture.nodes[node].effect = effect as i32;
+            nodes[node].effect = effect as i32;
         }
     }
 }

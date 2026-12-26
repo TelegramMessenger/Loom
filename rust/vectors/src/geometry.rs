@@ -12,12 +12,16 @@ pub struct Rect {
 
 impl Rect {
     pub fn min_x(&self) -> f64 {
-        self.x + if self.width < 0.0 { self.width } else { 0.0 }
+        self.x + below_zero(self.width)
     }
 
     pub fn min_y(&self) -> f64 {
-        self.y + if self.height < 0.0 { self.height } else { 0.0 }
+        self.y + below_zero(self.height)
     }
+}
+
+fn below_zero(size: f64) -> f64 {
+    if cfg!(target_vendor = "apple") { least(0.0, size) } else { least(size, 0.0) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

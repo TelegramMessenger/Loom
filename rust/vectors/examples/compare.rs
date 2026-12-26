@@ -122,30 +122,34 @@ impl<'a> Input<'a> {
             points: self.list(Self::float).into_iter().collect(),
             transforms: self.list(Self::float).into_iter().collect(),
             dashes: self.list(Self::float).into_iter().collect(),
-            gradients: self.list(|input| {
-                let mut gradient = Gradient {
-                    is_radial: input.flag(),
+            gradients: self
+                .list(|input| {
+                    let mut gradient = Gradient {
+                        is_radial: input.flag(),
+                        is_user_space: input.flag(),
+                        spread: input.u8(),
+                        transform: input.i32(),
+                        coordinates: [0.0; 6],
+                        stops: Vec::new(),
+                    };
+                    for place in 0..gradient.coordinates().len() {
+                        gradient.coordinates[place] = input.float();
+                    }
+                    gradient.stops = input.list(|input| (input.float(), input.u32()));
+                    gradient
+                })
+                .into(),
+            clips: self
+                .list(|input| Clip {
                     is_user_space: input.flag(),
-                    spread: input.u8(),
                     transform: input.i32(),
-                    coordinates: [0.0; 6],
-                    stops: Vec::new(),
-                };
-                for place in 0..gradient.coordinates().len() {
-                    gradient.coordinates[place] = input.float();
-                }
-                gradient.stops = input.list(|input| (input.float(), input.u32()));
-                gradient
-            }),
-            clips: self.list(|input| Clip {
-                is_user_space: input.flag(),
-                transform: input.i32(),
-                start: input.i32(),
-                end: input.i32(),
-            }),
-            effects: self.list(Self::effect),
-            clip_nodes: self.list(Self::node),
-            nodes: self.list(Self::node),
+                    start: input.i32(),
+                    end: input.i32(),
+                })
+                .into(),
+            effects: self.list(Self::effect).into(),
+            clip_nodes: self.list(Self::node).into(),
+            nodes: self.list(Self::node).into(),
         }
     }
 }
@@ -292,7 +296,7 @@ fn answer(kind: u8, bytes: &[u8]) -> Vec<u8> {
         }
         b'l' => match Table::open(bytes.into(), Limits::UNTRUSTED) {
             Ok(table) => {
-                let names: Vec<_> = table.names().collect();
+                let names = table.names();
                 output.line(format_args!("{} {names:?}", table.len()));
                 for name in names.into_iter().chain(["K", "\u{212a}", "k", "", "\u{feff}a", "a\u{301}", "Å"]) {
                     let scaling = table.scaling(name).map_or("-".into(), |scaling| (scaling as u8).to_string());

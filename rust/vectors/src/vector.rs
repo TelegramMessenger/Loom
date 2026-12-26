@@ -3,6 +3,7 @@ use crate::path::CLOSE;
 use crate::vector_effect::{self, VectorEffect};
 use std::borrow::Cow;
 use std::fmt;
+use std::ops::Range;
 
 #[derive(Clone, Copy, Debug)]
 pub struct Limits {
@@ -217,15 +218,15 @@ pub struct Picture<'a> {
     pub view_box: [f32; 4],
     pub align: u8,
     pub is_slice: bool,
-    pub nodes: Vec<Node>,
-    pub clip_nodes: Vec<Node>,
+    pub nodes: Cow<'a, [Node]>,
+    pub clip_nodes: Cow<'a, [Node]>,
     pub verbs: Cow<'a, [u8]>,
     pub points: Floats<'a>,
     pub transforms: Floats<'a>,
     pub dashes: Floats<'a>,
-    pub gradients: Vec<Gradient>,
-    pub clips: Vec<Clip>,
-    pub effects: Vec<VectorEffect>,
+    pub gradients: Cow<'a, [Gradient]>,
+    pub clips: Cow<'a, [Clip]>,
+    pub effects: Cow<'a, [VectorEffect]>,
 }
 
 impl Default for Picture<'_> {
@@ -236,15 +237,15 @@ impl Default for Picture<'_> {
             view_box: [0.0; 4],
             align: 5,
             is_slice: false,
-            nodes: Vec::new(),
-            clip_nodes: Vec::new(),
+            nodes: Cow::default(),
+            clip_nodes: Cow::default(),
             verbs: Cow::default(),
             points: Floats::default(),
             transforms: Floats::default(),
             dashes: Floats::default(),
-            gradients: Vec::new(),
-            clips: Vec::new(),
-            effects: Vec::new(),
+            gradients: Cow::default(),
+            clips: Cow::default(),
+            effects: Cow::default(),
         }
     }
 }
@@ -309,7 +310,7 @@ impl<'a> Picture<'a> {
         check(are_places(&self.transforms), "bad transform")?;
         check(self.dashes.iter().all(|dash| (0.0..1e7).contains(&dash)), "bad dash")?;
         check(self.verbs.iter().fold(0, |most, verb| most.max(*verb)) <= CLOSE, "bad path verb")?;
-        for gradient in &self.gradients {
+        for gradient in self.gradients.iter() {
             check(gradient.coordinates().iter().all(|value| is_place(*value)), "bad gradient")?;
             check((2..=limits.max_stops).contains(&gradient.stops.len()), "bad gradient stops")?;
             let mut last = 0.0;
@@ -319,7 +320,7 @@ impl<'a> Picture<'a> {
             }
             check(gradient.spread <= 2 && gradient.transform < transform_count, "bad gradient")?;
         }
-        for clip in &self.clips {
+        for clip in self.clips.iter() {
             check(
                 clip.start >= 0
                     && clip.start <= clip.end
@@ -418,7 +419,7 @@ impl<'a> Picture<'a> {
             writer.floats(&self.dashes.iter().chain(vector_effect::pack(&self.effects, &self.nodes)).collect());
         }
         writer.count(self.gradients.len());
-        for gradient in &self.gradients {
+        for gradient in self.gradients.iter() {
             let flags = u8::from(gradient.is_radial) | u8::from(gradient.is_user_space) << 1;
             writer.byte(flags | gradient.spread << 2);
             writer.reference(gradient.transform);
@@ -432,7 +433,7 @@ impl<'a> Picture<'a> {
             }
         }
         writer.count(self.clips.len());
-        for clip in &self.clips {
+        for clip in self.clips.iter() {
             writer.byte(clip.is_user_space.into());
             writer.reference(clip.transform);
             writer.index(clip.start);
@@ -454,6 +455,66 @@ impl<'a> Picture<'a> {
         let picture = reader.picture(limits)?;
         *at = reader.at;
         Ok(picture)
+    }
+}
+
+pub(crate) struct Kept {
+    sides: [f32; 2],
+    view_box: [f32; 4],
+    align: u8,
+    is_slice: bool,
+    lists: [Range<u32>; 4],
+    nodes: Box<[Node]>,
+    clip_nodes: Box<[Node]>,
+    gradients: Box<[Gradient]>,
+    clips: Box<[Clip]>,
+    effects: Box<[VectorEffect]>,
+}
+
+impl Kept {
+    pub(crate) fn new(picture: Picture, bytes: &[u8]) -> Self {
+        let place = |list: &[u8]| {
+            let start = list.as_ptr().addr() - bytes.as_ptr().addr();
+            start as u32..(start + list.len()) as u32
+        };
+        Self {
+            sides: [picture.width, picture.height],
+            view_box: picture.view_box,
+            align: picture.align,
+            is_slice: picture.is_slice,
+            lists: [
+                place(&picture.verbs),
+                place(picture.points.bytes()),
+                place(picture.transforms.bytes()),
+                place(picture.dashes.bytes()),
+            ],
+            nodes: picture.nodes.into(),
+            clip_nodes: picture.clip_nodes.into(),
+            gradients: picture.gradients.into(),
+            clips: picture.clips.into(),
+            effects: picture.effects.into(),
+        }
+    }
+
+    pub(crate) fn picture<'a>(&'a self, bytes: &'a [u8]) -> Picture<'a> {
+        let list = |place: usize| &bytes[self.lists[place].start as usize..self.lists[place].end as usize];
+        let floats = |place| Floats(Cow::Borrowed(list(place).as_chunks().0));
+        Picture {
+            width: self.sides[0],
+            height: self.sides[1],
+            view_box: self.view_box,
+            align: self.align,
+            is_slice: self.is_slice,
+            nodes: Cow::Borrowed(&self.nodes),
+            clip_nodes: Cow::Borrowed(&self.clip_nodes),
+            verbs: Cow::Borrowed(list(0)),
+            points: floats(1),
+            transforms: floats(2),
+            dashes: floats(3),
+            gradients: Cow::Borrowed(&self.gradients),
+            clips: Cow::Borrowed(&self.clips),
+            effects: Cow::Borrowed(&self.effects),
+        }
     }
 }
 
@@ -662,18 +723,18 @@ impl<'a> Reader<'a> {
             for _ in 0..self.count(limits.max_stops)? {
                 gradient.stops.push((self.float()?, self.color()?));
             }
-            picture.gradients.push(gradient);
+            picture.gradients.to_mut().push(gradient);
         }
         for _ in 0..self.count(limits.max_clips)? {
-            picture.clips.push(Clip {
+            picture.clips.to_mut().push(Clip {
                 is_user_space: self.byte()? != 0,
                 transform: self.reference()?,
                 start: self.count(limits.max_nodes)? as i32,
                 end: self.count(limits.max_nodes)? as i32,
             });
         }
-        picture.clip_nodes = self.nodes(limits)?;
-        picture.nodes = self.nodes(limits)?;
+        picture.clip_nodes = self.nodes(limits)?.into();
+        picture.nodes = self.nodes(limits)?.into();
         vector_effect::unpack(&mut picture);
         match picture.validate(limits) {
             Ok(()) => Ok(picture),
