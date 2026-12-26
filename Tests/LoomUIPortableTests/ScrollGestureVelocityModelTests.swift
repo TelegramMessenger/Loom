@@ -98,43 +98,30 @@ private func asReportedByScrollEvent(_ pointDelta: Double) -> Double {
     return pointDelta + 0
 }
 
-private struct ErrorLedger {
-    private(set) var failures: [String] = []
-    private(set) var comparisons = 0
-
-    mutating func exact(_ label: String, _ actual: Double, _ expected: Double) {
-        comparisons += 1
-        if actual.bitPattern != expected.bitPattern {
-            failures.append("\(label) \(actual) expected \(expected)")
-        }
-    }
-
-    mutating func flag(_ label: String, _ actual: Bool, _ expected: Bool) {
-        comparisons += 1
-        if actual != expected {
-            failures.append("\(label) \(actual) expected \(expected)")
-        }
-    }
-}
-
 final class ScrollGestureVelocityModelTests: XCTestCase {
+    private typealias Phase = ScrollGestureVelocityModel.Phase
+
     private func loadFixture() throws -> GestureFixtureFile {
-        let url = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("Fixtures/appkit-gesture.json")
-        return try JSONDecoder().decode(GestureFixtureFile.self, from: Data(contentsOf: url))
+        try JSONDecoder().decode(GestureFixtureFile.self, from: appKitRecording("appkit-gesture"))
     }
 
-    private func report(_ name: String, _ ledger: ErrorLedger) {
-        print("\(name): \(ledger.comparisons) bit-exact comparisons")
-        XCTAssertTrue(ledger.failures.isEmpty, "\(ledger.failures.count) mismatches, first: \(ledger.failures.prefix(10).joined(separator: "\n"))")
+    private func event(_ deltaY: Double, at timestamp: Double, _ phase: Phase = .changed, momentum: Phase = [], unaccelerated: Double? = nil, scrollCount: Int = 0) -> ScrollGestureVelocityModel.Event {
+        ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: deltaY, unacceleratedDeltaY: unaccelerated, timestamp: timestamp,
+                                         phase: phase, momentumPhase: momentum, scrollCount: scrollCount)
+    }
+
+    private func monitor(at timestamp: Double = 100) -> ScrollGestureVelocityModel {
+        ScrollGestureVelocityModel(initialDeltaX: 0, initialDeltaY: 0, timestamp: timestamp)
+    }
+
+    private func pipeline(from origin: Double) -> ScrollTrackpadGestureModel {
+        ScrollTrackpadGestureModel(origin: origin, geometry: .init(documentHeight: 2000, clipHeight: 400), initialDeltaX: 0, initialDeltaY: 0, timestamp: 100)
     }
 
     func testWheelMonitorMatchesOracle() throws {
         let fixture = try loadFixture()
         XCTAssertFalse(fixture.gestureWheel.cases.isEmpty)
-        var ledger = ErrorLedger()
+        var ledger = RecordingComparison()
         for wheelCase in fixture.gestureWheel.cases {
             let mode = ScrollGestureVelocityModel.PredominantAxisMode(rawValue: wheelCase.predominantAxisMode)!
             var monitor = ScrollGestureVelocityModel(
@@ -144,13 +131,10 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
                 predominantAxisMode: mode
             )
             let id = wheelCase.id
-            ledger.exact("\(id) velocityAfterInit x", monitor.velocityX, wheelCase.velocityAfterInit[0])
-            ledger.exact("\(id) velocityAfterInit y", monitor.velocityY, wheelCase.velocityAfterInit[1])
-            ledger.exact("\(id) deltaAfterInit x", monitor.pendingDeltaX, wheelCase.deltaAfterInit[0])
-            ledger.exact("\(id) deltaAfterInit y", monitor.pendingDeltaY, wheelCase.deltaAfterInit[1])
+            ledger.exact("\(id) velocityAfterInit", monitor.velocityX, monitor.velocityY, wheelCase.velocityAfterInit)
+            ledger.exact("\(id) deltaAfterInit", monitor.pendingDeltaX, monitor.pendingDeltaY, wheelCase.deltaAfterInit)
             let initial = monitor.consume()
-            ledger.exact("\(id) consumedAfterInit x", initial.deltaX, wheelCase.consumedAfterInit[0])
-            ledger.exact("\(id) consumedAfterInit y", initial.deltaY, wheelCase.consumedAfterInit[1])
+            ledger.exact("\(id) consumedAfterInit", initial.deltaX, initial.deltaY, wheelCase.consumedAfterInit)
             for (index, event) in wheelCase.events.enumerated() {
                 monitor.monitor(ScrollGestureVelocityModel.Event(
                     acceleratedDeltaX: event.scrollingDelta[0],
@@ -159,42 +143,37 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
                     phase: ScrollGestureVelocityModel.Phase(rawValue: event.phase)
                 ))
                 let label = "\(id) event \(index)"
-                ledger.exact("\(label) velocity x", monitor.velocityX, event.velocity[0])
-                ledger.exact("\(label) velocity y", monitor.velocityY, event.velocity[1])
+                ledger.exact("\(label) velocity", monitor.velocityX, monitor.velocityY, event.velocity)
                 let consumed = monitor.consume()
-                ledger.exact("\(label) consumed x", consumed.deltaX, event.consumedDelta[0])
-                ledger.exact("\(label) consumed y", consumed.deltaY, event.consumedDelta[1])
-                ledger.exact("\(label) consumedVelocity x", consumed.velocityX, event.consumedVelocity[0])
-                ledger.exact("\(label) consumedVelocity y", consumed.velocityY, event.consumedVelocity[1])
+                ledger.exact("\(label) consumed", consumed.deltaX, consumed.deltaY, event.consumedDelta)
+                ledger.exact("\(label) consumedVelocity", consumed.velocityX, consumed.velocityY, event.consumedVelocity)
             }
         }
-        report("wheel monitor", ledger)
+        ledger.report()
     }
 
     func testPredominantAxisFilterMatchesOracle() throws {
         let fixture = try loadFixture()
         XCTAssertFalse(fixture.axisFilter.cases.isEmpty)
-        var ledger = ErrorLedger()
+        var ledger = RecordingComparison()
         for axisCase in fixture.axisFilter.cases {
             let mode = ScrollGestureVelocityModel.PredominantAxisMode(rawValue: axisCase.predominantAxisMode)!
             var filter = ScrollGestureVelocityModel.PredominantAxisFilter(mode: mode)
             for (index, event) in axisCase.events.enumerated() {
                 let output = filter.filter(deltaX: event.delta[0], deltaY: event.delta[1], at: event.timestamp)
                 let label = "\(axisCase.id) event \(index)"
-                ledger.exact("\(label) output x", output.deltaX, event.outputDelta[0])
-                ledger.exact("\(label) output y", output.deltaY, event.outputDelta[1])
-                ledger.exact("\(label) velocity x", filter.velocityX, event.velocity[0])
-                ledger.exact("\(label) velocity y", filter.velocityY, event.velocity[1])
+                ledger.exact("\(label) output", output.deltaX, output.deltaY, event.outputDelta)
+                ledger.exact("\(label) velocity", filter.velocityX, filter.velocityY, event.velocity)
             }
         }
-        report("axis filter", ledger)
+        ledger.report()
     }
 
     func testResetIfOutOfDateProbesMatchOracle() throws {
         let fixture = try loadFixture()
         let source = try XCTUnwrap(fixture.axisFilter.cases.first { $0.id == "verticalNoisyX/mode3" })
         XCTAssertFalse(fixture.axisFilter.resetIfOutOfDateProbes.isEmpty)
-        var ledger = ErrorLedger()
+        var ledger = RecordingComparison()
         for probe in fixture.axisFilter.resetIfOutOfDateProbes {
             let mode = ScrollGestureVelocityModel.PredominantAxisMode(rawValue: probe.predominantAxisMode)!
             var filter = ScrollGestureVelocityModel.PredominantAxisFilter(mode: mode)
@@ -206,18 +185,15 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
             let returned = filter.resetIfOutOfDate(at: last + probe.gapSeconds)
             ledger.flag("\(label) returned", returned, probe.resetIfOutOfDateReturned)
             _ = filter.filter(deltaX: 0, deltaY: 0, at: last + probe.gapSeconds)
-            ledger.exact("\(label) velocity x", filter.velocityX, probe.velocityOfZeroDeltaAtLastPlusGapAfterCheck[0])
-            ledger.exact("\(label) velocity y", filter.velocityY, probe.velocityOfZeroDeltaAtLastPlusGapAfterCheck[1])
+            ledger.exact("\(label) velocity", filter.velocityX, filter.velocityY, probe.velocityOfZeroDeltaAtLastPlusGapAfterCheck)
         }
-        report("resetIfOutOfDate probes", ledger)
+        ledger.report()
     }
 
     func testTrackpadPipelineMatchesOracleTickByTick() throws {
         let fixture = try loadFixture()
         XCTAssertFalse(fixture.trackpadPipeline.cases.isEmpty)
-        var ledger = ErrorLedger()
-        var releaseOrigins = 0
-        var zeroSeeds = 0
+        var ledger = RecordingComparison()
         for pipelineCase in fixture.trackpadPipeline.cases {
             let setup = pipelineCase.setup
             let geometry = ScrollRubberBandModel.Geometry(
@@ -244,10 +220,8 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
                 }
                 let tick = pipeline.synchronize()
                 let label = "\(pipelineCase.id) tick \(index)\(isLiftTick ? " lift" : "")"
-                ledger.exact("\(label) consumed x", tick.consumed.deltaX, expected.consumedDelta[0])
-                ledger.exact("\(label) consumed y", tick.consumed.deltaY, expected.consumedDelta[1])
-                ledger.exact("\(label) monitorVelocity x", tick.consumed.velocityX, expected.monitorVelocity[0])
-                ledger.exact("\(label) monitorVelocity y", tick.consumed.velocityY, expected.monitorVelocity[1])
+                ledger.exact("\(label) consumed", tick.consumed.deltaX, tick.consumed.deltaY, expected.consumedDelta)
+                ledger.exact("\(label) monitorVelocity", tick.consumed.velocityX, tick.consumed.velocityY, expected.monitorVelocity)
                 ledger.exact("\(label) filteredDelta", tick.filteredDeltaY, expected.filteredDeltaThisTick[1])
                 ledger.exact("\(label) filteredVelocity", tick.filteredVelocityY, expected.filteredVelocity[1])
                 ledger.exact("\(label) canonicalOrigin", tick.canonicalOrigin, expected.canonicalOrigin[1])
@@ -256,43 +230,26 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
             }
             ledger.exact("\(pipelineCase.id) cates origin", pipeline.canonicalOrigin, pipelineCase.momentum.initialOrigin[1])
             ledger.exact("\(pipelineCase.id) cates seed velocity", pipeline.releaseVelocity, pipelineCase.momentum.initialVelocity[1])
-            releaseOrigins += 1
-            if pipelineCase.momentum.initialVelocity[1] == 0 {
-                zeroSeeds += 1
-            }
         }
-        print("pipeline: \(releaseOrigins) cases, \(zeroSeeds) with a zero seed velocity")
-        report("trackpad pipeline", ledger)
+        ledger.report()
     }
 
     func testVelocityFilterRules() {
         var filter = ScrollGestureVelocityModel.VelocityFilter()
         XCTAssertEqual(filter.filteredVelocity, 0)
-        filter.addDelta(2, at: 10)
-        XCTAssertEqual(filter.filteredVelocity, 0)
-        filter.addDelta(2, at: 10.0005)
-        XCTAssertEqual(filter.filteredVelocity, 0)
-        filter.addDelta(2, at: 10.01)
-        XCTAssertEqual(filter.filteredVelocity, 200, accuracy: 1e-9)
-        filter.addDelta(4, at: 10.02)
-        XCTAssertEqual(filter.filteredVelocity, 200 * (1 - 0.8) + 0.8 * 400, accuracy: 1e-9)
-        filter.addDelta(-1, at: 10.03)
-        XCTAssertEqual(filter.filteredVelocity, -100, accuracy: 1e-9)
-        filter.addDelta(-1, at: 10.231)
-        XCTAssertEqual(filter.filteredVelocity, 0)
+        let steps = [(2.0, 10.0, 0.0), (2, 10.0005, 0), (2, 10.01, 200), (4, 10.02, 200 * (1 - 0.8) + 0.8 * 400), (-1, 10.03, -100), (-1, 10.231, 0)]
+        for (delta, time, expected) in steps {
+            filter.addDelta(delta, at: time)
+            XCTAssertEqual(filter.filteredVelocity, expected, accuracy: expected == 0 ? 0 : 1e-9, "\(time)")
+        }
         XCTAssertFalse(filter.isOutOfDate(at: 10.231))
         XCTAssertTrue(filter.isOutOfDate(at: 10.4311))
     }
 
     func testMayBeginResetsVelocityAndAddsRawDelta() {
-        var monitor = ScrollGestureVelocityModel(initialDeltaX: 0, initialDeltaY: 0, timestamp: 100)
+        var monitor = self.monitor()
         for index in 1...5 {
-            monitor.monitor(ScrollGestureVelocityModel.Event(
-                acceleratedDeltaX: 0,
-                acceleratedDeltaY: 3,
-                timestamp: 100 + Double(index) / 120,
-                phase: .changed
-            ))
+            monitor.monitor(event(3, at: 100 + Double(index) / 120))
         }
         XCTAssertGreaterThan(monitor.velocityY, 0)
         monitor.monitor(ScrollGestureVelocityModel.Event(
@@ -310,21 +267,11 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
 
     func testEndedEventKeepsVelocityUnlessStale() {
         func run(gap: Double) -> Double {
-            var monitor = ScrollGestureVelocityModel(initialDeltaX: 0, initialDeltaY: 0, timestamp: 100)
+            var monitor = self.monitor()
             for index in 1...10 {
-                monitor.monitor(ScrollGestureVelocityModel.Event(
-                    acceleratedDeltaX: 0,
-                    acceleratedDeltaY: 3,
-                    timestamp: 100 + Double(index) / 120,
-                    phase: .changed
-                ))
+                monitor.monitor(event(3, at: 100 + Double(index) / 120))
             }
-            monitor.monitor(ScrollGestureVelocityModel.Event(
-                acceleratedDeltaX: 0,
-                acceleratedDeltaY: 2,
-                timestamp: 100 + 10.0 / 120 + gap,
-                phase: .ended
-            ))
+            monitor.monitor(event(2, at: 100 + 10.0 / 120 + gap, .ended))
             return monitor.velocityY
         }
         XCTAssertGreaterThan(run(gap: 0.1), 0)
@@ -332,15 +279,8 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
     }
 
     func testUnacceleratedDeltaIsUsedOnlyWhileFlagged() {
-        var monitor = ScrollGestureVelocityModel(initialDeltaX: 0, initialDeltaY: 0, timestamp: 100)
-        let event = ScrollGestureVelocityModel.Event(
-            acceleratedDeltaX: 0,
-            acceleratedDeltaY: 10,
-            unacceleratedDeltaX: 0,
-            unacceleratedDeltaY: 4,
-            timestamp: 100.01,
-            phase: .changed
-        )
+        var monitor = self.monitor()
+        let event = event(10, at: 100.01, unaccelerated: 4)
         monitor.monitor(event)
         XCTAssertEqual(monitor.consume().deltaY, 10)
         monitor.shouldUseUnacceleratedDelta = true
@@ -349,18 +289,10 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
     }
 
     func testPipelineUnacceleratedToggleFollowsStretchOfThePreviousTick() {
-        let geometry = ScrollRubberBandModel.Geometry(documentHeight: 2000, clipHeight: 400)
-        var pipeline = ScrollTrackpadGestureModel(origin: 0, geometry: geometry, initialDeltaX: 0, initialDeltaY: 0, timestamp: 100)
+        var pipeline = self.pipeline(from: 0)
         var sawStretchedTick = false
         for index in 1...60 {
-            pipeline.receive(ScrollGestureVelocityModel.Event(
-                acceleratedDeltaX: 0,
-                acceleratedDeltaY: 10,
-                unacceleratedDeltaX: 0,
-                unacceleratedDeltaY: 5,
-                timestamp: 100 + Double(index) / 120,
-                phase: .changed
-            ))
+            pipeline.receive(event(10, at: 100 + Double(index) / 120, unaccelerated: 5))
             let expectedDelta = pipeline.isStretched ? 5.0 : 10.0
             let tick = pipeline.synchronize()
             XCTAssertEqual(tick.consumed.deltaY, expectedDelta)
@@ -371,27 +303,16 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
     }
 
     func testReleaseVelocityIsZeroedOnZeroTickWithZeroMonitorVelocity() {
-        let geometry = ScrollRubberBandModel.Geometry(documentHeight: 2000, clipHeight: 400)
-        var pipeline = ScrollTrackpadGestureModel(origin: 800, geometry: geometry, initialDeltaX: 0, initialDeltaY: 0, timestamp: 100)
+        var pipeline = self.pipeline(from: 800)
         for index in 1...10 {
-            pipeline.receive(ScrollGestureVelocityModel.Event(
-                acceleratedDeltaX: 0,
-                acceleratedDeltaY: 3,
-                timestamp: 100 + Double(index) / 120,
-                phase: .changed
-            ))
+            pipeline.receive(event(3, at: 100 + Double(index) / 120))
             pipeline.synchronize()
         }
         let seed = pipeline.releaseVelocity
         XCTAssertLessThan(seed, 0)
         pipeline.synchronize()
         XCTAssertEqual(pipeline.releaseVelocity, seed)
-        pipeline.receive(ScrollGestureVelocityModel.Event(
-            acceleratedDeltaX: 0,
-            acceleratedDeltaY: 0,
-            timestamp: 100 + 10.0 / 120 + 0.25,
-            phase: .ended
-        ))
+        pipeline.receive(event(0, at: 100 + 10.0 / 120 + 0.25, .ended))
         pipeline.synchronize()
         let lifted = pipeline.lift()
         XCTAssertEqual(lifted.velocity, 0)
@@ -399,26 +320,26 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
     }
 
     func testScrollCountMarksDeltaAcceleratedOnNonMomentumEventsOnly() {
-        var monitor = ScrollGestureVelocityModel(initialDeltaX: 0, initialDeltaY: 0, timestamp: 100)
+        var monitor = self.monitor()
         XCTAssertFalse(monitor.deltaIsAccelerated)
-        monitor.monitor(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: 3, timestamp: 100.01, phase: .changed, scrollCount: 2))
+        monitor.monitor(event(3, at: 100.01, scrollCount: 2))
         XCTAssertFalse(monitor.deltaIsAccelerated)
-        monitor.monitor(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: 3, timestamp: 100.02, phase: .changed, scrollCount: 3))
+        monitor.monitor(event(3, at: 100.02, scrollCount: 3))
         XCTAssertTrue(monitor.deltaIsAccelerated)
-        monitor.monitor(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: 3, timestamp: 100.03, phase: [], momentumPhase: .changed, scrollCount: 0))
+        monitor.monitor(event(3, at: 100.03, [], momentum: .changed))
         XCTAssertTrue(monitor.deltaIsAccelerated)
     }
 
     func testSystemMomentumEndFreezeRule() {
         func monitorAfterMomentumEnd(scrollCount: Int, momentumDelta: Double) -> ScrollGestureVelocityModel {
-            var monitor = ScrollGestureVelocityModel(initialDeltaX: 0, initialDeltaY: 0, timestamp: 100)
+            var monitor = self.monitor()
             for index in 1...5 {
-                monitor.monitor(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: 10, timestamp: 100 + Double(index) / 120, phase: .changed, scrollCount: scrollCount))
+                monitor.monitor(event(10, at: 100 + Double(index) / 120, scrollCount: scrollCount))
             }
             for index in 6...20 {
-                monitor.monitor(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: momentumDelta, timestamp: 100 + Double(index) / 120, phase: [], momentumPhase: .changed))
+                monitor.monitor(event(momentumDelta, at: 100 + Double(index) / 120, [], momentum: .changed))
             }
-            monitor.monitor(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: 0, timestamp: 100 + 21.0 / 120, phase: [], momentumPhase: .ended))
+            monitor.monitor(event(0, at: 100 + 21.0 / 120, [], momentum: .ended))
             return monitor
         }
         let slowNormal = monitorAfterMomentumEnd(scrollCount: 0, momentumDelta: 0.1)
@@ -452,7 +373,7 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
     }
 
     func testMomentumEndedEventIsCoalescedRawWithoutFilteringLikeLiveMonitor() {
-        var monitor = ScrollGestureVelocityModel(initialDeltaX: 0, initialDeltaY: 0, timestamp: 0.25)
+        var monitor = self.monitor(at: 0.25)
         let events: [(delta: Double, timestamp: Double, phase: ScrollGestureVelocityModel.Phase, momentumPhase: ScrollGestureVelocityModel.Phase)] = [
             (10, 0.5, .began, []),
             (10, 0.5078125, .changed, []),
@@ -462,12 +383,12 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
             (3, 0.5390625, [], .ended),
         ]
         for event in events {
-            monitor.monitor(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: event.delta, timestamp: event.timestamp, phase: event.phase, momentumPhase: event.momentumPhase))
+            monitor.monitor(self.event(event.delta, at: event.timestamp, event.phase, momentum: event.momentumPhase))
         }
         let ended = monitor.consume()
         XCTAssertEqual(ended.deltaY.bitPattern, (0x1.58p+5 as Double).bitPattern)
         XCTAssertEqual(ended.velocityY.bitPattern, (0x1.23d70a3d70a3dp+9 as Double).bitPattern)
-        monitor.monitor(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: 2, timestamp: 0.75, phase: [], momentumPhase: .ended))
+        monitor.monitor(event(2, at: 0.75, [], momentum: .ended))
         let stale = monitor.consume()
         XCTAssertEqual(stale.deltaY.bitPattern, (0x1p+1 as Double).bitPattern)
         XCTAssertEqual(stale.velocityY.bitPattern, (0x0p+0 as Double).bitPattern)
@@ -476,9 +397,9 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
     func testSystemMomentumEndAcceleratedThresholdIsInclusiveAt70() {
         XCTAssertEqual(0.625 - 0.5, 0.125)
         func monitor(lastDelta: Double, scrollCount: Int) -> ScrollGestureVelocityModel {
-            var monitor = ScrollGestureVelocityModel(initialDeltaX: 0, initialDeltaY: 0, timestamp: 0.25)
-            monitor.monitor(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: 1, timestamp: 0.5, phase: .began, scrollCount: scrollCount))
-            monitor.monitor(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: lastDelta, timestamp: 0.625, phase: .changed, scrollCount: scrollCount))
+            var monitor = self.monitor(at: 0.25)
+            monitor.monitor(event(1, at: 0.5, .began, scrollCount: scrollCount))
+            monitor.monitor(event(lastDelta, at: 0.625, scrollCount: scrollCount))
             return monitor
         }
         let atThreshold = monitor(lastDelta: 8.75, scrollCount: 3)
@@ -495,19 +416,15 @@ final class ScrollGestureVelocityModelTests: XCTestCase {
     }
 
     func testTrackpadMomentumEndJudgesStretchAtTheShownOrigin() {
-        let geometry = ScrollRubberBandModel.Geometry(documentHeight: 2000, clipHeight: 400)
-        var pipeline = ScrollTrackpadGestureModel(origin: 1590, geometry: geometry, initialDeltaX: 0, initialDeltaY: 0, timestamp: 100)
+        var pipeline = self.pipeline(from: 1590)
         pipeline.synchronize()
-        pipeline.receive(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: -30, timestamp: 100.01, phase: .changed))
+        pipeline.receive(event(-30, at: 100.01))
         pipeline.synchronize()
-        pipeline.receive(ScrollGestureVelocityModel.Event(acceleratedDeltaX: 0, acceleratedDeltaY: -4, timestamp: 100.02, phase: .changed))
+        pipeline.receive(event(-4, at: 100.02))
         pipeline.synchronize()
         XCTAssertEqual(pipeline.canonicalOrigin, 1624)
         XCTAssertFalse(pipeline.isStretched)
-        XCTAssertFalse(pipeline.systemMomentumEndFreezesGlide(atShownOrigin: pipeline.canonicalOrigin))
-        XCTAssertFalse(pipeline.systemMomentumEndFreezesGlide(atShownOrigin: 1600.5))
-        XCTAssertTrue(pipeline.systemMomentumEndFreezesGlide(atShownOrigin: 1600.25))
-        XCTAssertTrue(pipeline.systemMomentumEndFreezesGlide(atShownOrigin: 1500))
-        XCTAssertFalse(pipeline.systemMomentumEndFreezesGlide(atShownOrigin: -3))
+        let origins = [pipeline.canonicalOrigin, 1600.5, 1600.25, 1500, -3]
+        XCTAssertEqual(origins.map { pipeline.systemMomentumEndFreezesGlide(atShownOrigin: $0) }, [false, false, true, true, false])
     }
 }
