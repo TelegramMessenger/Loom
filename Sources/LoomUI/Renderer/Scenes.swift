@@ -90,7 +90,6 @@ final class Scenes {
 
     static let frameRates = [60.0, 30, 20, 10]
     static let longestSide = 2048.0
-    static let tapSlop: CGFloat = 4
     private static let spritePixelLimit = 4_194_304
     private static let shareOfTime = 0.5
     private static let terrainPatience = 20.0
@@ -99,13 +98,11 @@ final class Scenes {
     let panels: ScenePanels?
     private var shown: [Shown] = []
     var pendingLayout = false
-    private var press: (scene: Shown, point: CGPoint)?
+    private weak var pressed: Shown?
     private var isHeld = false
     private var pointer: CGPoint?
-    private var hoveredID = ""
     let gameKeys: LoomGameKeys
     private let handlers: Set<String>
-    private let animationEventParameters: Int
 
     private let materials: [String: LoomShaderProgram]
 
@@ -115,7 +112,6 @@ final class Scenes {
         materials = SceneDriver3D.materials(in: screen.document)
         handlers = Set(screen.document.handlers.map(\.name))
         gameKeys = LoomGameKeys(screen.document, hearsKeyUp: false)
-        animationEventParameters = screen.document.handlers.first { $0.name == "animationEvent" }?.parameters ?? 1
     }
 
     var hearsKeys: Bool { handlers.contains("key") && images > 0 }
@@ -146,8 +142,9 @@ final class Scenes {
     }
 
     private func driver() -> SceneDriver3D {
+        let parameters = screen.document.handlers.first { $0.name == "animationEvent" }?.parameters ?? 1
         let driver = SceneDriver3D(trust: screen.runtime.trust, materials: materials, models: models, handlers: handlers,
-                                   animationEventParameters: animationEventParameters) { [weak screen] name, args in
+                                   animationEventParameters: parameters) { [weak screen] name, args in
             _ = screen?.runtime.handle(name, args)
         }
         driver.modelsArrived = { loom_host_redraw() }
@@ -156,15 +153,7 @@ final class Scenes {
 
     func sync() {
         pendingLayout = false
-        var found: [Element] = []
-        screen.runtime.root.forEachDescendant { element in
-            if found.count < SceneDriver3D.maxScenes, element.kind == .scene3D, element.style.scene3d != .null { found.append(element) }
-        }
-        if found.isEmpty, screen.runtime.root.kind == .scene3D { found = [screen.runtime.root] }
-        if let primary = shown.first?.element, let i = found.firstIndex(where: { $0 === primary }), i > 0 {
-            found.remove(at: i)
-            found.insert(primary, at: 0)
-        }
+        let found = SceneDriver3D.containers(in: screen.runtime.root, keeping: shown.first?.element)
         shown = found.map { element in
             shown.first { $0.element === element } ?? Shown(element, driver())
         }
@@ -227,21 +216,40 @@ final class Scenes {
 
     func press(at point: CGPoint) -> Bool {
         isHeld = true
-        press = handlers.contains("tap3d") ? target(at: point).map { ($0.scene, point) } : nil
-        return press != nil
+        pressed = nil
+        guard let hit = target(at: point) else { return false }
+        pressed = hit.scene
+        guard hit.scene.driver.press(at: point, local: hit.local, canTap: handlers.contains("tap3d")) else { return false }
+        loom_host_redraw()
+        return true
     }
 
     func drag(to point: CGPoint) {
-        if let from = press?.point, hypot(point.x - from.x, point.y - from.y) > Self.tapSlop { press = nil }
+        pointer = point
+        guard let scene = pressed else { return }
+        let local = scene.element.flatMap { screen.inside(point, of: $0) }
+        if scene.driver.drag(to: point, local: local) { loom_host_redraw() }
     }
 
-    func release(at point: CGPoint) {
+    func release(at point: CGPoint) { endPress(at: point) }
+
+    func cancelPress() {
+        guard isHeld || pressed != nil else { return }
+        endPress(at: nil)
+    }
+
+    private func endPress(at point: CGPoint?) {
         isHeld = false
-        drag(to: point)
-        guard let press else { return }
-        self.press = nil
-        guard let (scene, local) = target(at: press.point), scene === press.scene, let arguments = scene.driver.tapArguments(at: local) else { return }
-        _ = screen.runtime.handle("tap3d", arguments)
+        if let scene = pressed {
+            pressed = nil
+            let result = scene.driver.release(at: point) { origin in
+                guard let hit = target(at: origin), hit.scene === scene else { return nil }
+                return hit.local
+            }
+            if let tap = result.tap { _ = screen.runtime.handle("tap3d", tap) }
+            if result.endedGrab { loom_host_redraw() }
+        }
+        if updateHover() { loom_host_redraw() }
     }
 
     func pressKey(_ name: String, isRepeat: Bool) -> Bool {
@@ -255,8 +263,6 @@ final class Scenes {
         return true
     }
 
-    func cancelPress() { (press, isHeld) = (nil, false) }
-
     func hover(_ point: CGPoint?) -> Bool {
         pointer = point
         return updateHover()
@@ -264,14 +270,20 @@ final class Scenes {
 
     @discardableResult
     private func updateHover() -> Bool {
-        guard handlers.contains("hover3d"), pointer != nil || !hoveredID.isEmpty, !isHeld else { return false }
+        guard handlers.contains("hover3d"), !isHeld else { return false }
         let over = pointer.flatMap(target)
-        if let over, over.scene.driver.hoverPaused { return false }
-        let arguments = over.map { $0.scene.driver.hoverArguments(at: $0.local) } ?? SceneDriver3D.nothingHovered
-        guard let id = arguments.first?.asString, id != hoveredID else { return false }
-        hoveredID = id
-        _ = screen.runtime.handle("hover3d", arguments)
-        return true
+        var changed = false
+        for scene in shown where scene !== over?.scene {
+            if let arguments = scene.driver.updateHover(blocked: false, local: { nil }) {
+                _ = screen.runtime.handle("hover3d", arguments)
+                changed = true
+            }
+        }
+        if let over, let arguments = over.scene.driver.updateHover(blocked: false, local: { over.local }) {
+            _ = screen.runtime.handle("hover3d", arguments)
+            changed = true
+        }
+        return changed
     }
 }
 #endif

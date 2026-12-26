@@ -94,8 +94,7 @@ final class ScenePanels: ElementBodies {
     }
 
     func letsPointerThrough(_ element: Element) -> Bool {
-        guard let driver, let panel = sequence(first: element, next: \.parent).first(where: { $0.style.panel3d != .null }) else { return false }
-        return driver.letsPointerThrough(panel)
+        driver?.letsPointerThrough(element) == true
     }
 
     func placement(of element: Element) -> BodyPlacement? { placement(of: element, stableAnchor: nil) }

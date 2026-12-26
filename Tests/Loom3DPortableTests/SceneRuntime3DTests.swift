@@ -188,4 +188,75 @@ final class SceneRuntime3DTests: XCTestCase {
         XCTAssertTrue(SceneRuntime3D.isAttached(child, to: root1))
         XCTAssertFalse(SceneRuntime3D.isAttached(child, to: root2))
     }
+
+    func testContainersDiscoveryKeepsPrimaryHandlesRootAndEnforcesCap() throws {
+        let doc = try LoomCompiler.compile("""
+        state before = false
+        VStack {
+            if before { Scene3D(shadows: false) { Mesh(.box).id("first") } }
+            for i in [0, 1, 2, 3, 4] key i { Scene3D(shadows: false) { Mesh(.box).id("s\\(i)") } }
+        }
+        """)
+        let runtime = LoomRuntime(document: doc, trust: .app)
+        _ = runtime.flush()
+        let root = try XCTUnwrap(runtime.root)
+        let initial = SceneRuntime3D.containers(in: root)
+        XCTAssertEqual(initial.count, SceneRuntime3D.maxScenes)
+        runtime.set("before", .bool(true))
+        _ = runtime.flush()
+        let kept = SceneRuntime3D.containers(in: root, keeping: initial[0])
+        XCTAssertEqual(kept.count, SceneRuntime3D.maxScenes)
+        XCTAssertTrue(kept[0] === initial[0])
+        XCTAssertEqual(SceneRuntime3D.containers(in: root, keeping: initial[0], limit: 1).count, 1)
+
+        let bareRuntime = LoomRuntime(document: try LoomCompiler.compile("Scene3D { Rect() }"), trust: .app)
+        _ = bareRuntime.flush()
+        XCTAssertTrue(SceneRuntime3D.containers(in: try XCTUnwrap(bareRuntime.root)).isEmpty)
+        let panelDoc = try LoomCompiler.compile("Scene3D(shadows: false) { Panel3D(.texture, width: 2) { Rect() } }")
+        XCTAssertTrue(SceneRuntime3D.holdsPanels(panelDoc))
+        XCTAssertFalse(SceneRuntime3D.holdsPanels(doc))
+    }
+
+    func testPointerInteractionHandlesGrabTapSlopHoverPausedAndPanelHitThrough() throws {
+        let doc = try LoomCompiler.compile("""
+        state paused = false
+        on tap3d(id, x, y, z) {}
+        on hover3d(id, x, y, z) {}
+        Scene3D(camera: .ortho(size: 4, position: [0, 0, 10]), gravity: [0, 0, 0], shadows: false) {
+            Mesh(.box).size(1).position([0, 0, 0]).body3d(.dynamic, drag: true).id("cube")
+            Panel3D(.texture, width: 1) { Button("A") {} }.hoverable(false)
+            Panel3D(.texture, width: 1) { Button("B") {} }
+        }.hoverPaused(paused)
+        """)
+        let runtime = LoomRuntime(document: doc, trust: .app)
+        _ = runtime.flush()
+        let container = try XCTUnwrap(runtime.root)
+        container.frame = CGRect(x: 0, y: 0, width: 100, height: 100)
+        let core = SceneRuntime3D()
+        core.configureHandlers(of: doc)
+        core.configure(trust: .app, allowsPhysics: true)
+        _ = core.sync(container, configure: { core.applyConfig($0, trust: .app) { _ in } }, syncPhysics: {
+            core.syncPhysics(trust: .app, fixedTicking: false) { _ in }
+        })
+        let viewProj = core.project(after: 0, drawing: false, shadowsEnabled: false).viewProj
+        XCTAssertEqual(core.press(at: CGPoint(x: 50, y: 50), local: CGPoint(x: 50, y: 50), viewProj: viewProj, canTap: true), .grabbed)
+        XCTAssertTrue(core.drag(to: CGPoint(x: 75, y: 50), local: CGPoint(x: 75, y: 50), viewProj: viewProj))
+        XCTAssertTrue(core.release(at: nil, viewProj: viewProj).endedGrab)
+        XCTAssertNil(core.physics?.grabbed)
+
+        XCTAssertEqual(core.press(at: CGPoint(x: 10, y: 10), local: CGPoint(x: 10, y: 10), viewProj: viewProj, canTap: true), .tap)
+        _ = core.drag(to: CGPoint(x: 20, y: 10), local: CGPoint(x: 20, y: 10), viewProj: viewProj)
+        XCTAssertNil(core.release(at: CGPoint(x: 10, y: 10), viewProj: viewProj) { $0 }.tap)
+
+        XCTAssertEqual(core.updateHover(viewProj: viewProj, blocked: false) { CGPoint(x: 50, y: 50) }?.first, .string("cube"))
+        core.config.hoverPaused = true
+        XCTAssertNil(core.updateHover(viewProj: viewProj, blocked: false) { nil })
+        core.config.hoverPaused = false
+        XCTAssertEqual(core.updateHover(viewProj: viewProj, blocked: false) { nil }?.first, .string(""))
+
+        let panels = container.children.filter { $0.style.panel3d != .null }
+        XCTAssertTrue(core.letsPointerThrough(try XCTUnwrap(panels[0].children.first), stoppingAt: container))
+        XCTAssertFalse(core.isCovered(by: panels[0].children.first, container: container))
+        XCTAssertTrue(core.isCovered(by: panels[1].children.first, container: container))
+    }
 }

@@ -432,18 +432,12 @@ final class Ascii3DTests: Loom3DTestCase {
             Thread.sleep(forTimeInterval: 0.01)
         }
         plugin.scene.time = time
-        let scale: CGFloat = 2
-        let width = Int(size.width * scale), height = Int(size.height * scale)
-        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
-        descriptor.usage = [.renderTarget, .shaderRead]
-        descriptor.storageMode = .shared
-        guard let texture = renderer.metal.device.makeTexture(descriptor: descriptor) else { return nil }
+        let width = Int(size.width * 2), height = Int(size.height * 2)
+        guard let texture = plugin.snapshotTarget(width: width, height: height) else { return nil }
         plugin.render(dt: 0, snapshot: texture)
         let t0 = DispatchTime.now().uptimeNanoseconds
-        plugin.render(dt: 0, snapshot: texture)
+        let pixels = plugin.snapshotPixels(from: texture)
         let cpuMs = Double(DispatchTime.now().uptimeNanoseconds - t0) / 1e6
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        texture.getBytes(&pixels, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
         return (pixels, width, height, plugin, cpuMs)
     }
 

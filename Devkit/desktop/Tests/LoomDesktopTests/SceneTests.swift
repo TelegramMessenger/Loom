@@ -359,4 +359,32 @@ final class SceneTests: ScreenTestCase {
         click(screen, CGPoint(x: 100, y: 100))
         XCTAssertEqual(events, ["tapped"])
     }
+
+    func testMultiSceneHoverClearsLeftSceneBeforeEnteringNewScene() throws {
+        let box = scene("Mesh(.box).size(2).id(\"box\")") + ".frame(width: 100, height: 200)"
+        let screen = try make("on hover3d(id, x, y, z) { emit(\"hover\", id) }\nHStack(spacing: 0) { \(box); \(box) }")
+        screen.frame(size, scale: 1, time: 0)
+        for x in [50, 150, 50] { screen.move(CGPoint(x: x, y: 100), held: false) }
+        screen.exit()
+        XCTAssertEqual(events, ["hover box", "hover ", "hover box", "hover ", "hover box", "hover "])
+    }
+
+    func testHoverPausedHoldsWhenLeavingAndReleaseUpdatesHoverImmediately() throws {
+        let screen = try make("state paused = false\non hover3d(id, x, y, z) { emit(\"hover\", id) }\n" + scene("Mesh(.box).id(\"box\")") + ".hoverPaused(paused).frame(width: 200, height: 200)")
+        screen.frame(size, scale: 1, time: 0)
+        screen.move(CGPoint(x: 100, y: 100), held: false)
+        screen.runtime.set("paused", .bool(true))
+        screen.frame(size, scale: 1, time: 0.1)
+        screen.exit()
+        XCTAssertEqual(events, ["hover box"])
+        screen.runtime.set("paused", .bool(false))
+        screen.frame(size, scale: 1, time: 0.2)
+        XCTAssertEqual(events, ["hover box", "hover "])
+        events = []
+        screen.down(CGPoint(x: 100, y: 100), button: 0, clicks: 1, modifiers: 0)
+        screen.move(CGPoint(x: 20, y: 100), held: true)
+        XCTAssertEqual(events, ["hover box"])
+        screen.up(CGPoint(x: 20, y: 100), button: 0, clicks: 1, modifiers: 0)
+        XCTAssertEqual(events, ["hover box", "hover "])
+    }
 }

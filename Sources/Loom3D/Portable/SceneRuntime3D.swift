@@ -63,19 +63,65 @@ struct SceneProjection3D {
 }
 
 final class SceneRuntime3D {
+    enum PointerPressResult { case ignored, grabbed, tap }
+
+    static let maxScenes = 4
+    static let tapSlop: CGFloat = 4
     static let nothingHovered = eventArguments("", .zero)
 
     let scene = Scene3DModel()
     let game = Scene3DGame()
+    weak var container: Element?
     var config = SceneConfig3D()
     var configValue = Value.null
     var physics: ScenePhysics?
     var physicsAwake = false
     var handlers: Set<String> = []
+    var animationEventParameters: Int?
     var lastTick = 0.0
     var size = CGSize.zero
+    var pressing = false
+    var pendingTap: (point: CGPoint, travel: CGFloat)?
+    var hoveredID = ""
 
     deinit { physics?.removeAll() }
+
+    var isAsciiAnimating: Bool { config.effectiveAscii.map { $0.animate && ($0.animatesWithoutNodes || scene.hasAnimatedAsciiNodes) } ?? false }
+    var isSceneLively: Bool { scene.moving || scene.tweening || scene.animatingModels || scene.swaying || !game.followSettled }
+
+    static func holdsPanels(_ document: Document) -> Bool { document.uses(.panel3d) }
+
+    func configure(trust: LoomTrust, allowsPhysics: Bool) {
+        scene.trust = trust
+        scene.limits = SceneLimits.forTrust(trust)
+        scene.allowsPhysics = allowsPhysics
+    }
+
+    func configureHandlers(_ handlers: Set<String>, animationEventParameters: Int = 1) {
+        self.handlers = handlers
+        self.animationEventParameters = handlers.contains("animationEvent") ? animationEventParameters : nil
+    }
+
+    func configureHandlers(of document: Document) {
+        configureHandlers(Set(document.handlers.map(\.name)), animationEventParameters: document.handlers.first { $0.name == "animationEvent" }?.parameters ?? 1)
+    }
+
+    func dispatchModelEvents(_ handle: (String, [Value]) -> Void) {
+        scene.dispatchModelEvents(parameters: animationEventParameters, to: handle)
+    }
+
+    static func containers(in root: Element, keeping primary: Element? = nil, limit: Int = maxScenes) -> [Element] {
+        guard limit > 0 else { return [] }
+        var found: [Element] = []
+        if let primary, primary.kind == .scene3D, primary.style.scene3d != .null, isAttached(primary, to: root) { found.append(primary) }
+        if found.count < limit, root.kind == .scene3D, root.style.scene3d != .null, root !== found.first { found.append(root) }
+        if found.count < limit {
+            root.forEachDescendant {
+                if found.count < limit, $0 !== found.first, $0.kind == .scene3D, $0.style.scene3d != .null { found.append($0) }
+            }
+        }
+        return found
+    }
 
     static func eventArguments(_ id: String, _ point: F3) -> [Value] {
         [.string(id), Scene3DModel.rounded(point.x), Scene3DModel.rounded(point.y), Scene3DModel.rounded(point.z)]
@@ -88,6 +134,40 @@ final class SceneRuntime3D {
     static func selectTarget<T>(for name: String, _ args: [Value], in targets: [T], scene: (T) -> Scene3DModel) -> T? {
         guard targets.count > 1, let id = Scene3DModel.targetID(name, args), !id.isEmpty else { return targets.first }
         return targets.first { scene($0).node(id) != nil } ?? targets.first
+    }
+
+    func panel(for element: Element, stoppingAt container: Element? = nil) -> (element: Element, hoverable: Bool)? {
+        var cursor: Element? = element
+        while let current = cursor, current !== container {
+            if current.style.panel3d != .null {
+                let hoverable = scene.panelNodes[ObjectIdentifier(current)]?.hoverable ?? (current.style.node3d.asRecord?["hoverable"]?.isTruthy != false)
+                return (current, hoverable)
+            }
+            cursor = current.parent
+        }
+        return nil
+    }
+
+    func letsPointerThrough(_ element: Element, stoppingAt container: Element? = nil) -> Bool { panel(for: element, stoppingAt: container)?.hoverable == false }
+
+    func isCovered(by top: Element?, container: Element) -> Bool {
+        guard let top, top !== container else { return false }
+        return !letsPointerThrough(top, stoppingAt: container) && !container.isDescendant(of: top)
+    }
+
+    func sync(_ element: Element, configure: (Value) -> Void, syncPhysics: () -> Void) -> (changed: Bool, needsDraw: Bool, synced: Bool) {
+        var needsDraw = false
+        if container !== element {
+            (container, scene.structureDirty, needsDraw) = (element, true, true)
+        }
+        let configured = element.style.scene3d != configValue
+        if configured { configure(element.style.scene3d) }
+        var synced = scene.sync(element)
+        if synced { scene.dropEventsOfReplacedModels() }
+        if scene.hasPendingModels, scene.refreshPendingModels() { synced = true }
+        syncPhysics()
+        if element.frame.size != size { (size, needsDraw) = (element.frame.size, true) }
+        return (configured || synced, needsDraw || configured || synced, synced)
     }
 
     func applyConfig(_ value: Value, trust: LoomTrust, ambientFps: Double = 60, applyTiming: (ScenePhysics) -> Void) {
@@ -227,6 +307,52 @@ final class SceneRuntime3D {
     func hoverArguments(at point: CGPoint, viewProj: M4) -> [Value] {
         let hit = hoverHit(at: point, viewProj: viewProj)
         return hit.id.isEmpty ? Self.nothingHovered : Self.eventArguments(hit.id, hit.point)
+    }
+
+    func press(at point: CGPoint, local: CGPoint, viewProj: M4, canTap: Bool) -> PointerPressResult {
+        pendingTap = nil
+        pressing = true
+        guard let ray = SceneCamera3D.ray(through: local, in: size, viewProj: viewProj) else { return .ignored }
+        if !config.paused, let physics, physics.beginGrab(origin: ray.origin, direction: ray.direction) {
+            physicsAwake = true
+            return .grabbed
+        }
+        guard canTap, handlers.contains("tap3d") else { return .ignored }
+        pendingTap = (point, 0)
+        return .tap
+    }
+
+    @discardableResult
+    func drag(to point: CGPoint, local: CGPoint?, viewProj: M4) -> Bool {
+        if let press = pendingTap {
+            let travel = max(press.travel, hypot(point.x - press.point.x, point.y - press.point.y))
+            pendingTap = travel > Self.tapSlop ? nil : (press.point, travel)
+        }
+        guard let physics, physics.grabbed != nil else { return false }
+        if let local, let ray = SceneCamera3D.ray(through: local, in: size, viewProj: viewProj) {
+            physics.moveGrab(origin: ray.origin, direction: ray.direction)
+            physicsAwake = true
+        }
+        return true
+    }
+
+    func release(at point: CGPoint?, viewProj: M4, tapLocal: (CGPoint) -> CGPoint? = { _ in nil }) -> (wasPressing: Bool, tap: [Value]?, endedGrab: Bool) {
+        let wasPressing = pressing, press = pendingTap
+        (pressing, pendingTap) = (false, nil)
+        let tap = point.flatMap { point in
+            press.flatMap { hypot(point.x - $0.point.x, point.y - $0.point.y) <= Self.tapSlop ? tapLocal($0.point) : nil }
+        }.flatMap { tapArguments(at: $0, viewProj: viewProj) }
+        let endedGrab = physics?.grabbed != nil
+        if endedGrab { physics?.endGrab() }
+        return (wasPressing, tap, endedGrab)
+    }
+
+    func updateHover(viewProj: M4, blocked: Bool, local: () -> CGPoint?) -> [Value]? {
+        guard handlers.contains("hover3d"), !config.hoverPaused, !pressing, !blocked else { return nil }
+        let target = local().map { hoverHit(at: $0, viewProj: viewProj) } ?? ("", .zero)
+        guard target.id != hoveredID else { return nil }
+        hoveredID = target.id
+        return Self.eventArguments(target.id, target.point)
     }
 
     func perform(_ name: String, _ args: [Value], beforeSculpt: () -> Void = {}, beforeModel: () -> Void = {}) -> (handled: Bool, pending: Bool, redraw: Bool) {
