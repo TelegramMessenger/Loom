@@ -83,7 +83,7 @@ public class LoomHostActivity extends LoomActivity {
             right = insets.getSystemWindowInsetRight();
             bottom = insets.getSystemWindowInsetBottom();
         }
-        frame.setPadding(left, top, right, bottom);
+        frame.setPadding(left, top, right, 0);
         publish(left, top, right, bottom, state[4]);
     }
 

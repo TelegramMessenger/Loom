@@ -1,5 +1,5 @@
 use android_activity::{AndroidApp, AndroidAppWaker};
-use gpui::{Pixels, Point, point, px};
+use gpui::{Edges, Pixels, Point, WindowInsets, point, px};
 use jni::{
     Env, EnvUnowned, JavaVM, NativeMethod, jni_sig, jni_str,
     objects::{JClass, JIntArray, JObject, JString, JValue},
@@ -34,6 +34,10 @@ pub struct Surroundings {
 }
 
 impl Surroundings {
+    pub fn window_insets(self, scale: f32) -> WindowInsets {
+        WindowInsets { ime: Edges { bottom: px(self.insets[3] as f32 / scale), ..Edges::default() }, ..WindowInsets::default() }
+    }
+
     pub fn origin(self) -> Point<f32> {
         point(self.insets[0] as f32, self.insets[1] as f32)
     }

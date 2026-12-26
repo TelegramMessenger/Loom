@@ -2,7 +2,7 @@ use crate::{activity, display::AndroidDisplay, pacing::Pacing, platform::stroke}
 use gpui::{
     BackdropEffect, Bounds, Capslock, DevicePixels, DrawOutcome, EffectBuild, EffectState, FrameRequestSource, GpuSpecs, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformInput, PlatformWindow, Point, RequestFrameOptions, Scene, Size, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowCallbacks,
-    WindowVisibility, px, size,
+    WindowInsets, WindowVisibility, px, size,
 };
 use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use ndk::native_window::NativeWindow;
@@ -53,6 +53,7 @@ struct State {
     size: Size<DevicePixels>,
     scale: f32,
     appearance: WindowAppearance,
+    insets: WindowInsets,
 }
 
 pub struct WindowInner {
@@ -107,7 +108,7 @@ impl WindowInner {
     }
 
     pub fn update(&self, is_active: bool) {
-        let (is_resized, is_recolored, is_visible, content, scale) = {
+        let (is_resized, is_recolored, is_visible, content, scale, moved) = {
             let mut state = self.state.borrow_mut();
             let size = state.surface.as_ref().map_or(state.size, Surface::size);
             let scale = activity::scale();
@@ -118,11 +119,17 @@ impl WindowInner {
             }
             let appearance = appearance();
             let is_recolored = std::mem::replace(&mut state.appearance, appearance) != appearance;
-            (is_resized, is_recolored, state.surface.is_some(), content_size(&state), scale)
+            let insets = activity::surroundings().window_insets(scale);
+            let moved = (state.insets != insets).then(|| insets.clone());
+            state.insets = insets;
+            (is_resized, is_recolored, state.surface.is_some(), content_size(&state), scale, moved)
         };
         if is_resized {
             self.callbacks.resize.with(|callback| callback(content, scale));
             self.require_redraw();
+        }
+        if let Some(insets) = moved {
+            self.callbacks.insets_changed.with(|callback| callback(insets));
         }
         if is_recolored {
             self.callbacks.appearance_changed.with(|callback| callback());
@@ -240,7 +247,9 @@ impl AndroidWindow {
         if let Some(specs) = renderer.gpu_specs() {
             log::info!("{specs:?}");
         }
-        let state = State { renderer, size: surface.size(), surface: Some(surface), scale: activity::scale(), appearance: appearance() };
+        let scale = activity::scale();
+        let insets = activity::surroundings().window_insets(scale);
+        let state = State { renderer, size: surface.size(), surface: Some(surface), scale, appearance: appearance(), insets };
         let inner = WindowInner {
             callbacks: Rc::default(),
             gpu,
@@ -298,6 +307,10 @@ impl PlatformWindow for AndroidWindow {
 
     fn content_size(&self) -> Size<Pixels> {
         content_size(&self.inner.state.borrow())
+    }
+
+    fn insets(&self) -> WindowInsets {
+        self.inner.state.borrow().insets.clone()
     }
 
     fn resize(&mut self, _size: Size<Pixels>) {}
