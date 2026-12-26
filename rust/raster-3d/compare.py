@@ -25,7 +25,7 @@ out.mkdir(parents=True, exist_ok=True)
 exe = ".exe" if os.name == "nt" else ""
 reference = out / ("reference" + exe)
 probe = out / ("bench" + exe)
-rust = out / "target" / "release" / "examples" / ("compare" + exe)
+rust = out / "target" / "release" / "examples" / ("raster_compare" + exe)
 
 
 def write_changed(path, content):
@@ -124,7 +124,7 @@ def benchmark(runs):
 
 if not args.replay:
     build_reference()
-subprocess.run(["cargo", "build", "--release", "-j", "8", "--example", "compare", "-p", "loom-raster-3d",
+subprocess.run(["cargo", "build", "--release", "-j", "8", "--example", "raster_compare", "-p", "loom-raster-3d",
                 "--target-dir", out / "target"], cwd=crate, check=True)
 if args.replay:
     with args.replay.open("rb") as stream:
