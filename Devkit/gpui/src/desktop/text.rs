@@ -2061,10 +2061,10 @@ fn push(text: &str, mut style: Style) {
     });
 }
 
-fn text_style(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color: u32, gap: f32, kern: f32) -> Style {
+fn text_style(family: &str, size: f32, weight: f32, flags: u32, color: u32, gap: f32, kern: f32) -> Style {
     let kern = finite(kern);
     Style {
-        font: text_font(SharedString::from(family.to_str()), weight, flags, kern),
+        font: text_font(SharedString::from(family), weight, flags, kern),
         size: finite(size).clamp(1., 400.),
         color: rgba(color).into(),
         gap: finite(gap).max(0.),
@@ -2101,12 +2101,12 @@ pub fn loom_text_span(
     gap: f32,
     kern: f32,
 ) {
-    push(text.to_str(), text_style(family, size, weight, flags, color, gap, kern));
+    push(text.to_str(), text_style(family.to_str(), size, weight, flags, color, gap, kern));
 }
 
 #[ffi_export]
 pub fn loom_text_base(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32, color: u32) {
-    let style = text_style(family, size, weight, flags, color, 0., 0.);
+    let style = text_style(family.to_str(), size, weight, flags, color, 0., 0.);
     STATE.with_borrow_mut(|s| s.base = Some(style));
 }
 
@@ -2303,7 +2303,7 @@ pub fn loom_text_shape(text: char_p::Ref<'_>, family: char_p::Ref<'_>, size: f32
     if text.is_empty() || text.len() > MAX_TEXT {
         return 0;
     }
-    let mut style = text_style(family, size, weight, flags, 0, 0., kern);
+    let mut style = text_style(family.to_str(), size, weight, flags, 0, 0., kern);
     add_fallbacks(&mut style.font, text);
     let spans = [Span { range: 0..text.len(), style }];
     let shaper = Shaper { system: &system, text, spans: &spans, order: ReadingOrder::of(text), has_tabs: text.contains('\t') };
@@ -2379,7 +2379,7 @@ pub fn loom_text_features(set: u32, tags: char_p::Ref<'_>) {
 #[ffi_export]
 pub fn loom_text_face(family: char_p::Ref<'_>, size: f32, weight: f32, flags: u32) -> LoomTextFace {
     let Some(system) = system() else { return LoomTextFace::default() };
-    let style = text_style(family, size, weight, flags, 0, 0., 0.);
+    let style = text_style(family.to_str(), size, weight, flags, 0, 0., 0.);
     let id = system.resolve_font(&style.font);
     LoomTextFace {
         ascent: system.ascent(id, px(style.size)).into(),
@@ -4625,3 +4625,7 @@ mod painted_emoji_tests {
         assert!(right_to_left("hello مرحبا"));
     }
 }
+
+#[cfg(feature = "runtime-render")]
+#[path = "../../../../rust/render/text_batch.rs"]
+pub(super) mod batch;

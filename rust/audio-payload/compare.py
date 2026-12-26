@@ -10,12 +10,14 @@ from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Compare Rust and Swift audio reads, including the exact wire bytes or error.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
+parser.add_argument("--swift-tree", type=Path, help="independent Loom checkout containing the reference Sources and Tests")
 parser.add_argument("--save-inputs", type=Path, help="write the compressed corpus for cross-architecture replay")
 args = parser.parse_args()
 out = args.out.resolve()
 out.mkdir(parents=True, exist_ok=True)
 crate = Path(__file__).resolve().parent
-sources = crate.parents[1] / "Sources"
+swift_tree = (args.swift_tree or crate.parents[1]).resolve()
+sources = swift_tree / "Sources"
 reference = out / "main.swift"
 reference.write_text(r"""import Foundation
 
@@ -37,6 +39,32 @@ if CommandLine.arguments.dropFirst().first == "--flac-fixtures" {
         file.add(FLACBuilder.split(first, second, stereo), Array(repeating: .init(kind: .fixed(2), wasted: 1), count: 2), stereo: stereo)
         print(file.file.base64EncodedString())
     }
+} else if CommandLine.arguments.dropFirst().first == "--sound-fixtures" {
+    for channelCount in 1...2 {
+        for seed in [UInt64(977), UInt64(channelCount * 977), 3, 97] {
+            for (perPage, shift, cut) in [(1, 0, 0), (4, 0, 0), (4, 16, 23), (12, 20, 12)] {
+                let file = VorbisBuilder.file(channels: channelCount, count: 40, seed: seed, perPage: perPage, shift: shift, cut: cut)
+                print("o " + Data(file).base64EncodedString())
+            }
+        }
+        let setup = SoundBuilder.setup(channels: channelCount)
+        let packets = (0..<4).map { frame in
+            SoundBuilder.packet { bits in
+                for channel in 0..<channelCount {
+                    bits.write(0, 3)
+                    bits.write(channel, 4)
+                    bits.channel(gain: 192 + frame, lines: [(frame + channel) * 4: 1])
+                }
+            }
+        }
+        let files = [
+            ("a", SoundBuilder.stream(packets, channels: channelCount)),
+            ("c", SoundBuilder.coreAudio("aac ", cookie: SoundBuilder.descriptor(setup), packets: packets, skipped: 1024, frames: 2500, channels: channelCount)),
+            ("m", SoundBuilder.movie(setup, packets: packets, chunks: [1, 1, 2])),
+            ("m", SoundBuilder.movie(setup, packets: packets, edit: (1024, 50)))
+        ]
+        for (mode, file) in files { print(mode + " " + file.base64EncodedString()) }
+    }
 } else {
 while let line = readLine() {
     let parts = line.split(separator: " ", omittingEmptySubsequences: false)
@@ -45,8 +73,17 @@ while let line = readLine() {
     do {
         let result: LoomAudioPayload
         switch parts[0] {
+        case "s": result = try LoomAudioPayload.decodeFile(data, limits: limits)
         case "p": result = try LoomAudioPayload.decode(data, limits: limits)
         case "w": result = try LoomAudioPayload.decodeWave(data, limits: limits)
+        case "o":
+            guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
+            guard Array(data.prefix(4)) == Array("OggS".utf8) else { throw LoomAudioPayloadError.badMagic }
+            result = try LoomAudioPayload.decodeFile(data, limits: limits)
+        case "a":
+            guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
+            guard LoomAudioContainer.sniff(data) == .aac else { throw LoomAudioPayloadError.badMagic }
+            result = try LoomAudioPayload.decodeFile(data, limits: limits)
         case "m":
             guard data.count <= limits.maxFileBytes else { throw LoomAudioPayloadError.limitExceeded }
             guard LoomAudioContainer.sniff(data) == .m4a else { throw LoomAudioPayloadError.badMagic }
@@ -79,8 +116,8 @@ flags = ["-O", "-j", "6", "-module-cache-path", str(out / "modules")]
 subprocess.run([swiftc, *flags, "-parse-as-library", "-emit-object", "-emit-module", "-module-name", "LoomWireBytes",
                 "-emit-module-path", module, sources / "LoomWireBytes" / "WireBytes.swift", "-o", obj], check=True, cwd=out)
 inputs = sorted((sources / "LoomAudioPayload").glob("*.swift"))
-swift_tests = crate.parents[1] / "Tests/LoomAudioPayloadTests"
-inputs.extend(swift_tests / name for name in ("FLACBuilder.swift", "SoundBuilder.swift"))
+swift_tests = swift_tree / "Tests/LoomAudioPayloadTests"
+inputs.extend(swift_tests / name for name in ("FLACBuilder.swift", "SoundBuilder.swift", "VorbisBuilder.swift"))
 subprocess.run([swiftc, *flags, "-I", out, *inputs, reference, obj, "-o", swift_program], check=True, cwd=out)
 subprocess.run(["cargo", "build", "--release", "--offline", "-j", "6", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                env=env, check=True)
@@ -159,7 +196,43 @@ if not movie_alac:
 for seed in movie_alac:
     add("m",seed)
 
-fixtures = (crate.parents[1] / "Tests/LoomAudioPayloadTests/FLACTests.swift").read_text()
+def add_aac(mode,seed):
+    cases.add((mode,seed))
+    for pos in range(0,len(seed),max(1,len(seed)//64)):
+        cases.add((mode,seed[:pos]))
+        cases.add((mode,seed[:pos] + bytes([seed[pos] ^ 0x55]) + seed[pos+1:]))
+
+for seed in alac_seeds:
+    if seed.startswith(b"caff") and seed[28:32] == b"aac ":
+        add_aac("c",seed)
+    elif seed[4:8] == b"ftyp" and b"mp4a" in seed:
+        add_aac("m",seed)
+    elif seed[0] == 0xff and (seed[1] & 0xf6) == 0xf0:
+        add_aac("a",seed)
+
+for seed in alac_seeds:
+    if seed.startswith(b"OggS"):
+        add_aac("o",seed)
+vorbis_samples = (swift_tests / "VorbisSamples.swift").read_text()
+for value in re.findall(r'static let (?:joint|low) = decode\("""(.*?)"""\)',vorbis_samples,re.S):
+    add_aac("o",base64.b64decode(value))
+
+for seed in alac_seeds:
+    add_aac("s",seed)
+sound_samples = (swift_tests / "SoundSamples.swift").read_text()
+for value in re.findall(r'static let \w+ = decode\("""(.*?)"""\)',sound_samples,re.S):
+    add_aac("s",base64.b64decode(value))
+
+generated = subprocess.run([swift_program, "--sound-fixtures"], text=True, capture_output=True, check=True)
+for line in generated.stdout.splitlines():
+    mode, encoded = line.split(" ")
+    data = base64.b64decode(encoded)
+    if mode == "o":
+        cases.add((mode, data))
+    else:
+        add_aac(mode, data)
+
+fixtures = (swift_tests / "FLACTests.swift").read_text()
 encoded_flac = re.findall(r'private static let (?:stereoFile|deepFile) = decode\("""(.*?)"""\)', fixtures, re.S)
 if len(encoded_flac) != 2:
     raise RuntimeError("Expected the two Swift FLAC reference fixtures")
@@ -179,8 +252,8 @@ if args.save_inputs:
     with gzip.open(args.save_inputs, "wt", encoding="ascii") as corpus:
         for mode, data in cases:
             corpus.write(f"{mode} {base64.b64encode(data).decode()}\n")
-for start in range(0,len(cases),1024):
-    batch = [(mode, policy, data) for mode,data in cases[start:start+1024] for policy in range(3)]
+for start in range(0,len(cases),128):
+    batch = [(mode, policy, data) for mode,data in cases[start:start+128] for policy in range(3)]
     swift = ''.join(f'{mode} {policy} {base64.b64encode(data).decode()}\n' for mode,policy,data in batch)
     rust = ''.join(f'{mode} {policy} {data.hex()}\n' for mode,policy,data in batch)
     ref = subprocess.run([swift_program], input=swift, text=True, capture_output=True, check=True, env=env).stdout.splitlines()
@@ -190,7 +263,11 @@ for start in range(0,len(cases),1024):
     for case, old, actual in zip(batch,ref,new):
         expected = old if old.startswith('!') else base64.b64decode(old).hex()
         if actual != expected:
-            raise SystemExit((case, expected, actual))
+            mode,policy,data = case
+            (out / "difference.input").write_bytes(data)
+            limit = min(len(actual),len(expected))
+            diff = next((i for i in range(limit) if actual[i] != expected[i]),limit)
+            raise SystemExit(f"{mode} policy {policy} differs at character {diff}: Swift {expected[diff:diff+32]!r}, Rust {actual[diff:diff+32]!r}; input in {out / 'difference.input'}")
         accepted += int(not old.startswith('!'))
     total += len(batch)
 print(f'{len(cases)} inputs, {total} comparisons, {accepted} accepted, {total-accepted} refused, zero differences')

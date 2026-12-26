@@ -118,6 +118,12 @@ impl Encoding {
                     _ => return Err(Error::BadFormat),
                 }
             }
+            Self::Unsigned => {
+                let bytes = audio.get(..(size - 16) / 4).ok_or(Error::BadFormat)?;
+                planes(bytes, channels, &mut samples, |[word]| {
+                    (f32::from(word) - 128.0) / 128.0
+                });
+            }
             _ => {
                 for channel in 0..channels {
                     for word in audio

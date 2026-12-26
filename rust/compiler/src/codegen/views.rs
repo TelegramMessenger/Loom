@@ -35,9 +35,36 @@ pub(super) fn dedupe(props: Vec<Prop>) -> Vec<Prop> {
     out
 }
 
+fn literal_member(e: &Ast, scope: &Scope, depth: usize) -> Option<(Ast, Scope)> {
+    if depth >= 16 {
+        return None;
+    }
+    let base = match e {
+        Ast::Field(base, ..) | Ast::Index(base, _) => base,
+        _ => return None,
+    };
+    let (mut value, mut origin) = (base.as_ref().clone(), scope.clone());
+    while let Ast::Ident(name, _) = &value {
+        (value, origin) = origin.lookup_param(name)?;
+    }
+    if let Some(pair) = literal_member(&value, &origin, depth + 1) {
+        (value, origin) = pair;
+    }
+    let item = match (e, value) {
+        (Ast::Field(_, name, _), Ast::Record(fields)) => fields.into_iter().rev().find(|(k, _)| k == name)?.1,
+        (Ast::Index(_, idx), Ast::List(items)) => {
+            let Ast::Literal(Value::Int(i)) = idx.as_ref() else { return None };
+            items.into_iter().nth(usize::try_from(*i).ok()?)?
+        }
+        _ => return None,
+    };
+    Some((item, origin))
+}
+
 pub(super) fn is_binding(e: &Ast, scope: &Scope) -> bool {
     match e {
         Ast::Binding(..) => true,
+        Ast::Field(..) | Ast::Index(..) => literal_member(e, scope, 0).is_some_and(|(v, s)| is_binding(&v, &s)),
         Ast::Ident(name, _) => scope.lookup_param(name).is_some_and(|(ast, s)| is_binding(&ast, &s)),
         _ => false,
     }
@@ -75,6 +102,24 @@ pub(super) fn binding_advice(kind: Option<NodeKind>, label: &str) -> String {
         _ => "; pass the value as a plain argument and change it in .onChange { … newValue … }",
     };
     rule + tail
+}
+
+fn declares_slot(name: &str, views: &[View]) -> bool {
+    views.iter().any(|v| match v {
+        View::Slot(declared, _, fallback, _) => {
+            declared == name || declares_slot(name, fallback.as_deref().unwrap_or_default())
+        }
+        View::Conditional(_, yes, no) => {
+            declares_slot(name, yes) || declares_slot(name, no.as_deref().unwrap_or_default())
+        }
+        View::ForEach { body, .. } => declares_slot(name, body),
+        View::Call { children, modifiers, .. } => {
+            declares_slot(name, children.as_deref().unwrap_or_default())
+                || modifiers.iter().any(|m| declares_slot(name, m.views.as_deref().unwrap_or_default()))
+        }
+        View::Content => name == "content",
+        View::Local(..) => false,
+    })
 }
 
 fn slots_for(children: &[View], scope: &Scope, loc: Location) -> Result<ComponentSlots> {
@@ -354,24 +399,82 @@ impl Codegen<'_> {
                 self.expand_slot(name, arguments, fallback.as_deref(), scope, Some(*loc))
             }
             View::Conditional(cond, then, otherwise) => {
+                let fallback = otherwise.as_deref().unwrap_or_default();
+                if self.unrolling > 0
+                    && let Some(c) = self.constant(cond, scope)?
+                {
+                    return self.views(if c.is_truthy() { then } else { fallback }, scope);
+                }
+                let mut prepared = None;
+                if !cond.contains_lambda() {
+                    let before = self.exprs.len();
+                    let mut code = Vec::new();
+                    match self.constant_into(cond, scope, &mut code) {
+                        Ok(Some(c)) if location_of(cond).is_some() => {
+                            let (selected, hidden) =
+                                if c.is_truthy() { (then.as_slice(), fallback) } else { (fallback, then.as_slice()) };
+                            let shown = self.views(selected, scope)?;
+                            if !hidden.is_empty() {
+                                self.views(hidden, scope)?;
+                            }
+                            return Ok(shown);
+                        }
+                        Ok(None)
+                            if !self.fold_exceeded && before == self.exprs.len() && code.len() <= super::CODE_LIMIT =>
+                        {
+                            prepared = Some(code)
+                        }
+                        _ => {}
+                    }
+                }
                 let then_children = self.views(then, scope)?;
                 let mut children = vec![self.add(Node::new(NodeKind::Group, vec![], then_children))];
                 if let Some(o) = otherwise {
                     let else_children = self.views(o, scope)?;
                     children.push(self.add(Node::new(NodeKind::Group, vec![], else_children)));
                 }
-                if let Some(c) = self.constant(cond, scope)? {
+                let condition = if let Some(code) = prepared {
+                    PropValue::Expr(self.intern(code))
+                } else {
+                    self.prop_value(cond, scope)?
+                };
+                if let PropValue::Constant(c) = &condition {
                     let pick = if c.is_truthy() { children.first() } else { children.get(1) };
                     return Ok(pick.map(|&p| self.nodes[p as usize].children.clone()).unwrap_or_default());
                 }
-                let condition = self.prop_value(cond, scope)?;
                 Ok(vec![self.add(Node::new(
                     NodeKind::Conditional,
                     vec![Prop::new(PropKey::Condition, condition)],
                     children,
                 ))])
             }
-            View::ForEach { item, index, items, key, body, modifiers, loc } => {
+            View::ForEach { inline: true, item, index, items, body, loc, .. } => {
+                let Some((elements, origin)) = self.unrolled_items(items, scope) else {
+                    return Err(error(
+                        "inline for repeats a list literal when compiling: write the list in place or pass it through component parameters and record fields, with at most 256 items; use for to repeat a list that is known only at run time",
+                        Some(*loc),
+                    ));
+                };
+                let ty = if self.checks_types() { self.type_of(items, scope, 0).element().cloned() } else { None };
+                let mut out = Vec::new();
+                for (position, element) in elements.into_iter().enumerate() {
+                    self.expansion("inline", "for", Some(*loc))?;
+                    let inner = scope.child();
+                    inner.set_param(item, element, origin.clone());
+                    if ty.is_some() {
+                        inner.set_type(item, ty.clone());
+                    }
+                    if let Some(name) = index {
+                        inner.bind_constant(name, Value::Int(position as i64), &self.constant_scope);
+                    }
+                    self.unrolling += 1;
+                    let children = self.views(body, &inner);
+                    self.unrolling -= 1;
+                    out.extend(children?);
+                }
+                Ok(out)
+            }
+            View::ForEach { inline: false, item, index, items, key, body, modifiers, loc } => {
                 self.for_each(item, index.as_deref(), items, key.as_ref(), body, modifiers, *loc, scope)
             }
             View::Call { name, args, children, trailing_action, modifiers, loc } => {
@@ -430,9 +533,23 @@ impl Codegen<'_> {
             props.push(Prop::new(PropKey::Key, self.prop_value(&k, &inner)?));
         }
         for m in modifiers {
+            if m.name == "rowHeight" {
+                let [Arg { label: None, value: ArgValue::Expr(value), .. }] = m.args.as_slice() else {
+                    return Err(error("use one .rowHeight(height) per loop", Some(m.loc)));
+                };
+                if props.iter().any(|p| p.key == PropKey::RowHeight) {
+                    return Err(error("use one .rowHeight(height) per loop", Some(m.loc)));
+                }
+                let row = scope.child();
+                row.set_local(item, base);
+                row.set_local_count(base + 1);
+                row.set_type(item, inner.lookup_type(item));
+                props.push(Prop::new(PropKey::RowHeight, self.prop_value(value, &row)?));
+                continue;
+            }
             let last = m.args.last();
             let (true, Some(Arg { value: ArgValue::Action(stmts), .. })) = (m.name == "onMove", last) else {
-                return Err(error("a for loop takes only .onMove { … }", Some(m.loc)));
+                return Err(error("a for loop takes .rowHeight(height) and .onMove { … }", Some(m.loc)));
             };
             let mut exclusive = false;
             for a in &m.args[..m.args.len() - 1] {
@@ -590,11 +707,36 @@ impl Codegen<'_> {
                 Some(ArgValue::Expr(e)) => e.clone(),
                 _ => Ast::Literal(Value::Bool(true)),
             };
-            args.push(Arg { label: Some("hoverPaused".into()), value: ArgValue::Expr(value) });
+            args.push(Arg { loc: None, label: Some("hoverPaused".into()), value: ArgValue::Expr(value) });
         }
         let mut props: Vec<Prop> = Vec::new();
         let mut child_indices: Vec<i32> = Vec::new();
         let mut plain = args.clone();
+        if kind == NodeKind::GlassWave {
+            const LABELS: [&str; 11] =
+                ["amplitude", "animated", "colors", "crests", "disc", "flat", "level", "max", "rest", "seed", "travel"];
+            let mut seen = HashSet::new();
+            let mut fields = Vec::new();
+            for a in &args {
+                let place = a.loc.or(Some(loc));
+                let (Some(label), ArgValue::Expr(e)) = (a.label.as_deref(), &a.value) else {
+                    return Err(error(format!("GlassWave takes labelled values ({})", LABELS.join(", ")), place));
+                };
+                if !LABELS.contains(&label) {
+                    return Err(error(format!("unknown GlassWave argument {label} ({})", LABELS.join(", ")), place));
+                }
+                if !seen.insert(label) {
+                    return Err(error(format!("GlassWave argument {label} is given twice"), place));
+                }
+                if label == "level" {
+                    props.push(Prop::new(PropKey::Value, self.prop_value(e, scope)?));
+                } else {
+                    fields.push((label.to_owned(), e.clone()));
+                }
+            }
+            props.push(Prop::new(PropKey::GlassWave, self.prop_value(&Ast::Record(fields), scope)?));
+            plain.clear();
+        }
         if name == "Pager" {
             props.push(Prop::new(PropKey::Pager, PropValue::Constant(Value::Bool(true))));
             plain.clear();
@@ -616,20 +758,24 @@ impl Codegen<'_> {
         if scene {
             props.push(self.scene_3d_props(&args, scope, loc)?);
             plain.clear();
-        } else if kind == NodeKind::Scene3D {
+        } else if matches!(kind, NodeKind::Scene3D | NodeKind::Particles) {
             let mut fields = Vec::new();
             plain.clear();
             for a in &args {
                 match &a.value {
-                    ArgValue::Expr(e) => {
+                    ArgValue::Expr(e) if a.label.is_some() || kind == NodeKind::Scene3D => {
                         fields.push((a.label.clone().unwrap_or_else(|| "perspective".into()), e.clone()))
                     }
-                    ArgValue::Action(_) => plain.push(a.clone()),
+                    _ => plain.push(a.clone()),
                 }
             }
             if !fields.is_empty() {
-                props.push(Prop::new(PropKey::Transform, self.prop_value(&Ast::Record(fields), scope)?));
+                let key = if kind == NodeKind::Particles { PropKey::Particles } else { PropKey::Transform };
+                props.push(Prop::new(key, self.prop_value(&Ast::Record(fields), scope)?));
             }
+        }
+        if matches!(kind, NodeKind::Chart | NodeKind::ChartPreview | NodeKind::ChartLegend) {
+            plain = self.chart_arguments(kind, &args, scope, loc, &mut props)?;
         }
         let mut button_exclusive = false;
         if kind == NodeKind::Button
@@ -885,7 +1031,8 @@ impl Codegen<'_> {
             notes.user = user;
         }
         if let Some(slots) = inner.slots_in_scope()
-            && let Some(name) = slots.unused.borrow().iter().next()
+            && let Some(name) =
+                slots.unused.borrow().iter().find(|name| self.unrolling == 0 || !declares_slot(name, &comp.body))
         {
             return Err(error(format!("unknown slot {name} for {}", comp.name), Some(loc)));
         }
@@ -949,6 +1096,72 @@ impl Codegen<'_> {
         if split < rest.len() { self.masked(wrapper, &rest[split..], scope) } else { Ok(wrapper) }
     }
 
+    fn chart_arguments(
+        &mut self,
+        kind: NodeKind,
+        args: &[Arg],
+        scope: &Scope,
+        loc: Location,
+        props: &mut Vec<Prop>,
+    ) -> Result<Vec<Arg>> {
+        let mut remaining = Vec::new();
+        let mut options = None;
+        let mut fields = Vec::new();
+        for (index, arg) in args.iter().enumerate() {
+            let loc = arg.loc.unwrap_or(loc);
+            let label = arg.label.as_deref();
+            let e = match &arg.value {
+                ArgValue::Action(stmts) => {
+                    let key = argument_action_key(label)
+                        .ok_or_else(|| error(unknown_action_argument(label.unwrap_or("")), Some(loc)))?;
+                    self.action_prop(key, stmts, scope, false, props)?;
+                    continue;
+                }
+                ArgValue::Expr(e) => e,
+            };
+            let key = match label {
+                Some("type") => PropKey::ChartType,
+                Some("series") => PropKey::Series,
+                Some("x") => PropKey::AxisX,
+                Some("range") => PropKey::ChartRange,
+                Some("visible") => PropKey::ChartVisible,
+                None if index == 0 && kind == NodeKind::ChartLegend => PropKey::Series,
+                None if index == 0 => PropKey::ChartType,
+                Some("options") => {
+                    options = Some(e);
+                    continue;
+                }
+                Some(
+                    name @ ("dualAxis" | "xFormat" | "currency" | "rate" | "zoomable" | "zoomed" | "zoomToPie"
+                    | "header" | "title" | "style" | "animated" | "loading" | "skeletonSeries" | "error"
+                    | "strings" | "minRange" | "paged"),
+                ) => {
+                    fields.push((name.to_owned(), e.clone()));
+                    continue;
+                }
+                _ => {
+                    remaining.push(arg.clone());
+                    continue;
+                }
+            };
+            let value = if matches!(key, PropKey::ChartVisible | PropKey::ChartRange) && is_binding(e, scope) {
+                self.binding_slot(e, loc, Some(scope), None)?
+            } else {
+                self.prop_value(e, scope)?
+            };
+            props.push(Prop::new(key, value));
+        }
+        if !fields.is_empty() {
+            if let Some(base) = options {
+                fields.insert(0, ("_base".into(), base.clone()));
+            }
+            props.push(Prop::new(PropKey::ChartOptions, self.prop_value(&Ast::Record(fields), scope)?));
+        } else if let Some(base) = options {
+            props.push(Prop::new(PropKey::ChartOptions, self.prop_value(base, scope)?));
+        }
+        Ok(remaining)
+    }
+
     fn positional(
         &mut self,
         kind: NodeKind,
@@ -994,11 +1207,21 @@ impl Codegen<'_> {
                     props.push(Prop::new(PropKey::ScrollBinding, value));
                 }
                 (K::Hscroll, "wheel") => {
-                    refuse(Kind::Modifier, "ScrollView.wheel", Some(loc))?;
-                    if !matches!(e, Ast::Literal(Value::String(s)) if &**s == "horizontal") {
-                        return Err(error("wheel: must be \"horizontal\"", Some(loc)));
+                    let value = match e {
+                        Ast::Literal(Value::String(mode)) if mode.as_ref() == "horizontal" => Value::Bool(true),
+                        Ast::Literal(Value::String(mode)) if mode.as_ref() == "pass" => Value::string("pass"),
+                        _ => return Err(error("wheel: must be \"horizontal\" or \"pass\"", Some(loc))),
+                    };
+                    props.push(Prop::new(PropKey::StripWheel, PropValue::Constant(value)));
+                }
+                (K::Media, "state") => put(self, PropKey::EmbedState)?,
+                (K::SearchField | K::TokenField | K::CodeField, "chrome") => {
+                    let Ast::Literal(Value::Bool(drawn)) = e else {
+                        return Err(error("chrome: takes true or false", Some(loc)));
+                    };
+                    if !drawn {
+                        props.push(Prop::new(PropKey::StripWheel, PropValue::Constant(Value::Bool(true))));
                     }
-                    props.push(Prop::new(PropKey::StripWheel, PropValue::Constant(Value::Bool(true))));
                 }
                 (K::CheckBox, "mixed") => put(self, PropKey::Markers)?,
                 (K::FireTimer, "deadline") => put(self, PropKey::Value)?,
@@ -1010,7 +1233,7 @@ impl Codegen<'_> {
                 (K::FireTimer, "paused") => put(self, PropKey::Hold)?,
                 (K::FireTimer, "sparksWhilePaused") => put(self, PropKey::Markers)?,
                 (K::CodeField, "count") => put(self, PropKey::Columns)?,
-                (K::TokenField, "tokens") => put(self, PropKey::Steps)?,
+                (K::PieChart, "items") | (K::TokenField, "tokens") => put(self, PropKey::Steps)?,
                 (K::TokenField, "failed") => put(self, PropKey::Markers)?,
                 (K::Waveform, "from") => put(self, PropKey::MinValue)?,
                 (K::Waveform, "to") => put(self, PropKey::MaxValue)?,
@@ -1072,6 +1295,11 @@ impl Codegen<'_> {
         {
             return self.binding_slot(&ast, loc, Some(&s), advice);
         }
+        if let Some(scope) = scope
+            && let Some((value, origin)) = literal_member(e, scope, 0)
+        {
+            return self.binding_slot(&value, loc, Some(&origin), advice);
+        }
         let rule = advice.unwrap_or_else(|| binding_advice(None, "binding"));
         if let Some(state) = part_of_state(e) {
             return Err(error(
@@ -1082,7 +1310,7 @@ impl Codegen<'_> {
         let Ast::Binding(name, l) = e else {
             return Err(error(format!("expected a $binding: {rule}"), location_of(e).or(Some(loc))));
         };
-        let Some(&slot) = self.slots.get(name) else {
+        let Some(&slot) = self.slots.get(name).filter(|_| !scope.is_some_and(|s| s.declares_own(name))) else {
             return Err(error(format!("unknown state {name}: {rule}"), Some(*l)));
         };
         Ok(PropValue::Binding(slot))

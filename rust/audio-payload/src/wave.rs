@@ -96,6 +96,17 @@ impl Format {
             return Err(Error::BadFormat);
         }
         let frames = audio.len() / stride;
+        if !self.float && self.padding_mask == 0 {
+            let encoding = if self.width == 1 {
+                crate::pcmfile::Encoding::Unsigned
+            } else {
+                crate::pcmfile::Encoding::Integer {
+                    width: self.width,
+                    little: true,
+                }
+            };
+            return encoding.decode(audio, frames, channels, self.rate.into(), limits);
+        }
         limits.payload_size(self.rate.into(), channels, frames)?;
         let count = audio.len() / self.width;
         let mut samples = Vec::new();

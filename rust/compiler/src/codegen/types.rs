@@ -189,8 +189,17 @@ impl Codegen<'_> {
         if self.notes.is_some() {
             return Ok(());
         }
+        if !self.charge(1) {
+            return Err(error("the document takes more than 10000000 steps to compile", loc));
+        }
         if depth >= 128 {
             return Err(error("typed expression is too deeply nested", loc));
+        }
+        if self.unrolling > 0 && matches!(e, Ast::Ident(..) | Ast::Field(..) | Ast::Index(..)) {
+            let (literal, origin) = self.resolve_members(e, scope, 0, true);
+            if matches!(literal, Ast::Record(..) | Ast::List(..)) {
+                return self.require_type(&literal, expected, &origin, loc, depth + 1);
+            }
         }
         match (expected, e) {
             (LoomType::Optional(_), Ast::Literal(Value::Null)) => return Ok(()),
@@ -334,7 +343,7 @@ impl Codegen<'_> {
     }
 
     pub(super) fn type_of(&self, e: &Ast, scope: &Scope, depth: usize) -> LoomType {
-        if depth >= 64 {
+        if !self.charge(1) || depth >= 64 {
             return LoomType::Unknown;
         }
         let infer = |x: &Ast| self.type_of(x, scope, depth + 1);

@@ -1,3 +1,6 @@
+#[cfg(feature = "runtime-render")]
+#[path = "../../../../rust/render/gpui.rs"]
+pub mod runtime_render;
 mod conic;
 mod cycle;
 mod hidden;

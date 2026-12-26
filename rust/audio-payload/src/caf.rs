@@ -1,4 +1,5 @@
 use crate::{Container, Error, Limits, Payload, alac::Alac, bits::Bits, pcmfile::Encoding};
+use crate::{aac::Config, track::Codec};
 
 pub fn decode_caf(input: &[u8], limits: Limits) -> Result<Payload, Error> {
     if !i64::try_from(input.len()).is_ok_and(|n| n <= limits.max_file_bytes) {
@@ -70,12 +71,23 @@ pub fn decode_caf(input: &[u8], limits: Limits) -> Result<Payload, Error> {
     }
     let cookie = cookie.ok_or(Error::BadFormat)?;
     let table = table.ok_or(Error::BadFormat)?;
-    if &format != b"alac" {
-        return Err(Error::BadFormat);
-    }
-    let wrapped = cookie.len() >= 48 && &cookie[4..8] == b"frma";
-    let mut decoder = Alac::new(if wrapped { &cookie[24..] } else { cookie })?;
-    if decoder.channels != channels || i64::from(decoder.rate) != rate {
+    let decoder = match &format {
+        b"alac" => {
+            let wrapped = cookie.len() >= 48 && &cookie[4..8] == b"frma";
+            Codec::Alac(Alac::new(if wrapped { &cookie[24..] } else { cookie })?)
+        }
+        b"aac " => {
+            let version = cookie.len() > 4 && cookie[0] == 0;
+            Codec::Aac(Config::descriptor(if version {
+                &cookie[4..]
+            } else {
+                cookie
+            })?)
+        }
+        _ => return Err(Error::BadFormat),
+    };
+    let (actual_rate, actual_channels) = decoder.format();
+    if actual_channels != channels || i64::from(actual_rate) != rate {
         return Err(Error::BadFormat);
     }
     let mut bits = Bits::new(table)?;

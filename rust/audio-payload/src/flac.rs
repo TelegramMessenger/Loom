@@ -2,7 +2,7 @@ use crate::{Error, Limits, Payload};
 
 use crate::bits::Bits;
 
-fn metadata(mut input: &[u8]) -> Result<(&[u8; 34], &[u8]), Error> {
+pub(crate) fn audio_bytes(mut input: &[u8]) -> &[u8] {
     if let Some(head) = input.first_chunk::<10>() {
         if &head[..3] == b"ID3" {
             let n = head[6..10]
@@ -13,7 +13,13 @@ fn metadata(mut input: &[u8]) -> Result<(&[u8; 34], &[u8]), Error> {
                 .unwrap_or_default();
         }
     }
-    input = input.strip_prefix(b"fLaC").ok_or(Error::BadMagic)?;
+    input
+}
+
+fn metadata(input: &[u8]) -> Result<(&[u8; 34], &[u8]), Error> {
+    let mut input = audio_bytes(input)
+        .strip_prefix(b"fLaC")
+        .ok_or(Error::BadMagic)?;
     let mut stream = None;
     loop {
         let (head, rest) = input.split_first_chunk::<4>().ok_or(Error::Truncated)?;
@@ -55,18 +61,28 @@ fn header_crc(bytes: &[u8]) -> u8 {
     value
 }
 
-const FRAME_CRC: [u16; 256] = {
-    let mut table = [0; 256];
+const FRAME_CRC: [[u16; 256]; 8] = {
+    let mut table = [[0; 256]; 8];
     let mut i = 0;
-    while i < table.len() {
+    while i < 256 {
         let mut value = (i as u16) << 8;
         let mut bit = 0;
         while bit < 8 {
             value = (value << 1) ^ if value & 0x8000 != 0 { 0x8005 } else { 0 };
             bit += 1;
         }
-        table[i] = value;
+        table[0][i] = value;
         i += 1;
+    }
+    let mut stage = 1;
+    while stage < 8 {
+        let mut i = 0;
+        while i < 256 {
+            let old = table[stage - 1][i];
+            table[stage][i] = (old << 8) ^ table[0][(old >> 8) as usize];
+            i += 1;
+        }
+        stage += 1;
     }
     table
 };
@@ -178,8 +194,20 @@ fn residuals(bits: &mut Bits<'_>, output: &mut [i32], order: usize) -> Result<()
         } else {
             let mut overflow = false;
             for sample in &mut output[start..end] {
-                let zeros = bits.zeros()? as u64;
-                let folded = (zeros << parameter) | bits.read(parameter);
+                let word = bits.window();
+                let leading = word.leading_zeros();
+                let consumed = leading + 1 + parameter;
+                let (zeros, folded) = if consumed <= 56 && bits.require(consumed as usize).is_ok() {
+                    bits.skip(consumed as usize);
+                    let remainder = (word >> (64 - consumed)) & ((1 << parameter) - 1);
+                    (
+                        u64::from(leading),
+                        (u64::from(leading) << parameter) | remainder,
+                    )
+                } else {
+                    let zeros = bits.zeros()? as u64;
+                    (zeros, (zeros << parameter) | bits.read(parameter))
+                };
                 overflow |= zeros > u64::from(u32::MAX >> parameter);
                 *sample = (folded >> 1) as i32 ^ -(folded as i32 & 1);
             }
@@ -191,6 +219,63 @@ fn residuals(bits: &mut Bits<'_>, output: &mut [i32], order: usize) -> Result<()
         start = end;
     }
     Ok(())
+}
+
+fn restore_fixed(output: &mut [i32], order: usize) {
+    match order {
+        1 => {
+            let mut level = output[0];
+            for sample in &mut output[1..] {
+                level = level.wrapping_add(*sample);
+                *sample = level;
+            }
+        }
+        2 => {
+            let mut level = output[1];
+            let mut first = output[1].wrapping_sub(output[0]);
+            for sample in &mut output[2..] {
+                first = first.wrapping_add(*sample);
+                level = level.wrapping_add(first);
+                *sample = level;
+            }
+        }
+        3 => {
+            let mut level = output[2];
+            let mut first = output[2].wrapping_sub(output[1]);
+            let mut second = output[2]
+                .wrapping_sub(output[1])
+                .wrapping_sub(output[1].wrapping_sub(output[0]));
+            for sample in &mut output[3..] {
+                second = second.wrapping_add(*sample);
+                first = first.wrapping_add(second);
+                level = level.wrapping_add(first);
+                *sample = level;
+            }
+        }
+        4 => {
+            let mut level = output[3];
+            let mut first = output[3].wrapping_sub(output[2]);
+            let mut second = output[3]
+                .wrapping_sub(output[2])
+                .wrapping_sub(output[2].wrapping_sub(output[1]));
+            let mut third = output[3]
+                .wrapping_sub(output[2])
+                .wrapping_sub(output[2].wrapping_sub(output[1]))
+                .wrapping_sub(
+                    output[2]
+                        .wrapping_sub(output[1])
+                        .wrapping_sub(output[1].wrapping_sub(output[0])),
+                );
+            for sample in &mut output[4..] {
+                third = third.wrapping_add(*sample);
+                second = second.wrapping_add(third);
+                first = first.wrapping_add(second);
+                level = level.wrapping_add(first);
+                *sample = level;
+            }
+        }
+        _ => {}
+    }
 }
 
 fn channel(bits: &mut Bits<'_>, output: &mut [i32], full_depth: u32) -> Result<(), Error> {
@@ -211,8 +296,33 @@ fn channel(bits: &mut Bits<'_>, output: &mut [i32], full_depth: u32) -> Result<(
         0 => output.fill(bits.signed(depth)),
         1 => {
             bits.require(output.len() * depth as usize)?;
-            for sample in output.iter_mut() {
-                *sample = bits.signed(depth);
+            if bits.position % 8 == 0 && matches!(depth, 8 | 16 | 24) {
+                let start = bits.position / 8;
+                let byte_count = output.len() * depth as usize / 8;
+                let bytes = &bits.bytes[start..start + byte_count];
+                match depth {
+                    8 => {
+                        for (sample, &word) in output.iter_mut().zip(bytes) {
+                            *sample = i32::from(word as i8);
+                        }
+                    }
+                    16 => {
+                        for (sample, &word) in output.iter_mut().zip(bytes.as_chunks::<2>().0) {
+                            *sample = i32::from(i16::from_be_bytes(word));
+                        }
+                    }
+                    _ => {
+                        for (sample, &[a, b, c]) in output.iter_mut().zip(bytes.as_chunks::<3>().0)
+                        {
+                            *sample = i32::from_be_bytes([a, b, c, 0]) >> 8;
+                        }
+                    }
+                }
+                bits.skip(byte_count * 8);
+            } else {
+                for sample in output.iter_mut() {
+                    *sample = bits.signed(depth);
+                }
             }
         }
         8..=12 | 32..=63 => {
@@ -224,16 +334,9 @@ fn channel(bits: &mut Bits<'_>, output: &mut [i32], full_depth: u32) -> Result<(
                 *sample = bits.signed(depth);
             }
             let mut taps = [0i32; 32];
-            let (shift, narrow) = if kind < 32 {
-                let weights: &[i32] = match order {
-                    0 => &[],
-                    1 => &[1],
-                    2 => &[-1, 2],
-                    3 => &[1, -3, 3],
-                    _ => &[-1, 4, -6, 4],
-                };
-                taps[..order].copy_from_slice(weights);
-                (0, true)
+            if kind < 32 {
+                residuals(bits, output, order)?;
+                restore_fixed(output, order);
             } else {
                 let precision = bits.read(4) as u32 + 1;
                 let shift = bits.signed(5);
@@ -243,20 +346,21 @@ fn channel(bits: &mut Bits<'_>, output: &mut [i32], full_depth: u32) -> Result<(
                 for tap in taps[..order].iter_mut().rev() {
                     *tap = bits.signed(precision);
                 }
-                (shift as u32, depth + precision + order.ilog2() <= 32)
-            };
-            residuals(bits, output, order)?;
-            for index in order..output.len() {
-                let window = &output[index - order..index];
-                let sum = window.iter().zip(&taps[..order]).fold(0i64, |a, (&x, &w)| {
-                    a.wrapping_add(i64::from(x) * i64::from(w))
-                });
-                let predicted = if narrow {
-                    (sum as i32) >> shift
-                } else {
-                    (sum >> shift) as i32
-                };
-                output[index] = output[index].wrapping_add(predicted);
+                let narrow = depth + precision + order.ilog2() <= 32;
+                let shift = shift as u32;
+                residuals(bits, output, order)?;
+                for index in order..output.len() {
+                    let window = &output[index - order..index];
+                    let sum = window.iter().zip(&taps[..order]).fold(0i64, |a, (&x, &w)| {
+                        a.wrapping_add(i64::from(x) * i64::from(w))
+                    });
+                    let predicted = if narrow {
+                        (sum as i32) >> shift
+                    } else {
+                        (sum >> shift) as i32
+                    };
+                    output[index] = output[index].wrapping_add(predicted);
+                }
             }
         }
         _ => return Err(Error::BadFormat),
@@ -295,13 +399,16 @@ pub fn decode_flac(input: &[u8], limits: Limits) -> Result<Payload, Error> {
     {
         return Err(Error::BadFormat);
     }
-    let max_frames = ((limits.max_seconds * f64::from(rate)) as i64).max(0);
+    let max_frames = limits.max_frames(i64::from(rate));
     let budget = limits.max_payload_bytes.saturating_sub(16).max(0) / 4 / channels as i64;
     let longest = max_frames.min(budget) as usize;
     if total > longest {
         return Err(Error::LimitExceeded);
     }
-    let mut planes: Vec<Vec<f32>> = (0..channels).map(|_| Vec::new()).collect();
+    let capacity = total
+        .min(input.len().saturating_mul(8) / channels)
+        .min(1 << 20);
+    let mut planes = crate::track::planes(channels, capacity)?;
     let mut scratch = vec![vec![0i32; block]; channels];
     let mut last: Option<Header> = None;
     while if total > 0 {
@@ -328,9 +435,22 @@ pub fn decode_flac(input: &[u8], limits: Limits) -> Result<Payload, Error> {
         let end = bits.position.div_ceil(8);
         let (frame, rest) = audio.split_at_checked(end).ok_or(Error::Truncated)?;
         let (expected, rest) = rest.split_first_chunk::<2>().ok_or(Error::Truncated)?;
-        let checksum = frame.iter().fold(0u16, |sum, b| {
-            (sum << 8) ^ FRAME_CRC[((sum >> 8) as u8 ^ b) as usize]
-        });
+        let (blocks, tail) = frame.as_chunks::<8>();
+        let mut checksum = 0u16;
+        for &[a, b, c, d, e, f, g, h] in blocks {
+            let [high, low] = checksum.to_be_bytes();
+            checksum = FRAME_CRC[7][usize::from(a ^ high)]
+                ^ FRAME_CRC[6][usize::from(b ^ low)]
+                ^ FRAME_CRC[5][usize::from(c)]
+                ^ FRAME_CRC[4][usize::from(d)]
+                ^ FRAME_CRC[3][usize::from(e)]
+                ^ FRAME_CRC[2][usize::from(f)]
+                ^ FRAME_CRC[1][usize::from(g)]
+                ^ FRAME_CRC[0][usize::from(h)];
+        }
+        for byte in tail {
+            checksum = (checksum << 8) ^ FRAME_CRC[0][((checksum >> 8) as u8 ^ byte) as usize];
+        }
         if checksum != u16::from_be_bytes(*expected) {
             return Err(Error::BadFormat);
         }

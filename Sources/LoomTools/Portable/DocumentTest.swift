@@ -22,6 +22,7 @@ import LoomCompiler
 }
 
 @_spi(LoomDesktop) public final class LoomTestState {
+    @_spi(LoomDesktop) public var observeCommand: ((String, [Value], [String: Value]) -> Void)?
     let scenario: LoomScenario
     let mocks: LoomMockSession
     private(set) var events: [LoomMockSession.Call] = []
@@ -30,6 +31,10 @@ import LoomCompiler
         self.scenario = scenario
         mocks = LoomMockSession(recordCalls: recordCalls)
         try scenario.validate(document: document, registry: registry)
+    }
+
+    @_spi(LoomDesktop) public func recorded(since call: Int, event: Int) -> (calls: [(String, [Value], Value?)], events: [(String, [Value], Value?)]) {
+        (mocks.calls.dropFirst(call).map { ($0.name, $0.arguments, $0.answer) }, events.dropFirst(event).map { ($0.name, $0.arguments, $0.answer) })
     }
 
     public var seconds: Double { mocks.time / 1000 }
@@ -153,29 +158,31 @@ struct FixtureArgs {
 extension LoomTestScreen {
     @_spi(LoomDesktop) public func playScenario() throws {
         try test.mocks.advance(0, settle: settle)
-        for action in test.scenario.actions {
-            guard let fields = action.fixtureFields, fields.count == 1, let (name, value) = fields.first else {
-                throw LoomToolError("each scenario action must contain one command")
-            }
-            let args: FixtureArgs
-            if name == "expect", case let .string(source) = value {
-                args = FixtureArgs(name, [try expectationValue(LoomFixtureExpression.parse(source))])
-            } else if name == "set", let values = value.fixtureFields {
-                args = FixtureArgs(name, named: values)
-            } else if name == "handle", let fields = value.fixtureFields {
-                guard let handler = fields["name"], Set(fields.keys).isSubset(of: ["name", "args"]) else {
-                    throw LoomToolError("a handle action is {\"handle\": \"name\"} or {\"handle\": {\"name\": \"name\", \"args\": […]}}")
-                }
-                args = FixtureArgs(name, [handler], named: fields["args"].map { ["args": $0] } ?? [:])
-            } else {
-                args = FixtureArgs(name, value.asList ?? [value])
-            }
-            try execute(args)
-        }
+        for action in test.scenario.actions { try execute(action) }
         try checkRuntime()
     }
 
-    func execute(_ step: LoomFixtureStep) throws {
+    @_spi(LoomDesktop) public func execute(_ action: Value) throws {
+        guard let fields = action.fixtureFields, fields.count == 1, let (name, value) = fields.first else {
+            throw LoomToolError("each scenario action must contain one command")
+        }
+        let args: FixtureArgs
+        if name == "expect", case let .string(source) = value {
+            args = FixtureArgs(name, [try expectationValue(LoomFixtureExpression.parse(source))])
+        } else if name == "set", let values = value.fixtureFields {
+            args = FixtureArgs(name, named: values)
+        } else if name == "handle", let fields = value.fixtureFields {
+            guard let handler = fields["name"], Set(fields.keys).isSubset(of: ["name", "args"]) else {
+                throw LoomToolError("a handle action is {\"handle\": \"name\"} or {\"handle\": {\"name\": \"name\", \"args\": […]}}")
+            }
+            args = FixtureArgs(name, [handler], named: fields["args"].map { ["args": $0] } ?? [:])
+        } else {
+            args = FixtureArgs(name, value.asList ?? [value])
+        }
+        try execute(args)
+    }
+
+    @_spi(LoomDesktop) public func execute(_ step: LoomFixtureStep) throws {
         if step.name == "expect", step.arguments.count == 1, let argument = step.arguments.first, argument.label == nil {
             try execute(FixtureArgs(step.name, [expectationValue(argument.expression)]))
         } else {
@@ -198,6 +205,7 @@ extension LoomTestScreen {
     }
 
     func execute(_ args: FixtureArgs, target: Element? = nil) throws {
+        test.observeCommand?(args.name, args.positional, args.named)
         func existing(_ id: String, _ verb: String) throws -> Element {
             try target ?? self.existing(id, verb)
         }

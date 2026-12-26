@@ -208,8 +208,9 @@ fn view(v: &View) -> String {
             modifiers(m)
         ),
         View::Conditional(c, t, o) => format!("(if {} {} {})", expr(c), views(Some(t)), views(o.as_ref())),
-        View::ForEach { item, index, items, key, body, modifiers: m, loc: l } => format!(
-            "(for {} {} {} {} {} {} {})",
+        View::ForEach { inline, item, index, items, key, body, modifiers: m, loc: l } => format!(
+            "({} {} {} {} {} {} {} {})",
+            if *inline { "inlineFor" } else { "for" },
             esc(item),
             name(index.as_ref()),
             expr(items),

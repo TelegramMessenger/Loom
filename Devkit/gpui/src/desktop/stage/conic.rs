@@ -42,6 +42,17 @@ pub struct LoomConic {
     opacity: f32,
 }
 
+#[cfg(feature = "runtime-render")]
+pub(super) fn aligned(bounds: [f32; 4], center: [f32; 2], radius: [f32; 2], corners: [f32; 4], opacity: f32) -> bool {
+    let [x, y, width, height] = bounds;
+    let [cx, cy] = center;
+    let [rx, ry] = radius;
+    let [clip_tl, clip_tr, clip_br, clip_bl] = corners;
+    loom_conic(x, y, width, height, LoomConic {
+        cx, cy, rx, ry, a: 1., d: 1., width, height, clip_tl, clip_tr, clip_br, clip_bl, opacity, ..Default::default()
+    })
+}
+
 fn texels_per_radius(stops: &[Stop]) -> f32 {
     let (mut texels, mut last) = (0_f32, None::<(f32, [f32; 4])>);
     for &(at, color) in stops {

@@ -69,6 +69,7 @@ pub enum ArgValue {
 
 #[derive(Clone, Debug)]
 pub struct Arg {
+    pub loc: Option<Location>,
     pub label: Option<String>,
     pub value: ArgValue,
 }
@@ -93,6 +94,7 @@ pub enum View {
     },
     Conditional(Expr, Vec<View>, Option<Vec<View>>),
     ForEach {
+        inline: bool,
         item: String,
         index: Option<String>,
         items: Expr,
@@ -287,4 +289,23 @@ pub struct FileAst {
     pub voxels: Vec<Asset>,
     pub game_assets: Vec<Asset>,
     pub roots: Vec<View>,
+}
+
+impl Expr {
+    pub(crate) fn contains_lambda(&self) -> bool {
+        match self {
+            Self::Lambda(..) => true,
+            Self::Literal(..) | Self::EnumCase(..) | Self::Binding(..) | Self::Ident(..) => false,
+            Self::List(parts) | Self::Interpolation(parts) | Self::Call(_, parts, _) => {
+                parts.iter().any(Self::contains_lambda)
+            }
+            Self::Record(fields) => fields.iter().any(|(_, v)| v.contains_lambda()),
+            Self::Await { args, timeout, .. } => {
+                args.iter().any(Self::contains_lambda) || timeout.as_deref().is_some_and(Self::contains_lambda)
+            }
+            Self::Unary(_, v) | Self::Field(v, _, _) => v.contains_lambda(),
+            Self::Binary(_, a, b) | Self::Index(a, b) => a.contains_lambda() || b.contains_lambda(),
+            Self::Ternary(a, b, c) => a.contains_lambda() || b.contains_lambda() || c.contains_lambda(),
+        }
+    }
 }

@@ -1,12 +1,21 @@
 use std::cell::RefCell;
 
 pub fn clusters(source: &str) -> Vec<(u32, u32)> {
+    boundaries(source, false)
+}
+
+pub(crate) fn source_columns(source: &str) -> Vec<(u32, u32)> {
+    boundaries(source, true)
+}
+
+fn boundaries(source: &str, split_delimiters: bool) -> Vec<(u32, u32)> {
     let mut out: Vec<(u32, u32)> = Vec::with_capacity(source.len());
     let mut previous: Option<char> = None;
     let mut regional = 0;
     for (start, c) in source.char_indices() {
         let end = (start + c.len_utf8()) as u32;
         let joins = match previous {
+            Some('"' | ')') if split_delimiters => false,
             Some('\r') => c == '\n' && out.last().is_some_and(|(s, e)| e - s == 1),
             Some(p) if is_control(p) => false,
             Some('\u{200D}') => !is_control(c),
@@ -35,7 +44,7 @@ fn is_regional(c: char) -> bool {
     ('\u{1F1E6}'..='\u{1F1FF}').contains(&c)
 }
 
-fn extends(c: char) -> bool {
+pub(crate) fn extends(c: char) -> bool {
     matches!(c as u32,
         0x0300..=0x036F | 0x0483..=0x0489 | 0x0591..=0x05BD | 0x05BF | 0x05C1..=0x05C2 | 0x05C4..=0x05C5 | 0x05C7
         | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06DC | 0x06DF..=0x06E4 | 0x06E7..=0x06E8
@@ -122,7 +131,7 @@ mod tests {
 }
 
 pub fn utf16_column(line: &str, column: u32) -> usize {
-    let before = clusters(line).into_iter().take(column.saturating_sub(1) as usize);
+    let before = source_columns(line).into_iter().take(column.saturating_sub(1) as usize);
     before.map(|(start, end)| line[start as usize..end as usize].encode_utf16().count()).sum()
 }
 

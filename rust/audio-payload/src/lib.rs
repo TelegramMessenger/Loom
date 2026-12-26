@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod aac;
 mod alac;
 mod bits;
 mod caf;
@@ -7,9 +8,15 @@ mod container;
 mod flac;
 mod interchange;
 mod movie;
+mod mp3;
 mod pcmfile;
+mod track;
+mod transform;
+mod vorbis;
 mod wave;
+pub use vorbis::decode_ogg;
 
+pub use aac::decode_adts;
 pub use caf::decode_caf;
 pub use container::Container;
 pub use flac::decode_flac;
@@ -60,6 +67,10 @@ impl Limits {
         ..Self::STANDARD
     };
 
+    pub fn max_frames(self, rate: i64) -> i64 {
+        ((self.max_seconds * rate as f64) as i64).max(0)
+    }
+
     fn allows_format(&self, rate: i64, channels: usize) -> bool {
         rate > 0
             && rate >= self.min_sample_rate
@@ -69,7 +80,7 @@ impl Limits {
     }
 
     fn payload_size(&self, rate: i64, channels: usize, frames: usize) -> Result<usize, Error> {
-        let max_frames = (self.max_seconds * rate as f64) as i64;
+        let max_frames = self.max_frames(rate);
         let length = frames
             .checked_mul(channels)
             .and_then(|n| n.checked_mul(4))
@@ -215,8 +226,16 @@ impl<'a> Pcm<'a> {
         }
         let words = self.samples.as_chunks::<4>().0;
         let start = channel * frames + first;
-        for (sample, word) in output.iter_mut().zip(&words[start..]) {
-            *sample = f32::from_le_bytes(*word);
+        let Some(input) = words.get(start..).and_then(|w| w.get(..output.len())) else {
+            return;
+        };
+        for (sample, word) in output.iter_mut().zip(input) {
+            let value = f32::from_le_bytes(*word);
+            *sample = if value.is_finite() {
+                value.clamp(-4.0, 4.0)
+            } else {
+                0.0
+            };
         }
     }
 
@@ -233,5 +252,121 @@ impl<'a> Pcm<'a> {
             frames: self.frames.into(),
             samples,
         })
+    }
+}
+
+pub fn decode_file(input: &[u8], limits: Limits) -> Result<Payload, Error> {
+    if !i64::try_from(input.len()).is_ok_and(|n| n <= limits.max_file_bytes) {
+        return Err(Error::LimitExceeded);
+    }
+    match Container::sniff(input) {
+        Some(Container::Wav) => decode_wave(input, limits),
+        Some(Container::Caf) => decode_caf(input, limits),
+        Some(Container::M4a) => decode_movie(input, limits),
+        Some(Container::Aac) => decode_adts(input, limits),
+        None if flac::audio_bytes(input).starts_with(b"fLaC") => decode_flac(input, limits),
+        None if input.starts_with(b"FORM") => decode_interchange(input, limits),
+        None if input.starts_with(b"OggS") => decode_ogg(input, limits),
+        None => mp3::decode_mp3(input, limits),
+    }
+}
+
+#[cfg(test)]
+mod sample_tests {
+    use super::{Error, Limits, Payload, Pcm};
+
+    #[test]
+    fn duration_budgets_truncate_and_saturate_like_the_swift_limits() {
+        for (seconds, frames) in [
+            (0.0, 0),
+            (-1.0, 0),
+            (f64::NAN, 0),
+            (0.51, 2),
+            (f64::INFINITY, i64::MAX),
+            (f64::MAX, i64::MAX),
+        ] {
+            let limits = Limits {
+                max_seconds: seconds,
+                ..Limits::STANDARD
+            };
+            assert_eq!(limits.max_frames(4), frames);
+        }
+    }
+
+    #[test]
+    fn validates_each_sample_at_every_position() {
+        for n in [1, 2, 3, 4, 5, 8, 15, 16, 17, 40] {
+            for position in 0..n {
+                let mut payload = Payload {
+                    rate: 48000,
+                    channels: 1,
+                    frames: n as i64,
+                    samples: (0..n).map(|i| (i as f32 - 20.0) / 10.0).collect(),
+                };
+                for edge in [4.0, -4.0, -0.0, f32::from_bits(1)] {
+                    payload.samples[position] = edge;
+                    assert!(Pcm::parse(&payload.encode().unwrap(), Limits::STANDARD).is_ok());
+                }
+                let high = f32::from_bits(4.0f32.to_bits() + 1);
+                for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, high, -high] {
+                    payload.samples[position] = invalid;
+                    assert_eq!(
+                        Pcm::parse(&payload.encode().unwrap(), Limits::STANDARD).unwrap_err(),
+                        Error::BadSamples
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clamps_partial_channel_reads_and_preserves_neighboring_samples() {
+        let signal = |odd: [f32; 8]| {
+            (0..80)
+                .map(|i| {
+                    if i % 3 == 0 {
+                        odd[(i / 3) % 8]
+                    } else {
+                        i as f32 / 50.0
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let samples = signal([
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            9.0,
+            -9.0,
+            4.0,
+            -4.0,
+            -0.0,
+        ]);
+        let expected = signal([0.0, 0.0, 0.0, 4.0, -4.0, 4.0, -4.0, -0.0]);
+        let bytes: Vec<_> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
+        let pcm = Pcm {
+            rate: 48000,
+            channels: 2,
+            frames: 40,
+            samples: &bytes,
+        };
+        for ch in 0..2 {
+            for frame in 0..40 {
+                for count in 1..=40 - frame {
+                    let offset = count % 4;
+                    let mut output = vec![7.0; offset + count + frame % 3];
+                    let mut wanted = output.clone();
+                    let start = ch * 40 + frame;
+                    wanted[offset..offset + count].copy_from_slice(&expected[start..start + count]);
+                    pcm.read(ch, frame, &mut output[offset..offset + count]);
+                    assert!(
+                        output
+                            .iter()
+                            .zip(&wanted)
+                            .all(|(a, b)| a.to_bits() == b.to_bits())
+                    );
+                }
+            }
+        }
     }
 }

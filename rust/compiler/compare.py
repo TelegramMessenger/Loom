@@ -1,6 +1,7 @@
 import argparse
 import concurrent.futures
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -15,7 +16,7 @@ def screens(repo):
                   for p in paths(pattern) if not p.name.endswith((".test.loom", ".mock.loom")))
 
 
-def reference(swift, output, inputs, host):
+def reference(swift, output, inputs, host, dump=False):
     output.mkdir()
     if host:
         subprocess.run([swift, "export-profile", output / "profile", "--host-prelude"], check=True)
@@ -24,22 +25,27 @@ def reference(swift, output, inputs, host):
         index, path = pair
         target = output / str(index)
         args = [swift, path, "-o", target.with_suffix(".loomb")]
+        if dump:
+            args.append("--dump")
         if host:
             args.append("--host-prelude")
         proc = subprocess.run(args, capture_output=True, timeout=60)
         if proc.returncode not in (0, 1) or (proc.returncode == 0) != target.with_suffix(".loomb").is_file():
             raise RuntimeError(f"{path}: invalid Swift result {proc.returncode}: {proc.stderr!r}")
+        target.with_suffix(".stdout").write_bytes(proc.stdout)
         target.with_suffix(".stderr").write_bytes(proc.stderr)
+        target.with_suffix(".status").write_text(str(proc.returncode))
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers:
         list(workers.map(run, enumerate(inputs)))
 
 
-def compare(swift, rust, inputs):
+def compare(swift, rust, inputs, dump=False):
     matches = 0
     swift_outputs = 0
     identical_errors = 0
     failures = []
+    svg = []
     for index, path in enumerate(inputs):
         a, b = swift / str(index), rust / str(index)
         left, right = a.with_suffix(".loomb"), b.with_suffix(".loomb")
@@ -51,12 +57,21 @@ def compare(swift, rust, inputs):
             differences.append("bytecode")
         if a.with_suffix(".stderr").read_bytes() != b.with_suffix(".stderr").read_bytes():
             differences.append("diagnostics")
+        if dump and any(line.startswith(b"node[") and b"] svg children=" in line
+                        for line in a.with_suffix(".stdout").read_bytes().splitlines()):
+            svg.append({"path": str(path), "same_bytes": equal})
+        for ext in [".stdout", ".status"]:
+            if a.with_suffix(ext).read_bytes() != b.with_suffix(ext).read_bytes():
+                differences.append(ext[1:])
         if not left.exists() and not right.exists() and not differences:
             identical_errors += 1
         if differences:
             failures.append({"index": index, "path": str(path), "differences": differences})
-    return {"inputs": len(inputs), "swift_outputs": swift_outputs, "same_bytes": matches,
-            "identical_errors": identical_errors, "failures": failures}
+    result = {"inputs": len(inputs), "swift_outputs": swift_outputs, "same_bytes": matches,
+              "identical_errors": identical_errors, "failures": failures}
+    if dump:
+        result["svg"] = svg
+    return result
 
 
 def main():
@@ -65,6 +80,7 @@ def main():
     parser.add_argument("--rust", required=True, type=Path)
     parser.add_argument("--telegram", type=Path)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--dump", action="store_true")
     parser.add_argument("--generated", action="store_true")
     parser.add_argument("--standalone", action="store_true")
     parser.add_argument("paths", type=Path, nargs="*")
@@ -84,13 +100,20 @@ def main():
             paths.extend(generated(out / "generated"))
         (out / "inputs.json").write_text(json.dumps([str(p) for p in paths]))
         swift, rust = out / "swift", out / "rust"
-        reference(args.swift, swift, paths, args.telegram)
+        reference(args.swift, swift, paths, args.telegram, args.dump)
         modules = args.telegram / "packages/LoomTelegram/Sources/LoomTelegram/Resources/modules" if args.telegram else "-"
         command = [args.rust, rust, swift / "profile" if args.telegram else "-", modules]
-        subprocess.run(command, input="".join(f"{p}\n" for p in paths).encode(), check=True, timeout=60 * len(paths))
-        result = compare(swift, rust, paths)
+        env = os.environ.copy()
+        env.pop("LOOM_DUMP", None)
+        if args.dump:
+            env["LOOM_DUMP"] = "1"
+        subprocess.run(command, env=env, input="".join(f"{p}\n" for p in paths).encode(), check=True, timeout=60 * len(paths))
+        result = compare(swift, rust, paths, args.dump)
         (out / "result.json").write_text(json.dumps(result, indent=2))
         print(f"{result['same_bytes']}/{len(paths)} identical binaries, {len(result['failures'])} differences")
+        if args.dump:
+            svg = result["svg"]
+            print(f"{sum(item['same_bytes'] for item in svg)}/{len(svg)} identical binaries with SVG")
         for failure in result["failures"][:10]:
             print(failure)
         return int(bool(result["failures"]))

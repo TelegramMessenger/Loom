@@ -1,0 +1,10 @@
+quad 0 0 96 72 0 263044ff 0 00000000
+opacity 0.625 2
+quad 4 7 45 33 3 ff0044ff 1 ffffffff
+quad 25 23 32 21 2 55bbffdc 0 00000000
+rounded 61 5 23 29 7 1
+quad 53 0 42 48 0 ffc055ff 0 00000000
+blur 2 1
+quad 16 46 21 15 4 8855eeff 0 00000000
+transform 0.875 0.125 -0.125 0.875 62 42 1
+quad 0 0 25 22 5 44aaccff 1 aaffffff

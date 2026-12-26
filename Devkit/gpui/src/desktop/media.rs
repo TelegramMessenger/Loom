@@ -28,8 +28,12 @@ mod symbol;
 pub use hosted::{MAX_SIDE, loom_image_push};
 #[cfg(target_os = "linux")]
 pub use hosted::{MAX_PAGE_SIDE, show_page};
+#[cfg(any(test, feature = "runtime-render"))]
+pub use hosted::{loom_image_close, loom_image_create};
+#[cfg(feature = "runtime-render")]
+pub use hosted::loom_image_session;
 #[cfg(test)]
-pub use {hosted::{loom_image_close, loom_image_create}, still::loom_image_read};
+pub use still::loom_image_read;
 pub use pixels::{Cache as PixelCache, swap};
 use extent::Extent;
 use soft::{Soft, decoded, reduced};

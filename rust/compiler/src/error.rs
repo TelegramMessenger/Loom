@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::text::clusters;
+use crate::text::source_columns;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompileError {
@@ -37,7 +37,7 @@ pub fn excerpt(source: &str, line: u32, column: u32, width: usize) -> Option<Str
     }
     let mut current = 1;
     let mut text: Vec<&str> = Vec::new();
-    for (start, end) in clusters(source) {
+    for (start, end) in source_columns(source) {
         let cluster = &source[start as usize..end as usize];
         if matches!(cluster, "\n" | "\r\n" | "\r") {
             if current == line {

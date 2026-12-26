@@ -301,12 +301,11 @@ public final class LoomRecordLiteral: Hashable {
     public func hash(into h: inout Hasher) { h.combine(keys) }
 }
 
-public class LoomFieldSite: Hashable {
+public class LoomFieldSite: Hashable, CustomDebugStringConvertible {
     public let name: String
 
-    fileprivate init(_ name: String) {
-        self.name = name
-    }
+    fileprivate init(_ name: String) { self.name = name }
+    public var debugDescription: String { String(reflecting: name) }
 
     public static func make(_ name: String) -> LoomFieldSite {
         if #available(macOS 15, *) { return CachedFieldSite(name) }

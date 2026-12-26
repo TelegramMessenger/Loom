@@ -1,4 +1,5 @@
 use crate::{Container, Error, Limits, Payload, alac::Alac};
+use crate::{aac::Config, track::Codec};
 
 #[derive(Clone, Copy)]
 struct Boxes<'a>(&'a [u8]);
@@ -287,22 +288,41 @@ pub fn decode_movie(input: &[u8], limits: Limits) -> Result<Payload, Error> {
     }
     let (kind, body) = Boxes(&entry.0[8..]).next()?.ok_or(Error::BadFormat)?;
     let details = Boxes(body.0.get(28..).ok_or(Error::BadFormat)?);
-    if &kind != b"alac" {
-        return Err(Error::BadFormat);
-    }
-    let setup = details.first(b"alac")?.ok_or(Error::BadFormat)?;
-    let mut decoder = Alac::new(setup.0.get(4..).ok_or(Error::BadFormat)?)?;
+    let decoder = match &kind {
+        b"alac" => {
+            let setup = details.first(b"alac")?.ok_or(Error::BadFormat)?;
+            Codec::Alac(Alac::new(
+                setup
+                    .0
+                    .get(4..)
+                    .filter(|s| !s.is_empty())
+                    .ok_or(Error::BadFormat)?,
+            )?)
+        }
+        b"mp4a" => {
+            let setup = details.first(b"esds")?.ok_or(Error::BadFormat)?;
+            Codec::Aac(Config::descriptor(
+                setup
+                    .0
+                    .get(4..)
+                    .filter(|s| !s.is_empty())
+                    .ok_or(Error::BadFormat)?,
+            )?)
+        }
+        _ => return Err(Error::BadFormat),
+    };
+    let (rate, _) = decoder.format();
     let packets = packets(input, table)?;
     let scale = clock.clock()?;
     let duration = length(table)?;
-    let mut end = convert(duration, scale, decoder.rate)?;
+    let mut end = convert(duration, scale, rate)?;
     let mut skipped = 0;
     if let Some((start, len, edit_scale)) = edit(movie, track)? {
-        skipped = convert(start, scale, decoder.rate)?;
+        skipped = convert(start, scale, rate)?;
         let stop = start + convert(len, edit_scale, scale)?;
         let slack = u64::from(scale / edit_scale) + 1;
         if len > 0 && stop < duration.saturating_sub(slack) {
-            end = convert(stop, scale, decoder.rate)?;
+            end = convert(stop, scale, rate)?;
         }
     } else if let Some((start, len)) = gaps(movie)? {
         skipped = start;

@@ -32,7 +32,11 @@ public final class LoomDeveloperTools {
         }
     }
 
-    func fixtureRegistry(for screen: URL) throws -> LoomLibraries {
+    @_spi(LoomDesktop) public func openFixture(_ document: Document, scenario: LoomScenario, registry: LoomLibraries) throws -> LoomTestScreen {
+        try makeSession(document, scenario: scenario, registry: registry)
+    }
+
+    @_spi(LoomDesktop) public func fixtureRegistry(for screen: URL) throws -> LoomLibraries {
         try LoomPortableCheck.fixtureRegistry(for: screen, base: registry)
     }
 
@@ -72,7 +76,7 @@ public final class LoomDeveloperTools {
         return themes.isEmpty ? Self.standaloneTheme : nil
     }
 
-    func compileFixtureScreen(_ file: URL, source text: String? = nil, registry: LoomLibraries) throws -> Document {
+    @_spi(LoomDesktop) public func compileFixtureScreen(_ file: URL, source text: String? = nil, registry: LoomLibraries) throws -> Document {
         try LoomTestReport.compileFixture(file, source: text) { try compile(file, source: $0, registry: registry) }
     }
 

@@ -1,3 +1,4 @@
 [workspace]
-members = ["audio-payload", "compiler", "svg"]
+members = ["*"]
+exclude = ["target"]
 resolver = "3"

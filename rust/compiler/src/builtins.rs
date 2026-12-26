@@ -251,6 +251,33 @@ pub fn call(f: Builtin, args: &[Value]) -> Value {
                 if out.len() <= STRING_LIMIT { Value::string(out) } else { Value::Null }
             }),
         },
+        Codepoints => {
+            let Some(s) = a0.as_str().filter(|s| s.len() <= STRING_LIMIT) else { return Value::Null };
+            let mut values = Vec::new();
+            for ch in s.chars() {
+                if values.len() == COLLECTION_LIMIT {
+                    return Value::Null;
+                }
+                values.push(Value::Int(ch as i64));
+            }
+            Value::list(values)
+        }
+        FromCodepoints => {
+            let Some(values) = a0.as_list().filter(|v| v.len() <= COLLECTION_LIMIT) else { return Value::Null };
+            let mut result = String::with_capacity(values.len());
+            for item in values {
+                let code = match item {
+                    Value::Int(i) => Some(*i),
+                    Value::Double(d) => vm::int_exactly(*d),
+                    _ => None,
+                };
+                let Some(scalar) = code.and_then(|i| u32::try_from(i).ok()).and_then(char::from_u32) else {
+                    return Value::Null;
+                };
+                result.push(scalar);
+            }
+            string(result)
+        }
         Upper | Lower => {
             let t = a0.as_text();
             if t.is_ascii() && t.len() <= STRING_LIMIT {
@@ -551,10 +578,18 @@ fn color(args: &[Value]) -> Value {
     let mut rest = &args[1..];
     if let Some(Value::String(second)) = rest.first() {
         let Some(dark) = parse(second) else { return Value::Null };
-        c = ColorRef::Themed(Box::new(c), Box::new(dark));
+        let light = if let ColorRef::Themed(l, _) = c { *l } else { c };
+        let dark = if let ColorRef::Themed(_, d) = dark { *d } else { dark };
+        c = ColorRef::Themed(Box::new(light), Box::new(dark));
         rest = &rest[1..];
     }
-    if let Some(o) = rest.first().and_then(Value::as_double) {
+    if let Some(list) = rest.first().and_then(Value::as_list) {
+        let Some(color) = list.first().and_then(Value::as_double).and_then(|alpha| ColorRef::with_alpha(c, alpha))
+        else {
+            return Value::Null;
+        };
+        c = color;
+    } else if let Some(o) = rest.first().and_then(Value::as_double) {
         c = ColorRef::with_opacity(c, o);
     }
     let s = c.string();

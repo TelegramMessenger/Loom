@@ -6,6 +6,7 @@ pub enum ColorRef {
     Rgba(u32),
     Themed(Box<ColorRef>, Box<ColorRef>),
     Alpha(Box<ColorRef>, f64),
+    Fixed(Box<ColorRef>, f64),
 }
 
 impl ColorRef {
@@ -27,6 +28,9 @@ impl ColorRef {
     fn side(side: &str) -> Option<ColorRef> {
         if let Some((base, opacity)) = side.split_once('@') {
             let base = Self::base(base)?;
+            if let Some(alpha) = opacity.strip_prefix('=') {
+                return Self::with_alpha(base, alpha.parse().ok()?);
+            }
             let o: f64 = opacity.parse().ok()?;
             if !o.is_finite() {
                 return None;
@@ -56,6 +60,22 @@ impl ColorRef {
         Some(ColorRef::Rgba(n))
     }
 
+    pub fn with_alpha(color: ColorRef, alpha: f64) -> Option<ColorRef> {
+        if !alpha.is_finite() {
+            return None;
+        }
+        let alpha = alpha.clamp(0., 1.);
+        let byte = alpha * 255.;
+        Some(match color {
+            ColorRef::Rgba(value) if byte == byte.round() => ColorRef::Rgba((value & 0xffffff00) | byte as u32),
+            ColorRef::Themed(light, dark) => {
+                ColorRef::Themed(Box::new(Self::with_alpha(*light, alpha)?), Box::new(Self::with_alpha(*dark, alpha)?))
+            }
+            ColorRef::Alpha(base, _) | ColorRef::Fixed(base, _) => Self::with_alpha(*base, alpha)?,
+            _ => ColorRef::Fixed(Box::new(color), alpha),
+        })
+    }
+
     pub fn with_opacity(c: ColorRef, opacity: f64) -> ColorRef {
         let o = if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 };
         match c {
@@ -63,6 +83,7 @@ impl ColorRef {
                 let a = (f64::from(v & 0xff) * o).round();
                 ColorRef::Rgba((v & 0xffff_ff00) | a as u32)
             }
+            ColorRef::Fixed(base, existing) => ColorRef::Fixed(base, existing * o),
             ColorRef::Alpha(base, existing) => {
                 if o == 1.0 {
                     ColorRef::Alpha(base, existing)
@@ -83,6 +104,7 @@ impl ColorRef {
             ColorRef::Token(t) => t.clone(),
             ColorRef::Rgba(v) => format!("#{v:08x}"),
             ColorRef::Themed(l, d) => format!("{}|{}", l.string(), d.string()),
+            ColorRef::Fixed(base, o) => format!("{}@={}", base.string(), Self::format(*o)),
             ColorRef::Alpha(base, o) => format!("{}@{}", base.string(), Self::format(*o)),
         }
     }
@@ -100,7 +122,7 @@ impl ColorRef {
                 out.extend(d.tokens());
                 out
             }
-            ColorRef::Alpha(base, _) => base.tokens(),
+            ColorRef::Alpha(base, _) | ColorRef::Fixed(base, _) => base.tokens(),
         }
     }
 

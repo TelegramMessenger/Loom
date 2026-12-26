@@ -357,6 +357,7 @@ final class RecordTests: XCTestCase {
 
     func testFieldSiteCacheFollowsShapeChanges() {
         let site = LoomFieldSite.make("name")
+        XCTAssertEqual(String(reflecting: site), "\"name\"")
         let p = LoomRecord(["name": "p", "id": 1])
         let q = LoomRecord(["name": "q", "title": "t", "id": 2])
         let none = LoomRecord(["id": 3])

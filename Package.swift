@@ -179,3 +179,8 @@ if Context.environment["LOOM_OPTIMIZED_DEBUG"] == "1" {
         target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-O", "-whole-module-optimization", "-num-threads", "8"], .when(configuration: .debug))]
     }
 }
+if portableOnly && Context.environment["LOOM_RUNTIME_PROOF"] == "1" {
+    package.targets.append(.target(name: "LoomGalleryDemos", dependencies: ["LoomCore", "LoomTools", "LoomUI"], resources: [.copy("Resources/message-finder.loom"), .copy("Resources/message-finder-mask.png")]))
+    package.targets.append(.executableTarget(name: "loom-runtime-record", dependencies: ["LoomTools", "LoomUI", "LoomCore", "LoomNavigation", "LoomCompiler", "LoomGeometry", "Loom3D", "LoomBenchScenes", "LoomFuzz", "LoomGalleryDemos"], path: "rust/runtime-proof/swift"))
+    package.products.append(.executable(name: "loom-runtime-record", targets: ["loom-runtime-record"]))
+}

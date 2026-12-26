@@ -93,7 +93,11 @@ impl Codegen<'_> {
         Ok(self.intern(code))
     }
 
-    fn intern(&mut self, code: Vec<Instr>) -> i32 {
+    pub(super) fn intern(&mut self, mut code: Vec<Instr>) -> i32 {
+        if code.iter().any(|i| matches!(i,Instr::Push(v) if !self.count_value(v))) {
+            code.clear();
+            code.push(Instr::Push(Value::Null));
+        }
         if let Some(&i) = self.expr_index.get(&code) {
             return i;
         }
@@ -108,13 +112,61 @@ impl Codegen<'_> {
         self.constant_into(e, scope, &mut code)
     }
 
-    fn constant_into(&mut self, e: &Ast, scope: &Scope, code: &mut Vec<Instr>) -> Result<Option<Value>> {
+    fn folded_literal(&mut self, expression: &Ast) -> Result<Option<Value>> {
+        if !matches!(expression, Ast::List(_) | Ast::Record(_)) {
+            return Ok(None);
+        }
+        fn read(e: &Ast, remaining: &mut i64) -> Option<Value> {
+            *remaining -= 1;
+            if *remaining < 0 {
+                return None;
+            }
+            match e {
+                Ast::Literal(v) => Some(v.clone()),
+                Ast::Unary(crate::UnaryOp::Neg, value) => match &**value {
+                    Ast::Literal(Value::Int(n)) => n.checked_neg().map(Value::Int),
+                    Ast::Literal(Value::Double(d)) => Some(Value::Double(-d)),
+                    _ => None,
+                },
+                Ast::List(items) if items.len() <= crate::vm::COLLECTION_LIMIT => {
+                    items.iter().map(|e| read(e, remaining)).collect::<Option<Vec<_>>>().map(Value::list)
+                }
+                Ast::Record(fields) if fields.len() <= LITERAL_CHUNK * 2 => {
+                    let mut keys = std::collections::HashSet::with_capacity(fields.len());
+                    if !fields.iter().all(|(name, _)| keys.insert(name)) {
+                        return None;
+                    }
+                    let pairs = fields
+                        .iter()
+                        .map(|(name, e)| Some((name.as_str().into(), read(e, remaining)?)))
+                        .collect::<Option<Vec<_>>>()?;
+                    Some(Value::Record(crate::Record::from_pairs(pairs)))
+                }
+                _ => None,
+            }
+        }
+        let limit = (crate::vm::COLLECTION_LIMIT * 4) as i64;
+        let mut remaining = limit;
+        let value = read(expression, &mut remaining);
+        self.spend((limit - remaining) as usize, None)?;
+        Ok(value)
+    }
+
+    pub(super) fn constant_into(&mut self, e: &Ast, scope: &Scope, code: &mut Vec<Instr>) -> Result<Option<Value>> {
+        if let Some(value) = self.folded_literal(e)? {
+            self.fold_exceeded = false;
+            return Ok(Some(value));
+        }
         if let Ast::Literal(value) = e {
             self.fold_exceeded = false;
             return Ok(Some(value.clone()));
         }
         self.emit(e, scope, code)?;
         self.fold_exceeded = false;
+        if let [Instr::Push(value)] = code.as_slice() {
+            self.count_value(value);
+            return Ok(Some(value.clone()));
+        }
         for i in code.iter() {
             match i {
                 Instr::Slot(_) | Instr::Local(_) | Instr::Host(..) | Instr::Lifted(..) => return Ok(None),
@@ -135,6 +187,7 @@ impl Codegen<'_> {
         let mut work = 0;
         let value = crate::vm::eval(&Expr::new(code.clone()), &[], &self.exprs, &mut work);
         self.spend(work.max(0) as usize, None)?;
+        self.count_value(&value);
         if work > crate::vm::STEP_LIMIT && value.is_null() {
             self.fold_exceeded = true;
             return Ok(None);
@@ -171,6 +224,9 @@ impl Codegen<'_> {
                     self.emit(&length, &Scope::root(0), code)?;
                 } else if let Some(&slot) = self.slots.get(name).filter(|_| scope.module() == 0) {
                     code.push(Instr::Slot(slot));
+                } else if name == "focusedField" {
+                    self.uses_focus = true;
+                    code.push(Instr::Slot(self.file.state.len() as i32));
                 } else if !self.emit_module_constant(name, scope, code)? {
                     return Err(error(format!("unknown name {name}"), Some(*l)));
                 }
@@ -236,6 +292,13 @@ impl Codegen<'_> {
                 code.push(Instr::Unary(*op));
             }
             Ast::Binary(op, a, b) => {
+                if self.unrolling > 0
+                    && matches!(op, BinaryOp::Eq | BinaryOp::Ne)
+                    && let Some(present) = self.presence(a, b, scope)
+                {
+                    code.push(Instr::Push(Value::Bool(present == (*op == BinaryOp::Ne))));
+                    return self.check_length(code);
+                }
                 if self.checks_types() && matches!(op, BinaryOp::Eq | BinaryOp::Ne) {
                     self.check_enum_comparison(a, b, scope)?;
                 }
@@ -340,10 +403,24 @@ impl Codegen<'_> {
             code.push(Instr::Push(Value::string(&value)));
             return Ok(());
         }
-        if let Some((fields, s)) = self.record_literal(base, scope)
-            && let Some(v) = fields.iter().rev().find(|f| f.0 == name)
+        if let Some((fields, s)) = self.record_literal(base, scope) {
+            if let Some(v) = fields.iter().rev().find(|f| f.0 == name) {
+                return self.emit(&v.1, &s, code);
+            }
+            if self.unrolling > 0 {
+                code.push(Instr::Push(Value::Null));
+                return Ok(());
+            }
+        } else if self.unrolling > 0
+            && matches!(name, "count" | "isEmpty")
+            && let Some((items, _)) = self.list_literal(base, scope)
         {
-            return self.emit(&v.1, &s, code);
+            code.push(Instr::Push(if name == "count" {
+                Value::Int(items.len() as i64)
+            } else {
+                Value::Bool(items.is_empty())
+            }));
+            return Ok(());
         }
         self.emit(base, scope, code)?;
         code.push(Instr::Field(name.into()));
@@ -474,6 +551,9 @@ impl Codegen<'_> {
             return Err(error(message, Some(l)));
         }
         if let Some(op) = EachOp::named(name) {
+            if self.unrolling > 0 && self.emit_quantifier(op, args, scope, code)? {
+                return Ok(());
+            }
             let has_closure = args.iter().any(|a| self.closure(a, scope).is_some());
             if has_closure || (Builtin::named(name).is_none() && args.len() == 2) {
                 refuse(Kind::Function, name, Some(l))?;
@@ -969,7 +1049,78 @@ impl Codegen<'_> {
     }
 
     pub(super) fn resolved(&self, e: &Ast, scope: &Scope, depth: usize) -> (Ast, Scope) {
-        if depth >= 16 {
+        self.resolve_members(e, scope, depth, false)
+    }
+
+    pub(super) fn unrolled_items(&self, e: &Ast, scope: &Scope) -> Option<(Vec<Ast>, Scope)> {
+        match self.resolve_members(e, scope, 0, true) {
+            (Ast::List(items), s) if items.len() <= 256 => Some((items, s)),
+            _ => None,
+        }
+    }
+
+    fn presence(&self, a: &Ast, b: &Ast, scope: &Scope) -> Option<bool> {
+        let subject = match (a, b) {
+            (e, Ast::Literal(Value::Null)) | (Ast::Literal(Value::Null), e) => e,
+            _ => return None,
+        };
+        if !matches!(subject, Ast::Ident(..) | Ast::Field(..) | Ast::Index(..)) {
+            return None;
+        }
+        match self.resolve_members(subject, scope, 0, true).0 {
+            Ast::Literal(Value::Null) => Some(false),
+            Ast::Literal(..) | Ast::Record(..) | Ast::List(..) => Some(true),
+            Ast::Call(name, args, _)
+                if matches!(name.as_str(), "l10n" | "tr")
+                    && matches!(args.as_slice(), [Ast::Literal(Value::String(_))]) =>
+            {
+                Some(true)
+            }
+            _ => None,
+        }
+    }
+
+    fn emit_quantifier(&mut self, op: EachOp, args: &[Ast], scope: &Scope, code: &mut Vec<Instr>) -> Result<bool> {
+        let [list, Ast::Lambda(parameters, body, _)] = args else { return Ok(false) };
+        if parameters.len() != 1 || !matches!(op, EachOp::Any | EachOp::All) {
+            return Ok(false);
+        }
+        let Some((items, origin)) = self.unrolled_items(list, scope) else { return Ok(false) };
+        let decided = op == EachOp::Any;
+        let mut pending = Vec::new();
+        for item in items {
+            let inner = scope.child();
+            inner.set_param(&parameters[0], item, origin.clone());
+            match self.constant(body, &inner)? {
+                None => pending.push(inner),
+                Some(v) if v.is_truthy() == decided => {
+                    code.push(Instr::Push(Value::Bool(decided)));
+                    return Ok(true);
+                }
+                _ => {}
+            }
+        }
+        if pending.is_empty() {
+            code.push(Instr::Push(Value::Bool(!decided)));
+        }
+        let binary = if decided { BinaryOp::Or } else { BinaryOp::And };
+        for (position, inner) in pending.iter().enumerate() {
+            let start = code.len();
+            if position > 0 {
+                code.push(Instr::ShortCircuit(binary, 0));
+            }
+            self.emit(body, inner, code)?;
+            code.push(Instr::Unary(crate::UnaryOp::Not));
+            code.push(Instr::Unary(crate::UnaryOp::Not));
+            if position > 0 {
+                code[start] = Instr::ShortCircuit(binary, code.len() as i32);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn resolve_members(&self, e: &Ast, scope: &Scope, depth: usize, members: bool) -> (Ast, Scope) {
+        if !self.charge(1) || depth >= 16 {
             return (e.clone(), scope.clone());
         }
         match e {
@@ -978,9 +1129,38 @@ impl Codegen<'_> {
                     return (e.clone(), scope.clone());
                 }
                 match scope.lookup_param(name) {
-                    Some((ast, s)) => self.resolved(&ast, &s, depth + 1),
+                    Some((ast, s)) => self.resolve_members(&ast, &s, depth + 1, members),
                     None => (e.clone(), scope.clone()),
                 }
+            }
+            Ast::Field(base, key, _) if members => {
+                if let (Ast::Record(fields), origin) = self.resolve_members(base, scope, depth + 1, true)
+                    && let Some((_, item)) = fields.iter().rev().find(|(k, _)| k == key)
+                {
+                    return self.resolve_members(item, &origin, depth + 1, true);
+                }
+                (e.clone(), scope.clone())
+            }
+            Ast::Index(base, index) if members => {
+                if let Ast::Literal(Value::Int(i)) = index.as_ref()
+                    && let Ok(i) = usize::try_from(*i)
+                    && let (Ast::List(items), origin) = self.resolve_members(base, scope, depth + 1, true)
+                    && let Some(item) = items.get(i)
+                {
+                    return self.resolve_members(item, &origin, depth + 1, true);
+                }
+                (e.clone(), scope.clone())
+            }
+            Ast::Call(name, args, _) if members && name == "slice" && args.len() == 3 => {
+                if let (Ast::List(items), origin) = self.resolve_members(&args[0], scope, depth + 1, true)
+                    && let (Ast::Literal(Value::Int(from)), _) = self.resolve_members(&args[1], scope, depth + 1, true)
+                    && let (Ast::Literal(Value::Int(to)), _) = self.resolve_members(&args[2], scope, depth + 1, true)
+                {
+                    let start = from.clamp(0, items.len() as i64);
+                    let end = to.clamp(start, items.len() as i64);
+                    return (Ast::List(items[start as usize..end as usize].to_vec()), origin);
+                }
+                (e.clone(), scope.clone())
             }
             Ast::Call(name, args, l) => {
                 if self.closure(&Ast::Ident(name.clone(), *l), scope).is_some()
@@ -989,7 +1169,7 @@ impl Codegen<'_> {
                     return (e.clone(), scope.clone());
                 }
                 match self.inlined_body(&self.symbol(name, scope.module()), args, scope, depth + 1) {
-                    Some((body, s, _)) => self.resolved(&body, &s, depth + 1),
+                    Some((body, s, _)) => self.resolve_members(&body, &s, depth + 1, members),
                     None => (e.clone(), scope.clone()),
                 }
             }
@@ -1020,7 +1200,7 @@ impl Codegen<'_> {
 
     fn expansion_count(&self, symbol: &str, depth: usize) -> usize {
         let Some(entry) = self.inline_bodies.get(symbol) else { return 0 };
-        if depth >= 16 {
+        if !self.charge(1) || depth >= 16 {
             return 1;
         }
         if let Some(&count) = entry.expansion_counts.borrow().get(&depth) {
@@ -1032,7 +1212,7 @@ impl Codegen<'_> {
     }
 
     fn node_count(&self, e: &Ast, scope: Option<&Scope>, depth: usize) -> usize {
-        if depth >= 16 {
+        if !self.charge(1) || depth >= 16 {
             return 1;
         }
         match e {
@@ -1129,7 +1309,7 @@ impl Codegen<'_> {
         if !self.inline_enabled {
             return None;
         }
-        match self.resolved(e, scope, 0) {
+        match self.resolve_members(e, scope, 0, self.unrolling > 0) {
             (Ast::List(items), s) => Some((items, s)),
             _ => None,
         }
@@ -1139,7 +1319,7 @@ impl Codegen<'_> {
         if !self.inline_enabled {
             return None;
         }
-        match self.resolved(e, scope, 0) {
+        match self.resolve_members(e, scope, 0, self.unrolling > 0) {
             (Ast::Record(fields), s) => Some((fields, s)),
             _ => None,
         }
@@ -1193,6 +1373,10 @@ impl Codegen<'_> {
             return Ok(true);
         }
         let Some((expression, loc)) = modules.constants.get(key) else { return Ok(false) };
+        if let Some(value) = self.folded_literal(expression)? {
+            code.push(Instr::Push(value));
+            return Ok(true);
+        }
         if self.constant_stack.len() >= 64 || !self.constant_stack.insert(key.to_owned()) {
             return Err(error(format!("module constant cycle at {name}"), Some(*loc)));
         }

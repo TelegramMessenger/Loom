@@ -266,6 +266,7 @@ pub(crate) struct CpsContext {
     return_target: i32,
     return_local: i32,
     helper_depth: usize,
+    in_timer: bool,
 }
 
 impl CpsContext {
@@ -278,6 +279,7 @@ impl CpsContext {
             return_target: -1,
             return_local: -1,
             helper_depth: 0,
+            in_timer: false,
         }
     }
 }
@@ -297,13 +299,15 @@ pub(crate) struct Codegen<'a> {
     exprs: Vec<Expr>,
     expr_index: HashMap<Vec<Instr>, i32>,
     lifted_loops: i32,
+    unrolling: usize,
+    uses_focus: bool,
     actions: Vec<Action>,
     action_indices: HashMap<Action, i32>,
     indexed_action_count: usize,
     slots: HashMap<String, i32>,
     expansion_depth: usize,
     expansions: usize,
-    work: usize,
+    work: Cell<usize>,
     work_location: Option<Location>,
     libraries: &'a Libraries,
     functions: Vec<String>,
@@ -323,6 +327,7 @@ pub(crate) struct Codegen<'a> {
     json_schemas: HashMap<String, Value>,
     warnings: Vec<CompileError>,
     lints: bool,
+    performance_checks: bool,
     dynamic_repeat_warnings: HashMap<i32, CompileError>,
     constant_repeat_slots: HashMap<i32, i32>,
     linted_padding: HashSet<u64>,
@@ -354,10 +359,96 @@ fn error(message: impl Into<String>, loc: Option<Location>) -> CompileError {
 }
 
 fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
+    if kind == Kind::View
+        && matches!(
+            name,
+            "InfiniteProgress"
+                | "ArcProgress"
+                | "Particles"
+                | "RadialProgress"
+                | "CodeField"
+                | "TokenField"
+                | "StepSlider"
+                | "TimePicker"
+                | "FireTimer"
+                | "ColorPicker"
+                | "GlassWave"
+                | "VoiceBlob"
+                | "PieChart"
+                | "Chart"
+                | "ChartPreview"
+                | "ChartLegend"
+        )
+    {
+        return Ok(());
+    }
     if kind == Kind::Modifier
         && matches!(
             name,
-            "pixelSnap"
+            "onZoom"
+                | "onZoomOut"
+                | "onDrop"
+                | "onDropHover"
+                | "holdsFirst"
+                | "dropKinds"
+                | "lineWidth"
+                | "longPressDelay"
+                | "pixelSnap"
+                | "crossfade"
+                | "counter"
+                | "rich"
+                | "focusable"
+                | "symbol"
+                | "ScrollView.wheel"
+                | "preventsCapture"
+                | "kerning"
+                | "onSwipe"
+                | "grayscale"
+                | "linear"
+                | "sampling"
+                | "morphRadius"
+                | "flightTarget"
+                | "accessibilityAdjustable"
+                | "renderingMode"
+                | "secretText"
+                | "glyphRange"
+                | "hitShape"
+                | "Span.badge"
+                | "Span.emoji"
+                | "onScrub"
+                | "onRemove"
+                | "mask"
+                | "glass"
+                | "glassGroup"
+                | "markdown"
+                | "selectable"
+                | "firstLineIndent"
+                | "hardEdges"
+                | "aboveNatives"
+                | "playback"
+                | "loading"
+                | "checkmark"
+                | "ripple"
+                | "allow"
+                | "dragThreshold"
+                | "strikeStyle"
+                | "secretField"
+                | "alignsOverflow"
+                | "zIndex"
+                | "blur"
+                | "blend"
+                | "rotation3D"
+                | "backface"
+                | "cube"
+                | "particles"
+                | "replicate"
+                | "controlled"
+                | "offTint"
+                | "disabledTint"
+                | "overlapping"
+                | "placeholderLines"
+                | "prefix"
+                | "suffix"
                 | "pixelCenter"
                 | "ceilShares"
                 | "hitThrough"
@@ -383,9 +474,12 @@ pub use prelude::Prelude;
 
 pub type Resolver<'r> = &'r dyn Fn(&str, Option<&str>) -> std::result::Result<ModuleSource, String>;
 
-pub(crate) fn compile(source: &str, options: &crate::Options) -> Result<Compiled> {
+pub(crate) fn compile(source: &str, options: &crate::Options, performance_checks: bool) -> Result<Compiled> {
     let mut codegen = codegen(source, options, options.lints)?;
-    let document = codegen.run().map_err(|e| codegen.placed(e))?;
+    codegen.performance_checks = performance_checks && options.lints;
+    let result = codegen.run();
+    codegen.spend(0, None)?;
+    let document = result.map_err(|e| codegen.placed(e))?;
     Ok(Compiled { document, warnings: codegen.warnings })
 }
 
@@ -393,7 +487,9 @@ pub(crate) fn contract(source: &str, options: &crate::Options) -> Result<Contrac
     let libraries = options.libraries;
     let mut codegen = codegen(source, options, false)?;
     codegen.notes = Some(Notes::default());
-    let document = codegen.run().map_err(|e| codegen.placed(e))?;
+    let result = codegen.run();
+    codegen.spend(0, None)?;
+    let document = result.map_err(|e| codegen.placed(e))?;
     let mut notes = codegen.notes.take().unwrap_or_default();
     codegen.notes = Some(Notes::default());
     let own = Libraries::standard();
@@ -512,13 +608,15 @@ impl<'a> Codegen<'a> {
             exprs: Vec::new(),
             expr_index: HashMap::new(),
             lifted_loops: 0,
+            unrolling: 0,
+            uses_focus: false,
             actions: Vec::new(),
             action_indices: HashMap::new(),
             indexed_action_count: 0,
             slots: HashMap::new(),
             expansion_depth: 0,
             expansions: 0,
-            work: 0,
+            work: Cell::new(0),
             work_location: None,
             libraries,
             functions: Vec::new(),
@@ -538,6 +636,7 @@ impl<'a> Codegen<'a> {
             json_schemas: HashMap::new(),
             warnings: Vec::new(),
             lints,
+            performance_checks: false,
             dynamic_repeat_warnings: HashMap::new(),
             constant_repeat_slots: HashMap::new(),
             linted_padding: HashSet::new(),
@@ -744,16 +843,25 @@ impl<'a> Codegen<'a> {
         }
         self.refuse_file_features()?;
         let mut meta = Record::empty();
+        let mut opening = Vec::new();
+        let mut initial = None;
         for m in &file.meta {
-            let Some(v) = self.constant(&m.value, &global)? else {
-                let message = if self.fold_exceeded {
-                    fold_budget_message(&format!("meta {}", m.key))
-                } else {
-                    format!("meta {} needs a constant value", m.key)
-                };
-                return Err(error(message, Some(m.loc)));
-            };
-            meta.set(&m.key, v);
+            if let Some(v) = self.constant(&m.value, &global)? {
+                meta.set(&m.key, v);
+                continue;
+            }
+            if self.fold_exceeded {
+                return Err(error(fold_budget_message(&format!("meta {}", m.key)), Some(m.loc)));
+            }
+            let index = self.expr_ref(&m.value, &global)?;
+            let slots =
+                initial.get_or_insert_with(|| state.iter().map(|slot| slot.initial.clone()).collect::<Vec<_>>());
+            let mut work = 0;
+            let value = crate::vm::eval(&self.exprs[index as usize], slots, &self.exprs, &mut work);
+            self.spend(work.max(0) as usize, Some(m.loc))?;
+            self.count_value(&value);
+            meta.set(&m.key, value);
+            opening.push(crate::ActionOp::Emit { name: m.key.as_str().into(), args: vec![index] });
         }
         for (name, loc) in &file.requirements {
             if name != "account" && !self.slots.contains_key(name) {
@@ -782,6 +890,14 @@ impl<'a> Codegen<'a> {
             meta.set("pixelSnap", Value::Bool(true));
         }
         let mut handlers = Vec::new();
+        if !opening.is_empty() {
+            handlers.push(crate::Handler {
+                name: "openingMeta".into(),
+                parameters: 0,
+                action: self.actions.len() as i32,
+            });
+            self.actions.push(Action { ops: opening, overlap: crate::Overlap::Together });
+        }
         for h in &file.handlers {
             if h.params.len() > 16 {
                 return Err(error(format!("handler {} takes at most 16 parameters", h.name), Some(h.loc)));
@@ -801,12 +917,16 @@ impl<'a> Codegen<'a> {
             }
             handlers.push(crate::Handler { name: h.name.as_str().into(), parameters: h.params.len(), action });
         }
-        if !self.dynamic_repeat_warnings.is_empty() {
+        let host_lists = matches!(self.module_values.get("@prelude.growingLists"), Some(Value::List(_)));
+        if (!host_lists || self.performance_checks) && !self.dynamic_repeat_warnings.is_empty() {
             let written = written_slots(&self.actions);
             self.warn_about_eager_repeats(root, &written);
         }
         let exprs = std::mem::take(&mut self.exprs);
         state.extend(self.scale_state());
+        if self.uses_focus {
+            state.push(StateSlot { name: "$focusedField".into(), initial: Value::string("") });
+        }
         let mut document = Document {
             title: file.title.as_str().into(),
             state,
@@ -1036,10 +1156,37 @@ impl<'a> Codegen<'a> {
         low
     }
 
+    fn charge(&self, amount: usize) -> bool {
+        let used = self.work.get().saturating_add(amount);
+        self.work.set(used);
+        used <= 10_000_000
+    }
+
+    fn count_value(&self, value: &Value) -> bool {
+        let mut pending = Vec::new();
+        let mut next = Some(value);
+        while let Some(value) = next {
+            if !self.charge(1) {
+                return false;
+            }
+            match value {
+                Value::String(s) => {
+                    if !self.charge(s.len() >> 5) {
+                        return false;
+                    }
+                }
+                Value::List(items) => pending.extend(items.iter()),
+                Value::Record(fields) => pending.extend(fields.iter().map(|(_, v)| v)),
+                _ => {}
+            }
+            next = pending.pop();
+        }
+        true
+    }
+
     fn spend(&mut self, amount: usize, location: Option<Location>) -> Result<()> {
-        self.work = self.work.saturating_add(amount);
         self.work_location = location.or(self.work_location);
-        if self.work > 10_000_000 {
+        if !self.charge(amount) {
             return Err(error("the document takes more than 10000000 steps to compile", self.work_location));
         }
         Ok(())

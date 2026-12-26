@@ -135,7 +135,8 @@ pub struct Libraries {
 
 const UI: &str = include_str!("../libraries/ui.json");
 
-const STANDARD: [&str; 12] = [
+const STANDARD: [&str; 13] = [
+    include_str!("../libraries/theme.json"),
     include_str!("../libraries/format.json"),
     include_str!("../libraries/text.json"),
     include_str!("../libraries/time.json"),

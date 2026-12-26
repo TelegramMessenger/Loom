@@ -234,7 +234,8 @@ impl Codegen<'_> {
                     ops.push(ActionOp::Emit { name: name.as_str().into(), args });
                 }
                 Stmt::Timer { kind, key, delay, binding, body, loc } => {
-                    let (op, next) = self.timer_operation(*kind, key.as_ref(), delay, binding, body, &scope, *loc)?;
+                    let (op, next) =
+                        self.timer_operation(*kind, key.as_ref(), delay, binding, body, &scope, None, *loc)?;
                     ops.push(op);
                     scope = next;
                 }
@@ -246,6 +247,12 @@ impl Codegen<'_> {
                     ops.push(ActionOp::Animate { duration, curve: None, ops: self.action_ops(inner, &scope)? });
                 }
                 Stmt::IfElse(c, t, o) => {
+                    if self.unrolling > 0
+                        && let Some(value) = self.constant(c, &scope)?
+                    {
+                        ops.extend(self.action_ops(if value.is_truthy() { t } else { o }, &scope)?);
+                        continue;
+                    }
                     let cond = self.expr_ref(c, &scope)?;
                     let then = self.action_ops(t, &scope)?;
                     ops.push(ActionOp::IfElse { cond, then, otherwise: self.action_ops(o, &scope)? });
@@ -274,6 +281,7 @@ impl Codegen<'_> {
         binding: &TimerBinding,
         body: &[Stmt],
         scope: &Scope,
+        context: Option<super::CpsContext>,
         loc: Location,
     ) -> Result<(ActionOp, Scope)> {
         let delay = self.expr_ref(delay, scope)?;
@@ -301,7 +309,8 @@ impl Codegen<'_> {
                 }
             }
         };
-        let ops = self.action_ops(body, &scope)?;
+        let ops =
+            if let Some(ctx) = context { self.timed_ops(body, &scope, ctx)? } else { self.action_ops(body, &scope)? };
         Ok((ActionOp::Timer { kind, key, delay, target, ops }, scope))
     }
 }

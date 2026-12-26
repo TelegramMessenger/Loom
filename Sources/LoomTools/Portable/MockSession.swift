@@ -9,6 +9,7 @@ public final class LoomMockSession {
     struct Call {
         let name: String
         let arguments: [Value]
+        var answer: Value?
     }
 
     private struct Delivery {
@@ -65,8 +66,9 @@ public final class LoomMockSession {
                     }
                 case .pure where recordCalls:
                     libraries.implement(name) { [weak self] arguments in
-                        self?.record(name, arguments)
-                        return registry.callPure(name, arguments)
+                        let result = registry.callPure(name, arguments)
+                        self?.record(name, arguments, answer: result)
+                        return result
                     }
                 case .action where scripted != nil || missing:
                     libraries.implementAction(name) { [weak self] arguments, call in
@@ -132,12 +134,13 @@ public final class LoomMockSession {
         var publications: [[String: Value]] = []
     }
 
-    private func record(_ name: String, _ arguments: [Value]) {
-        if recordCalls { calls.append(Call(name: name, arguments: arguments)) }
+    private func record(_ name: String, _ arguments: [Value], answer: Value? = nil) {
+        if recordCalls { calls.append(Call(name: name, arguments: arguments, answer: answer)) }
     }
 
     private func response(_ name: String, _ arguments: [Value], _ script: Value?) -> Response? {
-        record(name, arguments)
+        var selected = script
+        defer { record(name, arguments, answer: selected) }
         guard var value = script else { missing?(name); return nil }
         if case let .record(record) = value, let sequence = record["sequence"] {
             let index = cursors[name, default: 0]
@@ -147,9 +150,11 @@ public final class LoomMockSession {
                 return nil
             }
             value = replies[index]
+            selected = value
             cursors[name] = index + 1
         } else if let table = value.fixtureFields?["byArgument"]?.fixtureFields {
-            return table[arguments.first?.text ?? ""].map(Self.parse)
+            selected = table[arguments.first?.text ?? ""]
+            return selected.map(Self.parse)
         }
         return Self.parse(value)
     }

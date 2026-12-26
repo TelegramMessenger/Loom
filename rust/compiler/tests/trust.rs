@@ -61,3 +61,51 @@ fn subscription_limit_for_external_documents() {
     }
     assert!(check(&source, Trust::App).is_ok());
 }
+
+#[test]
+fn repeated_constant_folding_uses_one_document_budget() {
+    let items = |count| (0..count).map(|n: usize| n.to_string()).collect::<Vec<_>>().join(", ");
+    let page = |outer| {
+        format!(
+            "VStack {{ inline for a in [{}] {{\ninline for b in [{}] {{\nText(str(sum(map(range(9000), x => x * x))))\n}} }} }}",
+            items(outer),
+            items(256)
+        )
+    };
+    let message = check(&page(8), Trust::App).unwrap_err();
+    assert!(message.starts_with("3:"), "{message}");
+    assert!(message.ends_with("the document takes more than 10000000 steps to compile"), "{message}");
+    check(&page(1), Trust::App).unwrap();
+}
+
+#[test]
+fn expanding_a_shared_constant_counts_each_use() {
+    let lines =
+        (0..400).map(|i| format!("Text(\"a\").onTap {{ emit(\"e\", [v, t, {i}]) }}")).collect::<Vec<_>>().join("\n");
+    let page = |levels| {
+        format!(
+            "state t = 1\nVStack {{\nlet v = reduce(range({levels}), 1, (a, x) => [\"a\": a, \"b\": a])\n{lines}\n}}"
+        )
+    };
+    let message = check(&page(15), Trust::App).unwrap_err();
+    assert!(message.ends_with("the document takes more than 10000000 steps to compile"), "{message}");
+    check(&page(4), Trust::App).unwrap();
+}
+
+#[test]
+fn pure_return_chains_are_bounded() {
+    let page = |count| {
+        let chain = (0..count).map(|i| format!("  if x == {i} {{ return {i} }}\n")).collect::<String>();
+        format!("func f(x) {{\n{chain}  return 0\n}}\nText(str(f(1)))")
+    };
+    let diagnostic = check(&page(20_000), Trust::App).unwrap_err();
+    assert!(diagnostic.ends_with("more than 1024 chained returns in one function"), "{diagnostic}");
+    check(&page(200), Trust::App).unwrap();
+}
+
+#[test]
+fn view_depth_matches_the_parser_limit() {
+    let page = |n| format!("{}Spacer(){}", "VStack { ".repeat(n), " }".repeat(n));
+    check(&page(127), Trust::Untrusted).unwrap();
+    assert_eq!(check(&page(128), Trust::Untrusted).unwrap_err(), "1:1153: nesting deeper than 128 levels");
+}
