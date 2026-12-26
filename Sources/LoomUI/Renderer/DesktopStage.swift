@@ -1473,6 +1473,8 @@ public final class DesktopStage: LoomWindowSystem {
         defer { if view.masksToBounds, view.shownCornerRadius > 0 { Self.round(&placed[first...], by: Cut(shape)) } }
         let own = frame.intersection(clip), standing = (view as? LoomView).map { putInPlace($0) } ?? []
         let subviews = standing.isEmpty ? view.paintedSubviews : view.paintedSubviews.filter { !standing.contains(ObjectIdentifier($0)) }
+        let parts = view.paintedParts, inner = view.masksToBounds ? own : clip
+        if !inner.isNull { for layer in parts.under { collect(layer, at: frame.origin, scale: scale, clip: inner, opacity: opacity, into: &placed) } }
         var raisedDocument: Placed?, liftedDocument: Placed?, raisedLevel: CGFloat = 1, scrollDocuments: [ObjectIdentifier: [Placed]] = [:]
         defer { raisedDocument.map { placed.append($0) } }
         if !own.isNull, own.width > 0, own.height > 0 {
@@ -1503,7 +1505,7 @@ public final class DesktopStage: LoomWindowSystem {
             liftedDocument?.cut(by: outline)
             for (view, parts) in scrollDocuments { for index in parts.indices { scrollDocuments[view]?[index].cut(by: outline) } }
         }
-        let inner = view.masksToBounds ? own : clip, inside = placed.count
+        let inside = placed.count
         guard !inner.isNull else { return }
         defer { if content != nil, let cut = view.shownCut { Self.cover(from: inside, of: &placed, with: cut, on: view, isCut: true, at: frame.origin, scale: scale) } }
         if let host = view as? LoomPresentationHost, let (document, element) = host.presented, scale.width > 0, scale.height > 0, inner.width > 0, inner.height > 0 {
@@ -1524,11 +1526,16 @@ public final class DesktopStage: LoomWindowSystem {
             for layer in document.contextPaintLayers(visible: visible) { collect(layer, at: whole.origin, scale: scale, clip: inner, opacity: opacity, into: &placed) }
         }
         if let view = view as? LoomLayerView { collect(view.hosted, at: whole.origin, scale: CGSize(width: scale.width * view.contentScale.width, height: scale.height * view.contentScale.height), clip: inner, opacity: opacity, into: &placed) }
-        for child in subviews {
-            if let lifted = liftedDocument, !Self.isSunk(child) {
+        for part in parts.over {
+            if let lifted = liftedDocument, part.zPosition >= 0 {
                 placed.append(lifted)
                 liftedDocument = nil
             }
+            guard case let .view(child) = part else {
+                if case let .layer(layer) = part { collect(layer, at: frame.origin, scale: scale, clip: inner, opacity: opacity, into: &placed) }
+                continue
+            }
+            guard !standing.contains(ObjectIdentifier(child)) else { continue }
             if let raised = raisedDocument, (child.layer?.zPosition ?? 0) > raisedLevel {
                 placed.append(raised)
                 raisedDocument = nil
@@ -1537,7 +1544,6 @@ public final class DesktopStage: LoomWindowSystem {
             scrollDocuments[ObjectIdentifier(child)].map { placed.append(contentsOf: $0) }
         }
         liftedDocument.map { placed.append($0) }
-        for layer in view.paintedOverlays { collect(layer, at: frame.origin, scale: scale, clip: inner, opacity: opacity, into: &placed) }
     }
 
     private func putInPlace(_ document: LoomView) -> Set<ObjectIdentifier> {

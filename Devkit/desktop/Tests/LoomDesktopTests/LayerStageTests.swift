@@ -52,6 +52,20 @@ final class LayerStageTests: XCTestCase {
         }
     }
 
+    func testALayerUnderTheViewsInsideIsDrawnUnderThem() throws {
+        let host = LoomHostView(frame: CGRect(origin: .zero, size: size)), photo = LoomHostView(frame: CGRect(x: 100, y: 50, width: 80, height: 60))
+        photo.backgroundColor = .loomSRGB(red: 1, green: 0, blue: 0, alpha: 1)
+        host.addSubview(photo)
+        let ground = SimpleLayer(frame: host.bounds), badge = SimpleLayer(frame: CGRect(x: 110, y: 60, width: 10, height: 10))
+        ground.backgroundColor = .loomSRGB(red: 0, green: 0, blue: 0, alpha: 0.9)
+        badge.backgroundColor = .loomSRGB(red: 0, green: 1, blue: 0, alpha: 1)
+        host.layer?.insertSublayer(ground, at: 0)
+        host.layer?.addSublayer(badge)
+        try show(host)
+        let widths = shown("width").compactMap { $0["width"]?.asDouble }.filter { [400, 80, 10].contains($0) }
+        XCTAssertEqual(widths.suffix(3), [400, 80, 10])
+    }
+
     private func hosted(_ layer: SimpleLayer) throws {
         let view = LoomLayerView(layer)
         view.frame = CGRect(x: 100, y: 50, width: layer.bounds.width, height: layer.bounds.height)

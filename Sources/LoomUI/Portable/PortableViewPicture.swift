@@ -70,6 +70,9 @@ private struct LoomViewPicture {
         let own = CGRect(origin: shown, size: size ?? view.playedFrame.size).intersection(clip), origin = content.map { CGPoint(x: shown.x + $0.minX, y: shown.y + $0.minY) } ?? shown
         fill(own, view.shownColor, opacity)
         if let picture = view.paintedPicture { draw(picture.image, tint: picture.tint, in: picture.frame.offsetBy(dx: shown.x, dy: shown.y), clip: own, opacity) }
+        let still = content == nil ? view.shownContent?.origin ?? .zero : .zero, corner = CGPoint(x: shown.x - still.x, y: shown.y - still.y)
+        let parts = view.paintedParts, inner = view.masksToBounds ? own : clip
+        for layer in parts.under { draw(layer, at: corner, clip: inner, opacity: opacity) }
         if let document = view as? LoomView, document.paintsDocument, !own.isEmpty {
             document.updateIfPending()
             let visible = own.offsetBy(dx: -origin.x, dy: -origin.y)
@@ -78,7 +81,6 @@ private struct LoomViewPicture {
                 for layer in document.contextPaintLayers(visible: visible) { draw(layer, at: origin, clip: own, opacity: opacity) }
             }
         }
-        let inner = view.masksToBounds ? own : clip
         guard !inner.isEmpty else { return }
         if let view = view as? LoomLayerView, view.contentScale.width > 0, view.contentScale.height > 0 {
             let straight = drawing.transform, scaled = CGAffineTransform(scaleX: view.contentScale.width, y: view.contentScale.height).concatenating(CGAffineTransform(translationX: origin.x, y: origin.y))
@@ -86,15 +88,18 @@ private struct LoomViewPicture {
             draw(view.hosted, at: .zero, clip: inner.applying(scaled.inverted()), opacity: opacity)
             drawing.transform = straight
         }
-        for child in view.paintedSubviews where !child.isHidden && !child.isHeldFromCapture {
+        for part in parts.over {
+            guard case let .view(child) = part else {
+                if case let .layer(layer) = part { draw(layer, at: corner, clip: inner, opacity: opacity) }
+                continue
+            }
+            guard !child.isHidden, !child.isHeldFromCapture else { continue }
             let place = child.shownFrame.offsetBy(dx: origin.x, dy: origin.y), center = CGPoint(x: place.midX, y: place.midY), straight = drawing.transform
             let shown = child.shownClips.viewport.map { inner.intersection($0.offsetBy(dx: origin.x, dy: origin.y)) } ?? inner
             if let turn = child.centerTurn { drawing.transform = turn.transform(around: center).concatenating(straight) }
             draw(child, at: place.origin, content: child.shownContent, size: child.shownContent == nil ? nil : place.size, clip: child.centerTurn?.undo(shown, around: center) ?? shown, opacity: opacity * child.shownOpacity)
             drawing.transform = straight
         }
-        let still = content == nil ? view.shownContent?.origin ?? .zero : .zero
-        for layer in view.paintedOverlays { draw(layer, at: CGPoint(x: shown.x - still.x, y: shown.y - still.y), clip: inner, opacity: opacity) }
     }
 
     private mutating func draw(_ layer: SimpleLayer, at origin: CGPoint, clip: CGRect, opacity: Double) {

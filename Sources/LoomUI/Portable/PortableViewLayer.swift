@@ -30,6 +30,48 @@ public final class LoomViewLayer: SimpleLayer {
         syncHost()
     }
 
+    private struct Part { weak var item: AnyObject? }
+
+    private var parts: [Part] = []
+
+    private func arranged(without skipped: SimpleLayer? = nil) -> [AnyObject] {
+        let views = view.subviews, shown = Set((views as [AnyObject] + (sublayers ?? []).filter { $0 !== skipped }).map(ObjectIdentifier.init))
+        var items = parts.compactMap(\.item).filter { $0 === self || shown.contains(ObjectIdentifier($0)) }
+        if view is LoomView, !items.contains(where: { $0 === self }) { items.insert(self, at: 0) }
+        let placed = Set(items.map(ObjectIdentifier.init))
+        var kept = views.filter { placed.contains(ObjectIdentifier($0)) }.makeIterator()
+        items = items.map { $0 is LoomHostView ? kept.next() ?? $0 : $0 }
+        for (index, view) in views.enumerated().reversed() where !placed.contains(ObjectIdentifier(view)) {
+            let next = index + 1 < views.count ? items.firstIndex { $0 === views[index + 1] } : nil
+            items.insert(view, at: next ?? items.count)
+        }
+        return items
+    }
+
+    override func stand(_ layer: SimpleLayer, at spot: Spot) {
+        var items = arranged(without: layer)
+        func place(of sibling: SimpleLayer) -> Int? {
+            items.firstIndex { $0 === sibling || ($0 as? LoomLayerView)?.hosted === sibling || $0 !== self && ($0 as? LoomHostView)?.backing === sibling }
+        }
+        let index: Int?
+        switch spot {
+        case .top: index = nil
+        case let .index(number): index = number
+        case let .above(sibling): index = place(of: sibling).map { $0 + 1 }
+        case let .below(sibling): index = place(of: sibling)
+        }
+        items.insert(layer, at: min(index ?? items.count, items.count))
+        parts = items.map(Part.init)
+    }
+
+    fileprivate var paintedParts: (under: [SimpleLayer], over: [LoomPaintedPart]) {
+        let items = arranged()
+        parts = items.map(Part.init)
+        let content = items.firstIndex { $0 === self }.map { $0 + 1 } ?? 0
+        let over = items[content...].compactMap { item in (item as? LoomHostView).map(LoomPaintedPart.view) ?? (item as? SimpleLayer).map(LoomPaintedPart.layer) }
+        return (inPaintOrder(items[..<content].compactMap { $0 === self ? nil : $0 as? SimpleLayer }, \.zPosition), inPaintOrder(over, \.zPosition))
+    }
+
     private(set) var press: LoomLayerKeyframes?
 
     fileprivate func play(_ change: LoomPressScale, backingScale: CGFloat) {
@@ -88,6 +130,17 @@ public final class LoomViewLayer: SimpleLayer {
     override func redraw() { if view.window != nil { LoomHostMotion.requestFrame(in: view.window) } }
 }
 
+public enum LoomPaintedPart {
+    case view(LoomHostView), layer(SimpleLayer)
+
+    public var zPosition: CGFloat {
+        switch self {
+        case let .view(view): return (view.backing as? LoomViewLayer)?.zPosition ?? 0
+        case let .layer(layer): return layer.zPosition
+        }
+    }
+}
+
 @_spi(LoomDesktop) public extension LoomView {
     private var pressPose: LoomLayerKeyframes.Pose? { (backing as? LoomViewLayer)?.press?.pose }
 
@@ -119,6 +172,11 @@ public extension LoomHostView {
     var paintedSubviews: [LoomHostView] { inPaintOrder(subviews) { ($0.backing as? LoomViewLayer)?.zPosition ?? 0 } }
 
     var paintedOverlays: [SimpleLayer] { (backing as? LoomViewLayer)?.paintedSublayers ?? [] }
+
+    var paintedParts: (under: [SimpleLayer], over: [LoomPaintedPart]) {
+        guard let layer = backing as? LoomViewLayer, layer.sublayers?.isEmpty == false else { return ([], paintedSubviews.map(LoomPaintedPart.view)) }
+        return layer.paintedParts
+    }
 
     var paintedPicture: (image: LoomPixelImage, frame: CGRect, tint: LoomColor?)? {
         guard let layer = backing as? LoomViewLayer, layer.picture != nil else { return nil }

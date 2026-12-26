@@ -394,15 +394,21 @@ open class SimpleLayer: LoomHostLayer {
     open func layoutSublayers() {}
     open func hierarchyDidChange() {}
 
-    public func addSublayer(_ layer: SimpleLayer) { insertSublayer(layer, at: UInt32(sublayers?.count ?? 0)) }
+    enum Spot { case top, index(Int), above(SimpleLayer), below(SimpleLayer) }
 
-    public func insertSublayer(_ layer: SimpleLayer, at index: UInt32) {
+    func stand(_ layer: SimpleLayer, at spot: Spot) {}
+
+    public func addSublayer(_ layer: SimpleLayer) { insert(layer, at: .max, .top) }
+    public func insertSublayer(_ layer: SimpleLayer, at index: UInt32) { insert(layer, at: Int(index), .index(Int(index))) }
+
+    private func insert(_ layer: SimpleLayer, at index: Int, _ spot: Spot) {
         guard layer !== self, !sequence(first: self, next: \.superlayer).contains(where: { $0 === layer }) else { return }
         layer.removeFromSuperlayer()
         var layers = sublayers ?? []
-        layers.insert(layer, at: min(Int(index), layers.count))
+        layers.insert(layer, at: min(index, layers.count))
         sublayers = layers
         layer.superlayer = self
+        stand(layer, at: spot)
         layer.hierarchyChanged()
         changed()
     }
@@ -411,13 +417,13 @@ open class SimpleLayer: LoomHostLayer {
         guard layer !== sibling else { return }
         let others = (sublayers ?? []).filter { $0 !== layer }
         let index = others.firstIndex { $0 === sibling }.map { $0 + 1 } ?? others.count
-        insertSublayer(layer, at: UInt32(index))
+        insert(layer, at: index, sibling.map(Spot.above) ?? .top)
     }
 
     public func insertSublayer(_ layer: SimpleLayer, below sibling: SimpleLayer?) {
         guard layer !== sibling else { return }
         let others = (sublayers ?? []).filter { $0 !== layer }
-        insertSublayer(layer, at: UInt32(others.firstIndex { $0 === sibling } ?? others.count))
+        insert(layer, at: others.firstIndex { $0 === sibling } ?? others.count, sibling.map(Spot.below) ?? .top)
     }
 
     public func animationKeys() -> [String]? {
@@ -429,7 +435,7 @@ open class SimpleLayer: LoomHostLayer {
         guard old !== new, old.superlayer === self, !sequence(first: self, next: \.superlayer).contains(where: { $0 === new }) else { return }
         new.removeFromSuperlayer()
         guard let index = sublayers?.firstIndex(where: { $0 === old }) else { return }
-        insertSublayer(new, at: UInt32(index))
+        insert(new, at: index, .above(old))
         old.removeFromSuperlayer()
     }
 
