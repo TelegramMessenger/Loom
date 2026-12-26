@@ -15,6 +15,13 @@ name = "loom-physics"
 version = "0.1.0"
 
 [[package]]
+name = "loom-render"
+version = "0.1.0"
+dependencies = [
+ "loom-runtime",
+]
+
+[[package]]
 name = "loom-runtime"
 version = "0.1.0"
 
