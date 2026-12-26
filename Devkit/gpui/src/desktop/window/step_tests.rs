@@ -18,6 +18,8 @@ enum Content {
     Blurred,
     Mixed,
     Behind,
+    Above,
+    Between,
     Covered,
     Apart,
     Cast,
@@ -230,6 +232,18 @@ extern "C" fn draw(_: f32, _: f32, _: f32, time: f64) {
             loom_blend(1, false);
             block(20., 4., 30., 30., 0xff8080ff);
         }
+        Content::Above => {
+            loom_blend(1, false);
+            block(4., 4., 90., 60., 0xff8080ff);
+            ring(10., 10.);
+        }
+        Content::Between => {
+            loom_blend(1, false);
+            block(4., 4., 90., 60., 0xff8080ff);
+            ring(10., 10.);
+            loom_blend(1, false);
+            block(20., 4., 30., 30., 0x80ff80ff);
+        }
         Content::Covered => {
             ring(10., 10.);
             loom_path_stroke(0xffffffff, 1., 1, 1);
@@ -363,7 +377,7 @@ fn each_mark(mut check: impl FnMut(f32)) {
     WAIT.set(None);
 }
 
-const PLAYING: [Content; 10] = [Content::Bare, Content::Two, Content::Cut, Content::Round, Content::Covered, Content::Apart, Content::Cast, Content::Veiled, Content::Other, Content::Behind];
+const PLAYING: [Content; 12] = [Content::Bare, Content::Above, Content::Between, Content::Two, Content::Cut, Content::Round, Content::Covered, Content::Apart, Content::Cast, Content::Veiled, Content::Other, Content::Behind];
 const STAGING_AGAIN: [Content; 7] = [Content::RoundCut, Content::Pill, Content::Faded, Content::Grouped, Content::Blurred, Content::Mixed, Content::Offbeat];
 
 fn moment(step: u32) -> f64 {
@@ -384,7 +398,7 @@ fn a_step_shows_what_a_whole_frame_shows() {
                 assert!(stand.pixels() == *whole, "{content:?} at {scale}, step {step}");
             }
             let after = stand.painted();
-            let staged = if STAGING_AGAIN.contains(&content) || content == Content::Behind && !glass::loom_glass_supported() { 7..=16 } else { 0..=0 };
+            let staged = if STAGING_AGAIN.contains(&content) || matches!(content, Content::Behind | Content::Between) && !glass::loom_glass_supported() { 7..=16 } else { 0..=0 };
             assert!(staged.contains(&(after.0 - before.0)), "{content:?} staged {} times", after.0 - before.0);
             assert!((7..=8).contains(&(after.1 - before.1)), "{content:?} painted {} times", after.1 - before.1);
         }

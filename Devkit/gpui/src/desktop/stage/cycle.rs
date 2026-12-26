@@ -58,7 +58,7 @@ impl Stage {
             match items.get(at) {
                 Some(Item { clip, shape: Shape::Path(outline, Fill::Solid(color)), .. }) => {
                     let is_whole = cycling.shown.intersect(clip) == cycling.shown;
-                    depth == 0 && is_whole && outline.key == cycling.key && *color == cycling.color(colors, staged_at()) && !self.layers.reads(&outline.area)
+                    depth == 0 && is_whole && outline.key == cycling.key && *color == cycling.color(colors, staged_at()) && !self.layers.reads_item(at, &outline.area)
                 }
                 _ => false,
             }
