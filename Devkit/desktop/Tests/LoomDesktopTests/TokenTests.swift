@@ -5,8 +5,8 @@ import XCTest
 final class TokenTests: DesktopTextTestCase {
     override var size: CGSize { CGSize(width: 300, height: 200) }
 
-    private func open(_ field: String, people: Int = 3, named: Bool = true, query: String = "", rightToLeft: Bool = false) throws -> Screen {
-        try show("""
+    private func openTokens(_ field: String, people: Int = 3, named: Bool = true, query: String = "", rightToLeft: Bool = false, focused: Bool = false) throws -> Screen {
+        let screen = try open("""
         state people = \(list(people, named: named))
         state query = "\(query)"
         on add(id) { people = people + [["id": id, "title": "Added"]] }
@@ -20,28 +20,28 @@ final class TokenTests: DesktopTextTestCase {
             Spacer()
         }
         """, rightToLeft: rightToLeft)
+        if focused { screen.focus(on: "t") }
+        return screen
     }
 
     private func list(_ people: Int, named: Bool = true) -> String {
         "[" + (0..<people).map { "[\"id\": \($0 + 1), \"title\": \"\(named ? "P\($0 + 1)" : "")\"]" }.joined(separator: ", ") + "]"
     }
 
-    private func show(_ source: String, rightToLeft: Bool = false) throws -> Screen {
-        try super.open(source, rightToLeft: rightToLeft)
-    }
-
     private static let plain = "TokenField(\"Find\", text: $query, tokens: people).id(\"t\")"
 
-    private func click(_ screen: Screen, _ down: CGPoint, releasedAt up: CGPoint? = nil) {
+    private func click(_ screen: Screen, _ down: CGPoint, releasedAt up: CGPoint? = nil, selects: [String]? = nil, line: UInt = #line) {
         screen.click(down, to: up ?? down)
         screen.frame(size, scale: 1, time: 0)
+        if let selects { XCTAssertEqual(selected(screen), selects, line: line) }
     }
 
-    private func press(_ screen: Screen, _ keys: String..., modifiers: UInt32 = 0) {
+    private func press(_ screen: Screen, _ keys: String..., modifiers: UInt32 = 0, selects: [String]? = nil, line: UInt = #line) {
         for key in keys {
             screen.key(key, modifiers: modifiers)
             screen.frame(size, scale: 1, time: 0)
         }
+        if let selects { XCTAssertEqual(selected(screen), selects, line: line) }
     }
 
     private func send(_ screen: Screen, _ name: String, _ arguments: [Value] = []) {
@@ -76,6 +76,74 @@ final class TokenTests: DesktopTextTestCase {
         return CGPoint(x: frame.maxX - 14.5, y: frame.midY)
     }
 
+    func testTokenMotionWakesOnlyWhileMovingAndShakesTheFailedPart() throws {
+        hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
+        let screen = try openTokens("TokenField(\"Find\", text: $query, tokens: people, failed: query == \"bad\" ? [2] : []).id(\"t\")")
+        let e = try element(screen, "t")
+        XCTAssertNil(screen.painter.wake)
+        send(screen, "drop", [.int(1)])
+        XCTAssertEqual(tokens(screen).map(\.label), ["P2", "P3"])
+        XCTAssertEqual(screen.painter.wake, 1.0 / 60)
+        screen.frame(size, scale: 1, time: 1)
+        XCTAssertNil(screen.painter.wake)
+        screen.show(["query": .string("bad")])
+        screen.frame(size, scale: 1, time: 2)
+        for token in screen.type.tokens(e).tokens {
+            XCTAssertEqual(screen.painter.shakes.offset(e, cell: Int(token.part), at: screen.painter.time), token.id == 2 ? -3 : nil)
+        }
+        screen.frame(size, scale: 1, time: 3)
+        XCTAssertNil(screen.painter.wake)
+        let retired = body(screen, 1)
+        screen.send("drop", [.int(3)])
+        screen.frame(size, scale: 1, time: 4)
+        XCTAssertEqual(screen.painter.wake, 1.0 / 60)
+        XCTAssertNil(screen.type.tokens(e).hit(retired, in: e))
+        screen.frame(size, scale: 1, time: 4.21)
+        XCTAssertNil(screen.painter.wake)
+    }
+
+    func testTokenMotionRetargetsAcrossRows() throws {
+        hold(LoomStandardLibrary.reduceMotionOverride, false) { LoomStandardLibrary.reduceMotionOverride = $0 }
+        for reduced in [false, true] {
+            LoomStandardLibrary.reduceMotionOverride = reduced
+            let screen = try openTokens(Self.plain, people: 8, named: false), e = try element(screen, "t")
+            let before = tokens(screen), last = before[7].part
+            screen.send("drop", [.int(1)])
+            send(screen, "add", [.int(9)])
+            let list = screen.type.tokens(e), addition = try XCTUnwrap(list.tokens.last)
+            XCTAssertEqual(list.leaving.map(\.id), [1])
+            XCTAssertEqual(list.hit(CGPoint(x: 10, y: 10), in: e)?.token.id, 2)
+            let entry = try XCTUnwrap(list.moving[addition.part]), exit = try XCTUnwrap(list.moving[before[0].part])
+            XCTAssertEqual(entry.scale.value(at: 0), reduced ? 1 : 0.6)
+            XCTAssertEqual(entry.opacity.value(at: 0), 0)
+            XCTAssertEqual(exit.scale.value(at: 0.07) < 1, !reduced)
+            XCTAssertEqual(exit.opacity.value(at: 0.07), 1 - entry.opacity.value(at: 0.07), accuracy: 0.001)
+            screen.repaint(dark: true)
+            screen.frame(size, scale: 2, time: 0.07)
+            let point = try XCTUnwrap(screen.type.tokens(e).moving[last]).position.value(at: 0.07)
+            XCTAssertTrue(point.y > frame(screen, 6).minY && point.y < before[7].frame.minY)
+            screen.send("drop", [.int(2)])
+            screen.frame(size, scale: 2, time: 0.07)
+            XCTAssertEqual(screen.type.tokens(e).moving[last]?.position.value(at: 0.07), point)
+            screen.frame(size, scale: 2, time: reduced ? 0.28 : 0.6)
+            XCTAssertNil(screen.painter.wake)
+        }
+    }
+
+    func testTokenMotionEndsWithItsWindow() throws {
+        let other = try openTokens(Self.plain)
+        weak var fading: TokenList?
+        do {
+            let screen = try openTokens(Self.plain, people: 40, named: false)
+            send(screen, "drop", [.int(1)])
+            fading = try screen.type.tokens(element(screen, "t"))
+            XCTAssertEqual(fading?.leaving.count, 1)
+            other.frame(size, scale: 1, time: 0.05)
+            XCTAssertNil(other.painter.wake)
+        }
+        XCTAssertNil(fading)
+    }
+
     func testTokensWrapBeforeTheRowEndsAndLeaveRoomForTheText() {
         let row = LoomTokenFlow.layout(widths: [60, 80, 90], width: 340)
         XCTAssertEqual(row.origins, [CGPoint(x: 5, y: 4), CGPoint(x: 70, y: 4), CGPoint(x: 155, y: 4)])
@@ -92,7 +160,7 @@ final class TokenTests: DesktopTextTestCase {
 
     func testTheFieldGrowsWithItsRowsUpToFour() throws {
         func height(_ people: Int) throws -> CGFloat {
-            let screen = try show("""
+            let screen = try open("""
             state people = \(list(people, named: false))
             state query = ""
             VStack(spacing: 0, alignment: .leading) {
@@ -104,15 +172,14 @@ final class TokenTests: DesktopTextTestCase {
             return try XCTUnwrap(screen.accessNodes().first { $0.label == "Below" }).frame.minY
         }
         XCTAssertEqual(try [0, 7, 8, 40].map(height), [30, 56, 56, 108])
-        let screen = try open(Self.plain, people: 8, named: false)
+        let screen = try openTokens(Self.plain, people: 8, named: false)
         XCTAssertEqual(tokens(screen).map(\.frame.minX), [5, 44, 83, 122, 161, 200, 239, 5])
         XCTAssertEqual(tokens(screen).map(\.frame.minY), [4, 4, 4, 4, 4, 4, 4, 30])
     }
 
     func testLongTitlesAreShortenedToTheField() throws {
-        prepareDesktopText()
         let titles = ["A", "A longer title", String(repeating: "A long title ", count: 20)].map { "\"\($0)\"" }.joined(separator: ", ")
-        let screen = try open("TokenField(\"Find\", text: $query, tokens: [\(titles)])")
+        let screen = try openTokens("TokenField(\"Find\", text: $query, tokens: [\(titles)])")
         let frames = tokens(screen).map(\.frame), widths = frames.map(\.width)
         XCTAssertEqual(widths, widths.sorted())
         XCTAssertEqual(Set(widths).count, 3)
@@ -123,14 +190,13 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testPaddingWiderThanTheFieldKeepsItsLayout() throws {
-        let screen = try open(Self.plain + ".padding(20).frame(width: 20)"), field = try element(screen, "t"), list = screen.type.tokens(field)
+        let screen = try openTokens(Self.plain + ".padding(20).frame(width: 20)"), field = try element(screen, "t"), list = screen.type.tokens(field)
         XCTAssertLessThan(field.frame.width, field.style.padding.horizontal)
         XCTAssertTrue(screen.type.tokens(field, width: 0) === list)
     }
 
     func testTheTextMovesBackWhenARemovedTokenMakesRoom() throws {
-        prepareDesktopText()
-        let screen = try open(Self.plain, query: String(repeating: "m", count: 12))
+        let screen = try openTokens(Self.plain, query: String(repeating: "m", count: 12))
         var session: UInt32?
         screen.onFieldSync = { field, _ in session = field?.session }
         screen.focus(on: "t")
@@ -142,18 +208,15 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testTokensMirrorInARightToLeftWindow() throws {
-        let screen = try open(Self.plain, rightToLeft: true)
+        let screen = try openTokens(Self.plain, rightToLeft: true)
         let first = frame(screen, 0)
         XCTAssertEqual(first.maxX, 295, accuracy: 0.01)
         XCTAssertEqual(frame(screen, 1).maxX, first.minX - 5, accuracy: 0.01)
         click(screen, CGPoint(x: first.minX + 14.5, y: first.midY))
         XCTAssertEqual(events, ["remove 1"])
-        click(screen, CGPoint(x: frame(screen, 0).maxX - 4, y: first.midY))
-        XCTAssertEqual(selected(screen), ["P2"])
-        press(screen, "left")
-        XCTAssertEqual(selected(screen), ["P3"])
-        press(screen, "right", "right")
-        XCTAssertEqual(selected(screen), ["P2"])
+        click(screen, CGPoint(x: frame(screen, 0).maxX - 4, y: first.midY), selects: ["P2"])
+        press(screen, "left", selects: ["P3"])
+        press(screen, "right", "right", selects: ["P2"])
     }
 
     func testTheCaretFollowsTheTokens() throws {
@@ -164,33 +227,30 @@ final class TokenTests: DesktopTextTestCase {
             return try XCTUnwrap(screen.caret(XCTUnwrap(session), 0..<0))
         }
         for people in [3, 8] {
-            let screen = try open(Self.plain, people: people), line = screen.type.line("Hg", Face(family: Palette.system, size: 13, weight: 400), Ink(0, 0, 0))
+            let screen = try openTokens(Self.plain, people: people), line = screen.type.line("Hg", Face(family: Palette.system, size: 13, weight: 400), Ink(0, 0, 0))
             let drop = line.baselines[0] - (line.ascent - line.descent) / 2 - Double(line.size.height) / 2, caret = try caret(screen), last = frame(screen, people - 1)
             XCTAssertEqual(caret.minX, last.maxX + 10, accuracy: 0.01)
             XCTAssertEqual(caret.midY, last.midY + drop, accuracy: 0.01)
         }
-        let screen = try open(Self.plain, rightToLeft: true)
+        let screen = try openTokens(Self.plain, rightToLeft: true)
         XCTAssertEqual(try caret(screen).maxX, frame(screen, 2).minX - 10, accuracy: 0.01)
     }
 
     func testAClickedTokenTakesFocusAndBackspace() throws {
-        let screen = try open(Self.plain, query: "abc")
-        click(screen, body(screen, 1))
+        let screen = try openTokens(Self.plain, query: "abc")
+        click(screen, body(screen, 1), selects: ["P2"])
         XCTAssertTrue(screen.editing)
-        XCTAssertEqual(selected(screen), ["P2"])
-        press(screen, "backspace")
+        press(screen, "backspace", selects: ["P3"])
         XCTAssertEqual(events, ["remove 2"])
-        XCTAssertEqual(selected(screen), ["P3"])
-        press(screen, "backspace")
+        press(screen, "backspace", selects: [])
         XCTAssertEqual(events, ["remove 2", "remove 3"])
-        XCTAssertEqual(selected(screen), [])
         XCTAssertEqual(query(screen), "query abc")
         press(screen, "backspace")
         XCTAssertEqual(query(screen), "query ab")
     }
 
     func testTheClearGlyphRemovesItsTokenWhenPressedAndReleasedOnIt() throws {
-        let screen = try open(Self.plain)
+        let screen = try openTokens(Self.plain)
         click(screen, clear(screen, 1), releasedAt: clear(screen, 0))
         click(screen, clear(screen, 1), releasedAt: CGPoint(x: 150, y: 100))
         XCTAssertEqual(events, [])
@@ -205,7 +265,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testAPressedTokenLeavesAnotherFieldFocusedUntilItIsReleased() throws {
-        let screen = try show("""
+        let screen = try open("""
         state people = \(list(3))
         state query = ""
         VStack(spacing: 0, alignment: .leading) {
@@ -227,7 +287,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testAPressDoesNotRemoveATokenThatReplacedThePressedOne() throws {
-        let screen = try open(Self.plain, people: 1)
+        let screen = try openTokens(Self.plain, people: 1)
         screen.down(clear(screen, 0), button: 0, clicks: 1, modifiers: 0)
         for name in ["drop", "add"] {
             send(screen, name, [.int(1)])
@@ -238,18 +298,14 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testReturningToTheTextDeselectsTheToken() throws {
-        let screen = try open(Self.plain)
-        click(screen, body(screen, 0))
-        XCTAssertEqual(selected(screen), ["P1"])
+        let screen = try openTokens(Self.plain)
+        click(screen, body(screen, 0), selects: ["P1"])
         let text = try field(screen)
-        click(screen, CGPoint(x: text.frame.midX, y: text.frame.midY))
-        XCTAssertEqual(selected(screen), [])
-        click(screen, body(screen, 0))
-        XCTAssertEqual(selected(screen), ["P1"])
+        click(screen, CGPoint(x: text.frame.midX, y: text.frame.midY), selects: [])
+        click(screen, body(screen, 0), selects: ["P1"])
         screen.perform(text, .focus, value: .nan, text: "")
         XCTAssertEqual(selected(screen), [])
-        press(screen, "backspace")
-        XCTAssertEqual(selected(screen), ["P3"])
+        press(screen, "backspace", selects: ["P3"])
         XCTAssertEqual(events, [])
     }
 
@@ -261,19 +317,17 @@ final class TokenTests: DesktopTextTestCase {
             { screen, _ in try screen.perform(self.field(screen), .edit, value: .nan, text: "") },
         ]
         for (index, command) in commands.enumerated() {
-            let screen = try open(Self.plain)
+            let screen = try openTokens(Self.plain)
             var session: UInt64?
             screen.onFieldSync = { field, _ in session = field?.editor.sessionID }
-            click(screen, body(screen, 1))
-            XCTAssertEqual(selected(screen), ["P2"])
+            click(screen, body(screen, 1), selects: ["P2"])
             try command(screen, XCTUnwrap(session))
             XCTAssertEqual(selected(screen), [], "\(index)")
         }
     }
 
     func testReturnStaysInTheTokenField() throws {
-        let screen = try open(Self.plain + ".onTap { emit(\"tap\", query) }")
-        screen.focus(on: "t")
+        let screen = try openTokens(Self.plain + ".onTap { emit(\"tap\", query) }", focused: true)
         type(screen, "a")
         press(screen, "enter")
         press(screen, "enter", modifiers: 1)
@@ -282,7 +336,7 @@ final class TokenTests: DesktopTextTestCase {
 
     func testReturnOfATokenFieldWithoutATapStillReachesTheKeyOfItsCard() throws {
         var returns = 0
-        let screen = try open(Self.plain)
+        let screen = try openTokens(Self.plain)
         screen.returned = { returns += 1 }
         defer { screen.returned = nil }
         screen.focus(on: "t")
@@ -292,8 +346,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testOnlyAPlainBackspaceAsksToRemoveWhatIsBeforeAnEmptyTokenField() throws {
-        let screen = try open(Self.plain, people: 0)
-        screen.focus(on: "t")
+        let screen = try openTokens(Self.plain, people: 0, focused: true)
         press(screen, "backspace", modifiers: 16)
         XCTAssertEqual(events, [])
         press(screen, "backspace")
@@ -301,12 +354,11 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testPastingOnlyLineBreaksKeepsTheSelectedToken() throws {
-        let screen = try open(Self.plain)
+        let screen = try openTokens(Self.plain)
         var time = 0.0, told = 0
         screen.clock.uptime = { time }
         screen.frame(size, scale: 1, time: 0)
-        click(screen, body(screen, 1))
-        XCTAssertEqual(selected(screen), ["P2"])
+        click(screen, body(screen, 1), selects: ["P2"])
         let focused = try XCTUnwrap(screen.painter.field), since = focused.since
         screen.onFieldSync = { _, _ in told += 1 }
         time = 3
@@ -324,15 +376,8 @@ final class TokenTests: DesktopTextTestCase {
         XCTAssertEqual(told, 1)
     }
 
-    func testAClickBesideTheTokensShowsTheText() throws {
-        let screen = try open(Self.plain, people: 40, named: false)
-        XCTAssertEqual(try field(screen).frame, .zero)
-        click(screen, CGPoint(x: 2, y: 50))
-        XCTAssertEqual(try field(screen).frame.maxY, 104)
-    }
-
     func testAFieldThatPassesTheFocusOnKeepsTheOtherCaret() throws {
-        let screen = try show("""
+        let screen = try open("""
         state people = \(list(2))
         state query = ""
         state other = "abc"
@@ -354,8 +399,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testKeysBeforeTheNextFrameRemoveEachTokenOnce() throws {
-        let screen = try open(Self.plain)
-        screen.focus(on: "t")
+        let screen = try openTokens(Self.plain, focused: true)
         for _ in 0..<4 { screen.key("backspace", modifiers: 0) }
         XCTAssertEqual(events, ["remove 3", "remove 2"])
         screen.frame(size, scale: 1, time: 0)
@@ -363,7 +407,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testATokenKeptByTheScreenCanBeRemovedAgain() throws {
-        let screen = try show("""
+        let screen = try open("""
         state query = ""
         TokenField("Find", text: $query, tokens: \(list(1))).id("t").onRemove { emit("remove", id) }
         """)
@@ -373,14 +417,11 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testBackspaceSelectsTheLastTokenBeforeRemovingIt() throws {
-        let screen = try open(Self.plain)
-        screen.focus(on: "t")
+        let screen = try openTokens(Self.plain, focused: true)
         type(screen, "a")
-        press(screen, "backspace")
+        press(screen, "backspace", selects: [])
         XCTAssertEqual(events, ["change a", "change "])
-        XCTAssertEqual(selected(screen), [])
-        press(screen, "backspace")
-        XCTAssertEqual(selected(screen), ["P3"])
+        press(screen, "backspace", selects: ["P3"])
         type(screen, "b")
         XCTAssertEqual(selected(screen), [])
         press(screen, "backspace", "backspace", "backspace")
@@ -388,70 +429,52 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testSelectedTextIsDeletedBeforeAToken() throws {
-        let screen = try open(Self.plain, query: "abc")
-        screen.focus(on: "t")
-        press(screen, "home", "left")
-        XCTAssertEqual(selected(screen), ["P3"])
-        press(screen, "a", modifiers: 16)
-        XCTAssertEqual(selected(screen), [])
+        let screen = try openTokens(Self.plain, query: "abc", focused: true)
+        press(screen, "home", "left", selects: ["P3"])
+        press(screen, "a", modifiers: 16, selects: [])
         press(screen, "backspace")
         XCTAssertEqual(events, ["change "])
         XCTAssertEqual(tokens(screen).count, 3)
     }
 
     func testArrowsMoveThroughTheTokensAndBackToTheText() throws {
-        let screen = try open(Self.plain, query: "abc")
-        screen.focus(on: "t")
-        press(screen, "home", "left", "left", "left", "left")
-        XCTAssertEqual(selected(screen), ["P1"])
-        press(screen, "right", "right")
-        XCTAssertEqual(selected(screen), ["P3"])
-        press(screen, "right")
-        XCTAssertEqual(selected(screen), [])
+        let screen = try openTokens(Self.plain, query: "abc", focused: true)
+        press(screen, "home", "left", "left", "left", "left", selects: ["P1"])
+        press(screen, "right", "right", selects: ["P3"])
+        press(screen, "right", selects: [])
         type(screen, "d")
         XCTAssertEqual(query(screen), "query abcd")
         press(screen, "home")
         press(screen, "left", modifiers: 1)
-        press(screen, "backspace", modifiers: 16)
-        XCTAssertEqual(selected(screen), [])
+        press(screen, "backspace", modifiers: 16, selects: [])
     }
 
     func testArrowsFollowTheQueryWhenItRunsOppositeToTheWindow() throws {
         for (mirrored, text, arrow, edited) in [(true, "ab", "right", "a-b"), (false, "אב", "left", "א-ב")] {
-            let screen = try open(Self.plain, query: text, rightToLeft: mirrored)
-            screen.focus(on: "t")
-            press(screen, "home", arrow)
-            XCTAssertEqual(selected(screen), [])
+            let screen = try openTokens(Self.plain, query: text, rightToLeft: mirrored, focused: true)
+            press(screen, "home", arrow, selects: [])
             type(screen, "-")
             XCTAssertEqual(query(screen), "query \(edited)")
             press(screen, "home", arrow, "backspace")
             XCTAssertEqual(events.last, "change -\(text.dropFirst())")
             XCTAssertEqual(tokens(screen).count, 3)
-            press(screen, "home", "backspace", arrow)
-            XCTAssertEqual(selected(screen), ["P2"])
+            press(screen, "home", "backspace", arrow, selects: ["P2"])
         }
     }
 
     func testArrowsKeepTheirDirectionThroughARightToLeftField() throws {
-        let typed = try open(Self.plain, query: "ab", rightToLeft: true)
-        typed.focus(on: "t")
-        press(typed, "home", "left")
-        XCTAssertEqual(selected(typed), [])
-        press(typed, "backspace", "right")
-        XCTAssertEqual(selected(typed), ["P2"])
-        press(typed, "left")
-        XCTAssertEqual(selected(typed), ["P3"])
-        press(typed, "left")
-        XCTAssertEqual(selected(typed), [])
-        let empty = try open(Self.plain, rightToLeft: true)
-        empty.focus(on: "t")
-        press(empty, "right", "right")
-        XCTAssertEqual(selected(empty), ["P2"])
+        let typed = try openTokens(Self.plain, query: "ab", rightToLeft: true, focused: true)
+        press(typed, "home", "left", selects: [])
+        press(typed, "backspace", "right", selects: ["P2"])
+        press(typed, "left", selects: ["P3"])
+        press(typed, "left", selects: [])
+        let empty = try openTokens(Self.plain, rightToLeft: true, focused: true)
+        press(empty, "right", "right", selects: ["P2"])
     }
 
     func testADisabledOrBusyFieldKeepsItsTokens() throws {
         for state in [".disabled(true)", ".busy(true)"] {
-            let screen = try open(Self.plain + state)
+            let screen = try openTokens(Self.plain + state)
             click(screen, clear(screen, 0))
             click(screen, body(screen, 1))
             XCTAssertEqual(events, [], state)
@@ -462,27 +485,30 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testAFieldThatTurnedBusyAsksToRemoveNothing() throws {
-        let screen = try open(Self.plain + ".busy(query == \"\")", people: 0, query: "x")
-        screen.focus(on: "t")
+        let screen = try openTokens(Self.plain + ".busy(query == \"\")", people: 0, query: "x", focused: true)
         press(screen, "backspace", "backspace")
         XCTAssertEqual(events, ["change "])
     }
 
-    func testAScreenThatDeclinesFocusSelectsNoToken() throws {
-        let window = try show("VStack(spacing: 0) { TextField(\"Outer\").id(\"outer\"); Media(\"screen:child\").frame(width: 300, height: 100).takesFocus(false) }")
-        let child = try open(Self.plain)
+    private func embedded(takesFocus: Bool) throws -> (Screen, Screen) {
+        let window = try open("VStack(spacing: 0) { TextField(\"Outer\").id(\"outer\"); Media(\"screen:child\").frame(width: 300, height: 100)\(takesFocus ? "" : ".takesFocus(false)") }")
+        let child = try openTokens(Self.plain)
         window.embedded = { $0 == "screen:child" ? child : nil }
         window.frame(size, scale: 1, time: 0)
         XCTAssertTrue(window.focus(on: "outer"))
-        let point = body(window, 1)
-        click(window, point)
+        return (window, child)
+    }
+
+    func testAScreenThatDeclinesFocusSelectsNoToken() throws {
+        let (window, child) = try embedded(takesFocus: false)
+        click(window, body(window, 1))
         XCTAssertFalse(child.editing)
         XCTAssertEqual(selected(window), [])
         XCTAssertEqual(window.accessNodes().filter(\.focused).map(\.label), ["Outer"])
     }
 
     func testAFieldThatDeclinesFocusStillLosesTokensThroughTheirGlyphs() throws {
-        let screen = try open(Self.plain + ".takesFocus(false)")
+        let screen = try openTokens(Self.plain + ".takesFocus(false)")
         click(screen, body(screen, 1))
         XCTAssertFalse(screen.editing)
         XCTAssertEqual(selected(screen), [])
@@ -492,8 +518,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testATokenAddedByTheScreenClearsTheTypedQuery() throws {
-        let screen = try open(Self.plain)
-        screen.focus(on: "t")
+        let screen = try openTokens(Self.plain, focused: true)
         type(screen, "ann")
         send(screen, "add", [.int(9)])
         XCTAssertEqual(events, ["change ann", "change "])
@@ -506,7 +531,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testATokenAddedWithANewQueryKeepsIt() throws {
-        let screen = try open(Self.plain, query: "start")
+        let screen = try openTokens(Self.plain, query: "start")
         XCTAssertEqual(query(screen), "query start")
         screen.focus(on: "t")
         send(screen, "replace", [.int(9), .string("next")])
@@ -518,52 +543,47 @@ final class TokenTests: DesktopTextTestCase {
         XCTAssertEqual(query(screen), "query last")
     }
 
-    func testAQueryRewrittenWhileTypingSurvivesTheTokenItAdds() throws {
-        let screen = try show("""
-        state people = []
-        state query = ""
-        on read() { emit("query", query) }
-        TokenField("Find", text: $query, tokens: people).id("t").onChange {
-            if newValue == "ann,bo" {
-                people = people + [["id": 1, "title": "ann"]]
-                query = "bo"
-            } else if newValue == "eve," {
-                people = people + [["id": 2, "title": "eve"]]
+    func testQueriesRewrittenWhileTyping() throws {
+        for (first, names) in [("ann,bo", ["ann", "eve"]), ("a", ["A"]), ("ann,", ["ann"])] {
+            let screen = try open("""
+            state people = []
+            state query = ""
+            on read() { emit("query", query) }
+            VStack {
+                \(Self.plain).onChange {
+                    if newValue == "ann,bo" {
+                        people = people + [["id": 1, "title": "ann"]]
+                        query = "bo"
+                    } else if newValue == "eve," {
+                        people = people + [["id": 2, "title": "eve"]]
+                    } else if newValue == "a" { query = "A" }
+                    else if newValue == "A," { people = [["id": 1, "title": "A"]] }
+                    else if newValue == "ann," { people = [["id": 1, "title": "ann"]] }
+                }
+                TextField("Other")
             }
-        }
-        """)
-        screen.focus(on: "t")
-        type(screen, "ann,bo")
-        XCTAssertEqual(tokens(screen).map(\.label), ["ann"])
-        XCTAssertEqual(query(screen), "query bo")
-        press(screen, "a", modifiers: 16)
-        type(screen, "eve,")
-        XCTAssertEqual(tokens(screen).map(\.label), ["ann", "eve"])
-        XCTAssertEqual(query(screen), "query ")
-    }
-
-    func testAnEarlierRewriteDoesNotKeepTheQueryOfALaterToken() throws {
-        let screen = try show("""
-        state people = []
-        state query = ""
-        on read() { emit("query", query) }
-        TokenField("Find", text: $query, tokens: people).id("t").onChange {
-            if newValue == "a" {
-                query = "A"
-            } else if newValue == "A," {
-                people = [["id": 1, "title": "A"]]
+            """)
+            screen.focus(on: "t")
+            screen.type(first)
+            switch first {
+            case "ann,":
+                press(screen, "tab")
+                XCTAssertEqual(screen.accessNodes().filter(\.focused).map(\.label), ["Other"])
+            case "a": type(screen, ",")
+            default:
+                screen.frame(size, scale: 1, time: 0)
+                XCTAssertEqual(tokens(screen).map(\.label), ["ann"])
+                XCTAssertEqual(query(screen), "query bo")
+                press(screen, "a", modifiers: 16)
+                type(screen, "eve,")
             }
+            XCTAssertEqual(tokens(screen).map(\.label), names, first)
+            XCTAssertEqual(query(screen), "query ", first)
         }
-        """)
-        screen.focus(on: "t")
-        screen.type("a")
-        type(screen, ",")
-        XCTAssertEqual(tokens(screen).map(\.label), ["A"])
-        XCTAssertEqual(query(screen), "query ")
     }
 
     func testAnAddedTokenScrollsTheFieldTowardsItsEnd() throws {
-        let screen = try open(Self.plain, people: 40, named: false)
+        let screen = try openTokens(Self.plain, people: 40, named: false)
         XCTAssertEqual(frame(screen, 14).minY, 56)
         send(screen, "add", [.int(41)])
         XCTAssertEqual(frame(screen, 0), .zero)
@@ -574,132 +594,79 @@ final class TokenTests: DesktopTextTestCase {
         XCTAssertEqual(try field(screen).frame.maxY, 104)
     }
 
-    func testAQuerySetByAnAppearingViewSurvivesTheTokenAddedWithIt() throws {
-        let screen = try show("""
-        state people = []
-        state query = "old"
-        state shown = false
-        on add() { shown = true; people = [["id": 1, "title": "Ann"]] }
-        on read() { emit("query", query) }
-        VStack {
-            TokenField("Find", text: $query, tokens: people)
-            if shown { Text("Added").onAppear { query = "next" } }
-        }
-        """)
-        send(screen, "add")
-        XCTAssertEqual(tokens(screen).map(\.label), ["Ann"])
-        XCTAssertEqual(query(screen), "query next")
-    }
-
-    func testATokenAddedByTypingClearsTheQueryAfterTheFieldLosesFocus() throws {
-        let screen = try show("""
-        state people = []
-        state query = ""
-        on read() { emit("query", query) }
-        VStack {
-            TokenField("Find", text: $query, tokens: people).id("t").onChange {
-                if newValue == "ann," { people = [["id": 1, "title": "ann"]] }
+    func testQueryChangesAroundAnAddition() throws {
+        let cases = [
+            ("old", "VStack { \(Self.plain)\nif shown { Text(\"Added\").onAppear { query = \"next\" } } }", "next"),
+            ("ab", Self.plain + ".onChange { if newValue == \"abc\" { query = \"ab\" } }", ""),
+            ("bo", "ViewThatFits { \(Self.plain).frame(width: 500)\nTextField(\"Plain\", text: $query).frame(width: 200) }", "bo")
+        ]
+        for (initial, view, expected) in cases {
+            let hidden = initial == "bo"
+            let screen = try open("""
+            state people = \(hidden ? #"[["id": 1, "title": "Ann"]]"# : "[]")
+            state query = "\(initial)"
+            state shown = false
+            on add() { shown = true; people = people + [["id": 2, "title": "\(hidden ? "Added" : "Ann")"]] }
+            on read() { emit("query", query) }
+            \(view)
+            """)
+            if initial == "ab" {
+                screen.focus(on: "t")
+                type(screen, "c")
+                XCTAssertEqual(query(screen), "query ab")
             }
-            TextField("Other")
+            send(screen, "add")
+            XCTAssertEqual(tokens(screen).map(\.label), hidden ? [] : ["Ann"], initial)
+            XCTAssertEqual(query(screen), "query \(expected)", initial)
         }
-        """)
-        screen.focus(on: "t")
-        screen.type("ann,")
-        press(screen, "tab")
-        XCTAssertEqual(screen.accessNodes().filter(\.focused).map(\.label), ["Other"])
-        XCTAssertEqual(tokens(screen).map(\.label), ["ann"])
-        XCTAssertEqual(query(screen), "query ")
     }
 
     func testTokensWithTheSameIdAreSelectedOneByOne() throws {
-        let screen = try show("""
+        let screen = try open("""
         state people = [["id": 1, "title": "Ann"], ["title": "Bo"]]
         state query = ""
         on rename() { people = [["id": 1, "title": "Eve"], ["title": "Bo"]] }
         TokenField("Find", text: $query, tokens: people).id("t").onRemove { emit("remove", id) }
         """)
         screen.focus(on: "t")
-        press(screen, "left")
-        XCTAssertEqual(selected(screen), ["Bo"])
-        press(screen, "left")
-        XCTAssertEqual(selected(screen), ["Ann"])
+        press(screen, "left", selects: ["Bo"])
+        press(screen, "left", selects: ["Ann"])
         press(screen, "right")
         send(screen, "rename")
         XCTAssertEqual(selected(screen), ["Bo"])
-        press(screen, "right")
-        XCTAssertEqual(selected(screen), [])
+        press(screen, "right", selects: [])
         XCTAssertEqual(events, [])
     }
 
-    func testAQueryTheScreenCorrectedIsClearedByALaterToken() throws {
-        let screen = try show("""
-        state people = []
-        state query = "ab"
-        on add() { people = [["id": 1, "title": "Ann"]] }
-        on read() { emit("query", query) }
-        TokenField("Find", text: $query, tokens: people).id("t").onChange {
-            if newValue == "abc" { query = "ab" }
+    func testOverflowingFieldsScrollUnlessBusy() throws {
+        for (modifier, scrolls) in [("", true), (".busy(true)", false)] {
+            let screen = try openTokens(Self.plain + modifier, people: 40)
+            let before = tokens(screen).map(\.frame)
+            XCTAssertEqual(before.last, .zero)
+            screen.scroll(CGPoint(x: 100, y: 50), dx: 0, dy: -30, precise: false)
+            screen.frame(size, scale: 1, time: 0)
+            guard scrolls else {
+                XCTAssertEqual(tokens(screen).map(\.frame), before)
+                continue
+            }
+            let index = try XCTUnwrap(tokens(screen).firstIndex { $0.frame != .zero })
+            XCTAssertGreaterThan(index, 0)
+            click(screen, body(screen, index), selects: ["P\(index + 1)"])
+            for _ in index..<39 { press(screen, "right") }
+            XCTAssertEqual(selected(screen), ["P40"])
+            XCTAssertEqual(frame(screen, 39).maxY, 104)
+            type(screen, "a")
+            XCTAssertEqual(tokens(screen).first?.frame, .zero)
+            XCTAssertEqual(try field(screen).frame.maxY, 104)
         }
-        """)
-        screen.focus(on: "t")
-        type(screen, "c")
-        XCTAssertEqual(query(screen), "query ab")
-        send(screen, "add")
-        XCTAssertEqual(tokens(screen).map(\.label), ["Ann"])
-        XCTAssertEqual(query(screen), "query ")
     }
 
-    func testATokenAddedToAHiddenAlternativeKeepsTheQuery() throws {
-        let screen = try show("""
-        state people = [["id": 1, "title": "Ann"]]
-        state query = "bo"
-        on add(id) { people = people + [["id": id, "title": "Added"]] }
-        on read() { emit("query", query) }
-        ViewThatFits {
-            TokenField("Find", text: $query, tokens: people).frame(width: 500)
-            TextField("Plain", text: $query).frame(width: 200)
-        }
-        """)
-        send(screen, "add", [.int(2)])
-        XCTAssertEqual(tokens(screen).count, 0)
-        XCTAssertEqual(query(screen), "query bo")
-    }
-
-    func testAnOverflowingFieldScrollsUnderTheWheelAndReturnsToTheText() throws {
-        let screen = try open(Self.plain, people: 40)
-        XCTAssertEqual(tokens(screen).last?.frame, .zero)
-        screen.scroll(CGPoint(x: 100, y: 50), dx: 0, dy: -30, precise: false)
-        screen.frame(size, scale: 1, time: 0)
-        let index = try XCTUnwrap(tokens(screen).firstIndex { $0.frame != .zero })
-        XCTAssertGreaterThan(index, 0)
-        click(screen, body(screen, index))
-        XCTAssertEqual(selected(screen), ["P\(index + 1)"])
-        for _ in index..<39 { press(screen, "right") }
-        XCTAssertEqual(selected(screen), ["P40"])
-        XCTAssertEqual(frame(screen, 39).maxY, 104)
-        type(screen, "a")
-        XCTAssertEqual(tokens(screen).first?.frame, .zero)
-        XCTAssertEqual(try field(screen).frame.maxY, 104)
-    }
-
-    func testABusyFieldDoesNotScroll() throws {
-        let screen = try open(Self.plain + ".busy(true)", people: 40)
-        let before = tokens(screen).map(\.frame)
-        XCTAssertEqual(before.last, .zero)
-        screen.scroll(CGPoint(x: 100, y: 50), dx: 0, dy: -30, precise: false)
-        screen.frame(size, scale: 1, time: 0)
-        XCTAssertEqual(tokens(screen).map(\.frame), before)
+    private func overflowing(_ source: String) throws -> Screen {
+        try open("state people = \(list(40, named: false))\nstate query = \"\"\n\(source)")
     }
 
     func testAnOverflowingFieldScrollsBeforeTheRowAroundIt() throws {
-        let screen = try show("""
-        state people = \(list(40, named: false))
-        state query = ""
-        ScrollView(axis: .horizontal) {
-            TokenField("Find", text: $query, tokens: people).frame(width: 300)
-            TextField("Beside").frame(width: 300)
-        }
-        """)
+        let screen = try row(beside: "TextField(\"Beside\").frame(width: 300)")
         let first = try XCTUnwrap(tokens(screen).first).frame, over = CGPoint(x: first.midX, y: first.midY)
         for _ in 0..<5 {
             screen.scroll(over, dx: 0, dy: -60, precise: false)
@@ -712,7 +679,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testTheWheelReachesAnOverflowingFieldUnlessAViewAboveTakesIt() throws {
-        let input = "TokenField(\"Find\", text: $query, tokens: people).id(\"t\")", cover = "Rect().frame(width: 300, height: 200)"
+        let input = Self.plain, cover = "Rect().frame(width: 300, height: 200)"
         let cases: [(source: String, scrolls: Bool, events: [String])] = [
             ("ZStack { \(input)\n\(cover) }", true, []),
             ("ZStack { \(input)\nScrollView { Rect().frame(width: 300, height: 600) } }", false, []),
@@ -725,25 +692,21 @@ final class TokenTests: DesktopTextTestCase {
             ("ScrollView { VStack(spacing: 0) { \(input)\nRect().frame(width: 300, height: 600) } }", true, []),
         ]
         for (source, scrolls, expected) in cases {
-            events = []
-            let screen = try show("state people = \(list(40, named: false))\nstate query = \"\"\n\(source)"), overflowing = try element(screen, "t")
+            let screen = try overflowing(source), fieldElement = try element(screen, "t")
             let frame = try field(screen).frame, first = try XCTUnwrap(tokens(screen).first).frame
             XCTAssertEqual(frame, .zero, source)
             screen.scroll(CGPoint(x: first.midX, y: first.midY), dx: 0, dy: -10, precise: true)
-            XCTAssertEqual(overflowing.scrollOffset.y, scrolls ? 10 : 0, source)
+            XCTAssertEqual(fieldElement.scrollOffset.y, scrolls ? 10 : 0, source)
             XCTAssertEqual(events, expected, source)
         }
     }
 
+    private func row(beside view: String) throws -> Screen {
+        try overflowing("ScrollView(axis: .horizontal) { \(Self.plain).frame(width: 300)\n\(view) }.id(\"row\")")
+    }
+
     func testAHorizontalOrBrokenWheelLeavesTheTokensInPlace() throws {
-        let screen = try show("""
-        state people = \(list(40, named: false))
-        state query = ""
-        ScrollView(axis: .horizontal) {
-            TokenField("Find", text: $query, tokens: people).id("t").frame(width: 300)
-            Rect().frame(width: 300, height: 100)
-        }.id("row")
-        """)
+        let screen = try row(beside: "Rect().frame(width: 300, height: 100)")
         let field = try element(screen, "t"), row = try element(screen, "row"), over = CGPoint(x: 100, y: 100)
         screen.scroll(over, dx: 0, dy: -10, precise: true)
         XCTAssertEqual(field.scrollOffset.y, 10)
@@ -754,7 +717,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testTheBarOfAnOverflowingFieldCanBeDragged() throws {
-        let screen = try open(Self.plain, people: 40, named: false), element = try element(screen, "t")
+        let screen = try openTokens(Self.plain, people: 40, named: false), element = try element(screen, "t")
         XCTAssertTrue(screen.focus(on: "t"))
         let knob = try XCTUnwrap(ScrollBar.Track(element)).knob
         screen.down(CGPoint(x: knob.midX, y: knob.midY), button: 0, clicks: 1, modifiers: 0)
@@ -772,7 +735,7 @@ final class TokenTests: DesktopTextTestCase {
 
     func testTheScrollSkinLeavesTheTokenFieldBarAlone() throws {
         hold(LoomScrollIndicator.style, nil) { LoomScrollIndicator.style = $0 }
-        let screen = try open(Self.plain, people: 40, named: false), field = try element(screen, "t")
+        let screen = try openTokens(Self.plain, people: 40, named: false), field = try element(screen, "t")
         let plain = try XCTUnwrap(ScrollBar.Track(field))
         LoomScrollIndicator.style = .init(width: 14, radius: 1, inset: 9, day: .black, night: .white, top: 10, bottom: 10, hoverWidth: 18, hold: 3, fade: 2)
         let styled = try XCTUnwrap(ScrollBar.Track(field))
@@ -784,7 +747,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testADisabledFieldHasNoBar() throws {
-        let screen = try open(Self.plain + ".disabled(true)", people: 40, named: false), element = try element(screen, "t")
+        let screen = try openTokens(Self.plain + ".disabled(true)", people: 40, named: false), element = try element(screen, "t")
         XCTAssertGreaterThan(element.maxScrollOffset, 0)
         XCTAssertNil(ScrollBar.Track(element))
         screen.move(CGPoint(x: 295, y: 50), held: false)
@@ -792,9 +755,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testAnOverflowingFieldGlidesToItsEndAndKeepsTheViewAroundIt() throws {
-        let screen = try show("""
-        state people = \(list(40, named: false))
-        state query = ""
+        let screen = try overflowing("""
         on liveScroll(phase, y, id, t) { emit("live", phase) }
         ScrollView { VStack(spacing: 0) {
             TokenField("Find", text: $query, tokens: people).id("t")
@@ -815,9 +776,11 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testAFocusedFieldStaysWhereTheWheelLeavesIt() throws {
-        let screen = try open(Self.plain, people: 40, named: false), element = try element(screen, "t")
+        let screen = try openTokens(Self.plain, people: 40, named: false), element = try element(screen, "t")
+        XCTAssertEqual(try field(screen).frame, .zero)
         click(screen, CGPoint(x: 2, y: 50))
         XCTAssertTrue(screen.editing)
+        XCTAssertEqual(try field(screen).frame.maxY, 104)
         XCTAssertEqual(element.scrollOffset.y, 52)
         screen.scroll(CGPoint(x: 100, y: 50), dx: 0, dy: 30, precise: false)
         screen.frame(size, scale: 1, time: 0)
@@ -825,9 +788,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testATrackpadGestureStaysWithTheViewItBeganOver() throws {
-        let screen = try show("""
-        state people = \(list(40, named: false))
-        state query = ""
+        let screen = try overflowing("""
         VStack(spacing: 0) {
             TokenField("Find", text: $query, tokens: people).id("t")
             Rect().frame(width: 300, height: 90).onScroll { emit("wheel", phase) }
@@ -846,8 +807,8 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testScreenReadersFindTheTextInItsRow() throws {
-        XCTAssertEqual(try field(open(Self.plain, people: 8, named: false)).frame, CGRect(x: 49, y: 30, width: 246, height: 22))
-        let screen = try open(Self.plain, people: 40)
+        XCTAssertEqual(try field(openTokens(Self.plain, people: 8, named: false)).frame, CGRect(x: 49, y: 30, width: 246, height: 22))
+        let screen = try openTokens(Self.plain, people: 40)
         for action in [Access.Action.reveal, .focus] {
             screen.scroll(CGPoint(x: 100, y: 50), dx: 0, dy: 300, precise: false)
             screen.frame(size, scale: 1, time: 0)
@@ -859,7 +820,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testScreenReadersReachTokensBeforeTheText() throws {
-        let screen = try open(Self.plain, query: "abc")
+        let screen = try openTokens(Self.plain, query: "abc")
         let nodes = screen.accessNodes()
         XCTAssertEqual(nodes.map(\.label), ["P1", "P2", "P3", "Find"])
         XCTAssertEqual(nodes.map(\.role), [.button, .button, .button, .field])
@@ -878,7 +839,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testScreenReadersRevealTokensOutsideTheVisibleRows() throws {
-        let screen = try open(Self.plain, people: 40)
+        let screen = try openTokens(Self.plain, people: 40)
         let last = try XCTUnwrap(tokens(screen).last)
         XCTAssertEqual(last.frame, .zero)
         screen.perform(last, .reveal, value: .nan, text: "")
@@ -887,7 +848,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testScreenReadersDoNotScrollToARemovedToken() throws {
-        let screen = try open(Self.plain, people: 40, named: false), field = try element(screen, "t"), removed = tokens(screen)[1]
+        let screen = try openTokens(Self.plain, people: 40, named: false), field = try element(screen, "t"), removed = tokens(screen)[1]
         XCTAssertEqual(tokens(screen)[28].frame, .zero)
         click(screen, clear(screen, 1))
         XCTAssertEqual(events, ["remove 2"])
@@ -896,11 +857,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testAPressedTokenOfAnEmbeddedScreenTakesTheKeyboard() throws {
-        let window = try show("VStack(spacing: 0) { TextField(\"Outer\").id(\"outer\"); Media(\"screen:child\").frame(width: 300, height: 100) }")
-        let child = try open(Self.plain)
-        window.embedded = { $0 == "screen:child" ? child : nil }
-        window.frame(size, scale: 1, time: 0)
-        XCTAssertTrue(window.focus(on: "outer"))
+        let (window, _) = try embedded(takesFocus: true)
         let token = try XCTUnwrap(tokens(window).first)
         window.described[Screen.Described(id: token.id, part: token.part)] = token
         window.perform(token.id, part: token.part, action: Access.Action.press.rawValue, value: .nan, text: "")
@@ -909,7 +866,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testTheSoftKeyboardErasesTokens() throws {
-        let screen = try open(Self.plain)
+        let screen = try openTokens(Self.plain)
         var session: UInt64?
         screen.onFieldSync = { field, _ in session = field?.editor.sessionID }
         screen.focus(on: "t")
@@ -930,7 +887,7 @@ final class TokenTests: DesktopTextTestCase {
     }
 
     func testUnusualTokensStayWithinTheField() throws {
-        let screen = try open("TokenField(\"Find\", text: $query, tokens: [\"One\", [\"name\": \"Two\\nlines\"], [\"id\": \"x\", \"title\": 5], 7]).frame(width: 20)")
+        let screen = try openTokens("TokenField(\"Find\", text: $query, tokens: [\"One\", [\"name\": \"Two\\nlines\"], [\"id\": \"x\", \"title\": 5], 7]).frame(width: 20)")
         XCTAssertEqual(tokens(screen).map(\.label), ["One", "Two lines", "5", "7"])
         XCTAssertTrue(tokens(screen).allSatisfy { $0.frame.maxX <= 20 })
         click(screen, CGPoint(x: frame(screen, 0).minX + 1, y: frame(screen, 0).midY))

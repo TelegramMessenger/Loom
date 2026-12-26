@@ -1,26 +1,22 @@
 @testable import LoomDesktop
 @testable import LoomRenderer
-import LoomCompiler
 import LoomCore
 import XCTest
 
-final class CodeFieldTests: XCTestCase {
-    private let size = CGSize(width: 300, height: 120)
-    private var events: [String] = []
+final class CodeFieldTests: DesktopTextTestCase {
+    override var size: CGSize { CGSize(width: 300, height: 120) }
     private var beeps = 0
-    private var time = 0.0
 
     override func setUp() {
         super.setUp()
-        prepareDesktopText()
-        (events, beeps, time) = ([], 0, 0)
+        beeps = 0
         let beep = Screen.beep
         Screen.beep = { [weak self] in self?.beeps += 1 }
         addTeardownBlock { Screen.beep = beep }
     }
 
     private func open(_ code: String, outside: String = "", rightToLeft: Bool = false) throws -> (screen: Screen, field: Element) {
-        let screen = try Screen(document: LoomCompiler.compile("""
+        let screen = try super.open("""
         state code = "\(code)"
         state name = ""
         state locked = false
@@ -29,9 +25,7 @@ final class CodeFieldTests: XCTestCase {
                 .onChange { emit("edit", newValue.kind, newValue.code) }.onTap { emit("submit", code) }
             TextField("Name", text: $name).id("name").frame(width: 200, height: 40)
         }\(outside)
-        """), title: "", size: size, state: [:], rightToLeft: rightToLeft)
-        screen.hear { [weak self] name, args in self?.events.append(([name] + args.map(\.text)).joined(separator: " ")) }
-        screen.frame(size, scale: 1, time: time)
+        """, rightToLeft: rightToLeft)
         return (screen, try XCTUnwrap(screen.element(withId: "code")))
     }
 
@@ -127,7 +121,6 @@ final class CodeFieldTests: XCTestCase {
 
     func testAClickTakesTheCellUnderIt() throws {
         for rightToLeft in [false, true] {
-            events = []
             let (screen, field) = try open("1", outside: ".onTap { emit(\"around\") }", rightToLeft: rightToLeft)
             let places = LoomCodeCells(count: 4, in: field.frame.size)
             click(places.frame(3).midX, in: screen, field)
@@ -213,7 +206,6 @@ final class CodeFieldTests: XCTestCase {
 
     func testAPasteTakesTheDigitsOfAMessage() throws {
         for text in ["12 34", "1 2 3 4\n", "验证码 1234，一分钟内有效", "⑩12-34"] {
-            events = []
             let (screen, field) = try open("9")
             XCTAssertTrue(screen.focus(on: "code"))
             screen.paste("123")
@@ -274,8 +266,7 @@ final class CodeFieldTests: XCTestCase {
         let after = screen.accessNodes().filter { $0.element === field }
         XCTAssertEqual(after.map(\.value), ["75", "7", "", "5", ""])
         XCTAssertEqual(after.map(\.focused), [false, false, false, false, true])
-        let secret = try Screen(document: LoomCompiler.compile("VStack { CodeField(count: 4).secretField(\"code\") }"), title: "", size: size, state: [:])
-        secret.frame(size, scale: 1, time: 0)
+        let secret = try super.open("VStack { CodeField(count: 4).secretField(\"code\") }")
         secret.setText("code", "1234")
         XCTAssertEqual(secret.accessNodes().map(\.value).filter { !$0.isEmpty }, ["1234", "1", "2", "3", "4"])
     }
