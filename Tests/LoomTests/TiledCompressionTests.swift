@@ -4,9 +4,6 @@ import LoomCore
 
 final class TiledCompressionTests: XCTestCase {
     func testCompressedTiledMapsCompileOnPortableTargets() throws {
-        #if os(Windows)
-        throw XCTSkip("LoomZlib is only linked on Apple and Linux targets")
-        #endif
         // Little-endian UInt32 cells [0, 1, 0xe0000002, 3] compressed with gzip and zlib.
         let gzipData = "H4sIAAAAAAAC/2NgYGBgBGImBoYHzEAaAHZoWg8QAAAA"
         let zlibData = "eJxjYGBgYGRgYGBiYHjAzMDAAAAEmADn"

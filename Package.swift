@@ -170,9 +170,4 @@ package.targets = package.targets.filter { portableTargets.contains($0.name) || 
     package.targets.append(.testTarget(name: "LoomAssetTests", dependencies: ["LoomAssetCore", "LoomAssetClient", "LoomAssetWire", "LoomCMSVerifierServer", "LoomWireBytes"],
                                        exclude: ["AssetServiceTests.swift", "CMSSignerRecordTests.swift", "CMSDecoderComparisonTests.swift"]))
     #endif
-    #if os(Linux)
-    package.targets.first { $0.name == "LoomAssetCore" }?.dependencies.append("LoomZlib")
-    package.targets.first { $0.name == "LoomTiledImport" }?.dependencies.append("LoomZlib")
-    package.targets.append(.systemLibrary(name: "LoomZlib"))
-    #endif
 }
