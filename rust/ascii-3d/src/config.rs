@@ -42,6 +42,9 @@ impl Glyphs {
 #[derive(Clone, Debug)]
 pub struct Config<'a> {
     pub edges: bool,
+    pub crisp: bool,
+    pub levels: u8,
+    pub vignette: f32,
     pub stars: f32,
     pub palette: &'a [u32],
     pub hue_shift: f32,
@@ -67,6 +70,9 @@ impl Default for Config<'_> {
     fn default() -> Self {
         Self {
             edges: true,
+            crisp: false,
+            levels: 0,
+            vignette: 0.,
             stars: 0.,
             palette: &[],
             hue_shift: 0.,

@@ -4,6 +4,8 @@ mod cells;
 mod color;
 mod config;
 mod edges;
+mod image;
+pub use image::{Composer, Image, Masks};
 
 pub use cells::{Analyzer, Table};
 use color::{Rgb, UNIT};

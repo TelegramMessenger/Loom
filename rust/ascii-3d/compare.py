@@ -37,25 +37,23 @@ def reference(out):
         section(style, "enum AsciiColor").replace("= cbrt(", "= cubeRoot("),
         section(ascii_file("Buffer"), "struct AsciiNodeSets", "    private(set) var sets"), "}",
         section(ascii_file("Grid"), "struct AsciiGrid3D", "    let cellPixels:"), "}",
+        section(ascii_file("Pass"), "struct AsciiMasks3D", "final class AsciiPass3D"),
         section(tests / "SceneStage.swift", "struct AsciiRandom", "extension LoomRuntime"),
     ]
-    for name in ["Input", "Cells", "Edges"]:
+    for name in ["Input", "Cells", "Edges", "Image"]:
         source.append(ascii_file(name).read_text(encoding="utf-8"))
     suites = []
     for name in ["AsciiCells3DTests", "AsciiFastPathTests", "AsciiReferenceTests"]:
         text = (tests / f"{name}.swift").read_text(encoding="utf-8")
-        if name == "AsciiFastPathTests":
-            text = text[:text.index("    func testPicture")] + text[text.index("    func testCells"):]
-        if name == "AsciiReferenceTests":
-            text = text[:text.index("    static func picture")] + "}"
-        source.append(text.replace(".analyze(", ".capture(").replace("asciiEdges(input)", "captureEdges(input)"))
+        text = text.replace(".analyze(", ".capture(").replace("asciiEdges(input)", "captureEdges(input)")
+        source.append(text.replace("image.compose(", "image.capture("))
         suites += [f'run("{name}.{m}") {{ try {name}().{m}() }}' for m in re.findall(r"    func (test\w+)\(", text)]
     source.append((crate / "reference.swift").read_text(encoding="utf-8"))
     source += suites + ["finish()"]
     swift = out / "main.swift"
     contents = re.sub(r"(?m)^(?:@testable )?import (?:Loom\w+|XCTest)\n", "", "\n".join(source))
     binary = out / ("reference.exe" if os.name == "nt" else "reference")
-    if not binary.exists() or not swift.exists() or swift.read_text(encoding="utf-8") != contents:
+    if not binary.exists() or not swift.exists() or swift.stat().st_mtime_ns > binary.stat().st_mtime_ns or swift.read_text(encoding="utf-8") != contents:
         swift.write_text(contents, encoding="utf-8")
         subprocess.run(["swiftc", "-O", "-wmo", "-num-threads", "4", str(swift), "-o", str(binary)], check=True)
     return binary

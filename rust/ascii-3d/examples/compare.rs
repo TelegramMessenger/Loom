@@ -1,4 +1,4 @@
-use loom_ascii_3d::{Analyzer, Cell, Config, Frame, Glyphs};
+use loom_ascii_3d::{Analyzer, Cell, Composer, Config, Frame, Glyphs, Image, Masks};
 use std::io::{self, BufRead, Error, Read, Result};
 
 struct Input<R>(R);
@@ -52,7 +52,9 @@ impl<R: Read> Input<R> {
             .collect())
     }
 
-    fn table(&mut self, analyzer: &mut Analyzer, index: usize) -> Result<usize> {
+    fn record(&mut self, analyzer: &mut Analyzer, composer: &mut Composer, counts: &mut Counts) -> Result<()> {
+        let kind = self.word()?;
+        let index = counts.tables;
         let (width, height, cols, rows) = (self.size()?, self.size()?, self.size()?, self.size()?);
         let cell = [self.size()?, self.size()?];
         let fine_level = self.size()?;
@@ -66,6 +68,9 @@ impl<R: Read> Input<R> {
             stars: self.word()? as u8,
         };
         let config = Config {
+            crisp: self.flag()?,
+            levels: self.word()? as u8,
+            vignette: self.float()?,
             edges: self.flag()?,
             animate: self.flag()?,
             stars: self.float()?,
@@ -111,13 +116,45 @@ impl<R: Read> Input<R> {
             info: info.as_chunks::<4>().0,
             depth: &depth,
         };
+        if kind == 1 {
+            let (w, h) = (self.size()?, self.size()?);
+            let alpha = self.bytes(1)?;
+            let atlas = Masks { slot: cell, alpha: &alpha };
+            let fine_alpha;
+            let fine = if self.flag()? {
+                let slot = [self.size()?, self.size()?];
+                fine_alpha = self.bytes(1)?;
+                Some(Masks { slot, alpha: &fine_alpha })
+            } else {
+                None
+            };
+            let coarse = self.cells()?;
+            let detail = self.cells()?;
+            let expected = self.bytes(1)?;
+            let image = Image { frame: &frame, atlas, coarse: &coarse, fine, detail: &detail };
+            let mut result = vec![0; expected.len()];
+            composer
+                .compose(&image, w, h, &mut result)
+                .map_err(|e| Error::other(format!("image {}: {e:?}", counts.images)))?;
+            if result != expected {
+                let pos = result.iter().zip(&expected).take_while(|(a, b)| a == b).count();
+                return Err(Error::other(format!(
+                    "image {} ({w}x{h}) cell {cell:?}, byte {pos}: Swift {}, Rust {}",
+                    counts.images, expected[pos], result[pos]
+                )));
+            }
+            counts.images += 1;
+            counts.pixels += expected.len() / 4;
+            return Ok(());
+        }
+        counts.tables += 1;
         let edges = self.bytes(1)?;
         let coarse = self.cells()?;
         let detail = self.cells()?;
         let mut output = vec![Cell::default(); coarse.len()];
         let table = analyzer.analyze(&frame, glyphs, Some(glyphs), &mut output);
         if coarse.is_empty() && frame.validate().is_err() && table.is_err() {
-            return Ok(0);
+            return Ok(());
         }
         let table = table.map_err(|e| Error::other(format!("table {index}: {e:?}")))?;
         if edges != table.edges {
@@ -140,21 +177,33 @@ impl<R: Read> Input<R> {
                 )));
             }
         }
-        Ok(coarse.len() + detail.len())
+        counts.cells += coarse.len() + detail.len();
+        counts.edges += edges.len();
+        Ok(())
     }
+}
+
+#[derive(Default)]
+struct Counts {
+    tables: usize,
+    cells: usize,
+    edges: usize,
+    images: usize,
+    pixels: usize,
 }
 
 fn main() -> Result<()> {
     let mut input = Input(io::stdin().lock());
     let mut analyzer = Analyzer::default();
-    let (mut count, mut cells) = (0, 0);
+    let mut composer = Composer::default();
+    let mut counts = Counts::default();
     while !input.0.fill_buf()?.is_empty() {
-        cells += input.table(&mut analyzer, count)?;
-        count += 1;
+        input.record(&mut analyzer, &mut composer, &mut counts)?;
     }
-    if count < 3000 || cells == 0 {
+    let Counts { tables, cells, edges, images, pixels } = counts;
+    if tables < 3500 || cells == 0 || edges == 0 || images < 584 || pixels == 0 {
         return Err(Error::other("incomplete corpus"));
     }
-    println!("{count} tables, {cells} cells matched");
+    println!("{tables} table cases, {cells} cells, {edges} edge bytes, {images} images, {pixels} pixels matched");
     Ok(())
 }

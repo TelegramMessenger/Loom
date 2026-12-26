@@ -77,6 +77,9 @@ struct Record {
         word(f.fogColor)
         for count in [g.ramp.count, g.water.count, g.grass.count, g.stars.count] { int(count) }
         let c = f.config
+        flag(c.crisp)
+        int(c.levels)
+        float(c.vignette)
         flag(c.edges)
         flag(c.animate)
         for v in [c.stars, c.hueShift, c.shade, c.exposure, c.edgeThreshold, c.glow, c.quiet,
@@ -115,12 +118,68 @@ extension AsciiCells3D {
             search.find(into: &edges)
         }
         var record = Record()
+        record.word(0)
         record.frame(f, glyphs)
         record.array(edges)
         record.cells(cells)
         record.cells(detail)
         file.write(record.data)
         return cells
+    }
+}
+
+extension AsciiImage3D {
+    func capture(width: Int, height: Int, pixels: inout [UInt8]) {
+        compose(width: width, height: height, pixels: &pixels)
+        var record = Record()
+        record.word(1)
+        record.frame(frame, atlas.glyphs)
+        record.int(width)
+        record.int(height)
+        record.array(atlas.alpha)
+        record.flag(fine != nil)
+        if let fine {
+            record.int(fine.slot.x)
+            record.int(fine.slot.y)
+            record.array(fine.alpha)
+        }
+        record.cells(coarse)
+        record.cells(detail)
+        record.array(pixels)
+        file.write(record.data)
+    }
+}
+
+func randomImages() {
+    var random = AsciiRandom(state: 1731)
+    var analyzer = AsciiCells3D()
+    for k in 0..<500 {
+        let cols = 1 + random.below(8), rows = 1 + random.below(5)
+        var f = asciiFrame(&random, cols: cols, rows: rows, width: cols * 5, height: rows * 7)
+        f.cellWidth = 4 + random.below(12)
+        f.cellHeight = 6 + random.below(12)
+        f.config.crisp = k % 2 == 0
+        f.config.levels = k % 3 == 1 ? 2 + random.below(63) : 0
+        f.config.vignette = k % 5 == 0 ? 0 : random.unit()
+        f.fineLevel = 1 + random.below(4)
+        f.fineRects = [F4(0, 0, Float(cols), Float(rows))]
+        for i in f.info.indices {
+            f.info[i].y = UInt8((i / f.width / 7 + i % f.width / 5 + k) % 8)
+        }
+        func masks(_ w: Int, _ h: Int) -> AsciiMasks3D {
+            AsciiMasks3D(slot: SIMD2(w,h), config: f.config) { text, w, h, _ in
+                let scalar = Int(text.unicodeScalars.first?.value ?? 0)
+                return (0..<w*h).map { i in UInt8(truncatingIfNeeded: i * 13 + scalar * 7) }
+            }
+        }
+        let atlas = masks(f.cellWidth, f.cellHeight)
+        let fine = f.fineLevel > 1 ? masks(max(2, f.cellWidth / f.fineLevel), max(2, f.cellHeight / f.fineLevel)) : nil
+        let coarse = analyzer.capture(f, glyphs: atlas.glyphs)
+        let detail = analyzer.refine(f, glyphs: fine?.glyphs ?? atlas.glyphs, parent: coarse)
+        let image = AsciiImage3D(frame: f, atlas: atlas, coarse: coarse, fine: fine, detail: detail)
+        var pixels: [UInt8] = []
+        image.capture(width: cols * f.cellWidth - random.below(f.cellWidth),
+                      height: rows * f.cellHeight - random.below(f.cellHeight), pixels: &pixels)
     }
 }
 
@@ -211,4 +270,5 @@ func unusualTables() {
 }
 
 randomTables()
+randomImages()
 unusualTables()
