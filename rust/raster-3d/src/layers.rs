@@ -54,6 +54,7 @@ struct Point {
     xy: [f64; 2],
     z: f64,
     corner: bool,
+    key: u32,
 }
 
 struct Layer {
@@ -168,7 +169,7 @@ impl Layers {
         let [hw, hh] = half.map(|x| 1. / f64::from(x));
         let mut min_w = f64::INFINITY;
         let vertices = obj.mesh.vertices();
-        self.points.resize(vertices.len(), Point { xy: [0.; 2], z: 0., corner: false });
+        self.points.resize(vertices.len(), Point { xy: [0.; 2], z: 0., corner: false, key: 0 });
         for (v, p) in vertices.iter().zip(&mut self.points) {
             let [x, y, z] = v.position;
             let [x, y, clip_z, w] = transform(whole, [x, y, z, 1.]);
@@ -196,7 +197,8 @@ impl Layers {
             let x = ix as f64 / 256.;
             let y = iy as f64 / 256.;
             let z = f64::from(z);
-            *p = Point { xy: [x, y], z, corner };
+            let key = (ix as u32).wrapping_mul(0x9e3779b1) ^ (iy as u32).wrapping_mul(0x85ebca77);
+            *p = Point { xy: [x, y], z, corner, key };
             let nx = x * hw - 1.;
             let ny = 1. - y * hh;
             let h: [f64; 4] = std::array::from_fn(|i| a[i] * nx + b[i] * ny + c[i] * z + d[i]);
@@ -237,11 +239,14 @@ impl Layers {
                 continue;
             }
             for [i, j] in [[a, c], [c, b], [b, a]] {
-                let key = i.min(j).wrapping_mul(397) ^ i.max(j).wrapping_mul(47);
+                let key = (self.points[i as usize].key ^ self.points[j as usize].key) >> 21;
                 let slot = &mut self.slots[key as usize & 2047];
                 if *slot != 0 {
                     let link = &mut self.pending[*slot as usize - 1];
-                    if *link == [j, i] {
+                    if *link == [j, i]
+                        || (self.points[link[0] as usize].xy == self.points[j as usize].xy
+                            && self.points[link[1] as usize].xy == self.points[i as usize].xy)
+                    {
                         *link = [0, 0];
                         *slot = 0;
                         continue;
@@ -322,12 +327,14 @@ impl Layers {
 #[derive(Default)]
 pub(crate) struct Events {
     rows: Vec<Vec<i32>>,
+    pair: Vec<[i32; 2]>,
     colors: Vec<u32>,
 }
 
 impl Events {
     pub fn bytes(&self) -> usize {
-        self.colors.capacity() * 4
+        self.pair.capacity() * 8
+            + self.colors.capacity() * 4
             + self.rows.capacity() * size_of::<Vec<i32>>()
             + self.rows.iter().map(|r| r.capacity() * 4).sum::<usize>()
     }
@@ -336,19 +343,33 @@ impl Events {
         let start = top * 4;
         let end = start + pixels.len() / width * 4;
         self.rows.resize_with(BAND * 4, Vec::new);
+        self.pair.resize(BAND * 4, [-1; 2]);
         self.colors.resize(width * BAND * 4, frame.clear);
         self.colors[..pixels.len() * 4].fill(frame.clear);
         let at = |s: usize| s as u32 as f64 * 0.25 + 0.125;
         let whole = |x: f64| {
-            let i = x as i32;
-            (i.saturating_add(i32::from((i as f64) < x))).clamp(0, width as i32)
+            let x = if x > 0. { x } else { 0. };
+            let x = if x < width as u32 as f64 { x } else { width as u32 as f64 };
+            const ONE: f64 = 4_503_599_627_370_496.;
+            let rounded = x + ONE;
+            rounded.to_bits() as i32 + i32::from(rounded - ONE < x)
         };
         for &id in ids {
             let l = &frame.layers.layers[id as usize];
             for edge in &frame.layers.edges[l.edges.clone()] {
-                for s in edge.rows.start.max(start)..edge.rows.end.min(end) {
-                    let x = edge.start + edge.slope * at(s) - X[s % 4] as f64;
-                    self.rows[s - start].push(whole(x) * 2 + edge.right);
+                let first = edge.rows.start.max(start);
+                let last = edge.rows.end.min(end);
+                if first >= last {
+                    continue;
+                }
+                let side = edge.right as usize;
+                for (s, pair) in (first..last).zip(&mut self.pair[first - start..last - start]) {
+                    let x = whole(edge.start + edge.slope * at(s) - X[s % 4] as f64);
+                    if pair[side] < 0 {
+                        pair[side] = x;
+                    } else {
+                        self.rows[s - start].push(x * 2 + edge.right);
+                    }
                 }
             }
             for tri in &frame.layers.exceptions[l.exceptions.clone()] {
@@ -368,8 +389,18 @@ impl Events {
             for s in l.rows.start.max(start)..l.rows.end.min(end) {
                 let row = s - start;
                 let events = &mut self.rows[row];
+                let [a, b] = std::mem::replace(&mut self.pair[row], [-1; 2]);
                 if events.is_empty() {
+                    if a >= 0 && a < b {
+                        self.colors[row * width + a as usize..row * width + b as usize].fill(l.color);
+                    }
                     continue;
+                }
+                if a >= 0 {
+                    events.push(a * 2);
+                }
+                if b >= 0 {
+                    events.push(b * 2 + 1);
                 }
                 events.sort_unstable();
                 let mut level = 0;
