@@ -1,7 +1,8 @@
 use loom_animation_clock::{
-    Change, Curve, Easing, FrameClockRegistry, FramePacer, Key, Keyframe, Kind, LayerId, LayerState, Output, Preset,
+    Change, Curve, Frames, Easing, FrameClockRegistry, FramePacer, Key, Keyframe, Kind, LayerId, LayerState, Output, Preset,
     Property, ScalarTrack, Segment, StrokeKeyframes, Timeline, Timing, Values,
 };
+use std::rc::Rc;
 use std::time::Instant;
 
 struct Rng(u64);
@@ -49,8 +50,7 @@ struct Made {
     property: Property,
     destination: f64,
     timing: Timing,
-    keyframes: Vec<Keyframe>,
-    segments: Option<Vec<Segment>>,
+    frames: Option<Rc<Frames>>,
 }
 
 fn make_change(rng: &mut Rng, layers: &[LayerId], index: usize, keyed: usize) -> Made {
@@ -77,28 +77,21 @@ fn make_change(rng: &mut Rng, layers: &[LayerId], index: usize, keyed: usize) ->
             Timing::new(Kind::Spring { mass: 1.0, stiffness, damping, spring_duration: duration }, duration, delay)
         }
     };
-    let (mut keyframes, mut segments) = (Vec::new(), None);
+    let mut frames = None;
     if index < keyed {
         let count = 200;
-        keyframes = (1..=count).map(|n| Keyframe { time: n as f64 / (count + 1) as f64, value: rng.unit() * 100.0 }).collect();
-        segments = Some((0..=count).map(|_| [Segment::Linear, Segment::Hold, Segment::Eased(Easing::EASE_IN_OUT)][rng.below(3)]).collect());
+        let keyframes = (1..=count).map(|n| Keyframe { time: n as f64 / (count + 1) as f64, value: rng.unit() * 100.0 }).collect();
+        let segments = Some((0..=count).map(|_| [Segment::Linear, Segment::Hold, Segment::Eased(Easing::EASE_IN_OUT)][rng.below(3)]).collect());
+        frames = Some(Rc::new(Frames { keyframes, segments }));
     }
     let destination = if property == Property::Opacity { rng.unit() } else { rng.unit() * 500.0 };
-    Made { layer, property, destination, timing, keyframes, segments }
+    Made { layer, property, destination, timing, frames }
 }
 
 fn commit(timeline: &mut Timeline, time: f64, made: &[Made], out: &mut Output) {
     let changes: Vec<Change> = made
         .iter()
-        .map(|m| Change {
-            layer: m.layer,
-            property: m.property,
-            destination: m.destination,
-            timing: Some(m.timing),
-            keyframes: &m.keyframes,
-            segments: m.segments.as_deref(),
-            token: Some(0),
-        })
+        .map(|m| Change { layer: m.layer, property: m.property, destination: m.destination, timing: Some(m.timing), frames: m.frames.clone(), token: Some(0) })
         .collect();
     timeline.commit(time, &changes, out);
 }

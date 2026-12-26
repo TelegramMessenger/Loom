@@ -1,6 +1,7 @@
 use crate::stroke::Segment;
 use crate::swift;
 use crate::timing::Timing;
+use std::rc::Rc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Property {
@@ -20,7 +21,16 @@ impl Property {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LayerId(pub u32);
+pub struct LayerId {
+    index: u32,
+    generation: u32,
+}
+
+impl LayerId {
+    pub fn index(self) -> u32 {
+        self.index
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayerState {
@@ -41,34 +51,47 @@ pub struct Keyframe {
     pub value: f64,
 }
 
-#[derive(Clone, Copy, Debug)]
-pub struct Change<'a> {
-    pub layer: LayerId,
-    pub property: Property,
-    pub destination: f64,
-    pub timing: Option<Timing>,
-    pub keyframes: &'a [Keyframe],
-    pub segments: Option<&'a [Segment]>,
-    pub token: Option<u64>,
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Frames {
+    pub keyframes: Vec<Keyframe>,
+    pub segments: Option<Vec<Segment>>,
 }
 
-impl Change<'_> {
+impl Frames {
     fn is_valid(&self) -> bool {
-        if !self.destination.is_finite() || self.timing.is_some_and(|timing| !timing.is_playable()) {
-            return false;
-        }
-        if self.segments.is_some_and(|segments| segments.len() != self.keyframes.len() + 1) {
+        if self.segments.as_ref().is_some_and(|segments| segments.len() != self.keyframes.len() + 1) {
             return false;
         }
         let mut last = 0.0;
-        for frame in self.keyframes {
-            let ok = frame.time > last && frame.time < 1.0 && frame.value.is_finite();
-            if !ok {
+        for frame in &self.keyframes {
+            if !(frame.time > last && frame.time < 1.0 && frame.value.is_finite()) {
                 return false;
             }
             last = frame.time;
         }
         true
+    }
+
+    fn segment(&self, at: usize) -> Segment {
+        self.segments.as_ref().map_or(Segment::Linear, |segments| segments[at])
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Change {
+    pub layer: LayerId,
+    pub property: Property,
+    pub destination: f64,
+    pub timing: Option<Timing>,
+    pub frames: Option<Rc<Frames>>,
+    pub token: Option<u64>,
+}
+
+impl Change {
+    fn is_valid(&self) -> bool {
+        self.destination.is_finite()
+            && self.timing.is_none_or(|timing| timing.is_playable())
+            && self.frames.as_ref().is_none_or(|frames| frames.is_valid())
     }
 }
 
@@ -103,11 +126,12 @@ struct Layer {
     model: [f64; 3],
     presentation: [f64; 3],
     attached: bool,
+    generation: u32,
 }
 
 const NONE: u32 = u32::MAX;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 struct Track {
     timing: Timing,
     start: f64,
@@ -115,9 +139,7 @@ struct Track {
     from: f64,
     to: f64,
     token: Option<u64>,
-    keys: u32,
-    key_count: u32,
-    segments: u32,
+    frames: Option<Rc<Frames>>,
     hint: u32,
     layer: u32,
     property: Property,
@@ -127,6 +149,25 @@ impl Track {
     fn slot(&self) -> usize {
         self.layer as usize * 3 + self.property.index()
     }
+
+    fn value(&mut self, time: f64) -> f64 {
+        let fraction = self.timing.progress(time - self.start);
+        let value = match &self.frames {
+            None => self.from * (1.0 - fraction) + self.to * fraction,
+            Some(frames) => interpolate(frames, &mut self.hint, (self.from, self.to), fraction),
+        };
+        if value.is_finite() { self.property.constrained(value) } else { self.from }
+    }
+}
+
+fn interpolate(frames: &Frames, hint: &mut u32, (from, to): (f64, f64), fraction: f64) -> f64 {
+    let keys = &frames.keyframes;
+    let low = if fraction.is_nan() { searched(keys, fraction) } else { located(keys, fraction, *hint as usize) };
+    *hint = low as u32;
+    let a = if low == 0 { Keyframe { time: 0.0, value: from } } else { keys[low - 1] };
+    let b = if low == keys.len() { Keyframe { time: 1.0, value: to } } else { keys[low] };
+    let t = frames.segment(low).progress(fraction, a.time, b.time);
+    a.value * (1.0 - t) + b.value * t
 }
 
 #[derive(Debug, Default)]
@@ -134,16 +175,30 @@ pub struct Timeline {
     layers: Vec<Layer>,
     time: f64,
     tracks: Vec<Track>,
-    keys: Vec<Keyframe>,
-    segments: Vec<Segment>,
     last: Vec<u32>,
     starts: Vec<f64>,
     touched: Vec<u32>,
     valid: Vec<bool>,
+    free: Vec<u32>,
 }
 
 fn animates(from: f64, to: f64, duration: f64) -> bool {
     duration.is_finite() && duration > 0.0 && from.is_finite() && to.is_finite() && from != to
+}
+
+fn present(layers: &mut [Layer], layer: usize, property: Property, value: f64, out: &mut Output) {
+    let shown = &mut layers[layer].presentation[property.index()];
+    if value != *shown {
+        *shown = value;
+        let id = LayerId { index: layer as u32, generation: layers[layer].generation };
+        out.updates.push(Update { layer: id, property, value });
+    }
+}
+
+fn finish(token: Option<u64>, finished: bool, out: &mut Output) {
+    if let Some(token) = token {
+        out.completions.push(Completion { token, finished });
+    }
 }
 
 impl Timeline {
@@ -163,38 +218,58 @@ impl Timeline {
         let sane = |value: f64, fallback: f64| if value.is_finite() { value } else { fallback };
         let opacity = if state.opacity.is_finite() { Property::Opacity.constrained(state.opacity) } else { 1.0 };
         let values = [sane(state.position_x, 0.0), sane(state.position_y, 0.0), opacity];
-        self.layers.push(Layer { model: values, presentation: values, attached: true });
-        self.last.extend([NONE; 3]);
-        self.starts.extend([f64::NAN; 3]);
-        LayerId(self.layers.len() as u32 - 1)
+        let Some(index) = self.free.pop() else {
+            self.layers.push(Layer { model: values, presentation: values, attached: true, generation: 0 });
+            self.last.extend([NONE; 3]);
+            self.starts.extend([f64::NAN; 3]);
+            return LayerId { index: self.layers.len() as u32 - 1, generation: 0 };
+        };
+        let layer = &mut self.layers[index as usize];
+        (layer.model, layer.presentation, layer.attached) = (values, values, true);
+        LayerId { index, generation: layer.generation }
     }
 
-    pub fn model(&self, layer: LayerId, property: Property) -> f64 {
-        self.layers[layer.0 as usize].model[property.index()]
+    fn resolve(&self, layer: LayerId) -> Option<usize> {
+        let found = self.layers.get(layer.index as usize)?;
+        (found.attached && found.generation == layer.generation).then_some(layer.index as usize)
     }
 
-    pub fn presentation(&self, layer: LayerId, property: Property) -> f64 {
-        self.layers[layer.0 as usize].presentation[property.index()]
+    pub fn model(&self, layer: LayerId, property: Property) -> Option<f64> {
+        Some(self.layers[self.resolve(layer)?].model[property.index()])
+    }
+
+    pub fn presentation(&self, layer: LayerId, property: Property) -> Option<f64> {
+        Some(self.layers[self.resolve(layer)?].presentation[property.index()])
     }
 
     pub fn is_attached(&self, layer: LayerId) -> bool {
-        self.layers[layer.0 as usize].attached
+        self.resolve(layer).is_some()
     }
 
     pub fn remove(&mut self, layer: LayerId, out: &mut Output) {
-        let attached = &mut self.layers[layer.0 as usize].attached;
-        if !*attached {
-            return;
-        }
-        *attached = false;
+        let Some(index) = self.resolve(layer) else { return };
+        let found = &mut self.layers[index];
+        found.attached = false;
+        found.generation = found.generation.wrapping_add(1);
+        self.free.push(index as u32);
         self.tracks.retain(|track| {
-            let gone = track.layer == layer.0;
-            if gone && let Some(token) = track.token {
-                out.completions.push(Completion { token, finished: false });
+            let gone = track.layer as usize == index;
+            if gone {
+                finish(track.token, false, out);
             }
             !gone
         });
-        self.reclaim();
+    }
+
+    pub fn footprint(&self) -> usize {
+        use std::mem::size_of;
+        self.layers.capacity() * size_of::<Layer>()
+            + self.tracks.capacity() * size_of::<Track>()
+            + self.last.capacity() * size_of::<u32>()
+            + self.starts.capacity() * size_of::<f64>()
+            + self.touched.capacity() * size_of::<u32>()
+            + self.valid.capacity()
+            + self.free.capacity() * size_of::<u32>()
     }
 
     pub fn advance(&mut self, timestamp: f64, out: &mut Output) {
@@ -203,32 +278,33 @@ impl Timeline {
 
     pub fn commit(&mut self, timestamp: f64, changes: &[Change], out: &mut Output) {
         if !timestamp.is_finite() {
-            out.completions.extend(changes.iter().filter_map(|change| change.token).map(|token| Completion { token, finished: false }));
+            for change in changes {
+                finish(change.token, false, out);
+            }
             return;
         }
         self.time = swift::max(self.time, timestamp);
         let now = self.time;
-        self.prepare(changes);
-        self.settle(now, changes, out);
+        if !changes.is_empty() {
+            self.prepare(changes);
+        }
+        self.settle(now, !changes.is_empty(), out);
         for (index, change) in changes.iter().enumerate() {
-            let slot = change.layer.0 as usize * 3 + change.property.index();
-            if !(self.layers[change.layer.0 as usize].attached && self.last[slot] == index as u32 && self.valid[index]) {
+            let Some(layer) = self.resolve(change.layer) else {
+                finish(change.token, false, out);
+                continue;
+            };
+            let slot = layer * 3 + change.property.index();
+            if !(self.last[slot] == index as u32 && self.valid[index]) {
                 finish(change.token, false, out);
                 continue;
             }
-            let layer = change.layer.0 as usize;
             let from = if self.starts[slot].is_nan() { self.layers[layer].presentation[change.property.index()] } else { self.starts[slot] };
             let to = change.property.constrained(change.destination);
             self.layers[layer].model[change.property.index()] = to;
             match change.timing {
-                Some(timing) if timing.duration > 0.0 && (!change.keyframes.is_empty() || animates(from, to, timing.duration)) => {
+                Some(timing) if timing.duration > 0.0 && (change.frames.as_ref().is_some_and(|frames| !frames.keyframes.is_empty()) || animates(from, to, timing.duration)) => {
                     let end = (now + (timing.delay + timing.duration)).next_down().next_down();
-                    let keys = self.keys.len() as u32;
-                    self.keys.extend_from_slice(change.keyframes);
-                    let segments = change.segments.map_or(NONE, |segments| {
-                        self.segments.extend_from_slice(segments);
-                        (self.segments.len() - segments.len()) as u32
-                    });
                     self.tracks.push(Track {
                         timing,
                         start: now,
@@ -236,17 +312,15 @@ impl Timeline {
                         from,
                         to,
                         token: change.token,
-                        keys,
-                        key_count: change.keyframes.len() as u32,
-                        segments,
+                        frames: change.frames.clone(),
                         hint: 0,
-                        layer: change.layer.0,
+                        layer: layer as u32,
                         property: change.property,
                     });
-                    self.present(layer, change.property, from, out);
+                    present(&mut self.layers, layer, change.property, from, out);
                 }
                 _ => {
-                    self.present(layer, change.property, to, out);
+                    present(&mut self.layers, layer, change.property, to, out);
                     finish(change.token, true, out);
                 }
             }
@@ -255,14 +329,14 @@ impl Timeline {
             self.last[slot as usize] = NONE;
             self.starts[slot as usize] = f64::NAN;
         }
-        self.reclaim();
     }
 
     fn prepare(&mut self, changes: &[Change]) {
         self.valid.clear();
         self.valid.extend(changes.iter().map(Change::is_valid));
         for (index, change) in changes.iter().enumerate() {
-            let slot = change.layer.0 as usize * 3 + change.property.index();
+            let Some(layer) = self.resolve(change.layer) else { continue };
+            let slot = layer * 3 + change.property.index();
             if self.last[slot] == NONE {
                 self.touched.push(slot as u32);
             }
@@ -270,73 +344,33 @@ impl Timeline {
         }
     }
 
-    fn settle(&mut self, now: f64, changes: &[Change], out: &mut Output) {
+    fn settle(&mut self, now: f64, replacing: bool, out: &mut Output) {
+        let Self { tracks, layers, last, starts, valid, .. } = self;
         let mut kept = 0;
-        for read in 0..self.tracks.len() {
-            let track = self.tracks[read];
+        for read in 0..tracks.len() {
+            let track = &mut tracks[read];
             let done = now > track.start && now >= track.end;
-            let value = if done { track.to } else { self.value(read, now) };
+            let value = if done { track.to } else { track.value(now) };
             let slot = track.slot();
-            if !changes.is_empty() && self.last[slot] != NONE && self.valid[self.last[slot] as usize] {
-                self.starts[slot] = value;
-                if let Some(token) = track.token {
-                    out.completions.push(Completion { token, finished: done });
-                }
+            if replacing && last[slot] != NONE && valid[last[slot] as usize] {
+                starts[slot] = value;
+                finish(track.token, done, out);
                 continue;
             }
-            self.present(track.layer as usize, track.property, value, out);
+            present(layers, track.layer as usize, track.property, value, out);
             if done {
                 finish(track.token, true, out);
             } else {
-                self.tracks[kept] = self.tracks[read];
+                if kept != read {
+                    tracks.swap(kept, read);
+                }
                 kept += 1;
             }
         }
-        self.tracks.truncate(kept);
-    }
-
-    fn present(&mut self, layer: usize, property: Property, value: f64, out: &mut Output) {
-        let shown = &mut self.layers[layer].presentation[property.index()];
-        if value != *shown {
-            *shown = value;
-            out.updates.push(Update { layer: LayerId(layer as u32), property, value });
+        tracks.truncate(kept);
+        if tracks.capacity() > 1024 && tracks.len() < tracks.capacity() / 4 {
+            tracks.shrink_to(tracks.len() * 2);
         }
-    }
-
-    fn value(&mut self, index: usize, time: f64) -> f64 {
-        let track = self.tracks[index];
-        let fraction = track.timing.progress(time - track.start);
-        let value = if track.key_count == 0 && track.segments == NONE {
-            track.from * (1.0 - fraction) + track.to * fraction
-        } else {
-            self.interpolate(index, fraction)
-        };
-        if value.is_finite() { track.property.constrained(value) } else { track.from }
-    }
-
-    fn interpolate(&mut self, index: usize, fraction: f64) -> f64 {
-        let track = self.tracks[index];
-        let frames = &self.keys[track.keys as usize..(track.keys + track.key_count) as usize];
-        let low = if fraction.is_nan() { searched(frames, fraction) } else { located(frames, fraction, track.hint as usize) };
-        self.tracks[index].hint = low as u32;
-        let a = if low == 0 { Keyframe { time: 0.0, value: track.from } } else { frames[low - 1] };
-        let b = if low == frames.len() { Keyframe { time: 1.0, value: track.to } } else { frames[low] };
-        let segment = if track.segments == NONE { Segment::Linear } else { self.segments[track.segments as usize + low] };
-        let t = segment.progress(fraction, a.time, b.time);
-        a.value * (1.0 - t) + b.value * t
-    }
-
-    fn reclaim(&mut self) {
-        if self.tracks.is_empty() {
-            self.keys.clear();
-            self.segments.clear();
-        }
-    }
-}
-
-fn finish(token: Option<u64>, finished: bool, out: &mut Output) {
-    if let Some(token) = token {
-        out.completions.push(Completion { token, finished });
     }
 }
 

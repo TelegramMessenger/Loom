@@ -1,10 +1,11 @@
 use loom_animation_clock::{
-    Change, Curve, Easing, FramePacer, Keyframe, LayerId, LayerState, Output, Property, Timeline, Key, Kind, Preset, RateMode, RatePreference, Reason, ScalarTrack, Segment, StrokeKeyframes,
+    Change, Curve, Frames, Easing, FramePacer, Keyframe, LayerState, Output, Property, Timeline, Key, Kind, Preset, RateMode, RatePreference, Reason, ScalarTrack, Segment, StrokeKeyframes,
     Timing, Values, FrameClockRegistry, bezier, clamped_bench_rate, clamped_frame_period, clamped_requested_fps, desired_timer_rate, divisor,
     paced_rate, remaining, residual_spring, should_pace, snapping_bezier, top_rate,
 };
 use std::fmt::Write as _;
 use std::io::{self, BufRead, BufWriter, Write};
+use std::rc::Rc;
 
 struct Fields<'a>(std::str::Split<'a, char>);
 
@@ -208,20 +209,29 @@ fn change_timing(fields: &mut Fields) -> Result<Option<Timing>, Box<dyn std::err
 fn animation(mut fields: Fields, out: &mut String) -> Result<(), Box<dyn std::error::Error>> {
     let mut timeline = Timeline::new();
     let layers = fields.count()?;
+    let mut ids = Vec::new();
     for _ in 0..layers {
-        timeline.make_layer(LayerState { position_x: fields.number()?, position_y: fields.number()?, opacity: fields.number()? });
+        ids.push(timeline.make_layer(LayerState { position_x: fields.number()?, position_y: fields.number()?, opacity: fields.number()? }));
     }
+    let properties = [Property::PositionX, Property::PositionY, Property::Opacity];
+    let mut frozen: Vec<Option<Vec<f64>>> = vec![None; layers];
     let mut output = Output::default();
     for _ in 0..fields.count()? {
         output.clear();
         match fields.word()? {
             "a" => timeline.advance(fields.number()?, &mut output),
-            "r" => timeline.remove(LayerId(fields.word()?.parse()?), &mut output),
+            "r" => {
+                let at: usize = fields.word()?.parse()?;
+                if timeline.is_attached(ids[at]) {
+                    frozen[at] = Some(properties.iter().flat_map(|&p| [timeline.model(ids[at], p).unwrap(), timeline.presentation(ids[at], p).unwrap()]).collect());
+                }
+                timeline.remove(ids[at], &mut output);
+            }
             _ => {
                 let time = fields.number()?;
                 let mut owned = Vec::new();
                 for _ in 0..fields.count()? {
-                    let layer = LayerId(fields.word()?.parse()?);
+                    let layer = ids[fields.word()?.parse::<usize>()?];
                     let property = match fields.word()? {
                         "x" => Property::PositionX,
                         "y" => Property::PositionY,
@@ -251,10 +261,11 @@ fn animation(mut fields: Fields, out: &mut String) -> Result<(), Box<dyn std::er
                     owned.push((layer, property, destination, timing, keyframes, segments, token));
                 }
                 let changes: Vec<Change> = owned
-                    .iter()
+                    .into_iter()
                     .filter_map(|(layer, property, destination, timing, keyframes, segments, token)| {
-                        let segments = segments.as_ref()?;
-                        Some(Change { layer: *layer, property: *property, destination: *destination, timing: *timing, keyframes, segments: segments.as_deref(), token: *token })
+                        let segments = segments?;
+                        let frames = (!keyframes.is_empty() || segments.is_some()).then(|| Rc::new(Frames { keyframes, segments }));
+                        Some(Change { layer, property, destination, timing, frames, token })
                     })
                     .collect();
                 timeline.commit(time, &changes, &mut output);
@@ -262,7 +273,7 @@ fn animation(mut fields: Fields, out: &mut String) -> Result<(), Box<dyn std::er
         }
         write!(out, " u {}", output.updates.len()).unwrap();
         for update in &output.updates {
-            write!(out, " {} {}", update.layer.0, update.property as u8).unwrap();
+            write!(out, " {} {}", update.layer.index(), update.property as u8).unwrap();
             put(out, update.value);
         }
         write!(out, " k {}", output.completions.len()).unwrap();
@@ -270,12 +281,16 @@ fn animation(mut fields: Fields, out: &mut String) -> Result<(), Box<dyn std::er
             write!(out, " {} {}", completion.token, u8::from(completion.finished)).unwrap();
         }
         write!(out, " |").unwrap();
-        for index in 0..layers {
-            let layer = LayerId(index as u32);
+        for (index, &layer) in ids.iter().enumerate() {
             flag(out, timeline.is_attached(layer));
-            for property in [Property::PositionX, Property::PositionY, Property::Opacity] {
-                put(out, timeline.model(layer, property));
-                put(out, timeline.presentation(layer, property));
+            match &frozen[index] {
+                Some(values) => values.iter().for_each(|&value| put(out, value)),
+                None => {
+                    for property in properties {
+                        put(out, timeline.model(layer, property).unwrap());
+                        put(out, timeline.presentation(layer, property).unwrap());
+                    }
+                }
             }
         }
         flag(out, timeline.has_animations());

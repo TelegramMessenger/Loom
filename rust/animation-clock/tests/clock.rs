@@ -1,20 +1,20 @@
 use loom_animation_clock::{
-    Change, Completion, Easing, FrameClockRegistry, FramePacer, Keyframe, Kind, LayerId, LayerState, Output, Preset, Property,
+    Change, Completion, Easing, FrameClockRegistry, FramePacer, Frames, Keyframe, Kind, LayerId, LayerState, Output, Preset, Property,
     Segment, StrokeKeyframes, Timeline, Timing,
 };
+use std::rc::Rc;
 
 fn linear(duration: f64) -> Timing {
     Timing::new(Kind::Timing(Preset::Linear), duration, 0.0)
 }
 
-fn move_to(layer: LayerId, destination: f64, timing: Timing, token: u64) -> Change<'static> {
+fn move_to(layer: LayerId, destination: f64, timing: Timing, token: u64) -> Change {
     Change {
         layer,
         property: Property::PositionX,
         destination,
         timing: Some(timing),
-        keyframes: &[],
-        segments: None,
+        frames: None,
         token: Some(token),
     }
 }
@@ -85,7 +85,7 @@ fn a_timeline_finishes_replaces_and_cancels() {
     out.clear();
     timeline.advance(0.5, &mut out);
     assert_eq!(out.updates.len(), 1);
-    assert!((timeline.presentation(layer, Property::PositionX) - 50.0).abs() < 1e-9);
+    assert!((timeline.presentation(layer, Property::PositionX).unwrap() - 50.0).abs() < 1e-9);
     out.clear();
     timeline.commit(0.5, &[move_to(layer, 0.0, linear(1.0), 2)], &mut out);
     assert_eq!(out.completions, [Completion { token: 1, finished: false }]);
@@ -93,7 +93,7 @@ fn a_timeline_finishes_replaces_and_cancels() {
     timeline.advance(2.0, &mut out);
     assert_eq!(out.completions, [Completion { token: 2, finished: true }]);
     assert!(!timeline.has_animations());
-    assert_eq!(timeline.presentation(layer, Property::PositionX), 0.0);
+    assert_eq!(timeline.presentation(layer, Property::PositionX), Some(0.0));
     out.clear();
     timeline.advance(3.0, &mut out);
     assert!(out.updates.is_empty() && out.completions.is_empty());
@@ -103,13 +103,13 @@ fn a_timeline_finishes_replaces_and_cancels() {
 fn a_timeline_refuses_what_cannot_play() {
     let mut timeline = Timeline::new();
     let layer = timeline.make_layer(LayerState { position_x: f64::NAN, ..LayerState::default() });
-    assert_eq!(timeline.presentation(layer, Property::PositionX), 0.0);
+    assert_eq!(timeline.presentation(layer, Property::PositionX), Some(0.0));
     let mut out = Output::default();
     timeline.commit(f64::NAN, &[move_to(layer, 1.0, linear(1.0), 7)], &mut out);
     assert_eq!(out.completions, [Completion { token: 7, finished: false }]);
     out.clear();
-    let frames = [Keyframe { time: 0.6, value: 1.0 }, Keyframe { time: 0.4, value: 2.0 }];
-    let change = Change { keyframes: &frames, ..move_to(layer, 1.0, linear(1.0), 8) };
+    let keyframes = vec![Keyframe { time: 0.6, value: 1.0 }, Keyframe { time: 0.4, value: 2.0 }];
+    let change = Change { frames: Some(Rc::new(Frames { keyframes, segments: None })), ..move_to(layer, 1.0, linear(1.0), 8) };
     timeline.commit(0.0, &[change], &mut out);
     assert_eq!(out.completions, [Completion { token: 8, finished: false }]);
     assert!(!timeline.has_animations());
@@ -128,4 +128,67 @@ fn a_subscriber_removed_during_a_delivery_still_gets_its_turn() {
     registry.end_delivery();
     assert_eq!(ticked, [first, second]);
     assert!(registry.notify(second, 6.0).is_none());
+}
+
+fn short_keyframe_move(layer: LayerId, token: u64) -> Change {
+    let keyframes = vec![Keyframe { time: 0.5, value: 3.0 }];
+    let segments = Some(vec![Segment::Linear, Segment::Hold]);
+    Change { frames: Some(Rc::new(Frames { keyframes, segments })), ..move_to(layer, 10.0, linear(0.01), token) }
+}
+
+#[test]
+fn a_long_animation_does_not_make_the_lists_of_short_ones_grow() {
+    let mut timeline = Timeline::new();
+    let (long, short) = (timeline.make_layer(LayerState::default()), timeline.make_layer(LayerState::default()));
+    let mut out = Output::default();
+    timeline.commit(0.0, &[move_to(long, 1.0, linear(1e9), 0)], &mut out);
+    let mut now = 0.0;
+    let mut held = Vec::new();
+    for round in 0..6000 {
+        now += 0.02;
+        out.clear();
+        timeline.commit(now, &[short_keyframe_move(short, round)], &mut out);
+        now += 0.02;
+        timeline.advance(now, &mut out);
+        if round == 1000 || round == 5999 {
+            held.push(timeline.footprint());
+        }
+    }
+    assert_eq!(timeline.running(), 1);
+    assert_eq!(held[0], held[1]);
+    assert!(held[1] < 4096);
+}
+
+#[test]
+fn removed_layers_give_their_place_back_and_old_ids_stay_dead() {
+    let mut timeline = Timeline::new();
+    let mut out = Output::default();
+    let first = timeline.make_layer(LayerState::default());
+    timeline.remove(first, &mut out);
+    for _ in 0..10_000 {
+        let layer = timeline.make_layer(LayerState::default());
+        timeline.remove(layer, &mut out);
+    }
+    let reused = timeline.make_layer(LayerState { position_x: 5.0, ..LayerState::default() });
+    assert!(timeline.footprint() < 4096);
+    assert!(!timeline.is_attached(first));
+    assert_eq!(timeline.presentation(first, Property::PositionX), None);
+    timeline.commit(0.0, &[move_to(first, 9.0, linear(1.0), 3)], &mut out);
+    assert_eq!(out.completions, [Completion { token: 3, finished: false }]);
+    assert_eq!(timeline.presentation(reused, Property::PositionX), Some(5.0));
+    assert!(!timeline.has_animations());
+}
+
+#[test]
+fn a_big_input_runs_on_a_small_stack() {
+    let run = std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
+        let mut timeline = Timeline::new();
+        let layers: Vec<LayerId> = (0..20_000).map(|_| timeline.make_layer(LayerState::default())).collect();
+        let changes: Vec<Change> = layers.iter().map(|&layer| short_keyframe_move(layer, 0)).collect();
+        let mut out = Output::default();
+        timeline.commit(0.0, &changes, &mut out);
+        timeline.advance(1.0, &mut out);
+        timeline.running()
+    });
+    assert_eq!(run.unwrap().join().unwrap(), 0);
 }
