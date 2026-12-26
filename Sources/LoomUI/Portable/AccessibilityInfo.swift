@@ -1,12 +1,6 @@
 import Foundation
 import LoomCore
 
-enum LoomAccessibilityValue: Equatable {
-    case text(String)
-    case number(Double)
-    case state(Bool)
-}
-
 struct LoomAccessibilityInfo: Equatable {
     var role: LoomAccessibilityRole
     var label: String
@@ -94,11 +88,7 @@ extension LoomAccessibilityHost {
     }
 
     func singleLink(_ e: Element) -> String? {
-        singleLink(e, in: accessibilityTextLinks(e))
-    }
-
-    func singleLink(_ e: Element, in content: @autoclosure () -> LoomAccessibilityText?) -> String? {
-        e.singleLink(in: content())
+        e.singleLink(in: accessibilityTextLinks(e))
     }
 
     func label(for e: Element) -> String {
@@ -121,10 +111,6 @@ extension LoomAccessibilityHost {
 
     func valueWhileBusy(_ value: LoomAccessibilityValue?, of e: Element, loading: String) -> LoomAccessibilityValue? {
         guard runtime.hasBusy, e.isInBusySubtree, isInteractive(e) else { return value }
-        switch value {
-        case .number, .state: return value
-        case let .text(text) where !text.isEmpty: return .text(text + ", " + loading)
-        case .text, nil: return .text(loading)
-        }
+        return LoomAccessibilityValue.whileBusy(value, loading: loading)
     }
 }

@@ -7,11 +7,7 @@ public struct Access {
         case group, button, checkBox, radioButton, text, link, image, slider, progress, meter, field, area, search, secret, radioGroup, row, menuItem, tabGroup, tab, toggle, scrollBar
 
         init(_ state: LoomSpokenContent.State) {
-            switch state {
-            case .checkBox: self = .checkBox
-            case .radioButton: self = .radioButton
-            case .toggle: self = .toggle
-            }
+            self = state == .toggle ? .toggle : Role(LoomAccessibilityRole(state))
         }
 
         init(_ role: LoomAccessibilityRole) {
@@ -35,13 +31,8 @@ public struct Access {
         }
 
         init?(named name: String) {
-            if let state = LoomSpokenContent.State(role: name) {
-                self.init(state)
-            } else if let role = LoomAccessibilityRole(named: name) {
-                self.init(role)
-            } else {
-                return nil
-            }
+            guard let role = LoomAccessibilityRole(named: name) else { return nil }
+            self = role == .checkBox && LoomSpokenContent.State(role: name) == .toggle ? .toggle : Role(role)
         }
 
         var holdsState: Bool { self == .checkBox || self == .radioButton || self == .toggle }
@@ -66,6 +57,7 @@ public struct Access {
         public var help = ""
         public var enabled = true
         var focused = false
+        var busy = false
         var on: Bool?
         var selected: Bool?
         var range: (value: Double, low: Double, high: Double)?
@@ -85,13 +77,13 @@ public struct Access {
 
         var id: UInt64 { hostedID ?? UInt64(UInt(bitPattern: ObjectIdentifier(owner ?? panel ?? element))) }
 
-        func waiting(_ loading: String) -> Node {
-            var node = self
-            if on == nil, range == nil, element.isInteractive, !Field.takes(element), !value.hasSuffix(loading) { node.value += value.isEmpty ? loading : ", " + loading }
-            node.enabled = false
-            node.allowed = []
-            node.actions = LoomAccessibilityActions()
-            return node
+        mutating func markBusy(_ loading: String) {
+            busy = true
+            enabled = false
+            allowed = []
+            actions = LoomAccessibilityActions()
+            guard on == nil, element.isInteractive, !Field.takes(element), range == nil || element.kind == .stepSlider || part == 0 && !value.isEmpty else { return }
+            if case let .text(text) = LoomAccessibilityValue.whileBusy(.text(value), loading: loading) { value = text }
         }
 
         var flags: UInt32 {
@@ -169,25 +161,28 @@ public struct Access {
                                                         includesOffscreen: isSegmentItem, trusted: screen.runtime.trust == .app)
     }
 
-    private func visit(_ e: Element, in area: CGRect, _ found: inout [Node]) {
+    private func visit(_ e: Element, in area: CGRect, _ found: inout [Node], underBusy: Bool = false) {
         let s = e.style
         if s.hidden || LoomAccessibilityRole.isWithheld(s.accessibilityRole, readsSensitive: readsSensitive) || leavesOut(e) { return }
         let start = found.count
-        defer {
-            if s.busy {
-                let loading = strings["VoiceOver.Common.Loading"] ?? "Loading"
-                for i in start..<found.count { found[i] = found[i].waiting(loading) }
-            }
+        func markBusy(from first: Int) {
+            let loading = strings["VoiceOver.Common.Loading"] ?? "Loading"
+            for i in first..<found.count where !found[i].busy { found[i].markBusy(loading) }
         }
+        let waiting = underBusy || s.busy
+        defer { if waiting { markBusy(from: start) } }
         let inside = Self.clips(e) ? area.intersection(bounds(e)) : area
         func add(_ node: inout Node) {
             cut(&node, to: area)
             found.append(node)
         }
         func add(_ nodes: [Node]) { for var node in nodes { add(&node) } }
-        func read(_ e: Element) -> Bool {
-            let inner = embedded(e)
-            found += inner.flatMap { $0.accessNodes(readsSensitive: readsSensitive, in: area.intersection(bounds(e)), isEmbedded: true) }
+        let pathToRow = { (start: Element) in sequence(first: start, next: { $0.parent }).lazy.prefix { $0 !== e } }
+        func read(_ host: Element) -> Bool {
+            guard host.kind == .media else { return false }
+            let inner = embedded(host), first = found.count
+            found += inner.flatMap { $0.accessNodes(readsSensitive: readsSensitive, in: area.intersection(bounds(host)), isEmbedded: true) }
+            if first < found.count, host !== e, screen.runtime.hasBusy, pathToRow(host).contains(where: { $0.style.busy }) { markBusy(from: first) }
             return !inner.isEmpty
         }
         if read(e) { return }
@@ -207,7 +202,9 @@ public struct Access {
             node.allowed.formUnion(allowed(e, link: node.link != nil))
             node.text = [.field, .area, .search].contains(node.role) ? fieldText(e) : nil
             if node.text != nil, !s.disabled { node.allowed.insert(.select) }
-            node.actions = LoomAccessibilityActions(for: e, moves: screen.rowMoves(e), charts: screen.chartSteps(e))
+            if !waiting {
+                node.actions = LoomAccessibilityActions(for: e, moves: screen.rowMoves(e), charts: screen.chartSteps(e))
+            }
             if hidesText { (node.value, node.range) = ("", nil) }
             add(&node)
             if node.link == nil, text?.links.isEmpty == false { add(links(e)) }
@@ -215,16 +212,16 @@ public struct Access {
                 e.forEachDescendant { _ = read($0) }
                 guard let focus, LoomFocusTraversal.speaks(focus, inside: e, readsSensitive: readsSensitive) else { return }
                 let first = found.count
-                let around = sequence(first: focus, next: \.parent).dropFirst().prefix { $0 !== e }.filter(Self.clips)
-                visit(focus, in: around.reduce(inside) { $0.intersection(bounds($1)) }, &found)
+                let around = pathToRow(focus).dropFirst()
+                let clipped = around.lazy.filter(Self.clips).reduce(inside) { $0.intersection(bounds($1)) }
+                visit(focus, in: clipped, &found, underBusy: screen.runtime.hasBusy && around.contains { $0.style.busy })
                 for i in first..<found.count { found[i].label = LoomSpokenView.inheritedLabel(found[i].label, isButton: found[i].role == .button, from: node.label) }
                 return
             }
         }
         if e.isPager {
-            let pages = e.layoutChildren
-            if !pages.isEmpty { visit(pages[e.selectedPage], in: inside, &found) }
-            return
+            guard let page = e.layoutChildren.dropFirst(e.selectedPage).first else { return }
+            return visit(page, in: inside, &found, underBusy: screen.runtime.hasBeenBusy && pathToRow(page).dropFirst().contains { $0.style.busy })
         }
         for c in e.children where e.hostsChosenAlternative(c) { visit(c, in: inside, &found) }
     }

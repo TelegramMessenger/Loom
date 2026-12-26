@@ -1,5 +1,19 @@
 import Foundation
 
+package enum LoomAccessibilityValue: Equatable {
+    case text(String)
+    case number(Double)
+    case state(Bool)
+
+    package static func whileBusy(_ value: Self?, loading: String) -> Self? {
+        switch value {
+        case .number, .state: return value
+        case let .text(text) where !text.isEmpty: return .text(text + ", " + loading)
+        case .text, nil: return .text(loading)
+        }
+    }
+}
+
 public struct LoomSpokenView: Equatable {
     public var label: String
     public var value: String?
