@@ -4,14 +4,15 @@ import os
 import random
 import re
 import shutil
-import struct
 import subprocess
+import sys
 from pathlib import Path
 
 parser = argparse.ArgumentParser(description="Compare the Rust and Swift text tools: the same places, texts and bits of every number.")
 parser.add_argument("out", type=Path, help="directory for build products and the Swift reference driver")
-parser.add_argument("tools", nargs="*", help="links, or nothing for all")
+parser.add_argument("tools", nargs="*", help="links, markdown, or nothing for all")
 parser.add_argument("--cases", type=int, default=60_000, help="random inputs for each tool")
+parser.add_argument("--built", action="store_true", help="use the two programs of an earlier run")
 parser.add_argument("--seed", type=int, default=3953)
 args = parser.parse_args()
 out = args.out.resolve()
@@ -27,9 +28,10 @@ rng = random.Random(args.seed)
 
 def build():
     shutil.copy(crate / "compare.swift", out / "main.swift")
-    subprocess.run([os.environ.get("SWIFTC", "swiftc"), "-O", "-wmo", "-suppress-warnings", "-module-cache-path", out / "modules",
-                    core / "LinkScanner.swift", "main.swift", "-o", swift_program], check=True, cwd=out)
-    subprocess.run(["cargo", "build", "--release", "--offline", "-j", "4", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
+    swiftc = [os.environ.get("SWIFTC", "swiftc"), "-O", "-wmo", "-suppress-warnings", "-package-name", "loom", "-module-cache-path", out / "modules"]
+    names = ("Markdown", "MarkdownMarks", "ExactEdits", "LinkScanner")
+    subprocess.run([*swiftc, *(core / f"{name}.swift" for name in names), "main.swift", "-o", swift_program], check=True, cwd=out)
+    subprocess.run(["cargo", "build", "--release", "--locked", "-j", "4", "--manifest-path", crate / "Cargo.toml", "--example", "compare"],
                    env=dict(os.environ, CARGO_TARGET_DIR=str(out / "target")), check=True)
 
 
@@ -57,8 +59,17 @@ def compare(name, lines):
 
 def utf16(text):
     if isinstance(text, str):
-        text = struct.unpack(f"<{len(text.encode('utf-16-le')) // 2}H", text.encode("utf-16-le"))
+        return text.encode("utf-16-be").hex()
     return "".join(f"{unit:04x}" for unit in text)
+
+
+def utf8(text):
+    return text.encode().hex()
+
+
+def units_of(text):
+    data = text.encode("utf-16-be")
+    return [data[i] << 8 | data[i + 1] for i in range(0, len(data), 2)]
 
 
 def scalars():
@@ -71,13 +82,15 @@ def unknown(name, lines_for):
         return list(dict.fromkeys(group for (group, _), (_, swift, rust) in zip(pairs, results([line for _, line in pairs])) if swift != rust))
     everything = "".join(scalars())
     blocks = differing([everything[start:start + 256] for start in range(0, len(everything), 256)])
-    found = differing([character for block in blocks for character in block])
-    ages = [age for _, age, _ in results([f"age {ord(character):x}" for character in found])] if found else []
-    for character, age in zip(found, ages):
-        if age != "new":
-            raise SystemExit(f"{name} differs for U+{ord(character):04X}, which this Swift knows")
-    print(f"{name}: all {len(everything)} characters, {len(found)} of them newer than one of the two Unicode versions or private to the system")
-    return set(found)
+    found = {"new": set()} if sys.platform == "darwin" else {"new": set(), "joined": set()}
+    characters = differing([character for block in blocks for character in block])
+    for character, (_, age, kind) in zip(characters, results([f"kind {ord(character):x}" for character in characters]) if characters else []):
+        kind = age if age in found else kind
+        if kind not in found:
+            raise SystemExit(f"{name} differ for U+{ord(character):04X}, which this Swift knows")
+        found[kind].add(character)
+    print(f"{name}: all {len(everything)}, left out: {', '.join(f'{len(characters)} {kind}' for kind, characters in found.items())}", flush=True)
+    return found["new"], found.get("joined", set())
 
 
 def test_strings():
@@ -103,7 +116,7 @@ def mixed(parts, longest, skip):
 
 
 def damaged(text):
-    units = list(struct.unpack(f"<{len(text.encode('utf-16-le')) // 2}H", text.encode("utf-16-le")))
+    units = units_of(text)
     for _ in range(rng.randrange(1, 4)):
         if units:
             place = rng.randrange(len(units))
@@ -112,7 +125,7 @@ def damaged(text):
 
 
 def link_lines():
-    skip = unknown("characters in links", lambda text: ["links " + utf16(" ".join(
+    skip, _ = unknown("characters in links", lambda text: ["links " + utf16(" ".join(
         f"a{c}b.com {c}.com a{c}.com x@{c}a.com {c}@a.com a{c}{c}1.рф https://{c} mailto:{c}@a.com a.com{c} a.com/{c}" for c in text))])
     parts = ["https://example.com/a", "t.me/durov", "person@example.com", "пример.рф", "http://", "https://", "HTTPS://", "ftp://", "tg://", "x://", "://", "mailto:", "MailTo:", "www.", "WWW.", "a", "b1", "example", "Example", ".com", ".COM", ".Com",
              ".org", ".рф", ".भारत", ".ไทย", ".مصر", ".unknown", ".pdf", ".de", ".", ".", "..", "@", "@", ":", ":8080", ":123456", ":1234567", "/", "/path", "?q=1", "#x", "-", "_", "+", "%20", "&", "'",
@@ -131,9 +144,39 @@ def link_lines():
             yield f"tail {start} {rng.randrange(start, length + 1)} {units}"
 
 
-build()
+def markdown_lines():
+    skip, joined = unknown("characters in Markdown", lambda text: [
+        "needs " + ",".join(utf8(piece) for c in text for piece in (f"**{c}", f"{c}**")),
+        "markdown 1 " + utf8("".join(f"**{c}a** [{c}](b{c}) *[*{c}](x)" for c in text))])
+    beside = re.compile("[*][" + "".join(joined) + "]|[" + "".join(joined) + "][*]") if joined else re.compile("(?!)")
+    parts = ["**", "**", "**", "*", "***", "[", "]", "](", "](u)", "[b](u)", "[b](u)", "[a **b** c](v)", "[**](w)", "[a](b(c)d)", "[a](b(c d)", "[a](<b c>)", "[a](<b> \"t\")", "[a](b 't')", "[a](b (t))",
+             "(", ")", "((", "\\", "\\", "\\*", "\\[", "\\]", "\\)", "<", ">", "\"", "'", " ", " ", "\n", "\t", "\r\n", "\v", "`", "`", "a", "b", "text", "привет", "é", "e\u0301", "\u0301", "\uFE0F\u20E3", "\u200D",
+             "👍🏽", "👩\u200D💻", "🇺🇦", "שלום", "مرحبا", "नि", "\u0903", "\u0E33", "\u0600", "\u200C", "한국", "日本", "\0", "https://a.com/caf\u00E9", "https://a.com/cafe\u0301"]
+    texts = [text for text in test_strings() if not skip.intersection(text)]
+    texts += [mixed(parts, 16, skip) for _ in range(args.cases)] + [mixed(texts, 4, skip) for _ in range(args.cases // 4)]
+    texts = [text for text in texts if not beside.search(text)]
+    many = 3000
+    texts += [part * many for part in ("[", "**", "***\u0301", "\\", "[](a(b)", "[](a\\(", "[](a \"", "[](<a", "[](", "**a", "[a](b) ", "*[*a](b)")] + ["[" * many + "](a)" * many, "[](" + "(" * many + ")" * many + ")"]
+    for text in texts:
+        data = utf8(text)
+        yield f"markdown 1 {data}"
+        yield f"{rng.choice(['markdown 0', 'runs 0', 'runs 1'])} {data}"
+        if "`" in text:
+            spans = [(len(text[:match.start()].encode("utf-16-be")) // 2, len(text[:match.end()].encode("utf-16-be")) // 2) for match in re.finditer("(`+)[^`]+?\\1(?!`)", text)]
+            yield f"spans {','.join(f'{start}-{end}' for start, end in spans)} {utf16(text)}"
+    for _ in range(args.cases // 6):
+        values = [mixed(parts, 6, skip) for _ in range(rng.randrange(1, 5))]
+        text = "".join(rng.choice([chr(0xE000 + rng.randrange(5)), rng.choice(parts), "**\uE000**", "[\uE001](x)", "\u0301", "\u200D"]) for _ in range(rng.randrange(1, 12)))
+        if not beside.search(text):
+            yield f"template {','.join(map(utf8, values))} {utf8(text)} {rng.randrange(2)}"
+    for length in (399_999, 400_000, 400_001):
+        yield f"template {utf8('👍' * 100_000)},{utf8('a' * (length - 200_000))},{utf8('b' * 9)} {utf8('**' + chr(0xE000) + '**' + chr(0xE001) + '[c' + chr(0xE002) + '](x)' + chr(0xE000) * 2)} 1"
+
+
+if not args.built:
+    build()
 everyday = [chr(value) for value in range(0x20, 0x3100)] + list("👍🏽🇺🇦👩💻")
 anything = scalars()
-tools = {"links": link_lines}
+tools = {"links": link_lines, "markdown": markdown_lines}
 for name in args.tools or tools:
     compare(name, tools[name]())
