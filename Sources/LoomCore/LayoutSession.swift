@@ -653,12 +653,8 @@ public final class LoomLayoutSession {
         let clamped = window.scrollOffset <= anchor.offset && window.scrollOffset >= anchor.scroll.maxScrollOffset - 0.5
         if keepsNewOffset, window.scrollOffset != anchor.offset, !clamped, !anchor.scroll.sticksToBottom { return false }
         let target = anchor.offset + moved + anchor.mirroredWidth - window.mirroredWidth
-        if window.horizontal {
-            anchor.scroll.scrollOffset.x = min(max(0, target), max(0, anchor.scroll.contentSize.width - anchor.scroll.frame.width))
-        } else {
-            anchor.scroll.scrollOffset.y = min(max(0, target), anchor.scroll.maxScrollOffset)
-            anchor.scroll.sticksToBottom = anchor.scroll.scrollOffset.y >= anchor.scroll.maxScrollOffset - 0.5
-        }
+        anchor.scroll.scrollPosition = anchor.scroll.clampedScrollOffset(target)
+        if !window.horizontal { anchor.scroll.sticksToBottom = anchor.scroll.scrollOffset.y >= anchor.scroll.maxScrollOffset - 0.5 }
         return true
     }
 }
@@ -714,7 +710,7 @@ struct RowWindow {
             node = parent
         }
         let frame = scroll?.frame.size ?? viewport
-        let offset = (horizontal ? scroll?.scrollOffset.x : scroll?.scrollOffset.y) ?? 0
+        let offset = scroll?.scrollPosition ?? 0
         self.rows = rows
         self.scroll = scroll
         self.horizontal = horizontal
@@ -732,7 +728,7 @@ struct RowWindow {
 
     var mirroredWidth: CGFloat { mirroredExtent == nil ? 0 : scroll?.frame.width ?? 0 }
 
-    var scrollOffset: CGFloat { (horizontal ? scroll?.scrollOffset.x : scroll?.scrollOffset.y) ?? 0 }
+    var scrollOffset: CGFloat { scroll?.scrollPosition ?? 0 }
 
     func firstRow(from position: CGFloat) -> Int {
         let row = max(0, rows.rowOffsets.upperBound(of: position) - 1)

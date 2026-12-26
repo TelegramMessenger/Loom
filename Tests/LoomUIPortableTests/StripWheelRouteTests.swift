@@ -72,7 +72,7 @@ final class StripWheelRouteTests: XCTestCase {
                 let event = InputEventStub(dx: dx, dy: dy)
                 event.hasPreciseScrollingDeltas = precise
                 let distance = LoomLayerScrolling.wheelDistance(event, strip: strip)
-                strip.scrollOffset.x = strip.stripOffset(movedBy: distance)
+                strip.scrollOffset.x = strip.clampedScrollOffset(strip.scrollOffset.x + distance)
                 return strip.leadingScrollOffset(strip.scrollOffset.x)
             }
             XCTAssertEqual(turn(2), 0, "up at the start")

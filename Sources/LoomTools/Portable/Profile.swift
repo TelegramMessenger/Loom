@@ -88,12 +88,9 @@ public struct LoomProfileReport: Encodable {
 
         func scroll(_ session: Session) -> Double {
             guard let target = session.firstScrollable(includeHorizontal: true) else { return 0 }
-            let horizontal = target.kind == .hscroll
-            let range = horizontal ? max(0, target.contentSize.width - target.frame.width) : target.maxScrollOffset
-            let before = horizontal ? target.scrollOffset.x : target.scrollOffset.y
-            let step = Double(before >= range ? -37 : 37)
+            let before = target.scrollPosition, step = Double(before >= target.furthestScrollOffset ? -37 : 37)
             for _ in 0..<8 { session.scroll(target, by: step); session.update() }
-            return abs(Double((horizontal ? target.scrollOffset.x : target.scrollOffset.y) - before))
+            return abs(Double(target.scrollPosition - before))
         }
 
         let diagnosticSession = try autoreleasepool { try hooks.make(trace.diagnostics, nil) }

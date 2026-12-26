@@ -7,11 +7,18 @@ public enum LoomScrollPage: Sendable {
 }
 
 extension Element {
+    public var scrollPosition: CGFloat {
+        get { kind == .hscroll ? scrollOffset.x : scrollOffset.y }
+        set { if kind == .hscroll { scrollOffset.x = newValue } else { scrollOffset.y = newValue } }
+    }
+
+    public var overscroll: CGFloat { scrollPosition - clampedScrollOffset(scrollPosition) }
+
     public var furthestScrollOffset: CGFloat { kind == .hscroll ? max(0, contentSize.width - frame.width) : maxScrollOffset }
 
     public var scrolledFraction: Double {
-        let furthest = furthestScrollOffset, offset = kind == .hscroll ? scrollOffset.x : scrollOffset.y
-        return furthest > 0 ? Double(offset / furthest) : 0
+        let furthest = furthestScrollOffset
+        return furthest > 0 ? Double(scrollPosition / furthest) : 0
     }
 
     public var scrolledPercent: Double { min(100, max(0, (scrolledFraction * 100).rounded())) }
@@ -27,12 +34,11 @@ extension Element {
 
     public func scrollOffset(turning page: LoomScrollPage, from offset: CGFloat? = nil) -> CGFloat? {
         guard page.isHorizontal == (kind == .hscroll) else { return nil }
-        let start = offset ?? (page.isHorizontal ? scrollOffset.x : scrollOffset.y)
-        return start + (page == .left || page == .up ? -pageLength : pageLength)
+        return (offset ?? scrollPosition) + (page == .left || page == .up ? -pageLength : pageLength)
     }
 
     public func scrollOffset(atPercent percent: Double) -> CGFloat {
-        guard percent.isFinite else { return kind == .hscroll ? scrollOffset.x : scrollOffset.y }
+        guard percent.isFinite else { return scrollPosition }
         return furthestScrollOffset * CGFloat(min(100, max(0, percent)) / 100)
     }
 

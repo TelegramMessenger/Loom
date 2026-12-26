@@ -142,6 +142,19 @@ final class UnconsumedWheelStageTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(area.scrollOffset.y, 1300)
         lift()
         XCTAssertEqual(heard, [])
+        for isPulled in [true, false] {
+            draw()
+            view.scrollElasticity = .automatic
+            wheel(-600, precise: true)
+            XCTAssertGreaterThan(area.scrollOffset.y, 1300)
+            if !isPulled { lift() }
+            view.scrollElasticity = .none
+            draw()
+            XCTAssertEqual(area.scrollOffset.y, 1300)
+            wheel(-600, precise: true)
+            XCTAssertEqual(area.scrollOffset.y, 1300)
+            lift()
+        }
     }
 
     func testAListThatFitsPassesNotchesAndKeepsGesturesItWouldStretchFor() throws {

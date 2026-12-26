@@ -56,12 +56,12 @@ final class ScrollPauseTests: XCTestCase {
     func testAStripMovesInsideItsContent() throws {
         let page = try Page(".horizontal"), strip = page.scroll
         for (step, moves, offset) in [(50, true, 50), (-80, true, 0), (-1, false, 0), (500, true, 200), (1, false, 200)] as [(CGFloat, Bool, CGFloat)] {
-            XCTAssertEqual(strip.moveStrip(by: step), moves, "\(step)")
+            XCTAssertEqual(strip.moveScroll(by: step), moves, "\(step)")
             XCTAssertEqual(strip.scrollOffset, CGPoint(x: offset, y: 0), "\(step)")
         }
         page.resize(60)
         strip.scrollOffset.x = 5
-        XCTAssertTrue(strip.moveStrip(by: 10))
+        XCTAssertTrue(strip.moveScroll(by: 10))
         XCTAssertEqual(strip.scrollOffset.x, 0)
     }
 

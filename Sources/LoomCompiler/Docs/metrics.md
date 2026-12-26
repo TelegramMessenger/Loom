@@ -84,7 +84,7 @@ it reports events, not frames, since the pill animates its own settle. A screen 
 `.elastic("top")` on a vertical `ScrollView` picks the edges that rubber-band: `"both"` (the default, also `true`), `"top"`, `"bottom"` or `"none"` (also `false`). A stretched edge is a real offset (negative above the top, past the end below the bottom), so scroll observers, `.loadMore` and hosted views see it; a pull-to-refresh or a reveal above the list can read it.
 The stretch is `(1 - 1 / (x * 0.55 / d + 1)) * d` of the drag `x` past the edge (`d` the viewport height), momentum that runs into an edge stretches it at half rate, and release springs it back critically damped. A view-wide `LoomView.scrollElasticity = .none` turns it off for every scroll; a short list with `elastic` on still bounces under a trackpad.
 
-A horizontal `ScrollView` has stiff edges until it says `.elastic("both")`, `"leading"` or `"trailing"`. Then a trackpad gesture or its momentum stretches that edge the same way and the strip springs back; `offset: $x` reads below 0 past the leading edge. A strip that fits its viewport doesn't scroll or stretch. LoomDesktop keeps the edges of strips stiff.
+A horizontal `ScrollView` has stiff edges until it says `.elastic("both")`, `"leading"` or `"trailing"`. Then a trackpad gesture or its momentum stretches that edge the same way and the strip springs back; `offset: $x` reads below 0 past the leading edge. A strip that fits its viewport doesn't scroll or stretch.
 
 ### Grid placement
 

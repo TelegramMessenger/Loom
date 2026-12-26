@@ -17,8 +17,8 @@ final class ElasticEdgeTests: XCTestCase {
 
     override func tearDown() { Screen.endsScrollAtRest = usual }
 
-    private func open(_ source: String) throws -> Screen {
-        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:])
+    private func open(_ source: String, rightToLeft: Bool = false) throws -> Screen {
+        let screen = try Screen(document: LoomCompiler.compile(source), title: "", size: size, state: [:], rightToLeft: rightToLeft)
         now = 0
         screen.clock.uptime = { [unowned self] in self.now }
         frame(screen, after: 0)
@@ -30,9 +30,9 @@ final class ElasticEdgeTests: XCTestCase {
         screen.frame(size, scale: 1, time: now)
     }
 
-    private func pull(_ screen: Screen, _ dy: Double, precise: Bool = true) {
+    private func pull(_ screen: Screen, _ dy: Double, dx: Double = 0, precise: Bool = true) {
         now += 0.01
-        screen.scroll(point, dx: 0, dy: dy, precise: precise)
+        screen.scroll(point, dx: dx, dy: dy, precise: precise)
         frame(screen, after: 0.01)
     }
 
@@ -135,6 +135,47 @@ final class ElasticEdgeTests: XCTestCase {
         }
     }
 
+    private func strip(_ edges: String) -> String {
+        "ScrollView(.horizontal, wheel: \"pass\") { Rect().frame(width: 300, height: 200) }.elastic(\"\(edges)\").id(\"list\").frame(width: 200, height: 200)"
+    }
+
+    func testAStripStretchesAtTheEdgesItPicksAndSpringsBack() throws {
+        for (edges, leading, trailing) in [("both", true, true), ("leading", true, false), ("trailing", false, true), ("none", false, false)] {
+            let screen = try open(strip(edges)), strip = try list(screen)
+            pull(screen, 0, dx: 100, precise: false)
+            XCTAssertEqual(strip.scrollOffset.x, 0, edges)
+            for _ in 0..<10 { pull(screen, 0, dx: 60) }
+            XCTAssertEqual(strip.scrollOffset.x, leading ? -stretch(600) : 0, accuracy: 0.01, edges)
+            XCTAssertEqual(screen.lift(), leading, edges)
+            for _ in 0..<15 { frame(screen, after: 0.1) }
+            XCTAssertEqual(strip.scrollOffset.x, 0, edges)
+            pull(screen, 0, dx: -90)
+            XCTAssertFalse(screen.lift())
+            now += 0.01
+            XCTAssertFalse(screen.glide(point, dx: -30, dy: 0))
+            frame(screen, after: 0.05)
+            XCTAssertEqual(strip.scrollOffset.x > 105, trailing, edges)
+            for _ in 0..<15 { frame(screen, after: 0.1) }
+            XCTAssertEqual(strip.scrollOffset.x, 100, edges)
+        }
+    }
+
+    func testAStripFromTheRightStretchesAtItsLeadingEdge() throws {
+        let column = try open(page(300))
+        pull(column, -100, precise: false)
+        for _ in 0..<10 { pull(column, -60) }
+        let screen = try open(strip("leading"), rightToLeft: true), strip = try list(screen)
+        XCTAssertEqual(strip.scrollOffset.x, 100)
+        for _ in 0..<10 { pull(screen, 0, dx: -60) }
+        XCTAssertGreaterThan(strip.scrollOffset.x, 110)
+        XCTAssertEqual(strip.scrollOffset.x, try offset(column), accuracy: 0.01)
+        XCTAssertTrue(screen.lift())
+        for _ in 0..<15 { frame(screen, after: 0.1) }
+        XCTAssertEqual(strip.scrollOffset.x, 100)
+        for _ in 0..<10 { pull(screen, 0, dx: 60) }
+        XCTAssertEqual(strip.scrollOffset.x, 0)
+    }
+
     func testAShortListStretchesUnderATrackpadOnly() throws {
         let screen = try open(page(80))
         pull(screen, 100, precise: false)
@@ -209,7 +250,7 @@ final class ElasticEdgeTests: XCTestCase {
         for (screen, velocity) in [(still, 0.0), (moving, -6000)] {
             now = 0
             for _ in 0..<10 { pull(screen, 60) }
-            XCTAssertTrue(screen.lift(velocity: velocity))
+            XCTAssertTrue(screen.lift(velocity: CGPoint(x: 0, y: velocity)))
             var least = try offset(screen)
             for _ in 0..<60 {
                 frame(screen, after: 1.0 / 60)

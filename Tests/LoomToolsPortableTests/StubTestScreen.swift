@@ -45,11 +45,6 @@ class StubTestScreen: LoomTestScreen {
     func move(_ element: Element, to index: Int) -> String? { nil }
 
     func scroll(_ element: Element, by distance: Double) {
-        if element.kind == .hscroll {
-            let upper = max(0, element.contentSize.width - element.frame.width)
-            element.scrollOffset.x = max(0, min(upper, element.scrollOffset.x + distance))
-        } else {
-            element.scrollOffset.y = max(0, min(element.maxScrollOffset, element.scrollOffset.y + distance))
-        }
+        element.scrollPosition = element.clampedScrollOffset(element.scrollPosition + distance)
     }
 }

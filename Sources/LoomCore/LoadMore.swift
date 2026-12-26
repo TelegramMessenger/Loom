@@ -3,11 +3,7 @@ import LoomGeometry
 extension Element {
     public func leadingScrollOffset(_ x: CGFloat) -> CGFloat {
         guard kind == .hscroll, rightToLeft, !isPager else { return x }
-        return max(0, contentSize.width - frame.width) - x
-    }
-
-    public func stripOffset(movedBy dx: CGFloat) -> CGFloat {
-        min(max(0, scrollOffset.x + dx), max(0, contentSize.width - frame.width))
+        return furthestScrollOffset - x
     }
 
     public var mirrorsPlainWheel: Bool { kind == .hscroll && rightToLeft && !isPager }
@@ -17,7 +13,7 @@ extension Element {
     public func passingWheelDistance(_ dy: CGFloat) -> CGFloat? {
         guard kind == .hscroll, style.stripPassesWheel, dy != 0 else { return nil }
         let distance = plainWheelDistance(dy)
-        return stripOffset(movedBy: distance) == scrollOffset.x ? nil : distance
+        return clampedScrollOffset(scrollOffset.x + distance) == scrollOffset.x ? nil : distance
     }
 }
 

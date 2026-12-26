@@ -17,69 +17,73 @@ struct ElasticEdge {
         self.point = point
     }
 
-    static func allows(_ e: Element, atTop: Bool) -> Bool { e.kind == .scroll && (atTop ? e.style.elastic.top : e.style.elastic.bottom) }
-
     var isHeld: Bool { !stretch.isSettling }
 
-    mutating func pull(_ e: Element, by dy: Double, scale: CGFloat) -> CGFloat {
-        stretch.pull(from: e.scrollOffset.y, by: CGFloat(dy), along: .init(e), scale: scale)
+    mutating func pull(_ e: Element, by delta: Double, along track: LoomScrollStretch.Track, scale: CGFloat) -> CGFloat {
+        stretch.pull(from: e.scrollPosition, by: CGFloat(delta), along: track, scale: scale)
     }
 
-    mutating func settle(_ e: Element, velocity: Double, scale: CGFloat, at time: Double) {
-        stretch.settle(from: e.scrollOffset.y, velocity: CGFloat(velocity), along: .init(e), scale: scale, at: time)
+    mutating func settle(_ e: Element, velocity: Double, along track: LoomScrollStretch.Track, scale: CGFloat, at time: Double) {
+        stretch.settle(from: e.scrollPosition, velocity: CGFloat(velocity), along: track, scale: scale, at: time)
     }
 
     mutating func settledOffset(of e: Element, at time: Double) -> CGFloat? {
-        stretch.follow(.init(e), stretched: e.overscrollY)
+        stretch.follow(.init(e), stretched: e.overscroll)
         return stretch.settledOffset(at: time)
     }
 
-    func isPlaced(in e: Element) -> Bool { abs(e.overscrollY - placed.over) < 0.5 && (e.overscrollY != 0 || e.scrollOffset.y == placed.offset) }
+    func isPlaced(in e: Element) -> Bool { abs(e.overscroll - placed.over) < 0.5 && (e.overscroll != 0 || e.scrollPosition == placed.offset) }
 
-    mutating func place(in e: Element) { placed = (e.scrollOffset.y, e.overscrollY) }
+    mutating func place(in e: Element) { placed = (e.scrollPosition, e.overscroll) }
 }
 
 extension Screen {
+    private func track(_ e: Element) -> LoomScrollStretch.Track { .init(e, bounces: hostBounces) }
+
+    private func stretches(_ e: Element, by delta: Double) -> Bool {
+        e.kind.isScroll && (delta > 0 ? e.scrollPosition <= 0 : e.scrollPosition >= e.furthestScrollOffset) && track(e).reaches(e.scrollPosition - CGFloat(delta))
+    }
+
     func pullEdge(_ p: CGPoint, dx: Double, dy: Double) -> Bool {
         if nested.values.contains(where: { $0.pullEdge($0.local(p), dx: dx, dy: dy) }) { return true }
         stepEdge()
         guard var edge = elasticEdge, let e = edge.element, fieldIsVisible(e), edge.isPlaced(in: e),
-              edge.isHeld || abs(dy) > abs(dx) && !scrollRouter.isClaimed(at: clock.now) && hit(p, { $0 === e }) != nil else { return false }
-        scrollRouter.lockedAxis = .vertical
+              case let (along, across) = e.kind == .hscroll ? (dx, dy) : (dy, dx), edge.isHeld || abs(along) > abs(across) && !scrollRouter.isClaimed(at: clock.now) && hit(p, { $0 === e }) != nil else { return false }
+        scrollRouter.lockedAxis = ScrollAxis(e)
         scrollRouter.ownerID = String(describing: ObjectIdentifier(e))
         scrollRouter.lastEventTime = clock.now
-        let start = e.scrollOffset.y, offset = edge.pull(e, by: dy, scale: painter.scale)
+        let start = e.scrollPosition, offset = edge.pull(e, by: along, along: track(e), scale: painter.scale)
         hold(edge, at: offset)
-        if offset != start, e.overscrollY == 0 { dropEdge() }
+        if offset != start, e.overscroll == 0 { dropEdge() }
         hoverAfterScroll(p)
         return true
     }
 
-    func stretchEdge(_ p: CGPoint, by dy: Double) {
+    func stretchEdge(_ p: CGPoint, by delta: Double, along axis: ScrollAxis) {
         let owner = glideOwner
-        if owner == nil, let child = wheelPath.screens.last ?? child(p) { return child.stretchEdge(child.local(p), by: dy) }
+        if owner == nil, let child = wheelPath.screens.last ?? child(p) { return child.stretchEdge(child.local(p), by: delta, along: axis) }
         guard owner == nil || owner?.kind == .scroll,
-              let e = owner?.element ?? hit(p, { $0.kind == .scroll && $0.maxScrollOffset > 0 })?.element ?? hit(p, { $0.kind == .scroll && $0.style.elastic != .none })?.element,
-              ElasticEdge.allows(e, atTop: dy > 0), dy > 0 ? e.scrollOffset.y <= 0 : e.scrollOffset.y >= e.maxScrollOffset else { return }
+              let e = owner?.element ?? hit(p, { $0.isScrollArea && ScrollAxis($0) == axis })?.element ?? hit(p, { axis == .vertical && $0.kind == .scroll && $0.style.elastic != .none })?.element,
+              ScrollAxis(e) == axis, stretches(e, by: delta) else { return }
         dropEdge()
         var edge = ElasticEdge(e, at: p)
-        let offset = edge.pull(e, by: dy, scale: painter.scale)
+        let offset = edge.pull(e, by: delta, along: track(e), scale: painter.scale)
         hold(edge, at: offset)
     }
 
-    func bounceEdge(_ e: Element, at p: CGPoint, by dy: Double, since last: Double?) {
-        guard !reducesMotion, ElasticEdge.allows(e, atTop: dy > 0), dy > 0 ? e.scrollOffset.y <= 0 : e.scrollOffset.y >= e.maxScrollOffset else { return }
+    func bounceEdge(_ e: Element, at p: CGPoint, by delta: Double, since last: Double?) {
+        guard !reducesMotion, stretches(e, by: delta) else { return }
         let step = last.map { min(0.1, max(1.0 / 240, clock.now - $0)) } ?? 1.0 / 60
         dropEdge()
         var edge = ElasticEdge(e, at: p)
-        edge.settle(e, velocity: -dy / step, scale: painter.scale, at: clock.now)
+        edge.settle(e, velocity: -delta / step, along: track(e), scale: painter.scale, at: clock.now)
         edge.place(in: e)
         elasticEdge = edge
         loom_host_redraw()
     }
 
     @discardableResult
-    func releaseEdge(movedTo p: CGPoint? = nil, velocity: Double = 0) -> Bool {
+    func releaseEdge(movedTo p: CGPoint? = nil, velocity: CGPoint = .zero) -> Bool {
         var released = false
         for child in nested.values where child.releaseEdge(movedTo: p.map(child.local), velocity: velocity) { released = true }
         guard var edge = elasticEdge, edge.isHeld, edge.point != p, let e = edge.element else { return released }
@@ -87,7 +91,7 @@ extension Screen {
         if reducesMotion {
             dropEdge()
         } else {
-            edge.settle(e, velocity: velocity, scale: painter.scale, at: clock.now)
+            edge.settle(e, velocity: Double(e.kind == .hscroll ? velocity.x : velocity.y), along: track(e), scale: painter.scale, at: clock.now)
             elasticEdge = edge
         }
         loom_host_redraw()
@@ -96,7 +100,7 @@ extension Screen {
 
     func stepEdge() {
         guard var edge = elasticEdge else { return }
-        guard let e = edge.element, fieldIsVisible(e), edge.isPlaced(in: e) else { return dropEdge() }
+        guard let e = edge.element, fieldIsVisible(e), edge.isPlaced(in: e), track(e).held(e.scrollPosition) == e.scrollPosition else { return dropEdge() }
         guard !edge.isHeld else { return }
         guard let offset = edge.settledOffset(of: e, at: clock.now) else { return dropEdge() }
         e.elasticOffsets = true
@@ -124,13 +128,17 @@ extension Screen {
         edge.cancel()
         guard let e = edge.element else { return }
         e.elasticOffsets = false
-        guard e.overscrollY != 0, edge.isPlaced(in: e) else { return }
-        apply(ScrollStep(to: min(max(0, e.scrollOffset.y), e.maxScrollOffset), of: e), to: e)
+        guard e.overscroll != 0, edge.isPlaced(in: e) else { return }
+        apply(ScrollStep(to: e.clampedScrollOffset(e.scrollPosition), of: e), to: e)
     }
 }
 
-private extension ScrollStep {
+extension ScrollAxis {
+    init(_ e: Element) { self = e.kind == .hscroll ? .horizontal : .vertical }
+}
+
+extension ScrollStep {
     init(to offset: CGFloat, of e: Element) {
-        self.init(targetID: "", axis: .vertical, newOffset: Double(offset), consumed: Double(offset - e.scrollOffset.y))
+        self.init(targetID: "", axis: ScrollAxis(e), newOffset: Double(offset), consumed: Double(offset - e.scrollPosition))
     }
 }

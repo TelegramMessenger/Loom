@@ -29,7 +29,7 @@ final class ReloadStateTests: XCTestCase {
 
         func restore(_ state: LoomReloadState) {
             if let row = state.rowOffset(in: runtime) { row.scroll.scrollOffset.y = row.offset }
-            state.restoreScrolls(in: runtime) { $0.scrollOffset = $1 }
+            state.restoreScrolls(in: runtime) { $0.scrollPosition = $1 }
         }
     }
 

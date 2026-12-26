@@ -4,24 +4,15 @@ import LoomCore
 extension Element {
     var isAtBottom: Bool { scrollOffset.y >= maxScrollOffset - LoomScrollNavigationPlan.settleTolerance }
 
-    func reachableOffset(_ y: CGFloat) -> CGFloat { min(max(0, y), maxScrollOffset) }
-
     func settleScroll(at y: CGFloat) {
         scrollOffset.y = y
         sticksToBottom = isAtBottom
     }
 
-    func moveScroll(by dy: CGFloat) -> Bool {
-        let y = reachableOffset(scrollOffset.y + dy)
-        guard y != scrollOffset.y else { return false }
-        settleScroll(at: y)
-        return true
-    }
-
-    func moveStrip(by dx: CGFloat) -> Bool {
-        let x = stripOffset(movedBy: dx)
-        guard x != scrollOffset.x else { return false }
-        scrollOffset.x = x
+    func moveScroll(by distance: CGFloat) -> Bool {
+        let offset = clampedScrollOffset(scrollPosition + distance)
+        guard offset != scrollPosition else { return false }
+        if kind == .hscroll { scrollOffset.x = offset } else { settleScroll(at: offset) }
         return true
     }
 }
@@ -32,7 +23,7 @@ struct LoomCaughtScroll {
 
     init(_ scroll: Element, residual: CGFloat) {
         let shown = scroll.scrollOffset.y + residual
-        offset = scroll.reachableOffset(shown)
+        offset = scroll.clampedScrollOffset(shown)
         overshoot = abs(shown - offset) > 0.01 ? offset - shown : nil
     }
 }
@@ -61,7 +52,7 @@ struct LoomPausedScroll {
     }
 
     var destination: CGFloat {
-        endsAtBottom ? scroll.maxScrollOffset : scroll.reachableOffset(target + (scroll.scrollOffset.y - pausedAt))
+        endsAtBottom ? scroll.maxScrollOffset : scroll.clampedScrollOffset(target + (scroll.scrollOffset.y - pausedAt))
     }
 
     func next(at now: Double) -> Next {

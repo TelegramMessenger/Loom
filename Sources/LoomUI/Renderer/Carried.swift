@@ -20,7 +20,7 @@ extension Screen {
     func restore(_ carried: Carried) {
         for _ in 0..<4 {
             guard let row = carried.view.rowOffset(in: runtime) else { break }
-            place(row.scroll, at: CGPoint(x: row.scroll.scrollOffset.x, y: row.offset))
+            place(row.scroll, at: row.offset)
             relayout()
         }
         carried.view.restoreScrolls(in: runtime, place)
@@ -30,8 +30,8 @@ extension Screen {
         if painter.field?.element.flatMap(LoomFocusTraversal.fieldId) == field.id { fieldSelection = field.selection }
     }
 
-    private func place(_ scroll: Element, at offset: CGPoint) {
-        scroll.scrollOffset = CGPoint(x: min(max(0, offset.x), max(0, scroll.contentSize.width - scroll.frame.width)), y: min(max(0, offset.y), scroll.maxScrollOffset))
+    private func place(_ scroll: Element, at offset: CGFloat) {
+        scroll.scrollPosition = scroll.clampedScrollOffset(offset)
         scroll.sticksToBottom = scroll.scrollOffset.y >= scroll.maxScrollOffset - 0.5
     }
 }

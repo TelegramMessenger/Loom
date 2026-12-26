@@ -5301,7 +5301,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
 
     public func scroll(_ e: Element, byX dx: CGFloat) {
         if e === stretchedStrip { endStripStretch() }
-        if e.moveStrip(by: dx) { applyScroll(e) }
+        if e.moveScroll(by: dx) { applyScroll(e) }
     }
 
     func navigateScroll(_ e: Element, by dy: CGFloat, aligning: LoomMinimalRevealAlignment? = nil) {

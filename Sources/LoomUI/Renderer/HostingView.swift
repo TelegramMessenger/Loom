@@ -8,6 +8,7 @@ extension Screen {
     var allowsPressScaling: Bool { LoomView.allowsPressScaling }
     var ignoresPointer: Bool { hostingView.map { $0.window == nil || sequence(first: $0 as LoomHostView, next: \.superview).contains { !$0.userInteractionEnabled } } == true }
     func beforePress(_ p: CGPoint) -> CGPoint { hostingView?.placeBeforePress(p) ?? p }
+    var hostBounces: Bool { hostingView?.scrollElasticity != LoomScrollElasticity.none }
     var hostRow: Element? { hostingView?.accessibilityRow }
     func hostRaises(_ e: Element) -> Bool { hostingView?.raises(e) != false }
     func hostTakesRaised(_ p: CGPoint, over scroll: ObjectIdentifier) -> Bool { hostingView?.takesRaisedPress(at: p, over: scroll) == true }
@@ -44,6 +45,7 @@ extension Screen {
     var ignoresPointer: Bool { false }
     var pressedHost: PressedHost? { nil }
     func beforePress(_ p: CGPoint) -> CGPoint { p }
+    var hostBounces: Bool { true }
     var hostRow: Element? { nil }
     func hostRaises(_ e: Element) -> Bool { true }
     func hostTakesRaised(_ p: CGPoint, over scroll: ObjectIdentifier) -> Bool { false }
