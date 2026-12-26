@@ -242,7 +242,7 @@ open class SimpleLayer: LoomHostLayer {
     }
 
     var keyframes: LoomLayerKeyframes?
-    var concealed: [String: TimeInterval] = [:] { didSet { redraw() } }
+    var concealed: [String: TimeInterval] = [:] { didSet { changed() } }
     var isConcealed: Bool { !concealed.isEmpty && concealed.values.contains { $0 > LoomHostMotion.now() } }
 
     var slid: CGPoint? { nil }
