@@ -124,7 +124,8 @@ pub(in crate::desktop::stage) fn paint_below(s: &mut Stage, look: &impl Look) ->
         return false;
     }
     s.replay.lose();
-    s.layers.read_areas[0].push((s.frame.items.len(), area));
+    let end = if s.parts.is_open() { usize::MAX } else { s.frame.items.len() };
+    s.layers.read_areas[0].push((end, area));
     let Some(data) = read(s, area, step, look) else { return false };
     if look.opacity() < 1. && casts_shadow(s, look) {
         cut_shadow(s, look);
@@ -165,6 +166,7 @@ mod tests {
             STAGE, begin, end, expect_single_frame,
             layer::{loom_fade_begin, loom_fade_end, loom_mix_end, loom_round_begin, loom_round_end},
             loom_blend, loom_clip_pop, loom_clip_push, loom_group_begin, loom_group_end, loom_group_next, loom_path_again, loom_path_begin, loom_path_close, loom_path_cycle, loom_path_fill, loom_path_kept, loom_path_line, loom_path_move, loom_path_name, loom_path_stroke, loom_quad, loom_shadow, rect,
+            part::{loom_part_begin, loom_part_end},
             replay::{LoomStretch, loom_record_begin, loom_record_end, loom_replay, loom_replay_number},
             reset,
         },
@@ -301,6 +303,42 @@ mod tests {
                     }
                 }
                 assert_eq!(STAGE.with_borrow_mut(|s| s.end_cycles()).is_some(), is_held, "view {view} at {place}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_plays_by_itself_only_above_every_backdrop() {
+        let _guard = exclusive();
+        extern "C" fn square(_: u32, _: f64) -> f64 {
+            quad(10., 10., 20., 20., 0xff0000ff);
+            1.
+        }
+        let part = |show: &dyn Fn()| {
+            loom_part_begin();
+            show();
+            assert!(loom_part_end(1., square) > 0);
+        };
+        let full = || quad(10., 10., 20., 20., 0xff0000ff);
+        let reading = || {
+            full();
+            assert!(drop(0., 0., 60., 60.));
+        };
+        let shows: [(&dyn Fn(), [bool; 3]); 3] = [(&full, [false, false, true]), (&|| (), [false, false, true]), (&reading, [false; 3])];
+        for (show, (draw, played)) in shows.into_iter().enumerate() {
+            for (place, plays) in played.into_iter().enumerate() {
+                start();
+                for step in 0..3 {
+                    if step > 0 {
+                        assert!(drop(0., 0., 60., 60.));
+                    }
+                    if step == place {
+                        part(draw);
+                    }
+                }
+                let scene = end();
+                let stepped = scene.has_parts() && scene.step(staged_at() + 2.).is_some();
+                assert_eq!(stepped, plays, "show {show} at {place}");
             }
         }
     }

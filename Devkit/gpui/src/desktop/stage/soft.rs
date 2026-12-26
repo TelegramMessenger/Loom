@@ -268,7 +268,7 @@ impl Layers {
     }
 
     pub(super) fn reads_item(&self, item: usize, area: &Bounds<Pixels>) -> bool {
-        self.read_areas[0].iter().any(|(end, read)| item < *end && read.intersects(area))
+        self.read_areas[0].iter().any(|(end, read)| item <= *end && read.intersects(area))
     }
 
     pub(super) fn shift(&mut self, start: usize) {

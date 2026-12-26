@@ -55,7 +55,7 @@ impl Stage {
     fn holds(&self, part: &Part, items: &[Item]) -> bool {
         items.iter().all(|item| {
             matches!(item.shape, Shape::Quad(..) | Shape::Path(..) | Shape::Image(_) | Shape::Specks(_))
-                && layer::drawn(item).is_none_or(|area| !self.layers.reads(&area))
+                && layer::drawn(item).is_none_or(|area| !self.layers.reads_item(part.items.start, &area))
                 && !part.rounds.iter().any(|round| round.cuts(item, self.scale))
         })
     }
