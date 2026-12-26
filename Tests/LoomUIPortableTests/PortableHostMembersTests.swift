@@ -148,18 +148,20 @@ final class PortableHostMembersTests: XCTestCase {
     }
 
     func testHostedMediaRestsInAWindowThatIsNotKey() throws {
-        let inside = Artwork(), outside = Artwork()
+        let popup = LoomPresentedWindow(size: CGSize(width: 200, height: 200)), inside = Artwork(), outside = Artwork()
+        popup._canBecomeKey = false
         let view = try view("VStack { VStack { Media(\"inside\").frame(width: 10, height: 10) }.id(\"calm\") Media(\"outside\").frame(width: 10, height: 10) }") { $0.style.image == "inside" ? inside : outside }
-        view.updateNow()
-        XCTAssertEqual([inside.isPlayable, outside.isPlayable], [true, true])
         view.pausesWhenInactive = true
         view.inactivePauseRootId = "calm"
-        window.isKeyWindow = false
-        XCTAssertEqual([inside.isPlayable, outside.isPlayable], [false, true])
-        view.inactivePauseRootId = nil
-        XCTAssertEqual([inside.isPlayable, outside.isPlayable], [false, false])
-        window.isKeyWindow = true
-        XCTAssertEqual([inside.isPlayable, outside.isPlayable], [true, true])
+        for window in [window, popup] {
+            window.root.addSubview(view)
+            view.updateNow()
+            for isKey in [true, false, true] {
+                window.isKeyWindow = isKey
+                let plays = isKey || window === popup
+                XCTAssertEqual([inside.isPlayable, outside.isPlayable], [plays, plays], "\(plays) \(isKey)")
+            }
+        }
     }
 
     func testShownOpacityWithoutADesktopSurfaceUsesTheElementsOwnStyle() throws {

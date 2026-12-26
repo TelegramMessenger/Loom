@@ -263,16 +263,11 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
     public var routesKeys = false
     public var routesShortcutKeys = false
     public var textFieldInset: CGFloat = 8
-    var storedPacesHostedStartsWhileScrolling = false
+    let hostedPace = LoomHostedPace()
     public var pacesHostedStartsWhileScrolling: Bool {
-        get { storedPacesHostedStartsWhileScrolling }
-        set { storedPacesHostedStartsWhileScrolling = newValue }
+        get { hostedPace.isOn }
+        set { hostedPace.isOn = newValue }
     }
-    var lastHostedScrollAt: CFTimeInterval = 0
-    var hostedScrollOffset: CGPoint?
-    var hostedScrollSpeed: CGFloat = 0
-    var hostedScrollVelocity = CGPoint.zero
-    var hostedStartRetryScheduled = false
     var nextScrollObserver = 0
     var layerScroll: LoomLayerScrollMotion?
     var liveScrollObservers: [(id: Int, observer: (Element, Bool) -> Void)] = []
@@ -5261,7 +5256,7 @@ public final class LoomView: NSView, LoomRuntimeDelegate, NSTextFieldDelegate, L
         applyingScrollDepth += 1
         defer { applyingScrollDepth -= 1 }
         scrollAppliedWithinListWindow = false
-        if pacesHostedStartsWhileScrolling { noteHostedScroll(e.scrollOffset) }
+        if pacesHostedStartsWhileScrolling { hostedPace.note(e.scrollOffset, at: renderer.hostedStartClock()) }
         guard !runtime.isPreparingLazyRowResource, !retiringLazyRuntime else { return }
         defer { if !LoomFlights.pending.isEmpty { flushFlights() } }
         var updatedPostponed = false

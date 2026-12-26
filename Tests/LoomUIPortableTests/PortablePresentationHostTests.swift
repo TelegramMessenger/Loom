@@ -300,6 +300,11 @@ final class PortablePresentationHostTests: XCTestCase {
         let host = overlay(CGRect(x: 0, y: 200, width: 40, height: 40))
         view.setPresentationHosts([(try element("row", view), host)])
         XCTAssertEqual(player.changes.last, true)
+        window.isKeyWindow = false
+        XCTAssertEqual(player.changes.last, false)
+        player.playsInBackgroundWindow = true
+        view.updateNow()
+        XCTAssertEqual(player.changes.last, true)
         host.isHidden = true
         view.updateNow()
         XCTAssertEqual(player.changes.last, false)

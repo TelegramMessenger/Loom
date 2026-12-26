@@ -464,12 +464,7 @@ enum LoomWindowActivity {
         case .display:
             break
         case .occlusion:
-            view.renderer.dustFrozen = view.freezesWindowParticles
-            guard LoomView.nativeEmojiPlayback || view.renderer.playsInBackgroundWindow else {
-                view.renderer.updateHostedVisibility()
-                return
-            }
-            view.refreshInlinePlayback()
+            view.refreshSpoilerPlayback()
         }
     }
 
