@@ -6,12 +6,12 @@ mod config;
 mod edges;
 mod grid;
 mod image;
-pub use grid::Grid;
-pub use image::{Composer, Image, Masks};
 
 pub use cells::{Analyzer, Table};
 use color::{Rgb, UNIT};
 pub use config::{Config, Glyphs};
+pub use grid::Grid;
+pub use image::{Composer, Image, Masks};
 
 pub const MAX_FINE_CELLS: usize = 4096;
 pub const MAX_FINE_RECTS: usize = 8;

@@ -264,7 +264,9 @@ impl<R: Read> Input<R> {
         for (name, expected, actual) in
             [("coarse", coarse.as_slice(), table.coarse), ("detail", detail.as_slice(), table.detail)]
         {
-            if actual != expected {
+            if actual != expected && counts.is_system_root && actual.len() == expected.len() {
+                counts.changed(actual, expected);
+            } else if actual != expected {
                 let pos = actual.iter().zip(expected).take_while(|(a, b)| a == b).count();
                 return Err(Error::other(format!(
                     "table {index} ({width}x{height} -> {cols}x{rows}), {name} cell {pos}: Swift {:?}, Rust {:?}",
@@ -287,19 +289,44 @@ struct Counts {
     edges: usize,
     images: usize,
     pixels: usize,
+    is_system_root: bool,
+    others: usize,
+    glyphs: usize,
+    tables_changed: usize,
+    step: u8,
+}
+
+impl Counts {
+    fn changed(&mut self, actual: &[Cell], expected: &[Cell]) {
+        self.tables_changed += 1;
+        for (a, b) in actual.iter().zip(expected).filter(|(a, b)| a != b) {
+            self.others += 1;
+            self.glyphs += usize::from((a.glyph, a.mode) != (b.glyph, b.mode));
+            for (x, y) in a.ink.iter().chain(&a.paper).zip(b.ink.iter().chain(&b.paper)) {
+                self.step = self.step.max(x.abs_diff(*y));
+            }
+        }
+    }
 }
 
 fn main() -> Result<()> {
     let mut input = Input(io::stdin().lock());
     let mut analyzer = Analyzer::default();
     let mut composer = Composer::default();
-    let mut counts = Counts::default();
+    let is_system_root = std::env::args().any(|a| a == "--system-root");
+    let mut counts = Counts { is_system_root, ..Counts::default() };
     while !input.0.fill_buf()?.is_empty() {
         input.record(&mut analyzer, &mut composer, &mut counts)?;
     }
-    let Counts { layouts, tables, cells, edges, images, pixels } = counts;
+    let Counts { layouts, tables, cells, edges, images, pixels, others, glyphs, tables_changed, step, .. } = counts;
     if layouts != 1024 || tables < 3500 || cells == 0 || edges == 0 || images < 584 || pixels == 0 {
         return Err(Error::other("incomplete corpus"));
+    }
+    if is_system_root {
+        println!(
+            "With the cube root of this C library {others} of {cells} cells differ, in {tables_changed} tables, {glyphs} of them in the glyph, the largest step is {step} of 255"
+        );
+        return Ok(());
     }
     println!(
         "{layouts} layouts, {tables} table cases, {cells} cells, {edges} edge bytes, {images} images, {pixels} pixels matched"

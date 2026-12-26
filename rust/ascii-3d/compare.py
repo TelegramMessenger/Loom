@@ -86,10 +86,11 @@ def main():
     subprocess.run(["cargo", "build", "--release", "--example", "compare", "-j", "4"], cwd=crate, env=env, check=True)
     rust = out / "target/release/examples" / ("compare.exe" if os.name == "nt" else "compare")
     corpus = out / "tables.bin"
-    corpus.write_bytes(b"")
-    subprocess.run([swift, corpus], check=True)
-    with corpus.open("rb") as stream:
-        subprocess.run([rust], stdin=stream, check=True)
+    for mode in [], ["--system-root"]:
+        corpus.write_bytes(b"")
+        subprocess.run([swift, corpus, *mode], check=True)
+        with corpus.open("rb") as stream:
+            subprocess.run([rust, *mode], stdin=stream, check=True)
 
 
 if __name__ == "__main__":
