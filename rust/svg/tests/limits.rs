@@ -170,3 +170,13 @@ fn style_sheet_steps() {
     let error = compile(&source, &Limits::APP).err().unwrap().message;
     assert!(error.starts_with("style sheets need more than "), "{error}");
 }
+
+#[test]
+fn a_drawing_without_a_view_box_is_measured() {
+    assert_eq!(
+        compile(r#"<svg><path d="M20 0H1000"/></svg>"#, &Limits::APP)
+            .unwrap()
+            .warnings,
+        ["without a viewBox the size is 300 x 150, and the drawing reaches outside"]
+    );
+}

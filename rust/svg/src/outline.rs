@@ -99,12 +99,10 @@ fn is_simple_line(line: &[Point]) -> bool {
 
 impl Content {
     pub(crate) fn transform(&self, index: i32) -> Transform {
-        let i = index as usize * 6;
-        match self
-            .transforms
-            .get(i..i.wrapping_add(6))
-            .filter(|_| index >= 0)
-        {
+        let stored = usize::try_from(index)
+            .ok()
+            .and_then(|i| self.transforms.get(i * 6..i * 6 + 6));
+        match stored {
             Some(t) => Transform::new(
                 t[0].into(),
                 t[1].into(),
