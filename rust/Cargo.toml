@@ -1,3 +1,3 @@
 [workspace]
-members = ["audio-payload", "compiler"]
+members = ["audio-payload", "compiler", "game"]
 resolver = "3"
