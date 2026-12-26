@@ -55,7 +55,7 @@ extension LoomSpellingDictionary {
                 let strip = rules.suffixes.groups[group].strip, following = rules.suffixes.groups[group].following
                 guard !rest.isEmpty || rules.stripsFully && !strip.isEmpty else { continue }
                 let hash = start.followed(by: rules.suffixes.groups[group].tail)
-                if ends(word, rest, group, hash, by: prefixes, &left, &search) { return true }
+                if match(word, rest, group, hash, outer: [], prefixes, &left, &search) { return true }
                 guard !following.isEmpty, spend(following.count, &left) else { continue }
                 var outer: [Int] = []
                 for member in following where rules.suffixes.holds(rules.suffixes.members[member], atEndOf: word, rest) { outer.append(rules.suffixes.members[member]) }
@@ -73,24 +73,39 @@ extension LoomSpellingDictionary {
         }
     }
 
-    private func ends(_ word: [UInt16], _ rest: Range<Int>, _ group: Int, _ hash: SpellingHash, by prefixes: [Int], _ left: inout Int, _ search: inout some SpellingSearch) -> Bool {
-        var steps = 0
+    private func match(_ word: [UInt16], _ rest: Range<Int>, _ group: Int, _ hash: SpellingHash, outer: [Int], _ prefixes: [Int], _ left: inout Int, _ search: inout some SpellingSearch) -> Bool {
+        let isDouble = !outer.isEmpty
+        var steps = 0, pairs: [(inner: Int, suffix: Int)] = []
         while let stem = words.next(hash, &steps, word, rest, rules.suffixes.letters, rules.suffixes.groups[group].strip) {
-            let members = rules.suffixes.groups[group].affixes, set = words.flags(stem)
-            guard spend(members.count * max(1, prefixes.count), &left) else { continue }
-            for member in members {
-                let suffix = rules.suffixes.members[member], affix = rules.suffixes.affixes[suffix]
+            if isDouble && pairs.isEmpty {
+                for member in rules.suffixes.groups[group].leading {
+                    let inner = rules.suffixes.members[member], next = rules.suffixes.affixes[inner].next
+                    for suffix in outer where has(next, rules.suffixes.affixes[suffix].flag) { pairs.append((inner, suffix)) }
+                }
+                if pairs.isEmpty { return false }
+            }
+            let members = rules.suffixes.groups[group].affixes
+            let count = isDouble ? pairs.count : members.count
+            guard spend(count * max(1, prefixes.count), &left) else { continue }
+            let set = words.flags(stem)
+            for index in 0 ..< count {
+                let inner: Int, suffix: Int
+                if isDouble { (inner, suffix) = pairs[index] }
+                else { (inner, suffix) = (-1, rules.suffixes.members[members[members.startIndex + index]]) }
+                let checked = isDouble ? inner : suffix
+                let affix = rules.suffixes.affixes[checked], end = isDouble ? rules.suffixes.affixes[suffix] : nil
                 let isListed = has(set, affix.flag)
-                guard isListed || !prefixes.isEmpty, rules.suffixes.holds(suffix, atEndOf: word, rest) else { continue }
+                guard isListed || !prefixes.isEmpty, rules.suffixes.holds(checked, atEndOf: word, rest) else { continue }
                 if prefixes.isEmpty {
-                    if search.take(SpellingReader.Reading(word: stem, suffix: suffix)) { return true }
+                    if search.take(SpellingReader.Reading(word: stem, suffix: suffix, inner: inner)) { return true }
                     continue
                 }
-                guard affix.crosses else { continue }
+                guard affix.crosses, end?.crosses ?? true else { continue }
                 for prefix in prefixes {
                     let front = rules.prefixes.affixes[prefix]
-                    guard front.crosses, isListed || has(front.next, affix.flag), has(set, front.flag) || has(affix.next, front.flag) else { continue }
-                    if search.take(SpellingReader.Reading(word: stem, prefix: prefix, suffix: suffix)) { return true }
+                    guard front.crosses, isListed || has(front.next, affix.flag),
+                          has(set, front.flag) || has(affix.next, front.flag) || (end.map { has($0.next, front.flag) } ?? false) else { continue }
+                    if search.take(SpellingReader.Reading(word: stem, prefix: prefix, suffix: suffix, inner: inner)) { return true }
                 }
             }
         }
@@ -103,44 +118,12 @@ extension LoomSpellingDictionary {
             for group in rules.suffixes.groups(at: node) {
                 let leading = rules.suffixes.groups[group].leading, strip = rules.suffixes.groups[group].strip
                 guard !leading.isEmpty, spend(1 + leading.count * outer.count, &left), !rest.isEmpty || rules.stripsFully && !strip.isEmpty else { continue }
-                if both(word, rest, group, start.followed(by: rules.suffixes.groups[group].tail), by: outer, prefixes, &left, &search) { return true }
+                if match(word, rest, group, start.followed(by: rules.suffixes.groups[group].tail), outer: outer, prefixes, &left, &search) { return true }
             }
             guard !rest.isEmpty, let next = rules.suffixes.node(after: node, word[rest.upperBound - 1]) else { return false }
             start.remove(word[rest.upperBound - 1])
             (node, rest) = (next, rest.dropLast())
         }
-    }
-
-    private func both(_ word: [UInt16], _ rest: Range<Int>, _ group: Int, _ hash: SpellingHash, by outer: [Int], _ prefixes: [Int], _ left: inout Int, _ search: inout some SpellingSearch) -> Bool {
-        var steps = 0, pairs: [(Int, Int)] = []
-        while let stem = words.next(hash, &steps, word, rest, rules.suffixes.letters, rules.suffixes.groups[group].strip) {
-            if pairs.isEmpty {
-                for member in rules.suffixes.groups[group].leading {
-                    let inner = rules.suffixes.members[member], next = rules.suffixes.affixes[inner].next
-                    for suffix in outer where has(next, rules.suffixes.affixes[suffix].flag) { pairs.append((inner, suffix)) }
-                }
-                if pairs.isEmpty { return false }
-            }
-            guard spend(pairs.count * max(1, prefixes.count), &left) else { continue }
-            let set = words.flags(stem)
-            for (inner, suffix) in pairs {
-                let affix = rules.suffixes.affixes[inner], end = rules.suffixes.affixes[suffix]
-                let isListed = has(set, affix.flag)
-                guard isListed || !prefixes.isEmpty, rules.suffixes.holds(inner, atEndOf: word, rest) else { continue }
-                if prefixes.isEmpty {
-                    if search.take(SpellingReader.Reading(word: stem, suffix: suffix, inner: inner)) { return true }
-                    continue
-                }
-                guard affix.crosses, end.crosses else { continue }
-                for prefix in prefixes {
-                    let front = rules.prefixes.affixes[prefix]
-                    guard front.crosses, isListed || has(front.next, affix.flag),
-                          has(set, front.flag) || has(affix.next, front.flag) || has(end.next, front.flag) else { continue }
-                    if search.take(SpellingReader.Reading(word: stem, prefix: prefix, suffix: suffix, inner: inner)) { return true }
-                }
-            }
-        }
-        return false
     }
 
     func has(_ set: UInt32, _ flag: UInt16) -> Bool { flags.contains(set, flag) }
