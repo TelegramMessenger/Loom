@@ -1406,7 +1406,8 @@ public final class P2World {
             (contacts[$0].bodyA, contacts[$0].bodyB)
         } joint: {
             let joint = joints[$0]
-            if joint.type == .mouse || joint.type == .motor, joint.bodyB >= 0 { sims[joint.bodyB].sleepTime = 0 }
+            if joint.type == .mouse || joint.type == .motor || joint.isDriven, joint.bodyB >= 0 { sims[joint.bodyB].sleepTime = 0 }
+            if joint.isDriven, states[joint.bodyA].flags & BodyFlags.dynamic != 0 { sims[joint.bodyA].sleepTime = 0 }
             return (joint.bodyA, joint.bodyB)
         }
     }
