@@ -1,0 +1,229 @@
+import Foundation
+import LoomCore
+import LoomGeometry
+import LoomUI
+@_spi(LoomDesktop) import LoomTools
+
+func bits(_ x: Double) -> String {
+    let digits = String(x.bitPattern, radix: 16)
+    return "d" + String(repeating: "0", count: 16 - digits.count) + digits
+}
+
+func string(_ s: String) -> String { "s" + Data(s.utf8).base64EncodedString() }
+func list(_ fields: [String]) -> String { "[" + fields.joined(separator: ",") + "]" }
+func rect(_ r: CGRect) -> String { list([r.origin.x, r.origin.y, r.width, r.height].map { bits($0) }) }
+func value(_ v: Value) -> String {
+    switch v {
+    case .null: return "n"
+    case let .bool(b): return b ? "t" : "f"
+    case let .int(i): return "i\(i)"
+    case let .double(d): return bits(d)
+    case let .string(s): return string(s)
+    case let .list(items): return list(items.map(value))
+    case let .record(fields):
+        return "r" + list(fields.sorted { $0.key.utf8.lexicographicallyPrecedes($1.key.utf8) }.map { list([string($0.key), value($0.value)]) })
+    case let .spans(s): return "p" + value(s.asValueList())
+    }
+}
+
+final class FixedMeasure: TextMeasurer {
+    func measureText(_ e: Element, maxWidth: CGFloat) -> CGSize {
+        let text = e.style.spans.isNull ? e.style.text : LoomSpans.plainText(e.style.spans)
+        let columns = max(1, min(1_000_000, Int(min(8_000_000, max(0, maxWidth)) / 8)))
+        let lengths = text.split(separator: "\n", omittingEmptySubsequences: false).map { $0.utf16.count }
+        let rows = lengths.reduce(0) { $0 + max(1, ($1 + columns - 1) / columns) }
+        return CGSize(width: min(columns, lengths.max() ?? 0) * 8, height: min(rows, e.style.lineLimit > 0 ? e.style.lineLimit : rows) * 16)
+    }
+    func imageSize(_ e: Element) -> CGSize { CGSize(width: 16, height: 16) }
+}
+
+final class ProofSurface: LoomViewSurface, LoomSurfaceControls {
+    var controls: LoomSurfaceControls? { self }
+    weak var focused: Element?
+    var secrets = [String: String]()
+    func pinShift(_ e: Element) -> CGFloat { e.parent?.pinnedRow?.row === e ? e.parent?.pinnedRow?.dy ?? 0 : 0 }
+    func openMenu(of e: Element, at local: CGPoint?) -> Bool {
+        guard let owner = e.menuOwner, let action = owner.style.onMenu else { return false }
+        let frame = LoomFocusTraversal.absoluteFrame(e), target = LoomFocusTraversal.absoluteFrame(owner)
+        let x = frame.minX + (local?.x ?? frame.width / 2), y = frame.minY + (local?.y ?? frame.height / 2)
+        let args: [Value] = owner.style.menuPoint ? [.double(x - target.minX),.double(y - target.minY),.double(x),.double(y),.int(-1)] : []
+        session.runtime.perform(action: action, on: owner, arguments: args, directInput: true)
+        return true
+    }
+    func focus(on e: Element) {
+        if let old = focused, old !== e, let action = old.style.onFocus { session.runtime.perform(action: action, on: old, arguments: [.bool(false),.bool(false),.bool(true)]) }
+        if focused !== e, let action = e.style.onFocus { session.runtime.perform(action: action, on: e, arguments: [.bool(true),.bool(true),.bool(true)]) }
+        focused = e
+    }
+    func press(_ key: String) -> Bool {
+        guard let chord = LoomKeyChord(key) else { return false }
+        let name = LoomKeyNames.navigation(chord.keyCode) ?? chord.key
+        let flags = chord.modifiers
+        let modifiers: Value = .record(["shift": .bool(flags.contains(.shift)), "command": .bool(flags.contains(.command)), "control": .bool(flags.contains(.control)), "option": .bool(flags.contains(.option))])
+        if let e = focused, let id = LoomFocusTraversal.fieldId(e), session.runtime.handle("fieldKey", [.string(name),.string(id),.bool(false)]) { return true }
+        _ = session.runtime.handle("key", [.string(name),modifiers,.bool(false)])
+        return true
+    }
+    func type(_ text: String, intoSecretField e: Element) -> Bool {
+        focus(on: e)
+        secrets[e.style.secretField, default: ""] += text
+        return session.runtime.write(.int(secrets[e.style.secretField]?.count ?? 0), to: e)
+    }
+    func select(_ index: Int, in e: Element) -> Bool {
+        guard !e.style.disabled, !e.isInBusySubtree else { return false }
+        if Double(index) != e.style.value { _ = session.runtime.write(.int(index), to: e) }
+        if let action = e.style.onTap { session.runtime.perform(action: action, on: e, arguments: [.int(index)], directInput: true) }
+        return true
+    }
+    func move(_ e: Element, to index: Int) -> String? {
+        guard !e.isInBusySubtree, let (loop,row) = e.reorderableRow, let from = loop.reorderIndex(of: row),
+              loop.movableRange(around: from)?.contains(index) == true else { return "invalid move" }
+        if index == from { return nil }
+        guard session.runtime.moveRow(loop, from: from, to: index) else { return "move refused" }
+        session.runtime.performMove(loop, from: from, to: index)
+        return nil
+    }
+    let session: LoomLayoutSession
+    let measure = FixedMeasure()
+    var inputCaptureHint: String?
+    init(_ request: LoomViewSurfaceRequest) {
+        session = LoomLayoutSession(document: request.document, state: request.state, measurer: measure, environment: request.environment,
+                                    libraries: request.context.libraries, trust: request.trust, maximumElements: request.context.maximumElements,
+                                    visibleRowsOnly: request.context.virtualizesLists)
+    }
+    func wear(_ theme: LoomTheme) {}
+}
+
+private struct TextItem: FlatText {
+    let text: String
+    let size: CGSize
+    let spans: Value
+}
+private struct Palette: FlatTheme {
+    let theme: LoomTheme
+    func color(_ ref: ColorRef?, default token: String) -> LoomColor { theme.color(ref, default: token) }
+    func colorOrNil(_ ref: ColorRef?) -> LoomColor? { theme.colorOrNil(ref) }
+    func resolvedImageScale(fallback: CGFloat) -> CGFloat { 1 }
+    func image(for e: Element, size: CGSize, scale: CGFloat) -> LoomPixelImage? { nil }
+    static func faded(_ c: LoomColor, by opacity: CGFloat) -> LoomColor { c.copy(alpha: c.alpha * opacity) ?? c }
+    static func drawnCorners(_ s: ElementStyle) -> Value? { s.corners.isNull ? nil : s.corners }
+    static func text(_ e: Element, refreshedBy shaper: FixedMeasure?) -> TextItem? {
+        TextItem(text: e.style.text, size: shaper?.measureText(e, maxWidth: e.frame.width) ?? .zero, spans: e.style.spans)
+    }
+    static func prepared(_ vector: LoomVector) -> CGSize { vector.size }
+}
+
+private func color(_ c: LoomColor) -> String { list((LoomTheme.srgbComponents(c) ?? []).map(bits)) }
+private func op(_ command: FlatOp<Palette>) -> String {
+    switch command {
+    case let .fill(r,c,radius,ellipse): return list([ellipse ? "ellipse" : "fill",rect(r),color(c),bits(radius)])
+    case let .drawnFill(r,c,corners): return list(["corners",rect(r),color(c),value(corners)])
+    case let .stroke(r,c,w,radius): return list(["stroke",rect(r),color(c),bits(w),bits(radius)])
+    case let .text(r,t,c,i,a): return list(["text",rect(r),color(c),string(t.text),value(t.spans),bits(t.size.width),bits(t.size.height),bits(i.top),bits(i.leading),bits(i.bottom),bits(i.trailing),string(String(describing: a))])
+    case let .vector(r,v,_,c,t): return list(["vector",rect(r),"b" + Data(v.encoded()).base64EncodedString(),color(c),t.map(color) ?? "n"])
+    case let .image(r,_,mode,scale,opacity,radius): return list(["image",rect(r),string(mode),bits(scale),bits(opacity),bits(radius)])
+    case let .translucent(r,a,ops): return list(["group",rect(r),bits(a),list(ops.map(op))])
+    }
+}
+
+private struct Reader: LoomAccessibilityReader {
+    let hasAdjustables: Bool
+    let readsSensitive = false
+    func pressAction(for e: Element) -> Int32? { e.style.onAccessibilityPress }
+    func isReadable(_ e: Element) -> Bool { e.kind.isFieldInput }
+    func offersTextActions(_ e: Element) -> Bool { false }
+    func styledText(_ e: Element) -> LoomAccessibilityText? {
+        guard !e.style.spans.isNull else { return nil }
+        let text = LoomSpans.parse(e.style.spans)
+        return (text.string as NSString, text.links)
+    }
+    func secretText(_ e: Element) -> String? { nil }
+    func readsParts(of e: Element) -> Bool { true }
+    func shownChoice(_ e: Element) -> Bool { e.style.value != 0 }
+    func shownStep(_ e: Element, count: Int) -> Int { LoomStepSliderGeometry.index(of: e.style.value, count: count) }
+    func shownChart(_ e: Element) -> ChartAccessibility {
+        switch e.kind {
+        case .chartPreview: return ChartAccessibility(range: ChartRange.parse(e.style.chartRange))
+        case .chartLegend: return ChartAccessibility(names: ChartLegendLayout.titles(from: e.style.series))
+        default: return ChartAccessibility(options: ChartOptions.parse(e.style.chartOptions), type: ChartType.parse(e.style.chartType), seriesCount: nil)
+        }
+    }
+    func fieldValue(_ e: Element) -> String? { e.style.secure ? nil : e.style.text }
+}
+
+struct Snapshot {
+    var calls = 0, events = 0
+    mutating func write(_ screen: LoomTestScreen, step: Int, name: String, theme: LoomTheme) {
+        var output = ""
+        func row(_ path: String, _ property: String, _ data: String) {
+            output += "\(step)\t\(path)\t\(property)\t\(data)\n"
+        }
+        row("-", "step", string(name))
+        row("-", "time", bits(screen.test.seconds))
+        let runtime = screen.runtime
+        for (slot, v) in zip(runtime.document.state, runtime.slots) { row("state", string(slot.name), value(v)) }
+        var paths = [ObjectIdentifier: String]()
+        func tree(_ e: Element, _ path: String) {
+            paths[ObjectIdentifier(e)] = path
+            row(path,"kind",string(String(describing: e.kind)))
+            row(path,"id",string(e.style.id))
+            row(path,"key",value(e.key))
+            row(path,"node","i\(e.node)")
+            row(path,"frame",rect(e.frame))
+            row(path,"scroll",list([bits(e.scrollOffset.x),bits(e.scrollOffset.y),bits(e.contentSize.width),bits(e.contentSize.height)]))
+            row(path,"hidden",value(.bool(e.style.hidden)))
+            for (i, child) in e.children.enumerated() { tree(child, path + ".\(i)") }
+        }
+        tree(runtime.root, "@0")
+        var ordinal = 0
+        let palette = Palette(theme: theme), grid = LoomInterfaceScale(percent: 100, backing: 1), measure = FixedMeasure()
+        func display(_ e: Element, _ clip: CGRect) {
+            guard !e.style.hidden, !e.isInactiveAlternative else { return }
+            let r = LoomFocusTraversal.absoluteFrame(e), path = paths[ObjectIdentifier(e)]!
+            if !e.kind.isTransparent, !r.isEmpty, r.intersects(clip) {
+                row(path,"display.\(ordinal)",list([string(String(describing: e.kind)),rect(r),rect(clip),bits(e.style.opacity)]))
+                ordinal += 1
+                var drawing = FlatDrawing<Palette>()
+                drawing.paint(e, e.style, in: r, alpha: 1, roundsImage: true, theme: palette, grid: grid, shaper: measure, skipBackground: false)
+                for item in drawing.ops {
+                    row(path,"display.\(ordinal)",op(item))
+                    ordinal += 1
+                }
+                row(path,"paint.transform",list([e.style.offsetX,e.style.offsetY,e.style.scale,e.style.scaleX,e.style.scaleY,e.style.rotation].map { bits($0) }))
+                for (key, v) in [("image",Value.string(e.style.image)), ("text",.string(e.style.text)), ("matrix",e.style.transform), ("rotation3d",e.style.rotation3D), ("value",.double(e.style.value)), ("scene",e.style.scene3d), ("game",e.style.game), ("series",e.style.series), ("shader",e.style.shader), ("particles",e.style.particles)] where !v.isNull {
+                    row(path,"paint." + key,value(v))
+                }
+            }
+            let next = e.style.clip || e.kind.isScroll ? clip.intersection(r) : clip
+            if !next.isEmpty { for c in Element.stackedByDepth(e.children) { display(c, next) } }
+        }
+        display(runtime.root, CGRect(origin: .zero, size: screen.test.size(for: runtime.document)))
+        let reader = Reader(hasAdjustables: runtime.hasAdjustables)
+        func access(_ e: Element, parent: String) {
+            guard !e.style.hidden, !e.isInactiveAlternative, !LoomAccessibilityRole.isWithheld(e.style.accessibilityRole, readsSensitive: false) else { return }
+            var parent = parent
+            if let role = reader.role(of: e) {
+                let path = paths[ObjectIdentifier(e)]!, spoken = reader.spoken(e, role: role)
+                row(path,"access.parent",parent)
+                row(path,"access.role",string(String(describing: spoken.state ?? role)))
+                row(path,"access.label",string(spoken.label))
+                row(path,"access.value",spoken.value.map(string) ?? "n")
+                row(path,"access.number",spoken.number.map(bits) ?? "n")
+                row(path,"access.on",spoken.isOn.map { value(.bool($0)) } ?? "n")
+                row(path,"access.help",string(spoken.help))
+                row(path,"access.enabled",value(.bool(!e.style.disabled)))
+                if !LoomAccessibilityRole.exposesNestedChildren(named: e.style.accessibilityRole) { return }
+                parent = path
+            }
+            for c in e.children where c.kind.isTransparent || LoomFocusTraversal.isSelected(c) { access(c, parent: parent) }
+        }
+        access(runtime.root, parent: "-")
+        let delta = screen.test.recorded(since: calls, event: events)
+        for (type, entries) in [("call",delta.calls),("event",delta.events)] {
+            for (i,entry) in entries.enumerated() { row(type,"\(i)",list([string(entry.0),list(entry.1.map(value)),entry.2.map(value) ?? "-"])) }
+        }
+        calls += delta.calls.count
+        events += delta.events.count
+        FileHandle.standardOutput.write(Data(output.utf8))
+    }
+}

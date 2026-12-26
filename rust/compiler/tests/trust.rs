@@ -91,3 +91,21 @@ fn expanding_a_shared_constant_counts_each_use() {
     assert!(message.ends_with("the document takes more than 10000000 steps to compile"), "{message}");
     check(&page(4), Trust::App).unwrap();
 }
+
+#[test]
+fn pure_return_chains_are_bounded() {
+    let page = |count| {
+        let chain = (0..count).map(|i| format!("  if x == {i} {{ return {i} }}\n")).collect::<String>();
+        format!("func f(x) {{\n{chain}  return 0\n}}\nText(str(f(1)))")
+    };
+    let diagnostic = check(&page(20_000), Trust::App).unwrap_err();
+    assert!(diagnostic.ends_with("more than 1024 chained returns in one function"), "{diagnostic}");
+    check(&page(200), Trust::App).unwrap();
+}
+
+#[test]
+fn view_depth_matches_the_parser_limit() {
+    let page = |n| format!("{}Spacer(){}", "VStack { ".repeat(n), " }".repeat(n));
+    check(&page(127), Trust::Untrusted).unwrap();
+    assert_eq!(check(&page(128), Trust::Untrusted).unwrap_err(), "1:1153: nesting deeper than 128 levels");
+}

@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::view::DIRECTION_SLOT;
 use crate::{BinaryOp, Builtin, EachOp, TimerKind, UnaryOp, Value};
 
 use crate::CompileError;
@@ -56,7 +55,8 @@ pub struct Parser {
     enum_names: BTreeSet<String>,
     depth: usize,
     errors: Option<Vec<CompileError>>,
-    environment_direction: Option<Location>,
+    environment_slots: Vec<(String, Location)>,
+    return_chain_too_long: bool,
 }
 
 fn is_named(name: &str) -> bool {
@@ -83,7 +83,8 @@ impl Parser {
             enum_names: BTreeSet::new(),
             depth: 0,
             errors: None,
-            environment_direction: None,
+            environment_slots: Vec::new(),
+            return_chain_too_long: false,
         }
     }
 
@@ -256,10 +257,10 @@ impl Parser {
                 self.next_declaration(start);
             }
         }
-        if let Some(l) = self.environment_direction
-            && !f.state.iter().any(|s| s.0 == DIRECTION_SLOT)
-        {
-            f.state.push((DIRECTION_SLOT.into(), Expr::Literal(Value::Bool(false)), l));
+        for (slot, l) in &self.environment_slots {
+            if !f.state.iter().any(|s| s.0 == *slot) {
+                f.state.push((slot.clone(), Expr::Literal(Value::Bool(false)), *l));
+            }
         }
         f.spans = std::mem::take(&mut self.spans);
         Ok(f)
@@ -598,6 +599,7 @@ impl Parser {
                 f.functions.push(PureFunction { name, params, body, loc: l });
                 return Ok(());
             }
+            Err(failure) if self.return_chain_too_long => return Err(failure),
             Err(failure) => failure,
         };
         (self.p, self.depth) = (saved_p, saved_depth);
@@ -650,6 +652,11 @@ impl Parser {
             let value = self.expr()?;
             bindings.push(PureBinding { name, declared, value, loc: bl });
         }
+        if self.is_ident("if") {
+            let body = self.pure_returns(0)?;
+            self.expect("}")?;
+            return Ok((bindings, body));
+        }
         if self.is_ident("return") {
             self.next();
             let body = self.expr()?;
@@ -662,6 +669,50 @@ impl Parser {
             return Ok((bindings, body));
         }
         Err(self.error("not a pure let/return block"))
+    }
+
+    fn pure_branch(&mut self, chain: usize) -> Result<Expr> {
+        self.expect("{")?;
+        let body = self.pure_returns(chain)?;
+        self.expect("}")?;
+        Ok(body)
+    }
+
+    fn pure_returns(&mut self, mut chain: usize) -> Result<Expr> {
+        let mut choices = Vec::new();
+        let mut ends_block = false;
+        let mut last = loop {
+            chain += 1;
+            if chain > 1024 {
+                self.return_chain_too_long = true;
+                return Err(self.error("more than 1024 chained returns in one function"));
+            }
+            if self.is_ident("return") {
+                self.next();
+                break self.expr()?;
+            }
+            if !self.is_ident("if") {
+                return Err(self.error("not a pure let/return block"));
+            }
+            self.next();
+            choices.push((self.expr()?, self.pure_branch(chain)?));
+            if !self.is_ident("else") {
+                continue;
+            }
+            self.next();
+            ends_block = true;
+            if self.is_ident("if") {
+                continue;
+            }
+            break self.pure_branch(chain)?;
+        };
+        if ends_block && !self.is_symbol("}") {
+            return Err(self.error("not a pure let/return block"));
+        }
+        for (condition, yes) in choices.into_iter().rev() {
+            last = Expr::Ternary(Box::new(condition), Box::new(yes), Box::new(last));
+        }
+        Ok(last)
     }
 
     fn is_qualified_call(&self, offset: usize, imported_only: bool) -> bool {
@@ -1404,9 +1455,14 @@ impl Parser {
                     let field_location = self.loc();
                     self.next();
                     e = match e {
-                        Expr::Ident(name, l) if f == "rtl" && name == "env" => {
-                            self.environment_direction.get_or_insert(l);
-                            Expr::Ident(DIRECTION_SLOT.into(), l)
+                        Expr::Ident(name, l)
+                            if name == "env" && matches!(f.as_str(), "rtl" | "reduceMotion" | "reduceTransparency") =>
+                        {
+                            let slot = format!("env.{f}");
+                            if !self.environment_slots.iter().any(|(name, _)| *name == slot) {
+                                self.environment_slots.push((slot.clone(), l));
+                            }
+                            Expr::Ident(slot, l)
                         }
                         e => Expr::Field(Box::new(e), f, Some(field_location)),
                     };
@@ -1739,11 +1795,12 @@ impl Parser {
                 sub.module_aliases = self.module_aliases.clone();
                 sub.enum_names = self.enum_names.clone();
                 sub.depth = self.depth;
+                sub.environment_slots = self.environment_slots.clone();
                 parts.push(sub.expr()?);
                 if !sub.at_eof() {
                     return Err(sub.error("bad interpolation"));
                 }
-                self.environment_direction = self.environment_direction.or(sub.environment_direction);
+                self.environment_slots = sub.environment_slots;
                 code.clear();
                 in_code = false;
             } else if in_code {

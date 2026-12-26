@@ -399,11 +399,33 @@ impl Codegen<'_> {
                 self.expand_slot(name, arguments, fallback.as_deref(), scope, Some(*loc))
             }
             View::Conditional(cond, then, otherwise) => {
+                let fallback = otherwise.as_deref().unwrap_or_default();
                 if self.unrolling > 0
                     && let Some(c) = self.constant(cond, scope)?
                 {
-                    return self
-                        .views(if c.is_truthy() { then } else { otherwise.as_deref().unwrap_or_default() }, scope);
+                    return self.views(if c.is_truthy() { then } else { fallback }, scope);
+                }
+                let mut prepared = None;
+                if !cond.contains_lambda() {
+                    let before = self.exprs.len();
+                    let mut code = Vec::new();
+                    match self.constant_into(cond, scope, &mut code) {
+                        Ok(Some(c)) if location_of(cond).is_some() => {
+                            let (selected, hidden) =
+                                if c.is_truthy() { (then.as_slice(), fallback) } else { (fallback, then.as_slice()) };
+                            let shown = self.views(selected, scope)?;
+                            if !hidden.is_empty() {
+                                self.views(hidden, scope)?;
+                            }
+                            return Ok(shown);
+                        }
+                        Ok(None)
+                            if !self.fold_exceeded && before == self.exprs.len() && code.len() <= super::CODE_LIMIT =>
+                        {
+                            prepared = Some(code)
+                        }
+                        _ => {}
+                    }
                 }
                 let then_children = self.views(then, scope)?;
                 let mut children = vec![self.add(Node::new(NodeKind::Group, vec![], then_children))];
@@ -411,11 +433,15 @@ impl Codegen<'_> {
                     let else_children = self.views(o, scope)?;
                     children.push(self.add(Node::new(NodeKind::Group, vec![], else_children)));
                 }
-                if let Some(c) = self.constant(cond, scope)? {
+                let condition = if let Some(code) = prepared {
+                    PropValue::Expr(self.intern(code))
+                } else {
+                    self.prop_value(cond, scope)?
+                };
+                if let PropValue::Constant(c) = &condition {
                     let pick = if c.is_truthy() { children.first() } else { children.get(1) };
                     return Ok(pick.map(|&p| self.nodes[p as usize].children.clone()).unwrap_or_default());
                 }
-                let condition = self.prop_value(cond, scope)?;
                 Ok(vec![self.add(Node::new(
                     NodeKind::Conditional,
                     vec![Prop::new(PropKey::Condition, condition)],
@@ -672,6 +698,31 @@ impl Codegen<'_> {
         let mut props: Vec<Prop> = Vec::new();
         let mut child_indices: Vec<i32> = Vec::new();
         let mut plain = args.clone();
+        if kind == NodeKind::GlassWave {
+            const LABELS: [&str; 11] =
+                ["amplitude", "animated", "colors", "crests", "disc", "flat", "level", "max", "rest", "seed", "travel"];
+            let mut seen = HashSet::new();
+            let mut fields = Vec::new();
+            for a in &args {
+                let place = a.loc.or(Some(loc));
+                let (Some(label), ArgValue::Expr(e)) = (a.label.as_deref(), &a.value) else {
+                    return Err(error(format!("GlassWave takes labelled values ({})", LABELS.join(", ")), place));
+                };
+                if !LABELS.contains(&label) {
+                    return Err(error(format!("unknown GlassWave argument {label} ({})", LABELS.join(", ")), place));
+                }
+                if !seen.insert(label) {
+                    return Err(error(format!("GlassWave argument {label} is given twice"), place));
+                }
+                if label == "level" {
+                    props.push(Prop::new(PropKey::Value, self.prop_value(e, scope)?));
+                } else {
+                    fields.push((label.to_owned(), e.clone()));
+                }
+            }
+            props.push(Prop::new(PropKey::GlassWave, self.prop_value(&Ast::Record(fields), scope)?));
+            plain.clear();
+        }
         if name == "Pager" {
             props.push(Prop::new(PropKey::Pager, PropValue::Constant(Value::Bool(true))));
             plain.clear();
@@ -1099,7 +1150,7 @@ impl Codegen<'_> {
                 (K::FireTimer, "paused") => put(self, PropKey::Hold)?,
                 (K::FireTimer, "sparksWhilePaused") => put(self, PropKey::Markers)?,
                 (K::CodeField, "count") => put(self, PropKey::Columns)?,
-                (K::TokenField, "tokens") => put(self, PropKey::Steps)?,
+                (K::PieChart, "items") | (K::TokenField, "tokens") => put(self, PropKey::Steps)?,
                 (K::TokenField, "failed") => put(self, PropKey::Markers)?,
                 (K::Waveform, "from") => put(self, PropKey::MinValue)?,
                 (K::Waveform, "to") => put(self, PropKey::MaxValue)?,

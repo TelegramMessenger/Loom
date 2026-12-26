@@ -266,6 +266,7 @@ pub(crate) struct CpsContext {
     return_target: i32,
     return_local: i32,
     helper_depth: usize,
+    in_timer: bool,
 }
 
 impl CpsContext {
@@ -278,6 +279,7 @@ impl CpsContext {
             return_target: -1,
             return_local: -1,
             helper_depth: 0,
+            in_timer: false,
         }
     }
 }
@@ -298,6 +300,7 @@ pub(crate) struct Codegen<'a> {
     expr_index: HashMap<Vec<Instr>, i32>,
     lifted_loops: i32,
     unrolling: usize,
+    uses_focus: bool,
     actions: Vec<Action>,
     action_indices: HashMap<Action, i32>,
     indexed_action_count: usize,
@@ -368,6 +371,9 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
                 | "TimePicker"
                 | "FireTimer"
                 | "ColorPicker"
+                | "GlassWave"
+                | "VoiceBlob"
+                | "PieChart"
         )
     {
         return Ok(());
@@ -386,6 +392,15 @@ fn refuse(kind: Kind, name: &str, loc: Option<Location>) -> Result<()> {
                 | "kerning"
                 | "onSwipe"
                 | "grayscale"
+                | "linear"
+                | "sampling"
+                | "morphRadius"
+                | "flightTarget"
+                | "accessibilityAdjustable"
+                | "renderingMode"
+                | "secretText"
+                | "glyphRange"
+                | "hitShape"
                 | "Span.badge"
                 | "Span.emoji"
                 | "onScrub"
@@ -581,6 +596,7 @@ impl<'a> Codegen<'a> {
             expr_index: HashMap::new(),
             lifted_loops: 0,
             unrolling: 0,
+            uses_focus: false,
             actions: Vec::new(),
             action_indices: HashMap::new(),
             indexed_action_count: 0,
@@ -893,6 +909,9 @@ impl<'a> Codegen<'a> {
         }
         let exprs = std::mem::take(&mut self.exprs);
         state.extend(self.scale_state());
+        if self.uses_focus {
+            state.push(StateSlot { name: "$focusedField".into(), initial: Value::string("") });
+        }
         let mut document = Document {
             title: file.title.as_str().into(),
             state,

@@ -1,0 +1,177 @@
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+OUT = ROOT.parent / "out"
+DEMO = ROOT / "Tests/Fixtures/demos"
+
+
+def smoke():
+    yield from sorted(DEMO.glob("*.loom"))
+    yield ROOT / "Devkit/Templates/widget/counter.loom"
+    yield ROOT / "Tests/Fixtures/format/format.v9.loomb"
+    yield ROOT / "Devkit/desktop/demo/welcome.loom"
+    yield ROOT / "Devkit/desktop/demo/input.loom"
+
+
+def telegram(repo, folder):
+    resources = repo / "packages/LoomTelegram/Sources/LoomTelegram/Resources"
+    profile = folder / "profile"
+    profile.mkdir(parents=True, exist_ok=True)
+    libraries = []
+    for library in json.loads((resources / "TelegramLibraries.json").read_text()):
+        if library.get("scope") == "host":
+            continue
+        prefix = library["name"] + "."
+        for function in library["functions"]:
+            if not function["name"].startswith(prefix):
+                function["name"] = prefix + function["name"]
+            names = function.setdefault("parameters", [])
+            function.setdefault("optional", 0)
+            if "sensitive" in library:
+                function.setdefault("sensitive", library["sensitive"])
+            if "parameterTypes" in function:
+                function["parameterDetails"] = [
+                    dict(name=n, type=t.rstrip("?"), nullable=t.endswith("?"))
+                    for n, t in zip(names, function["parameterTypes"])
+                ]
+        name = f"library-{len(libraries)}.json"
+        (profile / name).write_text(json.dumps(library, ensure_ascii=False))
+        libraries.append(name)
+    contracts = json.loads((resources / "contracts.json").read_text())["contracts"]
+    core = (resources / "prelude.loom").read_text() + "\n"
+
+    def component(name):
+        return contracts.get(name, {}).get("component", name)
+
+    for name, spec in sorted(contracts.items()):
+        if not spec.get("base"):
+            continue
+        params = spec["parameters"]
+        keys = [re.split("[ =:]", param)[0] for param in params]
+        args = [spec.get("map", {}).get(key, key) + ": " + key for key in keys]
+        if spec.get("variant"):
+            args.append("variant: ." + spec["variant"])
+        call = component(spec["base"]) + "(" + ", ".join(args) + ")"
+        if spec.get("content"):
+            call += " { content }"
+        core += f"component {component(name)}({', '.join(params)}) {{ {call} }}\n"
+    for family in sorted((resources / "families").glob("*.loom")):
+        core += "\n//@family " + family.stem + "\n" + family.read_text()
+    (profile / "prelude.loom").write_text(core)
+    (profile / "profile.json").write_text(json.dumps(dict(name="Telegram", prelude="prelude.loom", libraries=libraries)))
+    shutil.copytree(resources / "modules", profile / "modules", dirs_exist_ok=True)
+    pages = []
+    for pattern in ("*/Sources/Loom", "*/Sources/*/Loom"):
+        for source in sorted((repo / "packages").glob(pattern)):
+            dest = folder / source.relative_to(repo)
+            for path in source.rglob("*"):
+                if not path.is_file() or path.suffix not in (".loom", ".json", ".svg"):
+                    continue
+                target = dest / path.relative_to(source)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)
+                if path.parent == source and page(path):
+                    pages.append(target)
+    return sorted(pages)
+
+
+def page(path):
+    return path.suffix in (".loom", ".loomb") and not path.name.endswith((".mock.loom", ".test.loom"))
+
+
+def local(swift, folder):
+    generated = folder / "generated"
+    subprocess.run([swift, "generate", generated], check=True)
+    for item in sorted(generated.glob("*.loom")):
+        yield item
+    for name in sorted(subprocess.check_output(["git", "ls-files", "*.loom", "*.loomb"], cwd=ROOT, text=True).splitlines()):
+        source = ROOT / name
+        if not page(source):
+            continue
+        if "LoomLayoutBench/Scenes/Scenarios/" in name:
+            target = generated / source.name
+            shutil.copyfile(source, target)
+            yield target
+        else:
+            yield source
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("selection", choices=["smoke", "local", "telegram", "all"])
+    parser.add_argument("--telegram", type=Path)
+    parser.add_argument("--swift", type=Path, default=OUT / "swift/release/loom-runtime-record")
+    parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--compare", type=Path, default=OUT / "rust/release/loom-runtime-proof")
+    parser.add_argument("--retry", action="store_true")
+    args = parser.parse_args()
+    os.environ.update(TZ="UTC", LC_ALL="C")
+    base = OUT / "proof" / args.selection
+    base.mkdir(parents=True, exist_ok=True)
+    cases = []
+    if args.selection == "smoke":
+        cases.extend(smoke())
+    if args.selection in ("local", "all"):
+        cases.extend(local(args.swift, base))
+    if args.selection in ("telegram", "all"):
+        if not args.telegram:
+            parser.error("supply --telegram CHECKOUT")
+        cases.extend(telegram(args.telegram, base / "telegram"))
+    manifest = base / "results.jsonl"
+    passed = set()
+    if args.retry and manifest.exists():
+        passed = {item["page"] for item in map(json.loads, manifest.read_text().splitlines()) if item["same"]}
+    print(len(cases), "inputs", flush=True)
+
+    def check(pair):
+        index, path = pair
+        env = os.environ.copy()
+        if base / "telegram" in path.parents:
+            env["LOOM_PROOF_PROFILE"] = str(base / "telegram/profile")
+        bundle = base / "bundles" / str(index)
+        result = dict(page=str(path), bundle=str(bundle), recorded=False, same=False)
+        if str(path) in passed and (bundle / "name").read_text() == str(path):
+            return dict(result, recorded=True, same=True)
+        try:
+            if path.name == "counter.loom" and (path.parent / "host.json").exists():
+                target = base / "widget" / path.name
+                target.parent.mkdir(exist_ok=True)
+                for sibling in path.parent.glob("counter.*"):
+                    shutil.copyfile(sibling, target.parent / sibling.name)
+                shutil.copyfile(path.parent / "host.json", target.with_suffix(".libraries.json"))
+                path = target
+            subprocess.run([args.swift, "prepare", path, bundle], env=env, capture_output=True, check=True, timeout=120)
+            subprocess.run([args.compare, args.swift, args.candidate or args.swift, bundle], env=env, capture_output=True, check=True, timeout=180)
+            result.update(same=True, recorded=True)
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
+            result["error"] = (error.stderr or str(error).encode()).decode(errors="replace")[:2000]
+            if error.cmd[0] == args.compare:
+                try:
+                    subprocess.run([args.swift, "record", bundle], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True, timeout=180)
+                    result["recorded"] = True
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                    pass
+        return result
+
+    same = recorded = 0
+    with manifest.open("w") as results, ThreadPoolExecutor(max_workers=2) as workers:
+        for item in workers.map(check, enumerate(cases)):
+            print(json.dumps(item), file=results, flush=True)
+            same += item["same"]
+            recorded += item["recorded"]
+            if not item["same"]:
+                print(item["page"], item["error"][:220], flush=True)
+    print(f"{recorded} of {len(cases)} pages recorded, {same} of {len(cases)} pages the same")
+    return int(same != len(cases))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -4,7 +4,7 @@ use crate::{
 
 use super::{Codegen, CpsContext, CpsWorkItem, MAX_LOCALS, Result, Scope, error};
 use crate::libraries::FunctionKind;
-use crate::syntax::{Expr as Ast, Location, Stmt, TimerBinding};
+use crate::syntax::{Expr as Ast, Location, Stmt};
 
 const MAX_GENERATED_ACTIONS: usize = 4096;
 
@@ -374,6 +374,15 @@ impl Codegen<'_> {
         error(format!("more than {MAX_LOCALS} locals in scope"), Some(loc))
     }
 
+    pub(super) fn timed_ops(&mut self, body: &[Stmt], scope: &Scope, ctx: CpsContext) -> Result<Vec<ActionOp>> {
+        let timed = CpsContext { helper_depth: ctx.helper_depth, in_timer: true, ..CpsContext::new() };
+        if needs_cps(body) {
+            Ok(vec![ActionOp::Jump { action: self.enqueue_action(body, &scope.child(), timed)? }])
+        } else {
+            self.compile_cps_raw(body, &scope.child(), timed)
+        }
+    }
+
     fn compile_cps_raw(&mut self, statements: &[Stmt], scope: &Scope, ctx: CpsContext) -> Result<Vec<ActionOp>> {
         let mut ops = Vec::new();
         let mut scope = scope.clone();
@@ -381,6 +390,9 @@ impl Codegen<'_> {
         while let Some((s, tail)) = rest.split_first() {
             rest = tail;
             match s {
+                Stmt::Local { value: Ast::Await { loc, .. }, .. } | Stmt::Await { loc, .. } if ctx.in_timer => {
+                    return Err(error("await is not allowed in a timer", Some(*loc)));
+                }
                 Stmt::Local {
                     name,
                     value: Ast::Await { name: function, args, timeout, loc: call_loc },
@@ -527,44 +539,20 @@ impl Codegen<'_> {
                     scope = inner;
                 }
                 Stmt::Timer { kind, key, delay, binding, body, loc } => {
-                    if contains_await(delay) || key.as_ref().is_some_and(contains_await) || needs_cps(body) {
+                    if contains_await(delay) || key.as_ref().is_some_and(contains_await) {
                         return Err(error("await is not allowed in a timer", Some(*loc)));
                     }
-                    if let TimerBinding::Local { name, mutable } = binding {
-                        if scope.local_count() >= MAX_LOCALS {
-                            return Err(Self::locals_error(*loc));
-                        }
-                        let slot = scope.local_count();
+                    let slot = scope.local_count();
+                    let (op, next) =
+                        self.timer_operation(*kind, key.as_ref(), delay, binding, body, &scope, Some(ctx), *loc)?;
+                    scope = next;
+                    if let ActionOp::Timer { kind, key, delay, target: TimerTarget::Bind, ops: inner } = op {
                         ops.push(ActionOp::SetLocal {
                             index: slot,
                             expr: self.expr_ref(&Ast::Literal(Value::Null), &scope)?,
                         });
-                        let inner = scope.child();
-                        inner.bind_local(name, *mutable);
-                        scope = inner;
-                        let (op, next) = self.timer_operation(
-                            *kind,
-                            key.as_ref(),
-                            delay,
-                            &TimerBinding::Discard,
-                            body,
-                            &scope,
-                            *loc,
-                        )?;
-                        scope = next;
-                        if let ActionOp::Timer { kind, key, delay, ops: inner, .. } = op {
-                            ops.push(ActionOp::Timer {
-                                kind,
-                                key,
-                                delay,
-                                target: TimerTarget::Local(slot),
-                                ops: inner,
-                            });
-                        }
+                        ops.push(ActionOp::Timer { kind, key, delay, target: TimerTarget::Local(slot), ops: inner });
                     } else {
-                        let (op, next) =
-                            self.timer_operation(*kind, key.as_ref(), delay, binding, body, &scope, *loc)?;
-                        scope = next;
                         ops.push(op);
                     }
                 }

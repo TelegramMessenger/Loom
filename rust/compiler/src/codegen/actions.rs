@@ -234,7 +234,8 @@ impl Codegen<'_> {
                     ops.push(ActionOp::Emit { name: name.as_str().into(), args });
                 }
                 Stmt::Timer { kind, key, delay, binding, body, loc } => {
-                    let (op, next) = self.timer_operation(*kind, key.as_ref(), delay, binding, body, &scope, *loc)?;
+                    let (op, next) =
+                        self.timer_operation(*kind, key.as_ref(), delay, binding, body, &scope, None, *loc)?;
                     ops.push(op);
                     scope = next;
                 }
@@ -280,6 +281,7 @@ impl Codegen<'_> {
         binding: &TimerBinding,
         body: &[Stmt],
         scope: &Scope,
+        context: Option<super::CpsContext>,
         loc: Location,
     ) -> Result<(ActionOp, Scope)> {
         let delay = self.expr_ref(delay, scope)?;
@@ -307,7 +309,8 @@ impl Codegen<'_> {
                 }
             }
         };
-        let ops = self.action_ops(body, &scope)?;
+        let ops =
+            if let Some(ctx) = context { self.timed_ops(body, &scope, ctx)? } else { self.action_ops(body, &scope)? };
         Ok((ActionOp::Timer { kind, key, delay, target, ops }, scope))
     }
 }
