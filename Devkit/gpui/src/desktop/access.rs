@@ -42,6 +42,8 @@ const MIN_SHRUNK_TEXT: usize = 512;
 
 const SCROLL_BAR_ROLE: u32 = 20;
 
+const WINDOW: NodeId = NodeId(0);
+
 const ACTIONS: [(u32, AccessibleAction); 9] = [
     (PRESS, AccessibleAction::Click),
     (MENU, AccessibleAction::ShowContextMenu),
@@ -617,6 +619,7 @@ fn describe(builder: &mut A11ySubtreeBuilder) {
         tree.ids.clear();
         tree.run_ids.clear();
         tree.stand_ins.clear();
+        builder.parent_node().set_active_descendant(WINDOW);
         let mut runs = vec![];
         for (index, entry) in tree.current.nodes.iter().enumerate() {
             let id = builder.synthetic_node_id(entry.key);
@@ -1210,6 +1213,102 @@ mod tests {
         })
         .unwrap();
         drop(cx);
+        surface::recycle();
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn every_window_tells_the_focused_control_and_hears_keys_with_and_without_typing() {
+        use crate::desktop::{field, media, window};
+        use gpui::{Modifiers, TestAppContext, VisualTestContext, point, px, size};
+
+        thread_local! {
+            static KEYS: Cell<u32> = const { Cell::new(0) };
+            static HAS_FOCUS: Cell<bool> = const { Cell::new(true) };
+        }
+        extern "C" fn frame(width: f32, _: f32, _: f32, _: f64) {
+            if loom_access_active() {
+                let names = if width > 400. { [c"Send", c"Mute"] } else { [c"Decline", c"Answer"] };
+                for (part, name) in names.into_iter().enumerate() {
+                    let flags = if part == 1 && HAS_FOCUS.get() { PRESS | FOCUSED } else { PRESS };
+                    loom_access_node(9, part as u32, sample_info(1, flags), name.into(), c"".into(), c"".into());
+                }
+            }
+        }
+        extern "C" fn mouse(_: u32, _: f32, _: f32, _: u32, _: u32, _: u32) {}
+        extern "C" fn scroll(_: f32, _: f32, _: f32, _: f32, _: bool) {}
+        extern "C" fn key(kind: u32, _: u32, _: u32) {
+            KEYS.set(KEYS.get() + u32::from(kind == 0));
+        }
+        extern "C" fn edited(_: u32, _: u32, _: u32, _: u32, _: char_p::Raw, _: u32, _: u32) {}
+        extern "C" fn place(_: u32, _: u32, _: u32) -> field::LoomHostRect {
+            field::LoomHostRect::default()
+        }
+        extern "C" fn index(_: u32, _: f32, _: f32) -> u32 {
+            u32::MAX
+        }
+        fn activate(cx: &mut VisualTestContext) {
+            cx.update(|window, _| window.activate_window());
+            cx.run_until_parked();
+            assert!(cx.update(|window, _| window.is_window_active()));
+        }
+        fn told(cx: &mut VisualTestContext) -> String {
+            cx.update(|window, cx| {
+                panes::enter(window);
+                TREE.with_borrow_mut(Tree::forget);
+                window.refresh();
+                window.draw(cx).clear(cx);
+                let update = window.last_a11y_tree_update().expect("the tree");
+                let node = |id: NodeId| update.nodes.iter().find(|(at, _)| *at == id).map(|(_, node)| node);
+                let focus = node(update.focus).expect("the focus");
+                let focus = focus.active_descendant().map_or(focus, |id| node(id).expect("the control"));
+                focus.label().map_or_else(|| format!("{:?}", focus.role()), str::to_owned)
+            })
+        }
+
+        let _guard = media::tests::exclusive();
+        window::forget();
+        surface::recycle();
+        window::install_hooks(frame, mouse, scroll, key);
+        field::loom_host_text_input(edited, place, index);
+        let mut cx = TestAppContext::builder().with_text_system(gpui_platform::current_text_system()).build();
+        let mut windows = [(480., "Mute"), (300., "Answer")].map(|(width, name)| {
+            let handle = cx.open_window(size(px(width), px(320.)), window::screen_view);
+            let mut visual = VisualTestContext::from_window(handle.into(), &cx);
+            visual.simulate_accessibility_activation();
+            visual.update(|window, _| window.set_a11y_debug_capture(true));
+            (visual, name)
+        });
+        for (session, offered) in [(0, false), (1, false), (0, false), (2, true), (0, false)] {
+            for (visual, name) in &mut windows {
+                visual.update(|window, cx| {
+                    panes::enter(window);
+                    if offered {
+                        field::loom_host_offer_field(session);
+                    } else {
+                        field::loom_host_field(session, c"a".into(), false, 1, 1, u32::MAX, u32::MAX, 0., 0., 1., 16.);
+                    }
+                    field::attend(window, cx);
+                });
+                activate(visual);
+                assert_eq!(told(visual), *name, "session {session}");
+                visual.simulate_click(point(px(5.), px(5.)), Modifiers::none());
+                visual.deactivate_window();
+                assert!(!visual.update(|window, _| window.is_window_active()));
+                activate(visual);
+                assert_eq!(told(visual), *name, "session {session}, back from another window");
+                HAS_FOCUS.set(false);
+                assert_eq!(told(visual), "Window", "session {session}, no control has the focus");
+                HAS_FOCUS.set(true);
+                KEYS.set(0);
+                visual.simulate_keystrokes("escape");
+                assert_eq!(KEYS.get(), 1, "session {session} of {name}");
+            }
+        }
+        drop(windows);
+        drop(cx);
+        field::reset();
+        window::forget();
         surface::recycle();
     }
 
