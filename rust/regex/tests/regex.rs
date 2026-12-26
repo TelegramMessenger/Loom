@@ -102,6 +102,8 @@ fn stops_when_the_work_is_used_up() {
         assert_eq!(all(text, pattern).len(), count, "{pattern}");
     }
     assert_eq!(all(&(long[..4000].to_string() + "b"), "(a*)*b").len(), 1);
+    let entered = ["(b?)*".repeat(6), "()+".repeat(20), "c|a".to_string()].concat();
+    assert_eq!(all(&long[..696], &entered).len(), 37);
 }
 
 #[test]

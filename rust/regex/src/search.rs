@@ -96,9 +96,10 @@ impl Cost {
             Node::Group(index, body) if *index <= MAX_GROUPS => Cost::new(body).with(0, 2, 2),
             Node::Group(_, body) => Cost::new(body),
             Node::Repeat(body, least, most) => {
+                let entry = usize::from(*least > 0 && body.can_be_empty());
                 let body = Cost::new(body);
                 let times = most.unwrap_or((*least).max(1));
-                let (pushes, steps) = most.map_or((2, 1), |most| (2 * (most - least), 2 * (most - least)));
+                let (pushes, steps) = most.map_or((2, 1 + entry), |most| (2 * (most - least), 2 * (most - least)));
                 Cost { classes: body.classes * times, pushes: body.pushes * times, steps: body.steps * times }
                     .with(0, pushes, steps)
             }

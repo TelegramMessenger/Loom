@@ -269,6 +269,21 @@ def heavy():
                 yield line("f", source, sample, rng.choice([1, 2, 64]), rng.randrange(3))
 
 
+def loops():
+    sources = ["(b?)*" * 6 + "()+" * 20 + "c|a", "(b?)*" * 5 + "(b?)+" * 10 + "c|a"]
+    for _ in range(200):
+        source, length = "", rng.randrange(12, 112)
+        while len(source) < length:
+            source += rng.choice(["()", "(a?)", "(b?)", "(b*)", "(|a)", r"(\b)", "(a|b?)", "(b?c?)", "((b?)+)"]) + rng.choice(["+", "+", "*", "{1,}", "{2,}"])
+        sources.append(source + rng.choice(["c|a", "(c|a)", "c", ""]))
+    for source in sources:
+        most = 65536 // (len(source) + 1) - 1
+        for size in (most, most * 3 // 4, most // 2, 414, 696):
+            for part in ("a", "ab", "aЖ"):
+                sample = (part * size).encode()[:size].decode(errors="ignore")
+                yield line("f", source, sample, 64, rng.randrange(3))
+
+
 def limits():
     for source in ("a" * 128, "a" * 129, "é" * 64, "é" * 65, "a{126}", "a{127}", "a{128}", "a{129}", "(a{10}){12}", "(a{10}){13}", "a{0}", "a{0,0}", "a{,2}", "a{2,1}", "a{99999999999999999999}",
                    "(" * 16 + "a" + ")" * 16, "(" * 17 + "a" + ")" * 17, "(a)" * 8, "(a)" * 9, "(a)" * 10, "[" + "ab" * 63 + "]", "a?" * 64, "a*" * 64, "(a*)*" * 25, "()*" * 42, "a**", "a|" * 64, "", "|", "()", "[]", "[^]", "[]a]", "a{1}{2}", r"\b*", "^*", "\\"):
@@ -304,9 +319,9 @@ def show(case, answers):
 
 failures = 0
 with concurrent.futures.ThreadPoolExecutor(4) as pool:
-    for name, cases in (("written", written()), ("limits", limits()), ("random", generated(args.cases)), ("heavy", heavy()), ("categories", categories())):
+    for name, cases in (("written", written()), ("limits", limits()), ("random", generated(args.cases)), ("heavy", heavy()), ("loops", loops()), ("categories", categories())):
         cases = list(cases)
-        parts = [cases[at:at + 20000] for at in range(0, len(cases), 20000)]
+        parts = [cases[at:at + 2000] for at in range(0, len(cases), 2000)]
         answers = [[answer for part in pool.map(lambda part: ask(program, part), parts) for answer in part] for program in programs]
         wrong = [index for index in range(len(cases)) if answers[0][index] != answers[1][index]]
         if name == "categories" and wrong:
