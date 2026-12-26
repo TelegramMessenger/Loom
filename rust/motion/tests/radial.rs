@@ -31,6 +31,70 @@ fn names_of_glyphs_match_the_states_of_the_host() {
     assert_eq!(Glyph::named("unknown", Some(7)), Glyph::None);
 }
 
+fn track(from: f64, start: f64, delay: f64, duration: f64) -> RingTrack {
+    RingTrack { from, to: 0.0, start, delay, duration, curve: RingCurve::Linear }
+}
+
+#[test]
+fn an_instant_change_waits_for_its_delay() {
+    let track = track(1.0, 10.0, 2.0, 0.0);
+    assert_eq!((track.value(11.0), track.is_finished(11.0)), (1.0, false));
+    assert_eq!((track.value(12.0), track.is_finished(12.0)), (0.0, true));
+}
+
+#[test]
+fn a_finished_track_gives_its_exact_target() {
+    let track = track(1.0, 100.0, 0.0, 0.3);
+    assert_eq!(track.value(track.end()), 0.0);
+    assert_near(track.value(100.15), 0.5, 1e-10);
+}
+
+fn same(a: &[f64], b: &[f64]) -> bool {
+    a.iter().map(|number| number.to_bits()).eq(b.iter().map(|number| number.to_bits()))
+}
+
+#[test]
+fn a_model_that_went_through_its_numbers_moves_on_in_the_same_way() {
+    let glyphs = [Glyph::Remote, Glyph::Fetching, Glyph::Icon(2), Glyph::Play, Glyph::Fetching, Glyph::Remote];
+    for (animated, reduced) in [(true, false), (true, true), (false, false)] {
+        let mut model = RadialProgress::default();
+        let mut copy = model;
+        for step in 0..240 {
+            let time = f64::from(step) / 60.0;
+            if step % 17 == 0 {
+                let next = state(glyphs[step as usize / 17 % glyphs.len()], f64::from(step) / 240.0);
+                model.set(next, animated, time, reduced);
+                copy.set(next, animated, time, reduced);
+            }
+            model.advance(time);
+            copy.advance(time);
+            copy = RadialProgress::from_numbers(&copy.numbers()).unwrap();
+            assert!(same(&model.numbers(), &copy.numbers()));
+            for (frame, other) in model.frames(time).iter().zip(copy.frames(time).iter()) {
+                assert!(same(&frame.numbers(), &other.numbers()));
+            }
+        }
+    }
+}
+
+#[test]
+fn numbers_that_are_no_model_are_refused() {
+    let whole = flowing().numbers();
+    assert!(RadialProgress::from_numbers(&whole).is_some());
+    for (place, wrong) in [(7, -1.0), (7, 0.5), (7, f64::NAN), (7, 1e300), (14, -2.0), (14, f64::NAN)] {
+        let mut numbers = whole;
+        numbers[place] = wrong;
+        assert!(RadialProgress::from_numbers(&numbers).is_none());
+    }
+    for track in 0..5 {
+        for wrong in [-1.0, 1.5, 5.0, f64::NAN, f64::INFINITY] {
+            let mut numbers = whole;
+            numbers[32 + track * RingTrack::NUMBERS] = wrong;
+            assert!(RadialProgress::from_numbers(&numbers).is_none());
+        }
+    }
+}
+
 #[test]
 fn a_download_flows_into_the_ring_and_settles_on_its_progress() {
     let mut model = flowing();

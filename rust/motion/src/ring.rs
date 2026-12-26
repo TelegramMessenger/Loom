@@ -57,6 +57,34 @@ impl RingTrack {
     }
 }
 
+impl RingTrack {
+    pub const NUMBERS: usize = 8;
+
+    pub fn from_numbers(numbers: &[f64; Self::NUMBERS]) -> Option<Option<Self>> {
+        let &[curve, from, to, start, delay, duration, a, b] = numbers;
+        let curve = match curve {
+            0.0 => return Some(None),
+            1.0 => RingCurve::Linear,
+            2.0 => RingCurve::EaseOut,
+            3.0 => RingCurve::EaseInOut,
+            4.0 => RingCurve::Hermite(a, b),
+            _ => return None,
+        };
+        Some(Some(Self { from, to, start, delay, duration, curve }))
+    }
+
+    pub fn numbers(track: Option<&Self>) -> [f64; Self::NUMBERS] {
+        let Some(track) = track else { return [0.0; Self::NUMBERS] };
+        let (curve, a, b) = match track.curve {
+            RingCurve::Linear => (1.0, 0.0, 0.0),
+            RingCurve::EaseOut => (2.0, 0.0, 0.0),
+            RingCurve::EaseInOut => (3.0, 0.0, 0.0),
+            RingCurve::Hermite(a, b) => (4.0, a, b),
+        };
+        [curve, track.from, track.to, track.start, track.delay, track.duration, a, b]
+    }
+}
+
 const PROGRESS_DURATION: f64 = 0.2;
 const ALPHA_DURATION: f64 = 0.22;
 const HANDOFF_DURATION: f64 = 0.3;
@@ -79,6 +107,14 @@ pub(crate) struct Fetching {
 }
 
 impl RingMotion {
+    pub(crate) fn restored(
+        [alpha, shown_progress, target_progress]: [f64; 3],
+        progress_track: Option<RingTrack>,
+        alpha_track: Option<RingTrack>,
+    ) -> Self {
+        Self { target_progress, shown_progress, alpha, progress_track, alpha_track }
+    }
+
     pub fn shown_progress(&self) -> f64 {
         self.shown_progress
     }

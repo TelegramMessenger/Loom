@@ -1,6 +1,8 @@
 #![allow(unsafe_code)]
 
-use crate::{DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, find, free, read, spelling};
+use crate::{
+    DONE, FAILED, FAILED_ANSWER, LoomBridgeAnswer, REFUSED, find, free, radial, read, spelling,
+};
 use std::{
     mem::forget,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -40,13 +42,21 @@ fn lend_mut<T: Number, R>(
     length: usize,
     work: impl FnOnce(Option<&mut [T]>) -> R,
 ) -> R {
+    if length != 0 && is_whole(data, length) {
+        unsafe { data.write_bytes(0, length) };
+    }
+    lend_written(data, length, work)
+}
+
+fn lend_written<T: Number, R>(
+    data: *mut T,
+    length: usize,
+    work: impl FnOnce(Option<&mut [T]>) -> R,
+) -> R {
     if length == 0 {
         work((!data.is_null()).then_some(&mut []))
     } else {
-        work(is_whole(data, length).then(|| unsafe {
-            data.write_bytes(0, length);
-            slice::from_raw_parts_mut(data, length)
-        }))
+        work(is_whole(data, length).then(|| unsafe { slice::from_raw_parts_mut(data, length) }))
     }
 }
 
@@ -180,6 +190,39 @@ extern "C" fn loom_page_step(id: u64, commands: *const u8, length: usize) -> Loo
 extern "C" fn loom_page_advance(id: u64, commands: *const u8, length: usize) -> LoomBridgeAnswer {
     guard(FAILED_ANSWER, || {
         lend(commands, length, |data| crate::page::step(id, data, false))
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_radial_change(
+    kind: u32,
+    time: f64,
+    glyph: f64,
+    progress: f64,
+    flags: u32,
+    model: *mut f64,
+    length: usize,
+) -> u32 {
+    guard(FAILED, || {
+        lend_written(model, length, |model| {
+            let done =
+                model.and_then(|model| radial::change(kind, [time, glyph, progress], flags, model));
+            done.map_or(REFUSED, |()| DONE)
+        })
+    })
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn loom_radial_frames(
+    kind: u32,
+    time: f64,
+    model: *const f64,
+    count: usize,
+    output: *mut f64,
+    length: usize,
+) -> u32 {
+    fill(model, count, output, length, |model, output| {
+        radial::frames(kind, time, model, output).is_some()
     })
 }
 
@@ -346,6 +389,73 @@ mod tests {
         let start = kept.as_ptr().cast_mut();
         assert!(!loom_bridge_read(answer.id, start, 4));
         assert!(loom_bridge_free(answer.id));
+    }
+
+    #[test]
+    fn a_model_is_changed_in_place_and_refused_as_a_whole() {
+        const LENGTH: usize = loom_motion::RadialProgress::NUMBERS;
+        let mut model = [7.0; LENGTH];
+        let place = model.as_mut_ptr();
+        let start = |model, length| loom_radial_change(0, 0.0, 0.0, 0.0, 0, model, length);
+        for length in [0, 1, LENGTH - 1, usize::MAX] {
+            assert_eq!(start(place, length), REFUSED);
+        }
+        assert_eq!(start(null_mut(), LENGTH), REFUSED);
+        assert_eq!(start(place.wrapping_byte_add(1), LENGTH - 1), REFUSED);
+        assert_eq!(model, [7.0; LENGTH]);
+        assert_eq!(start(model.as_mut_ptr(), LENGTH), DONE);
+        let made = model;
+        for (kind, glyph) in [
+            (3, 0.0),
+            (u32::MAX, 0.0),
+            (2, -1.0),
+            (2, 0.5),
+            (2, f64::NAN),
+        ] {
+            let state = loom_radial_change(kind, 1.0, glyph, 0.5, 2, model.as_mut_ptr(), LENGTH);
+            assert_eq!((state, model), (REFUSED, made));
+        }
+        let set = loom_radial_change(2, 1.0, 2.0, 0.5, 2, model.as_mut_ptr(), LENGTH);
+        assert!(set == DONE && model != made);
+    }
+
+    #[test]
+    fn frames_go_only_into_a_buffer_of_their_size() {
+        const LENGTH: usize = loom_motion::RadialProgress::NUMBERS;
+        const FRAME: usize = loom_motion::Frame::NUMBERS;
+        let mut model = [0.0; LENGTH];
+        let mut frames = [7.0; 7 * FRAME];
+        let start = loom_radial_change(0, 0.0, 0.0, 0.0, 0, model.as_mut_ptr(), LENGTH);
+        let set = loom_radial_change(2, 1.0, 1.0, 0.5, 2, model.as_mut_ptr(), LENGTH);
+        assert_eq!((start, set), (DONE, DONE));
+        let mut ask = |kind, model: &[f64], length| {
+            let place = frames.as_mut_ptr();
+            let state = loom_radial_frames(kind, 1.1, model.as_ptr(), model.len(), place, length);
+            (
+                state,
+                frames.chunks(FRAME).filter(|frame| frame[0] == 1.0).count(),
+            )
+        };
+        for kind in [0, 1] {
+            assert_eq!(ask(kind, &model, FRAME), (DONE, 1));
+            for length in [0, 1, FRAME - 1, FRAME + 1, 2 * FRAME] {
+                assert_eq!(ask(kind, &model, length).0, REFUSED);
+            }
+        }
+        assert_eq!(ask(2, &model, 7 * FRAME), (DONE, 2));
+        assert_eq!(ask(2, &model, FRAME).0, REFUSED);
+        assert_eq!(ask(3, &model, FRAME).0, REFUSED);
+        assert_eq!(ask(1, &model[1..], FRAME).0, REFUSED);
+        model[7] = f64::NAN;
+        assert_eq!(ask(1, &model, FRAME).0, REFUSED);
+        model[7] = 1.0;
+        for time in [f64::NAN, f64::INFINITY, -f64::INFINITY] {
+            let (input, output) = (model.as_ptr(), frames.as_mut_ptr());
+            assert_eq!(
+                loom_radial_frames(2, time, input, LENGTH, output, 7 * FRAME),
+                DONE
+            );
+        }
     }
 
     #[test]
