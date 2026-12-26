@@ -1060,6 +1060,7 @@ public final class DesktopStage: LoomWindowSystem {
     private var cancelRest: () -> Void = {}
     private var panes: [ObjectIdentifier: PlacedPane] = [:]
     private var menuPresses: Set<UInt32> = []
+    private var untouchedSelection: String?
     private weak var typedView: LoomHostView?
     private weak var editedView: LoomView?
     private weak var dropEditor: LoomTypesetEditor?
@@ -1867,8 +1868,8 @@ public final class DesktopStage: LoomWindowSystem {
         if name == "tab", modifiers & 14 == 0, !isTyping, !screen.editing, entersPane(back: modifiers & 1 != 0) { return true }
         guard let event = offeredKey ?? key(.keyDown, name, modifiers: modifiers) else { return false }
         if !holdsText { window.applyResponder(for: event) }
-        let before = editor(window.focusedTextInput), selectedBefore = before?.input.selectedText
-        defer { if let now = editor(window.focusedTextInput), now.view === before?.view { offerSelection(of: now, unless: selectedBefore) } }
+        let target = window.focusTarget, before = selectedText(in: editor(window.focusedTextInput))
+        defer { if window.focusTarget === target { offerSelection(in: editor(window.focusedTextInput), unless: before) } }
         return window.send(event)
     }
 
@@ -2103,14 +2104,22 @@ public final class DesktopStage: LoomWindowSystem {
         if kind == 1 || !isHeld, paneTakesMouse(kind, p, button: button, clicks: clicks, modifiers: modifiers) { return true }
         if kind == 1, window.focusTarget is PlacedPane { window.makeFirstResponder(nil) }
         if kind == 1, button == 2, pastesSelection(at: p) { return true }
-        let pressed = kind == 2 && button == 0 ? editor(window.pressedTextInput) : nil
-        defer { pressed.map { offerSelection(of: $0) } }
+        let pressed = editor(window.pressedTextInput)
+        if kind == 1 { untouchedSelection = selectedText() }
+        defer {
+            if kind == 1, selectedText() != untouchedSelection { untouchedSelection = nil }
+            if kind == 2, button == 0 { offerSelection(in: pressed, unless: untouchedSelection) }
+        }
         return window.send(input(kind, p, button: button, clicks: clicks, modifiers: modifiers)) && kind < 3 && !showsMenu
     }
 
-    private func offerSelection(of editor: Editor, unless before: String? = nil) {
-        let selected = editor.input.selectedText
-        if !selected.isEmpty, selected != before, !editor.view.isInSecureTextField { Screen.offerSelection?(selected) }
+    private func selectedText(in editor: Editor? = nil) -> String? {
+        guard let editor else { return Screen.offerSelection == nil ? nil : window.selectedText }
+        return editor.view.isInSecureTextField ? nil : editor.input.selectedText
+    }
+
+    private func offerSelection(in editor: Editor?, unless before: String?) {
+        if let selected = selectedText(in: editor), !selected.isEmpty, selected != before { Screen.offerSelection?(selected) }
     }
 
     private func pastesSelection(at p: CGPoint) -> Bool {

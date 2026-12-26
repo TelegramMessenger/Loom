@@ -26,11 +26,6 @@ final class ListMembersTests: DesktopStageTestCase {
         hold(Desktop.drawsFrames, true) { Desktop.drawsFrames = $0 }
     }
 
-    override func tearDown() {
-        Desktop.leaveStage()
-        super.tearDown()
-    }
-
     private func view(_ source: String) throws -> LoomView {
         LoomView(document: try LoomCompiler.compile(source), context: LoomUIContext(theme: .light, localize: { $0 }), frame: CGRect(origin: .zero, size: Self.size), trust: .app)
     }

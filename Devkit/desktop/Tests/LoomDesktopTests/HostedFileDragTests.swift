@@ -24,7 +24,6 @@ final class HostedFileDragTests: DesktopStageTextTestCase {
 
     override func tearDown() {
         (FileDrag.add, FileDrag.show, Desktop.drawsFrames) = system
-        Desktop.leaveStage()
         super.tearDown()
     }
 

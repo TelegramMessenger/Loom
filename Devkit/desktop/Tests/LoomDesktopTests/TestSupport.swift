@@ -79,6 +79,11 @@ class DesktopStageTestCase: XCTestCase {
         try super.setUpWithError()
         DesktopStage.install()
     }
+
+    override func tearDown() {
+        Desktop.leaveStage()
+        super.tearDown()
+    }
 }
 
 class DesktopStageTextTestCase: DesktopStageTestCase {
@@ -108,12 +113,11 @@ class PictureTestCase: XCTestCase {
     }
 }
 
-class OpenStageTestCase: DesktopStageTestCase {
+class OpenStageTestCase: DesktopStageTextTestCase {
     var window: LoomViewWindow!
     var stage: DesktopStage!
 
     override func tearDown() {
-        Desktop.leaveStage()
         (window, stage) = (nil, nil)
         super.tearDown()
     }
@@ -154,25 +158,22 @@ final class TestSheet: LoomHostView, PaintedPane {
     func scroll(at p: CGPoint, dx: Double, dy: Double, modifiers: UInt32) { log.append("scroll \(Int(p.x)),\(Int(p.y)) \(Int(dy))") }
 }
 
-class HostedEditorTestCase: DesktopStageTextTestCase {
+class HostedEditorTestCase: OpenStageTestCase {
     var size: CGSize { CGSize(width: 400, height: 300) }
-    var window: LoomViewWindow!
-    var stage: DesktopStage!
     var view: LoomView!
     var editor: LoomTypesetEditor!
 
     override func tearDown() {
         editor?.detach()
-        Desktop.leaveStage()
-        (window, stage, view, editor) = (nil, nil, nil, nil)
+        (view, editor) = (nil, nil)
         super.tearDown()
     }
 
     func settle() { stageFrames(size, 4, step: 0.5) }
 
-    func mountEditor(frame: CGRect, attributes: [NSAttributedString.Key: Any]? = nil, extra: [LoomHostView] = [], prepare: (LoomView) -> LoomHostView = { $0 }) throws {
+    func mountEditor(frame: CGRect, attributes: [NSAttributedString.Key: Any]? = nil, extra: [LoomHostView] = [], in shown: LoomViewWindow? = nil, prepare: (LoomView) -> LoomHostView = { $0 }) throws {
         view = LoomView(document: try LoomCompiler.compile("Rect().fillWidth().fillHeight()"), context: LoomUIContext(theme: .light, localize: { $0 }), frame: frame, trust: .app)
-        window = LoomViewWindow(size: size)
+        window = shown ?? LoomViewWindow(size: size)
         extra.forEach { window.root.addSubview($0) }
         window.root.addSubview(prepare(view))
         stage = try DesktopStage(window, title: "Editor")

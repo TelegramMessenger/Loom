@@ -21,7 +21,6 @@ final class WindowFramesStageTests: DesktopStageTestCase {
     override func tearDown() {
         (Desktop.drivesFrames, Desktop.front, Desktop.isHidden, Desktop.frameHost) = (false, nil, loom_window_hidden, Desktop.FrameHost())
         Screen.isWindowActive = isWindowActive
-        Desktop.leaveStage()
         (window, stage) = (nil, nil)
         super.tearDown()
     }
