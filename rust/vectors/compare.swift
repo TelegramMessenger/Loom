@@ -182,7 +182,7 @@ func answer(_ kind: UInt8, _ bytes: [UInt8]) -> [UInt8] {
         return (parser.parse(from: origin, maxPoints: limit, into: &record) ? [61] : [33]) + record.output.bytes
     case UInt8(ascii: "n"):
         var at = 0
-        guard let value = LoomNumberText.read(bytes, at: &at) else { return Array("!\(at)".utf8) }
+        guard let value = LoomNumberText.read(bytes, at: &at) else { return [33] }
         output.double(value)
         output.text("\(at)")
     case UInt8(ascii: "a"):

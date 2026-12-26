@@ -258,7 +258,7 @@ fn answer(kind: u8, bytes: &[u8]) -> Vec<u8> {
             let mut at = 0;
             match read_number(bytes, &mut at) {
                 Some(value) => output.double(value),
-                None => output.0[0] = b'!',
+                None => return b"!".into(),
             }
             write!(output.0, "{at}").unwrap();
         }

@@ -52,3 +52,12 @@ fn numbers_are_the_same_as_their_text() {
         assert_eq!(read(&format!("M{text} 1")).unwrap().1[0][0].to_bits(), number.to_bits(), "{text}");
     }
 }
+
+#[test]
+fn numbers_without_spaces_are_read_at_every_place() {
+    let expected = [[-0.5, 5.0], [-7.25, 1.0], [3.0, 12_345_678.5], [-0.0, 0.25], [2.0, 9.0], [1.5, 0.5]];
+    for place in 0..200 {
+        let data = format!("{}M-.5.5e1-7.25 1e0,3 12345678.5-0 .25+2 9A0 5 0 011.5.5", " ".repeat(place));
+        assert_eq!(read(&data).unwrap(), ("MLLLLL".into(), expected.to_vec()), "{place}");
+    }
+}

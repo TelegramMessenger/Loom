@@ -1,5 +1,5 @@
 use crate::geometry::Point;
-use crate::number::{most, read_number};
+use crate::number::{most, read_long, read_short};
 use std::f64::consts::PI;
 
 pub const MOVE: u8 = 0;
@@ -21,7 +21,7 @@ impl Path {
         if data.len() > MAX_BYTES {
             return None;
         }
-        let room = data.len() / 12;
+        let room = data.len() / 4;
         let mut path = Self { verbs: Vec::with_capacity(room), points: Vec::with_capacity(room) };
         read(data, [0.0, 0.0], usize::MAX, &mut path).map(|()| path)
     }
@@ -72,61 +72,113 @@ impl PathSink for Path {
     }
 }
 
+const BLOCK: usize = 64;
+
 struct Reader<'a, Sink> {
     bytes: &'a [u8],
-    at: usize,
     sink: &'a mut Sink,
+    at: usize,
+    block: usize,
+    starts: u64,
+    next_starts: u64,
 }
 
-impl<Sink: PathSink> Reader<'_, Sink> {
-    #[inline(always)]
-    fn skip_separators(&mut self) {
-        while let Some(&byte) = self.bytes.get(self.at)
-            && (matches!(byte, b' ' | b',' | b'\t' | b'\n' | b'\r') || (Sink::IS_RUNTIME && byte == 0x0c))
-        {
-            self.at += 1;
+impl<'a, Sink: PathSink> Reader<'a, Sink> {
+    fn new(bytes: &'a [u8], sink: &'a mut Sink) -> Self {
+        let mut reader = Self {
+            bytes,
+            sink,
+            at: 0,
+            block: 0,
+            starts: Self::starts_of(bytes, 0),
+            next_starts: Self::starts_of(bytes, BLOCK),
+        };
+        reader.next();
+        reader
+    }
+
+    fn starts_of(bytes: &[u8], block: usize) -> u64 {
+        if block >= bytes.len() {
+            return 0;
         }
+        let mut text = [b' '; BLOCK + 1];
+        let first = block.saturating_sub(1);
+        let known = &bytes[first..bytes.len().min(block + BLOCK)];
+        text[first + 1 - block..][..known.len()].copy_from_slice(known);
+        let mut starts = [0; BLOCK];
+        for index in 0..BLOCK {
+            let (last, byte) = (text[index], text[index + 1]);
+            let goes_on = is_digit_or_dot(byte) & (is_digit_or_dot(last) | (last == b'-') | (last == b'+'));
+            let is_space = (byte == b' ') | (byte == b',') | (byte == b'\t') | (byte == b'\n') | (byte == b'\r');
+            starts[index] = u8::from(!(goes_on | is_space | (Sink::IS_RUNTIME && byte == 0x0c)));
+        }
+        let mut bits = 0;
+        for (index, eight) in starts.as_chunks::<8>().0.iter().enumerate() {
+            bits |= (u64::from_le_bytes(*eight).wrapping_mul(0x0102_0408_1020_4080) >> 56) << (index * 8);
+        }
+        bits
     }
 
     #[inline(always)]
-    fn number(&mut self) -> Option<f64> {
-        let mut next = self.at;
-        let value = read_number(self.bytes, &mut next)?;
-        if Sink::IS_RUNTIME && value.abs() > 1e9 {
-            return None;
+    fn next(&mut self) {
+        while self.starts == 0 {
+            self.block += BLOCK;
+            if self.block >= self.bytes.len() {
+                self.at = self.bytes.len();
+                return;
+            }
+            self.starts = self.next_starts;
+            self.next_starts = Self::starts_of(self.bytes, self.block + BLOCK);
         }
-        self.at = next;
-        self.skip_separators();
-        Some(value)
+        self.at = self.block + self.starts.trailing_zeros() as usize;
+        self.starts &= self.starts - 1;
+    }
+
+    fn go_on_at(&mut self, end: usize) {
+        while self.at < end {
+            self.next();
+        }
+        if self.at > end && is_digit_or_dot(self.bytes[end]) {
+            if self.at < self.bytes.len() {
+                self.starts |= 1 << (self.at - self.block);
+            }
+            self.at = end;
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn long_number(&mut self) -> Option<f64> {
+        let (value, end) = read_long(self.bytes, self.at)?;
+        self.go_on_at(end);
+        (!Sink::IS_RUNTIME || value.abs() <= 1e9).then_some(value)
+    }
+
+    #[inline(always)]
+    fn numbers<const COUNT: usize>(&mut self) -> Option<[f64; COUNT]> {
+        let mut values = [0.0; COUNT];
+        for value in &mut values {
+            let short = self.bytes.get(self.at..).and_then(|rest| read_short(rest.first_chunk()?));
+            *value = match short {
+                Some((value, _)) => {
+                    self.next();
+                    value
+                }
+                None => self.long_number()?,
+            };
+        }
+        Some(values)
     }
 
     fn flag(&mut self) -> Option<bool> {
-        let value = match self.bytes.get(self.at) {
-            Some(b'0') => false,
-            Some(b'1') => true,
-            _ => return None,
-        };
-        self.at += 1;
-        self.skip_separators();
-        Some(value)
+        let flag = self.bytes.get(self.at).filter(|flag| matches!(flag, b'0' | b'1'))?;
+        self.go_on_at(self.at + 1);
+        Some(*flag == b'1')
     }
+}
 
-    #[inline(always)]
-    fn coordinate(&mut self, base: f64, is_relative: bool) -> Option<f64> {
-        let value = self.number()?;
-        Some(if is_relative {
-            base + value
-        } else if Sink::IS_RUNTIME {
-            value
-        } else {
-            0.0 + value
-        })
-    }
-
-    #[inline]
-    fn pair(&mut self, base: Point, is_relative: bool) -> Option<Point> {
-        Some([self.coordinate(base[0], is_relative)?, self.coordinate(base[1], is_relative)?])
-    }
+fn is_digit_or_dot(byte: u8) -> bool {
+    (byte.wrapping_sub(b'0') <= 9) | (byte == b'.')
 }
 
 fn reflected(control: Option<Point>, point: Point) -> Point {
@@ -135,14 +187,13 @@ fn reflected(control: Option<Point>, point: Point) -> Point {
 
 pub fn read<Sink: PathSink>(data: &[u8], origin: Point, max_coordinates: usize, sink: &mut Sink) -> Option<()> {
     let first_coordinate = sink.coordinate_count();
-    let mut reader = Reader { bytes: data, at: 0, sink };
+    let mut reader = Reader::new(data, sink);
     let mut command = 0;
     let mut point = origin;
     let mut start = None;
     let mut cubic_control = None;
     let mut quad_control = None;
     let mut is_closed = false;
-    reader.skip_separators();
     loop {
         let Some(&next) = data.get(reader.at) else {
             return (!Sink::IS_RUNTIME || start.is_some()).then_some(());
@@ -152,15 +203,17 @@ pub fn read<Sink: PathSink>(data: &[u8], origin: Point, max_coordinates: usize, 
         }
         if matches!(next | 0x20, b'm' | b'l' | b'h' | b'v' | b'c' | b's' | b'q' | b't' | b'a' | b'z') {
             command = next;
-            reader.at += 1;
-            reader.skip_separators();
+            reader.next();
         } else if command == 0 || command | 0x20 == b'z' {
             return None;
         }
         let is_relative = command >= b'a';
         let kind = command & !0x20;
+        let base = if is_relative { point } else { [if Sink::IS_RUNTIME { -0.0 } else { 0.0 }; 2] };
+        let to = |x: f64, y: f64| [base[0] + x, base[1] + y];
         if kind == b'M' {
-            point = reader.pair(point, is_relative)?;
+            let [x, y] = reader.numbers()?;
+            point = to(x, y);
             reader.sink.move_to(point);
             start = Some(point);
             is_closed = false;
@@ -182,38 +235,48 @@ pub fn read<Sink: PathSink>(data: &[u8], origin: Point, max_coordinates: usize, 
         let (mut next_cubic, mut next_quad) = (None, None);
         match kind {
             b'L' => {
-                point = reader.pair(point, is_relative)?;
+                let [x, y] = reader.numbers()?;
+                point = to(x, y);
                 reader.sink.line_to(point);
             }
             b'H' => {
-                point[0] = reader.coordinate(point[0], is_relative)?;
+                let [x] = reader.numbers()?;
+                point[0] = base[0] + x;
                 reader.sink.line_to(point);
             }
             b'V' => {
-                point[1] = reader.coordinate(point[1], is_relative)?;
+                let [y] = reader.numbers()?;
+                point[1] = base[1] + y;
                 reader.sink.line_to(point);
             }
-            b'C' | b'S' => {
-                let first =
-                    if kind == b'C' { reader.pair(point, is_relative)? } else { reflected(cubic_control, point) };
-                let second = reader.pair(point, is_relative)?;
-                point = reader.pair(point, is_relative)?;
-                reader.sink.cubic_to(first, second, point);
-                next_cubic = Some(second);
+            b'C' => {
+                let [a, b, c, d, e, f] = reader.numbers()?;
+                (next_cubic, point) = (Some(to(c, d)), to(e, f));
+                reader.sink.cubic_to(to(a, b), to(c, d), point);
             }
-            b'Q' | b'T' => {
-                let control =
-                    if kind == b'Q' { reader.pair(point, is_relative)? } else { reflected(quad_control, point) };
-                point = reader.pair(point, is_relative)?;
+            b'S' => {
+                let [a, b, c, d] = reader.numbers()?;
+                let first = reflected(cubic_control, point);
+                (next_cubic, point) = (Some(to(a, b)), to(c, d));
+                reader.sink.cubic_to(first, to(a, b), point);
+            }
+            b'Q' => {
+                let [a, b, c, d] = reader.numbers()?;
+                (next_quad, point) = (Some(to(a, b)), to(c, d));
+                reader.sink.quad_to(to(a, b), point);
+            }
+            b'T' => {
+                let [x, y] = reader.numbers()?;
+                let control = reflected(quad_control, point);
+                (next_quad, point) = (Some(control), to(x, y));
                 reader.sink.quad_to(control, point);
-                next_quad = Some(control);
             }
             b'A' => {
-                let radii = [reader.number()?, reader.number()?];
-                let rotation = reader.number()?;
+                let [rx, ry, rotation] = reader.numbers()?;
                 let (is_large, is_sweep) = (reader.flag()?, reader.flag()?);
-                let end = reader.pair(point, is_relative)?;
-                arc(point, radii, rotation, is_large, is_sweep, end, |segment| match segment {
+                let [x, y] = reader.numbers()?;
+                let end = to(x, y);
+                arc(point, [rx, ry], rotation, is_large, is_sweep, end, |segment| match segment {
                     ArcSegment::Line(to) => reader.sink.line_to(to),
                     ArcSegment::Cubic { first, second, to, continues } => {
                         reader.sink.cubic_to(first, second, to);
