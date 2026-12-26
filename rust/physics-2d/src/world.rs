@@ -15,7 +15,8 @@ use crate::physics_buffer::PhysicsBuffer;
 use crate::physics_world::body_flags::{ALIVE, AWAKE, BULLET, DYNAMIC, FIXED_ROTATION, KINEMATIC, SLEEP_ENABLED};
 use crate::physics_world::{IslandState, contact_flags};
 use crate::shape_bounds::shape_aabb;
-use crate::solver::{Bundle, PointW};
+use crate::solver::{Bundle, Kernels, PointW};
+use crate::step::Profile;
 use crate::types::{BodyDef, BodySim, BodyState, BodyType, Contact, ContactEvent, Shape, ShapeDef, shape_flags};
 
 #[derive(Clone, Copy, Debug)]
@@ -72,6 +73,9 @@ pub struct World {
     pub(crate) body_count: usize,
     pub(crate) awake_body_count: usize,
     pub(crate) step_count: usize,
+    pub(crate) kernels: Kernels,
+    pub(crate) profiling: bool,
+    pub(crate) profile: Profile,
     last_admission_error: Option<&'static str>,
 }
 

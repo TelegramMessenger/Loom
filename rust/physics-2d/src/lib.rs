@@ -28,3 +28,5 @@ pub mod types;
 pub mod world;
 
 pub use contacts::SolverStats;
+pub use solver::Kernels;
+pub use step::Profile;

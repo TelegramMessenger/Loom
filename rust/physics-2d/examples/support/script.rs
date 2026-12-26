@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
+use loom_physics_2d::Kernels;
 use loom_physics_2d::admission::WorldDef;
 use loom_physics_2d::geometry::Geometry;
 use loom_physics_2d::joints::{JointDef, JointType};
@@ -16,6 +17,22 @@ const JOINTS: [JointType; 7] = [
     JointType::Prismatic,
     JointType::Wheel,
 ];
+
+#[cfg(target_arch = "x86_64")]
+#[allow(unsafe_code)]
+pub fn kernels() -> Kernels {
+    let portable = env::var_os("PORTABLE").is_some();
+    if !portable && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
+        unsafe { Kernels::fused() }
+    } else {
+        Kernels::default()
+    }
+}
+
+#[cfg(not(target_arch = "x86_64"))]
+pub fn kernels() -> Kernels {
+    Kernels::default()
+}
 
 pub struct Input<'a> {
     pub words: &'a [u32],

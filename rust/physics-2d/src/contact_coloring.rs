@@ -10,6 +10,13 @@ const SHARED: usize = 20;
 const MOST_POINTS: usize = 2;
 const KEYS: usize = (OVERFLOW + 1) * MOST_POINTS;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Run {
+    pub bundles: usize,
+    pub points: usize,
+    pub apart: bool,
+}
+
 #[derive(Debug)]
 pub struct ContactColoring {
     slots: Vec<i32>,
@@ -110,6 +117,15 @@ impl ContactColoring {
         self.starts[color * MOST_POINTS] as usize..self.starts[(color + 1) * MOST_POINTS] as usize
     }
 
+    pub fn runs(&self, colors: Range<usize>) -> impl Iterator<Item = Run> {
+        let keys = colors.start * MOST_POINTS..colors.end * MOST_POINTS;
+        self.starts[keys.start..=keys.end].windows(2).zip(keys).map(|(ends, key)| Run {
+            bundles: (ends[1] - ends[0]) as usize,
+            points: key % MOST_POINTS + 1,
+            apart: key / MOST_POINTS != OVERFLOW,
+        })
+    }
+
     pub fn color<C: PhysicsContact>(
         &mut self,
         contacts: &mut [C],
@@ -183,6 +199,10 @@ mod tests {
         assert_eq!(coloring.span(4), (6, 2));
         assert_eq!(coloring.span(usize::MAX), (0, 0));
         assert!(coloring.bundles(usize::MAX).is_empty());
+        let runs: Vec<_> = coloring.runs(0..1).chain(coloring.runs(OVERFLOW..OVERFLOW + 1)).collect();
+        let sizes: Vec<_> = runs.iter().map(|run| (run.bundles, run.points)).collect();
+        assert_eq!(sizes, [(2, 1), (1, 2), (0, 1), (2, 2)]);
+        assert!(runs[0].apart && !runs[3].apart);
         for i in 0..5 {
             coloring.place(i, 0);
         }

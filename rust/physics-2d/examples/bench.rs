@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 use std::io;
 use std::time::Instant;
@@ -15,12 +15,17 @@ struct Bench {
     world: World,
     bodies: Vec<i32>,
     times: Vec<u32>,
+    phases: [f64; 6],
 }
 
 impl Bench {
     fn run(&mut self, op: u32, input: &mut Input<'_>) -> bool {
         match op {
-            0 => self.world = World::new(input.settings()),
+            0 => {
+                self.world = World::new(input.settings());
+                self.world.set_kernels(script::kernels());
+                self.world.set_profiling(std::env::var_os("PHASES").is_some());
+            }
             1 => self.bodies.push(self.world.create_body(&input.body())),
             2 => {
                 let body = input.reference(&self.bodies);
@@ -36,6 +41,9 @@ impl Bench {
                 let start = Instant::now();
                 self.world.step(dt, substeps);
                 self.times.push(start.elapsed().as_nanos() as u32);
+                let p = self.world.profile();
+                let phases = [p.pairs, p.collide, p.solve, p.finalize, p.continuous, p.sleep];
+                self.phases.iter_mut().zip(phases).for_each(|(sum, ms)| *sum += ms);
             }
             _ => return false,
         }
@@ -58,5 +66,14 @@ fn main() -> io::Result<()> {
     let (words, result) = script::words()?;
     let mut bench = Bench::default();
     script::records(&words, |op, input| bench.run(op, input))?;
+    if std::env::var_os("PHASES").is_some() {
+        let names = ["pairs", "collide", "solve", "finalize", "continuous", "sleep"];
+        names.iter().zip(bench.phases).for_each(|(name, ms)| print!("{name} {ms:.1} "));
+        println!("ms");
+        let mut held: Vec<_> = bench.world.memory_report().into_iter().filter(|(_, bytes)| *bytes > 65536).collect();
+        held.sort_by_key(|(_, bytes)| std::cmp::Reverse(*bytes));
+        held.iter().for_each(|(name, bytes)| print!("{name} {}K, ", bytes / 1024));
+        println!();
+    }
     script::write(&result, &bench.report())
 }

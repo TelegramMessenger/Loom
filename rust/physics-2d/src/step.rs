@@ -1,4 +1,5 @@
 use std::mem::take;
+use std::time::Instant;
 
 use crate::body_islands::IslandWorld;
 use crate::collision::{AABB_MARGIN, SPECULATIVE_DISTANCE};
@@ -10,9 +11,36 @@ use crate::math::{PI, V2, integrate_rotation, length, length_squared, min, mul_r
 use crate::physics_world::body_flags::{ALIVE, AWAKE, BULLET, DYNAMIC, KINEMATIC, SLEEP_ENABLED};
 use crate::physics_world::contact_flags::{LEFT_OUT, SENSOR, TOUCHING};
 use crate::physics_world::{IslandSim, IslandState};
-use crate::solver::{self, Bundle, PointW, PrepareParams};
+use crate::solver::{self, Bundle, Kernels, PointW, PrepareParams, Restitution, Rows, Solve, Stage};
 use crate::types::{BodyState, shape_flags};
 use crate::world::{Bodies, VelocityStep, World};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Profile {
+    pub pairs: f64,
+    pub collide: f64,
+    pub solve: f64,
+    pub finalize: f64,
+    pub continuous: f64,
+    pub sleep: f64,
+}
+
+impl Profile {
+    pub fn total(&self) -> f64 {
+        self.pairs + self.collide + self.solve + self.finalize + self.continuous + self.sleep
+    }
+}
+
+struct Clock(Option<Instant>);
+
+impl Clock {
+    fn lap(&mut self) -> f64 {
+        self.0.as_mut().map_or(0.0, |last| {
+            let now = Instant::now();
+            now.duration_since(std::mem::replace(last, now)).as_secs_f64() * 1e3
+        })
+    }
+}
 
 const MOVED: u8 = 1;
 const FAST: u8 = 2;
@@ -27,8 +55,13 @@ impl World {
             return;
         }
         self.step_count += 1;
+        let mut clock = Clock(self.profiling.then(Instant::now));
+        let mut profile = Profile::default();
         self.update_pairs();
+        profile.pairs = clock.lap();
         self.collide(dt);
+        profile.collide = clock.lap();
+        self.profile = profile;
         let states = &self.states;
         self.awake.list(states.len(), |i| states[i].flags & (AWAKE | ALIVE) == AWAKE | ALIVE);
         self.awake_body_count = self.awake.len();
@@ -36,13 +69,30 @@ impl World {
             return;
         }
         self.solve(dt, substeps.clamp(1, 16));
+        profile.solve = clock.lap();
         self.finalize(dt);
+        profile.finalize = clock.lap();
         if !self.fast.is_empty() {
             self.continuous();
         }
+        profile.continuous = clock.lap();
         if self.def.enable_sleep {
             self.sleep_islands();
         }
+        profile.sleep = clock.lap();
+        self.profile = profile;
+    }
+
+    pub fn set_profiling(&mut self, profiling: bool) {
+        self.profiling = profiling;
+    }
+
+    pub fn set_kernels(&mut self, kernels: Kernels) {
+        self.kernels = kernels;
+    }
+
+    pub fn profile(&self) -> Profile {
+        self.profile
     }
 
     pub fn step_count(&self) -> usize {
@@ -69,31 +119,31 @@ impl World {
             &mut self.bundle_points,
             PrepareParams { soft, static_soft },
         );
-        let overflow = self.coloring.bundles(OVERFLOW).start;
-        let (colored, rest) = self.bundles.split_at_mut(overflow);
-        let (states, points) = (&mut self.states[..], &mut self.bundle_points[..]);
+        let kernels = self.kernels;
+        let (coloring, awake) = (&self.coloring, self.awake.as_slice());
+        let (bundles, points) = (&mut self.bundles[..], &mut self.bundle_points[..]);
+        let mut contacts = |stage, states: &mut [BodyState]| {
+            kernels.run(stage, coloring, Rows { bundles: &mut *bundles, points: &mut *points }, states)
+        };
+        let states = &mut self.states[..];
         let (joints, active) = (&mut self.joints[..], self.active_joints.as_slice());
-        let awake = self.awake.as_slice();
-        let max_bias = def.contact_push_max_velocity;
+        let push = Stage::Solve(Solve { inv_h, max_bias: def.contact_push_max_velocity, use_bias: true });
+        let relax = Stage::Solve(Solve { inv_h, max_bias: 0.0, use_bias: false });
         for _ in 0..substeps {
             integrate_velocities(states, awake, &self.velocity_steps, 0.25 * PI * inv_h, def.max_linear_speed);
             joint_solver::warm_start(joints, active, states);
-            solver::warm_start(states, rest, points);
-            solver::warm_start(states, colored, points);
+            contacts(Stage::WarmStart, states);
             joint_solver::solve(joints, active, states, true);
-            solver::solve(states, rest, points, inv_h, max_bias, true);
-            solver::solve(states, colored, points, inv_h, max_bias, true);
+            contacts(push, states);
             for &i in awake {
                 let state = &mut states[i as usize];
                 state.dq = integrate_rotation(state.dq, h * state.w);
                 state.dp += h * state.v;
             }
             joint_solver::solve(joints, active, states, false);
-            solver::solve(states, rest, points, inv_h, max_bias, false);
-            solver::solve(states, colored, points, inv_h, max_bias, false);
+            contacts(relax, states);
         }
-        solver::restitution(states, rest, points, def.restitution_threshold);
-        solver::restitution(states, colored, points, def.restitution_threshold);
+        contacts(Stage::Restitution(Restitution { threshold: def.restitution_threshold }), states);
         solver::store_bundles(&mut self.contacts, &self.bundles, &self.bundle_points);
     }
 

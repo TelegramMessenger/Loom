@@ -1,5 +1,4 @@
 use crate::math::{max, min};
-use std::array::from_fn;
 use std::ops::{Add, AddAssign, Div, Mul, Neg, Sub, SubAssign};
 
 pub const LANES: usize = 4;
@@ -12,26 +11,49 @@ pub struct I4(pub [i32; LANES]);
 #[repr(C, align(16))]
 pub struct F4(pub [f32; LANES]);
 
+macro_rules! each {
+    ($i:ident => $lane:expr) => {
+        F4([
+            {
+                let $i = 0;
+                $lane
+            },
+            {
+                let $i = 1;
+                $lane
+            },
+            {
+                let $i = 2;
+                $lane
+            },
+            {
+                let $i = 3;
+                $lane
+            },
+        ])
+    };
+}
+
 impl F4 {
     pub const ZERO: Self = Self::splat(0.0);
     pub const ONE: Self = Self::splat(1.0);
 
-    #[inline]
+    #[inline(always)]
     pub const fn splat(x: f32) -> Self {
         Self([x; LANES])
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn min(self, rhs: Self) -> Self {
-        Self(from_fn(|i| min(self.0[i], rhs.0[i])))
+        each!(i => min(self.0[i], rhs.0[i]))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn max(self, rhs: Self) -> Self {
-        Self(from_fn(|i| max(self.0[i], rhs.0[i])))
+        each!(i => max(self.0[i], rhs.0[i]))
     }
 
-    #[inline]
+    #[inline(always)]
     pub fn clamp(self, lo: Self, hi: Self) -> Self {
         self.max(lo).min(hi)
     }
@@ -40,25 +62,25 @@ impl F4 {
 impl Add for F4 {
     type Output = Self;
 
-    #[inline]
+    #[inline(always)]
     fn add(self, rhs: Self) -> Self {
-        Self(from_fn(|i| self.0[i] + rhs.0[i]))
+        each!(i => self.0[i] + rhs.0[i])
     }
 }
 
 impl Sub for F4 {
     type Output = Self;
 
-    #[inline]
+    #[inline(always)]
     fn sub(self, rhs: Self) -> Self {
-        Self(from_fn(|i| self.0[i] - rhs.0[i]))
+        each!(i => self.0[i] - rhs.0[i])
     }
 }
 
 impl Neg for F4 {
     type Output = Self;
 
-    #[inline]
+    #[inline(always)]
     fn neg(self) -> Self {
         Self::ZERO - self
     }
@@ -67,67 +89,318 @@ impl Neg for F4 {
 impl Mul for F4 {
     type Output = Self;
 
-    #[inline]
+    #[inline(always)]
     fn mul(self, rhs: Self) -> Self {
-        Self(from_fn(|i| self.0[i] * rhs.0[i]))
+        each!(i => self.0[i] * rhs.0[i])
     }
 }
 
 impl Div for F4 {
     type Output = Self;
 
-    #[inline]
+    #[inline(always)]
     fn div(self, rhs: Self) -> Self {
-        Self(from_fn(|i| self.0[i] / rhs.0[i]))
+        each!(i => self.0[i] / rhs.0[i])
     }
 }
 
 impl AddAssign for F4 {
-    #[inline]
+    #[inline(always)]
     fn add_assign(&mut self, rhs: Self) {
         *self = *self + rhs;
     }
 }
 
 impl SubAssign for F4 {
-    #[inline]
+    #[inline(always)]
     fn sub_assign(&mut self, rhs: Self) {
         *self = *self - rhs;
     }
 }
 
-#[inline]
+#[inline(always)]
 pub fn step(edge: F4, x: F4) -> F4 {
-    F4(from_fn(|i| if x.0[i] < edge.0[i] { 0.0 } else { 1.0 }))
+    each!(i => if x.0[i] < edge.0[i] { 0.0 } else { 1.0 })
 }
 
-#[inline]
+#[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+#[inline(always)]
+fn rounds_twice(sum: f64) -> bool {
+    const HALFWAY: i32 = 1 << 28;
+    const SMALLEST_NORMAL: i32 = 897 << 20;
+    let bits = sum.to_bits();
+    let high = (bits >> 32) as i32 & i32::MAX;
+    (bits as i32 & (2 * HALFWAY - 1) == HALFWAY) | ((high > 0) & (high < SMALLEST_NORMAL))
+}
+
+#[inline(always)]
+fn fuse(a: F4, b: F4, c: F4) -> F4 {
+    each!(i => a.0[i].mul_add(b.0[i], c.0[i]))
+}
+
+#[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+#[cold]
+#[inline(never)]
+fn fuse_slowly(a: F4, b: F4, c: F4) -> F4 {
+    fuse(a, b, c)
+}
+
+#[cfg(not(all(target_arch = "x86_64", not(target_feature = "fma"))))]
+#[inline(always)]
 pub fn mad(a: F4, b: F4, c: F4) -> F4 {
-    #[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
-    {
-        let sum: [f64; LANES] = from_fn(|i| f64::from(a.0[i]) * f64::from(b.0[i]) + f64::from(c.0[i]));
-        let low = sum.map(|x| (x * f64::from_bits(0x3fef_ffff_ffff_ffff)) as f32);
-        let high = sum.map(|x| (x * f64::from_bits(0x3ff0_0000_0000_0001)) as f32);
-        if low.map(f32::to_bits) == high.map(f32::to_bits) {
-            return F4(high);
-        }
-    }
-    F4(from_fn(|i| a.0[i].mul_add(b.0[i], c.0[i])))
+    fuse(a, b, c)
 }
 
-#[inline]
+#[cfg(all(target_arch = "x86_64", not(target_feature = "fma")))]
+#[inline(always)]
+pub fn mad(a: F4, b: F4, c: F4) -> F4 {
+    let [a0, a1, a2, a3] = a.0.map(f64::from);
+    let [b0, b1, b2, b3] = b.0.map(f64::from);
+    let [c0, c1, c2, c3] = c.0.map(f64::from);
+    let (s0, s1, s2, s3) = (a0 * b0 + c0, a1 * b1 + c1, a2 * b2 + c2, a3 * b3 + c3);
+    if rounds_twice(s0) | rounds_twice(s1) | rounds_twice(s2) | rounds_twice(s3) {
+        fuse_slowly(a, b, c)
+    } else {
+        F4([s0 as f32, s1 as f32, s2 as f32, s3 as f32])
+    }
+}
+
+#[inline(always)]
 pub fn nmad(a: F4, b: F4, c: F4) -> F4 {
     mad(-a, b, c)
 }
 
-#[inline]
+#[inline(always)]
 pub fn transpose(rows: [F4; LANES]) -> [F4; LANES] {
-    from_fn(|i| F4(from_fn(|j| rows[j].0[i])))
+    let [a, b, c, d] = rows.map(|row| row.0);
+    [F4([a[0], b[0], c[0], d[0]]), F4([a[1], b[1], c[1], d[1]]), F4([a[2], b[2], c[2], d[2]]), F4([a[3], b[3], c[3], d[3]])]
+}
+
+pub trait Lanes:
+    Copy + Add<Output = Self> + Sub<Output = Self> + Mul<Output = Self> + Neg<Output = Self>
+{
+    const COUNT: usize;
+
+    fn load(from: usize, row: &impl Fn(usize) -> F4) -> Self;
+    fn store(self, from: usize, row: &mut impl FnMut(usize, F4));
+    fn splat(x: f32) -> Self;
+    fn max(self, rhs: Self) -> Self;
+    fn clamp(self, lo: Self, hi: Self) -> Self;
+    fn step(edge: Self, x: Self) -> Self;
+    fn mad(a: Self, b: Self, c: Self) -> Self;
+
+    #[inline(always)]
+    fn nmad(a: Self, b: Self, c: Self) -> Self {
+        Self::mad(-a, b, c)
+    }
+}
+
+impl Lanes for F4 {
+    const COUNT: usize = 1;
+
+    #[inline(always)]
+    fn load(from: usize, row: &impl Fn(usize) -> F4) -> Self {
+        row(from)
+    }
+
+    #[inline(always)]
+    fn store(self, from: usize, row: &mut impl FnMut(usize, F4)) {
+        row(from, self);
+    }
+
+    #[inline(always)]
+    fn splat(x: f32) -> Self {
+        F4::splat(x)
+    }
+
+    #[inline(always)]
+    fn max(self, rhs: Self) -> Self {
+        self.max(rhs)
+    }
+
+    #[inline(always)]
+    fn clamp(self, lo: Self, hi: Self) -> Self {
+        self.clamp(lo, hi)
+    }
+
+    #[inline(always)]
+    fn step(edge: Self, x: Self) -> Self {
+        step(edge, x)
+    }
+
+    #[inline(always)]
+    fn mad(a: Self, b: Self, c: Self) -> Self {
+        mad(a, b, c)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fused(F4);
+
+#[cfg(target_arch = "x86_64")]
+impl Lanes for Fused {
+    const COUNT: usize = 1;
+
+    #[inline(always)]
+    fn load(from: usize, row: &impl Fn(usize) -> F4) -> Self {
+        Self(row(from))
+    }
+
+    #[inline(always)]
+    fn store(self, from: usize, row: &mut impl FnMut(usize, F4)) {
+        row(from, self.0);
+    }
+
+    #[inline(always)]
+    fn splat(x: f32) -> Self {
+        Self(F4::splat(x))
+    }
+
+    #[inline(always)]
+    fn max(self, rhs: Self) -> Self {
+        Self(self.0.max(rhs.0))
+    }
+
+    #[inline(always)]
+    fn clamp(self, lo: Self, hi: Self) -> Self {
+        Self(self.0.clamp(lo.0, hi.0))
+    }
+
+    #[inline(always)]
+    fn step(edge: Self, x: Self) -> Self {
+        Self(step(edge.0, x.0))
+    }
+
+    #[inline(always)]
+    fn mad(a: Self, b: Self, c: Self) -> Self {
+        Self(fuse(a.0, b.0, c.0))
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+impl Add for Fused {
+    type Output = Self;
+
+    #[inline(always)]
+    fn add(self, rhs: Self) -> Self {
+        Self(self.0 + rhs.0)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+impl Sub for Fused {
+    type Output = Self;
+
+    #[inline(always)]
+    fn sub(self, rhs: Self) -> Self {
+        Self(self.0 - rhs.0)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+impl Mul for Fused {
+    type Output = Self;
+
+    #[inline(always)]
+    fn mul(self, rhs: Self) -> Self {
+        Self(self.0 * rhs.0)
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+impl Neg for Fused {
+    type Output = Self;
+
+    #[inline(always)]
+    fn neg(self) -> Self {
+        Self(-self.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Two<T>(pub T, pub T);
+
+impl<T: Lanes> Lanes for Two<T> {
+    const COUNT: usize = 2 * T::COUNT;
+
+    #[inline(always)]
+    fn load(from: usize, row: &impl Fn(usize) -> F4) -> Self {
+        Self(T::load(from, row), T::load(from + T::COUNT, row))
+    }
+
+    #[inline(always)]
+    fn store(self, from: usize, row: &mut impl FnMut(usize, F4)) {
+        self.0.store(from, row);
+        self.1.store(from + T::COUNT, row);
+    }
+
+    #[inline(always)]
+    fn splat(x: f32) -> Self {
+        Self(T::splat(x), T::splat(x))
+    }
+
+    #[inline(always)]
+    fn max(self, rhs: Self) -> Self {
+        Self(self.0.max(rhs.0), self.1.max(rhs.1))
+    }
+
+    #[inline(always)]
+    fn clamp(self, lo: Self, hi: Self) -> Self {
+        Self(self.0.clamp(lo.0, hi.0), self.1.clamp(lo.1, hi.1))
+    }
+
+    #[inline(always)]
+    fn step(edge: Self, x: Self) -> Self {
+        Self(T::step(edge.0, x.0), T::step(edge.1, x.1))
+    }
+
+    #[inline(always)]
+    fn mad(a: Self, b: Self, c: Self) -> Self {
+        Self(T::mad(a.0, b.0, c.0), T::mad(a.1, b.1, c.1))
+    }
+}
+
+impl<T: Lanes> Add for Two<T> {
+    type Output = Self;
+
+    #[inline(always)]
+    fn add(self, rhs: Self) -> Self {
+        Self(self.0 + rhs.0, self.1 + rhs.1)
+    }
+}
+
+impl<T: Lanes> Sub for Two<T> {
+    type Output = Self;
+
+    #[inline(always)]
+    fn sub(self, rhs: Self) -> Self {
+        Self(self.0 - rhs.0, self.1 - rhs.1)
+    }
+}
+
+impl<T: Lanes> Mul for Two<T> {
+    type Output = Self;
+
+    #[inline(always)]
+    fn mul(self, rhs: Self) -> Self {
+        Self(self.0 * rhs.0, self.1 * rhs.1)
+    }
+}
+
+impl<T: Lanes> Neg for Two<T> {
+    type Output = Self;
+
+    #[inline(always)]
+    fn neg(self) -> Self {
+        Self(-self.0, -self.1)
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::array::from_fn;
 
     #[test]
     fn transpose_preserves_flag_bits() {
@@ -148,6 +421,53 @@ mod tests {
         let residual = F4::splat(f32::EPSILON * f32::EPSILON);
         assert_eq!(mad(a, b, -F4::ONE), -residual);
         assert_eq!(nmad(a, b, F4::ONE), residual);
+    }
+
+    #[test]
+    fn product_and_sum_match_one_rounding_for_ties_and_tiny_numbers() {
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for round in 0..400_000 {
+            let mut lane = |kind: u64| {
+                let bits = next();
+                let sign = (bits as u32) & 0x8000_0000;
+                let exponent = match kind {
+                    0 => 1 + (bits >> 32) as u32 % 254,
+                    1 => 120 + (bits >> 32) as u32 % 14,
+                    2 => (bits >> 32) as u32 % 90,
+                    _ => 100 + (bits >> 32) as u32 % 60,
+                };
+                let mantissa = bits as u32 & 0x7f_ffff;
+                let mantissa = if bits >> 60 & 3 == 0 { mantissa & 0x7f_f000 } else { mantissa };
+                f32::from_bits(sign | exponent << 23 | if bits >> 58 & 3 == 0 { 1 } else { mantissa })
+            };
+            let kind = round % 4;
+            let [a, b, mut c] = from_fn(|_| F4(from_fn(|_| lane(kind))));
+            if round % 8 >= 4 {
+                c = F4(from_fn(|i| {
+                    let product = f64::from(a.0[i]) * f64::from(b.0[i]);
+                    let near = product as f32;
+                    let half_step = f32::from_bits((near.to_bits() & 0x7f80_0000).saturating_sub(24 << 23));
+                    if round % 16 >= 12 { half_step } else { -near + half_step }
+                }));
+            }
+            let got = mad(a, b, c);
+            for i in 0..LANES {
+                let want = a.0[i].mul_add(b.0[i], c.0[i]);
+                assert!(
+                    got.0[i].to_bits() == want.to_bits() || got.0[i].is_nan() && want.is_nan(),
+                    "{:x} {:x} {:x}",
+                    a.0[i].to_bits(),
+                    b.0[i].to_bits(),
+                    c.0[i].to_bits()
+                );
+            }
+        }
     }
 
     #[test]

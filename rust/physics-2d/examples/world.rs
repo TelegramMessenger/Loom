@@ -1,4 +1,4 @@
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 use std::io;
 
@@ -161,7 +161,10 @@ struct Scene {
 impl Scene {
     fn build(&mut self, op: u32, input: &mut Input<'_>, out: &mut Output) -> bool {
         match op {
-            0 => *self = Self { world: World::new(input.settings()), ..Self::default() },
+            0 => {
+                *self = Self { world: World::new(input.settings()), ..Self::default() };
+                self.world.set_kernels(script::kernels());
+            }
             1 => {
                 let id = self.world.create_body(&input.body());
                 self.bodies.push(id);
