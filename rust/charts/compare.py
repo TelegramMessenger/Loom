@@ -301,6 +301,20 @@ def tested():
                  2, text("b"), text("c"), 300, 2, 7, 1, num(70), text("c"), num(70.05, 71))
         for time in (1.5e17, 1.54e17, 1e300):
             case.add(*head, 2, text("a"), text("b"), 10, 1, 30, 2, num(0), "-", num(time))
+
+    def recount(first, *later):
+        model = lambda counts: (len(counts), *map(text, counts), *counts.values())
+        case.add("recount", *model(first), *(token for counts, time in later for token in (*model(counts), num(time))))
+
+    recount({"a": 1, "b": 3}, ({"c": 3}, 10), ({"c": 3}, 1e4), ({"a": 9}, 1e4 + 1), ({"a": 9, "b": 9}, 1e4 + 9))
+    recount({"a": 2 ** 63 - 1, "b": -2 ** 63}, ({"a": -2 ** 63, "b": 2 ** 63 - 1}, 1))
+
+    def runaway(steps, target, times):
+        for time in times:
+            recount({"a": 1, "b": 3}, *(({"a": step % 2 * 1000000, "b": 5}, (step + .5) / 60) for step in range(1, steps)), ({"a": target}, time))
+
+    runaway(360, 500, (6.1, (360 + 78.5) / 60, (360 + 79.5) / 60, 1e17))
+    runaway(191, 2 ** 63 - 1, (191.5 / 60,))
     case.add("tracks")
     for value in (0, .5, .99, 1, .2, .575, .65, .7, .85, .925, 1.2, -1, 7, NAN, INF, -INF, 1e300):
         case.add("ease", num(value))
@@ -489,6 +503,9 @@ def randomized(seed, charts):
             items = [token for _ in ids for token in (rng.choice((0, 1, 30, rng.randrange(1000), rng.randrange(1 << 50), int(9.2e18))), rng.randrange(3))]
             later = sorted(time + rng.random() * rng.choice((.1, 1)) for _ in range(rng.randrange(5)))
             frames += [len(ids), *map(text, ids), *items, num(time), rng.choice(("-", text(rng.choice("abcdef")))), num(*later)]
+        counts = [token for turn in range(rng.randrange(2, 9)) for ids in [rng.sample("abcd", rng.randrange(5))]
+                  for token in (len(ids), *map(text, ids), *(rng.randrange(1000) for _ in ids), *([num(turn * rng.random())] if turn else []))]
+        case.add("recount", *counts)
         case.add("count", num(rng.choice((300, 100, 5))), num(rng.choice((200, 90, 0))), num(rng.choice((1, 3, 0))), *frames)
     return case
 

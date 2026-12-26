@@ -27,6 +27,16 @@ pub struct PieCount {
     pub time: f64,
 }
 
+impl PieCount {
+    fn step(&mut self, target: i64) -> Result<i64, Error> {
+        self.time += 0.016 / 3.0;
+        let part = target.checked_sub(self.value).ok_or(Error::OutOfRange)? as f64 * ease_in_out(self.time);
+        let step = to_int(if part < 0.0 { part.floor() } else { part.ceil() })?;
+        self.value = self.value.checked_add(step).ok_or(Error::OutOfRange)?;
+        Ok(step)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct PieItem<Look> {
     pub id: String,
@@ -75,13 +85,19 @@ impl CountUp {
         self.counts.clear();
     }
 
-    pub fn begin<Look: PartialEq>(&mut self, items: &[PieItem<Look>], previous: &[PieItem<Look>], time: f64) {
+    pub fn begin<Look: PartialEq>(
+        &mut self,
+        items: &[PieItem<Look>],
+        previous: &[PieItem<Look>],
+        time: f64,
+    ) -> Result<(), Error> {
         self.retarget(items, previous);
         if self.is_running() {
             self.start = time;
             self.steps = 1;
-            self.step(items);
+            self.step(items)?;
         }
+        Ok(())
     }
 
     pub fn advance<Look>(&mut self, items: &[PieItem<Look>], time: f64) -> Result<bool, Error> {
@@ -94,8 +110,7 @@ impl CountUp {
             return Ok(false);
         }
         while self.steps < due && self.is_running() {
-            self.step(items);
-            self.steps += 1;
+            self.steps = if self.step(items)? { self.steps + 1 } else { due };
         }
         Ok(true)
     }
@@ -119,16 +134,16 @@ impl CountUp {
         self.counts.retain(|id, _| valid.contains(id.as_str()));
     }
 
-    fn step<Look>(&mut self, items: &[PieItem<Look>]) {
+    fn step<Look>(&mut self, items: &[PieItem<Look>]) -> Result<bool, Error> {
         let targets = first_by_id(items, |item| item.count);
+        let mut known = Ok(false);
         self.counts.retain(|id, count| {
             let Some(target) = targets.get(id.as_str()) else { return true };
-            count.time += 0.016 / 3.0;
-            let part = target.saturating_sub(count.value) as f64 * ease_in_out(count.time);
-            let step = if part < 0.0 { part.floor() } else { part.ceil() } as i64;
-            count.value = count.value.saturating_add(step);
-            step != 0
+            let step = count.step(*target);
+            known = known.and(step.map(|_| true));
+            step != Ok(0)
         });
+        known
     }
 }
 

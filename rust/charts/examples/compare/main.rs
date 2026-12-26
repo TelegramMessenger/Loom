@@ -325,6 +325,30 @@ fn tip(data: &ChartData, input: &mut Reader, out: &mut Writer) {
     }
 }
 
+fn add_counts(counting: &CountUp, out: &mut Writer) {
+    let mut counts: Vec<_> = counting.counts().iter().collect();
+    counts.sort_by_key(|(id, _)| id.as_str());
+    for (_, count) in counts {
+        out.int(count.value);
+        out.number(count.time);
+    }
+}
+
+fn recount(input: &mut Reader, out: &mut Writer) -> Result<(), Error> {
+    let items = |input: &mut Reader| -> Vec<PieItem<()>> {
+        input.texts().into_iter().map(|id| PieItem { id, count: input.int(), look: () }).collect()
+    };
+    let mut counting = CountUp::default();
+    counting.begin(&items(input), &[], 0.0)?;
+    while !input.is_empty() {
+        let items = items(input);
+        out.flag(counting.advance(&items, input.number())?);
+        out.int(counting.steps());
+        add_counts(&counting, out);
+    }
+    Ok(())
+}
+
 fn count(input: &mut Reader, out: &mut Writer) -> Result<(), Error> {
     let (mut counting, mut hover, mut model) = (CountUp::default(), Hover::default(), Vec::new());
     let pie = PieLayout { size: Size { width: input.number(), height: input.number() }, stroke_width: input.number() };
@@ -338,7 +362,7 @@ fn count(input: &mut Reader, out: &mut Writer) -> Result<(), Error> {
         let time = input.number();
         let selected = input.maybe(Reader::text);
         let later = input.numbers();
-        counting.begin(&next, &model, time);
+        counting.begin(&next, &model, time)?;
         hover.retarget(ids, selected.as_deref(), time);
         model = next;
         out.int(hover.frames() as i64);
@@ -347,12 +371,7 @@ fn count(input: &mut Reader, out: &mut Writer) -> Result<(), Error> {
             out.int(counting.steps());
             out.int(hover.frame(time) as i64);
             out.flag(hover.is_running(time));
-            let mut counts: Vec<_> = counting.counts().iter().collect();
-            counts.sort_by_key(|(id, _)| id.as_str());
-            for (_, count) in counts {
-                out.int(count.value);
-                out.number(count.time);
-            }
+            add_counts(&counting, out);
             let (sectors, total) =
                 pie.sectors(&model, counting.counts(), |index| hover.shrink(index, hover.frame(time)));
             out.number(total);
@@ -550,6 +569,7 @@ fn run(state: &mut State, input: &mut Reader, out: &mut Writer) -> Result<(), Er
             out.index(FORMATS.iter().position(|other| *other == format));
         }
         "count" => count(input, out)?,
+        "recount" => recount(input, out)?,
         "tracks" => {
             for track in tracks() {
                 out.point(track.direction);

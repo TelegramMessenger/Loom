@@ -106,6 +106,12 @@ struct Writer {
             rects.forEach { add($0) }
         }
     }
+    mutating func add(_ counting: PieChartCountUp) {
+        for (_, count) in counting.counts.sorted(by: { $0.key < $1.key }) {
+            add(count.value)
+            add(Double(count.time))
+        }
+    }
     mutating func add(_ ink: ChartTooltipDrawing.Ink) {
         switch ink {
         case .text: add("text")
@@ -330,10 +336,7 @@ func run(_ input: inout Reader, _ out: inout Writer) {
                 out.add(counting.steps)
                 out.add(hover.frame(at: time))
                 out.add(hover.isRunning(at: time))
-                for id in counting.counts.keys.sorted() {
-                    out.add(counting.counts[id]!.value)
-                    out.add(Double(counting.counts[id]!.time))
-                }
+                out.add(counting)
                 let (sectors, total) = pie.sectors(model, counting: counting.counts) { hover.shrink($0, frame: hover.frame(at: time)) }
                 out.add(Double(total))
                 for sector in sectors {
@@ -351,6 +354,16 @@ func run(_ input: inout Reader, _ out: inout Writer) {
                 }
             }
             if later.count % 2 == 1 { hover.finish(at: time) }
+        }
+    case "recount":
+        typealias Model = PieChartModel<Int, Int, Int>
+        func items(_ input: inout Reader) -> Model { Model(items: input.texts().map { Model.Item(id: $0, count: input.int(), color: 0) }) }
+        var counting = PieChartCountUp()
+        counting.begin(items(&input), from: Model(), at: 0)
+        while !input.isEmpty {
+            out.add(counting.advance(items(&input), to: input.number()))
+            out.add(counting.steps)
+            out.add(counting)
         }
     case "tracks":
         for track in PieChartParticles.tracks {
