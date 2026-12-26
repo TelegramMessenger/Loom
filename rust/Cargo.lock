@@ -21,3 +21,11 @@ version = "0.1.0"
 [[package]]
 name = "loom-runtime-proof"
 version = "0.1.0"
+
+[[package]]
+name = "loom-tools"
+version = "0.1.0"
+dependencies = [
+ "loom-compiler",
+ "loom-runtime",
+]
