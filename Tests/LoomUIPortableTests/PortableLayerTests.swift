@@ -450,5 +450,24 @@ final class PortableLayerTests: HeldMotionTestCase {
         layer.host = nil
         XCTAssertNil(host.layer.superlayer)
     }
+
+    func testConcealingAChildInvalidatesFlattenedLayerCache() throws {
+        func alpha(_ image: LoomPixelImage, _ x: Int, _ y: Int) -> UInt8 { image.pixels[y * image.bytesPerRow + x * 4 + 3] }
+        let parent = SimpleLayer(frame: CGRect(x: 0, y: 0, width: 10, height: 10))
+        let child = SimpleLayer(frame: parent.bounds)
+        child.backgroundColor = LoomColor(red: 0, green: 1, blue: 0, alpha: 1)
+        parent.addSublayer(child)
+        let before = try XCTUnwrap(parent.flattened(scale: 1, visible: parent.bounds))
+        XCTAssertNotNil(parent.flat)
+        XCTAssertEqual(alpha(before.image, 5, 5), 255)
+        LoomLayerConceal.hide([child], key: "flight")
+        XCTAssertNil(parent.flat)
+        let hidden = try XCTUnwrap(parent.flattened(scale: 1, visible: parent.bounds))
+        XCTAssertEqual(alpha(hidden.image, 5, 5), 0)
+        LoomLayerConceal.show([child], key: "flight")
+        XCTAssertNil(parent.flat)
+        let shown = try XCTUnwrap(parent.flattened(scale: 1, visible: parent.bounds))
+        XCTAssertEqual(alpha(shown.image, 5, 5), 255)
+    }
 }
 #endif
