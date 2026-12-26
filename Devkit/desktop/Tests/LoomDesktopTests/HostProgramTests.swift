@@ -6,7 +6,6 @@ import Foundation
 import LoomNavigation
 import LoomUI
 #if os(Windows)
-import WindowsClipboard
 import WinSDK
 #endif
 import XCTest
@@ -190,7 +189,7 @@ final class HostProgramTests: XCTestCase {
     }
 
     func testNoBlockIsLostWhileTheHostAttends() {
-        for work in [runMainQueue, WindowsPlatform.drain] {
+        for work in [runMainQueue, loom_host_run_main_queue] {
             watching { rung in
                 var ran = 0
                 for _ in 0..<4 { DispatchQueue.global().async { for _ in 0..<5_000 { DispatchQueue.main.async { ran += 1 } } } }
@@ -213,7 +212,7 @@ final class HostProgramTests: XCTestCase {
             }
             for _ in 0..<2 {
                 XCTAssertEqual(rung.wait(timeout: .now() + 5), .success)
-                RunLoopAlarm.attend(WindowsPlatform.drain)
+                RunLoopAlarm.attend(loom_host_run_main_queue)
                 if ran == 2 { break }
             }
             XCTAssertEqual(ran, 2)

@@ -1,8 +1,8 @@
 #if os(Windows)
+import CLoomHost
 import Foundation
 @testable import LoomDesktop
 @testable import LoomRenderer
-import WindowsClipboard
 import WinSDK
 import XCTest
 
@@ -39,10 +39,10 @@ final class WindowsKeyMessageTests: XCTestCase {
         var done = 0
         DispatchQueue.main.async { done += 1 }
         press()
-        for _ in 0 ..< 8 { RunLoopAlarm.attend(WindowsPlatform.drain) }
+        for _ in 0 ..< 8 { RunLoopAlarm.attend(loom_host_run_main_queue) }
         XCTAssertEqual(pressed, expected)
         XCTAssertEqual(done, 0)
-        for _ in 0 ..< 8 where done == 0 { RunLoopAlarm.attend(WindowsPlatform.drain) }
+        for _ in 0 ..< 8 where done == 0 { RunLoopAlarm.attend(loom_host_run_main_queue) }
         XCTAssertEqual(done, 1)
     }
 
@@ -52,14 +52,14 @@ final class WindowsKeyMessageTests: XCTestCase {
             self.press()
             done += 1
         }
-        for _ in 0 ..< 8 { RunLoopAlarm.attend(WindowsPlatform.drain) }
+        for _ in 0 ..< 8 { RunLoopAlarm.attend(loom_host_run_main_queue) }
         XCTAssertEqual(done, 1)
         XCTAssertEqual(pressed, expected)
     }
 
     func testTheRunLoopTakesNoMessageThatComesDuringItsTurn() {
         for kind in [WM_MOUSEMOVE, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_NCLBUTTONDOWN, WM_KEYDOWN, WM_CHAR].map({ UINT($0) }) {
-            for turn in [WindowsPlatform.drain, {}] {
+            for turn in [loom_host_run_main_queue, {}] {
                 var message = MSG(), came = false
                 RunLoop.main.perform { came = PostMessageW(self.window, kind, 1, 0) }
                 RunLoopAlarm.attend(turn)
@@ -70,7 +70,7 @@ final class WindowsKeyMessageTests: XCTestCase {
     }
 
     func testTheRunLoopLeavesNothingInTheQueue() {
-        for _ in 0 ..< 8 { RunLoopAlarm.attend(WindowsPlatform.drain) }
+        for _ in 0 ..< 8 { RunLoopAlarm.attend(loom_host_run_main_queue) }
         var message = MSG()
         XCTAssertFalse(PeekMessageW(&message, HWND(bitPattern: -1), 0, 0, UINT(PM_NOREMOVE)), "\(message.message)")
     }

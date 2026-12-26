@@ -61,13 +61,13 @@ final class ShotTests: XCTestCase {
         import time
         state first = 0 from time.now(1000, false)
         state now = 0 from time.now(1000)
-        Text("\\(now - first)")
+        state passed = 0
+        Text("\\(passed)").onChange(of: now) { passed = now - first }
         """
         let steps = Array(repeating: ["--wait", "0.5"], count: 5).flatMap { $0 }
         let before = Date().timeIntervalSince1970
         let first = try XCTUnwrap(shot(source, steps, reading: "first").value?.asDouble)
-        let now = try XCTUnwrap(shot(source, steps, reading: "now").value?.asDouble)
-        XCTAssertEqual(now - first, 2, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(shot(source, steps, reading: "passed").value?.asDouble), 2, accuracy: 0.001)
         XCTAssertLessThan(abs(first - before), 3_600)
     }
 
