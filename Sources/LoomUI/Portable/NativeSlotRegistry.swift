@@ -55,6 +55,7 @@ public final class LoomNativeSlotRegistry {
     private var slots: [ObjectIdentifier: Slot] = [:]
     private var owners: [ObjectIdentifier: Slot] = [:]
     private var adopted: [String: LoomNativeControl] = [:]
+    private var retired: [Slot] = []
 
     public init(host: LoomHost, factory: @escaping LoomNativeControlFactory,
                 attach: @escaping (_ parent: LoomHost, _ child: LoomHost) -> Void,
@@ -66,8 +67,11 @@ public final class LoomNativeSlotRegistry {
     }
 
     deinit {
-        for slot in slots.values { detach(slot) }
+        for slot in owners.values { detach(slot) }
     }
+
+    func retireAll() { (retired, slots, adopted) = (retired + slots.values, [:], [:]) }
+    func removeRetired() { while let slot = retired.popLast() { detach(slot) } }
 
     @discardableResult
     public func mount(_ element: Element, frame: CGRect, theme: LoomTheme, animated: Bool = false) -> LoomNativeControl? {
@@ -190,8 +194,11 @@ public final class LoomNativeSlotRegistry {
         unmount(element)
     }
 
-    public func unmount(_ element: Element) {
-        if let slot = slots.removeValue(forKey: ObjectIdentifier(element)) { detach(slot) }
+    public func unmount(_ element: Element) { unmount(element, later: false) }
+
+    func unmount(_ element: Element, later: Bool) {
+        guard let slot = slots.removeValue(forKey: ObjectIdentifier(element)) else { return }
+        if later { retired.append(slot) } else { detach(slot) }
     }
 
     public func release(_ element: Element) -> LoomHost? {
