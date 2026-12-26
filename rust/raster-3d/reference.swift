@@ -1041,6 +1041,13 @@ func details() -> [Picture] {
 let raster = SceneRaster3D()
 let args = Array(CommandLine.arguments.dropFirst())
 if args.first == "compare" {
+    for value in args.dropFirst(2) {
+        guard let strength = Float(value) else { throw CocoaError(.fileReadCorruptFile) }
+        var view = SceneView3D()
+        view.background = 0xffab_35ee
+        view.vignette = strength
+        Picture(width: 5, height: 7, view: view).send(raster)
+    }
     geometry { $0.send(raster) }
     denseGeometry { $0.send(raster) }
     lighting { $0.send(raster) }

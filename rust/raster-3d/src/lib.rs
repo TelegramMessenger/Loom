@@ -431,7 +431,7 @@ impl Renderer {
                 layer.composite(&mut self.pixels, true)?;
             }
         }
-        if !ascii && scene.view.vignette > 0. {
+        if !ascii && scene.view.vignette.is_finite() && scene.view.vignette > 0. {
             if !self.vignette.apply(scene.view.vignette, width, height, &mut self.pixels) {
                 return Err(Error::Limit);
             }

@@ -37,6 +37,20 @@ fn coverage_and_depth_are_independent_of_lanes() {
 }
 
 #[test]
+fn nonfinite_vignette_leaves_the_rendered_frame_intact() {
+    let mut renderer = Renderer::default();
+    let mut scene = Scene::default();
+    scene.view.background = 0xffab_35ee;
+    let plain = renderer.draw(&scene, 5, 7).expect("plain").pixels.to_vec();
+    for value in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+        scene.view.vignette = 1.;
+        assert_ne!(renderer.draw(&scene, 5, 7).expect("darkened").pixels, plain);
+        scene.view.vignette = value;
+        assert_eq!(renderer.draw(&scene, 5, 7).expect("disabled").pixels, plain);
+    }
+}
+
+#[test]
 fn ascii_metadata_and_clear_follow_the_mode() {
     let mut renderer = Renderer::default();
     let mut scene = Scene::default();

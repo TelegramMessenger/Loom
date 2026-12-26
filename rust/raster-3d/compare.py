@@ -136,7 +136,8 @@ if args.replay:
         subprocess.run([rust], stdin=stream, check=True)
 else:
     with args.save.open("w+b") if args.save else tempfile.TemporaryFile(dir=out) as stream:
-        subprocess.run([reference, "compare", str(args.cases)], stdout=stream, check=True)
+        strengths = ["1", "inf", "-inf", "nan", "-0", "0", "2"]
+        subprocess.run([reference, "compare", str(args.cases), *strengths], stdout=stream, check=True)
         stream.seek(0)
         subprocess.run([rust], stdin=stream, check=True)
 if args.bench:
