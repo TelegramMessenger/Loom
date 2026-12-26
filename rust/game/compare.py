@@ -30,7 +30,7 @@ def programs(part, *sources):
     files = [copied(folder, source) for source in sources]
     if part == "mesh" and sys.platform != "darwin":
         files += (crate.parents[1] / "Sources/LoomPortableSIMD").glob("*.swift")
-    subprocess.run(["swiftc", "-O", *files, main, "-o", swift], check=True)
+    subprocess.run(["swiftc", "-O", "-wmo", *files, main, "-o", swift], check=True)
     cargo = ["cargo", "run", "--quiet", "--release", "--manifest-path", crate / "Cargo.toml", "--example", name, "--"]
     return [swift], cargo
 
